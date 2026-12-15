@@ -916,6 +916,17 @@ dialog.picture::backdrop { background: rgba(10, 10, 14, .78); }
 .picture-stage img { display: block; flex: none; max-width: 100%; max-height: 100%;
                      object-fit: contain; border-radius: 8px; cursor: default; }
 /* Stepping lies over the stage rather than in it, where a press would start a pan and capture the pointer. */
+.picture-source { grid-area: 2 / 1; overflow: auto; min-height: 0; padding: 16px; margin: 0; cursor: text;
+                  user-select: text; background: var(--bg); color: var(--ink); border-radius: 8px;
+                  font: 13px/1.6 var(--mono); }
+.picture-background { color-scheme: dark; max-width: 90px; }
+.picture-stage[data-background="auto"] img, .say img.md-img[data-svg] { background: var(--bg); }
+.picture-stage[data-background="white"] img { background: white; }
+.picture-stage[data-background="dark"] img { background: #18181b; }
+.picture-stage[data-background="grid"] img { background: conic-gradient(#ddd 25%, white 0 50%, #ddd 0 75%, white 0)
+                                            0 0 / 20px 20px; }
+.say img.md-img[data-svg]:not([src]) { min-height: 24px; }
+.md-img-error[data-file] { cursor: pointer; text-decoration: underline; }
 .picture-control.picture-step { grid-area: 2 / 1; z-index: 1; align-self: center; width: 40px; height: 40px;
                                 padding: 0; border-radius: 50%; background: rgba(10, 10, 14, .6); }
 .picture-control.picture-step:hover:not(:disabled) { background: rgba(10, 10, 14, .85); }
@@ -925,7 +936,7 @@ dialog.picture::backdrop { background: rgba(10, 10, 14, .78); }
 .picture-next { justify-self: end; }
 .picture-stage.pannable, .picture-stage.pannable img { cursor: grab; }
 .picture-stage.dragging, .picture-stage.dragging img { cursor: grabbing; }
-@media (max-width: 520px) {
+@media (max-width: 660px) {
   .picture-controls { grid-row: 2; grid-column: 1 / -1; justify-content: center; }
   .picture-actions { grid-row: 1; grid-column: 2 / 4; border: 0; padding: 0; }
   .picture-close { grid-row: 1; grid-column: 4; }
