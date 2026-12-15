@@ -37,7 +37,8 @@ from typing import Any
 
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
                       workbench)
-from freehand.control import IMAGES_MAX, ControlError, Controller, history
+from freehand.control import (IMAGES_MAX, ControlError, Controller, find_tools, history, history_index, history_page,
+                              tool_detail)
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import plan_signs
@@ -965,9 +966,17 @@ class Handler(BaseHTTPRequestHandler):
                                  for t in tools]})
         elif len(parts) == 3 and parts[:2] == ["api", "sessions"]:
             c = hub.controller(parts[2])
-            self.json({"state": c.state(), "history": history(c.dir),
+            page = history_page(c.dir) if query.get("page") == "recent" else {"history": history(c.dir)}
+            self.json({"state": c.state(), **page,
                        "asset_ticket": hub.issue_ticket(f"/api/sessions/{parts[2]}/"),
                        "asset_ticket_expires_in": TICKET_TTL_S})
+        elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "history":
+            self.json(history_page(hub.controller(parts[2]).dir, query.get("before", "")))
+        elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "tool-output":
+            offset = query.get("offset", "0")
+            if not re.fullmatch(r"[0-9]{1,19}", offset):
+                raise ApiError(400, "Invalid output offset.")
+            self.json(tool_detail(hub.controller(parts[2]).dir, query.get("key", ""), int(offset)))
         elif len(parts) == 5 and parts[:2] == ["api", "sessions"] and parts[3] in ("images", "queued-images"):
             if not PICTURE.fullmatch(parts[4]):
                 raise ApiError(404, "No such image.")
@@ -1198,6 +1207,13 @@ class Handler(BaseHTTPRequestHandler):
                 url = hub.html_previews.url(path) if action == "browser" and path.suffix.lower() in HTML_FILES else ""
                 linked_file_action(path, action, browser_url=url, editor=str(data.get("editor", "code")))
                 return {"ok": True}
+            if action == "find-tools":
+                keys, q = data.get("keys"), data.get("q")
+                if not isinstance(keys, list) or len(keys) > 32 or not all(isinstance(k, str) for k in keys):
+                    raise ApiError(400, "Invalid tool references.")
+                if not isinstance(q, str) or not q:
+                    raise ApiError(400, "Missing search text.")
+                return find_tools(c.dir, keys, q.lower())
             if action == "message":
                 images = []
                 for img in (data.get("images") or [])[:IMAGES_MAX]:
@@ -1237,11 +1253,12 @@ class Handler(BaseHTTPRequestHandler):
                                        "Uncheck ‘Revert file changes’ to undo the conversation only, "
                                        "or stop that conversation first.", code="folder_busy") from None
                 n = int(data.get("n", -1))
-                asked = [e for e in history(c.dir) if e["type"] == "user" and e.get("n") == n]
+                asked = [e for e in history_index(c.dir) if e["type"] == "user" and e.get("n") == n]
                 done = c.rewind(n, str(data.get("what")), force=data.get("force") is True)
                 # the message's images, for the input (or to send again): they stay in the session's folder
                 pictures = asked[0].get("pictures", []) if asked and done["conversation"] else []
-                return {**done, "pictures": pictures, "state": c.state(), "history": history(c.dir)}
+                page = history_page(c.dir) if data.get("page") == "recent" else {"history": history(c.dir)}
+                return {**done, "pictures": pictures, "state": c.state(), **page}
             if action == "flag":
                 name = str(data.get("name"))
                 if name not in ("pinned", "archived"):

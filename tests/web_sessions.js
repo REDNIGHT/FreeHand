@@ -68,7 +68,7 @@ function browser(render = false) {
   const data = (id, cwd = "/work", busy = false) => ({ state: { id, cwd, busy }, history: render ? [] : [id],
                                                        asset_ticket: "test-ticket" });
   async function answer(id, cwd = "/work", busy = false) {
-    request(`/api/sessions/${id}`).resolve(data(id, cwd, busy));
+    request(`/api/sessions/${id}?page=recent`).resolve(data(id, cwd, busy));
     await tick();
   }
   function greet(stream, id, busy = false) {
@@ -190,7 +190,7 @@ const cases = {
     const b = browser(true);
     const message = { type: "user", text: "Show me directly.", n: 0 };
     const pending = b.context.openSession("A");
-    b.request("/api/sessions/A").resolve({ ...b.data("A"), history: [message] });
+    b.request("/api/sessions/A?page=recent").resolve({ ...b.data("A"), history: [message] });
     await tick();
     const stream = b.streams.at(-1);
     b.greet(stream, "A");
@@ -235,7 +235,7 @@ const cases = {
   async same_session_race() {
     const b = browser();
     const first = b.context.openSession("A");
-    const older = b.request("/api/sessions/A");
+    const older = b.request("/api/sessions/A?page=recent");
     await b.open("A");
     older.resolve(b.data("A", "/work", true));
     await tick();
@@ -296,7 +296,7 @@ const cases = {
     let failure = null;
     const pending = b.context.openSession("A").catch((err) => { failure = err; });
     await b.open("B");
-    b.request("/api/sessions/A").reject(new Error("A no longer exists"));
+    b.request("/api/sessions/A?page=recent").reject(new Error("A no longer exists"));
     await pending;
     assert.equal(failure, null, "an obsolete request must not show an error over the current session");
     assert.equal(b.view.session, "B");

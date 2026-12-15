@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import base64
 import codecs
+import hashlib
 import json
 import os
 import shutil
 import threading
 import time
 import uuid
-from collections import deque
+from collections import OrderedDict, deque
 from pathlib import Path
 from typing import Any, Callable
 
@@ -88,23 +89,16 @@ def edit_event(data: dict[str, Any], you: bool) -> dict[str, Any]:
             "tokens_before": before, "tokens_after": after}
 
 
-def history(d: Path) -> list[dict[str, Any]]:
+def history(d: Path, *, lazy: bool = False) -> list[dict[str, Any]]:
     """The session so far as the events an interface shows, from its journal. "at" is when each happened, where the
     journal says: how long a turn took is read from it."""
     out: list[dict[str, Any]] = []
     asked = 0
-    # the images sent with each message, stored in order: matched to the messages by when they were sent (a rewound
-    # message keeps its images in the folder, so counting the messages shown would go wrong after a rewind)
-    stored = iter(export.stored_images(d))
-    pictures: dict[Any, list[str]] = {}
-    for ev in export.journal(d):
-        if ev.get("kind") == "user" and int(ev.get("images") or 0):
-            pictures[ev.get("ts")] = [p.name for p in (next(stored, None) for _ in range(int(ev["images"]))) if p]
-    for e in export.timeline(d):
+    for e in export.timeline(d, pictures=True):
         k = e["kind"]
         if k == "user":
             entry = {"type": "user", "text": e["text"], "queued": bool(e.get("queued")), "images": e.get("images", 0),
-                     "at": e.get("ts"), "pictures": pictures.get(e.get("ts"), [])}
+                     "at": e.get("ts"), "pictures": e["pictures"]}
             if not e.get("queued"):
                 entry["n"] = asked               # which of the person's messages this is: what a rewind names
                 asked += 1
@@ -142,13 +136,151 @@ def history(d: Path) -> list[dict[str, Any]]:
             if k == "bash" and r:
                 took = f"{float(r.get('duration_s') or 0):.1f}s"
                 ok = r.get("exit_code") == 0 and not r.get("killed")
-                entry.update(output=clip(export.bash_output(e).rstrip("\n")), ok=ok,
+                if lazy:
+                    entry["_file"] = r.get("output")
+                else:
+                    entry["output"] = clip(export.bash_output(e).rstrip("\n"))
+                entry.update(ok=ok,
                              status=(f"killed after {took}" if r.get("killed") else took if ok
                                      else f"exit {r.get('exit_code')} · {took}"))
             elif not r:
                 entry.update(ok=False, status="stopped" if e.get("stopped") else "no result")
             out.append(entry)
     return out
+
+
+PAGE_EVENTS = 80
+OUTPUT_BYTES = 64 * 1024
+
+
+# Never cache file contents. Keep at most one generation per session and bypass oversized source logs.
+_history_lock = threading.Lock()
+_history_cache: OrderedDict[Path, tuple[tuple, list[dict[str, Any]]]] = OrderedDict()
+
+
+def history_stamp(d: Path) -> tuple:
+    stamps = []
+    for path in (d / "log" / "journal.jsonl", d / "transcript.json", d / "images"):
+        try:
+            stat = path.stat()
+            stamps.append((stat.st_size, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns))
+        except FileNotFoundError:
+            stamps.append((0,))
+    return tuple(stamps)
+
+
+def history_index(d: Path) -> list[dict[str, Any]]:
+    stamp = history_stamp(d)
+    with _history_lock:
+        cached = _history_cache.get(d)
+        if cached and cached[0] == stamp:
+            _history_cache.move_to_end(d)
+            return cached[1]
+        _history_cache.pop(d, None)
+    # Do not block a switch to another session while reading this one, or cache a concurrent partial write.
+    events = history(d, lazy=True)
+    if stamp[0][0] <= 32 * 1024 * 1024 and len(events) <= 20000 and history_stamp(d) == stamp:
+        with _history_lock:
+            _history_cache[d] = stamp, events
+            if len(_history_cache) > 5:
+                _history_cache.popitem(last=False)
+    return events
+
+
+def event_key(events: list[dict[str, Any]], i: int) -> str:
+    # An append leaves old references usable. A rewind can reuse the same index for a different command.
+    digest = hashlib.sha256(json.dumps(events[i], ensure_ascii=False).encode()).hexdigest()[:20]
+    return f"{i}-{digest}"
+
+
+def event_index(events: list[dict[str, Any]], key: str) -> int:
+    index = key.partition("-")[0]
+    if index.isascii() and index.isdigit() and len(index) <= 10:
+        i = int(index)
+        if i < len(events) and event_key(events, i) == key:
+            return i
+    raise ControlError("This conversation changed. Reopen it to load the current history.")
+
+
+def history_page(d: Path, before: str = "") -> dict[str, Any]:
+    events = history_index(d)
+    end = event_index(events, before) if before else len(events)
+    start = end
+    turns = 0
+    while start and end - start < PAGE_EVENTS and turns < 3:
+        start -= 1
+        turns += "n" in events[start]
+    # Prefer fewer whole turns over a stray tail of an earlier turn. Split only an oversized turn.
+    if start and turns:
+        while "n" not in events[start]:
+            start += 1
+    page = []
+    for i in range(start, end):
+        event = events[i]
+        if "_file" in event:
+            args = event["args"]
+            title = str(args.get("description") or "").strip()
+            summary = {"description": title[:120]} if title else {"command": str(args.get("command") or "")[:160]}
+            event = {k: v for k, v in event.items() if k != "_file"}
+            event.update(args=summary, detail=event_key(events, i))
+        page.append(event)
+    result = {"history": page, "before": event_key(events, start) if start else None}
+    if start and not turns:
+        # An oversized final turn still needs its real message for Try again.
+        result["asked"] = next((events[i] for i in range(start - 1, -1, -1) if "n" in events[i]), None)
+    return result
+
+
+def tool_detail(d: Path, key: str, offset: int) -> dict[str, Any]:
+    events = history_index(d)
+    return read_detail(d, events[event_index(events, key)], offset)
+
+
+def find_tools(d: Path, keys: list[str], query: str) -> dict[str, Any]:
+    events = history_index(d)
+    matches = {}
+    for key in keys:
+        event = events[event_index(events, key)]
+        data = read_detail(d, event, 0, preview=True)
+        if query in data["command"].lower() or query in data.get("output", "").lower():
+            matches[key] = data
+    return matches
+
+
+def read_detail(d: Path, event: dict[str, Any], offset: int, preview: bool = False) -> dict[str, Any]:
+    if "_file" not in event or not 0 <= offset < 2**63:
+        raise ControlError("Invalid tool output request.")
+    command = str(event["args"].get("command") or "")
+    result = {} if offset else {"command": command}
+    # Only the journal supplies the filename. A branch may refer to its parent session's outputs.
+    try:
+        path = Path(str(event["_file"])).resolve()
+        relative = path.relative_to(d.parent.resolve())
+        if len(relative.parts) != 4 or relative.parts[1:3] != ("log", "outputs") or not path.is_file():
+            raise ValueError
+        with path.open("rb") as f:
+            prefix = f"$ {command}\n".encode()
+            if not offset:
+                for pos in range(0, len(prefix), OUTPUT_BYTES):
+                    block = prefix[pos:pos + OUTPUT_BYTES]
+                    if f.read(len(block)) != block:
+                        return {**result, "error": "Command output does not match this command."}
+            f.seek(len(prefix) + offset)
+            raw = f.read(OUTPUT_BYTES + 1)
+            # Desktop Find used to see the clipped head and tail. Never scan a multi-GB file to obtain them.
+            if preview and len(raw) > OUTPUT_BYTES:
+                f.seek(-OUTPUT_BYTES, os.SEEK_END)
+                result["tail"] = f.read(OUTPUT_BYTES).decode("utf-8", "replace").rstrip("\n")[-OUTPUT_MAX // 2:]
+
+    except (OSError, ValueError, OverflowError, RuntimeError):
+        return {**result, "error": "Command output is missing or unreadable."}
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    more = len(raw) > OUTPUT_BYTES
+    text = decoder.decode(raw[:OUTPUT_BYTES], final=not more)
+    following = offset + OUTPUT_BYTES - len(decoder.getstate()[0]) if more else None
+    if preview and more:
+        text = text[:OUTPUT_MAX // 2] + "\n…\n" + result.pop("tail")
+    return {**result, "output": text, "next": following}
 
 
 def item_summary(item: Any) -> dict[str, Any]:
@@ -343,7 +475,7 @@ class Controller:
                 return {"turn": turn, "status": "cancelled", "text": ""}
             if self.closed or self.busy or self.elsewhere or self.agent.cfg.get("next_question") is not True:
                 return {"turn": turn, "status": "disabled", "text": ""}
-            return self.suggestions.request(turn, self.agent.cfg, history(self.dir))
+            return self.suggestions.request(turn, self.agent.cfg, history_index(self.dir))
 
     def publish_suggestion(self, result: dict[str, Any]) -> None:
         with self.lock:
@@ -411,7 +543,8 @@ class Controller:
                 if self.busy or self.closed:
                     continue
                 try:
-                    shown = history(self.dir)
+                    page = history_page(self.dir)
+                    shown = page["history"]
                 except (OSError, ValueError):      # a line half written as it was read: looked at again next time
                     continue
                 self.invalidate_suggestion(persist=False)
@@ -422,7 +555,7 @@ class Controller:
                     self.fresh = self.fresh and not self.agent.items
                 asks = [e for e in shown if e["type"] == "user" and not e.get("queued")]
                 self.elsewhere_since = ((asks[-1].get("at") if asks else None) or time.time()) if now else None
-                self.emit({"type": "external", "state": self.state(), "history": shown, "done": was and not now})
+                self.emit({"type": "external", "state": self.state(), **page, "done": was and not now})
 
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "model_call":
