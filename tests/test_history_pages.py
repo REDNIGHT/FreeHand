@@ -65,6 +65,21 @@ def test_recent_history_reads_no_outputs_and_bounds_each_expansion(tmp_path, iso
         control.tool_detail(d, "../anything", 0)
 
 
+def test_history_cache_keeps_the_two_most_recently_used_sessions(tmp_path, isolated_home):
+    a, b, c = (tmp_path / name for name in ("a", "b", "c"))
+    for d in (a, b, c):
+        (d / "log").mkdir(parents=True)
+        record(d, "user", text=d.name)
+    first = control.history_index(a)
+    second = control.history_index(b)
+    assert control.history_index(a) is first
+    third = control.history_index(c)
+    assert control.history_index(a) is first
+    assert control.history_index(c) is third
+    reloaded = control.history_index(b)
+    assert reloaded is not second and reloaded == second
+
+
 def test_paging_rewind_cache_and_long_turn(tmp_path, isolated_home):
     d, _ = history(tmp_path)
     first = control.history_page(d)

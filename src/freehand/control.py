@@ -150,6 +150,7 @@ def history(d: Path, *, lazy: bool = False) -> list[dict[str, Any]]:
 
 
 PAGE_EVENTS = 80
+HISTORY_CACHE_SESSIONS = 2
 OUTPUT_BYTES = 64 * 1024
 
 
@@ -182,7 +183,7 @@ def history_index(d: Path) -> list[dict[str, Any]]:
     if stamp[0][0] <= 32 * 1024 * 1024 and len(events) <= 20000 and history_stamp(d) == stamp:
         with _history_lock:
             _history_cache[d] = stamp, events
-            if len(_history_cache) > 5:
+            if len(_history_cache) > HISTORY_CACHE_SESSIONS:
                 _history_cache.popitem(last=False)
     return events
 
