@@ -255,3 +255,36 @@ def test_history_index_over_budget_is_not_retained(tmp_path, isolated_home, monk
     second = control.history_index(d)
     assert first == second and first is not second
     assert control.history_page(d)["history"][0]["n"] == 5
+
+
+def test_direct_navigation_is_bounded_and_meets_the_tail_without_skipping(tmp_path, isolated_home):
+    d, _ = history(tmp_path)
+    record(d, 'user', text='<context>private</context>\ntext ' + 'a' * 400)
+    record(d, 'user', text='queued', queued=True)
+    for n in range(188):
+        record(d, 'assistant', text=str(n))
+    for n in range(5):
+        record(d, 'user', text=f'after {n}')
+    page = control.history_page(d)
+    assert page['total'] == 14
+    until = page['history'][0]['n']
+    assert until == 11
+    preview = control.turn_previews(d, 8, 1)['turns'][0]
+    assert preview['text'].startswith('text ') and len(preview['text']) == 150
+    assert 'private' not in preview['text']
+    part = control.history_around(d, 8, until)
+    assert part['history'][0]['n'] == 8
+    assert control.history_page(d, part['before'])['history'][-3]['n'] == 7
+    loaded = []
+    while True:
+        assert len(part['history']) <= control.PAGE_EVENTS
+        loaded.extend(part['history'])
+        if not part['after']:
+            break
+        part = control.history_around(d, 8, until, part['after'])
+    assert [event['text'] for event in loaded if event['type'] == 'assistant'] == list(map(str, range(188)))
+    assert [event['n'] for event in loaded + page['history'] if 'n' in event] == list(range(8, 14))
+    record(d, 'rewind', users=4)
+    assert control.turn_previews(d, 0, 128)['total'] == 4
+    with pytest.raises(control.ControlError):
+        control.history_around(d, 8, until)

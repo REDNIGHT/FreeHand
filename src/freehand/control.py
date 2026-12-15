@@ -316,6 +316,67 @@ def locate(d: Path, index: HistoryIndex, key: str, loaded: dict) -> tuple[int, i
     raise ControlError("This conversation changed. Reopen it to load the current history.")
 
 
+def turn_segment(index: HistoryIndex, n: int) -> int:
+    if not 0 <= n < len(index.turns):
+        raise ControlError("This conversation changed. Reopen it to load the current history.")
+    return bisect_left(index.segments, index.turns[n])
+
+
+def turn_previews(d: Path, start: int, count: int) -> dict[str, Any]:
+    index = history_index(d)
+    turns = []
+    # Only read the questions, not their replies, tool arguments or attached images.
+    if 0 <= start < len(index.turns):
+        with (d / "log" / "journal.jsonl").open("rb") as stream:
+            for n in range(start, min(start + min(count, 128), len(index.turns))):
+                stream.seek(index.offsets[index.turns[n]])
+                ev = json.loads(stream.readline())
+                text = export.user_text(str(ev.get("text") or ""))
+                turns.append({"n": n, "text": " ".join(text[:240].split())[:150], "at": ev.get("ts")})
+    return {"total": len(index.turns), "turns": turns}
+
+
+def page_event(event: dict[str, Any], segment: int, i: int) -> dict[str, Any]:
+    if "_file" not in event:
+        return event
+    args = event["args"]
+    title = str(args.get("description") or "").strip()
+    summary = {"description": title[:120]} if title else {"command": str(args.get("command") or "")[:160]}
+    shown = {k: v for k, v in event.items() if k != "_file"}
+    shown.update(args=summary, detail=event_key(segment, i, event))
+    return shown
+
+
+def history_around(d: Path, n: int, until: int, after: str = "") -> dict[str, Any]:
+    """Start at the chosen question, paging forward only up to the already mounted live tail."""
+    index = history_index(d)
+    segment = turn_segment(index, n)
+    stop = turn_segment(index, until)
+    if segment >= stop:
+        raise ControlError("This turn is already visible.")
+    i = 0
+    if after:
+        segment, i, events = locate(d, index, after, {})
+    else:
+        events = index.read(d, segment)
+    before = event_key(segment, i, events[i]) if not after and (segment or i) else None
+    result = {"history": [], "before": before, "after": None}
+    turns = 0
+    while segment < stop:
+        for j in range(i, len(events)):
+            event = events[j]
+            if len(result["history"]) >= PAGE_EVENTS or ("n" in event and turns >= 3):
+                result["after"] = event_key(segment, j, event)
+                return result
+            result["history"].append(page_event(event, segment, j))
+            turns += "n" in event
+        segment += 1
+        i = 0
+        if segment < stop:
+            events = index.read(d, segment)
+    return result
+
+
 def history_page(d: Path, before: str = "") -> dict[str, Any]:
     index = history_index(d)
     segment = len(index.segments) - 1
@@ -331,13 +392,7 @@ def history_page(d: Path, before: str = "") -> dict[str, Any]:
             end = len(events)
         for i in range(end - 1, -1, -1):
             event = events[i]
-            if "_file" in event:
-                args = event["args"]
-                title = str(args.get("description") or "").strip()
-                summary = {"description": title[:120]} if title else {"command": str(args.get("command") or "")[:160]}
-                event = {k: v for k, v in event.items() if k != "_file"}
-                event.update(args=summary, detail=event_key(segment, i, events[i]))
-            page.append(event)
+            page.append(page_event(event, segment, i))
             turns += "n" in event
             if len(page) == PAGE_EVENTS or turns == 3:
                 if segment or i:
@@ -348,7 +403,7 @@ def history_page(d: Path, before: str = "") -> dict[str, Any]:
             continue
         break
     page.reverse()
-    result = {"history": page, "before": cursor}
+    result = {"history": page, "before": cursor, "total": len(index.turns)}
     if cursor and turns and "n" not in page[0]:
         # Don't split a turn when a shorter page of complete turns is available.
         first = next(i for i, event in enumerate(page) if "n" in event)

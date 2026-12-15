@@ -37,8 +37,8 @@ from typing import Any
 
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
                       workbench)
-from freehand.control import (IMAGES_MAX, ControlError, Controller, find_tools, history, history_index, history_page,
-                              tool_detail)
+from freehand.control import (IMAGES_MAX, ControlError, Controller, find_tools, history, history_around,
+                              history_index, history_page, tool_detail, turn_previews)
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import plan_signs
@@ -970,8 +970,20 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"state": c.state(), **page,
                        "asset_ticket": hub.issue_ticket(f"/api/sessions/{parts[2]}/"),
                        "asset_ticket_expires_in": TICKET_TTL_S})
-        elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "history":
-            self.json(history_page(hub.controller(parts[2]).dir, query.get("before", "")))
+        elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] in ("history", "timeline"):
+            folder = hub.controller(parts[2]).dir
+
+            def number(key: str) -> int:
+                if not re.fullmatch(r"[0-9]{1,10}", query.get(key, "")):
+                    raise ApiError(400, "Invalid turn number.")
+                return int(query[key])
+
+            if parts[3] == "timeline":
+                self.json(turn_previews(folder, number("start"), number("count")))
+            elif "around" in query:
+                self.json(history_around(folder, number("around"), number("until"), query.get("after", "")))
+            else:
+                self.json(history_page(folder, query.get("before", "")))
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "tool-output":
             offset = query.get("offset", "0")
             if not re.fullmatch(r"[0-9]{1,19}", offset):
