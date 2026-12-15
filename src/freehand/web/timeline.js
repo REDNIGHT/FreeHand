@@ -1,5 +1,5 @@
 /* The rail is outside the transcript: folding work and streaming output must not move its hit targets. */
-function conversationTimeline(log, beforeJump) {
+function conversationTimeline(log, beforeJump, navigate, summaries) {
   const make = (tag, cls, text = "") => {
     const node = document.createElement(tag);
     node.className = cls;
@@ -16,9 +16,8 @@ function conversationTimeline(log, beforeJump) {
   rail.hidden = preview.hidden = true;
   log.after(rail, preview);
   let turns = [], active = -1, shape = "", anchor = null, frame = 0, closeTimer = 0, dirty = true;
-  // Pixel pitch of a dot and of a bar (kept in step with app.css), and the most height the rail may take: a short
-  // column reads as one control, where marks spread over the whole window read as scattered noise.
-  const DOT = 10, BAR = 16, REACH = 168;
+  let mounted = [], generation = null, previewTimer, navigation = 0;
+  const DOT = 10, BAR = 16;
   const date = (turn, options) => turn.at ? new Date(turn.at).toLocaleString(undefined, options) : "";
   const time = (turn) => date(turn, { hour: "numeric", minute: "2-digit" });
   const engaged = () => rail.matches(":hover") || preview.matches(":hover")
@@ -26,6 +25,7 @@ function conversationTimeline(log, beforeJump) {
 
   function hide() {
     clearTimeout(closeTimer);
+    clearTimeout(previewTimer);
     if (anchor) anchor.setAttribute("aria-expanded", "false");
     preview.hidden = true;
     anchor = null;
@@ -44,24 +44,46 @@ function conversationTimeline(log, beforeJump) {
     preview.style.top = `${Math.max(bounds.top + 8, Math.min(mark.top - height / 2,
       bounds.bottom - height - 8))}px`;
   }
-  function jump(index) {
-    const turn = turns[index];
-    if (!turn) return;
+  async function jump(index) {
+    const mine = ++navigation;
     hide();
     beforeJump();
-    turn.node.tabIndex = -1;
-    turn.node.focus({ preventScroll: true });
-    log.scrollTo({ top: log.scrollTop + turn.node.getBoundingClientRect().top
-      - log.getBoundingClientRect().top - 16,
-      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    const local = turns[index]?.node;
+    const node = local || await navigate(index, () => navigation === mine);
+    if (mine !== navigation || !node?.isConnected) return;
+    node.tabIndex = -1;
+    node.focus({ preventScroll: true });
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!reduced) node.animate([{ opacity: .5 }, { opacity: 1 }], { duration: 450 });
+    const top = log.scrollTop + node.getBoundingClientRect().top - log.getBoundingClientRect().top - 16;
+    log.scrollTo({ top, behavior: local && !reduced ? "smooth" : "instant" });
+    if (!local || reduced) log.timelineTop = log.scrollTop;
   }
   function show(button, start, end) {
-    clearTimeout(closeTimer);
     hide();
     anchor = button;
     button.setAttribute("aria-expanded", "true");
-    const first = turns[start], last = turns[end];
-    preview.replaceChildren(make("div", "timeline-title", first.text));
+    const first = turns[start] || {}, last = turns[end] || {};
+    const missing = [];
+    for (let i = start; i <= end; i += 128) {
+      const stop = Math.min(i + 128, end + 1);
+      for (let j = i; j < stop; j++) if (!turns[j]) { missing.push([i, stop - i]); break; }
+    }
+    if (missing.length) {
+      const saved = turns;
+      previewTimer = setTimeout(async () => {
+        for (const [i, count] of missing) {
+          const result = await summaries(i, count);
+          if (anchor !== button || turns !== saved || !result?.turns.length) return;
+          for (const item of result.turns) {
+            turns[item.n] ||= { text: item.text || "Attached image", at: item.at * 1000 };
+          }
+          if (result.turns.length !== count) return;
+        }
+        show(button, start, end);
+      }, 70);
+    }
+    preview.replaceChildren(make("div", "timeline-title", first.text || "…"));
     const meta = make("div", "timeline-meta");
     if (start === end) {
       meta.append(make("span", "", `${start + 1} of ${turns.length}`), make("span", "", date(first)));
@@ -73,7 +95,7 @@ function conversationTimeline(log, beforeJump) {
       meta.textContent = `${range}${end - start + 1} turns · ${start + 1}–${end + 1} of ${turns.length}`;
     }
     preview.append(meta);
-    if (start !== end) {
+    if (start !== end && !missing.length) {
       const list = make("div", "timeline-list");
       for (let i = start; i <= end; i++) {
         const row = make("button", "timeline-row");
@@ -94,8 +116,8 @@ function conversationTimeline(log, beforeJump) {
     button.type = "button";
     button.dataset.start = start;
     button.dataset.end = end;
-    button.setAttribute("aria-label", start === end ? `Turn ${start + 1}: ${turns[start].text}`
-      : `Turns ${start + 1}–${end + 1}: ${turns[start].text}`);
+    button.setAttribute("aria-label", start === end ? `Turn ${start + 1}: ${turns[start]?.text || ""}`
+      : `Turns ${start + 1}–${end + 1}: ${turns[start]?.text || ""}`);
     button.setAttribute("aria-controls", preview.id);
     button.setAttribute("aria-expanded", "false");
     button.addEventListener("mouseenter", () => show(button, start, end));
@@ -106,16 +128,18 @@ function conversationTimeline(log, beforeJump) {
   // When every turn cannot have a dot, the earliest fold into bars of equal size, counted from the first turn so
   // that a new turn rarely moves them. The latest turns keep their own dots: they are where a reader goes most.
   function layout(count, room) {
-    if (count * DOT <= room) return { size: 1, bars: 0 };
-    for (let size = 2; size < count; size++) {
-      for (let bars = 1; bars * size <= count - 2; bars++) {
-        if ((count - bars * size) * DOT + bars * BAR <= room) return { size, bars };
-      }
+    if (count * 8 <= room) return { size: 1, bars: 0, pitch: Math.min(DOT, Math.floor(room / count)) };
+    room = Math.max(BAR + 2 * DOT, room);
+    // Bound the work by the viewport, not by the length of a many-thousand-turn journal.
+    for (let bars = Math.floor((room - 2 * DOT) / BAR); bars > 0; bars--) {
+      const size = Math.floor((count - 2) / bars);
+      if (size >= 2 && (count - bars * size) * DOT + bars * BAR <= room) return { size, bars };
     }
     return { size: 1, bars: 0 };
   }
   function draw(plan) {
     hide();
+    marks.style.setProperty("--pitch", `${plan.pitch || DOT}px`);
     marks.replaceChildren();
     // There are no model-generated topics in Freehand. Consecutive runs of turns keep long chats navigable instead.
     for (let b = 0; b < plan.bars; b++) marks.append(marker(b * plan.size, (b + 1) * plan.size - 1));
@@ -127,12 +151,21 @@ function conversationTimeline(log, beforeJump) {
     if (dirty) {
       dirty = false;
       const nodes = [...log.querySelectorAll(":scope > .you:not(.queued)")];
-      changed = nodes.length !== turns.length || nodes.some((node, i) => node !== turns[i]?.node);
-      if (changed) {
-        turns = nodes.map((node) => ({ node,
-          text: node.querySelector(".text")?.textContent.trim().replace(/\s+/g, " ").slice(0, 240) || "Attached image",
-          at: Number(node.dataset.at) || 0 }));
-      }
+      const reset = generation !== log.timelinePage;
+      generation = log.timelinePage;
+      if (reset) { turns = []; hide(); }
+      const previous = turns.length;
+      for (const turn of mounted) turn.node = null;
+      mounted = nodes.map((node, i) => {
+        const n = Number(node.dataset.n ?? i);
+        const turn = { node, n, text: node.querySelector(".text")?.textContent.trim().replace(/\s+/g, " ")
+          .slice(0, 150) || "Attached image", at: Number(node.dataset.at) || 0 };
+        turns[n] = turn;
+        return turn;
+      });
+      if (!mounted.length) turns = [];
+      else turns.length = Math.max(turns.length, generation?.total || 0);
+      changed = reset || previous !== turns.length;
     }
     // One turn is all in sight already: a lone mark beside it would be a stray dot, not navigation.
     rail.hidden = turns.length < 2;
@@ -141,21 +174,24 @@ function conversationTimeline(log, beforeJump) {
     rail.style.top = `${log.offsetTop + 8}px`;
     rail.style.height = `${Math.max(0, bounds.height - 16)}px`;
     // Binary search avoids measuring every message on each scroll or streamed chunk.
-    let low = 0, high = turns.length;
+    let low = 0, high = mounted.length;
     while (low < high) {
       const mid = (low + high) >>> 1;
-      if (turns[mid].node.getBoundingClientRect().top <= bounds.top + 64) low = mid + 1;
+      if (mounted[mid].node.getBoundingClientRect().top <= bounds.top + 64) low = mid + 1;
       else high = mid;
     }
-    active = log.scrollHeight - log.clientHeight - log.scrollTop < 2 ? turns.length - 1 : Math.max(0, low - 1);
-    const plan = layout(turns.length, Math.min(REACH, bounds.height - 24));
-    const nextShape = `${turns.length}:${plan.size}:${plan.bars}`;
+    const bottom = log.scrollHeight - log.clientHeight - log.scrollTop < 2;
+    active = bottom ? turns.length - 1 : mounted[Math.max(0, low - 1)].n;
+    const plan = layout(turns.length, Math.floor(bounds.height * .8) - 6);
+    const nextShape = `${turns.length}:${plan.size}:${plan.bars}:${plan.pitch}`;
     // A resize may refold the marks, but not under a pointer or focus that is using them.
     if (changed || (nextShape !== shape && !engaged())) {
       shape = nextShape;
       draw(plan);
     }
+    const running = Boolean(log.querySelector(".turn.live, .working"));
     for (const button of marks.children) {
+      button.classList.toggle("running", Number(button.dataset.end) === turns.length - 1 && running);
       const current = active >= Number(button.dataset.start) && active <= Number(button.dataset.end);
       if (current) button.setAttribute("aria-current", "step"); else button.removeAttribute("aria-current");
       button.tabIndex = current ? 0 : -1;

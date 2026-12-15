@@ -2208,9 +2208,11 @@ function earlierButton(page) {
   // The first slice of a very long turn may start after its question. Keep rewind within reach until
   // the page containing the real question arrives, without counting it twice in the input history.
   const question = page.asked ? userNode(page.asked) : null;
+  button.question = question;
   log.prepend(button);
   if (question) button.before(question);
   button.loadPage = async () => {
+    if (log.timelinePage?.range?.earlier === button) leaveHistoryWindow();
     const load = sessionLoad;
     button.disabled = true;
     try {
@@ -2218,7 +2220,7 @@ function earlierButton(page) {
       if (load !== sessionLoad || !button.isConnected) return;
       const anchor = button.nextElementSibling;
       const top = anchor?.getBoundingClientRect().top;
-      const older = earlierNodes(data);
+      const older = earlierNodes(data, !log.querySelector(":scope > .later"));
       question?.remove();
       button.replaceWith(...older.children);
       view.stuck = false;
@@ -2234,7 +2236,7 @@ function earlierButton(page) {
 
 // Replay this slice synchronously off-screen. Never rebuild the live tail: it owns streams, selections,
 // open disclosures and in-flight output requests.
-function earlierNodes(page) {
+function earlierNodes(page, remember = true) {
   const live = view, current = log;
   try {
     log = el("div");
@@ -2247,8 +2249,10 @@ function earlierNodes(page) {
     foldTurn();
     log.querySelectorAll(".again").forEach((b) => b.remove());
     earlierButton(page);
-    live.sent.unshift(...view.sent);
-    for (const key of view.userMessages) live.userMessages.add(key);
+    if (remember) {
+      live.sent.unshift(...view.sent);
+      for (const key of view.userMessages) live.userMessages.add(key);
+    }
     return log;
   } finally { view = live; log = current; }
 }
@@ -2267,6 +2271,7 @@ function drawHistory(history, busy = false, page = {}) {
   view.asked = page.asked || null;
   view.clock = 0;
   setWorking(false);
+  log.timelinePage = { total: page.total };
   log.replaceChildren();
   if (!history.length) { log.append(welcome()); toBottom(); return; }
   const last = history[history.length - 1];
@@ -3819,6 +3824,7 @@ function clearSession(loading = false) {
   setWorking(false);
   closeDrawer();
   if (location.hash) history.pushState(null, "", location.pathname);
+  log.timelinePage = null;
   log.replaceChildren(welcome());
   toBottom();
   setState(null);
@@ -6415,6 +6421,8 @@ for (const kind of ["mouseenter", "focus"]) {
 $("model").addEventListener("click", () => pickModelAndEffort());
 $("drawer-close").addEventListener("click", closeDrawer);
 $("latest").addEventListener("click", () => {
+  if (log.timelinePage) log.timelinePage.cancelled = true;
+  if (log.timelinePage?.range) { leaveHistoryWindow(); toBottom(); return; }
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) { toBottom(); return; }
   view.stuck = true;                                  // what streams in meanwhile keeps to the bottom
   view.unseenContent = false;
@@ -6458,13 +6466,89 @@ for (const node of [log, $("drawer-body")]) {
   node.addEventListener("click", fileClick);
   node.addEventListener("contextmenu", fileClick);
 }
+// A single temporary range sits above the live messages. Replacing it never detaches the live tail.
+function leaveHistoryWindow() {
+  const range = log.timelinePage?.range;
+  if (!range) return;
+  const { earlier, gap } = range;
+  while (gap.previousElementSibling) gap.previousElementSibling.remove();
+  if (earlier.question) earlier.question.after(earlier);
+  else gap.before(earlier);
+  gap.remove();
+  log.timelinePage.range = null;
+}
+
+function firstQuestion() { return log.querySelector(":scope > .you[data-n]"); }
+
+async function jumpToTurn(n, chosen) {
+  const page = log.timelinePage, load = sessionLoad;
+  if (!page || !view.session) return;
+  page.cancelled = false;
+  const current = () => chosen() && load === sessionLoad && page === log.timelinePage && !page.cancelled;
+  const previous = page.range;
+  const until = previous?.until ?? Number(firstQuestion()?.dataset.n);
+  if (!(n < until)) return;
+  const route = at(`history?around=${n}&until=${until}`);
+  const data = await api(route);
+  if (!current()) return;
+  if (previous !== page.range || (!previous && until !== Number(firstQuestion()?.dataset.n))) return;
+  leaveHistoryWindow();
+  const earlier = log.querySelector(":scope > .earlier");
+  if (!earlier) return;
+  const range = earlierNodes(data, false);
+  const gap = el("button", "link later", "Load later messages");
+  gap.type = "button";
+  page.range = { gap, earlier, until };
+  let after = data.after;
+  const joined = () => {
+    if (after) return;
+    if (!earlier.question) {
+      gap.remove();
+      page.range = null;
+    } else {
+      // The last turn is itself sliced. Its original cursor may include already visible previous turns.
+      // Restore the real boundary before allowing another backward load or a full-history Find.
+      gap.hidden = true;
+      earlier.question.after(earlier);
+    }
+  };
+  gap.loadPage = async () => {
+    if (gap.disabled || !after) return;
+    gap.disabled = true;
+    try {
+      const next = await api(`${route}&after=${encodeURIComponent(after)}`);
+      if (!gap.isConnected || load !== sessionLoad) return;
+      const oldTop = log.scrollTop;
+      gap.before(...earlierNodes(next, false).children);
+      after = next.after;
+      joined();
+      log.scrollTop = lastScrollTop = oldTop;
+      view.stuck = false;
+      syncLatest();
+    } finally { gap.disabled = false; }
+  };
+  gap.addEventListener("click", guard(gap.loadPage));
+  (earlier.question || earlier).before(...range.children, gap);
+  earlier.remove();
+  joined();
+  return log.querySelector(`:scope > .you[data-n="${n}"]`);
+}
+
 log.addEventListener("scroll", () => {
-  const up = log.scrollTop < lastScrollTop && log.scrollTop < 100;
+  const jumped = log.timelineTop === log.scrollTop;
+  log.timelineTop = null;
+  const up = !jumped && log.scrollTop < lastScrollTop && log.scrollTop < 100;
+  const down = log.scrollTop > lastScrollTop;
   followScroll();
-  if (up) log.querySelector(":scope > .earlier")?.click();
+  if (up) log.querySelector(":scope > .earlier:first-child, :scope > .you:first-child + .earlier")?.click();
+  if (down && !jumped && !view.stuck) {
+    const gap = log.querySelector(":scope > .later:not([hidden])");
+    if (gap && gap.getBoundingClientRect().top < log.getBoundingClientRect().bottom + 80) gap.click();
+  }
 });
 initPanelResize();
-conversationTimeline(log, () => { view.stuck = false; syncLatest(); });
+conversationTimeline(log, () => { view.stuck = false; syncLatest(); }, guard(jumpToTurn),
+  guard((start, count) => api(at(`timeline?start=${start}&count=${count}`))));
 for (const node of [log, $("drawer-body")]) node.addEventListener("click", (event) => {
   const button = event.target.closest("[data-copy], [data-wrap]");
   if (!button) return;
@@ -6629,6 +6713,7 @@ const finder = { ranges: [], at: -1 };
 // Only an explicit desktop Find needs the unloaded pages. Yield between batches, and never let results
 // from an earlier query or session change the selection.
 async function findEarlier(q, generation, load) {
+  if (load === sessionLoad && finder.generation === generation) leaveHistoryWindow();
   const current = () => load === sessionLoad && finder.generation === generation && !$("findbar").hidden;
   while (current()) {
     const earlier = log.querySelector(":scope > .earlier");
@@ -6666,7 +6751,7 @@ function findMatches(complete = false) {
   }
   finder.at = finder.ranges.length ? Math.min(Math.max(finder.at, 0), finder.ranges.length - 1) : -1;
   showMatch();
-  if (q && !complete && log.querySelector(".earlier, .step[data-detail]")) {
+  if (q && !complete && log.querySelector(".earlier, .later, .step[data-detail]")) {
     $("findcount").textContent = "Searching…";
     const load = sessionLoad, generation = finder.generation;
     finder.timer = setTimeout(() => findEarlier(q, generation, load).catch((err) => {

@@ -97,7 +97,7 @@ def test_long_chat_groups_preview_list_keyboard_and_mobile(page):
     assert marks[:len(bars)] == bars and bars[0][1] == 0
     assert [m[1] for m in marks[len(bars):]] == list(range(len(bars) * size, 143))
     assert len(marks) - len(bars) >= 2
-    assert page.eval("document.querySelector('.timeline-marks').getBoundingClientRect().height") <= 180
+    assert page.eval("document.querySelector('.timeline-marks').getBoundingClientRect().height <= log.clientHeight*.8")
     hover(page, '.timeline-mark[data-start="0"]')
     page.wait_for(f"document.querySelectorAll('.timeline-row').length === {size}")
     assert f"{size} turns" in page.eval("document.querySelector('.timeline-meta').textContent")
@@ -205,3 +205,84 @@ def test_find_reveals_matches_inside_both_scroll_areas(page):
       const outer = log.getBoundingClientRect();
       return [output, work, outer].every(b => r.top >= b.top && r.bottom <= b.bottom);
     })()""")
+
+
+def paged_chat(page, tmp_path, count, long_tail=False):
+    from freehand import session
+    d = session.create(tmp_path, interactive=True, web=True)
+    (d / 'messages.json').write_text('[{"time":1}]')
+    (d / 'log').mkdir(exist_ok=True)
+    with (d / 'log/journal.jsonl').open('w') as f:
+        for ev in history(count):
+            ev['kind'] = ev.pop('type')
+            ev['ts'] = ev.pop('at')
+            f.write(json.dumps(ev) + '\n')
+        if long_tail:
+            for _ in range(165):
+                f.write(json.dumps({'kind': 'assistant', 'text': 'long answer'}) + '\n')
+    page.eval(f"openSession('{d.name}').then(() => true)")
+    page.wait_for(f"document.querySelector('.timeline-mark:last-child')?.dataset.end === '{count - 1}'")
+    return d
+
+
+def test_timeline_all_turns_hover_jump_page_and_keep_stream(page, tmp_path):
+    page.set_viewport(1280, 900)
+    paged_chat(page, tmp_path, 50)
+    assert page.eval("document.querySelectorAll('.timeline-mark').length") == 50
+    assert page.eval("log.querySelectorAll('.you').length") == 3
+    page.eval("window.tail = log.querySelector('.you'); show({type:'text', delta:'Live'}); window.streamNode=view.text;"
+              "performance.clearResourceTimings(); true")
+    hover(page, '.timeline-mark[data-start="9"]')
+    page.wait_for("document.querySelector('.timeline-title').textContent.includes('问题 10')", timeout=4)
+    assert '10 of 50' in page.eval("document.querySelector('.timeline-meta').textContent")
+    assert page.eval("log.querySelectorAll('.you').length") == 3
+    page.eval("document.querySelector('.timeline-mark[data-start=\"9\"]').click()")
+    page.wait_for("document.querySelector('.timeline-mark[aria-current]')?.dataset.start === '9'", timeout=4)
+    page.eval("new Promise(done => setTimeout(() => done(true), 200))")
+    assert page.eval("performance.getEntriesByType('resource').filter(r => r.name.includes('/history?')).length") == 1
+    assert page.eval("log.querySelectorAll('.you').length") == 6
+    assert page.eval("streamNode === view.text && tail.isConnected && !view.stuck")
+    page.eval("log.querySelector('.later').click()")
+    page.wait_for("log.querySelectorAll('.you').length === 9", timeout=4)
+    page.eval("log.querySelector('.earlier').click()")
+    page.wait_for("log.querySelectorAll('.you').length === 12", timeout=4)
+    assert page.eval("[...log.querySelectorAll('.you')].map(n=>+n.dataset.n)") == [*range(6, 15), 47, 48, 49]
+    page.eval("document.querySelector('.timeline-mark[data-start=\"22\"]').click()")
+    page.wait_for("log.querySelector('.you').dataset.n === '22'", timeout=4)
+    page.eval("$('latest').click()")
+    page.wait_for("log.querySelectorAll('.you').length === 3 && view.stuck", timeout=4)
+    assert page.eval("streamNode === view.text && tail.isConnected && Boolean(log.querySelector('.earlier'))")
+
+
+def test_jump_group_and_keep_one_real_question_for_oversized_tail(page, tmp_path):
+    paged_chat(page, tmp_path, 500, long_tail=True)
+    hover(page, '.timeline-mark.group')
+    page.wait_for("document.querySelectorAll('.timeline-row').length >= 2", timeout=4)
+    page.eval("document.querySelectorAll('.timeline-row')[1].click()")
+    page.wait_for("log.querySelector('.you').dataset.n === '1'", timeout=4)
+    page.eval("document.querySelector('.timeline-mark[data-start=\"498\"]').click()")
+    page.wait_for("log.querySelector('.you').dataset.n === '498'", timeout=4)
+    assert page.eval("[...log.querySelectorAll('.you')].map(n=>+n.dataset.n)") == [498, 499]
+    page.eval("log.querySelector('.earlier').click()")
+    page.wait_for("log.querySelector('.you').dataset.n === '495'", timeout=4)
+    assert page.eval("log.querySelectorAll('.you[data-n=\"499\"]').length") == 1
+
+
+def test_older_result_cannot_replace_new_session_or_newer_jump(page, tmp_path):
+    paged_chat(page, tmp_path, 25)
+    page.eval("""window.actualRequest=api; window.blocked=null;
+      api=(url, ...args) => url.includes('history?around=1&') ? new Promise(resolve=>{
+        window.blocked=()=>resolve(actualRequest(url, ...args));
+      }) : actualRequest(url,...args);
+      document.querySelector('.timeline-mark[data-start="1"]').click()""")
+    page.wait_for("!!window.blocked")
+    page.eval("document.querySelector('.timeline-mark[data-start=\"6\"]').click()")
+    page.wait_for("log.querySelector('.you').dataset.n === '6'")
+    page.eval("blocked(); new Promise(r=>setTimeout(()=>r(true),200))")
+    assert page.eval("log.querySelector('.you').dataset.n") == '6'
+    page.eval("window.blocked=null; document.querySelector('.timeline-mark[data-start=\"1\"]').click()")
+    page.wait_for("!!window.blocked")
+    draw(page, history(3))
+    page.eval("blocked(); new Promise(r=>setTimeout(()=>r(true),200))")
+    assert page.eval("log.querySelectorAll('.you').length") == 3
+    assert page.eval("document.querySelectorAll('.timeline-mark').length") == 3
