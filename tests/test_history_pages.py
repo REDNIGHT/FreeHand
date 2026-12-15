@@ -1,0 +1,161 @@
+"""Paged session replay, including a real browser against an isolated journal."""
+import json
+from pathlib import Path
+
+import pytest
+
+from freehand import control, export, server, session
+from test_server import Client
+from test_web_e2e import CDPPage
+
+
+def record(d, kind, **fields):
+    with (d / "log" / "journal.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"kind": kind, **fields}) + "\n")
+
+
+def history(tmp_path):
+    d = session.create(tmp_path, interactive=True, web=True)
+    session.set_title(d, "Long session")
+    (d / "messages.json").write_text('[{"time":1}]')
+    outputs = d / "log" / "outputs"
+    outputs.mkdir(parents=True, exist_ok=True)
+    path = outputs / "t001_c1.txt"
+    command = "echo first\necho second"
+    path.write_bytes(f"$ {command}\n".encode() + b"a" * (control.OUTPUT_BYTES - 1) + "中文".encode())
+    for n in range(8):
+        record(d, "user", text=f"Question {n}", ts=1000 + n)
+        record(d, "tool_call", tool="bash", args=json.dumps({"command": command, "description": "Run checks"}))
+        record(d, "tool_result", tool="bash", output=str(path), exit_code=0, ts=1000 + n)
+        record(d, "assistant", text=(f"Answer {n}\n\n" * 20), ts=1000 + n)
+    return d, path
+
+
+def test_recent_history_reads_no_outputs_and_bounds_each_expansion(tmp_path, isolated_home, monkeypatch):
+    d, path = history(tmp_path)
+    with path.open("ab") as f:
+        f.truncate(327 * 1024 * 1024)  # sparse: a full read is unnecessary even for the first expansion
+    reads = []
+    original = Path.open
+
+    def track(self, *args, **kwargs):
+        f = original(self, *args, **kwargs)
+        if self == path.resolve():
+            read = f.read
+
+            def bounded(n=-1):
+                assert 0 <= n <= control.OUTPUT_BYTES + 1
+                reads.append(n)
+                return read(n)
+
+            f.read = bounded
+        return f
+
+    monkeypatch.setattr(Path, "open", track)
+    page = control.history_page(d)
+    assert not reads and [e["n"] for e in page["history"] if "n" in e] == [5, 6, 7]
+    assert "echo first" not in str(page) and str(path) not in str(page)
+    key = page["history"][1]["detail"]
+    part = control.tool_detail(d, key, 0)
+    assert reads and part["next"] == control.OUTPUT_BYTES - 1
+    assert control.tool_detail(d, key, part["next"])["output"].startswith("中文")
+    path.unlink()
+    assert "missing" in control.tool_detail(d, key, 0)["error"]
+    with pytest.raises(control.ControlError):
+        control.tool_detail(d, "../anything", 0)
+
+
+def test_paging_rewind_cache_and_long_turn(tmp_path, isolated_home):
+    d, _ = history(tmp_path)
+    first = control.history_page(d)
+    index = control.history_index(d)
+    assert control.history_index(d) is index
+    record(d, "user", text="queued", queued=True)
+    assert control.history_index(d) is not index
+    older = control.history_page(d, first["before"])
+    assert [e["n"] for e in older["history"] if "n" in e] == [2, 3, 4]
+    record(d, "rewind", users=2)
+    record(d, "user", text="replacement")
+    for i in range(190):
+        record(d, "assistant", text=str(i))
+    with pytest.raises(control.ControlError):
+        control.history_page(d, first["before"])
+    with pytest.raises(control.ControlError):
+        control.tool_detail(d, first["history"][1]["detail"], 0)
+    page = control.history_page(d)
+    assert page["asked"]["text"] == "replacement" and len(page["history"]) == control.PAGE_EVENTS
+    events = page["history"]
+    while page["before"]:
+        page = control.history_page(d, page["before"])
+        events = page["history"] + events
+    assert [e["text"] for e in events if e["type"] == "assistant"][-190:] == list(map(str, range(190)))
+    assert [e["n"] for e in events if "n" in e] == [0, 1, 2]
+    assert len(list(export.timeline(d))) == len(events)
+
+
+def test_browser_prepend_keeps_anchor_live_tail_and_lazy_output(tmp_path, isolated_home, chrome_binary):
+    d, _ = history(tmp_path)
+    client = Client(tmp_path)
+    page = CDPPage(chrome_binary)
+    try:
+        page.navigate(server.address(client.httpd, client.hub) + "#" + d.name)
+        page.wait_for("log.querySelectorAll('.you').length === 3 && Boolean(view.stream)")
+        assert page.eval("log.querySelector('.you').dataset.n") == "5"
+        assert not page.eval("performance.getEntriesByType('resource').some(r => r.name.includes('tool-output'))")
+        page.eval("log.querySelector('.turn').open = true; log.querySelector('.step').open = true")
+        page.wait_for("log.querySelector('.tool-output').textContent.startsWith('aaa')")
+        page.eval("log.querySelector('.tool-output + button').click()")
+        page.wait_for("log.querySelector('.tool-output').textContent.endsWith('中文')")
+        page.eval("""window.anchor = log.querySelector('.you'); window.tail = log.lastElementChild;
+            show({type:'text', delta:'In progress'}); window.live = view.text;
+            log.scrollTop = 0; window.was = anchor.getBoundingClientRect().top; true""")
+        page.wait_for("log.querySelectorAll('.you').length === 6", timeout=4)
+        assert page.eval("Math.abs(anchor.getBoundingClientRect().top - was)") < 3
+        assert page.eval("view.text === live && tail.isConnected && log.querySelector('.step[open]') !== null")
+        assert not page.exceptions
+    finally:
+        page.close()
+        client.close()
+
+
+def test_oversized_turn_keeps_one_rewind_target(tmp_path, isolated_home, chrome_binary):
+    d, _ = history(tmp_path)
+    record(d, "user", text="Very long turn")
+    for i in range(165):
+        record(d, "assistant", text=f"Long step {i}")
+    client = Client(tmp_path)
+    page = CDPPage(chrome_binary)
+    try:
+        page.navigate(server.address(client.httpd, client.hub) + "#" + d.name)
+        target = "log.querySelectorAll('.you[data-n=\"8\"] .back').length === 1"
+        page.wait_for(target)
+        for count in (160, 165):
+            page.eval("log.querySelector('.earlier').click()")
+            page.wait_for(f"log.querySelectorAll('.say').length >= {count}")
+            assert page.eval(target)
+        assert page.eval("view.sent.filter(s => s === 'Very long turn').length") == 1
+        assert not page.exceptions
+    finally:
+        page.close()
+        client.close()
+
+
+def test_desktop_find_in_unloaded_history_and_tool_tail(tmp_path, isolated_home, chrome_binary):
+    d, path = history(tmp_path)
+    with path.open("ab") as f:
+        f.write(b"x" * 70000 + b"unique-tail")
+    client = Client(tmp_path)
+    page = CDPPage(chrome_binary)
+    try:
+        page.navigate(server.address(client.httpd, client.hub) + "#" + d.name)
+        page.wait_for("log.querySelectorAll('.you').length === 3")
+        page.eval("openFind(); $('findtext').value='Question 0'; findMatches()")
+        page.wait_for("$('findcount').textContent === '1 of 1'", timeout=5)
+        assert page.eval("log.querySelectorAll('.you').length") == 8
+        page.eval("$('findtext').value='unique-tail'; findMatches()")
+        page.wait_for("$('findcount').textContent === '1 of 8'", timeout=5)
+        assert page.eval("log.querySelector('.step[open] .tool-output').textContent.endsWith('unique-tail')")
+        assert not page.exceptions
+    finally:
+        page.close()
+        client.close()

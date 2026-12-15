@@ -84,7 +84,7 @@ const activityGlyph = () => {
 };
 const desktop = window.freehandDesktop || null;
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
-const view = {
+let view = {
   cwd: undefined, overview: null, session: null, state: null, stream: null, text: null, tool: null,
   group: null, working: null, pendingRender: false, paced: new Set(), waiting: [], images: [], turnStart: 0,
   label: "", workDescription: "", filter: "",
@@ -706,7 +706,7 @@ function confirmDialog(title, text, action, { danger = false, extra = null } = {
 }
 
 // ---- the conversation ---------------------------------------------------------------------------------------------
-const log = $("log");
+let log = $("log");
 // Following the newest lines until the person scrolls up, by any amount; back at the bottom, following again.
 const fromBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight;
 const nearBottom = () => view.stuck !== false;
@@ -719,6 +719,7 @@ const syncLatest = () => {
 };
 let lastScrollTop = 0;                                // where the page last put it, or the person did
 const toBottom = () => {
+  if (view.replaying) return;
   view.stuck = true;
   view.unseenContent = false;
   log.scrollTop = log.scrollHeight;
@@ -740,7 +741,7 @@ function add(node, where) {
   const line = parent === log ? view.working || (log.lastElementChild?.matches(".turn.live") ? log.lastElementChild
     : null) : null;
   if (line && line !== node) log.insertBefore(node, line); else parent.appendChild(node);
-  if (stick) toBottom(); else syncLatest();
+  if (!view.replaying) { if (stick) toBottom(); else syncLatest(); }
   return node;
 }
 
@@ -928,7 +929,55 @@ function endTool(tool, data) {
   tool.box.classList.toggle("failed", data.ok === false && !stopped);
   tool.status.textContent = data.status || "";
   tool.output.textContent = data.output || (data.done === false ? "" : "(no output)");
-  tool.box.open = data.ok === false;
+  tool.box.open = !data.detail && data.ok === false;
+  if (data.detail) lazyOutput(tool, data.detail);
+}
+
+function lazyOutput({ box, output }, key) {
+  const url = at(`tool-output?key=${encodeURIComponent(key)}`);
+  const more = el("button", "link", "Load more output");
+  more.type = "button";
+  more.hidden = true;
+  output.after(more);
+  output.textContent = "";
+  let offset = 0;
+  box.dataset.detail = key;
+  function display(data) {
+    if (!offset) {
+      const source = box.querySelector(".raw-command") || box.querySelector(".cmd");
+      source.textContent = data.command;
+      output.textContent = "";
+    }
+    output.append(data.error || data.output || "(no output)");
+    offset = data.next;
+    more.hidden = !offset;
+  }
+  box.preview = (data) => {
+    if (!box.dataset.detail) return;
+    display(data);
+    delete box.dataset.detail;
+    if (offset) { offset = 0; more.textContent = "Read from start"; }
+  };
+  async function read() {
+    delete box.dataset.detail;
+    more.disabled = true;
+    more.textContent = "Load more output";
+    if (!offset) output.textContent = "Loading output…";
+    try {
+      const data = await api(`${url}&offset=${offset}`);
+      if (box.isConnected) display(data);
+    } catch (err) {
+      if (!offset) output.textContent = err.message;
+      else toast(err.message);
+      more.hidden = false;
+    } finally { more.disabled = false; }
+  }
+  more.addEventListener("click", read);
+  box.addEventListener("toggle", function expand() {
+    if (!box.open) return;
+    box.removeEventListener("toggle", expand);
+    if (box.dataset.detail) read();
+  });
 }
 
 // A turn that is over keeps its answer in sight. Its commands and context edits fold into one line above the
@@ -1933,7 +1982,7 @@ function showEvent(ev) {
     case "external": {                                // another Freehand process works on this session
       if (view.replaying) break;
       const top = log.scrollTop, stick = nearBottom();
-      drawHistory(ev.history, atWork(ev.state));
+      drawHistory(ev.history, atWork(ev.state), ev);
       setState(ev.state);
       if (!stick) { view.stuck = false; log.scrollTop = top; syncLatest(); }   // where the person was reading
       // "send it once that turn is done": it is done, and the note would stay to say otherwise
@@ -1990,7 +2039,7 @@ function showEvent(ev) {
           return false;
         });
       }
-      syncOutbox();
+      if (!view.replaying) syncOutbox();
       settle(foldTurn);
       view.workDescription = "";
       const text = good ? "" : ev.summary || ENDINGS[ev.status] || "The turn failed.";
@@ -2067,7 +2116,59 @@ function withLinks(node, text) {
   return node;
 }
 
-function drawHistory(history, busy = false) {
+function earlierButton(page) {
+  if (!page.before) return;
+  const button = el("button", "link earlier", "Load earlier messages");
+  button.type = "button";
+  // The first slice of a very long turn may start after its question. Keep rewind within reach until
+  // the page containing the real question arrives, without counting it twice in the input history.
+  const question = page.asked ? userNode(page.asked) : null;
+  log.prepend(button);
+  if (question) button.before(question);
+  button.loadPage = async () => {
+    const load = sessionLoad;
+    button.disabled = true;
+    try {
+      const data = await api(at(`history?before=${encodeURIComponent(page.before)}`));
+      if (load !== sessionLoad || !button.isConnected) return;
+      const anchor = button.nextElementSibling;
+      const top = anchor?.getBoundingClientRect().top;
+      const older = earlierNodes(data);
+      question?.remove();
+      button.replaceWith(...older.children);
+      view.stuck = false;
+      if (anchor) log.scrollTop += anchor.getBoundingClientRect().top - top;
+      lastScrollTop = log.scrollTop;
+      syncLatest();
+    } catch (err) {
+      if (load === sessionLoad && button.isConnected) toast(err.message);
+    } finally { button.disabled = false; }
+  };
+  button.addEventListener("click", button.loadPage);
+}
+
+// Replay this slice synchronously off-screen. Never rebuild the live tail: it owns streams, selections,
+// open disclosures and in-flight output requests.
+function earlierNodes(page) {
+  const live = view, current = log;
+  try {
+    log = el("div");
+    view = { ...live, replaying: true, text: null, tool: null, group: null, working: null, editing: null,
+      retry: null, state: null, clock: 0, asked: null, waiting: [], sent: [], sentPics: null, callNodes: new Set(),
+      userMessages: new Set(), paced: new Set() };
+    for (const event of page.history) show(event);
+    closeBlocks();
+    endGroup();
+    foldTurn();
+    log.querySelectorAll(".again").forEach((b) => b.remove());
+    earlierButton(page);
+    live.sent.unshift(...view.sent);
+    for (const key of view.userMessages) live.userMessages.add(key);
+    return log;
+  } finally { view = live; log = current; }
+}
+
+function drawHistory(history, busy = false, page = {}) {
   clearTimeout(view.retryTimer);
   view.retry = null;
   view.callNodes = new Set();
@@ -2078,7 +2179,7 @@ function drawHistory(history, busy = false) {
   syncOutbox();
   view.userMessages = new Set();
   view.sent = [];
-  view.asked = null;
+  view.asked = page.asked || null;
   view.clock = 0;
   setWorking(false);
   log.replaceChildren();
@@ -2086,11 +2187,13 @@ function drawHistory(history, busy = false) {
   const last = history[history.length - 1];
   const running = busy && last.type === "tool" && !last.done;     // opened mid-turn: this command is still going
   view.replaying = true;
-  for (const ev of running ? history.slice(0, -1) : history) show(ev);
-  closeBlocks();
-  if (running) view.tool = addTool(last.name, last.args);
-  if (!busy) { endGroup(); foldTurn(); }
-  view.replaying = false;
+  try {
+    for (const ev of running ? history.slice(0, -1) : history) show(ev);
+    closeBlocks();
+    if (running) view.tool = addTool(last.name, last.args);
+    if (!busy) { endGroup(); foldTurn(); }
+    earlierButton(page);
+  } finally { view.replaying = false; }
   if (busy) { ensureLive(); foldLive(); }             // opened while the model works
   if (busy) view.clock = Date.now();
   toBottom();
@@ -3647,7 +3750,7 @@ async function openSession(id, carry = false) {
   const current = () => load === sessionLoad;
   let data;
   try {
-    data = await api(`/api/sessions/${id}`);
+    data = await api(`/api/sessions/${id}?page=recent`);
   } catch (err) {
     if (!current()) return false;
     window.freehandSuggestions?.resume();
@@ -3677,7 +3780,7 @@ async function openSession(id, carry = false) {
   keep("freehand.lastSession", id);
   if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
   setState(null);
-  drawHistory(data.history, atWork(data.state));
+  drawHistory(data.history, atWork(data.state), data);
   setState(data.state);
   window.freehandSuggestions?.resume();
   // Focus the loaded conversation now, not after the stream handshake: the person may navigate while it connects.
@@ -5445,9 +5548,9 @@ const rewind = guard(async (n, text) => {
   notice("");
   const choice = await confirmRewind(id, n);
   if (!choice || !current()) return;
-  const done = await api(`/api/sessions/${id}/rewind`, { n, what: choice.what, force: choice.force });
+  const done = await api(`/api/sessions/${id}/rewind`, { n, what: choice.what, force: choice.force, page: "recent" });
   if (!current()) return;
-  if (done.conversation) drawHistory(done.history);
+  if (done.conversation) drawHistory(done.history, false, done);
   setState(done.state);
   if (done.text) restoreUserMessage(done.text);
   if (done.pictures && done.pictures.length) await attachStored(done.pictures);   // its images, back with it
@@ -5479,9 +5582,9 @@ const tryAgain = guard(async (n, text) => {
   if (view.state && atWork(view.state)) { toast("this waits until the model is done"); return; }
   const id = view.session, load = sessionLoad;
   const current = () => view.session === id && sessionLoad === load;
-  const done = await api(at("rewind"), { n, what: "conversation" });
+  const done = await api(at("rewind"), { n, what: "conversation", page: "recent" });
   if (!current()) return;
-  drawHistory(done.history);
+  drawHistory(done.history, false, done);
   setState(done.state);
   const pictures = done.pictures || [];
   view.sentPics = pictures.length ? pictures.map((name) => authURL(`/api/sessions/${view.session}/images/${name}`)) : null;
@@ -6268,7 +6371,11 @@ for (const node of [log, $("drawer-body")]) {
   node.addEventListener("click", fileClick);
   node.addEventListener("contextmenu", fileClick);
 }
-log.addEventListener("scroll", followScroll);
+log.addEventListener("scroll", () => {
+  const up = log.scrollTop < lastScrollTop && log.scrollTop < 100;
+  followScroll();
+  if (up) log.querySelector(":scope > .earlier")?.click();
+});
 initPanelResize();
 conversationTimeline(log, () => { view.stuck = false; syncLatest(); });
 for (const node of [log, $("drawer-body")]) node.addEventListener("click", (event) => {
@@ -6432,8 +6539,31 @@ document.addEventListener("keydown", (event) => {
 // The desktop app has no find of its own; the browser's does not open folded work. Matches are marked with the CSS
 // highlight API, so the page itself is not changed, and a match in folded work opens its fold.
 const finder = { ranges: [], at: -1 };
-function findMatches() {
+// Only an explicit desktop Find needs the unloaded pages. Yield between batches, and never let results
+// from an earlier query or session change the selection.
+async function findEarlier(q, generation, load) {
+  const current = () => load === sessionLoad && finder.generation === generation && !$("findbar").hidden;
+  while (current()) {
+    const earlier = log.querySelector(":scope > .earlier");
+    if (!earlier) break;
+    if (earlier.disabled) { await new Promise((resolve) => setTimeout(resolve, 50)); continue; }
+    await earlier.loadPage();
+    if (earlier.isConnected) break;
+  }
+  const tools = [...log.querySelectorAll(".step[data-detail]")];
+  for (let i = 0; current() && i < tools.length; i += 32) {
+    const batch = tools.slice(i, i + 32).filter((node) => node.dataset.detail);
+    const keys = batch.map((node) => node.dataset.detail);
+    const found = await api(at("find-tools"), { q, keys });
+    if (!current()) return;
+    batch.forEach((node, j) => { if (found[keys[j]]) node.preview(found[keys[j]]); });
+  }
+  if (current()) findMatches(true);
+}
+function findMatches(complete = false) {
   const q = $("findtext").value.toLowerCase();
+  clearTimeout(finder.timer);
+  finder.generation = (finder.generation || 0) + 1;
   finder.ranges = [];
   if (q) {
     const walk = document.createTreeWalker(log, NodeFilter.SHOW_TEXT);
@@ -6449,6 +6579,13 @@ function findMatches() {
   }
   finder.at = finder.ranges.length ? Math.min(Math.max(finder.at, 0), finder.ranges.length - 1) : -1;
   showMatch();
+  if (q && !complete && log.querySelector(".earlier, .step[data-detail]")) {
+    $("findcount").textContent = "Searching…";
+    const load = sessionLoad, generation = finder.generation;
+    finder.timer = setTimeout(() => findEarlier(q, generation, load).catch((err) => {
+      if (load === sessionLoad && generation === finder.generation) toast(err.message);
+    }), 250);
+  }
 }
 function showMatch() {
   const marks = window.CSS && CSS.highlights;

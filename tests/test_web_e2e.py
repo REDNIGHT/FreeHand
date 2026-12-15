@@ -576,7 +576,11 @@ def test_web_e2e_stress_session_scroll_ime_and_responsive_layout(tmp_path, isola
                 f.write(json.dumps({"ts": ts + i * 3 + 2, "kind": "turn_end"}) + "\n")
 
         chrome_page.navigate(f"{server.address(httpd, hub)}#{c.dir.name}")
-        chrome_page.wait_for("document.querySelectorAll('.say:not(.think)').length >= 25", timeout=15)
+        chrome_page.wait_for("document.querySelectorAll('.say:not(.think)').length === 3")
+        # Exercise the same full-size layout after paging back through the journal.
+        chrome_page.eval("(async () => { while (log.querySelector('.earlier')) "
+                         "await log.querySelector('.earlier').loadPage(); })()")
+        assert chrome_page.eval("document.querySelectorAll('.say:not(.think)').length") == 25
 
         # 1. Zero horizontal overflow across desktop, split-screen, and narrow viewports; narrow Settings scrolls.
         for w, h in ((1280, 860), (740, 700), (390, 844)):
