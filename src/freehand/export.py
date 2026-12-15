@@ -102,11 +102,12 @@ def timeline(d: Path, *, pictures: bool = False) -> Iterator[dict[str, Any]]:
     yield from out
 
 
-def _timeline(d: Path, pictures: bool = False) -> Iterator[dict[str, Any]]:
+def _timeline(d: Path, pictures: bool = False, *, source: Iterator[dict[str, Any]] | None = None,
+              image_start: int = 0) -> Iterator[dict[str, Any]]:
     pending: dict[str, Any] | None = None
     known = None
-    stored = iter(stored_images(d)) if pictures else iter(())
-    for ev in journal(d):
+    stored = iter(stored_images(d)[image_start:]) if pictures else iter(())
+    for ev in journal(d) if source is None else source:
         kind = ev.get("kind")
         if kind in ("user", "interrupt", "assistant", "rewind") and pending:   # a tool call that never got a result
             pending["stopped"] = kind == "interrupt"

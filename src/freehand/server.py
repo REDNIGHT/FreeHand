@@ -1253,10 +1253,10 @@ class Handler(BaseHTTPRequestHandler):
                                        "Uncheck ‘Revert file changes’ to undo the conversation only, "
                                        "or stop that conversation first.", code="folder_busy") from None
                 n = int(data.get("n", -1))
-                asked = [e for e in history_index(c.dir) if e["type"] == "user" and e.get("n") == n]
+                asked = history_index(c.dir).question(c.dir, n)
                 done = c.rewind(n, str(data.get("what")), force=data.get("force") is True)
                 # the message's images, for the input (or to send again): they stay in the session's folder
-                pictures = asked[0].get("pictures", []) if asked and done["conversation"] else []
+                pictures = asked.get("pictures", []) if done["conversation"] else []
                 page = history_page(c.dir) if data.get("page") == "recent" else {"history": history(c.dir)}
                 return {**done, "pictures": pictures, "state": c.state(), **page}
             if action == "flag":
