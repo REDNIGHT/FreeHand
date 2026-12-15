@@ -16,9 +16,12 @@ import shutil
 import threading
 import time
 import uuid
+from array import array
+from bisect import bisect_left
+from dataclasses import dataclass, field
 from collections import OrderedDict, deque
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, BinaryIO, Callable, Iterator
 
 from freehand import attachments, export, hooks, inputs, session, ui
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
@@ -92,9 +95,12 @@ def edit_event(data: dict[str, Any], you: bool) -> dict[str, Any]:
 def history(d: Path, *, lazy: bool = False) -> list[dict[str, Any]]:
     """The session so far as the events an interface shows, from its journal. "at" is when each happened, where the
     journal says: how long a turn took is read from it."""
+    return display_events(export.timeline(d, pictures=True), lazy, 0)
+
+
+def display_events(entries: Iterator[dict[str, Any]], lazy: bool, asked: int) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    asked = 0
-    for e in export.timeline(d, pictures=True):
+    for e in entries:
         k = e["kind"]
         if k == "user":
             entry = {"type": "user", "text": e["text"], "queued": bool(e.get("queued")), "images": e.get("images", 0),
@@ -152,95 +158,222 @@ HISTORY_CACHE_SESSIONS = 2
 OUTPUT_BYTES = 64 * 1024
 
 
-# Never cache file contents. Keep at most one generation per session and bypass oversized source logs.
+# Index journal positions, not the payloads. A segment ends at a turn boundary or a safe point within
+# a long turn. Never split a pending tool from its result or an assistant from its interrupt.
+INDEX_BYTES = 32 * 1024 * 1024  # per session, at most two sessions
+SEGMENT_LINES = 128
+
+
+@dataclass
+class HistoryIndex:
+    offsets: array = field(default_factory=lambda: array("Q"))
+    turns: array = field(default_factory=lambda: array("Q"))
+    segments: array = field(default_factory=lambda: array("Q"))
+    images: array = field(default_factory=lambda: array("Q"))
+    image_count: int = 0
+    pending: str | None = None
+    complete: bool = True
+    boundary: bytes = b""
+
+    def extend(self, f: BinaryIO, end: int) -> None:
+        pos = f.tell()
+        while pos < end:
+            offset = pos
+            line = f.readline(end - pos)
+            pos += len(line)
+            if not line:
+                self.complete = False
+                return
+            self.complete = line.endswith(b"\n")
+            try:
+                event = json.loads(line.decode())
+            except ValueError:
+                continue
+            kind = event.get("kind")
+            if kind == "rewind":
+                n = max(0, int(event.get("users") or 0))
+                if n < len(self.turns):
+                    cut = self.turns[n]
+                    del self.offsets[cut:]
+                    del self.turns[n:]
+                    segment = bisect_left(self.segments, cut)
+                    del self.segments[segment:]
+                    del self.images[segment:]
+                # Replay the boundary too: it closes an unanswered call before any subsequent result.
+                if self.segments:
+                    self.offsets.append(offset)
+                self.pending = None
+                continue
+            if kind == "model_call":  # token accounting has no display event
+                continue
+            at = len(self.offsets)
+            start = kind == "user" and not event.get("queued") and not event.get("context_only")
+            if start:
+                self.turns.append(at)
+            # Invisible records (including unmatched results) cannot separate a reply from its cut marker.
+            safe = kind in ("user", "assistant", "reasoning", "changes", "turn_end", "transcript_edit", "refusal")
+            if kind == "tool_call" and event.get("tool") in ("bash", "apply_patch", "view_image", "finish"):
+                safe = True
+            if start or not self.segments or (at - self.segments[-1] >= SEGMENT_LINES and not self.pending and safe):
+                self.segments.append(at)
+                self.images.append(self.image_count)
+            if kind == "user":
+                self.image_count += int(event.get("images") or 0)
+            if kind == "tool_call":
+                self.pending = None if event.get("tool") == "finish" else str(event.get("tool"))
+            elif kind in ("user", "assistant", "interrupt") or (kind == "tool_result"
+                                                                and self.pending == event.get("tool")):
+                self.pending = None
+            self.offsets.append(offset)
+        f.seek(max(0, end - 4096))
+        self.boundary = f.read(min(end, 4096))
+
+    def question(self, d: Path, n: int) -> dict[str, Any]:
+        if not 0 <= n < len(self.turns):
+            return {}
+        return self.read(d, bisect_left(self.segments, self.turns[n]))[0]
+
+    def records(self, f: BinaryIO, segment: int) -> Iterator[dict[str, Any]]:
+        start = self.segments[segment]
+        end = self.segments[segment + 1] if segment + 1 < len(self.segments) else len(self.offsets)
+        for i in range(start, end):
+            f.seek(self.offsets[i])
+            yield json.loads(f.readline())
+
+    def recent_text(self, d: Path) -> list[dict[str, Any]]:
+        recent: list[dict[str, Any]] = []
+        for segment in reversed(range(len(self.segments))):
+            events = self.read(d, segment)
+            recent[:0] = [event for event in events if event["type"] in ("user", "assistant")]
+            if len(recent) >= 8:
+                break
+        return recent[-8:]
+
+    def read(self, d: Path, segment: int) -> list[dict[str, Any]]:
+        if not 0 <= segment < len(self.segments):
+            raise ControlError("This conversation changed. Reopen it to load the current history.")
+        asked = bisect_left(self.turns, self.segments[segment])
+        with (d / "log" / "journal.jsonl").open("rb") as f:
+            entries = export._timeline(d, True, source=self.records(f, segment), image_start=self.images[segment])
+            return display_events(entries, True, asked)
+
+
 _history_lock = threading.Lock()
-_history_cache: OrderedDict[Path, tuple[tuple, list[dict[str, Any]]]] = OrderedDict()
+_history_cache: OrderedDict[Path, tuple[tuple, HistoryIndex]] = OrderedDict()
 
 
-def history_stamp(d: Path) -> tuple:
-    stamps = []
-    for path in (d / "log" / "journal.jsonl", d / "transcript.json", d / "images"):
-        try:
-            stat = path.stat()
-            stamps.append((stat.st_size, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns))
-        except FileNotFoundError:
-            stamps.append((0,))
-    return tuple(stamps)
-
-
-def history_index(d: Path) -> list[dict[str, Any]]:
-    stamp = history_stamp(d)
-    with _history_lock:
-        cached = _history_cache.get(d)
-        if cached and cached[0] == stamp:
-            _history_cache.move_to_end(d)
-            return cached[1]
-        _history_cache.pop(d, None)
-    # Do not block a switch to another session while reading this one, or cache a concurrent partial write.
-    events = history(d, lazy=True)
-    if stamp[0][0] <= 32 * 1024 * 1024 and len(events) <= 20000 and history_stamp(d) == stamp:
+def history_index(d: Path) -> HistoryIndex:
+    path = d / "log" / "journal.jsonl"
+    try:
+        f = path.open("rb")
+    except FileNotFoundError:
+        return HistoryIndex()
+    with f:
+        stat = os.fstat(f.fileno())
+        stamp = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
         with _history_lock:
-            _history_cache[d] = stamp, events
-            if len(_history_cache) > HISTORY_CACHE_SESSIONS:
-                _history_cache.popitem(last=False)
-    return events
+            cached = _history_cache.get(d)
+            if cached and cached[0] == stamp:
+                _history_cache.move_to_end(d)
+                return cached[1]
+        index = HistoryIndex()
+        if cached:
+            old, previous = cached
+            # Only append to a complete, unchanged boundary. Readers may still be paging through the old index.
+            if old[0] == stamp[0] and old[1] < stamp[1] and previous.complete:
+                f.seek(old[1] - len(previous.boundary))
+                if f.read(len(previous.boundary)) == previous.boundary:
+                    index = HistoryIndex(previous.offsets[:], previous.turns[:], previous.segments[:],
+                                         previous.images[:], previous.image_count, previous.pending)
+                else:
+                    f.seek(0)
+        index.extend(f, stamp[1])
+    size = sum(a.__sizeof__() for a in (index.offsets, index.turns, index.segments, index.images))
+    with _history_lock:
+        if _history_cache.get(d) is cached:
+            _history_cache.pop(d, None)
+            if index.complete and size <= INDEX_BYTES:
+                _history_cache[d] = stamp, index
+                if len(_history_cache) > HISTORY_CACHE_SESSIONS:
+                    _history_cache.popitem(last=False)
+    return index
 
 
-def event_key(events: list[dict[str, Any]], i: int) -> str:
-    # An append leaves old references usable. A rewind can reuse the same index for a different command.
-    digest = hashlib.sha256(json.dumps(events[i], ensure_ascii=False).encode()).hexdigest()[:20]
-    return f"{i}-{digest}"
+def event_key(segment: int, i: int, event: dict[str, Any]) -> str:
+    digest = hashlib.sha256(json.dumps(event, ensure_ascii=False).encode()).hexdigest()[:20]
+    return f"{segment}-{i}-{digest}"
 
 
-def event_index(events: list[dict[str, Any]], key: str) -> int:
-    index = key.partition("-")[0]
-    if index.isascii() and index.isdigit() and len(index) <= 10:
-        i = int(index)
-        if i < len(events) and event_key(events, i) == key:
-            return i
+def locate(d: Path, index: HistoryIndex, key: str, loaded: dict) -> tuple[int, int, list[dict[str, Any]]]:
+    parts = key.split("-")
+    if len(parts) == 3 and all(p.isascii() and p.isdigit() and len(p) <= 10 for p in parts[:2]):
+        segment, i = map(int, parts[:2])
+        if segment not in loaded:
+            loaded[segment] = index.read(d, segment)
+        events = loaded[segment]
+        if i < len(events) and event_key(segment, i, events[i]) == key:
+            return segment, i, events
     raise ControlError("This conversation changed. Reopen it to load the current history.")
 
 
 def history_page(d: Path, before: str = "") -> dict[str, Any]:
-    events = history_index(d)
-    end = event_index(events, before) if before else len(events)
-    start = end
+    index = history_index(d)
+    segment = len(index.segments) - 1
+    page: list[dict[str, Any]] = []
     turns = 0
-    while start and end - start < PAGE_EVENTS and turns < 3:
-        start -= 1
-        turns += "n" in events[start]
-    # Prefer fewer whole turns over a stray tail of an earlier turn. Split only an oversized turn.
-    if start and turns:
-        while "n" not in events[start]:
-            start += 1
-    page = []
-    for i in range(start, end):
-        event = events[i]
-        if "_file" in event:
-            args = event["args"]
-            title = str(args.get("description") or "").strip()
-            summary = {"description": title[:120]} if title else {"command": str(args.get("command") or "")[:160]}
-            event = {k: v for k, v in event.items() if k != "_file"}
-            event.update(args=summary, detail=event_key(events, i))
-        page.append(event)
-    result = {"history": page, "before": event_key(events, start) if start else None}
-    if start and not turns:
-        # An oversized final turn still needs its real message for Try again.
-        result["asked"] = next((events[i] for i in range(start - 1, -1, -1) if "n" in events[i]), None)
+    cursor = None
+    while segment >= 0 or before:
+        if before:
+            segment, end, events = locate(d, index, before, {})
+            before = ""
+        else:
+            events = index.read(d, segment)
+            end = len(events)
+        for i in range(end - 1, -1, -1):
+            event = events[i]
+            if "_file" in event:
+                args = event["args"]
+                title = str(args.get("description") or "").strip()
+                summary = {"description": title[:120]} if title else {"command": str(args.get("command") or "")[:160]}
+                event = {k: v for k, v in event.items() if k != "_file"}
+                event.update(args=summary, detail=event_key(segment, i, events[i]))
+            page.append(event)
+            turns += "n" in event
+            if len(page) == PAGE_EVENTS or turns == 3:
+                if segment or i:
+                    cursor = event_key(segment, i, events[i])
+                break
+        else:
+            segment -= 1
+            continue
+        break
+    page.reverse()
+    result = {"history": page, "before": cursor}
+    if cursor and turns and "n" not in page[0]:
+        # Don't split a turn when a shorter page of complete turns is available.
+        first = next(i for i, event in enumerate(page) if "n" in event)
+        result["history"] = page[first:]
+        user = page[first]
+        start = bisect_left(index.segments, index.turns[user["n"]])
+        result["before"] = event_key(start, 0, user)
+    elif cursor and not turns:
+        n = bisect_left(index.turns, index.segments[segment] + 1) - 1
+        if n >= 0:
+            result["asked"] = index.question(d, n)
     return result
 
 
 def tool_detail(d: Path, key: str, offset: int) -> dict[str, Any]:
-    events = history_index(d)
-    return read_detail(d, events[event_index(events, key)], offset)
+    _, i, events = locate(d, history_index(d), key, {})
+    return read_detail(d, events[i], offset)
 
 
 def find_tools(d: Path, keys: list[str], query: str) -> dict[str, Any]:
-    events = history_index(d)
-    matches = {}
+    index = history_index(d)
+    matches, loaded = {}, {}
     for key in keys:
-        event = events[event_index(events, key)]
-        data = read_detail(d, event, 0, preview=True)
+        _, i, events = locate(d, index, key, loaded)
+        data = read_detail(d, events[i], 0, preview=True)
         if query in data["command"].lower() or query in data.get("output", "").lower():
             matches[key] = data
     return matches
@@ -474,7 +607,7 @@ class Controller:
                 return {"turn": turn, "status": "cancelled", "text": ""}
             if self.closed or self.busy or self.elsewhere or self.agent.cfg.get("next_question") is not True:
                 return {"turn": turn, "status": "disabled", "text": ""}
-            return self.suggestions.request(turn, self.agent.cfg, history_index(self.dir))
+            return self.suggestions.request(turn, self.agent.cfg, history_index(self.dir).recent_text(self.dir))
 
     def publish_suggestion(self, result: dict[str, Any]) -> None:
         with self.lock:
@@ -682,7 +815,7 @@ class Controller:
             self.stopping = False
             self.busy = True
             self.asked_at = time.time()
-        self.emit({"type": "user", "text": text, "images": len(images or []), "n": len(self.asked())})
+        self.emit({"type": "user", "text": text, "images": len(images or []), "n": len(history_index(self.dir).turns)})
         self.worker = threading.Thread(target=self.work, args=(text, images or []), name="freehand-turn", daemon=True)
         self.worker.start()
         return "started"
@@ -757,7 +890,7 @@ class Controller:
                         entry = self.forget_waiting(message, mode)
                         self.emit({"type": "user", "text": message, "images": len(images),
                                    "queue_id": entry.get("id") if entry else None,
-                                   "pics": [p["image_url"] for p in parts], "n": len(self.asked())})
+                                   "pics": [p["image_url"] for p in parts], "n": len(history_index(self.dir).turns)})
                     else:
                         break
         finally:

@@ -174,3 +174,84 @@ def test_desktop_find_in_unloaded_history_and_tool_tail(tmp_path, isolated_home,
     finally:
         page.close()
         client.close()
+
+
+def test_incremental_journal_matches_full_replay(tmp_path, isolated_home, monkeypatch):
+    d, path = history(tmp_path)
+    monkeypatch.setattr(control, "SEGMENT_LINES", 3)
+    for i in range(3):
+        record(d, "user", text=str(i), images=1)
+        record(d, "user", text="queued", queued=True)
+        record(d, "assistant", text="cut")
+        record(d, "interrupt")
+    (d / "images").mkdir(exist_ok=True)
+    for n in range(4):
+        (d / "images" / f"{n}.png").touch()
+    old = control.history_index(d)
+    record(d, "rewind", users=9)
+    record(d, "user", text="replacement", images=1)
+    record(d, "tool_call", tool="bash", args=json.dumps({"command": "echo"}))
+    assert not control.history_page(d)["history"][-1]["done"]
+    record(d, "tool_result", tool="bash", output=str(path), exit_code=0)
+    index = control.history_index(d)
+    assert len(old.turns) == 11 and len(index.turns) == 10
+    assert index.question(d, 9)["pictures"] == ["3.png"]
+    events = [event for i in range(len(index.segments)) for event in index.read(d, i)]
+    assert events == control.history(d, lazy=True)
+    assert index.recent_text(d) == [e for e in events if e["type"] in ("user", "assistant")][-8:]
+
+
+def test_only_new_records_are_indexed_and_replacements_rebuild(tmp_path, isolated_home, monkeypatch):
+    d, _ = history(tmp_path)
+    log = d / "log" / "journal.jsonl"
+    control.history_index(d)
+    calls = []
+    loads = json.loads
+
+    def count(line):
+        calls.append(line)
+        return loads(line)
+
+    monkeypatch.setattr(control.json, "loads", count)
+    record(d, "user", text="added")
+    assert len(control.history_index(d).turns) == 9
+    assert len(calls) == 1
+    log.write_bytes(b'{"kind":"user","text":"half')
+    assert not control.history_page(d)["history"]
+    with log.open("ab") as f:
+        f.write(b'"}\n')
+    assert control.history_page(d)["history"][0]["text"] == "half"
+    replacement = log.with_suffix(".new")
+    replacement.write_text(json.dumps({"kind": "user", "text": "replacement"}) + "\n")
+    replacement.replace(log)
+    assert control.history_page(d)["history"][0]["text"] == "replacement"
+
+
+def test_invisible_records_cannot_split_an_interrupt_from_its_reply(tmp_path, monkeypatch):
+    monkeypatch.setattr(control, "SEGMENT_LINES", 2)
+    (tmp_path / "log").mkdir()
+    record(tmp_path, "user", text="hello")
+    record(tmp_path, "assistant", text="partial")
+    record(tmp_path, "tool_result", tool="bash")
+    record(tmp_path, "interrupt")
+    assert control.history_page(tmp_path)["history"] == control.history(tmp_path)
+
+
+def test_rewind_closes_an_unanswered_tool_before_new_results(tmp_path):
+    (tmp_path / "log").mkdir()
+    record(tmp_path, "user", text="keep")
+    record(tmp_path, "tool_call", tool="bash", args='{"command":"echo"}')
+    record(tmp_path, "user", text="removed")
+    control.history_index(tmp_path)
+    record(tmp_path, "rewind", users=1)
+    record(tmp_path, "tool_result", tool="bash", exit_code=0)
+    assert control.history_page(tmp_path)["history"] == control.history(tmp_path)
+
+
+def test_history_index_over_budget_is_not_retained(tmp_path, isolated_home, monkeypatch):
+    d, _ = history(tmp_path)
+    monkeypatch.setattr(control, "INDEX_BYTES", 1)
+    first = control.history_index(d)
+    second = control.history_index(d)
+    assert first == second and first is not second
+    assert control.history_page(d)["history"][0]["n"] == 5
