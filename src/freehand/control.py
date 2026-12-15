@@ -117,6 +117,8 @@ def history(d: Path) -> list[dict[str, Any]]:
             out.append({"type": "thought", "text": e["text"], "at": e.get("ts")})
         elif k == "finish":
             out.append({"type": "finish", "summary": e["summary"], "at": e.get("ts")})
+        elif k == "tool_pair_warning":
+            out.append({"type": "tool_pair_warning", "note": e["notice"]})
         elif k == "edit":
             keys = ("tokens_before", "tokens_after_est", "before", "after", "viewed", "images_before", "images_after")
             out.append(edit_event({key: e.get(key) for key in keys}, bool(e.get("you"))))
@@ -453,6 +455,8 @@ class Controller:
             self.emit({"type": kind})
         elif kind in ("compaction", "compaction_failed"):
             self.emit({"type": "compaction", "note": ui.compaction_note(data), "state": self.state()})
+        elif kind == "tool_pair_warning":
+            self.emit({"type": "tool_pair_warning", "note": data["notice"]})
         elif kind == "transcript_edit":
             self.emit({**edit_event(data, data.get("when") == "between turns"), "state": self.state()})
         elif kind == "delivered":
@@ -917,9 +921,12 @@ class Controller:
         found = [i for i, item in enumerate(items) if snippet and snippet in ui.user_item_text(item)]
         if record is not None:
             at = int(record.get("items") or 0)
-            if any(at <= i <= at + 2 for i in found):
+            if any(at <= i <= at + 2 for i in found) and self.agent.valid_pairs(items[:at]):
                 return at
-        return found[min(nth, len(found) - 1)] if found else None
+        if not found:
+            return None
+        cut = found[min(nth, len(found) - 1)]
+        return cut if self.agent.valid_pairs(items[:cut]) else None
 
     def rewind_preview(self, n: int) -> dict[str, Any]:
         self.idle()
@@ -953,6 +960,7 @@ class Controller:
         record = records[n - offset] if 0 <= n - offset < len(records) else None
         firsts = [(e["text"].strip().splitlines() or [""])[0] for e in shown]
         text = shown[n]["text"]
+        self.agent.prepare_rewind()
         cut = self.cut_point(record, text, sum(1 for f in firsts[:n] if f == firsts[n]))
         changes: list[tuple[str, str]] = []
         if record and record.get("commit") and not self.snaps.disabled:
@@ -978,8 +986,7 @@ class Controller:
                 raise ControlError(f"The files could not be restored: {exc}") from None
         if talk and cut is not None:
             with self.lock:
-                self.agent.items = self.agent.items[:cut]
-                self.agent.save_transcript()
+                self.agent.rewind_to(cut)
                 self.agent.journal("rewind", users=n)
                 self.agent.save_meta()
                 self.mine()
@@ -1024,6 +1031,7 @@ class Controller:
             raise ControlError("There is no such reply to branch from.")
         records = self.messages()
         offset = len(shown) - len(records)                 # records line up with the newest messages
+        self.agent.prepare_rewind()
         items, kept = list(self.agent.items), records[:max(n + 1 - offset, 0)]
         if n + 1 < len(shown):                             # a reply before the last: cut before the next message
             nxt = n + 1

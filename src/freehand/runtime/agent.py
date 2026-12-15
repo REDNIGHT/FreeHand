@@ -367,6 +367,7 @@ REQUIRED_ARGS = {"bash": ("command",)}
 NO_RESULT = "[harness] this tool call has no result: the agent process stopped before it returned"
 # The APIs' answers to a tool call without a result (Messages, Responses, Chat Completions).
 UNPAIRED = re.compile(r"`tool_use` ids were found without `tool_result` blocks|No tool output found for function call|"
+                      r"No tool call found for function call output|"
                       r"must be followed by tool messages responding to each|number of function response parts|"
                       r"not the same number of function calls and responses", re.I)
 
@@ -570,8 +571,7 @@ class ModelError(Exception):
         if self.status != 200 or self.code not in ("validation_error", "invalid_request_error"):
             return False
         message = error_detail(self.body)
-        return ("no tool call found for function call output" in message.lower()
-                or bool(UNPAIRED.search(message)))
+        return bool(UNPAIRED.search(message))
 
 
 def image_input_error(body: str) -> bool:
@@ -966,16 +966,36 @@ class Agent:
             self.append_note("\n".join(self.notes))
             self.notes = []
 
+    def valid_pairs(self, items: list[dict[str, Any]]) -> bool:
+        return self.provider.name != _providers.RESPONSES or not any(self.provider.unmatched(items))
+
+    def archive_unpaired(self, items: list[dict[str, Any]], action: str) -> None:
+        path = self.state_dir / f"transcript.unpaired.{uuid.uuid4().hex}.json"
+        write_json(path, {"items": items})
+        notice = f"{action}: unmatched tool calls or results. Original saved in .state/{path.name}"
+        self.log(notice)
+        self.journal("tool_pair_warning", notice=notice)
+        self.observe("tool_pair_warning", notice=notice)
+
     def repair_tool_pairs(self) -> int:
-        """Give tool calls left without a result (a crash mid-turn) an error result, so the next request is valid."""
+        """A legacy transcript may already be damaged, with no clean version to revert to."""
+        invalid: set[int] = set()
+        if self.provider.name == _providers.RESPONSES:
+            missing, invalid = self.provider.unmatched(self.items)
+            if not missing and not invalid:
+                return 0
+            if invalid:
+                self.archive_unpaired(self.items, f"Set aside {len(invalid)} unpaired item(s)")
+                self.items = [item for i, item in enumerate(self.items) if i not in invalid]
         added = self.provider.pair_calls(self.items, NO_RESULT)
         if added:
             self.notes.append(f"[harness] {added} tool call(s) had no result because the agent process stopped "
                               "before they returned; each got an error result. Re-run them if still needed.")
             self.journal("tool_result_repair", added=added)
+        if added or invalid:
             self.save_transcript()
             self.save_meta()
-        return added
+        return added + len(invalid)
 
     # ---- classifier refusals ------------------------------------------------------------------------------------- #
     def handle_refusal(self, resp: dict[str, Any]) -> str | None:
@@ -1030,7 +1050,14 @@ class Agent:
             self.notes.append(f"[harness] transcript.json was edited but could not be loaded ({exc}); the previous transcript is used.")
             self.transcript_sha = sha(raw)
             return
+        if not self.valid_pairs(items + tail):
+            # Keep the in-flight calls AND their actual results; last_good predates their execution.
+            self.archive_unpaired(items, "Rejected context edit")
+            self.save_transcript()
+            self.save_meta()
+            return
         before = self.saved_len
+        self.saved_len = len(items)
         old = self.items[:before]
         self.trace.edit(self.meta["turn"], when, old, items)
         self.items = items + tail
@@ -1067,8 +1094,24 @@ class Agent:
         except FileNotFoundError:
             return False
         self.load_state()
+        if self.provider.name == _providers.RESPONSES:
+            self.repair_tool_pairs()
         self.context_est = None
         return True
+
+    def prepare_rewind(self) -> None:
+        self.sync()
+        self.load_transcript_if_edited(when="between turns")
+
+    def rewind_to(self, cut: int) -> None:
+        kept = self.items[:cut]
+        if not self.valid_pairs(kept):
+            raise ValueError("Rewinding here would split a tool call from its result.")
+        self.items = kept
+        # A later rejection must never restore turns that the person just rewound.
+        self.edited_pending = False
+        self.context_est = None
+        self.save_transcript()
 
     def save_meta(self) -> None:
         self.meta["elapsed_s"] = round(now() - self.meta["t0"], 1)
@@ -1482,6 +1525,9 @@ class Agent:
             return False
         archive = self.out_dir / f"compaction-{self.meta['turn']:04d}-{uuid.uuid4().hex[:8]}.json"
         write_json(archive, {"items": original})
+        if not self.valid_pairs(replacement):
+            self.compaction_event("compaction_failed", error="the summary would split a tool call from its result")
+            return False
         self.trace.edit(self.meta["turn"], "compaction", original, replacement)
         self.items = replacement
         self.request_ends = []
@@ -1629,6 +1675,14 @@ class Agent:
         self.load_prompt()
         self.meta["src_hash"] = src_hash(RUNTIME_DIR)   # the code running now is what is on disk
         if resumed:
+            # An offline edit has no in-memory prefix. Recover it only from the exact prior accepted version.
+            if self.transcript_sha != self.meta.get("transcript_sha") and not self.valid_pairs(self.items):
+                good = self.state_dir / "transcript.last_good.json"
+                if good.is_file() and sha(good.read_bytes()) == self.meta.get("transcript_sha"):
+                    self.archive_unpaired(self.items, "Rejected offline context edit")
+                    self.items = read_json(good, {})["items"]
+                    self.save_transcript()
+                    self.save_meta()
             self.repair_tool_pairs()
         return resumed
 
@@ -1719,6 +1773,8 @@ class Agent:
                 return "stopped_max_cost", f"max_cost_usd={self.cfg.get('max_cost_usd')} reached"
             self._check_cancel()
             self.load_transcript_if_edited()
+            if self.provider.name == _providers.RESPONSES:
+                self.repair_tool_pairs()
             self.flush_notes()
             for text, images in self.take_pending():
                 self.items.append(self.provider.user([{"type": "input_text", "text": text}, *images]))

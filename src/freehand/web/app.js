@@ -1895,6 +1895,7 @@ function showEvent(ev) {
       closeBlocks();
       add(el("div", "note", "Compacting context…"));
       break;
+    case "tool_pair_warning":
     case "compaction":
       closeBlocks();
       endGroup();

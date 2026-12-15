@@ -895,6 +895,8 @@ class Renderer:
         elif kind in ("compaction", "compaction_failed"):
             self.notice(compaction_note(data), "warn" if data.get("error") else "dim")
             self.spinner.start("thinking")
+        elif kind == "tool_pair_warning":
+            self.notice(data["notice"], "warn")
         elif kind == "transcript_edit":
             self.images_viewed(data) if data.get("viewed") else self.context_edit(data)
         elif kind == "delivered":
@@ -1224,6 +1226,8 @@ class Renderer:
                 self.reply(entry["summary"], mark_style="ok")
             if entry.get("partial"):
                 self.cut_note()
+        elif k == "tool_pair_warning":
+            self.notice(entry["notice"], "warn")
         elif k == "edit":
             data = {"when": "between turns" if entry["you"] else "", "before": entry["before"], "after": entry["after"],
                     "tokens_before": entry.get("tokens_before"), "tokens_after_est": entry.get("tokens_after_est"),
@@ -2148,9 +2152,12 @@ class Interactive:
         found = [i for i, item in enumerate(items) if snippet and snippet in user_item_text(item)]
         if record is not None:
             at = int(record.get("items") or 0)
-            if any(at <= i <= at + 2 for i in found):
+            if any(at <= i <= at + 2 for i in found) and self.agent.valid_pairs(items[:at]):
                 return at
-        return found[min(nth, len(found) - 1)] if found else None
+        if not found:
+            return None
+        cut = found[min(nth, len(found) - 1)]
+        return cut if self.agent.valid_pairs(items[:cut]) else None
 
     def rewind(self) -> None:
         """Esc Esc: rewind to before one of your messages, with the conversation, the files or
@@ -2171,6 +2178,7 @@ class Interactive:
             return
         record = records[pick - offset] if 0 <= pick - offset < len(records) else None
         text = shown[pick]["text"]
+        self.agent.prepare_rewind()
         cut = self.cut_point(record, text, sum(1 for f in firsts[:pick] if f == firsts[pick]))
         changes: list[tuple[str, str]] = []
         if record and record.get("commit") and not self.snaps.disabled:
@@ -2205,8 +2213,7 @@ class Interactive:
                 self.say(f"The files could not be restored: {exc}", "err")
                 return
         if "conversation" in what and cut is not None:
-            self.agent.items = self.agent.items[:cut]
-            self.agent.save_transcript()
+            self.agent.rewind_to(cut)
             self.agent.journal("rewind", users=pick)
             self.agent.save_meta()
             self.save_messages(records[:max(pick - offset, 0)])

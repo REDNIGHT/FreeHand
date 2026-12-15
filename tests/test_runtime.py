@@ -296,7 +296,7 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, r
         "from pathlib import Path",
         "p = Path(os.environ['FREEHAND_SESSION']) / 'transcript.json'",
         "t = json.loads(p.read_text())",
-        "t['items'] = t['items'][:1] + [{'type': 'function_call_output', 'call_id': 'orphan', 'output': 'invalid edit'}]",
+        "t['items'] = t['items'][:1] + [{'type': 'invalid_edit', 'call_id': 'orphan'}]",
         "p.write_text(json.dumps(t))",
         "PY",
     ])
@@ -613,3 +613,77 @@ def test_an_edit_counts_as_viewing_images_only_when_it_adds_images_and_nothing_e
     assert mod.viewed_images(before, [before[0], *labelled[1:2], *before[2:]]) is None
     assert mod.viewed_images(before, [{"role": "user", "content": "rewritten"}, *before[1:], appended[-1]]) is None
     assert mod.viewed_images(before, [*before[1:], appended[-1]]) is None   # an item dropped as well
+
+
+@pytest.mark.parametrize('restart', [False, True])
+@pytest.mark.parametrize('missing', ['function_call', 'function_call_output'])
+def test_edit_cannot_split_a_tool_pair(tmp_path, missing, restart):
+    srv = FakeResponses([[call('bash', 1, command='echo once')], [say('first')], [say('second')]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        agent.submit('first')
+        edited = [item for item in transcript(h) if item.get('type') != missing]
+        (h / 'transcript.json').write_text(json.dumps({'items': edited}))
+        if restart:
+            agent = load_runtime(h).Agent(h)
+            agent.start()
+        agent.submit('second')
+        assert agent.items == transcript(h)
+        assert json.loads(next((h / '.state').glob('transcript.unpaired.*.json')).read_text())['items'] == edited
+        sent = srv.requests[-1]['input']
+        assert [it['type'] for it in sent if it.get('call_id')] == ['function_call', 'function_call_output']
+        assert 'second' in str(sent) and agent.meta['bash_calls'] == 1
+    finally:
+        srv.close()
+
+
+def test_orphan_already_on_disk_is_archived_before_resume(tmp_path):
+    srv = FakeResponses([[say('ok')]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        mod = load_runtime(h)
+        agent = mod.Agent(h)
+        agent.start()
+        agent.items = [mod.user_message([{'type': 'input_text', 'text': 'keep'}]),
+                       {'type': 'function_call_output', 'call_id': 'lost', 'output': 'recoverable'}]
+        agent.save_transcript(good=False)
+        agent.save_meta()
+        assert mod.Agent(h).run() == 0
+        assert len(srv.requests) == 1 and 'keep' in str(srv.requests[0]['input'])
+        assert not any(it.get('call_id') for it in srv.requests[0]['input'] + transcript(h))
+        assert 'recoverable' in next((h / '.state').glob('transcript.unpaired.*.json')).read_text()
+    finally:
+        srv.close()
+
+
+def test_rejecting_mid_turn_orphan_keeps_the_executed_pair_and_rewind_is_safe(tmp_path):
+    srv = FakeResponses([[call('bash', 1, command='echo once')], [say('done')]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        mod = load_runtime(h)
+        agent = mod.Agent(h)
+        calls = []
+
+        def edit(args, k):
+            calls.append(k)
+            orphan = {'type': 'function_call_output', 'call_id': 'lost', 'output': 'recoverable'}
+            (h / 'transcript.json').write_text(json.dumps({'items': [orphan]}))
+            return 'actual result'
+
+        agent.tool_bash = edit
+        assert agent.run() == 0
+        assert calls == [1] and len(srv.requests) == 2
+        sent = srv.requests[1]['input']
+        assert [it.get('output') for it in sent if it.get('call_id')] == [None, 'actual result']
+        cut = next(i for i, it in enumerate(agent.items) if it.get('type') == 'function_call_output')
+        with pytest.raises(ValueError):
+            agent.rewind_to(cut)
+        assert agent.items == transcript(h)
+        agent.rewind_to(cut + 1)
+        assert agent.items == transcript(h) and len(agent.items) == cut + 1
+        for status in (500, 502, 503):
+            assert not mod.ModelError(status, 'No tool call found for function call output').rejects_transcript_edit()
+    finally:
+        srv.close()

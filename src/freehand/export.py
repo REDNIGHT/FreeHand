@@ -137,6 +137,8 @@ def _timeline(d: Path) -> Iterator[dict[str, Any]]:
                 pending["result"] = ev
                 yield pending
                 pending = None
+        elif kind == "tool_pair_warning":
+            yield {"kind": kind, "notice": ev.get("notice")}
         elif kind == "transcript_edit":
             yield {"kind": "edit", "you": ev.get("when") == "between turns", "before": ev.get("items_before"),
                    "after": ev.get("items_after"), "tokens_before": ev.get("tokens_before"),

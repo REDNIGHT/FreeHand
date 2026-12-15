@@ -235,23 +235,33 @@ class Responses:
     def add_note(self, agent: Any, text: str) -> None:
         agent.items.append(self.note(text))
 
+    @staticmethod
+    def unmatched(items: list[dict[str, Any]]) -> tuple[set[int], set[int]]:
+        """Positions of unanswered calls and unusable items. An output can consume only one earlier call."""
+        pending: dict[str, int] = {}
+        invalid: set[int] = set()
+        for i, item in enumerate(items):
+            kind = item.get("type")
+            if kind not in ("function_call", "function_call_output"):
+                continue
+            key = item.get("call_id")
+            if not isinstance(key, str) or not key or key in pending and kind == "function_call":
+                invalid.add(i)
+            elif kind == "function_call":
+                pending[key] = i
+            elif pending.pop(key, None) is None:
+                invalid.add(i)
+        return set(pending.values()), invalid
+
     def pair_calls(self, items: list[dict[str, Any]], text: str) -> int:
         """Each output goes after the run of calls and outputs its call belongs to."""
-        have = {it.get("call_id") for it in items if it.get("type") == "function_call_output"}
-        out: list[dict[str, Any]] = []
-        pending: list[Any] = []
-        added = 0
-        for it in items + [{}]:
-            if pending and it.get("type") not in ("function_call", "function_call_output"):
-                out += [{"type": "function_call_output", "call_id": c, "output": text} for c in pending]
-                added += len(pending)
-                pending = []
-            if it:
-                out.append(it)
-            if it.get("type") == "function_call" and it.get("call_id") not in have:
-                pending.append(it.get("call_id"))
-        items[:] = out
-        return added
+        missing, _ = self.unmatched(items)
+        for i in sorted(missing, reverse=True):
+            end = i + 1
+            while end < len(items) and items[end].get("type") in ("function_call", "function_call_output"):
+                end += 1
+            items.insert(end, self.tool_result(items[i]["call_id"], text))
+        return len(missing)
 
     def tool_result(self, call_id: str, output: str) -> dict[str, Any]:
         return {"type": "function_call_output", "call_id": call_id, "output": output}
