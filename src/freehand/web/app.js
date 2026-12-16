@@ -717,19 +717,20 @@ const syncLatest = () => {
     b.textContent = view.unseenContent ? "New content · Back to latest ↓" : "Back to latest ↓";
   }
 };
+let panelReading = null;
 let lastScrollTop = 0;                                // where the page last put it, or the person did
 const toBottom = () => {
   if (view.replaying) return;
   view.stuck = true;
   view.unseenContent = false;
   log.scrollTop = log.scrollHeight;
-  lastScrollTop = log.scrollTop;
+  rememberReading();
   syncLatest();
 };
 function followScroll() {
   if (log.scrollTop < lastScrollTop - 1) view.stuck = fromBottom() < 8;      // up: let go, unless at the bottom
   else if (fromBottom() < 24) { view.stuck = true; view.unseenContent = false; }
-  lastScrollTop = log.scrollTop;
+  rememberReading();
   syncLatest();
 }
 
@@ -2069,7 +2070,7 @@ function showEvent(ev) {
       const top = log.scrollTop, stick = nearBottom();
       drawHistory(ev.history, atWork(ev.state), ev);
       setState(ev.state);
-      if (!stick) { view.stuck = false; log.scrollTop = top; lastScrollTop = log.scrollTop; syncLatest(); }
+      if (!stick) { view.stuck = false; log.scrollTop = top; rememberReading(); syncLatest(); }
       // "send it once that turn is done": it is done, and the note would stay to say otherwise
       if (!ev.state.elsewhere && $("notice").textContent.includes("another Freehand window or terminal")) notice("");
       refreshChanged();
@@ -2303,8 +2304,11 @@ function loadHistoryEdge(page, edge) {
     if (signal.aborted || !edge.isConnected || page !== log.timelinePage) return;
     if (!data.history.length || (forward ? data.after : data.before) === edge.cursor) throw new Error();
     // Measure on arrival, not at request time: the reader (or the stream) can move in the meantime.
-    const above = edge.getBoundingClientRect().top < log.getBoundingClientRect().top;
-    const anchor = forward && !above ? edge.previousElementSibling : edge.nextElementSibling;
+    const viewport = log.getBoundingClientRect();
+    const above = edge.getBoundingClientRect().top < viewport.top;
+    // At the beginning of a sliced first turn the question, not the reply below the gap, is in view.
+    const first = edge.question?.dataset.n === "0" && edge.question.getBoundingClientRect().bottom > viewport.top;
+    const anchor = first ? edge.question : forward && !above ? edge.previousElementSibling : edge.nextElementSibling;
     const top = anchor?.getBoundingClientRect().top;
     const focused = edge.contains(document.activeElement);
     const nodes = earlierNodes(data, page.range || view, forward);
@@ -2331,7 +2335,7 @@ function loadHistoryEdge(page, edge) {
     if (nearBottom()) toBottom();
     else {
       if (anchor?.isConnected) log.scrollTop += anchor.getBoundingClientRect().top - top;
-      lastScrollTop = log.scrollTop;
+      rememberReading();
       syncLatest();
     }
     page.observe();
@@ -2386,7 +2390,6 @@ function drawHistory(history, busy = false, page = {}) {
   view.clock = 0;
   setWorking(false);
   log.timelinePage?.dispose?.();
-  log.timelineTop = null;
   log.timelinePage = { total: page.total };
   log.replaceChildren();
   if (!history.length) { log.append(welcome()); toBottom(); return; }
@@ -2454,6 +2457,13 @@ function renderMarkdown(node, text) {
   if (foot) node.append(foot);
   if (focus?.isConnected) focus.focus({ preventScroll: true });
   bindReplyImages(node);
+}
+
+// A cached image can load before the scroll event, or the scroll event may never fire at the same offset.
+// Commit the destination and the paging baseline together, before yielding to layout callbacks.
+function rememberReading(position = readingPosition()) {
+  lastScrollTop = log.scrollTop;
+  panelReading = position;
 }
 
 // Keep a character at the same screen height when wrapping changes, not merely the old scrollTop in pixels.
@@ -2926,15 +2936,19 @@ function initPanelResize() {
     });
     panel.append(handle);
   }
-  let reading = null;
-  log.addEventListener("scroll", () => { reading = readingPosition(); }, { passive: true });
-  log.addEventListener("load", () => restoreReading(reading), true);
+  const restorePanel = () => {
+    // A newer scroll may already be visible to layout but not yet delivered to followScroll.
+    if (log.scrollTop !== lastScrollTop) return;
+    restoreReading(panelReading);
+  };
+  log.addEventListener("load", restorePanel, true);
   log.addEventListener("click", (event) => {
     const summary = event.target.closest("summary");
     if (summary) {
-      const before = readingPosition(), fold = summary.parentElement;
+      const fold = summary.parentElement;
+      panelReading = readingPosition();
       requestAnimationFrame(() => {
-        restoreReading(before); reading = readingPosition();
+        restorePanel();
         if (fold.open) {                              // only what the person opened: live work is never animated
           fold.classList.add("unfolding");
           setTimeout(() => fold.classList.remove("unfolding"), 260);
@@ -2942,7 +2956,7 @@ function initPanelResize() {
       });
     }
   }, true);
-  const resized = new ResizeObserver(() => { restoreReading(reading); reading = readingPosition(); });
+  const resized = new ResizeObserver(restorePanel);
   resized.observe(log);
 }
 
@@ -6660,24 +6674,27 @@ async function jumpToTurn(n, chosen) {
 }
 
 log.addEventListener("scroll", () => {
-  const delta = log.scrollTop - (log.timelineTop ?? lastScrollTop);
-  log.timelineTop = null;
-  if (!delta) { lastScrollTop = log.scrollTop; return; }
+  const delta = log.scrollTop - lastScrollTop;
+  if (!delta) return;
+  if (log.timelinePage?.jump) log.timelinePage.cancel();
   followScroll();
   log.timelinePage?.scroll?.(delta);
 }, { passive: true });
 // A timeline jump may land right at the limit, where another wheel gesture produces no scroll event.
 log.addEventListener("wheel", (event) => {
   if (event.ctrlKey || !event.deltaY || event.target.closest("pre, .turn > .body")) return;
+  if (log.timelinePage?.jump) log.timelinePage.cancel();
   if (event.deltaY < 0 ? log.scrollTop <= 1 : fromBottom() <= 1) log.timelinePage?.scroll?.(event.deltaY);
 }, { passive: true });
 initPanelResize();
 conversationTimeline(log, () => {
   log.timelinePage?.cancel?.();
+  rememberReading(null);
   view.stuck = false;
   syncLatest();
 }, guard(jumpToTurn),
-  guard((start, count) => api(at(`timeline?start=${start}&count=${count}`))));
+  guard((start, count) => api(at(`timeline?start=${start}&count=${count}`))),
+  (node) => rememberReading({ element: node, top: node.getBoundingClientRect().top }));
 for (const node of [log, $("drawer-body")]) node.addEventListener("click", (event) => {
   const button = event.target.closest("[data-copy], [data-wrap]");
   if (!button) return;
@@ -6917,8 +6934,8 @@ function showMatch() {
     }
     if (n === log) break;
   }
-  lastScrollTop = log.scrollTop;
   view.stuck = false;
+  rememberReading();
   syncLatest();
 }
 function stepMatch(by) {
