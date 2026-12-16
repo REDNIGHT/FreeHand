@@ -2986,16 +2986,9 @@ function setState(state) {
   if (moved) {
     // The same session stays open, including the draft and event stream, but folder-bound views are stale.
     const panel = view.drawer === "workbench" ? window.freehandWorkbench?.selected() : view.drawer;
-    const trees = panel === "git" && document.querySelector(".git-content .hg-worktree");
+    const worktrees = panel === "git" && Boolean($("drawer-body").querySelector(".wb-tabs .on[data-name=Worktrees]"));
     if (view.drawer) closeDrawer();
-    if (["git", "files", "changes"].includes(panel)) {
-      const opened = window.freehandPanels?.openPanel(panel);
-      if (trees) opened?.then(() => {
-        if (view.session === state.id && view.state?.cwd === state.cwd) {
-          document.querySelector(".wb-tabs [data-name=Worktrees]")?.click();
-        }
-      });
-    }
+    if (["git", "files", "changes"].includes(panel)) window.freehandPanels?.openPanel(panel, { worktrees });
     setChanges(null);
     refreshChanged();
     loadCommands();

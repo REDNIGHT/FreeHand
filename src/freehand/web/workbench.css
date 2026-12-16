@@ -70,6 +70,9 @@
   flex-direction: column; gap: 8px; }
 .workbench progress { width: 100%; accent-color: var(--ink); }
 .workbench .card { flex-wrap: wrap; gap: 8px; }
+.workbench .git-worktree { flex-wrap: nowrap; gap: 5px; }
+.git-worktree .what > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.git-worktree .btn { font-size: 12px; padding: 4px 7px; }
 .appearance-row { display: flex; align-items: center; justify-content: space-between; gap: 16px;
   min-height: 48px; border-bottom: 1px solid var(--hair); font-size: 13px; }
 .appearance-row select, .appearance-row input { width: 150px; flex: none; padding: 7px 10px;

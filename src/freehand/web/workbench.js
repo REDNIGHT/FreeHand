@@ -237,7 +237,7 @@
         button(tr("Try again", "重试"), () => render(key, host, options)));
     }
   }
-  async function open(key = selected) {
+  async function open(key = selected, options = {}) {
     if (key === "terminal") { window.freehandPanels?.terminal.show(); return; }
     if (settingsTab[key]) {
       if (settingsHost?.isConnected && settingsHost.closest("dialog")?.open && settingsKey === key) {
@@ -256,7 +256,7 @@
     if (["files", "git", "preview"].includes(key) && !sid) { explainFolder(body); return; }
     body.append(text(tr("Loading…", "加载中…")));
     try {
-      await panels[key](body, sid);
+      await panels[key](body, sid, options);
     } catch (error) {
       if (active(body)) body.replaceChildren(text(error.message, "wb-error"),
         button(tr("Try again", "重试"), () => open(key)));
@@ -615,7 +615,7 @@
   const reviewTabs = () => ({ Graph: tr("Graph", "提交图"), Overview: tr("Overview", "概览"),
     Conflicts: tr("Conflicts", "冲突") });
 
-  function hgPanel(body, sid, data) {
+  function hgPanel(body, sid, data, worktrees) {
     const tabs = el("div", "wb-tabs"), content = el("div", "git-content");
     const revision = (w) => `${w.rev}:${w.node.slice(0, 12)}`;
     const op = async (action, extra = {}) => {
@@ -864,7 +864,7 @@
         if (path) await op("worktree-register", { path });
       }));
     });
-    tabs.firstChild.click();
+    (worktrees ? tabs.querySelector("[data-name=Worktrees]") : tabs.firstChild).click();
   }
 
   const panels = {
@@ -997,10 +997,10 @@
       body.replaceChildren(bar, search, tree);
       await load();
     },
-    async git(body, sid) {
+    async git(body, sid, { worktrees = false } = {}) {
       const data = await request("git", {}, sid);
       if (!active(body)) return;
-      if (data.vcs === "hg") return hgPanel(body, sid, data);
+      if (data.vcs === "hg") return hgPanel(body, sid, data, worktrees);
       const content = el("div", "git-content"), tabs = el("div", "wb-tabs");
       const refresh = () => open("git");
       const op = async (action, extra = {}) => {
@@ -1155,12 +1155,24 @@
         Worktrees() {
           content.replaceChildren(text("Parallel conversations sharing a folder can overlap. A worktree isolates "
             + "files and the Git index while sharing repository history."));
-          for (const w of data.worktrees) content.append(card(w.branch || "Detached HEAD", w.worktree,
-            button("Open project", () => addProject(w.worktree)), button("Remove…", async () => {
+          for (const w of data.worktrees) {
+            const path = w.worktree, branch = (w.branch || "").replace(/^refs\/heads\//, "");
+            const current = path === data.root;
+            const change = button(current ? tr("Current", "当前") : tr("Switch", "切换"),
+              () => window.freehandPanels.switchWorktree({ path, branch }, data.cwd));
+            change.disabled = current || !view.state?.project || "bare" in w || "prunable" in w;
+            const remove = button("Remove…", async () => {
               if (await danger("Remove worktree?", "Only a clean worktree without active conversations can be removed. "
                 + "Git refuses dirty trees. The branch and history are kept.", "Remove"))
-                await op("worktree-remove", { path: w.worktree, confirm: true });
-            }, "danger")));
+                await op("worktree-remove", { path, confirm: true });
+            }, "danger");
+            remove.disabled = current;
+            const entry = card(branch || tr("Detached HEAD", "游离 HEAD"), path, change,
+              button("Open project", () => addProject(path)), remove);
+            entry.classList.add("git-worktree");
+            entry.querySelector(".what").title = [branch, path].filter(Boolean).join("\n");
+            content.append(entry);
+          }
           content.append(button("New isolated worktree…", async () => {
             const branch = await askText("New worktree",
               "New branch name. The folder is managed under Freehand/worktrees.");
@@ -1177,7 +1189,9 @@
         });
         tab.dataset.name = name; tabs.append(tab);
       }
-      tabs.firstChild.classList.add("on"); views.Changes();
+      const initial = worktrees ? "Worktrees" : "Changes";
+      tabs.querySelector(`[data-name="${initial}"]`).classList.add("on");
+      views[initial]();
     },
     async preview(body, sid) {
       const saved = recall("freehand.previewURLs", {});

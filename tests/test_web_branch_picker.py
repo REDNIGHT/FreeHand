@@ -172,14 +172,36 @@ def test_switch_existing_worktree_keeps_conversation_and_draft(client, chrome_pa
     click(page, "#input")
     page.call("Input.insertText", {"text": "A draft"})
     open_picker(page)
+    assert page.eval("document.querySelector('.branch-path').title") == str(cwd)
     search(page, "feature/native")
-    assert page.eval("document.querySelectorAll('.branch-list button').length") == 1
-    assert page.eval("document.querySelector('.branch-worktree').title") == str(target)
-    key(page, "Enter")
+    assert page.eval("document.querySelectorAll('.branch-list button').length") == 0
+    page.eval("document.documentElement.style.setProperty('--drawer-width', '340px')")
+    click(page, ".branch-after button:last-child")
+    page.wait_for("Boolean(document.querySelector('.wb-tabs [data-name=Worktrees]'))")
+    click(page, ".wb-tabs [data-name=Worktrees]")
+    page.wait_for("document.querySelectorAll('.git-worktree').length === 2")
+    assert page.eval("""[...document.querySelectorAll('.git-worktree')].map(row =>
+        [...row.querySelectorAll('button')].map(b => [b.textContent, b.disabled]))""") == [
+        [["Current", True], ["Open project", False], ["Remove…", True]],
+        [["Switch", False], ["Open project", False], ["Remove…", False]],
+    ]
+    assert page.eval("""[...document.querySelectorAll('.git-worktree')].every(row => {
+        const rects = [...row.children].map(n => n.getBoundingClientRect());
+        return rects.every(r => r.width > 0 && Math.abs(r.top + r.height / 2 - rects[0].top - rects[0].height / 2) < 1)
+          && row.scrollWidth <= row.clientWidth;
+    })""")
+    click(page, ".git-worktree button:first-of-type:not(:disabled)")
     page.wait_for("dialog.open")
     assert str(target) in page.eval("dialog.textContent")
     click(page, "dialog[open] .ink")
     page.wait_for("document.querySelector('.chip.branch').textContent.includes('feature/native')")
+    page.wait_for("document.querySelector('.wb-tabs .on')?.dataset.name === 'Worktrees'")
+    page.wait_for("document.querySelector('.git-worktree button:disabled')?.closest('.card')"
+                  "?.textContent.includes('feature/native')")
+    open_picker(page)
+    assert page.eval("document.querySelector('.branch-path').title") == str(target)
+    key(page, "Escape")
+    page.eval("freehandWorkbench.open('files')")
     page.wait_for("document.querySelector('.file-tree')?.textContent.includes('new-folder-only')")
     assert page.eval("view.session") == sid
     assert page.eval("view.state.cwd") == str(target)
