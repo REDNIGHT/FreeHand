@@ -575,6 +575,11 @@
         const { rows } = await read("overview");
         for (const w of rows) {
           if (w.error) { pane.append(card(w.path, w.error)); continue; }
+          if (w.unregistered) {
+            const kind = w.main ? tr("Main folder", "主目录") : tr("Unregistered Share", "未登记的 Share");
+            pane.append(card(kind, w.path));
+            continue;
+          }
           const status = w.pending ? tr("Not integrated", "未集成") : tr("Integrated", "已集成");
           const title = [w.branch, w.bookmark, w.node.slice(0, 12)].filter(Boolean).join(" · ");
           pane.append(card(title, w.path), text(`${status} · ${w.changes} ${tr("changes", "个改动")}`));
@@ -810,24 +815,36 @@
     tab("Worktrees", tr("Worktrees", "工作树"), () => {
       if (!data.main) {
         content.append(text(tr("Register this Share in the main project's Hg panel.", "请在主项目的 Hg 面板登记此 Share。")));
-        return;
       }
       for (const w of data.worktrees) {
         const { path } = w, current = path === data.root;
         const kind = w.main ? tr("Main folder", "主目录") : w.managed ? "Hg Share" : tr("External", "外部目录");
-        const state = w.error || [w.bookmark || w.branch, `r${w.rev}`, w.merging ? tr("Merging", "合并中")
-          : tr(`${w.changes} changes`, `${w.changes} 个改动`)].join(" · ");
+        const state = w.unregistered ? (w.main ? kind : tr("Unregistered Share", "未登记的 Share"))
+          : w.error || [w.bookmark || w.branch, `r${w.rev}`, w.merging ? tr("Merging", "合并中")
+            : tr(`${w.changes} changes`, `${w.changes} 个改动`)].join(" · ");
         const controls = [], menu = [];
         if (!w.error) {
-          const move = button(current ? tr("Current", "当前") : tr("Switch", "切换"),
-            () => window.freehandPanels.switchWorktree(w, data.cwd));
-          move.disabled = current;
+          if (!w.unregistered) {
+            const move = button(current ? tr("Current", "当前") : tr("Switch", "切换"),
+              () => window.freehandPanels.switchWorktree(w, data.cwd));
+            move.disabled = current;
+            controls.push(move);
+          } else if (!data.worktree && w.canRegister) {
+            controls.push(button(tr("Register…", "登记…"), async () => {
+              const title = tr("Register external Share?", "登记外部 Share？");
+              if (await confirmDialog(title, path, tr("Register", "登记"))) {
+                await op("worktree-register", { path });
+              }
+            }));
+          }
           const label = tr("Open project", "打开项目");
           const openProject = button("", () => addProject(path), "hg-open");
           openProject.title = label;
           openProject.setAttribute("aria-label", label);
           openProject.append(icon("folderOpen"), el("span", "", label));
-          controls.push(move, openProject);
+          controls.push(openProject);
+        }
+        if (data.main && !w.error && !w.unregistered) {
           menu.push([tr("New conversation", "新建会话"), guard(async () => {
             await openFolder(data.main);
             if (view.cwd !== data.main || view.session) return;
@@ -835,7 +852,7 @@
             await ensureSession();
           })]);
         }
-        if (!data.worktree && !w.main) {
+        if (!data.worktree && !w.main && !w.unregistered) {
           if (!w.error) menu.push([tr("Merge back…", "合并回主目录…"), guard(async () => {
             if (await confirmDialog(tr("Integrate into main folder?", "集成到主目录？"), `${w.node} → ${data.main}\n`
               + tr("Fast-forward or leave a merge for review. No automatic commit.", "快进或保留合并待审阅，不自动提交。"),
@@ -859,6 +876,11 @@
         item.classList.add("hg-worktree");
         item.querySelector(".what").title = `${kind} · ${state}\n${path}`;
         content.append(item);
+      }
+      if (!data.main) return;
+      if (!data.worktree && data.worktrees.some((w) => w.unregistered && !w.canRegister)) {
+        content.append(text(tr("To register a new Share, open its project and decide whether to trust it first.",
+          "请先打开未登记的 Share 项目并选择是否信任，再返回这里登记。")));
       }
       content.append(button(tr("New Hg Share…", "新建 Hg Share…"), async () => {
         const options = await window.freehandPanels.shareOptions(data);

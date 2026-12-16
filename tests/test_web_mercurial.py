@@ -125,3 +125,29 @@ def test_manage_and_switch_share(client, repo, chrome_page):
         e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight)""")
     assert page.eval('view.session') == sid and page.eval('input.value') == 'Keep this draft'
     assert not page.exceptions
+
+
+def test_native_shares_in_worktree_list_and_overview(client, repo, tmp_path, chrome_page):
+    from freehand import session
+    a, b = tmp_path / 'external-a', tmp_path / 'external-b'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(a))
+    hg(repo, '--config', 'extensions.share=', 'share', '--relative', str(repo), str(b))
+    session.set_trust(a, True)
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git')")
+    page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    rows = "[...document.querySelectorAll('.hg-worktree')]"
+    assert page.eval(rows + '.map(r => r.querySelector(".what span").textContent)') == list(map(str, (repo, a, b)))
+    assert page.eval(rows + '.map(r => [...r.querySelectorAll(".btn")].map(b => b.textContent))') == [
+        ['Current', 'Open project'], ['Register…', 'Open project'], ['Open project']]
+    page.eval(rows + '[1].querySelector("button").click()')
+    page.wait_for('dialog.open')
+    assert str(a) in page.eval('dialog.textContent')
+    page.eval("dialog.querySelector('.ink').click()")
+    page.wait_for(rows + "[1]?.querySelector('button')?.textContent === 'Switch'", timeout=30)
+    assert page.eval(rows + '.length') == 3
+    page.eval("document.querySelector('[data-name=Overview]').click()")
+    page.wait_for("document.querySelector('.git-content')?.textContent.includes('Unregistered Share')", timeout=30)
+    assert str(b) in page.eval("document.querySelector('.git-content').textContent")
+    assert not page.exceptions
