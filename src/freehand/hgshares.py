@@ -97,15 +97,16 @@ def create(root: Path, main: Path, records: dict, data: dict) -> Path:
     require(isinstance(name, str) and re.fullmatch(r'[\w][\w./-]{0,79}', name) and not name.isdecimal(),
             'Choose a name of up to 80 letters, digits, dots, slashes, dashes or underscores.')
     node, _ = hgflow.revision(root, data.get('base') or '.')
+    tip = int(hg(root, 'log', '-r', 'tip', '-T', '{rev}'))
     parent = auth.home().resolve() / 'worktrees/hg'
-    parent.mkdir(parents=True, exist_ok=True)
     require(parent.resolve() == parent and not parent.is_relative_to(main), 'Choose a separate Freehand home.')
+    parent.mkdir(parents=True, exist_ok=True)
     target = Path(tempfile.mkdtemp(prefix=name.replace('/', '-') + '-', dir=parent))
     # Do not use -B: a Share's bookmarks must never move those of another working copy.
     hg(root, '--config', 'extensions.share=', 'share', '-U', '--', str(main), str(target))
     require(main_root(target) == main, 'Mercurial did not create a Share of this repository.')
     hgflow.update(target, node)
-    records[str(target)] = {'managed': True, 'identity': identity(target), 'nodes': [node]}
+    records[str(target)] = {'managed': True, 'identity': identity(target), 'nodes': [node], 'tip': tip}
     session._atomic_write_json(registry(main), records)
     if mode != 'folder':
         hg(target, mode, '--', name)
@@ -116,9 +117,9 @@ def bind(cwd: Path, data: dict) -> Path:
     root = hg_root(cwd)
     require(root and data.get('vcs') == 'hg', 'Select a Mercurial project.')
     with writing(root) as (main, records):
-        if root != main:
-            verified(main, root, records)
         if 'path' in data:
+            if root != main:
+                verified(main, root, records)
             target = Path(str(data['path']))
             if target != main:
                 verified(main, target, records)
@@ -181,9 +182,17 @@ def remove(bench: Workbench, main: Path, target: Path, records: dict) -> dict:
     nodes = {*record['nodes'], here['node']}
     nodes.update(hg(target, 'bookmarks', '-T', '{node}\\n').splitlines())
     require(all(re.fullmatch('[0-9a-f]{40}', n) for n in nodes), 'Invalid Share record.')
-    for node in nodes:
-        require(hg(main, 'log', '-r', f'id("{node}") and ancestors(.)', '-T', '{node}') == node,
-                'The Share has unintegrated commits. Merge them first.', 409)
+    # Hg has no per-working-copy reflog. Also protect commits made from a terminal and then switched
+    # away from, unless another registered Share explicitly accounts for them.
+    other = {n for path, r in records.items() if path != str(target) for n in r.get('commits', [])}
+    require(all(re.fullmatch('[0-9a-f]{40}', n) for n in other), 'Invalid Share record.')
+    known = ' or '.join(f'id("{n}")' for n in nodes)
+    since = f'({int(record["tip"])}:tip - {int(record["tip"])})'
+    if other:
+        since += ' - ancestors(' + ' or '.join(f'id("{n}")' for n in other) + ')'
+    unmerged = f'(({known}) or ({since})) - ancestors(.)'
+    require(not hg(main, 'log', '-l', '1', '-r', unmerged, '-T', '{node}'),
+            'The Share has unintegrated commits. Merge them first.', 409)
     require(not any(os.path.lexists(p) for p in (target / '.hg/wlock', main / '.hg/store/lock')),
             'Mercurial is busy.', 409)
     # Retire by atomic rename, never recursive deletion: even a late external write remains recoverable.
@@ -233,4 +242,10 @@ def operate(bench: Workbench, root: Path, data: dict) -> dict:
             if before not in nodes:
                 nodes.append(before)
                 session._atomic_write_json(registry(main), records)
-        return hgflow.operate(root, data)
+        result = hgflow.operate(root, data)
+        if record.get('managed') and action == 'commit':
+            node = hgflow.current(root)['node']
+            record.setdefault('commits', []).append(node)
+            record['nodes'].append(node)
+            session._atomic_write_json(registry(main), records)
+        return result

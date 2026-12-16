@@ -772,7 +772,7 @@
     const key = placeKey();
     const busy = Boolean(view.state?.busy);
     if (key !== lastKey) {
-      if (key !== lastKey) view.nextWorktree = null;
+      if (view.nextWorktree?.vcs === "hg" || view.session) view.nextWorktree = null;
       lastKey = key; summary = null; scriptsFor = ""; scripts = [];
       drawAll(); soon(0); terminal.sessionChanged();
     } else if (wasBusy && !busy) soon(400);                 // a turn has ended: what it changed shows

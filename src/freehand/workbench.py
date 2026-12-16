@@ -667,13 +667,14 @@ class Workbench:
                 require(len(refs) == 1, "This workspace is shared with another conversation or Trash entry. "
                         "Copy it instead, so the other conversation keeps its files.", 409)
                 require(not (cwd / ".git").is_file(), "This is a linked worktree. Manage its location in Git instead.")
+                require(not (cwd / ".hg/sharedpath").exists(), "Manage this Hg Share from the main project.")
                 shutil.move(str(cwd), str(target))
                 cwd.mkdir(parents=True, exist_ok=True)
                 self.hub.list_project(str(target), True)
                 return {"path": str(target), "needs_trust": True, "original_kept": False}
             # Never follow links out of the selected tree while exporting an artifact.
             if source.is_dir():
-                shutil.copytree(source, target, symlinks=True, ignore=shutil.ignore_patterns(".git"))
+                shutil.copytree(source, target, symlinks=True, ignore=shutil.ignore_patterns(".git", ".hg"))
             else:
                 shutil.copy2(source, target)
             if action == "promote":

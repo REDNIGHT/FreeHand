@@ -185,6 +185,9 @@ class Snapshots:
         self.index.write_text(json.dumps(entries, indent=1) + "\n", encoding="utf-8")
 
     def _commit(self, message: str) -> str:
+        # Direct restore and diff calls can bypass checkpoint(), including for a relocated old session.
+        if any(part.lower() == ".hg" for part in self.workdir.resolve().parts):
+            raise SnapshotError("Cannot snapshot or restore Mercurial metadata.")
         with self._locked():
             if not (self.git_dir / "HEAD").exists():
                 self._git("init", "-q")
@@ -201,7 +204,8 @@ class Snapshots:
             if stale := cached & omitted:
                 self._git("update-index", "--force-remove", "-z", "--stdin", stdin="\0".join(stale) + "\0")
             unborn = [p for p in self._leave_out_large(others) if not self._has_commit(p)]
-            excluded = [f":(exclude,literal){p.rstrip('/')}" for p in [*unborn, *omitted]]
+            excluded = [f":(exclude,literal){p.rstrip('/')}" for p in [*unborn, *omitted]
+                        if ".hg" not in p.lower().split("/")]
             self._git("add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul",
                       stdin="\0".join([".", *NO_HG, *excluded, ""]))
             self._git("commit", "-q", "--allow-empty", "--no-verify", "-m", message)
@@ -596,8 +600,8 @@ class Snapshots:
                     checked.add(parent)
                 if target.is_dir() and not target.is_symlink():
                     # Do not follow links: removing a link does not remove the repository it points to.
-                    for directory, _, _ in os.walk(target, onerror=unreadable, followlinks=False):
-                        if (Path(directory) / ".hg").exists():
+                    for directory, dirs, names in os.walk(target, onerror=unreadable, followlinks=False):
+                        if any(name.lower() == ".hg" for name in itertools.chain(dirs, names)):
                             raise SnapshotError(f"Cannot replace a Mercurial repository at {directory}.")
                         check(Path(directory))
         except OSError as exc:

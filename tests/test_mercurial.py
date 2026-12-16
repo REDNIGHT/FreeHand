@@ -74,7 +74,10 @@ def test_legacy_metadata_never_restored(repo, tmp_path):
     assert not snaps.diff(old)['patch']
     assert not snaps.restore(old)
     assert meta.read_text() == 'new' and '.hg/test' not in snaps._git('ls-files')
-    assert Snapshots(d, repo / '.hg').disabled
+    protected = Snapshots(d, repo / '.hg')
+    assert protected.disabled
+    with pytest.raises(SnapshotError):
+        protected.restore(old)
     with pytest.raises(SnapshotError):
         snaps._check_restore([('A', '.hg/test')])
     with pytest.raises(SnapshotError):
@@ -112,3 +115,18 @@ def test_hg_workbench(repo, client):
     assert (repo / 'code').read_text() == 'initial\n'
     assert post(client, 'git', sid, action='switch', branch='start')[0] == 200
     assert (repo / 'extra').exists()
+
+
+def test_export_keeps_files_not_mercurial_metadata(repo, client, tmp_path):
+    from test_workbench import create, post
+    sid = create(client)
+    target = tmp_path / 'export'
+    assert post(client, 'save-as', sid, path='.', destination=str(target))[0] == 200
+    assert (target / 'code').read_text() == 'initial\n' and not (target / '.hg').exists()
+    workspace = create(client, no_project=True)
+    cwd = client.hub.controller(workspace).cwd
+    (cwd / '.hg').mkdir()
+    (cwd / '.hg/sharedpath').write_text(str(repo / '.hg'))
+    moved = tmp_path / 'moved'
+    assert post(client, 'promote', workspace, move=True, confirm=True, destination=str(moved))[0] == 400
+    assert (cwd / '.hg/sharedpath').exists() and not moved.exists()

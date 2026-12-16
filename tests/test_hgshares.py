@@ -116,10 +116,12 @@ def test_no_remove_while_active_ignored_dirty_or_unintegrated(client, repo):
     refused('pending')
     hg(folder, 'commit', '-m', 'independent')
     refused('unintegrated')
+    hg(folder, 'update', '--check', '-r', '1')
+    refused('unintegrated')
     original = folder.rename(folder.with_name('moved'))
     folder.symlink_to(original, target_is_directory=True)
     refused('replaced')
-    assert (original / 'code').read_text() == 'keep'
+    assert (original / 'code').read_text() == 'initial\n'
 
 
 def test_explicit_branch_and_divergent_merge(client, repo):
@@ -136,3 +138,24 @@ def test_explicit_branch_and_divergent_merge(client, repo):
     status, result = post(client, 'git', main, confirm=True, **request)
     assert status == 200 and result['result'] == 'diverged', result
     assert hgflow.current(repo)['merging'] and (repo / 'code').read_text() == 'feature'
+
+
+def test_running_task_and_nested_terminal_block_removal(client, repo, monkeypatch):
+    from types import SimpleNamespace
+    sid = create(client)
+    c = share(client, mode='folder')
+    folder = c.cwd
+    args = {'action': 'worktree-remove', 'path': str(folder), 'confirm': True}
+    with monkeypatch.context() as m:
+        m.setattr(c, 'busy', True)
+        status, response = post(client, 'git', sid, **args)
+        assert status == 409 and 'model' in response['error']
+    client.hub.remove(c.dir.name)
+    sub = folder / 'sub'
+    sub.mkdir()
+    with monkeypatch.context() as m:
+        terminal = SimpleNamespace(cwd=sub, process=SimpleNamespace(poll=lambda: None))
+        m.setitem(client.hub.workbench.terminals, 'nested', terminal)
+        status, response = post(client, 'git', sid, **args)
+        assert status == 409 and 'terminals' in response['error']
+    assert folder.is_dir()
