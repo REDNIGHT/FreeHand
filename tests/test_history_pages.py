@@ -121,6 +121,7 @@ def test_browser_prepend_keeps_anchor_live_tail_and_lazy_output(tmp_path, isolat
         page.wait_for("log.querySelector('.tool-output').textContent.startsWith('aaa')")
         page.eval("log.querySelector('.tool-output + button').click()")
         page.wait_for("log.querySelector('.tool-output').textContent.endsWith('中文')")
+        assert page.eval("log.querySelectorAll('.you').length") == 3
         page.eval("""window.anchor = log.querySelector('.you'); window.tail = log.lastElementChild;
             show({type:'text', delta:'In progress'}); window.live = view.text;
             log.scrollTop = 0; window.was = anchor.getBoundingClientRect().top; true""")
@@ -144,10 +145,12 @@ def test_oversized_turn_keeps_one_rewind_target(tmp_path, isolated_home, chrome_
         page.navigate(server.address(client.httpd, client.hub) + "#" + d.name)
         target = "log.querySelectorAll('.you[data-n=\"8\"] .back').length === 1"
         page.wait_for(target)
+        page.eval("window.rewindButton = log.querySelector('.you .back'); rewindButton.focus({preventScroll:true})")
         for count in (160, 165):
-            page.eval("log.querySelector('.earlier').click()")
+            page.eval("log.scrollTop = 0")
             page.wait_for(f"log.querySelectorAll('.say').length >= {count}")
             assert page.eval(target)
+            assert page.eval("document.activeElement === rewindButton")
         assert page.eval("view.sent.filter(s => s === 'Very long turn').length") == 1
         assert not page.exceptions
     finally:
@@ -288,3 +291,27 @@ def test_direct_navigation_is_bounded_and_meets_the_tail_without_skipping(tmp_pa
     assert control.turn_previews(d, 0, 128)['total'] == 4
     with pytest.raises(control.ControlError):
         control.history_around(d, 8, until)
+
+
+def test_forward_paging_stops_at_first_mounted_event_of_a_sliced_turn(tmp_path):
+    d, _ = history(tmp_path)
+    record(d, 'user', text='Oversized')
+    for n in range(321):
+        record(d, 'assistant', text=str(n))
+    recent = control.history_page(d)
+    assert recent['asked']['n'] == 8
+    events = []
+    after = ''
+    while True:
+        page = control.history_around(d, 4, 8, after, recent['before'])
+        assert 0 < len(page['history']) <= control.PAGE_EVENTS
+        assert sum('n' in event for event in page['history']) <= 3
+        events.extend(page['history'])
+        after = page['after']
+        if not after:
+            break
+    events.extend(recent['history'])
+    assert [e['n'] for e in events if 'n' in e] == list(range(4, 9))
+    assert [e['text'] for e in events if e['type'] == 'assistant'][4:] == list(map(str, range(321)))
+    with pytest.raises(control.ControlError):
+        control.history_around(d, 4, 7, boundary=recent['before'])

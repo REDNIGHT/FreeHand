@@ -989,7 +989,8 @@ class Handler(BaseHTTPRequestHandler):
             if parts[3] == "timeline":
                 self.json(turn_previews(folder, number("start"), number("count")))
             elif "around" in query:
-                self.json(history_around(folder, number("around"), number("until"), query.get("after", "")))
+                self.json(history_around(folder, number("around"), number("until"), query.get("after", ""),
+                                         query.get("boundary", "")))
             else:
                 self.json(history_page(folder, query.get("before", "")))
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "tool-output":

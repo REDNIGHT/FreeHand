@@ -283,6 +283,11 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 #menu { display: none; }
 #log { flex: 1; overflow-y: auto; padding: 20px 32px 32px; min-height: 0; }
 #log > * { max-width: 760px; margin-left: auto; margin-right: auto; }
+.history-edge { height: 1px; position: relative; overflow-anchor: none; }
+.history-edge > * { position: absolute; left: 50%; transform: translateX(-50%); bottom: -6px; font-size: 12px;
+  padding: 3px 10px; border-radius: 12px; color: var(--muted); background: var(--side); white-space: nowrap; }
+.history-edge button { color: var(--violet); cursor: pointer; }
+.history-edge button:hover, .history-edge button:focus-visible { text-decoration: underline; }
 #latest { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(100% + 10px);
           box-shadow: var(--shadow); z-index: 2; }
 

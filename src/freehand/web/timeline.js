@@ -56,8 +56,10 @@ function conversationTimeline(log, beforeJump, navigate, summaries) {
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (!reduced) node.animate([{ opacity: .5 }, { opacity: 1 }], { duration: 450 });
     const top = log.scrollTop + node.getBoundingClientRect().top - log.getBoundingClientRect().top - 16;
-    log.scrollTo({ top, behavior: local && !reduced ? "smooth" : "instant" });
-    if (!local || reduced) log.timelineTop = log.scrollTop;
+    // Intermediate positions of a smooth jump are indistinguishable from scrolling toward a page edge.
+    const smooth = local && !reduced && !log.timelinePage?.scroll;
+    log.scrollTo({ top, behavior: smooth ? "smooth" : "instant" });
+    if (!smooth) log.timelineTop = log.scrollTop;
   }
   function show(button, start, end) {
     hide();

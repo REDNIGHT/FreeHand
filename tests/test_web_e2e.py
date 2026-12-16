@@ -578,11 +578,13 @@ def test_web_e2e_stress_session_scroll_ime_and_responsive_layout(tmp_path, isola
                                     "text": heavy_md.format(i=i)}) + "\n")
                 f.write(json.dumps({"ts": ts + i * 3 + 2, "kind": "turn_end"}) + "\n")
 
+        c.mine()  # The fixture is the initial journal, not an external edit arriving during pagination.
         chrome_page.navigate(f"{server.address(httpd, hub)}#{c.dir.name}")
         chrome_page.wait_for("document.querySelectorAll('.say:not(.think)').length === 3")
         # Exercise the same full-size layout after paging back through the journal.
-        chrome_page.eval("(async () => { while (log.querySelector('.earlier')) "
-                         "await log.querySelector('.earlier').loadPage(); })()")
+        for count in (6, 9, 12, 15, 18, 21, 24, 25):
+            chrome_page.eval("log.scrollTop = 0")
+            chrome_page.wait_for(f"log.querySelectorAll('.say:not(.think)').length === {count}")
         assert chrome_page.eval("document.querySelectorAll('.say:not(.think)').length") == 25
 
         # 1. Zero horizontal overflow across desktop, split-screen, and narrow viewports; narrow Settings scrolls.

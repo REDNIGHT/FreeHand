@@ -160,7 +160,7 @@
     "Copy the last reply": "复制最后一条回复",
     "Copy working directory": "复制工作目录",
     "Copied": "已复制",
-    "Load earlier messages": "加载更早消息", "Load later messages": "加载后续消息",
+    "Retry loading earlier messages": "重试加载更早消息", "Retry loading later messages": "重试加载后续消息",
     "Copy image": "复制图片", "Download image": "下载图片", "Save image as…": "图片另存为…",
     "Image copied": "图片已复制", "Could not save this image.": "无法保存此图片。",
     "Copy reply": "复制回复",
@@ -531,7 +531,7 @@
     + ".palette-option,#title,.terminal-screen,.d-body,.diagnostic,.model-status,#next-question-text,.raw";
   const roots = "#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,#log .welcome,"
     + "#log details.work > summary,#log .turn > summary,#log .retry-status,#log .transport-warning,"
-    + "#log .foot,#log .ctx,#log .tag,#log .chip,#latest";
+    + "#log .history-edge,#log .foot,#log .ctx,#log .tag,#log .chip,#latest";
   function update() {
     scheduled = false;
     for (const root of document.querySelectorAll(roots)) {

@@ -215,11 +215,16 @@ def paged_chat(page, tmp_path, count, long_tail=False):
             ev['ts'] = ev.pop('at')
             f.write(json.dumps(ev) + '\n')
         if long_tail:
-            for _ in range(165):
-                f.write(json.dumps({'kind': 'assistant', 'text': 'long answer'}) + '\n')
+            for i in range(165):
+                f.write(json.dumps({'kind': 'assistant', 'text': f'long answer {i}'}) + '\n')
     page.eval(f"openSession('{d.name}').then(() => true)")
     page.wait_for(f"document.querySelector('.timeline-mark:last-child')?.dataset.end === '{count - 1}'")
     return d
+
+
+def wheel(page, delta):
+    x, y = page.eval("(() => { const r = log.getBoundingClientRect(); return [r.left + 60, r.top + 100]; })()")
+    page.call("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": delta})
 
 
 def test_timeline_all_turns_hover_jump_page_and_keep_stream(page, tmp_path):
@@ -239,20 +244,22 @@ def test_timeline_all_turns_hover_jump_page_and_keep_stream(page, tmp_path):
     assert page.eval("performance.getEntriesByType('resource').filter(r => r.name.includes('/history?')).length") == 1
     assert page.eval("log.querySelectorAll('.you').length") == 6
     assert page.eval("streamNode === view.text && tail.isConnected && !view.stuck")
-    page.eval("log.querySelector('.later').click()")
+    wheel(page, page.eval("Math.round(log.querySelector('.you[data-n=\"47\"]').getBoundingClientRect().top "
+                          "- log.getBoundingClientRect().top - log.clientHeight * 1.25)"))
     page.wait_for("log.querySelectorAll('.you').length === 9", timeout=4)
-    page.eval("log.querySelector('.earlier').click()")
+    wheel(page, -2000)
     page.wait_for("log.querySelectorAll('.you').length === 12", timeout=4)
     assert page.eval("[...log.querySelectorAll('.you')].map(n=>+n.dataset.n)") == [*range(6, 15), 47, 48, 49]
     page.eval("document.querySelector('.timeline-mark[data-start=\"22\"]').click()")
     page.wait_for("log.querySelector('.you').dataset.n === '22'", timeout=4)
     page.eval("$('latest').click()")
     page.wait_for("log.querySelectorAll('.you').length === 3 && view.stuck", timeout=4)
-    assert page.eval("streamNode === view.text && tail.isConnected && Boolean(log.querySelector('.earlier'))")
+    assert page.eval("streamNode === view.text && tail.isConnected && !!log.querySelector('.history-edge')")
 
 
 def test_jump_group_and_keep_one_real_question_for_oversized_tail(page, tmp_path):
     paged_chat(page, tmp_path, 500, long_tail=True)
+    page.eval("window.liveAnswer = log.querySelector('.say'); true")
     hover(page, '.timeline-mark.group')
     page.wait_for("document.querySelectorAll('.timeline-row').length >= 2", timeout=4)
     page.eval("document.querySelectorAll('.timeline-row')[1].click()")
@@ -260,9 +267,17 @@ def test_jump_group_and_keep_one_real_question_for_oversized_tail(page, tmp_path
     page.eval("document.querySelector('.timeline-mark[data-start=\"498\"]').click()")
     page.wait_for("log.querySelector('.you').dataset.n === '498'", timeout=4)
     assert page.eval("[...log.querySelectorAll('.you')].map(n=>+n.dataset.n)") == [498, 499]
-    page.eval("log.querySelector('.earlier').click()")
+    wheel(page, -2000)
     page.wait_for("log.querySelector('.you').dataset.n === '495'", timeout=4)
     assert page.eval("log.querySelectorAll('.you[data-n=\"499\"]').length") == 1
+    wheel(page, page.eval("Math.round(liveAnswer.getBoundingClientRect().top "
+                          "- log.getBoundingClientRect().top - log.clientHeight * 1.15)"))
+    page.wait_for("(log.textContent.match(/long answer /g) || []).length === 165", timeout=4)
+    replies = page.eval("[...log.querySelectorAll('.say p')].map(n=>n.textContent).filter(s=>s.startsWith('long '))")
+    assert replies == [f"long answer {i}" for i in range(165)]
+    assert page.eval("liveAnswer.isConnected && log.querySelectorAll('.you[data-n=\"499\"] .back').length === 1")
+    page.eval("$('latest').click()")
+    page.wait_for("view.stuck && fromBottom() < 2 && liveAnswer.isConnected")
 
 
 def test_older_result_cannot_replace_new_session_or_newer_jump(page, tmp_path):
@@ -297,3 +312,137 @@ def test_cold_open_long_first_reply_and_switch_without_scrolling(page, tmp_path)
     assert page.eval("log.querySelectorAll('.you').length") == 1
     assert page.eval("document.querySelectorAll('.timeline-mark').length") == 20
     assert page.eval("document.querySelector('.timeline-mark[aria-current]').dataset.start") == '19'
+
+
+def test_wheel_prefetch_while_streaming_keeps_focus_and_reader_position(page, tmp_path):
+    paged_chat(page, tmp_path, 15)
+    page.eval("""window.anchor = log.querySelector('.you'); window.held = anchor.querySelector('.back');
+        held.focus({preventScroll:true}); show({type:'text',delta:'In progress'}); window.stream = view.text;
+        window.realApi = api; window.requests = 0;
+        api = (url, ...args) => url.includes('history?before=') ? new Promise(resolve => {
+          requests++; window.resumePage = () => resolve(realApi(url, ...args));
+        }) : realApi(url, ...args); true""")
+    assert not page.eval("log.querySelector('.history-edge button')")
+    wheel(page, page.eval("Math.round(log.clientHeight * .35 - log.scrollTop)"))
+    page.wait_for("requests === 1 && log.querySelector('.history-edge').textContent === 'Loading…'")
+    assert page.eval("log.scrollTop > 100 && !view.stuck")
+    before = page.eval("log.scrollTop")
+    wheel(page, -55)
+    page.wait_for(f"log.scrollTop < {before}")
+    page.eval("window.y = anchor.getBoundingClientRect().top; show({type:'text',delta:' continuing'.repeat(200)});"
+              "resumePage(); true")
+    page.wait_for("log.querySelectorAll('.you').length === 6 && !view.pendingRender")
+    assert page.eval("Math.abs(anchor.getBoundingClientRect().top - y)") < 2
+    assert page.eval("document.activeElement === held && requests === 1 && stream === view.text && !view.stuck")
+    assert page.eval("!$('latest').hidden && view.unseenContent && !log.querySelector('.history-edge').textContent")
+    page.eval("$('latest').click()")
+    page.wait_for("view.stuck && fromBottom() < 2 && $('latest').hidden")
+
+
+def test_short_history_fills_until_scrollable_or_exhausted(page, tmp_path):
+    page.set_viewport(1280, 2200)
+    paged_chat(page, tmp_path, 24)
+    page.wait_for("log.scrollHeight > log.clientHeight && fromBottom() < 2")
+    assert page.eval("log.querySelectorAll('.you').length") == 6
+    assert page.eval("view.stuck && !log.querySelector('.history-edge button')")
+    paged_chat(page, tmp_path, 4)
+    page.wait_for("log.querySelectorAll('.you').length === 4")
+    assert page.eval("log.scrollHeight === log.clientHeight && !log.querySelector('.history-edge')")
+    assert page.eval("view.sent.length === 4 && view.stuck")
+
+
+def test_history_failure_requires_explicit_retry_in_both_directions(page, tmp_path):
+    paged_chat(page, tmp_path, 20)
+    page.eval("""window.realApi = api; window.attempts = 0;
+        api = (url, ...args) => (url.includes('history?before=') || url.includes('&after=')) && ++attempts % 2
+          ? Promise.reject(new Error('offline')) : realApi(url, ...args); true""")
+    wheel(page, -2000)
+    retry = "log.querySelector('.history-edge button')"
+    page.wait_for(f"{retry}?.textContent === 'Retry loading earlier messages'")
+    wheel(page, -100)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for(f"{retry}?.textContent === '重试加载更早消息'")
+    assert page.eval("attempts") == 1
+    page.eval(f"{retry}.focus()")
+    page.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter", "code": "Enter",
+                                         "windowsVirtualKeyCode": 13, "text": "\r"})
+    page.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
+    page.wait_for("log.querySelectorAll('.you').length === 6")
+    assert page.eval(f"!{retry} && attempts === 2 && log.contains(document.activeElement)")
+    page.eval("document.querySelector('.timeline-mark[data-start=\"2\"]').click()")
+    page.wait_for("log.querySelector('.you').dataset.n === '2'")
+    wheel(page, 800)
+    page.wait_for(f"{retry}?.textContent === '重试加载后续消息'")
+    assert page.eval("attempts") == 3
+    page.eval(f"{retry}.click()")
+    page.wait_for("log.querySelectorAll('.you').length === 12")
+    assert page.eval(f"!{retry} && attempts === 4")
+
+
+def test_stale_page_after_latest_redraw_or_switch_cannot_insert(page, tmp_path):
+    paged_chat(page, tmp_path, 20)
+    page.eval("""window.realApi = api;
+        api = async (url, body, signal) => {
+          const result = await realApi(url, body, signal);
+          if (url.includes('history?before=') || url.includes('&after=')) {
+            window.pendingSignal = signal;
+            await new Promise(resolve => { window.releasePage = resolve; });
+          }
+          return result;
+        }; true""")
+    page.eval("document.querySelector('.timeline-mark[data-start=\"3\"]').click()")
+    page.wait_for("log.querySelector('.you').dataset.n === '3'")
+    wheel(page, 800)
+    page.wait_for("!!window.releasePage")
+    page.eval("$('latest').click(); releasePage(); window.releasePage = null")
+    assert page.eval("pendingSignal.aborted && view.stuck && log.querySelectorAll('.you').length === 3")
+    for switch in (True, False):
+        wheel(page, -2000)
+        page.wait_for("!!window.releasePage")
+        if switch:
+            paged_chat(page, tmp_path, 10)
+        else:
+            draw(page, history(2))
+        page.eval("releasePage(); window.releasePage = null")
+        assert page.eval("pendingSignal.aborted && !log.querySelector('.history-edge button')")
+        assert page.eval("[...log.querySelectorAll('.you')].map(n=>+n.dataset.n)") == ([7, 8, 9] if switch else [0, 1])
+
+
+def test_continuous_scroll_to_both_ends_without_observer(page, tmp_path):
+    page.eval("window.IntersectionObserver = undefined")
+    paged_chat(page, tmp_path, 18)
+    page.eval("window.tail = log.querySelector('.you'); "
+              "document.querySelector('.timeline-mark[data-start=\"6\"]').click()")
+    page.wait_for("log.querySelector('.you').dataset.n === '6'")
+    for first in (3, 0):
+        wheel(page, -2200)
+        page.wait_for(f"log.querySelector('.you').dataset.n === '{first}'")
+    for count in (15, 18):
+        wheel(page, page.eval("Math.round(tail.getBoundingClientRect().top "
+                              "- log.getBoundingClientRect().top - log.clientHeight * 1.15)"))
+        page.wait_for(f"log.querySelectorAll('.you').length === {count}")
+    assert page.eval("[...log.querySelectorAll('.you')].map(n=>+n.dataset.n)") == list(range(18))
+    assert page.eval("tail.isConnected && !log.querySelector('.history-edge') && view.sent.length === 18")
+    wheel(page, 4000)
+    page.wait_for("view.stuck && fromBottom() < 2")
+
+
+def test_stalled_cursor_stops_short_page_fill_until_retry(page, tmp_path):
+    page.set_viewport(1280, 2200)
+    page.eval("""window.realApi = api; window.requests = 0;
+        api = async (url, ...args) => {
+          const data = await realApi(url, ...args);
+          if (url.includes('history?before=') && ++requests === 1) {
+            data.before = new URL(url, location.origin).searchParams.get('before');
+          }
+          return data;
+        }; true""")
+    paged_chat(page, tmp_path, 10)
+    page.wait_for("!!log.querySelector('.history-edge button')")
+    page.set_viewport(1280, 2300)
+    wheel(page, -50)
+    page.eval("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+    assert page.eval("requests === 1 && log.querySelectorAll('.you').length === 3 && view.sent.length === 3")
+    page.eval("log.querySelector('.history-edge button').click()")
+    page.wait_for("log.querySelectorAll('.you').length === 6")
+    assert page.eval("requests === 2 && view.sent.length === 6 && !log.querySelector('.history-edge button')")

@@ -349,13 +349,20 @@ def page_event(event: dict[str, Any], segment: int, i: int) -> dict[str, Any]:
     return shown
 
 
-def history_around(d: Path, n: int, until: int, after: str = "") -> dict[str, Any]:
+def history_around(d: Path, n: int, until: int, after: str = "", boundary: str = "") -> dict[str, Any]:
     """Start at the chosen question, paging forward only up to the already mounted live tail."""
     index = history_index(d)
     segment = turn_segment(index, n)
     stop = turn_segment(index, until)
     if segment >= stop:
         raise ControlError("This turn is already visible.")
+    # For a sliced last turn its pinned question isn't the start of the mounted events.
+    end = (stop, 0)
+    if boundary:
+        last, offset, _ = locate(d, index, boundary, {})
+        if last < stop or (until + 1 < len(index.turns) and last >= turn_segment(index, until + 1)):
+            raise ControlError("This conversation changed. Reopen it to load the current history.")
+        end = (last, offset)
     i = 0
     if after:
         segment, i, events = locate(d, index, after, {})
@@ -364,8 +371,8 @@ def history_around(d: Path, n: int, until: int, after: str = "") -> dict[str, An
     before = event_key(segment, i, events[i]) if not after and (segment or i) else None
     result = {"history": [], "before": before, "after": None}
     turns = 0
-    while segment < stop:
-        for j in range(i, len(events)):
+    while (segment, i) < end:
+        for j in range(i, end[1] if segment == end[0] else len(events)):
             event = events[j]
             if len(result["history"]) >= PAGE_EVENTS or ("n" in event and turns >= 3):
                 result["after"] = event_key(segment, j, event)
@@ -374,7 +381,7 @@ def history_around(d: Path, n: int, until: int, after: str = "") -> dict[str, An
             turns += "n" in event
         segment += 1
         i = 0
-        if segment < stop:
+        if (segment, i) < end:
             events = index.read(d, segment)
     return result
 
