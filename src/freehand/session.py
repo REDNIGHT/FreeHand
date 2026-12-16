@@ -589,6 +589,8 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
     # project skills out of the context, wherever the session was started from.
     # a worktree of a project (its own branch and folder) is trusted as the project's main folder is
     trusted_in = Path(worktree["project"]) if worktree else cwd
+    if worktree and worktree.get("vcs") == "hg" and (worktree.get("external") or trust(cwd) is not None):
+        trusted_in = cwd
     config.setdefault("project_instructions", trust(trusted_in) is True if project else False)
     if not project:
         config.update(workdir=str(cwd), project_instructions=False)

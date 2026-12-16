@@ -10,10 +10,10 @@ from freehand.workbench import inside, require
 
 
 def current(root: Path) -> dict:
-    template = '{dict(branch,activebookmark,p1node,p1rev,p2rev)|json}'
+    template = '{dict(branch,activebookmark,p1node,p1rev,p2rev,parent=join(p1 % "{branch}"))|json}'
     w = json.loads(hg(root, 'log', '-r', 'wdir()', '-T', template))
     return {'branch': w['branch'], 'bookmark': w['activebookmark'], 'node': w['p1node'],
-            'rev': w['p1rev'], 'merging': w['p2rev'] != -1}
+            'rev': w['p1rev'], 'merging': w['p2rev'] != -1, 'new_branch': w['branch'] != w['parent']}
 
 
 def files(root: Path) -> list[dict]:
@@ -75,10 +75,11 @@ def diff(root: Path, data: dict, history: bool) -> dict:
     return {'patch': patch[:400_000], 'cut': len(patch) > 400_000}
 
 
-def clean(root: Path) -> None:
+def clean(root: Path) -> dict:
     here = current(root)
-    require(not here['merging'] and not files(root) and hg(root, 'log', '-r', '.', '-T', '{branch}') == here['branch'],
+    require(not here['merging'] and not here['new_branch'] and not files(root),
             'Commit or move pending changes and untracked files first. 请先处理未提交改动及未跟踪文件。', 409)
+    return here
 
 
 def update(root: Path, node: str) -> str:

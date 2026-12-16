@@ -500,8 +500,19 @@
       const result = await post("git", { action, ...extra }, sid);
       if (result.output) toast(result.output.slice(-300));
       if (sid !== view.session) return;
+      if (result.result) {
+        const messages = {
+          "fast-forward": tr("Main folder fast-forwarded", "主目录已快进"),
+          integrated: tr("Already integrated", "已经集成"),
+          diverged: tr("Diverged: review and commit the merge in the main folder.", "历史分叉，请在主目录审阅并提交合并。"),
+          conflict: tr("Merge conflicts in the main folder:", "主目录合并冲突：") + " " + result.unresolved?.join(", "),
+        };
+        toast(messages[result.result]);
+      }
+      if (result.retired) toast(tr("Moved to ", "已移至 ") + result.retired);
       window.freehandPanels.refresh();
       await open("git");
+      if (action.startsWith("worktree-")) document.querySelector('[data-name=Worktrees]')?.click();
     };
     const info = text([`Hg · ${data.branch}`, data.bookmark && `🔖 ${data.bookmark}`, revision(data)]
       .filter(Boolean).join(" · "));
@@ -554,6 +565,51 @@
       for (const item of data.history) {
         const title = `${revision(item)} · ${item.branch} · ${item.user} · ${item.desc.split("\n")[0]}`;
         content.append(button(title, () => show({ commit: item.node }), "commit-row"));
+      }
+    });
+    tab("Worktrees", tr("Worktrees", "工作树"), () => {
+      if (!data.main) {
+        content.append(text(tr("Register this Share in the main project's Hg panel.", "请在主项目的 Hg 面板登记此 Share。")));
+        return;
+      }
+      content.append(button(tr("New Hg Share…", "新建 Hg Share…"), async () => {
+        const options = await window.freehandPanels.shareOptions(data);
+        if (options) await op("worktree-add", options);
+      }));
+      if (!data.worktree) content.append(button(tr("Register existing Share…", "登记已有 Share…"), async () => {
+        const path = await askText(tr("Register Share", "登记 Share"),
+          tr("Absolute path of an opened Share project", "已打开的 Share 项目的绝对路径"));
+        if (path) await op("worktree-register", { path });
+      }));
+      for (const w of data.worktrees) {
+        const path = w.path;
+        const name = w.main ? tr("Main folder", "主目录") : w.managed ? "Hg Share" : tr("External", "外部目录");
+        const state = w.error || [w.branch, w.bookmark, revision(w), w.merging ? tr("Merging", "合并中")
+          : tr(`${w.changes} changes`, `${w.changes} 个改动`)].filter(Boolean).join(" · ");
+        content.append(card(name + " · " + state, path));
+        const actions = row();
+        if (!w.error) actions.append(button(tr("New conversation", "新建会话"), async () => {
+          await openFolder(data.main);
+          if (view.cwd !== data.main || view.session) return;
+          view.nextWorktree = { vcs: "hg", path };
+          await ensureSession();
+        }));
+        if (!data.worktree && !w.main) {
+          if (!w.error) actions.append(button(tr("Merge back…", "合并回主目录…"), async () => {
+            if (await confirmDialog(tr("Integrate into main folder?", "集成到主目录？"), `${w.node} → ${data.main}\n`
+              + tr("Fast-forward or leave a merge for review. No automatic commit.", "快进或保留合并待审阅，不自动提交。"),
+              tr("Integrate", "集成"))) await op("merge-back", { path, commit: w.node, confirm: true });
+          }));
+          const action = w.managed ? tr("Remove", "移除") : tr("Unregister", "解除登记");
+          actions.append(button(action + "…", async () => {
+            const note = w.managed ? tr("Move this clean Share to recovery storage?", "将此干净的 Share 移至恢复目录？")
+              : tr("Keep all files on disk.", "磁盘文件将全部保留。");
+            if (await danger(action, `${note}\n${path}`, action)) {
+              await op(w.managed ? "worktree-remove" : "worktree-forget", { path, confirm: true });
+            }
+          }));
+        }
+        content.append(actions);
       }
     });
     tabs.firstChild.click();

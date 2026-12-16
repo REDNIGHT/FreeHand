@@ -420,8 +420,11 @@ class Workbench:
             if action == "scripts":
                 return {"items": scripts(project), "project": project}
             if root := vcs.hg_root(cwd):
-                from freehand import hgflow
-                return hgflow.summary(root)
+                from freehand import hgflow, hgshares
+                result = hgflow.summary(root)
+                if not result.get('error'):
+                    result.update(hgshares.locations(root))
+                return result
             from freehand import gitflow
             return gitflow.summary(cwd, pr=data.get("pr") != "0")
         c, cwd = self.context(data)
@@ -443,8 +446,11 @@ class Workbench:
                     pass
             return {"root": str(base), "folder": str(folder), "items": rows, "cut": len(rows) == 2000}
         if action in ("git", "git-commit", "git-diff") and (root := vcs.hg_root(cwd)):
-            from freehand import hgflow
-            return hgflow.status(root) if action == "git" else hgflow.diff(root, data, action == "git-commit")
+            from freehand import hgflow, hgshares
+            if action == "git":
+                status = hgflow.status(root)
+                return {**status, **hgshares.locations(root, status)}
+            return hgflow.diff(root, data, action == "git-commit")
         if action == "git":
             return git_status(cwd)
         if action == "git-commit":
@@ -678,8 +684,8 @@ class Workbench:
         if action == "git":
             self.idle_folder(cwd)
             if root := vcs.hg_root(cwd):
-                from freehand import hgflow
-                return hgflow.operate(root, data)
+                from freehand import hgshares
+                return hgshares.operate(self, root, data)
             root = git_root(cwd)
             operation = data.get("action")
             paths = data.get("paths") or []

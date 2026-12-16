@@ -296,7 +296,10 @@
       const label = s.error ? tr("Hg unavailable", "Hg 不可用")
         : ["Hg", s.branch, s.bookmark && `🔖 ${s.bookmark}`, `r${s.rev}`].filter(Boolean).join(" · ");
       branchChip.replaceChildren(icon("gitbranch"), el("span", "", label), icon("down"));
-      branchChip.title = s.error || `${label} · ${s.node}`;
+      if (next?.vcs === "hg") branchChip.querySelector("span").textContent =
+        `Hg Share · ${next.path ? short(next.path) : next.branch || next.base.slice(0, 12)}`;
+      branchChip.classList.toggle("worktree", Boolean(next || s.worktree));
+      branchChip.title = s.error || next?.path || `${label} · ${s.node}`;
       return;
     }
     const label = next ? `${tr("New worktree", "新工作树")} · ${next.branch}`
@@ -321,6 +324,23 @@
     if (!branch) return;
     view.nextWorktree = { branch: branch.trim(), base };
     drawBranch();
+  }
+  async function shareOptions(s) {
+    const title = tr("New Hg Share", "新建 Hg Share");
+    const base = await askText(title, tr("Start from a branch, bookmark, revision number or hash",
+      "起点：命名分支、书签、修订号或哈希"), s.node);
+    if (!base) return;
+    const mode = await choose(title, tr("Shared history, separate files and bookmarks.", "共享历史，文件和书签各自独立。"), [
+      { value: "bookmark", label: tr("Independent bookmark (default)", "独立书签（默认）"), current: true },
+      { value: "folder", label: tr("Working folder only", "仅工作目录") },
+      { value: "branch", label: tr("New named branch", "新建命名分支"),
+        detail: tr("Permanent after the first commit", "首次提交后永久保留在历史中") },
+    ]);
+    if (!mode) return;
+    const branch = mode === "folder" ? "" : await askText(title, mode === "bookmark"
+      ? tr("Bookmark name", "书签名") : tr("Named branch", "命名分支"), suggestBranch());
+    if (mode !== "folder" && !branch?.trim()) return;
+    return { vcs: "hg", base: base.trim(), mode, branch: branch.trim() };
   }
   function branchMenu(before, branches, select, after = []) {
     if (toggleMenuClosed(branchChip)) return;
@@ -415,6 +435,19 @@
           tr("Branch, bookmark, revision number or hash", "命名分支、书签、修订号或哈希"));
         if (branch) { await post("git", { action: "switch", branch: branch.trim() }); await refresh(); }
       })]);
+      if (!view.session && s.main) {
+        const select = (option) => { view.nextWorktree = option; drawBranch(); };
+        items.push(tr("Where the conversation works", "会话工作位置"),
+          [tr("Local", "本地"), () => select(null)],
+          [tr("New Hg Share…", "新建 Hg Share…"), guard(async () => {
+            const options = await shareOptions(s);
+            if (options && summary?.root === s.root) select(options);
+          })]);
+        for (const w of s.worktrees.filter((w) => w.path !== s.root)) {
+          items.push([`${w.main ? tr("Main", "主目录") : "Share"} · ${short(w.path)}`,
+            () => select({ vcs: "hg", path: w.path })]);
+        }
+      }
       items.push([tr("Open the Hg panel", "打开 Hg 面板"), () => openPanel("git")]);
       popMenu(branchChip, items);
       return;
@@ -454,6 +487,7 @@
   addEventListener("freehand-session-created", (event) => {
     if (!event.detail.worktree) return;
     view.nextWorktree = null;
+    if (event.detail.worktree.path) return;
     const setup = scripts.filter((s) => s.setup);
     setTimeout(() => guard(async () => { for (const s of setup) await terminal.start(s.command, s.name); })(), 300);
   });
@@ -738,14 +772,14 @@
     const key = placeKey();
     const busy = Boolean(view.state?.busy);
     if (key !== lastKey) {
+      if (key !== lastKey) view.nextWorktree = null;
       lastKey = key; summary = null; scriptsFor = ""; scripts = [];
-      if (!view.session || key.startsWith("s:")) view.nextWorktree = view.session ? null : view.nextWorktree;
       drawAll(); soon(0); terminal.sessionChanged();
     } else if (wasBusy && !busy) soon(400);                 // a turn has ended: what it changed shows
     wasBusy = busy;
     drawHeader();
   });
   addEventListener("focus", () => soon(100));
-  window.freehandPanels = { drawTabs, openPanel, togglePanel, terminal, refresh, summary: () => summary };
+  window.freehandPanels = { shareOptions, drawTabs, openPanel, togglePanel, terminal, refresh, summary: () => summary };
   drawAll();
 })();

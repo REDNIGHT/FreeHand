@@ -24,3 +24,26 @@ def test_hg_composer_and_panel(client, repo, chrome_page):
     page.eval("document.querySelector('[data-name=History]').click()")
     page.wait_for("document.querySelector('.commit-row')?.textContent.includes('initial')")
     assert not page.eval("document.querySelector('.git-content').textContent.includes('Stage')")
+
+
+def test_share_menu_binds_isolated_conversation(client, repo, chrome_page):
+    import json
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval(f'openFolder({json.dumps(str(repo))})')
+    page.wait_for("!view.session && freehandPanels.summary()?.vcs === 'hg'", timeout=30)
+    page.eval("document.querySelector('.chip.branch').click()")
+    page.eval("[...document.querySelectorAll('.pop button')].find(b=>b.textContent.includes('Hg Share')).click()")
+    page.wait_for("document.querySelector('dialog[open] form input')?.value.length === 40")
+    page.eval("document.querySelector('dialog[open] form').requestSubmit()")
+    page.wait_for("document.querySelectorAll('dialog[open] .choices button').length === 3")
+    page.eval("document.querySelectorAll('dialog[open] .choices button')[1].click()")
+    page.wait_for("view.nextWorktree?.mode === 'folder'")
+    assert page.eval('ensureSession()')
+    sid = page.eval('view.session')
+    folder = client.hub.controller(sid).cwd
+    assert folder != repo and (folder / '.hg/sharedpath').exists()
+    page.eval("freehandWorkbench.open('git')")
+    page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    page.wait_for("document.querySelector('.git-content').textContent.includes('Hg Share')")
+    assert str(repo) in page.eval("document.querySelector('.git-content').textContent")
