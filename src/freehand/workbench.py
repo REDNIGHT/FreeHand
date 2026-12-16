@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from freehand import __version__, attachments, limits, session, workbench_state
+from freehand import __version__, attachments, limits, session, vcs, workbench_state
 from freehand.runtime import auth
 from freehand.terminals import Terminal
 
@@ -426,6 +426,12 @@ class Workbench:
             controller, cwd, project = self.place(data)
             if action == "scripts":
                 return {"items": scripts(project), "project": project}
+            if root := vcs.hg_root(cwd):
+                from freehand import hgflow, hgshares
+                result = {**hgflow.summary(root), "cwd": str(cwd)}
+                if not result.get('error'):
+                    result.update(hgshares.locations(root))
+                return result
             from freehand import gitflow
             result = gitflow.summary(cwd, pr=data.get("pr") != "0")
             if controller and project and result["repo"]:
@@ -444,7 +450,7 @@ class Workbench:
             for path in sorted(folder.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
                 if len(rows) >= 2000:
                     break
-                if path.name == ".git" or not (path.resolve() == base or base in path.resolve().parents):
+                if path.name in (".git", ".hg") or not (path.resolve() == base or base in path.resolve().parents):
                     continue
                 try:
                     stat = path.stat()
@@ -453,6 +459,12 @@ class Workbench:
                 except OSError:
                     pass
             return {"root": str(base), "folder": str(folder), "items": rows, "cut": len(rows) == 2000}
+        if action in ("git", "git-commit", "git-diff") and (root := vcs.hg_root(cwd)):
+            from freehand import hgflow, hgshares
+            if action == "git":
+                status = hgflow.status(root)
+                return {**status, "cwd": str(cwd), **hgshares.locations(root, status)}
+            return hgflow.diff(root, data, action == "git-commit")
         if action == "git":
             return {**git_status(cwd), "cwd": str(cwd)}
         if action == "git-commit":
@@ -685,13 +697,14 @@ class Workbench:
                 require(len(refs) == 1, "This workspace is shared with another conversation or Trash entry. "
                         "Copy it instead, so the other conversation keeps its files.", 409)
                 require(not (cwd / ".git").is_file(), "This is a linked worktree. Manage its location in Git instead.")
+                require(not (cwd / ".hg/sharedpath").exists(), "Manage this Hg Share from the main project.")
                 shutil.move(str(cwd), str(target))
                 cwd.mkdir(parents=True, exist_ok=True)
                 self.hub.list_project(str(target), True)
                 return {"path": str(target), "needs_trust": True, "original_kept": False}
             # Never follow links out of the selected tree while exporting an artifact.
             if source.is_dir():
-                shutil.copytree(source, target, symlinks=True, ignore=shutil.ignore_patterns(".git"))
+                shutil.copytree(source, target, symlinks=True, ignore=shutil.ignore_patterns(".git", ".hg"))
             else:
                 shutil.copy2(source, target)
             if action == "promote":
@@ -703,6 +716,9 @@ class Workbench:
             require(data.get("expected_cwd", str(cwd)) == str(cwd),
                     "The working folder changed. Review the Git operation again.", 409)
             self.idle_folder(cwd)
+            if root := vcs.hg_root(cwd):
+                from freehand import hgshares
+                return hgshares.operate(self, root, data)
             root = git_root(cwd)
             operation = data.get("action")
             paths = data.get("paths") or []

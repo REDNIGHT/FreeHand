@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
-                      workbench)
+                      vcs, workbench)
 from freehand.control import (IMAGES_MAX, ControlError, Controller, find_tools, history, history_around,
                               history_index, history_page, tool_detail, turn_previews)
 from freehand.html_preview import HTML_FILES, HTMLPreviews
@@ -753,11 +753,15 @@ class Hub:
         if worktree and cwd is not None:              # a branch and folder of its own, then the session in it
             if not isinstance(worktree, dict):
                 raise ApiError(400, "Invalid worktree.")
-            from freehand import gitflow
-            base = str(worktree.get("base") or "")
-            target = gitflow.new_worktree(cwd, worktree.get("branch"), base)
-            d = session.create(target, interactive=True, worktree={"project": cwd, "branch": worktree["branch"],
-                                                                   "base": base}, web=True)
+            if vcs.hg_root(cwd) or worktree.get("vcs") == "hg":
+                from freehand import hgshares
+                d = hgshares.bind(cwd, worktree)
+            else:
+                from freehand import gitflow
+                base = str(worktree.get("base") or "")
+                target = gitflow.new_worktree(cwd, worktree.get("branch"), base)
+                info = {"project": cwd, "branch": worktree["branch"], "base": base}
+                d = session.create(target, interactive=True, worktree=info, web=True)
         else:
             d = session.create(cwd, interactive=True, web=True)
         if str(cwd) in ((session.load_settings().get("web_projects") or {}).get("hidden") or []):
@@ -890,7 +894,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"error": str(exc), "code": exc.code}, exc.status)
         except ApiError as exc:
             self.json(exc.payload, exc.status)
-        except (ControlError, session.SettingsError) as exc:
+        except (ControlError, session.SettingsError, vcs.HgError) as exc:
             self.json({"error": str(exc), "code": "refused", "detail": getattr(exc, "detail", "")}, 409)
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -1135,7 +1139,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json(exc.payload, exc.status)
         except workbench.WorkbenchError as exc:
             self.json({"error": str(exc), "code": exc.code}, exc.status)
-        except (ControlError, session.SettingsError) as exc:
+        except (ControlError, session.SettingsError, vcs.HgError) as exc:
             self.json({"error": str(exc), "code": "refused", "detail": getattr(exc, "detail", "")}, 409)
         except Exception as exc:  # noqa: BLE001
             self.json(unexpected(exc), 500)

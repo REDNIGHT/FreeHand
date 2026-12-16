@@ -21,9 +21,14 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from freehand import vcs
+
+# Apply to old trees as well as new snapshots, even if a project negates a gitignore pattern.
+NO_HG = (":(exclude,icase,glob)**/.hg", ":(exclude,icase,glob)**/.hg/**")
 TIMEOUT_S = 30
 # Left out of snapshots: a file larger than this (data, media, archives: rarely what a turn edits, and copying them
 # into every session cost seconds before the first model call and hundreds of megabytes per session), and what
@@ -103,7 +108,7 @@ class Snapshots:
         self._flocked = False
         self._ignore_case: bool | None = None
         home = Path.home().resolve()
-        if workdir.resolve() in (home, Path("/")):
+        if workdir.resolve() in (home, Path("/")) or ".hg" in (p.lower() for p in workdir.resolve().parts):
             self.disabled = f"undo is off when working directly in {workdir}"
             self._permanent_disabled = True
 
@@ -144,7 +149,7 @@ class Snapshots:
                     self._held = 0
                     self._flocked = False
 
-    def _git(self, *args: str, check: bool = True) -> str:
+    def _git(self, *args: str, check: bool = True, stdin: str | None = None) -> str:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         # The repository sits on FREEHAND_HOME's file system. Where the work tree's ignores case and that one does
         # not (a Windows drive in WSL), git must compare names as the work tree does: otherwise a case-only rename
@@ -158,7 +163,7 @@ class Snapshots:
                 out = subprocess.run(
                     [*GIT, *case, f"--git-dir={self.git_dir}", f"--work-tree={self.workdir}", *IDENTITY, *args],
                     cwd=self.workdir, capture_output=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S,
-                    env=env)
+                    env=env, input=stdin)
             except FileNotFoundError:
                 self._permanent_disabled = True
                 raise SnapshotError("git is not installed") from None
@@ -198,6 +203,9 @@ class Snapshots:
             raise SnapshotError("This checkpoint belongs to another worktree. Switch back to restore its files.")
 
     def _commit(self, message: str) -> str:
+        # Direct restore and diff calls can bypass checkpoint(), including for a relocated old session.
+        if any(part.lower() == ".hg" for part in self.workdir.resolve().parts):
+            raise SnapshotError("Cannot snapshot or restore Mercurial metadata.")
         with self._locked():
             if not (self.git_dir / "HEAD").exists():
                 self._git("init", "-q")
@@ -208,10 +216,50 @@ class Snapshots:
                 self._borrow_objects()
             # A nested repository with no commit yet cannot be a gitlink, and `add -A` fails on it (which turned undo
             # off). It is skipped only until it has a commit, so the restore check still sees it then.
-            unborn = [p for p in self._leave_out_large() if not self._has_commit(p)]
-            self._git("add", "-A", "--", ".", *(f":(exclude,literal){p.rstrip('/')}" for p in unborn))
+            cached = set(self._git("ls-files", "-z").split("\0"))
+            others = self._git("ls-files", "--others", "--exclude-standard", "-z", "--", *NO_HG).split("\0")
+            omitted = self._hg_exclusions(itertools.chain(cached, others))
+            if stale := cached & omitted:
+                self._git("update-index", "--force-remove", "-z", "--stdin", stdin="\0".join(stale) + "\0")
+            unborn = [p for p in self._leave_out_large(others) if not self._has_commit(p)]
+            excluded = [f":(exclude,literal){p.rstrip('/')}" for p in [*unborn, *omitted]
+                        if ".hg" not in p.lower().split("/")]
+            self._git("add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul",
+                      stdin="\0".join([".", *NO_HG, *excluded, ""]))
             self._git("commit", "-q", "--allow-empty", "--no-verify", "-m", message)
             return self._git("rev-parse", "HEAD").strip()
+
+    def _hg_exclusions(self, paths: Iterable[str]) -> set[str]:
+        # Old private indexes can already track metadata. Never remove anything from the actual work tree.
+        omitted: set[str] = set()
+        roots: set[Path] = set()
+        root = vcs.hg_root(self.workdir)
+        if root:
+            roots.add(root)
+        for path in paths:
+            if ".hg" not in path.lower():
+                continue
+            parts = path.split("/")
+            for i, name in enumerate(parts):
+                if name.lower() == ".hg":
+                    omitted.add(path)
+                    roots.add(self.workdir.joinpath(*parts[:i]))
+                    break
+                if name == ".hgignore":
+                    roots.add(self.workdir.joinpath(*parts[:i]))
+        for root in roots:
+            if not (root / ".hgignore").is_file() or not (root / ".hg").is_dir():
+                continue
+            try:
+                # Mercurial handles regexp/glob syntax, includes and, importantly, tracked exceptions.
+                ignored = vcs.hg(root, "status", "-ni0")
+            except vcs.HgError as exc:
+                raise SnapshotError(str(exc)) from None
+            for name in ignored.split("\0"):
+                if name and (root / name).is_relative_to(self.workdir):
+                    omitted.add((root / name).relative_to(self.workdir).as_posix())
+        self._hg_omitted = omitted
+        return omitted
 
     def _borrow_objects(self) -> None:
         """In a git repository: read the project's objects instead of storing a copy (never written to)."""
@@ -235,11 +283,13 @@ class Snapshots:
         except (OSError, subprocess.SubprocessError):
             return False
 
-    def _leave_out_large(self) -> list[str]:
+    def _leave_out_large(self, others: list[str]) -> list[str]:
         """Files not in the snapshots yet that are larger than MAX_FILE_BYTES: excluded for good (see above).
         Returns the nested git repositories not in the snapshots yet (listed as "name/")."""
         big, nested = [], []
-        for path in self._git("ls-files", "--others", "--exclude-standard", "-z").split("\0"):
+        for path in others:
+            if path in self._hg_omitted:
+                continue
             if path.endswith("/"):
                 nested.append(path)
                 continue
@@ -344,7 +394,8 @@ class Snapshots:
                                         "separate worktrees for parallel work.")
         now = self._commit("before safe restore")
         owned = sorted({p for e in entries for _, p in self._pairs(self._git(
-            "diff", "--name-status", "--no-renames", "-z", e["commit"], e["end"]))})
+            "diff", "--name-status", "--no-renames", "-z", e["commit"], e["end"], "--", *NO_HG))
+                        if p not in self._hg_omitted})
         trees = {c: self._tree(c, owned) for c in {now, *(e[k] for e in entries for k in ("commit", "end"))}}
         out = []
         for path in owned:
@@ -415,15 +466,14 @@ class Snapshots:
         D deleted since the checkpoint."""
         self._check_workdir(commit)
         now = self._commit("now")
-        out = self._git("diff", "--name-status", "--no-renames", "-z", commit, now)
-        parts = [p for p in out.split("\0") if p]
-        return [(parts[i], parts[i + 1]) for i in range(0, len(parts) - 1, 2)]
+        out = self._git("diff", "--name-status", "--no-renames", "-z", commit, now, "--", *NO_HG)
+        return [(s, p) for s, p in self._pairs(out) if p not in self._hg_omitted]
 
     def diff(self, commit: str, to: str | None = None, max_chars: int = 400_000, path: str = "",
              paths: list[str] | None = None) -> dict[str, Any]:
         """What changed between *commit* and *to* (the files now when None): each file with its status and line
         counts, and the unified diff (cut at *max_chars*). *path* narrows it to a file or a folder."""
-        spec = ["--", path] if path else ["--", *(f":(literal){p}" for p in paths)] if paths else []
+        spec = ["--", *(f":(literal){p}" for p in ([path] if path else paths or [])), *NO_HG]
         with self._locked():
             to = to or self._commit("now")
             status = dict(reversed(pair) for pair in self._pairs(
@@ -562,6 +612,9 @@ class Snapshots:
         try:
             for _, path in changes:
                 target = self.workdir / path
+                if ".hg" in path.lower().split("/") or any(p.is_symlink() for p in target.parents
+                                                            if p.is_relative_to(self.workdir)):
+                    raise SnapshotError(f"Cannot restore a protected path: {path}")
                 # Old file paths can now be inside a repository, even when that repository is not selected.
                 for parent in target.parents:
                     if parent == self.workdir or parent in checked:
@@ -570,7 +623,9 @@ class Snapshots:
                     checked.add(parent)
                 if target.is_dir() and not target.is_symlink():
                     # Do not follow links: removing a link does not remove the repository it points to.
-                    for directory, _, _ in os.walk(target, onerror=unreadable, followlinks=False):
+                    for directory, dirs, names in os.walk(target, onerror=unreadable, followlinks=False):
+                        if any(name.lower() == ".hg" for name in itertools.chain(dirs, names)):
+                            raise SnapshotError(f"Cannot replace a Mercurial repository at {directory}.")
                         check(Path(directory))
         except OSError as exc:
             raise SnapshotError(f"Cannot check restore paths: {exc}. "

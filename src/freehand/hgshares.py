@@ -1,0 +1,251 @@
+"""Freehand's local Hg Share registry, keyed by the actual Mercurial store, not by branch name."""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import os
+import re
+import tempfile
+import threading
+import uuid
+from pathlib import Path
+
+from freehand import hgflow, session
+from freehand.runtime import auth
+from freehand.vcs import HgError, hg, hg_root
+from freehand.workbench import Workbench, WorkbenchError, all_records, locked, read_json, require
+
+
+_locks: dict[Path, threading.Lock] = {}
+
+
+def main_root(root: Path) -> Path:
+    if not (root / '.hg/sharedpath').exists():
+        return root
+    store = Path(hg(root, 'root', '-T', '{storepath}')).resolve()
+    require(store.name == 'store' and store.parent.name == '.hg', 'Unsupported Mercurial store.')
+    return store.parent.parent
+
+
+def registry(main: Path) -> Path:
+    key = hashlib.sha256(os.fsencode(main)).hexdigest()
+    return auth.home() / 'hg-shares' / f'{key}.json'
+
+
+@contextlib.contextmanager
+def writing(root: Path):
+    # This lock covers multi-command decisions across Freehand processes. Hg takes its own native locks.
+    main = main_root(root)
+    index = registry(main)
+    index.parent.mkdir(parents=True, exist_ok=True)
+    with _locks.setdefault(index, threading.Lock()), index.with_suffix('.lock').open('a+') as stream:
+        if session.fcntl:
+            session.fcntl.flock(stream, session.fcntl.LOCK_EX)
+        require(root.is_dir() and hg_root(root) == root, 'Mercurial working folder changed.', 409)
+        yield main, read_json(index)
+
+
+def identity(target: Path) -> list[int]:
+    result = []
+    for p in (target, target / '.hg'):
+        info = p.lstat()
+        result.extend((info.st_dev, info.st_ino))
+    return result
+
+
+def verified(main: Path, target: Path, records: dict) -> dict:
+    record = records.get(str(target))
+    require(record and target.is_dir() and target.resolve() == target and hg_root(target) == target
+            and identity(target) == record['identity'] and main_root(target) == main and target != main,
+            'Share missing, replaced or not registered for this project.', 409)
+    return record
+
+
+def locations(root: Path, details: dict | None = None) -> dict:
+    main = main_root(root)
+    records = read_json(registry(main))
+    # A sharedpath alone is not permission to inspect or edit the source working copy.
+    if main != root:
+        if str(root) not in records:
+            return {'worktree': True, 'worktrees': []}
+        verified(main, root, records)
+    rows = []
+    for path, record in [(str(main), {}), *records.items()]:
+        target = Path(path)
+        row = {'path': path, 'main': target == main, 'managed': bool(record.get('managed'))}
+        if details:
+            try:
+                if target == root:
+                    row.update({k: details[k] for k in ('branch', 'bookmark', 'rev', 'node', 'merging', 'new_branch')})
+                    row['changes'] = len(details['files'])
+                else:
+                    if target != main:
+                        verified(main, target, records)
+                    row.update(hgflow.current(target), changes=len(hgflow.files(target)))
+            except (HgError, WorkbenchError, OSError) as exc:
+                row['error'] = str(exc)
+        rows.append(row)
+    return {'main': str(main), 'worktree': root != main, 'worktrees': rows}
+
+
+def create(root: Path, main: Path, records: dict, data: dict) -> Path:
+    if root != main:
+        verified(main, root, records)
+    mode = data.get('mode', 'bookmark')
+    name = data.get('branch') or 'freehand-' + uuid.uuid4().hex[:8]
+    require(mode in ('bookmark', 'folder', 'branch'), 'Choose a Share mode.')
+    require(isinstance(name, str) and re.fullmatch(r'[\w][\w./-]{0,79}', name) and not name.isdecimal(),
+            'Choose a name of up to 80 letters, digits, dots, slashes, dashes or underscores.')
+    node, _ = hgflow.revision(root, data.get('base') or '.')
+    tip = int(hg(root, 'log', '-r', 'tip', '-T', '{rev}'))
+    parent = auth.home().resolve() / 'worktrees/hg'
+    require(parent.resolve() == parent and not parent.is_relative_to(main), 'Choose a separate Freehand home.')
+    parent.mkdir(parents=True, exist_ok=True)
+    target = Path(tempfile.mkdtemp(prefix=name.replace('/', '-') + '-', dir=parent))
+    # Do not use -B: a Share's bookmarks must never move those of another working copy.
+    hg(root, '--config', 'extensions.share=', 'share', '-U', '--', str(main), str(target))
+    require(main_root(target) == main, 'Mercurial did not create a Share of this repository.')
+    hgflow.update(target, node)
+    records[str(target)] = {'managed': True, 'identity': identity(target), 'nodes': [node], 'tip': tip}
+    session._atomic_write_json(registry(main), records)
+    if mode != 'folder':
+        hg(target, mode, '--', name)
+    return target
+
+
+def bind(cwd: Path, data: dict) -> Path:
+    root = hg_root(cwd)
+    require(root and data.get('vcs') == 'hg', 'Select a Mercurial project.')
+    with writing(root) as (main, records):
+        if 'path' in data:
+            if root != main:
+                verified(main, root, records)
+            target = Path(str(data['path']))
+            if target != main:
+                verified(main, target, records)
+        else:
+            target = create(root, main, records, data)
+        here = hgflow.current(target)
+        info = {'project': main, 'branch': here['bookmark'] or here['branch'], 'base': here['node'], 'vcs': 'hg'}
+        info['external'] = target != main and not records[str(target)]['managed']
+        return session.create(target, interactive=True, worktree=info, web=True)
+
+
+def idle(bench: Workbench, target: Path, removing: bool = False) -> None:
+    def within(path) -> bool:
+        return bool(path and Path(path).resolve().is_relative_to(target))
+
+    for terminal in list(bench.terminals.values()):
+        require(not (within(terminal.cwd) and terminal.process.poll() is None), 'Close terminals in this Share.', 409)
+    for controller in list(bench.hub.controllers.values()):
+        if within(controller.agent.cfg.get('workdir') or controller.cwd):
+            controller.idle()
+    for record in all_records():
+        if within(record.get('cwd')) or within(read_json(record['path'] / 'config.json').get('workdir')):
+            require(not removing, 'Move active conversations to Trash before removing their Share.', 409)
+            require(not locked(record['path']), 'A conversation in this folder is running.', 409)
+
+
+def merge(bench: Workbench, main: Path, target: Path, data: dict) -> dict:
+    node = data.get('commit')
+    require(data.get('confirm') is True and isinstance(node, str) and re.fullmatch('[0-9a-f]{40}', node),
+            'Confirm the full changeset ID to merge.')
+    idle(bench, main)
+    idle(bench, target)
+    require(hgflow.clean(target)['node'] == node, 'The Share has moved. Review its new revision.', 409)
+    base = hgflow.clean(main)['node']
+    ancestor = hg(main, 'log', '-r', f'ancestor(id("{node}"),id("{base}"))', '-T', '{node}')
+    if ancestor == node:
+        return {'result': 'integrated'}
+    if ancestor == base:
+        hgflow.update(main, node)
+        return {'result': 'fast-forward'}
+    require(ancestor, 'The revisions have no common ancestor.', 409)
+    # A divergent merge always stops for review and an explicit commit, including clean file merges.
+    hg(main, 'merge', '--rev', node, '--tool', 'internal:merge', allowed=(0, 1))
+    unresolved = [s[2:] for s in hg(main, 'resolve', '-l').splitlines() if s.startswith('U ')]
+    return {'result': 'conflict' if unresolved else 'diverged', 'unresolved': unresolved}
+
+
+def remove(bench: Workbench, main: Path, target: Path, records: dict) -> dict:
+    record = verified(main, target, records)
+    parent = auth.home().resolve() / 'worktrees/hg'
+    require(record.get('managed') and target.parent == parent, 'Only Freehand-created Shares can be removed.')
+    idle(bench, target, removing=True)
+    here = hgflow.clean(target)
+    require(not hg(target, 'status', '-ni0'), 'The Share contains ignored files.', 409)
+    for directory, dirs, _ in os.walk(target):
+        if Path(directory) == target:
+            dirs.remove('.hg')
+        require(not {'.git', '.hg'}.intersection(dirs), 'Nested repositories must be moved first.', 409)
+    # A switch must not hide an unintegrated commit. Include local bookmarks as well as recorded parents.
+    nodes = {*record['nodes'], here['node']}
+    nodes.update(hg(target, 'bookmarks', '-T', '{node}\\n').splitlines())
+    require(all(re.fullmatch('[0-9a-f]{40}', n) for n in nodes), 'Invalid Share record.')
+    # Hg has no per-working-copy reflog. Also protect commits made from a terminal and then switched
+    # away from, unless another registered Share explicitly accounts for them.
+    other = {n for path, r in records.items() if path != str(target) for n in r.get('commits', [])}
+    require(all(re.fullmatch('[0-9a-f]{40}', n) for n in other), 'Invalid Share record.')
+    known = ' or '.join(f'id("{n}")' for n in nodes)
+    since = f'({int(record["tip"])}:tip - {int(record["tip"])})'
+    if other:
+        since += ' - ancestors(' + ' or '.join(f'id("{n}")' for n in other) + ')'
+    unmerged = f'(({known}) or ({since})) - ancestors(.)'
+    require(not hg(main, 'log', '-l', '1', '-r', unmerged, '-T', '{node}'),
+            'The Share has unintegrated commits. Merge them first.', 409)
+    require(not any(os.path.lexists(p) for p in (target / '.hg/wlock', main / '.hg/store/lock')),
+            'Mercurial is busy.', 409)
+    # Retire by atomic rename, never recursive deletion: even a late external write remains recoverable.
+    retired = auth.home().resolve() / 'retired-hg'
+    retired.mkdir(exist_ok=True)
+    require(retired.resolve() == retired, 'The recovery folder is a link.')
+    dest = retired / uuid.uuid4().hex
+    verified(main, target, records)
+    idle(bench, target, removing=True)
+    target.rename(dest)
+    del records[str(target)]
+    session._atomic_write_json(registry(main), records)
+    return {'retired': str(dest)}
+
+
+def operate(bench: Workbench, root: Path, data: dict) -> dict:
+    action = data.get('action')
+    with writing(root) as (main, records):
+        if action == 'worktree-add':
+            return {'share': str(create(root, main, records, data))}
+        if action in ('worktree-register', 'worktree-remove', 'worktree-forget', 'merge-back'):
+            require(root == main, 'Manage Shares from the main working folder.')
+            target = Path(str(data.get('path') or ''))
+            require(target.is_absolute() and target != main, 'Choose another working folder.')
+            if action == 'worktree-register':
+                require(session.trust(target) is not None and target.resolve() == target and hg_root(target) == target,
+                        'Open the external Share as a project and decide whether to trust it first.', 403)
+                require(str(target) not in records and main_root(target) == main, 'Choose a new Share of this project.')
+                records[str(target)] = {'managed': False, 'identity': identity(target)}
+            elif action == 'merge-back':
+                verified(main, target, records)
+                return merge(bench, main, target, data)
+            else:
+                require(data.get('confirm') is True and str(target) in records, 'Confirm the selected Share.')
+                if action == 'worktree-remove':
+                    return remove(bench, main, target, records)
+                require(not records[str(target)]['managed'], 'Only external Shares can be unregistered.')
+                del records[str(target)]
+            session._atomic_write_json(registry(main), records)
+            return {'ok': True}
+        idle(bench, root)
+        record = records.get(str(root), {})
+        if record.get('managed') and action in ('switch', 'commit'):
+            verified(main, root, records)
+            nodes = record['nodes']
+            before = hgflow.current(root)['node']
+            if before not in nodes:
+                nodes.append(before)
+                session._atomic_write_json(registry(main), records)
+        result = hgflow.operate(root, data)
+        if record.get('managed') and action == 'commit':
+            node = hgflow.current(root)['node']
+            record.setdefault('commits', []).append(node)
+            record['nodes'].append(node)
+            session._atomic_write_json(registry(main), records)
+        return result

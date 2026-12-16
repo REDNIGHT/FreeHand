@@ -1,0 +1,107 @@
+"""Human-operated local Mercurial actions. Never accept a revset or pattern from the client."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from freehand.vcs import HgError, hg
+from freehand.workbench import inside, require
+
+
+def current(root: Path) -> dict:
+    template = '{dict(branch,activebookmark,p1node,p1rev,p2rev,parent=join(p1 % "{branch}"))|json}'
+    w = json.loads(hg(root, 'log', '-r', 'wdir()', '-T', template))
+    return {'branch': w['branch'], 'bookmark': w['activebookmark'], 'node': w['p1node'],
+            'rev': w['p1rev'], 'merging': w['p2rev'] != -1, 'new_branch': w['branch'] != w['parent']}
+
+
+def files(root: Path) -> list[dict]:
+    return [{'status': item[0], 'path': item[2:]} for item in hg(root, 'status', '-0').split('\0') if item]
+
+
+def summary(root: Path) -> dict:
+    info = {'repo': True, 'vcs': 'hg', 'root': str(root)}
+    try:
+        return {**info, **current(root)}
+    except HgError as exc:
+        return {**info, 'error': str(exc)}
+
+
+def status(root: Path) -> dict:
+    return {'vcs': 'hg', 'root': str(root), **current(root), 'files': files(root),
+            'history': json.loads(hg(root, 'log', '-l', '30', '-Tjson'))}
+
+
+def revision(root: Path, ref: str) -> tuple[str, str]:
+    """Return the full changeset and, only for an explicitly selected bookmark, its name."""
+    require(isinstance(ref, str) and ref and len(ref) <= 255, 'Choose a revision.')
+    if ref == '.':
+        node = current(root)['node']
+        require(node != '0' * 40, 'Make a first commit before creating a Share.')
+        return node, ''
+    if re.fullmatch(r'[a-fA-F0-9]{40}', ref):
+        node = hg(root, 'log', '-r', f'id("{ref}")', '-T', '{node}')
+        require(node and node != '0' * 40, 'Unknown changeset.')
+        return node, ''
+    for row in json.loads(hg(root, 'bookmarks', '-Tjson')):
+        if ref == row['bookmark']:
+            return row['node'], ref
+    for row in json.loads(hg(root, 'branches', '-Tjson')):
+        if ref == row['branch']:
+            return row['node'], ''
+    require(re.fullmatch(r'[0-9]+|[a-fA-F0-9]{6,39}', ref), 'Unknown branch, bookmark or revision.')
+    spec = f'rev({int(ref)})' if ref.isdigit() and len(ref) <= 10 else f'id("{ref}")'
+    node = hg(root, 'log', '-r', spec, '-T', '{node}')
+    require(re.fullmatch('[0-9a-f]{40}', node), 'Unknown or ambiguous revision.')
+    return node, ''
+
+
+def diff(root: Path, data: dict, history: bool) -> dict:
+    if history:
+        node, _ = revision(root, data.get('commit'))
+        patch = hg(root, 'diff', '--git', '--change', node)
+    else:
+        path = data.get('path')
+        entry = next((f for f in files(root) if f['path'] == path), None)
+        require(entry, 'Choose a changed file.')
+        file = inside(root, path, exists=False)
+        if entry['status'] == '?':
+            require(file.is_file() and file.stat().st_size <= 1_000_000 and not (root / path).is_symlink(),
+                    'Cannot preview this file.')
+            patch = '\n'.join('+' + line for line in file.read_text(errors='replace').splitlines())
+        else:
+            patch = hg(root, 'diff', '--git', '--', 'path:' + path)
+    return {'patch': patch[:400_000], 'cut': len(patch) > 400_000}
+
+
+def clean(root: Path) -> dict:
+    here = current(root)
+    require(not here['merging'] and not here['new_branch'] and not files(root),
+            'Commit or move pending changes and untracked files first. 请先处理未提交改动及未跟踪文件。', 409)
+    return here
+
+
+def update(root: Path, node: str) -> str:
+    return hg(root, '--config', 'merge.checkignored=abort', '--config', 'merge.checkunknown=abort',
+              'update', '--check', '--rev', node)
+
+
+def operate(root: Path, data: dict) -> dict:
+    action = data.get('action')
+    if action == 'add':
+        paths = data.get('paths')
+        unknown = {f['path'] for f in files(root) if f['status'] == '?'}
+        require(isinstance(paths, list) and paths and all(isinstance(p, str) and p in unknown for p in paths),
+                'Select untracked files.')
+        out = hg(root, 'add', '--', *('path:' + p for p in paths))
+    elif action == 'commit':
+        message = data.get('message')
+        require(isinstance(message, str) and message.strip() and len(message) <= 10000, 'Write a commit message.')
+        out = hg(root, 'commit', '--message', message)
+    else:
+        require(action == 'switch', 'Unknown Mercurial operation.')
+        clean(root)
+        node, bookmark = revision(root, data.get('branch'))
+        out = update(root, bookmark or node)
+    return {'output': out[-4000:]}

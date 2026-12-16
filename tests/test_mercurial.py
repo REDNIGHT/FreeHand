@@ -1,0 +1,134 @@
+"""Mercurial integration, always using disposable repositories and no user config."""
+import shutil
+from pathlib import Path
+
+import pytest
+
+from freehand import session, vcs
+from freehand.snapshots import SnapshotError, Snapshots
+from freehand.vcs import hg
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    if not shutil.which('hg'):
+        pytest.skip('Mercurial not installed')
+    monkeypatch.setenv('HGRCPATH', '')
+    monkeypatch.setenv('HGUSER', 'Tester <test@example.org>')
+    monkeypatch.setenv('FREEHAND_HOME', str(tmp_path / 'home'))
+    root = tmp_path / 'source'
+    root.mkdir()
+    hg(root, 'init')
+    (root / 'code').write_text('initial\n')
+    hg(root, 'add', 'code')
+    hg(root, 'commit', '-m', 'initial')
+    return root
+
+
+def test_discovery(repo, monkeypatch):
+    child = repo / 'child'
+    child.mkdir()
+    assert vcs.hg_root(child) == repo and session.project_key(child) == str(repo)
+    assert not vcs.hg_root(repo.parent)
+    (child / '.git').mkdir()
+    assert not vcs.hg_root(child)
+    monkeypatch.setenv('PATH', '')
+    with pytest.raises(vcs.HgError, match='Install hg'):
+        hg(repo, 'status')
+
+
+def test_hg_snapshots(repo, tmp_path):
+    d = tmp_path / 'session'
+    d.mkdir()
+    snaps = Snapshots(d, repo)
+    nested = repo / 'nested'
+    nested.mkdir()
+    hg(nested, 'init')
+    for folder in [repo, nested]:
+        (folder / '.hgignore').write_text('syntax: glob\ncode\n*.local\n')
+        (folder / 'x.local').write_text('untouched')
+    start = snaps.checkpoint('edit')
+    assert start, snaps.disabled
+    assert set(snaps._git('ls-files').splitlines()) == {'code', '.hgignore', 'nested/.hgignore'}
+    (repo / 'code').write_text('modified')
+    hg(repo, 'commit', '-m', 'changed')
+    node = hg(repo, 'id', '-i')
+    snaps.finish(start, snaps._commit('end'))
+    assert snaps.undo(require_end=True)[1] == [('M', 'code')]
+    assert (repo / 'code').read_text() == 'initial\n'
+    assert hg(repo, 'id', '-i').strip().rstrip('+') == node.strip()
+    assert 'M code' in hg(repo, 'status').splitlines()
+
+
+def test_legacy_metadata_never_restored(repo, tmp_path):
+    d = tmp_path / 'session'
+    d.mkdir()
+    snaps = Snapshots(d, repo)
+    snaps.checkpoint('start')
+    meta = repo / '.hg' / 'test'
+    meta.write_text('old')
+    snaps._git('add', '-f', '.hg/test')
+    snaps._git('commit', '-qm', 'legacy')
+    old = snaps._git('rev-parse', 'HEAD').strip()
+    meta.write_text('new')
+    assert not snaps.diff(old)['patch']
+    assert not snaps.restore(old)
+    assert meta.read_text() == 'new' and '.hg/test' not in snaps._git('ls-files')
+    protected = Snapshots(d, repo / '.hg')
+    assert protected.disabled
+    with pytest.raises(SnapshotError):
+        protected.restore(old)
+    with pytest.raises(SnapshotError):
+        snaps._check_restore([('A', '.hg/test')])
+    with pytest.raises(SnapshotError):
+        outer = Snapshots(d, tmp_path)
+        outer._check_restore([('D', Path(repo).name)])
+
+
+@pytest.fixture
+def client(repo):
+    from test_server import Client
+    c = Client(repo)
+    session.set_trust(repo, True)
+    yield c
+    c.close()
+
+
+def test_hg_workbench(repo, client):
+    from test_workbench import create, get, post
+    hg(repo, 'bookmark', 'start')
+    summary = get(client, 'git-summary', folder=str(repo))[1]
+    assert summary['vcs'] == 'hg' and summary['branch'] == 'default' and summary['bookmark'] == 'start'
+    sid = create(client)
+    assert summary['cwd'] == get(client, 'git', sid)[1]['cwd'] == str(repo)
+    assert post(client, 'git', sid, action='switch', branch='0', expected_cwd=str(repo.parent))[0] == 409
+    (repo / 'extra').write_text('additional\n')
+    (repo / 'code').write_text('changed\n')
+    assert '+changed' in get(client, 'git-diff', sid, path='code')[1]['patch']
+    assert get(client, 'git-diff', sid, path='../outside')[0] != 200
+    assert post(client, 'git', sid, action='switch', branch='0')[0] == 409
+    assert post(client, 'git', sid, action='stage', paths=['extra'])[0] != 200
+    assert post(client, 'git', sid, action='add', paths=['extra'])[0] == 200
+    assert post(client, 'git', sid, action='commit', message='updates')[0] == 200
+    data = get(client, 'git', sid)[1]
+    assert data['files'] == [] and data['history'][0]['desc'] == 'updates' and data['rev'] == 1
+    assert '+additional' in get(client, 'git-commit', sid, commit=data['node'])[1]['patch']
+    assert post(client, 'git', sid, action='switch', branch='0')[0] == 200
+    assert (repo / 'code').read_text() == 'initial\n'
+    assert post(client, 'git', sid, action='switch', branch='start')[0] == 200
+    assert (repo / 'extra').exists()
+
+
+def test_export_keeps_files_not_mercurial_metadata(repo, client, tmp_path):
+    from test_workbench import create, post
+    sid = create(client)
+    target = tmp_path / 'export'
+    assert post(client, 'save-as', sid, path='.', destination=str(target))[0] == 200
+    assert (target / 'code').read_text() == 'initial\n' and not (target / '.hg').exists()
+    workspace = create(client, no_project=True)
+    cwd = client.hub.controller(workspace).cwd
+    (cwd / '.hg').mkdir()
+    (cwd / '.hg/sharedpath').write_text(str(repo / '.hg'))
+    moved = tmp_path / 'moved'
+    assert post(client, 'promote', workspace, move=True, confirm=True, destination=str(moved))[0] == 400
+    assert (cwd / '.hg/sharedpath').exists() and not moved.exists()
