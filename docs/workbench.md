@@ -27,7 +27,9 @@ See [web-ui.md](web-ui.md) for general interface behaviour and keyboard interact
   Finish the running turn and close this conversation’s terminals first. The conversation stays under its original
   project, with the same messages and draft. Files and uncommitted edits do not move. Undo applies only to changes
   recorded in the selected worktree; switch back to undo changes in the previous one. Earlier messages still refer
-  to the original paths. **Merge into…** in the Git menu merges the branch back;
+  to the original paths. **Remove** only hides a worktree from the list unless you check **Delete worktree**.
+  **Show hidden worktrees** restores hidden entries. Deleting a clean linked worktree removes its folder, not its
+  branch or history. **Merge into…** in the Git menu merges the branch back;
   creating a pull request uses `gh` when installed, otherwise opens GitHub's compare page.
 - **Settings:** one window grouped into General, Appearance, Shortcuts, Models, Context, Tools (MCP servers, Skills),
   Data (Usage, Workspaces, Trash) and Freehand (Advanced, About / Service health).

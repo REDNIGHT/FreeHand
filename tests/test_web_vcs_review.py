@@ -40,3 +40,34 @@ def test_conflicts_stay_in_the_regular_changes_list(client, chrome_page):
     assert not page.eval("!!document.querySelector('.vcs-conflict')")
     assert git(client.hub.cwd, 'ls-files', '-u', '--', 'a.txt')
     assert not page.exceptions
+
+
+def test_git_worktree_remove_only_deletes_when_checked(client, chrome_page, tmp_path):
+    root, page = client.hub.cwd, chrome_page
+    init_git(root)
+    target = tmp_path / 'linked 中文'
+    git(root, 'worktree', 'add', '-b', 'side', str(target))
+    start(page, client, create(client))
+    count = "document.querySelectorAll('.git-worktree').length"
+    checkbox = "dialog.querySelector('input[type=checkbox]')"
+    page.eval("freehandWorkbench.open('git', {worktrees:true})")
+    for delete in (False, True):
+        page.wait_for(count + ' === 2')
+        assert page.eval("document.querySelector('.git-worktree .danger').disabled")
+        page.eval("document.querySelector('.git-worktree .danger:not(:disabled)').click()")
+        page.wait_for('dialog.open')
+        assert 'Delete worktree' in page.eval('dialog.textContent')
+        assert not page.eval(checkbox + '.checked') and not page.eval(checkbox + '.disabled')
+        if delete:
+            page.eval(checkbox + '.click()')
+        page.eval("dialog.querySelector('.danger').click()")
+        page.wait_for(count + ' === 1')
+        if not delete:
+            assert (target / 'a.txt').read_text() == 'one\n'
+            assert str(target) in git(root, 'worktree', 'list', '--porcelain')
+            page.eval("freehandWorkbench.open('git', {worktrees:true})")
+            assert page.eval(count) == 1
+            page.eval("document.querySelector('.git-show-hidden').click()")
+    assert not target.exists() and (root / 'a.txt').is_file()
+    assert git(root, 'branch', '--list', 'side').strip() == 'side'
+    assert not page.exceptions

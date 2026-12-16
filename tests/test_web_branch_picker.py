@@ -182,8 +182,8 @@ def test_switch_existing_worktree_keeps_conversation_and_draft(client, chrome_pa
     page.wait_for("document.querySelectorAll('.git-worktree').length === 2")
     assert page.eval("""[...document.querySelectorAll('.git-worktree')].map(row =>
         [...row.querySelectorAll('button')].map(b => [b.textContent, b.disabled]))""") == [
-        [["Current", True], ["Open project", False], ["Remove…", True]],
-        [["Switch", False], ["Open project", False], ["Remove…", False]],
+        [["Current", True], ["Open project", False], ["Remove", True]],
+        [["Switch", False], ["Open project", False], ["Remove", False]],
     ]
     assert page.eval("""[...document.querySelectorAll('.git-worktree')].every(row => {
         const rects = [...row.children].map(n => n.getBoundingClientRect());

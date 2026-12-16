@@ -893,7 +893,7 @@
       if (!active(body)) return;
       if (data.vcs === "hg") return hgPanel(body, sid, data, worktrees ? "Worktrees" : hgView);
       const content = el("div", "git-content"), tabs = el("div", "wb-tabs");
-      const refresh = () => open("git");
+      const refresh = () => open("git", { worktrees: !!tabs.querySelector(".on[data-name=Worktrees]") });
       const op = async (action, extra = {}) => {
         const result = await post("git", { action, expected_cwd: data.cwd, ...extra }, sid);
         if (result.output) toast(result.output.slice(-300));
@@ -1040,16 +1040,39 @@
         Worktrees() {
           content.replaceChildren(text("Parallel conversations sharing a folder can overlap. A worktree isolates "
             + "files and the Git index while sharing repository history."));
+          // The primary checkout comes first even when this conversation is in a linked worktree.
+          const main = data.worktrees[0]?.worktree;
+          const key = "freehand.hiddenGitWorktrees";
+          const hidden = new Set(recall(key, {})[main] || []);
+          let skipped = false;
           for (const w of data.worktrees) {
             const path = w.worktree, branch = (w.branch || "").replace(/^refs\/heads\//, "");
             const current = path === data.root;
+            if (!current && hidden.has(path)) { skipped = true; continue; }
             const change = button(current ? tr("Current", "当前") : tr("Switch", "切换"),
               () => window.freehandPanels.switchWorktree({ path, branch }, data.cwd));
             change.disabled = current || !view.state?.project || "bare" in w || "prunable" in w;
-            const remove = button("Remove…", async () => {
-              if (await danger("Remove worktree?", "Only a clean worktree without active conversations can be removed. "
-                + "Git refuses dirty trees. The branch and history are kept.", "Remove"))
+            const remove = button(tr("Remove", "移除"), async () => {
+              const check = el("input");
+              check.type = "checkbox";
+              check.disabled = path === main || "bare" in w || "prunable" in w;
+              const option = el("label", "wb-row");
+              option.append(check, tr("Delete worktree", "删除工作树"));
+              const note = check.disabled ? tr("Only the list entry can be removed. All files are kept.",
+                "只能从列表移除，保留所有文件。")
+                : tr("Leave unchecked to hide this worktree in Freehand. Deleting removes the clean working folder "
+                  + "from disk, but keeps the branch and history.",
+                  "不勾选仅从 Freehand 列表移除，保留所有文件。勾选后删除干净的工作树目录，保留分支和提交历史。");
+              if (!await confirmDialog(tr("Remove worktree?", "移除工作树？"), `${path}\n${note}`,
+                tr("Remove", "移除"), { extra: option, danger: true }) || !active(body)) return;
+              if (check.checked && !check.disabled) {
                 await op("worktree-remove", { path, confirm: true });
+              } else {
+                const saved = recall(key, {});
+                saved[main] = [...new Set([...(saved[main] || []), path])];
+                keep(key, saved);
+                views.Worktrees();
+              }
             }, "danger");
             remove.disabled = current;
             const entry = card(branch || tr("Detached HEAD", "游离 HEAD"), path, change,
@@ -1058,6 +1081,12 @@
             entry.querySelector(".what").title = [branch, path].filter(Boolean).join("\n");
             content.append(entry);
           }
+          if (skipped) content.append(button(tr("Show hidden worktrees", "恢复显示隐藏的工作树"), () => {
+            const saved = recall(key, {});
+            delete saved[main];
+            keep(key, saved);
+            views.Worktrees();
+          }, "git-show-hidden"));
           content.append(button("New isolated worktree…", async () => {
             const branch = await askText("New worktree",
               "New branch name. The folder is managed under Freehand/worktrees.");
