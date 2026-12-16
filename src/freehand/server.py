@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
-                      workbench)
+                      vcs, workbench)
 from freehand.control import (IMAGES_MAX, ControlError, Controller, find_tools, history, history_around,
                               history_index, history_page, tool_detail, turn_previews)
 from freehand.html_preview import HTML_FILES, HTMLPreviews
@@ -890,7 +890,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"error": str(exc), "code": exc.code}, exc.status)
         except ApiError as exc:
             self.json(exc.payload, exc.status)
-        except (ControlError, session.SettingsError) as exc:
+        except (ControlError, session.SettingsError, vcs.HgError) as exc:
             self.json({"error": str(exc), "code": "refused", "detail": getattr(exc, "detail", "")}, 409)
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -1135,7 +1135,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json(exc.payload, exc.status)
         except workbench.WorkbenchError as exc:
             self.json({"error": str(exc), "code": exc.code}, exc.status)
-        except (ControlError, session.SettingsError) as exc:
+        except (ControlError, session.SettingsError, vcs.HgError) as exc:
             self.json({"error": str(exc), "code": "refused", "detail": getattr(exc, "detail", "")}, 409)
         except Exception as exc:  # noqa: BLE001
             self.json(unexpected(exc), 500)

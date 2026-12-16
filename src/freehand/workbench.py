@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from freehand import __version__, attachments, limits, session, workbench_state
+from freehand import __version__, attachments, limits, session, vcs, workbench_state
 from freehand.runtime import auth
 from freehand.terminals import Terminal
 
@@ -419,6 +419,9 @@ class Workbench:
             _, cwd, project = self.place(data)
             if action == "scripts":
                 return {"items": scripts(project), "project": project}
+            if root := vcs.hg_root(cwd):
+                from freehand import hgflow
+                return hgflow.summary(root)
             from freehand import gitflow
             return gitflow.summary(cwd, pr=data.get("pr") != "0")
         c, cwd = self.context(data)
@@ -430,7 +433,7 @@ class Workbench:
             for path in sorted(folder.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
                 if len(rows) >= 2000:
                     break
-                if path.name == ".git" or not (path.resolve() == base or base in path.resolve().parents):
+                if path.name in (".git", ".hg") or not (path.resolve() == base or base in path.resolve().parents):
                     continue
                 try:
                     stat = path.stat()
@@ -439,6 +442,9 @@ class Workbench:
                 except OSError:
                     pass
             return {"root": str(base), "folder": str(folder), "items": rows, "cut": len(rows) == 2000}
+        if action in ("git", "git-commit", "git-diff") and (root := vcs.hg_root(cwd)):
+            from freehand import hgflow
+            return hgflow.status(root) if action == "git" else hgflow.diff(root, data, action == "git-commit")
         if action == "git":
             return git_status(cwd)
         if action == "git-commit":
@@ -671,6 +677,9 @@ class Workbench:
             return {"path": str(target)}
         if action == "git":
             self.idle_folder(cwd)
+            if root := vcs.hg_root(cwd):
+                from freehand import hgflow
+                return hgflow.operate(root, data)
             root = git_root(cwd)
             operation = data.get("action")
             paths = data.get("paths") or []

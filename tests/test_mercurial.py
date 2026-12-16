@@ -80,3 +80,35 @@ def test_legacy_metadata_never_restored(repo, tmp_path):
     with pytest.raises(SnapshotError):
         outer = Snapshots(d, tmp_path)
         outer._check_restore([('D', Path(repo).name)])
+
+
+@pytest.fixture
+def client(repo):
+    from test_server import Client
+    c = Client(repo)
+    session.set_trust(repo, True)
+    yield c
+    c.close()
+
+
+def test_hg_workbench(repo, client):
+    from test_workbench import create, get, post
+    hg(repo, 'bookmark', 'start')
+    summary = get(client, 'git-summary', folder=str(repo))[1]
+    assert summary['vcs'] == 'hg' and summary['branch'] == 'default' and summary['bookmark'] == 'start'
+    sid = create(client)
+    (repo / 'extra').write_text('additional\n')
+    (repo / 'code').write_text('changed\n')
+    assert '+changed' in get(client, 'git-diff', sid, path='code')[1]['patch']
+    assert get(client, 'git-diff', sid, path='../outside')[0] != 200
+    assert post(client, 'git', sid, action='switch', branch='0')[0] == 409
+    assert post(client, 'git', sid, action='stage', paths=['extra'])[0] != 200
+    assert post(client, 'git', sid, action='add', paths=['extra'])[0] == 200
+    assert post(client, 'git', sid, action='commit', message='updates')[0] == 200
+    data = get(client, 'git', sid)[1]
+    assert data['files'] == [] and data['history'][0]['desc'] == 'updates' and data['rev'] == 1
+    assert '+additional' in get(client, 'git-commit', sid, commit=data['node'])[1]['patch']
+    assert post(client, 'git', sid, action='switch', branch='0')[0] == 200
+    assert (repo / 'code').read_text() == 'initial\n'
+    assert post(client, 'git', sid, action='switch', branch='start')[0] == 200
+    assert (repo / 'extra').exists()

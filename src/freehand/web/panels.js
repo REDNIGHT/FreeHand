@@ -92,7 +92,8 @@
       ...(summary?.repo && view.session ? ["-",
         ...(quick?.action ? [overviewRow(tr(quick.label, QUICK_ZH[quick.label]),
           () => guard(runGit)(quick.action), "git", "", "git-action")] : []),
-        overviewRow(tr("Git actions…", "Git 操作…"), showGitMenu, "more")] : []),
+        summary.vcs === "hg" ? overviewRow(tr("Hg actions…", "Hg 操作…"), () => openPanel("git"), "more")
+          : overviewRow(tr("Git actions…", "Git 操作…"), showGitMenu, "more")] : []),
       ...(project ? ["-", overviewRow(tr("Project scripts…", "项目脚本…"), showScriptsMenu, "terminal")] : []),
     ], "workspace-overview");
     drawChangeCount();
@@ -146,7 +147,11 @@
   }
   let refreshTimer = 0;
   const soon = (delay = 250) => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => refresh(), delay); };
-  function drawAll() { drawHeader(); drawBranch(); }
+  function drawAll() {
+    drawHeader(); drawBranch();
+    const tab = document.querySelector('.drawer-tabs [data-panel="git"]');
+    if (tab) tab.textContent = summary?.vcs === "hg" ? "Hg" : "Git";
+  }
 
   // ---- the Git action ----------------------------------------------------------------------------------------------
   async function commitMessage() {
@@ -287,6 +292,13 @@
     const next = view.session ? null : view.nextWorktree;
     branchChip.hidden = !s?.repo || (!view.session && !view.cwd);
     if (branchChip.hidden) return;
+    if (s.vcs === "hg") {
+      const label = s.error ? tr("Hg unavailable", "Hg 不可用")
+        : ["Hg", s.branch, s.bookmark && `🔖 ${s.bookmark}`, `r${s.rev}`].filter(Boolean).join(" · ");
+      branchChip.replaceChildren(icon("gitbranch"), el("span", "", label), icon("down"));
+      branchChip.title = s.error || `${label} · ${s.node}`;
+      return;
+    }
     const label = next ? `${tr("New worktree", "新工作树")} · ${next.branch}`
       : `${s.branch || tr("detached", "游离 HEAD")}${s.worktree ? ` · ${tr("worktree", "工作树")}` : ""}`;
     branchChip.replaceChildren(icon("gitbranch"), el("span", "", label), icon("down"));
@@ -395,6 +407,18 @@
   branchChip.addEventListener("click", () => {
     const s = summary;
     if (!s?.repo) return;
+    if (s.vcs === "hg") {
+      if (s.error) return toast(s.error);
+      const items = [`${s.branch} · ${s.rev}:${s.node.slice(0, 12)}`];
+      if (view.session) items.push([tr("Switch revision…", "切换版本…"), guard(async () => {
+        const branch = await askText(tr("Switch revision", "切换版本"),
+          tr("Branch, bookmark, revision number or hash", "命名分支、书签、修订号或哈希"));
+        if (branch) { await post("git", { action: "switch", branch: branch.trim() }); await refresh(); }
+      })]);
+      items.push([tr("Open the Hg panel", "打开 Hg 面板"), () => openPanel("git")]);
+      popMenu(branchChip, items);
+      return;
+    }
     const others = (s.branches || []).filter((b) => b !== s.branch);
     if (!view.session) {
       branchMenu([
@@ -462,7 +486,8 @@
     if (active === "tasks") $("inbox").setAttribute("aria-current", "page");
     else $("inbox").removeAttribute("aria-current");
     tabs.replaceChildren(...TABS.map(([key, en, cn]) => {
-      const b = button(key === active ? "on" : "", "", tr(en, cn));
+      const title = key === "git" && summary?.vcs === "hg" ? "Hg" : tr(en, cn);
+      const b = button(key === active ? "on" : "", "", title);
       b.dataset.panel = key;
       b.setAttribute("aria-current", String(key === active));
       b.addEventListener("click", () => openPanel(key));

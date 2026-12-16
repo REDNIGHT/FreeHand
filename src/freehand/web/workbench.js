@@ -493,6 +493,72 @@
     box.append(figure, legend);
     return box;
   }
+  function hgPanel(body, sid, data) {
+    const tabs = el("div", "wb-tabs"), content = el("div", "git-content");
+    const revision = (w) => `${w.rev}:${w.node.slice(0, 12)}`;
+    const op = async (action, extra = {}) => {
+      const result = await post("git", { action, ...extra }, sid);
+      if (result.output) toast(result.output.slice(-300));
+      if (sid !== view.session) return;
+      window.freehandPanels.refresh();
+      await open("git");
+    };
+    const info = text([`Hg · ${data.branch}`, data.bookmark && `🔖 ${data.bookmark}`, revision(data)]
+      .filter(Boolean).join(" · "));
+    info.title = data.root;
+    const change = button(tr("Switch…", "切换…"), async () => {
+      const branch = await askText(tr("Switch revision", "切换版本"),
+        tr("Branch, bookmark, revision number or hash", "命名分支、书签、修订号或哈希"));
+      if (branch) await op("switch", { branch: branch.trim() });
+    });
+    body.replaceChildren(row(info, change), tabs, content);
+    const patch = el("div", "git-patch diff");
+    const show = async (params) => {
+      const d = await request(params.commit ? "git-commit" : "git-diff", params, sid);
+      patch.innerHTML = d.patch ? diffHtml(d.patch) : "";
+      if (!d.patch) patch.textContent = tr("No textual difference.", "没有文本差异。");
+      if (d.cut) patch.append(text(tr("Diff truncated", "差异已截断")));
+    };
+    const tab = (name, label, draw) => {
+      const b = button(label, () => {
+        for (const t of tabs.children) t.classList.toggle("on", t === b);
+        content.replaceChildren(); patch.replaceChildren(); draw();
+      });
+      b.dataset.name = name; tabs.append(b);
+    };
+    tab("Changes", tr("Changes", "改动"), () => {
+      const list = el("div", "git-files");
+      for (const f of data.files) {
+        const name = button(`${f.status}  ${f.path}`, () => show({ path: f.path }), "file-name");
+        const r = row(name);
+        if (f.status === "?") r.append(button(tr("Add", "添加"), () => op("add", { paths: [f.path] })));
+        list.append(r);
+      }
+      if (!data.files.length) list.append(text(tr("Clean working folder", "工作目录干净")));
+      content.append(list, patch);
+      const message = field(tr("Commit message", "提交说明"));
+      message.input.value = commitDrafts.get(data.root) || "";
+      message.input.oninput = () => commitDrafts.set(data.root, message.input.value);
+      content.append(message.wrap, button(tr("Commit tracked changes…", "提交已跟踪改动…"), async () => {
+        if (!await confirmDialog(tr("Commit to Mercurial?", "提交到 Mercurial？"),
+          tr("Includes all tracked changes and added files. Unknown files stay untracked.",
+            "提交所有已跟踪的改动和已添加文件，不包含未跟踪文件。"), tr("Commit", "提交"))) return;
+        const said = message.input.value;
+        commitDrafts.delete(data.root);
+        try { await op("commit", { message: said }); }
+        catch (err) { commitDrafts.set(data.root, said); throw err; }
+      }));
+    });
+    tab("History", tr("History", "历史"), () => {
+      content.append(patch);
+      for (const item of data.history) {
+        const title = `${revision(item)} · ${item.branch} · ${item.user} · ${item.desc.split("\n")[0]}`;
+        content.append(button(title, () => show({ commit: item.node }), "commit-row"));
+      }
+    });
+    tabs.firstChild.click();
+  }
+
   const panels = {
     async files(body, sid) {
       // where the list was, per conversation: back from a file, or the tab opened again, it is there still
@@ -625,6 +691,7 @@
     async git(body, sid) {
       const data = await request("git", {}, sid);
       if (!active(body)) return;
+      if (data.vcs === "hg") return hgPanel(body, sid, data);
       const content = el("div", "git-content"), tabs = el("div", "wb-tabs");
       const refresh = () => open("git");
       const op = async (action, extra = {}) => {
