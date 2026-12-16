@@ -889,6 +889,16 @@
             await ensureSession();
           })]);
         }
+        if (!data.worktree && !w.main && w.unregistered) {
+          const remove = tr("Remove from list", "从列表移除");
+          menu.push([remove + "…", guard(async () => {
+            const note = tr("Keep all files on disk. Find Shares can add this folder again.",
+              "保留磁盘上的全部文件。再次点击“自动查找”可重新添加此目录。");
+            if (await confirmDialog(remove, `${note}\n${path}`, remove)) {
+              await op("worktree-dismiss", { path, confirm: true });
+            }
+          })]);
+        }
         if (!data.worktree && !w.main && !w.unregistered) {
           if (!w.error) menu.push([tr("Merge back…", "合并回主目录…"), guard(async () => {
             if (await confirmDialog(tr("Integrate into main folder?", "集成到主目录？"), `${w.node} → ${data.main}\n`

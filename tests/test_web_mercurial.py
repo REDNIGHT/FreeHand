@@ -252,3 +252,28 @@ def test_find_shares_refreshes_open_panel_without_registration(client, repo, tmp
     page.eval(rows + '[1].querySelector("button").click()')
     page.wait_for("dialog.open && dialog.textContent.includes('Trust this Hg Share?')")
     assert not page.exceptions
+
+
+def test_remove_discovered_share_from_list(client, repo, tmp_path, chrome_page):
+    from freehand import session
+    target = tmp_path / 'external'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(target))
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git')")
+    page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    scan = "document.querySelector('.hg-discover').click()"
+    count = "document.querySelectorAll('.hg-worktree').length"
+    page.eval(scan)
+    page.wait_for(count + ' === 2', timeout=30)
+    page.eval("document.querySelector('.hg-worktree + .hg-worktree [aria-haspopup=menu]').click()")
+    page.eval("[...document.querySelectorAll('.pop button')]"
+              ".find(b=>b.textContent.includes('Remove from list')).click()")
+    page.wait_for('dialog.open')
+    assert str(target) in page.eval('dialog.textContent') and 'Keep all files' in page.eval('dialog.textContent')
+    page.eval("dialog.querySelector('.ink').click()")
+    page.wait_for(count + ' === 1', timeout=30)
+    assert session.trust(target) is None and (target / 'code').is_file()
+    page.eval(scan)
+    page.wait_for(count + ' === 2', timeout=30)
+    assert not page.exceptions

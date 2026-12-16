@@ -83,12 +83,15 @@ def test_external_share_trust_and_forget(client, repo, tmp_path):
     path = str(other)
     assert post(client, 'git', sid, action='worktree-register', path=path)[0] == 403
     session.set_trust(other, False)
+    assert len(find_shares(client, sid, repo)) == 2
     assert post(client, 'git', sid, action='worktree-register', path=path)[0] == 200
     c = share(client, path=path)
     assert not c.agent.cfg['project_instructions']
     client.hub.remove(c.dir.name)
     assert post(client, 'git', sid, action='worktree-remove', path=path, confirm=True)[0] != 200
+    assert post(client, 'git', sid, action='worktree-dismiss', path=path, confirm=True)[0] != 200
     assert post(client, 'git', sid, action='worktree-forget', path=path, confirm=True)[0] == 200
+    assert len(get(client, 'git-summary', folder=str(repo))[1]['worktrees']) == 1
     assert (other / 'code').exists()
     assert client.request('/api/sessions', {'worktree': {'vcs': 'hg', 'path': path}})[0] == 409
 
@@ -325,3 +328,22 @@ def test_find_shares_remembers_only_matching_paths_without_granting_access(clien
     assert status == 200 and result['scan']['parents'] == sorted(map(str, (tmp_path, group)))
     assert {w['path'] for w in result['worktrees']} == {str(a), str(repo), str(hidden / 'too-deep')}
     assert set(paths()) == {str(a), str(repo), str(hidden / 'too-deep')}
+
+
+def test_dismiss_discovered_share_only_forgets_saved_path(client, repo, tmp_path):
+    from freehand import hgshares
+    sid = create(client)
+    target = tmp_path / 'external'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(target))
+    (target / 'code').write_text('local edits')
+    session.set_trust(target, True)
+    assert len(find_shares(client, sid, repo)) == 2
+    args = {'action': 'worktree-dismiss', 'path': str(target)}
+    assert post(client, 'git', sid, **args)[0] == 400
+    assert post(client, 'git', sid, action='worktree-dismiss', path=str(repo), confirm=True)[0] == 400
+    assert post(client, 'git', sid, **args, confirm=True)[0] == 200
+    assert post(client, 'git', sid, **args, confirm=True)[0] == 409
+    assert [w['path'] for w in get(client, 'git-summary', folder=str(repo))[1]['worktrees']] == [str(repo)]
+    assert not hgshares.registry(repo).exists()
+    assert session.trust(target) is True and (target / 'code').read_text() == 'local edits'
+    assert len(find_shares(client, sid, repo)) == 2

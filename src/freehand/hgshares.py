@@ -403,15 +403,30 @@ def remove(bench: Workbench, main: Path, target: Path, records: dict) -> dict:
     return {'retired': str(dest)}
 
 
+def _forget_saved(main: Path, target: Path, *, required: bool) -> None:
+    hints = registry(main).with_suffix('.discovered.json')
+    saved = read_json(hints)
+    if str(target) not in saved:
+        require(not required, 'This Share is no longer listed. Refresh the panel.', 409)
+        return
+    del saved[str(target)]
+    session._atomic_write_json(hints, saved)
+
+
 def operate(bench: Workbench, root: Path, data: dict) -> dict:
     action = data.get('action')
     with writing(root) as (main, records):
         if action == 'worktree-add':
             return {'share': str(create(root, main, records, data))}
-        if action in ('worktree-register', 'worktree-remove', 'worktree-forget', 'merge-back'):
+        if action in ('worktree-register', 'worktree-remove', 'worktree-forget', 'worktree-dismiss', 'merge-back'):
             require(root == main, 'Manage Shares from the main working folder.')
             target = Path(str(data.get('path') or ''))
             require(target.is_absolute() and target != main, 'Choose another working folder.')
+            if action == 'worktree-dismiss':
+                require(data.get('confirm') is True and session.trust(main) is True and str(target) not in records,
+                        'Confirm removal of a discovered Share from the list.')
+                _forget_saved(main, target, required=True)
+                return {'ok': True}
             if action == 'worktree-register':
                 require(session.trust(target) is not None and target.resolve() == target and hg_root(target) == target,
                         'Open the external Share as a project and decide whether to trust it first.', 403)
@@ -425,6 +440,7 @@ def operate(bench: Workbench, root: Path, data: dict) -> dict:
                 if action == 'worktree-remove':
                     return remove(bench, main, target, records)
                 require(not records[str(target)]['managed'], 'Only external Shares can be unregistered.')
+                _forget_saved(main, target, required=False)
                 del records[str(target)]
             session._atomic_write_json(registry(main), records)
             return {'ok': True}
