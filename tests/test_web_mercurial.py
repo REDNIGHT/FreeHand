@@ -24,6 +24,14 @@ def test_hg_composer_and_panel(client, repo, chrome_page):
     page.eval("document.querySelector('[data-name=History]').click()")
     page.wait_for("document.querySelector('.commit-row')?.textContent.includes('initial')")
     assert not page.eval("document.querySelector('.git-content').textContent.includes('Stage')")
+    page.eval("document.querySelector('[data-name=Graph]').click()")
+    page.wait_for("document.querySelector('.vcs-graph')?.textContent.includes('initial')")
+    page.eval("document.querySelector('[data-name=Overview]').click()")
+    page.wait_for("document.querySelector('.git-content').textContent.includes('Integrated')")
+    page.eval("document.querySelector('.chip.branch').click()")
+    page.eval("[...document.querySelectorAll('.pop button')].find(b=>b.textContent.includes('Remote sync')).click()")
+    page.wait_for("document.querySelector('.git-content')?.textContent.includes('Add path')", timeout=30)
+    assert not page.exceptions
 
 
 def test_share_menu_binds_isolated_conversation(client, repo, chrome_page):
@@ -47,3 +55,26 @@ def test_share_menu_binds_isolated_conversation(client, repo, chrome_page):
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
     page.wait_for("document.querySelector('.git-content').textContent.includes('Hg Share')")
     assert str(repo) in page.eval("document.querySelector('.git-content').textContent")
+
+
+def test_manage_and_switch_share(client, repo, chrome_page):
+    import json
+    from test_hgshares import share
+    sid = create(client)
+    folder = share(client, branch='review').cwd
+    page = chrome_page
+    start(page, client, sid)
+    page.eval("freehandWorkbench.open('git')")
+    for name, label in [('Branches', 'default'), ('Shelves', 'No shelves'), ('Remotes', 'Add path')]:
+        page.eval(f"document.querySelector('[data-name={name}]').click()")
+        page.wait_for(f"document.querySelector('.git-content').textContent.includes('{label}')", timeout=30)
+    page.eval("input.value = 'Keep this draft'")
+    page.eval("freehandPanels.refresh({pr:false})")
+    page.eval("document.querySelector('.chip.branch').click()")
+    page.eval("[...document.querySelectorAll('.pop button')].find(b=>b.textContent.includes('Share ·')).click()")
+    page.wait_for('dialog.open')
+    assert str(folder) in page.eval('dialog.textContent')
+    page.eval("dialog.querySelector('.ink').click()")
+    page.wait_for(f'view.state.cwd === {json.dumps(str(folder))}', timeout=30)
+    assert page.eval('view.session') == sid and page.eval('input.value') == 'Keep this draft'
+    assert not page.exceptions

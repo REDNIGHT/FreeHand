@@ -493,6 +493,128 @@
     box.append(figure, legend);
     return box;
   }
+  async function conflictPane(pane, read, op, hg) {
+    const { paths, unshelving } = await read("conflicts");
+    const editor = el("div", "vcs-conflict");
+    const files = row();
+    pane.append(files, editor);
+    if (!paths.length) {
+      files.append(text(tr("No unresolved files", "没有未解决的文件")));
+      if (unshelving) files.append(button(tr("Continue unshelve…", "继续恢复搁置…"), async () => {
+        if (await confirmDialog(tr("Finish unshelving?", "完成搁置恢复？"),
+          tr("Keep your reviewed changes.", "保留已审阅的改动。"), tr("Continue", "继续"))) {
+          await op("unshelve-continue", { confirm: true });
+        }
+      }));
+      return;
+    }
+    let current, dirty = false;
+    const selectFile = async (path) => {
+      if (dirty && !await danger(tr("Discard this draft?", "放弃编辑草稿？"), current, tr("Discard", "放弃"))) return;
+      current = path;
+      dirty = false;
+      editor.replaceChildren(text(path));
+      const d = await read("conflict", { path });
+      if (current !== path) return;
+      const columns = el("div", "vcs-sides");
+      const result = field(tr("Resolution", "合并结果"), d.working, "textarea");
+      result.input.oninput = () => { dirty = true; };
+      for (const [title, source] of [[tr("Local", "本地"), d.local], [tr("Ancestor", "共同祖先"), d.base],
+        [tr("Incoming", "传入"), d.other]]) {
+        const side = field(title, source, "textarea");
+        side.input.readOnly = true;
+        side.wrap.append(button(tr("Use this version", "采用此版本"), () => {
+          result.input.value = source;
+          dirty = true;
+        }));
+        columns.append(side.wrap);
+      }
+      const title = hg ? tr("Save and mark resolved", "保存并标记已解决") : tr("Save and stage", "保存并暂存");
+      editor.append(columns, result.wrap, button(title + "…", async () => {
+        if (await confirmDialog(title, path + "\n" + tr("No automatic commit.", "不会自动提交。"), title)) {
+          await op("resolve-file", { path, key: d.key, text: result.input.value, confirm: true });
+        }
+      }, "ink"));
+    };
+    for (const path of paths) files.append(button(path, () => selectFile(path)));
+    await selectFile(paths[0]);
+  }
+
+  function reviewPane(content, sid, data, op, name) {
+    const pane = el("div", "vcs-pane");
+    content.replaceChildren(pane);
+    const read = (view, args = {}) => request("vcs-review", { view, cwd: data.cwd, ...args }, sid);
+    const show = async () => {
+      if (name === "Conflicts") return conflictPane(pane, read, op, data.vcs === "hg");
+      if (name === "Stashes") {
+        pane.append(button(tr("New stash…", "新建贮藏…"), async () => {
+          const message = await askText(tr("Stash including untracked files", "贮藏改动（包括未跟踪文件）"),
+            tr("Stash description", "贮藏说明"));
+          if (message) await op("stash-create", { message });
+        }));
+        const { stashes } = await read("stashes");
+        if (!stashes.length) pane.append(text(tr("No stashes", "尚无贮藏")));
+        for (const stash of stashes) {
+          const args = { name: stash.name, node: stash.node };
+          const preview = el("div", "git-patch diff");
+          const action = (title, key) => button(title, async () => {
+            if (await danger(title, `${stash.name} · ${stash.title}`, title)) {
+              await op(key, { ...args, confirm: true });
+            }
+          });
+          pane.append(card(stash.name, stash.title), row(button(tr("Preview", "预览"), async () => {
+            const { patch } = await read("stash-show", args);
+            preview.innerHTML = diffHtml(patch);
+          }), action(tr("Apply", "应用"), "stash-apply"), action(tr("Pop", "恢复"), "stash-restore"),
+          action(tr("Drop", "删除"), "stash-drop")), preview);
+        }
+        return;
+      }
+      if (name === "Overview") {
+        pane.append(text(tr("Compared with this working folder’s revision", "与当前工作目录的版本比较")));
+        const { rows } = await read("overview");
+        for (const w of rows) {
+          if (w.error) { pane.append(card(w.path, w.error)); continue; }
+          const status = w.pending ? tr("Not integrated", "未集成") : tr("Integrated", "已集成");
+          const title = [w.branch, w.bookmark, w.node.slice(0, 12)].filter(Boolean).join(" · ");
+          pane.append(card(title, w.path), text(`${status} · ${w.changes} ${tr("changes", "个改动")}`));
+        }
+        return;
+      }
+      const base = textBox("", "text", tr("Base ID", "起点提交"));
+      const target = textBox("", "text", tr("Target ID", "终点提交"));
+      const patch = el("div", "git-patch diff");
+      pane.append(row(base, target, button(tr("Compare", "对比"), async () => {
+        const d = await read("compare", { base: base.value.trim(), target: target.value.trim() });
+        patch.innerHTML = diffHtml(d.patch);
+        if (!d.patch) patch.textContent = tr("No textual difference.", "没有文本差异。");
+        if (d.cut) patch.append(text(tr("Diff truncated", "差异已截断")));
+      })), patch);
+      const { graph, heads } = await read("history");
+      pane.append(el("pre", "vcs-graph", graph));
+      if (heads.length) pane.append(heading(data.vcs === "hg" ? tr("Heads", "分支头")
+        : tr("Unmerged branches", "未合并分支")));
+      for (const h of heads) {
+        const label = h.name + " · " + h.node.slice(0, 12);
+        const actions = row(button(tr("Base", "起点"), () => { base.value = h.node; }),
+          button(tr("Target", "终点"), () => { target.value = h.node; }));
+        if (data.vcs === "hg" && h.node !== data.node) {
+          actions.append(button(tr("Integrate…", "集成…"), async () => {
+            if (await confirmDialog(tr("Integrate this head?", "集成此分支头？"),
+              `${h.node} → ${data.node}\n` + tr("Fast-forward or merge for review. No automatic commit.",
+                "快进或合并后待审阅，不自动提交。"), tr("Integrate", "集成"))) {
+              await op("merge-head", { commit: h.node, base: data.node, confirm: true });
+            }
+          }));
+        }
+        pane.append(card(label, "", actions));
+      }
+    };
+    return show();
+  }
+  const reviewTabs = () => ({ Graph: tr("Graph", "提交图"), Overview: tr("Overview", "概览"),
+    Conflicts: tr("Conflicts", "冲突") });
+
   function hgPanel(body, sid, data) {
     const tabs = el("div", "wb-tabs"), content = el("div", "git-content");
     const revision = (w) => `${w.rev}:${w.node.slice(0, 12)}`;
@@ -502,17 +624,21 @@
       if (sid !== view.session) return;
       if (result.result) {
         const messages = {
-          "fast-forward": tr("Main folder fast-forwarded", "主目录已快进"),
+          "fast-forward": tr("Fast-forwarded", "已快进"),
           integrated: tr("Already integrated", "已经集成"),
-          diverged: tr("Diverged: review and commit the merge in the main folder.", "历史分叉，请在主目录审阅并提交合并。"),
-          conflict: tr("Merge conflicts in the main folder:", "主目录合并冲突：") + " " + result.unresolved?.join(", "),
+          diverged: tr("Diverged: review and commit the merge.", "历史分叉，请审阅并提交合并。"),
+          conflict: tr("Merge conflicts:", "合并冲突：") + " " + result.unresolved?.join(", "),
         };
         toast(messages[result.result]);
       }
+      const currentTab = result.result === "conflict" ? "Conflicts" : tabs.querySelector(".on")?.dataset.name;
+      if (result.total) toast(tr(`Synchronized ${result.total} changesets`, `已同步 ${result.total} 个变更集`));
       if (result.retired) toast(tr("Moved to ", "已移至 ") + result.retired);
       window.freehandPanels.refresh();
       await open("git");
-      if (action.startsWith("worktree-")) document.querySelector('[data-name=Worktrees]')?.click();
+      if (currentTab && currentTab !== "Changes" && view.session === sid) {
+        document.querySelector(`.wb-tabs [data-name="${currentTab}"]`)?.click();
+      }
     };
     const info = text([`Hg · ${data.branch}`, data.bookmark && `🔖 ${data.bookmark}`, revision(data)]
       .filter(Boolean).join(" · "));
@@ -533,7 +659,9 @@
     const tab = (name, label, draw) => {
       const b = button(label, () => {
         for (const t of tabs.children) t.classList.toggle("on", t === b);
-        content.replaceChildren(); patch.replaceChildren(); draw();
+        const pane = el("div", "vcs-pane");
+        content.replaceChildren(pane); patch.replaceChildren();
+        return draw(pane);
       });
       b.dataset.name = name; tabs.append(b);
     };
@@ -546,6 +674,9 @@
         list.append(r);
       }
       if (!data.files.length) list.append(text(tr("Clean working folder", "工作目录干净")));
+      if (data.merging) content.append(button(tr("Review conflicts…", "审阅冲突…"), () => {
+        tabs.querySelector("[data-name=Conflicts]").click();
+      }));
       content.append(list, patch);
       const message = field(tr("Commit message", "提交说明"));
       message.input.value = commitDrafts.get(data.root) || "";
@@ -560,12 +691,120 @@
         catch (err) { commitDrafts.set(data.root, said); throw err; }
       }));
     });
+    for (const [name, label] of Object.entries(reviewTabs())) {
+      tab(name, label, () => reviewPane(content, sid, data, op, name));
+    }
     tab("History", tr("History", "历史"), () => {
       content.append(patch);
       for (const item of data.history) {
         const title = `${revision(item)} · ${item.branch} · ${item.user} · ${item.desc.split("\n")[0]}`;
         content.append(button(title, () => show({ commit: item.node }), "commit-row"));
       }
+    });
+    const infoFor = (tab, args = {}) => request("hg-info", { cwd: data.cwd, tab, ...args }, sid);
+    const ok = (action, extra) => op(action, { confirm: true, ...extra });
+    tab("Branches", tr("Branches", "分支"), async (pane) => {
+      const refs = await infoFor("refs");
+      pane.append(heading(tr("Bookmarks", "书签"), button(tr("New bookmark…", "新建书签…"), async () => {
+        const name = await askText(tr("New bookmark", "新建书签"), tr("Bookmark name", "书签名"));
+        if (name) await ok("bookmark-create", { name });
+      })));
+      for (const item of refs.bookmarks) {
+        const args = { old: item.bookmark, node: item.node };
+        const actions = row(button(item.active ? tr("Deactivate", "取消激活") : tr("Activate", "激活"),
+          () => ok(item.active ? "bookmark-deactivate" : "bookmark-activate", args)),
+        button(tr("Rename…", "重命名…"), async () => {
+          const name = await askText(tr("Rename bookmark", "书签重命名"), item.bookmark, item.bookmark);
+          if (name && name !== item.bookmark) await ok("bookmark-rename", { ...args, name });
+        }));
+        if (!item.active) actions.append(button(tr("Delete…", "删除…"), async () => {
+          if (await danger(tr("Delete bookmark?", "删除书签？"), item.bookmark, tr("Delete", "删除"))) {
+            await ok("bookmark-delete", args);
+          }
+        }));
+        pane.append(card((item.active ? "● " : "") + item.bookmark, revision(item), actions));
+      }
+      pane.append(heading(tr("Named branches", "命名分支"), button(tr("New branch…", "新建分支…"), async () => {
+        const name = await askText(tr("New named branch", "新建命名分支"),
+          tr("Permanent after the next commit", "下次提交后永久保留在历史中"));
+        if (name) await ok("branch-create", { name });
+      })));
+      for (const b of refs.branches) {
+        const actions = row(button(tr("Switch", "切换"), () => op("switch", { branch: b.node })));
+        if (!b.closed && b.node === data.node && b.branch === data.branch) {
+          actions.append(button(tr("Close…", "关闭…"), async () => {
+            if (await danger(tr("Commit a branch closure?", "提交关闭分支的变更？"), b.branch, tr("Close", "关闭"))) {
+              await ok("branch-close", { name: b.branch, node: b.node });
+            }
+          }));
+        }
+        pane.append(card(b.branch, revision(b) + (b.closed ? tr(" · closed", " · 已关闭") : ""), actions));
+      }
+    });
+    tab("Shelves", tr("Shelves", "搁置"), async (pane) => {
+      pane.append(button(tr("Shelve changes…", "搁置改动…"), async () => {
+        const name = await askText(tr("Shelve including untracked files", "搁置改动（包括未跟踪文件）"),
+          tr("Shelf name", "搁置名称"));
+        if (name) await ok("shelve", { name });
+      }));
+      const { shelves } = await infoFor("shelves");
+      for (const entry of shelves) {
+        const preview = el("div", "git-patch diff");
+        const restore = async (keep) => {
+          const title = keep ? tr("Apply and keep", "应用并保留") : tr("Unshelve", "恢复搁置");
+          if (await confirmDialog(title, entry.name, title)) await ok("unshelve", { ...entry, keep });
+        };
+        pane.append(card(entry.name, "", row(button(tr("Preview", "预览"), async () => {
+          const result = await infoFor("shelves", entry);
+          preview.innerHTML = diffHtml(result.patch);
+        }), button(tr("Apply", "应用"), () => restore(true)), button(tr("Unshelve", "恢复"), () => restore(false)),
+        button(tr("Delete…", "删除…"), async () => {
+          if (await danger(tr("Delete shelf?", "删除此搁置？"), entry.name, tr("Delete", "删除"))) {
+            await ok("shelf-delete", entry);
+          }
+        }))), preview);
+      }
+      if (!shelves.length) pane.append(text(tr("No shelves", "尚无搁置")));
+    });
+    tab("Remotes", tr("Remotes", "远程"), async (pane) => {
+      const { paths } = await infoFor("remotes");
+      pane.append(text(tr("Review incoming or outgoing changes first. Pull never updates files. Push is never forced.",
+        "先预览传入或传出变更。拉取只获取历史，不更新文件；推送不会强制执行。")));
+      for (const path of paths) {
+        const detail = el("div");
+        const preview = async (incoming) => {
+          const action = incoming ? "incoming" : "outgoing";
+          const label = incoming ? tr("Incoming", "传入") : tr("Outgoing", "传出");
+          if (!await confirmDialog(label, path.url, tr("Check", "检查"))) return;
+          const found = await post("git", { action, expected_cwd: data.cwd, ...path, confirm: true }, sid);
+          const execute = incoming ? tr("Pull", "拉取") : tr("Push", "推送");
+          detail.replaceChildren(heading(`${label} · ${found.total}`));
+          for (const c of found.changesets) {
+            detail.append(text(`${c.node.slice(0, 12)} · ${c.branch} · ${c.desc.split("\n")[0]}`));
+          }
+          if (found.total > found.changesets.length) detail.append(text(tr("First 100 shown", "仅显示前 100 项")));
+          if (found.total) detail.append(button(execute + "…", async () => {
+            if (await danger(`${execute} (${found.total})?`, path.url, execute)) {
+              await ok(incoming ? "pull" : "push", { ...path, preview: found.preview });
+            }
+          }));
+        };
+        pane.append(card(path.name, path.url, row(button(tr("Incoming", "传入"), () => preview(true)),
+          button(tr("Outgoing", "传出"), () => preview(false)), button(tr("Remove…", "移除…"), async () => {
+            if (await danger(tr("Remove path?", "移除路径？"), path.url, tr("Remove", "移除"))) {
+              await ok("remote-remove", path);
+            }
+          }))), detail);
+      }
+      pane.append(button(tr("Add path…", "添加远程路径…"), async () => {
+        const name = await askText(tr("Path name", "路径名"), "default / default-push", paths.length ? "" : "default");
+        if (!name) return;
+        const url = await askText(name, tr("HTTPS, SSH or trusted local folder. No passwords.",
+          "HTTPS、SSH 或可信本地仓库，禁止包含密码。"));
+        if (url && await confirmDialog(tr("Save repository path?", "保存仓库路径？"), url, tr("Save", "保存"))) {
+          await ok("remote-add", { name, url });
+        }
+      }));
     });
     tab("Worktrees", tr("Worktrees", "工作树"), () => {
       if (!data.main) {
@@ -588,6 +827,8 @@
           : tr(`${w.changes} changes`, `${w.changes} 个改动`)].filter(Boolean).join(" · ");
         content.append(card(name + " · " + state, path));
         const actions = row();
+        if (!w.error && path !== data.root) actions.append(button(tr("Switch here…", "切换至此…"),
+          () => window.freehandPanels.switchWorktree(w, data.cwd)));
         if (!w.error) actions.append(button(tr("New conversation", "新建会话"), async () => {
           await openFolder(data.main);
           if (view.cwd !== data.main || view.session) return;
@@ -854,7 +1095,9 @@
             }));
           if (data.files.some((f) => `${f.index}${f.worktree}`.includes("U")
             || ["AA", "DD"].includes(`${f.index}${f.worktree}`))) {
-            content.append(text("Resolve conflicting files in your editor, then stage."));
+            content.prepend(button(tr("Review conflicts…", "审阅冲突…"), () => {
+              tabs.querySelector("[data-name=Conflicts]").click();
+            }));
           }
           if (data.files.length) show(data.files[0], false).catch(() => {});
         },
@@ -914,9 +1157,12 @@
           }));
         },
       };
+      const labels = { ...reviewTabs(), Stashes: tr("Stashes", "贮藏") };
+      for (const name of Object.keys(labels)) views[name] = () => reviewPane(content, sid, data, op, name);
       for (const [name, draw] of Object.entries(views)) {
-        const tab = button(name, () => {
-          tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.name === name)); draw();
+        const tab = button(labels[name] || name, () => {
+          tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.name === name));
+          return draw();
         });
         tab.dataset.name = name; tabs.append(tab);
       }

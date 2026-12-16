@@ -463,6 +463,13 @@
           tr("Branch, bookmark, revision number or hash", "命名分支、书签、修订号或哈希"));
         if (branch) { await postGit(s, { action: "switch", branch: branch.trim() }); await refresh(); }
       })]);
+      if (view.session && s.main && s.worktrees.length > 1) {
+        items.push("-", tr("Continue in another working folder", "切换当前会话工作目录"));
+        for (const w of s.worktrees.filter((w) => w.path !== s.root)) {
+          items.push([`${w.main ? tr("Main", "主目录") : "Share"} · ${short(w.path)}`,
+            guard(() => switchWorktree(w, s.cwd))]);
+        }
+      }
       if (!view.session && s.main) {
         const select = (option) => { view.nextWorktree = option; drawBranch(); };
         items.push(tr("Where the conversation works", "会话工作位置"),
@@ -477,6 +484,17 @@
         }
       }
       items.push([tr("Open the Hg panel", "打开 Hg 面板"), () => openPanel("git")]);
+      if (view.session) {
+        const sid = view.session;
+        const go = (tab) => guard(async () => {
+          await openPanel("git");
+          if (view.session === sid && summaryFor === placeKey()) {
+            document.querySelector(`.workbench[data-section=git] .wb-tabs [data-name=${tab}]`)?.click();
+          }
+        });
+        items.push([tr("Remote sync…", "远程同步…"), go("Remotes")],
+          [tr("Review conflicts…", "审阅冲突…"), go("Conflicts")]);
+      }
       popMenu(branchChip, items);
       return;
     }
@@ -810,6 +828,7 @@
     drawHeader();
   });
   addEventListener("focus", () => soon(100));
-  window.freehandPanels = { shareOptions, drawTabs, openPanel, togglePanel, terminal, refresh, summary: () => summary };
+  window.freehandPanels = { switchWorktree, shareOptions, drawTabs, openPanel, togglePanel, terminal, refresh,
+    summary: () => summary };
   drawAll();
 })();

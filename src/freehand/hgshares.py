@@ -131,6 +131,25 @@ def bind(cwd: Path, data: dict) -> Path:
         return session.create(target, interactive=True, worktree=info, web=True)
 
 
+def switch(controller, cwd: Path, root: Path, data: dict) -> dict:
+    target = Path(str(data.get('path') or ''))
+    with writing(root) as (main, records):
+        require(target != root and target.is_absolute() and target.resolve() == target,
+                'Choose another registered working folder.', 409)
+        for folder in (root, target):
+            if folder == main:
+                require(hg_root(main) == main and main_root(main) == main, 'The source repository changed.', 409)
+                continue
+            record = verified(main, folder, records)
+            # An existing conversation keeps its project instructions when it moves.
+            level = session.trust(folder)
+            if not record['managed'] or level is not None:
+                require(level is not None and level == session.trust(main),
+                        'Use a new conversation for working folders with different trust decisions.', 403)
+        here = hgflow.current(target)
+        return controller.switch_worktree(cwd, target, here['bookmark'] or here['branch'])
+
+
 def idle(bench: Workbench, target: Path, removing: bool = False) -> None:
     def within(path) -> bool:
         return bool(path and Path(path).resolve().is_relative_to(target))
@@ -153,7 +172,10 @@ def merge(bench: Workbench, main: Path, target: Path, data: dict) -> dict:
     idle(bench, main)
     idle(bench, target)
     require(hgflow.clean(target)['node'] == node, 'The Share has moved. Review its new revision.', 409)
-    base = hgflow.clean(main)['node']
+    return integrate(main, node, hgflow.clean(main)['node'])
+
+
+def integrate(main: Path, node: str, base: str) -> dict:
     ancestor = hg(main, 'log', '-r', f'ancestor(id("{node}"),id("{base}"))', '-T', '{node}')
     if ancestor == node:
         return {'result': 'integrated'}
@@ -173,6 +195,7 @@ def remove(bench: Workbench, main: Path, target: Path, records: dict) -> dict:
     require(record.get('managed') and target.parent == parent, 'Only Freehand-created Shares can be removed.')
     idle(bench, target, removing=True)
     here = hgflow.clean(target)
+    require(not hg(target, 'shelve', '--list', '--quiet'), 'Restore or move the shelves first.', 409)
     require(not hg(target, 'status', '-ni0'), 'The Share contains ignored files.', 409)
     for directory, dirs, _ in os.walk(target):
         if Path(directory) == target:
@@ -235,15 +258,25 @@ def operate(bench: Workbench, root: Path, data: dict) -> dict:
             return {'ok': True}
         idle(bench, root)
         record = records.get(str(root), {})
-        if record.get('managed') and action in ('switch', 'commit'):
+        if record.get('managed') and action in ('switch', 'commit', 'branch-close'):
             verified(main, root, records)
             nodes = record['nodes']
             before = hgflow.current(root)['node']
             if before not in nodes:
                 nodes.append(before)
                 session._atomic_write_json(registry(main), records)
+        if action == 'resolve-file':
+            from freehand import conflicts
+            return conflicts.resolve(root, True, data)
+        if action == 'merge-head':
+            base = hgflow.clean(root)['node']
+            node = data.get('commit')
+            require(data.get('confirm') is True and base == data.get('base') and node != base,
+                    'Review the current changeset before integrating.', 409)
+            require(node in hg(root, 'heads', '-T', '{node}\\n').splitlines(), 'Select a current head.', 409)
+            return integrate(root, node, base)
         result = hgflow.operate(root, data)
-        if record.get('managed') and action == 'commit':
+        if record.get('managed') and action in ('commit', 'branch-close'):
             node = hgflow.current(root)['node']
             record.setdefault('commits', []).append(node)
             record['nodes'].append(node)
