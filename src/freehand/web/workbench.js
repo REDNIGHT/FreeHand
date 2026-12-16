@@ -659,9 +659,9 @@
       }));
     });
     tab("Worktrees", tr("Worktrees", "工作树"), () => {
-      const find = button(tr("Find Shares", "自动查找"), async () => {
+      const find = button(tr("Collect worktrees", "自动收集工作树"), async () => {
         const label = find.textContent;
-        find.textContent = tr("Searching…", "查找中…");
+        find.textContent = tr("Collecting…", "收集中…");
         try {
           const result = await post("hg-discover", { expected_cwd: data.cwd }, sid);
           if (sid !== view.session || !content.isConnected) return;
@@ -674,7 +674,6 @@
         const options = await window.freehandPanels.shareOptions(data);
         if (options) await op("worktree-add", options);
       }));
-      content.append(actions);
       if (data.scan) {
         const { parents, other, skipped, limited } = data.scan;
         const count = data.worktrees.filter(w => !w.error && w.path !== data.root).length;
@@ -772,6 +771,7 @@
         content.append(text(tr("Switch directly without registering. Confirm trust on first use.",
           "无需登记，直接切换即可。首次使用时需确认信任。")));
       }
+      content.append(actions);
     });
     return select(initial);
   }

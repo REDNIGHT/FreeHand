@@ -227,6 +227,8 @@ def test_find_shares_refreshes_open_panel_without_registration(client, repo, tmp
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
     rows = "[...document.querySelectorAll('.hg-worktree')]"
     assert page.eval(rows + '.length') == 1
+    buttons = "[...document.querySelectorAll('.git-content > :last-child > button')].map(b => b.textContent)"
+    assert page.eval(buttons) == ['Collect worktrees', 'New Hg Share…']
     scan = "document.querySelector('.hg-discover').click()"
     page.eval(scan)
     page.wait_for("document.querySelector('.hg-scan-result')?.textContent.includes('No other Hg Shares')", timeout=30)
@@ -240,6 +242,7 @@ def test_find_shares_refreshes_open_panel_without_registration(client, repo, tmp
     page.wait_for(rows + '.length === 3', timeout=30)
     assert set(page.eval(rows + '.map(r => r.querySelector(".what span").textContent)')) == set(map(str, (repo, a, b)))
     assert '2' in page.eval("document.querySelector('.hg-scan-result').textContent")
+    assert page.eval(buttons) == ['Collect worktrees', 'New Hg Share…']
     assert not hgshares.registry(repo).exists() and session.trust(b) is None
     hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(tmp_path / 'later'))
     page.eval("freehandWorkbench.open('git')")
