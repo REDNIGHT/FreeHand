@@ -77,7 +77,8 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     import json
     from test_hgshares import share
     sid = create(client)
-    folder = share(client, branch='review').cwd
+    bookmark = 'review-' + 'longname' * 5
+    folder = share(client, branch=bookmark).cwd
     page = chrome_page
     start(page, client, sid)
     page.eval("freehandWorkbench.open('git')")
@@ -90,8 +91,12 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     assert page.eval("document.querySelector('.hg-location').title") == str(repo)
     assert not page.eval("document.querySelector('.pop').textContent.includes('Share')")
     page.eval("document.querySelector('.chip.branch').click()")
+    page.eval("document.querySelector('.workbench').style.width = '300px'")
+    assert page.eval("""(() => {
+        const tabs = document.querySelector('.wb-tabs');
+        return tabs.scrollWidth <= tabs.clientWidth;
+    })()""")
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
-    page.eval("document.querySelector('.git-content').style.width = '300px'")
     assert page.eval("""[...document.querySelectorAll('.hg-worktree')].map(r =>
         [...r.querySelectorAll('.btn')].map(b => b.textContent))""") == [
             ['Current', 'Open project'], ['Switch', 'Open project']]
@@ -99,13 +104,24 @@ def test_manage_and_switch_share(client, repo, chrome_page):
         const mid = e => e.offsetTop + e.offsetHeight / 2;
         return r.scrollWidth <= r.clientWidth && [...r.children].every(e => Math.abs(mid(e)-mid(r.firstChild)) < 2);
     })""")
+    assert page.eval("document.querySelector('.hg-worktree + .hg-worktree .what span').innerText") == str(folder)
+    for width in (300, 420, 520):
+        page.eval(f"document.querySelector('.workbench').style.width = '{width}px'")
+        assert page.eval("document.querySelector('.hg-open .i').getBoundingClientRect().width > 0") == (width == 300)
+        assert page.eval("document.querySelector('.hg-open span').offsetWidth > 0") == (width > 300)
+        assert page.eval("""[...document.querySelectorAll('.hg-worktree .what > *')].every(e =>
+            e.clientWidth > 0 && e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight)""")
     page.eval("document.querySelector('.hg-worktree + .hg-worktree .btn').click()")
     page.wait_for('dialog.open')
     assert str(folder) in page.eval('dialog.textContent')
     page.eval("dialog.querySelector('.ink').click()")
     page.wait_for(f'view.state.cwd === {json.dumps(str(folder))}', timeout=30)
     page.wait_for("document.querySelector('.hg-worktree + .hg-worktree .btn')?.disabled", timeout=30)
-    page.wait_for("document.querySelector('.chip.branch').textContent.includes('review · worktree')")
+    page.wait_for(f"document.querySelector('.chip.branch').textContent.includes('{bookmark} · worktree')")
     assert page.eval("document.querySelector('[data-name=Worktrees]').classList.contains('on')")
+    page.eval("document.querySelector('.chip.branch').click()")
+    assert page.eval("document.querySelector('.hg-location').title") == str(folder)
+    assert page.eval("""[...document.querySelectorAll('.hg-revision, .hg-location')].every(e =>
+        e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight)""")
     assert page.eval('view.session') == sid and page.eval('input.value') == 'Keep this draft'
     assert not page.exceptions

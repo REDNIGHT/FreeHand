@@ -616,7 +616,7 @@
     Conflicts: tr("Conflicts", "冲突") });
 
   function hgPanel(body, sid, data, worktrees) {
-    const tabs = el("div", "wb-tabs"), content = el("div", "git-content");
+    const tabs = el("div", "wb-tabs hg-tabs"), content = el("div", "git-content");
     const revision = (w) => `${w.rev}:${w.node.slice(0, 12)}`;
     const op = async (action, extra = {}) => {
       const result = await post("git", { action, expected_cwd: data.cwd, ...extra }, sid);
@@ -642,6 +642,7 @@
     };
     const info = text([`Hg · ${data.branch}`, data.bookmark && `🔖 ${data.bookmark}`, revision(data)]
       .filter(Boolean).join(" · "));
+    info.classList.add("hg-revision");
     info.title = data.root;
     const change = button(tr("Switch…", "切换…"), async () => {
       const branch = await askText(tr("Switch revision", "切换版本"),
@@ -821,7 +822,12 @@
           const move = button(current ? tr("Current", "当前") : tr("Switch", "切换"),
             () => window.freehandPanels.switchWorktree(w, data.cwd));
           move.disabled = current;
-          controls.push(move, button(tr("Open project", "打开项目"), () => addProject(path)));
+          const label = tr("Open project", "打开项目");
+          const openProject = button("", () => addProject(path), "hg-open");
+          openProject.title = label;
+          openProject.setAttribute("aria-label", label);
+          openProject.append(icon("folderOpen"), el("span", "", label));
+          controls.push(move, openProject);
           menu.push([tr("New conversation", "新建会话"), guard(async () => {
             await openFolder(data.main);
             if (view.cwd !== data.main || view.session) return;
