@@ -511,9 +511,7 @@
       popMenu(branchChip, [...items, panel]);
       return;
     }
-    const trees = view.session ? s.worktrees || [] : [];
-    const occupied = new Set(trees.map((t) => t.branch));
-    const others = (s.branches || []).filter((b) => b !== s.branch && !occupied.has(b));
+    const others = (s.branches || []).filter((b) => b !== s.branch);
     if (!view.session) {
       branchMenu([
         tr("Where the conversation works", "会话工作位置"),

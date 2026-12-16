@@ -174,7 +174,7 @@ def test_switch_existing_worktree_keeps_conversation_and_draft(client, chrome_pa
     open_picker(page)
     assert page.eval("document.querySelector('.branch-path').title") == str(cwd)
     search(page, "feature/native")
-    assert page.eval("document.querySelectorAll('.branch-list button').length") == 0
+    assert page.eval("[...document.querySelectorAll('.branch-list button')].map(b => b.title)") == ["feature/native"]
     page.eval("document.documentElement.style.setProperty('--drawer-width', '340px')")
     click(page, ".branch-after button:last-child")
     page.wait_for("Boolean(document.querySelector('.wb-tabs [data-name=Worktrees]'))")
