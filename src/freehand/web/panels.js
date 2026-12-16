@@ -329,12 +329,22 @@
     view.nextWorktree = { branch: branch.trim(), base };
     drawBranch();
   }
+  async function trustShare(tree) {
+    if (!tree.needsTrust) return true;
+    const note = tr("This lets Freehand load this folder’s AGENTS.md and skills. Only trust code you know.",
+      "信任后可加载此目录的 AGENTS.md 和技能。请只信任你了解的代码。");
+    if (!await confirmDialog(tr("Trust this Hg Share?", "信任此 Hg Share？"), `${tree.path}\n\n${note}`,
+      tr("Trust folder", "信任目录"))) return false;
+    await api("/api/trust", { cwd: tree.path, trusted: true });
+    return true;
+  }
   async function switchWorktree(tree, from) {
     const sid = view.session;
     if (atWork(view.state)) {
       toast(tr("Wait for this turn to finish before switching worktrees.", "请等待本轮任务结束后再切换工作树。"));
       return;
     }
+    if (tree.needsTrust && (!await trustShare(tree) || view.session !== sid)) return;
     const title = tr("Switch worktree?", "切换工作树？");
     const detail = tr(`Continue this conversation in ${tree.path}? Files stay in place. Undo applies only to the `
       + "selected worktree. Close this conversation’s terminals first.",
@@ -482,17 +492,19 @@
         return;
       }
       const items = [current, short(path)];
-      if (s.main) {
+      if (s.main || s.worktrees.some((w) => w.selectable || w.needsTrust)) {
         const select = (option) => { view.nextWorktree = option; drawBranch(); };
         items.push(tr("Where the conversation works", "会话工作位置"),
-          [tr("Local", "本地"), () => select(null)],
-          [tr("New Hg Share…", "新建 Hg Share…"), guard(async () => {
-            const options = await shareOptions(s);
-            if (options && summary?.root === s.root) select(options);
-          })]);
+          [tr("Local", "本地"), () => select(null)]);
+        if (s.main) items.push([tr("New Hg Share…", "新建 Hg Share…"), guard(async () => {
+          const options = await shareOptions(s);
+          if (options && summary?.root === s.root) select(options);
+        })]);
         for (const w of s.worktrees.filter((w) => w.path !== s.root)) {
-          items.push([`${w.main ? tr("Main", "主目录") : "Share"} · ${short(w.path)}`,
-            () => select({ vcs: "hg", path: w.path })]);
+          if (w.unregistered && !w.selectable && !w.needsTrust) continue;
+          items.push([`${w.main ? tr("Main", "主目录") : "Share"} · ${short(w.path)}`, guard(async () => {
+            if (await trustShare(w) && !view.session && summary?.root === s.root) select({ vcs: "hg", path: w.path });
+          })]);
         }
       }
       // Before the first message there is no session-backed Worktrees tab yet.

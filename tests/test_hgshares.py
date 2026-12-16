@@ -211,3 +211,61 @@ def test_discover_known_and_managed_folders_without_registry(client, repo, tmp_p
     assert [w['path'] for w in hgshares.locations(repo, status)['worktrees']] == [str(repo)]
     assert all(w['unregistered'] and not w['managed'] for w in rows[1:])
     assert not hgshares.registry(repo).exists()
+
+
+def test_auto_select_native_siblings_without_registering(client, repo, tmp_path):
+    from freehand import hgshares
+    sid = create(client)
+    a, b = tmp_path / 'sibling-a', tmp_path / 'sibling-b'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(a))
+    hg(repo, '--config', 'extensions.share=', 'share', '--relative', str(repo), str(b))
+    session.set_trust(a, True)
+    summary = get(client, 'git-summary', folder=str(repo))[1]
+    assert [w['path'] for w in summary['worktrees']] == list(map(str, (repo, a, b)))
+    assert summary['worktrees'][1]['selectable'] and summary['worktrees'][2]['needsTrust']
+    assert share(client, path=str(a)).cwd == a
+    assert client.request('/api/sessions', {'worktree': {'vcs': 'hg', 'path': str(b)}})[0] == 409
+
+    def move(src, dst):
+        return post(client, 'switch-worktree', sid, **{'from': str(src), 'path': str(dst)})[0]
+
+    assert move(repo, a) == 200
+    assert move(a, b) == 409
+    session.set_trust(b, True)
+    assert move(a, b) == 200
+    assert move(b, repo) == 200
+    assert not hgshares.registry(repo).exists()
+    assert post(client, 'git', sid, action='worktree-remove', path=str(a), confirm=True)[0] != 200
+    assert (a / 'code').is_file()
+    hg(repo, 'init', str(tmp_path / 'different'))
+    b.rename(tmp_path / 'moved')
+    hg(repo, '--config', 'extensions.share=', 'share', '-U', str(tmp_path / 'different'), str(b))
+    assert move(repo, b) == 409
+
+
+def test_shares_in_neighbouring_worktree_group(client, repo, tmp_path):
+    group = tmp_path / (repo.name + '-worktrees')
+    group.mkdir()
+    target = group / 'one'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(target))
+    rows = get(client, 'git', create(client))[1]['worktrees']
+    assert [w['path'] for w in rows] == list(map(str, (repo, target)))
+
+
+def test_native_sharedpath_spelling(client, repo, tmp_path):
+    from freehand import hgshares
+    share_path = tmp_path / 'native'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(share_path))
+    pointer = share_path / '.hg/sharedpath'
+    pointer.write_bytes(pointer.read_bytes() + b'\n')
+    assert hgshares.main_root(share_path) == repo
+    sid = create(client)
+    assert str(share_path) in {w['path'] for w in get(client, 'git', sid)[1]['worktrees']}
+    session.set_trust(share_path, True)
+    alias = repo.with_name(repo.name.upper())
+    if alias.exists() and alias.samefile(repo):
+        pointer.write_text(str(alias / '.hg'))
+        assert str(share_path) in {w['path'] for w in get(client, 'git', sid)[1]['worktrees']}
+        assert hgshares.main_root(share_path) == repo
+    for src, dst in ((repo, share_path), (share_path, repo)):
+        assert post(client, 'switch-worktree', sid, **{'from': str(src), 'path': str(dst)})[0] == 200

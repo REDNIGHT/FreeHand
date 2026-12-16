@@ -158,16 +158,26 @@ def test_native_shares_in_worktree_list_and_overview(client, repo, tmp_path, chr
     rows = "[...document.querySelectorAll('.hg-worktree')]"
     assert page.eval(rows + '.map(r => r.querySelector(".what span").textContent)') == list(map(str, (repo, a, b)))
     assert page.eval(rows + '.map(r => [...r.querySelectorAll(".btn")].map(b => b.textContent))') == [
-        ['Current', 'Open project'], ['Register…', 'Open project'], ['Open project']]
+        ['Current', 'Open project'], ['Switch', 'Open project'], ['Switch', 'Open project']]
     page.eval(rows + '[1].querySelector("button").click()')
     page.wait_for('dialog.open')
     assert str(a) in page.eval('dialog.textContent')
     page.eval("dialog.querySelector('.ink').click()")
-    page.wait_for(rows + "[1]?.querySelector('button')?.textContent === 'Switch'", timeout=30)
-    assert page.eval(rows + '.length') == 3
+    page.wait_for("view.state.cwd.endsWith('/external-a')", timeout=30)
+    page.wait_for(rows + '.length === 3', timeout=30)
+    assert session.trust(b) is None
+    page.eval(rows + '[2].querySelector("button").click()')
+    page.wait_for("dialog.open && dialog.textContent.includes('Trust this Hg Share?')")
+    assert str(b) in page.eval('dialog.textContent')
+    page.eval("dialog.querySelector('.ink').click()")
+    page.wait_for("dialog.open && dialog.textContent.includes('Switch worktree?')")
+    page.eval("dialog.querySelector('.ink').click()")
+    page.wait_for("view.state.cwd.endsWith('/external-b')", timeout=30)
+    page.wait_for(rows + '.length === 3', timeout=30)
+    assert session.trust(b) is True
     open_review(page, 'Overview')
     page.wait_for("document.querySelector('.git-content')?.textContent.includes('Unregistered Share')", timeout=30)
-    assert str(b) in page.eval("document.querySelector('.git-content').textContent")
+    assert str(a) in page.eval("document.querySelector('.git-content').textContent")
     assert not page.exceptions
 
 
@@ -184,4 +194,23 @@ def test_shelves_menu_stays_open_after_shelving(client, repo, chrome_page):
     page.wait_for("document.querySelector('.git-content .card')?.textContent.includes('demo-shelf')", timeout=30)
     assert not page.eval("!!document.querySelector('.hg-tabs .on')")
     assert (repo / 'code').read_text() == 'initial\n'
+    assert not page.exceptions
+
+
+def test_new_conversation_selects_sibling_without_registry(client, repo, tmp_path, chrome_page):
+    import json
+    from freehand import hgshares, session
+    target = tmp_path / 'sibling-share'
+    hg(repo, '--config', 'extensions.share=', 'share', '--relative', str(repo), str(target))
+    session.set_trust(target, True)
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval(f'openFolder({json.dumps(str(repo))})')
+    page.wait_for("!view.session && freehandPanels.summary()?.vcs === 'hg'", timeout=30)
+    page.eval("document.querySelector('.chip.branch').click()")
+    page.eval("[...document.querySelectorAll('.pop button')].find(b=>b.textContent.includes('sibling-share')).click()")
+    page.wait_for('view.nextWorktree?.path?.endsWith("/sibling-share")')
+    assert page.eval('ensureSession()')
+    assert client.hub.controller(page.eval('view.session')).cwd == target
+    assert not hgshares.registry(repo).exists()
     assert not page.exceptions

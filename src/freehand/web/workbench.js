@@ -820,8 +820,10 @@
       }));
     });
     tab("Worktrees", tr("Worktrees", "工作树"), () => {
-      if (!data.main) {
-        content.append(text(tr("Register this Share in the main project's Hg panel.", "请在主项目的 Hg 面板登记此 Share。")));
+      if (data.worktrees.length === 1) {
+        content.append(text(tr("No other Hg Shares found. Automatic discovery checks trusted projects’ neighbouring "
+          + "folders. Independent clones are separate repositories.",
+          "未发现其他 Hg Share。自动查找会检查已信任项目的相邻目录；独立克隆不属于同一工作树组。")));
       }
       for (const w of data.worktrees) {
         const { path } = w, current = path === data.root;
@@ -831,18 +833,19 @@
             : tr(`${w.changes} changes`, `${w.changes} 个改动`)].join(" · ");
         const controls = [], menu = [];
         if (!w.error) {
-          if (!w.unregistered) {
+          if (!w.unregistered || w.selectable || w.needsTrust) {
             const move = button(current ? tr("Current", "当前") : tr("Switch", "切换"),
               () => window.freehandPanels.switchWorktree(w, data.cwd));
             move.disabled = current;
             controls.push(move);
-          } else if (!data.worktree && w.canRegister) {
-            controls.push(button(tr("Register…", "登记…"), async () => {
+          }
+          if (w.unregistered && !data.worktree && w.canRegister) {
+            menu.push([tr("Register…", "登记…"), guard(async () => {
               const title = tr("Register external Share?", "登记外部 Share？");
               if (await confirmDialog(title, path, tr("Register", "登记"))) {
                 await op("worktree-register", { path });
               }
-            }));
+            })]);
           }
           const label = tr("Open project", "打开项目");
           const openProject = button("", () => addProject(path), "hg-open");
@@ -885,9 +888,9 @@
         content.append(item);
       }
       if (!data.main) return;
-      if (!data.worktree && data.worktrees.some((w) => w.unregistered && !w.canRegister)) {
-        content.append(text(tr("To register a new Share, open its project and decide whether to trust it first.",
-          "请先打开未登记的 Share 项目并选择是否信任，再返回这里登记。")));
+      if (data.worktrees.some((w) => w.unregistered && (w.selectable || w.needsTrust))) {
+        content.append(text(tr("Detected Shares can be switched to without registration. Trust is checked separately.",
+          "自动发现的 Share 无需登记即可切换，目录信任单独确认。")));
       }
       content.append(button(tr("New Hg Share…", "新建 Hg Share…"), async () => {
         const options = await window.freehandPanels.shareOptions(data);

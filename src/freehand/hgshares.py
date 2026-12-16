@@ -7,6 +7,7 @@ import os
 import re
 import tempfile
 import threading
+import unicodedata
 import uuid
 from pathlib import Path
 
@@ -19,12 +20,30 @@ from freehand.workbench import Workbench, WorkbenchError, all_records, locked, r
 _locks: dict[Path, threading.Lock] = {}
 
 
+def _same_metadata(path: Path, expected: Path) -> bool:
+    if path == expected:
+        return True
+    # Only stat plausible spelling variants, never arbitrary destinations from a neighbour's pointer.
+    if unicodedata.normalize('NFC', str(path)).casefold() != unicodedata.normalize('NFC', str(expected)).casefold():
+        return False
+    with contextlib.suppress(OSError, ValueError):
+        return not path.is_symlink() and path.samefile(expected)
+    return False
+
+
 def main_root(root: Path) -> Path:
     if not (root / '.hg/sharedpath').exists():
         return root
     store = Path(hg(root, 'root', '-T', '{storepath}')).resolve()
     require(store.name == 'store' and store.parent.name == '.hg', 'Unsupported Mercurial store.')
-    return store.parent.parent
+    main = store.parent.parent
+    # Hg preserves the source spelling supplied at share time, even on case-insensitive filesystems.
+    projects = session.load_settings().get('projects')
+    if isinstance(projects, dict) and str(main) not in projects:
+        for name in projects:
+            if _same_metadata(Path(name) / '.hg', store.parent):
+                return Path(name)
+    return main
 
 
 def registry(main: Path) -> Path:
@@ -62,7 +81,7 @@ def verified(main: Path, target: Path, records: dict) -> dict:
 
 
 def _points_to(target: Path, main: Path) -> bool:
-    # Only read Hg's small, local markers. Never follow a candidate's pointer or run hg in a new folder.
+    # Only read Hg's small, local markers; do not invoke hg in a newly discovered directory.
     meta = target / '.hg'
     pointer = meta / 'sharedpath'
     requires = meta / 'requires'
@@ -76,12 +95,12 @@ def _points_to(target: Path, main: Path) -> bool:
         raw = stream.read(8192)
     if not raw or len(raw) == 8192:
         return False
-    path = Path(os.fsdecode(raw))
+    path = Path(os.fsdecode(raw.rstrip(b'\r\n')))
     if b'relshared' in flags and not path.is_absolute():
         path = meta / path
     elif b'shared' not in flags or not path.is_absolute():
         return False
-    return Path(os.path.normpath(path)) == main / '.hg'
+    return _same_metadata(Path(os.path.normpath(path)), main / '.hg')
 
 
 def _discover(root: Path, main: Path, listed: set[Path]) -> list[dict]:
@@ -109,11 +128,15 @@ def _discover(root: Path, main: Path, listed: set[Path]) -> list[dict]:
             if _points_to(path, main):
                 found.add(path)
     # A Share opened separately may be the only hint to a group located far from the main folder.
-    for base in listed | found:
+    for base in listed | found | {main}:
         if str(base) not in trusted:
             continue
         if base.parent != base.parent.parent:
             folders.add(base.parent)
+            if base == main:
+                # Common layouts put the group next to, rather than inside, the source repository.
+                for name in ('worktrees', '.worktrees', f'{base.name}-worktrees', f'{base.name}.worktrees'):
+                    folders.add(base.parent / name)
         if base in (root, main):
             folders.update((base / '.worktrees', base / 'worktrees'))
     for folder in folders:
@@ -129,11 +152,13 @@ def _discover(root: Path, main: Path, listed: set[Path]) -> list[dict]:
                         if path != main and path not in listed and path not in found and _points_to(path, main):
                             found.add(path)
     return [{'path': str(path), 'main': False, 'managed': False, 'unregistered': True,
+             'selectable': str(path) in trusted and str(main) in trusted,
+             'needsTrust': str(main) in trusted and projects.get(str(path)) is None,
              'canRegister': root == main and projects.get(str(path)) in ('trusted', 'untrusted')}
             for path in sorted(found)]
 
 
-def locations(root: Path, details: dict | None = None) -> dict:
+def locations(root: Path, details: dict | None = None, *, discover: bool = False) -> dict:
     main = main_root(root)
     records = read_json(registry(main))
     registered = root == main or str(root) in records
@@ -143,7 +168,7 @@ def locations(root: Path, details: dict | None = None) -> dict:
     rows = result['worktrees']
     if registered:
         result['main'] = str(main)
-    elif not details:
+    elif not (details or discover):
         return result
     # A sharedpath alone is not permission to inspect the source working copy or its registry.
     sources = [(str(main), {}), *records.items()] if registered else [(str(root), {})]
@@ -162,11 +187,12 @@ def locations(root: Path, details: dict | None = None) -> dict:
             except (HgError, WorkbenchError, OSError) as exc:
                 row['error'] = str(exc)
         rows.append(row)
-    if details:
-        # Only the panel shows candidates. The composer must not offer to bind unregistered paths.
+    if details or discover:
+        # Only a folder picker or the panel needs to scan. Background session summaries stay cheap.
         found = _discover(root, main, {Path(w['path']) for w in rows if not w.get('error')})
         if not registered:
-            rows.append({'path': str(main), 'main': True, 'managed': False, 'unregistered': True})
+            rows.append({'path': str(main), 'main': True, 'managed': False, 'unregistered': True,
+                         'selectable': session.trust(root) is True and session.trust(main) is True})
         rows.extend(w for w in found if not registered or w['path'] not in records)
     return result
 
@@ -196,21 +222,32 @@ def create(root: Path, main: Path, records: dict, data: dict) -> Path:
     return target
 
 
+def _selectable(main: Path, target: Path, records: dict) -> dict:
+    # Choosing a trusted native Share grants neither registry membership nor management rights.
+    # Never fall back to discovery for a replaced, previously registered working directory.
+    if str(target) in records:
+        return verified(main, target, records)
+    require(target.is_absolute() and target.resolve() == target and session.trust(main) is True
+            and session.trust(target) is True and _points_to(target, main) and main_root(target) == main,
+            'Choose a trusted Share of this repository.', 409)
+    return {'managed': False}
+
+
 def bind(cwd: Path, data: dict) -> Path:
     root = hg_root(cwd)
     require(root and data.get('vcs') == 'hg', 'Select a Mercurial project.')
     with writing(root) as (main, records):
         if 'path' in data:
             if root != main:
-                verified(main, root, records)
+                _selectable(main, root, records)
             target = Path(str(data['path']))
-            if target != main:
-                verified(main, target, records)
+            external = target != main and not _selectable(main, target, records)['managed']
         else:
             target = create(root, main, records, data)
+            external = False
         here = hgflow.current(target)
         info = {'project': main, 'branch': here['bookmark'] or here['branch'], 'base': here['node'], 'vcs': 'hg'}
-        info['external'] = target != main and not records[str(target)]['managed']
+        info['external'] = external
         return session.create(target, interactive=True, worktree=info, web=True)
 
 
@@ -223,7 +260,7 @@ def switch(controller, cwd: Path, root: Path, data: dict) -> dict:
             if folder == main:
                 require(hg_root(main) == main and main_root(main) == main, 'The source repository changed.', 409)
                 continue
-            record = verified(main, folder, records)
+            record = _selectable(main, folder, records)
             # An existing conversation keeps its project instructions when it moves.
             level = session.trust(folder)
             if not record['managed'] or level is not None:
