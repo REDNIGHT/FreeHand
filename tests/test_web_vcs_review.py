@@ -1,0 +1,34 @@
+"""Offline browser coverage of the shared review tabs."""
+from test_gitflow import client as git_client, repo as init_git
+from test_web_e2e import chrome_page as page_fixture
+from test_web_workbench import start
+from test_workbench import create, git
+
+client = git_client
+chrome_page = page_fixture
+
+
+def test_review_tabs(client, chrome_page):
+    root = client.hub.cwd
+    init_git(root)
+    (root / 'a.txt').write_text('second\n')
+    git(root, 'commit', '-am', 'next')
+    (root / 'a.txt').write_text('stashed\n')
+    git(root, 'stash', 'push', '-m', 'saved')
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git')")
+    page.eval("document.querySelector('.wb-tabs [data-name=Graph]').click()")
+    page.wait_for("document.querySelector('.vcs-graph')?.textContent.includes('initial')")
+    for index, ref in enumerate(('HEAD~', 'HEAD')):
+        node = git(root, 'rev-parse', ref).strip()
+        page.eval(f"document.querySelectorAll('.vcs-pane input')[{index}].value = '{node}'")
+    page.eval("document.querySelector('.vcs-pane button').click()")
+    page.wait_for("document.querySelector('.git-patch').textContent.includes('second')")
+    page.eval("document.querySelector('.wb-tabs [data-name=Overview]').click()")
+    page.wait_for("document.querySelector('.vcs-pane').textContent.includes('Integrated')")
+    page.eval("document.querySelector('.wb-tabs [data-name=Stashes]').click()")
+    page.wait_for("document.querySelector('.vcs-pane').textContent.includes('saved')")
+    page.eval("[...document.querySelectorAll('.vcs-pane button')].find(b=>b.textContent==='Preview').click()")
+    page.wait_for("document.querySelector('.git-patch').textContent.includes('stashed')")
+    assert not page.exceptions

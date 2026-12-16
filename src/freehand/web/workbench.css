@@ -186,3 +186,7 @@ dialog.settings .card.conn-sub .model-checklist-row input[type="checkbox"] { wid
 dialog.settings .card.conn-sub .model-checklist-row .model-checklist-name { overflow-wrap: anywhere; }
 dialog.settings .card.conn-sub .model-checklist-row .model-checklist-mark { color: var(--muted);
   font-size: 11.5px; flex: none; }
+.vcs-pane { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.vcs-pane:empty { display: none; }
+.vcs-pane input { flex: 1; min-width: 6em; }
+.vcs-graph { overflow: auto; max-height: 55vh; font-size: 12px; line-height: 1.65; margin: 0; }

@@ -493,6 +493,79 @@
     box.append(figure, legend);
     return box;
   }
+  function reviewPane(content, sid, data, op, name) {
+    const pane = el("div", "vcs-pane");
+    content.replaceChildren(pane);
+    const read = (view, args = {}) => request("vcs-review", { view, cwd: data.cwd, ...args }, sid);
+    const show = async () => {
+      if (name === "Stashes") {
+        pane.append(button(tr("New stash…", "新建贮藏…"), async () => {
+          const message = await askText(tr("Stash including untracked files", "贮藏改动（包括未跟踪文件）"),
+            tr("Stash description", "贮藏说明"));
+          if (message) await op("stash-create", { message });
+        }));
+        const { stashes } = await read("stashes");
+        if (!stashes.length) pane.append(text(tr("No stashes", "尚无贮藏")));
+        for (const stash of stashes) {
+          const args = { name: stash.name, node: stash.node };
+          const preview = el("div", "git-patch diff");
+          const action = (title, key) => button(title, async () => {
+            if (await danger(title, `${stash.name} · ${stash.title}`, title)) {
+              await op(key, { ...args, confirm: true });
+            }
+          });
+          pane.append(card(stash.name, stash.title), row(button(tr("Preview", "预览"), async () => {
+            const { patch } = await read("stash-show", args);
+            preview.innerHTML = diffHtml(patch);
+          }), action(tr("Apply", "应用"), "stash-apply"), action(tr("Pop", "恢复"), "stash-restore"),
+          action(tr("Drop", "删除"), "stash-drop")), preview);
+        }
+        return;
+      }
+      if (name === "Overview") {
+        pane.append(text(tr("Compared with this working folder’s revision", "与当前工作目录的版本比较")));
+        const { rows } = await read("overview");
+        for (const w of rows) {
+          if (w.error) { pane.append(card(w.path, w.error)); continue; }
+          const status = w.pending ? tr("Not integrated", "未集成") : tr("Integrated", "已集成");
+          const title = [w.branch, w.bookmark, w.node.slice(0, 12)].filter(Boolean).join(" · ");
+          pane.append(card(title, w.path), text(`${status} · ${w.changes} ${tr("changes", "个改动")}`));
+        }
+        return;
+      }
+      const base = textBox("", "text", tr("Base ID", "起点提交"));
+      const target = textBox("", "text", tr("Target ID", "终点提交"));
+      const patch = el("div", "git-patch diff");
+      pane.append(row(base, target, button(tr("Compare", "对比"), async () => {
+        const d = await read("compare", { base: base.value.trim(), target: target.value.trim() });
+        patch.innerHTML = diffHtml(d.patch);
+        if (!d.patch) patch.textContent = tr("No textual difference.", "没有文本差异。");
+        if (d.cut) patch.append(text(tr("Diff truncated", "差异已截断")));
+      })), patch);
+      const { graph, heads } = await read("history");
+      pane.append(el("pre", "vcs-graph", graph));
+      if (heads.length) pane.append(heading(data.vcs === "hg" ? tr("Heads", "分支头")
+        : tr("Unmerged branches", "未合并分支")));
+      for (const h of heads) {
+        const label = h.name + " · " + h.node.slice(0, 12);
+        const actions = row(button(tr("Base", "起点"), () => { base.value = h.node; }),
+          button(tr("Target", "终点"), () => { target.value = h.node; }));
+        if (data.vcs === "hg" && h.node !== data.node) {
+          actions.append(button(tr("Integrate…", "集成…"), async () => {
+            if (await confirmDialog(tr("Integrate this head?", "集成此分支头？"),
+              `${h.node} → ${data.node}\n` + tr("Fast-forward or merge for review. No automatic commit.",
+                "快进或合并后待审阅，不自动提交。"), tr("Integrate", "集成"))) {
+              await op("merge-head", { commit: h.node, base: data.node, confirm: true });
+            }
+          }));
+        }
+        pane.append(card(label, "", actions));
+      }
+    };
+    return show();
+  }
+  const reviewTabs = () => ({ Graph: tr("Graph", "提交图"), Overview: tr("Overview", "概览") });
+
   function hgPanel(body, sid, data) {
     const tabs = el("div", "wb-tabs"), content = el("div", "git-content");
     const revision = (w) => `${w.rev}:${w.node.slice(0, 12)}`;
@@ -502,10 +575,10 @@
       if (sid !== view.session) return;
       if (result.result) {
         const messages = {
-          "fast-forward": tr("Main folder fast-forwarded", "主目录已快进"),
+          "fast-forward": tr("Fast-forwarded", "已快进"),
           integrated: tr("Already integrated", "已经集成"),
-          diverged: tr("Diverged: review and commit the merge in the main folder.", "历史分叉，请在主目录审阅并提交合并。"),
-          conflict: tr("Merge conflicts in the main folder:", "主目录合并冲突：") + " " + result.unresolved?.join(", "),
+          diverged: tr("Diverged: review and commit the merge.", "历史分叉，请审阅并提交合并。"),
+          conflict: tr("Merge conflicts:", "合并冲突：") + " " + result.unresolved?.join(", "),
         };
         toast(messages[result.result]);
       }
@@ -566,6 +639,9 @@
         catch (err) { commitDrafts.set(data.root, said); throw err; }
       }));
     });
+    for (const [name, label] of Object.entries(reviewTabs())) {
+      tab(name, label, () => reviewPane(content, sid, data, op, name));
+    }
     tab("History", tr("History", "历史"), () => {
       content.append(patch);
       for (const item of data.history) {
@@ -1027,9 +1103,12 @@
           }));
         },
       };
+      const labels = { ...reviewTabs(), Stashes: tr("Stashes", "贮藏") };
+      for (const name of Object.keys(labels)) views[name] = () => reviewPane(content, sid, data, op, name);
       for (const [name, draw] of Object.entries(views)) {
-        const tab = button(name, () => {
-          tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.name === name)); draw();
+        const tab = button(labels[name] || name, () => {
+          tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.name === name));
+          return draw();
         });
         tab.dataset.name = name; tabs.append(tab);
       }

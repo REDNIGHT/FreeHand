@@ -172,7 +172,10 @@ def merge(bench: Workbench, main: Path, target: Path, data: dict) -> dict:
     idle(bench, main)
     idle(bench, target)
     require(hgflow.clean(target)['node'] == node, 'The Share has moved. Review its new revision.', 409)
-    base = hgflow.clean(main)['node']
+    return integrate(main, node, hgflow.clean(main)['node'])
+
+
+def integrate(main: Path, node: str, base: str) -> dict:
     ancestor = hg(main, 'log', '-r', f'ancestor(id("{node}"),id("{base}"))', '-T', '{node}')
     if ancestor == node:
         return {'result': 'integrated'}
@@ -262,6 +265,13 @@ def operate(bench: Workbench, root: Path, data: dict) -> dict:
             if before not in nodes:
                 nodes.append(before)
                 session._atomic_write_json(registry(main), records)
+        if action == 'merge-head':
+            base = hgflow.clean(root)['node']
+            node = data.get('commit')
+            require(data.get('confirm') is True and base == data.get('base') and node != base,
+                    'Review the current changeset before integrating.', 409)
+            require(node in hg(root, 'heads', '-T', '{node}\\n').splitlines(), 'Select a current head.', 409)
+            return integrate(root, node, base)
         result = hgflow.operate(root, data)
         if record.get('managed') and action in ('commit', 'branch-close'):
             node = hgflow.current(root)['node']

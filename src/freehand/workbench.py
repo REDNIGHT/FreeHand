@@ -74,12 +74,12 @@ def all_records(trash: bool = False) -> list[dict]:
             if p.is_dir() and not p.is_symlink() and (p / "session.json").is_file()]
 
 
-def run(cwd: Path, args: list[str], timeout: int = 20) -> str:
+def run(cwd: Path, args: list[str], timeout: int = 20, *, literal: bool = True) -> str:
     try:
         result = subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
                                 encoding="utf-8", errors="replace", timeout=timeout,
                                 env={**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
-                                     "GIT_LITERAL_PATHSPECS": "1", "GIT_TERMINAL_PROMPT": "0"})
+                                     "GIT_LITERAL_PATHSPECS": "1" if literal else "0", "GIT_TERMINAL_PROMPT": "0"})
     except subprocess.TimeoutExpired:
         raise WorkbenchError("The operation timed out. Check the terminal before trying it again.", 409) from None
     except OSError:
@@ -92,7 +92,8 @@ GIT = [*session.GIT, "-c", "credential.interactive=false"]
 
 
 def git(cwd: Path, *args: str, timeout: int = 20) -> str:
-    return run(cwd, [*GIT, *args], timeout)
+    # Stash uses its own pathspecs to clean untracked files. We never pass user paths to it.
+    return run(cwd, [*GIT, *args], timeout, literal=args[:1] != ("stash",))
 
 
 def registered_worktrees(cwd: Path) -> list[dict[str, str]]:
@@ -459,6 +460,9 @@ class Workbench:
                 except OSError:
                     pass
             return {"root": str(base), "folder": str(folder), "items": rows, "cut": len(rows) == 2000}
+        if action == "vcs-review":
+            from freehand import review
+            return review.read(cwd, data)
         if action == "hg-info":
             from freehand import hgflow
             root = vcs.hg_root(cwd)
@@ -735,6 +739,9 @@ class Workbench:
             require(isinstance(paths, list) and all(isinstance(p, str) for p in paths), "Invalid paths.")
             paths = [str(inside(root, p, exists=False).relative_to(root)) for p in paths]
             ref = str(data.get("branch") or "")
+            if operation in ("stash-create", "stash-apply", "stash-restore", "stash-drop"):
+                from freehand import review
+                return review.stash(root, data, operation)
             if operation in ("stage", "unstage", "discard"):
                 require(paths, "Select at least one file.")
                 if operation == "stage":
