@@ -617,10 +617,10 @@
     };
     return show();
   }
-  const reviewTabs = () => ({ Graph: tr("Graph", "提交图"), Overview: tr("Overview", "概览"),
-    Conflicts: tr("Conflicts", "冲突") });
-
-  function hgPanel(body, sid, data, worktrees) {
+  function hgPanel(body, sid, data, initial) {
+    const tools = { Graph: tr("Graph", "提交图"), Overview: tr("Overview", "概览"),
+      Conflicts: tr("Conflicts", "冲突"), Shelves: tr("Shelves", "搁置") };
+    let currentView = initial;
     const tabs = el("div", "wb-tabs hg-tabs"), content = el("div", "git-content");
     const revision = (w) => `${w.rev}:${w.node.slice(0, 12)}`;
     const op = async (action, extra = {}) => {
@@ -636,14 +636,10 @@
         };
         toast(messages[result.result]);
       }
-      const currentTab = result.result === "conflict" ? "Conflicts" : tabs.querySelector(".on")?.dataset.name;
       if (result.total) toast(tr(`Synchronized ${result.total} changesets`, `已同步 ${result.total} 个变更集`));
       if (result.retired) toast(tr("Moved to ", "已移至 ") + result.retired);
       window.freehandPanels.refresh();
-      await open("git");
-      if (currentTab && currentTab !== "Changes" && view.session === sid) {
-        document.querySelector(`.wb-tabs [data-name="${currentTab}"]`)?.click();
-      }
+      await open("git", { hgView: result.result === "conflict" ? "Conflicts" : currentView });
     };
     const info = text([`Hg · ${data.branch}`, data.bookmark && `🔖 ${data.bookmark}`, revision(data)]
       .filter(Boolean).join(" · "));
@@ -654,7 +650,10 @@
         tr("Branch, bookmark, revision number or hash", "命名分支、书签、修订号或哈希"));
       if (branch) await op("switch", { branch: branch.trim() });
     });
-    body.replaceChildren(row(info, change), tabs, content);
+    const more = iconButton("more", tr("Hg actions", "Hg 操作"), () => popMenu(more,
+      Object.entries(tools).map(([name, label]) => [label, () => guard(select)(name)])), "git-options");
+    more.setAttribute("aria-haspopup", "menu");
+    body.replaceChildren(row(info, change, more), tabs, content);
     const patch = el("div", "git-patch diff");
     const show = async (params) => {
       const d = await request(params.commit ? "git-commit" : "git-diff", params, sid);
@@ -662,13 +661,19 @@
       if (!d.patch) patch.textContent = tr("No textual difference.", "没有文本差异。");
       if (d.cut) patch.append(text(tr("Diff truncated", "差异已截断")));
     };
+    const views = new Map();
+    const select = (name) => {
+      currentView = name;
+      for (const t of tabs.children) t.classList.toggle("on", t.dataset.name === name);
+      patch.replaceChildren();
+      if (!views.has(name)) return reviewPane(content, sid, data, op, name);
+      const pane = el("div", "vcs-pane");
+      content.replaceChildren(pane);
+      return views.get(name)(pane);
+    };
     const tab = (name, label, draw) => {
-      const b = button(label, () => {
-        for (const t of tabs.children) t.classList.toggle("on", t === b);
-        const pane = el("div", "vcs-pane");
-        content.replaceChildren(pane); patch.replaceChildren();
-        return draw(pane);
-      });
+      views.set(name, draw);
+      const b = button(label, () => select(name));
       b.dataset.name = name; tabs.append(b);
     };
     tab("Changes", tr("Changes", "改动"), () => {
@@ -680,9 +685,9 @@
         list.append(r);
       }
       if (!data.files.length) list.append(text(tr("Clean working folder", "工作目录干净")));
-      if (data.merging) content.append(button(tr("Review conflicts…", "审阅冲突…"), () => {
-        tabs.querySelector("[data-name=Conflicts]").click();
-      }));
+      if (data.merging) {
+        content.append(button(tr("Review conflicts…", "审阅冲突…"), () => select("Conflicts")));
+      }
       content.append(list, patch);
       const message = field(tr("Commit message", "提交说明"));
       message.input.value = commitDrafts.get(data.root) || "";
@@ -697,9 +702,6 @@
         catch (err) { commitDrafts.set(data.root, said); throw err; }
       }));
     });
-    for (const [name, label] of Object.entries(reviewTabs())) {
-      tab(name, label, () => reviewPane(content, sid, data, op, name));
-    }
     tab("History", tr("History", "历史"), () => {
       content.append(patch);
       for (const item of data.history) {
@@ -752,7 +754,7 @@
       create.classList.add("hg-create-refs");
       pane.append(create);
     });
-    tab("Shelves", tr("Shelves", "搁置"), async (pane) => {
+    views.set("Shelves", async (pane) => {
       pane.append(button(tr("Shelve changes…", "搁置改动…"), async () => {
         const name = await askText(tr("Shelve including untracked files", "搁置改动（包括未跟踪文件）"),
           tr("Shelf name", "搁置名称"));
@@ -897,7 +899,7 @@
         if (path) await op("worktree-register", { path });
       }));
     });
-    (worktrees ? tabs.querySelector("[data-name=Worktrees]") : tabs.firstChild).click();
+    return select(initial);
   }
 
   const panels = {
@@ -1030,10 +1032,10 @@
       body.replaceChildren(bar, search, tree);
       await load();
     },
-    async git(body, sid, { worktrees = false } = {}) {
+    async git(body, sid, { worktrees = false, hgView = "Changes" } = {}) {
       const data = await request("git", {}, sid);
       if (!active(body)) return;
-      if (data.vcs === "hg") return hgPanel(body, sid, data, worktrees);
+      if (data.vcs === "hg") return hgPanel(body, sid, data, worktrees ? "Worktrees" : hgView);
       const content = el("div", "git-content"), tabs = el("div", "wb-tabs");
       const refresh = () => open("git");
       const op = async (action, extra = {}) => {

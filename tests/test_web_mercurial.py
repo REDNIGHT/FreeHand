@@ -1,6 +1,7 @@
 """The desktop/web Mercurial panel, in an isolated Chromium profile."""
 from test_mercurial import client as hg_client, repo as hg_repo
 from test_web_e2e import chrome_page as page_fixture
+from test_web_vcs_review import open_review
 from test_web_workbench import start
 from test_workbench import create
 
@@ -26,9 +27,13 @@ def test_hg_composer_and_panel(client, repo, chrome_page):
     page.eval("document.querySelector('[data-name=History]').click()")
     page.wait_for("document.querySelector('.commit-row')?.textContent.includes('initial')")
     assert not page.eval("document.querySelector('.git-content').textContent.includes('Stage')")
-    page.eval("document.querySelector('[data-name=Graph]').click()")
+    assert page.eval("[...document.querySelectorAll('.hg-tabs button')].map(b => b.dataset.name)") == [
+        'Changes', 'History', 'Branches', 'Remotes', 'Worktrees']
+    open_review(page, 'Conflicts')
+    page.wait_for("document.querySelector('.git-content').textContent.includes('No unresolved files')")
+    open_review(page, 'Graph')
     page.wait_for("document.querySelector('.vcs-graph')?.textContent.includes('initial')")
-    page.eval("document.querySelector('[data-name=Overview]').click()")
+    open_review(page, 'Overview')
     page.wait_for("document.querySelector('.git-content').textContent.includes('Integrated')")
     page.eval("document.querySelector('[data-name=Remotes]').click()")
     page.wait_for("document.querySelector('.git-content')?.textContent.includes('Add path')", timeout=30)
@@ -93,7 +98,9 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     page = chrome_page
     start(page, client, sid)
     page.eval("freehandWorkbench.open('git')")
-    for name, label in [('Branches', 'default'), ('Shelves', 'No shelves'), ('Remotes', 'Add path')]:
+    open_review(page, 'Shelves')
+    page.wait_for("document.querySelector('.git-content').textContent.includes('No shelves')", timeout=30)
+    for name, label in [('Branches', 'default'), ('Remotes', 'Add path')]:
         page.eval(f"document.querySelector('[data-name={name}]').click()")
         page.wait_for(f"document.querySelector('.git-content').textContent.includes('{label}')", timeout=30)
     page.eval("input.value = 'Keep this draft'")
@@ -158,7 +165,23 @@ def test_native_shares_in_worktree_list_and_overview(client, repo, tmp_path, chr
     page.eval("dialog.querySelector('.ink').click()")
     page.wait_for(rows + "[1]?.querySelector('button')?.textContent === 'Switch'", timeout=30)
     assert page.eval(rows + '.length') == 3
-    page.eval("document.querySelector('[data-name=Overview]').click()")
+    open_review(page, 'Overview')
     page.wait_for("document.querySelector('.git-content')?.textContent.includes('Unregistered Share')", timeout=30)
     assert str(b) in page.eval("document.querySelector('.git-content').textContent")
+    assert not page.exceptions
+
+
+def test_shelves_menu_stays_open_after_shelving(client, repo, chrome_page):
+    (repo / 'code').write_text('edited\n')
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git')")
+    open_review(page, 'Shelves')
+    page.wait_for("document.querySelector('.git-content').textContent.includes('No shelves')")
+    page.eval("document.querySelector('.vcs-pane button').click()")
+    page.wait_for('dialog.open')
+    page.eval("dialog.querySelector('input').value = 'demo-shelf'; dialog.querySelector('form').requestSubmit()")
+    page.wait_for("document.querySelector('.git-content .card')?.textContent.includes('demo-shelf')", timeout=30)
+    assert not page.eval("!!document.querySelector('.hg-tabs .on')")
+    assert (repo / 'code').read_text() == 'initial\n'
     assert not page.exceptions
