@@ -359,13 +359,12 @@
     if (mode !== "folder" && !branch?.trim()) return;
     return { vcs: "hg", base: base.trim(), mode, branch: branch.trim() };
   }
-  function branchMenu(before, branches, select, after = [], trees = []) {
+  function branchMenu(before, branches, select, after = []) {
     if (toggleMenuClosed(branchChip)) return;
     closeMenus();
     view.menuFrom = branchChip;
     branchChip.setAttribute("aria-expanded", "true");
     const switching = Boolean(view.session);
-    const from = summary.cwd;
     const pop = el("div", "pop branches-menu");
     pop.setAttribute("role", "dialog");
     pop.setAttribute("aria-label", tr("Choose a branch", "选择分支"));
@@ -394,16 +393,6 @@
     const draw = () => {
       const q = search.value.trim().toLowerCase();
       list.replaceChildren();
-      for (const tree of trees) {
-        const name = tree.branch || tr("Detached HEAD", "游离 HEAD");
-        if (!`${name} ${tree.path}`.toLowerCase().includes(q)) continue;
-        const b = button("branch-worktree", tree.path, tr(`Switch worktree · ${name}`, `切换工作树 · ${name}`));
-        b.append(el("span", "sub", short(tree.path)));
-        b.tabIndex = -1;
-        b.setAttribute("role", "menuitem");
-        b.addEventListener("click", () => { closeMenus(); guard(switchWorktree)(tree, from); });
-        list.append(b);
-      }
       for (const name of branches.filter((b) => b.toLowerCase().includes(q))) {
         const b = button("", "", switching ? tr(`Switch to ${name}`, `切换到 ${name}`) : name);
         b.title = name;
@@ -431,7 +420,13 @@
         items[next]?.focus();
       }
     });
-    pop.append(actions(before, "branch-before"), search, list);
+    const header = actions(before, "branch-before");
+    if (switching) {
+      const path = el("div", "sub branch-path", short(summary.root));
+      path.title = summary.root;
+      header.append(path);
+    }
+    pop.append(header, search, list);
     if (after.length) pop.append(actions(after, "branch-after"));
     draw();
     document.body.append(pop);
@@ -528,7 +523,7 @@
       })()],
       "-",
       [tr("Open the Git panel", "打开 Git 面板"), () => openPanel("git")],
-    ], trees);
+    ]);
   });
   // what a new conversation is created with: its worktree, then the person's setup scripts in it
   window.freehandNewSession = () => (view.nextWorktree && view.cwd ? { worktree: view.nextWorktree } : {});
@@ -552,11 +547,11 @@
   back.hidden = true;
   back.addEventListener("click", () => openPanel("files"));
   tabs.before(back);
-  function openPanel(key) {
+  function openPanel(key, options) {
     if (!TABS.some(([tab]) => tab === key) || (key === "changes" && !view.session)) key = "files";
     keep("freehand.panelTab", key);
     if (key === "changes") return guard(showChanges)();
-    return window.freehandWorkbench.open(key);
+    return window.freehandWorkbench.open(key, options);
   }
   function drawTabs(kind) {
     const focused = tabs.contains(document.activeElement) ? document.activeElement.dataset.panel : null;
