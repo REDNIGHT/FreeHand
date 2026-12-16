@@ -493,11 +493,59 @@
     box.append(figure, legend);
     return box;
   }
+  async function conflictPane(pane, read, op, hg) {
+    const { paths, unshelving } = await read("conflicts");
+    const editor = el("div", "vcs-conflict");
+    const files = row();
+    pane.append(files, editor);
+    if (!paths.length) {
+      files.append(text(tr("No unresolved files", "没有未解决的文件")));
+      if (unshelving) files.append(button(tr("Continue unshelve…", "继续恢复搁置…"), async () => {
+        if (await confirmDialog(tr("Finish unshelving?", "完成搁置恢复？"),
+          tr("Keep your reviewed changes.", "保留已审阅的改动。"), tr("Continue", "继续"))) {
+          await op("unshelve-continue", { confirm: true });
+        }
+      }));
+      return;
+    }
+    let current, dirty = false;
+    const selectFile = async (path) => {
+      if (dirty && !await danger(tr("Discard this draft?", "放弃编辑草稿？"), current, tr("Discard", "放弃"))) return;
+      current = path;
+      dirty = false;
+      editor.replaceChildren(text(path));
+      const d = await read("conflict", { path });
+      if (current !== path) return;
+      const columns = el("div", "vcs-sides");
+      const result = field(tr("Resolution", "合并结果"), d.working, "textarea");
+      result.input.oninput = () => { dirty = true; };
+      for (const [title, source] of [[tr("Local", "本地"), d.local], [tr("Ancestor", "共同祖先"), d.base],
+        [tr("Incoming", "传入"), d.other]]) {
+        const side = field(title, source, "textarea");
+        side.input.readOnly = true;
+        side.wrap.append(button(tr("Use this version", "采用此版本"), () => {
+          result.input.value = source;
+          dirty = true;
+        }));
+        columns.append(side.wrap);
+      }
+      const title = hg ? tr("Save and mark resolved", "保存并标记已解决") : tr("Save and stage", "保存并暂存");
+      editor.append(columns, result.wrap, button(title + "…", async () => {
+        if (await confirmDialog(title, path + "\n" + tr("No automatic commit.", "不会自动提交。"), title)) {
+          await op("resolve-file", { path, key: d.key, text: result.input.value, confirm: true });
+        }
+      }, "ink"));
+    };
+    for (const path of paths) files.append(button(path, () => selectFile(path)));
+    await selectFile(paths[0]);
+  }
+
   function reviewPane(content, sid, data, op, name) {
     const pane = el("div", "vcs-pane");
     content.replaceChildren(pane);
     const read = (view, args = {}) => request("vcs-review", { view, cwd: data.cwd, ...args }, sid);
     const show = async () => {
+      if (name === "Conflicts") return conflictPane(pane, read, op, data.vcs === "hg");
       if (name === "Stashes") {
         pane.append(button(tr("New stash…", "新建贮藏…"), async () => {
           const message = await askText(tr("Stash including untracked files", "贮藏改动（包括未跟踪文件）"),
@@ -564,7 +612,8 @@
     };
     return show();
   }
-  const reviewTabs = () => ({ Graph: tr("Graph", "提交图"), Overview: tr("Overview", "概览") });
+  const reviewTabs = () => ({ Graph: tr("Graph", "提交图"), Overview: tr("Overview", "概览"),
+    Conflicts: tr("Conflicts", "冲突") });
 
   function hgPanel(body, sid, data) {
     const tabs = el("div", "wb-tabs"), content = el("div", "git-content");
@@ -582,7 +631,7 @@
         };
         toast(messages[result.result]);
       }
-      const currentTab = tabs.querySelector(".on")?.dataset.name;
+      const currentTab = result.result === "conflict" ? "Conflicts" : tabs.querySelector(".on")?.dataset.name;
       if (result.total) toast(tr(`Synchronized ${result.total} changesets`, `已同步 ${result.total} 个变更集`));
       if (result.retired) toast(tr("Moved to ", "已移至 ") + result.retired);
       window.freehandPanels.refresh();
@@ -625,6 +674,9 @@
         list.append(r);
       }
       if (!data.files.length) list.append(text(tr("Clean working folder", "工作目录干净")));
+      if (data.merging) content.append(button(tr("Review conflicts…", "审阅冲突…"), () => {
+        tabs.querySelector("[data-name=Conflicts]").click();
+      }));
       content.append(list, patch);
       const message = field(tr("Commit message", "提交说明"));
       message.input.value = commitDrafts.get(data.root) || "";
@@ -1043,7 +1095,9 @@
             }));
           if (data.files.some((f) => `${f.index}${f.worktree}`.includes("U")
             || ["AA", "DD"].includes(`${f.index}${f.worktree}`))) {
-            content.append(text("Resolve conflicting files in your editor, then stage."));
+            content.prepend(button(tr("Review conflicts…", "审阅冲突…"), () => {
+              tabs.querySelector("[data-name=Conflicts]").click();
+            }));
           }
           if (data.files.length) show(data.files[0], false).catch(() => {});
         },

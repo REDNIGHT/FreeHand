@@ -484,6 +484,17 @@
         }
       }
       items.push([tr("Open the Hg panel", "打开 Hg 面板"), () => openPanel("git")]);
+      if (view.session) {
+        const sid = view.session;
+        const go = (tab) => guard(async () => {
+          await openPanel("git");
+          if (view.session === sid && summaryFor === placeKey()) {
+            document.querySelector(`.workbench[data-section=git] .wb-tabs [data-name=${tab}]`)?.click();
+          }
+        });
+        items.push([tr("Remote sync…", "远程同步…"), go("Remotes")],
+          [tr("Review conflicts…", "审阅冲突…"), go("Conflicts")]);
+      }
       popMenu(branchChip, items);
       return;
     }

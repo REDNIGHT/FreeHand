@@ -265,6 +265,9 @@ def operate(bench: Workbench, root: Path, data: dict) -> dict:
             if before not in nodes:
                 nodes.append(before)
                 session._atomic_write_json(registry(main), records)
+        if action == 'resolve-file':
+            from freehand import conflicts
+            return conflicts.resolve(root, True, data)
         if action == 'merge-head':
             base = hgflow.clean(root)['node']
             node = data.get('commit')

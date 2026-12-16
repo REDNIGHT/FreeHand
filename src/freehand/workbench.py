@@ -739,6 +739,9 @@ class Workbench:
             require(isinstance(paths, list) and all(isinstance(p, str) for p in paths), "Invalid paths.")
             paths = [str(inside(root, p, exists=False).relative_to(root)) for p in paths]
             ref = str(data.get("branch") or "")
+            if operation == "resolve-file":
+                from freehand import conflicts
+                return conflicts.resolve(root, False, data)
             if operation in ("stash-create", "stash-apply", "stash-restore", "stash-drop"):
                 from freehand import review
                 return review.stash(root, data, operation)

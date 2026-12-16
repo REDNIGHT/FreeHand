@@ -85,8 +85,13 @@ def test_remote(client, repo, tmp_path):
     (other / 'code').write_text('incoming')
     hg(other, 'commit', '-m', 'other')
     incoming = op('incoming')[1]
-    assert incoming['total'] == 1 and op('pull', preview=incoming['preview'])[0] == 200
-    assert hg(repo, 'log', '-r', 'tip', '-T', '{desc}') == 'other'
+    assert incoming['total'] == 1
+    (other / 'code').write_text('more')
+    hg(other, 'commit', '-m', 'next')
+    assert op('pull', preview=incoming['preview'])[0] == 409
+    incoming = op('incoming')[1]
+    assert incoming['total'] == 2 and op('pull', preview=incoming['preview'])[0] == 200
+    assert hg(repo, 'log', '-r', 'tip', '-T', '{desc}') == 'next'
     assert (repo / 'code').read_text() == 'initial\n'
     assert op('incoming')[1]['total'] == 0
     assert op('remote-remove')[0] == 200

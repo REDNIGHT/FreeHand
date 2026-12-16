@@ -32,3 +32,23 @@ def test_review_tabs(client, chrome_page):
     page.eval("[...document.querySelectorAll('.vcs-pane button')].find(b=>b.textContent==='Preview').click()")
     page.wait_for("document.querySelector('.git-patch').textContent.includes('stashed')")
     assert not page.exceptions
+
+
+def test_review_and_resolve(client, chrome_page):
+    from test_vcs_review import git_conflict
+    git_conflict(client.hub.cwd)
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git')")
+    page.eval("document.querySelector('.wb-tabs [data-name=Conflicts]').click()")
+    page.wait_for("document.querySelectorAll('.vcs-sides textarea').length === 3")
+    assert page.eval("[...document.querySelectorAll('.vcs-sides textarea')].map(t=>t.value)") == [
+        'local\n', 'one\n', 'incoming\n']
+    page.eval("document.querySelectorAll('.vcs-sides button')[2].click()")
+    assert page.eval("document.querySelector('.vcs-conflict > label textarea').value") == 'incoming\n'
+    page.eval("document.querySelector('.vcs-conflict > button').click()")
+    page.wait_for('dialog.open')
+    page.eval("dialog.querySelector('.ink').click()")
+    page.wait_for("!document.querySelector('.vcs-conflict') && !!document.querySelector('.git-files')")
+    assert git(client.hub.cwd, 'show', ':a.txt') == 'incoming\n'
+    assert not page.exceptions

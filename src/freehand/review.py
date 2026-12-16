@@ -92,6 +92,12 @@ def read(cwd: Path, data: dict) -> dict:
     folder = vcs.hg_root(cwd)
     root = folder or git_root(cwd)
     action = data.get('view')
+    if action in ('conflicts', 'conflict'):
+        from freehand import conflicts
+        if action == 'conflict':
+            return conflicts.review(root, bool(folder), data.get('path'))
+        return {'paths': list(conflicts.unresolved(root, bool(folder))),
+                'unshelving': bool(folder and (root / '.hg/shelvedstate').is_file())}
     if action == 'history':
         return history(root, bool(folder))
     if action == 'compare':

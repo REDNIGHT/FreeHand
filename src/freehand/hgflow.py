@@ -1,9 +1,9 @@
 """Human-operated local Mercurial actions. Never accept a revset or pattern from the client."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
-import hashlib
 from pathlib import Path
 
 from freehand.vcs import HgError, hg
@@ -161,8 +161,17 @@ def manage(root: Path, data: dict) -> dict:
             out = hg(root, 'shelve', '--delete', '--', name)
         else:
             clean(root)
-            out = hg(root, '--config', 'merge.checkignored=abort', 'unshelve', '--tool', 'internal:merge',
-                     '--name', name, *(['--keep'] if data.get('keep') is True else []))
+            try:
+                out = hg(root, '--config', 'merge.checkignored=abort', 'unshelve', '--tool', 'internal:merge',
+                         '--name', name, *(['--keep'] if data.get('keep') is True else []))
+            except HgError:
+                if not (root / '.hg/shelvedstate').is_file():
+                    raise
+                from freehand.conflicts import unresolved
+                return {'result': 'conflict', 'unresolved': list(unresolved(root, True))}
+    elif action == 'unshelve-continue':
+        require((root / '.hg/shelvedstate').is_file(), 'There is no unshelve to continue.', 409)
+        out = hg(root, 'unshelve', '--continue')
     elif action == 'branch-create':
         clean(root)
         out = hg(root, 'branch', '--', name)
