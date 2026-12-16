@@ -459,6 +459,11 @@ class Workbench:
                 except OSError:
                     pass
             return {"root": str(base), "folder": str(folder), "items": rows, "cut": len(rows) == 2000}
+        if action == "hg-info":
+            from freehand import hgflow
+            root = vcs.hg_root(cwd)
+            require(root and data.get("cwd") == str(cwd), "Refresh the Mercurial panel.", 409)
+            return hgflow.details(root, data)
         if action in ("git", "git-commit", "git-diff") and (root := vcs.hg_root(cwd)):
             from freehand import hgflow, hgshares
             if action == "git":
@@ -622,15 +627,20 @@ class Workbench:
         if action == "switch-worktree":
             require(data.get("from") == str(cwd), "The working folder changed. Refresh and try again.", 409)
             require(session.project_path(session.info(c.dir)), "Select a project conversation first.", 409)
-            row = next((r for r in registered_worktrees(cwd) if r["path"] == data.get("path")), None)
-            require(row and row["branch"] == data.get("branch"), "The worktree changed. Refresh and try again.", 409)
-            target = Path(row["path"])
-            require(target == target.resolve() and same_repository(cwd, target),
-                    "Choose another registered worktree of this repository.", 409)
             owned = [t for t in self.terminals.values() if t.owner == c.dir.name]
             require(not any(t.process.poll() is None for t in owned),
                     "Close this conversation’s terminals before switching worktrees.", 409)
-            state = c.switch_worktree(cwd, target, row["branch"])
+            if root := vcs.hg_root(cwd):
+                from freehand import hgshares
+                state = hgshares.switch(c, cwd, root, data)
+            else:
+                row = next((r for r in registered_worktrees(cwd) if r["path"] == data.get("path")), None)
+                require(row and row["branch"] == data.get("branch"),
+                        "The worktree changed. Refresh and try again.", 409)
+                target = Path(row["path"])
+                require(target == target.resolve() and same_repository(cwd, target),
+                        "Choose another registered worktree of this repository.", 409)
+                state = c.switch_worktree(cwd, target, row["branch"])
             for term in owned:
                 term.close()
                 self.terminals.pop(term.id, None)

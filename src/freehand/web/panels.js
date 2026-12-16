@@ -463,6 +463,13 @@
           tr("Branch, bookmark, revision number or hash", "命名分支、书签、修订号或哈希"));
         if (branch) { await postGit(s, { action: "switch", branch: branch.trim() }); await refresh(); }
       })]);
+      if (view.session && s.main && s.worktrees.length > 1) {
+        items.push("-", tr("Continue in another working folder", "切换当前会话工作目录"));
+        for (const w of s.worktrees.filter((w) => w.path !== s.root)) {
+          items.push([`${w.main ? tr("Main", "主目录") : "Share"} · ${short(w.path)}`,
+            guard(() => switchWorktree(w, s.cwd))]);
+        }
+      }
       if (!view.session && s.main) {
         const select = (option) => { view.nextWorktree = option; drawBranch(); };
         items.push(tr("Where the conversation works", "会话工作位置"),
@@ -810,6 +817,7 @@
     drawHeader();
   });
   addEventListener("focus", () => soon(100));
-  window.freehandPanels = { shareOptions, drawTabs, openPanel, togglePanel, terminal, refresh, summary: () => summary };
+  window.freehandPanels = { switchWorktree, shareOptions, drawTabs, openPanel, togglePanel, terminal, refresh,
+    summary: () => summary };
   drawAll();
 })();

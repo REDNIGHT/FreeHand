@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import hashlib
 from pathlib import Path
 
 from freehand.vcs import HgError, hg
@@ -99,9 +100,94 @@ def operate(root: Path, data: dict) -> dict:
         message = data.get('message')
         require(isinstance(message, str) and message.strip() and len(message) <= 10000, 'Write a commit message.')
         out = hg(root, 'commit', '--message', message)
-    else:
-        require(action == 'switch', 'Unknown Mercurial operation.')
+    elif action == 'switch':
         clean(root)
         node, bookmark = revision(root, data.get('branch'))
         out = update(root, bookmark or node)
+    else:
+        return manage(root, data)
+    return {'output': out[-4000:]}
+
+
+def details(root: Path, data: dict) -> dict:
+    tab = data.get('tab')
+    if tab == 'refs':
+        return {'branches': json.loads(hg(root, 'branches', '--closed', '-Tjson')),
+                'bookmarks': json.loads(hg(root, 'bookmarks', '-Tjson'))}
+    if tab == 'remotes':
+        from freehand import hgremote
+        return {'paths': hgremote.paths(root)}
+    require(tab == 'shelves', 'Choose a Mercurial tab.')
+    if 'name' in data:
+        name = shelf(root, data)
+        patch = hg(root, 'shelve', '--list', '--patch', '--', name)
+        return {'patch': patch[:400_000], 'cut': len(patch) > 400_000}
+    return {'shelves': shelves(root)}
+
+
+def shelves(root: Path) -> list[dict]:
+    result = []
+    for name in hg(root, 'shelve', '--list', '--quiet').splitlines():
+        patch = root / '.hg/shelved' / (name + '.patch')
+        require(patch.resolve() == patch and patch.is_file(), 'Refresh the shelf list.', 409)
+        stat = patch.stat()
+        key = hashlib.sha256(str((stat.st_ino, stat.st_mtime_ns, stat.st_size)).encode()).hexdigest()
+        result.append({'name': name, 'key': key})
+    return result
+
+
+def shelf(root: Path, data: dict) -> str:
+    entry = {'name': data.get('name'), 'key': data.get('key')}
+    require(entry in shelves(root), 'This shelf changed. Refresh the list.', 409)
+    return entry['name']
+
+
+def manage(root: Path, data: dict) -> dict:
+    action = data.get('action')
+    if action in ('pull', 'push', 'incoming', 'outgoing', 'remote-add', 'remote-remove'):
+        from freehand import hgremote
+        return hgremote.operate(root, data)
+    require(data.get('confirm') is True, 'Confirm the Mercurial operation.')
+    name = data.get('name', '')
+    if action in ('bookmark-create', 'bookmark-rename', 'branch-create', 'shelve'):
+        require(isinstance(name, str) and re.fullmatch(r'[\w][\w .-]{0,79}', name) and name == name.strip(),
+                'Choose a short name starting with a letter or number.')
+    if action == 'shelve':
+        require(not current(root)['merging'] and files(root), 'Choose a working folder with pending changes.')
+        out = hg(root, 'shelve', '--unknown', '--name', name)
+    elif action in ('unshelve', 'shelf-delete'):
+        name = shelf(root, data)
+        if action == 'shelf-delete':
+            out = hg(root, 'shelve', '--delete', '--', name)
+        else:
+            clean(root)
+            out = hg(root, '--config', 'merge.checkignored=abort', 'unshelve', '--tool', 'internal:merge',
+                     '--name', name, *(['--keep'] if data.get('keep') is True else []))
+    elif action == 'branch-create':
+        clean(root)
+        out = hg(root, 'branch', '--', name)
+    elif action == 'branch-close':
+        here = clean(root)
+        require(name == here['branch'] and data.get('node') == here['node'], 'The branch has changed.', 409)
+        out = hg(root, 'commit', '--close-branch', '-m', 'Close branch ' + name)
+    elif action == 'bookmark-create':
+        out = hg(root, 'bookmark', '--', name)
+    elif action in ('bookmark-rename', 'bookmark-delete', 'bookmark-deactivate', 'bookmark-activate'):
+        old = data.get('old')
+        bookmarks = json.loads(hg(root, 'bookmarks', '-Tjson'))
+        match = next((b for b in bookmarks if b['bookmark'] == old and b['node'] == data.get('node')), None)
+        require(match, 'The bookmark changed. Refresh first.', 409)
+        if action == 'bookmark-rename':
+            out = hg(root, 'bookmark', '--rename', old, '--', name)
+        elif action == 'bookmark-delete':
+            require(not match['active'], 'Deactivate the bookmark first.')
+            out = hg(root, 'bookmark', '--delete', '--', old)
+        elif action == 'bookmark-deactivate':
+            require(match['active'], 'Select the active bookmark.')
+            out = hg(root, 'bookmark', '--inactive')
+        else:
+            clean(root)
+            out = update(root, old)
+    else:
+        require(False, 'Unknown Mercurial operation.')
     return {'output': out[-4000:]}

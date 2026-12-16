@@ -509,10 +509,14 @@
         };
         toast(messages[result.result]);
       }
+      const currentTab = tabs.querySelector(".on")?.dataset.name;
+      if (result.total) toast(tr(`Synchronized ${result.total} changesets`, `已同步 ${result.total} 个变更集`));
       if (result.retired) toast(tr("Moved to ", "已移至 ") + result.retired);
       window.freehandPanels.refresh();
       await open("git");
-      if (action.startsWith("worktree-")) document.querySelector('[data-name=Worktrees]')?.click();
+      if (currentTab && currentTab !== "Changes" && view.session === sid) {
+        document.querySelector(`.wb-tabs [data-name="${currentTab}"]`)?.click();
+      }
     };
     const info = text([`Hg · ${data.branch}`, data.bookmark && `🔖 ${data.bookmark}`, revision(data)]
       .filter(Boolean).join(" · "));
@@ -533,7 +537,9 @@
     const tab = (name, label, draw) => {
       const b = button(label, () => {
         for (const t of tabs.children) t.classList.toggle("on", t === b);
-        content.replaceChildren(); patch.replaceChildren(); draw();
+        const pane = el("div", "vcs-pane");
+        content.replaceChildren(pane); patch.replaceChildren();
+        return draw(pane);
       });
       b.dataset.name = name; tabs.append(b);
     };
@@ -567,6 +573,111 @@
         content.append(button(title, () => show({ commit: item.node }), "commit-row"));
       }
     });
+    const infoFor = (tab, args = {}) => request("hg-info", { cwd: data.cwd, tab, ...args }, sid);
+    const ok = (action, extra) => op(action, { confirm: true, ...extra });
+    tab("Branches", tr("Branches", "分支"), async (pane) => {
+      const refs = await infoFor("refs");
+      pane.append(heading(tr("Bookmarks", "书签"), button(tr("New bookmark…", "新建书签…"), async () => {
+        const name = await askText(tr("New bookmark", "新建书签"), tr("Bookmark name", "书签名"));
+        if (name) await ok("bookmark-create", { name });
+      })));
+      for (const item of refs.bookmarks) {
+        const args = { old: item.bookmark, node: item.node };
+        const actions = row(button(item.active ? tr("Deactivate", "取消激活") : tr("Activate", "激活"),
+          () => ok(item.active ? "bookmark-deactivate" : "bookmark-activate", args)),
+        button(tr("Rename…", "重命名…"), async () => {
+          const name = await askText(tr("Rename bookmark", "书签重命名"), item.bookmark, item.bookmark);
+          if (name && name !== item.bookmark) await ok("bookmark-rename", { ...args, name });
+        }));
+        if (!item.active) actions.append(button(tr("Delete…", "删除…"), async () => {
+          if (await danger(tr("Delete bookmark?", "删除书签？"), item.bookmark, tr("Delete", "删除"))) {
+            await ok("bookmark-delete", args);
+          }
+        }));
+        pane.append(card((item.active ? "● " : "") + item.bookmark, revision(item), actions));
+      }
+      pane.append(heading(tr("Named branches", "命名分支"), button(tr("New branch…", "新建分支…"), async () => {
+        const name = await askText(tr("New named branch", "新建命名分支"),
+          tr("Permanent after the next commit", "下次提交后永久保留在历史中"));
+        if (name) await ok("branch-create", { name });
+      })));
+      for (const b of refs.branches) {
+        const actions = row(button(tr("Switch", "切换"), () => op("switch", { branch: b.node })));
+        if (!b.closed && b.node === data.node && b.branch === data.branch) {
+          actions.append(button(tr("Close…", "关闭…"), async () => {
+            if (await danger(tr("Commit a branch closure?", "提交关闭分支的变更？"), b.branch, tr("Close", "关闭"))) {
+              await ok("branch-close", { name: b.branch, node: b.node });
+            }
+          }));
+        }
+        pane.append(card(b.branch, revision(b) + (b.closed ? tr(" · closed", " · 已关闭") : ""), actions));
+      }
+    });
+    tab("Shelves", tr("Shelves", "搁置"), async (pane) => {
+      pane.append(button(tr("Shelve changes…", "搁置改动…"), async () => {
+        const name = await askText(tr("Shelve including untracked files", "搁置改动（包括未跟踪文件）"),
+          tr("Shelf name", "搁置名称"));
+        if (name) await ok("shelve", { name });
+      }));
+      const { shelves } = await infoFor("shelves");
+      for (const entry of shelves) {
+        const preview = el("div", "git-patch diff");
+        const restore = async (keep) => {
+          const title = keep ? tr("Apply and keep", "应用并保留") : tr("Unshelve", "恢复搁置");
+          if (await confirmDialog(title, entry.name, title)) await ok("unshelve", { ...entry, keep });
+        };
+        pane.append(card(entry.name, "", row(button(tr("Preview", "预览"), async () => {
+          const result = await infoFor("shelves", entry);
+          preview.innerHTML = diffHtml(result.patch);
+        }), button(tr("Apply", "应用"), () => restore(true)), button(tr("Unshelve", "恢复"), () => restore(false)),
+        button(tr("Delete…", "删除…"), async () => {
+          if (await danger(tr("Delete shelf?", "删除此搁置？"), entry.name, tr("Delete", "删除"))) {
+            await ok("shelf-delete", entry);
+          }
+        }))), preview);
+      }
+      if (!shelves.length) pane.append(text(tr("No shelves", "尚无搁置")));
+    });
+    tab("Remotes", tr("Remotes", "远程"), async (pane) => {
+      const { paths } = await infoFor("remotes");
+      pane.append(text(tr("Review incoming or outgoing changes first. Pull never updates files. Push is never forced.",
+        "先预览传入或传出变更。拉取只获取历史，不更新文件；推送不会强制执行。")));
+      for (const path of paths) {
+        const detail = el("div");
+        const preview = async (incoming) => {
+          const action = incoming ? "incoming" : "outgoing";
+          const label = incoming ? tr("Incoming", "传入") : tr("Outgoing", "传出");
+          if (!await confirmDialog(label, path.url, tr("Check", "检查"))) return;
+          const found = await post("git", { action, expected_cwd: data.cwd, ...path, confirm: true }, sid);
+          const execute = incoming ? tr("Pull", "拉取") : tr("Push", "推送");
+          detail.replaceChildren(heading(`${label} · ${found.total}`));
+          for (const c of found.changesets) {
+            detail.append(text(`${c.node.slice(0, 12)} · ${c.branch} · ${c.desc.split("\n")[0]}`));
+          }
+          if (found.total > found.changesets.length) detail.append(text(tr("First 100 shown", "仅显示前 100 项")));
+          if (found.total) detail.append(button(execute + "…", async () => {
+            if (await danger(`${execute} (${found.total})?`, path.url, execute)) {
+              await ok(incoming ? "pull" : "push", { ...path, preview: found.preview });
+            }
+          }));
+        };
+        pane.append(card(path.name, path.url, row(button(tr("Incoming", "传入"), () => preview(true)),
+          button(tr("Outgoing", "传出"), () => preview(false)), button(tr("Remove…", "移除…"), async () => {
+            if (await danger(tr("Remove path?", "移除路径？"), path.url, tr("Remove", "移除"))) {
+              await ok("remote-remove", path);
+            }
+          }))), detail);
+      }
+      pane.append(button(tr("Add path…", "添加远程路径…"), async () => {
+        const name = await askText(tr("Path name", "路径名"), "default / default-push", paths.length ? "" : "default");
+        if (!name) return;
+        const url = await askText(name, tr("HTTPS, SSH or trusted local folder. No passwords.",
+          "HTTPS、SSH 或可信本地仓库，禁止包含密码。"));
+        if (url && await confirmDialog(tr("Save repository path?", "保存仓库路径？"), url, tr("Save", "保存"))) {
+          await ok("remote-add", { name, url });
+        }
+      }));
+    });
     tab("Worktrees", tr("Worktrees", "工作树"), () => {
       if (!data.main) {
         content.append(text(tr("Register this Share in the main project's Hg panel.", "请在主项目的 Hg 面板登记此 Share。")));
@@ -588,6 +699,8 @@
           : tr(`${w.changes} changes`, `${w.changes} 个改动`)].filter(Boolean).join(" · ");
         content.append(card(name + " · " + state, path));
         const actions = row();
+        if (!w.error && path !== data.root) actions.append(button(tr("Switch here…", "切换至此…"),
+          () => window.freehandPanels.switchWorktree(w, data.cwd)));
         if (!w.error) actions.append(button(tr("New conversation", "新建会话"), async () => {
           await openFolder(data.main);
           if (view.cwd !== data.main || view.session) return;
