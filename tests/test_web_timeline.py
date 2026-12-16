@@ -42,11 +42,8 @@ def history(count):
 def draw(page, events):
     page.eval(f"drawHistory({json.dumps(events)})")
     turns = sum(1 for event in events if event.get("type") == "user" and not event.get("queued"))
-    # a single turn has no rail beside it (nothing to navigate between); the rail of several is drawn a frame on
-    page.wait_for("!document.querySelector('.timeline').hidden" if turns > 1
-                  else f"document.querySelectorAll('#log > .you').length === {turns}")
-    if turns < 2:                                         # the same frame the rail would have been drawn in
-        page.eval("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+    page.wait_for("document.querySelectorAll('.timeline-mark').length > 0" if turns
+                  else "document.querySelector('.timeline').hidden")
 
 
 def hover(page, selector):
@@ -286,3 +283,17 @@ def test_older_result_cannot_replace_new_session_or_newer_jump(page, tmp_path):
     page.eval("blocked(); new Promise(r=>setTimeout(()=>r(true),200))")
     assert page.eval("log.querySelectorAll('.you').length") == 3
     assert page.eval("document.querySelectorAll('.timeline-mark').length") == 3
+
+
+def test_cold_open_long_first_reply_and_switch_without_scrolling(page, tmp_path):
+    paged_chat(page, tmp_path, 1, long_tail=True)
+    assert page.eval("document.querySelector('.timeline-mark').getBoundingClientRect().height") > 0
+    assert page.eval("log.querySelectorAll('.you').length") == 1
+    hover(page, '.timeline-mark')
+    page.wait_for("document.querySelector('.timeline-title').textContent.includes('问题 1')")
+    page.eval("document.querySelector('.timeline-mark').click()")
+    page.wait_for("log.scrollTop < 50")
+    paged_chat(page, tmp_path, 20, long_tail=True)
+    assert page.eval("log.querySelectorAll('.you').length") == 1
+    assert page.eval("document.querySelectorAll('.timeline-mark').length") == 20
+    assert page.eval("document.querySelector('.timeline-mark[aria-current]').dataset.start") == '19'

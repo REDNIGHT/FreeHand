@@ -97,15 +97,15 @@ def test_new_session_is_marked_only_while_no_session_is_open(page, tmp_path):
     assert page.eval("$('new').getAttribute('aria-current')") == "page"
 
 
-def test_one_turn_has_no_rail_of_marks_beside_it(page):
-    page.eval(f"drawHistory({json.dumps(timeline.history(1))})")
-    page.wait_for("document.querySelectorAll('#log > .you').length === 1")
-    page.eval("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))")
+def test_first_turn_gets_a_mark_without_waiting_for_the_second(page):
     assert page.eval("document.querySelector('.timeline').hidden")
-    assert page.eval("document.querySelectorAll('.timeline-mark').length") == 0
-    page.eval(f"drawHistory({json.dumps(timeline.history(2))})")
-    page.wait_for("!document.querySelector('.timeline').hidden")
-    assert page.eval("document.querySelectorAll('.timeline-mark').length") == 2
+    timeline.draw(page, timeline.history(1))
+    assert page.eval("document.querySelectorAll('.timeline-mark').length") == 1
+    assert page.eval("document.querySelector('.timeline-mark[aria-current]').dataset.start") == "0"
+    page.eval("show({type:'user', n:1, text:'another question'})")
+    page.wait_for("document.querySelectorAll('.timeline-mark').length === 2")
+    page.eval("clearSession()")
+    page.wait_for("document.querySelector('.timeline').hidden")
 
 
 def test_the_model_in_use_is_listed_where_the_service_lists_none(page):

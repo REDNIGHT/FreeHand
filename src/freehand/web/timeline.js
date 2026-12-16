@@ -163,13 +163,13 @@ function conversationTimeline(log, beforeJump, navigate, summaries) {
         turns[n] = turn;
         return turn;
       });
-      if (!mounted.length) turns = [];
-      else turns.length = Math.max(turns.length, generation?.total || 0);
+      // The first page can be just the end of a long reply. Count indexed questions, not visible bubbles.
+      turns.length = Math.max(mounted.length ? turns.length : 0, generation?.total || 0);
       changed = reset || previous !== turns.length;
     }
-    // One turn is all in sight already: a lone mark beside it would be a stray dot, not navigation.
-    rail.hidden = turns.length < 2;
-    if (turns.length < 2) { active = -1; shape = ""; marks.replaceChildren(); hide(); return; }
+    // Even a single reply can span many screens: its mark takes the reader back to the question.
+    rail.hidden = !turns.length;
+    if (!turns.length) { active = -1; shape = ""; marks.replaceChildren(); hide(); return; }
     const bounds = log.getBoundingClientRect();
     rail.style.top = `${log.offsetTop + 8}px`;
     rail.style.height = `${Math.max(0, bounds.height - 16)}px`;
@@ -181,7 +181,7 @@ function conversationTimeline(log, beforeJump, navigate, summaries) {
       else high = mid;
     }
     const bottom = log.scrollHeight - log.clientHeight - log.scrollTop < 2;
-    active = bottom ? turns.length - 1 : mounted[Math.max(0, low - 1)].n;
+    active = bottom || !mounted.length ? turns.length - 1 : mounted[Math.max(0, low - 1)].n;
     const plan = layout(turns.length, Math.floor(bounds.height * .8) - 6);
     const nextShape = `${turns.length}:${plan.size}:${plan.bars}:${plan.pitch}`;
     // A resize may refold the marks, but not under a pointer or focus that is using them.
