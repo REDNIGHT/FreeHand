@@ -87,6 +87,38 @@ def update(root: Path, node: str) -> str:
               'update', '--check', '--rev', node)
 
 
+def integrate(root: Path, node: str, base: str, *, target: dict | None = None) -> dict:
+    ancestor = hg(root, 'log', '-r', f'ancestor(id("{node}"),id("{base}"))', '-T', '{node}')
+    if ancestor == node:
+        return {'result': 'integrated'}
+    require(ancestor and ancestor != '0' * 40, 'The revisions have no common ancestor.', 409)
+    # Updating across named branches would switch away from the selected destination.
+    if ancestor == base and (not target or hg(root, 'log', '-r', node, '-T', '{branch}') == target['branch']):
+        update(root, node)
+        if target and target['bookmark']:
+            # An explicit update deactivates the bookmark. Advance it without --force.
+            hg(root, 'bookmark', '--', target['bookmark'])
+        return {'result': 'fast-forward'}
+    hg(root, '--config', 'merge.checkignored=abort', '--config', 'merge.checkunknown=abort',
+       'merge', '--rev', node, '--tool', 'internal:merge', allowed=(0, 1))
+    unresolved = [s[2:] for s in hg(root, 'resolve', '-l').splitlines() if s.startswith('U ')]
+    result = 'pending' if ancestor == base else 'diverged'
+    return {'result': 'conflict' if unresolved else result, 'unresolved': unresolved}
+
+
+def merge_ref(root: Path, data: dict) -> dict:
+    kind = data.get('kind')
+    require(kind in ('bookmark', 'branch'), 'Choose a bookmark or named branch.')
+    here = clean(root)
+    require(data.get('base') == here['node'] and data.get('branch') == here['branch']
+            and data.get('bookmark') == here['bookmark'],
+            'Merge destination changed. Refresh first. 合并目标已变更，请刷新。', 409)
+    refs = json.loads(hg(root, 'bookmarks' if kind == 'bookmark' else 'branches', '-Tjson'))
+    source = next((r for r in refs if r[kind] == data.get('name') and r['node'] == data.get('node')), None)
+    require(source, 'Merge source changed. Refresh first. 合并来源已变更，请刷新。', 409)
+    return integrate(root, source['node'], here['node'], target=here)
+
+
 def operate(root: Path, data: dict) -> dict:
     action = data.get('action')
     if action == 'add':
@@ -124,6 +156,8 @@ def manage(root: Path, data: dict) -> dict:
         from freehand import hgremote
         return hgremote.operate(root, data)
     require(data.get('confirm') is True, 'Confirm the Mercurial operation.')
+    if action == 'merge-ref':
+        return merge_ref(root, data)
     name = data.get('name', '')
     if action in ('bookmark-create', 'bookmark-rename', 'branch-create'):
         require(isinstance(name, str) and re.fullmatch(r'[\w][\w .-]{0,79}', name) and name == name.strip(),

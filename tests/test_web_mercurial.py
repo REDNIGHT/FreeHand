@@ -310,3 +310,33 @@ def test_remove_managed_worktree_requires_explicit_delete(client, repo, chrome_p
             page.eval("document.querySelector('.hg-discover').click()")
     assert not folder.exists() and (repo / 'code').is_file()
     assert not page.exceptions
+
+
+def test_hg_merge_into_current_branch(client, repo, chrome_page):
+    hg(repo, 'branch', 'feature')
+    hg(repo, 'bookmark', 'preview')
+    (repo / 'code').write_text('incoming\n')
+    hg(repo, 'commit', '-m', 'incoming')
+    hg(repo, 'update', '-r', '0')
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git')")
+    page.eval("document.querySelector('[data-name=Branches]').click()")
+    merges = "[...document.querySelectorAll('.hg-merge')]"
+    page.wait_for(merges + '.length === 2', timeout=30)
+    assert page.eval(merges + '.map(b => b.title)') == ['preview → default', 'feature → default']
+    page.eval("document.querySelector('.workbench').style.width = '300px'")
+    assert page.eval("""[...document.querySelectorAll('.hg-ref')].every(r =>
+        r.scrollWidth <= r.clientWidth && r.querySelector('code').clientWidth > 0)""")
+    page.eval(merges + '[0].click()')
+    page.wait_for("dialog.open && dialog.innerText.includes('Bookmark preview')")
+    page.eval("dialog.querySelector('.row button').click()")
+    assert (repo / 'code').read_text() == 'initial\n'
+    page.eval(merges + '[1].click()')
+    page.wait_for("dialog.open && dialog.innerText.includes('Branch feature (1:')")
+    assert '→ default (0:' in page.eval('dialog.innerText')
+    page.eval("dialog.querySelector('.danger').click()")
+    page.wait_for("document.querySelector('.git-files')?.innerText.includes('Merge in progress')", timeout=30)
+    assert hg(repo, 'parents', '-T', '{branch} ') == 'default feature '
+    assert (repo / 'code').read_text() == 'incoming\n'
+    assert not page.exceptions

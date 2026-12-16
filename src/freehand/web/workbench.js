@@ -507,10 +507,12 @@
         const messages = {
           "fast-forward": tr("Fast-forwarded", "已快进"),
           integrated: tr("Already integrated", "已经集成"),
+          pending: tr("Review and commit the merge.", "请审阅并提交合并。"),
           diverged: tr("Diverged: review and commit the merge.", "历史分叉，请审阅并提交合并。"),
           conflict: tr("Merge conflicts:", "合并冲突：") + " " + result.unresolved?.join(", "),
         };
         toast(messages[result.result]);
+        if (["pending", "diverged", "conflict"].includes(result.result)) currentView = "Changes";
       }
       if (result.total) toast(tr(`Synchronized ${result.total} changesets`, `已同步 ${result.total} 个变更集`));
       if (result.retired) toast(tr("Moved to ", "已移至 ") + result.retired);
@@ -552,7 +554,9 @@
         if (f.status === "?") r.append(button(tr("Add", "添加"), () => op("add", { paths: [f.path] })));
         list.append(r);
       }
-      if (!data.files.length) list.append(text(tr("Clean working folder", "工作目录干净")));
+      if (data.merging) list.prepend(text(tr("Merge in progress. Resolve any conflicts before committing.",
+        "合并进行中。请先解决可能存在的冲突，再审阅并提交。")));
+      else if (!data.files.length) list.append(text(tr("Clean working folder", "工作目录干净")));
       content.append(list, patch);
       const message = field(tr("Commit message", "提交说明"));
       message.input.value = commitDrafts.get(data.root) || "";
@@ -586,6 +590,23 @@
         line.classList.add("hg-ref");
         return line;
       };
+      const addMerge = (actions, kind, item) => {
+        if (item.closed || item.node === data.node || data.merging || data.new_branch) return;
+        const name = item[kind];
+        const title = tr("Merge into current branch?", "合并到当前分支？");
+        const merge = button(tr("Merge", "合并"), async () => {
+          const source = kind === "branch" ? tr("Branch", "分支") : tr("Bookmark", "书签");
+          const detail = `${source} ${name} (${revision(item)})\n→ ${ref.textContent} (${revision(data)})\n\n` +
+            tr("Fast-forward when possible on the same branch. Otherwise review and commit the merge yourself.",
+              "同一分支能快进时直接快进。其他合并需审阅后手动提交。");
+          if (await danger(title, detail, tr("Merge", "合并"))) {
+            await ok("merge-ref", { kind, name, node: item.node, base: data.node,
+              branch: data.branch, bookmark: data.bookmark });
+          }
+        }, "hg-merge");
+        merge.title = `${name} → ${ref.textContent}`;
+        actions.append(merge);
+      };
       if (refs.bookmarks.length) pane.append(el("span", "git-sync", tr("Bookmarks", "书签")));
       for (const item of refs.bookmarks) {
         const args = { old: item.bookmark, node: item.node };
@@ -601,6 +622,7 @@
             await ok("bookmark-delete", args);
           }
         }));
+        if (!item.active) addMerge(actions, "bookmark", item);
         pane.append(actions);
       }
       pane.append(el("span", "git-sync", tr("Named branches", "命名分支")));
@@ -614,6 +636,7 @@
             }
           }));
         }
+        addMerge(actions, "branch", b);
         pane.append(actions);
       }
       const newBranch = button(tr("New branch…", "新建分支…"), async () => {

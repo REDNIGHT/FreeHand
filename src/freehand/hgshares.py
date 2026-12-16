@@ -355,21 +355,7 @@ def merge(bench: Workbench, main: Path, target: Path, data: dict) -> dict:
     idle(bench, main)
     idle(bench, target)
     require(hgflow.clean(target)['node'] == node, 'The Share has moved. Review its new revision.', 409)
-    return integrate(main, node, hgflow.clean(main)['node'])
-
-
-def integrate(main: Path, node: str, base: str) -> dict:
-    ancestor = hg(main, 'log', '-r', f'ancestor(id("{node}"),id("{base}"))', '-T', '{node}')
-    if ancestor == node:
-        return {'result': 'integrated'}
-    if ancestor == base:
-        hgflow.update(main, node)
-        return {'result': 'fast-forward'}
-    require(ancestor, 'The revisions have no common ancestor.', 409)
-    # A divergent merge always stops for review and an explicit commit, including clean file merges.
-    hg(main, 'merge', '--rev', node, '--tool', 'internal:merge', allowed=(0, 1))
-    unresolved = [s[2:] for s in hg(main, 'resolve', '-l').splitlines() if s.startswith('U ')]
-    return {'result': 'conflict' if unresolved else 'diverged', 'unresolved': unresolved}
+    return hgflow.integrate(main, node, hgflow.clean(main)['node'])
 
 
 def remove(bench: Workbench, main: Path, target: Path, records: dict) -> dict:
@@ -463,7 +449,7 @@ def operate(bench: Workbench, root: Path, data: dict) -> dict:
             return {'ok': True}
         idle(bench, root)
         record = records.get(str(root), {})
-        if record.get('managed') and action in ('switch', 'commit', 'branch-close'):
+        if record.get('managed') and action in ('switch', 'commit', 'branch-close', 'merge-ref'):
             verified(main, root, records)
             nodes = record['nodes']
             before = hgflow.current(root)['node']

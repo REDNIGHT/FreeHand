@@ -193,10 +193,14 @@ dialog.settings .card.conn-sub .model-checklist-row .model-checklist-mark { colo
 .vcs-pane:empty { display: none; }
 .workbench .wb-tabs.hg-tabs { flex-wrap: wrap; }
 .hg-create-refs { justify-content: flex-end; }
-.hg-refs { gap: 12px; }
+.hg-refs { gap: 12px; container-type: inline-size; }
 .hg-ref { flex-wrap: nowrap; }
 .hg-ref .file-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hg-ref .btn { flex-shrink: 0; }
+@container (max-width: 400px) {
+  .hg-ref { gap: 4px; }
+  .hg-ref .btn { font-size: 12px; padding: 5px 6px; }
+}
 .hg-worktree .what, .pop .hg-location, .hg-scan-result { overflow-wrap: anywhere; }
 .workbench .card.hg-worktree { flex-wrap: nowrap; gap: 5px; container-type: inline-size; }
 .hg-worktree .btn { padding: 5px 7px; font-size: 12px; white-space: nowrap; }

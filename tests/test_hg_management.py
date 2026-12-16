@@ -111,3 +111,50 @@ def test_trust_and_stale_operations(client, repo):
     session.set_trust(a, False)
     assert post(client, 'switch-worktree', sid, **{'from': str(repo), 'path': str(a)})[0] == 403
     assert client.hub.controller(sid).cwd == repo
+
+
+def test_merge_branch_keeps_destination_and_checks_confirmation(client, repo):
+    from freehand import hgflow
+    sid = create(client)
+    hg(repo, 'branch', 'feature')
+    (repo / 'code').write_text('feature\n')
+    hg(repo, 'commit', '-m', 'feature')
+    node = hgflow.current(repo)['node']
+    hg(repo, 'update', '-r', '0')
+    here = hgflow.current(repo)
+    args = dict(action='merge-ref', kind='branch', name='feature', node=node, base=here['node'],
+                branch='default', bookmark=here['bookmark'])
+    assert post(client, 'git', sid, **args)[0] == 400
+    args['confirm'] = True
+    for invalid in [dict(base=node), dict(node=here['node']), dict(name='default'), dict(branch='other')]:
+        assert post(client, 'git', sid, **{**args, **invalid})[0] == 409
+    (repo / 'code').write_text('local\n')
+    assert post(client, 'git', sid, **args)[0] == 409
+    assert (repo / 'code').read_text() == 'local\n'
+    (repo / 'code').write_text('initial\n')
+    assert post(client, 'git', sid, **args)[1] == {'result': 'pending', 'unresolved': []}
+    assert hg(repo, 'parents', '-T', '{node} ') == f"{here['node']} {node} "
+    assert hgflow.current(repo)['branch'] == 'default'
+    assert post(client, 'git', sid, **args)[0] == 409
+    assert post(client, 'git', sid, action='commit', message='merge feature')[0] == 200
+    args['base'] = hgflow.current(repo)['node']
+    assert post(client, 'git', sid, **args)[1] == {'result': 'integrated'}
+
+
+def test_merge_bookmark_fast_forward_in_share(client, repo):
+    from freehand import hgflow
+    c = share(client, branch='local')
+    base = hgflow.current(c.cwd)['node']
+    hg(c.cwd, 'bookmark', 'feature')
+    (c.cwd / 'code').write_text('new\n')
+    hg(c.cwd, 'commit', '-m', 'feature')
+    node = hgflow.current(c.cwd)['node']
+    hg(c.cwd, 'update', 'local')
+    args = dict(action='merge-ref', kind='bookmark', name='feature', node=node, base=base,
+                branch='default', bookmark='other', confirm=True)
+    assert post(client, 'git', c.dir.name, **args)[0] == 409
+    args['bookmark'] = 'local'
+    assert post(client, 'git', c.dir.name, **args)[1] == {'result': 'fast-forward'}
+    assert hgflow.current(c.cwd)['bookmark'] == 'local'
+    assert hgflow.revision(c.cwd, 'feature')[0] == hgflow.revision(c.cwd, 'local')[0] == node
+    assert hgflow.current(repo)['node'] == base and (repo / 'code').read_text() == 'initial\n'
