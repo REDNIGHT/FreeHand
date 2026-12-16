@@ -296,13 +296,14 @@
     branchChip.hidden = !s?.repo || (!view.session && !view.cwd);
     if (branchChip.hidden) return;
     if (s.vcs === "hg") {
+      const tree = tr("worktree", "工作树");
       const label = s.error ? tr("Hg unavailable", "Hg 不可用")
-        : ["Hg", s.branch, s.bookmark && `🔖 ${s.bookmark}`, `r${s.rev}`].filter(Boolean).join(" · ");
-      branchChip.replaceChildren(icon("gitbranch"), el("span", "", label), icon("down"));
-      if (next?.vcs === "hg") branchChip.querySelector("span").textContent =
-        `Hg Share · ${next.path ? short(next.path) : next.branch || next.base.slice(0, 12)}`;
+        : `${s.bookmark || s.branch}${s.worktree ? ` · ${tree}` : ""}`;
+      const pending = next?.path ? `${baseName(next.path)} · ${tree}`
+        : [tr("New worktree", "新工作树"), next?.branch].filter(Boolean).join(" · ");
+      branchChip.replaceChildren(icon("gitbranch"), el("span", "", next ? pending : label), icon("down"));
       branchChip.classList.toggle("worktree", Boolean(next || s.worktree));
-      branchChip.title = s.error || next?.path || `${label} · ${s.node}`;
+      branchChip.title = s.error || next?.path || [s.branch, s.bookmark, `r${s.rev}`].filter(Boolean).join(" · ");
       return;
     }
     const label = next ? `${tr("New worktree", "新工作树")} · ${next.branch}`
@@ -374,6 +375,7 @@
       for (const row of rows) {
         if (row === "-") { box.append(el("hr")); continue; }
         if (typeof row === "string") { box.append(el("div", "sub", row)); continue; }
+        if (row instanceof Node) { box.append(row); continue; }
         const [label, action] = row;
         const b = button("", "", label);
         b.addEventListener("click", () => { closeMenus(); action(); });
@@ -451,26 +453,47 @@
     place();
     search.focus({ preventScroll: true });
     watchMenu(pop, branchChip);
+    return (names) => {
+      if (!pop.isConnected) return;
+      branches = names;
+      draw(); place();
+    };
   }
   branchChip.addEventListener("click", () => {
     const s = summary;
     if (!s?.repo || summaryFor !== placeKey()) return;
     if (s.vcs === "hg") {
       if (s.error) return toast(s.error);
-      const items = [`${s.branch} · ${s.rev}:${s.node.slice(0, 12)}`];
-      if (view.session) items.push([tr("Switch revision…", "切换版本…"), guard(async () => {
-        const branch = await askText(tr("Switch revision", "切换版本"),
-          tr("Branch, bookmark, revision number or hash", "命名分支、书签、修订号或哈希"));
-        if (branch) { await postGit(s, { action: "switch", branch: branch.trim() }); await refresh(); }
-      })]);
-      if (view.session && s.main && s.worktrees.length > 1) {
-        items.push("-", tr("Continue in another working folder", "切换当前会话工作目录"));
-        for (const w of s.worktrees.filter((w) => w.path !== s.root)) {
-          items.push([`${w.main ? tr("Main", "主目录") : "Share"} · ${short(w.path)}`,
-            guard(() => switchWorktree(w, s.cwd))]);
-        }
+      const current = [s.branch, s.bookmark, `r${s.rev}`].filter(Boolean).join(" · ");
+      const path = !view.session && view.nextWorktree?.path || s.root;
+      const location = el("div", "sub hg-location", short(path));
+      location.title = path;
+      const panel = [tr("Open the Hg panel", "打开 Hg 面板"), () => openPanel("git")];
+      if (view.session) {
+        const key = placeKey();
+        const switchTo = guard(async (branch) => {
+          if (!branch?.trim() || placeKey() !== key) return;
+          await postGit(s, { action: "switch", branch: branch.trim() });
+          await refresh();
+          if (view.drawer === "workbench" && window.freehandWorkbench.selected() === "git") openPanel("git");
+        });
+        const choose = [tr("Switch revision…", "切换版本…"), guard(async () => {
+          await switchTo(await askText(tr("Switch revision", "切换版本"),
+            tr("Branch, bookmark, revision number or hash", "命名分支、书签、修订号或哈希")));
+        })];
+        const fill = branchMenu([current, location], [], switchTo, ["-", choose, panel]);
+        if (fill) guard(async () => {
+          const refs = await get("hg-info", { cwd: s.cwd, tab: "refs" });
+          const names = refs.bookmarks.filter((b) => !b.active).map((b) => b.bookmark);
+          for (const b of refs.branches) {
+            if (!b.closed && b.node !== s.node && b.branch !== s.bookmark) names.push(b.branch);
+          }
+          if (placeKey() === key) fill([...new Set(names)]);
+        })();
+        return;
       }
-      if (!view.session && s.main) {
+      const items = [current, short(path)];
+      if (s.main) {
         const select = (option) => { view.nextWorktree = option; drawBranch(); };
         items.push(tr("Where the conversation works", "会话工作位置"),
           [tr("Local", "本地"), () => select(null)],
@@ -483,19 +506,8 @@
             () => select({ vcs: "hg", path: w.path })]);
         }
       }
-      items.push([tr("Open the Hg panel", "打开 Hg 面板"), () => openPanel("git")]);
-      if (view.session) {
-        const sid = view.session;
-        const go = (tab) => guard(async () => {
-          await openPanel("git");
-          if (view.session === sid && summaryFor === placeKey()) {
-            document.querySelector(`.workbench[data-section=git] .wb-tabs [data-name=${tab}]`)?.click();
-          }
-        });
-        items.push([tr("Remote sync…", "远程同步…"), go("Remotes")],
-          [tr("Review conflicts…", "审阅冲突…"), go("Conflicts")]);
-      }
-      popMenu(branchChip, items);
+      // Before the first message there is no session-backed Worktrees tab yet.
+      popMenu(branchChip, [...items, panel]);
       return;
     }
     const trees = view.session ? s.worktrees || [] : [];

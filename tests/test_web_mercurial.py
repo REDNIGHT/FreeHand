@@ -4,6 +4,8 @@ from test_web_e2e import chrome_page as page_fixture
 from test_web_workbench import start
 from test_workbench import create
 
+from freehand.vcs import hg
+
 client = hg_client
 repo = hg_repo
 chrome_page = page_fixture
@@ -13,7 +15,7 @@ def test_hg_composer_and_panel(client, repo, chrome_page):
     (repo / 'code').write_text('edited\n')
     page = chrome_page
     start(page, client, create(client))
-    page.wait_for("document.querySelector('.chip.branch')?.textContent.includes('Hg · default')")
+    page.wait_for("document.querySelector('.chip.branch')?.textContent.trim() === 'default'")
     page.eval("document.querySelector('.chip.branch').click()")
     page.wait_for("document.querySelector('.pop')?.textContent.includes('Hg')")
     page.eval("[...document.querySelectorAll('.pop button')].find(b=>b.textContent.includes('Hg')).click()")
@@ -28,8 +30,7 @@ def test_hg_composer_and_panel(client, repo, chrome_page):
     page.wait_for("document.querySelector('.vcs-graph')?.textContent.includes('initial')")
     page.eval("document.querySelector('[data-name=Overview]').click()")
     page.wait_for("document.querySelector('.git-content').textContent.includes('Integrated')")
-    page.eval("document.querySelector('.chip.branch').click()")
-    page.eval("[...document.querySelectorAll('.pop button')].find(b=>b.textContent.includes('Remote sync')).click()")
+    page.eval("document.querySelector('[data-name=Remotes]').click()")
     page.wait_for("document.querySelector('.git-content')?.textContent.includes('Add path')", timeout=30)
     assert not page.exceptions
 
@@ -57,6 +58,21 @@ def test_share_menu_binds_isolated_conversation(client, repo, chrome_page):
     assert str(repo) in page.eval("document.querySelector('.git-content').textContent")
 
 
+def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
+    hg(repo, 'bookmark', 'first')
+    hg(repo, 'bookmark', 'second')
+    sid = create(client)
+    page = chrome_page
+    start(page, client, sid)
+    page.wait_for("document.querySelector('.chip.branch')?.textContent.trim() === 'second'")
+    page.eval("document.querySelector('.chip.branch').click()")
+    page.wait_for("!!document.querySelector('#branch-list button[title=first]')")
+    page.eval("document.querySelector('#branch-list button[title=first]').click()")
+    page.wait_for("document.querySelector('.chip.branch')?.textContent.trim() === 'first'")
+    assert page.eval('view.session') == sid and page.eval('view.state.cwd') == str(repo)
+    assert not page.exceptions
+
+
 def test_manage_and_switch_share(client, repo, chrome_page):
     import json
     from test_hgshares import share
@@ -71,10 +87,25 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     page.eval("input.value = 'Keep this draft'")
     page.eval("freehandPanels.refresh({pr:false})")
     page.eval("document.querySelector('.chip.branch').click()")
-    page.eval("[...document.querySelectorAll('.pop button')].find(b=>b.textContent.includes('Share ·')).click()")
+    assert page.eval("document.querySelector('.hg-location').title") == str(repo)
+    assert not page.eval("document.querySelector('.pop').textContent.includes('Share')")
+    page.eval("document.querySelector('.chip.branch').click()")
+    page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    page.eval("document.querySelector('.git-content').style.width = '300px'")
+    assert page.eval("""[...document.querySelectorAll('.hg-worktree')].map(r =>
+        [...r.querySelectorAll('.btn')].map(b => b.textContent))""") == [
+            ['Current', 'Open project'], ['Switch', 'Open project']]
+    assert page.eval("""[...document.querySelectorAll('.hg-worktree')].every(r => {
+        const mid = e => e.offsetTop + e.offsetHeight / 2;
+        return r.scrollWidth <= r.clientWidth && [...r.children].every(e => Math.abs(mid(e)-mid(r.firstChild)) < 2);
+    })""")
+    page.eval("document.querySelector('.hg-worktree + .hg-worktree .btn').click()")
     page.wait_for('dialog.open')
     assert str(folder) in page.eval('dialog.textContent')
     page.eval("dialog.querySelector('.ink').click()")
     page.wait_for(f'view.state.cwd === {json.dumps(str(folder))}', timeout=30)
+    page.wait_for("document.querySelector('.hg-worktree + .hg-worktree .btn')?.disabled", timeout=30)
+    page.wait_for("document.querySelector('.chip.branch').textContent.includes('review · worktree')")
+    assert page.eval("document.querySelector('[data-name=Worktrees]').classList.contains('on')")
     assert page.eval('view.session') == sid and page.eval('input.value') == 'Keep this draft'
     assert not page.exceptions
