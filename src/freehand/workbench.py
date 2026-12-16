@@ -628,6 +628,11 @@ class Workbench:
             require(project, "Project scripts belong to a project; this conversation has none.", 409)
             return {"items": save_scripts(project, data.get("items"))}
         c, cwd = self.context(data)
+        if action == "hg-discover":
+            from freehand import hgshares
+            root = vcs.hg_root(cwd)
+            require(root and data.get("expected_cwd") == str(cwd), "Refresh the Mercurial panel.", 409)
+            return hgshares.locations(root, scan=True)
         if action == "switch-worktree":
             require(data.get("from") == str(cwd), "The working folder changed. Refresh and try again.", 409)
             require(session.project_path(session.info(c.dir)), "Select a project conversation first.", 409)

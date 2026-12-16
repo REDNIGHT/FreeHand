@@ -214,3 +214,33 @@ def test_new_conversation_selects_sibling_without_registry(client, repo, tmp_pat
     assert client.hub.controller(page.eval('view.session')).cwd == target
     assert not hgshares.registry(repo).exists()
     assert not page.exceptions
+
+
+def test_find_shares_refreshes_open_panel_without_registration(client, repo, tmp_path, chrome_page):
+    from freehand import hgshares, session
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git')")
+    page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    rows = "[...document.querySelectorAll('.hg-worktree')]"
+    assert page.eval(rows + '.length') == 1
+    scan = "document.querySelector('.hg-discover').click()"
+    page.eval(scan)
+    page.wait_for("document.querySelector('.hg-scan-result')?.textContent.includes('No other Hg Shares')", timeout=30)
+    assert str(tmp_path) in page.eval("document.querySelector('.hg-scan-result').textContent")
+    group = tmp_path / 'my tasks'
+    group.mkdir()
+    a, b = tmp_path / 'new-neighbour', group / 'new-nested'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(a))
+    hg(repo, '--config', 'extensions.share=', 'share', '--relative', str(repo), str(b))
+    page.eval(scan)
+    page.wait_for(rows + '.length === 3', timeout=30)
+    assert set(page.eval(rows + '.map(r => r.querySelector(".what span").textContent)')) == set(map(str, (repo, a, b)))
+    assert '2' in page.eval("document.querySelector('.hg-scan-result').textContent")
+    assert not hgshares.registry(repo).exists() and session.trust(b) is None
+    page.eval("freehandWorkbench.open('git')")
+    page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    assert page.eval(rows + '.length') == 3
+    page.eval(rows + '[1].querySelector("button").click()')
+    page.wait_for("dialog.open && dialog.textContent.includes('Trust this Hg Share?')")
+    assert not page.exceptions

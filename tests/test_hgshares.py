@@ -269,3 +269,49 @@ def test_native_sharedpath_spelling(client, repo, tmp_path):
         assert hgshares.main_root(share_path) == repo
     for src, dst in ((repo, share_path), (share_path, repo)):
         assert post(client, 'switch-worktree', sid, **{'from': str(src), 'path': str(dst)})[0] == 200
+
+
+def test_find_shares_remembers_only_matching_paths_without_granting_access(client, repo, tmp_path):
+    from freehand import hgshares
+    sid = create(client)
+    group = tmp_path / 'parallel tasks'
+    group.mkdir()
+    a, b = group / 'first', group / 'second'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(a))
+    hg(repo, '--config', 'extensions.share=', 'share', '--relative', str(repo), str(b))
+    (group / 'alias').symlink_to(a, target_is_directory=True)
+    other = tmp_path / 'other'
+    hg(repo, 'init', str(other))
+    hg(repo, '--config', 'extensions.share=', 'share', '-U', str(other), str(group / 'unrelated'))
+    hidden = group / 'deeper'
+    hidden.mkdir()
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(hidden / 'too-deep'))
+    (tmp_path / 'shortcut').symlink_to(hidden, target_is_directory=True)
+
+    def paths():
+        return [w['path'] for w in get(client, 'git-summary', folder=str(repo))[1]['worktrees']]
+
+    assert paths() == [str(repo)]
+    assert post(client, 'hg-discover', sid, expected_cwd=str(group))[0] == 409
+    session.set_trust(repo, False)
+    assert post(client, 'hg-discover', sid, expected_cwd=str(repo))[0] == 403
+    session.set_trust(repo, True)
+    for _ in range(2):
+        status, result = post(client, 'hg-discover', sid, expected_cwd=str(repo))
+        assert status == 200, result
+        assert result['scan']['parents'] == [str(tmp_path)]
+        assert result['scan']['other'] == 2
+        assert [w['path'] for w in result['worktrees']] == paths() == list(map(str, (repo, a, b)))
+        assert all(w['needsTrust'] and not w['managed'] for w in result['worktrees'][1:])
+    assert not hgshares.registry(repo).exists()
+    assert session.trust(a) is None and session.trust(b) is None
+    assert post(client, 'switch-worktree', sid, **{'from': str(repo), 'path': str(a)})[0] == 409
+    b.rename(hidden / 'moved')
+    hg(repo, '--config', 'extensions.share=', 'share', '-U', str(other), str(b))
+    assert paths() == [str(repo), str(a)]
+    session.set_trust(a, True)
+    assert post(client, 'switch-worktree', sid, **{'from': str(repo), 'path': str(a)})[0] == 200
+    status, result = post(client, 'hg-discover', sid, expected_cwd=str(a))
+    # From the Share, the deeper group is now an immediate neighbour.
+    assert status == 200 and result['scan']['parents'] == sorted(map(str, (tmp_path, group)))
+    assert {w['path'] for w in result['worktrees']} == {str(a), str(repo), str(hidden / 'too-deep')}

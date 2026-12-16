@@ -103,19 +103,23 @@ def _points_to(target: Path, main: Path) -> bool:
     return _same_metadata(Path(os.path.normpath(path)), main / '.hg')
 
 
-def _discover(root: Path, main: Path, listed: set[Path]) -> list[dict]:
-    # Unlike Git, Hg has no reverse worktree index. Inspect only known projects, Freehand's
-    # Share directory and immediate neighbours of trusted working copies, never a recursive walk.
+def _discover(root: Path, main: Path, listed: set[Path], scan: dict | None = None) -> list[dict]:
+    # Hg has no reverse worktree index. Only an explicit search looks inside unnamed sibling groups.
     settings = session.load_settings()
     projects = settings.get('projects')
     if not isinstance(projects, dict):
-        return []
+        projects = {}
     trusted = {p for p, decision in projects.items() if decision == 'trusted'}
     if str(root) not in trusted and (main not in listed or str(main) not in trusted):
+        require(scan is None, 'Trust the project before searching. 请先信任项目，再查找工作树。', 403)
         return []
+    # Remember hints separately from the management registry. Recheck every pointer even after a restart.
+    hints = registry(main).with_suffix('.discovered.json')
     web = settings.get('web_projects')
     added = web.get('added') if isinstance(web, dict) else None
     known = set(projects)
+    if str(main) in trusted:
+        known.update(read_json(hints))
     if isinstance(added, list):
         known.update(p for p in added if isinstance(p, str))
     found = set()
@@ -128,29 +132,72 @@ def _discover(root: Path, main: Path, listed: set[Path]) -> list[dict]:
             if _points_to(path, main):
                 found.add(path)
     # A Share opened separately may be the only hint to a group located far from the main folder.
+    parents = set()
     for base in listed | found | {main}:
         if str(base) not in trusted:
             continue
         if base.parent != base.parent.parent:
             folders.add(base.parent)
+            if scan is not None and base in (root, main):
+                parents.add(base.parent)
             if base == main:
                 # Common layouts put the group next to, rather than inside, the source repository.
                 for name in ('worktrees', '.worktrees', f'{base.name}-worktrees', f'{base.name}.worktrees'):
                     folders.add(base.parent / name)
         if base in (root, main):
             folders.update((base / '.worktrees', base / 'worktrees'))
-    for folder in folders:
-        with contextlib.suppress(OSError, RuntimeError):
+    groups = set()
+    other = set()
+    if scan is not None:
+        scan.update(parents=sorted(map(str, parents)), skipped=0, limited=False)
+
+    def inspect(folder: Path, budget: int | None = None) -> int:
+        checked = 0
+        try:
             if folder.resolve() != folder:
-                continue
+                return 0
             with os.scandir(folder) as entries:
                 for entry in entries:
-                    with contextlib.suppress(OSError, RuntimeError):
+                    if budget is not None and checked >= budget:
+                        scan['limited'] = True
+                        break
+                    checked += 1
+                    try:
                         if not entry.is_dir(follow_symlinks=False):
                             continue
                         path = Path(entry.path)
-                        if path != main and path not in listed and path not in found and _points_to(path, main):
+                        if path == main or path in listed or path in found:
+                            continue
+                        if _points_to(path, main):
                             found.add(path)
+                        elif scan is not None and (path / '.hg').is_dir():
+                            other.add(path)
+                        elif (folder in parents and path not in folders and not entry.name.startswith('.')
+                              and not (path / '.git').exists() and projects.get(str(path)) != 'untrusted'):
+                            groups.add(path)
+                    except (OSError, RuntimeError):
+                        if scan is not None:
+                            scan['skipped'] += 1
+        except FileNotFoundError:
+            pass  # Optional worktrees folders usually do not exist.
+        except (OSError, RuntimeError):
+            if scan is not None:
+                scan['skipped'] += 1
+        return checked
+
+    for folder in folders:
+        inspect(folder)
+    if scan is not None:
+        # Never walk recursively or descend into another repository. Bound the extra work on large volumes.
+        budget = 4096
+        for group in sorted(groups):
+            if budget <= 0:
+                scan['limited'] = True
+                break
+            budget -= 1 + inspect(group, budget - 1)
+        scan['other'] = len(other)
+        if str(main) in trusted:
+            session._atomic_write_json(hints, {str(path): True for path in sorted(found)})
     return [{'path': str(path), 'main': False, 'managed': False, 'unregistered': True,
              'selectable': str(path) in trusted and str(main) in trusted,
              'needsTrust': str(main) in trusted and projects.get(str(path)) is None,
@@ -158,7 +205,8 @@ def _discover(root: Path, main: Path, listed: set[Path]) -> list[dict]:
             for path in sorted(found)]
 
 
-def locations(root: Path, details: dict | None = None, *, discover: bool = False) -> dict:
+def locations(root: Path, details: dict | None = None, *, discover: bool = False,
+              scan: bool = False) -> dict:
     main = main_root(root)
     records = read_json(registry(main))
     registered = root == main or str(root) in records
@@ -168,28 +216,29 @@ def locations(root: Path, details: dict | None = None, *, discover: bool = False
     rows = result['worktrees']
     if registered:
         result['main'] = str(main)
-    elif not (details or discover):
+    elif not (details or discover or scan):
         return result
     # A sharedpath alone is not permission to inspect the source working copy or its registry.
     sources = [(str(main), {}), *records.items()] if registered else [(str(root), {})]
     for path, record in sources:
         target = Path(path)
         row = {'path': path, 'main': target == main, 'managed': bool(record.get('managed'))}
-        if details:
+        if details or scan:
             try:
-                if target == root:
+                if details and target == root:
                     row.update({k: details[k] for k in ('branch', 'bookmark', 'rev', 'node', 'merging', 'new_branch')})
                     row['changes'] = len(details['files'])
                 else:
-                    if target != main:
+                    if target not in (root, main):
                         verified(main, target, records)
                     row.update(hgflow.current(target), changes=len(hgflow.files(target)))
             except (HgError, WorkbenchError, OSError) as exc:
                 row['error'] = str(exc)
         rows.append(row)
-    if details or discover:
+    if details or discover or scan:
         # Only a folder picker or the panel needs to scan. Background session summaries stay cheap.
-        found = _discover(root, main, {Path(w['path']) for w in rows if not w.get('error')})
+        report = result.setdefault('scan', {}) if scan else None
+        found = _discover(root, main, {Path(w['path']) for w in rows if not w.get('error')}, report)
         if not registered:
             rows.append({'path': str(main), 'main': True, 'managed': False, 'unregistered': True,
                          'selectable': session.trust(root) is True and session.trust(main) is True})

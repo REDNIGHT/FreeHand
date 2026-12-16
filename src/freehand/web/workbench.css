@@ -201,7 +201,7 @@ dialog.settings .card.conn-sub .model-checklist-row .model-checklist-mark { colo
   white-space: pre; overflow: auto; font: 12px/1.55 monospace; }
 .workbench .wb-tabs.hg-tabs { flex-wrap: wrap; }
 .hg-create-refs { justify-content: flex-end; }
-.hg-revision, .hg-worktree .what, .pop .hg-location { overflow-wrap: anywhere; }
+.hg-revision, .hg-worktree .what, .pop .hg-location, .hg-scan-result { overflow-wrap: anywhere; }
 .workbench .card.hg-worktree { flex-wrap: nowrap; gap: 5px; container-type: inline-size; }
 .hg-worktree .btn { padding: 5px 7px; font-size: 12px; white-space: nowrap; }
 .hg-worktree > button { flex: none; }

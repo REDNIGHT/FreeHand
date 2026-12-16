@@ -820,15 +820,42 @@
       }));
     });
     tab("Worktrees", tr("Worktrees", "工作树"), () => {
-      if (data.worktrees.length === 1) {
-        content.append(text(tr("No other Hg Shares found. Automatic discovery checks trusted projects’ neighbouring "
-          + "folders. Independent clones are separate repositories.",
-          "未发现其他 Hg Share。自动查找会检查已信任项目的相邻目录；独立克隆不属于同一工作树组。")));
+      const find = button(tr("Find Shares", "自动查找"), async () => {
+        const label = find.textContent;
+        find.textContent = tr("Searching…", "查找中…");
+        try {
+          const result = await post("hg-discover", { expected_cwd: data.cwd }, sid);
+          if (sid !== view.session || !content.isConnected) return;
+          Object.assign(data, result);
+          if (currentView === "Worktrees") select(currentView);
+        } finally { find.textContent = label; }
+      }, "hg-discover");
+      const actions = row(find);
+      if (data.main) actions.append(button(tr("New Hg Share…", "新建 Hg Share…"), async () => {
+        const options = await window.freehandPanels.shareOptions(data);
+        if (options) await op("worktree-add", options);
+      }));
+      content.append(actions);
+      if (data.scan) {
+        const { parents, other, skipped, limited } = data.scan;
+        const count = data.worktrees.filter(w => !w.error && w.path !== data.root).length;
+        const lines = [count ? tr(`Other worktrees: ${count}.`, `找到 ${count} 个其他工作树。`)
+          : tr("No other Hg Shares found.", "未找到其他 Hg Share。")];
+        if (!count && parents.length) lines.push(tr("Searched neighbours and one level inside groups in:",
+          "已查找以下位置的同级目录及分组内一层："), parents.join(", "));
+        if (other) lines.push(tr(`${other} other Hg folders did not match this store.`,
+          `另有 ${other} 个 Hg 目录未匹配此共享存储。`));
+        if (!count) lines.push(tr("Independent clones are not Shares.", "独立克隆不属于同一组工作树。"));
+        if (skipped) lines.push(tr(`Could not read ${skipped} locations.`, `${skipped} 处无法读取。`));
+        if (limited) lines.push(tr("Search limit reached.", "已达到查找上限。"));
+        const result = text(lines.join(" "), "lede hg-scan-result");
+        result.setAttribute("role", "status");
+        content.append(result);
       }
       for (const w of data.worktrees) {
         const { path } = w, current = path === data.root;
         const kind = w.main ? tr("Main folder", "主目录") : w.managed ? "Hg Share" : tr("External", "外部目录");
-        const state = w.unregistered ? (w.main ? kind : tr("Unregistered Share", "未登记的 Share"))
+        const state = w.unregistered ? (w.main ? kind : tr("External Share", "外部 Share"))
           : w.error || [w.bookmark || w.branch, `r${w.rev}`, w.merging ? tr("Merging", "合并中")
             : tr(`${w.changes} changes`, `${w.changes} 个改动`)].join(" · ");
         const controls = [], menu = [];
@@ -887,20 +914,10 @@
         item.querySelector(".what").title = `${kind} · ${state}\n${path}`;
         content.append(item);
       }
-      if (!data.main) return;
-      if (data.worktrees.some((w) => w.unregistered && (w.selectable || w.needsTrust))) {
-        content.append(text(tr("Detected Shares can be switched to without registration. Trust is checked separately.",
-          "自动发现的 Share 无需登记即可切换，目录信任单独确认。")));
+      if (data.worktrees.some((w) => w.needsTrust)) {
+        content.append(text(tr("Switch directly without registering. Confirm trust on first use.",
+          "无需登记，直接切换即可。首次使用时需确认信任。")));
       }
-      content.append(button(tr("New Hg Share…", "新建 Hg Share…"), async () => {
-        const options = await window.freehandPanels.shareOptions(data);
-        if (options) await op("worktree-add", options);
-      }));
-      if (!data.worktree) content.append(button(tr("Register existing Share…", "登记已有 Share…"), async () => {
-        const path = await askText(tr("Register Share", "登记 Share"),
-          tr("Absolute path of an opened Share project", "已打开的 Share 项目的绝对路径"));
-        if (path) await op("worktree-register", { path });
-      }));
     });
     return select(initial);
   }
