@@ -226,7 +226,8 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   Independent clones are not Shares. Matching paths are remembered and checked again when the list opens.
   Use **Switch** without registering the Share. Finding a folder does not trust it or let Freehand remove it.
   In the main folder, click **Remove** beside **Open project** to forget a path without deleting any files.
-  **Find Shares** can add it again.
+  **Find Shares** can add it again. For Freehand-created Shares only, selecting **Delete worktree** moves the
+  directory to recovery storage after safety checks. External Shares cannot be deleted.
 - **Going back.** Hover one of your messages: "back to here" rewinds the conversation, the files, or both, and
   puts the message back in the input with its images (the terminal's Esc Esc), to change and send again.
 - **The model's context.** "Look inside the model's context" in the session's menu (`…`, which also says how full

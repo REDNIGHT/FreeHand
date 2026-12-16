@@ -903,19 +903,22 @@
           const action = w.unregistered ? tr("Remove from list", "从列表移除")
             : w.managed ? tr("Remove", "移除") : tr("Unregister", "解除登记");
           const remove = button(tr("Remove", "移除"), async () => {
-            if (w.unregistered) {
-              const note = tr("Keep all files on disk. Find Shares can add this folder again.",
-                "保留磁盘上的全部文件。再次点击“自动查找”可重新添加此目录。");
-              if (await confirmDialog(action, `${note}\n${path}`, action)) {
-                await op("worktree-dismiss", { path, confirm: true });
-              }
-              return;
-            }
-            const note = w.managed ? tr("Move this clean Share to recovery storage?", "将此干净的 Share 移至恢复目录？")
-              : tr("Keep all files on disk.", "磁盘文件将全部保留。");
-            if (await danger(action, `${note}\n${path}`, action)) {
-              await op(w.managed ? "worktree-remove" : "worktree-forget", { path, confirm: true });
-            }
+            const check = el("input");
+            check.type = "checkbox";
+            check.disabled = !w.managed || !!w.error;
+            const option = el("label", "wb-row");
+            option.append(check, tr("Delete worktree", "删除工作树"));
+            const note = !w.managed ? tr("Keep all files on disk. External Shares cannot be deleted.",
+              "外部 Share 只能从列表移除，磁盘文件将全部保留。")
+              : w.error ? tr("Cannot verify this Share. Only the list entry can be removed.",
+                "无法验证此工作树，只能从列表移除。")
+              : tr("Leave unchecked to keep all files. Deleting moves a clean Share to recovery storage.",
+                "不勾选仅从列表移除，保留所有文件。勾选后，干净的工作树会移至恢复目录。");
+            const title = w.managed ? tr("Remove worktree?", "移除工作树？") : action;
+            if (!await confirmDialog(title, `${path}\n${note}`, action, { extra: option, danger: w.managed })) return;
+            const operation = w.managed ? (check.checked && !check.disabled ? "worktree-remove" : "worktree-hide")
+              : w.unregistered ? "worktree-dismiss" : "worktree-forget";
+            await op(operation, { path, confirm: true });
           }, "hg-remove danger");
           remove.title = action;
           controls.push(remove);

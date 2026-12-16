@@ -213,6 +213,15 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
               scan: bool = False) -> dict:
     main = main_root(root)
     records = read_json(registry(main))
+    if scan and root == main and any(r.get('hidden') for r in records.values()) and session.trust(main) is True:
+        # Keep ownership and integration checks intact across a list-only removal.
+        with writing(main) as (_, records):
+            for path, record in records.items():
+                if record.get('hidden'):
+                    with contextlib.suppress(HgError, WorkbenchError, OSError):
+                        verified(main, Path(path), records)
+                        del record['hidden']
+            session._atomic_write_json(registry(main), records)
     registered = root == main or str(root) in records
     if root != main and registered:
         verified(main, root, records)
@@ -226,6 +235,8 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
     sources = [(str(main), {}), *records.items()] if registered else [(str(root), {})]
     for path, record in sources:
         target = Path(path)
+        if target != root and record.get('hidden'):
+            continue
         row = {'path': path, 'main': target == main, 'managed': bool(record.get('managed'))}
         if details or scan:
             try:
@@ -418,7 +429,8 @@ def operate(bench: Workbench, root: Path, data: dict) -> dict:
     with writing(root) as (main, records):
         if action == 'worktree-add':
             return {'share': str(create(root, main, records, data))}
-        if action in ('worktree-register', 'worktree-remove', 'worktree-forget', 'worktree-dismiss', 'merge-back'):
+        if action in ('worktree-register', 'worktree-remove', 'worktree-forget', 'worktree-dismiss',
+                      'worktree-hide', 'merge-back'):
             require(root == main, 'Manage Shares from the main working folder.')
             target = Path(str(data.get('path') or ''))
             require(target.is_absolute() and target != main, 'Choose another working folder.')
@@ -432,6 +444,11 @@ def operate(bench: Workbench, root: Path, data: dict) -> dict:
                         'Open the external Share as a project and decide whether to trust it first.', 403)
                 require(str(target) not in records and main_root(target) == main, 'Choose a new Share of this project.')
                 records[str(target)] = {'managed': False, 'identity': identity(target)}
+            elif action == 'worktree-hide':
+                record = records.get(str(target))
+                require(data.get('confirm') is True and record and record.get('managed'),
+                        'Confirm hiding this Freehand-created Share.')
+                record['hidden'] = True
             elif action == 'merge-back':
                 verified(main, target, records)
                 return merge(bench, main, target, data)

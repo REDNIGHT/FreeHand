@@ -271,9 +271,40 @@ def test_remove_discovered_share_from_list(client, repo, tmp_path, chrome_page):
     page.eval("document.querySelector('.hg-open + .hg-remove').click()")
     page.wait_for('dialog.open')
     assert str(target) in page.eval('dialog.textContent') and 'Keep all files' in page.eval('dialog.textContent')
+    assert page.eval("dialog.querySelector('input[type=checkbox]').disabled")
     page.eval("dialog.querySelector('.ink').click()")
     page.wait_for(count + ' === 1', timeout=30)
     assert session.trust(target) is None and (target / 'code').is_file()
     page.eval(scan)
     page.wait_for(count + ' === 2', timeout=30)
+    assert not page.exceptions
+
+
+def test_remove_managed_worktree_requires_explicit_delete(client, repo, chrome_page):
+    from pathlib import Path
+    from test_workbench import post
+    sid = create(client)
+    status, result = post(client, 'git', sid, action='worktree-add', mode='folder', base='0')
+    assert status == 200
+    folder = Path(result['share'])
+    page = chrome_page
+    start(page, client, sid)
+    page.eval("freehandWorkbench.open('git')")
+    page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    count = "document.querySelectorAll('.hg-worktree').length"
+    checkbox = "dialog.querySelector('input[type=checkbox]')"
+    for delete in (False, True):
+        page.wait_for(count + ' === 2', timeout=30)
+        page.eval("document.querySelector('.hg-remove').click()")
+        page.wait_for('dialog.open')
+        assert 'Delete worktree' in page.eval('dialog.textContent')
+        assert not page.eval(checkbox + '.checked') and not page.eval(checkbox + '.disabled')
+        if delete:
+            page.eval(checkbox + '.click()')
+        page.eval("dialog.querySelector('.danger').click()")
+        page.wait_for(count + ' === 1', timeout=30)
+        if not delete:
+            assert (folder / 'code').is_file()
+            page.eval("document.querySelector('.hg-discover').click()")
+    assert not folder.exists() and (repo / 'code').is_file()
     assert not page.exceptions

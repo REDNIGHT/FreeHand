@@ -347,3 +347,19 @@ def test_dismiss_discovered_share_only_forgets_saved_path(client, repo, tmp_path
     assert not hgshares.registry(repo).exists()
     assert session.trust(target) is True and (target / 'code').read_text() == 'local edits'
     assert len(find_shares(client, sid, repo)) == 2
+
+
+def test_hide_managed_share_preserves_files_and_ownership(client, repo):
+    sid = create(client)
+    status, result = post(client, 'git', sid, action='worktree-add', mode='folder', base='0')
+    assert status == 200
+    target = Path(result['share'])
+    (target / 'code').write_text('keep local edits')
+    args = {'action': 'worktree-hide', 'path': str(target)}
+    assert post(client, 'git', sid, **args)[0] == 400
+    assert post(client, 'git', sid, **args, confirm=True)[0] == 200
+    assert [w['path'] for w in get(client, 'git-summary', folder=str(repo))[1]['worktrees']] == [str(repo)]
+    rows = find_shares(client, sid, repo)
+    assert len(rows) == 2 and rows[1]['managed'] and rows[1]['path'] == str(target)
+    assert post(client, 'git', sid, action='worktree-remove', path=str(target), confirm=True)[0] == 409
+    assert (target / 'code').read_text() == 'keep local edits'
