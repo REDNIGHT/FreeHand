@@ -1016,12 +1016,12 @@ class Controller:
         for _, data in images:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
-        if self.fresh:
-            trusted = self.agent.cfg.get("project_instructions", True) is not False
-            text = session.context_block(self.cwd, project=trusted, mcp_names=self.mcp_names) + text
-            self.fresh = False
-        elif self.mcp_refresh is not None:
+        trusted = self.agent.cfg.get("project_instructions", True) is not False
+        if not self.fresh and self.mcp_refresh is not None:
             text = self.mcp_refresh + "\n\n" + text
+        text = session.turn_context(self.agent, self.cwd, fresh=self.fresh, project=trusted,
+                                    mcp_names=self.mcp_names) + text
+        self.fresh = False
         self.mcp_refresh = None
         t0 = time.time()
         kept: dict[str, Any] | None = None
@@ -1365,6 +1365,7 @@ class Controller:
         if talk and cut is not None:
             with self.lock:
                 self.agent.rewind_to(cut)
+                self.agent.meta.pop("workspace", None)
                 self.agent.journal("rewind", users=n)
                 self.agent.save_meta()
                 self.mine()
@@ -1438,6 +1439,8 @@ class Controller:
         session._atomic_write_json(d / "messages.json", kept)
         (d / ".state").mkdir(exist_ok=True)
         meta = {**self.agent.meta, "status": "idle", "finish_summary": None}
+        if n + 1 < len(shown):
+            meta.pop("workspace", None)
         session._atomic_write_json(d / ".state" / "meta.json", meta)
         copy = Agent(d)                                    # writes the transcript with its hash and last good copy
         copy.log_to_stderr = False
