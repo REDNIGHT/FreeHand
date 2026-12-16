@@ -461,8 +461,14 @@ class Workbench:
                     pass
             return {"root": str(base), "folder": str(folder), "items": rows, "cut": len(rows) == 2000}
         if action == "vcs-review":
-            from freehand import review
-            return review.read(cwd, data)
+            from freehand import conflicts
+            require(str(cwd) == data.get("cwd"), "Refresh the version control panel.", 409)
+            require(data.get("view") in ("conflicts", "conflict"), "Unknown review view.")
+            require(not vcs.hg_root(cwd), "Conflict review is only available for Git.")
+            root = git_root(cwd)
+            if data["view"] == "conflict":
+                return conflicts.review(root, data.get("path"))
+            return {"paths": list(conflicts.unresolved(root))}
         if action == "hg-info":
             from freehand import hgflow
             root = vcs.hg_root(cwd)
@@ -746,7 +752,7 @@ class Workbench:
             ref = str(data.get("branch") or "")
             if operation == "resolve-file":
                 from freehand import conflicts
-                return conflicts.resolve(root, False, data)
+                return conflicts.resolve(root, data)
             if operation in ("stage", "unstage", "discard"):
                 require(paths, "Select at least one file.")
                 if operation == "stage":

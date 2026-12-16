@@ -1,7 +1,6 @@
 """Human-operated local Mercurial actions. Never accept a revset or pattern from the client."""
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from pathlib import Path
@@ -114,32 +113,9 @@ def details(root: Path, data: dict) -> dict:
     if tab == 'refs':
         return {'branches': json.loads(hg(root, 'branches', '--closed', '-Tjson')),
                 'bookmarks': json.loads(hg(root, 'bookmarks', '-Tjson'))}
-    if tab == 'remotes':
-        from freehand import hgremote
-        return {'paths': hgremote.paths(root)}
-    require(tab == 'shelves', 'Choose a Mercurial tab.')
-    if 'name' in data:
-        name = shelf(root, data)
-        patch = hg(root, 'shelve', '--list', '--patch', '--', name)
-        return {'patch': patch[:400_000], 'cut': len(patch) > 400_000}
-    return {'shelves': shelves(root)}
-
-
-def shelves(root: Path) -> list[dict]:
-    result = []
-    for name in hg(root, 'shelve', '--list', '--quiet').splitlines():
-        patch = root / '.hg/shelved' / (name + '.patch')
-        require(patch.resolve() == patch and patch.is_file(), 'Refresh the shelf list.', 409)
-        stat = patch.stat()
-        key = hashlib.sha256(str((stat.st_ino, stat.st_mtime_ns, stat.st_size)).encode()).hexdigest()
-        result.append({'name': name, 'key': key})
-    return result
-
-
-def shelf(root: Path, data: dict) -> str:
-    entry = {'name': data.get('name'), 'key': data.get('key')}
-    require(entry in shelves(root), 'This shelf changed. Refresh the list.', 409)
-    return entry['name']
+    require(tab == 'remotes', 'Choose a Mercurial tab.')
+    from freehand import hgremote
+    return {'paths': hgremote.paths(root)}
 
 
 def manage(root: Path, data: dict) -> dict:
@@ -149,30 +125,10 @@ def manage(root: Path, data: dict) -> dict:
         return hgremote.operate(root, data)
     require(data.get('confirm') is True, 'Confirm the Mercurial operation.')
     name = data.get('name', '')
-    if action in ('bookmark-create', 'bookmark-rename', 'branch-create', 'shelve'):
+    if action in ('bookmark-create', 'bookmark-rename', 'branch-create'):
         require(isinstance(name, str) and re.fullmatch(r'[\w][\w .-]{0,79}', name) and name == name.strip(),
                 'Choose a short name starting with a letter or number.')
-    if action == 'shelve':
-        require(not current(root)['merging'] and files(root), 'Choose a working folder with pending changes.')
-        out = hg(root, 'shelve', '--unknown', '--name', name)
-    elif action in ('unshelve', 'shelf-delete'):
-        name = shelf(root, data)
-        if action == 'shelf-delete':
-            out = hg(root, 'shelve', '--delete', '--', name)
-        else:
-            clean(root)
-            try:
-                out = hg(root, '--config', 'merge.checkignored=abort', 'unshelve', '--tool', 'internal:merge',
-                         '--name', name, *(['--keep'] if data.get('keep') is True else []))
-            except HgError:
-                if not (root / '.hg/shelvedstate').is_file():
-                    raise
-                from freehand.conflicts import unresolved
-                return {'result': 'conflict', 'unresolved': list(unresolved(root, True))}
-    elif action == 'unshelve-continue':
-        require((root / '.hg/shelvedstate').is_file(), 'There is no unshelve to continue.', 409)
-        out = hg(root, 'unshelve', '--continue')
-    elif action == 'branch-create':
+    if action == 'branch-create':
         clean(root)
         out = hg(root, 'branch', '--', name)
     elif action == 'branch-close':

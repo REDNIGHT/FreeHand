@@ -1,7 +1,6 @@
 """The desktop/web Mercurial panel, in an isolated Chromium profile."""
 from test_mercurial import client as hg_client, repo as hg_repo
 from test_web_e2e import chrome_page as page_fixture
-from test_web_vcs_review import open_review
 from test_web_workbench import start
 from test_workbench import create
 
@@ -29,14 +28,29 @@ def test_hg_composer_and_panel(client, repo, chrome_page):
     assert not page.eval("document.querySelector('.git-content').textContent.includes('Stage')")
     assert page.eval("[...document.querySelectorAll('.hg-tabs button')].map(b => b.dataset.name)") == [
         'Changes', 'History', 'Branches', 'Remotes', 'Worktrees']
-    open_review(page, 'Conflicts')
-    page.wait_for("document.querySelector('.git-content').textContent.includes('No unresolved files')")
-    open_review(page, 'Graph')
-    page.wait_for("document.querySelector('.vcs-graph')?.textContent.includes('initial')")
-    open_review(page, 'Overview')
-    page.wait_for("document.querySelector('.git-content').textContent.includes('Integrated')")
+    assert page.eval("document.querySelector('.hg-revision').title") == str(repo)
+    assert page.eval("document.querySelector('.hg-revision').textContent").startswith('Hg · default · 0:')
+    assert page.eval("document.querySelector('.hg-tabs').previousElementSibling.matches('.hg-revision')")
+    assert not page.eval("!!document.querySelector('.workbench .git-options, .hg-revision button')")
     page.eval("document.querySelector('[data-name=Remotes]').click()")
     page.wait_for("document.querySelector('.git-content')?.textContent.includes('Add path')", timeout=30)
+    assert not page.exceptions
+
+
+def test_native_hg_conflict_has_no_review_controls(client, repo, chrome_page):
+    (repo / 'code').write_text('incoming\n')
+    hg(repo, 'commit', '-m', 'side')
+    hg(repo, 'update', '-r', '0')
+    (repo / 'code').write_text('local\n')
+    hg(repo, 'commit', '-m', 'local')
+    hg(repo, 'merge', '-r', '1', '--tool', 'internal:merge', allowed=(1,))
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git')")
+    page.wait_for("!!document.querySelector('.git-files .file-name')")
+    assert not page.eval("document.querySelector('.git-content').textContent.includes('Review conflicts')")
+    assert not page.eval("!!document.querySelector('.git-options, .vcs-conflict')")
+    assert 'U code' in hg(repo, 'resolve', '--list')
     assert not page.exceptions
 
 
@@ -98,8 +112,6 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     page = chrome_page
     start(page, client, sid)
     page.eval("freehandWorkbench.open('git')")
-    open_review(page, 'Shelves')
-    page.wait_for("document.querySelector('.git-content').textContent.includes('No shelves')", timeout=30)
     for name, label in [('Branches', 'default'), ('Remotes', 'Add path')]:
         page.eval(f"document.querySelector('[data-name={name}]').click()")
         page.wait_for(f"document.querySelector('.git-content').textContent.includes('{label}')", timeout=30)
@@ -145,7 +157,7 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     assert not page.exceptions
 
 
-def test_native_shares_in_worktree_list_and_overview(client, repo, tmp_path, chrome_page):
+def test_native_shares_in_worktree_list(client, repo, tmp_path, chrome_page):
     from freehand import session
     a, b = tmp_path / 'external-a', tmp_path / 'external-b'
     hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(a))
@@ -179,27 +191,8 @@ def test_native_shares_in_worktree_list_and_overview(client, repo, tmp_path, chr
     page.wait_for("view.state.cwd.endsWith('/external-b')", timeout=30)
     page.wait_for(rows + '.length === 3', timeout=30)
     assert session.trust(b) is True
-    open_review(page, 'Overview')
-    titles = "[...document.querySelectorAll('.vcs-pane .card .what b')]"
-    page.wait_for(titles + '.length === 3', timeout=30)
-    assert set(page.eval(titles + '.map(b => b.innerText.split(" · ")[0])')) == {repo.name, a.name, b.name}
-    assert str(a) in page.eval("document.querySelector('.git-content').textContent")
-    assert not page.exceptions
-
-
-def test_shelves_menu_stays_open_after_shelving(client, repo, chrome_page):
-    (repo / 'code').write_text('edited\n')
-    page = chrome_page
-    start(page, client, create(client))
-    page.eval("freehandWorkbench.open('git')")
-    open_review(page, 'Shelves')
-    page.wait_for("document.querySelector('.git-content').textContent.includes('No shelves')")
-    page.eval("document.querySelector('.vcs-pane button').click()")
-    page.wait_for('dialog.open')
-    page.eval("dialog.querySelector('input').value = 'demo-shelf'; dialog.querySelector('form').requestSubmit()")
-    page.wait_for("document.querySelector('.git-content .card')?.textContent.includes('demo-shelf')", timeout=30)
-    assert not page.eval("!!document.querySelector('.hg-tabs .on')")
-    assert (repo / 'code').read_text() == 'initial\n'
+    assert set(page.eval(rows + '.map(r => r.querySelector(".what b").innerText.split(" · ")[0])')) == {
+        repo.name, a.name, b.name}
     assert not page.exceptions
 
 

@@ -50,18 +50,19 @@ def test_manage_refs(client, repo):
     assert 'feature' not in hg(repo, 'branches')
 
 
-def test_shelves(client, repo):
+def test_native_shelves_still_block_worktree_removal(client, repo):
+    from pathlib import Path
     sid = create(client)
-    (repo / 'code').write_text('modified')
-    (repo / 'extra').write_text('unknown')
-    assert post(client, 'git', sid, action='shelve', name='task', confirm=True)[0] == 200
-    assert not hg(repo, 'status')
-    row = get(client, 'hg-info', sid, cwd=repo, tab='shelves')[1]['shelves'][0]
-    assert 'modified' in get(client, 'hg-info', sid, cwd=repo, tab='shelves', **row)[1]['patch']
-    assert post(client, 'git', sid, action='unshelve', confirm=True, keep=True, **row)[0] == 200
-    assert (repo / 'extra').read_text() == 'unknown' and (repo / 'code').read_text() == 'modified'
-    assert post(client, 'git', sid, action='shelf-delete', confirm=True, **row)[0] == 200
-    assert not hg(repo, 'shelve', '-lq')
+    status, result = post(client, 'git', sid, action='worktree-add', mode='folder', base='0')
+    assert status == 200
+    folder = Path(result['share'])
+    (folder / 'code').write_text('modified')
+    hg(folder, 'shelve', '--name', 'saved')
+    assert get(client, 'hg-info', sid, cwd=repo, tab='shelves')[0] == 400
+    for action in ('shelve', 'unshelve', 'shelf-delete', 'unshelve-continue'):
+        assert post(client, 'git', sid, action=action, name='saved', confirm=True)[0] == 400
+    assert post(client, 'git', sid, action='worktree-remove', path=str(folder), confirm=True)[0] == 409
+    assert hg(folder, 'shelve', '--list', '--quiet').strip() == 'saved'
 
 
 def test_remote(client, repo, tmp_path):

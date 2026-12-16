@@ -8,11 +8,6 @@ client = git_client
 chrome_page = page_fixture
 
 
-def open_review(page, label):
-    page.eval("document.querySelector('.git-options').click()")
-    page.eval(f"[...document.querySelectorAll('.pop button')].find(b => b.textContent === '{label}').click()")
-
-
 def test_git_tabs_and_original_actions(client, chrome_page):
     root = client.hub.cwd
     init_git(root)

@@ -31,25 +31,12 @@ def test_git_review_only_exposes_conflicts(client):
     assert (root / 'extra').read_text() == 'untracked'
 
 
-def test_hg_history_and_integration(mercurial, repo):
+def test_hg_review_actions_removed(mercurial, repo):
     sid = create(mercurial)
-    (repo / 'code').write_text('second\n')
-    hg(repo, 'commit', '-m', 'side commit')
-    data = read(mercurial, sid, 'history')
-    assert 'side commit' in data['graph']
-    tip = data['heads'][0]['node']
-    assert '+second' in read(mercurial, sid, 'compare', base='0', target=tip)['patch']
-    hg(repo, 'update', '-r', '0')
-    current, = read(mercurial, sid, 'overview')['rows']
-    assert not current['pending']
-    args = dict(action='merge-head', commit=tip, confirm=True)
-    assert post(mercurial, 'git', sid, base=tip, **args)[0] == 409
-    (repo / 'extra').write_text('unknown')
-    assert post(mercurial, 'git', sid, base=current['node'], **args)[0] == 409
-    (repo / 'extra').unlink()
-    status, result = post(mercurial, 'git', sid, base=current['node'], **args)
-    assert status == 200 and result['result'] == 'fast-forward'
-    assert (repo / 'code').read_text() == 'second\n'
+    for view in ('history', 'compare', 'overview', 'conflicts', 'conflict'):
+        assert get(mercurial, 'vcs-review', sid, cwd=repo, view=view, base='0', target='0')[0] == 400
+    assert post(mercurial, 'git', sid, action='merge-head', confirm=True)[0] == 400
+    assert get(mercurial, 'vcs-review', sid, cwd=repo.parent, view='conflicts')[0] == 409
 
 
 def git_conflict(root):
@@ -93,36 +80,16 @@ def test_git_conflict(client):
     assert git(root, 'log', '-1', '--format=%s').strip() == 'local'
 
 
-def test_hg_conflict(mercurial, repo):
+def test_hg_conflict_cannot_be_edited_from_panel(mercurial, repo):
     sid = create(mercurial)
     (repo / 'code').write_text('incoming\n')
     hg(repo, 'commit', '-m', 'side')
     hg(repo, 'update', '-r', '0')
     (repo / 'code').write_text('local\n')
     hg(repo, 'commit', '-m', 'local')
-    here, there = read(mercurial, sid, 'history')['heads']
-    result = post(mercurial, 'git', sid, action='merge-head', base=here['node'], commit=there['node'], confirm=True)
-    assert result[1]['result'] == 'conflict'
-    check_conflict(mercurial, sid, 'code', 'initial\n')
+    hg(repo, 'merge', '-r', '1', '--tool', 'internal:merge', allowed=(1,))
+    before = (repo / 'code').read_bytes()
+    assert post(mercurial, 'git', sid, action='resolve-file', path='code', text='edit', confirm=True)[0] == 400
+    assert (repo / 'code').read_bytes() == before
+    assert 'U code' in hg(repo, 'resolve', '--list')
     assert hg(repo, 'parents', '-T', '{rev} ').split() == ['2', '1']
-
-
-def test_unshelve_conflict(mercurial, repo):
-    sid = create(mercurial)
-    code = repo / 'code'
-    code.write_text('shelf\n')
-    hg(repo, 'shelve', '-n', 'task')
-    code.write_text('local\n')
-    hg(repo, 'commit', '-m', 'local')
-    shelf, = get(mercurial, 'hg-info', sid, cwd=repo, tab='shelves')[1]['shelves']
-    status, response = post(mercurial, 'git', sid, action='unshelve', confirm=True, **shelf)
-    assert status == 200 and response == {'result': 'conflict', 'unresolved': ['code']}
-    assert read(mercurial, sid, 'conflicts')['unshelving']
-    conflict = read(mercurial, sid, 'conflict', path='code')
-    assert conflict['local'] == 'local\n' and conflict['other'] == 'shelf\n'
-    status, response = post(mercurial, 'git', sid, action='resolve-file', confirm=True, path='code',
-                            key=conflict['key'], text='reviewed\n')
-    assert status == 200, response
-    assert post(mercurial, 'git', sid, action='unshelve-continue', confirm=True)[0] == 200
-    assert not read(mercurial, sid, 'conflicts')['unshelving']
-    assert code.read_text() == 'reviewed\n' and not hg(repo, 'shelve', '-lq')

@@ -470,16 +470,6 @@ def operate(bench: Workbench, root: Path, data: dict) -> dict:
             if before not in nodes:
                 nodes.append(before)
                 session._atomic_write_json(registry(main), records)
-        if action == 'resolve-file':
-            from freehand import conflicts
-            return conflicts.resolve(root, True, data)
-        if action == 'merge-head':
-            base = hgflow.clean(root)['node']
-            node = data.get('commit')
-            require(data.get('confirm') is True and base == data.get('base') and node != base,
-                    'Review the current changeset before integrating.', 409)
-            require(node in hg(root, 'heads', '-T', '{node}\\n').splitlines(), 'Select a current head.', 409)
-            return integrate(root, node, base)
         result = hgflow.operate(root, data)
         if record.get('managed') and action in ('commit', 'branch-close'):
             node = hgflow.current(root)['node']
