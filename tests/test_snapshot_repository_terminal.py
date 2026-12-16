@@ -15,8 +15,10 @@ project = project_fixture
 @pytest.mark.parametrize("action", ["undo", "rewind"])
 def test_terminal_reports_the_protected_repository_without_exiting(project, monkeypatch, action):
     c = nested_turn(project)
+    c.agent.save_meta()  # A completed turn saves the transcript hash before another client resumes it.
     output = io.StringIO()
     app = ui.Interactive(c.dir, c.cwd, console=Console(file=output, width=160, force_terminal=False))
+    assert app.agent.items == c.agent.items
     choices = iter([1] if action == "undo" else [0, 0])
     monkeypatch.setattr(app, "select", lambda *args, **kwargs: next(choices))
     app.save_messages([{**record, "time": app.snaps.entries()[0]["time"]}

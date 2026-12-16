@@ -665,6 +665,8 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .pop.branches-menu input:focus { outline: none; border-color: var(--muted); box-shadow: var(--ring);
                                 background: var(--bg); }
 .pop.branches-menu .branch-list { min-height: 0; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }
+.pop.branches-menu .branch-worktree { display: block; overflow: hidden; text-overflow: ellipsis; }
+.pop.branches-menu .branch-worktree .sub { display: block; padding: 0; overflow: hidden; text-overflow: ellipsis; }
 .pop.branches-menu .empty { color: var(--muted); font-size: 13px; padding: 10px; margin: 0; }
 /* the model chip's panel: a search, the models, the effort */
 .pop.models { width: min(412px, calc(100vw - 16px)); padding: 6px; display: flex; flex-direction: column; gap: 4px; }

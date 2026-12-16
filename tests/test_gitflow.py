@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 import subprocess
+import threading
 
 import pytest
 
-from freehand import gitflow, session
+from freehand import gitflow, hooks, session
+from freehand.snapshots import SnapshotError
 from repl_driver import wait_until
 from test_server import Client
 from test_workbench import create, get, git, post
@@ -178,7 +180,7 @@ def test_one_file_is_put_back_and_the_rest_stay(client):
 
 
 def test_an_unreadable_checkpoint_is_explained_not_dumped(client, monkeypatch):
-    from freehand.snapshots import SnapshotError, Snapshots
+    from freehand.snapshots import Snapshots
     sid = create(client)
     c = client.hub.controller(sid)
     c.snaps.checkpoint("turn")
@@ -211,3 +213,147 @@ def test_push_rejects_leading_dash_branch_name(client):
     assert status == 400 and "Invalid branch name" in data["error"]
     assert not (cwd / "PWNED_BY_GITFLOW_PUSH").exists()
 
+
+def linked(client):
+    cwd = client.hub.cwd
+    repo(cwd)
+    target = cwd.parent / "linked 中文"
+    git(cwd, "worktree", "add", "-b", "feature/native", str(target))
+    return cwd, target, create(client)
+
+
+def switch(client, sid, source, target, branch="feature/native"):
+    return post(client, "switch-worktree", sid, path=str(target), branch=branch, **{"from": str(source)})
+
+
+def test_move_only_one_conversation_between_existing_worktrees(client):
+    cwd, target, sid = linked(client)
+    other = create(client)
+    c = client.hub.controller(sid)
+    c.agent.add_user_context("Keep this conversation")
+    c.mine()
+    before = (c.dir / "transcript.json").read_bytes()
+    events = []
+    c.listeners.append(events.append)
+    (cwd / "a.txt").write_text("uncommitted")
+    info = get(client, "git-summary", sid, pr=0)[1]
+    assert info["worktrees"] == [{"path": str(target), "branch": "feature/native"}]
+    status, data = switch(client, sid, cwd, target)
+    assert status == 200, data
+    assert data["state"]["cwd"] == str(target) and data["state"]["project"] == str(cwd)
+    assert events[-1]["type"] == "worktree" and events[-1]["state"]["cwd"] == str(target)
+    assert session.info(c.dir)["worktree"]["branch"] == "feature/native"
+    assert c.agent.cfg["workdir"] == str(target)
+    assert str(target) in c.agent.tool_bash({"command": "pwd", "timeout_s": 5}, 1)
+    assert c.shell("pwd", share=False)["output"].strip() == str(target)
+    assert post(client, "git", sid, action="branch", branch="wrong-tree", expected_cwd=info["cwd"])[0] == 409
+    status = get(client, "git", sid)[1]
+    assert status["branch"] == "feature/native" and status["cwd"] == str(target)
+    assert get(client, "git", other)[1]["branch"] == "main"
+    assert (cwd / "a.txt").read_text() == "uncommitted"
+    assert (c.dir / "transcript.json").read_bytes() == before
+    assert switch(client, sid, cwd, target)[0] == 409
+    c.closed = True
+    client.hub.controllers.pop(sid)
+    resumed = client.hub.controller(sid)
+    assert resumed.cwd == target and resumed.agent.cfg["workdir"] == str(target)
+    assert resumed.snaps.workdir == target
+    assert post(client, "terminal", sid, action="start")[0] == 200
+    term = next(t for t in client.hub.workbench.terminals.values() if t.owner == sid)
+    assert Path(term.cwd) == target
+    assert switch(client, sid, target, cwd, "main")[0] == 409
+    assert post(client, "terminal", sid, action="close", id=term.id)[0] == 200
+    assert switch(client, sid, target, cwd, "main")[0] == 200
+    assert "worktree" not in session.info(c.dir)
+
+
+def test_switch_refuses_busy_foreign_or_obsolete_worktrees(client, tmp_path):
+    cwd, target, sid = linked(client)
+    c = client.hub.controller(sid)
+    c.busy = True
+    assert switch(client, sid, cwd, target)[0] == 409
+    c.busy = False
+    c.shell_proc = []
+    assert switch(client, sid, cwd, target)[0] == 409
+    c.shell_proc = None
+    c._last_snap = threading.Event()
+    assert switch(client, sid, cwd, target)[0] == 409
+    c._last_snap.set()
+    with c.agent._session_lock():
+        assert switch(client, sid, cwd, target)[0] == 409
+    other = tmp_path / "unrelated"
+    other.mkdir()
+    repo(other)
+    assert switch(client, sid, cwd, other, "main")[0] == 409
+    assert switch(client, sid, cwd, cwd, "main")[0] == 409
+    git(target, "switch", "-c", "renamed")
+    assert switch(client, sid, cwd, target)[0] == 409
+    target.rename(tmp_path / "moved")
+    assert switch(client, sid, cwd, target, "renamed")[0] == 409
+    target.mkdir()
+    repo(target)
+    assert switch(client, sid, cwd, target, "renamed")[0] == 409
+    assert c.cwd == cwd and c.agent.cfg["workdir"] == str(cwd)
+
+
+def test_switch_to_detached_worktree_rebinds_hooks_without_restarting(client, monkeypatch):
+    cwd, target, sid = linked(client)
+    c = client.hub.controller(sid)
+    git(target, "switch", "--detach")
+    assert get(client, "git-summary", sid, pr=0)[1]["worktrees"] == [{"path": str(target), "branch": ""}]
+    events = []
+
+    def record(event, payload, cwd, *, blocking):
+        events.append((event, payload["cwd"], cwd))
+
+    monkeypatch.setattr(hooks, "run_event", record)
+    assert switch(client, sid, cwd, target, "")[0] == 200
+    assert str(target) in c.agent.tool_bash({"command": "pwd", "timeout_s": 5}, 1)
+    assert events == [(event, str(target), target) for event in ("pre_bash", "post_bash")]
+    assert switch(client, sid, target, cwd, "main")[0] == 200
+
+
+def test_switch_keeps_undo_scoped_to_each_worktree(client):
+    cwd, target, sid = linked(client)
+    c = client.hub.controller(sid)
+    first = c.snaps.checkpoint("main change")
+    (cwd / "a.txt").write_text("main changed")
+    c.report_changes(first)
+    # Existing installations have untagged checkpoints.
+    entries = c.snaps.entries()
+    entries[0].pop("workdir", None)
+    session._atomic_write_json(c.snaps.index, entries)
+    assert switch(client, sid, cwd, target)[0] == 200
+    undo = f"/api/sessions/{sid}/undo"
+    assert client.request(undo, {})[0] == 409
+    with pytest.raises(SnapshotError, match="another worktree"):
+        c.snaps.restore_to(first, force=True)
+    second = c.snaps.checkpoint("linked change")
+    (target / "a.txt").write_text("linked changed")
+    c.report_changes(second)
+    assert client.request(undo, {"expected_cwd": str(cwd)})[0] == 409  # confirmed in another tab before the switch
+    assert (target / "a.txt").read_text() == "linked changed"
+    assert switch(client, sid, target, cwd, "main")[0] == 200
+    assert client.request(undo, {})[0] == 200
+    assert (cwd / "a.txt").read_text() == "one\n" and (target / "a.txt").read_text() == "linked changed"
+    assert switch(client, sid, cwd, target)[0] == 200
+    assert client.request(undo, {})[0] == 200
+    assert (target / "a.txt").read_text() == "one\n"
+
+
+def test_switch_rolls_back_configuration_if_metadata_write_fails(client, monkeypatch):
+    cwd, target, sid = linked(client)
+    c = client.hub.controller(sid)
+    write = session._atomic_write_json
+
+    def fail_metadata(path, data):
+        if path.name == "session.json":
+            raise OSError("Cannot write metadata")
+        write(path, data)
+
+    monkeypatch.setattr(session, "_atomic_write_json", fail_metadata)
+    assert switch(client, sid, cwd, target)[0] == 409
+    assert c.cwd == c.snaps.workdir == cwd
+    assert c.agent.cfg["workdir"] == session.info(c.dir)["cwd"] == str(cwd)
+    c.agent.load_config()
+    assert c.agent.cfg["workdir"] == str(cwd)

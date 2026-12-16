@@ -2080,6 +2080,7 @@ function showEvent(ev) {
       }
       break;
     }
+    case "worktree":
     case "flags":                                     // pinned or archived in another tab
       setState(ev.state);
       break;
@@ -2864,7 +2865,18 @@ function setStopping(on) {
   drawStopping();
 }
 function setState(state) {
+  const moved = state && view.state?.id === state.id && view.state?.cwd && view.state.cwd !== state.cwd;
   view.state = state;
+  if (moved) {
+    // The same session stays open, including the draft and event stream, but folder-bound views are stale.
+    const panel = view.drawer === "workbench" ? window.freehandWorkbench?.selected() : view.drawer;
+    if (view.drawer) closeDrawer();
+    if (["git", "files", "changes"].includes(panel)) window.freehandPanels?.openPanel(panel);
+    setChanges(null);
+    refreshChanged();
+    loadCommands();
+    loadOverview().catch(() => {});
+  }
   if (syncModels() && state) prefetchModels();
   syncWaiting(state);
   queueMicrotask(() => dispatchEvent(new Event("freehand-state")));   // workspace tools follow the current session
@@ -5317,11 +5329,12 @@ const showChanges = guard(async (commit, to, background = false) => {
   drawChanges(same);
 });
 async function revertFiles(paths) {
+  const id = view.session, expected_cwd = view.state.cwd;
   const sure = await confirmDialog(`Revert ${paths.length === 1 ? paths[0] : plural(paths.length, "file")}?`,
     `Back as ${paths.length === 1 ? "it was" : "they were"} ${since(diffData?.data?.label)}. The other files keep `
     + "their changes; the model is told with your next message.", "Revert", { danger: true });
-  if (!sure) return;
-  const done = await api(at("revert-files"), { paths });
+  if (!sure || view.session !== id) return;
+  const done = await api(at("revert-files"), { paths, expected_cwd });
   toast(done.files.length ? `Reverted ${plural(done.files.length, "file")}` : "Nothing to revert");
   showChanges(null, null, true);
 }
@@ -5444,6 +5457,7 @@ function drawChanges(preserve = true) {
 const undo = guard(async () => {
   if (!view.session || !view.state) { toast("no session yet"); return; }
   if (view.state.busy) { toast("this waits until the model is done"); return; }
+  const id = view.session, expected_cwd = view.state.cwd;
   const data = await api(at("changes"));
   if (data.off) { notice(data.off); return; }
   if (!data.files.length) { toast("no file has changed since your last message"); return; }
@@ -5454,8 +5468,8 @@ const undo = guard(async () => {
   const about = `The files go back to how they were before “${data.label}”. `
     + "The model is told with your next message.";
   const sure = await confirmDialog("Undo these changes?", about, "Yes, restore these files", { extra: listing });
-  if (!sure) return;
-  const done = await api(at("undo"), {});
+  if (!sure || view.session !== id) return;
+  const done = await api(at("undo"), { expected_cwd });
   setState(done.state);
   toast(`${plural(done.files.length, "file")} restored`);
   await refreshChanged();
@@ -5641,7 +5655,9 @@ const rewind = guard(async (n, text) => {
   notice("");
   const choice = await confirmRewind(id, n);
   if (!choice || !current()) return;
-  const done = await api(`/api/sessions/${id}/rewind`, { n, what: choice.what, force: choice.force, page: "recent" });
+  const done = await api(`/api/sessions/${id}/rewind`, {
+    n, what: choice.what, force: choice.force, page: "recent", expected_cwd: latest.state.cwd,
+  });
   if (!current()) return;
   if (done.conversation) drawHistory(done.history, false, done);
   setState(done.state);
@@ -5652,16 +5668,16 @@ const rewind = guard(async (n, text) => {
   const overwritten = done.overwritten || [];
   toast(overwritten.length ? `rewound; your changes to ${plural(overwritten.length, "file")} were replaced`
     : done.conversation ? "rewound" : `${plural(done.files, "file")} restored`,
-  overwritten.length ? ["Put them back", putBack(id)] : null);
+  overwritten.length ? ["Put them back", putBack(id, latest.state.cwd)] : null);
   refreshChanged();
   loadOverview().catch(() => {});
 }, true);
 
 // What a forced rewind replaced, back as the person had it.
-function putBack(id) {
+function putBack(id, expected_cwd) {
   return async () => {
     try {
-      const done = await api(`/api/sessions/${id}/put-back`, {});
+      const done = await api(`/api/sessions/${id}/put-back`, { expected_cwd });
       if (view.session === id) setState(done.state);
       toast(`${plural(done.files.length, "file")} put back`);
       refreshChanged();

@@ -1141,6 +1141,16 @@ class Handler(BaseHTTPRequestHandler):
             self.json(unexpected(exc), 500)
 
     def post(self, parts: list[str], data: dict[str, Any]) -> dict[str, Any]:
+        if (len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] in
+                ("undo", "revert-files", "put-back", "rewind", "branch", "config", "title", "flag")):
+            c = self.hub.controller(parts[2])
+            with c.folder_lock:
+                if "expected_cwd" in data and data["expected_cwd"] != str(c.cwd):
+                    raise ApiError(409, "The working folder changed. Review the files again before restoring.")
+                return self._post(parts, data)
+        return self._post(parts, data)
+
+    def _post(self, parts: list[str], data: dict[str, Any]) -> dict[str, Any]:
         hub = self.hub
         if parts == ["api", "model-icons"]:          # the brand icons of model names, asked for in one batch
             asked = data.get("models") if isinstance(data.get("models"), list) else []

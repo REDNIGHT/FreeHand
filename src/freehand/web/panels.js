@@ -10,7 +10,8 @@
   // ---- where the controls act: the open conversation, else the project chosen on the new-session page ----------
   const place = () => (view.session ? { session: view.session }
     : view.cwd ? { folder: view.cwd } : null);
-  const placeKey = () => (view.session ? `s:${view.session}` : view.cwd ? `f:${view.cwd}` : "");
+  const placeKey = () => view.session ? `s:${view.session}:${view.state?.cwd || ""}`
+    : view.cwd ? `f:${view.cwd}` : "";
   const get = (name, data = {}) => {
     const where = place();
     if (!where) return Promise.reject(new Error(tr("Choose a project first.", "请先选择项目。")));
@@ -134,12 +135,12 @@
     try {
       const [s, sc] = await Promise.all([get("git-summary", pr ? {} : { pr: "0" }),
         scriptsFor === key ? Promise.resolve({ items: scripts }) : get("scripts")]);
-      if (id !== summaryReq) return;
+      if (id !== summaryReq || key !== placeKey()) return;
       summary = s; summaryFor = key;
       // A background refresh must not replace scripts just saved through the workspace menu.
       if (revision === scriptsRevision) { scripts = sc.items || []; scriptsFor = key; }
     } catch {
-      if (id !== summaryReq) return;
+      if (id !== summaryReq || key !== placeKey()) return;
       summary = null;
     }
     drawAll();
@@ -157,6 +158,8 @@
     return askText(tr("Commit message", "提交说明"), describe(summary?.quick?.action) || "", title,
       { action: tr("Continue", "继续") });
   }
+  // A confirmation can outlive a worktree switch in another tab.
+  const postGit = (s, data) => post("git", { expected_cwd: s.cwd, ...data });
   async function runGit(action) {
     const s = summary;
     if (!s?.repo) return;
@@ -165,13 +168,13 @@
     let result = null;
     if (action === "commit") {
       const message = await commitMessage(); if (!message) return;
-      result = await post("git", { action: "commit-all", message });
+      result = await postGit(s, { action: "commit-all", message });
       toast(tr("Committed", "已提交"));
     } else if (action === "commit-push") {
       const message = await commitMessage(); if (!message) return;
       if (!await sure(tr("Commit and push?", "提交并推送？"), tr(`All changes are committed on ${s.branch} and `
         + `pushed to ${to}.`, `全部改动将提交到 ${s.branch} 并推送到 ${to}。`), tr("Commit & push", "提交并推送"))) return;
-      result = await post("git", { action: "commit-push", message, confirm: true });
+      result = await postGit(s, { action: "commit-push", message, confirm: true });
       toast(tr("Committed and pushed", "已提交并推送"));
     } else if (action === "commit-push-pr" || action === "push-pr" || action === "pr") {
       const message = action === "commit-push-pr" ? await commitMessage() : "";
@@ -181,19 +184,19 @@
       if (!await sure(tr("Open a pull request?", "发起 PR？"), tr(`${s.branch} is pushed to ${s.remote} and a pull `
         + `request into ${s.default} is opened ${how}.`, `${s.branch} 将推送到 ${s.remote}，并${how}向 ${s.default} `
         + "发起 PR。"), tr("Continue", "继续"))) return;
-      result = await post("git", { action: "create-pr", message, confirm: true });
+      result = await postGit(s, { action: "create-pr", message, confirm: true });
       if (result.url) openUrl(result.url);
       toast(result.created ? tr("Pull request opened", "PR 已创建") : tr("Opened the pull request page",
         "已打开 PR 页面"));
     } else if (action === "push") {
       if (!await sure(tr("Push?", "推送？"), tr(`${s.ahead} commits on ${s.branch} go to ${to}.`,
         `${s.branch} 上的 ${s.ahead} 个提交将推送到 ${to}。`), tr("Push", "推送"))) return;
-      result = await post("git", { action: "push-auto", confirm: true });
+      result = await postGit(s, { action: "push-auto", confirm: true });
       toast(tr("Pushed", "已推送"));
     } else if (action === "pull") {
       if (!await sure(tr("Pull?", "拉取？"), tr(`Fast-forward ${s.branch} to ${to}.`, `将 ${s.branch} 快进到 ${to}。`),
         tr("Pull", "拉取"))) return;
-      result = await post("git", { action: "pull", confirm: true });
+      result = await postGit(s, { action: "pull", confirm: true });
       toast(tr("Pulled", "已拉取"));
     } else if (action === "view-pr") {
       openUrl(s.pr?.url);
@@ -202,7 +205,7 @@
       if (!await sure(tr("Merge into the main folder?", "合并回主目录？"), tr(`The commits of ${s.branch} are merged `
         + `into the branch checked out in ${short(main)}. A merge that conflicts is undone.`, `${s.branch} 的提交将合并到 `
         + `${short(main)} 当前检出的分支。若有冲突，将撤销合并。`), tr("Merge", "合并"))) return;
-      result = await post("git", { action: "merge-back", confirm: true });
+      result = await postGit(s, { action: "merge-back", confirm: true });
       toast(tr(`Merged into ${result.into}`, `已合并到 ${result.into}`));
     }
     await refresh();
@@ -310,12 +313,27 @@
     view.nextWorktree = { branch: branch.trim(), base };
     drawBranch();
   }
-  function branchMenu(before, branches, select, after = []) {
+  async function switchWorktree(tree, from) {
+    const sid = view.session;
+    if (atWork(view.state)) {
+      toast(tr("Wait for this turn to finish before switching worktrees.", "请等待本轮任务结束后再切换工作树。"));
+      return;
+    }
+    const title = tr("Switch worktree?", "切换工作树？");
+    const detail = tr(`Continue this conversation in ${tree.path}? Files stay in place. Undo applies only to the `
+      + "selected worktree. Close this conversation’s terminals first.",
+      `在 ${tree.path} 继续当前会话？文件不会移动，撤销只影响所选工作树。请先关闭当前会话的终端。`);
+    if (!await confirmDialog(title, detail, tr("Switch worktree", "切换工作树")) || view.session !== sid) return;
+    const { state } = await post("switch-worktree", { from, path: tree.path, branch: tree.branch });
+    if (view.session === sid && view.state?.cwd === from) setState(state);
+  }
+  function branchMenu(before, branches, select, after = [], trees = []) {
     if (toggleMenuClosed(branchChip)) return;
     closeMenus();
     view.menuFrom = branchChip;
     branchChip.setAttribute("aria-expanded", "true");
     const switching = Boolean(view.session);
+    const from = summary.cwd;
     const pop = el("div", "pop branches-menu");
     pop.setAttribute("role", "dialog");
     pop.setAttribute("aria-label", tr("Choose a branch", "选择分支"));
@@ -344,6 +362,16 @@
     const draw = () => {
       const q = search.value.trim().toLowerCase();
       list.replaceChildren();
+      for (const tree of trees) {
+        const name = tree.branch || tr("Detached HEAD", "游离 HEAD");
+        if (!`${name} ${tree.path}`.toLowerCase().includes(q)) continue;
+        const b = button("branch-worktree", tree.path, tr(`Switch worktree · ${name}`, `切换工作树 · ${name}`));
+        b.append(el("span", "sub", short(tree.path)));
+        b.tabIndex = -1;
+        b.setAttribute("role", "menuitem");
+        b.addEventListener("click", () => { closeMenus(); guard(switchWorktree)(tree, from); });
+        list.append(b);
+      }
       for (const name of branches.filter((b) => b.toLowerCase().includes(q))) {
         const b = button("", "", switching ? tr(`Switch to ${name}`, `切换到 ${name}`) : name);
         b.title = name;
@@ -394,8 +422,10 @@
   }
   branchChip.addEventListener("click", () => {
     const s = summary;
-    if (!s?.repo) return;
-    const others = (s.branches || []).filter((b) => b !== s.branch);
+    if (!s?.repo || summaryFor !== placeKey()) return;
+    const trees = view.session ? s.worktrees || [] : [];
+    const occupied = new Set(trees.map((t) => t.branch));
+    const others = (s.branches || []).filter((b) => b !== s.branch && !occupied.has(b));
     if (!view.session) {
       branchMenu([
         tr("Where the conversation works", "会话工作位置"),
@@ -410,7 +440,7 @@
     branchMenu([
       `${tr("On", "当前")} ${s.branch || "HEAD"}${s.changes ? ` · ${s.changes} ${tr("changed", "个改动")}` : ""}`,
     ], others, guard(async (branch) => {
-      await post("git", { action: "switch", branch });
+      await postGit(s, { action: "switch", branch });
       toast(tr(`On ${branch}`, `已切换到 ${branch}`));
       await refresh();
     }), [
@@ -419,11 +449,11 @@
         const name = await askText(tr("New branch", "新建分支"), tr(`From ${s.branch || "HEAD"}; your changes come along.`,
           `基于 ${s.branch || "HEAD"}；未提交的改动会一起带过去。`), suggestBranch(), { action: tr("Create", "创建") });
         if (!name) return;
-        await post("git", { action: "branch", branch: name.trim() }); await refresh();
+        await postGit(s, { action: "branch", branch: name.trim() }); await refresh();
       })()],
       "-",
       [tr("Open the Git panel", "打开 Git 面板"), () => openPanel("git")],
-    ]);
+    ], trees);
   });
   // what a new conversation is created with: its worktree, then the person's setup scripts in it
   window.freehandNewSession = () => (view.nextWorktree && view.cwd ? { worktree: view.nextWorktree } : {});
