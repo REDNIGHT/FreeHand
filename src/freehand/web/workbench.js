@@ -1034,12 +1034,20 @@
         : data.upstream ? tr("Up to date", "已同步") : tr("No upstream", "未设置上游");
       summary.append(el("span", "git-sync", sync));
       summary.title = [data.root, data.upstream || tr("No upstream", "未设置上游")].join("\n");
+      const review = (name) => {
+        tabs.querySelector(".on")?.classList.remove("on");
+        return reviewPane(content, sid, data, op, name);
+      };
       const more = iconButton("more", tr("Git actions", "Git 操作"), () => popMenu(more, [
         ...["fetch", "pull", "push"].map((action) => [tr(cap(action)), () => guard(remote)(action)]),
         [tr("Open in editor", "在编辑器中打开"), () => guard(() => editor(".", 1, sid))()],
         "-",
         [tr("Stash (including untracked)", "贮藏（含未跟踪文件）"), () => guard(op)("stash")],
         [tr("Pop stash", "恢复最近的贮藏"), () => guard(op)("stash-pop")],
+        "-",
+        [tr("Graph", "提交图"), () => guard(review)("Graph")],
+        [tr("Overview", "概览"), () => guard(review)("Overview")],
+        [tr("Stashes", "贮藏"), () => guard(review)("Stashes")],
       ]), "git-options");
       more.setAttribute("aria-haspopup", "menu");
       const heading = row(summary, more);
@@ -1112,9 +1120,7 @@
             }));
           if (data.files.some((f) => `${f.index}${f.worktree}`.includes("U")
             || ["AA", "DD"].includes(`${f.index}${f.worktree}`))) {
-            content.prepend(button(tr("Review conflicts…", "审阅冲突…"), () => {
-              tabs.querySelector("[data-name=Conflicts]").click();
-            }));
+            content.prepend(button(tr("Review conflicts…", "审阅冲突…"), () => review("Conflicts")));
           }
           if (data.files.length) show(data.files[0], false).catch(() => {});
         },
@@ -1186,10 +1192,8 @@
           }));
         },
       };
-      const labels = { ...reviewTabs(), Stashes: tr("Stashes", "贮藏") };
-      for (const name of Object.keys(labels)) views[name] = () => reviewPane(content, sid, data, op, name);
       for (const [name, draw] of Object.entries(views)) {
-        const tab = button(labels[name] || name, () => {
+        const tab = button(name, () => {
           tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.name === name));
           return draw();
         });
