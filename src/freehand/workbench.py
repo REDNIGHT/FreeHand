@@ -747,9 +747,6 @@ class Workbench:
             if operation == "resolve-file":
                 from freehand import conflicts
                 return conflicts.resolve(root, False, data)
-            if operation in ("stash-create", "stash-apply", "stash-restore", "stash-drop"):
-                from freehand import review
-                return review.stash(root, data, operation)
             if operation in ("stage", "unstage", "discard"):
                 require(paths, "Select at least one file.")
                 if operation == "stage":

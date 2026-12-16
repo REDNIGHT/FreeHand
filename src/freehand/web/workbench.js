@@ -548,36 +548,12 @@
     const read = (view, args = {}) => request("vcs-review", { view, cwd: data.cwd, ...args }, sid);
     const show = async () => {
       if (name === "Conflicts") return conflictPane(pane, read, op, data.vcs === "hg");
-      if (name === "Stashes") {
-        pane.append(button(tr("New stash…", "新建贮藏…"), async () => {
-          const message = await askText(tr("Stash including untracked files", "贮藏改动（包括未跟踪文件）"),
-            tr("Stash description", "贮藏说明"));
-          if (message) await op("stash-create", { message });
-        }));
-        const { stashes } = await read("stashes");
-        if (!stashes.length) pane.append(text(tr("No stashes", "尚无贮藏")));
-        for (const stash of stashes) {
-          const args = { name: stash.name, node: stash.node };
-          const preview = el("div", "git-patch diff");
-          const action = (title, key) => button(title, async () => {
-            if (await danger(title, `${stash.name} · ${stash.title}`, title)) {
-              await op(key, { ...args, confirm: true });
-            }
-          });
-          pane.append(card(stash.name, stash.title), row(button(tr("Preview", "预览"), async () => {
-            const { patch } = await read("stash-show", args);
-            preview.innerHTML = diffHtml(patch);
-          }), action(tr("Apply", "应用"), "stash-apply"), action(tr("Pop", "恢复"), "stash-restore"),
-          action(tr("Drop", "删除"), "stash-drop")), preview);
-        }
-        return;
-      }
       if (name === "Overview") {
         pane.append(text(tr("Compared with this working folder’s revision", "与当前工作目录的版本比较")));
         const { rows } = await read("overview");
         for (const w of rows) {
           if (w.error) { pane.append(card(w.path, w.error)); continue; }
-          const folder = data.vcs === "hg" ? hgWorktreeName(w.path) : "";
+          const folder = hgWorktreeName(w.path);
           if (w.unregistered) {
             pane.append(card(folder, w.path));
             continue;
@@ -599,13 +575,12 @@
       })), patch);
       const { graph, heads } = await read("history");
       pane.append(el("pre", "vcs-graph", graph));
-      if (heads.length) pane.append(heading(data.vcs === "hg" ? tr("Heads", "分支头")
-        : tr("Unmerged branches", "未合并分支")));
+      if (heads.length) pane.append(heading(tr("Heads", "分支头")));
       for (const h of heads) {
         const label = h.name + " · " + h.node.slice(0, 12);
         const actions = row(button(tr("Base", "起点"), () => { base.value = h.node; }),
           button(tr("Target", "终点"), () => { target.value = h.node; }));
-        if (data.vcs === "hg" && h.node !== data.node) {
+        if (h.node !== data.node) {
           actions.append(button(tr("Integrate…", "集成…"), async () => {
             if (await confirmDialog(tr("Integrate this head?", "集成此分支头？"),
               `${h.node} → ${data.node}\n` + tr("Fast-forward or merge for review. No automatic commit.",
@@ -1100,20 +1075,12 @@
         : data.upstream ? tr("Up to date", "已同步") : tr("No upstream", "未设置上游");
       summary.append(el("span", "git-sync", sync));
       summary.title = [data.root, data.upstream || tr("No upstream", "未设置上游")].join("\n");
-      const review = (name) => {
-        tabs.querySelector(".on")?.classList.remove("on");
-        return reviewPane(content, sid, data, op, name);
-      };
       const more = iconButton("more", tr("Git actions", "Git 操作"), () => popMenu(more, [
         ...["fetch", "pull", "push"].map((action) => [tr(cap(action)), () => guard(remote)(action)]),
         [tr("Open in editor", "在编辑器中打开"), () => guard(() => editor(".", 1, sid))()],
         "-",
         [tr("Stash (including untracked)", "贮藏（含未跟踪文件）"), () => guard(op)("stash")],
         [tr("Pop stash", "恢复最近的贮藏"), () => guard(op)("stash-pop")],
-        "-",
-        [tr("Graph", "提交图"), () => guard(review)("Graph")],
-        [tr("Overview", "概览"), () => guard(review)("Overview")],
-        [tr("Stashes", "贮藏"), () => guard(review)("Stashes")],
       ]), "git-options");
       more.setAttribute("aria-haspopup", "menu");
       const heading = row(summary, more);
@@ -1186,7 +1153,10 @@
             }));
           if (data.files.some((f) => `${f.index}${f.worktree}`.includes("U")
             || ["AA", "DD"].includes(`${f.index}${f.worktree}`))) {
-            content.prepend(button(tr("Review conflicts…", "审阅冲突…"), () => review("Conflicts")));
+            content.prepend(button(tr("Review conflicts…", "审阅冲突…"), () => {
+              tabs.querySelector(".on")?.classList.remove("on");
+              return reviewPane(content, sid, data, op, "Conflicts");
+            }));
           }
           if (data.files.length) show(data.files[0], false).catch(() => {});
         },

@@ -15,38 +15,20 @@ def read(client, sid, view, **kwargs):
     return data
 
 
-def test_git_history_and_stash(client, tmp_path):
+def test_git_review_only_exposes_conflicts(client):
     root = client.hub.cwd
     init_git(root)
     sid = create(client)
-    other = tmp_path / 'topic'
-    git(root, 'worktree', 'add', '-b', 'topic', str(other))
-    (other / 'a.txt').write_text('second\n')
-    git(other, 'commit', '-am', 'side commit')
-    base, tip = [git(p, 'rev-parse', 'HEAD').strip() for p in (root, other)]
-    data = read(client, sid, 'history')
-    assert 'side commit' in data['graph'] and data['heads'] == [{'name': 'topic', 'node': tip}]
-    assert '+second' in read(client, sid, 'compare', base=base, target=tip)['patch']
-    assert get(client, 'vcs-review', sid, cwd=root, view='compare', base='HEAD', target=tip)[0] == 400
-    assert get(client, 'vcs-review', sid, cwd=other, view='overview')[0] == 409
-    rows = read(client, sid, 'overview')['rows']
-    assert not rows[0]['pending'] and rows[1]['ahead'] == 1
-    for name in ('one', 'two'):
-        (root / 'extra').write_text(name)
-        assert post(client, 'git', sid, action='stash-create', message=name)[0] == 200
-    last, first = read(client, sid, 'stashes')['stashes']
-    assert '+one' in read(client, sid, 'stash-show', **first)['patch']
-    assert post(client, 'git', sid, action='stash-drop', **first)[0] == 400
-    status, response = post(client, 'git', sid, action='stash-apply', confirm=True, **first)
-    assert status == 200, response
-    assert (root / 'extra').read_text() == 'one'
-    assert post(client, 'git', sid, action='stash-restore', confirm=True, **last)[0] == 409
-    (root / 'extra').unlink()
-    assert post(client, 'git', sid, action='stash-drop', confirm=True, **last)[0] == 200
-    assert post(client, 'git', sid, action='stash-drop', confirm=True, **last)[0] == 409
-    first, = read(client, sid, 'stashes')['stashes']
-    assert post(client, 'git', sid, action='stash-restore', confirm=True, **first)[0] == 200
-    assert (root / 'extra').read_text() == 'one'
+    node = git(root, 'rev-parse', 'HEAD').strip()
+    for view in ('history', 'compare', 'overview', 'stashes', 'stash-show'):
+        assert get(client, 'vcs-review', sid, cwd=root, view=view, base=node, target=node)[0] == 400
+    (root / 'extra').write_text('untracked')
+    assert post(client, 'git', sid, action='stash')[0] == 200
+    assert not (root / 'extra').exists()
+    for action in ('stash-create', 'stash-apply', 'stash-restore', 'stash-drop'):
+        assert post(client, 'git', sid, action=action, message='unused', confirm=True)[0] == 400
+    assert post(client, 'git', sid, action='stash-pop')[0] == 200
+    assert (root / 'extra').read_text() == 'untracked'
 
 
 def test_hg_history_and_integration(mercurial, repo):

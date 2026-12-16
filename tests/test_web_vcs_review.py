@@ -1,4 +1,4 @@
-"""Git keeps its five original tabs while review tools remain accessible."""
+"""Git keeps its original tabs, actions and conflict review."""
 from test_gitflow import client as git_client, repo as init_git
 from test_web_e2e import chrome_page as page_fixture
 from test_web_workbench import start
@@ -13,7 +13,7 @@ def open_review(page, label):
     page.eval(f"[...document.querySelectorAll('.pop button')].find(b => b.textContent === '{label}').click()")
 
 
-def test_git_tabs_and_review_actions(client, chrome_page):
+def test_git_tabs_and_original_actions(client, chrome_page):
     root = client.hub.cwd
     init_git(root)
     (root / 'a.txt').write_text('second\n')
@@ -27,19 +27,9 @@ def test_git_tabs_and_review_actions(client, chrome_page):
         'Changes', 'History', 'Branches', 'Remotes', 'Worktrees']
     page.eval("document.querySelector('.wb-tabs [data-name=History]').click()")
     assert 'saved' in page.eval("document.querySelector('.git-content').textContent")
-    open_review(page, 'Graph')
-    page.wait_for("document.querySelector('.vcs-graph')?.textContent.includes('initial')")
-    for index, ref in enumerate(('HEAD~', 'HEAD')):
-        node = git(root, 'rev-parse', ref).strip()
-        page.eval(f"document.querySelectorAll('.vcs-pane input')[{index}].value = '{node}'")
-    page.eval("document.querySelector('.vcs-pane button').click()")
-    page.wait_for("document.querySelector('.git-patch').textContent.includes('second')")
-    open_review(page, 'Overview')
-    page.wait_for("document.querySelector('.vcs-pane').textContent.includes('Integrated')")
-    open_review(page, 'Stashes')
-    page.wait_for("document.querySelector('.vcs-pane').textContent.includes('saved')")
-    page.eval("[...document.querySelectorAll('.vcs-pane button')].find(b=>b.textContent==='Preview').click()")
-    page.wait_for("document.querySelector('.git-patch').textContent.includes('stashed')")
+    page.eval("document.querySelector('.git-options').click()")
+    assert page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)") == [
+        'Fetch', 'Pull', 'Push', 'Open in editor', 'Stash (including untracked)', 'Pop stash']
     assert not page.exceptions
 
 
