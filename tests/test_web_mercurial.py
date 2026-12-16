@@ -117,7 +117,7 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
     assert page.eval("""[...document.querySelectorAll('.hg-worktree')].map(r =>
         [...r.querySelectorAll('.btn')].map(b => b.textContent))""") == [
-            ['Current', 'Open project'], ['Switch', 'Open project']]
+            ['Current', 'Open project'], ['Switch', 'Open project', 'Remove…']]
     assert page.eval("""[...document.querySelectorAll('.hg-worktree')].every(r => {
         const mid = e => e.offsetTop + e.offsetHeight / 2;
         return r.scrollWidth <= r.clientWidth && [...r.children].every(e => Math.abs(mid(e)-mid(r.firstChild)) < 2);
@@ -161,7 +161,7 @@ def test_native_shares_in_worktree_list_and_overview(client, repo, tmp_path, chr
     page.wait_for(rows + '.length === 3', timeout=30)
     assert page.eval(rows + '.map(r => r.querySelector(".what span").textContent)') == list(map(str, (repo, a, b)))
     assert page.eval(rows + '.map(r => [...r.querySelectorAll(".btn")].map(b => b.textContent))') == [
-        ['Current', 'Open project'], ['Switch', 'Open project'], ['Switch', 'Open project']]
+        ['Current', 'Open project'], ['Switch', 'Open project', 'Remove…'], ['Switch', 'Open project', 'Remove…']]
     page.eval(rows + '[1].querySelector("button").click()')
     page.wait_for('dialog.open')
     assert str(a) in page.eval('dialog.textContent')
@@ -266,9 +266,9 @@ def test_remove_discovered_share_from_list(client, repo, tmp_path, chrome_page):
     count = "document.querySelectorAll('.hg-worktree').length"
     page.eval(scan)
     page.wait_for(count + ' === 2', timeout=30)
-    page.eval("document.querySelector('.hg-worktree + .hg-worktree [aria-haspopup=menu]').click()")
-    page.eval("[...document.querySelectorAll('.pop button')]"
-              ".find(b=>b.textContent.includes('Remove from list')).click()")
+    assert not page.eval("!!document.querySelector('.hg-worktree [aria-haspopup=menu]')")
+    assert page.eval("document.querySelector('.hg-open + .hg-remove').innerText") == 'Remove…'
+    page.eval("document.querySelector('.hg-open + .hg-remove').click()")
     page.wait_for('dialog.open')
     assert str(target) in page.eval('dialog.textContent') and 'Keep all files' in page.eval('dialog.textContent')
     page.eval("dialog.querySelector('.ink').click()")

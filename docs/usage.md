@@ -225,7 +225,7 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   Only this button searches neighbouring folders and one level inside nearby groups for copies of the same store.
   Independent clones are not Shares. Matching paths are remembered and checked again when the list opens.
   Use **Switch** without registering the Share. Finding a folder does not trust it or let Freehand remove it.
-  From the main folder, choose **⋯ → Remove from list** to forget a discovered path without deleting any files.
+  In the main folder, click **Remove…** beside **Open project** to forget a path without deleting any files.
   **Find Shares** can add it again.
 - **Going back.** Hover one of your messages: "back to here" rewinds the conversation, the files, or both, and
   puts the message back in the input with its images (the terminal's Esc Esc), to change and send again.
