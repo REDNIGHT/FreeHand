@@ -70,6 +70,17 @@ def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
     page.eval("document.querySelector('#branch-list button[title=first]').click()")
     page.wait_for("document.querySelector('.chip.branch')?.textContent.trim() === 'first'")
     assert page.eval('view.session') == sid and page.eval('view.state.cwd') == str(repo)
+    page.eval("freehandWorkbench.open('git')")
+    page.eval("document.querySelector('[data-name=Branches]').click()")
+    page.wait_for("document.querySelector('.vcs-pane')?.textContent.includes('default')", timeout=30)
+    assert page.eval("""(() => {
+        const pane = document.querySelector('.vcs-pane');
+        const cards = pane.querySelectorAll('.card');
+        const actions = pane.lastElementChild;
+        return !pane.querySelector('.section-head button') && cards.length === 3 &&
+            actions.getBoundingClientRect().top >= cards[2].getBoundingClientRect().bottom &&
+            [...actions.querySelectorAll('button')].map(b => b.textContent);
+    })()""") == ['New branch…', 'New bookmark…']
     assert not page.exceptions
 
 
@@ -77,7 +88,8 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     import json
     from test_hgshares import share
     sid = create(client)
-    folder = share(client, branch='review').cwd
+    bookmark = 'review-' + 'longname' * 5
+    folder = share(client, branch=bookmark).cwd
     page = chrome_page
     start(page, client, sid)
     page.eval("freehandWorkbench.open('git')")
@@ -90,8 +102,12 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     assert page.eval("document.querySelector('.hg-location').title") == str(repo)
     assert not page.eval("document.querySelector('.pop').textContent.includes('Share')")
     page.eval("document.querySelector('.chip.branch').click()")
+    page.eval("document.querySelector('.workbench').style.width = '300px'")
+    assert page.eval("""(() => {
+        const tabs = document.querySelector('.wb-tabs');
+        return tabs.scrollWidth <= tabs.clientWidth;
+    })()""")
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
-    page.eval("document.querySelector('.git-content').style.width = '300px'")
     assert page.eval("""[...document.querySelectorAll('.hg-worktree')].map(r =>
         [...r.querySelectorAll('.btn')].map(b => b.textContent))""") == [
             ['Current', 'Open project'], ['Switch', 'Open project']]
@@ -99,13 +115,50 @@ def test_manage_and_switch_share(client, repo, chrome_page):
         const mid = e => e.offsetTop + e.offsetHeight / 2;
         return r.scrollWidth <= r.clientWidth && [...r.children].every(e => Math.abs(mid(e)-mid(r.firstChild)) < 2);
     })""")
+    assert page.eval("document.querySelector('.hg-worktree + .hg-worktree .what span').innerText") == str(folder)
+    for width in (300, 420, 520):
+        page.eval(f"document.querySelector('.workbench').style.width = '{width}px'")
+        assert page.eval("document.querySelector('.hg-open .i').getBoundingClientRect().width > 0") == (width == 300)
+        assert page.eval("document.querySelector('.hg-open span').offsetWidth > 0") == (width > 300)
+        assert page.eval("""[...document.querySelectorAll('.hg-worktree .what > *')].every(e =>
+            e.clientWidth > 0 && e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight)""")
     page.eval("document.querySelector('.hg-worktree + .hg-worktree .btn').click()")
     page.wait_for('dialog.open')
     assert str(folder) in page.eval('dialog.textContent')
     page.eval("dialog.querySelector('.ink').click()")
     page.wait_for(f'view.state.cwd === {json.dumps(str(folder))}', timeout=30)
     page.wait_for("document.querySelector('.hg-worktree + .hg-worktree .btn')?.disabled", timeout=30)
-    page.wait_for("document.querySelector('.chip.branch').textContent.includes('review · worktree')")
+    page.wait_for(f"document.querySelector('.chip.branch').textContent.includes('{bookmark} · worktree')")
     assert page.eval("document.querySelector('[data-name=Worktrees]').classList.contains('on')")
+    page.eval("document.querySelector('.chip.branch').click()")
+    assert page.eval("document.querySelector('.hg-location').title") == str(folder)
+    assert page.eval("""[...document.querySelectorAll('.hg-revision, .hg-location')].every(e =>
+        e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight)""")
     assert page.eval('view.session') == sid and page.eval('input.value') == 'Keep this draft'
+    assert not page.exceptions
+
+
+def test_native_shares_in_worktree_list_and_overview(client, repo, tmp_path, chrome_page):
+    from freehand import session
+    a, b = tmp_path / 'external-a', tmp_path / 'external-b'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(a))
+    hg(repo, '--config', 'extensions.share=', 'share', '--relative', str(repo), str(b))
+    session.set_trust(a, True)
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git')")
+    page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    rows = "[...document.querySelectorAll('.hg-worktree')]"
+    assert page.eval(rows + '.map(r => r.querySelector(".what span").textContent)') == list(map(str, (repo, a, b)))
+    assert page.eval(rows + '.map(r => [...r.querySelectorAll(".btn")].map(b => b.textContent))') == [
+        ['Current', 'Open project'], ['Register…', 'Open project'], ['Open project']]
+    page.eval(rows + '[1].querySelector("button").click()')
+    page.wait_for('dialog.open')
+    assert str(a) in page.eval('dialog.textContent')
+    page.eval("dialog.querySelector('.ink').click()")
+    page.wait_for(rows + "[1]?.querySelector('button')?.textContent === 'Switch'", timeout=30)
+    assert page.eval(rows + '.length') == 3
+    page.eval("document.querySelector('[data-name=Overview]').click()")
+    page.wait_for("document.querySelector('.git-content')?.textContent.includes('Unregistered Share')", timeout=30)
+    assert str(b) in page.eval("document.querySelector('.git-content').textContent")
     assert not page.exceptions

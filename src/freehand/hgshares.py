@@ -61,16 +61,93 @@ def verified(main: Path, target: Path, records: dict) -> dict:
     return record
 
 
+def _points_to(target: Path, main: Path) -> bool:
+    # Only read Hg's small, local markers. Never follow a candidate's pointer or run hg in a new folder.
+    meta = target / '.hg'
+    pointer = meta / 'sharedpath'
+    requires = meta / 'requires'
+    if target.is_symlink() or meta.is_symlink() or not pointer.is_file() or pointer.is_symlink():
+        return False
+    if not requires.is_file() or requires.is_symlink() or (target / '.git').exists() or target.resolve() != target:
+        return False
+    with requires.open('rb') as stream:
+        flags = stream.read(4096).splitlines()
+    with pointer.open('rb') as stream:
+        raw = stream.read(8192)
+    if not raw or len(raw) == 8192:
+        return False
+    path = Path(os.fsdecode(raw))
+    if b'relshared' in flags and not path.is_absolute():
+        path = meta / path
+    elif b'shared' not in flags or not path.is_absolute():
+        return False
+    return Path(os.path.normpath(path)) == main / '.hg'
+
+
+def _discover(root: Path, main: Path, listed: set[Path]) -> list[dict]:
+    # Unlike Git, Hg has no reverse worktree index. Inspect only known projects, Freehand's
+    # Share directory and immediate neighbours of trusted working copies, never a recursive walk.
+    settings = session.load_settings()
+    projects = settings.get('projects')
+    if not isinstance(projects, dict):
+        return []
+    trusted = {p for p, decision in projects.items() if decision == 'trusted'}
+    if str(root) not in trusted and (main not in listed or str(main) not in trusted):
+        return []
+    web = settings.get('web_projects')
+    added = web.get('added') if isinstance(web, dict) else None
+    known = set(projects)
+    if isinstance(added, list):
+        known.update(p for p in added if isinstance(p, str))
+    found = set()
+    folders = {auth.home().resolve() / 'worktrees/hg'}
+    for name in known:
+        path = Path(name)
+        if not path.is_absolute() or path == main or path in listed:
+            continue
+        with contextlib.suppress(OSError, RuntimeError, ValueError):
+            if _points_to(path, main):
+                found.add(path)
+    # A Share opened separately may be the only hint to a group located far from the main folder.
+    for base in listed | found:
+        if str(base) not in trusted:
+            continue
+        if base.parent != base.parent.parent:
+            folders.add(base.parent)
+        if base in (root, main):
+            folders.update((base / '.worktrees', base / 'worktrees'))
+    for folder in folders:
+        with contextlib.suppress(OSError, RuntimeError):
+            if folder.resolve() != folder:
+                continue
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    with contextlib.suppress(OSError, RuntimeError):
+                        if not entry.is_dir(follow_symlinks=False):
+                            continue
+                        path = Path(entry.path)
+                        if path != main and path not in listed and path not in found and _points_to(path, main):
+                            found.add(path)
+    return [{'path': str(path), 'main': False, 'managed': False, 'unregistered': True,
+             'canRegister': root == main and projects.get(str(path)) in ('trusted', 'untrusted')}
+            for path in sorted(found)]
+
+
 def locations(root: Path, details: dict | None = None) -> dict:
     main = main_root(root)
     records = read_json(registry(main))
-    # A sharedpath alone is not permission to inspect or edit the source working copy.
-    if main != root:
-        if str(root) not in records:
-            return {'worktree': True, 'worktrees': []}
+    registered = root == main or str(root) in records
+    if root != main and registered:
         verified(main, root, records)
-    rows = []
-    for path, record in [(str(main), {}), *records.items()]:
+    result = {'worktree': root != main, 'worktrees': []}
+    rows = result['worktrees']
+    if registered:
+        result['main'] = str(main)
+    elif not details:
+        return result
+    # A sharedpath alone is not permission to inspect the source working copy or its registry.
+    sources = [(str(main), {}), *records.items()] if registered else [(str(root), {})]
+    for path, record in sources:
         target = Path(path)
         row = {'path': path, 'main': target == main, 'managed': bool(record.get('managed'))}
         if details:
@@ -85,7 +162,13 @@ def locations(root: Path, details: dict | None = None) -> dict:
             except (HgError, WorkbenchError, OSError) as exc:
                 row['error'] = str(exc)
         rows.append(row)
-    return {'main': str(main), 'worktree': root != main, 'worktrees': rows}
+    if details:
+        # Only the panel shows candidates. The composer must not offer to bind unregistered paths.
+        found = _discover(root, main, {Path(w['path']) for w in rows if not w.get('error')})
+        if not registered:
+            rows.append({'path': str(main), 'main': True, 'managed': False, 'unregistered': True})
+        rows.extend(w for w in found if not registered or w['path'] not in records)
+    return result
 
 
 def create(root: Path, main: Path, records: dict, data: dict) -> Path:

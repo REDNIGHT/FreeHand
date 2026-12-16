@@ -159,3 +159,55 @@ def test_running_task_and_nested_terminal_block_removal(client, repo, monkeypatc
         status, response = post(client, 'git', sid, **args)
         assert status == 409 and 'terminals' in response['error']
     assert folder.is_dir()
+
+
+def test_native_shares_discovered_without_granting_access(client, repo, tmp_path):
+    from freehand import hgshares
+    sid = create(client)
+    a = tmp_path / 'native-one'
+    b = tmp_path / 'native-two'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(a))
+    hg(repo, '--config', 'extensions.share=', 'share', '--relative', str(repo), str(b))
+    (tmp_path / 'alias').symlink_to(a, target_is_directory=True)
+    other = tmp_path / 'other'
+    hg(repo, 'init', str(other))
+    hg(repo, '--config', 'extensions.share=', 'share', '-U', str(other), str(tmp_path / 'other-copy'))
+    data = get(client, 'git', sid)[1]
+    assert [w['path'] for w in data['worktrees']] == list(map(str, (repo, a, b)))
+    for w in data['worktrees'][1:]:
+        assert w['unregistered'] and not w['managed'] and 'changes' not in w
+    assert not hgshares.registry(repo).exists()
+    assert post(client, 'switch-worktree', sid, **{'from': str(repo), 'path': str(a)})[0] == 409
+    assert post(client, 'git', sid, action='worktree-register', path=str(a))[0] == 403
+    session.set_trust(a, True)
+    here = hgshares.locations(a, hgflow.status(a))
+    assert not here.get('main')
+    assert {w['path'] for w in here['worktrees']} == {str(repo), str(a), str(b)}
+    assert all('changes' not in w for w in here['worktrees'] if w['path'] != str(a))
+    assert post(client, 'git', sid, action='worktree-register', path=str(a))[0] == 200
+    assert post(client, 'switch-worktree', sid, **{'from': str(repo), 'path': str(a)})[0] == 200
+    rows = get(client, 'git', sid)[1]['worktrees']
+    assert [w['path'] for w in rows] == list(map(str, (repo, a, b)))
+    assert rows[1]['rev'] == 0 and not rows[1]['managed'] and rows[2]['unregistered']
+
+
+def test_discover_known_and_managed_folders_without_registry(client, repo, tmp_path):
+    from freehand import hgshares
+    from freehand.runtime import auth
+    nested = tmp_path / 'separate' / 'external'
+    nested.parent.mkdir()
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(nested))
+    second = nested.parent / 'also-external'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(second))
+    session.set_trust(nested, True)
+    folder = auth.home() / 'worktrees/hg/old-share'
+    folder.parent.mkdir(parents=True)
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(folder))
+    status = hgflow.status(repo)
+    rows = hgshares.locations(repo, status)['worktrees']
+    assert {w['path'] for w in rows} == {str(repo), str(nested), str(second), str(folder)}
+    assert [w['path'] for w in hgshares.locations(repo)['worktrees']] == [str(repo)]
+    session.set_trust(repo, False)
+    assert [w['path'] for w in hgshares.locations(repo, status)['worktrees']] == [str(repo)]
+    assert all(w['unregistered'] and not w['managed'] for w in rows[1:])
+    assert not hgshares.registry(repo).exists()

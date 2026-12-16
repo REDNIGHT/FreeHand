@@ -575,6 +575,11 @@
         const { rows } = await read("overview");
         for (const w of rows) {
           if (w.error) { pane.append(card(w.path, w.error)); continue; }
+          if (w.unregistered) {
+            const kind = w.main ? tr("Main folder", "主目录") : tr("Unregistered Share", "未登记的 Share");
+            pane.append(card(kind, w.path));
+            continue;
+          }
           const status = w.pending ? tr("Not integrated", "未集成") : tr("Integrated", "已集成");
           const title = [w.branch, w.bookmark, w.node.slice(0, 12)].filter(Boolean).join(" · ");
           pane.append(card(title, w.path), text(`${status} · ${w.changes} ${tr("changes", "个改动")}`));
@@ -616,7 +621,7 @@
     Conflicts: tr("Conflicts", "冲突") });
 
   function hgPanel(body, sid, data, worktrees) {
-    const tabs = el("div", "wb-tabs"), content = el("div", "git-content");
+    const tabs = el("div", "wb-tabs hg-tabs"), content = el("div", "git-content");
     const revision = (w) => `${w.rev}:${w.node.slice(0, 12)}`;
     const op = async (action, extra = {}) => {
       const result = await post("git", { action, expected_cwd: data.cwd, ...extra }, sid);
@@ -642,6 +647,7 @@
     };
     const info = text([`Hg · ${data.branch}`, data.bookmark && `🔖 ${data.bookmark}`, revision(data)]
       .filter(Boolean).join(" · "));
+    info.classList.add("hg-revision");
     info.title = data.root;
     const change = button(tr("Switch…", "切换…"), async () => {
       const branch = await askText(tr("Switch revision", "切换版本"),
@@ -705,10 +711,7 @@
     const ok = (action, extra) => op(action, { confirm: true, ...extra });
     tab("Branches", tr("Branches", "分支"), async (pane) => {
       const refs = await infoFor("refs");
-      pane.append(heading(tr("Bookmarks", "书签"), button(tr("New bookmark…", "新建书签…"), async () => {
-        const name = await askText(tr("New bookmark", "新建书签"), tr("Bookmark name", "书签名"));
-        if (name) await ok("bookmark-create", { name });
-      })));
+      pane.append(heading(tr("Bookmarks", "书签")));
       for (const item of refs.bookmarks) {
         const args = { old: item.bookmark, node: item.node };
         const actions = row(button(item.active ? tr("Deactivate", "取消激活") : tr("Activate", "激活"),
@@ -724,11 +727,7 @@
         }));
         pane.append(card((item.active ? "● " : "") + item.bookmark, revision(item), actions));
       }
-      pane.append(heading(tr("Named branches", "命名分支"), button(tr("New branch…", "新建分支…"), async () => {
-        const name = await askText(tr("New named branch", "新建命名分支"),
-          tr("Permanent after the next commit", "下次提交后永久保留在历史中"));
-        if (name) await ok("branch-create", { name });
-      })));
+      pane.append(heading(tr("Named branches", "命名分支")));
       for (const b of refs.branches) {
         const actions = row(button(tr("Switch", "切换"), () => op("switch", { branch: b.node })));
         if (!b.closed && b.node === data.node && b.branch === data.branch) {
@@ -740,6 +739,18 @@
         }
         pane.append(card(b.branch, revision(b) + (b.closed ? tr(" · closed", " · 已关闭") : ""), actions));
       }
+      const newBranch = button(tr("New branch…", "新建分支…"), async () => {
+        const name = await askText(tr("New named branch", "新建命名分支"),
+          tr("Permanent after the next commit", "下次提交后永久保留在历史中"));
+        if (name) await ok("branch-create", { name });
+      });
+      const newBookmark = button(tr("New bookmark…", "新建书签…"), async () => {
+        const name = await askText(tr("New bookmark", "新建书签"), tr("Bookmark name", "书签名"));
+        if (name) await ok("bookmark-create", { name });
+      });
+      const create = row(newBranch, newBookmark);
+      create.classList.add("hg-create-refs");
+      pane.append(create);
     });
     tab("Shelves", tr("Shelves", "搁置"), async (pane) => {
       pane.append(button(tr("Shelve changes…", "搁置改动…"), async () => {
@@ -809,19 +820,36 @@
     tab("Worktrees", tr("Worktrees", "工作树"), () => {
       if (!data.main) {
         content.append(text(tr("Register this Share in the main project's Hg panel.", "请在主项目的 Hg 面板登记此 Share。")));
-        return;
       }
       for (const w of data.worktrees) {
         const { path } = w, current = path === data.root;
         const kind = w.main ? tr("Main folder", "主目录") : w.managed ? "Hg Share" : tr("External", "外部目录");
-        const state = w.error || [w.bookmark || w.branch, `r${w.rev}`, w.merging ? tr("Merging", "合并中")
-          : tr(`${w.changes} changes`, `${w.changes} 个改动`)].join(" · ");
+        const state = w.unregistered ? (w.main ? kind : tr("Unregistered Share", "未登记的 Share"))
+          : w.error || [w.bookmark || w.branch, `r${w.rev}`, w.merging ? tr("Merging", "合并中")
+            : tr(`${w.changes} changes`, `${w.changes} 个改动`)].join(" · ");
         const controls = [], menu = [];
         if (!w.error) {
-          const move = button(current ? tr("Current", "当前") : tr("Switch", "切换"),
-            () => window.freehandPanels.switchWorktree(w, data.cwd));
-          move.disabled = current;
-          controls.push(move, button(tr("Open project", "打开项目"), () => addProject(path)));
+          if (!w.unregistered) {
+            const move = button(current ? tr("Current", "当前") : tr("Switch", "切换"),
+              () => window.freehandPanels.switchWorktree(w, data.cwd));
+            move.disabled = current;
+            controls.push(move);
+          } else if (!data.worktree && w.canRegister) {
+            controls.push(button(tr("Register…", "登记…"), async () => {
+              const title = tr("Register external Share?", "登记外部 Share？");
+              if (await confirmDialog(title, path, tr("Register", "登记"))) {
+                await op("worktree-register", { path });
+              }
+            }));
+          }
+          const label = tr("Open project", "打开项目");
+          const openProject = button("", () => addProject(path), "hg-open");
+          openProject.title = label;
+          openProject.setAttribute("aria-label", label);
+          openProject.append(icon("folderOpen"), el("span", "", label));
+          controls.push(openProject);
+        }
+        if (data.main && !w.error && !w.unregistered) {
           menu.push([tr("New conversation", "新建会话"), guard(async () => {
             await openFolder(data.main);
             if (view.cwd !== data.main || view.session) return;
@@ -829,7 +857,7 @@
             await ensureSession();
           })]);
         }
-        if (!data.worktree && !w.main) {
+        if (!data.worktree && !w.main && !w.unregistered) {
           if (!w.error) menu.push([tr("Merge back…", "合并回主目录…"), guard(async () => {
             if (await confirmDialog(tr("Integrate into main folder?", "集成到主目录？"), `${w.node} → ${data.main}\n`
               + tr("Fast-forward or leave a merge for review. No automatic commit.", "快进或保留合并待审阅，不自动提交。"),
@@ -853,6 +881,11 @@
         item.classList.add("hg-worktree");
         item.querySelector(".what").title = `${kind} · ${state}\n${path}`;
         content.append(item);
+      }
+      if (!data.main) return;
+      if (!data.worktree && data.worktrees.some((w) => w.unregistered && !w.canRegister)) {
+        content.append(text(tr("To register a new Share, open its project and decide whether to trust it first.",
+          "请先打开未登记的 Share 项目并选择是否信任，再返回这里登记。")));
       }
       content.append(button(tr("New Hg Share…", "新建 Hg Share…"), async () => {
         const options = await window.freehandPanels.shareOptions(data);
@@ -1028,12 +1061,20 @@
         : data.upstream ? tr("Up to date", "已同步") : tr("No upstream", "未设置上游");
       summary.append(el("span", "git-sync", sync));
       summary.title = [data.root, data.upstream || tr("No upstream", "未设置上游")].join("\n");
+      const review = (name) => {
+        tabs.querySelector(".on")?.classList.remove("on");
+        return reviewPane(content, sid, data, op, name);
+      };
       const more = iconButton("more", tr("Git actions", "Git 操作"), () => popMenu(more, [
         ...["fetch", "pull", "push"].map((action) => [tr(cap(action)), () => guard(remote)(action)]),
         [tr("Open in editor", "在编辑器中打开"), () => guard(() => editor(".", 1, sid))()],
         "-",
         [tr("Stash (including untracked)", "贮藏（含未跟踪文件）"), () => guard(op)("stash")],
         [tr("Pop stash", "恢复最近的贮藏"), () => guard(op)("stash-pop")],
+        "-",
+        [tr("Graph", "提交图"), () => guard(review)("Graph")],
+        [tr("Overview", "概览"), () => guard(review)("Overview")],
+        [tr("Stashes", "贮藏"), () => guard(review)("Stashes")],
       ]), "git-options");
       more.setAttribute("aria-haspopup", "menu");
       const heading = row(summary, more);
@@ -1106,9 +1147,7 @@
             }));
           if (data.files.some((f) => `${f.index}${f.worktree}`.includes("U")
             || ["AA", "DD"].includes(`${f.index}${f.worktree}`))) {
-            content.prepend(button(tr("Review conflicts…", "审阅冲突…"), () => {
-              tabs.querySelector("[data-name=Conflicts]").click();
-            }));
+            content.prepend(button(tr("Review conflicts…", "审阅冲突…"), () => review("Conflicts")));
           }
           if (data.files.length) show(data.files[0], false).catch(() => {});
         },
@@ -1180,10 +1219,8 @@
           }));
         },
       };
-      const labels = { ...reviewTabs(), Stashes: tr("Stashes", "贮藏") };
-      for (const name of Object.keys(labels)) views[name] = () => reviewPane(content, sid, data, op, name);
       for (const [name, draw] of Object.entries(views)) {
-        const tab = button(labels[name] || name, () => {
+        const tab = button(name, () => {
           tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.name === name));
           return draw();
         });
