@@ -946,7 +946,8 @@ def git_root(cwd: Path) -> Path | None:
 
 def project_key(cwd: Path) -> str:
     """What a trust decision is recorded for: the repository a folder is in, or the folder itself."""
-    return str(git_root(cwd.resolve()) or cwd.resolve())
+    from freehand.vcs import hg_root
+    return str(hg_root(cwd) or git_root(cwd.resolve()) or cwd.resolve())
 
 
 def trust(cwd: Path) -> bool | None:
