@@ -540,6 +540,8 @@
     await selectFile(paths[0]);
   }
 
+  const hgWorktreeName = (path) => baseName(path.startsWith("/") ? path : path.replaceAll("\\", "/"));
+
   function reviewPane(content, sid, data, op, name) {
     const pane = el("div", "vcs-pane");
     content.replaceChildren(pane);
@@ -575,13 +577,13 @@
         const { rows } = await read("overview");
         for (const w of rows) {
           if (w.error) { pane.append(card(w.path, w.error)); continue; }
+          const folder = data.vcs === "hg" ? hgWorktreeName(w.path) : "";
           if (w.unregistered) {
-            const kind = w.main ? tr("Main folder", "主目录") : tr("Unregistered Share", "未登记的 Share");
-            pane.append(card(kind, w.path));
+            pane.append(card(folder, w.path));
             continue;
           }
           const status = w.pending ? tr("Not integrated", "未集成") : tr("Integrated", "已集成");
-          const title = [w.branch, w.bookmark, w.node.slice(0, 12)].filter(Boolean).join(" · ");
+          const title = [folder, w.branch, w.bookmark, w.node.slice(0, 12)].filter(Boolean).join(" · ");
           pane.append(card(title, w.path), text(`${status} · ${w.changes} ${tr("changes", "个改动")}`));
         }
         return;
@@ -855,7 +857,7 @@
       for (const w of data.worktrees) {
         const { path } = w, current = path === data.root;
         const kind = w.main ? tr("Main folder", "主目录") : w.managed ? "Hg Share" : tr("External", "外部目录");
-        const state = w.unregistered ? (w.main ? kind : tr("External Share", "外部 Share"))
+        const state = w.unregistered ? ""
           : w.error || [w.bookmark || w.branch, `r${w.rev}`, w.merging ? tr("Merging", "合并中")
             : tr(`${w.changes} changes`, `${w.changes} 个改动`)].join(" · ");
         const controls = [], shortcuts = [];
@@ -923,9 +925,10 @@
           remove.title = action;
           controls.push(remove);
         }
-        const item = card(state, path, ...controls, ...shortcuts);
+        const title = [hgWorktreeName(path), state].filter(Boolean).join(" · ");
+        const item = card(title, path, ...controls, ...shortcuts);
         item.classList.add("hg-worktree");
-        item.querySelector(".what").title = `${kind} · ${state}\n${path}`;
+        item.querySelector(".what").title = `${kind} · ${title}\n${path}`;
         content.append(item);
       }
       if (data.worktrees.some((w) => w.needsTrust)) {

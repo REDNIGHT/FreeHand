@@ -160,6 +160,7 @@ def test_native_shares_in_worktree_list_and_overview(client, repo, tmp_path, chr
     page.eval("document.querySelector('.hg-discover').click()")
     page.wait_for(rows + '.length === 3', timeout=30)
     assert page.eval(rows + '.map(r => r.querySelector(".what span").textContent)') == list(map(str, (repo, a, b)))
+    assert page.eval(rows + '.slice(1).map(r => r.querySelector(".what b").innerText)') == [a.name, b.name]
     assert page.eval(rows + '.map(r => [...r.querySelectorAll(".btn")].map(b => b.textContent))') == [
         ['Current', 'Open project'], ['Switch', 'Open project', 'Remove'], ['Switch', 'Open project', 'Remove']]
     page.eval(rows + '[1].querySelector("button").click()')
@@ -179,7 +180,9 @@ def test_native_shares_in_worktree_list_and_overview(client, repo, tmp_path, chr
     page.wait_for(rows + '.length === 3', timeout=30)
     assert session.trust(b) is True
     open_review(page, 'Overview')
-    page.wait_for("document.querySelector('.git-content')?.textContent.includes('Unregistered Share')", timeout=30)
+    titles = "[...document.querySelectorAll('.vcs-pane .card .what b')]"
+    page.wait_for(titles + '.length === 3', timeout=30)
+    assert set(page.eval(titles + '.map(b => b.innerText.split(" · ")[0])')) == {repo.name, a.name, b.name}
     assert str(a) in page.eval("document.querySelector('.git-content').textContent")
     assert not page.exceptions
 
