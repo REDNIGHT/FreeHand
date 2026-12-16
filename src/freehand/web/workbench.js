@@ -493,50 +493,6 @@
     box.append(figure, legend);
     return box;
   }
-  async function conflictPane(content, sid, data, op) {
-    const pane = el("div", "vcs-pane");
-    content.replaceChildren(pane);
-    const read = (view, args = {}) => request("vcs-review", { view, cwd: data.cwd, ...args }, sid);
-    const { paths } = await read("conflicts");
-    const editor = el("div", "vcs-conflict");
-    const files = row();
-    pane.append(files, editor);
-    if (!paths.length) {
-      files.append(text(tr("No unresolved files", "没有未解决的文件")));
-      return;
-    }
-    let current, dirty = false;
-    const selectFile = async (path) => {
-      if (dirty && !await danger(tr("Discard this draft?", "放弃编辑草稿？"), current, tr("Discard", "放弃"))) return;
-      current = path;
-      dirty = false;
-      editor.replaceChildren(text(path));
-      const d = await read("conflict", { path });
-      if (current !== path) return;
-      const columns = el("div", "vcs-sides");
-      const result = field(tr("Resolution", "合并结果"), d.working, "textarea");
-      result.input.oninput = () => { dirty = true; };
-      for (const [title, source] of [[tr("Local", "本地"), d.local], [tr("Ancestor", "共同祖先"), d.base],
-        [tr("Incoming", "传入"), d.other]]) {
-        const side = field(title, source, "textarea");
-        side.input.readOnly = true;
-        side.wrap.append(button(tr("Use this version", "采用此版本"), () => {
-          result.input.value = source;
-          dirty = true;
-        }));
-        columns.append(side.wrap);
-      }
-      const title = tr("Save and stage", "保存并暂存");
-      editor.append(columns, result.wrap, button(title + "…", async () => {
-        if (await confirmDialog(title, path + "\n" + tr("No automatic commit.", "不会自动提交。"), title)) {
-          await op("resolve-file", { path, key: d.key, text: result.input.value, confirm: true });
-        }
-      }, "ink"));
-    };
-    for (const path of paths) files.append(button(path, () => selectFile(path)));
-    await selectFile(paths[0]);
-  }
-
   const hgWorktreeName = (path) => baseName(path.startsWith("/") ? path : path.replaceAll("\\", "/"));
 
   function hgPanel(body, sid, data, initial) {
@@ -1057,13 +1013,6 @@
                 catch (err) { commitDrafts.set(data.root, said); throw err; }
               }
             }));
-          if (data.files.some((f) => `${f.index}${f.worktree}`.includes("U")
-            || ["AA", "DD"].includes(`${f.index}${f.worktree}`))) {
-            content.prepend(button(tr("Review conflicts…", "审阅冲突…"), () => {
-              tabs.querySelector(".on")?.classList.remove("on");
-              return conflictPane(content, sid, data, op);
-            }));
-          }
           if (data.files.length) show(data.files[0], false).catch(() => {});
         },
         History() {
