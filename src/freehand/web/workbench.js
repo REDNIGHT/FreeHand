@@ -517,9 +517,10 @@
       window.freehandPanels.refresh();
       await open("git", { hgView: currentView });
     };
-    const info = text([`Hg · ${data.branch}`, data.bookmark && `🔖 ${data.bookmark}`, revision(data)]
-      .filter(Boolean).join(" · "));
-    info.classList.add("hg-revision");
+    const info = el("span", "git-branch hg-revision");
+    const ref = el("b", "", [data.branch, data.bookmark].filter(Boolean).join(" · "));
+    ref.title = ref.textContent;
+    info.append(icon("gitbranch"), ref, el("span", "git-sync", revision(data)));
     info.title = data.root;
     body.replaceChildren(info, tabs, content);
     const patch = el("div", "git-patch diff");
@@ -577,10 +578,19 @@
     const ok = (action, extra) => op(action, { confirm: true, ...extra });
     tab("Branches", tr("Branches", "分支"), async (pane) => {
       const refs = await infoFor("refs");
-      pane.append(heading(tr("Bookmarks", "书签")));
+      pane.classList.add("hg-refs");
+      const refRow = (name, item) => {
+        const label = el("code", "file-name", name);
+        label.title = `${name} · ${revision(item)}`;
+        const line = row(label);
+        line.classList.add("hg-ref");
+        return line;
+      };
+      if (refs.bookmarks.length) pane.append(el("span", "git-sync", tr("Bookmarks", "书签")));
       for (const item of refs.bookmarks) {
         const args = { old: item.bookmark, node: item.node };
-        const actions = row(button(item.active ? tr("Deactivate", "取消激活") : tr("Activate", "激活"),
+        const actions = refRow((item.active ? "● " : "") + item.bookmark, item);
+        actions.append(button(item.active ? tr("Deactivate", "取消激活") : tr("Activate", "激活"),
           () => ok(item.active ? "bookmark-deactivate" : "bookmark-activate", args)),
         button(tr("Rename…", "重命名…"), async () => {
           const name = await askText(tr("Rename bookmark", "书签重命名"), item.bookmark, item.bookmark);
@@ -591,11 +601,12 @@
             await ok("bookmark-delete", args);
           }
         }));
-        pane.append(card((item.active ? "● " : "") + item.bookmark, revision(item), actions));
+        pane.append(actions);
       }
-      pane.append(heading(tr("Named branches", "命名分支")));
+      pane.append(el("span", "git-sync", tr("Named branches", "命名分支")));
       for (const b of refs.branches) {
-        const actions = row(button(tr("Switch", "切换"), () => op("switch", { branch: b.node })));
+        const actions = refRow(b.branch + (b.closed ? tr(" · closed", " · 已关闭") : ""), b);
+        actions.append(button(tr("Switch", "切换"), () => op("switch", { branch: b.node })));
         if (!b.closed && b.node === data.node && b.branch === data.branch) {
           actions.append(button(tr("Close…", "关闭…"), async () => {
             if (await danger(tr("Commit a branch closure?", "提交关闭分支的变更？"), b.branch, tr("Close", "关闭"))) {
@@ -603,7 +614,7 @@
             }
           }));
         }
-        pane.append(card(b.branch, revision(b) + (b.closed ? tr(" · closed", " · 已关闭") : ""), actions));
+        pane.append(actions);
       }
       const newBranch = button(tr("New branch…", "新建分支…"), async () => {
         const name = await askText(tr("New named branch", "新建命名分支"),

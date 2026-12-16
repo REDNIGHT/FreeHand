@@ -29,7 +29,8 @@ def test_hg_composer_and_panel(client, repo, chrome_page):
     assert page.eval("[...document.querySelectorAll('.hg-tabs button')].map(b => b.dataset.name)") == [
         'Changes', 'History', 'Branches', 'Remotes', 'Worktrees']
     assert page.eval("document.querySelector('.hg-revision').title") == str(repo)
-    assert page.eval("document.querySelector('.hg-revision').textContent").startswith('Hg · default · 0:')
+    assert page.eval("document.querySelector('.hg-revision b').textContent") == 'default'
+    assert page.eval("document.querySelector('.hg-revision .git-sync').textContent").startswith('0:')
     assert page.eval("document.querySelector('.hg-tabs').previousElementSibling.matches('.hg-revision')")
     assert not page.eval("!!document.querySelector('.workbench .git-options, .hg-revision button')")
     page.eval("document.querySelector('[data-name=Remotes]').click()")
@@ -94,10 +95,12 @@ def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
     page.wait_for("document.querySelector('.vcs-pane')?.textContent.includes('default')", timeout=30)
     assert page.eval("""(() => {
         const pane = document.querySelector('.vcs-pane');
-        const cards = pane.querySelectorAll('.card');
+        const lines = [...pane.querySelectorAll('.hg-ref')];
         const actions = pane.lastElementChild;
-        return !pane.querySelector('.section-head button') && cards.length === 3 &&
-            actions.getBoundingClientRect().top >= cards[2].getBoundingClientRect().bottom &&
+        return !pane.querySelector('.card') && lines.length === 3 &&
+            lines.every(r => r.querySelector('code').title.includes('0:') && !r.innerText.includes('0:') &&
+                getComputedStyle(r).flexWrap === 'nowrap' && r.scrollWidth <= r.clientWidth) &&
+            actions.getBoundingClientRect().top >= lines[2].getBoundingClientRect().bottom &&
             [...actions.querySelectorAll('button')].map(b => b.textContent);
     })()""") == ['New branch…', 'New bookmark…']
     assert not page.exceptions
