@@ -902,7 +902,7 @@
           }
           const action = w.unregistered ? tr("Remove from list", "从列表移除")
             : w.managed ? tr("Remove", "移除") : tr("Unregister", "解除登记");
-          const remove = button(tr("Remove…", "移除…"), async () => {
+          const remove = button(tr("Remove", "移除"), async () => {
             if (w.unregistered) {
               const note = tr("Keep all files on disk. Find Shares can add this folder again.",
                 "保留磁盘上的全部文件。再次点击“自动查找”可重新添加此目录。");
