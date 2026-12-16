@@ -2009,9 +2009,8 @@ class Interactive:
         for _, data in images or []:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
-        if self.fresh:
-            text = session.context_block(self.cwd, project=self.trusted()) + text
-            self.fresh = False
+        text = session.turn_context(self.agent, self.cwd, fresh=self.fresh, project=self.trusted()) + text
+        self.fresh = False
         t0 = time.time()
 
         def stopped() -> None:
@@ -2214,6 +2213,7 @@ class Interactive:
                 return
         if "conversation" in what and cut is not None:
             self.agent.rewind_to(cut)
+            self.agent.meta.pop("workspace", None)
             self.agent.journal("rewind", users=pick)
             self.agent.save_meta()
             self.save_messages(records[:max(pick - offset, 0)])
@@ -3321,7 +3321,7 @@ JSON_SCHEMA = 1          # of the events `-p --json` prints; raised when an even
 
 
 def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, message: str | None = None,
-                 overrides: dict[str, Any] | None = None) -> tuple[int, str]:
+                 overrides: dict[str, Any] | None = None, workspace: dict[str, str] | None = None) -> tuple[int, str]:
     """Run a session without the interface. A new one works on its task.md; with *message* an earlier one gets that
     as its next message (*overrides*: the model and effort for this run) and ends when the model replies."""
     agent = Agent(session_dir)
@@ -3353,6 +3353,8 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
 
     try:
         if message is None:
+            if workspace is not None:
+                agent.meta["workspace"] = workspace
             rc = agent.run()
             status, summary = str(agent.meta["status"]), agent.meta.get("finish_summary")
         else:
@@ -3368,6 +3370,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             # a slash command that is a message is sent as the text it stands for, as the terminal sends it
             trusted = agent.cfg.get("project_instructions", True) is not False
             message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
+            session.turn_context(agent, workdir, fresh=False)
             # leaves the session idle, for the next message
             status, summary = agent.submit(message, on_cancel=stopped)
             rc = 1 if status in ("error", "stopped_usage_limit") else 0

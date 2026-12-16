@@ -120,10 +120,16 @@ A turn longer than 30 seconds rings the terminal bell when it ends; set `"notify
 
 ## What the model is given
 
-The first message of a session carries the environment (cwd, OS, shell, date, git root), your own
+The first message of a session carries the environment (cwd, OS, shell, date, checkout), your own
 `~/.freehand/AGENTS.md` if you keep one, every `AGENTS.md` from the repository root down to the current directory
 (`CLAUDE.md` where a directory has no `AGENTS.md`), and one line per skill. The system prompt is
 [`src/freehand/prompt.md`](../src/freehand/prompt.md): seven lines.
+
+In a Git or Mercurial repository the environment includes the branch, working tree and main directory when
+available. Mercurial also reports the active bookmark and revision; a detached Git HEAD reports its commit.
+Freehand checks the local checkout again when you send a new turn, including after resuming a conversation.
+If it changed, a short note tells the model the current location without rewriting earlier messages or making
+an extra model call. Switching locations does not reload project instructions.
 
 ## Skills
 
