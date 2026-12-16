@@ -58,6 +58,9 @@ class CDPPage:
                 # unless a test explicitly enables touch emulation.
                 "--blink-settings=primaryHoverType=2,availableHoverTypes=2,"
                 "primaryPointerType=4,availablePointerTypes=4"]
+        # A fresh profile alone doesn't keep Chrome from prompting for the user's macOS keychain.
+        if sys.platform == "darwin":
+            args.append("--use-mock-keychain")
         # Ubuntu 24.04 AppArmor blocks unprivileged user namespaces on CI runners unless sandbox is disabled.
         if sys.platform.startswith("linux") and (os.environ.get("CI") or os.environ.get("FREEHAND_CHROME_NO_SANDBOX")):
             args.extend(["--no-sandbox", "--disable-dev-shm-usage"])
