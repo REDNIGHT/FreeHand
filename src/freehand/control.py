@@ -529,6 +529,8 @@ class Controller:
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
         self.listeners: list[Callable[[dict[str, Any]], Any]] = []
         self.lock = threading.RLock()
+        # A restore may wait on a snapshot whose completion needs self.lock.
+        self.folder_lock = threading.Lock()
         self.busy = False
         self.stopping = False
         self._interrupted_event: dict[str, Any] | None = None
@@ -1130,6 +1132,53 @@ class Controller:
             raise ControlError("This waits until the model is done.")
 
     # ---- the person's own commands -------------------------------------------------------------------------------- #
+    def switch_worktree(self, source: Path, target: Path, branch: str) -> dict[str, Any]:
+        """Rebind this idle conversation in place, preserving the agent, its transcript and SSE listeners."""
+        with self.folder_lock, self.lock:
+            self.idle()
+            if self.elsewhere or self.shell_proc is not None or self.waiting or self.deferred:
+                raise ControlError("Wait for this conversation and its shell commands to finish first.")
+            if self._last_snap is not None and not self._last_snap.is_set():
+                raise ControlError("Wait for the file checkpoint to finish first.")
+            try:
+                with self.agent._session_lock():
+                    self._move_workdir(source, target, branch)
+            except SessionBusy:
+                raise ControlError("This conversation is running in another Freehand process.") from None
+            except (OSError, ValueError) as exc:
+                raise ControlError("Could not save the new working folder.", detail=str(exc)) from None
+            state = self.state()
+            self.emit({"type": "worktree", "state": state})
+            return state
+
+    def _move_workdir(self, source: Path, target: Path, branch: str) -> None:
+        metadata, config = self.dir / "session.json", self.dir / "config.json"
+        info = json.loads(metadata.read_text(encoding="utf-8"))
+        cfg = json.loads(config.read_text(encoding="utf-8"))
+        if (not isinstance(info, dict) or not isinstance(cfg, dict) or info.get("cwd") != str(self.cwd)
+                or cfg.get("workdir") != str(source) or self.snaps.workdir.resolve() != source):
+            raise ControlError("The conversation folder changed. Reload before switching worktrees.")
+        project = session.project_path(info)
+        if not project:
+            raise ControlError("Choose a project conversation first.")
+        info.update(cwd=str(target), project=project)
+        if target == Path(project).resolve():
+            info.pop("worktree", None)
+        else:
+            info["worktree"] = {"branch": branch, "base": ""}
+        snaps = Snapshots(self.dir, target)
+        self.snaps.bind_workdir()
+        session._atomic_write_json(config, {**cfg, "workdir": str(target)})
+        try:
+            session._atomic_write_json(metadata, info)
+        except OSError:
+            session._atomic_write_json(config, cfg)
+            raise
+        self.cwd = target
+        self.agent.cfg["workdir"] = str(target)
+        self.snaps = snaps
+        hooks.attach(self.agent, self.dir, target, starting=False)
+
     def shell(self, command: str, share: bool = True) -> dict[str, Any]:
         """`!command`: run in the person's shell, in the working directory; the model gets the output with the next
         message unless *share* is off. The words the model reads are the terminal interface's."""

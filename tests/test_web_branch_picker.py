@@ -156,3 +156,40 @@ def test_only_current_branch_still_offers_actions_and_localized_search(client, c
     page.wait_for("dialog.open")
     assert "新建分支" in page.eval("dialog.textContent")
     assert not page.exceptions
+
+
+def test_switch_existing_worktree_keeps_conversation_and_draft(client, chrome_page, tmp_path):
+    cwd, page = client.hub.cwd, chrome_page
+    repo(cwd)
+    target = tmp_path / "linked 中文"
+    wb.git(cwd, "worktree", "add", "-b", "feature/native", str(target))
+    (target / "new-folder-only").write_text("here")
+    sid = wb.create(client)
+    start(page, client, sid)
+    page.eval("freehandPanels.refresh({pr:false})")
+    page.eval("freehandWorkbench.open('files')")
+    page.wait_for("document.querySelector('.file-tree')?.textContent.includes('a.txt')")
+    click(page, "#input")
+    page.call("Input.insertText", {"text": "A draft"})
+    open_picker(page)
+    search(page, "feature/native")
+    assert page.eval("document.querySelectorAll('.branch-list button').length") == 1
+    assert page.eval("document.querySelector('.branch-worktree').title") == str(target)
+    key(page, "Enter")
+    page.wait_for("dialog.open")
+    assert str(target) in page.eval("dialog.textContent")
+    click(page, "dialog[open] .ink")
+    page.wait_for("document.querySelector('.chip.branch').textContent.includes('feature/native')")
+    page.wait_for("document.querySelector('.file-tree')?.textContent.includes('new-folder-only')")
+    assert page.eval("view.session") == sid
+    assert page.eval("view.state.cwd") == str(target)
+    assert page.eval("input.value") == "A draft"
+    assert wb.git(cwd, "branch", "--show-current").strip() == "main"
+    # A switch from a second tab reaches the original window without reopening the conversation.
+    result, state = wb.post(client, "switch-worktree", sid, path=str(cwd), branch="main", **{"from": str(target)})
+    assert result == 200, state
+    page.wait_for("document.querySelector('.chip.branch').textContent.includes('main')")
+    page.wait_for("document.querySelector('.file-tree')?.textContent.includes('a.txt')")
+    assert "new-folder-only" not in page.eval("document.querySelector('.file-tree').textContent")
+    assert page.eval("input.value") == "A draft"
+    assert not page.exceptions

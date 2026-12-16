@@ -95,32 +95,39 @@ def git(cwd: Path, *args: str, timeout: int = 20) -> str:
     return run(cwd, [*GIT, *args], timeout)
 
 
-def in_related_worktree(cwd: Path, path: Path) -> bool:
-    """Allow a resolved reply file only in another live, registered worktree of cwd's repository."""
+def registered_worktrees(cwd: Path) -> list[dict[str, str]]:
+    # NUL framing preserves spaces, quotes and Unicode; truncated output must not grant access.
+    listing = git(cwd, "worktree", "list", "--porcelain", "-z", timeout=2)
+    if not listing.endswith("\0\0"):
+        return []
+    rows = []
+    for block in listing[:-2].split("\0\0"):
+        fields = dict(field.split(" ", 1) if " " in field else (field, "") for field in block.split("\0"))
+        raw = fields.get("worktree")
+        if raw and "bare" not in fields and "prunable" not in fields and Path(raw).is_dir():
+            rows.append({"path": raw, "branch": fields.get("branch", "").removeprefix("refs/heads/")})
+    return rows
+
+
+def same_repository(cwd: Path, root: Path) -> bool:
     def identity(folder: Path) -> tuple[Path, Path] | None:
         lines = git(folder, "rev-parse", "--show-toplevel", "--git-common-dir", timeout=2).splitlines()
         if len(lines) != 2 or not all(lines):
             return None
         return (folder / lines[0]).resolve(), (folder / lines[1]).resolve()
 
+    # A stale registration or a replaced/symlinked directory is not an authorization.
+    source = identity(cwd)
+    return bool(source and root != source[0] and identity(root) == (root, source[1]))
+
+
+def in_related_worktree(cwd: Path, path: Path) -> bool:
+    """Allow a resolved reply file only in another live, registered worktree of cwd's repository."""
     try:
-        listing = git(cwd, "worktree", "list", "--porcelain", "-z", timeout=2)
-        # NUL framing preserves spaces, quotes and Unicode; truncated output must not grant access.
-        if not listing.endswith("\0\0"):
-            return False
-        for block in listing.split("\0\0"):
-            fields = dict(field.split(" ", 1) if " " in field else (field, "") for field in block.split("\0"))
-            raw = fields.get("worktree")
-            if not raw or "bare" in fields or "prunable" in fields:
-                continue
-            root = Path(raw).resolve()
-            if root not in path.parents:
-                continue
-            source = identity(cwd)
-            if not source or root == source[0]:
-                continue
-            # A stale registration or a replaced/symlinked directory is not an authorization.
-            return identity(root) == (root, source[1])
+        for row in registered_worktrees(cwd):
+            root = Path(row["path"]).resolve()
+            if root in path.parents and same_repository(cwd, root):
+                return True
     except (WorkbenchError, OSError, ValueError, RuntimeError):
         return False
     return False
@@ -416,11 +423,18 @@ class Workbench:
                 rows.append({"name": path.parent.name, "text": path.read_text(encoding="utf-8"), "path": str(path)})
             return {"items": rows}
         if action in ("git-summary", "scripts"):
-            _, cwd, project = self.place(data)
+            controller, cwd, project = self.place(data)
             if action == "scripts":
                 return {"items": scripts(project), "project": project}
             from freehand import gitflow
-            return gitflow.summary(cwd, pr=data.get("pr") != "0")
+            result = gitflow.summary(cwd, pr=data.get("pr") != "0")
+            if controller and project and result["repo"]:
+                result["cwd"] = str(cwd)
+                try:
+                    result["worktrees"] = [row for row in registered_worktrees(cwd) if row["path"] != result["root"]]
+                except WorkbenchError:
+                    result["worktrees"] = []   # Older Git can still switch branches in place.
+            return result
         c, cwd = self.context(data)
         if action == "files":
             base = c.dir if data.get("root") == "session" else cwd
@@ -440,7 +454,7 @@ class Workbench:
                     pass
             return {"root": str(base), "folder": str(folder), "items": rows, "cut": len(rows) == 2000}
         if action == "git":
-            return git_status(cwd)
+            return {**git_status(cwd), "cwd": str(cwd)}
         if action == "git-commit":
             revision = data.get("commit", "")
             require(isinstance(revision, str) and re.fullmatch(r"[a-fA-F0-9]{4,64}", revision), "Invalid commit ID.")
@@ -593,6 +607,22 @@ class Workbench:
             require(project, "Project scripts belong to a project; this conversation has none.", 409)
             return {"items": save_scripts(project, data.get("items"))}
         c, cwd = self.context(data)
+        if action == "switch-worktree":
+            require(data.get("from") == str(cwd), "The working folder changed. Refresh and try again.", 409)
+            require(session.project_path(session.info(c.dir)), "Select a project conversation first.", 409)
+            row = next((r for r in registered_worktrees(cwd) if r["path"] == data.get("path")), None)
+            require(row and row["branch"] == data.get("branch"), "The worktree changed. Refresh and try again.", 409)
+            target = Path(row["path"])
+            require(target == target.resolve() and same_repository(cwd, target),
+                    "Choose another registered worktree of this repository.", 409)
+            owned = [t for t in self.terminals.values() if t.owner == c.dir.name]
+            require(not any(t.process.poll() is None for t in owned),
+                    "Close this conversation’s terminals before switching worktrees.", 409)
+            state = c.switch_worktree(cwd, target, row["branch"])
+            for term in owned:
+                term.close()
+                self.terminals.pop(term.id, None)
+            return {"state": state}
         if action == "terminal":
             operation = data.get("action")
             if operation == "start":
@@ -670,6 +700,8 @@ class Workbench:
                 return {"path": str(target), "needs_trust": True, "original_kept": True}
             return {"path": str(target)}
         if action == "git":
+            require(data.get("expected_cwd", str(cwd)) == str(cwd),
+                    "The working folder changed. Review the Git operation again.", 409)
             self.idle_folder(cwd)
             root = git_root(cwd)
             operation = data.get("action")

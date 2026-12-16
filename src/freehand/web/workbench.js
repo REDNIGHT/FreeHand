@@ -495,8 +495,9 @@
   }
   const panels = {
     async files(body, sid) {
-      // where the list was, per conversation: back from a file, or the tab opened again, it is there still
-      let { folder, root, order, mode } = filesAt.get(sid) || { folder: ".", root: "work", order: "name", mode: "all" };
+      // The remembered folder is absolute. The same conversation can switch between worktrees.
+      const key = `${sid}:${view.state?.cwd || ""}`;
+      let { folder, root, order, mode } = filesAt.get(key) || { folder: ".", root: "work", order: "name", mode: "all" };
       const tree = el("div", "file-tree"), bread = el("div", "wb-breadcrumb");
       // the filter says what it is in the field itself, as a search field does
       const search = el("input", "wb-filter");
@@ -552,7 +553,7 @@
         const data = await request("files", { root, path: folder }, sid);
         if (!active(body)) return;
         folder = data.folder;
-        filesAt.set(sid, { folder, root, order, mode });
+        filesAt.set(key, { folder, root, order, mode });
         items = data.items;
         if (mode === "changed") {
           const changes = await api(`/api/sessions/${sid}/changes`);
@@ -608,10 +609,10 @@
           root = "session"; mode = "all"; folder = "."; guard(load)(); }],
         "-",
         tr("Sort by", "排序"),
-        [tick(order === "name", tr("Name", "名称")), () => { order = "name"; filesAt.set(sid, { folder, root, order,
+        [tick(order === "name", tr("Name", "名称")), () => { order = "name"; filesAt.set(key, { folder, root, order,
           mode }); render(); }],
         [tick(order === "modified", tr("Recently modified", "最近修改")), () => { order = "modified";
-          filesAt.set(sid, { folder, root, order, mode }); render(); }],
+          filesAt.set(key, { folder, root, order, mode }); render(); }],
         "-",
         [tr("Open working folder", "打开工作文件夹"), () => post("open-folder", {}, sid)],
         [tr("Open in editor", "在编辑器中打开"), () => editor(".", 1, sid)],
@@ -628,7 +629,7 @@
       const content = el("div", "git-content"), tabs = el("div", "wb-tabs");
       const refresh = () => open("git");
       const op = async (action, extra = {}) => {
-        const result = await post("git", { action, ...extra }, sid);
+        const result = await post("git", { action, expected_cwd: data.cwd, ...extra }, sid);
         if (result.output) toast(result.output.slice(-300));
         if (result.path) {
           await addProject(result.path);

@@ -21,7 +21,12 @@ See [web-ui.md](web-ui.md) for general interface behaviour and keyboard interact
   an empty session without calling the model.
 - **Branches and worktrees:** the branch chip beneath the composer switches or creates branches. Choosing **New
   worktree** on the start page creates an isolated branch and working tree under `~/.freehand/worktrees/` while
-  keeping the conversation listed under its parent project. **Merge into…** in the Git menu merges the branch back;
+  keeping the conversation listed under its parent project. In an existing project conversation, search the chip
+  menu by branch or folder and choose **Switch worktree** to continue in a different checkout of the same repository.
+  Finish the running turn and close this conversation’s terminals first. The conversation stays under its original
+  project, with the same messages and draft. Files and uncommitted edits do not move. Undo applies only to changes
+  recorded in the selected worktree; switch back to undo changes in the previous one. Earlier messages still refer
+  to the original paths. **Merge into…** in the Git menu merges the branch back;
   creating a pull request uses `gh` when installed, otherwise opens GitHub's compare page.
 - **Settings:** one window grouped into General, Appearance, Shortcuts, Models, Context, Tools (MCP servers, Skills),
   Data (Usage, Workspaces, Trash) and Freehand (Advanced, About / Service health).

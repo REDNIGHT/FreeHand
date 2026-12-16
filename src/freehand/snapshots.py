@@ -170,14 +170,32 @@ class Snapshots:
             raise SnapshotError((out.stderr or out.stdout).strip()[:500])
         return out.stdout
 
-    def entries(self) -> list[dict[str, Any]]:
+    def _all_entries(self) -> list[dict[str, Any]]:
         try:
             return json.loads(self.index.read_text(encoding="utf-8"))
         except (FileNotFoundError, ValueError):
             return []
 
+    def entries(self) -> list[dict[str, Any]]:
+        folder = str(self.workdir.resolve())
+        return [e for e in self._all_entries() if e.get("workdir", folder) == folder]
+
+    def bind_workdir(self) -> None:
+        """Older checkpoints implicitly belong to the session's first directory, even after it moves."""
+        if any("workdir" not in e for e in self._all_entries()):
+            self._save(self.entries())
+
     def _save(self, entries: list[dict[str, Any]]) -> None:
-        self.index.write_text(json.dumps(entries, indent=1) + "\n", encoding="utf-8")
+        from freehand.session import _atomic_write_json
+        folder = str(self.workdir.resolve())
+        other = [e for e in self._all_entries() if e.get("workdir", folder) != folder]
+        _atomic_write_json(self.index, other + [dict(e, workdir=folder) for e in entries])
+
+    def _check_workdir(self, commit: str) -> None:
+        # Message records and the journal span all worktrees, including legacy per-session snapshot repos.
+        folder = str(self.workdir.resolve())
+        if any(e["commit"] == commit and e.get("workdir", folder) != folder for e in self._all_entries()):
+            raise SnapshotError("This checkpoint belongs to another worktree. Switch back to restore its files.")
 
     def _commit(self, message: str) -> str:
         with self._locked():
@@ -305,6 +323,7 @@ class Snapshots:
         first, last = entries[0], entries[-1]
         # Checkpoints can overlap across processes. A whole-folder snapshot cannot establish authorship then.
         root = self.index.parent.parent
+        folder = str(self.workdir.resolve())
         for index in root.glob("*/snapshots.json"):
             if index == self.index:
                 continue
@@ -313,9 +332,10 @@ class Snapshots:
                 cfg = json.loads((index.parent / "config.json").read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if Path(cfg.get("workdir") or "/").resolve() != self.workdir.resolve():
-                continue
+            default = str(Path(cfg.get("workdir") or "/").resolve())
             for other in others:
+                if other.get("workdir", default) != folder:
+                    continue
                 if other.get("owner") != index.parent.name or other.get("commit") in {e["commit"] for e in entries}:
                     continue
                 if other.get("time", 0) < last["end_time"] and other.get("end_time", float("inf")) > first["time"]:
@@ -393,6 +413,7 @@ class Snapshots:
     def changes_since(self, commit: str) -> list[tuple[str, str]]:
         """(status, path) for every file that differs between *commit* and the files now: A added, M modified,
         D deleted since the checkpoint."""
+        self._check_workdir(commit)
         now = self._commit("now")
         out = self._git("diff", "--name-status", "--no-renames", "-z", commit, now)
         parts = [p for p in out.split("\0") if p]
@@ -445,6 +466,7 @@ class Snapshots:
         """What rewinding to *commit* would do to each file, without doing it: its status and line counts, and
         whether someone else's change in it is "kept" or in "conflict" with the turns' own edits."""
         with self._locked():
+            self._check_workdir(commit)
             entries = self.entries()
             at = next((i for i, e in enumerate(entries) if e["commit"] == commit), len(entries))
             planned = self.plan(entries[at:])
@@ -474,6 +496,7 @@ class Snapshots:
         A change someone else made to the same lines stops it (SnapshotConflict) unless *force*; the files as they
         were are then in `overwritten` for restore_paths()."""
         with self._locked():
+            self._check_workdir(commit)
             entries = self.entries()
             at = next((i for i, e in enumerate(entries) if e["commit"] == commit), len(entries))
             planned = self.plan(entries[at:])
