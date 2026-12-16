@@ -5,8 +5,10 @@ import json
 import threading
 
 import pytest
+from PIL import Image
 
 import test_web_e2e as e2e
+from browser_ui import click
 from freehand import server
 
 
@@ -204,13 +206,21 @@ def test_find_reveals_matches_inside_both_scroll_areas(page):
     })()""")
 
 
-def paged_chat(page, tmp_path, count, long_tail=False):
+def paged_chat(page, tmp_path, count, long_tail=False, *, image=False):
     from freehand import session
     d = session.create(tmp_path, interactive=True, web=True)
     (d / 'messages.json').write_text('[{"time":1}]')
     (d / 'log').mkdir(exist_ok=True)
+    events = history(count)
+    if image:
+        session.set_trust(tmp_path, True)
+        Image.new('RGB', (1, 1)).save(tmp_path / 'dot.png')
+        for event in events:
+            if event['type'] == 'assistant':
+                event['text'] *= 2
+        events[1]['text'] = '![dot](dot.png)\n\n' + events[1]['text']
     with (d / 'log/journal.jsonl').open('w') as f:
-        for ev in history(count):
+        for ev in events:
             ev['kind'] = ev.pop('type')
             ev['ts'] = ev.pop('at')
             f.write(json.dumps(ev) + '\n')
@@ -446,3 +456,73 @@ def test_stalled_cursor_stops_short_page_fill_until_retry(page, tmp_path):
     page.eval("log.querySelector('.history-edge button').click()")
     page.wait_for("log.querySelectorAll('.you').length === 6")
     assert page.eval("requests === 2 && view.sent.length === 6 && !log.querySelector('.history-edge button')")
+
+
+def next_paint(page):
+    page.eval("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+
+
+def test_first_mark_replaces_reading_anchor_before_cached_image_load(page, tmp_path):
+    page.set_viewport(1280, 820)
+    paged_chat(page, tmp_path, 30, image=True)
+    # Warm the local PNG cache, then jump from an actual reading position rather than the sticky bottom.
+    for up in (0, 400, 850):
+        if up:
+            click(page, '#latest')
+            page.wait_for("view.stuck && fromBottom() < 2 && log.querySelectorAll('.you').length === 3")
+            wheel(page, -up)
+            page.wait_for("!view.stuck && fromBottom() >= 399")
+        page.eval("performance.clearResourceTimings()")
+        click(page, '.timeline-mark:first-child')
+        page.wait_for("log.querySelector('.md-img')?.naturalWidth === 1 && document.activeElement.dataset.n === '0'")
+        next_paint(page)
+        assert page.eval("log.scrollTop") == 0
+        assert page.eval("log.querySelectorAll('.you').length === 6 && !view.stuck")
+        assert page.eval("performance.getEntriesByType('resource').filter(r=>r.name.includes('/history?')).length") == 1
+        page.set_viewport(1200, 800)
+        next_paint(page)
+        assert page.eval("log.scrollTop") == 0
+        page.set_viewport(1280, 820)
+
+
+def test_oversized_first_turn_keeps_question_at_top_when_wheeling_up(page, tmp_path):
+    paged_chat(page, tmp_path, 1, long_tail=True)
+    click(page, '.timeline-mark:first-child')
+    page.wait_for("document.activeElement.dataset.n === '0'")
+    for count in (160, 165):
+        wheel(page, -35)
+        page.wait_for(f"(log.textContent.match(/long answer /g) || []).length === {count}", timeout=4)
+        next_paint(page)
+        assert page.eval("log.scrollTop") == 0
+        assert page.eval("document.activeElement === log.querySelector('.you')")
+        assert page.eval("log.querySelectorAll('.back').length") == 1
+    wheel(page, 140)
+    page.wait_for("log.scrollTop > 100")
+    assert page.eval("!view.stuck && !log.querySelector('.history-edge')")
+
+
+def test_new_scroll_wins_over_pending_jump_and_image_restore(page, tmp_path):
+    paged_chat(page, tmp_path, 30, image=True)
+    page.eval("""window.realApi = api;
+        api = async (url, ...args) => {
+          const data = await realApi(url, ...args);
+          if (url.includes('history?around=0&')) await new Promise(resolve => { window.resumeJump = resolve; });
+          return data;
+        }; true""")
+    click(page, '.timeline-mark:first-child')
+    page.wait_for('!!window.resumeJump')
+    wheel(page, -200)
+    page.wait_for('!view.stuck && fromBottom() >= 199')
+    page.eval('window.readAt = log.scrollTop; resumeJump()')
+    next_paint(page)
+    assert page.eval("log.scrollTop === readAt && log.querySelector('.you').dataset.n === '27'")
+    click(page, '.timeline-mark[data-start="7"]')
+    page.wait_for("document.activeElement.dataset.n === '7'")
+    next_paint(page)
+    y = page.eval("document.activeElement.getBoundingClientRect().top - log.getBoundingClientRect().top")
+    assert abs(y - 16) < 2
+    # The browser can deliver load before the scroll event for a newer movement.
+    page.eval("log.scrollTop += 135; window.moved = log.scrollTop; "
+              "log.querySelector('.say').dispatchEvent(new Event('load'))")
+    next_paint(page)
+    assert page.eval("log.scrollTop === moved")
