@@ -431,7 +431,7 @@ class Workbench:
                 from freehand import hgflow, hgshares
                 result = {**hgflow.summary(root), "cwd": str(cwd)}
                 if not result.get('error'):
-                    result.update(hgshares.locations(root, discover=controller is None))
+                    result.update(hgshares.locations(root, include_saved=controller is None))
                 return result
             from freehand import gitflow
             result = gitflow.summary(cwd, pr=data.get("pr") != "0")

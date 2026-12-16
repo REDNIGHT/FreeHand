@@ -222,7 +222,7 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   refresh keeps the reading position. Panels can be resized by dragging their separators (arrow keys also work).
   Beside a narrow window's conversation the diff takes the sidebar's place; a click beside it closes it.
 - **Mercurial worktrees.** In a trusted project, choose **Hg → Worktrees → Find Shares** to refresh the list.
-  Freehand checks neighbouring folders and one level inside nearby groups for working copies of the same store.
+  Only this button searches neighbouring folders and one level inside nearby groups for copies of the same store.
   Independent clones are not Shares. Matching paths are remembered and checked again when the list opens.
   Use **Switch** without registering the Share. Finding a folder does not trust it or let Freehand remove it.
 - **Going back.** Hover one of your messages: "back to here" rewinds the conversation, the files, or both, and

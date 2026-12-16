@@ -103,8 +103,7 @@ def _points_to(target: Path, main: Path) -> bool:
     return _same_metadata(Path(os.path.normpath(path)), main / '.hg')
 
 
-def _discover(root: Path, main: Path, listed: set[Path], scan: dict | None = None) -> list[dict]:
-    # Hg has no reverse worktree index. Only an explicit search looks inside unnamed sibling groups.
+def _external_shares(root: Path, main: Path, listed: set[Path], scan: dict | None) -> list[dict]:
     settings = session.load_settings()
     projects = settings.get('projects')
     if not isinstance(projects, dict):
@@ -115,15 +114,14 @@ def _discover(root: Path, main: Path, listed: set[Path], scan: dict | None = Non
         return []
     # Remember hints separately from the management registry. Recheck every pointer even after a restart.
     hints = registry(main).with_suffix('.discovered.json')
-    web = settings.get('web_projects')
-    added = web.get('added') if isinstance(web, dict) else None
-    known = set(projects)
-    if str(main) in trusted:
-        known.update(read_json(hints))
-    if isinstance(added, list):
-        known.update(p for p in added if isinstance(p, str))
+    known = set(read_json(hints)) if str(main) in trusted else set()
+    if scan is not None:
+        known.update(projects)
+        web = settings.get('web_projects')
+        added = web.get('added') if isinstance(web, dict) else None
+        if isinstance(added, list):
+            known.update(p for p in added if isinstance(p, str))
     found = set()
-    folders = {auth.home().resolve() / 'worktrees/hg'}
     for name in known:
         path = Path(name)
         if not path.is_absolute() or path == main or path in listed:
@@ -131,14 +129,31 @@ def _discover(root: Path, main: Path, listed: set[Path], scan: dict | None = Non
         with contextlib.suppress(OSError, RuntimeError, ValueError):
             if _points_to(path, main):
                 found.add(path)
+    if scan is not None:
+        _scan_neighbours(root, main, listed, found, projects, scan)
+        if str(main) in trusted:
+            saved = {str(path): True for path in sorted(found)}
+            # The current external Share is already listed; keep it available when switching back to main.
+            if root != main and main not in listed and _points_to(root, main):
+                saved[str(root)] = True
+            session._atomic_write_json(hints, saved)
+    return [{'path': str(path), 'main': False, 'managed': False, 'unregistered': True,
+             'selectable': str(path) in trusted and str(main) in trusted,
+             'needsTrust': str(main) in trusted and projects.get(str(path)) is None,
+             'canRegister': root == main and projects.get(str(path)) in ('trusted', 'untrusted')}
+            for path in sorted(found)]
+
+
+def _scan_neighbours(root: Path, main: Path, listed: set[Path], found: set[Path], projects: dict, scan: dict) -> None:
+    folders = {auth.home().resolve() / 'worktrees/hg'}
     # A Share opened separately may be the only hint to a group located far from the main folder.
     parents = set()
     for base in listed | found | {main}:
-        if str(base) not in trusted:
+        if projects.get(str(base)) != 'trusted':
             continue
         if base.parent != base.parent.parent:
             folders.add(base.parent)
-            if scan is not None and base in (root, main):
+            if base in (root, main):
                 parents.add(base.parent)
             if base == main:
                 # Common layouts put the group next to, rather than inside, the source repository.
@@ -148,8 +163,7 @@ def _discover(root: Path, main: Path, listed: set[Path], scan: dict | None = Non
             folders.update((base / '.worktrees', base / 'worktrees'))
     groups = set()
     other = set()
-    if scan is not None:
-        scan.update(parents=sorted(map(str, parents)), skipped=0, limited=False)
+    scan.update(parents=sorted(map(str, parents)), skipped=0, limited=False)
 
     def inspect(folder: Path, budget: int | None = None) -> int:
         checked = 0
@@ -170,42 +184,32 @@ def _discover(root: Path, main: Path, listed: set[Path], scan: dict | None = Non
                             continue
                         if _points_to(path, main):
                             found.add(path)
-                        elif scan is not None and (path / '.hg').is_dir():
+                        elif (path / '.hg').is_dir():
                             other.add(path)
                         elif (folder in parents and path not in folders and not entry.name.startswith('.')
                               and not (path / '.git').exists() and projects.get(str(path)) != 'untrusted'):
                             groups.add(path)
                     except (OSError, RuntimeError):
-                        if scan is not None:
-                            scan['skipped'] += 1
+                        scan['skipped'] += 1
         except FileNotFoundError:
             pass  # Optional worktrees folders usually do not exist.
         except (OSError, RuntimeError):
-            if scan is not None:
-                scan['skipped'] += 1
+            scan['skipped'] += 1
         return checked
 
     for folder in folders:
         inspect(folder)
-    if scan is not None:
-        # Never walk recursively or descend into another repository. Bound the extra work on large volumes.
-        budget = 4096
-        for group in sorted(groups):
-            if budget <= 0:
-                scan['limited'] = True
-                break
-            budget -= 1 + inspect(group, budget - 1)
-        scan['other'] = len(other)
-        if str(main) in trusted:
-            session._atomic_write_json(hints, {str(path): True for path in sorted(found)})
-    return [{'path': str(path), 'main': False, 'managed': False, 'unregistered': True,
-             'selectable': str(path) in trusted and str(main) in trusted,
-             'needsTrust': str(main) in trusted and projects.get(str(path)) is None,
-             'canRegister': root == main and projects.get(str(path)) in ('trusted', 'untrusted')}
-            for path in sorted(found)]
+    # Never walk recursively or descend into another repository. Bound the extra work on large volumes.
+    budget = 4096
+    for group in sorted(groups):
+        if budget <= 0:
+            scan['limited'] = True
+            break
+        budget -= 1 + inspect(group, budget - 1)
+    scan['other'] = len(other)
 
 
-def locations(root: Path, details: dict | None = None, *, discover: bool = False,
+def locations(root: Path, details: dict | None = None, *, include_saved: bool = False,
               scan: bool = False) -> dict:
     main = main_root(root)
     records = read_json(registry(main))
@@ -216,7 +220,7 @@ def locations(root: Path, details: dict | None = None, *, discover: bool = False
     rows = result['worktrees']
     if registered:
         result['main'] = str(main)
-    elif not (details or discover or scan):
+    elif not (details or include_saved or scan):
         return result
     # A sharedpath alone is not permission to inspect the source working copy or its registry.
     sources = [(str(main), {}), *records.items()] if registered else [(str(root), {})]
@@ -235,10 +239,9 @@ def locations(root: Path, details: dict | None = None, *, discover: bool = False
             except (HgError, WorkbenchError, OSError) as exc:
                 row['error'] = str(exc)
         rows.append(row)
-    if details or discover or scan:
-        # Only a folder picker or the panel needs to scan. Background session summaries stay cheap.
+    if details or include_saved or scan:
         report = result.setdefault('scan', {}) if scan else None
-        found = _discover(root, main, {Path(w['path']) for w in rows if not w.get('error')}, report)
+        found = _external_shares(root, main, {Path(w['path']) for w in rows if not w.get('error')}, report)
         if not registered:
             rows.append({'path': str(main), 'main': True, 'managed': False, 'unregistered': True,
                          'selectable': session.trust(root) is True and session.trust(main) is True})

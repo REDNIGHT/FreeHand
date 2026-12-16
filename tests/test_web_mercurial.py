@@ -156,6 +156,9 @@ def test_native_shares_in_worktree_list_and_overview(client, repo, tmp_path, chr
     page.eval("freehandWorkbench.open('git')")
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
     rows = "[...document.querySelectorAll('.hg-worktree')]"
+    assert page.eval(rows + '.length') == 1
+    page.eval("document.querySelector('.hg-discover').click()")
+    page.wait_for(rows + '.length === 3', timeout=30)
     assert page.eval(rows + '.map(r => r.querySelector(".what span").textContent)') == list(map(str, (repo, a, b)))
     assert page.eval(rows + '.map(r => [...r.querySelectorAll(".btn")].map(b => b.textContent))') == [
         ['Current', 'Open project'], ['Switch', 'Open project'], ['Switch', 'Open project']]
@@ -205,6 +208,10 @@ def test_new_conversation_selects_sibling_without_registry(client, repo, tmp_pat
     session.set_trust(target, True)
     page = chrome_page
     start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git')")
+    page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    page.eval("document.querySelector('.hg-discover').click()")
+    page.wait_for("document.querySelectorAll('.hg-worktree').length === 2", timeout=30)
     page.eval(f'openFolder({json.dumps(str(repo))})')
     page.wait_for("!view.session && freehandPanels.summary()?.vcs === 'hg'", timeout=30)
     page.eval("document.querySelector('.chip.branch').click()")
@@ -238,6 +245,7 @@ def test_find_shares_refreshes_open_panel_without_registration(client, repo, tmp
     assert set(page.eval(rows + '.map(r => r.querySelector(".what span").textContent)')) == set(map(str, (repo, a, b)))
     assert '2' in page.eval("document.querySelector('.hg-scan-result').textContent")
     assert not hgshares.registry(repo).exists() and session.trust(b) is None
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(tmp_path / 'later'))
     page.eval("freehandWorkbench.open('git')")
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
     assert page.eval(rows + '.length') == 3

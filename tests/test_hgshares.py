@@ -161,6 +161,12 @@ def test_running_task_and_nested_terminal_block_removal(client, repo, monkeypatc
     assert folder.is_dir()
 
 
+def find_shares(client, sid, repo):
+    status, result = post(client, 'hg-discover', sid, expected_cwd=str(repo))
+    assert status == 200, result
+    return result['worktrees']
+
+
 def test_native_shares_discovered_without_granting_access(client, repo, tmp_path):
     from freehand import hgshares
     sid = create(client)
@@ -172,9 +178,9 @@ def test_native_shares_discovered_without_granting_access(client, repo, tmp_path
     other = tmp_path / 'other'
     hg(repo, 'init', str(other))
     hg(repo, '--config', 'extensions.share=', 'share', '-U', str(other), str(tmp_path / 'other-copy'))
-    data = get(client, 'git', sid)[1]
-    assert [w['path'] for w in data['worktrees']] == list(map(str, (repo, a, b)))
-    for w in data['worktrees'][1:]:
+    rows = find_shares(client, sid, repo)
+    assert [w['path'] for w in rows] == list(map(str, (repo, a, b)))
+    for w in rows[1:]:
         assert w['unregistered'] and not w['managed'] and 'changes' not in w
     assert not hgshares.registry(repo).exists()
     assert post(client, 'switch-worktree', sid, **{'from': str(repo), 'path': str(a)})[0] == 409
@@ -204,7 +210,8 @@ def test_discover_known_and_managed_folders_without_registry(client, repo, tmp_p
     folder.parent.mkdir(parents=True)
     hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(folder))
     status = hgflow.status(repo)
-    rows = hgshares.locations(repo, status)['worktrees']
+    assert [w['path'] for w in hgshares.locations(repo, status)['worktrees']] == [str(repo)]
+    rows = find_shares(client, create(client), repo)
     assert {w['path'] for w in rows} == {str(repo), str(nested), str(second), str(folder)}
     assert [w['path'] for w in hgshares.locations(repo)['worktrees']] == [str(repo)]
     session.set_trust(repo, False)
@@ -213,13 +220,15 @@ def test_discover_known_and_managed_folders_without_registry(client, repo, tmp_p
     assert not hgshares.registry(repo).exists()
 
 
-def test_auto_select_native_siblings_without_registering(client, repo, tmp_path):
+def test_select_native_siblings_only_listed_after_search(client, repo, tmp_path):
     from freehand import hgshares
     sid = create(client)
     a, b = tmp_path / 'sibling-a', tmp_path / 'sibling-b'
     hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(a))
     hg(repo, '--config', 'extensions.share=', 'share', '--relative', str(repo), str(b))
     session.set_trust(a, True)
+    assert [w['path'] for w in get(client, 'git-summary', folder=str(repo))[1]['worktrees']] == [str(repo)]
+    find_shares(client, sid, repo)
     summary = get(client, 'git-summary', folder=str(repo))[1]
     assert [w['path'] for w in summary['worktrees']] == list(map(str, (repo, a, b)))
     assert summary['worktrees'][1]['selectable'] and summary['worktrees'][2]['needsTrust']
@@ -248,7 +257,7 @@ def test_shares_in_neighbouring_worktree_group(client, repo, tmp_path):
     group.mkdir()
     target = group / 'one'
     hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(target))
-    rows = get(client, 'git', create(client))[1]['worktrees']
+    rows = find_shares(client, create(client), repo)
     assert [w['path'] for w in rows] == list(map(str, (repo, target)))
 
 
@@ -260,7 +269,7 @@ def test_native_sharedpath_spelling(client, repo, tmp_path):
     pointer.write_bytes(pointer.read_bytes() + b'\n')
     assert hgshares.main_root(share_path) == repo
     sid = create(client)
-    assert str(share_path) in {w['path'] for w in get(client, 'git', sid)[1]['worktrees']}
+    assert str(share_path) in {w['path'] for w in find_shares(client, sid, repo)}
     session.set_trust(share_path, True)
     alias = repo.with_name(repo.name.upper())
     if alias.exists() and alias.samefile(repo):
@@ -315,3 +324,4 @@ def test_find_shares_remembers_only_matching_paths_without_granting_access(clien
     # From the Share, the deeper group is now an immediate neighbour.
     assert status == 200 and result['scan']['parents'] == sorted(map(str, (tmp_path, group)))
     assert {w['path'] for w in result['worktrees']} == {str(a), str(repo), str(hidden / 'too-deep')}
+    assert set(paths()) == {str(a), str(repo), str(hidden / 'too-deep')}
