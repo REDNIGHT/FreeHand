@@ -1,7 +1,6 @@
 """The desktop/web Mercurial panel, in an isolated Chromium profile."""
 from test_mercurial import client as hg_client, repo as hg_repo
 from test_web_e2e import chrome_page as page_fixture
-from test_web_vcs_review import open_review
 from test_web_workbench import start
 from test_workbench import create
 
@@ -13,6 +12,7 @@ chrome_page = page_fixture
 
 
 def test_hg_composer_and_panel(client, repo, chrome_page):
+    (repo / '.hg/hgrc').write_text(f'[paths]\ndefault = {repo.parent / "other"}\n')
     (repo / 'code').write_text('edited\n')
     page = chrome_page
     start(page, client, create(client))
@@ -29,14 +29,14 @@ def test_hg_composer_and_panel(client, repo, chrome_page):
     assert not page.eval("document.querySelector('.git-content').textContent.includes('Stage')")
     assert page.eval("[...document.querySelectorAll('.hg-tabs button')].map(b => b.dataset.name)") == [
         'Changes', 'History', 'Branches', 'Remotes', 'Worktrees']
-    open_review(page, 'Conflicts')
-    page.wait_for("document.querySelector('.git-content').textContent.includes('No unresolved files')")
-    open_review(page, 'Graph')
-    page.wait_for("document.querySelector('.vcs-graph')?.textContent.includes('initial')")
-    open_review(page, 'Overview')
-    page.wait_for("document.querySelector('.git-content').textContent.includes('Integrated')")
+    assert page.eval("document.querySelector('.git-heading .git-branch b').textContent") == 'default'
+    assert page.eval("document.querySelector('.git-heading .git-sync').textContent").startswith('0:')
+    assert str(repo) in page.eval("document.querySelector('.git-heading .git-branch').title")
+    assert not page.eval("!!document.querySelector('.git-heading button, .workbench .git-options')")
     page.eval("document.querySelector('[data-name=Remotes]').click()")
     page.wait_for("document.querySelector('.git-content')?.textContent.includes('Add path')", timeout=30)
+    assert page.eval("[...document.querySelectorAll('.git-content button')].map(b => b.textContent)") == [
+        'Remove…', 'Add path…']
     assert not page.exceptions
 
 
@@ -86,6 +86,10 @@ def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
             actions.getBoundingClientRect().top >= cards[2].getBoundingClientRect().bottom &&
             [...actions.querySelectorAll('button')].map(b => b.textContent);
     })()""") == ['New branch…', 'New bookmark…']
+    assert page.eval("[...document.querySelectorAll('.vcs-pane .card button')].map(b => b.textContent)") == [
+        'Current', 'Switch', 'Delete…', 'Switch']
+    page.eval("document.querySelector('.vcs-pane .card + .card button').click()")
+    page.wait_for("document.querySelector('.git-heading b')?.textContent === 'default · second'", timeout=30)
     assert not page.exceptions
 
 
@@ -98,8 +102,8 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     page = chrome_page
     start(page, client, sid)
     page.eval("freehandWorkbench.open('git')")
-    open_review(page, 'Shelves')
-    page.wait_for("document.querySelector('.git-content').textContent.includes('No shelves')", timeout=30)
+    assert 'Working tree clean' in page.eval("document.querySelector('.git-content').textContent")
+    assert not page.eval("!!document.querySelector('.git-content .wb-field, .git-content button')")
     for name, label in [('Branches', 'default'), ('Remotes', 'Add path')]:
         page.eval(f"document.querySelector('[data-name={name}]').click()")
         page.wait_for(f"document.querySelector('.git-content').textContent.includes('{label}')", timeout=30)
@@ -116,7 +120,7 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     })()""")
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
     assert page.eval("""[...document.querySelectorAll('.hg-worktree')].map(r =>
-        [...r.querySelectorAll('.btn')].map(b => b.textContent))""") == [
+        [...r.querySelectorAll('button')].map(b => b.textContent))""") == [
             ['Current', 'Open project'], ['Switch', 'Open project', 'Remove']]
     assert page.eval("""[...document.querySelectorAll('.hg-worktree')].every(r => {
         const mid = e => e.offsetTop + e.offsetHeight / 2;
@@ -139,13 +143,13 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     assert page.eval("document.querySelector('[data-name=Worktrees]').classList.contains('on')")
     page.eval("document.querySelector('.chip.branch').click()")
     assert page.eval("document.querySelector('.hg-location').title") == str(folder)
-    assert page.eval("""[...document.querySelectorAll('.hg-revision, .hg-location')].every(e =>
+    assert page.eval("""[...document.querySelectorAll('.git-heading, .hg-location')].every(e =>
         e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight)""")
     assert page.eval('view.session') == sid and page.eval('input.value') == 'Keep this draft'
     assert not page.exceptions
 
 
-def test_native_shares_in_worktree_list_and_overview(client, repo, tmp_path, chrome_page):
+def test_native_shares_in_worktree_list(client, repo, tmp_path, chrome_page):
     from freehand import session
     a, b = tmp_path / 'external-a', tmp_path / 'external-b'
     hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(a))
@@ -161,7 +165,7 @@ def test_native_shares_in_worktree_list_and_overview(client, repo, tmp_path, chr
     page.wait_for(rows + '.length === 3', timeout=30)
     assert page.eval(rows + '.map(r => r.querySelector(".what span").textContent)') == list(map(str, (repo, a, b)))
     assert page.eval(rows + '.slice(1).map(r => r.querySelector(".what b").innerText)') == [a.name, b.name]
-    assert page.eval(rows + '.map(r => [...r.querySelectorAll(".btn")].map(b => b.textContent))') == [
+    assert page.eval(rows + '.map(r => [...r.querySelectorAll("button")].map(b => b.textContent))') == [
         ['Current', 'Open project'], ['Switch', 'Open project', 'Remove'], ['Switch', 'Open project', 'Remove']]
     page.eval(rows + '[1].querySelector("button").click()')
     page.wait_for('dialog.open')
@@ -179,27 +183,31 @@ def test_native_shares_in_worktree_list_and_overview(client, repo, tmp_path, chr
     page.wait_for("view.state.cwd.endsWith('/external-b')", timeout=30)
     page.wait_for(rows + '.length === 3', timeout=30)
     assert session.trust(b) is True
-    open_review(page, 'Overview')
-    titles = "[...document.querySelectorAll('.vcs-pane .card .what b')]"
-    page.wait_for(titles + '.length === 3', timeout=30)
-    assert set(page.eval(titles + '.map(b => b.innerText.split(" · ")[0])')) == {repo.name, a.name, b.name}
-    assert str(a) in page.eval("document.querySelector('.git-content').textContent")
+    assert set(page.eval(rows + '.map(r => r.querySelector(".what b").innerText.split(" · ")[0])')) == {
+        repo.name, a.name, b.name}
     assert not page.exceptions
 
 
-def test_shelves_menu_stays_open_after_shelving(client, repo, chrome_page):
-    (repo / 'code').write_text('edited\n')
+def test_hg_conflict_review_from_changes(client, repo, chrome_page):
+    from test_vcs_review import read
+    from test_workbench import post
+    sid = create(client)
+    (repo / 'code').write_text('incoming\n')
+    hg(repo, 'commit', '-m', 'side')
+    hg(repo, 'update', '-r', '0')
+    (repo / 'code').write_text('local\n')
+    hg(repo, 'commit', '-m', 'local')
+    here, there = read(client, sid, 'history')['heads']
+    result = post(client, 'git', sid, action='merge-head', base=here['node'], commit=there['node'], confirm=True)
+    assert result[1]['result'] == 'conflict'
     page = chrome_page
-    start(page, client, create(client))
+    start(page, client, sid)
     page.eval("freehandWorkbench.open('git')")
-    open_review(page, 'Shelves')
-    page.wait_for("document.querySelector('.git-content').textContent.includes('No shelves')")
-    page.eval("document.querySelector('.vcs-pane button').click()")
-    page.wait_for('dialog.open')
-    page.eval("dialog.querySelector('input').value = 'demo-shelf'; dialog.querySelector('form').requestSubmit()")
-    page.wait_for("document.querySelector('.git-content .card')?.textContent.includes('demo-shelf')", timeout=30)
-    assert not page.eval("!!document.querySelector('.hg-tabs .on')")
-    assert (repo / 'code').read_text() == 'initial\n'
+    page.eval("[...document.querySelectorAll('.git-content button')]"
+              ".find(b => b.textContent === 'Review conflicts…').click()")
+    page.wait_for("document.querySelectorAll('.vcs-sides textarea').length === 3", timeout=30)
+    assert page.eval("[...document.querySelectorAll('.vcs-sides textarea')].map(t=>t.value)") == [
+        'local\n', 'initial\n', 'incoming\n']
     assert not page.exceptions
 
 
