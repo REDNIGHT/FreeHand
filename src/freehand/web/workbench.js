@@ -719,25 +719,7 @@
           openProject.append(icon("folderOpen"), el("span", "", label));
           controls.push(openProject);
         }
-        if (data.main && !w.error && !w.unregistered) {
-          shortcuts.push(iconButton("plus", tr("New conversation", "新建会话"), async () => {
-            await openFolder(data.main);
-            if (view.cwd !== data.main || view.session) return;
-            view.nextWorktree = { vcs: "hg", path };
-            await ensureSession();
-          }));
-        }
         if (!data.worktree && !w.main) {
-          if (!w.unregistered && !w.error) {
-            shortcuts.push(iconButton("branch", tr("Merge back…", "合并回主目录…"), async () => {
-              const title = tr("Integrate into main folder?", "集成到主目录？");
-              const note = tr("Fast-forward or leave a merge for review. No automatic commit.",
-                "快进或保留合并待审阅，不自动提交。");
-              if (await confirmDialog(title, `${w.node} → ${data.main}\n${note}`, tr("Integrate", "集成"))) {
-                await op("merge-back", { path, commit: w.node, confirm: true });
-              }
-            }));
-          }
           const action = w.unregistered ? tr("Remove from list", "从列表移除")
             : w.managed ? tr("Remove", "移除") : tr("Unregister", "解除登记");
           const remove = button(tr("Remove", "移除"), async () => {

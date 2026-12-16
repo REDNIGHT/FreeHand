@@ -128,7 +128,7 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     })()""")
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
     assert page.eval("""[...document.querySelectorAll('.hg-worktree')].map(r =>
-        [...r.querySelectorAll('.btn')].map(b => b.textContent))""") == [
+        [...r.querySelectorAll('button')].map(b => b.textContent))""") == [
             ['Current', 'Open project'], ['Switch', 'Open project', 'Remove']]
     assert page.eval("""[...document.querySelectorAll('.hg-worktree')].every(r => {
         const mid = e => e.offsetTop + e.offsetHeight / 2;
