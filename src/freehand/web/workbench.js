@@ -711,10 +711,7 @@
     const ok = (action, extra) => op(action, { confirm: true, ...extra });
     tab("Branches", tr("Branches", "分支"), async (pane) => {
       const refs = await infoFor("refs");
-      pane.append(heading(tr("Bookmarks", "书签"), button(tr("New bookmark…", "新建书签…"), async () => {
-        const name = await askText(tr("New bookmark", "新建书签"), tr("Bookmark name", "书签名"));
-        if (name) await ok("bookmark-create", { name });
-      })));
+      pane.append(heading(tr("Bookmarks", "书签")));
       for (const item of refs.bookmarks) {
         const args = { old: item.bookmark, node: item.node };
         const actions = row(button(item.active ? tr("Deactivate", "取消激活") : tr("Activate", "激活"),
@@ -730,11 +727,7 @@
         }));
         pane.append(card((item.active ? "● " : "") + item.bookmark, revision(item), actions));
       }
-      pane.append(heading(tr("Named branches", "命名分支"), button(tr("New branch…", "新建分支…"), async () => {
-        const name = await askText(tr("New named branch", "新建命名分支"),
-          tr("Permanent after the next commit", "下次提交后永久保留在历史中"));
-        if (name) await ok("branch-create", { name });
-      })));
+      pane.append(heading(tr("Named branches", "命名分支")));
       for (const b of refs.branches) {
         const actions = row(button(tr("Switch", "切换"), () => op("switch", { branch: b.node })));
         if (!b.closed && b.node === data.node && b.branch === data.branch) {
@@ -746,6 +739,18 @@
         }
         pane.append(card(b.branch, revision(b) + (b.closed ? tr(" · closed", " · 已关闭") : ""), actions));
       }
+      const newBranch = button(tr("New branch…", "新建分支…"), async () => {
+        const name = await askText(tr("New named branch", "新建命名分支"),
+          tr("Permanent after the next commit", "下次提交后永久保留在历史中"));
+        if (name) await ok("branch-create", { name });
+      });
+      const newBookmark = button(tr("New bookmark…", "新建书签…"), async () => {
+        const name = await askText(tr("New bookmark", "新建书签"), tr("Bookmark name", "书签名"));
+        if (name) await ok("bookmark-create", { name });
+      });
+      const create = row(newBranch, newBookmark);
+      create.classList.add("hg-create-refs");
+      pane.append(create);
     });
     tab("Shelves", tr("Shelves", "搁置"), async (pane) => {
       pane.append(button(tr("Shelve changes…", "搁置改动…"), async () => {

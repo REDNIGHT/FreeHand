@@ -70,6 +70,17 @@ def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
     page.eval("document.querySelector('#branch-list button[title=first]').click()")
     page.wait_for("document.querySelector('.chip.branch')?.textContent.trim() === 'first'")
     assert page.eval('view.session') == sid and page.eval('view.state.cwd') == str(repo)
+    page.eval("freehandWorkbench.open('git')")
+    page.eval("document.querySelector('[data-name=Branches]').click()")
+    page.wait_for("document.querySelector('.vcs-pane')?.textContent.includes('default')", timeout=30)
+    assert page.eval("""(() => {
+        const pane = document.querySelector('.vcs-pane');
+        const cards = pane.querySelectorAll('.card');
+        const actions = pane.lastElementChild;
+        return !pane.querySelector('.section-head button') && cards.length === 3 &&
+            actions.getBoundingClientRect().top >= cards[2].getBoundingClientRect().bottom &&
+            [...actions.querySelectorAll('button')].map(b => b.textContent);
+    })()""") == ['New branch…', 'New bookmark…']
     assert not page.exceptions
 
 
