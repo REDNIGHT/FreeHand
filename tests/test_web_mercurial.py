@@ -63,10 +63,11 @@ def test_share_menu_binds_isolated_conversation(client, repo, chrome_page):
     page.wait_for("!view.session && freehandPanels.summary()?.vcs === 'hg'", timeout=30)
     page.eval("document.querySelector('.chip.branch').click()")
     page.eval("[...document.querySelectorAll('.pop button')].find(b=>b.textContent.includes('Hg Share')).click()")
-    page.wait_for("document.querySelector('dialog[open] form input')?.value.length === 40")
-    page.eval("document.querySelector('dialog[open] form').requestSubmit()")
-    page.wait_for("document.querySelectorAll('dialog[open] .choices button').length === 3")
-    page.eval("document.querySelectorAll('dialog[open] .choices button')[1].click()")
+    page.wait_for("!!document.querySelector('dialog[open] .hg-share-form')")
+    assert 'Created when the conversation starts' in page.eval('dialog.innerText')
+    page.eval("dialog.querySelector('select').value='folder';dialog.querySelector('select').onchange()")
+    assert page.eval("dialog.querySelector('[name=name]').disabled")
+    page.eval("dialog.querySelector('.ink').click()")
     page.wait_for("view.nextWorktree?.mode === 'folder'")
     assert page.eval('ensureSession()')
     sid = page.eval('view.session')
@@ -339,4 +340,75 @@ def test_hg_merge_into_current_branch(client, repo, chrome_page):
     page.wait_for("document.querySelector('.git-files')?.innerText.includes('Merge in progress')", timeout=30)
     assert hg(repo, 'parents', '-T', '{branch} ') == 'default feature '
     assert (repo / 'code').read_text() == 'incoming\n'
+    assert not page.exceptions
+
+
+def test_create_hg_share_in_panel_and_retry_name(client, repo, chrome_page):
+    from pathlib import Path
+    from freehand import hgflow
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git')")
+    page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    page.eval("document.querySelector('.hg-discover + button').click()")
+    assert page.eval("dialog.querySelector('select').value") == 'bookmark'
+    assert page.eval("dialog.querySelector('[name=base]').placeholder").startswith('default · 0:')
+    page.eval("dialog.querySelector('[name=name]').value = 'default'; dialog.querySelector('.ink').click()")
+    page.wait_for("dialog.open && dialog.querySelector('[role=alert]')?.innerText.includes('already exists')")
+    assert page.eval("document.querySelectorAll('.hg-worktree').length") == 1
+    page.eval("dialog.querySelector('[name=name]').value = 'feature/login'; dialog.querySelector('.ink').click()")
+    page.wait_for("!dialog.open && document.querySelectorAll('.hg-worktree').length === 2", timeout=30)
+    target = Path(page.eval("document.querySelector('.hg-worktree + .hg-worktree .what span').textContent"))
+    assert (target / '.hg/sharedpath').is_file() and (target / 'code').read_text() == 'initial\n'
+    assert hgflow.current(target)['bookmark'] == 'feature/login'
+    assert not hgflow.current(repo)['bookmark']
+    assert not page.exceptions
+
+
+def test_create_and_commit_hg_branch_in_panel(client, repo, chrome_page):
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git')")
+    page.eval("document.querySelector('[data-name=Branches]').click()")
+    page.wait_for("!!document.querySelector('.hg-create-refs')")
+    page.eval("document.querySelector('.hg-create-refs button').click()")
+    page.eval("dialog.querySelector('input').value = 'feature/login'; dialog.querySelector('.ink').click()")
+    page.wait_for("document.querySelector('.hg-ref')?.innerText.includes('Pending first commit')", timeout=30)
+    assert 'feature/login' in page.eval("document.querySelector('.hg-ref').innerText")
+    assert 'feature/login' not in hg(repo, 'branches')
+    page.eval("document.querySelector('.hg-ref button').click()")
+    page.wait_for("document.querySelector('.git-files')?.innerText.includes('First commit on feature/login')")
+    page.eval("document.querySelector('.wb-field input').value='begin'")
+    page.eval("document.querySelector('.git-content > button').click()")
+    page.wait_for('dialog.open')
+    page.eval("dialog.querySelector('.ink').click()")
+    page.wait_for("document.querySelector('.hg-revision .git-sync')?.innerText.startsWith('1:')", timeout=30)
+    assert 'feature/login' in hg(repo, 'branches')
+    assert not page.exceptions
+
+
+def test_create_named_worktree_from_external_share(client, repo, tmp_path, chrome_page):
+    import json
+    from freehand import hgflow, session
+    from test_hgshares import share
+    external = tmp_path / 'external'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(external))
+    session.set_trust(external, True)
+    c = share(client, path=str(external))
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.eval("freehandWorkbench.open('git')")
+    page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    page.eval("document.querySelector('.hg-discover + button').click()")
+    page.eval("dialog.querySelector('select').value='branch';dialog.querySelector('select').onchange()")
+    page.eval("dialog.querySelector('[name=base]').value='default'")
+    page.eval("dialog.querySelector('[name=name]').value='feature/ui';dialog.querySelector('.ink').click()")
+    page.wait_for("!dialog.open && document.querySelectorAll('.hg-worktree').length === 3", timeout=30)
+    target = page.eval("document.querySelectorAll('.hg-worktree')[1].querySelector('.what span').textContent")
+    page.eval("document.querySelectorAll('.hg-worktree')[1].querySelector('button').click()")
+    page.wait_for("dialog.open && dialog.innerText.includes('Switch worktree?')")
+    page.eval("dialog.querySelector('.ink').click()")
+    page.wait_for(f'view.state.cwd === {json.dumps(target)}', timeout=30)
+    assert hgflow.current(c.cwd)['branch'] == 'feature/ui'
+    assert hgflow.current(external)['branch'] == hgflow.current(repo)['branch'] == 'default'
     assert not page.exceptions

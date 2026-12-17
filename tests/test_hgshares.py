@@ -363,3 +363,46 @@ def test_hide_managed_share_preserves_files_and_ownership(client, repo):
     assert len(rows) == 2 and rows[1]['managed'] and rows[1]['path'] == str(target)
     assert post(client, 'git', sid, action='worktree-remove', path=str(target), confirm=True)[0] == 409
     assert (target / 'code').read_text() == 'keep local edits'
+
+
+def test_create_share_from_trusted_native_share_only(client, repo, tmp_path):
+    from freehand import hgshares
+    external = tmp_path / 'native'
+    hg(repo, '--config', 'extensions.share=', 'share', '--relative', str(repo), str(external))
+    session.set_trust(external, True)
+    c = share(client, path=str(external))
+    hg(external, 'bookmark', 'start')
+    args = dict(action='worktree-add', mode='bookmark', base='start', branch='feature/中文 名称')
+    session.set_trust(repo, False)
+    assert not hgshares.locations(external, include_saved=True)['can_create']
+    assert post(client, 'git', c.dir.name, **args)[0] != 200
+    session.set_trust(repo, True)
+    assert get(client, 'git', c.dir.name)[1]['can_create']
+    status, result = post(client, 'git', c.dir.name, **args)
+    assert status == 200, result
+    folder = Path(result['share'])
+    assert hgflow.current(folder)['bookmark'] == args['branch']
+    assert hgflow.current(external)['bookmark'] == 'start'
+    assert [w['path'] for w in get(client, 'git', c.dir.name)[1]['worktrees'] if w['managed']] == [str(folder)]
+    assert str(external) not in hgshares.read_json(hgshares.registry(repo))
+    assert post(client, 'switch-worktree', c.dir.name, **{'from': str(external), 'path': str(folder)})[0] == 200
+
+
+def test_failed_creation_leaves_no_share_or_registry(client, repo, monkeypatch):
+    from freehand import hgshares
+    from freehand.runtime import auth
+    from freehand.vcs import HgError
+    sid = create(client)
+    parent = auth.home() / 'worktrees/hg'
+    for mode, name in [('bookmark', 'default'), ('branch', 'default'), ('branch', 'tip')]:
+        assert post(client, 'git', sid, action='worktree-add', mode=mode, branch=name)[0] in (400, 409)
+
+    def fail_name(root, *args, **kwargs):
+        if args[0] == 'bookmark':
+            raise HgError('Cannot set bookmark')
+        return hg(root, *args, **kwargs)
+
+    monkeypatch.setattr(hgshares, 'hg', fail_name)
+    assert post(client, 'git', sid, action='worktree-add', mode='bookmark', branch='test')[0] != 200
+    assert not hgshares.registry(repo).exists() and not list(parent.iterdir())
+    assert (repo / 'code').read_text() == 'initial\n'

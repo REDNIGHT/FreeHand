@@ -225,7 +225,9 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
     registered = root == main or str(root) in records
     if root != main and registered:
         verified(main, root, records)
-    result = {'worktree': root != main, 'worktrees': []}
+    trusted_external = (not registered and session.trust(root) is True and session.trust(main) is True
+                        and _points_to(root, main))
+    result = {'worktree': root != main, 'worktrees': [], 'can_create': registered or trusted_external}
     rows = result['worktrees']
     if registered:
         result['main'] = str(main)
@@ -233,6 +235,9 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
         return result
     # A sharedpath alone is not permission to inspect the source working copy or its registry.
     sources = [(str(main), {}), *records.items()] if registered else [(str(root), {})]
+    if trusted_external:
+        # A trusted native Share can create siblings, without making it a managed checkout itself.
+        sources.extend((path, r) for path, r in records.items() if r.get('managed'))
     for path, record in sources:
         target = Path(path)
         if target != root and record.get('hidden'):
@@ -262,26 +267,35 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
 
 def create(root: Path, main: Path, records: dict, data: dict) -> Path:
     if root != main:
-        verified(main, root, records)
+        _selectable(main, root, records)
     mode = data.get('mode', 'bookmark')
-    name = data.get('branch') or 'freehand-' + uuid.uuid4().hex[:8]
     require(mode in ('bookmark', 'folder', 'branch'), 'Choose a Share mode.')
-    require(isinstance(name, str) and re.fullmatch(r'[\w][\w./-]{0,79}', name) and not name.isdecimal(),
-            'Choose a name of up to 80 letters, digits, dots, slashes, dashes or underscores.')
-    node, _ = hgflow.revision(root, data.get('base') or '.')
+    name = data.get('branch') or 'freehand-' + uuid.uuid4().hex[:8]
+    if mode != 'folder':
+        hgflow.check_name(root, name)
+    else:
+        name = 'freehand'
+    base = data.get('base') or '.'
+    require(base != '0' * 40, 'Make a first commit before creating a Share. 请先完成首次提交。')
+    node, _ = hgflow.revision(root, base)
     tip = int(hg(root, 'log', '-r', 'tip', '-T', '{rev}'))
     parent = auth.home().resolve() / 'worktrees/hg'
     require(parent.resolve() == parent and not parent.is_relative_to(main), 'Choose a separate Freehand home.')
     parent.mkdir(parents=True, exist_ok=True)
-    target = Path(tempfile.mkdtemp(prefix=name.replace('/', '-') + '-', dir=parent))
-    # Do not use -B: a Share's bookmarks must never move those of another working copy.
-    hg(root, '--config', 'extensions.share=', 'share', '-U', '--', str(main), str(target))
-    require(main_root(target) == main, 'Mercurial did not create a Share of this repository.')
-    hgflow.update(target, node)
+    # Publish only a complete checkout. Never clean up an existing or already published working folder.
+    with tempfile.TemporaryDirectory(dir=parent) as staging:
+        checkout = Path(staging) / 'checkout'
+        target = parent / (name.replace('/', '-')[:48] + '-' + uuid.uuid4().hex[:10])
+        # Do not use -B: a Share's bookmarks must never move those of another working copy.
+        hg(root, '--config', 'extensions.share=', 'share', '-U', '--', str(main), str(checkout))
+        require(main_root(checkout) == main, 'Mercurial did not create a Share of this repository.')
+        hgflow.update(checkout, node, timeout=180)
+        if mode != 'folder':
+            hg(checkout, mode, '--', name)
+        require(not os.path.lexists(target), 'That working folder already exists.', 409)
+        checkout.rename(target)
     records[str(target)] = {'managed': True, 'identity': identity(target), 'nodes': [node], 'tip': tip}
     session._atomic_write_json(registry(main), records)
-    if mode != 'folder':
-        hg(target, mode, '--', name)
     return target
 
 

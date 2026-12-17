@@ -297,8 +297,9 @@
     if (branchChip.hidden) return;
     if (s.vcs === "hg") {
       const tree = tr("worktree", "工作树");
+      const active = s.new_branch ? s.branch : s.bookmark || s.branch;
       const label = s.error ? tr("Hg unavailable", "Hg 不可用")
-        : `${s.bookmark || s.branch}${s.worktree ? ` · ${tree}` : ""}`;
+        : `${active}${s.worktree ? ` · ${tree}` : ""}`;
       const pending = next?.path ? `${baseName(next.path)} · ${tree}`
         : [tr("New worktree", "新工作树"), next?.branch].filter(Boolean).join(" · ");
       branchChip.replaceChildren(icon("gitbranch"), el("span", "", next ? pending : label), icon("down"));
@@ -353,22 +354,70 @@
     const { state } = await post("switch-worktree", { from, path: tree.path, branch: tree.branch });
     if (view.session === sid && view.state?.cwd === from) setState(state);
   }
-  async function shareOptions(s) {
-    const title = tr("New Hg Share", "新建 Hg Share");
-    const base = await askText(title, tr("Start from a branch, bookmark, revision number or hash",
-      "起点：命名分支、书签、修订号或哈希"), s.node);
-    if (!base) return;
-    const mode = await choose(title, tr("Shared history, separate files and bookmarks.", "共享历史，文件和书签各自独立。"), [
-      { value: "bookmark", label: tr("Independent bookmark (default)", "独立书签（默认）"), current: true },
-      { value: "folder", label: tr("Working folder only", "仅工作目录") },
-      { value: "branch", label: tr("New named branch", "新建命名分支"),
-        detail: tr("Permanent after the first commit", "首次提交后永久保留在历史中") },
-    ]);
-    if (!mode) return;
-    const branch = mode === "folder" ? "" : await askText(title, mode === "bookmark"
-      ? tr("Bookmark name", "书签名") : tr("Named branch", "命名分支"), suggestBranch());
-    if (mode !== "folder" && !branch?.trim()) return;
-    return { vcs: "hg", base: base.trim(), mode, branch: branch.trim() };
+  function shareOptions(s, create = null) {
+    if (s.rev < 0) {
+      toast(tr("Make a first commit before creating a Share.", "请先完成首次提交，再新建工作树。"));
+      return;
+    }
+    return openDialog((box, done) => {
+      const form = el("form", "hg-share-form"), base = el("input"), mode = el("select"), name = el("input");
+      base.type = name.type = "text";
+      base.name = "base"; name.name = "name";
+      base.placeholder = `${s.branch} · ${s.rev}:${s.node.slice(0, 12)}`;
+      name.value = suggestBranch();
+      name.maxLength = 80;
+      const field = (label, control) => {
+        const wrap = el("label");
+        wrap.append(label, control);
+        return wrap;
+      };
+      mode.add(new Option(tr("Independent bookmark (default)", "独立书签（默认）"), "bookmark"));
+      mode.add(new Option(tr("Working folder only", "仅工作目录"), "folder"));
+      mode.add(new Option(tr("New named branch", "新建命名分支"), "branch"));
+      const nameLabel = el("span"), nameField = field(nameLabel, name), note = el("p");
+      const sync = () => {
+        nameField.hidden = name.disabled = mode.value === "folder";
+        name.required = !name.disabled;
+        nameLabel.textContent = mode.value === "bookmark" ? tr("Bookmark name", "书签名") : tr("Branch name", "分支名");
+        note.textContent = mode.value === "branch"
+          ? tr("The branch enters history on its first commit.", "命名分支在首次提交后写入历史。")
+          : tr("Shared history, separate files and bookmarks.", "共享历史，文件和书签各自独立。");
+      };
+      mode.onchange = sync;
+      sync();
+      const row = el("div", "row"), cancel = button("btn", "", tr("Cancel", "取消"));
+      cancel.type = "button";
+      cancel.onclick = () => done(null);
+      const submit = el("button", "btn ink", create ? tr("Create worktree", "创建工作树")
+        : tr("Use for new conversation", "用于新对话"));
+      row.append(cancel, submit);
+      const error = el("p", "wb-error");
+      error.setAttribute("role", "alert");
+      form.append(el("h2", "", tr("New Hg Share", "新建 Hg Share")),
+        field(tr("Start from a branch, bookmark, revision number or hash", "起点：命名分支、书签、修订号或哈希"), base),
+        field(tr("Mode", "创建方式"), mode), nameField, note);
+      if (!create) form.append(el("p", "", tr("Created when the conversation starts.", "新对话开始时才会创建工作树。")));
+      form.append(error, row);
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        if (submit.disabled) return;
+        const branch = name.disabled ? "" : name.value.trim();
+        if (!name.disabled && !branch) { name.focus(); return; }
+        const options = { vcs: "hg", base: base.value.trim() || s.node, mode: mode.value, branch };
+        if (!create) return done(options);
+        submit.disabled = cancel.disabled = true;
+        error.textContent = "";
+        submit.textContent = tr("Creating…", "创建中…");
+        try { await create(options); done(null); }
+        catch (err) {
+          error.textContent = err.message;
+          submit.disabled = cancel.disabled = false;
+          submit.textContent = tr("Create worktree", "创建工作树");
+        }
+      };
+      box.append(form);
+      setTimeout(() => name.select());
+    });
   }
   function branchMenu(before, branches, select, after = []) {
     if (toggleMenuClosed(branchChip)) return;
@@ -492,11 +541,11 @@
         return;
       }
       const items = [current, short(path)];
-      if (s.main || s.worktrees.some((w) => w.selectable || w.needsTrust)) {
+      if (s.can_create || s.worktrees.some((w) => w.selectable || w.needsTrust)) {
         const select = (option) => { view.nextWorktree = option; drawBranch(); };
         items.push(tr("Where the conversation works", "会话工作位置"),
           [tr("Local", "本地"), () => select(null)]);
-        if (s.main) items.push([tr("New Hg Share…", "新建 Hg Share…"), guard(async () => {
+        if (s.can_create) items.push([tr("New Hg Share…", "新建 Hg Share…"), guard(async () => {
           const options = await shareOptions(s);
           if (options && summary?.root === s.root) select(options);
         })]);

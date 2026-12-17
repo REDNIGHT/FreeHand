@@ -210,3 +210,7 @@ dialog.settings .card.conn-sub .model-checklist-row .model-checklist-mark { colo
   .hg-open .i { display: block; }
   .hg-open span { display: none; }
 }
+.hg-share-form label:not([hidden]) { display: block; font-size: 13px; margin-top: 14px; }
+.hg-share-form select { width: 100%; padding: 7px 30px 7px 10px; margin-top: 8px; border: 1px solid var(--hair);
+  border-radius: 8px; background-color: var(--bg); color: var(--ink); }
+.hg-share-form .wb-error { color: var(--red); }

@@ -501,8 +501,9 @@
     const revision = (w) => `${w.rev}:${w.node.slice(0, 12)}`;
     const op = async (action, extra = {}) => {
       const result = await post("git", { action, expected_cwd: data.cwd, ...extra }, sid);
-      if (result.output) toast(result.output.slice(-300));
       if (sid !== view.session) return;
+      if (action === "branch-create") toast(tr("Branch ready for its first commit.", "已切换到新分支，待首次提交。"));
+      else if (result.output) toast(result.output.slice(-300));
       if (result.result) {
         const messages = {
           "fast-forward": tr("Fast-forwarded", "已快进"),
@@ -518,6 +519,12 @@
       if (result.retired) toast(tr("Moved to ", "已移至 ") + result.retired);
       window.freehandPanels.refresh();
       await open("git", { hgView: currentView });
+      if (result.share && sid === view.session) {
+        toast(tr("Worktree created: ", "工作树已创建：") + hgWorktreeName(result.share));
+        const rows = document.querySelectorAll(".hg-worktree");
+        const added = [...rows].find(r => r.querySelector(".what span")?.textContent === result.share);
+        added?.scrollIntoView({ block: "nearest" });
+      }
     };
     const info = el("span", "git-branch hg-revision");
     const ref = el("b", "", [data.branch, data.bookmark].filter(Boolean).join(" · "));
@@ -556,6 +563,8 @@
       }
       if (data.merging) list.prepend(text(tr("Merge in progress. Resolve any conflicts before committing.",
         "合并进行中。请先解决可能存在的冲突，再审阅并提交。")));
+      else if (data.new_branch) list.prepend(text(tr(`First commit on ${data.branch}.`,
+        `提交后，命名分支 ${data.branch} 将写入历史。`)));
       else if (!data.files.length) list.append(text(tr("Clean working folder", "工作目录干净")));
       content.append(list, patch);
       const message = field(tr("Commit message", "提交说明"));
@@ -626,6 +635,12 @@
         pane.append(actions);
       }
       pane.append(el("span", "git-sync", tr("Named branches", "命名分支")));
+      if (data.new_branch) {
+        const pending = refRow("● " + data.branch, data);
+        pending.append(el("span", "git-sync", tr("Pending first commit", "待首次提交")),
+          button(tr("Commit…", "提交…"), () => select("Changes")));
+        pane.append(pending);
+      }
       for (const b of refs.branches) {
         const actions = refRow(b.branch + (b.closed ? tr(" · closed", " · 已关闭") : ""), b);
         actions.append(button(tr("Switch", "切换"), () => op("switch", { branch: b.node })));
@@ -644,6 +659,7 @@
           tr("Permanent after the next commit", "下次提交后永久保留在历史中"));
         if (name) await ok("branch-create", { name });
       });
+      newBranch.disabled = data.new_branch || data.merging;
       const newBookmark = button(tr("New bookmark…", "新建书签…"), async () => {
         const name = await askText(tr("New bookmark", "新建书签"), tr("Bookmark name", "书签名"));
         if (name) await ok("bookmark-create", { name });
@@ -704,10 +720,8 @@
         } finally { find.textContent = label; }
       }, "hg-discover");
       const actions = row(find);
-      if (data.main) actions.append(button(tr("New Hg Share…", "新建 Hg Share…"), async () => {
-        const options = await window.freehandPanels.shareOptions(data);
-        if (options) await op("worktree-add", options);
-      }));
+      if (data.can_create) actions.append(button(tr("New Hg Share…", "新建 Hg Share…"),
+        () => window.freehandPanels.shareOptions(data, (options) => op("worktree-add", options))));
       if (data.scan) {
         const { parents, other, skipped, limited } = data.scan;
         const count = data.worktrees.filter(w => !w.error && w.path !== data.root).length;
@@ -728,7 +742,8 @@
         const { path } = w, current = path === data.root;
         const kind = w.main ? tr("Main folder", "主目录") : w.managed ? "Hg Share" : tr("External", "外部目录");
         const state = w.unregistered ? ""
-          : w.error || [w.bookmark || w.branch, `r${w.rev}`, w.merging ? tr("Merging", "合并中")
+          : w.error || [w.new_branch ? w.branch : w.bookmark || w.branch, `r${w.rev}`,
+            w.new_branch ? tr("Pending first commit", "待首次提交") : w.merging ? tr("Merging", "合并中")
             : tr(`${w.changes} changes`, `${w.changes} 个改动`)].join(" · ");
         const controls = [], shortcuts = [];
         if (!w.error) {

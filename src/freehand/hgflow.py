@@ -82,9 +82,9 @@ def clean(root: Path) -> dict:
     return here
 
 
-def update(root: Path, node: str) -> str:
+def update(root: Path, node: str, *, timeout: int = 30) -> str:
     return hg(root, '--config', 'merge.checkignored=abort', '--config', 'merge.checkunknown=abort',
-              'update', '--check', '--rev', node)
+              'update', '--check', '--rev', node, timeout=timeout)
 
 
 def integrate(root: Path, node: str, base: str, *, target: dict | None = None) -> dict:
@@ -150,6 +150,15 @@ def details(root: Path, data: dict) -> dict:
     return {'paths': hgremote.paths(root)}
 
 
+def check_name(root: Path, name: str) -> None:
+    require(isinstance(name, str) and re.fullmatch(r'[\w][\w ./-]{0,79}', name) and name == name.strip()
+            and not name.isdecimal() and name not in ('tip', 'null', 'wdir'),
+            'Choose a non-reserved name of up to 80 characters. 请使用不超过 80 个字符的非保留名称。')
+    branches = json.loads(hg(root, 'branches', '--closed', '-Tjson'))
+    require(not any(b['branch'] == name for b in branches),
+            'Branch already exists. Choose another name. 分支已存在，请更换名称。', 409)
+
+
 def manage(root: Path, data: dict) -> dict:
     action = data.get('action')
     if action in ('pull', 'push', 'incoming', 'outgoing', 'remote-add', 'remote-remove'):
@@ -160,10 +169,11 @@ def manage(root: Path, data: dict) -> dict:
         return merge_ref(root, data)
     name = data.get('name', '')
     if action in ('bookmark-create', 'bookmark-rename', 'branch-create'):
-        require(isinstance(name, str) and re.fullmatch(r'[\w][\w .-]{0,79}', name) and name == name.strip(),
-                'Choose a short name starting with a letter or number.')
+        check_name(root, name)
     if action == 'branch-create':
         clean(root)
+        require(not any(b['bookmark'] == name for b in json.loads(hg(root, 'bookmarks', '-Tjson'))),
+                'A bookmark already uses this name. 已有同名书签。', 409)
         out = hg(root, 'branch', '--', name)
     elif action == 'branch-close':
         here = clean(root)
