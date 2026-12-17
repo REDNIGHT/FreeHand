@@ -60,8 +60,15 @@ def test_tree_drops_keep_order_and_update_the_shared_layout(tmp_path, page):
         page.eval("$('list-view').click()")
         page.wait_for("!$('projects').hidden && !view.tree")
         assert page.eval("view.overview.projects[0].sessions[0].title") == 'Root A'
+        right_click = "dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true}))"
+        menu = "[...document.querySelectorAll('.pop button')].map(b => b.textContent)"
+        page.eval(f"document.querySelector('#project-list .row').{right_click}")
+        assert 'Export…' in page.eval(menu)
+        e2e.key(page, 'Escape', 'Escape', 27)
         page.eval("$('tree-view').click()")
         page.wait_for("view.overview.projects[0].sessions[0].title === 'Root B'")
+        page.eval(f"document.querySelector('.tree-row').{right_click}")
+        assert page.eval(menu) == ['New child conversation', 'Rename', 'Archive', 'Delete']
         assert not page.exceptions
     finally:
         e2e.stop(httpd, model)
@@ -149,7 +156,7 @@ def test_tree_keyboard_after_open_and_menu_without_folding_actions(tmp_path, pag
         page.wait_for("document.querySelectorAll('.tree-row').length === 2")
         page.eval("document.querySelector('.tree-row .x').click()")
         labels = page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)")
-        assert labels == ['New child conversation', 'Rename', 'Archive', 'Export…', 'Delete']
+        assert labels == ['New child conversation', 'Rename', 'Archive', 'Delete']
         e2e.key(page, 'Escape', 'Escape', 27)
         page.eval("const parentRow = document.querySelector('.tree-row'); parentRow.focus(); parentRow.click()")
         page.wait_for(f"view.session === '{parent}' && view.state && !view.state.busy")

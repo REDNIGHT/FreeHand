@@ -3687,11 +3687,11 @@ function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
     ...(flags.archived || view.tree ? [] : [[flags.pinned ? "Unpin" : "Pin to the top", () => flagSession(id, "pinned",
                                                                                          !flags.pinned)]]),
     [flags.archived ? "Unarchive" : "Archive", () => flagSession(id, "archived", !flags.archived)],
-    [extra.length ? "More actions…" : "Export…", () => popMenu(anchor, [
+    ...(view.tree && !extra.length ? [] : [[extra.length ? "More actions…" : "Export…", () => popMenu(anchor, [
       ...extra,
       ["Export as a web page", () => { void exportSession(id); }],
       ["Export as Markdown", () => { void exportSession(id, "md"); }],
-    ])],
+    ])]]),
     "-",
     ["Delete", () => deleteSession(id, title), "danger"],
   ];
