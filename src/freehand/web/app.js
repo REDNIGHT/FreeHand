@@ -1943,7 +1943,6 @@ function showEvent(ev) {
       break;
     case "shell": {
       if (view.shelling) { view.shelling = null; notice(""); }
-      if (!view.replaying) window.freehandPanels?.commandFinished();
       closeBlocks();
       const tool = addTool("bash", { command: ev.command });
       tool.box.classList.add("shell");
@@ -2022,10 +2021,7 @@ function showEvent(ev) {
       if (view.tool) endTool(view.tool, ev);
       view.tool = null;
       working("thinking");
-      if (!view.replaying) {
-        refreshChangedSoon();      // workspace overview follows files changed by commands
-        window.freehandPanels?.commandFinished();
-      }
+      if (!view.replaying) refreshChangedSoon();      // workspace overview follows files changed by commands
       break;
     case "tool":
       closeBlocks();

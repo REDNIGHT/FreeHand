@@ -406,25 +406,3 @@ def test_failed_creation_leaves_no_share_or_registry(client, repo, monkeypatch):
     assert post(client, 'git', sid, action='worktree-add', mode='bookmark', branch='test')[0] != 200
     assert not hgshares.registry(repo).exists() and not list(parent.iterdir())
     assert (repo / 'code').read_text() == 'initial\n'
-
-
-def test_direct_share_hint_is_scoped_to_successful_commands_and_same_store(client, repo, tmp_path):
-    from freehand import hgshares
-    sid = create(client)
-    c = client.hub.controller(sid)
-    other = tmp_path / 'other'
-    other.mkdir()
-    hg(other, 'init')
-    hg(other, '--config', 'extensions.share=', 'share', str(other), str(tmp_path / 'foreign'))
-    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(tmp_path / 'sibling'))
-    hints = hgshares.registry(repo).with_suffix('.discovered.json')
-    for command in ['hg share . ../foreign', 'echo hg share . ../sibling', 'hg share . ../sibling || true']:
-        hgshares.remember_share(repo, command)
-    c.observe('tool_end', {'name': 'bash', 'args': {'command': 'hg share . ../sibling'}, 'result': '[exit 1]'})
-    assert not hints.exists()
-    event = c.shell('hg --config extensions.share= share . ../topic', share=False)
-    assert event['rc'] == 0, event
-    target = tmp_path / 'topic'
-    assert get(client, 'hg-info', sid, cwd=str(repo), tab='refs', picker=1)[1]['worktrees'][-1]['path'] == str(target)
-    assert session.trust(target) is None and not hgshares.registry(repo).exists()
-    assert post(client, 'switch-worktree', sid, **{'from': str(repo), 'path': str(target)})[0] == 409

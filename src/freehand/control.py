@@ -782,9 +782,6 @@ class Controller:
             output, ok, status = str(data["result"]), True, ""
             if data["name"] == "bash":
                 output, ok, status = ui.bash_parts(output)
-                if ok:
-                    from freehand.hgshares import remember_share
-                    remember_share(self.cwd, data.get("args", {}).get("command", ""))
             self.emit({"type": "tool_end", "name": data["name"], "output": clip(output), "ok": ok, "status": status})
         elif kind == "compaction_start":
             self.emit({"type": kind})
@@ -1214,9 +1211,6 @@ class Controller:
             self.emit({"type": "shell_start", "command": command})
             rc, output = inputs.run_shell(command, self.cwd, int(self.agent.cfg.get("tool_output_max_chars") or 40000),
                                           started=started)
-            if rc == 0:
-                from freehand.hgshares import remember_share
-                remember_share(self.cwd, command)
         finally:
             with self.lock:
                 self.shell_proc = self.shell_cancel = None

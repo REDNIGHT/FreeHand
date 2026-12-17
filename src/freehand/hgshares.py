@@ -5,7 +5,6 @@ import contextlib
 import hashlib
 import os
 import re
-import shlex
 import tempfile
 import threading
 import unicodedata
@@ -102,42 +101,6 @@ def _points_to(target: Path, main: Path) -> bool:
     elif b'shared' not in flags or not path.is_absolute():
         return False
     return _same_metadata(Path(os.path.normpath(path)), main / '.hg')
-
-
-def remember_share(cwd: Path, command: str) -> None:
-    """A successful, direct hg share can name a new folder without searching any neighbours."""
-    # A hint only: never evaluate shell expressions or let bookkeeping turn a successful command into a failure.
-    if not isinstance(command, str) or 'share' not in command or 'hg' not in command:
-        return
-    with contextlib.suppress(OSError, RuntimeError, ValueError):
-        command = command.strip()
-        if any(ch in command for ch in '\n;&|<>$`'):
-            return
-        args = shlex.split(command, comments=True)
-        if not args or Path(args[0]).name not in ('hg', 'hg.exe'):
-            return
-        args = args[1:]
-        if args[:2] == ['--config', 'extensions.share=']:
-            args = args[2:]
-        elif args[:1] == ['--config=extensions.share=']:
-            args = args[1:]
-        if len(args) < 3 or args[0] != 'share' or args[-1].startswith('-'):
-            return
-        root = hg_root(cwd)
-        if not root or session.trust(root) is False:
-            return
-        source, target = (Path(os.path.abspath(cwd / name)) for name in args[-2:])
-        if source != root or target == root:
-            return
-        with writing(root) as (main, records):
-            if session.trust(main) is not True or str(target) in records or target == main:
-                return
-            if root != main:
-                _selectable(main, root, records)
-            if not _points_to(target, main):
-                return
-            hints = registry(main).with_suffix('.discovered.json')
-            session._atomic_write_json(hints, {**read_json(hints), str(target): True})
 
 
 def _external_shares(root: Path, main: Path, listed: set[Path], scan: dict | None) -> list[dict]:
