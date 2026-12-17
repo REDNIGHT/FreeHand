@@ -902,17 +902,6 @@ class Workbench:
             elif operation in ("switch", "branch", "merge", "worktree-add"):
                 git(root, "check-ref-format", "--branch", ref)
                 require(not ref.startswith("-"), "Invalid branch.")
-                if operation == "switch" and data.get("offer_worktree") is True and session.project_path(
-                        session.info(c.dir)):
-                    # A tool may have checked out this branch since the picker opened. Never force a second checkout.
-                    try:
-                        trees = registered_worktrees(root)
-                    except WorkbenchError:
-                        trees = []  # Older Git can still switch ordinary branches.
-                    matches = [w for w in trees if w["branch"] == ref and w["path"] != str(root)]
-                    require(len(matches) <= 1, "Choose a specific worktree in Git → Worktrees.", 409)
-                    if matches:
-                        return {"worktree": matches[0]}
                 if operation == "worktree-add":
                     parent = auth.home() / "worktrees"
                     parent.mkdir(parents=True, exist_ok=True)

@@ -145,7 +145,6 @@
       summary = null;
     }
     drawAll();
-    if (summary) document.querySelector(".branches-menu")?.updateGit?.(summary);
   }
   let refreshTimer = 0;
   const soon = (delay = 250) => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => refresh(), delay); };
@@ -422,7 +421,7 @@
       setTimeout(() => name.select());
     });
   }
-  function branchMenu(before, branches, select, after = [], gitHeader = null) {
+  function branchMenu(before, branches, select, after = []) {
     if (toggleMenuClosed(branchChip)) return;
     closeMenus();
     view.menuFrom = branchChip;
@@ -484,8 +483,7 @@
         items[next]?.focus();
       }
     });
-    const header = actions(before, "branch-before");
-    pop.append(header, search, list);
+    pop.append(actions(before, "branch-before"), search, list);
     if (after.length) pop.append(actions(after, "branch-after"));
     draw();
     document.body.append(pop);
@@ -505,26 +503,6 @@
     place();
     search.focus({ preventScroll: true });
     watchMenu(pop, branchChip);
-    if (gitHeader) {
-      const key = placeKey();
-      pop.updateGit = (s) => {
-        if (key !== placeKey() || !s.repo || s.vcs === "hg") return;
-        header.firstChild.textContent = gitHeader(s);
-        const names = s.branches.filter((name) => name !== s.branch);
-        if (names.length === branches.length && names.every((name, i) => name === branches[i])) return;
-        const focused = list.contains(document.activeElement) && document.activeElement.title;
-        branches = names;
-        draw(); place();
-        if (focused) ([...list.querySelectorAll("button")].find((b) => b.title === focused) || search).focus();
-      };
-      // External Git commands need not cause a focus or turn event. Keep PR actions on their own refresh cycle.
-      const version = summaryReq;
-      get("git-summary", { pr: "0" }).then((s) => {
-        if (version !== summaryReq || key !== placeKey() || !pop.isConnected) return;
-        pop.updateGit(s);
-        if (s.branch !== summary?.branch) soon(0);
-      }).catch(() => {});
-    }
     return (names) => {
       if (!pop.isConnected) return;
       branches = names;
@@ -598,14 +576,11 @@
     }
     const location = el("div", "sub branch-path", short(s.root));
     location.title = s.root;
-    const key = placeKey();
-    const heading = (info) => `${tr("On", "当前")} ${info.branch || "HEAD"}`
-      + (info.changes ? ` · ${info.changes} ${tr("changed", "个改动")}` : "");
-    branchMenu([heading(s), location], others, guard(async (branch) => {
-      if (placeKey() !== key) return;
-      const result = await postGit(s, { action: "switch", branch, offer_worktree: true });
-      if (placeKey() !== key) return;
-      if (result.worktree) return switchWorktree(result.worktree, s.cwd);
+    branchMenu([
+      `${tr("On", "当前")} ${s.branch || "HEAD"}${s.changes ? ` · ${s.changes} ${tr("changed", "个改动")}` : ""}`,
+      location,
+    ], others, guard(async (branch) => {
+      await postGit(s, { action: "switch", branch });
       toast(tr(`On ${branch}`, `已切换到 ${branch}`));
       await refresh();
     }), [
@@ -618,7 +593,7 @@
       })()],
       "-",
       [tr("Open the Git panel", "打开 Git 面板"), () => openPanel("git")],
-    ], heading);
+    ]);
   });
   // what a new conversation is created with: its worktree, then the person's setup scripts in it
   window.freehandNewSession = () => (view.nextWorktree && view.cwd ? { worktree: view.nextWorktree } : {});
@@ -908,7 +883,7 @@
   let lastKey = "", wasBusy = false;
   addEventListener("freehand-state", () => {
     const key = placeKey();
-    const busy = atWork(view.state);
+    const busy = Boolean(view.state?.busy);
     if (key !== lastKey) {
       if (view.nextWorktree?.vcs === "hg" || view.session) view.nextWorktree = null;
       lastKey = key; summary = null; scriptsFor = ""; scripts = [];

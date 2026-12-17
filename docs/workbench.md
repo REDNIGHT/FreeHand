@@ -23,8 +23,7 @@ See [web-ui.md](web-ui.md) for general interface behaviour and keyboard interact
   worktree** on the start page creates an isolated branch and working tree under `~/.freehand/worktrees/` while
   keeping the conversation listed under its parent project. In an existing project conversation, the chip menu
   shows the current worktree path. To continue in another checkout of the same repository, open **Git → Worktrees**
-  in the side panel and choose **Switch** beside **Open project** on the target row. Selecting a branch already
-  checked out in another worktree from the chip menu also offers to switch the conversation to that folder.
+  in the side panel and choose **Switch** beside **Open project** on the target row.
   Finish the running turn and close this conversation’s terminals first. The conversation stays under its original
   project, with the same messages and draft. Files and uncommitted edits do not move. Undo applies only to changes
   recorded in the selected worktree; switch back to undo changes in the previous one. Earlier messages still refer
