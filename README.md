@@ -150,16 +150,13 @@ dark or checkerboard background. Inspect and copy the source, copy a PNG or save
 Previews support static SVGs up to 2 MB and do not change which image formats the model accepts.
 [Upstream PR #758](https://github.com/microsoft/FreeHand/pull/758) proposes a smaller version of this feature.
 
-## Reliability and experiments
+## Reliability and resource management
 
 - **Tool call integrity.** When adopting edits or rewinding an OpenAI Responses conversation, Freehand checks
   that calls and results match in both directions. It rejects edits that break pairs and backs up damaged input
   rather than rerunning tools. This addresses repeated HTTP 400 responses caused by orphaned tool results.
 - **Resource limits.** The two most recently used conversations can reuse in-memory indexes. Oversized indexes
   are not retained. Collapsed tools do not preload entire output files.
-- **Separate experiment.** The
-  [Rust + GPUI reader](https://github.com/REDNIGHT/FreeHand/tree/feature/gpui-desktop/desktop-native)
-  explores a native interface for recent conversations. It is not included in `local-dev`.
 
 ## Run this fork
 

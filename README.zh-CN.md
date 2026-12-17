@@ -134,13 +134,11 @@
 仅预览 2 MB 以内的受支持静态 SVG，不会把 SVG 作为新图片格式直接发给模型。
 [上游草稿 PR #758](https://github.com/microsoft/FreeHand/pull/758) 提供了范围更小的预览实现。
 
-## 稳定性与实验功能
+## 稳定性与资源管理
 
 - **工具调用配对保护。** 编辑上下文或回退时，双向检查 OpenAI Responses 的工具调用和结果。
   拒绝会拆散配对的编辑，并备份异常记录，减少因孤立工具结果引起的持续 HTTP 400，不靠重跑工具修复历史。
 - **资源控制。** 最近两个会话可复用内存索引，超出预算的索引不会长期保留。折叠的工具不预读整个输出文件。
-- **独立实验。** [Rust + GPUI 阅读器](https://github.com/REDNIGHT/FreeHand/tree/feature/gpui-desktop/desktop-native)
-  用于近期会话浏览，尚未集成到 `local-dev`。
 
 ## 运行定制版
 

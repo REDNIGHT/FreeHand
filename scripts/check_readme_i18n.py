@@ -145,13 +145,13 @@ def check_page(name: str, text: str):
     run = next((section for section in sections if "```bash" in section), "")
     yield from check_run(intro, run)
     prose = " ".join(text.split())
-    for token in ("OpenAI Responses", "HTTP 400", "GPUI"):
+    for token in ("OpenAI Responses", "HTTP 400"):
         if token not in prose:
             yield f"restore the note on {token}"
     for url in (
         UPSTREAM, f"{UPSTREAM}/blob/main/{name}", "https://microsoft.github.io/FreeHand/", "LICENSE",
         f"{FORK}/blob/local-dev/docs/scheduler.zh-CN.md", f"{FORK}/branches/all",
-        f"{FORK}/tree/feature/gpui-desktop/desktop-native", f"{UPSTREAM}/pull/758",
+        f"{UPSTREAM}/pull/758",
     ):
         if f"]({url})" not in text:
             yield f"restore link to {url}"

@@ -161,7 +161,7 @@ L’aperçu se limite aux SVG statiques pris en charge de 2 Mo maximum. Il ne ch
 par le modèle. La [PR nº 758](https://github.com/microsoft/FreeHand/pull/758) propose une version plus restreinte
 au projet d’origine.
 
-## Fiabilité et expérimentations
+## Fiabilité et gestion des ressources
 
 - **Intégrité des appels d’outils.** Lors d’une modification ou d’un retour en arrière dans une conversation OpenAI
   Responses, Freehand vérifie que chaque appel a un résultat et inversement. Il refuse les modifications qui séparent
@@ -169,9 +169,6 @@ au projet d’origine.
   à répétition dues aux résultats sans appel correspondant.
 - **Limites de ressources.** Freehand peut réutiliser en mémoire les index des deux dernières conversations consultées.
   Il ne conserve pas les index trop volumineux et ne précharge pas toute la sortie des outils repliés.
-- **Expérience distincte.** La
-  [visionneuse Rust + GPUI](https://github.com/REDNIGHT/FreeHand/tree/feature/gpui-desktop/desktop-native)
-  explore une interface native pour lire les conversations récentes. Elle ne fait pas partie de `local-dev`.
 
 ## Lancer cette version
 
