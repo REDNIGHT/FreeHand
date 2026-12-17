@@ -21,7 +21,7 @@ try:
 except ImportError:
     fcntl = None  # type: ignore[assignment]
 
-from freehand import modelmetadata, vcs
+from freehand import attachments, modelmetadata, vcs
 from freehand.runtime import auth, imagefiles, providers
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 
@@ -578,7 +578,7 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
 
 def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | None = None,
            project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False,
-           parent: str | None = None) -> Path:
+           metadata: dict[str, Any] | None = None) -> Path:
     sid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
     d = sessions_dir() / sid
     d.mkdir(parents=True)
@@ -606,18 +606,18 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
     if worktree and project:
         info.update(project=str(worktree["project"]), worktree={k: str(worktree.get(k) or "")
                                                                  for k in ("branch", "base")})
-    if parent:
-        info["tree_parent"] = parent
+    if metadata:
+        info = {**metadata, **info}
     (d / "session.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")
     return d
 
 
-def child(source: Path, cwd: Path, **kwargs: Any) -> Path:
+def create_like(source: Path, cwd: Path, **kwargs: Any) -> Path:
     # A fork in a worktree still belongs to the original project, not a new project named for its checkout.
     info = json.loads((source / "session.json").read_text(encoding="utf-8"))
     project = project_path(info)
     worktree = {**(info.get("worktree") or {}), "project": project} if project and project != str(cwd) else None
-    return create(cwd, parent=source.name, project=project is not None, worktree=worktree, **kwargs)
+    return create(cwd, project=project is not None, worktree=worktree, **kwargs)
 
 
 def project_path(info: dict[str, Any]) -> str | None:
@@ -679,23 +679,8 @@ def first_user_text(d: Path) -> str:
             else:
                 text = ""
             text = text.rsplit("</context>", 1)[-1].strip()
-            return reference_title(text) or (clip_title(text.splitlines()[0]) if text else "")
+            return attachments.message_title(text) or (clip_title(text.splitlines()[0]) if text else "")
     return ""
-
-
-def reference_title(text: str) -> str:
-    """A references-only message has no natural first line. Keep each chip's name, not its wire format."""
-    start, end = "<conversation_references>", "</conversation_references>"
-    if not (text.startswith(start) and text.endswith(end)):
-        return ""
-    try:
-        refs = json.loads(text[len(start):-len(end)])
-    except (ValueError, RecursionError):
-        return ""
-    if not isinstance(refs, list) or not all(
-            isinstance(r, dict) and isinstance(r.get("title"), str) and isinstance(r.get("id"), str) for r in refs):
-        return ""
-    return " · ".join(r["title"] or r["id"] for r in refs)
 
 
 def clip_title(line: str, limit: int = 80) -> str:
@@ -727,7 +712,7 @@ def find(prefix: str) -> Path | None:
 
 
 def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict[str, Any]] | None = None,
-         rewind_users: int | None = None) -> Path:
+         rewind_users: int | None = None, *, metadata: dict[str, Any] | None = None) -> Path:
     """A new session in *d*'s folder holding its conversation: the transcript (or *items*, the part of it kept),
     the journal it is shown from (with a rewind of every message from number *rewind_users* on), the message
     records (or *messages*), the images and the file snapshots; titled "… (branch)". *d* is left as it is, and so
@@ -738,7 +723,8 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     if items is None:
         items = _transcript_items(d)
     src = info(d)
-    new = child(d, Path(src.get("cwd") or Path.cwd()), interactive=bool(src.get("interactive", True)))
+    new = create_like(d, Path(src.get("cwd") or Path.cwd()), interactive=bool(src.get("interactive", True)),
+                      metadata=metadata)
     for name in ("config.json", "prompt.md", "snapshots.json"):
         if (d / name).exists():
             shutil.copy2(d / name, new / name)
@@ -847,7 +833,7 @@ def auto_title(d: Path) -> str | None:
     entries = list(export.timeline(d))
     asked = next((e["text"] for e in entries if e["kind"] == "user" and not e.get("queued")), "").strip()
     said = next((e["text"] for e in entries if e["kind"] == "assistant"), "").strip()
-    if not asked or reference_title(asked):
+    if not asked or attachments.message_title(asked):
         return None
     cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
     with tempfile.TemporaryDirectory(prefix="freehand-title-") as td:
@@ -1042,7 +1028,7 @@ def environment(cwd: Path, workspace: dict[str, str] | None = None) -> str:
 
 
 def turn_context(agent: Any, cwd: Path, *, fresh: bool, project: bool = True,
-                 mcp_names: list[str] | None = None, worktree: bool = False) -> str:
+                 mcp_names: list[str] | None = None, worktree: bool = False, initial_hint: str = "") -> str:
     """Report where commands run without changing which folder was trusted for project instructions."""
     here = vcs.workspace(Path(agent.cfg.get("workdir") or cwd))
     previous = agent.meta.get("workspace")
@@ -1064,7 +1050,8 @@ def turn_context(agent: Any, cwd: Path, *, fresh: bool, project: bool = True,
                     "work there. Check the result before editing. Shell cd does not move the conversation.")
             agent.meta["worktree_cli"] = version
     if fresh:
-        return context_block(cwd, project=project, mcp_names=mcp_names, workspace=here, tree=True, worktree_hint=hint)
+        return context_block(cwd, project=project, mcp_names=mcp_names, workspace=here,
+                             hints=(hint, initial_hint))
     if hint:
         agent.notes.append("[harness] " + hint)
     if previous == here or (not previous and "vcs" not in here):
@@ -1138,17 +1125,13 @@ def _model_invocation(value: str | None) -> bool:
 
 def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
                   mcp_names: list[str] | None = None, workspace: dict[str, str] | None = None, *,
-                  tree: bool = False, worktree_hint: str = "") -> str:
+                  hints: tuple[str, ...] = ()) -> str:
     """Environment and instructions, sent once at the start of a session as part of the first message: the person's
     own AGENTS.md, the project's, where the skills are, and which MCP servers there are. *project* is False in a
     folder the person does not trust, whose AGENTS.md and skills are then left out.
     Nothing is added for what is not there, so a session without these files starts as it always did."""
     parts = [f"<environment>\n{environment(cwd, workspace)}\n</environment>"]
-    if worktree_hint:
-        parts.append(worktree_hint)
-    if tree:
-        parts.append(f"This conversation is in a tree; use `{own_command()} tree --help` to look up related "
-                     "conversations and messages as needed.")
+    parts.extend(hint for hint in hints if hint)
     mine = user_file()
     for f, tag in ([(mine, "user_instructions")] if mine else []) + [
             (f, "project_instructions") for f in (project_files(cwd) if project else [])]:

@@ -40,8 +40,8 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, session,
-                      style, tui, usercommands)
+from freehand import (__version__, attachments, brand, cli, connections, conversation_tree, export, hooks, inputs,
+                      meter, session, style, tui, usercommands)
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
@@ -2009,7 +2009,9 @@ class Interactive:
         for _, data in images or []:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
-        text = session.turn_context(self.agent, self.cwd, fresh=self.fresh, project=self.trusted()) + text
+        hint = conversation_tree.context_hint() if self.fresh else ""
+        text = session.turn_context(self.agent, self.cwd, fresh=self.fresh, project=self.trusted(),
+                                    initial_hint=hint) + text
         self.fresh = False
         t0 = time.time()
 
@@ -2565,8 +2567,8 @@ class Interactive:
                 grid.add_row(s["name"], s["description"])
             self.renderer.info(grid if found else Text("No skills: `freehand skills` says where they go.", style="dim"))
         elif cmd == "/new":
-            self.open(session.child(self.dir, self.cwd, interactive=True,
-                                    overrides={**self.overrides, **self.permissions()}))
+            options = {**self.overrides, **self.permissions()}
+            self.open(conversation_tree.child(self.dir, self.cwd, overrides=options))
             self.forget_inputs()
             self.start_over()
             self.say(f"New session {self.dir.name}", "dim")
@@ -2975,7 +2977,7 @@ class Interactive:
             self.say("Nothing to fork yet: send a message first.", "dim")
             return
         before = self.dir.name
-        d = session.fork(self.dir, items=list(self.agent.items), messages=self.messages())
+        d = conversation_tree.fork(self.dir, items=list(self.agent.items), messages=self.messages())
         self.open(d)
         self.forget_inputs()
         self.start_over()

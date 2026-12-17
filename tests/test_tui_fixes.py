@@ -328,8 +328,10 @@ def test_new_starts_on_a_clean_page_and_keeps_this_processes_model_and_effort(tm
     try:
         drv.app.overrides = {"reasoning_effort": "low", "model": "fake-small"}    # as --effort low --model gave
         drv.turn("hello")
+        before = drv.app.dir
         drv.send("/new\r")
         said(drv, "New session")
+        assert session.info(drv.app.dir)["tree_parent"] == before.name
         cfg = drv.app.agent.cfg
         assert cfg["reasoning_effort"] == "low" and cfg["model"] == "fake-small"
         after = drv.out.split("› /new", 1)[1]
@@ -646,7 +648,8 @@ def test_fork_goes_on_in_a_copy_and_leaves_the_session_as_it_was(tmp_path):
     assert "remember 42" in json.dumps(srv.requests[1]["input"])            # the copy has the conversation
     assert len(json.loads((before / "transcript.json").read_text())["items"]) == items   # the source is as it was
     assert session.info(drv.app.dir)["title"].endswith("(branch)")
-    copy = session.fork(before)                                             # what --resume ID --fork does
+    assert session.info(drv.app.dir)["tree_parent"] == before.name
+    copy = session.fork(before)
     assert copy != before and len(json.loads((copy / "transcript.json").read_text())["items"]) == items
 
 

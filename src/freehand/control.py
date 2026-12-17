@@ -23,7 +23,7 @@ from collections import OrderedDict, deque
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, Iterator
 
-from freehand import attachments, export, hooks, inputs, session, ui, vcs
+from freehand import attachments, conversation_tree, export, hooks, inputs, session, ui, vcs
 from freehand.runtime import imagefiles
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
@@ -1026,8 +1026,9 @@ class Controller:
         if not self.fresh and self.mcp_refresh is not None:
             text = self.mcp_refresh + "\n\n" + text
         can_switch = bool(self.workbench and session.project_path(session.info(self.dir)))
+        hint = conversation_tree.context_hint() if self.fresh else ""
         text = session.turn_context(self.agent, self.cwd, fresh=self.fresh, project=trusted,
-                                    mcp_names=self.mcp_names, worktree=can_switch) + text
+                                    mcp_names=self.mcp_names, worktree=can_switch, initial_hint=hint) + text
         self.fresh = False
         self.mcp_refresh = None
         t0 = time.time()
@@ -1481,7 +1482,7 @@ class Controller:
                 raise ControlError("A context edit took the next message out of the transcript, so the conversation "
                                    "cannot be cut after this reply.")
             items = items[:cut]
-        d = session.child(self.dir, self.cwd, interactive=True)
+        d = conversation_tree.child(self.dir, self.cwd)
         for name in ("config.json", "prompt.md", "snapshots.json"):
             if (self.dir / name).exists():
                 shutil.copy2(self.dir / name, d / name)
