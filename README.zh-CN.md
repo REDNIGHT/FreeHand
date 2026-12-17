@@ -1,7 +1,10 @@
-# Freehand · REDNIGHT 定制版
+[English](README.md) · **简体中文** · [日本語](README.ja.md) ·
+[한국어](README.ko.md) · [Français](README.fr.md) · [Español](README.es.md)
 
-[English](README.md) · **简体中文** · [运行定制版](#运行定制版) ·
+[运行定制版](#运行定制版) ·
 [查看源码](https://github.com/REDNIGHT/FreeHand/tree/local-dev) · [微软原项目](https://github.com/microsoft/FreeHand)
+
+# Freehand · REDNIGHT 定制版
 
 把一个项目里的多条 AI 对话组织成树，跳回几百轮前的提问，或让不同任务在各自的工作目录中并行开发。
 这是基于 Microsoft Freehand 的社区定制版，不是微软官方发行版。
@@ -153,6 +156,9 @@ uv run --frozen freehand web
 
 如果想使用终端版，改用 `uv run --frozen freehand`。首次使用需单独配置模型。打开新终端后请重新设置上述 `FREEHAND_HOME`。
 该变量只隔离设置和会话，**不会隔离项目文件，也不会把普通对话的命令放进沙箱**。请只打开可信项目。
+
+[桌面版](desktop/README.md)面向 macOS 和 Linux x64。从源码运行还需 Node 22.12 或更高版本，并确保终端能找到 `freehand`。
+桌面版文档将原生 Windows 支持列为「即将推出」（coming soon）。
 
 | 分支 | 用途 |
 | --- | --- |

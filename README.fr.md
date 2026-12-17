@@ -1,290 +1,211 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-header-dark.svg?v=bold-2">
-    <img src="docs/assets/readme-header-light.svg?v=bold-2" alt="Freehand. Donnez carte blanche au modèle !" width="640">
-  </picture>
-</p>
+[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) ·
+[한국어](README.ko.md) · **Français** · [Español](README.es.md)
 
-<p align="center">
-  <a href="https://microsoft.github.io/FreeHand/"><img alt="Project Page" src="https://img.shields.io/badge/project_page-FreeHand-FF8A2A?style=for-the-badge&labelColor=0B0B0C"></a>
-  <a href="https://arxiv.org/abs/2612.02442"><img alt="arXiv" src="https://img.shields.io/badge/arXiv-2612.02442-FF4A4A?style=for-the-badge&logo=arxiv&logoColor=white&labelColor=0B0B0C"></a>
-  <a href="https://pypi.org/project/freehand-ai/"><img alt="PyPI" src="https://img.shields.io/pypi/v/freehand-ai?style=for-the-badge&logo=pypi&logoColor=white&labelColor=0B0B0C&color=0E9FD8"></a>
-  <a href="pyproject.toml"><img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10+-D43DD0?style=for-the-badge&logo=python&logoColor=white&labelColor=0B0B0C"></a>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3A78FF?style=for-the-badge&labelColor=0B0B0C"></a>
-</p>
+[Lancer cette version](#lancer-cette-version) · [Code source](https://github.com/REDNIGHT/FreeHand/tree/local-dev) ·
+[Microsoft Freehand](https://github.com/microsoft/FreeHand)
 
-<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <b>Français</b> · <a href="README.es.md">Español</a></p>
-<p align="center"><sub>Ceci est une traduction ; en cas de divergence avec le README anglais, la version anglaise fait foi.</sub></p>
+# Freehand · Édition REDNIGHT
 
-# Freehand
+Regroupez vos conversations avec l’IA dans une arborescence, retrouvez une question posée des centaines d’échanges
+plus tôt et travaillez en parallèle dans des répertoires distincts. Cette version de Microsoft Freehand est maintenue
+par la communauté. Ce n’est pas une distribution officielle de Microsoft.
 
-<!-- agentopt-series-line:start -->
-> 🧭 **Freehand fait partie de la série AgentOpt**, qui couvre chaque partie d’un système d’agents : [SkillLens](https://microsoft.github.io/SkillLens/) · [SkillOpt](https://microsoft.github.io/SkillOpt/) · [Resource2Skill](https://microsoft.github.io/Resource2Skill/) · [EnvOpt](https://microsoft.github.io/EnvOpt/) · [EvalOpt](https://microsoft.github.io/EvalOpt/) · **Freehand**. Voir la [page de la série AgentOpt](https://microsoft.github.io/SkillOpt/agentopt/).
-<!-- agentopt-series-line:end -->
+> **Choisissez la branche [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) pour les fonctions
+> décrites ici.** La branche par défaut, `main`, contient ce guide et le code de base du projet d’origine.
+> Ni le téléchargement de `main` ni l’installation d’une version de Microsoft ne donnent accès à toutes ces nouveautés.
 
-<p align="center">
-  <a href="https://trendshift.io/repositories/392718?utm_source=trendshift-badge&utm_medium=badge&utm_campaign=badge-trendshift-392718" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/392718/daily?language=Python" alt="microsoft%2FFreeHand | Trendshift" width="250" height="55"/></a>
-  <a href="https://trendshift.io/repositories/392718?utm_source=trendshift-badge&utm_medium=badge&utm_campaign=badge-trendshift-392718" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/392718/weekly?language=Python" alt="microsoft%2FFreeHand | Trendshift" width="250" height="55"/></a>
-</p>
+![Arborescence, chronologie et schéma SVG en cas de défaut de cache](docs/assets/rednight/conversations-en.png)
 
-**Un harnais d'agent (agent harness) qui laisse les décisions au modèle.**
+## Les nouveautés en bref
 
-Freehand donne à un modèle de pointe une description de son environnement d'exécution d'environ 200 mots, un seul outil
-`bash` et le contrôle de son propre contexte. Face à Codex, Claude Code, Gemini CLI, OpenCode, Pi et DeepSeek Harness,
-sur cinq benchmarks avec trois familles de modèles, il a obtenu le meilleur score et le coût le plus bas dans toutes les
-configurations que nous avons testées, et il a été le plus rapide en moyenne.
+| Fonction | Ce que vous pouvez faire |
+| --- | --- |
+| [01 Arborescence et références](#01-arborescence-et-références) | Classer les tâches et citer une conversation |
+| [02 Historique et chronologie](#02-historique-et-chronologie) | Retrouver une question et revenir au dernier échange |
+| [03 Répertoires de travail](#03-répertoires-de-travail) | Changer de copie de travail sans perdre le fil |
+| [04 Git et Mercurial](#04-git-et-mercurial) | Examiner les changements, les commits, les branches et les signets Hg |
+| [05 Tâches planifiées](#05-tâches-planifiées) | Reprendre à une heure donnée ou selon l’état d’un fichier |
+| [06 Aperçu des SVG](#06-aperçu-des-svg) | Agrandir un schéma, examiner le code source et télécharger l’original |
 
-**Utilisez-le avec un modèle de pointe.** Comme Freehand laisse les décisions au modèle, il porte ses fruits lorsque le
-modèle sait bien les prendre : avec des modèles moins performants, les harnais traditionnels font encore mieux
-([Résultats](#résultats)).
+## 01 Arborescence et références
 
-[Démarrage rapide](#démarrage-rapide) · [Article](https://arxiv.org/abs/2612.02442) · [Utilisation](docs/usage.md) ·
-[Passerelles](docs/gateway.md) · [Benchmarks](docs/benchmarks.md) · [Sécurité](docs/security.md) · [Journal des
-modifications](CHANGELOG.md)
+**Classez les tâches dans la barre latérale et faites glisser une conversation dans le champ de saisie pour la citer.**
 
-> Version alpha. **Freehand n'a pas de bac à sable :** les commandes du modèle s'exécutent avec vos autorisations, sans
-> aucune demande de confirmation préalable. Utilisez un conteneur ou une VM pour du code auquel vous ne faites pas
-> confiance ([procédure](docs/container.md)), et lisez le [modèle de sécurité](docs/security.md).
+<table>
+<tr>
+<td width="30%" valign="top"><img src="docs/assets/rednight/tree-en.png" alt="Deux arborescences dépliées"></td>
+<td valign="top">
 
-<p align="center">
-  <img src="docs/assets/readme-header-benchmarks.png" alt="Freehand face aux harnais officiels, à OpenCode, à Pi et à DeepSeek Harness, en moyenne sur cinq benchmarks avec GPT-6-astra et Claude Opus 5.5 : meilleur score moyen (63.2%), coût moyen par tâche le plus bas ($3.41) et temps moyen normalisé par tâche le plus court (31.7 minutes).">
-</p>
+Passez de la liste (List) à l’arborescence (Tree). Ici, le sujet de la diffusion d’images (*Image delivery*)
+regroupe trois conversations : *Request path*, *Cache policy* et *WebP and AVIF*. La conversation *Stale responses*
+se trouve à son tour sous *Cache policy*.
 
-## Actualités
+Par glisser-déposer, changez l’ordre des projets ou rattachez une conversation à une autre. Freehand mémorise les
+groupes repliés. Faites glisser *Cache policy* dans le champ de saisie de *Request path* pour la citer dans votre
+prochain message sans copier tout l’historique.
 
-- **[2026.12]** ⭐ Merci à toutes celles et ceux qui ont mis une étoile à Freehand ! Retrouvez-les tous sur la [page des stargazers](https://microsoft.github.io/FreeHand/stargazers/).
-- **[2026.12]** 📄 Publication de [l'article Freehand](https://arxiv.org/abs/2612.02442) et mise en open source de `freehand-ai` sur [PyPI](https://pypi.org/project/freehand-ai/).
+![Référence à Cache policy dans le champ de saisie](docs/assets/rednight/reference-en.png)
 
-## Installation
+</td>
+</tr>
+</table>
 
-Plateformes prises en charge : **macOS et Linux**. La CLI et l'interface web fonctionnent aussi sous Linux dans WSL2.
-**Windows natif : bientôt disponible.** Les versions de bureau ciblent macOS (Apple Silicon et Intel) et Linux (x64) ;
-consultez [desktop/README.md](desktop/README.md) pour les détails de compilation.
+## 02 Historique et chronologie
 
-Sur macOS ou Linux :
+**La chronologie couvre toute la conversation. Le volet des messages ne charge que les passages nécessaires.**
 
-```bash
-curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh
-```
+Survolez un point pour lire la question, puis cliquez pour retrouver l’échange. Dans une longue conversation,
+dépliez un groupe pour choisir un échange. Faites défiler dans un sens ou dans l’autre pour charger les messages
+voisins. Même pendant la génération d’une réponse, vous pouvez relire les premiers échanges et revenir en un clic
+à la réponse en cours.
 
-Ou installez depuis [PyPI](https://pypi.org/project/freehand-ai/) (Python 3.10+) :
+![Aperçu du 18e échange sur 34, accès à la réponse et retour au dernier schéma](docs/assets/rednight/timeline-en.gif)
 
-```bash
-pip install freehand-ai
-# ou : uv tool install freehand-ai
-```
+Les échanges récents s’affichent en premier. Un index mis à jour au fil de l’eau repère le début des questions dans
+le journal. La sortie d’une commande se charge par blocs quand vous la dépliez. Ces optimisations ne suppriment pas
+d’historique et ne raccourcissent pas le contexte transmis au modèle.
 
-Le script installe [uv](https://docs.astral.sh/uv/) s'il est absent, puis Freehand avec son propre Python 3.12. Si vous
-avez déjà uv, l'équivalent est `uv tool install --python 3.12 git+https://github.com/microsoft/FreeHand`.
-`freehand update` met à jour l'une ou l'autre installation. Pour travailler sur Freehand lui-même, consultez
-[Développement](#développement).
+<details>
+<summary>Mesure locale : de 39,47 s à 174 ms pour ouvrir une conversation de 3 520 événements</summary>
 
-## Démarrage rapide
+Sur un Mac Intel avec Chrome, le test alternait entre une courte conversation et une conversation simulée contenant
+1 600 appels d’outils. Le temps mesuré va du clic dans la barre latérale à la deuxième image après le rendu de
+l’historique. Pour les changements répétés, le tableau donne la médiane de trois mesures.
 
-### Terminal
+| Mesure | Avant | Après la première optimisation |
+| --- | ---: | ---: |
+| Première ouverture | 39,47 s | 174 ms |
+| Changement de conversation (médiane) | 40,18 s | 62,5 ms |
+| Taille de la réponse initiale | 11,83 Mo | 13,16 Ko |
 
-```bash
-freehand login            # Continue with ChatGPT (Plus or Pro); or an API key: freehand login openai | anthropic
-cd your/project
-freehand                  # interactive session in this directory
-freehand -c               # continue the last session here
-freehand -p "fix the failing test"   # headless: activity on stderr, the final summary on stdout
-freehand web              # the same sessions in a browser window
-```
+Un autre test, consacré à l’index incrémental, alternait entre deux conversations simulées de 50 000 événements
+chacune. Sur 500 changements, la médiane était de **46,7 ms**. Ces mesures ont été prises à différents stades du
+développement sur une seule machine. Elles ne garantissent pas les performances de la version actuelle ou d’un autre
+ordinateur.
 
-Toutes les commandes, touches, commandes slash et paramètres sont décrits dans [docs/usage.md](docs/usage.md) et
-[docs/config.md](docs/config.md).
+</details>
 
-### Application de bureau (bêta)
+## 03 Répertoires de travail
 
-<p align="center">
-  <img src="docs/assets/desktop-demo.webp" width="900" alt="L'application de bureau Freehand s'ouvre sur son logo animé. Dans le projet textkit, la requête est « Add a word_count function to textkit.py, with tests. » GPT-6-astra lit le code, ajoute la fonction et sept tests, les exécute et indique que les 12 tests réussissent.">
-  <br>
-  <sub>GPT-6-astra dans l'application de bureau, dès le lancement. Les 22 secondes de travail du modèle sont lues en accéléré (2×).</sub>
-</p>
+**Changez de répertoire sans recommencer la conversation.** Vous pouvez ajuster la mise en cache dans `cache-policy`
+et tester la conversion d’images dans `image-formats` depuis une autre conversation. Chaque copie de travail a ses
+propres fichiers.
 
-L'application de bureau est facultative : les fichiers, les modifications, Git et un terminal sont affichés à côté de
-la conversation, et elle partage ses sessions et ses paramètres avec le terminal.
+- Créez un répertoire de travail Git (*worktree*) ou une copie partagée Mercurial (*Share*). Cette opération ne
+  déplace pas la conversation.
+- Passez à une autre copie de travail du même dépôt en conservant l’historique de la conversation.
+- Dans l’outil Bash de la conversation, `freehand worktree list` affiche les copies disponibles et
+  `freehand worktree current` indique laquelle vous utilisez.
 
-Des installeurs d'aperçu non signés (macOS Apple Silicon `.dmg`/`.zip` et Linux `.AppImage`, `.deb` et `.rpm`) sont
-disponibles sur [GitHub Releases](https://github.com/microsoft/FreeHand/releases). Les versions macOS signées et
-notariées n'étant pas encore publiées, glissez **Freehand.app** dans **Applications** puis supprimez une fois
-l'attribut de quarantaine avant le premier lancement :
+<img src="docs/assets/rednight/worktrees-en.png" width="480" alt="Répertoires Git et boutons de sélection">
 
-```bash
-xattr -cr /Applications/Freehand.app
-```
+## 04 Git et Mercurial
 
-Vous pouvez aussi la compiler à partir des sources (Node 22.12 ou version ultérieure, et `freehand`
-installé comme indiqué dans [Installation](#installation)) :
+**Les deux panneaux proposent cinq onglets : modifications, historique, branches, dépôts distants et répertoires de
+travail.** Installez `git` ou `hg` selon le dépôt utilisé.
 
-```bash
-git clone https://github.com/microsoft/FreeHand.git && cd FreeHand/desktop
-npm install
-npm run app        # builds desktop/dist/mac-arm64/Freehand.app; `npm start` runs it without building
-```
+| Git · branches et fusions | Mercurial · signets et branches nommées |
+| --- | --- |
+| ![Branches Git](docs/assets/rednight/git-en.png) | ![Signets et branches Hg](docs/assets/rednight/hg-en.png) |
 
-Connectez-vous depuis l'application ou avec `freehand login`. Pour en savoir plus, consultez
-[desktop/README.md](desktop/README.md), [docs/web-ui.md](docs/web-ui.md) et [docs/workbench.md](docs/workbench.md).
+Les commandes s’adaptent au dépôt. Examinez les différences et l’historique, changez de branche ou gérez les signets
+et les branches nommées de Mercurial. Freehand repère aussi les copies Hg Share existantes. Changer de branche sur
+place et déplacer la conversation vers une autre copie de travail sont deux opérations distinctes.
 
-## L'idée
+## 05 Tâches planifiées
 
-https://github.com/user-attachments/assets/ed6a45ba-9923-444d-b872-0a55e5368f16
+**Reprenez la même conversation plus tard.** Demandez par exemple de vérifier le rapport d’un test de charge dans
+30 minutes ou de résumer les modifications demain à 9 h.
 
-« La leçon amère » (The Bitter Lesson) soutient que les connaissances intégrées aux systèmes d'IA aident au début, puis
-finissent par être dépassées par des méthodes générales. Les principaux harnais en intègrent énormément : les prompts
-prescrivent la manière d'aborder une tâche, les suites d'outils et les délais d'expiration figent la façon d'agir, et le
-compactage déclenché par un seuil décide de ce qu'il faut retenir, le tout avant même que le modèle ait vu la tâche.
-Pour les modèles moins performants, ces préréglages sont une béquille ; pour les modèles de pointe, ils deviennent une
-cage. Freehand suit une seule règle : **donner au modèle un shell, sa propre mémoire et un compteur, et le laisser
-décider de tout le reste.**
+Dans un projet déclaré fiable, ouvrez le panneau de planification et saisissez le message de reprise. Chaque
+conversation ne peut avoir qu’un seul plan.
 
-<p align="center">
-  <img src="docs/assets/harness-overview.png" width="900"
-       alt="Les principaux harnais (Codex, Claude Code, Gemini CLI, DeepSeek Harness, OpenCode, Pi) donnent au modèle des instructions détaillées, plus de 20 outils prédéfinis, des rappels pendant l'exécution et un compactage automatique à seuil fixe. Freehand lui donne une description de son environnement d'exécution d'environ 200 mots et un seul outil bash dont le modèle fixe lui-même les délais d'expiration, et le modèle élague son propre historique.">
-</p>
+- **Après un délai ou à heure fixe :** la reprise conserve l’historique, le modèle et la copie de travail. Par défaut,
+  si la conversation est occupée ou si une autre tâche utilise un répertoire qui recoupe le sien, l’exécution est
+  ignorée pour cette fois.
+- **Événements sur les fichiers (macOS uniquement) :** un script Python aux droits restreints peut vérifier
+  l’existence, la taille ou la date de modification d’un fichier, sans en lire le contenu.
+- **Suite confiée à l’IA :** si vous l’y autorisez, le modèle peut planifier la prochaine reprise, suspendre le plan
+  ou y mettre fin. Il ne peut ni élargir ses droits ni augmenter son budget.
 
-| Décision | Harnais typique | Freehand |
-|---|---|---|
-| Comment aborder la tâche (stratégie) | règles, flux de travail et rappels dans un long prompt système | un prompt purement descriptif de l'environnement d'exécution, sans règles |
-| Quels outils utiliser (exécution) | des dizaines d'outils conçus à l'avance | un seul outil `bash`, à partir duquel le modèle construit ce dont la tâche a besoin |
-| Durée d'exécution d'une commande (exécution) | délais d'expiration et intervalles d'interrogation fixes | le modèle fixe le délai d'expiration de chaque commande et peut lancer des tâches en mode détaché |
-| Ce qui reste dans le contexte (mémoire) | compactage automatique à seuil fixe | le modèle gère son propre contexte pendant l'exécution |
+<img src="docs/assets/rednight/schedule-en.png" width="500" alt="Message de reprise, déclencheur et droits d’accès">
 
-Le compactage automatique reste disponible en option et est désactivé par défaut. Si vous le préférez,
-activez-le dans **Settings → Context** ou dans `config.json` ;
-voir [docs/config.md](docs/config.md#optional-context-compaction).
-Son implémentation est adaptée de [pi](https://github.com/badlogic/pi-mono).
+> **Vérifiez les droits avant d’enregistrer.** Pour tout nouveau plan, la case **Allow project file edits** est cochée :
+> la modification des fichiers du projet est autorisée. Décochez-la pour passer en lecture seule. L’exécution sans
+> surveillance n’est possible qu’après un clic sur **Save and enable** (enregistrer et activer). Les appels planifiés
+> au modèle peuvent être facturés et sont limités à 30 par conversation et par jour (UTC). Changer de répertoire de
+> travail suspend le plan.
+> [Guide de planification en chinois](https://github.com/REDNIGHT/FreeHand/blob/local-dev/docs/scheduler.zh-CN.md)
 
-Avant le début de la tâche, le modèle voit environ 0.35K jetons et un seul outil. Après chaque tour, il voit aussi son
-propre compteur : taille du contexte, jetons (avec la part mise en cache), coût et temps écoulé.
+## 06 Aperçu des SVG
 
-La partie destinée au modèle reste volontairement aussi réduite. La partie destinée aux humains est complète :
-l'application de bureau (bêta), une interface dans le navigateur (`freehand web`) et une interface en terminal, avec
-affichage Markdown en continu, interruption, sessions et reprise, annulation par tour, changement de modèle, affichage
-du coût et du contexte, et export HTML.
+**Lisez un schéma dans la réponse sans le convertir en image matricielle.** Les deux captures montrent la même
+réponse Markdown et le même fichier SVG local.
 
-## Résultats
+| Projet d’origine `31462c9` · chemin seul | Édition REDNIGHT · schéma intégré |
+| --- | --- |
+| ![Chemin du fichier](docs/assets/rednight/before-en.png) | ![Schéma intégré](docs/assets/rednight/after-en.png) |
 
-Sur 11 configurations (cinq benchmarks avec GPT-6-astra, Claude Opus 5.5 et Gemini 4 Carbon), Freehand a obtenu le
-meilleur score et le coût le plus bas dans chacune d'elles, ainsi que le temps moyen par tâche le plus court. Face aux
-harnais officiels, il a obtenu 5.1 points de plus pour un coût inférieur de 45%, et il a aussi battu OpenCode, Pi,
-DeepSeek Harness et mini-swe-agent, qui n'utilise que bash. Lors d'une réexécution contrôlée, côte à côte, sur les mêmes
-machines et les mêmes points de terminaison d'API, chacun des autres harnais a mis 17–62% plus de temps.
+Cliquez sur une miniature ou un lien vers un fichier local pour zoomer, déplacer le schéma ou l’ajuster à la fenêtre.
+Choisissez un fond automatique, blanc, sombre ou en damier. Vous pouvez consulter et copier le code source, copier
+l’image au format PNG ou enregistrer le SVG d’origine.
 
-| Benchmark | Modèle | Freehand (score · coût par tâche) | Harnais officiel (score · coût par tâche) |
-|---|---|---|---|
-| Terminal-Bench 4 | GPT-6-astra | **57.1%** · **$3.34** | Codex 54.6% · $6.13 |
-| | Claude Opus 5.5 | **61.9%** · **$3.38** | Claude Code 54.9% · $4.91 |
-| | Gemini 4 Carbon | **57.1%** · **$8.76** | Gemini CLI 49.5% · $13.72 |
-| Terminal-Bench Science | GPT-6-astra | **63.8%** · **$8.54** | Codex 58.1% · $12.99 |
-| | Claude Opus 5.5 | **55.2%** · **$8.16** | Claude Code 54.3% · $12.86 |
-| Agents' Last Exam | GPT-6-astra | **67.5%** · **$2.06** | Codex 63.6% · $4.64 |
-| | Claude Opus 5.5 | **66.5%** · **$1.20** | Claude Code 62.2% · $2.29 |
-| OSWorld 2.1 | GPT-6-astra | **76.2%** · **$4.51** | Codex 68.3% · $15.33 |
-| | Claude Opus 5.5 | **80.1%** · **$2.09** | Claude Code 74.9% · $4.47 |
-| AutomationBench | GPT-6-astra | **49.5%** · **$0.61** | Codex 44.8% · $0.89 |
-| | Claude Opus 5.5 | **54.4%** · **$0.19** | Claude Code 47.9% · $0.27 |
+<details>
+<summary>Voir une capture de la visionneuse SVG</summary>
 
-Avec des modèles de gamme inférieure, l'ordre s'inverse. Sur Terminal-Bench 4, le harnais officiel obtient un meilleur
-score avec GPT-6 Sol (Codex 34.9% contre 29.2%), Claude Sonnet 5.5 (Claude Code 41.6% contre 34.9%) et
-DeepSeek V4.1 Flash (DeepSeek Harness 28.9% contre 23.8%). Freehand est conçu pour les modèles de pointe ; avec un
-modèle plus petit, le harnais officiel de ce modèle vous conviendra peut-être mieux.
+![Visionneuse SVG avec choix du fond et accès au code source](docs/assets/rednight/viewer-en.png)
 
-Les autres systèmes de référence, les études d'ablation et les analyses figurent dans l'article ;
-[docs/benchmarks.md](docs/benchmarks.md) explique comment exécuter les benchmarks avec Freehand.
+</details>
 
-## Modèles et fournisseurs
+L’aperçu se limite aux SVG statiques pris en charge de 2 Mo maximum. Il ne change pas les formats d’image acceptés
+par le modèle. La [PR nº 758](https://github.com/microsoft/FreeHand/pull/758) propose une version plus restreinte
+au projet d’origine.
 
-| Fournisseur | Comment se connecter |
-|---|---|
-| OpenAI (par défaut) | `freehand login`, avec un abonnement ChatGPT Plus ou Pro, ou `freehand login openai` avec une clé API |
-| Anthropic | `freehand login anthropic`, puis `freehand --provider anthropic` |
-| Toute API Chat Completions compatible avec OpenAI | `freehand --provider openai-chat --api-base <url> --api-key-env <VAR>` |
-| Une passerelle comme LiteLLM, pour GPT, Claude et Gemini derrière une seule clé | [docs/gateway.md](docs/gateway.md) |
+## Fiabilité et expérimentations
 
-Dans une session en cours, `/model` change de modèle, et de fournisseur avec lui.
+- **Intégrité des appels d’outils.** Lors d’une modification ou d’un retour en arrière dans une conversation OpenAI
+  Responses, Freehand vérifie que chaque appel a un résultat et inversement. Il refuse les modifications qui séparent
+  ces paires et sauvegarde les données endommagées au lieu de relancer les outils. Cela évite les erreurs HTTP 400
+  à répétition dues aux résultats sans appel correspondant.
+- **Limites de ressources.** Freehand peut réutiliser en mémoire les index des deux dernières conversations consultées.
+  Il ne conserve pas les index trop volumineux et ne précharge pas toute la sortie des outils repliés.
+- **Expérience distincte.** La
+  [visionneuse Rust + GPUI](https://github.com/REDNIGHT/FreeHand/tree/feature/gpui-desktop/desktop-native)
+  explore une interface native pour lire les conversations récentes. Elle ne fait pas partie de `local-dev`.
 
-## Sécurité
+## Lancer cette version
 
-Freehand est un outil local qui agit avec vos autorisations. Il n'a ni bac à sable ni demande d'approbation : c'est vous
-qui tracez la limite autour de Freehand, et à l'intérieur, chaque décision revient au modèle.
-
-- Les commandes s'exécutent sous votre identité, avec vos fichiers, votre réseau, vos identifiants et vos variables
-  d'environnement.
-- Pour du code auquel vous ne faites pas confiance, utilisez un conteneur ou une VM :
-  [docs/container.md](docs/container.md).
-- Le contenu du dépôt est une entrée non fiable. `AGENTS.md` et les compétences du projet ne sont chargés que dans les
-  dossiers que vous avez approuvés.
-- Aucune télémétrie. Freehand ne communique qu'avec le service de modèle et les serveurs MCP que vous configurez (dans
-  les interfaces web et de bureau, les liens web publics présents dans les réponses chargent aussi les favicons des
-  sites depuis le service de favicons de Google ; voir [docs/security.md](docs/security.md)).
-
-Le modèle de sécurité complet, y compris l'annulation, les fichiers locaux et l'interface dans le navigateur, est décrit
-dans [docs/security.md](docs/security.md). Pour signaler une vulnérabilité, consultez [SECURITY.md](SECURITY.md).
-
-## Développement
+Installez Git et [uv](https://docs.astral.sh/uv/), puis lancez les commandes suivantes sous macOS, Linux ou WSL2 :
 
 ```bash
-git clone https://github.com/microsoft/FreeHand.git && cd FreeHand
-uv sync --extra dev
-uv run pyflakes src tests
-uv run pytest -q
+git clone --branch local-dev https://github.com/REDNIGHT/FreeHand.git freehand-rednight
+cd freehand-rednight
+uv sync --frozen
+export FREEHAND_HOME="$HOME/.freehand-rednight"
+uv run --frozen freehand web
 ```
 
-L'organisation du code et les règles à suivre pour une modification se trouvent dans [CONTRIBUTING.md](CONTRIBUTING.md)
-et [AGENTS.md](AGENTS.md).
+Pour utiliser l’interface en ligne de commande, remplacez la dernière ligne par `uv run --frozen freehand`.
+Configurez votre modèle au premier lancement. Redéfinissez `FREEHAND_HOME` avec la même valeur dans chaque nouveau
+terminal. Cette variable sépare les réglages et les conversations, **pas les fichiers du projet**. Les commandes des
+conversations ordinaires ne s’exécutent pas dans un bac à sable. N’ouvrez que des projets de confiance.
 
-<!-- agentopt-series:start -->
-## 🧭 Série AgentOpt
+L’[application de bureau](desktop/README.md) cible macOS et Linux x64. Pour la lancer depuis les sources, il faut
+aussi Node 22.12 ou une version ultérieure et la commande `freehand` dans le `PATH`. Une version native pour Windows
+est prévue.
 
-Freehand fait partie de la série **AgentOpt** de Microsoft Research. Chaque projet traite une partie d’un système d’agents : ses compétences, ses environnements d’entraînement, l’évaluateur qui le juge ou le harnais dans lequel il s’exécute. Les projets sont classés par date de publication.
+| Branche | Rôle |
+| --- | --- |
+| `main` | Page d’accueil de cette version et code de base du projet d’origine |
+| [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | Version intégrée pour un usage quotidien |
+| `feature/*`, `fix/*`, `refactor/*` | Développement, corrections et remaniement du code |
+| `pr/*` | Correctifs isolés à soumettre au projet d’origine |
 
-| Projet | Rôle | Article | Code | Page du projet |
-|---|---|---|---|---|
-| SkillLens | Étudie ce qui rend utiles les compétences générées par un modèle, de l’expérience à l’extraction puis à l’usage | [arXiv](https://arxiv.org/abs/2605.23899) | [Code](https://github.com/microsoft/SkillLens) | [Page du projet](https://microsoft.github.io/SkillLens/) |
-| SkillOpt | Entraîne des compétences réutilisables en langage naturel pour des agents figés | [arXiv](https://arxiv.org/abs/2605.23904) | [Code](https://github.com/microsoft/SkillOpt) | [Page du projet](https://microsoft.github.io/SkillOpt/) |
-| Resource2Skill | Transforme des tutoriels et autres ressources humaines en compétences exécutables pour agents | [arXiv](https://arxiv.org/abs/2606.29538) | [Code](https://github.com/microsoft/Resource2Skill) | [Page du projet](https://microsoft.github.io/Resource2Skill/) |
-| EnvOpt | Construit les environnements d’entraînement dont un agent a besoin | [arXiv](https://arxiv.org/abs/2611.41901) | [Code](https://github.com/microsoft/EnvOpt) | [Page du projet](https://microsoft.github.io/EnvOpt/) |
-| EvalOpt | Fait évoluer des évaluateurs pour des tâches ouvertes à partir de retours humains | [arXiv](https://arxiv.org/abs/2612.02431) | [Code](https://github.com/microsoft/EvalOpt) | [Page du projet](https://microsoft.github.io/EvalOpt/) |
-| **Freehand** (ce dépôt) | Un harnais d’agent qui laisse les décisions au modèle | [arXiv](https://arxiv.org/abs/2612.02442) | [Code](https://github.com/microsoft/FreeHand) | [Page du projet](https://microsoft.github.io/FreeHand/) |
+## À propos du projet d’origine
 
-D’autres projets AgentOpt sont en préparation. Voir la [page de la série AgentOpt](https://microsoft.github.io/SkillOpt/agentopt/).
-<!-- agentopt-series:end -->
+Merci à l’équipe de Microsoft Freehand et à toutes les personnes qui y contribuent. Les captures utilisent un projet
+fictif, `edge-atlas`, et des conversations simulées.
 
-## Contribuer
-
-Ce projet accueille volontiers les contributions et les suggestions. Consultez [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## Citation
-
-Si Freehand vous est utile dans vos recherches, merci de le citer :
-
-```bibtex
-@article{zeng2026freehand,
-  title  = {Freehand: The Bitter Lesson Comes to Agent Harnesses},
-  author = {Zeng, Zezi and Zhao, Yuke and Tian, Muzhao and Yang, Yifan and Dai, Qi and Liu, Bei and Qiu, Kai
-            and Luo, Zhaoxin and Li, Ji and Fu, Rao and Castro, Carlos and Fu, Shengyu and Zhuang, Bohan
-            and Zhu, Jihua and Luo, Chong},
-  journal = {arXiv preprint arXiv:2612.02442},
-  year   = {2026}
-}
-```
-
-## Marques commerciales
-
-Ce projet peut contenir des marques commerciales ou des logos de projets, de produits ou de services. L'utilisation
-autorisée des marques commerciales ou des logos de Microsoft est soumise aux [directives de Microsoft relatives aux
-marques commerciales et à l'image de
-marque](https://www.microsoft.com/legal/intellectualproperty/trademarks/usage/general) et doit s'y conformer.
-L'utilisation de marques commerciales ou de logos de Microsoft dans des versions modifiées de ce projet ne doit pas
-prêter à confusion ni laisser supposer un parrainage de Microsoft. Toute utilisation de marques commerciales ou de logos
-de tiers est soumise aux politiques de ces tiers.
-
-Freehand n'est ni affilié à OpenAI, Anthropic ou Google, ni approuvé par eux. ChatGPT, Codex, Claude, Claude Code,
-Gemini et Gemini CLI sont des marques commerciales de leurs propriétaires respectifs et ne sont cités ici que pour
-décrire la compatibilité.
-
-## Licence
-
-MIT. Consultez [LICENSE](LICENSE).
+[README d’origine en français](https://github.com/microsoft/FreeHand/blob/main/README.fr.md) ·
+[Documentation officielle](https://microsoft.github.io/FreeHand/) ·
+[Toutes les branches](https://github.com/REDNIGHT/FreeHand/branches/all) · [Licence MIT](LICENSE)

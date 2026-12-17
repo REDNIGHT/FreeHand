@@ -1,4 +1,7 @@
-**English** · [简体中文](README.zh-CN.md) · [Run this fork](#run-this-fork) ·
+**English** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) ·
+[한국어](README.ko.md) · [Français](README.fr.md) · [Español](README.es.md)
+
+[Run this fork](#run-this-fork) ·
 [Source](https://github.com/REDNIGHT/FreeHand/tree/local-dev) ·
 [Microsoft Freehand](https://github.com/microsoft/FreeHand)
 
@@ -173,6 +176,9 @@ uv run --frozen freehand web
 For the terminal interface, use `uv run --frozen freehand` instead. Configure your model on first use. Set the
 same `FREEHAND_HOME` in new terminals. It separates settings and conversations, **not project files**, and does
 not sandbox commands in ordinary conversations. Only open projects you trust.
+
+The [desktop app](desktop/README.md) targets macOS and Linux x64. Running it from source also requires Node 22.12
+or later and `freehand` on your PATH. Native Windows support is listed as “coming soon” in the desktop guide.
 
 | Branch | Purpose |
 | --- | --- |

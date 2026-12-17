@@ -1,0 +1,111 @@
+"""Exercise the offline checker against the published pages and deliberately broken copies."""
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = Path("scripts/check_readme_i18n.py")
+ASSETS = Path("docs/assets/rednight")
+
+
+def check(root):
+    return subprocess.run([sys.executable, "-I", "-S", str(root / SCRIPT)], capture_output=True, encoding="utf-8")
+
+
+def test_landing_pages_are_consistent_without_site_packages():
+    result = check(ROOT)
+    assert result.returncode == 0, result.stderr
+    assert "6 README" in result.stdout
+
+
+@pytest.fixture
+def pages(tmp_path):
+    (tmp_path / SCRIPT.parent).mkdir()
+    shutil.copy(ROOT / SCRIPT, tmp_path / SCRIPT)
+    for page in ROOT.glob("README*.md"):
+        shutil.copy(page, tmp_path)
+    (tmp_path / ASSETS).mkdir(parents=True)
+    for image in (ROOT / ASSETS).iterdir():
+        (tmp_path / ASSETS / image.name).touch()
+    return tmp_path
+
+
+def test_local_number_formats_and_reworded_heading(pages):
+    page = pages / "README.fr.md"
+    text = page.read_text(encoding="utf-8")
+    text = text.replace("3 520", "3.520").replace("1 600", "1 600").replace("50 000", "50\u00a0000")
+    text = text.replace("39,47 s", "39.47 secondes").replace("13,16 Ko", "13.16 KB")
+    text = text.replace("06 Aperçu des SVG", "06 Voir les SVG !").replace("#06-aperçu-des-svg", "#06-voir-les-svg-")
+    page.write_text(text, encoding="utf-8")
+    result = check(pages)
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("name,old,new,hint", [
+    ("README.md", "(README.ko.md)", "(README.ja.md)", "language navigation"),
+    ("README.ja.md", "**日本語**", "[日本語](README.ja.md)", "language navigation"),
+    ("README.fr.md", "#05-tâches-planifiées", "#05-taches-planifiees", "#05-tâches-planifiées"),
+    ("README.es.md", "#cómo-ejecutar-esta-versión", "#run", "launch link"),
+    ("README.zh-CN.md", "| [02 ", "| [03 ", "overview table"),
+    ("README.ko.md", "## 03 ", "### 03 ", "modules 01"),
+    ("README.md", "tree-en.png", "tree-zh.png", "tree-en.png"),
+    ("README.zh-CN.md", "timeline-zh.gif", "timeline-en.gif", "timeline-zh.gif"),
+    ("README.es.md", "git-en.png", "hg-en.png", "git-en.png"),
+    ("README.zh-CN.md", "/tree/local-dev", "/tree/main", "source link"),
+    ("README.ja.md", "--branch local-dev", "--branch main", "clone"),
+    ("README.ko.md", "uv sync --frozen", "uv sync", "setup"),
+    ("README.fr.md", "`main`", "`master`", "branch warning"),
+    ("README.fr.md", "| `main` |", "| `master` |", "branch table"),
+    ("README.md", "freehand worktree current", "freehand current", "worktree current"),
+    ("README.md", "30 per conversation", "50 per conversation", "30-call UTC"),
+    ("README.zh-CN.md", "5 万", "6 万", "50000"),
+    ("README.es.md", "1600", "16000", "1600"),
+    ("README.fr.md", "39,47 s", "39,7 s", "39.47 s"),
+    ("README.ko.md", "62.5밀리초", "62.5초", "62.5 ms"),
+    ("README.fr.md", "13,16 Ko", "13,16 Mo", "13.16 KB"),
+    ("README.ja.md", "46.7 ミリ秒", "146.7 ミリ秒", "46.7 ms"),
+    ("README.fr.md", "(LICENSE)", "(MISSING)", "link to LICENSE"),
+])
+def test_reports_file_and_suggests_repair(pages, name, old, new, hint):
+    page = pages / name
+    text = page.read_text(encoding="utf-8")
+    assert old in text
+    page.write_text(text.replace(old, new, 1), encoding="utf-8")
+    result = check(pages)
+    assert result.returncode == 1
+    assert name in result.stderr and hint in result.stderr, result.stderr
+
+
+def test_reordered_modules_with_renumbered_headings(pages):
+    page = pages / "README.md"
+    before, history = page.read_text(encoding="utf-8").split("## 02 ")
+    history, worktrees = history.split("## 03 ")
+    worktrees, after = worktrees.split("## 04 ")
+    page.write_text(f"{before}## 02 {worktrees}## 03 {history}## 04 {after}", encoding="utf-8")
+    result = check(pages)
+    assert result.returncode == 1
+    assert "README.md: 02:" in result.stderr and "timeline-en.gif" in result.stderr
+
+
+def test_missing_readme_screenshot_and_animation(pages):
+    (pages / "README.ko.md").unlink()
+    (pages / ASSETS / "reference-zh.png").unlink()
+    (pages / ASSETS / "timeline-en.gif").unlink()
+    result = check(pages)
+    assert result.returncode == 1
+    assert "README.ko.md: restore" in result.stderr
+    assert "README.zh-CN.md: 01: restore missing image" in result.stderr
+    assert "README.es.md: 02: restore missing image" in result.stderr
+
+
+@pytest.mark.parametrize("path", ["/Users/example/code", "/home/example/code", r"C:\Users\example\code", "~/example"])
+def test_reports_private_paths_without_echoing_them(pages, path):
+    with (pages / "README.es.md").open("a", encoding="utf-8") as page:
+        page.write(f"\n`{path}`\n")
+    result = check(pages)
+    assert result.returncode == 1
+    assert "README.es.md: line" in result.stderr and "private path" in result.stderr
+    assert path not in result.stderr

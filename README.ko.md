@@ -1,274 +1,184 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-header-dark.svg?v=bold-2">
-    <img src="docs/assets/readme-header-light.svg?v=bold-2" alt="Freehand. 모델에게 전권을!" width="640">
-  </picture>
-</p>
+[English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) ·
+**한국어** · [Français](README.fr.md) · [Español](README.es.md)
 
-<p align="center">
-  <a href="https://microsoft.github.io/FreeHand/"><img alt="Project Page" src="https://img.shields.io/badge/project_page-FreeHand-FF8A2A?style=for-the-badge&labelColor=0B0B0C"></a>
-  <a href="https://arxiv.org/abs/2612.02442"><img alt="arXiv" src="https://img.shields.io/badge/arXiv-2612.02442-FF4A4A?style=for-the-badge&logo=arxiv&logoColor=white&labelColor=0B0B0C"></a>
-  <a href="https://pypi.org/project/freehand-ai/"><img alt="PyPI" src="https://img.shields.io/pypi/v/freehand-ai?style=for-the-badge&logo=pypi&logoColor=white&labelColor=0B0B0C&color=0E9FD8"></a>
-  <a href="pyproject.toml"><img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10+-D43DD0?style=for-the-badge&logo=python&logoColor=white&labelColor=0B0B0C"></a>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3A78FF?style=for-the-badge&labelColor=0B0B0C"></a>
-</p>
+[실행 방법](#실행-방법) · [소스 코드](https://github.com/REDNIGHT/FreeHand/tree/local-dev) ·
+[Microsoft Freehand](https://github.com/microsoft/FreeHand)
 
-<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <b>한국어</b> · <a href="README.fr.md">Français</a> · <a href="README.es.md">Español</a></p>
-<p align="center"><sub>이 문서는 번역본이며, 영어 README와 내용이 다를 경우 영어 버전이 우선합니다.</sub></p>
+# Freehand · REDNIGHT 버전
 
-# Freehand
+관련된 AI 대화를 트리로 묶고, 수백 턴 전의 질문으로 돌아가거나, 서로 다른 작업 디렉터리에서 여러 작업을 동시에 진행할 수 있습니다.
+Microsoft Freehand를 기반으로 커뮤니티에서 만든 포크로, Microsoft의 공식 배포판은 아닙니다.
 
-<!-- agentopt-series-line:start -->
-> 🧭 **Freehand는 AgentOpt 시리즈의 일부입니다**. 이 시리즈는 에이전트 시스템의 각 부분을 다룹니다: [SkillLens](https://microsoft.github.io/SkillLens/) · [SkillOpt](https://microsoft.github.io/SkillOpt/) · [Resource2Skill](https://microsoft.github.io/Resource2Skill/) · [EnvOpt](https://microsoft.github.io/EnvOpt/) · [EvalOpt](https://microsoft.github.io/EvalOpt/) · **Freehand**. 자세한 내용은 [AgentOpt 시리즈 페이지](https://microsoft.github.io/SkillOpt/agentopt/)를 참고하세요.
-<!-- agentopt-series-line:end -->
+> **아래 기능을 사용하려면 [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) 브랜치를 선택하세요.**
+> 기본 브랜치인 `main`에는 이 안내서와 원본 프로젝트의 기본 코드가 들어 있습니다.
+> `main`을 내려받거나 Microsoft 배포판을 설치하면 여기서 소개하는 기능 중 일부를 사용할 수 없습니다.
 
-<p align="center">
-  <a href="https://trendshift.io/repositories/392718?utm_source=trendshift-badge&utm_medium=badge&utm_campaign=badge-trendshift-392718" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/392718/daily?language=Python" alt="microsoft%2FFreeHand | Trendshift" width="250" height="55"/></a>
-  <a href="https://trendshift.io/repositories/392718?utm_source=trendshift-badge&utm_medium=badge&utm_campaign=badge-trendshift-392718" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/392718/weekly?language=Python" alt="microsoft%2FFreeHand | Trendshift" width="250" height="55"/></a>
-</p>
+![대화 트리, 턴별 표시점과 답변에 삽입된 캐시 미스 처리 과정의 SVG 도식](docs/assets/rednight/conversations-en.png)
 
-**결정을 모델에게 맡기는 에이전트 하네스입니다.**
+## 달라진 점 한눈에 보기
 
-Freehand는 프런티어 모델에게 약 200단어 분량의 실행 환경 설명과 `bash` 도구 하나를 제공하고, 자신의 컨텍스트를 직접
-관리하게 합니다. 세 가지 모델 계열로 다섯 가지 벤치마크에서 Codex, Claude Code, Gemini CLI, OpenCode, Pi,
-DeepSeek Harness와 비교한 결과, 실행한 모든 설정에서 가장 높은 점수와 가장 낮은 비용을 기록했으며 평균적으로 가장
-빨랐습니다.
+| 기능 | 할 수 있는 일 |
+| --- | --- |
+| [01 대화 트리와 참조](#01-대화-트리와-참조) | 대화를 계층별로 정리하고 프로젝트 순서를 바꾸거나 다른 대화 참조하기 |
+| [02 긴 대화와 타임라인](#02-긴-대화와-타임라인) | 질문 미리 보기, 원하는 턴으로 이동하기, 앞뒤로 읽고 최신 답변으로 돌아오기 |
+| [03 작업 트리](#03-작업-트리) | 대화 기록을 유지하면서 작업 디렉터리 바꾸기 |
+| [04 Git과 Mercurial](#04-git과-mercurial) | 변경 사항, 커밋, 브랜치, Hg 북마크 살펴보기 |
+| [05 예약 작업](#05-예약-작업) | 대화 재개 시각이나 파일 조건을 지정하고 다음 예약을 AI에 맡기기 |
+| [06 SVG 미리 보기](#06-svg-미리-보기) | 로컬 도식을 확대하고 소스를 확인하거나 원본 내려받기 |
 
-**프런티어 모델과 함께 사용하십시오.** Freehand는 결정을 모델에게 맡기므로 모델이 그 결정을 잘 내릴 수 있을 때 효과를
-발휘합니다. 성능이 낮은 모델에서는 여전히 기존 하네스가 더 나은 결과를 냅니다([결과](#결과)).
+## 01 대화 트리와 참조
 
-[빠른 시작](#빠른-시작) · [논문](https://arxiv.org/abs/2612.02442) · [사용법](docs/usage.md) ·
-[게이트웨이](docs/gateway.md) · [벤치마크](docs/benchmarks.md) · [보안](docs/security.md) · [변경 내역](CHANGELOG.md)
+**사이드바에서 작업을 정리하고 참조할 대화를 메시지 입력란으로 끌어다 놓으세요.**
 
-> 알파 버전입니다. **Freehand에는 샌드박스가 없습니다.** 모델의 명령은 사용자의 권한으로 실행되며, 실행 전에 확인을
-> 요청하지도 않습니다. 신뢰할 수 없는 코드에는 컨테이너나 VM을 사용하고([방법](docs/container.md)), [보안
-> 모델](docs/security.md)을 읽어 보십시오.
+<table>
+<tr>
+<td width="30%" valign="top"><img src="docs/assets/rednight/tree-en.png" alt="두 개의 대화 트리를 펼친 모습"></td>
+<td valign="top">
 
-<p align="center">
-  <img src="docs/assets/readme-header-benchmarks.png" alt="Freehand와 퍼스트파티 하네스, OpenCode, Pi, DeepSeek Harness 비교(GPT-6-astra와 Claude Opus 5.5로 다섯 가지 벤치마크 평균): 평균 점수 최고(63.2%), 작업당 평균 비용 최저($3.41), 작업당 정규화 평균 시간 최단(31.7분).">
-</p>
+목록(List) 보기와 트리(Tree) 보기를 전환할 수 있습니다. 예시에서는 이미지 전송을 다루는 *Image delivery* 아래에
+*Request path*, *Cache policy*, *WebP and AVIF* 대화가 있고, *Cache policy* 아래에는 다시
+*Stale responses* 대화가 있습니다.
 
-## 소식
+프로젝트를 드래그하면 순서가 바뀌고, 대화를 드래그하면 다른 대화 아래로 옮길 수 있습니다. 트리를 접거나 펼친 상태도 유지됩니다.
+*Cache policy*를 *Request path*의 입력란으로 끌어다 놓으면 전체 기록을 복사하지 않고도 다음 메시지에서 해당 대화를 참조할 수 있습니다.
 
-- **[2026.12]** ⭐ Freehand에 스타를 눌러 주신 모든 분께 감사드립니다! [Stargazers 페이지](https://microsoft.github.io/FreeHand/stargazers/)에서 모두 확인할 수 있습니다.
-- **[2026.12]** 📄 [Freehand 논문](https://arxiv.org/abs/2612.02442)을 공개하고 `freehand-ai`를 [PyPI](https://pypi.org/project/freehand-ai/)에 오픈소스로 출시했습니다.
+![입력란에 추가한 Cache policy 대화 참조](docs/assets/rednight/reference-en.png)
 
-## 설치
+</td>
+</tr>
+</table>
 
-지원 플랫폼은 **macOS와 Linux**입니다. CLI와 웹 인터페이스는 WSL2의 Linux에서도 실행됩니다. **네이티브 Windows는 곧
-지원될 예정입니다.** 데스크톱 빌드는 macOS(Apple Silicon 및 Intel)와 Linux(x64)를 대상으로 하며, 빌드에 관한 자세한
-내용은 [desktop/README.md](desktop/README.md)에 있습니다.
+## 02 긴 대화와 타임라인
 
-macOS 또는 Linux에서는 다음 명령을 실행합니다.
+**타임라인에는 대화 전체가 표시되지만 본문은 필요한 부분만 불러옵니다.**
 
-```bash
-curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh
-```
+점 위에 마우스를 올려 질문을 미리 보고 클릭해서 해당 턴으로 이동하세요. 턴이 많으면 그룹을 펼쳐서 고를 수 있습니다.
+위아래로 스크롤하면 인접한 메시지를 자동으로 불러옵니다. 답변을 생성하는 동안에도 예전 대화를 읽다가 클릭 한 번으로 최신 출력에 돌아올 수 있습니다.
 
-또는 [PyPI](https://pypi.org/project/freehand-ai/)에서 바로 설치할 수 있습니다(Python 3.10+):
+![전체 34개 턴 중 18번째 질문을 미리 보고 답변으로 이동한 뒤 최신 도식으로 돌아오는 모습](docs/assets/rednight/timeline-en.gif)
 
-```bash
-pip install freehand-ai
-# 또는: uv tool install freehand-ai
-```
+최근 몇 턴을 먼저 표시하고, 로그에서 각 질문이 시작되는 위치를 색인에 차례로 추가합니다. 명령 출력은 펼칠 때 나눠서 읽습니다.
+화면을 빨리 표시하려고 대화 기록을 삭제하거나 모델에 보내는 문맥을 줄이지는 않습니다.
 
-이 스크립트는 [uv](https://docs.astral.sh/uv/)가 없으면 먼저 설치한 다음, 전용 Python 3.12와 함께 Freehand를 설치합니다.
-이미 uv가 있다면 `uv tool install --python 3.12 git+https://github.com/microsoft/FreeHand`로 같은 작업을 할 수 있습니다.
-어느 방법으로 설치했든 `freehand update`로 업그레이드할 수 있습니다. Freehand 자체를 개발하려면 [개발](#개발)을
-참조하십시오.
+<details>
+<summary>로컬 측정 결과: 이벤트 3,520개가 있는 대화를 처음 여는 시간이 39.47초에서 174밀리초로 단축</summary>
 
-## 빠른 시작
+Intel Mac의 Chrome에서 짧은 대화와 도구 호출 1,600회가 포함된 테스트용 대화를 번갈아 열었습니다.
+사이드바를 클릭한 시점부터 대화 기록을 그린 뒤 두 번째 프레임까지 측정했고, 반복 전환 시간은 세 번의 측정값 중 중앙값을 사용했습니다.
 
-### 터미널
+| 측정 항목 | 최적화 전 | 1차 최적화 후 |
+| --- | ---: | ---: |
+| 처음 열기 | 39.47초 | 174밀리초 |
+| 반복 전환 시간 중앙값 | 40.18초 | 62.5밀리초 |
+| 최초 응답 크기 | 11.83 MB | 13.16 KB |
 
-```bash
-freehand login            # Continue with ChatGPT (Plus or Pro); or an API key: freehand login openai | anthropic
-cd your/project
-freehand                  # interactive session in this directory
-freehand -c               # continue the last session here
-freehand -p "fix the failing test"   # headless: activity on stderr, the final summary on stdout
-freehand web              # the same sessions in a browser window
-```
+증분 색인을 별도로 시험할 때는 각각 이벤트 50,000개가 담긴 모의 대화 두 개를 500회 전환했습니다. 중앙값은 **46.7밀리초**였습니다.
+모두 서로 다른 개발 단계에서 한 기기로 측정한 결과로, 현재 버전이나 다른 기기에서 같은 성능을 보장하지 않습니다.
 
-모든 명령, 키, 슬래시 명령, 설정은 [docs/usage.md](docs/usage.md)와 [docs/config.md](docs/config.md)에 정리되어
-있습니다.
+</details>
 
-### 데스크톱 앱(베타)
+## 03 작업 트리
 
-<p align="center">
-  <img src="docs/assets/desktop-demo.webp" width="900" alt="Freehand 데스크톱 앱이 애니메이션 로고와 함께 열립니다. textkit 프로젝트에서 보낸 요청은 'Add a word_count function to textkit.py, with tests.'입니다. GPT-6-astra는 코드를 읽고 함수와 테스트 일곱 개를 추가해 실행한 뒤, 테스트 12개가 모두 통과했다고 보고합니다.">
-  <br>
-  <sub>데스크톱 앱에서 실행되는 GPT-6-astra(앱 실행 시점부터 녹화). 모델이 작업한 22초를 2배속으로 재생합니다.</sub>
-</p>
+**새 대화를 시작하지 않고 작업 디렉터리를 바꿀 수 있습니다.** 예를 들어 한 대화로 `cache-policy`의 캐시 설정을 조정하고,
+다른 대화로 `image-formats`에서 이미지 변환을 테스트할 수 있습니다. 각 작업 사본은 서로 다른 파일을 사용합니다.
 
-데스크톱 앱은 선택 사항입니다. 파일, 변경 사항, Git, 터미널이 대화 옆에 표시되며, 세션과 설정을 터미널과 공유하므로 한쪽에서 시작한 세션을 다른 쪽에서 이어갈 수 있습니다.
+- Git worktree 또는 Mercurial Share를 만듭니다. 작업 사본을 만드는 것과 대화를 그곳으로 옮기는 것은 별개의 작업입니다.
+- 같은 저장소의 다른 작업 사본으로 전환해도 현재 대화 기록은 그대로 남습니다.
+- 대화의 Bash 도구에서 `freehand worktree list`로 목록을 보고 `freehand worktree current`로 현재 위치를 확인하세요.
 
-서명되지 않은 미리 보기 설치 파일(macOS Apple Silicon `.dmg`/`.zip` 및 Linux `.AppImage`, `.deb`, `.rpm`)은
-[GitHub Releases](https://github.com/microsoft/FreeHand/releases)에서 다운로드할 수 있습니다. 서명 및 공증된 macOS
-빌드는 아직 배포되지 않았으므로, **Freehand.app**을 **Applications**로 옮긴 뒤 처음 실행하기 전에 터미널에서 다음 명령을 한 번 실행해 격리 속성을 해제하세요.
+<img src="docs/assets/rednight/worktrees-en.png" width="480" alt="Git 작업 트리 목록과 전환 버튼">
 
-```bash
-xattr -cr /Applications/Freehand.app
-```
+## 04 Git과 Mercurial
 
-또는 소스에서 직접 빌드할 수도 있습니다. Node 22.12 이상과 [설치](#설치)에서 설치한
-`freehand`가 필요합니다.
+**두 작업 패널 모두 변경 사항, 기록, 브랜치, 원격 저장소, 작업 트리의 다섯 가지 탭을 제공합니다.**
+저장소 종류에 맞게 `git` 또는 `hg`를 설치하세요.
 
-```bash
-git clone https://github.com/microsoft/FreeHand.git && cd FreeHand/desktop
-npm install
-npm run app        # builds desktop/dist/mac-arm64/Freehand.app; `npm start` runs it without building
-```
+| Git · 브랜치와 병합 | Mercurial · 북마크와 이름 있는 브랜치 |
+| --- | --- |
+| ![Git 브랜치 목록](docs/assets/rednight/git-en.png) | ![Hg 북마크와 브랜치](docs/assets/rednight/hg-en.png) |
 
-로그인은 앱에서 하거나 `freehand login`으로 할 수 있습니다. 자세한 내용은 [desktop/README.md](desktop/README.md),
-[docs/web-ui.md](docs/web-ui.md), [docs/workbench.md](docs/workbench.md)에 있습니다.
+저장소에 따라 사용할 수 있는 기능이 달라집니다. 변경 내역과 커밋 기록을 검토하고 브랜치를 전환할 수 있습니다.
+Hg에서는 북마크와 이름 있는 브랜치를 관리할 수 있으며 기존 Hg Share도 자동으로 감지합니다.
+같은 디렉터리에서 브랜치를 바꾸는 것과 대화를 다른 작업 사본으로 옮기는 것은 다릅니다.
 
-## 핵심 아이디어
+## 05 예약 작업
 
-https://github.com/user-attachments/assets/ed6a45ba-9923-444d-b872-0a55e5368f16
+**나중에 같은 대화에서 작업을 이어 가세요.** 30분 후에 부하 테스트 보고서를 확인하거나 내일 오전 9시에 변경 사항을 요약하도록 예약할 수 있습니다.
 
-‘쓰라린 교훈(The Bitter Lesson)’은 AI 시스템에 내장된 지식이 처음에는 도움이 되지만 결국 범용적인 방법에 추월당한다고
-말합니다. 주류 하네스는 많은 것을 미리 내장합니다. 프롬프트는 작업에 접근하는 방식을 규정하고, 도구 모음과 타임아웃은
-행동 방식을 고정하며, 임계값 기반 압축은 무엇을 기억할지 결정합니다. 이 모든 것이 모델이 작업을 보기도 전에 정해집니다.
-성능이 낮은 모델에게 이러한 사전 설정은 목발이 되지만, 프런티어 모델에게는 감옥이 됩니다. Freehand는 단 하나의 원칙을
-따릅니다. **모델에게 셸과 자신의 메모리, 그리고 미터기를 주고, 나머지는 모두 모델이 결정하게 합니다.**
+신뢰할 수 있는 프로젝트로 지정한 뒤 예약 편집기를 열고 대화를 재개할 때 보낼 메시지를 입력하세요. 대화마다 예약을 하나씩 설정할 수 있습니다.
 
-<p align="center">
-  <img src="docs/assets/harness-overview.png" width="900"
-       alt="주류 하네스(Codex, Claude Code, Gemini CLI, DeepSeek Harness, OpenCode, Pi)는 모델에게 상세한 지침, 20개 이상의 사전 설정 도구, 실행 중 리마인더, 고정 임계값에서의 자동 압축을 제공합니다. Freehand는 약 200단어 분량의 실행 환경 설명과 모델이 타임아웃을 직접 정하는 bash 도구 하나만 제공하며, 모델이 자신의 기록을 직접 정리합니다.">
-</p>
+- **일정 시간 후 또는 지정한 시각에 실행:** 기존 대화의 기록, 모델, 작업 사본을 그대로 사용합니다.
+  기본적으로 대화가 진행 중이거나 다른 작업과 디렉터리가 겹치면 이번 실행은 건너뜁니다.
+- **파일 이벤트 감지(macOS 전용):** 제한된 Python 스크립트로 파일의 존재 여부, 크기, 수정 시각을 확인할 수 있습니다. 내용은 읽을 수 없습니다.
+- **AI에 후속 작업 위임:** 허용하면 모델이 다음 실행을 예약하거나 일정을 일시 중지 또는 종료할 수 있습니다.
+  모델이 스스로 권한을 확대하거나 호출 한도를 늘릴 수는 없습니다.
 
-| 결정 | 일반적인 하네스 | Freehand |
-|---|---|---|
-| 작업에 접근하는 방식(전략) | 긴 시스템 프롬프트 속 규칙, 워크플로, 리마인더 | 규칙 없이 순수하게 서술적인 실행 환경 프롬프트 |
-| 사용할 도구(실행) | 미리 설계된 수십 개의 도구 | `bash` 도구 하나, 작업에 필요한 것은 모델이 이 도구로 직접 만듦 |
-| 명령 실행 시간(실행) | 고정된 타임아웃과 폴링 간격 | 모델이 명령마다 타임아웃을 정하고, 작업을 백그라운드로 분리해 실행할 수도 있음 |
-| 컨텍스트에 남길 내용(메모리) | 고정 임계값에서의 자동 압축 | 모델이 실행 중에 자신의 컨텍스트를 직접 관리 |
+<img src="docs/assets/rednight/schedule-en.png" width="500" alt="대화 재개 메시지, 실행 조건과 파일 접근 권한">
 
-자동 압축도 선택 기능으로 제공되며 기본값은 꺼짐입니다. 원한다면 **Settings → Context** 또는 `config.json`에서
-켤 수 있습니다. 자세한 내용은 [docs/config.md](docs/config.md#optional-context-compaction)를 참고하세요.
-구현은 [pi](https://github.com/badlogic/pi-mono)에서 가져와 수정했습니다.
+> **저장하기 전에 권한을 확인하세요.** 새 예약은 프로젝트 파일 편집을 허용하는 **Allow project file edits** 항목이 기본으로 선택됩니다.
+> 선택을 해제하면 읽기 전용이 됩니다. **Save and enable** 버튼을 눌러 저장하고 활성화해야만 무인 실행이 가능합니다.
+> 예약된 모델 호출에는 요금이 발생할 수 있으며, 대화당 하루(UTC 기준) 최대 30회로 제한됩니다. 작업 트리를 전환하면 예약이 일시 중지됩니다.
+> [예약 작업 안내서(중국어)](https://github.com/REDNIGHT/FreeHand/blob/local-dev/docs/scheduler.zh-CN.md)
 
-작업이 시작되기 전에 모델이 보는 것은 약 0.35K 토큰과 도구 하나뿐입니다. 매 턴이 끝난 뒤에는 자신의 미터기도 보게
-됩니다. 여기에는 컨텍스트 크기, 토큰 수(캐시된 비율 포함), 비용, 경과 시간이 표시됩니다.
+## 06 SVG 미리 보기
 
-모델이 보는 부분은 의도적으로 이만큼 작게 유지합니다. 사람이 사용하는 부분은 모든 기능을 갖추고 있습니다. 데스크톱
-앱(베타), 브라우저 인터페이스(`freehand web`), 터미널 인터페이스를 제공하며, 스트리밍 Markdown, 중단, 세션 및 재개, 턴
-단위 실행 취소, 모델 전환, 비용 및 컨텍스트 표시, HTML 내보내기를 지원합니다.
+**비트맵으로 변환하지 않고도 답변에서 바로 도식을 볼 수 있습니다.** 아래 두 화면은 같은 Markdown 답변과 같은 로컬 SVG 파일을 보여 줍니다.
 
-## 결과
+| 원본 `31462c9` · 경로만 표시 | REDNIGHT 버전 · 답변에 도식 표시 |
+| --- | --- |
+| ![파일 경로만 보이는 화면](docs/assets/rednight/before-en.png) | ![표시된 도식](docs/assets/rednight/after-en.png) |
 
-11개 설정(GPT-6-astra, Claude Opus 5.5, Gemini 4 Carbon으로 실행한 다섯 가지 벤치마크) 모두에서 Freehand는 가장 높은
-점수와 가장 낮은 비용을 기록했고, 작업당 평균 시간도 가장 짧았습니다. 퍼스트파티 하네스 대비 점수는 5.1포인트 높고
-비용은 45% 낮았으며, OpenCode, Pi, DeepSeek Harness, 그리고 bash만 사용하는 mini-swe-agent보다도 앞섰습니다. 동일한
-머신과 API 엔드포인트에서 조건을 통제해 나란히 다시 실행했을 때, 다른 하네스는 각각 17–62% 더 오래 걸렸습니다.
+축소판이나 로컬 파일 링크를 클릭하면 도식을 확대·축소하거나 드래그해서 옮기고 창 크기에 맞출 수 있습니다.
+배경은 자동, 흰색, 어두운 색, 바둑판무늬 중에서 선택하세요. 소스를 보고 복사하거나, 이미지를 PNG로 복사하거나, 원본 SVG를 저장할 수도 있습니다.
 
-| 벤치마크 | 모델 | Freehand(점수 · 작업당 비용) | 퍼스트파티 하네스(점수 · 작업당 비용) |
-|---|---|---|---|
-| Terminal-Bench 4 | GPT-6-astra | **57.1%** · **$3.34** | Codex 54.6% · $6.13 |
-| | Claude Opus 5.5 | **61.9%** · **$3.38** | Claude Code 54.9% · $4.91 |
-| | Gemini 4 Carbon | **57.1%** · **$8.76** | Gemini CLI 49.5% · $13.72 |
-| Terminal-Bench Science | GPT-6-astra | **63.8%** · **$8.54** | Codex 58.1% · $12.99 |
-| | Claude Opus 5.5 | **55.2%** · **$8.16** | Claude Code 54.3% · $12.86 |
-| Agents' Last Exam | GPT-6-astra | **67.5%** · **$2.06** | Codex 63.6% · $4.64 |
-| | Claude Opus 5.5 | **66.5%** · **$1.20** | Claude Code 62.2% · $2.29 |
-| OSWorld 2.1 | GPT-6-astra | **76.2%** · **$4.51** | Codex 68.3% · $15.33 |
-| | Claude Opus 5.5 | **80.1%** · **$2.09** | Claude Code 74.9% · $4.47 |
-| AutomationBench | GPT-6-astra | **49.5%** · **$0.61** | Codex 44.8% · $0.89 |
-| | Claude Opus 5.5 | **54.4%** · **$0.19** | Claude Code 47.9% · $0.27 |
+<details>
+<summary>SVG 뷰어 화면 보기</summary>
 
-하위 등급 모델에서는 순위가 뒤바뀝니다. Terminal-Bench 4에서는 GPT-6 Sol(Codex 34.9% 대 29.2%),
-Claude Sonnet 5.5(Claude Code 41.6% 대 34.9%), DeepSeek V4.1 Flash(DeepSeek Harness 28.9% 대 23.8%)에서 퍼스트파티
-하네스의 점수가 더 높습니다. Freehand는 프런티어 모델을 위해 만들어졌습니다. 더 작은 모델을 사용한다면 해당 모델의
-퍼스트파티 하네스가 더 적합할 수 있습니다.
+![배경 선택과 소스 표시 전환 기능이 있는 SVG 뷰어](docs/assets/rednight/viewer-en.png)
 
-그 밖의 베이스라인, 어블레이션, 분석은 논문에 있으며, Freehand로 벤치마크를 실행하는 방법은
-[docs/benchmarks.md](docs/benchmarks.md)에서 설명합니다.
+</details>
 
-## 모델 및 공급자
+지원되는 정적 SVG 중 2 MB 이하의 파일만 미리 볼 수 있습니다. 모델이 입력으로 받는 이미지 형식은 바뀌지 않습니다.
+[원본 프로젝트에 제출한 PR #758](https://github.com/microsoft/FreeHand/pull/758)에서는 이 기능의 일부를 제안합니다.
 
-| 공급자 | 로그인 방법 |
-|---|---|
-| OpenAI(기본값) | ChatGPT Plus 또는 Pro 요금제는 `freehand login`, API 키는 `freehand login openai` |
-| Anthropic | `freehand login anthropic` 실행 후 `freehand --provider anthropic` |
-| 모든 OpenAI 호환 Chat Completions API | `freehand --provider openai-chat --api-base <url> --api-key-env <VAR>` |
-| LiteLLM 같은 게이트웨이(키 하나로 GPT, Claude, Gemini 사용) | [docs/gateway.md](docs/gateway.md) |
+## 안정성과 실험 기능
 
-실행 중인 세션에서 `/model`로 모델을 전환하면 공급자도 함께 전환됩니다.
+- **도구 호출과 결과의 짝 확인.** OpenAI Responses 대화를 편집하거나 이전 시점으로 되돌릴 때 호출과 결과가 서로 대응하는지 양방향으로 검사합니다.
+  짝이 깨지는 편집을 거부하고, 손상된 기록은 도구를 다시 실행하는 대신 백업합니다. 대응하는 호출이 없는 결과 때문에 HTTP 400 오류가 반복되는 문제를 줄입니다.
+- **자원 사용 제한.** 최근 사용한 두 대화의 메모리 색인을 재사용할 수 있습니다. 너무 큰 색인은 보관하지 않으며 접힌 도구의 출력 파일 전체를 미리 읽지 않습니다.
+- **별도 실험.** [Rust + GPUI 뷰어](https://github.com/REDNIGHT/FreeHand/tree/feature/gpui-desktop/desktop-native)는
+  최근 대화를 읽는 네이티브 인터페이스를 시험하는 프로젝트입니다. `local-dev`에는 포함되지 않습니다.
 
-## 보안
+## 실행 방법
 
-Freehand는 사용자의 권한으로 동작하는 로컬 도구입니다. 샌드박스도 승인 프롬프트도 없습니다. Freehand 주위의 경계는
-사용자가 정하며, 그 안에서는 모든 결정을 모델이 내립니다.
-
-- 명령은 사용자 본인의 계정으로 실행되며, 사용자의 파일, 네트워크, 자격 증명, 환경 변수를 그대로 사용합니다.
-- 신뢰할 수 없는 코드에는 컨테이너나 VM을 사용하십시오: [docs/container.md](docs/container.md).
-- 리포지토리 콘텐츠는 신뢰할 수 없는 입력입니다. `AGENTS.md`와 프로젝트 스킬은 사용자가 신뢰한 폴더에서만 로드됩니다.
-- 원격 분석 데이터를 수집하지 않습니다. Freehand는 사용자가 구성한 모델 서비스 및 MCP 서버와만 통신합니다(웹 및 데스크톱
-  인터페이스에서는 응답에 포함된 공개 웹 링크의 사이트 파비콘을 Google 파비콘 서비스에서 불러오기도 합니다. 자세한
-  내용은 [docs/security.md](docs/security.md) 참조).
-
-실행 취소, 로컬 파일, 브라우저 인터페이스를 포함한 전체 보안 모델은 [docs/security.md](docs/security.md)에 설명되어
-있습니다. 취약성을 보고하려면 [SECURITY.md](SECURITY.md)를 참조하십시오.
-
-## 개발
+Git과 [uv](https://docs.astral.sh/uv/)를 준비한 후 macOS, Linux 또는 WSL2에서 다음 명령을 실행하세요.
 
 ```bash
-git clone https://github.com/microsoft/FreeHand.git && cd FreeHand
-uv sync --extra dev
-uv run pyflakes src tests
-uv run pytest -q
+git clone --branch local-dev https://github.com/REDNIGHT/FreeHand.git freehand-rednight
+cd freehand-rednight
+uv sync --frozen
+export FREEHAND_HOME="$HOME/.freehand-rednight"
+uv run --frozen freehand web
 ```
 
-코드 구조와 변경 시 지켜야 할 규칙은 [CONTRIBUTING.md](CONTRIBUTING.md)와 [AGENTS.md](AGENTS.md)에 있습니다.
+터미널에서 사용하려면 마지막 줄 대신 `uv run --frozen freehand`를 실행하세요. 처음 사용할 때 모델을 설정합니다.
+새 터미널에서도 같은 `FREEHAND_HOME`을 설정하세요. 이 변수는 설정과 대화만 분리합니다.
+**프로젝트 파일을 격리하거나 일반 대화의 명령을 샌드박스에서 실행하지는 않습니다.** 신뢰하는 프로젝트만 여세요.
 
-<!-- agentopt-series:start -->
-## 🧭 AgentOpt 시리즈
+[데스크톱 앱](desktop/README.md)은 macOS와 Linux x64를 대상으로 합니다. 소스에서 실행하려면 Node 22.12 이상이 추가로 필요하며
+터미널에서 `freehand`를 실행할 수 있어야 합니다. Windows 네이티브 버전은 지원 예정입니다.
 
-Freehand는 Microsoft Research **AgentOpt** 시리즈의 일부입니다. 각 프로젝트는 에이전트 시스템의 한 부분(스킬, 학습 환경, 평가기, 하네스)을 다룹니다. 공개 순서대로 정리했습니다.
+| 브랜치 | 용도 |
+| --- | --- |
+| `main` | 포크의 소개 페이지와 원본 프로젝트의 기본 코드 |
+| [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | 일상적으로 사용할 수 있도록 변경 사항을 통합한 버전 |
+| `feature/*`, `fix/*`, `refactor/*` | 기능 개발, 버그 수정, 리팩터링 |
+| `pr/*` | 원본 프로젝트의 검토를 위해 분리한 패치 |
 
-| 프로젝트 | 내용 | 논문 | 코드 | 프로젝트 페이지 |
-|---|---|---|---|---|
-| SkillLens | 모델이 생성한 스킬이 언제 유용한지 경험·추출·사용 전 과정에서 분석합니다 | [arXiv](https://arxiv.org/abs/2605.23899) | [코드](https://github.com/microsoft/SkillLens) | [프로젝트 페이지](https://microsoft.github.io/SkillLens/) |
-| SkillOpt | 고정된 에이전트를 위해 재사용 가능한 자연어 스킬을 학습합니다 | [arXiv](https://arxiv.org/abs/2605.23904) | [코드](https://github.com/microsoft/SkillOpt) | [프로젝트 페이지](https://microsoft.github.io/SkillOpt/) |
-| Resource2Skill | 사람이 만든 튜토리얼 등의 자료를 실행 가능한 에이전트 스킬로 추출합니다 | [arXiv](https://arxiv.org/abs/2606.29538) | [코드](https://github.com/microsoft/Resource2Skill) | [프로젝트 페이지](https://microsoft.github.io/Resource2Skill/) |
-| EnvOpt | 에이전트 학습에 필요한 환경을 구축합니다 | [arXiv](https://arxiv.org/abs/2611.41901) | [코드](https://github.com/microsoft/EnvOpt) | [프로젝트 페이지](https://microsoft.github.io/EnvOpt/) |
-| EvalOpt | 사람의 피드백으로 개방형 과제의 평가기를 진화시킵니다 | [arXiv](https://arxiv.org/abs/2612.02431) | [코드](https://github.com/microsoft/EvalOpt) | [프로젝트 페이지](https://microsoft.github.io/EvalOpt/) |
-| **Freehand** (이 저장소) | 결정을 모델에 맡기는 에이전트 하네스 | [arXiv](https://arxiv.org/abs/2612.02442) | [코드](https://github.com/microsoft/FreeHand) | [프로젝트 페이지](https://microsoft.github.io/FreeHand/) |
+## 원본 프로젝트
 
-AgentOpt 시리즈 프로젝트는 계속 추가될 예정입니다. 자세한 내용은 [AgentOpt 시리즈 페이지](https://microsoft.github.io/SkillOpt/agentopt/)를 참고하세요.
-<!-- agentopt-series:end -->
+Microsoft Freehand와 기여자 여러분께 감사드립니다. 화면 예시에는 가상의 `edge-atlas` 프로젝트와 모의 대화를 사용했습니다.
 
-## 기여
-
-이 프로젝트는 기여와 제안을 환영합니다. [CONTRIBUTING.md](CONTRIBUTING.md)를 참조하십시오.
-
-## 인용
-
-연구에 Freehand가 유용했다면 다음과 같이 인용해 주십시오.
-
-```bibtex
-@article{zeng2026freehand,
-  title  = {Freehand: The Bitter Lesson Comes to Agent Harnesses},
-  author = {Zeng, Zezi and Zhao, Yuke and Tian, Muzhao and Yang, Yifan and Dai, Qi and Liu, Bei and Qiu, Kai
-            and Luo, Zhaoxin and Li, Ji and Fu, Rao and Castro, Carlos and Fu, Shengyu and Zhuang, Bohan
-            and Zhu, Jihua and Luo, Chong},
-  journal = {arXiv preprint arXiv:2612.02442},
-  year   = {2026}
-}
-```
-
-## 상표
-
-이 프로젝트에는 프로젝트, 제품 또는 서비스의 상표나 로고가 포함되어 있을 수 있습니다. Microsoft 상표 또는 로고의 공인된
-사용에는 [Microsoft 상표 및 브랜드
-지침](https://www.microsoft.com/legal/intellectualproperty/trademarks/usage/general)이 적용되며, 이 지침을 따라야
-합니다. 이 프로젝트의 수정된 버전에서 Microsoft 상표 또는 로고를 사용할 때는 혼동을 일으키거나 Microsoft의 후원을
-암시해서는 안 됩니다. 타사 상표 또는 로고의 사용에는 해당 타사의 정책이 적용됩니다.
-
-Freehand는 OpenAI, Anthropic, Google과 제휴 관계가 없으며 이들로부터 보증을 받지도 않았습니다. ChatGPT, Codex, Claude,
-Claude Code, Gemini, Gemini CLI는 각 소유자의 상표이며, 여기서는 호환성을 설명하기 위한 목적으로만 언급합니다.
-
-## 라이선스
-
-MIT 라이선스입니다. [LICENSE](LICENSE)를 참조하십시오.
+[원본 한국어 README](https://github.com/microsoft/FreeHand/blob/main/README.ko.md) ·
+[공식 문서](https://microsoft.github.io/FreeHand/) · [전체 브랜치](https://github.com/REDNIGHT/FreeHand/branches/all) ·
+[MIT 라이선스](LICENSE)
