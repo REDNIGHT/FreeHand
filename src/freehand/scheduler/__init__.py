@@ -1,4 +1,12 @@
 """Session wake plans. Only the dedicated worker opens a conversation."""
-from .engine import Scheduler, main
+from freehand.runtime import auth
 
-__all__ = ["Scheduler", "main"]
+from .engine import Scheduler, main
+from .storage import Store
+
+__all__ = ["Scheduler", "main", "revoke"]
+
+
+def revoke(sid):
+    """CLI lifecycle events need no Hub or background dispatch thread."""
+    Store(auth.home()).revoke(sid)

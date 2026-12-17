@@ -508,7 +508,6 @@ def test_native_conversation_budget_and_isolation(pump, project, monkeypatch):
         save(pump, auto=True)
         rid = manual(pump)
         worker.run(pump.store, rid, *pump.store.begin(rid))
-        assert observed == [(pump.d, Agent, '继续检查')]
         plan = pump.store.get(pump.sid)
         assert plan['runs'][0]['status'] == 'budget' and not plan['due']
         assert len(fake.requests) == plan['used'] == 1
@@ -516,6 +515,7 @@ def test_native_conversation_budget_and_isolation(pump, project, monkeypatch):
         assert 'project data' in (pump.d / 'transcript.json').read_text()
         ordinary = Controller(pump.d, project)
         try:
+            assert observed == [(pump.d, type(ordinary.agent), '继续检查')]
             ordinary.titling = True
             assert not isinstance(ordinary.agent.trace, conversation.RequestMeter)
             assert ordinary.send('手动继续') == 'started'
@@ -603,3 +603,35 @@ def test_empty_reply_does_not_replay_after_a_write(project):
         assert len(fake.requests) == plan['used'] == 2 and not plan['due']
     finally:
         fake.close()
+
+
+def test_conversation_cli_archive_revokes_wake(pump, monkeypatch):
+    from freehand import cli
+    monkeypatch.setenv('FREEHAND_SESSION', str(pump.d))
+    save(pump)
+    assert cli.main(['conversation', 'archive', pump.sid]) == 0
+    assert cli.main(['conversation', 'unarchive', pump.sid]) == 0
+    plan = pump.store.get(pump.sid)
+    assert plan['state'] == 'paused' and not plan['due']
+
+
+def test_switch_away_and_back_does_not_restore_wake(pump, project, monkeypatch):
+    from freehand import gitflow
+    from freehand.server import Hub
+    monkeypatch.setenv('GIT_CONFIG_GLOBAL', os.devnull)
+    for cmd in (['init', '-b', 'main'], ['-c', 'user.name=test', '-c', 'user.email=test@example.com',
+                                      'commit', '--allow-empty', '-m', 'test']):
+        subprocess.run(['git', *cmd], cwd=project, check=True, capture_output=True)
+    other = gitflow.new_worktree(project, 'other')
+    hub = Hub(project)
+    c = hub.controller(pump.sid)
+    try:
+        save(pump)
+        for dest, branch in ((other, 'other'), (project, 'main')):
+            hub.workbench.post('switch-worktree', {'session': pump.sid, 'from': str(c.cwd),
+                                                   'path': str(dest), 'branch': branch})
+            assert c.cwd == dest
+            plan = pump.store.get(pump.sid)
+            assert plan['state'] == 'paused' and not plan['due']
+    finally:
+        c.closed = True

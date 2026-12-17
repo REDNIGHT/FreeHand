@@ -577,7 +577,8 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
 
 
 def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | None = None,
-           project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False) -> Path:
+           project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False,
+           parent: str | None = None) -> Path:
     sid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
     d = sessions_dir() / sid
     d.mkdir(parents=True)
@@ -605,8 +606,18 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
     if worktree and project:
         info.update(project=str(worktree["project"]), worktree={k: str(worktree.get(k) or "")
                                                                  for k in ("branch", "base")})
+    if parent:
+        info["tree_parent"] = parent
     (d / "session.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")
     return d
+
+
+def child(source: Path, cwd: Path, **kwargs: Any) -> Path:
+    # A fork in a worktree still belongs to the original project, not a new project named for its checkout.
+    info = json.loads((source / "session.json").read_text(encoding="utf-8"))
+    project = project_path(info)
+    worktree = {**(info.get("worktree") or {}), "project": project} if project and project != str(cwd) else None
+    return create(cwd, parent=source.name, project=project is not None, worktree=worktree, **kwargs)
 
 
 def project_path(info: dict[str, Any]) -> str | None:
@@ -668,8 +679,23 @@ def first_user_text(d: Path) -> str:
             else:
                 text = ""
             text = text.rsplit("</context>", 1)[-1].strip()
-            return clip_title(text.splitlines()[0]) if text else ""
+            return reference_title(text) or (clip_title(text.splitlines()[0]) if text else "")
     return ""
+
+
+def reference_title(text: str) -> str:
+    """A references-only message has no natural first line. Keep each chip's name, not its wire format."""
+    start, end = "<conversation_references>", "</conversation_references>"
+    if not (text.startswith(start) and text.endswith(end)):
+        return ""
+    try:
+        refs = json.loads(text[len(start):-len(end)])
+    except (ValueError, RecursionError):
+        return ""
+    if not isinstance(refs, list) or not all(
+            isinstance(r, dict) and isinstance(r.get("title"), str) and isinstance(r.get("id"), str) for r in refs):
+        return ""
+    return " · ".join(r["title"] or r["id"] for r in refs)
 
 
 def clip_title(line: str, limit: int = 80) -> str:
@@ -712,8 +738,7 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
     if items is None:
         items = _transcript_items(d)
     src = info(d)
-    new = create(Path(src.get("cwd") or Path.cwd()), interactive=bool(src.get("interactive", True)),
-                 project=project_path(src) is not None)
+    new = child(d, Path(src.get("cwd") or Path.cwd()), interactive=bool(src.get("interactive", True)))
     for name in ("config.json", "prompt.md", "snapshots.json"):
         if (d / name).exists():
             shutil.copy2(d / name, new / name)
@@ -781,6 +806,18 @@ def _move_to_trash(d: Path) -> Path:
     return target
 
 
+def set_flag(d: Path, name: str, on: bool) -> None:
+    path = d / "session.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if on:
+        data[name] = True
+        if name == "archived":
+            data.pop("pinned", None)
+    else:
+        data.pop(name, None)
+    _atomic_write_json(path, data)
+
+
 def set_title(d: Path, title: str) -> None:
     path = d / "session.json"
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -810,7 +847,7 @@ def auto_title(d: Path) -> str | None:
     entries = list(export.timeline(d))
     asked = next((e["text"] for e in entries if e["kind"] == "user" and not e.get("queued")), "").strip()
     said = next((e["text"] for e in entries if e["kind"] == "assistant"), "").strip()
-    if not asked:
+    if not asked or reference_title(asked):
         return None
     cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
     with tempfile.TemporaryDirectory(prefix="freehand-title-") as td:
@@ -1005,7 +1042,7 @@ def environment(cwd: Path, workspace: dict[str, str] | None = None) -> str:
 
 
 def turn_context(agent: Any, cwd: Path, *, fresh: bool, project: bool = True,
-                 mcp_names: list[str] | None = None) -> str:
+                 mcp_names: list[str] | None = None, worktree: bool = False) -> str:
     """Report where commands run without changing which folder was trusted for project instructions."""
     here = vcs.workspace(Path(agent.cfg.get("workdir") or cwd))
     previous = agent.meta.get("workspace")
@@ -1016,8 +1053,20 @@ def turn_context(agent: Any, cwd: Path, *, fresh: bool, project: bool = True,
         if "branch" in previous and ("vcs" not in here or previous.get("worktree") == here.get("worktree")):
             return ""
     agent.meta["workspace"] = here
+    hint = ""
+    if worktree and here.get("vcs"):
+        command = own_command() + " worktree"
+        version = f"{command}:2"
+        if fresh or agent.meta.get("worktree_cli") != version:
+            hint = (f"Use standalone Bash calls: `{command} current` or `{command} list` to inspect checkouts, "
+                    f"`{command} switch PATH` to enter an existing Git worktree or Hg Share (unique names also work), "
+                    f"or `{command} create NAME [--base REV]` to create one. Add `--switch` only when asked to "
+                    "work there. Check the result before editing. Shell cd does not move the conversation.")
+            agent.meta["worktree_cli"] = version
     if fresh:
-        return context_block(cwd, project=project, mcp_names=mcp_names, workspace=here)
+        return context_block(cwd, project=project, mcp_names=mcp_names, workspace=here, tree=True, worktree_hint=hint)
+    if hint:
+        agent.notes.append("[harness] " + hint)
     if previous == here or (not previous and "vcs" not in here):
         return ""
     # A harness note stays out of the user's message, history, and rewind labels.
@@ -1088,12 +1137,18 @@ def _model_invocation(value: str | None) -> bool:
 
 
 def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
-                  mcp_names: list[str] | None = None, workspace: dict[str, str] | None = None) -> str:
+                  mcp_names: list[str] | None = None, workspace: dict[str, str] | None = None, *,
+                  tree: bool = False, worktree_hint: str = "") -> str:
     """Environment and instructions, sent once at the start of a session as part of the first message: the person's
     own AGENTS.md, the project's, where the skills are, and which MCP servers there are. *project* is False in a
     folder the person does not trust, whose AGENTS.md and skills are then left out.
     Nothing is added for what is not there, so a session without these files starts as it always did."""
     parts = [f"<environment>\n{environment(cwd, workspace)}\n</environment>"]
+    if worktree_hint:
+        parts.append(worktree_hint)
+    if tree:
+        parts.append(f"This conversation is in a tree; use `{own_command()} tree --help` to look up related "
+                     "conversations and messages as needed.")
     mine = user_file()
     for f, tag in ([(mine, "user_instructions")] if mine else []) + [
             (f, "project_instructions") for f in (project_files(cwd) if project else [])]:

@@ -880,15 +880,26 @@
   })();
 
   // ---- following the page -------------------------------------------------------------------------------------------
-  let lastKey = "", wasBusy = false;
+  let lastKey = "", wasBusy = false, movedDuringTurn = false;
   addEventListener("freehand-state", () => {
     const key = placeKey();
     const busy = Boolean(view.state?.busy);
     if (key !== lastKey) {
+      movedDuringTurn = busy && lastKey.startsWith(`s:${view.session}:`);
       if (view.nextWorktree?.vcs === "hg" || view.session) view.nextWorktree = null;
       lastKey = key; summary = null; scriptsFor = ""; scripts = [];
       drawAll(); soon(0); terminal.sessionChanged();
-    } else if (wasBusy && !busy) soon(400);                 // a turn has ended: what it changed shows
+    } else if (wasBusy && !busy) {
+      soon(0);
+      // A mid-turn switch opened the panel before the model made its edits in the new checkout.
+      const tab = $("drawer-body").querySelector(".wb-tabs .on")?.dataset.name
+        || $("drawer-body").querySelector(".workbench")?.dataset.initialTab;
+      if (movedDuringTurn && view.drawer === "workbench" && window.freehandWorkbench?.selected() === "git"
+          && ["Changes", "Worktrees"].includes(tab) && !$("drawer-body").contains(document.activeElement)) {
+        openPanel("git", { worktrees: tab === "Worktrees" });
+      }
+      movedDuringTurn = false;
+    }
     wasBusy = busy;
     drawHeader();
   });

@@ -37,6 +37,7 @@ from typing import Any
 
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
                       vcs, workbench)
+from freehand import conversation_tree
 from freehand.control import (IMAGES_MAX, ControlError, Controller, find_tools, history, history_around,
                               history_index, history_page, tool_detail, turn_previews)
 from freehand.html_preview import HTML_FILES, HTMLPreviews
@@ -316,7 +317,8 @@ class Hub:
                 d = session.sessions_dir() / sid
                 if "/" in sid or sid in (".", "..") or not (d / "session.json").is_file():
                     raise ApiError(404, "No such session.")
-                self.controllers[sid] = Controller(d, Path(session.info(d).get("cwd") or self.cwd))
+                self.controllers[sid] = Controller(d, Path(session.info(d).get("cwd") or self.cwd),
+                                                   workbench=self.workbench)
             return self.controllers[sid]
 
     def listed_sessions(self) -> list[dict[str, Any]]:
@@ -381,16 +383,9 @@ class Hub:
         """Pin a session to the top of its project, or archive it out of the list (search still finds it). Kept in
         its session.json, as its title is."""
         c = self.controller(sid)
-        path = c.dir / "session.json"
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if on:
-            data[name] = True
-        else:
-            data.pop(name, None)
         if name == "archived" and on:
             self.scheduler.revoke(sid)
-            data.pop("pinned", None)                         # an archived session is out of the list, pins too
-        session._atomic_write_json(path, data)
+        session.set_flag(c.dir, name, on)
         c.emit({"type": "flags", "state": c.state()})       # the other tabs
 
     def search(self, q: str, limit: int = 40) -> list[dict[str, Any]]:
@@ -446,7 +441,8 @@ class Hub:
         return [{"path": p["path"], "name": p["name"], "count": p["count"]}
                 for p in self.projects(cwd, limit=10**6) if needle in p["name"].lower() and not p["missing"]][:10]
 
-    def overview(self, cwd: Path | None, limit: int = MAX_LISTED, every: Any = ()) -> dict[str, Any]:
+    def overview(self, cwd: Path | None, limit: int = MAX_LISTED, every: Any = (), *,
+                 tree: bool = False) -> dict[str, Any]:
         found = self.listed_sessions()
         projects = self.projects(cwd, limit=10**6, every=every, found=found)
         listed = {p["path"] for p in projects}           # a project taken off the sidebar takes its pins with it
@@ -459,6 +455,21 @@ class Hub:
         # every pinned conversation, from any project or none, also above both lists: newest first, as found is
         pinned = [self.row(s) for s in found if s.get("interactive") and s.get("pinned") and not s.get("archived")
                   and (session.project_path(s) is None or session.project_path(s) in listed)]
+        revision = None
+        if tree:
+            layout = conversation_tree.layout(found, [p["path"] for p in projects])
+            revision = layout.revision
+            groups = {p["path"]: p for p in [no_project, *projects]}
+            for group in groups.values():
+                group["sessions"] = []
+            for info, parent, _ in layout.walk():
+                group = groups.get(session.project_path(info))
+                if group:
+                    row = self.row(info)
+                    status = "running" if row["busy"] else conversation_tree.status(info)
+                    group["sessions"].append({**row, "parent": parent, "busy": status == "running", "status": status})
+            projects = [groups[path] for path in layout.projects if path in groups]
+            limit = len(projects)
         total, projects = len(projects), projects[:max(limit, 1)]
         rows = next((p["sessions"] for p in projects if p["path"] == str(cwd)), []) if cwd else no_project["sessions"]
         settings = session.load_settings()
@@ -474,6 +485,7 @@ class Hub:
                 "connection_names": {cid: profile["name"] for cid, profile in settings.get("connections", {}).items()
                                      if isinstance(profile, dict) and isinstance(profile.get("name"), str)},
                 "projects": projects, "projects_total": total, "pinned": pinned,
+                **({"tree_revision": revision} if tree else {}),
                 "trust": session.trust(cwd) if cwd else None, "project": session.project_key(cwd) if cwd else None,
                 "efforts": session.model_efforts(fresh), "default_efforts": list(ui.EFFORTS),
                 "theme": settings.get("web_theme") or "dark",
@@ -745,7 +757,7 @@ class Hub:
             found.append((str(name), path.read_bytes()))
         return found
 
-    def create(self, cwd: Path | None, worktree: Any = None) -> Controller:
+    def create(self, cwd: Path | None, worktree: Any = None, parent: str | None = None) -> Controller:
         """A new session in *cwd*, started as the terminal interface starts one: whether the folder's AGENTS.md and
         skills are loaded follows whether it is trusted, and a folder nobody has decided about is asked about first
         (code "needs_trust")."""
@@ -754,24 +766,26 @@ class Hub:
         if cwd is not None and session.trust(cwd) is None:
             raise ApiError(409, "Do you trust the files in this folder?", "needs_trust",
                            project=session.project_key(cwd))
+        if parent is not None:
+            conversation_tree.member(parent, str(cwd) if cwd else None)
         if worktree and cwd is not None:              # a branch and folder of its own, then the session in it
             if not isinstance(worktree, dict):
                 raise ApiError(400, "Invalid worktree.")
             if vcs.hg_root(cwd) or worktree.get("vcs") == "hg":
                 from freehand import hgshares
-                d = hgshares.bind(cwd, worktree)
+                d = hgshares.bind(cwd, worktree, parent)
             else:
                 from freehand import gitflow
                 base = str(worktree.get("base") or "")
                 target = gitflow.new_worktree(cwd, worktree.get("branch"), base)
                 info = {"project": cwd, "branch": worktree["branch"], "base": base}
-                d = session.create(target, interactive=True, worktree=info, web=True)
+                d = session.create(target, interactive=True, worktree=info, web=True, parent=parent)
         else:
-            d = session.create(cwd, interactive=True, web=True)
+            d = session.create(cwd, interactive=True, web=True, parent=parent)
         if str(cwd) in ((session.load_settings().get("web_projects") or {}).get("hidden") or []):
             self.list_project(cwd, True)              # worked in again: it is a project of the sidebar again
         with self.lock:
-            self.controllers[d.name] = Controller(d, Path(session.info(d)["cwd"]))
+            self.controllers[d.name] = Controller(d, Path(session.info(d)["cwd"]), workbench=self.workbench)
             return self.controllers[d.name]
 
 
@@ -898,7 +912,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"error": str(exc), "code": exc.code}, exc.status)
         except ApiError as exc:
             self.json(exc.payload, exc.status)
-        except (ControlError, session.SettingsError, vcs.HgError) as exc:
+        except (ControlError, session.SettingsError, vcs.HgError, conversation_tree.TreeError) as exc:
             self.json({"error": str(exc), "code": "refused", "detail": getattr(exc, "detail", "")}, 409)
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -938,7 +952,7 @@ class Handler(BaseHTTPRequestHandler):
             every = [p for p in str(query.get("all") or "").split("\n") if p]
             if query.get("all_no_project") == "1":
                 every.append(None)
-            self.json(hub.overview(hub.location(query), limit, every))
+            self.json(hub.overview(hub.location(query), limit, every, tree=query.get("tree") == "1"))
         elif parts == ["api", "models"]:              # before there is a session: what one started here could use
             cid = query.get("connection")
             if cid:                                   # another saved connection's models, grouped in the picker
@@ -1144,7 +1158,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json(exc.payload, exc.status)
         except workbench.WorkbenchError as exc:
             self.json({"error": str(exc), "code": exc.code}, exc.status)
-        except (ControlError, session.SettingsError, vcs.HgError) as exc:
+        except (ControlError, session.SettingsError, vcs.HgError, conversation_tree.TreeError) as exc:
             self.json({"error": str(exc), "code": "refused", "detail": getattr(exc, "detail", "")}, 409)
         except Exception as exc:  # noqa: BLE001
             self.json(unexpected(exc), 500)
@@ -1188,7 +1202,9 @@ class Handler(BaseHTTPRequestHandler):
             session.set_trust(hub.folder(data.get("cwd")), bool(data.get("trusted")))
             return {"ok": True}
         if parts == ["api", "sessions"]:
-            return {"id": hub.create(hub.location(data), data.get("worktree")).dir.name}
+            return {"id": hub.create(hub.location(data), data.get("worktree"), data.get("parent")).dir.name}
+        if parts == ["api", "tree", "move"]:
+            return {"revision": conversation_tree.layout(move=data).revision}
         if parts == ["api", "projects"]:
             return {"path": hub.list_project(data.get("path"), not data.get("remove"))}
         if parts == ["api", "settings"]:
@@ -1268,8 +1284,12 @@ class Handler(BaseHTTPRequestHandler):
                 mode = data.get("mode", "steer")
                 if mode not in ("steer", "queue"):
                     raise ApiError(400, "Message mode must be steer or queue.")
-                return {"result": c.send(hub.expand(c, str(data.get("text") or "")),
-                                         images[:IMAGES_MAX], mode=mode)}
+                text = hub.expand(c, str(data.get("text") or ""))
+                if data.get("references"):
+                    project = session.project_path(session.info(c.dir))
+                    refs = conversation_tree.references(data["references"], project)
+                    text = f"{text}\n\n{refs}" if text else refs
+                return {"result": c.send(text, images[:IMAGES_MAX], mode=mode)}
             if action == "shell":
                 return c.shell(str(data.get("command") or ""), share=data.get("share") is not False)
             if action == "revert-files":

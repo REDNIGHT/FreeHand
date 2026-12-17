@@ -1,0 +1,38 @@
+.session-views { display: flex; gap: 3px; padding: 3px; background: var(--fill); border-radius: 9px; }
+.session-views button { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px;
+  color: var(--muted); font-size: 12px; font-weight: 500; padding: 5px 0; border-radius: 7px; }
+.session-views .i { width: 14px; height: 14px; }
+.session-views button:hover { color: var(--ink); }
+.session-views [aria-pressed=true] { color: var(--ink); background: var(--raised); box-shadow: 0 1px 3px #0001; }
+#conversation-tree .side-head { bottom: auto; }
+#tree-add { margin-left: auto; }
+#tree-groups .proj-head[draggable=true] { cursor: grab; }
+#tree-groups .proj-head[draggable=true]:active { cursor: grabbing; }
+#conversation-tree .tree-children { border-left: 1px solid var(--hair); margin-left: 12px; padding-left: 2px; }
+#conversation-tree .tree-children.deep { margin-left: 0; padding-left: 0; border: 0; }
+#sessions #conversation-tree .tree-row { align-items: center; padding: 4px 6px; min-height: 30px; gap: 3px; }
+.tree-status .i { width: 14px; height: 14px; }
+.tree-row .tree-new { position: absolute; right: 26px; top: 3px; width: 24px; height: 24px; display: none; }
+.tree-row:is(:hover, :focus-within) .tree-new { display: inline-flex; }
+.tree-row:is(:hover, :focus-within) .name { margin-right: 46px; }
+.tree-status { display: inline-flex; align-items: center; color: var(--muted); margin-left: 3px; }
+.tree-status.checkCircle { color: var(--ok); }
+.tree-status.failed { color: var(--red); }
+.tree-status.running { color: var(--accent); animation: tree-turn 1s linear infinite; }
+@keyframes tree-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .tree-status.running { animation: none; } }
+.tree-row:is(:hover, :focus-within, :has(.x.open)) .tree-status { display: none; }
+#tree-groups :is([data-drop=inside], [data-drop=root]) { box-shadow: inset 0 0 0 1px var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent); }
+#tree-groups [data-drop=before] { box-shadow: inset 0 2px var(--accent); }
+#tree-groups [data-drop=after] { box-shadow: inset 0 -2px var(--accent); }
+.conversation-chip { display: inline-flex; align-items: center; border-radius: 9px; background: var(--fill);
+  max-width: 100%; padding: 4px 6px; border: 1px solid var(--hair); gap: 4px; vertical-align: middle; }
+.conversation-chip .reference { display: inline-flex; min-width: 0; align-items: center; gap: 6px; color: var(--soft);
+  font-size: 13px; max-width: 22em; }
+.conversation-chip .reference:hover { color: var(--ink); }
+.conversation-chip .reference span { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.conversation-chip .reference .i { width: 15px; height: 15px; color: var(--accent); flex: none; }
+.conversation-chip .icon { width: 20px; height: 20px; }
+.you .conversation-chip { margin: 2px 0 4px 4px; }
+.you .conversation-chip + .text { display: block; }

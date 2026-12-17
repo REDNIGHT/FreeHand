@@ -958,6 +958,8 @@
       await load();
     },
     async git(body, sid, { worktrees = false, hgView = "Changes" } = {}) {
+      // The turn can finish while the initial checkout status is still loading, before tabs exist.
+      body.dataset.initialTab = worktrees ? "Worktrees" : hgView;
       const data = await request("git", {}, sid);
       if (!active(body)) return;
       if (data.vcs === "hg") return hgPanel(body, sid, data, worktrees ? "Worktrees" : hgView);
@@ -3060,7 +3062,7 @@
     if (event.target.closest?.(".termdock") && !(found && ["terminal", "panel"].includes(found[0]))) return;
     if (found) {
       event.preventDefault(); event.stopImmediatePropagation();
-      const actions = { new: clearSession, switcher: commandPalette, settings: openSettings, sidebar: toggleSide,
+      const actions = { new: newFromCurrent, switcher: commandPalette, settings: openSettings, sidebar: toggleSide,
         terminal: () => window.freehandPanels?.terminal.toggle(), panel: () => window.freehandPanels?.togglePanel() };
       if (actions[found[0]]) actions[found[0]](); else open(found[0]);
     } else if (Object.values(defaultKeys).includes(combo)) {

@@ -47,6 +47,9 @@ const ICONS = {
   activity: "M3 12h4l3-7 4 14 3-7h4",
   prompt: "M5 7.5l4.5 4.5L5 16.5M12 17h7", columns: "M4 5h16v14H4zM12 5v14",
   wrap: "M4 6h16M4 12h12.5a3 3 0 0 1 0 6H13M15 16l-2 2 2 2M4 18h5",
+  running: "M21 12a9 9 0 1 1-9-9",
+  failed: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M9 15l6-6",
+  tree: "M5 4v14h5M5 7h5M10 4h10v6H10zM10 15h10v6H10z",
   checkCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12.5l2.5 2.5 4.5-5",
 };
 const icon = (name) => {
@@ -750,6 +753,10 @@ function add(node, where) {
 // of cut in the middle of one until the server's comes.
 function clipTitle(text, limit = 80) {
   const line = String(text || "").trim().split("\n")[0];
+  if (line.startsWith("<conversation_references>")) {
+    const refs = view.treeUI.split(line);
+    if (refs.items.length) return refs.items.map(r => r.name).join(" · ");
+  }
   if (line.length <= limit) return line;
   const cut = line.slice(0, limit - 1), space = cut.lastIndexOf(" ");
   return (space > limit / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:!?-]+$/, "") + "…";
@@ -902,7 +909,12 @@ function addTool(name, args) {
   const cmd = el("span", description ? "cmd description" : "cmd");
   if (description) cmd.textContent = description;
   else if (name === "bash") cmd.append(icon("prompt"), String(args.command ?? ""));
-  else cmd.textContent = `${name} ${JSON.stringify(args)}`;
+  else if (name === "switch_worktree") {
+    const zh = document.documentElement.lang === "zh-CN";
+    const action = args.mode === "create" ? (zh ? "创建并切换工作树" : "Create and switch worktree")
+      : (zh ? "切换工作树" : "Switch worktree");
+    cmd.textContent = `${action} · ${args.target || ""}`;
+  } else cmd.textContent = `${name} ${JSON.stringify(args)}`;
   const status = el("span", "status", "running");
   summary.append(cmd, status);
   box.append(summary);
@@ -1296,9 +1308,11 @@ const IMAGE_ONLY_TEXT = "(see the image)";
 function userNode(ev) {
   const node = el("div", "you" + (ev.queued ? " queued" : ""));
   if (ev.queued) node.append(el("span", "tag", "Sent while the model worked"));
-  const message = splitMessageFiles(ev.text);
+  const refs = view.treeUI.split(ev.text);
+  const message = splitMessageFiles(refs.text);
+  for (const ref of refs.items) node.append(view.treeUI.chip(ref));
   const hasImages = ev.pics?.length || ev.pictures?.length || ev.images;
-  if (message.files.length || hasImages) node.classList.add("has-attachments");
+  if (refs.items.length || message.files.length || hasImages) node.classList.add("has-attachments");
   if (ev.pics && ev.pics.length) {
     const pics = el("div", "pics");
     for (const url of ev.pics) { const img = el("img"); img.src = url; img.alt = "attached image"; pics.append(img); }
@@ -2230,7 +2244,7 @@ function watchHistory(page) {
   let observer, frame, motion = 0, margin = 0, fills = 0;
   const check = () => {
     frame = 0;
-    if (page.jump || !log.clientHeight || page !== log.timelinePage) return;
+    if (page.jump || page.glide || !log.clientHeight || page !== log.timelinePage) return;
     const delta = motion;
     motion = 0;
     const gap = page.range?.gap;
@@ -2392,6 +2406,7 @@ function drawHistory(history, busy = false, page = {}) {
   view.asked = page.asked || null;
   view.clock = 0;
   setWorking(false);
+  log.timelinePage?.glide?.();
   log.timelinePage?.dispose?.();
   log.timelinePage = { total: page.total };
   log.replaceChildren();
@@ -3002,6 +3017,7 @@ function setState(state) {
   view.state = state;
   if (moved) {
     // The same session stays open, including the draft and event stream, but folder-bound views are stale.
+    closeMenus();
     const panel = view.drawer === "workbench" ? window.freehandWorkbench?.selected() : view.drawer;
     const worktrees = panel === "git" && Boolean($("drawer-body").querySelector(".wb-tabs .on[data-name=Worktrees]"));
     if (view.drawer) closeDrawer();
@@ -3239,6 +3255,7 @@ async function loadOverview(cwd, current = () => true) {
   const query = new URLSearchParams();
   if (where === null) query.set("no_project", "1");
   else if (where) query.set("cwd", where);
+  if (view.tree) query.set("tree", "1");
   if (view.projectsShown) query.set("projects", String(view.projectsShown));
   if (view.unfolded.size) query.set("all", [...view.unfolded].filter((p) => p !== null).join("\n"));
   if (view.unfolded.has(null)) query.set("all_no_project", "1");
@@ -3388,7 +3405,7 @@ function sessionRow(s, meta) {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {    // through the list, as in a menu
       event.preventDefault();
-      const rows = [...$("sessions").querySelectorAll(".row")];
+      const rows = [...$("sessions").querySelectorAll(".row")].filter(r => !r.closest("[hidden]"));
       const next = rows[rows.indexOf(row) + (event.key === "ArrowDown" ? 1 : -1)];
       if (next) next.focus(); else if (event.key === "ArrowUp" && !find.parentNode.hidden) find.focus();
     }
@@ -3416,11 +3433,11 @@ function drawConversationDot() {
   if (view.sectionsFolded.has("conversations")) addFoldedDot(label, view.overview?.no_project?.sessions || []);
 }
 
-function projectHead(p, open) {
+function projectHead(p, open, toggle = null) {
   const head = el("div", "proj-head");
   head.setAttribute("role", "button");
   head.tabIndex = 0;
-  head.title = short(p.path) + (p.missing ? " (this folder is gone)" : "");
+  head.title = (p.path ? short(p.path) : p.name) + (p.missing ? " (this folder is gone)" : "");
   const tools = el("span", "tools");
   const tool = (name, label, action) => {
     const button = el("button", "icon");
@@ -3433,9 +3450,9 @@ function projectHead(p, open) {
   };
   tool("more", "Project menu", (button) => popMenu(button, [
     ...(p.missing ? [] : [["New conversation here", () => openFolder(p.path)]]),
-    ["Copy its path", () => copy(p.path, "path copied")],
+    ...(p.path ? [["Copy its path", () => copy(p.path, "path copied")]] : []),
     ...(p.archived ? [[`Archived sessions (${p.archived})…`, () => showArchived(p)]] : []),
-    "-", ["Remove from the sidebar", () => removeProject(p)],
+    ...(p.path ? ["-", ["Remove from the sidebar", () => removeProject(p)]] : []),
   ]));
   tools.querySelector("button").dataset.menu = `project:${p.path}`;
   if (!p.missing) tool("plus", `New conversation in ${p.name}`, () => openFolder(p.path));
@@ -3443,8 +3460,9 @@ function projectHead(p, open) {
   const mark = icon(open ? "folderOpen" : "folder");
   mark.classList.add("fold-mark");
   head.append(mark, el("span", "name", p.name), tools);
-  if (!open) addFoldedDot(head.querySelector(".name"), p.sessions);
+  if (!open && !toggle) addFoldedDot(head.querySelector(".name"), p.sessions);
   const fold = () => {
+    if (toggle) return toggle();
     if (open) view.folded.add(p.path); else view.folded.delete(p.path);
     keep("folded", [...view.folded]);
     drawSessions();
@@ -3489,13 +3507,15 @@ function appendSessions(box, group) {
 }
 
 function drawSessions() {
+  if (view.treeDragging) return;
   const active = document.activeElement, root = $("sessions"), scroll = root.scrollTop;
-  const focused = root.contains(active) ? active.closest?.(".row") : null;
+  const selector = view.tree ? ".tree-row, .proj-head" : ".row";
+  const focused = root.contains(active) ? active.closest?.(selector) : null;
   const menu = focused?.querySelector("[data-menu]")?.dataset.menu;
   drawSessionLists();
   if (menu) {
     const button = [...root.querySelectorAll("[data-menu]")].find((b) => b.dataset.menu === menu);
-    const target = active.tagName === "BUTTON" ? button : button?.closest(".row");
+    const target = active.tagName === "BUTTON" ? button : button?.closest(selector);
     target?.focus({ preventScroll: true });
     root.scrollTop = scroll;
   }
@@ -3508,6 +3528,15 @@ function drawSessionLists() {
   conversations.replaceChildren();
   list.replaceChildren();
   results.replaceChildren();
+  $("conversation-tree").hidden = !view.tree;
+  if (view.tree) {
+    for (const id of [...SECTIONS, "session-search"]) $(id).hidden = true;
+    view.treeUI.render();
+    drawActivity();
+    drawTitle();
+    return;
+  }
+  $("tree-groups").replaceChildren();
   const q = view.filter.trim().toLowerCase();
   // conversations outside a project are listed once there are some: an empty heading is not worth its room
   const loose = view.overview?.no_project;
@@ -3664,15 +3693,16 @@ const showArchived = guard(async (p) => {
 
 function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
   return [
+    ...(view.tree && !flags.archived ? view.treeUI.menu(id) : []),
     ["Rename", () => renameSession(id, title)],
-    ...(flags.archived ? [] : [[flags.pinned ? "Unpin" : "Pin to the top", () => flagSession(id, "pinned",
+    ...(flags.archived || view.tree ? [] : [[flags.pinned ? "Unpin" : "Pin to the top", () => flagSession(id, "pinned",
                                                                                          !flags.pinned)]]),
     [flags.archived ? "Unarchive" : "Archive", () => flagSession(id, "archived", !flags.archived)],
-    [extra.length ? "More actions…" : "Export…", () => popMenu(anchor, [
+    ...(view.tree && !extra.length ? [] : [[extra.length ? "More actions…" : "Export…", () => popMenu(anchor, [
       ...extra,
       ["Export as a web page", () => { void exportSession(id); }],
       ["Export as Markdown", () => { void exportSession(id, "md"); }],
-    ])],
+    ])]]),
     "-",
     ["Delete", () => deleteSession(id, title), "danger"],
   ];
@@ -3698,8 +3728,10 @@ const renameSession = guard(async (id, title) => {
 });
 
 const deleteSession = guard(async (id, title) => {
+  const extra = view.tree && view.treeUI.hasChildren(id)
+    ? el("p", "", "Child conversations will be kept and moved up one level.") : null;
   const sure = await confirmDialog("Delete this session?", `“${title || id}”\nIt is moved to the trash folder in `
-    + "Freehand's home, not erased. The files it changed stay as they are.", "Delete", { danger: true });
+    + "Freehand's home, not erased. The files it changed stay as they are.", "Delete", { danger: true, extra });
   if (!sure) return;
   view.deleting = id;                                 // its "deleted" event is this tab's own doing
   await api(`/api/sessions/${id}/delete`, {});
@@ -3876,6 +3908,7 @@ let sessionLoad = 0;
 let sessionReady = null;
 
 function stopListening() {
+  log.timelinePage?.glide?.();
   log.timelinePage?.dispose?.();
   log.timelinePage = null;
   sessionLoad += 1;                                  // even two loads of the same session can finish out of order
@@ -3903,7 +3936,8 @@ for (const images of Object.values(draftImages)) {
     image.url = `data:${mime};base64,${image.data}`;
   }
 }
-const draftKey = () => view.session || `new:${view.cwd || ""}`;
+const draftKey = () => view.session || (view.newParent
+  ? `child:${view.newParent}:${view.cwd || ""}` : `new:${view.cwd || ""}`);
 let draftTimer = 0;
 const draftsTouched = new Set();                      // only these are this tab's to write: another tab has its own
 function saveDrafts() {
@@ -3968,9 +4002,11 @@ function putInInput(text) {
 
 // *loading*: the page has just loaded, and the input is empty because nothing has been brought to it yet, not
 // because the draft of the new session was taken out
-function clearSession(loading = false) {
+const newFromCurrent = () => clearSession(false, view.session);
+function clearSession(loading = false, parent = null) {
   window.freehandSuggestions?.leave();
   if (!loading) keepDraft();
+  view.newParent = parent;
   keep("freehand.lastSession", "");
   stopListening();
   clearTimeout(view.retryTimer);
@@ -3980,7 +4016,10 @@ function clearSession(loading = false) {
   bringDraft();
   setWorking(false);
   closeDrawer();
-  if (location.hash) history.pushState(null, "", location.pathname);
+  // Keep an unsent child's destination local to this tab, including a reload or Back to this draft.
+  const state = parent ? { childDraft: { parent, cwd: view.cwd } } : null;
+  if (location.hash) history.pushState(state, "", location.pathname);
+  else if (state || history.state?.childDraft) history.replaceState(state, "");
   log.replaceChildren(welcome());
   toBottom();
   setState(null);
@@ -4033,8 +4072,10 @@ async function openSession(id, carry = false) {
   setState(data.state);
   window.freehandSuggestions?.resume();
   // Focus the loaded conversation now, not after the stream handshake: the person may navigate while it connects.
-  if (typeof document === "undefined" || document.activeElement === focusStart
-    || document.activeElement === document.body) $("input").focus();
+  // Keep the tree ready for arrow keys unless opening the conversation hid the sidebar.
+  const inTree = focusStart?.matches(".tree-row") && !sideOver();
+  if (!inTree && (typeof document === "undefined" || document.activeElement === focusStart
+    || document.activeElement === document.body)) $("input").focus();
   const project = data.state.project === undefined ? data.state.cwd : data.state.project;
   loadCommands(project);
   // a session whose folder is gone still opens: the sidebar then stays where it was
@@ -4109,6 +4150,7 @@ function watchServer(id, stream) {
 
 async function createSession() {
   const extra = window.freehandNewSession?.() || {};      // a worktree of its own, chosen under the message
+  if (view.newParent) extra.parent = view.newParent;
   const made = (id) => {
     dispatchEvent(new CustomEvent("freehand-session-created", { detail: { id, ...extra } }));
     return id;
@@ -4239,6 +4281,7 @@ function drawThumbs() {
   box.replaceChildren();
   box.hidden = !view.images.length && !view.files.length && !attachmentReads.some((r) => r.key === draftKey());
   view.files.forEach((file, i) => {
+    if (file.conversation) { box.append(view.treeUI.chip(file, i)); return; }
     if (file.path) { box.append(localFileCard(file, i)); return; }
     const chip = el("span", "file");
     chip.title = `${file.name} · ${file.text.length.toLocaleString()} characters, sent with the message`;
@@ -4545,9 +4588,10 @@ function waitingNode(entry) {
   if (entry.id) node.dataset.id = entry.id;
   const details = el("details"), summary = el("summary");
   const how = entry.mode === "queue" ? "Queued for after this turn" : "Waiting to be sent";
-  const message = splitMessageFiles(entry.text);
+  const refs = view.treeUI.split(entry.text);
+  const message = splitMessageFiles(refs.text);
   const preview = message.text.split("\n")[0]
-    || [...message.files, ...(entry.images || [])].map((file) => file.name).join(", ") || "Attached files";
+    || [...refs.items, ...message.files, ...(entry.images || [])].map(f => f.name).join(", ") || "Attached files";
   summary.append(el("span", "queue-preview", preview));
   summary.setAttribute("aria-label", how + ": " + preview);
   details.addEventListener("toggle", () => {
@@ -4555,6 +4599,7 @@ function waitingNode(entry) {
   });
   details.append(summary);
   const body = el("div", "queue-body", message.text);
+  for (const ref of refs.items) body.append(view.treeUI.chip(ref));
   if (message.files.length) body.append(sentFileList(message.files));
   if (entry.images?.length) {
     const pics = el("div", "pics");
@@ -4600,7 +4645,7 @@ function waitingNode(entry) {
       } else {
         // A navigation during the request must return input to its own conversation, not discard it.
         drafts[sid] = message.text + (drafts[sid] ? "\n\n" + drafts[sid] : "");
-        draftFiles[sid] = [...(draftFiles[sid] || []), ...message.files];
+        draftFiles[sid] = [...(draftFiles[sid] || []), ...message.files, ...refs.items];
         draftImages[sid] = [...(draftImages[sid] || []), ...images];
         draftsTouched.add(sid);
         saveDrafts();
@@ -4687,7 +4732,10 @@ async function send(mode = "steer") {
     if (!(await ensureSession())) { giveBack(); return; }
     log.querySelector(".welcome")?.remove();
     view.sentPics = images.length ? images.map((i) => i.url) : null;
-    const body = { mode, text: withFiles(text, files), images: images.map(({ name, data }) => ({ name, data })) };
+    const body = { mode, text: withFiles(text, files.filter(f => !f.conversation)),
+                   images: images.map(({ name, data }) => ({ name, data })) };
+    const references = files.filter(f => f.conversation).map(f => f.conversation);
+    if (references.length) body.references = references;
     const sentSession = view.session, sentState = view.state;
     const { result } = await api(at("message"), body);
     if (view.session !== sentSession) return;
@@ -4738,7 +4786,7 @@ const runShell = async (text) => {
 
 // What typing "/" offers. Each does its thing here, in the page; nothing of it goes to the model.
 const COMMANDS = [
-  ["/new", "start a new session in this folder", () => clearSession()],
+  ["/new", "start a new session in this folder", newFromCurrent],
   ["/model", "switch the model", () => pickModelAndEffort()],
   ["/effort", "reasoning effort", () => pickEffort($("model"))],
   ["/diff", "what the files changed since your last message", () => showChanges()],
@@ -5781,7 +5829,9 @@ function confirmRewind(id, n) {
 }
 
 function restoreUserMessage(text) {
-  const message = splitMessageFiles(text);
+  const refs = view.treeUI.split(text);
+  const message = splitMessageFiles(refs.text);
+  for (const ref of refs.items) view.treeUI.attach(ref);
   if (message.text) putInInput(message.text);
   for (const file of message.files) {
     if (!view.files.some((f) => f.path === file.path)) view.files.push(file);
@@ -6534,7 +6584,7 @@ $("send").addEventListener("click", (event) => {
   input.focus();
 });
 $("new").addEventListener("click", () => {
-  $("app").classList.remove("nav"); drawSideButtons(); clearSession();
+  $("app").classList.remove("nav"); drawSideButtons(); newFromCurrent();
 });
 
 // The sidebar: in its column on a wide window (⌘B or its button hides it, and the choice is kept), else over the
@@ -6553,7 +6603,7 @@ function toggleSide() {
     if (!hide) setTimeout(() => $("side").classList.remove("entering"), 320);
   }
   drawSideButtons();
-  if (sideOver() && app.classList.contains("nav")) $("quick").focus();
+  if (sideOver() && app.classList.contains("nav")) $(view.tree ? "tree-view" : "quick").focus();
 }
 function drawSideButtons() {
   const docked = !sideOver();
@@ -6589,6 +6639,7 @@ for (const kind of ["mouseenter", "focus"]) {
 $("model").addEventListener("click", () => pickModelAndEffort());
 $("drawer-close").addEventListener("click", closeDrawer);
 $("latest").addEventListener("click", () => {
+  log.timelinePage?.glide?.();
   log.timelinePage?.cancel?.();
   if (log.timelinePage?.range) { leaveHistoryWindow(); toBottom(); return; }
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) { toBottom(); return; }
@@ -6600,6 +6651,7 @@ $("latest").addEventListener("click", () => {
 const find = $("find");
 function search(on) {
   find.parentNode.hidden = !on;
+  if (on && view.tree) view.treeUI.switchTo(false);
   if (on) { $("app").classList.add("nav"); drawSideButtons(); find.focus(); find.select(); return; }
   find.value = view.filter = "";
   drawSessions();
@@ -6694,28 +6746,72 @@ async function jumpToTurn(n, chosen) {
   }
 }
 
+// Native smooth scrolling reports the same scroll events as a wheel. Drive the motion here so each
+// frame can commit its own baseline and any movement beyond it belongs to the reader.
+function scrollToTurn(node, index, reduced) {
+  const page = log.timelinePage;
+  const destination = () => index === 0 ? 0
+    : log.scrollTop + node.getBoundingClientRect().top - log.getBoundingClientRect().top - 16;
+  const start = log.scrollTop;
+  const distance = Math.abs(destination() - start);
+  const duration = reduced ? 0 : Math.min(420, 160 + distance / 8);
+  const anchoring = log.style.overflowAnchor;
+  log.style.overflowAnchor = "none";
+  const began = performance.now();
+  let frame;
+  const stop = () => {
+    log.style.overflowAnchor = anchoring;
+    cancelAnimationFrame(frame);
+    page.glide = null;
+  };
+  const move = (now) => {
+    if (page !== log.timelinePage || !node.isConnected || log.scrollTop !== lastScrollTop) { stop(); return; }
+    const progress = duration && distance > 1 ? Math.max(0, Math.min(1, (now - began) / duration)) : 1;
+    // Images can change the destination while moving. The final frame always uses the current layout.
+    const end = destination();
+    log.scrollTop = end + (start - end) * (1 - progress) ** 3;
+    if (progress < 1) {
+      rememberReading(null);
+      frame = requestAnimationFrame(move);
+    } else {
+      stop();
+      rememberReading({ element: node, top: node.getBoundingClientRect().top });
+      page.observe?.();
+    }
+  };
+  page.glide = stop;
+  rememberReading(null);
+  move(began);
+}
+
+function interruptTimeline() {
+  const page = log.timelinePage;
+  if (page?.jump) page.cancel();
+  if (page?.glide) page.glide();
+}
+log.addEventListener("pointerdown", interruptTimeline, { passive: true });
 log.addEventListener("scroll", () => {
   const delta = log.scrollTop - lastScrollTop;
   if (!delta) return;
-  if (log.timelinePage?.jump) log.timelinePage.cancel();
+  interruptTimeline();
   followScroll();
   log.timelinePage?.scroll?.(delta);
 }, { passive: true });
 // A timeline jump may land right at the limit, where another wheel gesture produces no scroll event.
 log.addEventListener("wheel", (event) => {
   if (event.ctrlKey || !event.deltaY || event.target.closest("pre, .turn > .body")) return;
-  if (log.timelinePage?.jump) log.timelinePage.cancel();
+  interruptTimeline();
   if (event.deltaY < 0 ? log.scrollTop <= 1 : fromBottom() <= 1) log.timelinePage?.scroll?.(event.deltaY);
 }, { passive: true });
 initPanelResize();
 conversationTimeline(log, () => {
+  log.timelinePage?.glide?.();
   log.timelinePage?.cancel?.();
   rememberReading(null);
   view.stuck = false;
   syncLatest();
 }, guard(jumpToTurn),
-  guard((start, count) => api(at(`timeline?start=${start}&count=${count}`))),
-  (node) => rememberReading({ element: node, top: node.getBoundingClientRect().top }));
+  guard((start, count) => api(at(`timeline?start=${start}&count=${count}`))), scrollToTurn);
 for (const node of [log, $("drawer-body")]) node.addEventListener("click", (event) => {
   const button = event.target.closest("[data-copy], [data-wrap]");
   if (!button) return;
@@ -6788,9 +6884,9 @@ $("title").addEventListener("click", () => {
 // there (ensureSession), and the conversation it opens is left open; what is typed meanwhile stays in the input.
 // Before, the message went to the project before, and the page went back to the new one's start, empty.
 let folderLoad = 0;
-const openFolder = guard(async (folder) => {
+const openFolder = guard(async (folder, parent = null) => {
   const load = ++folderLoad;
-  clearSession();
+  clearSession(false, parent);
   const shown = input.value;
   const loading = view.opening = loadOverview(folder);
   try { await loading; } finally { if (view.opening === loading) view.opening = null; }
@@ -6798,7 +6894,7 @@ const openFolder = guard(async (folder) => {
   if (desktop && desktop.rememberFolder) desktop.rememberFolder(view.cwd);   // where the app starts next time
   if (view.session || view.sending) return;           // a message sent meanwhile: its conversation is the page
   const typed = input.value !== shown ? input.value : null;
-  clearSession(true);                                 // again: the welcome names the folder, its draft back
+  clearSession(true, parent);                         // again: the welcome names the folder, its draft back
   if (typed !== null) setInput(typed);
 });
 const newConversation = () => {
@@ -6854,7 +6950,7 @@ document.addEventListener("keydown", (event) => {
   } else if (mod && ((event.key.toLowerCase() === "n" && !event.shiftKey)
                      || (event.key.toLowerCase() === "o" && event.shiftKey))) {   // ⇧⌘O, as ChatGPT: browsers keep ⌘N
     event.preventDefault();
-    clearSession();
+    newFromCurrent();
   } else if (mod && event.key.toLowerCase() === "k") {
     event.preventDefault();
     commandPalette();
@@ -6929,6 +7025,7 @@ function findMatches(complete = false) {
   }
 }
 function showMatch() {
+  interruptTimeline();
   const marks = window.CSS && CSS.highlights;
   const here = finder.ranges[finder.at];
   if (marks) {
@@ -7000,7 +7097,7 @@ if (desktop && desktop.onCommand) {                   // the application menu's 
           && !document.querySelector("dialog.stacked[open]")) dialog.focus();
       return;
     }
-    if (name === "new") clearSession();
+    if (name === "new") newFromCurrent();
     else if (name === "settings") openSettings();
     else if (name === "find") commandPalette();
     else if (name === "findtext") openFind();
@@ -7025,21 +7122,29 @@ const missing = () => { clearSession(); notice("That session is not here: delete
 window.addEventListener("hashchange", () => {
   const id = location.hash.slice(1);
   if (id && id !== view.session) openSession(id).catch(missing);
-  else if (!id && view.session) clearSession();
+  else if (!id && view.session) {
+    const draft = history.state?.childDraft;
+    if (draft && draft.cwd !== view.cwd) openFolder(draft.cwd, draft.parent);
+    else clearSession(false, draft?.parent);
+  }
 });
+
+view.treeUI = initConversationTree();
 
 (async function start() {
   const initialLoad = sessionLoad;
-  const wanted = location.hash.slice(1) || recall("freehand.lastSession", "");             // read now: a first message sent meanwhile sets the hash too
+  const child = !location.hash && history.state?.childDraft;
+  const wanted = location.hash.slice(1) || (!child && recall("freehand.lastSession", ""));
   try {
     // the folder last looked at (a server kept in the background was started in some other one)
     const last = (() => { try { return localStorage.getItem("freehand.cwd"); } catch { return null; } })();
     const saved = desktop?.lastFolder ? await desktop.lastFolder() : desktop ? null : undefined;
-    const folder = last === "null" ? null : last || saved;
+    const folder = child ? child.cwd : last === "null" ? null : last || saved;
     await loadOverview(folder).catch(() => loadOverview(desktop ? null : undefined));
     if (sessionLoad !== initialLoad || view.session) {
       // Navigation may still be loading; startup must not cancel the person's selection.
-    } else if (wanted) await openSession(wanted).catch(missing); else clearSession(true);
+    } else if (wanted) await openSession(wanted).catch(missing);
+    else clearSession(true, child && child.cwd === view.cwd ? child.parent : null);
     // The overview makes the controls usable; a slow settings response must not reset them afterwards.
     const initialNotify = (await api(withCwd("/api/settings")).catch(() => ({ values: {} }))).values.notify;
     if (view.notify === undefined) view.notify = initialNotify;
@@ -7052,7 +7157,8 @@ window.addEventListener("hashchange", () => {
   setInterval(() => {
     const working = sessionGroups(view.overview).some((p) => p.sessions.some((s) => s.busy));
     if (document.hidden && !working) return;
-    if (!document.hidden && ($("sessions").contains(document.activeElement) || document.querySelector(".pop"))) return;
+    const inList = !view.tree && $("sessions").contains(document.activeElement);
+    if (!document.hidden && (inList || document.querySelector(".pop"))) return;
     if (!working && Date.now() - last < 20000) return;
     last = Date.now();
     loadOverview().catch(() => {});

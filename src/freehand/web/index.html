@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="/workbench.css">
 <link rel="stylesheet" href="/panels.css">
 <link rel="stylesheet" href="/scheduler.css">
+<link rel="stylesheet" href="/conversation-tree.css">
 <link rel="stylesheet" href="/file-icons.css">
 </head>
 <body>
@@ -36,6 +37,10 @@
       <button id="inbox" class="nav-action" type="button" title="Activity: running, failed and unread conversations"
               aria-label="Activity"><span>Activity</span></button>
     </nav>
+    <div class="session-views" role="group" aria-label="Conversation view">
+      <button id="list-view" type="button" aria-pressed="true"><span>List</span></button>
+      <button id="tree-view" type="button" aria-pressed="false"><span>Tree</span></button>
+    </div>
     <label class="find" hidden><span class="sr">Search sessions</span>
       <input id="find" type="search" placeholder="Search sessions" autocomplete="off" spellcheck="false">
     </label>
@@ -63,6 +68,12 @@
         <div id="project-list"></div>
       </section>
       <div id="session-search" hidden></div>
+      <div id="conversation-tree" hidden>
+        <div class="side-head"><h2>Projects</h2>
+          <button id="tree-add" type="button" class="icon" aria-label="Add a project"></button>
+        </div>
+        <div id="tree-groups"></div>
+      </div>
     </nav>
     <footer class="side-foot">
       <button id="settings" class="quiet" type="button"><span>Settings</span></button>
@@ -139,6 +150,7 @@
 <script src="/md.js"></script>
 <script src="/timeline.js"></script>
 <script src="/state.js"></script>
+<script src="/conversation-tree.js"></script>
 <script src="/app.js"></script>
 <script src="/suggestions.js"></script>
 <script src="/i18n.js"></script>

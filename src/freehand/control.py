@@ -23,11 +23,12 @@ from collections import OrderedDict, deque
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, Iterator
 
-from freehand import attachments, export, hooks, inputs, session, ui
+from freehand import attachments, export, hooks, inputs, session, ui, vcs
 from freehand.runtime import imagefiles
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
+from freehand.worktree_cli import WebAgent
 
 try:
     import fcntl
@@ -135,7 +136,7 @@ def display_events(entries: Iterator[dict[str, Any]], lazy: bool, asked: int) ->
             out.append({"type": "turn_end", "status": e["status"], "summary": e["summary"], "at": e.get("ts")})
         elif k == "changes":
             out.append({"type": "changes", "files": e["files"], "commit": e.get("commit"), "to": e.get("to")})
-        elif k in ("bash", "apply_patch", "view_image"):
+        elif k in ("bash", "switch_worktree", "apply_patch", "view_image"):
             r = e.get("result") or {}
             args = e["args"] if "_truncated" not in e["args"] else {"command": e["args"]["_truncated"]}
             entry = {"type": "tool", "name": k, "args": args, "done": bool(r), "ok": True, "status": "",
@@ -150,6 +151,8 @@ def display_events(entries: Iterator[dict[str, Any]], lazy: bool, asked: int) ->
                 entry.update(ok=ok,
                              status=(f"killed after {took}" if r.get("killed") else took if ok
                                      else f"exit {r.get('exit_code')} · {took}"))
+            elif k == "switch_worktree" and r:
+                entry.update(ok=r["ok"], output=r["text"])
             elif not r:
                 entry.update(ok=False, status="stopped" if e.get("stopped") else "no result")
             out.append(entry)
@@ -215,7 +218,8 @@ class HistoryIndex:
                 self.turns.append(at)
             # Invisible records (including unmatched results) cannot separate a reply from its cut marker.
             safe = kind in ("user", "assistant", "reasoning", "changes", "turn_end", "transcript_edit", "refusal")
-            if kind == "tool_call" and event.get("tool") in ("bash", "apply_patch", "view_image", "finish"):
+            if kind == "tool_call" and event.get("tool") in (
+                    "bash", "switch_worktree", "apply_patch", "view_image", "finish"):
                 safe = True
             if start or not self.segments or (at - self.segments[-1] >= SEGMENT_LINES and not self.pending and safe):
                 self.segments.append(at)
@@ -525,9 +529,10 @@ said_item = ui.said_item
 
 
 class Controller:
-    def __init__(self, session_dir: Path, cwd: Path) -> None:
+    def __init__(self, session_dir: Path, cwd: Path, *, workbench: Any = None) -> None:
+        self.workbench = workbench
         self.dir, self.cwd = session_dir, cwd
-        self.agent = Agent(session_dir)
+        self.agent = WebAgent(session_dir)
         self.agent.log_to_stderr = False
         self.agent.observer = self.observe
         self.agent.steerable = True                # someone types here: a message can steer a running response
@@ -774,7 +779,7 @@ class Controller:
         elif kind == "tool_start":
             self._turn_tools += 1
             self.emit({"type": "tool_start", "name": data["name"], "args": data["args"]})
-            if data["name"] == "bash":
+            if data["name"] == "bash" and data.get("output"):
                 self.follow_output()
         elif kind == "tool_end":
             if self.tail:
@@ -1020,8 +1025,9 @@ class Controller:
         trusted = self.agent.cfg.get("project_instructions", True) is not False
         if not self.fresh and self.mcp_refresh is not None:
             text = self.mcp_refresh + "\n\n" + text
+        can_switch = bool(self.workbench and session.project_path(session.info(self.dir)))
         text = session.turn_context(self.agent, self.cwd, fresh=self.fresh, project=trusted,
-                                    mcp_names=self.mcp_names) + text
+                                    mcp_names=self.mcp_names, worktree=can_switch) + text
         self.fresh = False
         self.mcp_refresh = None
         t0 = time.time()
@@ -1043,6 +1049,19 @@ class Controller:
                 self.agent.save_transcript()
                 self.agent.save_meta()
 
+        def move(source: Path, target: Path, branch: str) -> dict:
+            return self._move_in_turn(source, target, branch, snap, sent, asked)
+
+        def worktree_command(args: dict) -> dict:
+            result = self.workbench.worktree_for_turn(self, args, move)
+            if result is not None:
+                return result
+            here = vcs.workspace(self.cwd)
+            self.agent.meta["workspace"] = here
+            return here
+
+        if can_switch and self.agent.meta.get("workspace", {}).get("vcs"):
+            self.agent.worktree_command = worktree_command
         try:
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
@@ -1077,6 +1096,7 @@ class Controller:
             return False
         finally:
             self.agent.tools_gate = None
+            self.agent.worktree_command = None
         ready.wait()
         self.report_changes(snap.get("commit"))
         elapsed_s = round(time.time() - t0, 1)
@@ -1159,7 +1179,41 @@ class Controller:
             self.emit({"type": "worktree", "state": state})
             return state
 
-    def _move_workdir(self, source: Path, target: Path, branch: str) -> None:
+    def _move_in_turn(self, source: Path, target: Path, branch: str, snap: dict, sent: float, asked: str) -> dict:
+        # submit already owns the session lock. Close the source segment and checkpoint the destination
+        # before allowing another command. One message can have a different rewind point in each checkout.
+        records = self.messages()
+        if not records or records[-1].get("time") != sent:
+            raise ControlError("No saved file checkpoint for this message.")
+        self.snaps.bind_workdir()
+        dest = Snapshots(self.dir, target)
+        commit = dest.checkpoint(asked.splitlines()[0][:80])
+        if not commit:
+            raise ControlError(dest.disabled or "Could not checkpoint the destination worktree.")
+        record = records[-1]
+        points = dict(record.get("worktree_commits", {}))
+        points.setdefault(str(source), snap.get("commit"))
+        points.setdefault(str(target), commit)
+        try:
+            with self.lock:
+                if self.stopping or self.waiting or self.deferred or self.shell_proc is not None:
+                    raise ControlError("The conversation changed while switching worktrees.")
+                self.save_messages([*records[:-1], dict(record, worktree_commits=points, commit=points[str(target)])])
+                try:
+                    self.report_changes(snap.get("commit"))
+                    self._move_workdir(source, target, branch, dest)
+                except Exception:
+                    self.save_messages(records)
+                    raise
+                snap["commit"] = commit
+        except Exception:
+            dest.discard_checkpoint(commit)
+            raise
+        state = self.state()
+        self.emit({"type": "worktree", "state": state})
+        return state
+
+    def _move_workdir(self, source: Path, target: Path, branch: str, snaps: Snapshots | None = None) -> None:
         metadata, config = self.dir / "session.json", self.dir / "config.json"
         info = json.loads(metadata.read_text(encoding="utf-8"))
         cfg = json.loads(config.read_text(encoding="utf-8"))
@@ -1174,7 +1228,7 @@ class Controller:
             info.pop("worktree", None)
         else:
             info["worktree"] = {"branch": branch, "base": ""}
-        snaps = Snapshots(self.dir, target)
+        snaps = snaps or Snapshots(self.dir, target)
         self.snaps.bind_workdir()
         session._atomic_write_json(config, {**cfg, "workdir": str(target)})
         try:
@@ -1307,13 +1361,18 @@ class Controller:
         cut = found[min(nth, len(found) - 1)]
         return cut if self.agent.valid_pairs(items[:cut]) else None
 
+    def _local_record(self, record: dict) -> dict:
+        if "worktree_commits" in record:
+            return dict(record, commit=record["worktree_commits"].get(str(self.snaps.workdir.resolve())))
+        return record
+
     def rewind_preview(self, n: int) -> dict[str, Any]:
         self.idle()
         shown, records = self.asked(), self.messages()
         if not 0 <= n < len(shown):
             raise ControlError("There is no such message to go back to.")
         at = n - (len(shown) - len(records))
-        record = records[at] if 0 <= at < len(records) else None
+        record = self._local_record(records[at]) if 0 <= at < len(records) else None
         if self._last_snap is not None and not self._last_snap.is_set():
             return {"files": [],
                     "off": "The file checkpoint is still being saved. Only the conversation will be undone."}
@@ -1336,7 +1395,7 @@ class Controller:
             raise ControlError("There is no such message to go back to.")
         records = self.messages()
         offset = len(shown) - len(records)                 # records line up with the newest messages
-        record = records[n - offset] if 0 <= n - offset < len(records) else None
+        record = self._local_record(records[n - offset]) if 0 <= n - offset < len(records) else None
         firsts = [(e["text"].strip().splitlines() or [""])[0] for e in shown]
         text = shown[n]["text"]
         self.agent.prepare_rewind()
@@ -1422,7 +1481,7 @@ class Controller:
                 raise ControlError("A context edit took the next message out of the transcript, so the conversation "
                                    "cannot be cut after this reply.")
             items = items[:cut]
-        d = session.create(self.cwd, interactive=True, project=session.project_path(session.info(self.dir)) is not None)
+        d = session.child(self.dir, self.cwd, interactive=True)
         for name in ("config.json", "prompt.md", "snapshots.json"):
             if (self.dir / name).exists():
                 shutil.copy2(self.dir / name, d / name)

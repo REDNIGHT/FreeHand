@@ -1,5 +1,5 @@
 /* The rail is outside the transcript: folding work and streaming output must not move its hit targets. */
-function conversationTimeline(log, beforeJump, navigate, summaries, landed) {
+function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn) {
   const make = (tag, cls, text = "") => {
     const node = document.createElement(tag);
     node.className = cls;
@@ -55,12 +55,7 @@ function conversationTimeline(log, beforeJump, navigate, summaries, landed) {
     node.focus({ preventScroll: true });
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (!reduced) node.animate([{ opacity: .5 }, { opacity: 1 }], { duration: 450 });
-    const top = index === 0 ? 0
-      : log.scrollTop + node.getBoundingClientRect().top - log.getBoundingClientRect().top - 16;
-    // Intermediate positions of a smooth jump are indistinguishable from scrolling toward a page edge.
-    const smooth = index !== 0 && local && !reduced && !log.timelinePage?.scroll;
-    log.scrollTo({ top, behavior: smooth ? "smooth" : "instant" });
-    if (!smooth) landed(node);
+    scrollToTurn(node, index, reduced);
   }
   function show(button, start, end) {
     hide();
