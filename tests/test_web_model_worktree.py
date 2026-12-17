@@ -32,7 +32,7 @@ def test_create_and_enter_during_turn(request, vcs, chrome_page):
     page.eval("freehandWorkbench.open('git')")
     page.wait_for("!!document.querySelector('.git-branch')")
     page.eval("input.value = 'Keep my draft'")
-    responses.script[0] = [checkout_call(1, 'create', 'login'),
+    responses.script[0] = [checkout_call(1, 'create', 'login', '--switch'),
                            call('bash', 2, command=f'echo changed > {filename}')]
     c.send('Create login and work there')
     page.wait_for("document.querySelector('.chip.branch')?.textContent.includes('login · worktree')", timeout=35)

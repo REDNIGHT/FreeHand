@@ -173,8 +173,8 @@ def test_command_folder_does_not_extend_project_trust(tmp_path):
     assert 'Trusted rules' in block and 'Other rules' not in block
 
 
-def checkout_call(k, action, target, *extra):
-    cmd = session.own_command() + ' worktree ' + shlex.join([action, str(target), *extra])
+def checkout_call(k, action, *args):
+    cmd = session.own_command() + ' worktree ' + shlex.join([action, *map(str, args)])
     return call('bash', k, command=cmd, timeout_s=45)
 
 
@@ -212,7 +212,7 @@ def test_model_switches_in_turn_and_rewinds_both_folders_separately(project, mod
 
 def test_model_create_and_enter_hg_share(client, repo, model):
     c = client.hub.controller(create(client))
-    model.script[0] = [checkout_call(1, 'create', 'login'),
+    model.script[0] = [checkout_call(1, 'create', 'login', '--switch'),
                        call('bash', 2, command='echo work > code')]
     send_turn(c, 'create a Share and work there')
     assert c.cwd != repo and c.cwd == c.snaps.workdir
@@ -332,8 +332,43 @@ def test_existing_conversation_gets_the_cli_instructions_once(project, model):
     c.closed = True
     project.hub.controllers.pop(sid)
     resumed = project.hub.controller(sid)
-    model.script[0] = [checkout_call(1, 'create', 'new', '--base', 'main')]
+    model.script[0] = [checkout_call(1, 'create', 'new', '--base', 'main', '--switch')]
     send_turn(resumed, 'create new and enter it')
     assert resumed.cwd != root and git(resumed.cwd, 'branch', '--show-current').strip() == 'new'
     send_turn(resumed, 'continue')
     assert sum(note.count('worktree switch PATH') for note in developer_texts(model.requests[-1]['input'])) == 1
+
+
+def checkout_results(request):
+    return [json.loads(x['output'].splitlines()[0]) for x in request['input'] if x['type'] == 'function_call_output']
+
+
+def test_git_create_only_and_switch_by_branch(project, model):
+    root, _, sid = linked(project)
+    c = project.hub.controller(sid)
+    model.script[0] = [checkout_call(1, 'create', 'task/login'), checkout_call(2, 'current'), checkout_call(3, 'list')]
+    send_turn(c, 'create only and inspect')
+    created, current, listing = checkout_results(model.requests[1])
+    assert not created['switched'] and current['cwd'] == str(root) == str(c.cwd)
+    assert len(listing['worktrees']) == 3 and len(c.snaps.entries()) == 1
+    assert [r['path'] for r in listing['worktrees'] if r['current']] == [str(root)]
+    model.script[2] = [checkout_call(4, 'switch', 'task/login'), call('bash', 5, command='echo login > a.txt')]
+    send_turn(c, 'switch by name')
+    assert str(c.cwd) == created['created'] and (c.cwd / 'a.txt').read_text() == 'login\n'
+    assert (root / 'a.txt').read_text() == 'one\n'
+
+
+def test_hg_create_only_and_switch_by_unique_bookmark(client, repo, model):
+    c = client.hub.controller(create(client))
+    model.script[0] = [checkout_call(1, 'create', 'login'), checkout_call(2, 'list')]
+    send_turn(c, 'create only')
+    created, listing = checkout_results(model.requests[1])
+    assert not created['switched'] and c.cwd == repo
+    assert any(r.get('bookmark') == 'login' and not r['current'] for r in listing['worktrees'])
+    model.script[2] = [checkout_call(3, 'switch', 'default'), call('bash', 4, command='echo wrong > code')]
+    send_turn(c, 'try ambiguous name')
+    assert 'unique worktree name' in json.dumps(model.requests[3]['input'])
+    assert c.cwd == repo and (repo / 'code').read_text() == 'initial\n'
+    model.script[4] = [checkout_call(5, 'switch', 'login')]
+    send_turn(c, 'switch to login')
+    assert str(c.cwd) == created['created'] and hgflow.current(c.cwd)['bookmark'] == 'login'

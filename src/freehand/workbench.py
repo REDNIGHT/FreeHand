@@ -612,11 +612,41 @@ class Workbench:
             return str(exc)
         return None
 
-    def switch_for_turn(self, c, args: dict, move) -> dict:
+    @staticmethod
+    def _checkouts(cwd: Path) -> list[dict]:
+        if root := vcs.hg_root(cwd):
+            from freehand import hgflow, hgshares
+            rows = hgshares.locations(root, details=hgflow.status(root))["worktrees"]
+            for row in rows:
+                if row.get("unregistered") and row.get("selectable"):
+                    try:
+                        row.update(hgflow.current(Path(row["path"])))
+                    except vcs.HgError as exc:
+                        row["error"] = str(exc)
+        else:
+            root = git_root(cwd)
+            rows = registered_worktrees(cwd)
+        return [dict(row, current=row["path"] == str(root)) for row in rows]
+
+    def _checkout_path(self, cwd: Path, target: str) -> str:
+        path = Path(target).expanduser()
+        if path.is_absolute() or target.startswith(("./", "../")):
+            return str((cwd / path).resolve())
+        matches = [r["path"] for r in self._checkouts(cwd)
+                   if target in (r.get("branch"), r.get("bookmark"), Path(r["path"]).name)]
+        require(len(matches) == 1, "Choose a unique worktree name or specify its absolute path.", 409)
+        return matches[0]
+
+    def worktree_for_turn(self, c, args: dict, move) -> dict | None:
+        """Return query/create results, or None after a successful conversation move."""
         mode, target, base = args.get("mode"), args.get("target"), args.get("base", "")
-        require(mode in ("existing", "create") and isinstance(target, str) and target.strip()
-                and isinstance(base, str) and not (mode == "existing" and base),
-                "Specify an existing worktree path or a new branch/bookmark name and optional base.")
+        if mode == "current":
+            return vcs.workspace(c.cwd)
+        if mode == "list":
+            return {"worktrees": self._checkouts(c.cwd)}
+        require(mode in ("switch", "create") and isinstance(target, str) and target.strip()
+                and isinstance(base, str) and not (mode == "switch" and base),
+                "Specify an existing worktree or a new branch/bookmark name and optional base.")
         with self.lock, c.folder_lock:
             cwd = c.cwd.resolve()
             require(str(cwd) == c.agent.cfg.get("workdir") and not c.stopping and not c.elsewhere
@@ -630,8 +660,9 @@ class Workbench:
                         "Use a new conversation for working folders with different trust decisions.", 403)
                 return move(source, dest, branch)
 
-            if mode == "existing":
-                return self._switch(c, cwd, {"path": target}, enter, model=True)
+            if mode == "switch":
+                self._switch(c, cwd, {"path": self._checkout_path(cwd, target)}, enter, model=True)
+                return None
             self._check_switch(c)
             if root := vcs.hg_root(cwd):
                 from freehand import hgshares
@@ -640,8 +671,11 @@ class Workbench:
             else:
                 from freehand import gitflow
                 path = gitflow.new_worktree(cwd, target, base)
+            if args.get("switch") is not True:
+                return {"created": str(path), "cwd": str(cwd), "switched": False}
             try:
-                return self._switch(c, cwd, {"path": str(path)}, enter, model=True)
+                self._switch(c, cwd, {"path": str(path)}, enter, model=True)
+                return None
             except Exception as exc:
                 raise WorkbenchError(f"Created {path}, but could not switch: {exc}") from exc
 

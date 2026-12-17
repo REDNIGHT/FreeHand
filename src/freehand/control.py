@@ -1052,14 +1052,16 @@ class Controller:
         def move(source: Path, target: Path, branch: str) -> dict:
             return self._move_in_turn(source, target, branch, snap, sent, asked)
 
-        def switch(args: dict) -> dict:
-            self.workbench.switch_for_turn(self, args, move)
+        def worktree_command(args: dict) -> dict:
+            result = self.workbench.worktree_for_turn(self, args, move)
+            if result is not None:
+                return result
             here = vcs.workspace(self.cwd)
             self.agent.meta["workspace"] = here
             return here
 
         if can_switch and self.agent.meta.get("workspace", {}).get("vcs"):
-            self.agent.move_checkout = switch
+            self.agent.worktree_command = worktree_command
         try:
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
@@ -1094,7 +1096,7 @@ class Controller:
             return False
         finally:
             self.agent.tools_gate = None
-            self.agent.move_checkout = None
+            self.agent.worktree_command = None
         ready.wait()
         self.report_changes(snap.get("commit"))
         elapsed_s = round(time.time() - t0, 1)

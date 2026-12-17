@@ -25,23 +25,26 @@ def register(sub: argparse._SubParsersAction) -> None:
                        description='Run as a standalone Bash command in a web or desktop project conversation.')
     p.set_defaults(func=command)
     actions = p.add_subparsers(dest='operation', required=True)
-    create = actions.add_parser('create', help='create and enter a Git worktree or Mercurial Share')
+    actions.add_parser('current', help='show the active conversation checkout')
+    actions.add_parser('list', help='list known worktrees of this repository')
+    create = actions.add_parser('create', help='create a Git worktree or Mercurial Share')
+    create.add_argument('--switch', action='store_true', help='also move this conversation to the new checkout')
     create.add_argument('target', metavar='NAME', help='new Git branch or independent Hg bookmark')
     create.add_argument('--base', help='starting revision (default: current)', default='')
     switch = actions.add_parser('switch', help='enter another checkout of the same repository')
-    switch.add_argument('target', metavar='PATH', type=lambda path: str(Path(path).expanduser().resolve()))
+    switch.add_argument('target', metavar='PATH_OR_NAME', help='checkout path, branch or Hg bookmark')
 
 
 def command(args: argparse.Namespace) -> int:
     try:
         path = os.environ[SOCKET_ENV]
-        request = {'mode': 'existing' if args.operation == 'switch' else 'create',
-                   'target': args.target, 'base': getattr(args, 'base', '')}
+        request = {'mode': args.operation, 'target': getattr(args, 'target', ''),
+                   'base': getattr(args, 'base', ''), 'switch': getattr(args, 'switch', False)}
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
             client.connect(path)
             client.sendall(json.dumps(request).encode() + b'\n')
             with client.makefile('rb') as reply:
-                result = json.loads(reply.readline(65536))
+                result = json.loads(reply.readline(4 * 1024 * 1024))
     except (KeyError, ValueError, TypeError, OSError):
         print('Run this command on its own in an active Freehand web or desktop project conversation.', file=sys.stderr)
         return 1
@@ -59,7 +62,7 @@ def _checkout_command(command: str) -> bool:
         return False
     for prefix in (['freehand'], shlex.split(session.own_command())):
         if words[:len(prefix) + 1] == [*prefix, 'worktree']:
-            return len(words) > len(prefix) + 1 and words[len(prefix) + 1] in ('switch', 'create')
+            return len(words) > len(prefix) + 1 and words[len(prefix) + 1] in ('switch', 'create', 'current', 'list')
     return False
 
 
@@ -74,7 +77,7 @@ def _compound(command: str) -> bool:
 
 class WebAgent(Agent):
     """Leave ordinary Bash calls and the standalone runtime alone. Only the controller owns the checkout."""
-    move_checkout: Callable[[dict], dict] | None = None
+    worktree_command: Callable[[dict], dict] | None = None
     failed_batch: int | None = None
 
     def tool_bash(self, args: dict[str, Any], k: int) -> str:
@@ -82,18 +85,18 @@ class WebAgent(Agent):
         if self.failed_batch == turn:
             return 'Not run: the preceding worktree switch failed. Check the current folder before retrying.'
         cmd = str(args.get('command') or '')
-        if not self.move_checkout or 'worktree' not in cmd or not _checkout_command(cmd):
+        if not self.worktree_command or 'worktree' not in cmd or not _checkout_command(cmd):
             return super().tool_bash(args, k)
         # Fail closed even if the CLI cannot start, the command times out or a user hook blocks it.
         self.failed_batch = turn
         if _compound(cmd):
             return 'Not run: use a standalone worktree command, then run commands in the new directory separately.'
-        move = self.move_checkout
+        move = self.worktree_command
         finished = threading.Event()
-        switched = False
+        completed = False
 
         def serve() -> None:
-            nonlocal switched
+            nonlocal completed
             while not finished.is_set():
                 try:
                     conn, _ = listener.accept()
@@ -107,7 +110,7 @@ class WebAgent(Agent):
                         if finished.is_set():
                             return
                         response = {'workspace': move(request)}
-                        switched = True
+                        completed = True
                     except Exception as exc:
                         response = {'error': str(exc)}
                     # The person may have stopped the shell while the controller saved the checkout.
@@ -131,6 +134,6 @@ class WebAgent(Agent):
             finally:
                 finished.set()
                 worker.join()
-        if switched and result.rpartition('\n')[2].startswith('[exit 0,'):
+        if completed and result.rpartition('\n')[2].startswith('[exit 0,'):
             self.failed_batch = None
         return result

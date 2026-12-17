@@ -1056,12 +1056,13 @@ def turn_context(agent: Any, cwd: Path, *, fresh: bool, project: bool = True,
     hint = ""
     if worktree and here.get("vcs"):
         command = own_command() + " worktree"
-        if fresh or agent.meta.get("worktree_cli") != command:
-            hint = (f"When asked to work in another checkout, use a standalone Bash call: `{command} switch PATH` "
-                    f"for an existing Git worktree or Hg Share, or `{command} create NAME [--base REV]` to create "
-                    "and enter one. Check the result before editing. For creation only, do not switch. "
-                    "Shell cd does not move the conversation.")
-            agent.meta["worktree_cli"] = command
+        version = f"{command}:2"
+        if fresh or agent.meta.get("worktree_cli") != version:
+            hint = (f"Use standalone Bash calls: `{command} current` or `{command} list` to inspect checkouts, "
+                    f"`{command} switch PATH` to enter an existing Git worktree or Hg Share (unique names also work), "
+                    f"or `{command} create NAME [--base REV]` to create one. Add `--switch` only when asked to "
+                    "work there. Check the result before editing. Shell cd does not move the conversation.")
+            agent.meta["worktree_cli"] = version
     if fresh:
         return context_block(cwd, project=project, mcp_names=mcp_names, workspace=here, tree=True, worktree_hint=hint)
     if hint:

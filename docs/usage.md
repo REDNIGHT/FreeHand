@@ -223,9 +223,11 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   Beside a narrow window's conversation the diff takes the sidebar's place; a click beside it closes it.
 - **Working in another checkout.** In a web or desktop project conversation you can ask the model to
   “create a worktree named login and work there” or “switch this conversation to the worktree at …”.
-  The model uses a standalone Bash command: `freehand worktree create NAME [--base REV]` creates and enters
-  a Git worktree or Hg Share with an independent bookmark; `freehand worktree switch PATH` enters an existing
-  checkout of the same repository. These commands require an active web or desktop project turn, not a separate
+  Standalone Bash commands `freehand worktree current` and `freehand worktree list` show the active checkout
+  and known worktrees. `freehand worktree create NAME [--base REV]` creates a Git worktree or Hg Share with an
+  independent bookmark without moving the conversation. Add `--switch` to enter it immediately.
+  `freehand worktree switch PATH` enters an existing checkout of the same repository. An unambiguous branch,
+  bookmark or folder name also works. These commands require an active web or desktop project turn, not a separate
   terminal. The CLI returns the new location. Subsequent commands, panels and file undo follow that folder.
   Neither `cd` nor `git worktree add` alone moves the conversation. No files are moved. If a message edits both
   folders, rewind files in one folder at a time. Close active terminals before switching.
