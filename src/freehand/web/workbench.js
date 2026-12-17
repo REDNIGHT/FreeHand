@@ -3059,7 +3059,7 @@
     if (event.target.closest?.(".termdock") && !(found && ["terminal", "panel"].includes(found[0]))) return;
     if (found) {
       event.preventDefault(); event.stopImmediatePropagation();
-      const actions = { new: clearSession, switcher: commandPalette, settings: openSettings, sidebar: toggleSide,
+      const actions = { new: newFromCurrent, switcher: commandPalette, settings: openSettings, sidebar: toggleSide,
         terminal: () => window.freehandPanels?.terminal.toggle(), panel: () => window.freehandPanels?.togglePanel() };
       if (actions[found[0]]) actions[found[0]](); else open(found[0]);
     } else if (Object.values(defaultKeys).includes(combo)) {

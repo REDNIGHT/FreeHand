@@ -1,0 +1,129 @@
+"""Exercise tree drops, references and child creation in a real browser with a local scripted model."""
+from __future__ import annotations
+
+import json
+
+from fakes import FakeResponses, say
+from freehand import session
+from test_conversation_tree import saved
+import test_web_e2e_more as e2e
+
+page = e2e.page
+
+
+def drop(page, source, dest, fraction=.5):
+    return page.eval('''(() => {
+      const src = document.querySelector('.tree-row[data-sid="SOURCE"]');
+      const dst = document.querySelector('DEST');
+      const dataTransfer = new DataTransfer();
+      const rect = dst.getBoundingClientRect();
+      const fire = (node, type) => node.dispatchEvent(new DragEvent(type, {dataTransfer, bubbles: true,
+        cancelable: true, clientY: rect.top + FRACTION * rect.height}));
+      fire(src, 'dragstart');
+      const allowed = !fire(dst, 'dragover');
+      fire(dst, 'drop');
+      fire(src, 'dragend');
+      return allowed;
+    })()'''.replace('SOURCE', source).replace('DEST', dest).replace('FRACTION', str(fraction)))
+
+
+def test_tree_drops_keep_order_and_update_the_shared_layout(tmp_path, page):
+    a = saved(tmp_path, 'Root A', 3)
+    b = saved(tmp_path, 'Root B', 2)
+    c = saved(tmp_path, 'Node C', 1, b.name)
+    loose = saved(None, 'Unrelated', 4)
+    model = FakeResponses([])
+    httpd, hub = e2e.serve(tmp_path, model.url, page)
+    try:
+        page.eval("$('tree-view').click()")
+        page.wait_for("document.querySelectorAll('.tree-row').length === 4")
+        sel = f'.tree-row[data-sid="{a.name}"]'
+        assert page.eval("$('pinned').hidden && $('quick').hidden && find.parentNode.hidden")
+        assert not drop(page, loose.name, sel)
+        assert drop(page, b.name, sel)
+        page.wait_for("document.querySelectorAll('.tree-children .tree-children .tree-row').length === 2")
+        assert not drop(page, a.name, f'.tree-row[data-sid="{c.name}"]')
+        page.eval(f"document.querySelector('{sel} .tree-fold').click()")
+        assert page.eval("[...document.querySelectorAll('.tree-row')].filter(n => n.offsetHeight).length") == 2
+        page.call('Page.reload')
+        page.wait_for("typeof view !== 'undefined' && view.tree && document.querySelectorAll('.tree-row').length === 4")
+        assert page.eval(f"document.querySelector('{sel}').getAttribute('aria-expanded')") == 'false'
+        page.eval(f"document.querySelector('{sel} .tree-fold').click()")
+        assert drop(page, b.name, sel, .1)
+        page.wait_for("view.overview.projects[0].sessions[0].title === 'Root B'")
+        page.eval("$('list-view').click()")
+        page.wait_for("!$('projects').hidden && !view.tree")
+        assert page.eval("view.overview.projects[0].sessions[0].title") == 'Root A'
+        page.eval("$('tree-view').click()")
+        page.wait_for("view.overview.projects[0].sessions[0].title === 'Root B'")
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
+def test_drag_reference_keeps_draft_and_new_session_is_a_child(tmp_path, page):
+    model = FakeResponses([[say('parent reply')], [say('child reply')], [say('another reply')]])
+    httpd, hub = e2e.serve(tmp_path, model.url, page)
+    try:
+        page.eval("$('tree-view').click()")
+        page.wait_for("view.overview.tree_revision !== undefined")
+        e2e.send(page, 'parent topic')
+        page.wait_for("!view.state?.busy && document.body.textContent.includes('parent reply')")
+        page.wait_for("Boolean(document.querySelector('.tree-row'))")
+        parent = page.eval('view.session')
+        page.eval("$('new').click()")
+        page.wait_for('!view.session')
+        for _ in range(2):
+            assert drop(page, parent, '#input')
+        assert page.eval("$('thumbs').querySelectorAll('.conversation-chip').length") == 1
+        page.eval("$('thumbs').querySelector('.icon').click()")
+        assert page.eval('view.files.length') == 0
+        assert drop(page, parent, '#input')
+        page.eval('keepDraft(); saveDrafts(); view.files = []; bringDraft()')
+        assert page.eval('view.files[0].conversation') == parent
+        e2e.send(page, 'use reference')
+        page.wait_for("!view.state?.busy && document.body.textContent.includes('child reply')")
+        page.wait_for("Boolean(document.querySelector('.you .conversation-chip'))")
+        child = page.eval('view.session')
+        assert session.info(session.sessions_dir() / child)['tree_parent'] == parent
+        assert page.eval("document.querySelector('.you .conversation-chip').textContent") == 'parent topic'
+        e2e.send(page, 'follow up')
+        page.wait_for("document.body.textContent.includes('another reply')")
+        text = json.dumps(model.requests[-1]['input'])
+        assert parent in text and 'parent reply' not in text
+        assert text.count('tree --help') == 1
+        page.call('Page.reload')
+        page.wait_for("typeof view !== 'undefined' && Boolean(document.querySelector('.you .conversation-chip'))")
+        page.eval("document.querySelector('.you .conversation-chip button').click()")
+        page.wait_for(f"view.session === '{parent}'")
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
+def test_list_new_and_project_plus_keep_distinct_parents(tmp_path, page):
+    model = FakeResponses([[say('one')], [say('two')], [say('three')]])
+    httpd, hub = e2e.serve(tmp_path, model.url, page)
+    try:
+        assert page.eval('!view.tree')
+        e2e.send(page, 'original')
+        page.wait_for("view.session && !view.busy && Boolean(document.querySelector('#project-list .row'))")
+        parent = page.eval('view.session')
+        page.eval("$('new').click()")
+        e2e.send(page, 'from list')
+        page.wait_for("document.querySelectorAll('#project-list .row').length === 2")
+        child = page.eval('view.session')
+        assert session.info(session.sessions_dir() / child)['tree_parent'] == parent
+        page.eval("$('tree-view').click()")
+        page.wait_for("Boolean(document.querySelector('.tree-children .tree-children .tree-row'))")
+        assert page.eval("sessionMenu(view.session, '', {}).every(item => !String(item[0]).includes('Pin'))")
+        page.eval("document.querySelector('#tree-groups .proj-head .tools button:last-child').click()")
+        page.wait_for('!view.session && !view.opening')
+        e2e.send(page, 'project level')
+        page.wait_for("document.querySelectorAll('.tree-row').length === 3")
+        root = page.eval('view.session')
+        assert 'tree_parent' not in session.info(session.sessions_dir() / root)
+        assert page.eval("[...document.querySelectorAll('.tree-row')].map(n => n.dataset.sid)") == [parent, child, root]
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
