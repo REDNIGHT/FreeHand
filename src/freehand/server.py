@@ -38,8 +38,9 @@ from typing import Any
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
                       vcs, workbench)
 from freehand import conversation_tree
-from freehand.control import (IMAGES_MAX, ControlError, Controller, find_tools, history, history_around,
-                              history_index, history_page, tool_detail, turn_previews)
+from freehand.control import IMAGES_MAX, ControlError, Controller
+from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
+                                         turn_previews)
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import plan_signs

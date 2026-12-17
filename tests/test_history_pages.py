@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from freehand import control, export, server, session
+from freehand.extensions import history as pages
 from test_server import Client
 from test_web_e2e import CDPPage
 
@@ -181,7 +182,7 @@ def test_desktop_find_in_unloaded_history_and_tool_tail(tmp_path, isolated_home,
 
 def test_incremental_journal_matches_full_replay(tmp_path, isolated_home, monkeypatch):
     d, path = history(tmp_path)
-    monkeypatch.setattr(control, "SEGMENT_LINES", 3)
+    monkeypatch.setattr(pages, "SEGMENT_LINES", 3)
     for i in range(3):
         record(d, "user", text=str(i), images=1)
         record(d, "user", text="queued", queued=True)
@@ -215,7 +216,7 @@ def test_only_new_records_are_indexed_and_replacements_rebuild(tmp_path, isolate
         calls.append(line)
         return loads(line)
 
-    monkeypatch.setattr(control.json, "loads", count)
+    monkeypatch.setattr(pages.json, "loads", count)
     record(d, "user", text="added")
     assert len(control.history_index(d).turns) == 9
     assert len(calls) == 1
@@ -231,7 +232,7 @@ def test_only_new_records_are_indexed_and_replacements_rebuild(tmp_path, isolate
 
 
 def test_invisible_records_cannot_split_an_interrupt_from_its_reply(tmp_path, monkeypatch):
-    monkeypatch.setattr(control, "SEGMENT_LINES", 2)
+    monkeypatch.setattr(pages, "SEGMENT_LINES", 2)
     (tmp_path / "log").mkdir()
     record(tmp_path, "user", text="hello")
     record(tmp_path, "assistant", text="partial")
@@ -253,7 +254,7 @@ def test_rewind_closes_an_unanswered_tool_before_new_results(tmp_path):
 
 def test_history_index_over_budget_is_not_retained(tmp_path, isolated_home, monkeypatch):
     d, _ = history(tmp_path)
-    monkeypatch.setattr(control, "INDEX_BYTES", 1)
+    monkeypatch.setattr(pages, "INDEX_BYTES", 1)
     first = control.history_index(d)
     second = control.history_index(d)
     assert first == second and first is not second

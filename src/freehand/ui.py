@@ -42,6 +42,8 @@ from rich.text import Text
 
 from freehand import (__version__, attachments, brand, cli, connections, conversation_tree, export, hooks, inputs,
                       meter, session, style, tui, usercommands)
+from freehand.extensions import rewind
+from freehand.extensions.context import interactive_context
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
@@ -286,14 +288,8 @@ def plan_text(agent: Agent) -> str:
     return unnamed[0].upper() + unnamed[1:] if unnamed else "Not signed in: /login, or set OPENAI_API_KEY"
 
 
-def user_item_text(item: Any) -> str:
-    """The text of a message the person sent (any provider's format); "" for other items."""
-    if not isinstance(item, dict) or item.get("role") != "user":
-        return ""
-    content = item.get("content")
-    if isinstance(content, str):
-        return content
-    return " ".join(str(b.get("text", "")) for b in content or [] if isinstance(b, dict))
+# Shared by the terminal and web rewind previews.
+user_item_text = rewind.user_item_text
 
 
 def short_path(p: Path) -> str:
@@ -2009,9 +2005,7 @@ class Interactive:
         for _, data in images or []:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
-        hint = conversation_tree.context_hint() if self.fresh else ""
-        text = session.turn_context(self.agent, self.cwd, fresh=self.fresh, project=self.trusted(),
-                                    initial_hint=hint) + text
+        text = interactive_context(self.agent, self.cwd, fresh=self.fresh, project=self.trusted()) + text
         self.fresh = False
         t0 = time.time()
 
@@ -2149,16 +2143,7 @@ class Interactive:
     def cut_point(self, record: dict[str, Any] | None, text: str, nth: int) -> int | None:
         """Where the transcript goes back to: before the message's item (and any notes sent with it). None when the
         message is no longer in the transcript (a context edit took it out)."""
-        items, snippet = self.agent.items, text.strip()[:200]
-        found = [i for i, item in enumerate(items) if snippet and snippet in user_item_text(item)]
-        if record is not None:
-            at = int(record.get("items") or 0)
-            if any(at <= i <= at + 2 for i in found) and self.agent.valid_pairs(items[:at]):
-                return at
-        if not found:
-            return None
-        cut = found[min(nth, len(found) - 1)]
-        return cut if self.agent.valid_pairs(items[:cut]) else None
+        return rewind.cut_point(self.agent, record, text, nth)
 
     def rewind(self) -> None:
         """Esc Esc: rewind to before one of your messages, with the conversation, the files or

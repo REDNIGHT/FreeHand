@@ -1,48 +1,16 @@
 """The single adapter between the scheduler and the native conversation controller."""
 from __future__ import annotations
 
-import contextlib
 import fcntl
 import json
 
 from freehand import hooks
 from freehand.control import ControlError, Controller
+from freehand.extensions.scheduled_turn import RequestMeter, turn_policy
 
 from .binding import check_instructions, check_project, directory
 from .commands import command_path
 from .storage import require
-
-
-class RequestMeter:
-    """Decorate the existing pre-send trace, without recording another copy of a request or its credentials."""
-    def __init__(self, trace, charge):
-        self.trace = trace
-        self.charge = charge
-        self.pending = False
-        self.failure = ''
-
-    def request(self, *args, **kwargs):
-        # Provider fallbacks may call request twice before a single response. Never replay a disputed send.
-        if self.pending or self.failure:
-            self.failure = self.failure or 'unknown'
-            raise RuntimeError('Unattended request replay disabled')
-        if not self.charge():
-            self.failure = 'budget'
-            raise RuntimeError('Daily scheduler call budget reached')
-        self.pending = True
-        return self.trace.request(*args, **kwargs)
-
-    def response(self, number, ok, **fields):
-        self.pending = False
-        if not ok:
-            self.failure = 'unknown'
-        return self.trace.response(number, ok, **fields)
-
-    def note(self, *args, **kwargs):
-        return self.trace.note(*args, **kwargs)
-
-    def edit(self, *args, **kwargs):
-        return self.trace.edit(*args, **kwargs)
 
 
 def final_reply(journal, offset):
@@ -62,7 +30,7 @@ def final_reply(journal, offset):
     return reply if users == 1 else ''
 
 
-def send(controller, message, meter, expired):
+def send(controller, message, meter: RequestMeter, expired):
     outcome = {}
 
     def observe(event):
@@ -100,22 +68,6 @@ def send(controller, message, meter, expired):
     return 'success', final_reply(journal, offset)
 
 
-@contextlib.contextmanager
-def turn_policy(agent, cwd, environment, charge):
-    """Scope both public integration points to this worker. Never write a scheduler setting to config.json."""
-    settings, trace = agent.cfg, agent.trace
-    require(settings.get('workdir') == str(cwd) and settings.get('project_instructions') is not False,
-            '会话工作目录或信任已变更')
-    meter = RequestMeter(trace, charge)
-    agent.cfg = dict(settings, shell_environment_policy=environment, request_max_retries=0, stream_max_retries=0,
-                     unbounded_connection_retries=False, mid_turn_steering=False, cache_keepalive_s=0)
-    agent.trace = meter
-    try:
-        yield meter
-    finally:
-        agent.cfg, agent.trace = settings, trace
-
-
 def continue_session(store, rid, spec, expired, on_open):
     cwd = check_project(spec)
     check_instructions(cwd)
@@ -140,7 +92,7 @@ def continue_session(store, rid, spec, expired, on_open):
                 message += '\n\n' + spec['agreement']
             if store.stopped(rid):
                 return 'stopped', ''
-            with turn_policy(controller.agent, cwd, environment, lambda: store.charge(rid)) as meter:
+            with turn_policy(controller, cwd, environment, lambda: store.charge(rid)) as meter:
                 return send(controller, message, meter, expired)
         finally:
             controller.closed = True
