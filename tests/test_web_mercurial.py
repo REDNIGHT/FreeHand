@@ -466,3 +466,107 @@ def test_close_another_hg_branch(client, repo, chrome_page):
     assert not page.eval(row + ".querySelector('.hg-close') !== null")
     assert hgflow.current(repo) == before and (repo / 'code').read_text() == 'local work'
     assert not page.exceptions
+
+
+def test_hg_picker_follows_share_and_bookmark_created_during_conversation(client, repo, chrome_page):
+    from pathlib import Path
+    from test_web_branch_picker import open_picker, search
+    from test_workbench import post
+    from browser_ui import click, key
+
+    sid, page = create(client), chrome_page
+    start(page, client, sid)
+    page.wait_for("freehandPanels.summary()?.branch === 'default'")
+    click(page, '#input')
+    page.call('Input.insertText', {'text': 'Keep this draft'})
+    open_picker(page)
+    search(page, 'review')
+    hg(repo, 'bookmark', 'review')
+    status, result = post(client, 'git', sid, action='worktree-add', mode='bookmark', branch='review')
+    assert status == 200, result
+    target = Path(result['share'])
+    client.hub.controller(sid).emit({'type': 'tool_end', 'name': 'bash', 'ok': True})
+    page.wait_for("document.querySelector('.chip.branch').textContent === 'review'")
+    page.wait_for("document.querySelector('#branch-list .hg-tree')?.title.includes('review')")
+    assert page.eval("document.querySelector('.branch-before').textContent.includes('default · review')")
+    assert page.eval('document.activeElement.value') == 'review'
+    assert page.eval('view.state.cwd') == str(repo)
+    key(page, 'Enter')
+    page.wait_for('dialog.open')
+    assert str(target) in page.eval('dialog.textContent')
+    click(page, 'dialog[open] .ink')
+    page.wait_for("document.querySelector('.chip.branch').textContent === 'review · worktree'")
+    assert page.eval('view.state.cwd') == str(target)
+    assert page.eval('view.session') == sid and page.eval('input.value') == 'Keep this draft'
+    assert hg(repo, 'id', '-B').strip() == 'review'
+    open_picker(page)
+    page.wait_for("!!document.querySelector('#branch-list .hg-tree')")
+    click(page, '#branch-list .hg-tree')
+    page.wait_for('dialog.open')
+    assert str(repo) in page.eval('dialog.textContent')
+    click(page, 'dialog[open] .ink')
+    page.wait_for("document.querySelector('.chip.branch').textContent === 'review'")
+    assert page.eval('view.state.cwd') == str(repo)
+    assert not page.exceptions
+
+
+def test_hg_picker_refreshes_collected_shares_without_scanning(client, repo, tmp_path, chrome_page):
+    from test_web_branch_picker import open_picker
+    from test_workbench import post
+    from browser_ui import click, key
+    from freehand import session
+
+    sid, page = create(client), chrome_page
+    start(page, client, sid)
+    page.wait_for("freehandPanels.summary()?.branch === 'default'")
+    target = tmp_path / 'first'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(target))
+    assert post(client, 'hg-discover', sid, expected_cwd=str(repo))[0] == 200
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(tmp_path / 'uncollected'))
+    hg(repo, 'bookmark', 'external')
+    open_picker(page)
+    page.wait_for("document.querySelector('.chip.branch').textContent === 'external'")
+    page.wait_for("!!document.querySelector('#branch-list .hg-tree')")
+    assert page.eval("[...document.querySelectorAll('#branch-list .hg-tree')].map(b => b.title)") == [str(target)]
+    click(page, '#branch-list .hg-tree')
+    page.wait_for("dialog.open && dialog.textContent.includes('Trust this Hg Share?')")
+    key(page, 'Escape')
+    assert session.trust(target) is None and client.hub.controller(sid).cwd == repo
+    assert not page.exceptions
+
+
+def test_hg_picker_follows_native_share_created_by_model(client, repo, tmp_path, chrome_page):
+    from browser_ui import click
+    from fakes import FakeResponses, call, say
+    from freehand import hgshares, session
+    from test_web_branch_picker import open_picker, search
+
+    page, target = chrome_page, tmp_path / 'login 中文'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(tmp_path / 'other'))
+    command = "hg --config extensions.share= share --relative . '../login 中文'"
+    server = FakeResponses([[call('bash', 1, command=command, timeout_s=20)], [say('Created the worktree.')]])
+    try:
+        session.save_setting('api_base', server.url)
+        sid = create(client)
+        start(page, client, sid)
+        page.wait_for("freehandPanels.summary()?.branch === 'default'")
+        open_picker(page)
+        search(page, 'login')
+        assert client.request(f'/api/sessions/{sid}/message', {'text': 'Create a login worktree'})[0] == 200
+        page.wait_for("!view.state.busy && !!document.querySelector('#branch-list .hg-tree')", timeout=35)
+        assert page.eval('document.activeElement.value') == 'login'
+        search(page, '')
+        assert page.eval("[...document.querySelectorAll('.hg-tree')].map(b => b.title)") == [str(target)]
+        assert not hgshares.registry(repo).exists() and session.trust(target) is None
+        assert page.eval('view.state.cwd') == str(repo)
+        click(page, '#branch-list .hg-tree')
+        page.wait_for("dialog.open && dialog.textContent.includes('Trust this Hg Share?')")
+        click(page, 'dialog[open] .ink')
+        page.wait_for("dialog.open && dialog.textContent.includes('Switch worktree?')")
+        assert str(target) in page.eval('dialog.textContent')
+        click(page, 'dialog[open] .ink')
+        page.wait_for("document.querySelector('.chip.branch').textContent === 'default · worktree'")
+        assert page.eval('view.state.cwd') == str(target)
+        assert not page.exceptions
+    finally:
+        server.close()

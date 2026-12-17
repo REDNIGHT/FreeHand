@@ -221,12 +221,15 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   **Split** compares old/new side by side; **Wrap** wraps long lines. Files can fold independently, and live
   refresh keeps the reading position. Panels can be resized by dragging their separators (arrow keys also work).
   Beside a narrow window's conversation the diff takes the sidebar's place; a click beside it closes it.
-- **Mercurial worktrees.** In a trusted project, choose **Hg → Worktrees → Find Shares** to refresh the list.
+- **Mercurial worktrees.** In a trusted project, choose **Hg → Worktrees → Collect worktrees** to refresh the list.
   Only this button searches neighbouring folders and one level inside nearby groups for copies of the same store.
   Independent clones are not Shares. Matching paths are remembered and checked again when the list opens.
-  Use **Switch** without registering the Share. Finding a folder does not trust it or let Freehand remove it.
+  A direct `hg share . ../topic` in the conversation also remembers that specific destination after checking
+  its shared store. The branch menu beneath the input lists known worktrees separately from local bookmarks and
+  branches. Select a folder and confirm to continue there, or use **Switch** in the panel. Neither discovery nor
+  creating a Share from the shell grants trust or allows Freehand to delete it.
   In the main folder, click **Remove** beside **Open project** to forget a path without deleting any files.
-  **Find Shares** can add it again. For Freehand-created Shares only, selecting **Delete worktree** moves the
+  **Collect worktrees** can add it again. For Freehand-created Shares only, selecting **Delete worktree** moves the
   directory to recovery storage after safety checks. External Shares cannot be deleted.
 - **Going back.** Hover one of your messages: "back to here" rewinds the conversation, the files, or both, and
   puts the message back in the input with its images (the terminal's Esc Esc), to change and send again.

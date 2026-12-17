@@ -555,7 +555,12 @@ class Workbench:
             from freehand import hgflow
             root = vcs.hg_root(cwd)
             require(root and data.get("cwd") == str(cwd), "Refresh the Mercurial panel.", 409)
-            return hgflow.details(root, data)
+            result = hgflow.details(root, data)
+            if data.get("picker") == "1" and data.get("tab") == "refs" and session.project_path(session.info(c.dir)):
+                from freehand import hgshares
+                # The picker can reuse collected paths, never scan neighbours or run hg in every Share.
+                result["worktrees"] = hgshares.locations(root, include_saved=True)["worktrees"]
+            return result
         if action in ("git", "git-commit", "git-diff") and (root := vcs.hg_root(cwd)):
             from freehand import hgflow, hgshares
             if action == "git":

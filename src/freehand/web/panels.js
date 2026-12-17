@@ -145,10 +145,13 @@
       summary = null;
     }
     drawAll();
-    if (summary) document.querySelector(".branches-menu")?.updateGit?.(summary);
+    if (summary) document.querySelector(".branches-menu")?.updateBranches?.(summary);
   }
   let refreshTimer = 0;
   const soon = (delay = 250) => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => refresh(), delay); };
+  function commandFinished() {
+    if (summary?.vcs === "hg") soon(400);
+  }
   function drawAll() {
     drawHeader(); drawBranch();
     const tab = document.querySelector('.drawer-tabs [data-panel="git"]');
@@ -427,7 +430,7 @@
     closeMenus();
     view.menuFrom = branchChip;
     branchChip.setAttribute("aria-expanded", "true");
-    const switching = Boolean(view.session);
+    const switching = Boolean(view.session), from = view.state?.cwd;
     const pop = el("div", "pop branches-menu");
     pop.setAttribute("role", "dialog");
     pop.setAttribute("aria-label", tr("Choose a branch", "选择分支"));
@@ -446,7 +449,9 @@
     };
     const search = el("input");
     search.type = "search";
-    search.placeholder = tr("Search branches", "搜索分支");
+    search.placeholder = switching && summary?.vcs === "hg"
+      ? tr("Search branches, bookmarks and worktrees", "搜索分支、书签和工作树")
+      : tr("Search branches", "搜索分支");
     search.setAttribute("aria-label", search.placeholder);
     search.setAttribute("aria-controls", "branch-list");
     search.autocomplete = "off";
@@ -454,6 +459,7 @@
     list.id = "branch-list";
     list.setAttribute("role", "menu");
     list.setAttribute("aria-label", tr("Branches", "分支"));
+    let trees = [];
     const draw = () => {
       const q = search.value.trim().toLowerCase();
       list.replaceChildren();
@@ -463,6 +469,16 @@
         b.tabIndex = -1;
         b.setAttribute("role", "menuitem");
         b.addEventListener("click", () => { closeMenus(); select(name); });
+        list.append(b);
+      }
+      // A Share is a folder, not a ref: even its active bookmark may have the same name in another Share.
+      for (const tree of trees) {
+        if (!tree.path.toLowerCase().includes(q)) continue;
+        const label = tree.main ? tr("Main folder", "主目录") : tr("Worktree", "工作树");
+        const b = button("hg-tree", tree.path, `${label} · ${baseName(tree.path)}`);
+        b.tabIndex = -1;
+        b.setAttribute("role", "menuitem");
+        b.addEventListener("click", () => { closeMenus(); guard(switchWorktree)(tree, from); });
         list.append(b);
       }
       if (!list.childElementCount) list.append(el("p", "empty", q ? tr("No branches match", "没有匹配的分支")
@@ -505,38 +521,40 @@
     place();
     search.focus({ preventScroll: true });
     watchMenu(pop, branchChip);
+    pop.fill = (names, worktrees = []) => {
+      if (!pop.isConnected) return;
+      const focused = list.contains(document.activeElement) && document.activeElement.title;
+      branches = names;
+      trees = worktrees;
+      draw(); place();
+      if (focused) ([...list.querySelectorAll("button")].find((b) => b.title === focused) || search).focus();
+    };
     if (gitHeader) {
       const key = placeKey();
-      pop.updateGit = (s) => {
+      pop.updateBranches = (s) => {
         if (key !== placeKey() || !s.repo || s.vcs === "hg") return;
         header.firstChild.textContent = gitHeader(s);
         const names = s.branches.filter((name) => name !== s.branch);
         if (names.length === branches.length && names.every((name, i) => name === branches[i])) return;
-        const focused = list.contains(document.activeElement) && document.activeElement.title;
-        branches = names;
-        draw(); place();
-        if (focused) ([...list.querySelectorAll("button")].find((b) => b.title === focused) || search).focus();
+        pop.fill(names);
       };
       // External Git commands need not cause a focus or turn event. Keep PR actions on their own refresh cycle.
       const version = summaryReq;
       get("git-summary", { pr: "0" }).then((s) => {
         if (version !== summaryReq || key !== placeKey() || !pop.isConnected) return;
-        pop.updateGit(s);
+        pop.updateBranches(s);
         if (s.branch !== summary?.branch) soon(0);
       }).catch(() => {});
     }
-    return (names) => {
-      if (!pop.isConnected) return;
-      branches = names;
-      draw(); place();
-    };
+    return pop;
   }
   branchChip.addEventListener("click", () => {
     const s = summary;
     if (!s?.repo || summaryFor !== placeKey()) return;
     if (s.vcs === "hg") {
       if (s.error) return toast(s.error);
-      const current = [s.branch, s.bookmark, `r${s.rev}`].filter(Boolean).join(" · ");
+      const heading = (info) => [info.branch, info.bookmark, `r${info.rev}`].filter(Boolean).join(" · ");
+      const current = heading(s);
       const path = !view.session && view.nextWorktree?.path || s.root;
       const location = el("div", "sub hg-location", short(path));
       location.title = path;
@@ -553,15 +571,22 @@
           await switchTo(await askText(tr("Switch revision", "切换版本"),
             tr("Branch, bookmark, revision number or hash", "命名分支、书签、修订号或哈希")));
         })];
-        const fill = branchMenu([current, location], [], switchTo, ["-", choose, panel]);
-        if (fill) guard(async () => {
-          const refs = await get("hg-info", { cwd: s.cwd, tab: "refs" });
+        const pop = branchMenu([current, location], [], switchTo, ["-", choose, panel]);
+        if (!pop) return;
+        pop.updateBranches = guard(async (info) => {
+          if (key !== placeKey() || info.vcs !== "hg" || info.error || info.root !== s.root) return closeMenus();
+          pop.querySelector(".branch-before .sub").textContent = heading(info);
+          const refs = await get("hg-info", { cwd: s.cwd, tab: "refs", picker: "1" });
+          if (key !== placeKey() || summary !== info || !pop.isConnected) return;
           const names = refs.bookmarks.filter((b) => !b.active).map((b) => b.bookmark);
           for (const b of refs.branches) {
-            if (!b.closed && b.node !== s.node && b.branch !== s.bookmark) names.push(b.branch);
+            if (!b.closed && b.node !== info.node && b.branch !== info.bookmark) names.push(b.branch);
           }
-          if (placeKey() === key) fill([...new Set(names)]);
-        })();
+          const trees = (refs.worktrees || []).filter((w) => w.path !== s.root
+            && (!w.unregistered || w.selectable || w.needsTrust));
+          pop.fill([...new Set(names)], trees);
+        });
+        refresh({ pr: false });
         return;
       }
       const items = [current, short(path)];
@@ -911,6 +936,7 @@
     const busy = atWork(view.state);
     if (key !== lastKey) {
       if (view.nextWorktree?.vcs === "hg" || view.session) view.nextWorktree = null;
+      if (view.menuFrom === branchChip) closeMenus();
       lastKey = key; summary = null; scriptsFor = ""; scripts = [];
       drawAll(); soon(0); terminal.sessionChanged();
     } else if (wasBusy && !busy) soon(400);                 // a turn has ended: what it changed shows
@@ -919,6 +945,6 @@
   });
   addEventListener("focus", () => soon(100));
   window.freehandPanels = { switchWorktree, shareOptions, drawTabs, openPanel, togglePanel, terminal, refresh,
-    summary: () => summary };
+    commandFinished, summary: () => summary };
   drawAll();
 })();
