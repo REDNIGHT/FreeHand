@@ -3498,12 +3498,13 @@ function appendSessions(box, group) {
 function drawSessions() {
   if (view.treeDragging) return;
   const active = document.activeElement, root = $("sessions"), scroll = root.scrollTop;
-  const focused = root.contains(active) ? active.closest?.(".row") : null;
+  const selector = view.tree ? ".tree-row, .proj-head" : ".row";
+  const focused = root.contains(active) ? active.closest?.(selector) : null;
   const menu = focused?.querySelector("[data-menu]")?.dataset.menu;
   drawSessionLists();
   if (menu) {
     const button = [...root.querySelectorAll("[data-menu]")].find((b) => b.dataset.menu === menu);
-    const target = active.tagName === "BUTTON" ? button : button?.closest(".row");
+    const target = active.tagName === "BUTTON" ? button : button?.closest(selector);
     target?.focus({ preventScroll: true });
     root.scrollTop = scroll;
   }
@@ -4056,8 +4057,10 @@ async function openSession(id, carry = false) {
   setState(data.state);
   window.freehandSuggestions?.resume();
   // Focus the loaded conversation now, not after the stream handshake: the person may navigate while it connects.
-  if (typeof document === "undefined" || document.activeElement === focusStart
-    || document.activeElement === document.body) $("input").focus();
+  // Keep the tree ready for arrow keys unless opening the conversation hid the sidebar.
+  const inTree = focusStart?.matches(".tree-row") && !sideOver();
+  if (!inTree && (typeof document === "undefined" || document.activeElement === focusStart
+    || document.activeElement === document.body)) $("input").focus();
   const project = data.state.project === undefined ? data.state.cwd : data.state.project;
   loadCommands(project);
   // a session whose folder is gone still opens: the sidebar then stays where it was
@@ -7133,7 +7136,8 @@ view.treeUI = initConversationTree();
   setInterval(() => {
     const working = sessionGroups(view.overview).some((p) => p.sessions.some((s) => s.busy));
     if (document.hidden && !working) return;
-    if (!document.hidden && ($("sessions").contains(document.activeElement) || document.querySelector(".pop"))) return;
+    const inList = !view.tree && $("sessions").contains(document.activeElement);
+    if (!document.hidden && (inList || document.querySelector(".pop"))) return;
     if (!working && Date.now() - last < 20000) return;
     last = Date.now();
     loadOverview().catch(() => {});

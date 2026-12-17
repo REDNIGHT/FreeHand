@@ -43,12 +43,18 @@ def test_tree_drops_keep_order_and_update_the_shared_layout(tmp_path, page):
         assert drop(page, b.name, sel)
         page.wait_for("document.querySelectorAll('.tree-children .tree-children .tree-row').length === 2")
         assert not drop(page, a.name, f'.tree-row[data-sid="{c.name}"]')
-        page.eval(f"document.querySelector('{sel} .tree-fold').click()")
+        assert not page.eval("Boolean(document.querySelector('.tree-fold'))")
+        page.eval(f"document.querySelector('{sel}').focus()")
+        e2e.key(page, 'ArrowLeft', 'ArrowLeft', 37)
+        assert page.eval('document.activeElement.dataset.sid') == a.name
         assert page.eval("[...document.querySelectorAll('.tree-row')].filter(n => n.offsetHeight).length") == 2
         page.call('Page.reload')
         page.wait_for("typeof view !== 'undefined' && view.tree && document.querySelectorAll('.tree-row').length === 4")
         assert page.eval(f"document.querySelector('{sel}').getAttribute('aria-expanded')") == 'false'
-        page.eval(f"document.querySelector('{sel} .tree-fold').click()")
+        page.eval(f"document.querySelector('{sel}').focus()")
+        e2e.key(page, 'ArrowRight', 'ArrowRight', 39)
+        assert page.eval("document.activeElement.getAttribute('aria-expanded')") == 'true'
+        assert page.eval("[...document.querySelectorAll('.tree-row')].every(n => n.offsetHeight)")
         assert drop(page, b.name, sel, .1)
         page.wait_for("view.overview.projects[0].sessions[0].title === 'Root B'")
         page.eval("$('list-view').click()")
@@ -124,6 +130,43 @@ def test_list_new_and_project_plus_keep_distinct_parents(tmp_path, page):
         root = page.eval('view.session')
         assert 'tree_parent' not in session.info(session.sessions_dir() / root)
         assert page.eval("[...document.querySelectorAll('.tree-row')].map(n => n.dataset.sid)") == [parent, child, root]
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
+def test_tree_keyboard_after_open_and_menu_without_folding_actions(tmp_path, page):
+    model = FakeResponses([[say('first reply')], [say('second reply')]])
+    httpd, hub = e2e.serve(tmp_path, model.url, page)
+    try:
+        page.eval("$('tree-view').click()")
+        e2e.send(page, 'parent')
+        page.wait_for("!view.state?.busy && document.body.textContent.includes('first reply')")
+        parent = page.eval('view.session')
+        page.eval("$('new').click()")
+        e2e.send(page, 'child')
+        page.wait_for("!view.state?.busy && document.body.textContent.includes('second reply')")
+        page.wait_for("document.querySelectorAll('.tree-row').length === 2")
+        page.eval("document.querySelector('.tree-row .x').click()")
+        labels = page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)")
+        assert labels == ['New child conversation', 'Rename', 'Archive', 'Export…', 'Delete']
+        e2e.key(page, 'Escape', 'Escape', 27)
+        page.eval("const parentRow = document.querySelector('.tree-row'); parentRow.focus(); parentRow.click()")
+        page.wait_for(f"view.session === '{parent}' && view.state && !view.state.busy")
+        assert page.eval('document.activeElement.dataset.sid') == parent
+        e2e.key(page, 'ArrowLeft', 'ArrowLeft', 37)
+        assert page.eval("document.activeElement.getAttribute('aria-expanded')") == 'false'
+        e2e.key(page, 'ArrowRight', 'ArrowRight', 39)
+        assert page.eval("document.activeElement.getAttribute('aria-expanded')") == 'true'
+        page.eval("$('input').focus(); $('input').value = 'abc'")
+        e2e.key(page, 'ArrowLeft', 'ArrowLeft', 37)
+        assert page.eval("$('input').selectionStart") == 2
+        assert page.eval("document.querySelector('.tree-row').getAttribute('aria-expanded')") == 'true'
+        page.eval("document.querySelector('#tree-groups .proj-head').focus()")
+        e2e.key(page, 'ArrowLeft', 'ArrowLeft', 37)
+        assert page.eval("document.activeElement.getAttribute('aria-expanded')") == 'false'
+        e2e.key(page, 'ArrowRight', 'ArrowRight', 39)
+        assert page.eval("document.activeElement.getAttribute('aria-expanded')") == 'true'
         assert not page.exceptions
     finally:
         e2e.stop(httpd, model)

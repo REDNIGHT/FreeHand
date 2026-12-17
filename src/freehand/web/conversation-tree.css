@@ -8,9 +8,8 @@
 #tree-add { margin-left: auto; }
 #conversation-tree .tree-children { border-left: 1px solid var(--hair); margin-left: 12px; padding-left: 2px; }
 #conversation-tree .tree-children.deep { margin-left: 0; padding-left: 0; border: 0; }
-#sessions #conversation-tree .tree-row { align-items: center; padding: 4px 6px 4px 1px; min-height: 30px; gap: 3px; }
-.tree-row .tree-fold { width: 18px; height: 20px; flex: none; padding: 2px; }
-.tree-row .tree-fold .i, .tree-status .i { width: 14px; height: 14px; }
+#sessions #conversation-tree .tree-row { align-items: center; padding: 4px 6px; min-height: 30px; gap: 3px; }
+.tree-status .i { width: 14px; height: 14px; }
 .tree-row .tree-new { position: absolute; right: 26px; top: 3px; width: 24px; height: 24px; display: none; }
 .tree-row:is(:hover, :focus-within) .tree-new { display: inline-flex; }
 .tree-row:is(:hover, :focus-within) .name { margin-right: 46px; }

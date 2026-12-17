@@ -2,9 +2,7 @@
 (() => {
   const zh = {
     "List": "对话列表", "Tree": "对话树", "Conversation view": "对话视图", "Add a project": "添加项目",
-    "New child conversation": "新建子对话", "Expand descendants": "展开所有子对话",
-    "Collapse descendants": "折叠所有子对话", "Expand conversation": "展开对话",
-    "Collapse conversation": "折叠对话",
+    "New child conversation": "新建子对话",
     "Finished, unread": "已完成，未读", "Conversation failed": "执行失败", "Remove reference": "移除引用",
     "Only conversations in this project can be referenced": "只能引用本项目内的对话",
     "Child conversations will be kept and moved up one level.": "子对话会保留，并提升一级。",

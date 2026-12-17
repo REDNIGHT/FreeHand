@@ -51,24 +51,19 @@ function initConversationTree() {
     save();
     drawSessions();
   }
-  function descendants(node, collapse) {
-    const pending = [node];
-    while (pending.length) {
-      const next = pending.pop();
-      if (collapse) folded.add(next.id); else folded.delete(next.id);
-      pending.push(...next.children);
-    }
-    save();
-    drawSessions();
+  function bindFolding(row, id) {
+    row.setAttribute("aria-expanded", String(!folded.has(id)));
+    row.setAttribute("aria-keyshortcuts", "ArrowLeft ArrowRight");
+    row.addEventListener("keydown", e => {
+      if (e.target !== row || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault();
+      if (folded.has(id) !== (e.key === "ArrowLeft")) toggle(id);
+    });
   }
   function menu(id) {
     const node = nodes.get(id);
-    if (!node) return [];
-    return [
-      ...(!node.project.missing ? [["New child conversation", () => newChild(node)]] : []),
-      ...(node.count ? [["Expand descendants", () => descendants(node, false)],
-                        ["Collapse descendants", () => descendants(node, true)]] : []),
-    ];
+    return node && !node.project.missing ? [["New child conversation", () => newChild(node)]] : [];
   }
   function newChild(node) {
     $("app").classList.remove("nav");
@@ -92,19 +87,11 @@ function initConversationTree() {
     row.dataset.sid = id;
     row.classList.add("tree-row");
     row.draggable = true;
-    if (count) {
-      row.setAttribute("aria-expanded", String(!closed));
-      row.prepend(button(closed ? "chev" : "down", closed ? "Expand conversation" : "Collapse conversation",
-                         "tree-fold", () => toggle(id)));
-    } else row.prepend(el("span", "tree-fold"));
+    if (count) bindFolding(row, id);
     if (!project.missing) {
       row.append(button("plus", "New child conversation", "tree-new", () => newChild(node)));
     }
     status(row, closed ? node.level : rank(s));
-    row.addEventListener("keydown", e => {
-      if (e.target !== row || !count) return;
-      if ((e.key === "ArrowLeft" && !closed) || (e.key === "ArrowRight" && closed)) toggle(id);
-    });
     row.ondragstart = e => {
       drag = {node, revision: view.overview.tree_revision};
       view.treeDragging = true;
@@ -125,14 +112,13 @@ function initConversationTree() {
     let reveal;
     for (const project of projects) {
       const id = projectKey(project);
-      const top = {id, project, children: [], count: 0, level: 0, depth: 0};
+      const top = {id, project, count: 0, level: 0, depth: 0};
       const ordered = [];
       // The server sends parents before their children, including children promoted past archived rows.
       for (const s of project.sessions) {
         const parent = nodes.get(s.parent) || top;
         if (!(s.id in seen)) markSeen(s.id, s.updated);
-        const n = {id: s.id, s, project, parent, children: [], count: 0, level: rank(s), depth: parent.depth + 1};
-        parent.children.push(n);
+        const n = {id: s.id, s, project, parent, count: 0, level: rank(s), depth: parent.depth + 1};
         nodes.set(n.id, n);
         ordered.push(n);
         if (n.id === view.session && lastOpened !== n.id) {
@@ -150,7 +136,7 @@ function initConversationTree() {
       const open = !folded.has(id);
       const box = el("section", "proj" + (project.path === view.cwd ? " here" : "") + (open ? " open" : ""));
       const head = projectHead(project, open, () => toggle(id));
-      head.setAttribute("aria-expanded", String(open));
+      bindFolding(head, id);
       if (!open) status(head, top.level);
       box.append(head);
       dropTarget(head, top);
@@ -220,7 +206,6 @@ function initConversationTree() {
           folded.delete(n.id);
           n.box.hidden = false;
           row.setAttribute("aria-expanded", "true");
-          row.querySelector(".tree-fold")?.replaceChildren(icon("down"));
           save();
         }, 600);
       }
