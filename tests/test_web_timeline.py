@@ -552,3 +552,25 @@ def test_new_scroll_wins_over_pending_jump_and_image_restore(page, tmp_path):
               "log.querySelector('.say').dispatchEvent(new Event('load'))")
     next_paint(page)
     assert page.eval("log.scrollTop === moved")
+
+
+def test_timeline_glides_to_first_and_local_turns_without_paging(page, tmp_path):
+    page.call('Emulation.setEmulatedMedia', {'features': [{'name': 'prefers-reduced-motion', 'value': 'no-preference'}]})
+    paged_chat(page, tmp_path, 30, image=True)
+    wheel(page, -400)
+    page.wait_for('!view.stuck && fromBottom() >= 399')
+    page.eval("window.steps = []; log.addEventListener('scroll', () => steps.push(log.scrollTop)); "
+              "performance.clearResourceTimings()")
+    for target in (0, 2, 0):
+        page.eval('steps.length = 0')
+        click(page, f'.timeline-mark[data-start="{target}"]')
+        page.wait_for(f"document.activeElement.dataset.n === '{target}'")
+        if target:
+            page.wait_for('Math.abs(document.activeElement.getBoundingClientRect().top - '
+                          'log.getBoundingClientRect().top - 16) < 1', timeout=3)
+        else:
+            page.wait_for("log.scrollTop === 0 && log.querySelector('.md-img')?.naturalWidth === 1", timeout=3)
+        next_paint(page)
+        assert page.eval('new Set(steps).size') >= 3
+        assert page.eval('!view.stuck && log.querySelectorAll(".you").length === 6')
+    assert page.eval("performance.getEntriesByType('resource').filter(r=>r.name.includes('/history?')).length") == 1
