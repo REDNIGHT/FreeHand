@@ -12,9 +12,7 @@
 Organize related AI conversations in a tree, jump back hundreds of turns, and work on separate checkouts in parallel.
 This is a community fork of Microsoft Freehand, not a Microsoft release.
 
-> **Use [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) for the features below.**
-> The default `main` branch hosts this guide alongside upstream code. Downloading `main` or installing a Microsoft
-> release will not give you all of these changes.
+> **`local-dev` is the default branch.** Clone this repository to get the REDNIGHT edition.
 
 ![Conversation tree, turn markers and an inline SVG diagram of a cache miss](docs/assets/rednight/conversations-en.png)
 
@@ -163,8 +161,8 @@ Previews support static SVGs up to 2 MB and do not change which image formats th
 Install Git and [uv](https://docs.astral.sh/uv/), then run these commands on macOS, Linux or WSL2:
 
 ```bash
-git clone --branch local-dev https://github.com/REDNIGHT/FreeHand.git freehand-rednight
-cd freehand-rednight
+git clone https://github.com/REDNIGHT/FreeHand.git
+cd FreeHand
 uv sync --frozen
 export FREEHAND_HOME="$HOME/.freehand-rednight"
 uv run --frozen freehand web
@@ -179,8 +177,8 @@ or later and `freehand` on your PATH. Native Windows support is listed as “com
 
 | Branch | Purpose |
 | --- | --- |
-| `main` | Fork landing page and upstream base code |
-| [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | Integrated edition for daily use |
+| [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | Default branch · integrated edition |
+| `main` | Upstream base code with fork documentation |
 | `feature/*`, `fix/*`, `refactor/*` | Development, fixes and refactoring |
 | `pr/*` | Isolated patches for upstream review |
 

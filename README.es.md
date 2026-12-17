@@ -11,9 +11,7 @@ Organiza tus conversaciones con la IA en un árbol, vuelve a una pregunta que hi
 trabaja en paralelo en directorios distintos. Esta edición es una variante de Microsoft Freehand mantenida por la
 comunidad, no una versión oficial de Microsoft.
 
-> **Usa la rama [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) para acceder a estas funciones.**
-> La rama predeterminada, `main`, contiene esta guía y el código base del proyecto original. Si descargas `main` o
-> instalas una versión de Microsoft, no dispondrás de todas las funciones que se describen aquí.
+> **La rama predeterminada es `local-dev`.** Clona este repositorio para obtener la edición REDNIGHT.
 
 ![Árbol de conversaciones, cronología y diagrama SVG de un fallo de caché](docs/assets/rednight/conversations-en.png)
 
@@ -174,8 +172,8 @@ una versión más limitada de esta función.
 Instala Git y [uv](https://docs.astral.sh/uv/) y ejecuta estos comandos en macOS, Linux o WSL2:
 
 ```bash
-git clone --branch local-dev https://github.com/REDNIGHT/FreeHand.git freehand-rednight
-cd freehand-rednight
+git clone https://github.com/REDNIGHT/FreeHand.git
+cd FreeHand
 uv sync --frozen
 export FREEHAND_HOME="$HOME/.freehand-rednight"
 uv run --frozen freehand web
@@ -192,8 +190,8 @@ versión nativa para Windows.
 
 | Rama | Finalidad |
 | --- | --- |
-| `main` | Portada de esta edición y código base del proyecto original |
-| [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | Versión integrada para el uso diario |
+| [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | Rama predeterminada · versión integrada |
+| `main` | Código base del proyecto original y documentación del fork |
 | `feature/*`, `fix/*`, `refactor/*` | Desarrollo de funciones, correcciones y refactorización |
 | `pr/*` | Parches independientes para su revisión por el proyecto original |
 

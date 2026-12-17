@@ -9,9 +9,7 @@
 관련된 AI 대화를 트리로 묶고, 수백 턴 전의 질문으로 돌아가거나, 서로 다른 작업 디렉터리에서 여러 작업을 동시에 진행할 수 있습니다.
 Microsoft Freehand를 기반으로 커뮤니티에서 만든 포크로, Microsoft의 공식 배포판은 아닙니다.
 
-> **아래 기능을 사용하려면 [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) 브랜치를 선택하세요.**
-> 기본 브랜치인 `main`에는 이 안내서와 원본 프로젝트의 기본 코드가 들어 있습니다.
-> `main`을 내려받거나 Microsoft 배포판을 설치하면 여기서 소개하는 기능 중 일부를 사용할 수 없습니다.
+> **기본 브랜치는 `local-dev`입니다.** 이 저장소를 복제하면 REDNIGHT 버전을 바로 받을 수 있습니다.
 
 ![대화 트리, 턴별 표시점과 답변에 삽입된 캐시 미스 처리 과정의 SVG 도식](docs/assets/rednight/conversations-en.png)
 
@@ -152,8 +150,8 @@ Hg에서는 북마크와 이름 있는 브랜치를 관리할 수 있으며 기�
 Git과 [uv](https://docs.astral.sh/uv/)를 준비한 후 macOS, Linux 또는 WSL2에서 다음 명령을 실행하세요.
 
 ```bash
-git clone --branch local-dev https://github.com/REDNIGHT/FreeHand.git freehand-rednight
-cd freehand-rednight
+git clone https://github.com/REDNIGHT/FreeHand.git
+cd FreeHand
 uv sync --frozen
 export FREEHAND_HOME="$HOME/.freehand-rednight"
 uv run --frozen freehand web
@@ -168,8 +166,8 @@ uv run --frozen freehand web
 
 | 브랜치 | 용도 |
 | --- | --- |
-| `main` | 포크의 소개 페이지와 원본 프로젝트의 기본 코드 |
-| [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | 일상적으로 사용할 수 있도록 변경 사항을 통합한 버전 |
+| [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | 기본 브랜치 · 일상적으로 사용하는 통합 버전 |
+| `main` | 원본 프로젝트의 기반 코드와 이 포크의 안내 문서 |
 | `feature/*`, `fix/*`, `refactor/*` | 기능 개발, 버그 수정, 리팩터링 |
 | `pr/*` | 원본 프로젝트의 검토를 위해 분리한 패치 |
 

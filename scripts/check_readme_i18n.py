@@ -26,8 +26,8 @@ ARTWORK = {
 }
 FORK = "https://github.com/REDNIGHT/FreeHand"
 UPSTREAM = "https://github.com/microsoft/FreeHand"
-COMMANDS = f'''git clone --branch local-dev {FORK}.git freehand-rednight
-cd freehand-rednight
+COMMANDS = f'''git clone {FORK}.git
+cd FreeHand
 uv sync --frozen
 export FREEHAND_HOME="$HOME/.freehand-rednight"
 uv run --frozen freehand web'''
@@ -90,12 +90,12 @@ def check_run(intro: str, run: str):
         yield "point the launch link at the section with the bash commands"
     if f"```bash\n{COMMANDS}\n```" not in run or "`uv run --frozen freehand`" not in run:
         yield "restore the local-dev clone, setup and launch commands (web and terminal)"
-    warning = " ".join(re.findall(r"^> (.+)", intro, re.M))
-    if set(re.findall(r"`([^`]+)`", warning)) != {"main", "local-dev"}:
-        yield "name only `main` and `local-dev` in the introductory branch warning"
+    note = " ".join(re.findall(r"^> (.+)", intro, re.M))
+    if re.findall(r"`([^`]+)`", note) != ["local-dev"]:
+        yield "identify `local-dev` as the default branch in the introduction"
     for token in ("`main`", f"[`local-dev`]({FORK}/tree/local-dev)"):
-        if token not in warning or f"| {token} |" not in run:
-            yield f"explain {token} in the introduction and branch table"
+        if f"| {token} |" not in run:
+            yield f"explain {token} in the branch table"
     for token in ("`feature/*`", "`fix/*`", "`refactor/*`", "`pr/*`"):
         if token not in run:
             yield f"restore {token} in the branch table"

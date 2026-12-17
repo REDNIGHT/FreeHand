@@ -9,9 +9,7 @@
 AI との会話を話題ごとにツリーにまとめ、数百ターン前の質問に戻ったり、別々の作業ディレクトリで複数のタスクを並行して進めたりできます。
 Microsoft Freehand をベースにコミュニティが開発した派生版で、Microsoft の公式リリースではありません。
 
-> **以下の機能を使うには [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) を選んでください。**
-> 既定の `main` ブランチには、このガイドと上流の基本コードが置かれています。
-> `main` をダウンロードしたり、Microsoft の配布版をインストールしたりしても、ここで紹介する機能の一部は使えません。
+> **デフォルトブランチは `local-dev` です。** このリポジトリをクローンすると REDNIGHT 版を利用できます。
 
 ![会話ツリーとタイムライン、返信内に SVG で表示したキャッシュミス時の処理の流れ](docs/assets/rednight/conversations-en.png)
 
@@ -154,8 +152,8 @@ Intel Mac の Chrome で、短い会話とツール呼び出しを 1,600 回含�
 Git と [uv](https://docs.astral.sh/uv/) を用意し、macOS、Linux または WSL2 で次のコマンドを実行します。
 
 ```bash
-git clone --branch local-dev https://github.com/REDNIGHT/FreeHand.git freehand-rednight
-cd freehand-rednight
+git clone https://github.com/REDNIGHT/FreeHand.git
+cd FreeHand
 uv sync --frozen
 export FREEHAND_HOME="$HOME/.freehand-rednight"
 uv run --frozen freehand web
@@ -170,8 +168,8 @@ uv run --frozen freehand web
 
 | ブランチ | 用途 |
 | --- | --- |
-| `main` | この派生版のトップページと上流の基本コード |
-| [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | 日常の利用に向けて変更を統合した版 |
+| [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | デフォルトブランチ · 日常利用向けの統合版 |
+| `main` | 上流の基本コードとこのフォークの説明 |
 | `feature/*`、`fix/*`、`refactor/*` | 機能開発、修正、リファクタリング |
 | `pr/*` | 上流のレビューに向けて切り出したパッチ |
 

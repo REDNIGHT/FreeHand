@@ -9,8 +9,7 @@
 把一个项目里的多条 AI 对话组织成树，跳回几百轮前的提问，或让不同任务在各自的工作目录中并行开发。
 这是基于 Microsoft Freehand 的社区定制版，不是微软官方发行版。
 
-> **请使用 [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev)。**
-> 本仓库的 `main` 用于展示首页，保留上游基础代码。直接下载默认分支或安装微软发行包不会得到下列全部功能。
+> **`local-dev` 是默认分支。** 直接克隆本仓库即可获取 REDNIGHT 定制版。
 
 ![图片分发示例：左边是对话树，正文旁是时间轴，回复中直接显示 SVG 请求路径图](docs/assets/rednight/conversations-zh.png)
 
@@ -145,8 +144,8 @@
 准备好 Git 和 [uv](https://docs.astral.sh/uv/)。在 macOS、Linux 或 WSL2 中执行：
 
 ```bash
-git clone --branch local-dev https://github.com/REDNIGHT/FreeHand.git freehand-rednight
-cd freehand-rednight
+git clone https://github.com/REDNIGHT/FreeHand.git
+cd FreeHand
 uv sync --frozen
 export FREEHAND_HOME="$HOME/.freehand-rednight"
 uv run --frozen freehand web
@@ -160,8 +159,8 @@ uv run --frozen freehand web
 
 | 分支 | 用途 |
 | --- | --- |
-| `main` | 个人仓库首页和上游基础代码 |
-| [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | 完整定制版，日常使用请选此分支 |
+| [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | 默认分支 · 日常使用的完整定制版 |
+| `main` | 上游基础代码与本仓库说明 |
 | `feature/*`、`fix/*`、`refactor/*` | 功能开发、修复及重构 |
 | `pr/*` | 准备向上游贡献的独立补丁 |
 

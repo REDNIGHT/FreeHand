@@ -10,9 +10,7 @@ Regroupez vos conversations avec l’IA dans une arborescence, retrouvez une que
 plus tôt et travaillez en parallèle dans des répertoires distincts. Cette version de Microsoft Freehand est maintenue
 par la communauté. Ce n’est pas une distribution officielle de Microsoft.
 
-> **Choisissez la branche [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) pour les fonctions
-> décrites ici.** La branche par défaut, `main`, contient ce guide et le code de base du projet d’origine.
-> Ni le téléchargement de `main` ni l’installation d’une version de Microsoft ne donnent accès à toutes ces nouveautés.
+> **La branche par défaut est `local-dev`.** Clonez ce dépôt pour obtenir l’édition REDNIGHT.
 
 ![Arborescence, chronologie et schéma SVG en cas de défaut de cache](docs/assets/rednight/conversations-en.png)
 
@@ -175,8 +173,8 @@ au projet d’origine.
 Installez Git et [uv](https://docs.astral.sh/uv/), puis lancez les commandes suivantes sous macOS, Linux ou WSL2 :
 
 ```bash
-git clone --branch local-dev https://github.com/REDNIGHT/FreeHand.git freehand-rednight
-cd freehand-rednight
+git clone https://github.com/REDNIGHT/FreeHand.git
+cd FreeHand
 uv sync --frozen
 export FREEHAND_HOME="$HOME/.freehand-rednight"
 uv run --frozen freehand web
@@ -193,8 +191,8 @@ est prévue.
 
 | Branche | Rôle |
 | --- | --- |
-| `main` | Page d’accueil de cette version et code de base du projet d’origine |
-| [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | Version intégrée pour un usage quotidien |
+| [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | Branche par défaut · version intégrée |
+| `main` | Code de base du projet amont et documentation du fork |
 | `feature/*`, `fix/*`, `refactor/*` | Développement, corrections et remaniement du code |
 | `pr/*` | Correctifs isolés à soumettre au projet d’origine |
 
