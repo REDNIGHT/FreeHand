@@ -1204,6 +1204,9 @@ def cmd_update(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     raw = sys.argv[1:] if argv is None else list(argv)
+    if len(raw) == 2 and raw[0] == "_schedule":
+        from freehand import scheduler
+        return scheduler.main(raw[1])
     if sys.platform == "win32" and not any(a in ("-h", "--help", "--version") for a in raw):
         print(
             "Freehand does not run natively on Windows yet (it requires POSIX bash).\n"

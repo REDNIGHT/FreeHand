@@ -55,6 +55,7 @@
     "Show rendered Markdown": "显示 Markdown 渲染结果", "Show Markdown source": "显示 Markdown 源码",
     "No project": "无项目", "New session": "新建会话", "New conversation": "新建会话", "Projects": "项目",
     "Conversations": "会话", "Go anywhere": "快速跳转", "Search sessions": "搜索会话", "Quick switcher": "快速切换",
+    "Scheduled tasks": "定时任务",
     "Files": "文件", "Git": "Git", "Terminal": "终端", "Activity": "活动", "More…": "更多…",
     "Loading…": "加载中…", "Try again": "重试", "Workbench": "工作台", "Working files": "工作文件",
     "Conversation data": "会话数据", "All files": "全部文件", "Changed files": "改动文件", "Name": "名称",

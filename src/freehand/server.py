@@ -42,6 +42,7 @@ from freehand.control import (IMAGES_MAX, ControlError, Controller, find_tools, 
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import plan_signs
+from freehand.scheduler import Scheduler
 from freehand.svg_preview import static_svg
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -251,6 +252,7 @@ class Hub:
         self.build = ""                              # set by a background server (daemon.py), for its client
         self.active = time.time()                    # the last request: a background server ends once idle
         self.workbench = workbench.Workbench(self)
+        self.scheduler = Scheduler(self)
         self.html_previews = HTMLPreviews()
         self.on_shutdown: Any = None                 # a background server: how /api/shutdown stops it
 
@@ -283,7 +285,8 @@ class Hub:
 
     def busy(self) -> bool:
         with self.lock:
-            return any(c.busy for c in self.controllers.values())
+            return self.scheduler.waiting or bool(self.scheduler.children) or any(
+                c.busy for c in self.controllers.values())
 
     def idle_for(self) -> float:
         """How long nothing has run and no page has been open (0 while either)."""
@@ -1157,6 +1160,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def _post(self, parts: list[str], data: dict[str, Any]) -> dict[str, Any]:
         hub = self.hub
+        if len(parts) == 3 and parts[:2] == ["api", "scheduler"]:
+            try:
+                return hub.scheduler.api(parts[2], data)
+            except ValueError as exc:
+                raise ApiError(409, str(exc)) from None
         if parts == ["api", "model-icons"]:          # the brand icons of model names, asked for in one batch
             asked = data.get("models") if isinstance(data.get("models"), list) else []
             names = [str(n)[:200] for n in asked[:1000] if n]
@@ -1324,9 +1332,11 @@ def make_server(cwd: Path, port: int = 0) -> tuple[ThreadingHTTPServer, Hub]:
     handler = type("FreehandHandler", (Handler,), {"hub": hub})
     httpd = ThreadingHTTPServer(("127.0.0.1", port), handler)
     httpd.daemon_threads = True
+    hub.scheduler.start()
     close = httpd.server_close
 
     def close_workbench() -> None:
+        hub.scheduler.close()
         for controller in list(hub.controllers.values()):
             controller.closed = True
             controller.suggestions.cancel()

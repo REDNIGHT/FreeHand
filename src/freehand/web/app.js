@@ -2166,7 +2166,7 @@ function showEvent(ev) {
 
 // A turn ended in session *id*: while the person is elsewhere the Dock (or taskbar) says so, and with notifications
 // on, the system does; a click on it brings the window up on that session.
-function ended(id, title, body) {
+function ended(id, title, body, ok = body === "The model is done.") {
   const away = document.hidden || !document.hasFocus();
   if (away && desktop && desktop.attention) desktop.attention();
   if (view.notify !== "system") return;
@@ -2177,7 +2177,7 @@ function ended(id, title, body) {
     return;
   }
   if (desktop && desktop.notify) {                    // the app's own card (desktop/notice.js), in the page's look
-    desktop.notify(title || "Freehand", body, id, { ok: body === "The model is done.",
+    desktop.notify(title || "Freehand", body, id, { ok,
       dark: getComputedStyle(document.documentElement).colorScheme === "dark", lang: document.documentElement.lang });
     return;
   }

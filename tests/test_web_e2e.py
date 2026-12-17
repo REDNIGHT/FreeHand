@@ -1171,3 +1171,49 @@ def test_web_e2e_the_opening_animation_ends_as_the_sidebar_logo_and_plays_once_p
         httpd.shutdown()
         httpd.server_close()
         srv.close()
+
+
+def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page):
+    project = tmp_path / 'report'
+    project.mkdir()
+    fake = FakeResponses([[say('日报完成')]])
+    httpd = _serve_page(project, fake, chrome_page)
+    page = chrome_page
+    try:
+        page.eval("window.freehandLanguage('zh')")
+        page.wait_for("$('scheduler').textContent.includes('定时任务')")
+        page.eval("$('scheduler').click()")
+        page.wait_for("$('dialog').textContent.includes('新建任务')")
+        page.eval("$('dialog').querySelector('.btn.ink').click()")
+        page.wait_for("$('dialog').querySelector('form') && !$('dialog').querySelector('.btn.ink').disabled")
+        page.eval("""(() => {
+            const fields = $('dialog').querySelector('form').elements;
+            fields.name.value = '项目日报'; fields.prompt.value = '生成日报';
+            if (fields.enabled.checked || fields.access.value !== 'read') throw Error('unsafe default');
+            fields.kind.value = 'minutes'; fields.kind.onchange(); fields.every.value = '5';
+            $('dialog').querySelector('.btn.ink').click();
+        })()""")
+        page.wait_for("document.querySelector('.schedule-item')?.textContent.includes('项目日报')")
+
+        def click(label):
+            page.eval("Array.from($('dialog').querySelectorAll('button'))"
+                      f".find(b => b.textContent === '{label}').click()")
+
+        click('编辑')
+        page.wait_for("$('dialog').querySelector('form') && !$('dialog').querySelector('.btn.ink').disabled")
+        page.eval("$('dialog').querySelector('form').elements.enabled.click()")
+        click('保存')
+        page.wait_for("$('dialog').textContent.includes('已启用')")
+        click('暂停')
+        page.wait_for("document.querySelector('.schedule-item')?.textContent.includes('未启用')")
+        click('立即运行')
+        page.wait_for("$('dialog').textContent.includes('已完成')")
+        click('运行历史')
+        page.wait_for("$('dialog').textContent.includes('打开会话')")
+        click('打开会话')
+        page.wait_for("view.session && $('log').textContent.includes('日报完成')")
+        assert len(fake.requests) == 1
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        fake.close()
