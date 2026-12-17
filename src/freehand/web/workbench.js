@@ -645,12 +645,18 @@
         const label = (current ? "● " : "") + b.branch + (b.closed ? tr(" · closed", " · 已关闭") : "");
         const actions = refRow(label, b);
         if (!current) actions.append(button(tr("Switch", "切换"), () => op("switch", { branch: b.node })));
-        if (!b.closed && current) {
-          actions.append(button(tr("Close…", "关闭…"), async () => {
-            if (await danger(tr("Commit a branch closure?", "提交关闭分支的变更？"), b.branch, tr("Close", "关闭"))) {
-              await ok("branch-close", { name: b.branch, node: b.node });
+        if (!b.closed) {
+          actions.append(button(tr("Close", "关闭"), async () => {
+            if (data.merging) return toast(tr("Finish the merge first.", "请先完成当前合并。"));
+            const note = b.branch === data.branch
+              ? tr("This creates a closing commit on the current branch.", "将在当前分支上创建一条关闭提交。")
+              : tr("This creates a closing commit without switching branches or changing your files.",
+                "将在该分支上创建一条关闭提交，不切换当前分支，也不改动工作目录中的文件。");
+            const detail = `${b.branch} (${revision(b)})\n\n${note}`;
+            if (await danger(tr("Close branch?", "关闭分支？"), detail, tr("Close branch", "关闭分支"))) {
+              await ok("branch-close", { name: b.branch, node: b.node, branch: data.branch, base: data.node });
             }
-          }));
+          }, "hg-close"));
         }
         addMerge(actions, "branch", b);
         pane.append(actions);

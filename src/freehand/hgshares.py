@@ -472,7 +472,7 @@ def operate(bench: Workbench, root: Path, data: dict) -> dict:
                 session._atomic_write_json(registry(main), records)
         result = hgflow.operate(root, data)
         if record.get('managed') and action in ('commit', 'branch-close'):
-            node = hgflow.current(root)['node']
+            node = result.get('commit') or hgflow.current(root)['node']
             record.setdefault('commits', []).append(node)
             record['nodes'].append(node)
             session._atomic_write_json(registry(main), records)

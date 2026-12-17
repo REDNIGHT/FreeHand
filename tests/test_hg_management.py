@@ -186,3 +186,47 @@ def test_change_pending_branch_preserves_working_files(client, repo):
     assert post(client, 'git', sid, action='commit', message='new work')[0] == 200
     assert 'feature/old' not in hg(repo, 'branches') and 'feature/new' in hg(repo, 'branches')
     assert branch('another', replace='feature/new', node=hgflow.current(repo)['node']) == 409
+
+
+def test_close_inactive_branch_from_dirty_share(client, repo):
+    from freehand import hgflow, hgshares
+    hg(repo, 'branch', 'feature')
+    (repo / 'code').write_text('incoming\n')
+    hg(repo, 'commit', '-m', 'feature')
+    node = hgflow.current(repo)['node']
+    hg(repo, 'update', '-r', '0')
+    hg(repo, 'merge', '-r', node)
+    hg(repo, 'commit', '-m', 'integrate')
+    c = share(client, branch='local')
+    before = hgflow.current(c.cwd)
+    (c.cwd / 'code').write_text('local edits')
+    (c.cwd / 'new').write_text('private')
+    args = dict(action='branch-close', name='feature', node=node, branch='default', base=before['node'])
+    assert post(client, 'git', c.dir.name, **args)[0] == 400
+    args['confirm'] = True
+    for invalid in [dict(node=before['node']), dict(base=node), dict(branch='other')]:
+        assert post(client, 'git', c.dir.name, **{**args, **invalid})[0] == 409
+    status, result = post(client, 'git', c.dir.name, **args)
+    assert status == 200, result
+    closed = hg(repo, 'log', '-r', 'closed()', '-T', '{node}')
+    assert closed == result['commit'] and hg(repo, 'log', '-r', closed, '-T', '{p1node}') == node
+    assert hgshares.read_json(hgshares.registry(repo))[str(c.cwd)]['commits'] == [closed]
+    assert hgflow.current(c.cwd) == before
+    assert (c.cwd / 'code').read_text() == 'local edits' and (c.cwd / 'new').read_text() == 'private'
+    assert post(client, 'git', c.dir.name, **args)[0] == 409
+
+
+def test_close_branch_refuses_multiple_heads(client, repo):
+    from freehand import hgflow
+    sid = create(client)
+    for text in ('left', 'right'):
+        hg(repo, 'update', '-r', '0')
+        (repo / 'code').write_text(text)
+        hg(repo, 'commit', '-m', text)
+    node = hgflow.current(repo)['node']
+    args = dict(action='branch-close', name='default', node=node, confirm=True)
+    assert post(client, 'git', sid, **args)[0] == 409
+    hg(repo, 'branch', 'other')
+    hg(repo, 'commit', '-m', 'other')
+    assert post(client, 'git', sid, branch='other', **args)[0] == 409
+    assert not hg(repo, 'log', '-r', 'closed()', '-T', '{node}')

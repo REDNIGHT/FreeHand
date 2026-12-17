@@ -111,7 +111,7 @@ def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
     })()""") == ['Create & switch branch…', 'Create & switch bookmark…']
     assert page.eval("""[...document.querySelectorAll('.hg-ref')].map(r =>
         [...r.querySelectorAll('button')].map(b => b.innerText))""") == [
-            ['Rename…', 'Deactivate'], ['Switch', 'Rename…', 'Delete…'], ['Close…']]
+            ['Rename…', 'Deactivate'], ['Switch', 'Rename…', 'Delete…'], ['Close']]
     page.eval("document.querySelector('.hg-create-refs button:last-child').click()")
     page.eval("dialog.querySelector('input').value = 'my/bookmark'; dialog.querySelector('.ink').click()")
     page.wait_for("document.querySelector('.chip.branch')?.textContent.trim() === 'my/bookmark'", timeout=30)
@@ -440,4 +440,29 @@ def test_create_named_worktree_from_external_share(client, repo, tmp_path, chrom
     page.wait_for(f'view.state.cwd === {json.dumps(target)}', timeout=30)
     assert hgflow.current(c.cwd)['branch'] == 'feature/ui'
     assert hgflow.current(external)['branch'] == hgflow.current(repo)['branch'] == 'default'
+    assert not page.exceptions
+
+
+def test_close_another_hg_branch(client, repo, chrome_page):
+    from freehand import hgflow
+    hg(repo, 'branch', 'side')
+    hg(repo, 'commit', '-m', 'side')
+    hg(repo, 'update', '-r', '0')
+    hg(repo, 'bookmark', 'local')
+    before = hgflow.current(repo)
+    (repo / 'code').write_text('local work')
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git')")
+    page.eval("document.querySelector('[data-name=Branches]').click()")
+    page.wait_for("document.querySelectorAll('.hg-close').length === 2", timeout=30)
+    row = "[...document.querySelectorAll('.hg-ref')].find(r => r.querySelector('code').innerText.startsWith('side'))"
+    assert page.eval(row + ".querySelector('.hg-close').innerText") == 'Close'
+    page.eval(row + ".querySelector('.hg-close').click()")
+    page.wait_for("dialog.open && dialog.innerText.includes('side (1:')")
+    assert 'without switching' in page.eval('dialog.innerText')
+    page.eval("dialog.querySelector('.danger').click()")
+    page.wait_for(row + "?.innerText.includes('side · closed')", timeout=30)
+    assert not page.eval(row + ".querySelector('.hg-close') !== null")
+    assert hgflow.current(repo) == before and (repo / 'code').read_text() == 'local work'
     assert not page.exceptions

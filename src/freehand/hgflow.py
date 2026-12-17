@@ -159,6 +159,28 @@ def check_name(root: Path, name: str) -> None:
             'Branch already exists. Choose another name. 分支已存在，请更换名称。', 409)
 
 
+def close_branch(root: Path, data: dict) -> dict:
+    name, node = data.get('name'), data.get('node')
+    here = current(root)
+    require(not here['merging'], 'Finish the merge first. 请先完成当前合并。', 409)
+    require(data.get('branch', name) == here['branch'] and data.get('base', here['node']) == here['node'],
+            'Working parent changed. Refresh first. 当前分支或修订已变化，请刷新。', 409)
+    branches = json.loads(hg(root, 'branches', '-Tjson'))
+    require(any(b['branch'] == name and b['node'] == node for b in branches),
+            'Branch changed or closed. Refresh first. 分支已变化或关闭，请刷新。', 409)
+    heads = hg(root, 'log', '-r', f'heads(branch(id("{node}"))) and not closed()', '-T', '{node}')
+    require(heads == node, 'Multiple open heads. 分支有多个未关闭的头，无法直接关闭。', 409)
+    message = 'Close branch ' + name
+    if name == here['branch']:
+        require(clean(root)['node'] == node, 'Switch to the branch head first. 请先切换到分支头。', 409)
+        return {'output': hg(root, 'commit', '--close-branch', '-m', message)[-4000:]}
+    # close-head commits against the selected head without updating files or advancing the working parent.
+    out = hg(root, '--config', 'extensions.closehead=', 'close-head', '--rev', node, '-m', message)
+    closed = hg(root, 'log', '-r', f'children(id("{node}")) and closed() and branch(id("{node}"))', '-T', '{node}')
+    require(re.fullmatch('[0-9a-f]{40}', closed), 'Cannot verify closure. 请刷新并核对关闭提交。', 409)
+    return {'output': out[-4000:], 'commit': closed}
+
+
 def manage(root: Path, data: dict) -> dict:
     action = data.get('action')
     if action in ('pull', 'push', 'incoming', 'outgoing', 'remote-add', 'remote-remove'):
@@ -186,9 +208,7 @@ def manage(root: Path, data: dict) -> dict:
                 'Confirm replacing the pending branch name. 请确认更换尚未提交的分支名称。', 409)
         out = hg(root, 'branch', '--', name)
     elif action == 'branch-close':
-        here = clean(root)
-        require(name == here['branch'] and data.get('node') == here['node'], 'The branch has changed.', 409)
-        out = hg(root, 'commit', '--close-branch', '-m', 'Close branch ' + name)
+        return close_branch(root, data)
     elif action == 'bookmark-create':
         out = hg(root, 'bookmark', '--', name)
     elif action in ('bookmark-rename', 'bookmark-delete', 'bookmark-deactivate', 'bookmark-activate'):
