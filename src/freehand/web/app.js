@@ -753,6 +753,10 @@ function add(node, where) {
 // of cut in the middle of one until the server's comes.
 function clipTitle(text, limit = 80) {
   const line = String(text || "").trim().split("\n")[0];
+  if (line.startsWith("<conversation_references>")) {
+    const refs = view.treeUI.split(line);
+    if (refs.items.length) return refs.items.map(r => r.name).join(" · ");
+  }
   if (line.length <= limit) return line;
   const cut = line.slice(0, limit - 1), space = cut.lastIndexOf(" ");
   return (space > limit / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:!?-]+$/, "") + "…";
@@ -3931,7 +3935,8 @@ for (const images of Object.values(draftImages)) {
     image.url = `data:${mime};base64,${image.data}`;
   }
 }
-const draftKey = () => view.session || `new:${view.cwd || ""}`;
+const draftKey = () => view.session || (view.newParent
+  ? `child:${view.newParent}:${view.cwd || ""}` : `new:${view.cwd || ""}`);
 let draftTimer = 0;
 const draftsTouched = new Set();                      // only these are this tab's to write: another tab has its own
 function saveDrafts() {
@@ -4010,7 +4015,10 @@ function clearSession(loading = false, parent = null) {
   bringDraft();
   setWorking(false);
   closeDrawer();
-  if (location.hash) history.pushState(null, "", location.pathname);
+  // Keep an unsent child's destination local to this tab, including a reload or Back to this draft.
+  const state = parent ? { childDraft: { parent, cwd: view.cwd } } : null;
+  if (location.hash) history.pushState(state, "", location.pathname);
+  else if (state || history.state?.childDraft) history.replaceState(state, "");
   log.replaceChildren(welcome());
   toBottom();
   setState(null);
@@ -7113,23 +7121,29 @@ const missing = () => { clearSession(); notice("That session is not here: delete
 window.addEventListener("hashchange", () => {
   const id = location.hash.slice(1);
   if (id && id !== view.session) openSession(id).catch(missing);
-  else if (!id && view.session) clearSession();
+  else if (!id && view.session) {
+    const draft = history.state?.childDraft;
+    if (draft && draft.cwd !== view.cwd) openFolder(draft.cwd, draft.parent);
+    else clearSession(false, draft?.parent);
+  }
 });
 
 view.treeUI = initConversationTree();
 
 (async function start() {
   const initialLoad = sessionLoad;
-  const wanted = location.hash.slice(1) || recall("freehand.lastSession", "");             // read now: a first message sent meanwhile sets the hash too
+  const child = !location.hash && history.state?.childDraft;
+  const wanted = location.hash.slice(1) || (!child && recall("freehand.lastSession", ""));
   try {
     // the folder last looked at (a server kept in the background was started in some other one)
     const last = (() => { try { return localStorage.getItem("freehand.cwd"); } catch { return null; } })();
     const saved = desktop?.lastFolder ? await desktop.lastFolder() : desktop ? null : undefined;
-    const folder = last === "null" ? null : last || saved;
+    const folder = child ? child.cwd : last === "null" ? null : last || saved;
     await loadOverview(folder).catch(() => loadOverview(desktop ? null : undefined));
     if (sessionLoad !== initialLoad || view.session) {
       // Navigation may still be loading; startup must not cancel the person's selection.
-    } else if (wanted) await openSession(wanted).catch(missing); else clearSession(true);
+    } else if (wanted) await openSession(wanted).catch(missing);
+    else clearSession(true, child && child.cwd === view.cwd ? child.parent : null);
     // The overview makes the controls usable; a slow settings response must not reset them afterwards.
     const initialNotify = (await api(withCwd("/api/settings")).catch(() => ({ values: {} }))).values.notify;
     if (view.notify === undefined) view.notify = initialNotify;

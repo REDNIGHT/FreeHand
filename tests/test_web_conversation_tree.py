@@ -237,3 +237,65 @@ def test_tree_keyboard_after_open_and_menu_without_folding_actions(tmp_path, pag
         assert not page.exceptions
     finally:
         e2e.stop(httpd, model)
+
+
+def test_child_drafts_keep_their_parent_text_and_references_after_reload(tmp_path, page):
+    a = saved(tmp_path, 'Parent A', 2)
+    b = saved(tmp_path, 'Parent B', 1)
+    model = FakeResponses([[say('child saved')]])
+    httpd, hub = e2e.serve(tmp_path, model.url, page)
+    try:
+        def child(parent):
+            page.eval(f'''document.querySelector('.tree-row[data-sid="{parent.name}"] .tree-new').click()''')
+
+        page.eval("$('tree-view').click(); setInput('root draft')")
+        page.wait_for("document.querySelectorAll('.tree-row').length === 2")
+        child(a)
+        assert page.eval('input.value') == ''
+        page.eval("setInput('draft for A')")
+        assert drop(page, b.name, '#input')
+        child(b)
+        assert page.eval('[input.value, view.files.length]') == ['', 0]
+        page.eval("setInput('draft for B')")
+        child(a)
+        assert page.eval('[input.value, view.files[0].conversation]') == ['draft for A', b.name]
+        page.call('Page.reload')
+        page.wait_for("typeof view !== 'undefined' && Boolean(view.overview) && input.value === 'draft for A'")
+        assert page.eval('view.files[0].conversation') == b.name
+        page.eval("$('send').click()")
+        page.wait_for("view.session && !view.busy && document.body.textContent.includes('child saved')")
+        assert session.info(session.sessions_dir() / page.eval('view.session'))['tree_parent'] == a.name
+        child(b)
+        assert page.eval('input.value') == 'draft for B'
+        page.eval("document.querySelector('#tree-groups .proj-head .tools button:last-child').click()")
+        page.wait_for("!view.opening && input.value === 'root draft'")
+        child(a)
+        assert page.eval('[input.value, view.files.length]') == ['', 0]
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
+def test_references_only_title_lists_every_conversation_in_drop_order(tmp_path, page):
+    names = ['布局 <A>', '输入框引用', 'Status icons ' * 6 + 'end', 'Final review']
+    refs = [saved(tmp_path, name, i + 1) for i, name in enumerate(names)]
+    model = FakeResponses([[say('received references')]])
+    httpd, hub = e2e.serve(tmp_path, model.url, page)
+    try:
+        page.eval("$('tree-view').click()")
+        page.wait_for("document.querySelectorAll('.tree-row').length === 4")
+        for ref in refs:
+            assert drop(page, ref.name, '#input')
+        page.eval("$('send').click()")
+        page.wait_for("view.session && !view.busy && document.body.textContent.includes('received references')")
+        page.wait_for("document.querySelectorAll('.tree-row').length === 5")
+        title = ' · '.join(names)
+        assert page.eval("document.querySelector('.tree-row.current').title") == title
+        assert page.eval("[...document.querySelectorAll('.you .conversation-chip')].map(c => c.textContent)") == names
+        d = session.sessions_dir() / page.eval('view.session')
+        assert session.info(d)['title'] == title
+        assert session.auto_title(d) is None
+        assert len(model.requests) == 1
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, model)

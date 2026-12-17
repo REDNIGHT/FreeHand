@@ -679,8 +679,23 @@ def first_user_text(d: Path) -> str:
             else:
                 text = ""
             text = text.rsplit("</context>", 1)[-1].strip()
-            return clip_title(text.splitlines()[0]) if text else ""
+            return reference_title(text) or (clip_title(text.splitlines()[0]) if text else "")
     return ""
+
+
+def reference_title(text: str) -> str:
+    """A references-only message has no natural first line. Keep each chip's name, not its wire format."""
+    start, end = "<conversation_references>", "</conversation_references>"
+    if not (text.startswith(start) and text.endswith(end)):
+        return ""
+    try:
+        refs = json.loads(text[len(start):-len(end)])
+    except (ValueError, RecursionError):
+        return ""
+    if not isinstance(refs, list) or not all(
+            isinstance(r, dict) and isinstance(r.get("title"), str) and isinstance(r.get("id"), str) for r in refs):
+        return ""
+    return " · ".join(r["title"] or r["id"] for r in refs)
 
 
 def clip_title(line: str, limit: int = 80) -> str:
@@ -832,7 +847,7 @@ def auto_title(d: Path) -> str | None:
     entries = list(export.timeline(d))
     asked = next((e["text"] for e in entries if e["kind"] == "user" and not e.get("queued")), "").strip()
     said = next((e["text"] for e in entries if e["kind"] == "assistant"), "").strip()
-    if not asked:
+    if not asked or reference_title(asked):
         return None
     cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
     with tempfile.TemporaryDirectory(prefix="freehand-title-") as td:
