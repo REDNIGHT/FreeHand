@@ -1,6 +1,13 @@
 // UI chrome only. Messages, code, paths, terminal output and model/provider diagnostics are never translated.
 (() => {
   const zh = {
+    "List": "对话列表", "Tree": "对话树", "Conversation view": "对话视图", "Add a project": "添加项目",
+    "New child conversation": "新建子对话",
+    "Finished, unread": "已完成，未读", "Conversation failed": "执行失败", "Remove reference": "移除引用",
+    "Only conversations in this project can be referenced": "只能引用本项目内的对话",
+    "Child conversations will be kept and moved up one level.": "子对话会保留，并提升一级。",
+    "Choose a conversation in this project.": "请在当前项目内选择对话。",
+    "The tree changed. Refresh and try again.": "对话树已更新，请重试。",
     "Saved connections": "已保存的连接", "Connection name": "连接名称", "Service preset": "服务预设",
     "Context window": "上下文窗口", "Output token limit": "输出 Token 上限",
     "Override model ID": "覆盖模型 ID", "Override reasoning_effort": "覆盖推理强度",
@@ -530,7 +537,8 @@
   // the conversation itself is never translated, only the chrome around it (the welcome page, the folded work's
   // summaries, the footers of replies)
   const excluded = "#log .say,#log .you,#log .step,code,pre,.math,textarea,.file-name,.commit-row,"
-    + ".palette-option,#title,.terminal-screen,.d-body,.diagnostic,.model-status,#next-question-text,.raw";
+    + ".palette-option,.conversation-chip .reference,#title,.terminal-screen,.d-body,.diagnostic,"
+    + ".model-status,#next-question-text,.raw";
   const roots = "#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,#log .welcome,"
     + "#log details.work > summary,#log .turn > summary,#log .retry-status,#log .transport-warning,"
     + "#log .history-edge,#log .foot,#log .ctx,#log .tag,#log .chip,#latest";

@@ -2565,7 +2565,8 @@ class Interactive:
                 grid.add_row(s["name"], s["description"])
             self.renderer.info(grid if found else Text("No skills: `freehand skills` says where they go.", style="dim"))
         elif cmd == "/new":
-            self.open(session.create(self.cwd, interactive=True, overrides={**self.overrides, **self.permissions()}))
+            self.open(session.child(self.dir, self.cwd, interactive=True,
+                                    overrides={**self.overrides, **self.permissions()}))
             self.forget_inputs()
             self.start_over()
             self.say(f"New session {self.dir.name}", "dim")
