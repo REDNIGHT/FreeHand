@@ -17,10 +17,9 @@ DENIED = 'Scheduled tasks only support pwd, ls, cat, head, tail, wc -l, grep and
 
 
 class Files:
-    def __init__(self, root: Path, writable: bool, skill: Path | None = None):
+    def __init__(self, root: Path, writable: bool):
         self.root = root.resolve(strict=True)
         self.writable = writable
-        self.skill = skill
         self.seen = {}
         self.changed = False
 
@@ -56,10 +55,6 @@ class Files:
             return stream.read(LIMIT + 1), info.st_mode & 0o777
 
     def read(self, raw):
-        if self.skill and self.root / raw == self.skill:
-            # Exactly the selected SKILL.md may live outside the working folder, never its siblings.
-            data = Files(self.skill.parent, False).read('SKILL.md')
-            return data
         with self.parent(raw) as (fd, name, path):
             data, _ = self.regular(fd, name)
             self.seen[path] = hashlib.sha256(data).digest()

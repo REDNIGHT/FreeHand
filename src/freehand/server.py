@@ -389,6 +389,7 @@ class Hub:
         else:
             data.pop(name, None)
         if name == "archived" and on:
+            self.scheduler.store.revoke(sid)
             data.pop("pinned", None)                         # an archived session is out of the list, pins too
         session._atomic_write_json(path, data)
         c.emit({"type": "flags", "state": c.state()})       # the other tabs
@@ -682,6 +683,7 @@ class Hub:
             raise ApiError(409, "Close this conversation's integrated terminals before deleting it.")
         for terminal in owned:
             self.workbench.terminals.pop(terminal.id, None)
+        self.scheduler.store.revoke(sid)
         c.emit({"type": "deleted"})                     # a page open on it elsewhere moves on, and says why
         c.closed = True
         c.suggestions.cancel()

@@ -741,6 +741,7 @@ class Workbench:
                 require(target == target.resolve() and same_repository(cwd, target),
                         "Choose another registered worktree of this repository.", 409)
                 state = c.switch_worktree(cwd, target, row["branch"])
+            self.hub.scheduler.store.revoke(c.dir.name)
             for term in owned:
                 term.close()
                 self.terminals.pop(term.id, None)

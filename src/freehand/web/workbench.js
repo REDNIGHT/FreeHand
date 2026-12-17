@@ -3,7 +3,7 @@
 (() => {
   const sections = [["files", "Files", "文件"], ["git", "Git", "Git"], ["terminal", "Terminal", "终端"],
     ["preview", "Web preview", "网页预览"], ["tasks", "Activity", "活动"], ["workspaces", "Workspaces", "工作空间"],
-    ["usage", "Usage", "用量"], ["trash", "Trash", "废纸篓"],
+    ["scheduler", "Scheduled tasks", "定时任务"], ["usage", "Usage", "用量"], ["trash", "Trash", "废纸篓"],
     ["skills", "Skills", "技能管理"], ["appearance", "Appearance", "外观"],
     ["health", "About", "关于"], ["compaction", "Context", "上下文"], ["shortcuts", "Shortcuts", "快捷键"]];
   const prefs = recall("freehand.appearance", { language: "en", font: "system", size: 14, density: "comfortable" });
@@ -827,6 +827,7 @@
   }
 
   const panels = {
+    scheduler: (body, sid) => window.freehandScheduler.open(body, sid),
     async files(body, sid) {
       // The remembered folder is absolute. The same conversation can switch between worktrees.
       const key = `${sid}:${view.state?.cwd || ""}`;

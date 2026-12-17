@@ -1176,43 +1176,75 @@ def test_web_e2e_the_opening_animation_ends_as_the_sidebar_logo_and_plays_once_p
 def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page):
     project = tmp_path / 'report'
     project.mkdir()
-    fake = FakeResponses([[say('日报完成')]])
+    decision = '<schedule>{"action":"wake","after_minutes":6,"reason":"等待审核"}</schedule>'
+    fake = FakeResponses([[say('已开始')], [say('日报完成\n' + decision)]])
     httpd = _serve_page(project, fake, chrome_page)
     page = chrome_page
+    panel = "document.querySelector('.wake-panel')"
+    fields = "document.querySelector('.wake-form').elements"
+
+    def click(label):
+        page.eval(f"Array.from({panel}.querySelectorAll('button')).find(b => b.textContent === '{label}').click()")
+
+    def wait(label):
+        page.wait_for(f"{panel}?.textContent.includes('{label}')")
+
     try:
-        page.eval("window.freehandLanguage('zh')")
-        page.wait_for("$('scheduler').textContent.includes('定时任务')")
-        page.eval("$('scheduler').click()")
-        page.wait_for("$('dialog').textContent.includes('新建任务')")
-        page.eval("$('dialog').querySelector('.btn.ink').click()")
-        page.wait_for("$('dialog').querySelector('form') && !$('dialog').querySelector('.btn.ink').disabled")
-        page.eval("""(() => {
-            const fields = $('dialog').querySelector('form').elements;
-            fields.name.value = '项目日报'; fields.prompt.value = '生成日报';
-            if (fields.enabled.checked || fields.access.value !== 'read') throw Error('unsafe default');
-            fields.kind.value = 'minutes'; fields.kind.onchange(); fields.every.value = '5';
-            $('dialog').querySelector('.btn.ink').click();
-        })()""")
-        page.wait_for("document.querySelector('.schedule-item')?.textContent.includes('项目日报')")
-
-        def click(label):
-            page.eval("Array.from($('dialog').querySelectorAll('button'))"
-                      f".find(b => b.textContent === '{label}').click()")
-
+        page.eval("window.freehandLanguage('zh');freehandPanels.openPanel('files')")
+        page.wait_for("document.querySelector('[data-panel=scheduler]')?.textContent === '定时任务'")
+        page.eval("document.querySelector('[data-panel=scheduler]').click()")
+        wait('尚未开始对话')
+        assert not page.eval(f"{panel}.querySelector('button')")
+        page.eval("closeDrawer()")
+        _type(page, '开始跟踪')
+        _press(page, 'Enter', 13)
+        page.wait_for("view.session && !view.state?.busy && $('log').textContent.includes('已开始')")
+        sid = page.eval('view.session')
+        page.eval("freehandPanels.openPanel('scheduler')")
+        wait('创建定时任务')
+        click('创建定时任务')
+        assert page.eval(f'{fields}.skip.checked && {fields}.auto.checked && !{fields}.write.checked')
+        page.eval(f"{fields}.prompt.value = '生成日报';{fields}.skip.click()")
+        wait('等待空闲')
+        if sys.platform == 'darwin':
+            page.eval(f"{fields}.kind.value = 'event'; {fields}.kind.onchange()")
+            click('测试运行')
+            wait('条件未满足')
+            original = page.eval(f'{fields}.source.value')
+            page.eval(f"{fields}.source.value='import time; time.sleep(15)'")
+            click('测试运行')
+            wait('check.py · PID')
+            click('停止检测')
+            wait('检测已停止')
+            assert len(fake.requests) == 1
+            page.eval(f"{fields}.source.value={json.dumps(original)}")
+            click('让 AI 编写')
+            assert 'check.py' in page.eval("$('input').value") and len(fake.requests) == 1
+        click('保存并启用')
+        wait('忙碌时等待')
+        page.wait_for("document.querySelector('.current .wake-marker')?.title.includes('下次唤醒')")
+        page.eval("closeDrawer(); document.querySelector('.current .wake-marker').click()")
+        wait('忙碌时等待')
+        if sys.platform == 'darwin':
+            wait('scheduler/check.py')
+            assert 'TRIGGER' in page.eval("document.querySelector('.wake-code pre').textContent")
         click('编辑')
-        page.wait_for("$('dialog').querySelector('form') && !$('dialog').querySelector('.btn.ink').disabled")
-        page.eval("$('dialog').querySelector('form').elements.enabled.click()")
-        click('保存')
-        page.wait_for("$('dialog').textContent.includes('已启用')")
+        page.eval(f"{fields}.kind.value='delay';{fields}.kind.onchange();{fields}.skip.click()")
+        click('保存并启用')
+        wait('立即唤醒')
+        wait('忙碌时跳过')
+        click('立即唤醒')
+        wait('已安排下次唤醒')
+        wait('等待审核')
+        page.wait_for("$('log').textContent.includes('日报完成')")
+        assert len(fake.requests) == 2 and page.eval('view.session') == sid
+        assert 'after_minutes' in str(fake.requests[-1])
         click('暂停')
-        page.wait_for("document.querySelector('.schedule-item')?.textContent.includes('未启用')")
-        click('立即运行')
-        page.wait_for("$('dialog').textContent.includes('已完成')")
-        click('运行历史')
-        page.wait_for("$('dialog').textContent.includes('打开会话')")
-        click('打开会话')
-        page.wait_for("view.session && $('log').textContent.includes('日报完成')")
-        assert len(fake.requests) == 1
+        wait('已暂停')
+        page.eval('window.confirm = () => true')
+        click('删除')
+        wait('创建定时任务')
+        assert not page.exceptions
     finally:
         httpd.shutdown()
         httpd.server_close()

@@ -3365,6 +3365,7 @@ function sessionRow(s, meta) {
     popMenu(more, sessionMenu(s.id, s.title, s, more));
   });
   const name = el("span", "name", s.title || "(no title)");
+  window.freehandScheduler?.mark(name, s.id);
   if (s.pinned) {
     const pin = icon("pin");
     pin.setAttribute("aria-label", "pinned");

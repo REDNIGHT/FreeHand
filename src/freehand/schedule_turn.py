@@ -7,14 +7,13 @@ import os
 import re
 import threading
 import time
-import uuid
 from pathlib import Path
 
-from freehand import gitflow, hgshares, session, usercommands, vcs
+from freehand import schedule_probe, session, usercommands
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, ModelError, SessionBusy
 from freehand.schedule_files import DENIED, Files
-from freehand.schedule_store import require
+from freehand.schedule_store import TIMEOUT, require
 from freehand.snapshots import Snapshots
 
 
@@ -34,50 +33,65 @@ def check_instructions(cwd):
             require(path.is_file() and path.stat().st_nlink == 1, '指令和 Skill 必须是独立的普通文件')
 
 
-def skill_file(cwd, name):
-    if not name:
-        return None
-    entry = next((s for s in usercommands.available(cwd) if s['kind'] == 'skill' and s['name'] == name), None)
-    require(entry, 'Skill 不存在或已变更')
-    path = Path(entry['path'])
-    require(path.resolve() == path and path.parent.parent in session.skill_dirs(cwd), 'Skill 路径不可用')
-    return path
+def directory(sid):
+    require(isinstance(sid, str) and re.fullmatch('[a-zA-Z0-9_-]+', sid), '会话编号无效')
+    d = session.sessions_dir() / sid
+    require(d.resolve() == d and d.is_dir() and not (d / session.TRASHED_AT).exists(), '会话不存在')
+    return d
+
+
+def binding(sid):
+    d = directory(sid)
+    info = session.info(d)
+    require(info.get('id') == sid and info.get('interactive') and not info.get('archived') and info.get('cwd')
+            and session.project_path(info), '请打开一个未归档的项目对话')
+    project = Path(session.project_path(info))
+    root = Path(info['cwd'])
+    home = auth.home().resolve()
+    require(project.resolve() == project and root.resolve() == root and project.is_dir() and root.is_dir()
+            and not home.is_relative_to(root) and not project.is_relative_to(home), '项目目录无效')
+    if root != project:
+        require(info.get('worktree') and (not root.is_relative_to(home) or root.is_relative_to(home / 'worktrees')),
+                '无效的工作树')
+    require(session.trust(project) is True, '请先在会话中明确设置信任此项目')
+    config = json.loads((d / 'config.json').read_text(encoding='utf-8'))
+    require(config.get('workdir') == str(root) and config.get('project_instructions') is not False, '会话工作目录或信任已变更')
+    stat = root.stat()
+    return {'session': sid, 'project': str(root), 'owner': str(project), 'identity': [stat.st_dev, stat.st_ino]}
 
 
 def check_project(spec):
-    root = Path(spec['project'])
-    home = auth.home().resolve()
-    require(root.is_absolute() and root.is_dir() and root.resolve() == root and not home.is_relative_to(root)
-            and not root.is_relative_to(home), '请选择独立于 FreeHand 数据目录的有效项目')
-    require(session.trust(root) is True, '请先在会话中明确设置信任此项目')
-    check_instructions(root)
-    if spec['workspace'] == 'isolated':
-        require((vcs.hg_root(root) or session.git_root(root)) == root, '请选择 Git 或 Hg 仓库根目录')
-    if spec['session']:
-        sid = spec['session']
-        require(re.fullmatch('[a-zA-Z0-9_-]+', sid), '会话编号无效')
-        d = session.sessions_dir() / sid
-        info = session.info(d) if not d.is_symlink() else {}
-        require(d.resolve() == d and info.get('interactive') and info.get('cwd') == str(root)
-                and session.project_path(info) == str(root)
-                and not info.get('archived') and not (d / session.TRASHED_AT).exists(), '会话不属于指定项目或已归档')
-    skill_file(root, spec['skill'])
-    return root
+    current = binding(spec['session'])
+    require(all(spec.get(k) == v for k, v in current.items()), '项目或工作树已变更，请重新确认')
+    return Path(current['project'])
 
 
-def conversation(root, spec):
-    if spec['session']:
-        return session.sessions_dir() / spec['session']
-    overrides = {'model': spec['model']} if spec['model'] else None
-    info = None
-    cwd = root
-    if spec['workspace'] == 'isolated':
-        branch = 'schedule-' + uuid.uuid4().hex[:12]
-        if vcs.hg_root(root):
-            return hgshares.bind(root, {'vcs': 'hg', 'branch': branch}, overrides=overrides)
-        cwd = gitflow.new_worktree(root, branch, unattended=True)
-        info = {'project': root, 'branch': branch}
-    return session.create(cwd, interactive=True, worktree=info, web=True, overrides=overrides)
+def validate(sid, data):
+    require(data.get('confirm') is True, '请确认启用无人值守执行')
+    spec = binding(sid)
+    kind = data.get('kind')
+    require(kind in ('once', 'delay', 'event'), '触发方式无效')
+    prompt = data.get('prompt')
+    require(isinstance(prompt, str) and 0 < len(prompt.strip()) <= 12000, '请填写唤醒消息')
+    spec.update(kind=kind, prompt=prompt.strip(), skip=data.get('skip', True), auto=data.get('auto', False),
+                access=data.get('access', 'read'))
+    require(spec['access'] in ('read', 'write') and type(spec['auto']) is bool and type(spec['skip']) is bool,
+            '计划选项无效')
+    agreement = data.get('agreement', '')
+    require(isinstance(agreement, str) and len(agreement) <= 4000, '续行约定过长')
+    spec['agreement'] = agreement.strip() if spec['auto'] else ''
+    if kind == 'once':
+        at = data.get('at')
+        require(type(at) is int and 0 < at < 253402300800, '请选择指定时间')
+        spec['at'] = at
+    else:
+        seconds = data.get('interval')
+        require(type(seconds) is int and 60 <= seconds <= 366 * 86400, '间隔应在 60 秒到 366 天之间')
+        spec['interval'] = seconds
+    if kind == 'event':
+        spec['digest'] = schedule_probe.digest(data.get('source'))
+    check_instructions(Path(spec['project']))
+    return spec
 
 
 class ScheduledTurn(Agent):
@@ -87,7 +101,6 @@ class ScheduledTurn(Agent):
         self.charge = charge
         self.log_to_stderr = False
         self.held = False
-        self.retries = 0
         self.failure = ''
         self.sent = False
         self.stop_requests = False
@@ -104,16 +117,6 @@ class ScheduledTurn(Agent):
                 yield
             finally:
                 self.held = False
-
-    def load_config(self):
-        super().load_config()
-        if self.spec['model'] and self.cfg.get('model') != self.spec['model']:
-            model = self.spec['model']
-            if self.cfg.get('gateway'):
-                route = session.gateway_route(model, self.cfg['gateway'])
-                require(route.get('provider') == self.cfg['provider'], '继续会话时不能更改服务协议')
-                self.cfg.update(route)
-            self.cfg.update(session.model_changes(self.cfg, model), model=model)
 
     def tool_bash(self, args, k):
         started = time.monotonic()
@@ -145,63 +148,47 @@ class ScheduledTurn(Agent):
         super().observe(kind, **data)
 
     def _send_request(self, token, kind):
-        # Only a definitive rate rejection, before any writes, is replayable. Never retry the whole turn.
-        retry = False
-        while True:
-            self._check_cancel()
-            if self.stop_requests:
-                raise ModelError(403, 'No automatic replay of scheduled requests')
-            if not self.charge(retry):
-                self.failure = 'budget'
-                raise ModelError(403, 'Daily scheduler call budget reached')
-            self.sent = False
-            try:
-                return super()._send_once(token, kind)
-            except providers.HTTPStatusError as exc:
-                if (exc.status != 429 or self.files.changed or self._response_started
-                        or self.retries >= self.spec['retries']):
-                    self.stop_requests = True
-                    raise ModelError(exc.status, exc.body) from None
-                retry = True
-                self.retries += 1
-                self._sleep(max(2 ** self.retries, exc.retry_after or 0))
-            except (Cancelled, ModelError):
-                raise
-            except Exception:
-                self.stop_requests = True
-                self.failure = 'unknown'
-                raise ModelError(0, 'Scheduled request outcome unknown') from None
+        self._check_cancel()
+        if self.stop_requests:
+            raise ModelError(403, 'No automatic replay of scheduled requests')
+        if not self.charge():
+            self.failure = 'budget'
+            raise ModelError(403, 'Daily scheduler call budget reached')
+        self.sent = False
+        try:
+            return super()._send_once(token, kind)
+        except providers.HTTPStatusError as exc:
+            self.stop_requests = True
+            raise ModelError(exc.status, exc.body) from None
+        except (Cancelled, ModelError):
+            raise
+        except Exception:
+            self.stop_requests = True
+            self.failure = 'unknown'
+            raise ModelError(0, 'Scheduled request outcome unknown') from None
 
     def execute(self):
         with self._session_lock():
-            root = check_project(self.spec)
-            cwd = Path(session.info(self.h)['cwd'])
-            if self.spec['workspace'] == 'current':
-                require(cwd == root, '会话目录已改变')
-            else:
-                require(cwd.is_relative_to(auth.home().resolve() / 'worktrees') and cwd.resolve() == cwd,
-                        '隔离工作目录无效')
+            cwd = check_project(self.spec)
             check_instructions(cwd)
             resumed = self.start()
             require(self.cfg.get('workdir') == str(cwd) and self.cfg.get('project_instructions') is not False,
                     '会话目录或信任状态已改变')
-            skill = self.spec['skill']
-            self.files = Files(cwd, self.spec['access'] == 'write', skill_file(cwd, skill))
+            self.files = Files(cwd, self.spec['access'] == 'write')
             text = self.spec['prompt']
-            if skill:
-                text = usercommands.expand(cwd, f'/{skill} {text}')
-                require(text, 'Skill 已不可用')
+            if self.spec['agreement']:
+                text += '\n\n' + self.spec['agreement']
             context = session.turn_context(self, cwd, fresh=not resumed or not self.items)
             commit = Snapshots(self.h, cwd).checkpoint(text[:80]) if self.files.writable else None
             messages = self.h / 'messages.json'
             records = json.loads(messages.read_text(encoding='utf-8')) if messages.exists() else []
             records.append({'items': len(self.items), 'commit': commit, 'text': text[:4000], 'time': time.time()})
             session._atomic_write_json(messages, records)
-            status, _ = self.submit(context + text, clear_cancel=False)
-            return self.failure or ('success' if status in ('replied', 'done') else 'failed')
+            status, reply = self.submit(context + text, clear_cancel=False)
+            return self.failure or ('success' if status in ('replied', 'done') else 'failed'), reply
 
 
-def run(store, rid, spec):
+def run(store, rid, spec, kind):
     agent = None
     expired = threading.Event()
 
@@ -217,30 +204,38 @@ def run(store, rid, spec):
         finally:
             os._exit(1)
 
-    soft = threading.Timer(spec['timeout'], timeout)
-    hard = threading.Timer(spec['timeout'] + 5, force_stop)
+    soft = threading.Timer(TIMEOUT, timeout)
+    hard = threading.Timer(TIMEOUT + 5, force_stop)
     soft.daemon = hard.daemon = True
     soft.start()
     hard.start()
-    status = 'failed'
+    status, reply = 'failed', ''
     try:
         root = check_project(spec)
-        d = conversation(root, spec)
-        with store.transaction() as db:
-            db.execute('UPDATE runs SET session=? WHERE id=?', (d.name, rid))
-        agent = ScheduledTurn(d, spec, lambda retry: store.charge(rid, retry))
-        if not expired.is_set():
-            status = agent.execute()
+        d = directory(spec['session'])
+        if kind == 'event':
+            try:
+                source = schedule_probe.approved(d, spec['digest'])
+                status = schedule_probe.probe(root, source, lambda pid: store.checking(rid, pid),
+                                              lambda: store.stopped(rid))
+            except (ValueError, OSError):
+                status = 'check_error'
+            finally:
+                store.checking(rid, None)
+            if status != 'triggered':
+                store.finish(rid, status)
+                return
+        if store.stopped(rid):
+            status = 'stopped'
+        elif not expired.is_set():
+            agent = ScheduledTurn(d, spec, lambda: store.charge(rid))
+            status, reply = agent.execute()
     except SessionBusy:
         status = 'busy'
-        if spec['busy'] == 'wait' and not expired.is_set():
-            with store.transaction() as db:
-                db.execute("UPDATE runs SET status='queued',started=NULL WHERE id=?", (rid,))
-            return
     except Exception:
         # Provider exceptions can contain private request data. Details belong only to the session.
         status = 'failed'
     finally:
         soft.cancel()
         hard.cancel()
-    store.finish(rid, 'timeout' if expired.is_set() else status)
+    store.finish(rid, 'timeout' if expired.is_set() else status, reply)

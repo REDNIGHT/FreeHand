@@ -10,7 +10,7 @@ import threading
 import time
 from pathlib import Path
 
-from freehand import session, workbench
+from freehand import schedule_probe, session, workbench
 from freehand.runtime import auth, pylaunch
 from freehand.schedule_store import Store, overlaps, require
 from freehand.schedule_wake import Wake, command
@@ -36,6 +36,8 @@ class Scheduler:
         self.stop = threading.Event()
         self.changed = threading.Event()
         self.children = {}
+        self.testing = {}
+        self.test_lock = threading.Lock()
         self.waiting = False
         self.thread = None
         self.error = ''
@@ -85,12 +87,10 @@ class Scheduler:
         if not self.store.path.is_file():
             self.waiting = False
             return
+        # A worker losing the session lock may have requeued its claim. Recover only expired starts and lost leases.
         for rid, child in list(self.children.items()):
             if child.poll() is not None:
                 del self.children[rid]
-                with self.store.transaction() as db:
-                    db.execute("""UPDATE runs SET finished=?,status='interrupted'
-                                  WHERE id=? AND status='start'""", (int(self.store.clock()), rid))
         for rid in self.store.dispatch(self.alive, self.busy):
             env = pylaunch.child_env()
             env['FREEHAND_HOME'] = str(self.store.home)
@@ -105,28 +105,57 @@ class Scheduler:
                 self.store.finish(rid, 'failed')
         self.waiting = self.store.waiting
 
+    def test(self, sid, root, source):
+        test = {'pid': None, 'started': time.time(), 'stop': threading.Event()}
+        with self.test_lock:
+            require(sid not in self.testing and len(self.testing) < 2, '检测程序正在运行')
+            self.testing[sid] = test
+        try:
+            return schedule_probe.probe(root, source, lambda pid: test.update(pid=pid), test['stop'].is_set)
+        finally:
+            with self.test_lock:
+                del self.testing[sid]
+
     def api(self, action, data):
-        from freehand.schedule_turn import check_instructions, check_project
+        from freehand.schedule_turn import binding, check_project, directory, validate
         if action == 'notices':
-            return {'notices': self.store.notices()}
-        if action == 'history':
-            return {'runs': self.store.history(str(data.get('id')), int(data.get('before') or 0))}
-        if action == 'options':
-            root = self.hub.folder(data.get('project'))
-            require(session.trust(root) is True, '请先在会话中明确设置信任此项目')
-            check_instructions(root)
-            sessions = [{'id': s['id'], 'title': s.get('title') or s['id']} for s in session.all_sessions()
-                        if s.get('interactive') and not s.get('archived') and s.get('cwd') == str(root)
-                        and session.project_path(s) == str(root)]
-            return {'skills': [s['name'] for s in self.hub.commands(root, None) if s['kind'] == 'skill'],
-                    'sessions': sessions}
+            return {'notices': self.store.notices(), 'markers': self.store.markers()}
+        sid, token = data.get('session'), data.get('revision')
+        d = directory(sid)
         if action == 'wake':
             require(data.get('confirm') is True, '请确认修改登录启动项')
             self.wake.change(data.get('mode'))
-        elif action != 'list':
-            self.store.change(action, data, check_project)
+        elif action == 'test':
+            require(data.get('confirm') is True, '请确认测试脚本')
+            return {'result': self.test(sid, Path(binding(sid)['project']), data.get('source'))}
+        elif action in ('testing', 'stop_test'):
+            with self.test_lock:
+                test = self.testing.get(sid)
+                if test and action == 'stop_test':
+                    test['stop'].set()
+                return {'pid': test['pid'], 'started': test['started']} if test else {}
+        elif action == 'save':
+            spec = validate(sid, data)
+            write = None
+            if spec['kind'] == 'event':
+                write = lambda: schedule_probe.save(d, data['source'])
+            self.store.change(sid, action, token, spec, write)
             self.changed.set()
-        return {'jobs': self.store.jobs(), 'wake': self.wake.state(), 'error': self.error}
+        elif action != 'get':
+            require(action in ('pause', 'stop', 'run', 'delete') and token, '请选择当前会话的计划')
+            if action == 'run':
+                plan = self.store.get(sid)
+                require(plan and plan['revision'] == token, '计划已变更，请刷新')
+                check_project(plan['spec'])
+            self.store.change(sid, action, token)
+            self.changed.set()
+        plan = self.store.get(sid)
+        if plan and plan['spec']['kind'] == 'event':
+            try:
+                plan['source'] = schedule_probe.approved(d, plan['spec']['digest'])
+            except (ValueError, OSError):
+                plan['changed'] = True
+        return {'plan': plan, 'wake': self.wake.state(), 'error': self.error}
 
 
 def main(action):
@@ -141,12 +170,12 @@ def main(action):
         return 0
     rid = int(action)
     with store.transaction() as db:
-        row = db.execute("SELECT job FROM runs WHERE id=? AND status='start'", (rid,)).fetchone()
+        row = db.execute("SELECT sid FROM attempts WHERE id=? AND status='start'", (rid,)).fetchone()
     if row:
-        with lease(store.home, row['job']) as acquired:
+        with lease(store.home, row['sid']) as acquired:
             if acquired and (entry := store.begin(rid)):
                 from freehand.schedule_turn import run
-                run(store, rid, entry[1])
+                run(store, rid, *entry)
     return 0
 
 

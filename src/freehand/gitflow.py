@@ -234,7 +234,7 @@ def branch_name(raw: Any) -> str:
     return name
 
 
-def new_worktree(project: Path, branch: str, base: str = "", *, unattended: bool = False) -> Path:
+def new_worktree(project: Path, branch: str, base: str = "") -> Path:
     """A worktree of *project*'s repository on a new *branch* (from *base*, else from what is checked out), in
     ~/.freehand/worktrees/<repository>/: its own files and index, the same history."""
     root = git_root(project)
@@ -248,9 +248,7 @@ def new_worktree(project: Path, branch: str, base: str = "", *, unattended: bool
     parent = auth.home() / "worktrees" / (re.sub(r"[^A-Za-z0-9_.-]", "-", root.name) or "repository")
     parent.mkdir(parents=True, exist_ok=True)
     target = parent / (re.sub(r"[^A-Za-z0-9_.-]", "-", branch)[:60] + "-" + format(time.time_ns() % 16**6, "06x"))
-    # Unattended checkout must not invoke a repository's post-checkout hook or content filters.
-    checkout = read_git if unattended else git
-    checkout(root, "worktree", "add", "-b", branch, str(target), *([base] if base else []), timeout=120)
+    git(root, "worktree", "add", "-b", branch, str(target), *([base] if base else []), timeout=120)
     return target.resolve()
 
 

@@ -1,272 +1,324 @@
-// One UI for Web and desktop. All times and revision checks are authoritative on the server.
+// A wake belongs to one existing conversation. Never retarget a pending edit after a session switch.
+"use strict";
 (() => {
   const tr = (en, zh) => document.documentElement.lang.startsWith("zh") ? zh : en;
   const request = (action, data = {}) => api(`/api/scheduler/${action}`, data);
   const status = (s) => ({
-    queued: tr("Waiting", "等待中"), start: tr("Starting", "启动中"), running: tr("Running", "运行中"),
-    success: tr("Completed", "已完成"), failed: tr("Failed", "失败"), timeout: tr("Timed out", "超时"),
-    unknown: tr("Outcome unknown", "结果不明"), interrupted: tr("Interrupted", "已中断"),
-    budget: tr("Daily budget reached", "达到每日预算"), denied: tr("Access denied", "权限受限"),
-    skip: tr("Skipped", "已跳过"), busy: tr("Busy · skipped", "忙碌跳过"),
+    queued: tr("Waiting for an idle conversation", "等待对话空闲"), start: tr("Starting", "启动中"),
+    running: tr("Running", "运行中"), success: tr("Completed", "已完成"), failed: tr("Failed", "失败"),
+    timeout: tr("Timed out", "超时"), unknown: tr("Outcome unknown", "结果不明"),
+    interrupted: tr("Interrupted", "已中断"), budget: tr("Daily budget reached", "达到每日预算"),
+    denied: tr("Access denied", "权限受限"), skip: tr("Skipped", "已跳过"), busy: tr("Busy · skipped", "对话忙碌，已跳过"),
+    waiting: tr("Condition not met", "条件未满足"), triggered: tr("Condition met", "条件已满足"),
+    check_error: tr("Check failed · verify code and permissions", "检测失败，请检查代码和权限"),
+    check_timeout: tr("Check timed out", "检测超时"), stopped: tr("Check stopped", "检测已停止"),
+    wake: tr("Next wake scheduled", "已安排下次唤醒"), wait_event: tr("Event rearmed", "继续等待事件"),
+    pause: tr("Needs input", "等待用户决定"), complete: tr("Goal reached", "目标已完成"),
+    invalid: tr("Missing or invalid decision", "未给出有效唤醒决定"),
   })[s] || "—";
-  function date(stamp, zone) {
-    if (!stamp) return "—";
-    const instant = new Date(stamp * 1000);
-    try {
-      return instant.toLocaleString(document.documentElement.lang, {
-        dateStyle: "medium", timeStyle: "short", timeZone: zone,
-      });
-    } catch { return instant.toISOString(); } // Browser and host timezone databases can differ.
-  }
-  const kindNames = () => ({ once: tr("Once", "单次"), minutes: tr("Minutes", "每隔分钟"),
-    hours: tr("Hours", "每隔小时"), daily: tr("Daily", "每日"), weekly: tr("Weekly", "每周"),
-    monthly: tr("Monthly", "每月"), cron: tr("Custom Cron", "自定义 Cron") });
-  const button = (text, fn, style = "") => {
-    const b = el("button", `btn ${style}`, text);
-    b.type = "button";
-    b.onclick = fn;
-    return b;
+  const date = (stamp) => stamp ? new Date(stamp * 1000).toLocaleString(document.documentElement.lang) : "—";
+  const heading = (value) => el("strong", "", value);
+  const hint = (value) => el("div", "wake-hint", value);
+  const button = (label, fn, style = "") => {
+    const node = el("button", `btn ${style}`, label);
+    node.type = "button";
+    node.onclick = guard(async () => {
+      node.disabled = true;
+      try { await fn(); } finally { node.disabled = false; }
+    });
+    return node;
   };
-  const target = (job) => ({ id: job.id, revision: job.revision });
-  const nav = $("scheduler");
-  ICONS.schedule = "M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18M12 7v5l3 2";
-  nav.prepend(icon("schedule"));
-  nav.onclick = () => openDialog((box, done) => {
-    const header = el("div", "schedule-bar"), title = el("h2"), actions = el("div", "schedule-actions");
-    const error = el("p", "schedule-error"), content = el("div", "schedule-content");
-    const close = button(tr("Close", "关闭"), () => done());
-    error.setAttribute("role", "alert");
-    header.append(title, actions, close);
-    box.append(header, error, content);
-    let generation = 0, listing = false, previous;
-    function page(name) {
-      generation++;
-      listing = false;
-      title.textContent = name;
-      box.setAttribute("aria-label", name);
-      actions.replaceChildren();
-      content.replaceChildren();
-      content.scrollTop = 0;
-      error.textContent = "";
-    }
-    async function list(action = "list", data = {}, refresh = false) {
-      if (!refresh) listing = false;
-      const seq = ++generation;
-      try {
-        const state = await request(action, data);
-        if (generation !== seq || !box.contains(content)) return;
-        const snapshot = JSON.stringify(state);
-        if (refresh && previous === snapshot) return;
-        const top = refresh ? content.scrollTop : 0;
-        previous = snapshot;
-        page(tr("Scheduled tasks", "定时任务"));
-        listing = true;
-        error.textContent = state.error;
-        actions.append(button(tr("New task", "新建任务"), () => edit(), "ink"));
-        if (!state.jobs.length) content.append(el("p", "schedule-empty",
-          tr("No tasks yet. Start with a daily project report.", "还没有定时任务。试试每天生成一份项目日报。")));
-        for (const job of state.jobs) {
-          const s = job.spec, row = el("section", "schedule-item"), bar = el("div", "schedule-bar");
-          const active = job.active;
-          bar.append(el("strong", "raw", s.name), el("span", job.due ? "scheduled" : "",
-            job.due ? tr("Enabled", "已启用") : tr("Off", "未启用")));
-          row.append(bar, el("p", "raw", [s.project, kindNames()[s.kind], s.zone,
-            s.access === "read" ? tr("Read only", "只读") : tr("Can edit", "可修改")].join(" · ")),
-            el("p", "", `${tr("Next", "下次")}  ${date(job.due, s.zone)}  ·  ${tr("Last", "上次")}  `
-              + `${status(job.last?.status)}  ·  ${tr("Calls today", "今日调用")} ${job.used}/${s.budget}`));
-          const choices = el("div", "schedule-actions");
-          const change = (action) => list(action, target(job));
-          const run = button(tr("Run now", "立即运行"), () => change("run"));
-          const toggle = button(job.due ? tr("Pause", "暂停") : tr("Enable", "启用"), () => {
-            if (job.due) change("pause");
-            else if (confirm(tr("Allow this task to run unattended?", "允许此任务按设置无人值守运行？"))) change("enable");
-          });
-          const modify = button(tr("Edit", "编辑"), () => edit(job));
-          const remove = button(tr("Delete", "删除"), () => {
-            if (confirm(tr("Delete task and history? Sessions will be kept.", "删除任务及记录？相关会话将保留。"))) {
-              change("delete");
-            }
-          }, "danger");
-          modify.disabled = remove.disabled = run.disabled = !!active;
-          choices.append(run, toggle, modify, button(tr("History", "运行历史"), () => history(job)), remove);
-          row.append(choices);
-          content.append(row);
-        }
-        const foot = el("section", "schedule-foot");
-        foot.append(el("p", "", tr("Without a login agent, schedules run only while the local service is running.",
-          "未启用后台唤起时，仅在本地服务运行期间调度。暂停不会打断已经开始的执行。")));
-        if (state.wake) {
-          const wake = (mode) => {
-            if (confirm(tr("Change this Freehand home's macOS login agent?",
-              "确认更改当前 FreeHand 数据目录的 macOS 用户级登录启动项？"))) list("wake", { mode, confirm: true });
-          };
-          foot.append(el("p", "", tr("macOS · Check every minute while logged in and awake, even with the app closed.",
-            "macOS · 用户登录且系统可运行时每分钟检查一次，关闭 App 后仍可执行，不会唤醒睡眠中的电脑。")));
-          const controls = el("div", "schedule-actions");
-          controls.append(state.wake === "enabled"
-            ? button(tr("Disable background wake", "停用后台唤起"), () => wake("disable"))
-            : button(tr("Enable background wake", "启用后台唤起"), () => wake("enable")));
-          if (state.wake !== "absent") controls.append(button(tr("Uninstall login agent", "卸载启动项"),
-            () => wake("remove"), "danger"));
-          foot.append(controls);
-        }
-        content.append(foot);
-        content.scrollTop = top;
-      } catch (e) {
-        error.textContent = e.message;
-        if (action !== "save") listing = true;
-      }
-    }
-    function history(job) {
-      page(`${job.spec.name} · ${tr("History", "运行历史")}`);
-      actions.append(button(tr("Back", "返回"), () => list()));
-      const seq = generation;
-      async function load(before) {
-        try {
-          const { runs } = await request("history", { id: job.id, before });
-          if (generation !== seq) return;
-          if (!runs.length) content.append(el("p", "", tr("No more runs", "没有更多记录")));
-          for (const run of runs) {
-            const item = el("section", "schedule-item");
-            item.append(el("strong", "", `${date(run.queued, job.spec.zone)} · ${status(run.status)}`),
-              el("p", "", `${run.slot ? date(run.slot, job.spec.zone) : tr("Manual", "手动")}  ·  `
-                + `${tr("Calls", "调用")} ${run.calls}  ·  ${tr("Retries", "重试")} ${run.retries}`));
-            if (run.session) item.append(button(tr("Open session", "打开会话"), () => {
-              done(); guard(openSession)(run.session);
-            }));
-            content.append(item);
-          }
-          if (runs.length === 50) content.append(button(tr("Older", "更早记录"), (event) => {
-            event.currentTarget.remove(); load(runs.at(-1).id);
-          }));
-        } catch (e) { error.textContent = e.message; }
-      }
-      load(0);
-    }
-    function edit(job) {
-      page(job ? tr("Edit task", "编辑任务") : tr("New task", "新建任务"));
-      const form = el("form", "schedule-grid"), s = job?.spec || {}, fields = {};
-      const help = (en, zh) => form.append(el("p", "schedule-full", tr(en, zh)));
-      function field(name, label, type, value = "", full = false) {
-        const wrap = el("label", full ? "schedule-full" : "", label);
-        const f = el(typeof type === "object" ? "select" : type === "textarea" ? "textarea" : "input");
-        f.name = name;
-        if (f.tagName === "SELECT") {
-          for (const [key, text] of Object.entries(type)) f.add(new Option(text, key));
-        } else if (f.tagName === "INPUT") f.type = type;
-        if (type === "checkbox") f.checked = value;
-        else f.value = s[name] ?? value;
-        wrap.append(f);
-        form.append(wrap);
-        fields[name] = f;
-        return f;
-      }
-      field("name", tr("Name", "名称"), "text").required = true;
-      const projects = (view.overview?.projects || []).filter((p) => !p.missing).map((p) => p.path);
-      const paths = [...new Set([s.project, view.cwd, ...projects].filter(Boolean))];
-      const project = field("project", tr("Trusted project", "可信项目"),
-        Object.fromEntries(paths.map((p) => [p, p])), paths[0]);
-      project.required = true;
-      const session = field("session", tr("Conversation", "对话"), {});
-      field("model", tr("Model · blank for default", "模型 · 留空沿用默认"), "text");
-      const skill = field("skill", "Skill", {});
-      field("access", tr("File access", "文件权限"), { read: tr("Read only", "只读"), write: tr("Can edit", "可修改") }, "read");
-      const prompt = field("prompt", tr("Prompt or Skill arguments", "提示词或 Skill 参数"), "textarea", "", true);
-      prompt.rows = 3;
-      const workspace = field("workspace", tr("Workspace", "工作目录"), {
-        current: tr("Project folder", "当前项目目录"), isolated: tr("New Git Worktree / Hg Share", "新建 Git 工作树 / Hg Share"),
-      }, "current");
-      field("busy", tr("When busy", "会话或目录忙时"), {
-        skip: tr("Skip", "跳过"), wait: tr("Wait up to 10 min", "最多等待 10 分钟") }, "skip");
-      help("File commands only: pwd, ls, cat, head, tail, wc -l, grep. Edit: echo and cat redirection. No shell.",
-        "仅支持 pwd、ls、cat、head、tail、wc -l、grep。可修改模式支持 echo 和 cat 重定向，覆盖前需先读取。禁止运行脚本、推送、合并和发布。");
-      const kind = field("kind", tr("Schedule", "频率"), kindNames(), "daily");
-      field("zone", tr("Time zone · IANA", "时区 · IANA"), "text",
-        Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
-      field("time", tr("Local time", "当地时间"), "time", "09:00");
-      field("once", tr("Date and time", "日期和时间"), "datetime-local", s.kind === "once" ? s.time : "");
-      field("every", tr("Interval", "间隔"), "number", 1);
-      field("day", tr("Day · Mon=1, Sun=7", "日期 · 每周一至日为 1–7"), "number", 1);
-      field("cron", tr("Cron · min hour day month weekday", "Cron · 分 时 日 月 周"), "text", "0 9 * * 1-5");
-      field("missed", tr("Missed by over 90s", "错过超过 90 秒"), { skip: tr("Skip", "跳过"),
-        latest: tr("Latest within 24 hours", "仅补最近 24 小时内最后一次") }, "skip");
-      help("DST gaps and missing days are skipped; repeated times run once. Intervals use elapsed time.",
-        "夏令时跳过的分钟及不存在的日期不执行，重复时刻只执行第一次。间隔按实际经过时间计算，从启用或保存时起算。");
-      field("timeout", tr("Timeout · seconds", "超时 · 秒"), "number", 600);
-      field("budget", tr("Daily calls · UTC", "每日模型调用上限 · UTC"), "number", 30);
-      field("retries", tr("Rate limit retries · 0–3", "限流重试 · 0–3 次"), "number", 0);
-      help("Up to two tasks at once. Retry only before any write on an explicit HTTP 429 rejection.",
-        "最多并发 2 个任务，同一目录串行。仅写入前明确被限流（429）时可重试，结果不明不重试。完成和失败使用现有通知设置。");
-      const enabled = field("enabled", tr("Allow unattended runs", "允许按此配置无人值守执行"), "checkbox", false, true);
-      const save = button(tr("Save", "保存"), () => form.requestSubmit(), "ink");
-      actions.append(button(tr("Cancel", "取消"), () => list()), save);
-      function visibility() {
-        const show = (key, on) => { fields[key].parentNode.hidden = !on; fields[key].disabled = !on; };
-        show("once", kind.value === "once");
-        show("time", ["daily", "weekly", "monthly"].includes(kind.value));
-        show("day", ["weekly", "monthly"].includes(kind.value));
-        show("every", ["minutes", "hours"].includes(kind.value));
-        show("cron", kind.value === "cron");
-        if (session.value) workspace.value = "current";
-        workspace.disabled = !!session.value;
-      }
-      kind.onchange = session.onchange = visibility;
-      async function options() {
-        const selected = project.value;
-        save.disabled = true;
-        error.textContent = "";
-        try {
-          if (!selected) throw Error(tr("Add a trusted project first", "请先添加可信项目"));
-          const data = await request("options", { project: selected });
-          if (project.value !== selected || !content.contains(form)) return;
-          session.replaceChildren(new Option(tr("New each run", "每次新建会话"), ""));
-          skill.replaceChildren(new Option(tr("Prompt only", "仅提示词"), ""));
-          for (const row of data.sessions) session.add(new Option(row.title, row.id));
-          for (const name of data.skills) skill.add(new Option(name, name));
-          if (s.project === selected) {
-            for (const f of [session, skill]) {
-              f.value = s[f.name];
-              if (f.selectedIndex < 0) f.add(new Option(`${s[f.name]} · ?`, s[f.name], false, true));
-            }
-          }
-          save.disabled = false;
-          visibility();
-        } catch (e) { if (content.contains(form)) error.textContent = e.message; }
-      }
-      project.onchange = options;
-      form.onsubmit = async (event) => {
-        event.preventDefault();
-        if (save.disabled) return;
-        const spec = {};
-        for (const [name, f] of Object.entries(fields)) {
-          if (f.disabled || name === "enabled") continue;
-          spec[name === "once" ? "time" : name] = f.type === "number" ? f.valueAsNumber : f.value;
-        }
-        save.disabled = true;
-        await list("save", { ...(job ? target(job) : {}), spec, enabled: enabled.checked });
-        save.disabled = false;
-      };
-      content.append(form);
-      visibility(); options(); fields.name.focus();
-    }
-    list();
-    const refresh = setInterval(() => {
-      if (!box.open || !box.contains(content)) clearInterval(refresh);
-      else if (listing) list("list", {}, true);
-    }, 4000);
-  }, "wide schedule-dialog");
+  const row = (...nodes) => {
+    const box = el("div", "wake-row");
+    box.append(...nodes);
+    return box;
+  };
+  const example = 'from pathlib import Path\n\nif Path("done.txt").exists():\n    print("TRIGGER")\n';
+  const policy = () => tr("Only project file metadata. No file contents, network, writes or subprocesses. 10s limit.",
+    "只允许检查工作目录内文件是否存在、大小和时间等元数据。不可读取内容、联网、写入或启动子进程。限时 10 秒。");
+  // This is part of the visible, editable wake message, not a harness instruction or a new model tool.
+  function agreement(event) {
+    return tr("At the end, give one scheduling decision with a short reason. Example:",
+      "请在最终回复末尾给出一个调度决定，附简短原因。格式示例：")
+      + '\n<schedule>{"action":"wake","after_minutes":30,"reason":"' + tr("Check again", "稍后复查")
+      + '"}</schedule>\n' + tr("wake: after_minutes ≥ 5 or at (ISO with timezone), up to 366 days.",
+        "wake：after_minutes 至少 5 分钟，或用 at 指定带时区的 ISO 时间，最远 366 天。")
+      + tr(" Otherwise use complete (done), pause (ask me)", "也可用 complete（结束）、pause（等我决定）")
+      + (event ? tr(", wait_event (same check)", "、wait_event（继续检测同一事件）") : "")
+      + tr(" with only action and reason.", "，这些决定只包含 action 和 reason。");
+  }
 
+  let markers = {};
+  function mark(name, sid) {
+    if (!markers[sid]) return;
+    const clock = el("button", "wake-marker", "◷");
+    clock.title = tr("Next wake: ", "下次唤醒：") + date(markers[sid]);
+    clock.type = "button";
+    clock.setAttribute("aria-label", clock.title);
+    clock.onclick = guard(async (e) => {
+      e.stopPropagation();
+      if (view.session !== sid) await openSession(sid);
+      if (view.session === sid) window.freehandPanels.openPanel("scheduler");
+    });
+    name.prepend(clock);
+  }
   async function notices() {
     try {
       const result = await request("notices");
-      for (const item of result.notices) {
-        const message = `${item.name} · ${status(item.status)}`;
-        if (document.hidden || !document.hasFocus()) {
-          ended(item.session, item.name, status(item.status), item.status === "success");
-        } else toast(message, item.session ? [tr("Open", "打开"), () => guard(openSession)(item.session)] : null,
-          item.status === "success" ? "done" : null);
+      if (JSON.stringify(markers) !== JSON.stringify(result.markers)) {
+        markers = result.markers;
+        if (view.overview) drawSessions();
       }
-    } catch { /* the next heartbeat retries after reconnect */ }
+      for (const item of result.notices) {
+        const title = tr("Scheduled tasks", "定时任务");
+        const ok = ["success", "complete", "wake", "wait_event"].includes(item.status);
+        if (document.hidden || !document.hasFocus()) ended(item.sid, title, status(item.status), ok);
+        else toast(`${title} · ${status(item.status)}`, [tr("Open", "打开"), () => guard(openSession)(item.sid)],
+          ok ? "done" : null);
+      }
+    } catch { /* Retry with the next heartbeat. */ }
   }
+
+  async function open(body, sid) {
+    body.classList.add("wake-panel");
+    if (!sid) {
+      body.replaceChildren(heading(tr("No conversation yet", "尚未开始对话")),
+        hint(tr("Start a conversation to schedule a wake.", "开始对话后，可以为当前对话设置自动唤醒计划。")));
+      return;
+    }
+    const active = () => body.isConnected && view.session === sid && view.drawer === "workbench";
+    const error = el("div", "wake-error");
+    error.setAttribute("role", "alert");
+    let plan, editing = false, previous, seq = 0, testing = false, pending = 0;
+    async function load(action = "get", data = {}) {
+      const token = ++seq;
+      pending++;
+      try {
+        const state = await request(action, { session: sid, revision: plan?.revision, ...data });
+        if (!active() || token !== seq) return;
+        const snapshot = JSON.stringify(state);
+        if (!editing && previous === snapshot && action === "get" && !error.textContent) return;
+        previous = snapshot;
+        editing = false;
+        error.textContent = state.error;
+        plan = state.plan;
+        const wasOpen = body.querySelector("details.wake-code")?.open;
+        const wakeOpen = body.querySelector("details.wake-section")?.open;
+        body.replaceChildren(error);
+        if (plan) show(wasOpen);
+        else body.append(heading(tr("No wake scheduled", "当前对话暂无任务")),
+          hint(tr("Continue this conversation at a time or on a file event.", "在指定时间或文件事件发生后，继续当前对话。")),
+          row(button(tr("Create schedule", "创建定时任务"), edit, "ink")));
+        background(state.wake, wakeOpen);
+        if (action !== "get") notices();
+      } catch (e) {
+        if (active() && token === seq) {
+          error.textContent = e.message;
+          if (!body.contains(error)) body.replaceChildren(error);
+        }
+      } finally { pending--; }
+    }
+    function background(mode, expanded) {
+      if (!mode) return;
+      const section = el("details", "wake-section");
+      section.open = !!expanded;
+      const enabled = mode === "enabled";
+      const change = (mode) => {
+        if (confirm(tr("Change the macOS login agent for this Freehand home?",
+          "确认更改当前 FreeHand 数据目录的 macOS 登录启动项？"))) return load("wake", { mode, confirm: true });
+      };
+      const buttons = row(enabled ? button(tr("Disable", "停用"), () => change("disable"))
+        : button(tr("Enable background wake", "启用后台唤起"), () => change("enable")));
+      if (mode !== "absent") buttons.append(button(tr("Uninstall", "卸载"), () => change("remove")));
+      section.append(el("summary", "", enabled ? tr("macOS background wake · On", "macOS 后台唤起 · 已开启")
+        : tr("macOS background wake · Off", "macOS 后台唤起 · 未开启")),
+      hint(tr("For all conversations. Checks every minute while logged in and awake, even with the app closed.",
+        "对全部会话生效。开启后，登录且电脑未睡眠时每分钟检查，关闭 App 仍有效；否则依赖本地服务。")), buttons);
+      body.append(section);
+    }
+    function show(wasOpen) {
+      const s = plan.spec, latest = plan.runs[0], running = latest && !latest.finished;
+      const event = plan.trigger === "event";
+      const label = plan.state === "paused" ? tr("Paused", "已暂停") : running ? status(latest.status)
+        : plan.due ? event ? tr("Waiting for event", "等待事件触发") : tr("Waiting", "等待唤醒") : tr("Completed", "已完成");
+      const card = el("section", "wake-card");
+      card.append(heading(label));
+      if (plan.due) card.append(hint(event ? tr("Next check", "下次检测") : tr("Next wake", "下次唤醒")),
+        el("div", "wake-date", date(plan.due)));
+      if (plan.reason) card.append(el("div", "raw", tr("AI decision: ", "AI 判断：") + plan.reason));
+      card.append(hint(tr("Wake message", "唤醒消息")), el("div", "raw", s.prompt));
+      body.append(card);
+      if (s.kind === "event") {
+        const code = el("details", "wake-code");
+        code.open = !!wasOpen;
+        code.append(el("summary", "", tr("View code", "查看代码")), el("pre", "raw", plan.source || "—"));
+        const check = el("section", "wake-section");
+        const pid = latest?.pid;
+        const last = plan.runs.find((r) => r.kind === "event" && r.started && r.status !== "busy");
+        const live = el("span", "wake-live", pid ? `PID ${pid}` : event && plan.due
+          ? tr("Waiting for next check", "等待下次检测") : tr("Idle", "未在检测"));
+        if (pid) live.dataset.since = latest.checking;
+        check.append(row(heading("scheduler/check.py"), live),
+          hint(`${s.interval} s · ${tr("Checks", "检测次数")} ${plan.checks} · `
+            + `${tr("Last", "上次")} ${date(last?.started)}`));
+        if (plan.changed) check.append(el("div", "wake-error", tr("Script missing or changed. Reapprove to use it.",
+          "脚本已改变或丢失，请编辑并重新授权。")));
+        else check.append(code);
+        if (pid) check.append(button(tr("Stop check", "停止检测"), () => load("stop")));
+        else if (plan.source && !running) check.append(testTools(() => plan.source));
+        body.append(check);
+      }
+      body.append(hint([s.skip ? tr("Skip if busy", "忙碌时跳过") : tr("Wait if busy", "忙碌时等待"),
+        s.auto ? tr("AI scheduling", "AI 自主续行") : tr("One wake", "唤醒一次"),
+        s.access === "write" ? tr("File edits", "可修改文件") : tr("Read only", "只读"),
+        `${tr("Calls today", "今日调用")} ${plan.used}/${plan.budget}`].join(" · ")));
+      const actions = row();
+      if (!running) actions.append(button(tr("Wake now", "立即唤醒"), () => load("run"), "ink"));
+      if (plan.due || (running && plan.state !== "paused")) {
+        actions.append(button(tr("Pause", "暂停"), () => load("pause")));
+      }
+      if (!running) actions.append(button(tr("Edit", "编辑"), edit),
+        button(tr("Delete", "删除"), () => {
+          if (confirm(tr("Delete this plan and history? The conversation stays.", "删除计划和检测记录？当前对话保留。"))) {
+            return load("delete");
+          }
+        }, "danger"));
+      body.append(actions);
+      if (running) body.append(hint(tr("Pausing doesn't interrupt a turn already underway.", "暂停不会打断已开始的模型执行。")));
+      if (latest) {
+        const history = el("section", "wake-section");
+        history.append(heading(tr("Recent activity", "最近记录")));
+        for (const run of plan.runs) history.append(row(hint(date(run.queued)), el("span", "", status(run.status))));
+        body.append(history);
+      }
+    }
+    function testTools(source) {
+      const result = hint(""), stop = button(tr("Stop check", "停止检测"), () => request("stop_test", { session: sid }));
+      stop.hidden = true;
+      const test = button(tr("Test run", "测试运行"), async () => {
+        testing = true;
+        stop.hidden = false;
+        result.textContent = tr("Testing…", "测试中…");
+        const timer = setInterval(async () => {
+          const data = await request("testing", { session: sid }).catch(() => ({}));
+          if (data.pid && testing) result.textContent = `check.py · PID ${data.pid} · `
+            + `${Math.max(0, Math.floor(Date.now() / 1000 - data.started))} s`;
+        }, 500);
+        try {
+          const data = await request("test", { session: sid, source: source(), confirm: true });
+          result.textContent = status(data.result);
+        } catch (e) { result.textContent = e.message; }
+        finally { clearInterval(timer); stop.hidden = true; testing = false; }
+      });
+      return row(test, stop, result);
+    }
+    function edit() {
+      seq++;
+      editing = true;
+      const s = plan?.spec || {}, form = el("form", "wake-form");
+      const field = (name, label, type, value) => {
+        const box = el("label"), f = el(["textarea", "select"].includes(type) ? type : "input");
+        f.name = name;
+        if (f.tagName === "INPUT") f.type = type;
+        if (type === "checkbox") { f.checked = !!value; box.append(f, label); }
+        else { f.value = value ?? ""; box.append(label, f); }
+        form.append(box);
+        return f;
+      };
+      const prompt = field("prompt", tr("Wake message", "唤醒消息"), "textarea", s.prompt || "");
+      prompt.rows = 3;
+      prompt.placeholder = tr("Continue the previous work…", "继续之前的工作…");
+      prompt.required = true;
+      const kind = field("kind", tr("Trigger", "触发方式"), "select");
+      kind.add(new Option(tr("After a delay", "一段时间后"), "delay"));
+      kind.add(new Option(tr("At a time", "指定时间"), "once"));
+      kind.add(new Option(tr("Python event check", "Python 事件检测"), "event"));
+      kind.value = s.kind || "delay";
+      const interval = field("interval", tr("Minutes", "延迟 · 分钟"), "number", s.kind === "delay" ? s.interval / 60 : 30);
+      interval.min = 1;
+      const when = new Date((s.at || 0) * 1000);
+      const at = field("at", tr("Local time", "当地时间") + ` · ${Intl.DateTimeFormat().resolvedOptions().timeZone}`,
+        "datetime-local", s.at ? new Date(+when - when.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "");
+      const seconds = field("seconds", tr("Check interval · seconds", "检测间隔 · 秒"), "number",
+        s.kind === "event" ? s.interval : 60);
+      seconds.min = 60;
+      const code = field("source", "scheduler/check.py", "textarea", plan?.source ?? (plan?.changed ? "" : example));
+      code.rows = 7;
+      code.spellcheck = false;
+      const tools = testTools(() => code.value);
+      tools.prepend(button(tr("Ask AI to draft", "让 AI 编写"), () => {
+        putInInput(tr("Draft check.py for the following condition. Return code only. ",
+          "请为以下条件编写 check.py，只回复代码，不执行、不写入文件。") + policy()
+          + tr(" Print TRIGGER if met, otherwise WAIT.\n", "满足条件时仅打印 TRIGGER，否则打印 WAIT。\n") + prompt.value);
+        keepDraft(); input.focus();
+      }));
+      const help = hint(policy() + tr(" Print only TRIGGER to wake; WAIT or no output to wait. Tests never wake AI.",
+        "满足时仅打印 TRIGGER，等待时打印 WAIT 或不输出。测试不唤醒 AI。"));
+      form.append(help, tools);
+      const skip = field("skip", tr("Skip if the conversation is busy", "对话忙碌时跳过本次触发"), "checkbox", s.skip ?? true);
+      const behavior = hint("");
+      form.append(behavior);
+      const auto = field("auto", tr("Let AI schedule the next wake", "允许 AI 自主决定下次唤醒"), "checkbox", s.auto ?? true);
+      const protocol = field("agreement", tr("Added to your wake message", "追加至唤醒消息的续行约定"), "textarea",
+        s.agreement || agreement(kind.value === "event"));
+      protocol.rows = 5;
+      const write = field("write", tr("Allow project file edits", "允许修改工作目录中的文件"), "checkbox", s.access === "write");
+      form.append(hint(tr("Unattended. Limited file commands only. No shell, push, merge or publish. 30 calls/day UTC.",
+        "无人值守执行。仅受限文件命令，不允许 Shell、推送、合并或发布。每日 30 次模型调用（UTC）。")));
+      const save = el("button", "btn ink", tr("Save and enable", "保存并启用"));
+      save.type = "submit";
+      form.append(row(button(tr("Cancel", "取消"), () => load()), save));
+      function visibility() {
+        const event = kind.value === "event";
+        for (const [f, show] of [[interval, kind.value === "delay"], [at, kind.value === "once"],
+          [seconds, event], [code, event], [protocol, auto.checked]]) {
+          f.parentElement.hidden = f.disabled = !show;
+          f.required = show;
+        }
+        tools.hidden = help.hidden = !event;
+        behavior.textContent = !skip.checked ? tr("Wait for up to 10 minutes.", "等待空闲，最多 10 分钟。")
+          : kind.value === "once" ? tr("Skip once, then pause.", "跳过后暂停，不补发。")
+          : tr("Check again after one interval.", "跳过后等待下一个间隔。");
+      }
+      kind.onchange = () => {
+        if ([agreement(true), agreement(false)].includes(protocol.value)) {
+          protocol.value = agreement(kind.value === "event");
+        }
+        visibility();
+      };
+      skip.onchange = auto.onchange = visibility;
+      visibility();
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        if (testing || save.disabled || !active()) return;
+        const instant = new Date(at.value);
+        if (kind.value === "once" && instant.getHours() !== Number(at.value.slice(11, 13))) {
+          error.textContent = tr("Invalid local time", "当地时间不存在，请重新选择"); return;
+        }
+        save.disabled = true;
+        await load("save", { kind: kind.value, prompt: prompt.value, auto: auto.checked, skip: skip.checked,
+          interval: kind.value === "event" ? seconds.valueAsNumber : 60 * interval.valueAsNumber,
+          at: +instant / 1000, source: code.disabled ? undefined : code.value, access: write.checked ? "write" : "read",
+          agreement: auto.checked ? protocol.value : "", confirm: true });
+        save.disabled = false;
+      };
+      error.textContent = "";
+      body.replaceChildren(heading(tr("Schedule this conversation", "当前对话的定时任务")), error, form);
+      prompt.focus();
+    }
+    await load();
+    const timer = setInterval(async () => {
+      if (!active()) { clearInterval(timer); return; }
+      if (editing || testing || pending) return;
+      const live = body.querySelector("[data-since]");
+      if (live) {
+        const seconds = Math.max(0, Math.floor(Date.now() / 1000 - live.dataset.since));
+        live.textContent = `PID ${plan.runs[0].pid} · ${seconds} s`;
+      }
+      await load();
+    }, 1500);
+  }
+  window.freehandScheduler = { open, mark };
   setInterval(notices, 10000);
+  setTimeout(notices, 1500);
 })();

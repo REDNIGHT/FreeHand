@@ -19,9 +19,9 @@
 
 /* The side panel's tabs, in its header where a title would be: one segmented control, as the window's own */
 .drawer-tabs { display: inline-flex; gap: 0; padding: 2px; border-radius: 9px; background: var(--fill);
-               flex: none; overflow-x: auto; scrollbar-width: none; }
+               min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .drawer-tabs[hidden] { display: none; }
-.drawer-tabs button { border: 0; background: none; color: var(--soft); font-size: 12.5px; padding: 4px 11px;
+.drawer-tabs button { border: 0; background: none; color: var(--soft); font-size: 12.5px; padding: 4px 8px;
                       border-radius: 7px; white-space: nowrap; cursor: pointer; line-height: 1.45; }
 .drawer-tabs button:hover { color: var(--ink); }
 .drawer-tabs button.on { color: var(--ink); background: var(--thumb); font-weight: 500;

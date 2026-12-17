@@ -1847,26 +1847,28 @@ dialog.settings .connections-panel .connection-model-row .wb-field input { width
   }
 }
 
-/* Scheduled tasks */
-dialog.schedule-dialog { max-height: min(86vh, 850px); }
-.schedule-dialog[open] { display: flex; flex-direction: column; }
-.schedule-bar, .schedule-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.schedule-bar :is(h2,strong) { flex: 1; margin: 0; overflow-wrap: anywhere; min-width: 70px; }
-.schedule-dialog > .schedule-bar { padding: 16px 20px; border-bottom: 1px solid var(--hair); }
-.schedule-content { padding: 0 20px 20px; overflow: auto; overscroll-behavior: contain; }
-.schedule-item { padding: 18px 0; border-bottom: 1px solid var(--hair); font-size: 14px; }
-.schedule-item .schedule-actions, .schedule-foot { margin-top: 14px; }
-.schedule-empty { text-align: center; padding: 36px 0; }
-.schedule-error:not(:empty) { margin: 12px 20px; color: var(--red); }
-.schedule-error:empty { display: none; }
-.schedule-item span { color: var(--muted); font-size: 12px; }
-.schedule-item .scheduled { color: var(--violet); }
-.schedule-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; padding: 18px 0 0; }
-.schedule-full { grid-column: 1/-1; }
-.schedule-grid label { font-size: 13px; min-width: 0; }
-.schedule-grid :is(input:not([type=checkbox]),select,textarea) { display: block; width: 100%; min-width: 0;
+/* A conversation's wake plan */
+.wake-panel, .wake-form { display: flex; flex-direction: column; gap: 14px; min-width: 0; font-size: 13px;
+  line-height: 1.55; overflow-wrap: anywhere; }
+.wake-panel > *, .wake-form > * { flex: none; }
+.wake-panel [hidden], .wake-error:empty { display: none; }
+.wake-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.wake-row > .wake-hint:first-child { margin-right: auto; }
+.wake-card { background: var(--fill); border-radius: 12px; padding: 14px; }
+.wake-card .wake-hint { margin-top: 12px; }
+.wake-card .raw { white-space: pre-wrap; }
+.wake-live, .wake-date, .wake-card strong { color: var(--violet); }
+.wake-date { font-size: 17px; font-weight: 500; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+.wake-hint, .wake-live { color: var(--muted); font-size: 12px; }
+.wake-error { color: var(--red); }
+.wake-section { border-top: 1px solid var(--hair); padding-top: 12px; }
+.wake-section > * + * { margin-top: 8px; }
+.wake-section summary { cursor: pointer; }
+.wake-code pre { overflow: auto; background: var(--fill); border-radius: 8px; padding: 10px; max-height: 260px; }
+.wake-form :is(input:not([type=checkbox]),select,textarea) { display: block; width: 100%; min-width: 0;
   font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--hair); padding: 8px;
   border-radius: 8px; margin-top: 5px; }
-.schedule-grid input[type=checkbox] { vertical-align: middle; margin-left: 10px; }
-.schedule-grid p { margin: 0; }
-@media (max-width: 540px) { .schedule-grid { grid-template-columns: minmax(0,1fr); } }
+.wake-form textarea { resize: vertical; }
+.wake-form textarea[name=source] { font: 12px/1.55 monospace; white-space: pre; }
+.wake-form input[type=checkbox] { vertical-align: middle; margin: 0 7px 0 0; }
+.wake-marker { border: none; background: none; color: var(--violet); cursor: pointer; padding: 0 5px 0 0; }
