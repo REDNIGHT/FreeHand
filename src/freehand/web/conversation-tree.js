@@ -274,6 +274,11 @@ function initConversationTree() {
     }
     return box;
   }
+  function chips(items) {
+    const group = el("div", "conversation-refs");
+    for (const item of items) group.append(chip(item));
+    return group;
+  }
   function split(text) {
     const match = /(?:^|\n\n)<conversation_references>(\[[^<]*\])<\/conversation_references>$/.exec(text);
     if (match) {
@@ -287,5 +292,5 @@ function initConversationTree() {
     }
     return {text, items: []};
   }
-  return {render, switchTo, menu, attach, chip, split, hasChildren: id => Boolean(nodes.get(id)?.count)};
+  return {render, switchTo, menu, attach, chip, chips, split, hasChildren: id => Boolean(nodes.get(id)?.count)};
 }
