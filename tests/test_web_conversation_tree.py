@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import threading
 
 from fakes import FakeResponses, say
 from freehand import session
@@ -12,9 +13,13 @@ page = e2e.page
 
 
 def drop(page, source, dest, fraction=.5):
+    return drag(page, f'.tree-row[data-sid="{source}"]', dest, fraction)
+
+
+def drag(page, source, dest, fraction=.5):
     return page.eval('''(() => {
-      const src = document.querySelector('.tree-row[data-sid="SOURCE"]');
-      const dst = document.querySelector('DEST');
+      const src = document.querySelector(SOURCE);
+      const dst = document.querySelector(DEST);
       const dataTransfer = new DataTransfer();
       const rect = dst.getBoundingClientRect();
       const fire = (node, type) => node.dispatchEvent(new DragEvent(type, {dataTransfer, bubbles: true,
@@ -24,7 +29,7 @@ def drop(page, source, dest, fraction=.5):
       fire(dst, 'drop');
       fire(src, 'dragend');
       return allowed;
-    })()'''.replace('SOURCE', source).replace('DEST', dest).replace('FRACTION', str(fraction)))
+    })()'''.replace('SOURCE', json.dumps(source)).replace('DEST', json.dumps(dest)).replace('FRACTION', str(fraction)))
 
 
 def test_tree_drops_keep_order_and_update_the_shared_layout(tmp_path, page):
@@ -71,6 +76,61 @@ def test_tree_drops_keep_order_and_update_the_shared_layout(tmp_path, page):
         assert page.eval(menu) == ['New child conversation', 'Rename', 'Archive', 'Delete']
         assert not page.exceptions
     finally:
+        e2e.stop(httpd, model)
+
+
+def test_project_drag_persists_through_activity_without_changing_list_order(tmp_path, page):
+    other = tmp_path / 'other'
+    other.mkdir()
+    saved(tmp_path, 'Current', 3)
+    parent = saved(other, 'Parent', 2)
+    saved(other, 'Child', 1, parent.name)
+    release = threading.Event()
+
+    def finish(_body):
+        release.wait(20)
+        return [say('finished task')]
+
+    model = FakeResponses([finish])
+    httpd, hub = e2e.serve(tmp_path, model.url, page)
+    try:
+        first = '#tree-groups .proj:first-child .proj-head'
+        last = '#tree-groups .proj:last-child .proj-head'
+        order = 'view.overview.projects.map(p => p.path)'
+        regular = [str(tmp_path), str(other)]
+        page.eval("$('tree-view').click()")
+        page.wait_for("document.querySelectorAll('#tree-groups .proj-head[draggable=true]').length === 2")
+        assert page.eval(order) == regular
+        assert not drag(page, first, '#input')
+        assert not page.eval('view.files.length')
+        assert not drag(page, last, '.tree-row')
+        assert not drag(page, first, first)
+        page.eval(f"document.querySelector('{last}').click()")
+        assert drag(page, last, first, .2)
+        page.wait_for(f"document.querySelector('{first}').getAttribute('aria-expanded') === 'false'")
+        assert page.eval(order) == regular[::-1]
+        assert page.eval('view.overview.projects[0].sessions[1].parent') == parent.name
+        e2e.send(page, 'new task')
+        page.wait_for('view.state?.busy && view.overview.projects.some(p => p.sessions.some(s => s.busy))')
+        assert page.eval(order) == regular[::-1]
+        release.set()
+        page.wait_for("!view.state?.busy && document.body.textContent.includes('finished task')")
+        page.call('Page.reload')
+        page.wait_for("typeof view !== 'undefined' && view.tree && document.querySelectorAll('.tree-row').length === 4")
+        assert page.eval(order) == regular[::-1]
+        assert page.eval(f"document.querySelector('{first}').getAttribute('aria-expanded')") == 'false'
+        page.eval("$('list-view').click()")
+        page.wait_for("!$('projects').hidden && !view.tree")
+        assert page.eval(order) == regular
+        assert not page.eval("Boolean(document.querySelector('#project-list .proj-head[draggable=true]'))")
+        page.eval("$('tree-view').click()")
+        page.wait_for(f"Boolean(document.querySelector('{first}'))")
+        assert drag(page, first, last, .8)
+        page.wait_for(f"document.querySelector('{last}').getAttribute('aria-expanded') === 'false'")
+        assert page.eval(order) == regular
+        assert not page.exceptions
+    finally:
+        release.set()
         e2e.stop(httpd, model)
 
 

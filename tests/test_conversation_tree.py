@@ -47,6 +47,27 @@ def test_layout_is_persistent_not_recency_ordered(tmp_path):
     assert rows() == [('other', '', 0), ('child', '', 0)]
 
 
+def test_project_moves_only_reorder_known_projects_and_keep_session_edges(tmp_path):
+    a, b, empty, new = [str(tmp_path / name) for name in ('a', 'b', 'empty', 'new')]
+    parent = saved(tmp_path / 'a', 'Parent', 2)
+    saved(tmp_path / 'a', 'Child', 1, parent.name)
+    saved(tmp_path / 'b', 'Other', 3)
+    initial = tree.layout(projects=[a, b, empty])
+    op = dict(kind='project', id=empty, target=a, placement='before', revision=initial.revision)
+    moved = tree.layout(move=op)
+    assert moved.projects == [empty, a, b]
+    assert moved.children == initial.children
+    with pytest.raises(tree.TreeError, match='changed'):
+        tree.layout(move=op)
+    for invalid in (dict(id=None), dict(id=new), dict(target=new), dict(target=empty), dict(placement='inside')):
+        with pytest.raises(tree.TreeError):
+            tree.layout(move=dict(op, revision=moved.revision, **invalid))
+    tree.layout(move=dict(op, id=a, target=b, placement='after', revision=moved.revision))
+    restored = tree.layout(projects=[new, b, a, empty])
+    assert restored.projects == [empty, b, a, new]
+    assert restored.children == initial.children
+
+
 def test_tree_scopes_moves_and_references_to_the_project(tmp_path):
     a = saved(tmp_path, 'A', 1)
     other = tmp_path / 'other'

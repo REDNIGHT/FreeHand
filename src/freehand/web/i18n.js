@@ -6,6 +6,7 @@
     "Finished, unread": "已完成，未读", "Conversation failed": "执行失败", "Remove reference": "移除引用",
     "Only conversations in this project can be referenced": "只能引用本项目内的对话",
     "Child conversations will be kept and moved up one level.": "子对话会保留，并提升一级。",
+    "Choose another project to reorder.": "请选择另一个项目来调整顺序。",
     "Choose a conversation in this project.": "请在当前项目内选择对话。",
     "The tree changed. Refresh and try again.": "对话树已更新，请重试。",
     "Saved connections": "已保存的连接", "Connection name": "连接名称", "Service preset": "服务预设",

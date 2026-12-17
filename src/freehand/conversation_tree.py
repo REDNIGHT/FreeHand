@@ -91,6 +91,14 @@ class Tree:
         if not self.nodes.keys() <= seen:
             raise TreeError('Invalid conversation tree.')
 
+    def move_project(self, source: str, target: str, placement: str) -> None:
+        if (placement not in ('before', 'after') or source == target
+                or source not in self.projects or target not in self.projects):
+            raise TreeError('Choose another project to reorder.')
+        self.projects.remove(source)
+        self.projects.insert(self.projects.index(target) + int(placement == 'after'), source)
+        self.dirty = True
+
     def move(self, sid: str, target: str, placement: str, project: str | None) -> None:
         if placement not in ('before', 'after', 'inside', 'root'):
             raise TreeError('Invalid drop position.')
@@ -137,7 +145,10 @@ def layout(found: list[dict] | None = None, projects: list[str] | None = None, *
         if move is not None:
             if move.get('revision') != tree.revision:
                 raise TreeError('The tree changed. Refresh and try again.')
-            tree.move(move.get('id'), move.get('target'), move.get('placement'), move.get('project'))
+            if move.get('kind') == 'project':
+                tree.move_project(move.get('id'), move.get('target'), move.get('placement'))
+            else:
+                tree.move(move.get('id'), move.get('target'), move.get('placement'), move.get('project'))
         if tree.dirty:
             tree.revision += 1
             session._atomic_write_json(path, {'revision': tree.revision, 'projects': tree.projects,

@@ -6,6 +6,8 @@
 .session-views [aria-pressed=true] { color: var(--ink); background: var(--raised); box-shadow: 0 1px 3px #0001; }
 #conversation-tree .side-head { bottom: auto; }
 #tree-add { margin-left: auto; }
+#tree-groups .proj-head[draggable=true] { cursor: grab; }
+#tree-groups .proj-head[draggable=true]:active { cursor: grabbing; }
 #conversation-tree .tree-children { border-left: 1px solid var(--hair); margin-left: 12px; padding-left: 2px; }
 #conversation-tree .tree-children.deep { margin-left: 0; padding-left: 0; border: 0; }
 #sessions #conversation-tree .tree-row { align-items: center; padding: 4px 6px; min-height: 30px; gap: 3px; }

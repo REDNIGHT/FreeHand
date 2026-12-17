@@ -86,19 +86,12 @@ function initConversationTree() {
     row.querySelector(".dot, .draft")?.remove();
     row.dataset.sid = id;
     row.classList.add("tree-row");
-    row.draggable = true;
     if (count) bindFolding(row, id);
     if (!project.missing) {
       row.append(button("plus", "New child conversation", "tree-new", () => newChild(node)));
     }
     status(row, closed ? node.level : rank(s));
-    row.ondragstart = e => {
-      drag = {node, revision: view.overview.tree_revision};
-      view.treeDragging = true;
-      e.dataTransfer.effectAllowed = "copyMove";
-      e.dataTransfer.setData("application/x-freehand-conversation", id);
-    };
-    row.ondragend = endDrag;
+    dragSource(row, node);
     dropTarget(row, node);
     return row;
   }
@@ -139,6 +132,7 @@ function initConversationTree() {
       bindFolding(head, id);
       if (!open) status(head, top.level);
       box.append(head);
+      if (project.path) dragSource(head, top);
       dropTarget(head, top);
       top.box = el("div", "tree-children");
       top.box.hidden = !open;
@@ -162,6 +156,17 @@ function initConversationTree() {
     if (reveal) reveal.row.scrollIntoView({block: "nearest"});
   }
 
+  function dragSource(row, node) {
+    row.draggable = true;
+    row.ondragstart = e => {
+      drag = {node, revision: view.overview.tree_revision};
+      view.treeDragging = true;
+      e.dataTransfer.effectAllowed = node.s ? "copyMove" : "move";
+      if (node.s) e.dataTransfer.setData("application/x-freehand-conversation", node.id);
+      else e.dataTransfer.setData("application/x-freehand-project", "project");
+    };
+    row.ondragend = endDrag;
+  }
   function unhighlight() {
     if (hover) delete hover.dataset.drop;
     clearTimeout(timer);
@@ -190,12 +195,17 @@ function initConversationTree() {
   root.addEventListener("dragleave", e => { if (!root.contains(e.relatedTarget)) velocity = 0; });
   function dropTarget(row, n) {
     row.ondragover = e => {
-      if (!drag || drag.node.project.path !== n.project.path) return;
-      for (let p = n; p; p = p.parent) if (p === drag.node) return;
+      if (!drag) return;
+      const {node} = drag;
+      if (node.s) {
+        if (node.project.path !== n.project.path) return;
+        for (let p = n; p; p = p.parent) if (p === node) return;
+      } else if (n.s || !n.project.path || node === n) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = "move";
       const rect = row.getBoundingClientRect(), at = (e.clientY - rect.top) / rect.height;
-      const placement = !n.s ? "root" : at < .25 ? "before" : at > .75 ? "after" : "inside";
+      const placement = !node.s ? (at < .5 ? "before" : "after")
+        : !n.s ? "root" : at < .25 ? "before" : at > .75 ? "after" : "inside";
       if (row === hover && row.dataset.drop === placement) return;
       unhighlight();
       hover = row;
@@ -215,9 +225,11 @@ function initConversationTree() {
       if (!drag || hover !== row) return;
       e.preventDefault();
       const {node, revision} = drag, placement = row.dataset.drop;
+      const move = node.s ? {id: node.id, target: n.id, project: n.project.path}
+        : {kind: "project", id: node.project.path, target: n.project.path};
       endDrag();
       try {
-        await api("/api/tree/move", {id: node.id, target: n.id, project: n.project.path, placement, revision});
+        await api("/api/tree/move", {...move, placement, revision});
         if (placement === "inside" || placement === "root") { folded.delete(n.id); save(); }
       } finally { await loadOverview(); }
     });
@@ -227,7 +239,7 @@ function initConversationTree() {
     if (!view.files.some(file => file.conversation === ref.conversation)) view.files.push(ref);
   }
   composer.addEventListener("dragover", e => {
-    if (!drag) return;
+    if (!drag?.node.s) return;
     e.preventDefault();
     const ok = view.cwd === drag.node.project.path;
     e.dataTransfer.dropEffect = ok ? "copy" : "none";
@@ -237,7 +249,7 @@ function initConversationTree() {
     if (drag && !composer.contains(e.relatedTarget)) composer.classList.remove("drop");
   });
   composer.addEventListener("drop", e => {
-    if (!drag) return;
+    if (!drag?.node.s) return;
     e.preventDefault();
     const {node} = drag;
     endDrag();
