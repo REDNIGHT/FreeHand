@@ -3,8 +3,8 @@ import json
 
 import pytest
 
-from fakes import FakeResponses, developer_texts, say
-from freehand import cli, session, ui, vcs
+from fakes import FakeResponses, call, developer_texts, say
+from freehand import cli, control, hgflow, session, ui, vcs
 from test_gitflow import client as git_client, linked, repo as git_repo, switch
 from test_hgshares import share
 from test_mercurial import client as hg_client, repo as hg_repo
@@ -170,3 +170,122 @@ def test_command_folder_does_not_extend_project_trust(tmp_path):
     block = session.turn_context(app.agent, trusted, fresh=True, project=True)
     assert f'cwd: {other}' in block and 'branch: main' in block
     assert 'Trusted rules' in block and 'Other rules' not in block
+
+
+def send_turn(c, message):
+    # The web worker marks the session busy so its watcher does not mistake our own lock for another process.
+    assert c.send(message) == 'started'
+    c.worker.join(timeout=60)
+    assert not c.worker.is_alive() and not c.busy
+
+
+def test_model_switches_in_turn_and_rewinds_both_folders_separately(project, model):
+    root, target, sid = linked(project)
+    c = project.hub.controller(sid)
+    model.script[0] = [call('bash', 1, command='echo before > a.txt'),
+                       call('switch_worktree', 2, mode='existing', target=str(target)),
+                       call('bash', 3, command='echo after > a.txt')]
+    send_turn(c, 'use the linked worktree')
+    assert 'switch_worktree' in [tool['name'] for tool in model.requests[0]['tools']]
+    assert c.cwd == c.snaps.workdir == target
+    assert c.agent.cfg['workdir'] == session.info(c.dir)['cwd'] == str(target)
+    outputs = [x['output'] for x in model.requests[1]['input'] if x['type'] == 'function_call_output']
+    assert json.loads(outputs[1])['branch'] == 'feature/native'
+    assert (root / 'a.txt').read_text() == 'before\n' and (target / 'a.txt').read_text() == 'after\n'
+    assert any(e.get('name') == 'switch_worktree' and e['ok'] for e in control.history(c.dir))
+    assert len(c.messages()) == 1
+    assert len(set(c.messages()[0]['worktree_commits'].values())) == 2
+    assert c.rewind_preview(0)['files']
+    assert c.rewind(0, 'code')['files'] == 1
+    assert (root / 'a.txt').read_text() == 'before\n' and (target / 'a.txt').read_text() == 'one\n'
+    assert switch(project, sid, target, root, 'main')[0] == 200
+    assert c.rewind(0, 'code')['files'] == 1
+    assert (root / 'a.txt').read_text() == 'one\n'
+
+
+def test_model_create_and_enter_hg_share(client, repo, model):
+    c = client.hub.controller(create(client))
+    model.script[0] = [call('switch_worktree', 1, mode='create', target='login'),
+                       call('bash', 2, command='echo work > code')]
+    send_turn(c, 'create a Share and work there')
+    assert c.cwd != repo and c.cwd == c.snaps.workdir
+    assert hgflow.current(c.cwd)['bookmark'] == 'login'
+    assert not hgflow.current(repo)['bookmark']
+    assert (repo / 'code').read_text() == 'initial\n' and (c.cwd / 'code').read_text() == 'work\n'
+    assert c.undo()['files']
+    assert (c.cwd / 'code').read_text() == 'initial\n'
+    assert hgflow.current(c.cwd)['bookmark'] == 'login'
+    model.script[2] = [call('switch_worktree', 3, mode='existing', target=str(repo))]
+    send_turn(c, 'go back')
+    assert c.cwd == repo
+
+
+def test_rejected_switch_skips_remaining_commands(project, model, tmp_path):
+    root, target, sid = linked(project)
+    c = project.hub.controller(sid)
+    other = tmp_path / 'unrelated'
+    other.mkdir()
+    git_repo(other)
+    model.script[0] = [call('switch_worktree', 1, mode='existing', target=str(other)),
+                       call('bash', 2, command='echo wrong > a.txt')]
+    send_turn(c, 'stay in this repo')
+    assert c.cwd == c.snaps.workdir == root
+    assert (root / 'a.txt').read_text() == 'one\n'
+    assert 'preceding worktree switch failed' in json.dumps(model.requests[1]['input'])
+    assert len(c.snaps.entries()) == 1
+    assert not any(e['type'] == 'worktree' for e in c.buffer)
+    assert any(e.get('name') == 'switch_worktree' and not e['ok'] for e in control.history(c.dir))
+
+
+def test_model_switch_save_failure_preserves_binding_and_rewind(project, model, monkeypatch):
+    root, target, sid = linked(project)
+    c = project.hub.controller(sid)
+    write = session._atomic_write_json
+
+    def fail_metadata(path, data):
+        if path.name == 'session.json' and data.get('cwd') == str(target):
+            raise OSError('Cannot save working folder')
+        write(path, data)
+
+    monkeypatch.setattr(session, '_atomic_write_json', fail_metadata)
+    model.script[0] = [call('bash', 1, command='echo before > a.txt'),
+                       call('switch_worktree', 2, mode='existing', target=str(target)),
+                       call('bash', 3, command='echo wrong > a.txt')]
+    send_turn(c, 'try moving')
+    assert 'Cannot save working folder' in json.dumps(model.requests[1]['input'])
+    assert c.cwd == c.snaps.workdir == root
+    assert 'worktree_commits' not in c.messages()[-1]
+    assert not control.Snapshots(c.dir, target).entries()
+    assert (root / 'a.txt').read_text() == 'before\n'
+    assert c.rewind(0, 'code')['files'] == 1
+    assert (root / 'a.txt').read_text() == 'one\n'
+    c.agent.load_config()
+    assert c.agent.cfg['workdir'] == session.info(c.dir)['cwd'] == str(root)
+
+
+def test_model_cannot_override_trust_or_enter_busy_target(project, model):
+    root, target, sid = linked(project)
+    c = project.hub.controller(sid)
+    session.set_trust(target, False)
+    model.script[0] = [call('switch_worktree', 1, mode='existing', target=str(target))]
+    send_turn(c, 'try switching')
+    assert c.cwd == root
+    assert 'different trust decisions' in json.dumps(model.requests[1]['input'])
+    assert session.trust(target) is False
+    session.set_trust(target, True)
+    other = project.hub.controller(create(project))
+    assert switch(project, other.dir.name, root, target)[0] == 200
+    other.busy = True
+    try:
+        model.script[2] = [call('switch_worktree', 2, mode='existing', target=str(target))]
+        send_turn(c, 'try again')
+        assert c.cwd == root
+        assert 'waits until the model is done' in json.dumps(model.requests[3]['input'])
+    finally:
+        other.busy = False
+
+
+def test_plain_folder_has_no_model_worktree_tool(project, model):
+    c = project.hub.controller(create(project))
+    send_turn(c, 'ordinary folder')
+    assert [tool['name'] for tool in model.requests[0]['tools']] == ['bash']

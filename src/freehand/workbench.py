@@ -1,4 +1,4 @@
-"""The person's workbench: files, Git, terminals and app management. No agent tools or context changes."""
+"""The person's workbench: files, Git, terminals and app management."""
 from __future__ import annotations
 
 import csv
@@ -612,6 +612,64 @@ class Workbench:
             return str(exc)
         return None
 
+    def switch_for_turn(self, c, args: dict, move) -> dict:
+        mode, target, base = args.get("mode"), args.get("target"), args.get("base", "")
+        require(mode in ("existing", "create") and isinstance(target, str) and target.strip()
+                and isinstance(base, str) and not (mode == "existing" and base),
+                "Specify an existing worktree path or a new branch/bookmark name and optional base.")
+        with self.lock, c.folder_lock:
+            cwd = c.cwd.resolve()
+            require(str(cwd) == c.agent.cfg.get("workdir") and not c.stopping and not c.elsewhere
+                    and c.shell_proc is None and not c.waiting and not c.deferred,
+                    "Wait for queued messages or shell commands before switching worktrees.", 409)
+
+            def enter(source: Path, dest: Path, branch: str) -> dict:
+                self.idle_folder(dest, terminals=True)
+                level = session.trust(dest)
+                require(level is None or level == (c.agent.cfg.get("project_instructions", True) is not False),
+                        "Use a new conversation for working folders with different trust decisions.", 403)
+                return move(source, dest, branch)
+
+            if mode == "existing":
+                return self._switch(c, cwd, {"path": target}, enter, model=True)
+            self._check_switch(c)
+            if root := vcs.hg_root(cwd):
+                from freehand import hgshares
+                with hgshares.writing(root) as (main, records):
+                    path = hgshares.create(root, main, records, {"branch": target, "base": base})
+            else:
+                from freehand import gitflow
+                path = gitflow.new_worktree(cwd, target, base)
+            try:
+                return self._switch(c, cwd, {"path": str(path)}, enter, model=True)
+            except Exception as exc:
+                raise WorkbenchError(f"Created {path}, but could not switch: {exc}") from exc
+
+    def _check_switch(self, c) -> list[Terminal]:
+        require(session.project_path(session.info(c.dir)), "Select a project conversation first.", 409)
+        owned = [t for t in self.terminals.values() if t.owner == c.dir.name]
+        require(not any(t.process.poll() is None for t in owned),
+                "Close this conversation’s terminals before switching worktrees.", 409)
+        return owned
+
+    def _switch(self, c, cwd: Path, data: dict, move, *, model: bool = False) -> dict:
+        owned = self._check_switch(c)
+        if root := vcs.hg_root(cwd):
+            from freehand import hgshares
+            state = hgshares.switch(move, cwd, root, data)
+        else:
+            row = next((r for r in registered_worktrees(cwd) if r["path"] == data.get("path")), None)
+            require(row and (model or row["branch"] == data.get("branch")),
+                    "The worktree changed. Refresh and try again.", 409)
+            target = Path(row["path"])
+            require(target == target.resolve() and same_repository(cwd, target),
+                    "Choose another registered worktree of this repository.", 409)
+            state = move(cwd, target, row["branch"])
+        for term in owned:
+            term.close()
+            self.terminals.pop(term.id, None)
+        return state
+
     def post(self, action: str, data: dict) -> dict:
         if action in ("state", "endpoint-key", "advanced", "connection", "connection-models", "limits-install"):
             return self._post(action, data)
@@ -726,25 +784,7 @@ class Workbench:
             return hgshares.locations(root, scan=True)
         if action == "switch-worktree":
             require(data.get("from") == str(cwd), "The working folder changed. Refresh and try again.", 409)
-            require(session.project_path(session.info(c.dir)), "Select a project conversation first.", 409)
-            owned = [t for t in self.terminals.values() if t.owner == c.dir.name]
-            require(not any(t.process.poll() is None for t in owned),
-                    "Close this conversation’s terminals before switching worktrees.", 409)
-            if root := vcs.hg_root(cwd):
-                from freehand import hgshares
-                state = hgshares.switch(c, cwd, root, data)
-            else:
-                row = next((r for r in registered_worktrees(cwd) if r["path"] == data.get("path")), None)
-                require(row and row["branch"] == data.get("branch"),
-                        "The worktree changed. Refresh and try again.", 409)
-                target = Path(row["path"])
-                require(target == target.resolve() and same_repository(cwd, target),
-                        "Choose another registered worktree of this repository.", 409)
-                state = c.switch_worktree(cwd, target, row["branch"])
-            for term in owned:
-                term.close()
-                self.terminals.pop(term.id, None)
-            return {"state": state}
+            return {"state": self._switch(c, cwd, data, c.switch_worktree)}
         if action == "terminal":
             operation = data.get("action")
             if operation == "start":

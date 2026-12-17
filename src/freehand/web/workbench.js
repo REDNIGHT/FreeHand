@@ -957,6 +957,8 @@
       await load();
     },
     async git(body, sid, { worktrees = false, hgView = "Changes" } = {}) {
+      // The turn can finish while the initial checkout status is still loading, before tabs exist.
+      body.dataset.initialTab = worktrees ? "Worktrees" : hgView;
       const data = await request("git", {}, sid);
       if (!active(body)) return;
       if (data.vcs === "hg") return hgPanel(body, sid, data, worktrees ? "Worktrees" : hgView);

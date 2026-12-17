@@ -905,7 +905,12 @@ function addTool(name, args) {
   const cmd = el("span", description ? "cmd description" : "cmd");
   if (description) cmd.textContent = description;
   else if (name === "bash") cmd.append(icon("prompt"), String(args.command ?? ""));
-  else cmd.textContent = `${name} ${JSON.stringify(args)}`;
+  else if (name === "switch_worktree") {
+    const zh = document.documentElement.lang === "zh-CN";
+    const action = args.mode === "create" ? (zh ? "创建并切换工作树" : "Create and switch worktree")
+      : (zh ? "切换工作树" : "Switch worktree");
+    cmd.textContent = `${action} · ${args.target || ""}`;
+  } else cmd.textContent = `${name} ${JSON.stringify(args)}`;
   const status = el("span", "status", "running");
   summary.append(cmd, status);
   box.append(summary);
@@ -3008,6 +3013,7 @@ function setState(state) {
   view.state = state;
   if (moved) {
     // The same session stays open, including the draft and event stream, but folder-bound views are stale.
+    closeMenus();
     const panel = view.drawer === "workbench" ? window.freehandWorkbench?.selected() : view.drawer;
     const worktrees = panel === "git" && Boolean($("drawer-body").querySelector(".wb-tabs .on[data-name=Worktrees]"));
     if (view.drawer) closeDrawer();

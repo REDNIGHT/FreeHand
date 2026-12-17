@@ -59,6 +59,10 @@ class SnapshotConflict(SnapshotError):
                          "places. Nothing was restored, so those changes are kept.")
 
 
+def _folder_key(workdir: Path) -> str:
+    return hashlib.sha256(str(workdir.resolve()).encode("utf-8")).hexdigest()[:16]
+
+
 def store_for(workdir: Path) -> Path:
     """The folder's snapshot repository, shared by every session that works in it."""
     try:
@@ -66,7 +70,7 @@ def store_for(workdir: Path) -> Path:
         root = home()
     except ImportError:                              # pragma: no cover  (the runtime copied without its package)
         root = Path.home() / ".freehand"
-    key = hashlib.sha256(str(workdir.resolve()).encode("utf-8")).hexdigest()[:16]
+    key = _folder_key(workdir)
     return root / "snapshots" / f"{workdir.resolve().name or 'root'}-{key}"
 
 
@@ -330,7 +334,9 @@ class Snapshots:
         if self._permanent_disabled:
             return None
         try:
-            commit = self._commit(f"before: {label[:200]}")
+            # Identical new checkouts can take their first checkpoint with the same label in the same second.
+            # Their IDs must still be distinct in the conversation's shared checkpoint index.
+            commit = self._commit(f"before: {label[:200]}\n\nFolder: {_folder_key(self.workdir)}")
         except SnapshotTimeout as exc:
             self._consecutive_timeouts += 1
             if self._consecutive_timeouts >= 2:
@@ -351,6 +357,12 @@ class Snapshots:
                         "owner": self.index.parent.name})
         self._save(entries)
         return commit
+
+    def discard_checkpoint(self, commit: str) -> None:
+        """A failed move never started a turn in this folder. Keep earlier checkpoints intact."""
+        entries = self.entries()
+        if entries and entries[-1]["commit"] == commit:
+            self._save(entries[:-1])
 
     def finish(self, commit: str, end: str) -> None:
         """Record the end of a turn, so undo cannot claim later edits as that turn's work."""

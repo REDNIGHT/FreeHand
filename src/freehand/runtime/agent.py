@@ -329,6 +329,27 @@ def _tool_specs(user: str) -> list[dict[str, Any]]:
 
 TOOLS: list[dict[str, Any]] = tool_specs("root")
 
+WORKTREE_TOOL = {
+    "type": "function", "name": "switch_worktree",
+    "description": (
+        "Move this conversation, subsequent shell commands and file undo to another worktree of this repository. "
+        "Use when asked to work in or switch to another worktree, before editing there. For creation only, "
+        "do not switch. Shell cd or creating a directory does not move the conversation. Check the result first."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "mode": {"type": "string", "enum": ["existing", "create"]},
+            "target": {"type": "string", "description": (
+                "existing: absolute path of a Git worktree, trusted Hg Share or main checkout. "
+                "create: new Git branch or independent Hg bookmark name; create and enter a managed worktree."
+            )},
+            "base": {"type": "string", "description": "Starting revision for create only; defaults to current."},
+        },
+        "required": ["mode", "target"], "additionalProperties": False,
+    },
+}
+
 
 # ----------------------------------------------------------------------------------------------------------------- #
 def now() -> float:
@@ -749,6 +770,7 @@ class Agent:
         self._resp: Any = None                         # the open model response, so cancel() can cut it
         self._abort: Callable[[], None] | None = None  # cuts the active network socket even before headers arrive
         self._steer: Any = None                        # while a steerable call runs: sends a message into it
+        self.switch_worktree: Callable[[dict[str, Any]], str] | None = None
         self.tools_gate: Any = None                    # an Event set once the files' snapshot is taken (see ui)
         self.steerable = False                         # set by an interface someone types into (see Responses)
         self._ws_off = False                           # the service refused WebSocket mode: HTTP for the session
@@ -777,7 +799,10 @@ class Agent:
 
     @property
     def tools(self) -> list[dict[str, Any]]:
-        return tool_specs(self.user)
+        specs = tool_specs(self.user)
+        if self.switch_worktree is not None:
+            specs.append(WORKTREE_TOOL)
+        return specs
 
     # ---- files -------------------------------------------------------------------------------------------------- #
     def log(self, msg: str) -> None:
@@ -1576,10 +1601,13 @@ class Agent:
     def out_path(self, k: int) -> Path:
         return self.out_dir / f"t{self.meta['turn']:03d}_c{k}.txt"
 
-    def tool_bash(self, args: dict[str, Any], k: int) -> str:
+    def _wait_checkpoint(self) -> None:
         gate = self.tools_gate
         while gate is not None and not gate.wait(0.2):   # no command before the snapshot it could be undone to
             self._check_cancel()
+
+    def tool_bash(self, args: dict[str, Any], k: int) -> str:
+        self._wait_checkpoint()
         cmd = str(args.get("command") or "")
         raw_timeout = args.get("timeout_s") if args.get("timeout_s") is not None else (
             self.cfg.get("bash_timeout_s") or 120)
@@ -2008,6 +2036,7 @@ class Agent:
                 self.journal("assistant", text=reply)
             if resp.get("input_transformations"):        # Anthropic: thinking blocks the API dropped (e.g. after edits)
                 self.journal("input_transformations", entries=resp["input_transformations"])
+            switch_failed = False
             for k, call in enumerate(calls, 1):
                 self._check_cancel()
                 name = call.get("name")
@@ -2019,12 +2048,20 @@ class Agent:
                     result = call.get("invalid") or invalid_arguments(name, args)
                 m["tool_calls"] += 1
                 self.journal("tool_call", tool=name, args=json.dumps(args, ensure_ascii=False))   # whole: replay and traces need it
+                if switch_failed:
+                    result = "Not run: the preceding worktree switch failed. Check the current folder before retrying."
                 # output: where a bash command's output is being written, for a display to show it as it comes
                 self.observe("tool_start", name=name, args=args,
                              output=str(self.out_path(k)) if name == "bash" and result is None else None)
+                if name == "switch_worktree":
+                    switch_failed = True
                 if result is None:
                     try:
-                        if name == "bash":
+                        if name == "switch_worktree" and self.switch_worktree is not None:
+                            self._wait_checkpoint()
+                            result = self.switch_worktree(args)
+                            switch_failed = False
+                        elif name == "bash":
                             result = self.tool_bash(args, k)
                         else:
                             result = f"unknown tool {name}"
@@ -2033,8 +2070,10 @@ class Agent:
                     except Exception as exc:  # noqa: BLE001  -- a tool error is the model's to see, not a crash
                         result = f"{name}: the tool call failed ({exc.__class__.__name__}: {exc})"
                         self.journal("tool_error", tool=name, error=result[:3000])
+                if name == "switch_worktree":
+                    self.journal("tool_result", tool=name, ok=not switch_failed, text=result)
                 self.items.append(self.provider.tool_result(call.get("call_id"), result))
-                self.observe("tool_end", name=name, args=args, result=result)
+                self.observe("tool_end", name=name, args=args, result=result, ok=not switch_failed)
             # The next disposable session imports the new tool output too. Keep this estimate out of billing.
             if calls and self.cfg.get("provider") == _providers.COPILOT:
                 self.context_est = m["last_context_tokens"] + _compaction.estimate(self.items[response_start:])
