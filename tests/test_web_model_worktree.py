@@ -7,7 +7,8 @@ from fakes import call
 from test_web_e2e import chrome_page as page_fixture
 from test_web_workbench import start
 from test_workbench import create
-from test_workspace_context import client as hg_client, git_repo, model as fake_model, project as git_client, repo as hg
+from test_workspace_context import (checkout_call, client as hg_client, git_repo, model as fake_model,
+                                    project as git_client, repo as hg)
 
 client = hg_client
 repo = hg
@@ -31,7 +32,7 @@ def test_create_and_enter_during_turn(request, vcs, chrome_page):
     page.eval("freehandWorkbench.open('git')")
     page.wait_for("!!document.querySelector('.git-branch')")
     page.eval("input.value = 'Keep my draft'")
-    responses.script[0] = [call('switch_worktree', 1, mode='create', target='login'),
+    responses.script[0] = [checkout_call(1, 'create', 'login'),
                            call('bash', 2, command=f'echo changed > {filename}')]
     c.send('Create login and work there')
     page.wait_for("document.querySelector('.chip.branch')?.textContent.includes('login · worktree')", timeout=35)
@@ -43,7 +44,7 @@ def test_create_and_enter_during_turn(request, vcs, chrome_page):
     assert page.eval('input.value') == 'Keep my draft'
     assert page.eval('view.state.cwd') == str(c.cwd) != str(source)
     assert page.eval("document.querySelector('.git-branch').title").startswith(str(c.cwd))
-    assert 'Create and switch worktree · login' in page.eval('log.textContent')
+    assert 'worktree create login' in page.eval('log.textContent')
     assert (c.cwd / filename).read_text() == 'changed\n'
     assert (source / filename).read_text() != 'changed\n'
     page.eval("document.querySelector('.chip.branch').click()")

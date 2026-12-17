@@ -28,6 +28,7 @@ from freehand.runtime import imagefiles
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
+from freehand.worktree_cli import WebAgent
 
 try:
     import fcntl
@@ -531,7 +532,7 @@ class Controller:
     def __init__(self, session_dir: Path, cwd: Path, *, workbench: Any = None) -> None:
         self.workbench = workbench
         self.dir, self.cwd = session_dir, cwd
-        self.agent = Agent(session_dir)
+        self.agent = WebAgent(session_dir)
         self.agent.log_to_stderr = False
         self.agent.observer = self.observe
         self.agent.steerable = True                # someone types here: a message can steer a running response
@@ -786,8 +787,6 @@ class Controller:
             output, ok, status = str(data["result"]), True, ""
             if data["name"] == "bash":
                 output, ok, status = ui.bash_parts(output)
-            elif data["name"] == "switch_worktree":
-                ok = data["ok"]
             self.emit({"type": "tool_end", "name": data["name"], "output": clip(output), "ok": ok, "status": status})
         elif kind == "compaction_start":
             self.emit({"type": kind})
@@ -1026,8 +1025,9 @@ class Controller:
         trusted = self.agent.cfg.get("project_instructions", True) is not False
         if not self.fresh and self.mcp_refresh is not None:
             text = self.mcp_refresh + "\n\n" + text
+        can_switch = bool(self.workbench and session.project_path(session.info(self.dir)))
         text = session.turn_context(self.agent, self.cwd, fresh=self.fresh, project=trusted,
-                                    mcp_names=self.mcp_names) + text
+                                    mcp_names=self.mcp_names, worktree=can_switch) + text
         self.fresh = False
         self.mcp_refresh = None
         t0 = time.time()
@@ -1052,15 +1052,14 @@ class Controller:
         def move(source: Path, target: Path, branch: str) -> dict:
             return self._move_in_turn(source, target, branch, snap, sent, asked)
 
-        def switch(args: dict) -> str:
+        def switch(args: dict) -> dict:
             self.workbench.switch_for_turn(self, args, move)
             here = vcs.workspace(self.cwd)
             self.agent.meta["workspace"] = here
-            return json.dumps(here, ensure_ascii=False)
+            return here
 
-        if (self.workbench and self.agent.meta.get("workspace", {}).get("vcs")
-                and session.project_path(session.info(self.dir))):
-            self.agent.switch_worktree = switch
+        if can_switch and self.agent.meta.get("workspace", {}).get("vcs"):
+            self.agent.move_checkout = switch
         try:
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
@@ -1095,7 +1094,7 @@ class Controller:
             return False
         finally:
             self.agent.tools_gate = None
-            self.agent.switch_worktree = None
+            self.agent.move_checkout = None
         ready.wait()
         self.report_changes(snap.get("commit"))
         elapsed_s = round(time.time() - t0, 1)
