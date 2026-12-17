@@ -21,7 +21,6 @@ class Files:
         self.root = root.resolve(strict=True)
         self.writable = writable
         self.seen = {}
-        self.changed = False
 
     @contextlib.contextmanager
     def parent(self, raw, writing=False):
@@ -80,7 +79,6 @@ class Files:
                     stream.write(data)
                     stream.flush()
                     os.fsync(out)
-                self.changed = True
                 if prior is None:
                     os.link(temp, name, src_dir_fd=fd, dst_dir_fd=fd)
                 else:

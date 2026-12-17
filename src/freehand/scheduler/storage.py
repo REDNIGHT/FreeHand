@@ -8,7 +8,7 @@ import time
 import uuid
 from pathlib import Path
 
-from freehand.schedule_time import decision
+from .decision import decision
 
 CONCURRENCY = 2
 GRACE = 90

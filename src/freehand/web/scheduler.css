@@ -1,0 +1,24 @@
+.wake-panel, .wake-form { display: flex; flex-direction: column; gap: 14px; min-width: 0; font-size: 13px;
+  line-height: 1.55; overflow-wrap: anywhere; }
+.wake-panel > *, .wake-form > * { flex: none; }
+.wake-panel [hidden], .wake-error:empty { display: none; }
+.wake-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.wake-row > .wake-hint:first-child { margin-right: auto; }
+.wake-card { background: var(--fill); border-radius: 12px; padding: 14px; }
+.wake-card .wake-hint { margin-top: 12px; }
+.wake-card .raw { white-space: pre-wrap; }
+.wake-live, .wake-date, .wake-card strong { color: var(--violet); }
+.wake-date { font-size: 17px; font-weight: 500; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+.wake-hint, .wake-live { color: var(--muted); font-size: 12px; }
+.wake-error { color: var(--red); }
+.wake-section { border-top: 1px solid var(--hair); padding-top: 12px; }
+.wake-section > * + * { margin-top: 8px; }
+.wake-section summary { cursor: pointer; }
+.wake-code pre { overflow: auto; background: var(--fill); border-radius: 8px; padding: 10px; max-height: 260px; }
+.wake-form :is(input:not([type=checkbox]),select,textarea) { display: block; width: 100%; min-width: 0;
+  font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--hair); padding: 8px;
+  border-radius: 8px; margin-top: 5px; }
+.wake-form textarea { resize: vertical; }
+.wake-form textarea[name=source] { font: 12px/1.55 monospace; white-space: pre; }
+.wake-form input[type=checkbox] { vertical-align: middle; margin: 0 7px 0 0; }
+.wake-marker { border: none; background: none; color: var(--violet); cursor: pointer; padding: 0 5px 0 0; }

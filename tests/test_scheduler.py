@@ -12,14 +12,14 @@ from pathlib import Path
 import pytest
 
 from fakes import FakeResponses, call, say
-from freehand import schedule_probe, schedule_store, schedule_turn, scheduler, session
-from freehand.runtime import providers
-from freehand.runtime.agent import Agent, ModelError
-from freehand.schedule_files import Files
-from freehand.schedule_store import Store
-from freehand.schedule_time import decision
-from freehand.schedule_turn import ScheduledTurn, check_project, validate
-from freehand.schedule_wake import Wake
+from freehand import scheduler, session
+from freehand.runtime.agent import Agent
+from freehand.scheduler import conversation, probe, storage, worker
+from freehand.scheduler.binding import check_project, validate
+from freehand.scheduler.decision import decision
+from freehand.scheduler.files import Files
+from freehand.scheduler.launchd import Wake
+from freehand.scheduler.storage import Store
 
 
 @pytest.fixture
@@ -158,13 +158,13 @@ def test_concurrent_restart_sleep_and_budget(pump, isolated_home):
     assert sum(claims, []) == [1]
     assert pump.store.begin(1) and not pump.store.begin(1)
     with ThreadPoolExecutor(4) as pool:
-        assert sum(pool.map(lambda _: pump.store.charge(1), range(33))) == schedule_store.BUDGET
+        assert sum(pool.map(lambda _: pump.store.charge(1), range(33))) == storage.BUDGET
     assert not pump.store.dispatch(idle, idle)
     job = pump.store.get(pump.sid)
     assert job['runs'][0]['status'] == 'interrupted' and job['state'] == 'paused' and not job['due']
     assert len(pump.store.notices()) == 1 and not pump.store.notices()
     change(pump, 'delete')
-    assert save(pump)['used'] == schedule_store.BUDGET
+    assert save(pump)['used'] == storage.BUDGET
     change(pump, 'run')
     assert not pump.store.dispatch(idle, idle)
     assert pump.store.get(pump.sid)['runs'][0]['status'] == 'budget'
@@ -220,7 +220,7 @@ def test_busy_policy_no_message_or_interrupt(pump, kind, skip):
         assert plan['due'] == (pump.now + 300 if skip and kind == 'delay' else None)
         if not skip:
             rid, = pump.store.dispatch(idle, idle)  # a terminal won the race between claim and session lock
-            schedule_turn.run(pump.store, rid, *pump.store.begin(rid))
+            worker.run(pump.store, rid, *pump.store.begin(rid))
             assert pump.store.get(pump.sid)['runs'][0]['status'] == 'queued'
         assert not (pump.d / 'messages.json').exists()
     assert pump.store.dispatch(pump.alive, pump.busy) == ([] if skip else [rid])
@@ -297,7 +297,7 @@ def test_runtime_rechecks_trust_and_paths(pump, project, tmp_path):
         check_project(dict(spec, identity=[0, 0]))
     rid = manual(pump)
     session.set_trust(project, False)
-    schedule_turn.run(pump.store, rid, *pump.store.begin(rid))
+    worker.run(pump.store, rid, *pump.store.begin(rid))
     run = pump.store.get(pump.sid)['runs'][0]
     assert run['status'] == 'failed' and not run['calls']
 
@@ -352,32 +352,33 @@ def test_timeout_cancels_only_owned_turn(pump, monkeypatch):
     rid = manual(pump)
     cancelled = threading.Event()
 
-    def wait(self):
+    class Owned:
+        def interrupt(self):
+            cancelled.set()
+
+    def wait(store, rid, spec, expired, on_open):
+        on_open(Owned())
         assert cancelled.wait(3)
         raise TimeoutError
 
-    monkeypatch.setattr(schedule_turn, 'TIMEOUT', 0.1)
-    monkeypatch.setattr(ScheduledTurn, 'execute', wait)
-    monkeypatch.setattr(ScheduledTurn, 'cancel', lambda self: cancelled.set())
-    schedule_turn.run(pump.store, rid, *pump.store.begin(rid))
+    monkeypatch.setattr(worker, 'TIMEOUT', 0.1)
+    monkeypatch.setattr(conversation, 'continue_session', wait)
+    worker.run(pump.store, rid, *pump.store.begin(rid))
     assert cancelled.is_set() and pump.store.get(pump.sid)['runs'][0]['status'] == 'timeout'
 
 
-def test_unknown_or_rejected_request_never_replayed(pump, monkeypatch):
-    spec = save(pump)['spec']
-    for error in [providers.HTTPStatusError(429, 'rejected'), TimeoutError()]:
-        calls = []
-        turn = ScheduledTurn(pump.d, spec, lambda: not calls.append(1))
-        turn.start()
-
-        def rejected(*_):
-            raise error
-
-        monkeypatch.setattr(turn.provider, 'send', rejected)
-        for _ in range(2):
-            with pytest.raises(ModelError):
-                turn._send_request(None, 'auto')
-        assert calls == [1]
+@pytest.mark.parametrize('response', [False, None])
+def test_unknown_or_rejected_request_never_replayed(response):
+    from unittest.mock import Mock
+    charge = Mock(return_value=True)
+    trace = Mock()
+    meter = conversation.RequestMeter(trace, charge)
+    number = meter.request({}, 'input', 1)
+    if response is not None:
+        meter.response(number, response)
+    with pytest.raises(RuntimeError):
+        meter.request({}, 'input', 1)
+    assert charge.call_count == trace.request.call_count == 1 and meter.failure == 'unknown'
 
 
 mac = pytest.mark.skipif(sys.platform != 'darwin', reason='macOS Seatbelt only')
@@ -391,11 +392,11 @@ def test_event_polling_does_not_spend_until_triggered(pump, project, monkeypatch
     assert not (project / 'check.py').exists()
     turns = []
 
-    def execute(self):
-        turns.append(self.h)
+    def execute(store, rid, spec, expired, on_open):
+        turns.append(session.sessions_dir() / spec['session'])
         return 'success', result('wait_event')
 
-    monkeypatch.setattr(ScheduledTurn, 'execute', execute)
+    monkeypatch.setattr(conversation, 'continue_session', execute)
     pump.now += 60
     with Agent(pump.d)._session_lock():
         pump.tick()
@@ -406,7 +407,7 @@ def test_event_polling_does_not_spend_until_triggered(pump, project, monkeypatch
         pump.now += 60
         rid, = pump.store.dispatch(idle, idle)
         spec, kind = pump.store.begin(rid)
-        schedule_turn.run(pump.store, rid, spec, kind)
+        worker.run(pump.store, rid, spec, kind)
         job = pump.store.get(pump.sid)
         assert job['due'] == pump.now + 60 and job['checks'] == 1 + int(condition)
         assert job['runs'][0]['status'] == ('wait_event' if condition else 'waiting')
@@ -415,7 +416,7 @@ def test_event_polling_does_not_spend_until_triggered(pump, project, monkeypatch
     assert pump.api('get', {'session': pump.sid})['plan']['changed']
     pump.now += 60
     rid, = pump.store.dispatch(idle, idle)
-    schedule_turn.run(pump.store, rid, *pump.store.begin(rid))
+    worker.run(pump.store, rid, *pump.store.begin(rid))
     job = pump.store.get(pump.sid)
     assert job['runs'][0]['status'] == 'check_error' and job['state'] == 'paused' and turns == [pump.d]
 
@@ -441,7 +442,7 @@ def test_script_running_pid_stop_and_timeout(pump, project, monkeypatch):
     pump.now += 60
     rid, = pump.store.dispatch(idle, idle)
     with ThreadPoolExecutor(1) as pool:
-        future = pool.submit(schedule_turn.run, pump.store, rid, *pump.store.begin(rid))
+        future = pool.submit(worker.run, pump.store, rid, *pump.store.begin(rid))
         for _ in range(80):
             plan = pump.api('get', {'session': pump.sid})['plan']
             if plan['runs'][0]['pid']:
@@ -451,8 +452,8 @@ def test_script_running_pid_stop_and_timeout(pump, project, monkeypatch):
         change(pump, 'stop')
         future.result(timeout=3)
     assert pump.store.get(pump.sid)['runs'][0]['status'] == 'stopped'
-    monkeypatch.setattr(schedule_probe, 'LIMIT', 0.2)
-    assert schedule_probe.probe(project, script, idle, lambda: False) == 'check_timeout'
+    monkeypatch.setattr(probe, 'LIMIT', 0.2)
+    assert probe.probe(project, script, idle, lambda: False) == 'check_timeout'
 
 
 def test_keep_ai_interval_when_busy_then_stop_on_invalid(pump):
@@ -482,3 +483,123 @@ def test_delete_session_revokes_unstarted_claim(pump, project):
     assert pump.store.get(pump.sid)['state'] == 'paused'
     with pytest.raises(ValueError):
         change(pump, 'run')
+
+
+def test_native_conversation_budget_and_isolation(pump, project, monkeypatch):
+    from freehand.control import Controller
+
+    fake = FakeResponses([[call('bash', 1, command='cat input', description='读文件')], [say('ok')]])
+    (project / 'input').write_text('project data')
+    original_path = os.environ['PATH']
+    original_send = Controller.send
+    observed = []
+
+    def record(controller, text, *args, **kwargs):
+        observed.append((controller.dir, type(controller.agent), text))
+        return original_send(controller, text, *args, **kwargs)
+
+    monkeypatch.setattr(Controller, 'send', record)
+    try:
+        session.save_setting('api_base', fake.url)
+        pump.d = session.create(project, interactive=True)
+        pump.sid = pump.d.name
+        config = (pump.d / 'config.json').read_bytes()
+        monkeypatch.setattr(storage, 'BUDGET', 1)
+        save(pump, auto=True)
+        rid = manual(pump)
+        worker.run(pump.store, rid, *pump.store.begin(rid))
+        assert observed == [(pump.d, Agent, '继续检查')]
+        plan = pump.store.get(pump.sid)
+        assert plan['runs'][0]['status'] == 'budget' and not plan['due']
+        assert len(fake.requests) == plan['used'] == 1
+        assert (pump.d / 'config.json').read_bytes() == config and os.environ['PATH'] == original_path
+        assert 'project data' in (pump.d / 'transcript.json').read_text()
+        ordinary = Controller(pump.d, project)
+        try:
+            ordinary.titling = True
+            assert not isinstance(ordinary.agent.trace, conversation.RequestMeter)
+            assert ordinary.send('手动继续') == 'started'
+            ordinary.worker.join(10)
+            assert not ordinary.busy and len(fake.requests) == 2
+            assert '手动继续' in str(fake.requests[1]) and pump.store.get(pump.sid)['used'] == 1
+        finally:
+            ordinary.closed = True
+    finally:
+        fake.close()
+
+
+def test_command_helper_never_evaluates_shell_text(project, isolated_home):
+    from freehand.scheduler.commands import command_path
+    target = project / 'should not exist'
+    with command_path(isolated_home, {'access': 'read', 'project': str(project)}) as policy:
+        for command in ('/usr/bin/touch "should not exist"', 'echo ok > "should not exist"',
+                        'cat $(/usr/bin/touch "should not exist")', 'cat ../outside'):
+            child = subprocess.run(['bash', '-lc', command], cwd=project, env=policy['set'], capture_output=True)
+            assert child.returncode != 0 and b'Denied' in child.stdout
+        assert not target.exists()
+        shim = Path(os.environ['PATH']) / 'bash'
+        shim.unlink()
+        assert not shutil.which('bash') and not shutil.which('sh')
+    assert not shim.parent.exists()
+
+
+def test_reject_configured_shell_hooks_before_open(pump, monkeypatch):
+    from freehand import hooks
+    save(pump)
+    rid = manual(pump)
+    ran = []
+    monkeypatch.setattr(hooks, 'configured', lambda event: [{'command': 'unused'}] if event == 'post_turn' else [])
+    monkeypatch.setattr(hooks, 'run_event', lambda *a, **kw: ran.append(True))
+    worker.run(pump.store, rid, *pump.store.begin(rid))
+    plan = pump.store.get(pump.sid)
+    assert not ran and not plan['used'] and plan['state'] == 'paused'
+    assert not (pump.d / 'messages.json').exists()
+
+
+def test_only_accept_final_reply_from_one_native_turn(tmp_path):
+    journal = tmp_path / 'journal.jsonl'
+
+    def add(kind, text):
+        with journal.open('a') as log:
+            print(json.dumps(dict(kind=kind, text=text)), file=log)
+
+    add('assistant', result('pause'))
+    offset = journal.stat().st_size
+    add('user', 'wake')
+    add('assistant', result('pause'))
+    add('tool_result', result('pause'))
+    assert not conversation.final_reply(journal, offset)
+    add('assistant', result('complete'))
+    assert conversation.final_reply(journal, offset) == result('complete')
+    add('user', 'another turn')
+    add('assistant', result(after_minutes=6))
+    assert not conversation.final_reply(journal, offset)
+
+
+def test_native_send_racing_another_window_requeues(pump, monkeypatch):
+    from freehand.control import Controller
+
+    save(pump, skip=False)
+    rid = manual(pump)
+    lock_checks = iter([False, True])
+    monkeypatch.setattr(Controller, 'locked_elsewhere', lambda self: next(lock_checks))
+    worker.run(pump.store, rid, *pump.store.begin(rid))
+    attempt = pump.store.get(pump.sid)['runs'][0]
+    assert attempt['status'] == 'queued' and not attempt['calls']
+    assert not (pump.d / 'messages.json').exists()
+
+
+def test_empty_reply_does_not_replay_after_a_write(project):
+    fake = FakeResponses([[call('bash', 1, command='echo data > note', description='写入')], [], [say('unexpected')]])
+    try:
+        session.save_setting('api_base', fake.url)
+        service = scheduler.Scheduler()
+        service.sid = session.create(project, interactive=True).name
+        save(service, access='write', auto=True)
+        scheduler.main(manual(service))
+        plan = service.store.get(service.sid)
+        assert (project / 'note').read_text() == 'data\n'
+        assert plan['runs'][0]['status'] == 'unknown' and plan['state'] == 'paused'
+        assert len(fake.requests) == plan['used'] == 2 and not plan['due']
+    finally:
+        fake.close()

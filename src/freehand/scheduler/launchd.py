@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 from freehand.runtime import pylaunch
-from freehand.schedule_store import require
+from .storage import require
 
 
 def command(action):
@@ -35,7 +35,7 @@ class Wake:
     def definition(self):
         env = {'FREEHAND_HOME': str(self.home), 'PATH': '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin'}
         if not getattr(sys, 'frozen', False):
-            env['PYTHONPATH'] = str(Path(__file__).resolve().parents[1])
+            env['PYTHONPATH'] = str(Path(__file__).resolve().parents[2])
         return {'Label': self.label, 'ProgramArguments': command('wake'), 'EnvironmentVariables': env,
                 'RunAtLoad': True, 'StartInterval': 60, 'ProcessType': 'Background', 'WorkingDirectory': str(self.home)}
 

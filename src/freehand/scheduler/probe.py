@@ -10,7 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from freehand.schedule_store import require
+from .storage import require
 
 MAX_SOURCE = 32768
 LIMIT = 10

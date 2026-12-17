@@ -10,10 +10,12 @@ import threading
 import time
 from pathlib import Path
 
-from freehand import schedule_probe, session, workbench
+from freehand import session, workbench
 from freehand.runtime import auth, pylaunch
-from freehand.schedule_store import Store, overlaps, require
-from freehand.schedule_wake import Wake, command
+
+from .api import Endpoint
+from .launchd import command
+from .storage import Store, overlaps
 
 
 @contextlib.contextmanager
@@ -32,12 +34,10 @@ class Scheduler:
     def __init__(self, hub=None):
         self.hub = hub
         self.store = Store(auth.home())
-        self.wake = Wake(self.store.home)
         self.stop = threading.Event()
         self.changed = threading.Event()
         self.children = {}
-        self.testing = {}
-        self.test_lock = threading.Lock()
+        self.endpoint = Endpoint(self)
         self.waiting = False
         self.thread = None
         self.error = ''
@@ -72,7 +72,7 @@ class Scheduler:
         if self.hub:
             for c in list(self.hub.controllers.values()):
                 if (c.busy or c.shell_proc is not None or c.waiting or c.deferred) and (
-                        c.dir.name == sid or overlaps(project, Path(c.agent.cfg.get('workdir') or c.cwd))):
+                        c.dir.name == sid or overlaps(project, c.cwd)):
                     return True
         # A launch agent has no Hub. Only read metadata for locked sessions, including CLI sessions.
         for folder in session.sessions_dir().glob('*'):
@@ -95,7 +95,7 @@ class Scheduler:
             env = pylaunch.child_env()
             env['FREEHAND_HOME'] = str(self.store.home)
             if not getattr(sys, 'frozen', False):
-                env['PYTHONPATH'] = os.pathsep.join(filter(None, [str(Path(__file__).resolve().parents[1]),
+                env['PYTHONPATH'] = os.pathsep.join(filter(None, [str(Path(__file__).resolve().parents[2]),
                                                                   env.get('PYTHONPATH')]))
             try:
                 self.children[rid] = subprocess.Popen(command(str(rid)), cwd=self.store.home, env=env,
@@ -105,60 +105,21 @@ class Scheduler:
                 self.store.finish(rid, 'failed')
         self.waiting = self.store.waiting
 
-    def test(self, sid, root, source):
-        test = {'pid': None, 'started': time.time(), 'stop': threading.Event()}
-        with self.test_lock:
-            require(sid not in self.testing and len(self.testing) < 2, '检测程序正在运行')
-            self.testing[sid] = test
-        try:
-            return schedule_probe.probe(root, source, lambda pid: test.update(pid=pid), test['stop'].is_set)
-        finally:
-            with self.test_lock:
-                del self.testing[sid]
+    @property
+    def active(self):
+        return self.waiting or bool(self.children)
+
+    def revoke(self, sid):
+        self.store.revoke(sid)
 
     def api(self, action, data):
-        from freehand.schedule_turn import binding, check_project, directory, validate
-        if action == 'notices':
-            return {'notices': self.store.notices(), 'markers': self.store.markers()}
-        sid, token = data.get('session'), data.get('revision')
-        d = directory(sid)
-        if action == 'wake':
-            require(data.get('confirm') is True, '请确认修改登录启动项')
-            self.wake.change(data.get('mode'))
-        elif action == 'test':
-            require(data.get('confirm') is True, '请确认测试脚本')
-            return {'result': self.test(sid, Path(binding(sid)['project']), data.get('source'))}
-        elif action in ('testing', 'stop_test'):
-            with self.test_lock:
-                test = self.testing.get(sid)
-                if test and action == 'stop_test':
-                    test['stop'].set()
-                return {'pid': test['pid'], 'started': test['started']} if test else {}
-        elif action == 'save':
-            spec = validate(sid, data)
-            write = None
-            if spec['kind'] == 'event':
-                write = lambda: schedule_probe.save(d, data['source'])
-            self.store.change(sid, action, token, spec, write)
-            self.changed.set()
-        elif action != 'get':
-            require(action in ('pause', 'stop', 'run', 'delete') and token, '请选择当前会话的计划')
-            if action == 'run':
-                plan = self.store.get(sid)
-                require(plan and plan['revision'] == token, '计划已变更，请刷新')
-                check_project(plan['spec'])
-            self.store.change(sid, action, token)
-            self.changed.set()
-        plan = self.store.get(sid)
-        if plan and plan['spec']['kind'] == 'event':
-            try:
-                plan['source'] = schedule_probe.approved(d, plan['spec']['digest'])
-            except (ValueError, OSError):
-                plan['changed'] = True
-        return {'plan': plan, 'wake': self.wake.state(), 'error': self.error}
+        return self.endpoint.handle(action, data)
 
 
 def main(action):
+    if action == 'files':
+        from .commands import execute
+        return execute()
     scheduler = Scheduler()
     store = scheduler.store
     if action == 'wake':
@@ -174,10 +135,6 @@ def main(action):
     if row:
         with lease(store.home, row['sid']) as acquired:
             if acquired and (entry := store.begin(rid)):
-                from freehand.schedule_turn import run
+                from .worker import run
                 run(store, rid, *entry)
     return 0
-
-
-if __name__ == '__main__':
-    raise SystemExit(main(sys.argv[1]))
