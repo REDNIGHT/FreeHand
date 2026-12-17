@@ -262,7 +262,8 @@
       const protocol = field("agreement", tr("Added to your wake message", "追加至唤醒消息的续行约定"), "textarea",
         s.agreement || agreement(kind.value === "event"));
       protocol.rows = 5;
-      const write = field("write", tr("Allow project file edits", "允许修改工作目录中的文件"), "checkbox", s.access === "write");
+      const write = field("write", tr("Allow project file edits", "允许修改工作目录中的文件"),
+        "checkbox", !plan || s.access === "write");
       form.append(hint(tr("Unattended. Limited file commands only. No shell, push, merge or publish. 30 calls/day UTC.",
         "无人值守执行。仅受限文件命令，不允许 Shell、推送、合并或发布。每日 30 次模型调用（UTC）。")));
       const save = el("button", "btn ink", tr("Save and enable", "保存并启用"));
