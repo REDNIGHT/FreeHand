@@ -502,7 +502,7 @@
     const op = async (action, extra = {}) => {
       const result = await post("git", { action, expected_cwd: data.cwd, ...extra }, sid);
       if (sid !== view.session) return;
-      if (action === "branch-create") toast(tr("Branch ready for its first commit.", "已切换到新分支，待首次提交。"));
+      if (action === "branch-create" || action === "bookmark-create") toast(tr("Switched to ", "已切换到 ") + extra.name);
       else if (result.output) toast(result.output.slice(-300));
       if (result.result) {
         const messages = {
@@ -620,12 +620,12 @@
       for (const item of refs.bookmarks) {
         const args = { old: item.bookmark, node: item.node };
         const actions = refRow((item.active ? "● " : "") + item.bookmark, item);
-        actions.append(button(item.active ? tr("Deactivate", "取消激活") : tr("Activate", "激活"),
-          () => ok(item.active ? "bookmark-deactivate" : "bookmark-activate", args)),
-        button(tr("Rename…", "重命名…"), async () => {
+        if (!item.active) actions.append(button(tr("Switch", "切换"), () => ok("bookmark-activate", args)));
+        actions.append(button(tr("Rename…", "重命名…"), async () => {
           const name = await askText(tr("Rename bookmark", "书签重命名"), item.bookmark, item.bookmark);
           if (name && name !== item.bookmark) await ok("bookmark-rename", { ...args, name });
         }));
+        if (item.active) actions.append(button(tr("Deactivate", "取消激活"), () => ok("bookmark-deactivate", args)));
         if (!item.active) actions.append(button(tr("Delete…", "删除…"), async () => {
           if (await danger(tr("Delete bookmark?", "删除书签？"), item.bookmark, tr("Delete", "删除"))) {
             await ok("bookmark-delete", args);
@@ -637,14 +637,15 @@
       pane.append(el("span", "git-sync", tr("Named branches", "命名分支")));
       if (data.new_branch) {
         const pending = refRow("● " + data.branch, data);
-        pending.append(el("span", "git-sync", tr("Pending first commit", "待首次提交")),
-          button(tr("Commit…", "提交…"), () => select("Changes")));
+        pending.querySelector("code").title += " · " + tr("Pending first commit", "待首次提交");
         pane.append(pending);
       }
       for (const b of refs.branches) {
-        const actions = refRow(b.branch + (b.closed ? tr(" · closed", " · 已关闭") : ""), b);
-        actions.append(button(tr("Switch", "切换"), () => op("switch", { branch: b.node })));
-        if (!b.closed && b.node === data.node && b.branch === data.branch) {
+        const current = b.node === data.node && b.branch === data.branch;
+        const label = (current ? "● " : "") + b.branch + (b.closed ? tr(" · closed", " · 已关闭") : "");
+        const actions = refRow(label, b);
+        if (!current) actions.append(button(tr("Switch", "切换"), () => op("switch", { branch: b.node })));
+        if (!b.closed && current) {
           actions.append(button(tr("Close…", "关闭…"), async () => {
             if (await danger(tr("Commit a branch closure?", "提交关闭分支的变更？"), b.branch, tr("Close", "关闭"))) {
               await ok("branch-close", { name: b.branch, node: b.node });
@@ -654,17 +655,29 @@
         addMerge(actions, "branch", b);
         pane.append(actions);
       }
-      const newBranch = button(tr("New branch…", "新建分支…"), async () => {
-        const name = await askText(tr("New named branch", "新建命名分支"),
-          tr("Permanent after the next commit", "下次提交后永久保留在历史中"));
-        if (name) await ok("branch-create", { name });
-      });
-      newBranch.disabled = data.new_branch || data.merging;
-      const newBookmark = button(tr("New bookmark…", "新建书签…"), async () => {
-        const name = await askText(tr("New bookmark", "新建书签"), tr("Bookmark name", "书签名"));
-        if (name) await ok("bookmark-create", { name });
-      });
-      const create = row(newBranch, newBookmark);
+      const createRef = (bookmark) => {
+        const title = bookmark ? tr("Create & switch bookmark", "新建并切换书签")
+          : tr("Create & switch branch", "新建并切换分支");
+        return button(title + "…", async () => {
+          if (data.merging) return toast(tr("Finish the merge first.", "请先完成当前合并。"));
+          const prompt = bookmark ? tr("Bookmark name", "书签名")
+            : tr(`From ${data.branch} at ${revision(data)}. Your changes stay in place.`,
+              `基于 ${data.branch}（${revision(data)}）创建，保留当前文件改动。`);
+          const name = await askText(title, prompt, "", { action: tr("Create & switch", "创建并切换") });
+          if (!name) return;
+          const args = { name, node: data.node };
+          if (!bookmark && data.new_branch) {
+            if (name === data.branch) return;
+            const detail = tr(`${data.branch} has no commits yet. Replace it with ${name}? Your files stay in place.`,
+              `${data.branch} 尚未提交。将分支名更换为 ${name}？文件改动会保留。`);
+            if (!await confirmDialog(tr("Replace pending branch name?", "更换当前分支名称？"), detail,
+              tr("Replace", "更换"))) return;
+            args.replace = data.branch;
+          }
+          await ok(bookmark ? "bookmark-create" : "branch-create", args);
+        });
+      };
+      const create = row(createRef(false), createRef(true));
       create.classList.add("hg-create-refs");
       pane.append(create);
     });

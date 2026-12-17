@@ -133,6 +133,8 @@ def test_merge_branch_keeps_destination_and_checks_confirmation(client, repo):
     assert (repo / 'code').read_text() == 'local\n'
     (repo / 'code').write_text('initial\n')
     assert post(client, 'git', sid, **args)[1] == {'result': 'pending', 'unresolved': []}
+    for action in ('branch-create', 'bookmark-create'):
+        assert post(client, 'git', sid, action=action, name='other', confirm=True)[0] == 409
     assert hg(repo, 'parents', '-T', '{node} ') == f"{here['node']} {node} "
     assert hgflow.current(repo)['branch'] == 'default'
     assert post(client, 'git', sid, **args)[0] == 409
@@ -158,3 +160,29 @@ def test_merge_bookmark_fast_forward_in_share(client, repo):
     assert hgflow.current(c.cwd)['bookmark'] == 'local'
     assert hgflow.revision(c.cwd, 'feature')[0] == hgflow.revision(c.cwd, 'local')[0] == node
     assert hgflow.current(repo)['node'] == base and (repo / 'code').read_text() == 'initial\n'
+
+
+def test_change_pending_branch_preserves_working_files(client, repo):
+    from freehand import hgflow
+    sid = create(client)
+    node = hgflow.current(repo)['node']
+    (repo / 'code').write_text('local edits')
+    (repo / 'new').write_text('untracked')
+
+    def branch(name, **options):
+        return post(client, 'git', sid, action='branch-create', name=name, confirm=True, **options)[0]
+
+    assert branch('feature/old', node=node) == 200
+    assert branch('feature/new', node=node) == 409
+    assert branch('feature/new', replace='feature/old') == 409
+    assert branch('feature/new', replace='feature/old', node='0' * 40) == 409
+    assert branch('feature/new', replace='other', node=node) == 409
+    assert hgflow.current(repo)['branch'] == 'feature/old'
+    assert branch('feature/new', replace='feature/old', node=node) == 200
+    assert branch('another', replace='feature/old', node=node) == 409
+    assert post(client, 'git', sid, action='switch', branch='default')[0] == 409
+    assert hgflow.current(repo)['branch'] == 'feature/new' and hgflow.current(repo)['node'] == node
+    assert (repo / 'code').read_text() == 'local edits' and (repo / 'new').read_text() == 'untracked'
+    assert post(client, 'git', sid, action='commit', message='new work')[0] == 200
+    assert 'feature/old' not in hg(repo, 'branches') and 'feature/new' in hg(repo, 'branches')
+    assert branch('another', replace='feature/new', node=hgflow.current(repo)['node']) == 409

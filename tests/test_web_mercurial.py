@@ -51,6 +51,11 @@ def test_native_hg_conflict_has_no_review_controls(client, repo, chrome_page):
     page.wait_for("!!document.querySelector('.git-files .file-name')")
     assert not page.eval("document.querySelector('.git-content').textContent.includes('Review conflicts')")
     assert not page.eval("!!document.querySelector('.git-options, .vcs-conflict')")
+    page.eval("document.querySelector('[data-name=Branches]').click()")
+    page.wait_for("!!document.querySelector('.hg-create-refs')")
+    page.eval("document.querySelector('.hg-create-refs button').click()")
+    page.wait_for("document.querySelector('#toasts').innerText.includes('Finish the merge first')")
+    assert not page.eval('dialog.open')
     assert 'U code' in hg(repo, 'resolve', '--list')
     assert not page.exceptions
 
@@ -103,7 +108,14 @@ def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
                 getComputedStyle(r).flexWrap === 'nowrap' && r.scrollWidth <= r.clientWidth) &&
             actions.getBoundingClientRect().top >= lines[2].getBoundingClientRect().bottom &&
             [...actions.querySelectorAll('button')].map(b => b.textContent);
-    })()""") == ['New branch…', 'New bookmark…']
+    })()""") == ['Create & switch branch…', 'Create & switch bookmark…']
+    assert page.eval("""[...document.querySelectorAll('.hg-ref')].map(r =>
+        [...r.querySelectorAll('button')].map(b => b.innerText))""") == [
+            ['Rename…', 'Deactivate'], ['Switch', 'Rename…', 'Delete…'], ['Close…']]
+    page.eval("document.querySelector('.hg-create-refs button:last-child').click()")
+    page.eval("dialog.querySelector('input').value = 'my/bookmark'; dialog.querySelector('.ink').click()")
+    page.wait_for("document.querySelector('.chip.branch')?.textContent.trim() === 'my/bookmark'", timeout=30)
+    assert 'my/bookmark' in hg(repo, 'bookmarks')
     assert not page.exceptions
 
 
@@ -373,17 +385,34 @@ def test_create_and_commit_hg_branch_in_panel(client, repo, chrome_page):
     page.wait_for("!!document.querySelector('.hg-create-refs')")
     page.eval("document.querySelector('.hg-create-refs button').click()")
     page.eval("dialog.querySelector('input').value = 'feature/login'; dialog.querySelector('.ink').click()")
-    page.wait_for("document.querySelector('.hg-ref')?.innerText.includes('Pending first commit')", timeout=30)
-    assert 'feature/login' in page.eval("document.querySelector('.hg-ref').innerText")
+    page.wait_for("document.querySelector('.hg-ref code')?.title.includes('Pending first commit')", timeout=30)
+    assert page.eval("document.querySelector('.hg-ref').innerText") == '● feature/login'
+    assert not page.eval("!!document.querySelector('.hg-ref:first-of-type button')")
     assert 'feature/login' not in hg(repo, 'branches')
-    page.eval("document.querySelector('.hg-ref button').click()")
-    page.wait_for("document.querySelector('.git-files')?.innerText.includes('First commit on feature/login')")
+    (repo / 'code').write_text('local work')
+    for confirm in (False, True):
+        page.eval("document.querySelector('.hg-create-refs button').click()")
+        page.wait_for("dialog.open && !!dialog.querySelector('input')")
+        page.eval("dialog.querySelector('input').value = 'feature/ui'; dialog.querySelector('.ink').click()")
+        page.wait_for("dialog.open && dialog.innerText.includes('Replace pending branch name?')")
+        assert all(name in page.eval('dialog.innerText') for name in ['feature/login', 'feature/ui'])
+        if not confirm:
+            page.eval("dialog.querySelector('.row button').click()")
+            page.wait_for("!dialog.open && !document.querySelector('.hg-create-refs button').disabled")
+            assert hg(repo, 'branch').strip() == 'feature/login'
+        else:
+            page.eval("dialog.querySelector('.ink').click()")
+    page.wait_for("document.querySelector('.hg-ref')?.innerText === '● feature/ui'", timeout=30)
+    page.wait_for("document.querySelector('.chip.branch')?.textContent.trim() === 'feature/ui'")
+    assert (repo / 'code').read_text() == 'local work'
+    page.eval("document.querySelector('[data-name=Changes]').click()")
+    page.wait_for("document.querySelector('.git-files')?.innerText.includes('First commit on feature/ui')")
     page.eval("document.querySelector('.wb-field input').value='begin'")
     page.eval("document.querySelector('.git-content > button').click()")
     page.wait_for('dialog.open')
     page.eval("dialog.querySelector('.ink').click()")
     page.wait_for("document.querySelector('.hg-revision .git-sync')?.innerText.startsWith('1:')", timeout=30)
-    assert 'feature/login' in hg(repo, 'branches')
+    assert 'feature/ui' in hg(repo, 'branches') and 'feature/login' not in hg(repo, 'branches')
     assert not page.exceptions
 
 

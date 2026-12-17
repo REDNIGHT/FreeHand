@@ -297,7 +297,7 @@
     if (branchChip.hidden) return;
     if (s.vcs === "hg") {
       const tree = tr("worktree", "工作树");
-      const active = s.new_branch ? s.branch : s.bookmark || s.branch;
+      const active = s.new_branch && s.bookmark ? `${s.branch} · ${s.bookmark}` : s.bookmark || s.branch;
       const label = s.error ? tr("Hg unavailable", "Hg 不可用")
         : `${active}${s.worktree ? ` · ${tree}` : ""}`;
       const pending = next?.path ? `${baseName(next.path)} · ${tree}`
