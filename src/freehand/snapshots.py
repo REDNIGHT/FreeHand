@@ -25,7 +25,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from freehand import vcs
+from freehand import safepath, vcs
 
 # Apply to old trees as well as new snapshots, even if a project negates a gitignore pattern.
 NO_HG = (":(exclude,icase,glob)**/.hg", ":(exclude,icase,glob)**/.hg/**")
@@ -569,8 +569,7 @@ class Snapshots:
                 self._remove(path)
             elif isinstance(result, bytes):
                 self._clear_dir(path)
-                (self.workdir / path).parent.mkdir(parents=True, exist_ok=True)
-                (self.workdir / path).write_bytes(result)
+                safepath.write_bytes(self.workdir, self.workdir / path, result)
             else:
                 self._clear_dir(path)
                 by_source.setdefault(source, []).append(path)
@@ -612,9 +611,15 @@ class Snapshots:
         try:
             for _, path in changes:
                 target = self.workdir / path
-                if ".hg" in path.lower().split("/") or any(p.is_symlink() for p in target.parents
-                                                            if p.is_relative_to(self.workdir)):
+                if ".hg" in path.lower().split("/"):
                     raise SnapshotError(f"Cannot restore a protected path: {path}")
+                # Every path is checked before anything changes: a link on the way would carry the restore out of
+                # the working folder, so the whole restore is refused rather than done in part.
+                try:
+                    safepath.check_within(self.workdir, target)
+                except safepath.OutsideRoot:
+                    raise SnapshotError(f"Cannot restore files: {path} is reached through a link or lies outside "
+                                        f"{self.workdir}. No files were changed; checkpoints were kept.") from None
                 # Old file paths can now be inside a repository, even when that repository is not selected.
                 for parent in target.parents:
                     if parent == self.workdir or parent in checked:
@@ -632,25 +637,17 @@ class Snapshots:
                                 "No files were changed; checkpoints were kept.") from None
 
     def _remove(self, path: str) -> None:
-        import shutil
         target = self.workdir / path
-        try:
-            if target.is_dir() and not target.is_symlink():
-                shutil.rmtree(target)
-            else:
-                target.unlink()
-        except FileNotFoundError:
-            pass
+        safepath.remove(self.workdir, target)
         parent = target.parent
-        while parent != self.workdir and parent.is_dir() and not any(parent.iterdir()):
+        while parent != self.workdir and not parent.is_symlink() and parent.is_dir() and not any(parent.iterdir()):
             parent.rmdir()
             parent = parent.parent
 
     def _clear_dir(self, path: str) -> None:
-        import shutil
         target = self.workdir / path
         if target.is_dir() and not target.is_symlink():
-            shutil.rmtree(target)
+            safepath.remove(self.workdir, target)
 
     def _restore(self, commit: str, changes: list[tuple[str, str]] | None = None) -> list[tuple[str, str]]:
         if changes is None:
