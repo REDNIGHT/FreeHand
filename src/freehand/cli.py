@@ -692,12 +692,12 @@ def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, An
     if not sys.stdin.isatty():
         print("The interactive session needs a terminal; use `freehand -p \"<task>\"` for scripts.", file=sys.stderr)
         return 2
-    from freehand import session, ui
+    from freehand import conversation_tree, session, ui
     d = pick_session(cwd, args.resume or None, args.cont) if (args.cont or args.resume is not None) else None
     resumed = d is not None
     if d is not None and getattr(args, "fork", False):   # --fork: go on in a copy; the session picked stays as it was
         before = d.name
-        d = session.fork(d)
+        d = conversation_tree.fork(d)
         print(f"Forked {before} into {d.name}.", file=sys.stderr)
     if d is None:
         if session.trust(cwd) is None and ask_trust(cwd) is None:

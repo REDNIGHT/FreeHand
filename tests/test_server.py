@@ -769,6 +769,7 @@ def test_a_reply_branches_into_a_new_chat_that_holds_the_conversation_up_to_it(p
         assert project.request(at + "/branch", {"n": 7})[0] == 409
         status, made = project.request(at + "/branch", {"n": 0})               # after the first reply
         assert status == 200 and made["id"] != sid
+        assert session.info(session.sessions_dir() / made["id"])["tree_parent"] == sid
         status, opened = project.request(f"/api/sessions/{made['id']}")
         shown = [(e["type"], e.get("text")) for e in opened["history"] if e["type"] in ("user", "assistant")]
         assert shown == [("user", "first"), ("assistant", "One.")]

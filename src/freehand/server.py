@@ -763,20 +763,21 @@ class Hub:
                            project=session.project_key(cwd))
         if parent is not None:
             conversation_tree.member(parent, str(cwd) if cwd else None)
+        metadata = conversation_tree.parent_metadata(parent)
         if worktree and cwd is not None:              # a branch and folder of its own, then the session in it
             if not isinstance(worktree, dict):
                 raise ApiError(400, "Invalid worktree.")
             if vcs.hg_root(cwd) or worktree.get("vcs") == "hg":
                 from freehand import hgshares
-                d = hgshares.bind(cwd, worktree, parent)
+                d = hgshares.bind(cwd, worktree, metadata=metadata)
             else:
                 from freehand import gitflow
                 base = str(worktree.get("base") or "")
                 target = gitflow.new_worktree(cwd, worktree.get("branch"), base)
                 info = {"project": cwd, "branch": worktree["branch"], "base": base}
-                d = session.create(target, interactive=True, worktree=info, web=True, parent=parent)
+                d = session.create(target, interactive=True, worktree=info, web=True, metadata=metadata)
         else:
-            d = session.create(cwd, interactive=True, web=True, parent=parent)
+            d = session.create(cwd, interactive=True, web=True, metadata=metadata)
         if str(cwd) in ((session.load_settings().get("web_projects") or {}).get("hidden") or []):
             self.list_project(cwd, True)              # worked in again: it is a project of the sidebar again
         with self.lock:

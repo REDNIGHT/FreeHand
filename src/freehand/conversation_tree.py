@@ -10,7 +10,7 @@ import threading
 import time
 from typing import Any, Iterator
 
-from freehand import export, session, workbench
+from freehand import attachments, export, session, workbench
 from freehand.runtime import auth
 
 
@@ -19,6 +19,24 @@ class TreeError(ValueError):
 
 
 _lock = threading.Lock()
+
+
+def context_hint() -> str:
+    return (f"This conversation is in a tree; use `{session.own_command()} tree --help` to look up related "
+            "conversations and messages as needed.")
+
+
+def parent_metadata(parent: str | None) -> dict[str, str]:
+    return {'tree_parent': parent} if parent else {}
+
+
+def child(source: Path, cwd: Path, *, overrides: dict[str, Any] | None = None) -> Path:
+    return session.create_like(source, cwd, interactive=True, overrides=overrides,
+                               metadata=parent_metadata(source.name))
+
+
+def fork(source: Path, **kwargs: Any) -> Path:
+    return session.fork(source, metadata=parent_metadata(source.name), **kwargs)
 
 
 def member(sid: str, project: str | None) -> dict[str, Any]:
@@ -33,8 +51,7 @@ def references(ids: list[str], project: str | None) -> str:
     if not isinstance(ids, list) or not all(isinstance(sid, str) for sid in ids):
         raise TreeError('Invalid conversation references.')
     refs = [{'id': sid, 'title': member(sid, project).get('title', '')} for sid in dict.fromkeys(ids)]
-    data = json.dumps(refs, ensure_ascii=False).replace('<', r'\u003c').replace('>', r'\u003e')
-    return f'<conversation_references>{data}</conversation_references>'
+    return attachments.conversation_references(refs)
 
 
 def status(info: dict) -> str:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from types import SimpleNamespace
 
 import pytest
 
@@ -10,7 +11,7 @@ from freehand import cli, conversation_tree as tree, session
 
 
 def saved(cwd, name, at, parent=None, worktree=None):
-    d = session.create(cwd, interactive=True, parent=parent, worktree=worktree)
+    d = session.create(cwd, interactive=True, metadata=tree.parent_metadata(parent), worktree=worktree)
     session.set_title(d, name)
     (d / 'messages.json').write_text(json.dumps([{'time': at}]))
     return d
@@ -18,6 +19,44 @@ def saved(cwd, name, at, parent=None, worktree=None):
 
 def rows():
     return [(s['title'], p, d) for s, p, d in tree.layout().walk()]
+
+
+def test_tree_metadata_and_hint_are_supplied_by_the_interactive_entry_points(tmp_path):
+    source = session.create(tmp_path, interactive=True, metadata={'id': 'ignored', 'label': 'example'})
+    assert session.info(source)['id'] == source.name and session.info(source)['label'] == 'example'
+    assert 'tree_parent' not in session.info(session.fork(source))
+    agent = SimpleNamespace(cfg={}, meta={}, notes=[])
+    plain = session.turn_context(agent, tmp_path, fresh=True)
+    assert 'tree --help' not in plain
+    hint = tree.context_hint()
+    expected = plain.replace('</environment>', '</environment>\n' + hint, 1)
+    assert session.turn_context(agent, tmp_path, fresh=True, initial_hint=hint) == expected
+    assert session.turn_context(agent, tmp_path, fresh=False, initial_hint=hint) == ''
+    assert agent.notes == []
+
+
+def test_cli_resume_fork_keeps_its_source_as_parent(tmp_path, monkeypatch):
+    from freehand import ui
+
+    source = session.create(tmp_path, interactive=True)
+    opened = []
+    monkeypatch.setattr(cli.sys.stdin, 'isatty', lambda: True)
+    monkeypatch.setattr(ui, 'Interactive', lambda d, *a, **kw: SimpleNamespace(run=lambda: opened.append(d) or 0))
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(['--resume', source.name, '--fork']) == 0
+    assert len(opened) == 1 and opened[0] != source
+    assert session.info(opened[0])['tree_parent'] == source.name
+
+
+def test_existing_reference_format_keeps_the_same_title_and_escapes_angle_brackets(tmp_path):
+    a = saved(tmp_path, 'A <first>', 1)
+    b = saved(tmp_path, 'B', 2)
+    encoded = (r'<conversation_references>[{"id": "' + a.name + r'", "title": "A \u003cfirst\u003e"}, '
+               '{"id": "' + b.name + '", "title": "B"}]</conversation_references>')
+    assert tree.references([a.name, b.name], str(tmp_path)) == encoded
+    d = session.create(tmp_path, interactive=True)
+    (d / 'transcript.json').write_text(json.dumps([{'role': 'user', 'content': encoded}]))
+    assert session.first_user_text(d) == 'A <first> · B'
 
 
 def test_layout_is_persistent_not_recency_ordered(tmp_path):
@@ -83,10 +122,10 @@ def test_tree_scopes_moves_and_references_to_the_project(tmp_path):
             tree.references([a.name, path.name], str(tmp_path))
     assert ('C', a.name, 1) in rows()
     assert tree.references([checkout.name] * 2, str(tmp_path)).count(checkout.name) == 1
-    fork = session.child(checkout, other, interactive=True)
+    fork = tree.child(checkout, other)
     info = session.info(fork)
     assert session.project_path(info) == str(tmp_path) and info['tree_parent'] == checkout.name
-    assert session.info(session.fork(a))['tree_parent'] == a.name
+    assert session.info(tree.fork(a))['tree_parent'] == a.name
 
 
 def test_cli_current_session_scoping_and_management(tmp_path, monkeypatch, capsys):

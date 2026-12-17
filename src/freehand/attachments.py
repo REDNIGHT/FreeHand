@@ -1,17 +1,38 @@
-"""Budgets for user-attached images, separate from file previews and model tool output."""
+"""Message attachment formats and image budgets, separate from file previews and model tool output."""
 from __future__ import annotations
 
 from io import BytesIO
+import json
 from pathlib import Path
 from typing import Any
 
-from freehand.runtime.agent import image_mime
+from freehand.runtime.imagefiles import image_mime
 
 INPUT_MAX = 20_000_000
 IMAGES_MAX = 8
 # Eight base64 attachments must still fit in the 64 MB message envelope, with room for text.
 OUTPUT_MAX = 4_000_000
 OUTPUT_MIN = 1024
+
+
+def conversation_references(refs: list[dict[str, str]]) -> str:
+    data = json.dumps(refs, ensure_ascii=False).replace('<', r'\u003c').replace('>', r'\u003e')
+    return f'<conversation_references>{data}</conversation_references>'
+
+
+def message_title(text: str) -> str:
+    """A references-only message has no natural first line. Keep each chip's name, not its wire format."""
+    start, end = "<conversation_references>", "</conversation_references>"
+    if not (text.startswith(start) and text.endswith(end)):
+        return ""
+    try:
+        refs = json.loads(text[len(start):-len(end)])
+    except (ValueError, RecursionError):
+        return ""
+    if not isinstance(refs, list) or not all(
+            isinstance(r, dict) and isinstance(r.get("title"), str) and isinstance(r.get("id"), str) for r in refs):
+        return ""
+    return " · ".join(r["title"] or r["id"] for r in refs)
 
 
 def budget(cfg: dict[str, Any]) -> int:
