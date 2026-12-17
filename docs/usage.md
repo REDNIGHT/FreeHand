@@ -223,10 +223,12 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   Beside a narrow window's conversation the diff takes the sidebar's place; a click beside it closes it.
 - **Working in another checkout.** In a web or desktop project conversation you can ask the model to
   “create a worktree named login and work there” or “switch this conversation to the worktree at …”.
-  The `switch_worktree` tool creates a Git branch or independent Hg bookmark, or enters an existing checkout
-  of the same repository. Subsequent commands, the branch button, panels and file undo follow the new folder.
-  Creating a worktree with a shell command alone does not move the conversation. No files are moved. If a
-  message edits both folders, rewind files in one folder at a time. Close active terminals before switching.
+  The model uses a standalone Bash command: `freehand worktree create NAME [--base REV]` creates and enters
+  a Git worktree or Hg Share with an independent bookmark; `freehand worktree switch PATH` enters an existing
+  checkout of the same repository. These commands require an active web or desktop project turn, not a separate
+  terminal. The CLI returns the new location. Subsequent commands, panels and file undo follow that folder.
+  Neither `cd` nor `git worktree add` alone moves the conversation. No files are moved. If a message edits both
+  folders, rewind files in one folder at a time. Close active terminals before switching.
 - **Mercurial worktrees.** In a trusted project, choose **Hg → Worktrees → Find Shares** to refresh the list.
   Only this button searches neighbouring folders and one level inside nearby groups for copies of the same store.
   Independent clones are not Shares. Matching paths are remembered and checked again when the list opens.

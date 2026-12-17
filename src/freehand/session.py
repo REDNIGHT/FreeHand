@@ -1027,7 +1027,7 @@ def environment(cwd: Path, workspace: dict[str, str] | None = None) -> str:
 
 
 def turn_context(agent: Any, cwd: Path, *, fresh: bool, project: bool = True,
-                 mcp_names: list[str] | None = None) -> str:
+                 mcp_names: list[str] | None = None, worktree: bool = False) -> str:
     """Report where commands run without changing which folder was trusted for project instructions."""
     here = vcs.workspace(Path(agent.cfg.get("workdir") or cwd))
     previous = agent.meta.get("workspace")
@@ -1038,8 +1038,19 @@ def turn_context(agent: Any, cwd: Path, *, fresh: bool, project: bool = True,
         if "branch" in previous and ("vcs" not in here or previous.get("worktree") == here.get("worktree")):
             return ""
     agent.meta["workspace"] = here
+    hint = ""
+    if worktree and here.get("vcs"):
+        command = own_command() + " worktree"
+        if fresh or agent.meta.get("worktree_cli") != command:
+            hint = (f"When asked to work in another checkout, use a standalone Bash call: `{command} switch PATH` "
+                    f"for an existing Git worktree or Hg Share, or `{command} create NAME [--base REV]` to create "
+                    "and enter one. Check the result before editing. For creation only, do not switch. "
+                    "Shell cd does not move the conversation.")
+            agent.meta["worktree_cli"] = command
     if fresh:
-        return context_block(cwd, project=project, mcp_names=mcp_names, workspace=here, tree=True)
+        return context_block(cwd, project=project, mcp_names=mcp_names, workspace=here, tree=True, worktree_hint=hint)
+    if hint:
+        agent.notes.append("[harness] " + hint)
     if previous == here or (not previous and "vcs" not in here):
         return ""
     # A harness note stays out of the user's message, history, and rewind labels.
@@ -1111,12 +1122,14 @@ def _model_invocation(value: str | None) -> bool:
 
 def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
                   mcp_names: list[str] | None = None, workspace: dict[str, str] | None = None, *,
-                  tree: bool = False) -> str:
+                  tree: bool = False, worktree_hint: str = "") -> str:
     """Environment and instructions, sent once at the start of a session as part of the first message: the person's
     own AGENTS.md, the project's, where the skills are, and which MCP servers there are. *project* is False in a
     folder the person does not trust, whose AGENTS.md and skills are then left out.
     Nothing is added for what is not there, so a session without these files starts as it always did."""
     parts = [f"<environment>\n{environment(cwd, workspace)}\n</environment>"]
+    if worktree_hint:
+        parts.append(worktree_hint)
     if tree:
         parts.append(f"This conversation is in a tree; use `{own_command()} tree --help` to look up related "
                      "conversations and messages as needed.")
