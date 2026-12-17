@@ -1310,9 +1310,9 @@ function userNode(ev) {
   if (ev.queued) node.append(el("span", "tag", "Sent while the model worked"));
   const refs = view.treeUI.split(ev.text);
   const message = splitMessageFiles(refs.text);
-  for (const ref of refs.items) node.append(view.treeUI.chip(ref));
+  if (refs.items.length) node.append(view.treeUI.chips(refs.items));
   const hasImages = ev.pics?.length || ev.pictures?.length || ev.images;
-  if (refs.items.length || message.files.length || hasImages) node.classList.add("has-attachments");
+  if (message.files.length || hasImages) node.classList.add("has-attachments");
   if (ev.pics && ev.pics.length) {
     const pics = el("div", "pics");
     for (const url of ev.pics) { const img = el("img"); img.src = url; img.alt = "attached image"; pics.append(img); }
@@ -4598,7 +4598,7 @@ function waitingNode(entry) {
   });
   details.append(summary);
   const body = el("div", "queue-body", message.text);
-  for (const ref of refs.items) body.append(view.treeUI.chip(ref));
+  if (refs.items.length) body.append(view.treeUI.chips(refs.items));
   if (message.files.length) body.append(sentFileList(message.files));
   if (entry.images?.length) {
     const pics = el("div", "pics");

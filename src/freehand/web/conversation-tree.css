@@ -34,5 +34,6 @@
 .conversation-chip .reference span { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .conversation-chip .reference .i { width: 15px; height: 15px; color: var(--accent); flex: none; }
 .conversation-chip .icon { width: 20px; height: 20px; }
-.you .conversation-chip { margin: 2px 0 4px 4px; }
-.you .conversation-chip + .text { display: block; }
+.conversation-refs { display: flex; flex-wrap: wrap; gap: 6px; align-self: stretch; }
+.you .conversation-refs + .text { display: block; margin-top: 8px; }
+.queue-body .conversation-refs:not(:first-child) { margin-top: 8px; }

@@ -63,7 +63,7 @@ def test_tree_drops_keep_order_and_update_the_shared_layout(tmp_path, page):
         assert drop(page, b.name, sel, .1)
         page.wait_for("view.overview.projects[0].sessions[0].title === 'Root B'")
         page.eval("$('list-view').click()")
-        page.wait_for("!$('projects').hidden && !view.tree")
+        page.wait_for("!$('projects').hidden && !view.tree && view.overview.tree_revision === undefined")
         assert page.eval("view.overview.projects[0].sessions[0].title") == 'Root A'
         right_click = "dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true}))"
         menu = "[...document.querySelectorAll('.pop button')].map(b => b.textContent)"
@@ -120,7 +120,7 @@ def test_project_drag_persists_through_activity_without_changing_list_order(tmp_
         assert page.eval(order) == regular[::-1]
         assert page.eval(f"document.querySelector('{first}').getAttribute('aria-expanded')") == 'false'
         page.eval("$('list-view').click()")
-        page.wait_for("!$('projects').hidden && !view.tree")
+        page.wait_for("!$('projects').hidden && !view.tree && view.overview.tree_revision === undefined")
         assert page.eval(order) == regular
         assert not page.eval("Boolean(document.querySelector('#project-list .proj-head[draggable=true]'))")
         page.eval("$('tree-view').click()")
@@ -160,6 +160,11 @@ def test_drag_reference_keeps_draft_and_new_session_is_a_child(tmp_path, page):
         child = page.eval('view.session')
         assert session.info(session.sessions_dir() / child)['tree_parent'] == parent
         assert page.eval("document.querySelector('.you .conversation-chip').textContent") == 'parent topic'
+        assert page.eval("""(() => {
+          const message = document.querySelector('.you');
+          return message.querySelector('.conversation-chip').getBoundingClientRect().left ===
+            message.querySelector('.text').getBoundingClientRect().left;
+        })()""")
         e2e.send(page, 'follow up')
         page.wait_for("document.body.textContent.includes('another reply')")
         text = json.dumps(model.requests[-1]['input'])
@@ -293,6 +298,12 @@ def test_references_only_title_lists_every_conversation_in_drop_order(tmp_path, 
         assert page.eval("document.querySelector('.tree-row.current').title") == title
         assert page.eval("[...document.querySelectorAll('.you .conversation-chip')].map(c => c.textContent)") == names
         d = session.sessions_dir() / page.eval('view.session')
+        assert page.eval("""(() => {
+          const message = document.querySelector('.you');
+          const [a, b] = [...message.querySelectorAll('.conversation-chip')].map(c => c.getBoundingClientRect());
+          const box = message.getBoundingClientRect();
+          return a.left - box.left < 20 && a.top === b.top && b.left > a.right;
+        })()""")
         assert session.info(d)['title'] == title
         assert session.auto_title(d) is None
         assert len(model.requests) == 1
