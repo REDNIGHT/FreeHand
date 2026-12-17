@@ -1,3 +1,69 @@
+# Freehand · REDNIGHT edition
+
+**English** · [简体中文](README.zh-CN.md) · [Run this fork](#run-this-fork) ·
+[Source on `local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) ·
+[Upstream](https://github.com/microsoft/FreeHand)
+
+This community fork of Microsoft Freehand lets you **return to a specific turn, move an existing conversation to
+another checkout, or schedule it to continue later**. The same conversation keeps its history across all three.
+
+> **Use `local-dev` for the features below.** The default `main` branch hosts this overview and upstream code.
+> The Microsoft releases and PyPI package linked in the upstream README do not install this fork.
+
+![Conversation tree, 34-turn timeline and an inline SVG request diagram](docs/assets/rednight/conversations-en.png)
+
+*Example project: follow a cache miss from the browser to the origin. The sidebar groups related conversations;
+the dots beside the messages navigate turns within the selected conversation.*
+
+## What's different
+
+- **Organize related conversations.** Switch from List to Tree, create a child conversation, drag projects or
+  conversations into order, and drag a conversation into the composer to reference it. The tree remembers its layout.
+- **Jump through long histories.** Hover over a timeline marker to preview a question. Click it to jump there,
+  scroll either way to load nearby messages, then return to the live reply. Recent turns load first; a journal
+  index locates older turns without loading every intervening reply. Expand a command to read its output in chunks.
+- **Inspect local SVG diagrams.** Zoom in, change the background, view the source, copy a PNG or save the original.
+  Static previews are display-only, not a new model attachment format.
+  [Upstream proposal #758](https://github.com/microsoft/FreeHand/pull/758)
+- **Keep tool calls and results together.** For OpenAI Responses, check both sides of each pair when adopting
+  context edits and rewinding. A rejected edit is backed up rather than silently discarding it or rerunning a tool.
+
+### Parallel checkouts and scheduled work
+
+| Switch working directories | Resume a conversation later |
+| --- | --- |
+| ![Git worktrees](docs/assets/rednight/worktrees-en.png) | ![Schedule](docs/assets/rednight/schedule-en.png) |
+| Switch to a Git worktree or Mercurial Share. | Pick a delay or time, or monitor a file event on macOS. |
+
+**Git and Mercurial.** Use the workbench to review changes and history, manage branches and bookmarks,
+and select a checkout. Creating a checkout and switching to it are separate actions. Git or Hg must be installed.
+
+**Scheduled tasks are opt-in.** In a trusted project, choose a wake message, trigger and permissions, then
+select **Save and enable**. A scheduled turn is read-only by default. It can consume model credits. The service
+must be available to run it.
+[Scheduling guide (Chinese)](https://github.com/REDNIGHT/FreeHand/blob/local-dev/docs/scheduler.zh-CN.md)
+
+## Run this fork
+
+With [uv](https://docs.astral.sh/uv/) and Git installed, run this in a fresh directory on macOS, Linux or WSL2:
+
+```bash
+git clone --branch local-dev https://github.com/REDNIGHT/FreeHand.git freehand-rednight
+cd freehand-rednight
+FREEHAND_HOME="$HOME/.freehand-rednight" uv run --frozen freehand web
+```
+
+This opens the web UI with separate settings and conversations. Use the same `FREEHAND_HOME` on later runs.
+**This does not isolate project files or sandbox regular commands.** Only open projects you trust.
+The [GPUI reader](https://github.com/REDNIGHT/FreeHand/tree/feature/gpui-desktop/desktop-native) is a separate
+experiment, not part of `local-dev`.
+
+---
+
+## Upstream README · Microsoft Freehand
+
+The installation links, benchmark results and release notes below refer to the upstream project.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-header-dark.svg?v=bold-2">

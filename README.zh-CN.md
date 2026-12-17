@@ -1,3 +1,65 @@
+# Freehand · REDNIGHT 定制版
+
+[English](README.md) · **简体中文** · [运行定制版](#运行定制版) ·
+[查看 `local-dev` 源码](https://github.com/REDNIGHT/FreeHand/tree/local-dev) ·
+[微软原项目](https://github.com/microsoft/FreeHand)
+
+这是基于微软 Freehand 的社区定制版。你可以在同一条对话里**跳回某次提问、切换到另一份工作目录，
+或安排稍后继续任务**，无需重新开一条对话交代背景。
+
+> **以下功能请使用 `local-dev` 分支。** 默认分支 `main` 展示本页说明，代码保留上游版本。
+> 下方微软官方安装包及 PyPI 包不包含这套定制改动。
+
+![对话树、34 轮时间轴和对话中直接显示的 SVG 请求路径图](docs/assets/rednight/conversations-zh.png)
+
+*示例项目：追踪一张图片在缓存未命中时的请求路径。左侧对话树用来组织相关会话，正文旁的小圆点用来定位当前会话的每一轮提问。*
+
+## 这版新增了什么
+
+- **对话树与引用。** 从列表切换到树形视图，创建子对话，拖动项目和会话调整顺序，或把另一条对话拖进输入框作为引用。
+  下次打开时会保留树的布局。
+- **长对话与完整时间轴。** 悬停圆点预览提问，点击直达对应轮次，上下滚动自动加载相邻消息，也能一键返回最新回复。
+  首屏优先加载最近几轮，增量索引让跳转不必读完中间的回复。命令输出展开后才分段读取，不裁剪模型上下文。
+- **本地 SVG 预览。** 在对话中缩放矢量图、切换背景、查看源码、复制为 PNG 或下载原图。
+  只用于展示静态图片，不改变模型接收的图片格式。[提交给上游的预览功能 #758](https://github.com/microsoft/FreeHand/pull/758)
+- **工具调用配对保护。** 编辑上下文和回退时，双向检查 OpenAI Responses 的工具调用与结果。
+  破坏配对的编辑会被拒绝并备份，避免因孤立的工具结果持续报 HTTP 400，也不靠重跑工具修复记录。
+
+### 并行开发与定时任务
+
+| 切换工作目录 | 让当前对话稍后继续 |
+| --- | --- |
+| ![Git 工作树与切换入口](docs/assets/rednight/worktrees-zh.png) | ![定时任务编辑界面](docs/assets/rednight/schedule-zh.png) |
+| 将已有对话切换到另一份 Git Worktree 或 Mercurial Share。 | 选择延迟或指定时间；macOS 还支持检测文件事件。 |
+
+**Git 与 Mercurial 工作台。** 查看改动和历史、管理分支及 Hg 书签、选择工作副本。创建和切换是两个独立操作。
+需安装对应的 Git 或 Hg 命令行工具。
+
+**定时任务默认不启用。** 在受信任的项目中填写唤醒消息、触发条件和权限，点击「保存并启用」后才会执行。
+定时轮次默认只读，可能消耗模型额度，执行时需要后台服务可用。
+[查看定时任务与权限说明](https://github.com/REDNIGHT/FreeHand/blob/local-dev/docs/scheduler.zh-CN.md)
+
+## 运行定制版
+
+安装 [uv](https://docs.astral.sh/uv/) 和 Git 后，在 macOS、Linux 或 WSL2 的新目录中执行：
+
+```bash
+git clone --branch local-dev https://github.com/REDNIGHT/FreeHand.git freehand-rednight
+cd freehand-rednight
+FREEHAND_HOME="$HOME/.freehand-rednight" uv run --frozen freehand web
+```
+
+浏览器会打开定制版。上面的命令使用独立的配置与会话目录，后续启动也请使用相同的 `FREEHAND_HOME`。
+**这不会隔离项目文件，普通对话执行的命令也不在沙箱中。** 请只打开你信任的项目。
+[GPUI 原生阅读器](https://github.com/REDNIGHT/FreeHand/tree/feature/gpui-desktop/desktop-native)
+是单独的实验分支，不包含在 `local-dev` 中。
+
+---
+
+## 微软 Freehand 原版说明
+
+以下安装链接、基准结果和发布信息来自上游项目，并非本定制版的发行说明。
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-header-dark.svg?v=bold-2">
