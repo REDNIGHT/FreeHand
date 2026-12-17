@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sys
 import threading
+import time
 from typing import Any, Iterator
 
 from freehand import export, session, workbench
@@ -45,6 +46,43 @@ def status(info: dict) -> str:
     return 'idle' if state in ('idle', 'replied', 'done') else 'failed'
 
 
+def _valid_layout(data: Any) -> bool:
+    if not isinstance(data, dict) or type(data.get('revision')) is not int or data['revision'] < 0:
+        return False
+    projects, children, promoted = data.get('projects'), data.get('children'), data.get('promoted', {})
+    if not isinstance(projects, list) or not all(isinstance(p, str) for p in projects):
+        return False
+    if len(projects) != len(set(projects)) or not isinstance(children, dict) or not isinstance(promoted, dict):
+        return False
+    # Every ID must be reachable exactly once. A temporary parent always precedes its children in the same list.
+    seen = {''}
+    stack = ['']
+    while stack:
+        ids = children.get(stack.pop(), [])
+        if not isinstance(ids, list):
+            return False
+        siblings = set()
+        for sid in ids:
+            if not isinstance(sid, str) or sid in seen:
+                return False
+            if sid in promoted and (not isinstance(promoted[sid], str) or promoted[sid] not in siblings):
+                return False
+            siblings.add(sid)
+            seen.add(sid)
+            stack.append(sid)
+    return children.keys() <= seen and promoted.keys() <= seen and '' not in promoted
+
+
+def _load(path: Path) -> dict | None:
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return {}
+    except (ValueError, RecursionError):
+        return None
+    return data if _valid_layout(data) else None
+
+
 class Tree:
     """An ordered forest, with the empty ID standing for the root. Only the first sighting seeds an edge."""
 
@@ -52,9 +90,17 @@ class Tree:
         self.nodes = {s['id']: s for s in found if s.get('interactive')}
         self.projects = saved.get('projects', [])
         self.children = saved.get('children', {})
+        self.promoted = saved.get('promoted', {})
         self.revision = saved.get('revision', 0)
+        if self.promoted:
+            self.children = self._regroup(archived=False)
         self.parents = {sid: parent for parent, ids in self.children.items() for sid in ids}
         self.dirty = False
+        for sid, original in list(self.promoted.items()):
+            if self.parents[sid] == original:
+                del self.promoted[sid]
+                self.dirty = True
+        self._prune()
         for path in dict.fromkeys(projects + [session.project_path(s) for s in self.nodes.values()]):
             if path and path not in self.projects:
                 self.projects.append(path)
@@ -66,15 +112,83 @@ class Tree:
             new.sort(key=lambda s: (s.get('created', ''), s['asked']))
         for s in new:
             parent = s.get('tree_parent', '')
-            if parent not in self.nodes or session.project_path(self.nodes[parent]) != session.project_path(s):
+            if (not isinstance(parent, str) or parent not in self.nodes
+                    or session.project_path(self.nodes[parent]) != session.project_path(s)):
+                parent = ''
+            # A broken chain in session metadata must not make a rebuilt forest unreadable again.
+            ancestor = parent
+            while ancestor and ancestor != s['id']:
+                ancestor = self.parents.get(ancestor, '')
+            if ancestor:
                 parent = ''
             self.children.setdefault(parent, []).append(s['id'])
             self.parents[s['id']] = parent
             self.dirty = True
 
+    def _prune(self) -> None:
+        missing = self.parents.keys() - self.nodes.keys()
+        if not missing:
+            return
+        # A rewound session or an incomplete listing isn't a deletion. Trash may have a collision suffix.
+        try:
+            for folder in (session.sessions_dir(), auth.home() / 'trash'):
+                try:
+                    for entry in folder.iterdir():
+                        missing.discard(entry.name)
+                        if folder.name == 'trash':
+                            prefix, _, suffix = entry.name.rpartition('-')
+                            if suffix.isdigit():
+                                missing.discard(prefix)
+                except FileNotFoundError:
+                    continue
+        except OSError:
+            return
+        if not missing:
+            return
+        for sid in missing:
+            self._lift(sid)
+            self.children[self.parents.pop(sid)].remove(sid)
+        kept = {}
+        for child, original in self.promoted.items():
+            while original in missing:
+                original = self.promoted.get(original, '')
+            if original and child not in missing:
+                kept[child] = original
+        self.promoted = kept
+        self.dirty = True
+
+    def _visible(self, sid: str, archived: bool = False) -> bool:
+        return sid in self.nodes and (archived or not self.nodes[sid].get('archived'))
+
+    def _regroup(self, archived: bool) -> dict[str, list[str]]:
+        # An interleaved row is a real sibling. Only previously promoted children follow a returning parent.
+        groups: dict[str, list[str]] = {}
+        for parent, ids in self.children.items():
+            destinations = {}
+            for sid in ids:
+                original = self.promoted.get(sid)
+                dest = parent
+                if original:
+                    dest = original if self._visible(original, archived) else destinations[original]
+                destinations[sid] = dest
+                groups.setdefault(dest, []).append(sid)
+        return groups
+
+    def _lift(self, sid: str) -> None:
+        # Materialize a hidden branch at the visible level so a drop can split its children without joining it.
+        parent = self.parents[sid]
+        siblings = self.children[parent]
+        index = siblings.index(sid) + 1
+        children = self.children.pop(sid, [])
+        siblings[index:index] = children
+        for child in children:
+            self.parents[child] = parent
+            self.promoted.setdefault(child, sid)
+
     def walk(self, archived: bool = False) -> Iterator[tuple[dict, str, int]]:
         # Invisible parents promote their children in place. Restoring one never undoes a subsequent drag.
-        stack = [(sid, '', 0) for sid in reversed(self.children.get('', []))]
+        children = self._regroup(True) if archived and self.promoted else self.children
+        stack = [(sid, '', 0) for sid in reversed(children.get('', []))]
         seen = set()
         while stack:
             sid, parent, depth = stack.pop()
@@ -87,7 +201,7 @@ class Tree:
                     parent, depth = '', 0
                 yield s, parent, depth
                 parent, depth = sid, depth + 1
-            stack.extend((child, parent, depth) for child in reversed(self.children.get(sid, [])))
+            stack.extend((child, parent, depth) for child in reversed(children.get(sid, [])))
         if not self.nodes.keys() <= seen:
             raise TreeError('Invalid conversation tree.')
 
@@ -120,7 +234,11 @@ class Tree:
                 raise TreeError('Cannot move a conversation into its own subtree.')
             check = self.parents.get(check, '')
         relative = placement in ('before', 'after')
+        if relative:
+            while self.parents[target] and not self._visible(self.parents[target]):
+                self._lift(self.parents[target])
         parent = self.parents[target] if relative else target
+        self.promoted.pop(sid, None)
         self.children[self.parents[sid]].remove(sid)
         siblings = self.children.setdefault(parent, [])
         index = siblings.index(target) + int(placement == 'after') if relative else len(siblings)
@@ -136,13 +254,18 @@ def layout(found: list[dict] | None = None, projects: list[str] | None = None, *
     # All windows and the CLI share the same read-modify-write lock. A drag names an anchor, never a replacement tree.
     with _lock, session._settings_lock():
         try:
-            saved = json.loads(path.read_text(encoding='utf-8'))
-        except FileNotFoundError:
-            saved = {}
-        except ValueError:
-            raise TreeError('Cannot read the saved conversation tree.') from None
-        tree = Tree(found, projects or [], saved)
-        if move is not None:
+            saved = _load(path)
+            if saved is None:
+                path.rename(path.with_name(f'{path.name}.corrupt-{time.time_ns()}'))
+        except OSError as exc:
+            if move is not None:
+                raise TreeError('Cannot read the saved conversation tree.') from exc
+            return Tree(found, projects or [], {})  # read-only fallback, never overwrite an unreadable original
+        tree = Tree(found, projects or [], saved or {})
+        if saved is None:
+            tree.revision = time.time_ns() // 1000  # invalidate pre-recovery drags even if revision was 1
+            tree.dirty = True
+        elif move is not None:
             if move.get('revision') != tree.revision:
                 raise TreeError('The tree changed. Refresh and try again.')
             if move.get('kind') == 'project':
@@ -152,7 +275,9 @@ def layout(found: list[dict] | None = None, projects: list[str] | None = None, *
         if tree.dirty:
             tree.revision += 1
             session._atomic_write_json(path, {'revision': tree.revision, 'projects': tree.projects,
-                                              'children': tree.children})
+                                              'children': tree.children, 'promoted': tree.promoted})
+        if saved is None and move is not None:
+            raise TreeError('The tree changed. Refresh and try again.')
     return tree
 
 
