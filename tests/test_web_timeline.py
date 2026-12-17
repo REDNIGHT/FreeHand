@@ -237,6 +237,32 @@ def wheel(page, delta):
     page.call("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": delta})
 
 
+def test_smooth_timeline_scroll_yields_to_wheel_new_target_and_latest(page, tmp_path):
+    motion = {'name': 'prefers-reduced-motion', 'value': 'no-preference'}
+    page.call('Emulation.setEmulatedMedia', {'features': [motion]})
+    paged_chat(page, tmp_path, 30, image=True)
+    page.eval("window.positions = []; log.addEventListener('scroll', () => positions.push(log.scrollTop))")
+    click(page, '.timeline-mark:first-child')
+    page.wait_for("document.activeElement.dataset.n === '0' && log.scrollTop === 0 && !log.timelinePage.glide")
+    assert page.eval("new Set(positions).size >= 3 && log.querySelectorAll('.you').length === 6")
+    click(page, '.timeline-mark[data-start="2"]')
+    page.wait_for('log.scrollTop > 100 && !!log.timelinePage.glide', timeout=2)
+    wheel(page, -90)
+    page.wait_for('!log.timelinePage.glide')
+    next_paint(page)
+    assert page.eval("log.querySelector('.you[data-n=\"2\"]').getBoundingClientRect().top "
+                     "- log.getBoundingClientRect().top > 50")
+    click(page, '.timeline-mark:first-child')
+    click(page, '.timeline-mark[data-start="1"]')
+    page.wait_for("document.activeElement.dataset.n === '1' && !log.timelinePage.glide")
+    y = page.eval("document.activeElement.getBoundingClientRect().top - log.getBoundingClientRect().top")
+    assert abs(y - 16) < 2
+    click(page, '.timeline-mark:first-child')
+    click(page, '#latest')
+    page.wait_for('view.stuck && fromBottom() < 2 && !log.timelinePage.glide')
+    assert page.eval("!log.style.overflowAnchor && log.querySelectorAll('.you').length === 3")
+
+
 def test_timeline_all_turns_hover_jump_page_and_keep_stream(page, tmp_path):
     page.set_viewport(1280, 900)
     paged_chat(page, tmp_path, 50)
