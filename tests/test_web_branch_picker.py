@@ -240,6 +240,8 @@ esac
     binary.chmod(0o755)
     monkeypatch.setenv('PATH', str(binary.parent) + os.pathsep + os.environ['PATH'])
     page.eval("freehandWorkbench.open('git', {worktrees:true})")
+    # Translating the adjacent Open project button shifts the switch button under the pointer.
+    page.wait_for("document.querySelector('.git-worktree button:nth-of-type(2)')?.textContent === '打开项目'")
     click(page, '.git-worktree button:first-of-type:not(:disabled)')
     page.wait_for('dialog.open')
     click(page, 'dialog[open] .ink')
