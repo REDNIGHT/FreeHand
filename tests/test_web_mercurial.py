@@ -152,7 +152,7 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     })""")
     assert page.eval("document.querySelector('.hg-worktree + .hg-worktree .what span').innerText") == str(folder)
     title = page.eval("document.querySelector('.hg-worktree + .hg-worktree .what b').innerText")
-    assert f'default · {bookmark} · r0' in title
+    assert title.startswith(f'default · {bookmark} · r0')
     for width in (300, 420, 520):
         page.eval(f"document.querySelector('.workbench').style.width = '{width}px'")
         assert page.eval("document.querySelector('.hg-open .i').getBoundingClientRect().width > 0") == (width == 300)
@@ -193,7 +193,7 @@ def test_native_shares_in_worktree_list(client, repo, tmp_path, chrome_page):
     page.wait_for(rows + '.length === 3', timeout=30)
     assert page.eval(rows + '.map(r => r.querySelector(".what span").textContent)') == list(map(str, (repo, a, b)))
     assert page.eval(rows + '.slice(1).map(r => r.querySelector(".what b").innerText)') == [
-        f'{a.name} · release · login', b.name]
+        'release · login', 'Branch unavailable']
     assert page.eval(rows + '.map(r => [...r.querySelectorAll(".btn")].map(b => b.textContent))') == [
         ['Current', 'Open project'], ['Switch', 'Open project', 'Remove'], ['Switch', 'Open project', 'Remove']]
     page.eval(rows + '[1].querySelector("button").click()')
@@ -212,8 +212,8 @@ def test_native_shares_in_worktree_list(client, repo, tmp_path, chrome_page):
     page.wait_for("view.state.cwd.endsWith('/external-b')", timeout=30)
     page.wait_for(rows + '.length === 3', timeout=30)
     assert session.trust(b) is True
-    assert set(page.eval(rows + '.map(r => r.querySelector(".what b").innerText.split(" · ")[0])')) == {
-        repo.name, a.name, b.name}
+    branches = page.eval(rows + '.map(r => r.querySelector(".what b").innerText.split(" · ")[0])')
+    assert sorted(branches) == ['default', 'default', 'release']
     assert not page.exceptions
 
 
