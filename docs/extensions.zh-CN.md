@@ -78,7 +78,8 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
   不带会话时读写默认 `level`，旧 `auto` 真/假对应 `all`/`none`，不回写旧记录。仅内置 `commands/worktree_task.py`
   在新建独立任务时向 `session.create` 显式传递 `worktree_task`（含 Hg Share），无偏好时默认 `worktree`。
   普通对话默认 `none`，普通子对话不复制锁。锁无模型工具或 CLI 写入口。
-- `web/panels.js` 在表单外绘制双选择器，复用原工作台、信任和切换流程；`web/checkout-lock.js` 分别展示
+- `web/checkout-bar.js` 和同名 CSS 负责表单外双选择器及工作树菜单。`web/panels.js` 注入查询、信任和切换流程，
+  保留原分支搜索；工作台仅在分支操作按钮上维护锁相关忙碌状态。`web/checkout-lock.js` 分别展示
   本对话级别与共享有效保护，允许查看受限列表。手动修改成功发送 `freehand-checkout-invalidated`，收到
   `freehand-checkout-refreshed` 仅只读复核，不反向触发。升级时复查多窗口、仓库替换、中英文键盘和 F021。
 

@@ -360,3 +360,26 @@ def test_worktree_hg_bookmarks_and_named_branch(mercurial, repo):
     assert state(client, sid)['conflict'] and not state(client, sid)['drift']
     assert not level(client, peer, 'worktree')['drift']
     assert not state(client, sid)['conflict']
+
+
+def test_bisect_log_is_read_only_under_full_lock(client, main):
+    git(main, 'commit', '--allow-empty', '-m', 'middle')
+    git(main, 'commit', '--allow-empty', '-m', 'last')
+    git(main, 'bisect', 'start', '--no-checkout', 'HEAD', 'HEAD~2')
+    c = client.hub.create(main)
+    level(client, c.dir.name, 'all')
+    assert '[exit 0,' in bash(c, 'git bisect log')
+    assert 'locked' in bash(c, 'git bisect start HEAD HEAD~2')
+    assert not state(client, c.dir.name)['drift']
+
+
+def test_unshare_from_subdirectory_respects_worktree_lock(mercurial, repo):
+    from test_hgshares import share
+    held = share(mercurial, branch='held')
+    child = held.cwd / 'subdir'
+    child.mkdir()
+    level(mercurial, held.dir.name, 'worktree')
+    other = mercurial.hub.create(repo)
+    command = f'hg --config extensions.share= --cwd {shlex.quote(str(child))} unshare'
+    assert 'locked' in bash(other, command)
+    assert (held.cwd / '.hg/sharedpath').is_file() and not state(mercurial, held.dir.name)['drift']

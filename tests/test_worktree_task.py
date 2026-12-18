@@ -113,6 +113,7 @@ def test_hg_share_uses_independent_bookmark_and_committed_revision(repo, service
     args = ['--base', '0'] if older else []
     job = run('start', NAME, *args)
     tree = Path(job['tree'])
+    assert checkout_lock.records()[job['sid']]['level'] == 'worktree'
     assert job['base'] == hgflow.current(tree)['node'] == initial
     assert hgflow.current(tree)['bookmark'] == tree.name == NAME
     assert (tree / 'code').read_text() == 'initial\n' and (repo / 'code').read_text() == 'uncommitted'

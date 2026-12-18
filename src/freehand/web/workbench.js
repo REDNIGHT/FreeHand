@@ -32,17 +32,23 @@
     node.type = "button";
     node.addEventListener("click", guard(async () => {
       node.disabled = true;
-      node.checkoutBusy = true;
-      try { await run(); } finally {
-        node.disabled = node.checkoutBusy = false;
-        if (node.dataset.checkoutAction) window.freehandCheckoutLock?.restrict(node);
-      }
+      try { await run(); } finally { node.disabled = false; }
     }));
     return node;
   };
-  const branchButton = (...args) => {
-    const b = button(...args);
-    window.freehandCheckoutLock?.restrict(b, "switch");
+  const branchButton = (text, run) => {
+    const b = el("button", "btn", text);
+    b.type = "button";
+    const locks = window.freehandCheckoutLock;
+    locks.restrict(b, "switch");
+    b.addEventListener("click", guard(async () => {
+      // A concurrent lock refresh must neither enable a pending action nor lose a newly acquired lock.
+      b.disabled = b.checkoutBusy = true;
+      try { await run(); } finally {
+        b.checkoutBusy = false;
+        locks.restrict(b);
+      }
+    }));
     return b;
   };
   const text = (value, cls = "lede") => el("p", cls, value);

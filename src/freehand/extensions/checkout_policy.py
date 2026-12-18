@@ -8,6 +8,7 @@ from pathlib import Path
 
 from freehand import checkout_lock as pins
 from freehand.runtime.agent import Agent
+from freehand.vcs import hg_root
 from freehand.workbench import WorkbenchError, require
 
 
@@ -97,6 +98,8 @@ def _changes(exe: str, path: Path, action: str, args: list[str]):
         elif (action == 'checkout' and '--' in args and args[-1] != '--'
               and not any(a.startswith(('-b', '-B', '--detach', '--orphan')) for a in args)):
             return  # restoring paths only
+        elif action == 'bisect' and args and args[0] in ('log', 'terms', 'view', 'visualize', 'help'):
+            return  # Inspecting an existing bisect does not check out another revision.
         elif (action in ('switch', 'checkout', 'rebase', 'bisect')
               or action == 'stash' and args[:1] == ['branch']
               or action == 'symbolic-ref' and ('--delete' in args or '-d' in args or len(names) > 1)
@@ -104,7 +107,7 @@ def _changes(exe: str, path: Path, action: str, args: list[str]):
               or action == 'pull' and any(a.startswith('--rebase') for a in args)):
             yield path, None
     elif action == 'unshare':
-        yield path, ('tree', '')
+        yield hg_root(path) or path, ('tree', '')
     elif action in ('bookmark', 'bookmarks', 'book', 'bo'):
         if any(a in ('--rename', '-m', '--delete', '-d') for a in args):
             for name in names:

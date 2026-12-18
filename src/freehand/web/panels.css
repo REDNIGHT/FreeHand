@@ -11,19 +11,6 @@
 .overview-hint { color: var(--faint); font-size: 11px; max-width: 100px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-#checkout-bar { display: flex; align-items: center; gap: 4px; padding: 4px 11px 0 5px; }
-#checkout-bar:not(:has(> button:not([hidden]))) { display: none; }
-#checkout-bar .chip { min-width: 0; max-width: 56%; border: 0; background: none; padding: 4px 7px;
-  color: var(--muted); height: 30px; }
-#checkout-bar .chip:hover, #checkout-bar .chip[aria-expanded=true] { color: var(--ink); background: var(--hover); }
-#checkout-bar .checkout-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#checkout-bar .checkout-icon { position: relative; display: flex; flex: none; }
-#checkout-bar .checkout-icon .i { width: 16px; height: 16px; }
-#checkout-bar .chip > .i { width: 12px; height: 12px; flex: none; }
-.worktrees-menu { width: min(420px, calc(100vw - 16px)); }
-.worktrees-menu .sub, .branches-menu .sub { overflow-wrap: anywhere; }
-.pop button[data-checkout-action]:disabled { color: var(--faint); cursor: not-allowed; background: none; }
-
 /* The side panel's tabs, in its header where a title would be: one segmented control, as the window's own */
 .drawer-tabs { display: inline-flex; gap: 0; padding: 2px; border-radius: 9px; background: var(--fill);
                min-width: 0; overflow-x: auto; scrollbar-width: none; }

@@ -219,3 +219,29 @@ def test_switch_hg_share_and_bookmark_from_bottom_bar(mercurial, repo, chrome_pa
     page.wait_for("document.querySelector('.chip.branch').textContent === 'default · task-bookmark'", 35)
     assert page.eval('input.value') == 'Keep me' and not state(mercurial, sid)['drift']
     assert not page.exceptions
+
+
+def test_pending_branch_dialog_keeps_busy_and_shared_lock_checks(client, chrome_page):
+    page = chrome_page
+    git_repo(client.hub.cwd)
+    sid, other = create(client), create(client)
+    start(page, client, sid)
+    page.wait_for(OFF)
+    page.eval("freehandWorkbench.open('git')")
+    page.wait_for("!!document.querySelector('.wb-tabs [data-name=Branches]')")
+    click(page, '.wb-tabs [data-name=Branches]')
+    create_branch = '.git-content > button[data-checkout-action]'
+    click(page, create_branch)
+    page.wait_for('dialog.open')
+    page.eval('freehandCheckoutLock.refresh()')
+    assert page.eval(f"document.querySelector('{create_branch}').disabled")
+    level(client, other, 'all')
+    page.eval('freehandCheckoutLock.refresh()')
+    page.wait_for("!!freehandCheckoutLock.reason('switch')")
+    key(page, 'Escape')
+    page.wait_for('!dialog.open')
+    assert page.eval(f"document.querySelector('{create_branch}').disabled")
+    level(client, other, 'none')
+    page.eval('freehandCheckoutLock.refresh()')
+    page.wait_for(f"!document.querySelector('{create_branch}').disabled")
+    assert not page.exceptions
