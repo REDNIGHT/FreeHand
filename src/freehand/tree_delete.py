@@ -8,7 +8,6 @@ from pathlib import Path
 
 from freehand import checkout_guard, conversation_tree, git_worktrees, hgshares, session, vcs, workbench
 from freehand.control_events import ControlError
-from freehand.runtime.agent import SessionBusy
 from freehand.workbench import WorkbenchError, read_json, require
 
 CHANGED = 'The conversation or worktree changed. Review it again before deleting.'
@@ -165,14 +164,12 @@ def remove(hub, c, confirmation) -> None:
     with hub.workbench.lock, c.folder_lock, c.lock:
         hub.check_removal(c)
         try:
-            with c.agent._session_lock():
+            with c.session_lock(busy_error=WorkbenchError(BUSY, 409)):
                 _remove_checkout(hub, c.dir.name, confirmation)
                 try:
                     hub.trash(c)
                 except Exception as exc:
                     raise WorkbenchError('Worktree removed, but moving the conversation to trash failed.', 409) from exc
-        except SessionBusy:
-            raise WorkbenchError(BUSY, 409) from None
         except WorkbenchError:
             raise
         except (OSError, ValueError, KeyError, TypeError, RuntimeError):

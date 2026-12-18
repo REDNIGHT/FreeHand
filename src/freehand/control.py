@@ -16,8 +16,9 @@ import threading
 import time
 import uuid
 from collections import deque
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from freehand import attachments, conversation_tree, export, hooks, inputs, session, ui
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
@@ -301,6 +302,17 @@ class Controller:
             return (self.dir / "log" / "journal.jsonl").stat().st_size
         except OSError:
             return 0
+
+    @contextmanager
+    def session_lock(self, *, busy_error: Exception | None = None) -> Iterator[None]:
+        """Take only the cross-process session lock. Callers retain their own in-process lock order."""
+        try:
+            with self.agent._session_lock():
+                yield
+        except SessionBusy:
+            if busy_error is not None:
+                raise busy_error from None
+            raise ControlError("This conversation is running in another Freehand process.") from None
 
     def locked_elsewhere(self) -> bool:
         """Whether another Freehand process runs a turn of this session now: it holds the session's lock. Looked at
@@ -758,13 +770,11 @@ class Controller:
             if self._last_snap is not None and not self._last_snap.is_set():
                 raise ControlError("Wait for the file checkpoint to finish first.")
             try:
-                with self.agent._session_lock():
+                with self.session_lock():
                     if saved:
                         reopen_checkout.resume_workdir(self, source, target)
                     else:
                         self._move_workdir(source, target, branch)
-            except SessionBusy:
-                raise ControlError("This conversation is running in another Freehand process.") from None
             except (OSError, ValueError) as exc:
                 raise ControlError("Could not save the new working folder.", detail=str(exc)) from None
             state = self.state()

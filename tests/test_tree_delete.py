@@ -147,13 +147,27 @@ def test_external_git_even_under_managed_parent_and_main_are_never_removed(clien
     assert refused(client, d, consent, target) == git_worktrees.NOT_MANAGED
 
 
-def test_busy_session_terminal_and_operation_failure_never_fall_back(client, linked, monkeypatch):
+@pytest.mark.skipif(session.fcntl is None, reason='Cross-process session locks require fcntl')
+def test_session_lock_blocks_removal_even_after_precheck_then_allows_retry(client, linked, monkeypatch):
     d, target = linked
     consent = review(client, d)['confirmation']
     c = client.hub.controller(d.name)
-    with c.agent._session_lock():
+    with c.session_lock():
         assert review(client, d)['reason'] == tree_delete.BUSY
-        refused(client, d, consent, target)
+        assert 'working in another process' in refused(client, d, consent, target)
+        # Simulate a successful probe followed by another process winning the exclusive lock.
+        with monkeypatch.context() as patch:
+            patch.setattr(c, 'locked_elsewhere', lambda: False)
+            assert delete(client, d, consent) == (409, {'error': tree_delete.BUSY, 'code': 'workbench'})
+            assert d.is_dir() and target.is_dir() and not c.closed
+    assert delete(client, d, consent) == (200, {'ok': True})
+    assert not d.exists() and not target.exists()
+
+
+def test_terminal_and_operation_failure_never_fall_back_and_release_session_lock(client, linked, monkeypatch):
+    d, target = linked
+    consent = review(client, d)['confirmation']
+    c = client.hub.controller(d.name)
     bench = client.hub.workbench
     bench.terminals['test'] = SimpleNamespace(owner=d.name, cwd=target, process=SimpleNamespace(poll=lambda: None))
     try:
@@ -163,11 +177,16 @@ def test_busy_session_terminal_and_operation_failure_never_fall_back(client, lin
         bench.terminals.clear()
 
     def fail(*args, **kwargs):
+        if session.fcntl:
+            assert workbench.locked(d)
         raise workbench.WorkbenchError('Simulated refusal', 409)
 
-    monkeypatch.setattr(bench, 'remove_git_worktree', fail)
-    assert refused(client, d, consent, target) == 'Simulated refusal'
-    assert not c.closed
+    with monkeypatch.context() as patch:
+        patch.setattr(bench, 'remove_git_worktree', fail)
+        assert refused(client, d, consent, target) == 'Simulated refusal'
+    assert not c.closed and not workbench.locked(d)
+    assert delete(client, d, consent) == (200, {'ok': True})
+    assert not d.exists() and not target.exists()
 
 
 def test_hg_occupied_then_dirty_then_retired_with_bookmark(mercurial, repo):
