@@ -43,6 +43,7 @@ from rich.text import Text
 from freehand import (__version__, attachments, brand, cli, connections, conversation_tree, export, hooks, inputs,
                       meter, session, style, tui, usercommands)
 from freehand.extensions import rewind
+from freehand.extensions.checkout_policy import CheckoutAgent
 from freehand.extensions.context import interactive_context
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
@@ -1333,7 +1334,7 @@ class Interactive:
 
     def open(self, session_dir: Path) -> None:
         self.dir = session_dir
-        self.agent = Agent(session_dir)
+        self.agent = CheckoutAgent(session_dir)
         self.agent.log_to_stderr = False
         self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
         self.agent.observer = self.observe
@@ -3312,7 +3313,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
                  overrides: dict[str, Any] | None = None, workspace: dict[str, str] | None = None) -> tuple[int, str]:
     """Run a session without the interface. A new one works on its task.md; with *message* an earlier one gets that
     as its next message (*overrides*: the model and effort for this run) and ends when the model replies."""
-    agent = Agent(session_dir)
+    agent = CheckoutAgent(session_dir)
     agent.log_to_stderr = False
     # Agent.__init__ keeps DEFAULT_CONFIG["workdir"] ("/app") until start()/run() reads config.json.
     try:

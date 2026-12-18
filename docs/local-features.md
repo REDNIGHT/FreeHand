@@ -29,6 +29,7 @@
 | F016 | 已移除：内置技能与工作树任务 | `refactor/command-handoff` | 应用层 | 交接改用 F018 命令 |
 | F017 | 对话树删除时可选清理独立工作树，列出占用对话 | `feature/tree-delete-worktree` | 应用层 | 无等价实现 |
 | F018 | Markdown 内置命令与工作树交接 | `feature/builtin-commands` | 应用层 | 部分：内置提示词和个人命令 |
+| F020 | Git/Hg 会话锁、占用跳转、漂移复核与新对话自动锁定 | `checkout-lock` | 适配 | 无等价实现 |
 
 ## 实现、数据与升级检查
 
@@ -56,6 +57,7 @@
 | F016 | 内置 Skill 已移除 | F018 复用投递记录，不恢复自动合并和技能开关 |
 | F017 | `tree_delete.py`、`git_worktrees.py`、`checkout_guard.py` | 家目录 `git-worktrees/`、`hg-shares/`；复核身份与占用 |
 | F018 | `commands/`、`usercommands.py`、`cli.py` | 家目录 `worktree-tasks/`；命令覆盖、登记、同项目父子关系与投递去重 |
+| F020 | `checkout_lock.py`、`extensions/checkout_policy.py`、`web/checkout-lock.*` | 会话目录 `checkout-lock.json`；身份与版本复核 |
 
 F008 仅跟随最新时自动到底。时间轴定位或上滚后，流式输出、工具折叠、图片加载和同会话外部追加不挪动阅读内容。
 程序补偿同步更新滚动基线，不触发翻页。检查新内容提示、回到底部或点击“返回最新”恢复跟随，以及旧请求隔离。
@@ -73,6 +75,11 @@ F017 仅在对话树删除确认框提供，默认不清理。完整检查其他
 无创建登记的旧 Git 工作树或外部目录只提示，不按名称推断归属。保留分支；Hg Share 连同本地书签移到 `retired-hg/`。
 通过 `Controller.session_lock()` 保护移除与移入废纸篓的过程；锁冲突时拒绝删除，异常退出后释放锁。
 恢复废纸篓中的会话不会重建工作树。
+
+F020 在输入框下方的分支旁点击锁，同时锁定工作树、分支和 Hg 活动书签。设置 → 外观可开启新会话自动锁定，
+默认关闭；子会话不继承。右栏工作树可跳转到持锁和占用会话。允许正常提交、查看历史、创建独立工作树；
+锁定不授予权限，不支持锁定游离 HEAD。外部终端、间接脚本和其他家目录不受隔离。发生偏离后请核对真实位置，
+选择重新检查、解锁或明确锁定当前目标；不会自动检出、重置或改写锁定目标。归档不释放，移入废纸篓才释放。
 
 ## 回归测试索引
 
@@ -95,5 +102,6 @@ F017 仅在对话树删除确认框提供，默认不清理。完整检查其他
 | F016 | `test_usercommands.py`、`test_setup.py`、`test_web_workbench.py` |
 | F017 | `test_tree_delete.py`、`test_web_tree_delete.py`、`test_gitflow.py`、`test_hgshares.py` |
 | F018 | `test_usercommands.py`、`test_worktree_task.py`、`test_packaging.py`、`test_web_e2e_more.py` |
+| F020 | `test_checkout_lock.py`、`test_web_checkout_lock.py`、F009–F011 与 F017 回归 |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。

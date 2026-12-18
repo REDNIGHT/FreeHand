@@ -1,0 +1,13 @@
+#composer .bar #checkout-lock {
+  flex: none; width: 26px; height: 27px; padding: 5px; margin-inline-start: -6px; color: var(--muted);
+}
+#composer .bar #checkout-lock[aria-pressed=true], .checkout-users .held { color: var(--accent); }
+#checkout-lock:focus-visible { outline: 2px solid var(--accent); }
+#checkout-lock svg { width: 16px; height: 16px; fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#checkout-drift { color: var(--amber); overflow-wrap: anywhere; max-height: 25vh; overflow: auto;
+  font-size: 12px; border-bottom: 1px solid var(--hair); padding-block: 6px; }
+#checkout-drift button { color: var(--ink); font-size: inherit; }
+.checkout-users { display: grid; gap: 2px; max-height: 100px; overflow-y: auto; }
+.checkout-users a { display: block; color: var(--muted); font-size: 11px; padding: 2px 0;
+  text-decoration: none; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -102,7 +102,12 @@ def attach(agent: Any, session_dir: Path, cwd: Path, *, starting: bool = True) -
     sid = session_dir.name
 
     def pre_bash(command: str) -> str | None:
-        return run_event("pre_bash", {"session": sid, "cwd": str(cwd), "command": command}, cwd=cwd, blocking=True)
+        reason = run_event("pre_bash", {"session": sid, "cwd": str(cwd), "command": command}, cwd=cwd, blocking=True)
+        if not reason and configured("pre_bash"):
+            # The user's hook itself may have moved HEAD since the command was checked.
+            from freehand import checkout_lock
+            checkout_lock.check(cwd, session_dir)
+        return reason
 
     def post_bash(command: str, exit_code: int, duration_s: float) -> None:
         run_event("post_bash", {"session": sid, "cwd": str(cwd), "command": command, "exit_code": exit_code,

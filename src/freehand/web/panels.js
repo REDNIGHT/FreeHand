@@ -145,6 +145,7 @@
       summary = null;
     }
     drawAll();
+    window.freehandCheckoutLock?.refresh();
   }
   let refreshTimer = 0;
   const soon = (delay = 250) => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => refresh(), delay); };
@@ -342,6 +343,7 @@
     return true;
   }
   async function switchWorktree(tree, from) {
+    if (window.freehandCheckoutLock?.blocked("move")) return;
     const sid = view.session;
     if (atWork(view.state)) {
       toast(tr("Wait for this turn to finish before switching worktrees.", "请等待本轮任务结束后再切换工作树。"));
@@ -510,6 +512,7 @@
     };
   }
   branchChip.addEventListener("click", () => {
+    if (window.freehandCheckoutLock?.blocked("switch")) return;
     const s = summary;
     if (!s?.repo || summaryFor !== placeKey()) return;
     if (s.vcs === "hg") {
