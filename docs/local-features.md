@@ -26,6 +26,7 @@
 | F013 | 定时或按事件唤醒已绑定的会话 | `feature/scheduler` | 适配 | 无等价实现 |
 | F014 | 终端与桌面共用安全回退边界 | `refactor/extension-boundaries` | 适配 F001 | 部分：会话回退 |
 | F015 | 侧栏单行图标：新对话、搜索、活动、对话列表、对话树 | `feature/sidebar-icon-row` | 应用层 | 部分：纵向导航 |
+| F016 | 内置技能管理与独立工作树子对话任务 | `feature/builtin-worktree-task` | 应用层 | 部分：个人和项目技能 |
 
 ## 实现、数据与升级检查
 
@@ -49,9 +50,12 @@
 | F013 | `scheduler/`、`extensions/scheduled_turn.py`、`server.py`、`web/scheduler.js` | `scheduler.sqlite`；预算、暂停与策略恢复 |
 | F014 | `extensions/rewind.py`、`control.py`、`ui.py` | 会话 `messages.json` 与上下文；两端不切断工具配对 |
 | F015 | `web/index.html`、`web/app.*`、`web/conversation-tree.*`、`web/workbench.js` | 无新增数据；窄栏两视图均可搜索，保留活动计数与按键提示 |
+| F016 | `builtin_skills.py`、`skills/`、`worktree_task.py`、`session.py` | 家目录 `config.json`、`worktree-tasks/`；覆盖、验收与快进 |
 
 F013 每个对话最多绑定一个计划，复用该对话的模型和工作目录，不自动创建新对话或新工作树。
 脚本位置、权限和唤醒条件见 [定时任务说明](scheduler.zh-CN.md)。
+
+F016 不调度后台任务，只在明确要求时交接，见[内置技能和工作树任务](worktree-task.zh-CN.md)。
 
 ## 回归测试索引
 
@@ -70,5 +74,6 @@ F013 每个对话最多绑定一个计划，复用该对话的模型和工作目
 | F012 | `test_conversation_tree.py`、`test_web_conversation_tree.py` |
 | F013 | `test_scheduler.py`、`test_workspace_context.py` |
 | F015 | `test_web_layout.py`、`test_web_conversation_tree.py`、`test_web_no_project.py`、`test_web_e2e_more.py` |
+| F016 | `test_builtin_skills.py`、`test_worktree_task.py`、`test_web_workbench.py`、`test_usercommands.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。

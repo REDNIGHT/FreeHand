@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from freehand import __version__, attachments, limits, safepath, session, vcs, workbench_state
+from freehand import __version__, attachments, builtin_skills, limits, safepath, session, vcs, workbench_state
 from freehand.runtime import auth
 from freehand.terminals import Terminal
 
@@ -504,7 +504,9 @@ class Workbench:
                 if path.is_symlink() or path.parent.is_symlink() or path.stat().st_size > 1_000_000:
                     continue
                 rows.append({"name": path.parent.name, "text": path.read_text(encoding="utf-8"), "path": str(path)})
-            return {"items": rows}
+            personal = {session.front_matter(row["text"]).get("name") or row["name"] for row in rows}
+            builtins = [{**row, "overridden": row["name"] in personal} for row in builtin_skills.catalog()]
+            return {"items": rows, "builtins": builtins}
         if action in ("git-summary", "scripts"):
             controller, cwd, project = self.place(data)
             if action == "scripts":
@@ -770,6 +772,12 @@ class Workbench:
                         settings[key] = value
                 session.sync_connection(settings)
                 session.write_settings(settings)
+            return {"ok": True}
+        if action == "builtin-skill":
+            try:
+                builtin_skills.set_enabled(data.get("name"), data.get("enabled"))
+            except ValueError as exc:
+                raise WorkbenchError(str(exc)) from exc
             return {"ok": True}
         if action == "skill":
             name = data.get("name", "")

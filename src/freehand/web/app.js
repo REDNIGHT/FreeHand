@@ -6352,9 +6352,8 @@ async function openSettings(tab = null, adding = null) {
         pane.append(form);
       },
       skills() {
-        // the person's own skills are listed (and edited) above, by the workbench; a project's come from its folder
-        const mine = `${data.home}/skills/`;
-        const project = data.skills.filter((skill) => !skill.path.startsWith(mine));
+        // The workbench already lists packaged and personal skills.
+        const project = data.skills.filter((skill) => skill.source === "project");
         if (project.length) {
           pane.append(el("h3", "", "From this project"));
           for (const skill of project) pane.append(card(skill.name, skill.description || short(skill.path)));
