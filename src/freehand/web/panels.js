@@ -880,6 +880,11 @@
   })();
 
   // ---- following the page -------------------------------------------------------------------------------------------
+  function gitTab() {
+    if (view.drawer !== "workbench" || window.freehandWorkbench?.selected() !== "git") return;
+    return $("drawer-body").querySelector(".wb-tabs .on")?.dataset.name
+      || $("drawer-body").querySelector(".workbench")?.dataset.initialTab;
+  }
   let lastKey = "", wasBusy = false, movedDuringTurn = false;
   addEventListener("freehand-state", () => {
     const key = placeKey();
@@ -892,10 +897,9 @@
     } else if (wasBusy && !busy) {
       soon(0);
       // A mid-turn switch opened the panel before the model made its edits in the new checkout.
-      const tab = $("drawer-body").querySelector(".wb-tabs .on")?.dataset.name
-        || $("drawer-body").querySelector(".workbench")?.dataset.initialTab;
-      if (movedDuringTurn && view.drawer === "workbench" && window.freehandWorkbench?.selected() === "git"
-          && ["Changes", "Worktrees"].includes(tab) && !$("drawer-body").contains(document.activeElement)) {
+      const tab = gitTab();
+      if (movedDuringTurn && ["Changes", "Worktrees"].includes(tab)
+          && !$("drawer-body").contains(document.activeElement)) {
         openPanel("git", { worktrees: tab === "Worktrees" });
       }
       movedDuringTurn = false;
@@ -904,15 +908,7 @@
     drawHeader();
   });
   addEventListener("focus", () => soon(100));
-  function reopened() {
-    // A branch can change outside Freehand without changing the session or folder key.
-    soon(0);
-    if (view.drawer === "workbench" && window.freehandWorkbench?.selected() === "git"
-        && $("drawer-body").querySelector(".wb-tabs .on[data-name=Worktrees]")) {
-      openPanel("git", { worktrees: true });
-    }
-  }
-  window.freehandPanels = { switchWorktree, shareOptions, drawTabs, openPanel, togglePanel, terminal, refresh, reopened,
-    summary: () => summary };
+  window.freehandPanels = { switchWorktree, shareOptions, drawTabs, openPanel, togglePanel, terminal, refresh,
+    gitTab, scheduleRefresh: soon, summary: () => summary };
   drawAll();
 })();

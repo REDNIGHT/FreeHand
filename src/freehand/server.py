@@ -41,6 +41,7 @@ from freehand import conversation_tree
 from freehand.control import IMAGES_MAX, ControlError, Controller
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
                                          turn_previews)
+from freehand.extensions.reopen_checkout import refresh_checkout
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import plan_signs
@@ -994,7 +995,7 @@ class Handler(BaseHTTPRequestHandler):
                                  for t in tools]})
         elif len(parts) == 3 and parts[:2] == ["api", "sessions"]:
             c = hub.controller(parts[2])
-            hub.workbench.refresh_checkout(c)
+            refresh_checkout(hub.workbench, c)
             page = history_page(c.dir) if query.get("page") == "recent" else {"history": history(c.dir)}
             self.json({"state": c.state(), **page,
                        "asset_ticket": hub.issue_ticket(f"/api/sessions/{parts[2]}/"),
