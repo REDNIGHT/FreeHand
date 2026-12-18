@@ -54,8 +54,21 @@ def test_hg_lock_bookmark_drift_and_manual_release(mercurial, repo, chrome_page)
     page = chrome_page
     hg(repo, 'bookmark', 'active')
     sid = create(mercurial)
+    # Exercise the slower summary response deterministically, without timing a click against a moving target.
+    page.call('Page.addScriptToEvaluateOnNewDocument', {'source': """
+      const originalFetch = window.fetch;
+      const summaryGate = new Promise(resolve => { window.showBranch = resolve; });
+      window.fetch = async (...args) => {
+        if (String(args[0]).includes('/workbench/git-summary')) await summaryGate;
+        return originalFetch(...args);
+      };
+    """})
     start(page, mercurial, sid)
+    page.wait_for("!!document.querySelector('#checkout-lock[aria-pressed=false]')", 35)
+    assert page.eval("document.querySelector('#checkout-lock').hidden")
+    page.eval('showBranch()')
     page.wait_for(OFF, 35)
+    assert page.eval("document.querySelector('#composer .branch').textContent.includes('active')")
     page.eval("freehandLanguage('zh')")
     click(page, BUTTON)
     page.wait_for(ON, 35)

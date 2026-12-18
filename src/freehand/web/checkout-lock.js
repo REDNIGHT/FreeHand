@@ -38,8 +38,9 @@
   function render() {
     const s = current();
     const on = !!s?.target;
-    toggle.hidden = !on && !s?.actual;
     warning.hidden = !s?.drift && !s?.conflict;
+    // The branch loads separately and would move the lock under the pointer. Missing trees still need recovery.
+    toggle.hidden = warning.hidden && (chip.hidden || !s?.actual);
     if (!s) return;
     const label = on ? tr("Unlock worktree and branch", "解锁工作树和分支")
       : tr("Lock worktree and branch", "锁定工作树和分支");
@@ -162,7 +163,9 @@
   addEventListener("focus", refresh);
   addEventListener("freehand-checkout-refreshed", refresh);
   channel?.addEventListener("message", refresh);
-  new MutationObserver(render).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+  const observer = new MutationObserver(render);
+  observer.observe(document.documentElement, { attributeFilter: ["lang"] });
+  observer.observe(chip, { attributeFilter: ["hidden"] });
   window.freehandCheckoutLock = { refresh, blocked, settings, decorate };
   refresh();
 })();
