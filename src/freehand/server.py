@@ -37,7 +37,7 @@ from typing import Any
 
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
                       vcs, workbench)
-from freehand import conversation_tree
+from freehand import conversation_tree, tree_delete
 from freehand.control import IMAGES_MAX, ControlError, Controller
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
                                          turn_previews)
@@ -687,14 +687,21 @@ class Hub:
     def remove(self, sid: str) -> None:
         """Take a session out of the list. Its directory is moved to trash/ under Freehand's home, not deleted."""
         c = self.controller(sid)
+        self.check_removal(c)
+        self.trash(c)
+
+    def check_removal(self, c: Controller) -> None:
         c.idle()
         if c.locked_elsewhere():
             raise ApiError(409, "This session is working in another process. Stop it before deleting it.")
-        owned = [t for t in list(self.workbench.terminals.values()) if t.owner == sid]
-        if any(t.process.poll() is None for t in owned):
+        if any(t.owner == c.dir.name and t.process.poll() is None for t in list(self.workbench.terminals.values())):
             raise ApiError(409, "Close this conversation's integrated terminals before deleting it.")
-        for terminal in owned:
-            self.workbench.terminals.pop(terminal.id, None)
+
+    def trash(self, c: Controller) -> None:
+        sid = c.dir.name
+        for terminal in list(self.workbench.terminals.values()):
+            if terminal.owner == sid:
+                self.workbench.terminals.pop(terminal.id, None)
         self.scheduler.revoke(sid)
         c.emit({"type": "deleted"})                     # a page open on it elsewhere moves on, and says why
         c.closed = True
@@ -1259,7 +1266,12 @@ class Handler(BaseHTTPRequestHandler):
             session.save_setting("mcp_servers", {**raw, name: spec})
             return hub.settings(hub.location(data))
         if len(parts) == 4 and parts[:2] == ["api", "sessions"]:
+            if parts[3] == "tree-delete-preview":
+                return tree_delete.preview(hub, parts[2])
             c, action = hub.controller(parts[2]), parts[3]
+            if action == "tree-delete":
+                tree_delete.remove(hub, c, data.get("confirmation"))
+                return {"ok": True}
             if action == "file-action":
                 path = linked_file(c, data.get("path", ""))
                 action = str(data.get("action", ""))

@@ -38,3 +38,25 @@
 .conversation-refs { display: flex; flex-wrap: wrap; gap: 6px; align-self: stretch; }
 .you .conversation-refs + .text { display: block; margin-top: 8px; }
 .queue-body .conversation-refs:not(:first-child) { margin-top: 8px; }
+.tree-cleanup:not(:empty) { border-top: 1px solid var(--hair); margin-top: 14px; padding-top: 12px; font-size: 13px; }
+.tree-cleanup label, .tree-ref, .tree-usage, .tree-occupants button { display: flex; align-items: center; gap: 8px; }
+.tree-cleanup label { font-weight: 600; }
+.tree-cleanup input { margin: 0; width: 15px; height: 15px; accent-color: var(--red); }
+.tree-ref { margin: 10px 0 4px; color: var(--muted); }
+.tree-ref strong, .tree-cleanup code, .tree-occupants .raw { overflow-wrap: anywhere; }
+.tree-ref strong { color: var(--ink); }
+.tree-cleanup code { display: block; font-size: 12px; line-height: 1.5; color: var(--soft); }
+.tree-cleanup .tree-reason { margin-top: 10px; color: var(--ink); }
+.tree-usage { margin: 12px 0 6px; }
+.tree-usage span { padding: 1px 6px; background: var(--fill); border-radius: 12px; }
+.tree-usage button { margin-left: auto; flex: none; color: var(--accent); font-size: 12px; }
+.tree-usage button:hover, .tree-occupants button:hover .raw { text-decoration: underline; }
+.tree-occupants { overflow: auto; overscroll-behavior: contain; max-height: min(23vh, 190px);
+  border: 1px solid var(--hair); border-radius: 9px; }
+.tree-occupants button { width: 100%; padding: 8px 10px; text-align: left; font-size: inherit; }
+.tree-occupants button + button { border-top: 1px solid var(--hair); }
+.tree-occupants button:hover { background: var(--fill); }
+.tree-occupants .raw { color: var(--accent); margin-right: auto; }
+.tree-occupants small { color: var(--muted); flex: none; }
+.tree-occupants .running { color: var(--ok); }
+.tree-occupants .failed { color: var(--red); }

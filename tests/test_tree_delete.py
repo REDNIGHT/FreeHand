@@ -1,0 +1,285 @@
+"""Tree deletion accepts only fresh consent to a verified checkout. All repositories are disposable."""
+from types import SimpleNamespace
+
+import pytest
+
+from freehand import git_worktrees, gitflow, hgflow, hgshares, session, tree_delete, workbench
+from freehand.runtime import auth
+from freehand.vcs import hg
+from test_conversation_tree import saved, rows
+from test_gitflow import client as git_client, repo as git_repo, switch
+from test_hgshares import client as hg_client, repo as hg_repo, share
+from test_workbench import git
+
+client = git_client
+mercurial = hg_client
+repo = hg_repo
+
+
+def review(client, d):
+    status, result = client.request(f'/api/sessions/{d.name}/tree-delete-preview', {})
+    assert status == 200, result
+    return result
+
+
+def delete(client, d, confirmation):
+    return client.request(f'/api/sessions/{d.name}/tree-delete', {'confirmation': confirmation})
+
+
+def refused(client, d, confirmation, target):
+    code, data = delete(client, d, confirmation)
+    assert code == 409 and data.get('error'), data
+    assert d.exists() and target.is_dir()
+    return data['error']
+
+
+@pytest.fixture
+def linked(client):
+    main = client.hub.cwd
+    git_repo(main)
+    target = gitflow.new_worktree(main, 'review/topic')
+    d = saved(target, 'Review', 3, worktree={'project': main, 'branch': 'old name'})
+    return d, target
+
+
+def test_git_confirmed_deletion_preserves_branch_and_promotes_only_direct_children(client, linked):
+    d, target = linked
+    main = client.hub.cwd
+    child = saved(main, 'Child', 2, d.name)
+    grandchild = saved(main, 'Grandchild', 1, child.name)
+    assert rows()[-1] == ('Grandchild', child.name, 2)
+    data = review(client, d)
+    assert d.name not in client.hub.controllers
+    assert data['branch'] == 'review/topic' and data['path'] == str(target) and not data['occupants']
+    assert delete(client, d, data['confirmation']) == (200, {'ok': True})
+    assert not d.exists() and (auth.home() / 'trash' / d.name).is_dir()
+    assert child.is_dir() and grandchild.is_dir() and (main / 'a.txt').is_file()
+    assert not target.exists() and not git_worktrees.receipt(target).exists()
+    assert git(main, 'rev-parse', 'review/topic') == git(main, 'rev-parse', 'main')
+    assert rows() == [('Child', '', 0), ('Grandchild', child.name, 1)]
+
+
+def test_all_occupants_even_empty_archived_hidden_and_nested(client, linked, tmp_path):
+    d, target = linked
+    consent = review(client, d)['confirmation']
+    inside = target / 'sub'
+    inside.mkdir()
+    alias = tmp_path / 'alias'
+    alias.symlink_to(inside, target_is_directory=True)
+    archived = saved(alias, 'Archived', 2)
+    session.set_flag(archived, 'archived', True)
+    empty = session.create(target, interactive=True)
+    running = saved(target, 'Running', 1)
+    other = saved(client.hub.cwd, 'Other', 4, d.name, worktree={'project': client.hub.cwd, 'branch': 'review/topic'})
+    silent = session.create(client.hub.cwd, interactive=False)
+    cfg = silent / 'config.json'
+    session._atomic_write_json(cfg, dict(workbench.read_json(cfg), workdir=str(inside)))
+    c = client.hub.controller(running.name)
+    c.busy = True
+    try:
+        data = review(client, d)
+        assert 'confirmation' not in data and data['reason'] == tree_delete.OCCUPIED
+        users = {u['id']: u for u in data['occupants']}
+        assert set(users) == {archived.name, running.name, empty.name, silent.name}
+        assert users[archived.name]['archived'] and users[archived.name]['title'] == 'Archived'
+        assert users[running.name]['status'] == 'running' and users[empty.name]['status'] == 'idle'
+        assert refused(client, d, consent, target) == tree_delete.OCCUPIED
+    finally:
+        c.busy = False
+    assert client.request(f'/api/sessions/{d.name}/delete', {})[0] == 200
+    assert all(path.exists() for path in (archived, running, silent, other, target))
+
+
+def test_checkout_switch_and_stale_consent(client, linked):
+    d, target = linked
+    consent = review(client, d)['confirmation']
+    another = gitflow.new_worktree(client.hub.cwd, 'second')
+    assert switch(client, d.name, target, another, 'second')[0] == 200
+    assert refused(client, d, consent, target) == tree_delete.CHANGED
+    assert another.is_dir() and review(client, d)['path'] == str(another)
+    refreshed = review(client, d)['confirmation']
+    git(another, 'switch', '-c', 'different')
+    assert refused(client, d, refreshed, another) == tree_delete.CHANGED
+    assert switch(client, d.name, another, client.hub.cwd, 'main')[0] == 200
+    assert review(client, d) == {}
+    assert refused(client, d, consent, target) == tree_delete.CHANGED
+
+
+@pytest.mark.parametrize('change', ['modified', 'untracked', 'staged', 'ignored', 'hidden', 'locked', 'detached'])
+def test_dirty_or_uncertain_git_refuses_both_before_and_after_review(client, linked, change):
+    d, target = linked
+    consent = review(client, d)['confirmation']
+    if change == 'detached':
+        git(target, 'switch', '--detach')
+    elif change == 'locked':
+        git(client.hub.cwd, 'worktree', 'lock', str(target))
+    elif change == 'ignored':
+        (client.hub.cwd / '.git/info/exclude').write_text('scratch\n')
+        (target / 'scratch').write_text('keep')
+    elif change == 'untracked':
+        (target / 'new').write_text('keep')
+    else:
+        if change == 'hidden':
+            git(target, 'update-index', '--assume-unchanged', 'a.txt')
+        (target / 'a.txt').write_text('keep')
+        if change == 'staged':
+            git(target, 'add', 'a.txt')
+    data = review(client, d)
+    assert 'confirmation' not in data and data['reason']
+    assert refused(client, d, consent, target) == data['reason']
+
+
+def test_external_git_even_under_managed_parent_and_main_are_never_removed(client, linked):
+    d, target = linked
+    main = client.hub.cwd
+    outside = target.parent / 'review-copy-123456'
+    git(main, 'worktree', 'add', '-b', 'review/copy', str(outside))
+    hint = {'project': main, 'branch': 'review/copy'}
+    external = saved(outside, 'External', 2, worktree=hint)
+    primary = saved(main, 'Main', 1, worktree=hint)
+    assert review(client, primary) == {}
+    assert review(client, external)['reason'] == git_worktrees.NOT_MANAGED
+    consent = review(client, d)['confirmation']
+    for folder, checkout in ((external, outside), (primary, main)):
+        refused(client, folder, consent, checkout)
+    refused(client, d, None, target)
+    git_worktrees.receipt(target).unlink()
+    assert refused(client, d, consent, target) == git_worktrees.NOT_MANAGED
+
+
+def test_busy_session_terminal_and_operation_failure_never_fall_back(client, linked, monkeypatch):
+    d, target = linked
+    consent = review(client, d)['confirmation']
+    c = client.hub.controller(d.name)
+    with c.agent._session_lock():
+        assert review(client, d)['reason'] == tree_delete.BUSY
+        refused(client, d, consent, target)
+    bench = client.hub.workbench
+    bench.terminals['test'] = SimpleNamespace(owner=d.name, cwd=target, process=SimpleNamespace(poll=lambda: None))
+    try:
+        assert review(client, d)['reason'] == tree_delete.TERMINALS
+        refused(client, d, consent, target)
+    finally:
+        bench.terminals.clear()
+
+    def fail(*args, **kwargs):
+        raise workbench.WorkbenchError('Simulated refusal', 409)
+
+    monkeypatch.setattr(bench, 'remove_git_worktree', fail)
+    assert refused(client, d, consent, target) == 'Simulated refusal'
+    assert not c.closed
+
+
+def test_hg_occupied_then_dirty_then_retired_with_bookmark(mercurial, repo):
+    hg(repo, 'bookmark', 'original')
+    c = share(mercurial, branch='topic')
+    target, d = c.cwd, c.dir
+    data = review(mercurial, d)
+    assert data['bookmark'] == 'topic' and data['path'] == str(target)
+    occupant = share(mercurial, path=str(target))
+    session.set_flag(occupant.dir, 'archived', True)
+    assert review(mercurial, d)['occupants'][0]['archived']
+    refused(mercurial, d, data['confirmation'], target)
+    mercurial.hub.remove(occupant.dir.name)
+    (target / 'loose').write_text('keep')
+    assert 'untracked' in review(mercurial, d)['reason']
+    refused(mercurial, d, data['confirmation'], target)
+    (target / 'loose').unlink()
+    assert delete(mercurial, d, review(mercurial, d)['confirmation'])[0] == 200
+    assert not d.exists() and not target.exists()
+    retired, = (auth.home() / 'retired-hg').iterdir()
+    assert hgflow.current(retired)['bookmark'] == 'topic' and hgflow.current(repo)['bookmark'] == 'original'
+    assert str(target) not in workbench.read_json(hgshares.registry(repo))
+
+
+def test_hg_external_and_main_never_removed(mercurial, repo, tmp_path):
+    other = tmp_path / 'native'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(other))
+    d = session.create(other, interactive=True)
+    main = session.create(repo, interactive=True)
+    assert review(mercurial, main) == {}
+    assert review(mercurial, d)['reason'] == git_worktrees.NOT_MANAGED
+    refused(mercurial, d, str(other), other)
+
+
+def test_creation_cannot_enter_between_occupancy_check_and_removal(client, linked, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError
+    import threading
+
+    d, target = linked
+    consent = review(client, d)['confirmation']
+    bench = client.hub.workbench
+    remove = bench.remove_git_worktree
+    entered, release = threading.Event(), threading.Event()
+
+    def held(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return remove(*args, **kwargs)
+
+    monkeypatch.setattr(bench, 'remove_git_worktree', held)
+    with ThreadPoolExecutor(2) as pool:
+        deleting = pool.submit(delete, client, d, consent)
+        assert entered.wait(5)
+        creating = pool.submit(session.create, target, interactive=True)
+        try:
+            with pytest.raises(TimeoutError):
+                creating.result(timeout=.2)
+        finally:
+            release.set()
+        assert deleting.result()[0] == 200
+        with pytest.raises(session.SettingsError):
+            creating.result()
+    assert not target.exists() and not list(session.sessions_dir().iterdir())
+
+
+def test_replaced_git_checkout_at_same_path_is_not_the_confirmed_one(client, linked):
+    import shutil
+
+    d, target = linked
+    consent = review(client, d)['confirmation']
+    original = target.with_name('original')
+    target.rename(original)
+    shutil.copytree(original, target)
+    assert review(client, d)['reason'] == git_worktrees.NOT_MANAGED
+    assert refused(client, d, consent, target) == git_worktrees.NOT_MANAGED
+    assert (original / 'a.txt').is_file()
+
+
+def test_subfolder_in_managed_checkout_without_metadata(client, linked):
+    d, target = linked
+    inside = target / 'module'
+    inside.mkdir()
+    sub = saved(inside, 'Module', 1)
+    data = review(client, sub)
+    assert data['path'] == str(target) and [u['id'] for u in data['occupants']] == [d.name]
+    assert switch(client, d.name, target, client.hub.cwd, 'main')[0] == 200
+    assert review(client, sub)['confirmation']
+    other = saved(client.hub.cwd, 'Broken', 2)
+    (other / 'config.json').write_text('{')
+    assert review(client, sub)['reason'] == tree_delete.UNKNOWN
+
+
+def test_git_ignored_file_written_during_workbench_checks_is_preserved(client, linked, monkeypatch):
+    d, target = linked
+    (client.hub.cwd / '.git/info/exclude').write_text('scratch\n')
+    consent = review(client, d)['confirmation']
+    bench = client.hub.workbench
+    idle = bench.idle_folder
+
+    def late_write(*args, **kwargs):
+        idle(*args, **kwargs)
+        (target / 'scratch').write_text('keep')
+
+    monkeypatch.setattr(bench, 'idle_folder', late_write)
+    assert refused(client, d, consent, target) == git_worktrees.DIRTY
+    assert (target / 'scratch').read_text() == 'keep'
+
+
+def test_failed_git_registration_keeps_creation_but_disables_cleanup(client):
+    main = client.hub.cwd
+    git_repo(main)
+    (auth.home() / 'git-worktrees').write_text('unavailable')
+    target = gitflow.new_worktree(main, 'unregistered')
+    d = saved(target, 'Review', 2)
+    assert target.is_dir() and review(client, d)['reason'] == git_worktrees.NOT_MANAGED

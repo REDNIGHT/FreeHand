@@ -698,7 +698,7 @@ function askText(title, text, value = "", { secret = false, action = "OK" } = {}
 function confirmDialog(title, text, action, { danger = false, extra = null } = {}) {
   return openDialog((box, done) => {
     box.append(el("h2", "", title), el("p", "", text));
-    if (extra) box.append(extra);
+    if (extra) box.append(typeof extra === "function" ? extra(done) : extra);
     const row = el("div", "row");
     const cancel = el("button", "btn", "Cancel"), ok = el("button", danger ? "btn danger" : "btn ink", action);
     cancel.addEventListener("click", () => done(false));
@@ -3728,16 +3728,20 @@ const renameSession = guard(async (id, title) => {
 });
 
 const deleteSession = guard(async (id, title) => {
-  const extra = view.tree && view.treeUI.hasChildren(id)
-    ? el("p", "", "Child conversations will be kept and moved up one level.") : null;
-  const sure = await confirmDialog("Delete this session?", `“${title || id}”\nIt is moved to the trash folder in `
-    + "Freehand's home, not erased. The files it changed stay as they are.", "Delete", { danger: true, extra });
-  if (!sure) return;
+  const choice = view.tree ? await view.treeUI.confirmDelete(id, title)
+    : await confirmDialog("Delete this session?", `“${title || id}”\nIt is moved to the trash folder in `
+      + "Freehand's home, not erased. The files it changed stay as they are.", "Delete", { danger: true });
+  if (!choice) return;
   view.deleting = id;                                 // its "deleted" event is this tab's own doing
-  await api(`/api/sessions/${id}/delete`, {});
+  try {
+    if (choice.confirmation) {
+      await api(`/api/sessions/${id}/tree-delete`, { confirmation: choice.confirmation });
+    } else await api(`/api/sessions/${id}/delete`, {});
+  } catch (err) { view.deleting = null; throw err; }
   const wasOpen = id === view.session;
   if (wasOpen) clearSession();
   await loadOverview();
+  if (choice.confirmation) return toast("conversation moved to trash and worktree removed");
   toast("moved to the trash", ["Undo", guard(async () => {
     const back = await api("/api/workbench/restore", { session: null, id });
     await loadOverview();

@@ -837,12 +837,14 @@ class Controller:
             info["worktree"] = {"branch": branch, "base": ""}
         snaps = snaps or Snapshots(self.dir, target)
         self.snaps.bind_workdir()
-        session._atomic_write_json(config, {**cfg, "workdir": str(target)})
-        try:
-            session._atomic_write_json(metadata, info)
-        except OSError:
-            session._atomic_write_json(config, cfg)
-            raise
+        from freehand import checkout_guard
+        with checkout_guard.binding(target):
+            session._atomic_write_json(config, {**cfg, "workdir": str(target)})
+            try:
+                session._atomic_write_json(metadata, info)
+            except OSError:
+                session._atomic_write_json(config, cfg)
+                raise
         self._use_workdir(target, snaps)
 
     def _use_workdir(self, target: Path, snaps: Snapshots) -> None:

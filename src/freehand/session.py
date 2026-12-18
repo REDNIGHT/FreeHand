@@ -579,9 +579,9 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
 def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | None = None,
            project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False,
            metadata: dict[str, Any] | None = None) -> Path:
+    from freehand import checkout_guard
     sid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
     d = sessions_dir() / sid
-    d.mkdir(parents=True)
     if cwd is None:
         project = False
         # Outside the session: trashing its conversation must not remove files a branch still works on.
@@ -589,7 +589,6 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
         cwd.mkdir(parents=True)
     prompt = PROMPT.read_text(encoding="utf-8")
     prompt += DISPLAY_NOTE if web else ""
-    (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8")
     config = new_config(cwd, interactive=interactive, overrides=overrides)
     # Decided once, when the session starts: a folder the person has not said they trust keeps its AGENTS.md and
     # project skills out of the context, wherever the session was started from.
@@ -600,7 +599,6 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
     config.setdefault("project_instructions", trust(trusted_in) is True if project else False)
     if not project:
         config.update(workdir=str(cwd), project_instructions=False)
-    (d / "config.json").write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8")
     info = {"id": sid, "cwd": str(cwd), "project": str(cwd) if project else None,
             "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "interactive": interactive}
     if worktree and project:
@@ -608,7 +606,11 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
                                                                  for k in ("branch", "base")})
     if metadata:
         info = {**metadata, **info}
-    (d / "session.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")
+    with checkout_guard.binding(Path(config["workdir"])):
+        d.mkdir(parents=True)
+        (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8")
+        (d / "config.json").write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8")
+        (d / "session.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")
     return d
 
 

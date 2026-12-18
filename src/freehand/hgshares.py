@@ -355,7 +355,7 @@ def switch(move, cwd: Path, root: Path, data: dict) -> dict:
         return move(cwd, target, here['bookmark'] or here['branch'])
 
 
-def idle(bench: Workbench, target: Path, removing: bool = False) -> None:
+def idle(bench: Workbench, target: Path, removing: bool = False, *, exclude: str | None = None) -> None:
     def within(path) -> bool:
         return bool(path and Path(path).resolve().is_relative_to(target))
 
@@ -365,6 +365,8 @@ def idle(bench: Workbench, target: Path, removing: bool = False) -> None:
         if within(controller.agent.cfg.get('workdir') or controller.cwd):
             controller.idle()
     for record in all_records():
+        if record['id'] == exclude:
+            continue
         if within(record.get('cwd')) or within(read_json(record['path'] / 'config.json').get('workdir')):
             require(not removing, 'Move active conversations to Trash before removing their Share.', 409)
             require(not locked(record['path']), 'A conversation in this folder is running.', 409)
@@ -380,11 +382,11 @@ def merge(bench: Workbench, main: Path, target: Path, data: dict) -> dict:
     return hgflow.integrate(main, node, hgflow.clean(main)['node'])
 
 
-def remove(bench: Workbench, main: Path, target: Path, records: dict) -> dict:
+def check_removal(bench: Workbench, main: Path, target: Path, records: dict, *, exclude: str | None = None) -> dict:
     record = verified(main, target, records)
     parent = auth.home().resolve() / 'worktrees/hg'
     require(record.get('managed') and target.parent == parent, 'Only Freehand-created Shares can be removed.')
-    idle(bench, target, removing=True)
+    idle(bench, target, removing=True, exclude=exclude)
     here = hgflow.clean(target)
     require(not hg(target, 'shelve', '--list', '--quiet'), 'Restore or move the shelves first.', 409)
     require(not hg(target, 'status', '-ni0'), 'The Share contains ignored files.', 409)
@@ -409,13 +411,22 @@ def remove(bench: Workbench, main: Path, target: Path, records: dict) -> dict:
             'The Share has unintegrated commits. Merge them first.', 409)
     require(not any(os.path.lexists(p) for p in (target / '.hg/wlock', main / '.hg/store/lock')),
             'Mercurial is busy.', 409)
+    return here
+
+
+def remove(bench: Workbench, main: Path, target: Path, records: dict) -> dict:
+    check_removal(bench, main, target, records)
+    return retire(bench, main, target, records)
+
+
+def retire(bench: Workbench, main: Path, target: Path, records: dict, *, exclude: str | None = None) -> dict:
     # Retire by atomic rename, never recursive deletion: even a late external write remains recoverable.
     retired = auth.home().resolve() / 'retired-hg'
     retired.mkdir(exist_ok=True)
     require(retired.resolve() == retired, 'The recovery folder is a link.')
     dest = retired / uuid.uuid4().hex
     verified(main, target, records)
-    idle(bench, target, removing=True)
+    idle(bench, target, removing=True, exclude=exclude)
     target.rename(dest)
     del records[str(target)]
     session._atomic_write_json(registry(main), records)
