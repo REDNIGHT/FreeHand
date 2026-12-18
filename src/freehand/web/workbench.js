@@ -811,7 +811,7 @@
           remove.title = action;
           controls.push(remove);
         }
-        const title = [hgWorktreeName(path), state].filter(Boolean).join(" · ");
+        const title = state || tr("Branch unavailable", "分支不可用");
         const item = card(title, path, ...controls, ...shortcuts);
         item.classList.add("hg-worktree");
         item.querySelector(".what").title = `${kind} · ${title}\n${path}`;
