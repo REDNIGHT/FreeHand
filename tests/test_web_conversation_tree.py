@@ -75,7 +75,7 @@ def test_tree_drops_keep_order_and_update_the_shared_layout(tmp_path, page):
         page.eval("$('tree-view').click()")
         page.wait_for("view.overview.projects[0].sessions[0].title === 'Root B'")
         page.eval(f"document.querySelector('.tree-row').{right_click}")
-        assert page.eval(menu) == ['New child conversation', 'Rename', 'Archive', 'Delete']
+        assert page.eval(menu) == ['New child conversation', 'Mark as unread', 'Rename', 'Archive', 'Delete']
         assert not page.exceptions
     finally:
         e2e.stop(httpd, model)
@@ -223,7 +223,7 @@ def test_tree_keyboard_after_open_and_menu_without_folding_actions(tmp_path, pag
         page.wait_for("document.querySelectorAll('.tree-row').length === 2")
         page.eval("document.querySelector('.tree-row .x').click()")
         labels = page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)")
-        assert labels == ['New child conversation', 'Rename', 'Archive', 'Delete']
+        assert labels == ['New child conversation', 'Mark as unread', 'Rename', 'Archive', 'Delete']
         e2e.key(page, 'Escape', 'Escape', 27)
         page.eval("const parentRow = document.querySelector('.tree-row'); parentRow.focus(); parentRow.click()")
         page.wait_for(f"view.session === '{parent}' && view.state && !view.state.busy")
@@ -532,5 +532,56 @@ def test_tree_draft_updates_folded_ancestors_without_rebuilding_the_drag_source(
         check_line(page, project, 'pencil')
         assert not page.eval('view.files.length')
         assert not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
+def test_tree_failure_clears_on_open_and_mark_unread_survives_refresh(tmp_path, page):
+    parent = saved(tmp_path, 'Parent', 100)
+    child = saved(tmp_path, 'Failed child', 101, parent.name)
+    (child / '.state').mkdir(exist_ok=True)
+    (child / '.state' / 'workbench.json').write_text(json.dumps({'outcome': 'error'}))
+    model = FakeResponses([])
+    httpd, _ = e2e.serve(tmp_path, model.url, page, before=NO_POLL)
+    try:
+        root = f'.tree-row[data-sid="{parent.name}"]'
+        failed = f'.tree-row[data-sid="{child.name}"]'
+        page.eval(f"seen['{child.name}'] = 2; drafts['{child.name}'] = 'fix later'; $('tree-view').click()")
+        page.wait_for(f"Boolean(document.querySelector('{failed} .failed'))")
+        check_line(page, failed, 'pencil failed')
+        ui.click(page, failed + ' .name')
+        page.wait_for(f"view.state?.id === '{child.name}' && !document.querySelector('{failed} .failed')")
+        page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 600, 'y': 300})
+        page.eval('input.focus()')
+        check_line(page, failed, 'pencil')
+        assert page.eval('input.value') == 'fix later'
+
+        def mark_unread(selector, label):
+            page.eval(f'''document.querySelector('{selector}').dispatchEvent(
+              new MouseEvent('contextmenu', {{bubbles:true, cancelable:true}}))''')
+            page.wait_for(f"[...document.querySelectorAll('.pop button')].some(b => b.textContent === '{label}')")
+            ui.click(page, '.pop button:nth-child(2)')
+            page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 600, 'y': 300})
+            page.eval('input.focus()')
+
+        page.eval("freehandLanguage('zh')")
+        mark_unread(failed, '标记未读')
+        check_line(page, failed, 'pencil failed')
+        page.eval('loadOverview().then(() => true)')
+        check_line(page, failed, 'pencil failed')
+        page.eval(f"document.querySelector('{root}').focus()")
+        ui.key(page, 'ArrowLeft')
+        check_line(page, root, 'meta pencil failed tree-new x')
+        ui.key(page, 'ArrowRight')
+        page.eval("freehandLanguage('en')")
+        mark_unread(root, 'Mark as unread')
+        check_line(page, root, 'checkCircle')
+        assert page.eval('view.session') == child.name
+        ui.click(page, failed + ' .name')
+        page.wait_for(f"!document.querySelector('{failed} .failed')")
+        page.eval(f"document.querySelector('{root}').focus()")
+        ui.key(page, 'ArrowLeft')
+        check_line(page, root, 'meta pencil checkCircle tree-new x')
+        assert not model.requests and not page.exceptions
     finally:
         e2e.stop(httpd, model)

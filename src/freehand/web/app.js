@@ -3371,8 +3371,8 @@ function orderSessions(sessions) {
   return [...sessions].sort((a, b) => rank(a) - rank(b) || Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
 }
 
-function sessionRow(s, meta) {
-  if (!(s.id in seen) || (s.id === view.session && !document.hidden)) markSeen(s.id, s.updated);
+function sessionRow(s, meta, keepUnread = false) {
+  if (!(s.id in seen) || (s.id === view.session && !document.hidden && !keepUnread)) markSeen(s.id, s.updated);
   const unread = !s.busy && s.updated > seen[s.id] + 1;
   const drafted = !s.busy && !unread && hasDraft(s.id);
   const row = el("div", "row" + (s.id === view.session ? " current" : "") + (s.busy ? " busy" : "")
