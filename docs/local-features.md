@@ -20,7 +20,7 @@
 | F007 | 全量对话时间轴、分组、预览与指定轮次跳转 | `feature/conversation-timeline` | 应用层 | 部分：已加载消息时间轴 |
 | F008 | 上下滚动自动加载、阅读位置保持与重试 | `feature/history-autoload` | 应用层 | 无等价分页 |
 | F009 | Mercurial 仓库识别、状态、历史与版本操作 | `feature/mercurial` | 应用层 | 部分：Git 面板 |
-| F010 | Hg Share 登记、独立书签和工作目录管理 | `feature/mercurial` | 应用层 | 部分：Git 工作树 |
+| F010 | Hg Share 登记、独立书签、工作目录管理及各工作树的分支和书签显示 | `feature/mercurial` | 应用层 | 部分：Git 工作树 |
 | F011 | 已有会话切换 Git 工作树或 Hg Share、工作目录提示 | `feature/session-worktree-switch` | 适配 | 部分：新建 Git 工作树 |
 | F012 | 对话树、父子会话、排序和对话引用 | `feature/conversation-tree` | 适配 | 部分：会话分叉 |
 | F013 | 定时或按事件唤醒已绑定的会话 | `feature/scheduler` | 适配 | 无等价实现 |

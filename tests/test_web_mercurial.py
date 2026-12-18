@@ -151,6 +151,8 @@ def test_manage_and_switch_share(client, repo, chrome_page):
         return r.scrollWidth <= r.clientWidth && [...r.children].every(e => Math.abs(mid(e)-mid(r.firstChild)) < 2);
     })""")
     assert page.eval("document.querySelector('.hg-worktree + .hg-worktree .what span').innerText") == str(folder)
+    title = page.eval("document.querySelector('.hg-worktree + .hg-worktree .what b').innerText")
+    assert f'default · {bookmark} · r0' in title
     for width in (300, 420, 520):
         page.eval(f"document.querySelector('.workbench').style.width = '{width}px'")
         assert page.eval("document.querySelector('.hg-open .i').getBoundingClientRect().width > 0") == (width == 300)
@@ -178,6 +180,8 @@ def test_native_shares_in_worktree_list(client, repo, tmp_path, chrome_page):
     a, b = tmp_path / 'external-a', tmp_path / 'external-b'
     hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(a))
     hg(repo, '--config', 'extensions.share=', 'share', '--relative', str(repo), str(b))
+    hg(a, 'branch', 'release')
+    hg(a, 'bookmark', 'login')
     session.set_trust(a, True)
     page = chrome_page
     start(page, client, create(client))
@@ -188,7 +192,8 @@ def test_native_shares_in_worktree_list(client, repo, tmp_path, chrome_page):
     page.eval("document.querySelector('.hg-discover').click()")
     page.wait_for(rows + '.length === 3', timeout=30)
     assert page.eval(rows + '.map(r => r.querySelector(".what span").textContent)') == list(map(str, (repo, a, b)))
-    assert page.eval(rows + '.slice(1).map(r => r.querySelector(".what b").innerText)') == [a.name, b.name]
+    assert page.eval(rows + '.slice(1).map(r => r.querySelector(".what b").innerText)') == [
+        f'{a.name} · release · login', b.name]
     assert page.eval(rows + '.map(r => [...r.querySelectorAll(".btn")].map(b => b.textContent))') == [
         ['Current', 'Open project'], ['Switch', 'Open project', 'Remove'], ['Switch', 'Open project', 'Remove']]
     page.eval(rows + '[1].querySelector("button").click()')

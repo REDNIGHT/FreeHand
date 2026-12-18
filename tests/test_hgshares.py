@@ -189,6 +189,10 @@ def test_native_shares_discovered_without_granting_access(client, repo, tmp_path
     assert post(client, 'switch-worktree', sid, **{'from': str(repo), 'path': str(a)})[0] == 409
     assert post(client, 'git', sid, action='worktree-register', path=str(a))[0] == 403
     session.set_trust(a, True)
+    hg(a, 'bookmark', 'review')
+    rows = get(client, 'git', sid)[1]['worktrees']
+    assert rows[1]['branch'] == 'default' and rows[1]['bookmark'] == 'review'
+    assert 'branch' not in rows[2] and 'bookmark' not in rows[2]
     here = hgshares.locations(a, hgflow.status(a))
     assert not here.get('main')
     assert {w['path'] for w in here['worktrees']} == {str(repo), str(a), str(b)}

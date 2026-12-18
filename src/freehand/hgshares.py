@@ -262,6 +262,14 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
             rows.append({'path': str(main), 'main': True, 'managed': False, 'unregistered': True,
                          'selectable': session.trust(root) is True and session.trust(main) is True})
         rows.extend(w for w in found if not registered or w['path'] not in records)
+        # Discovery alone does not authorize running Mercurial in a neighbouring checkout.
+        if details or scan:
+            for row in rows:
+                if row.get('unregistered') and row.get('selectable'):
+                    try:
+                        row.update(hgflow.current(Path(row['path'])))
+                    except HgError as exc:
+                        row['error'] = str(exc)
     return result
 
 

@@ -760,10 +760,10 @@
       for (const w of data.worktrees) {
         const { path } = w, current = path === data.root;
         const kind = w.main ? tr("Main folder", "主目录") : w.managed ? "Hg Share" : tr("External", "外部目录");
-        const state = w.unregistered ? ""
-          : w.error || [w.new_branch ? w.branch : w.bookmark || w.branch, `r${w.rev}`,
-            w.new_branch ? tr("Pending first commit", "待首次提交") : w.merging ? tr("Merging", "合并中")
-            : tr(`${w.changes} changes`, `${w.changes} 个改动`)].join(" · ");
+        const refs = [w.branch, w.bookmark].filter(Boolean);
+        const state = w.error || (w.unregistered ? refs : [...refs, `r${w.rev}`,
+          w.new_branch ? tr("Pending first commit", "待首次提交") : w.merging ? tr("Merging", "合并中")
+          : tr(`${w.changes} changes`, `${w.changes} 个改动`)]).join(" · ");
         const controls = [], shortcuts = [];
         if (!w.error) {
           if (!w.unregistered || w.selectable || w.needsTrust) {

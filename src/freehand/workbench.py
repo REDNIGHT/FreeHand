@@ -617,12 +617,6 @@ class Workbench:
         if root := vcs.hg_root(cwd):
             from freehand import hgflow, hgshares
             rows = hgshares.locations(root, details=hgflow.status(root))["worktrees"]
-            for row in rows:
-                if row.get("unregistered") and row.get("selectable"):
-                    try:
-                        row.update(hgflow.current(Path(row["path"])))
-                    except vcs.HgError as exc:
-                        row["error"] = str(exc)
         else:
             root = git_root(cwd)
             rows = registered_worktrees(cwd)
