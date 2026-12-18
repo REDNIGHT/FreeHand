@@ -251,8 +251,8 @@
     const sid = view.session;
     const body = el("div", "workbench");
     body.dataset.section = key;
-    openDrawer("workbench", label(key), [iconButton("refresh", tr("Refresh", "刷新"), () => open(key), "refresh")],
-      [body]);
+    const reload = () => body.checkout ? freehandCheckoutRefresh.refresh({ force: true }) : open(key);
+    openDrawer("workbench", label(key), [iconButton("refresh", tr("Refresh", "刷新"), reload, "refresh")], [body]);
     if (["files", "git", "preview"].includes(key) && !sid) { explainFolder(body); return; }
     body.append(text(tr("Loading…", "加载中…")));
     try {
@@ -495,8 +495,27 @@
   }
   const hgWorktreeName = (path) => baseName(path.startsWith("/") ? path : path.replaceAll("\\", "/"));
 
-  function hgPanel(body, sid, data, initial) {
-    let currentView = initial;
+  function drawPatch(patch, result, preserve) {
+    const folded = new Map([...patch.querySelectorAll(".d-file")].map(f => [f.dataset.path, {
+      open: f.open, left: f.querySelector(".d-body")?.scrollLeft,
+    }]));
+    const { scrollTop, scrollLeft } = patch;
+    patch.innerHTML = result.patch ? diffHtml(result.patch) : "";
+    // Untracked files have no diff --git header. Treat that fallback as text, not markup.
+    if (!patch.hasChildNodes()) patch.textContent = result.patch || tr("No textual difference.", "没有文本差异。");
+    if (result.cut) patch.append(text(tr("Diff truncated", "差异已截断")));
+    if (!preserve) return;
+    for (const file of patch.querySelectorAll(".d-file")) {
+      const old = folded.get(file.dataset.path);
+      if (old) {
+        file.open = old.open;
+        file.querySelector(".d-body").scrollLeft = old.left;
+      }
+    }
+    patch.scrollTop = scrollTop; patch.scrollLeft = scrollLeft;
+  }
+
+  function hgPanel(body, sid, data, panel) {
     const tabs = el("div", "wb-tabs hg-tabs"), content = el("div", "git-content");
     const revision = (w) => `${w.rev}:${w.node.slice(0, 12)}`;
     const op = async (action, extra = {}) => {
@@ -513,17 +532,14 @@
           conflict: tr("Merge conflicts:", "合并冲突：") + " " + result.unresolved?.join(", "),
         };
         toast(messages[result.result]);
-        if (["pending", "diverged", "conflict"].includes(result.result)) currentView = "Changes";
+        if (active(body) && ["pending", "diverged", "conflict"].includes(result.result)) panel.tab = "Changes";
       }
       if (result.total) toast(tr(`Synchronized ${result.total} changesets`, `已同步 ${result.total} 个变更集`));
       if (result.retired) toast(tr("Moved to ", "已移至 ") + result.retired);
-      window.freehandPanels.refresh();
-      await open("git", { hgView: currentView });
+      freehandCheckoutRefresh.schedule();
       if (result.share && sid === view.session) {
         toast(tr("Worktree created: ", "工作树已创建：") + hgWorktreeName(result.share));
-        const rows = document.querySelectorAll(".hg-worktree");
-        const added = [...rows].find(r => r.querySelector(".what span")?.textContent === result.share);
-        added?.scrollIntoView({ block: "nearest" });
+        if (active(body)) body.dataset.added = result.share;
       }
     };
     const info = el("span", "git-branch hg-revision");
@@ -533,31 +549,37 @@
     info.title = data.root;
     body.replaceChildren(info, tabs, content);
     const patch = el("div", "git-patch diff");
+    let selected, sequence = 0, shown;
     const show = async (params) => {
-      const d = await request(params.commit ? "git-commit" : "git-diff", params, sid);
-      patch.innerHTML = d.patch ? diffHtml(d.patch) : "";
-      if (!d.patch) patch.textContent = tr("No textual difference.", "没有文本差异。");
-      if (d.cut) patch.append(text(tr("Diff truncated", "差异已截断")));
+      const preserve = selected?.path === params.path && selected?.commit === params.commit;
+      selected = params;
+      const id = ++sequence;
+      const d = await request(params.commit ? "git-commit" : "git-diff",
+        { ...params, cwd: data.cwd, repository: data.repository }, sid);
+      if (!active(patch) || sequence !== id || data.cwd !== view.state?.cwd) return;
+      const signature = JSON.stringify([params, d]);
+      if (shown === signature) return;
+      shown = signature;
+      drawPatch(patch, d, preserve);
     };
     const views = new Map();
     const select = (name) => {
-      currentView = name;
       for (const t of tabs.children) t.classList.toggle("on", t.dataset.name === name);
-      patch.replaceChildren();
       const pane = el("div", "vcs-pane");
       content.replaceChildren(pane);
       return views.get(name)(pane);
     };
     const tab = (name, label, draw) => {
       views.set(name, draw);
-      const b = button(label, () => select(name));
+      const b = button(label, () => panel.select(name));
       b.dataset.name = name; tabs.append(b);
     };
-    tab("Changes", tr("Changes", "改动"), () => {
-      const list = el("div", "git-files");
+    const renderFiles = (list) => {
+      list.replaceChildren();
       for (const f of data.files) {
         const name = button(`${f.status}  ${f.path}`, () => show({ path: f.path }), "file-name");
         const r = row(name);
+        r.dataset.path = f.path;
         if (f.status === "?") r.append(button(tr("Add", "添加"), () => op("add", { paths: [f.path] })));
         list.append(r);
       }
@@ -566,6 +588,10 @@
       else if (data.new_branch) list.prepend(text(tr(`First commit on ${data.branch}.`,
         `提交后，命名分支 ${data.branch} 将写入历史。`)));
       else if (!data.files.length) list.append(text(tr("Clean working folder", "工作目录干净")));
+    };
+    tab("Changes", tr("Changes", "改动"), () => {
+      const list = el("div", "git-files");
+      renderFiles(list);
       content.append(list, patch);
       const message = field(tr("Commit message", "提交说明"));
       message.input.value = commitDrafts.get(data.root) || "";
@@ -576,8 +602,10 @@
             "提交所有已跟踪的改动和已添加文件，不包含未跟踪文件。"), tr("Commit", "提交"))) return;
         const said = message.input.value;
         commitDrafts.delete(data.root);
-        try { await op("commit", { message: said }); }
-        catch (err) { commitDrafts.set(data.root, said); throw err; }
+        try {
+          await op("commit", { message: said });
+          if (message.input.value === said) message.input.value = "";
+        } catch (err) { commitDrafts.set(data.root, said); throw err; }
       }));
     });
     tab("History", tr("History", "历史"), () => {
@@ -587,10 +615,9 @@
         content.append(button(title, () => show({ commit: item.node }), "commit-row"));
       }
     });
-    const infoFor = (tab) => request("hg-info", { cwd: data.cwd, tab }, sid);
     const ok = (action, extra) => op(action, { confirm: true, ...extra });
-    tab("Branches", tr("Branches", "分支"), async (pane) => {
-      const refs = await infoFor("refs");
+    tab("Branches", tr("Branches", "分支"), (pane) => {
+      const refs = data.refs;
       pane.classList.add("hg-refs");
       const refRow = (name, item) => {
         const label = el("code", "file-name", name);
@@ -687,8 +714,8 @@
       create.classList.add("hg-create-refs");
       pane.append(create);
     });
-    tab("Remotes", tr("Remotes", "远程"), async (pane) => {
-      const { paths } = await infoFor("remotes");
+    tab("Remotes", tr("Remotes", "远程"), (pane) => {
+      const { paths } = data;
       pane.append(text(tr("Review incoming or outgoing changes first. Pull never updates files. Push is never forced.",
         "先预览传入或传出变更。拉取只获取历史，不更新文件；推送不会强制执行。")));
       for (const path of paths) {
@@ -733,9 +760,9 @@
         find.textContent = tr("Collecting…", "收集中…");
         try {
           const result = await post("hg-discover", { expected_cwd: data.cwd }, sid);
-          if (sid !== view.session || !content.isConnected) return;
-          Object.assign(data, result);
-          if (currentView === "Worktrees") select(currentView);
+          if (sid === view.session && active(body) && panel.tab === "Worktrees" && data.cwd === view.state?.cwd) {
+            panel.apply({ ...data, ...result }, true);
+          }
         } finally { find.textContent = label; }
       }, "hg-discover");
       const actions = row(find);
@@ -823,7 +850,28 @@
       }
       content.append(actions);
     });
-    return select(initial);
+    return (next, name, same, changed) => {
+      data = next;
+      const label = [data.branch, data.bookmark].filter(Boolean).join(" · ");
+      if (ref.textContent !== label) ref.title = ref.textContent = label;
+      const sync = info.querySelector(".git-sync");
+      if (sync.textContent !== revision(data)) sync.textContent = revision(data);
+      if (!same) {
+        selected = shown = null; sequence++;
+        patch.replaceChildren();
+      }
+      if (same && name === "Changes") {
+        if (changed) renderFiles(content.querySelector(".git-files"));
+        if (selected && data.files.some(f => f.path === selected.path)) show(selected).catch(() => {});
+        else if (selected) { selected = shown = null; sequence++; patch.replaceChildren(); }
+      } else if (changed) select(name);
+      if (name === "Worktrees" && body.dataset.added) {
+        const rows = [...content.querySelectorAll(".hg-worktree")];
+        const added = rows.find(r => r.querySelector(".what span")?.textContent === body.dataset.added);
+        added?.scrollIntoView({ block: "nearest" });
+        delete body.dataset.added;
+      }
+    };
   }
 
   const panels = {
@@ -957,21 +1005,20 @@
       body.replaceChildren(bar, search, tree);
       await load();
     },
-    async git(body, sid, { worktrees = false, hgView = "Changes" } = {}) {
-      // The turn can finish while the initial checkout status is still loading, before tabs exist.
-      body.dataset.initialTab = worktrees ? "Worktrees" : hgView;
-      const data = await request("git", {}, sid);
-      if (!active(body)) return;
-      if (data.vcs === "hg") return hgPanel(body, sid, data, worktrees ? "Worktrees" : hgView);
+    git(body, sid, { worktrees = false, tab = "Changes" } = {}) {
+      body.dataset.initialTab = worktrees ? "Worktrees" : tab;
+      return freehandCheckoutRefresh.mount(body, body.dataset.initialTab, (data, panel) => data.vcs === "hg"
+        ? hgPanel(body, sid, data, panel) : panels.gitPanel(body, sid, data, panel));
+    },
+    gitPanel(body, sid, data, panel) {
       const content = el("div", "git-content"), tabs = el("div", "wb-tabs");
-      const refresh = () => open("git", { worktrees: !!tabs.querySelector(".on[data-name=Worktrees]") });
       const op = async (action, extra = {}) => {
         const result = await post("git", { action, expected_cwd: data.cwd, ...extra }, sid);
         if (result.output) toast(result.output.slice(-300));
         if (result.path) {
-          await addProject(result.path);
-          toast("Worktree created. New conversations here have an isolated working folder.");
-        } else await refresh();
+          toast(tr("Worktree created: ", "工作树已创建：") + result.path);
+        }
+        freehandCheckoutRefresh.schedule();
       };
       const remote = async (action) => {
         const where = action === "push" && data.push_to ? ` Push goes to ${data.push_to}.` : "";
@@ -987,11 +1034,8 @@
         }
       };
       const summary = el("span", "git-branch");
-      summary.append(icon("gitbranch"), el("b", "", data.branch || tr("Detached HEAD", "游离 HEAD")));
-      const sync = data.ahead || data.behind ? `↑${data.ahead} ↓${data.behind}`
-        : data.upstream ? tr("Up to date", "已同步") : tr("No upstream", "未设置上游");
-      summary.append(el("span", "git-sync", sync));
-      summary.title = [data.root, data.upstream || tr("No upstream", "未设置上游")].join("\n");
+      const branch = el("b"), sync = el("span", "git-sync");
+      summary.append(icon("gitbranch"), branch, sync);
       const more = iconButton("more", tr("Git actions", "Git 操作"), () => popMenu(more, [
         ...["fetch", "pull", "push"].map((action) => [tr(cap(action)), () => guard(remote)(action)]),
         [tr("Open in editor", "在编辑器中打开"), () => guard(() => editor(".", 1, sid))()],
@@ -1003,6 +1047,7 @@
       const heading = row(summary, more);
       heading.classList.add("git-heading");
       body.replaceChildren(heading, tabs, content);
+      let updateFiles;
       const views = {
         Changes() {
           const chosen = new Set(), list = el("div", "git-files"), patch = el("div", "git-patch diff");
@@ -1011,22 +1056,26 @@
           selection.classList.add("git-selection");
           patch.tabIndex = 0;
           const detail = el("div", "wb-review"), selected = { path: "", staged: false };
+          let sequence = 0, shown;
           const show = async (file, staged) => {
+            const id = ++sequence;
+            const preserve = selected.path === file.path && selected.staged === staged;
             selected.path = file.path; selected.staged = staged;
+            list.querySelectorAll(".wb-row").forEach(r => r.classList.toggle("on", r.dataset.path === file.path));
             const diff = await request("git-diff", { path: file.path, staged: staged ? "1" : "0",
-              untracked: file.index === "?" ? "1" : "0" }, sid);
-            if (!active(body)) return;
-            // coloured as the conversation's diffs are, and opened with the file rather than below the fold
-            patch.innerHTML = diff.patch ? diffHtml(diff.patch) : "";
-            if (!diff.patch) patch.textContent = tr("No textual difference.", "没有文本差异。");
-            if (diff.cut) patch.append(text(tr("Diff truncated", "差异已截断")));
-            list.querySelectorAll(".wb-row").forEach((r) => r.classList.toggle("on", r.dataset.path === file.path));
+              cwd: data.cwd, repository: data.repository, untracked: file.index === "?" ? "1" : "0" }, sid);
+            if (id !== sequence || !active(detail) || panel.tab !== "Changes" || data.cwd !== view.state?.cwd) return;
+            const signature = JSON.stringify([file.path, staged, diff]);
+            if (signature === shown) return;
+            shown = signature;
+            drawPatch(patch, diff, preserve);
+            if (preserve && detail.contains(patch)) return;
             detail.replaceChildren(row(text(tr(staged ? "Staged" : "Working tree", staged ? "已暂存" : "工作目录")),
               button("Preview", () => previewFile(sid, data.root + "/" + file.path)),
               button("Feedback", () => feedback(file.path)),
               button("Editor", () => editor(data.root + "/" + file.path, 1, sid))), patch);
           };
-          for (const f of data.files) {
+          const fileRow = (f) => {
             const check = el("input"); check.type = "checkbox"; check.setAttribute("aria-label", `Select ${f.path}`);
             check.addEventListener("change", () => {
               if (check.checked) chosen.add(f.path); else chosen.delete(f.path);
@@ -1044,10 +1093,9 @@
             }
             line.dataset.path = f.path;
             if (f.index !== " " && f.index !== "?") line.append(button("Staged", () => show(f, true)));
-            list.append(line);
-          }
-          if (!data.files.length) list.append(panelEmpty("checkCircle", tr("Nothing to commit", "没有可提交的内容"),
-            tr("Working tree clean", "工作区干净")));
+            check.checked = chosen.has(f.path);
+            return line;
+          };
           const message = field("Commit message");
           message.input.value = commitDrafts.get(data.root) || "";
           message.input.addEventListener("input", () => commitDrafts.set(data.root, message.input.value));
@@ -1063,24 +1111,63 @@
                 await op("discard", { paths, confirm: true });
             }, "danger"));
           content.replaceChildren(list, selection, detail);
-          if (data.files.length) content.append(message.wrap,
-            button("Commit staged", async () => {
-              if (await confirmDialog("Commit staged files?", "Git hooks and signing run as configured. "
-                + "Only the index is committed.", "Commit")) {
-                const said = message.input.value;
-                commitDrafts.delete(data.root);             // before the panel is drawn again around the commit
-                try { await op("commit", { message: said }); }
-                catch (err) { commitDrafts.set(data.root, said); throw err; }
+          const commit = button("Commit staged", async () => {
+            if (await confirmDialog("Commit staged files?", "Git hooks and signing run as configured. "
+              + "Only the index is committed.", "Commit")) {
+              const said = message.input.value;
+              commitDrafts.delete(data.root);             // before the panel is drawn again around the commit
+              try {
+                await op("commit", { message: said });
+                if (message.input.value === said) message.input.value = "";
+              } catch (err) { commitDrafts.set(data.root, said); throw err; }
+            }
+          });
+          content.append(message.wrap, commit);
+          const rows = new Map();
+          updateFiles = (changed) => {
+            if (changed) {
+              const paths = new Set(data.files.map(f => f.path));
+              for (const path of rows.keys()) if (!paths.has(path)) {
+                rows.get(path).node.remove(); rows.delete(path); chosen.delete(path);
               }
-            }));
-          if (data.files.length) show(data.files[0], false).catch(() => {});
+              selection.hidden = !chosen.size;
+              let at = list.firstChild;
+              if (at && !at.dataset.path) { at.remove(); at = null; }
+              for (const f of data.files) {
+                const item = rows.get(f.path), signature = JSON.stringify(f);
+                if (item?.signature !== signature) {
+                  const node = fileRow(f);
+                  if (item) {
+                    if (item.node === at) at = node;
+                    item.node.replaceWith(node);
+                  }
+                  rows.set(f.path, { signature, node });
+                }
+                const { node } = rows.get(f.path);
+                if (node !== at) list.insertBefore(node, at);
+                at = node.nextSibling;
+              }
+              if (!paths.size) list.append(panelEmpty("checkCircle", tr("Nothing to commit", "没有可提交的内容"),
+                tr("Working tree clean", "工作区干净")));
+              message.wrap.hidden = !paths.size && !message.input.value && document.activeElement !== message.input;
+              commit.hidden = !paths.size;
+            }
+            const selectedFile = data.files.find(f => f.path === selected.path);
+            const file = selectedFile || data.files[0];
+            if (file) show(file, !!selectedFile && selected.staged && !["?", " "].includes(file.index)).catch(() => {});
+            else { sequence++; shown = null; detail.replaceChildren(); }
+          };
+          updateFiles(true);
         },
-        History() {
+        History(same) {
+          const detail = (same && content.querySelector(".git-patch")) || el("pre", "git-patch");
           content.replaceChildren();
-          const detail = el("pre", "git-patch");
           for (const line of data.log.split("\n").filter(Boolean)) {
             content.append(button(line, async () => {
-              const found = await request("git-commit", { commit: line.split("\t")[0] }, sid);
+              const commit = line.split("\t")[0];
+              detail.dataset.commit = commit;
+              const found = await request("git-commit", { commit, cwd: data.cwd, repository: data.repository }, sid);
+              if (!active(detail) || detail.dataset.commit !== commit || data.cwd !== view.state?.cwd) return;
               detail.textContent = found.patch + (found.cut ? "\n[Truncated]" : "");
             }, "commit-row"));
           }
@@ -1088,7 +1175,8 @@
         },
         Branches() {
           content.replaceChildren();
-          for (const branch of data.branches) content.append(row(el("code", "file-name", branch),
+          for (const branch of data.branches) content.append(row(el("code", "file-name",
+            (branch === data.branch ? "● " : "") + branch),
             button("Switch", () => op("switch", { branch })), button("Delete…", async () => {
               if (await danger("Delete branch?", "Only merged branches can be deleted here. Worktrees are kept.",
                 "Delete"))
@@ -1156,7 +1244,7 @@
             const entry = card(branch || tr("Detached HEAD", "游离 HEAD"), path, change,
               button("Open project", () => addProject(path)), remove);
             entry.classList.add("git-worktree");
-            entry.querySelector(".what").title = [branch, path].filter(Boolean).join("\n");
+            entry.querySelector(".what").title = [branch, w.HEAD, path].filter(Boolean).join("\n");
             content.append(entry);
           }
           if (skipped) content.append(button(tr("Show hidden worktrees", "恢复显示隐藏的工作树"), () => {
@@ -1172,16 +1260,22 @@
           }));
         },
       };
-      for (const [name, draw] of Object.entries(views)) {
-        const tab = button(name, () => {
-          tabs.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.name === name));
-          return draw();
-        });
+      for (const name of Object.keys(views)) {
+        const tab = button(name, () => panel.select(name));
         tab.dataset.name = name; tabs.append(tab);
       }
-      const initial = worktrees ? "Worktrees" : "Changes";
-      tabs.querySelector(`[data-name="${initial}"]`).classList.add("on");
-      views[initial]();
+      return (next, name, same, changed) => {
+        data = next;
+        const label = data.branch || tr("Detached HEAD", "游离 HEAD");
+        const status = data.upstream && (data.ahead || data.behind) ? `↑${data.ahead} ↓${data.behind}`
+          : data.upstream ? tr("Up to date", "已同步") : tr("No upstream", "未设置上游");
+        if (branch.textContent !== label) branch.textContent = label;
+        if (sync.textContent !== status) sync.textContent = status;
+        summary.title = [data.root, data.upstream || tr("No upstream", "未设置上游")].join("\n");
+        if (!same) for (const b of tabs.children) b.classList.toggle("on", b.dataset.name === name);
+        if (same && name === "Changes") updateFiles(changed);
+        else if (changed) views[name](same);
+      };
     },
     async preview(body, sid) {
       const saved = recall("freehand.previewURLs", {});

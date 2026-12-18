@@ -80,27 +80,32 @@ def verified(main: Path, target: Path, records: dict) -> dict:
     return record
 
 
-def _points_to(target: Path, main: Path) -> bool:
+def shared_metadata(target: Path) -> Path | None:
     # Only read Hg's small, local markers; do not invoke hg in a newly discovered directory.
     meta = target / '.hg'
     pointer = meta / 'sharedpath'
     requires = meta / 'requires'
     if target.is_symlink() or meta.is_symlink() or not pointer.is_file() or pointer.is_symlink():
-        return False
+        return None
     if not requires.is_file() or requires.is_symlink() or (target / '.git').exists() or target.resolve() != target:
-        return False
+        return None
     with requires.open('rb') as stream:
         flags = stream.read(4096).splitlines()
     with pointer.open('rb') as stream:
         raw = stream.read(8192)
     if not raw or len(raw) == 8192:
-        return False
+        return None
     path = Path(os.fsdecode(raw.rstrip(b'\r\n')))
     if b'relshared' in flags and not path.is_absolute():
         path = meta / path
     elif b'shared' not in flags or not path.is_absolute():
-        return False
-    return _same_metadata(Path(os.path.normpath(path)), main / '.hg')
+        return None
+    return Path(os.path.normpath(path))
+
+
+def _points_to(target: Path, main: Path) -> bool:
+    path = shared_metadata(target)
+    return path is not None and _same_metadata(path, main / '.hg')
 
 
 def _external_shares(root: Path, main: Path, listed: set[Path], scan: dict | None) -> list[dict]:

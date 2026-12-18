@@ -80,14 +80,15 @@ def main_worktree(root: Path) -> Path:
     return Path(first[len("worktree "):]).resolve() if first.startswith("worktree ") else root
 
 
-def summary(cwd: Path, pr: bool = True) -> dict[str, Any]:
+def summary(cwd: Path, pr: bool = True, *, changes: bool = False) -> dict[str, Any]:
     """What the header and the composer show about the repository *cwd* is in, and the one action offered."""
     try:
         root = git_root(cwd)
     except WorkbenchError:
         return {"repo": False}
     branch = _try(root, "branch", "--show-current")
-    files = [r["path"] for r in status_rows(root, filters(root))]
+    rows = status_rows(root, filters(root))
+    files = [r["path"] for r in rows]
     remotes = _try(root, "remote").splitlines()
     upstream = _try(root, "rev-parse", "--abbrev-ref", "@{upstream}")
     ahead = behind = 0
@@ -112,6 +113,9 @@ def summary(cwd: Path, pr: bool = True) -> dict[str, Any]:
     target = push_target(root, branch) if upstream else None
     out["push_to"] = (f"{target[0]}/{target[1][len('refs/heads/'):]}" if target
                       else f"{remote}/{branch}" if remote and branch and not upstream else "")
+    out["remotes"] = remotes
+    if changes:
+        out["files"] = rows
     out["quick"] = quick_action(out)
     return out
 

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from freehand import (__version__, attachments, checkout_guard, limits, safepath, session, vcs,
+from freehand import (__version__, attachments, checkout_guard, checkout_refresh, limits, safepath, session, vcs,
                       workbench_state)
 from freehand.runtime import auth
 from freehand.terminals import Terminal
@@ -402,6 +402,7 @@ def locked(path: Path) -> bool:
 class Workbench:
     def __init__(self, hub: Any) -> None:
         self.hub = hub
+        self.checkouts = checkout_refresh.CheckoutEvents()
         auth.home().mkdir(parents=True, exist_ok=True, mode=0o700)
         self.started = time.time()
         self.terminals: dict[str, Terminal] = {}
@@ -538,6 +539,8 @@ class Workbench:
             controller, cwd, project = self.place(data)
             if action == "scripts":
                 return {"items": scripts(project), "project": project}
+            if data.get("checkout") == "1":
+                return checkout_refresh.snapshot(cwd, controller is not None, data)
             if root := vcs.hg_root(cwd):
                 from freehand import hgflow, hgshares
                 result = {**hgflow.summary(root), "cwd": str(cwd)}
@@ -585,6 +588,9 @@ class Workbench:
             root = vcs.hg_root(cwd)
             require(root and data.get("cwd") == str(cwd), "Refresh the Mercurial panel.", 409)
             return hgflow.details(root, data)
+        if action in ("git-commit", "git-diff") and "repository" in data:
+            require(data.get("cwd") == str(cwd) and data["repository"] == checkout_refresh.repository(cwd),
+                    "The checkout changed.", 409)
         if action in ("git", "git-commit", "git-diff") and (root := vcs.hg_root(cwd)):
             from freehand import hgflow, hgshares
             if action == "git":
@@ -695,11 +701,13 @@ class Workbench:
                 from freehand import gitflow
                 path = gitflow.new_worktree(cwd, target, base)
             if args.get("switch") is not True:
+                self.checkouts.changed(cwd)
                 return {"created": str(path), "cwd": str(cwd), "switched": False}
             try:
                 self._switch(c, cwd, {"path": str(path)}, enter, model=True)
                 return None
             except Exception as exc:
+                self.checkouts.changed(cwd)
                 raise WorkbenchError(f"Created {path}, but could not switch: {exc}") from exc
 
     def _check_switch(self, c) -> list[Terminal]:
@@ -732,7 +740,10 @@ class Workbench:
         if action in ("state", "endpoint-key", "advanced", "connection", "connection-models", "limits-install"):
             return self._post(action, data)
         with self.lock:
-            return self._post(action, data)
+            result = self._post(action, data)
+            if action in ("git", "hg-discover") and data.get("action") not in ("incoming", "outgoing"):
+                self.checkouts.changed(self.hub.controller(data["session"]).cwd)
+            return result
 
     def _post(self, action: str, data: dict) -> dict:
         if action in ("connection", "connection-models"):

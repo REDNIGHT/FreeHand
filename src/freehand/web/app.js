@@ -482,23 +482,30 @@ function popMenu(anchor, rows, cls = "", point = null) {
   anchor.setAttribute("aria-expanded", "true");
   if (anchor.dataset.menu) anchor.classList.add("open");      // its row's button stays in sight while it is open
   const pop = el("div", `pop ${cls}`.trim());
-  for (const row of rows) {
-    if (row === "-") { pop.append(el("hr")); continue; }
-    if (typeof row === "string") { pop.append(el("div", "sub", row)); continue; }
-    const [label, action, cls, shortcut] = row;
-    const button = el("button", cls || "");
-    button.append(label);
-    if (shortcut) button.append(el("kbd", "", shortcut));
-    button.type = "button";
-    button.addEventListener("click", () => {
-      if (point) leaveMenu(); else closeMenus();
-      action();
-    });
-    pop.append(button);
-  }
+  pop.updateRows = (rows) => {
+    const focused = pop.contains(document.activeElement) && document.activeElement.textContent;
+    pop.replaceChildren();
+    for (const row of rows) {
+      if (row === "-") { pop.append(el("hr")); continue; }
+      if (typeof row === "string") { pop.append(el("div", "sub", row)); continue; }
+      const [label, action, cls, shortcut] = row;
+      const button = el("button", cls || "");
+      button.append(label);
+      if (shortcut) button.append(el("kbd", "", shortcut));
+      button.type = "button";
+      button.setAttribute("role", "menuitem");
+      button.addEventListener("click", () => {
+        if (point) leaveMenu(); else closeMenus();
+        action();
+      });
+      pop.append(button);
+    }
+    if (focused) ([...pop.querySelectorAll("button")].find(b => b.textContent === focused) || pop)
+      .focus({ preventScroll: true });
+  };
+  pop.updateRows(rows);
   pop.tabIndex = -1;
   pop.setAttribute("role", "menu");
-  pop.querySelectorAll("button").forEach((b) => b.setAttribute("role", "menuitem"));
   let prefix = "", typedAt = 0;
   pop.addEventListener("keydown", (event) => {
     if (composing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -4127,7 +4134,7 @@ async function openSession(id, carry = false) {
       resolve();
     };
     sessionReady = ready;
-    let greeted = false;
+    let greeted = false, replayThrough = 0;
     stream.onmessage = (message) => {
       if (!current() || view.session !== id || view.stream !== stream) {
         stream.close();
@@ -4136,7 +4143,10 @@ async function openSession(id, carry = false) {
       }
       const ev = JSON.parse(message.data);
       if (typeof notice === "function" && view.reconnecting) { view.reconnecting = false; notice(""); }
+      if (ev.type === "checkout") { window.freehandCheckoutRefresh?.live(ev); return; }
       if (ev.type === "hello" && greeted) {
+        replayThrough = ev.seq;
+        window.freehandCheckoutRefresh?.schedule();
         if (ev.resumed) {                             // server replayed missed events via Last-Event-ID
           show(ev);
           ready();
@@ -4146,6 +4156,7 @@ async function openSession(id, carry = false) {
         return;
       }
       if (ev.type === "hello") greeted = true;
+      else if (!ev.seq || ev.seq > replayThrough) window.freehandCheckoutRefresh?.live(ev);
       show(ev);
       ready();
     };
@@ -5528,18 +5539,19 @@ function setChanges(data) {
 }
 const refreshChanged = guard(async () => {
   if (!view.session) { setChanges(null); return; }
-  const load = sessionLoad, request = ++changesRequest;
-  const data = await api(at("changes")).catch(() => ({ files: [] }));
-  if (load !== sessionLoad || request !== changesRequest) return;
+  clearTimeout(changedTimer);
+  const load = sessionLoad, request = ++changesRequest, drawer = drawerRequest;
+  const data = await api(at("changes")).catch(() => null);
+  if (!data || load !== sessionLoad || request !== changesRequest) return;
   setChanges({ files: data.files, label: data.label });
-  if (view.drawer === "changes" && !view.drawerCommit) showChanges(null, null, true);
+  if (drawer === drawerRequest && view.drawer === "changes" && !view.drawerCommit) showChanges(null, null, true, data);
 });
 let changedTimer = 0;
 const refreshChangedSoon = () => { clearTimeout(changedTimer); changedTimer = setTimeout(refreshChanged, 700); };
 
 const diffPreferences = { split: recall("freehand.diffSplit", false), wrap: recall("freehand.diffWrap", false) };
 let diffKey = "", diffData = null;
-const showChanges = guard(async (commit, to, background = false) => {
+const showChanges = guard(async (commit, to, background = false, received = null) => {
   if (!view.session) { toast("no session yet"); return; }
   const load = sessionLoad;
   const query = commit ? `?commit=${encodeURIComponent(commit)}${to ? `&to=${encodeURIComponent(to)}` : ""}` : "";
@@ -5551,7 +5563,7 @@ const showChanges = guard(async (commit, to, background = false) => {
   }
   const request = ++drawerRequest;
   let data;
-  try { data = await api(at("changes") + query); }
+  try { data = received || await api(at("changes") + query); }
   catch (error) {
     if (load !== sessionLoad || request !== drawerRequest || view.drawer !== "changes") return;
     if (!background) {
@@ -5562,7 +5574,9 @@ const showChanges = guard(async (commit, to, background = false) => {
     return;
   }
   if (load !== sessionLoad || request !== drawerRequest || view.drawer !== "changes") return;
-  diffData = { data, commit, to, key };
+  const busy = atWork(view.state);
+  if (same && background && diffData?.busy === busy && JSON.stringify(diffData.data) === JSON.stringify(data)) return;
+  diffData = { data, commit, to, key, busy };
   drawChanges(same);
 });
 async function revertFiles(paths) {

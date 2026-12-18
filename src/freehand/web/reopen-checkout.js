@@ -2,7 +2,7 @@
 (() => {
   function beforeOpen() {
     // Opening clears the state for history replay and closes the drawer when changing sessions.
-    return { state: view.state, worktrees: window.freehandPanels?.gitTab() === "Worktrees" };
+    return { state: view.state, tab: window.freehandPanels?.gitTab() };
   }
 
   function sync(previous, state, opening) {
@@ -14,9 +14,9 @@
       // Live switches and reopens invalidate the same folder-bound views, not the draft or event stream.
       closeMenus();
       const panel = view.drawer === "workbench" ? window.freehandWorkbench?.selected() : view.drawer;
-      const worktrees = opening?.worktrees ?? (panels?.gitTab() === "Worktrees");
+      const tab = opening?.tab ?? panels?.gitTab();
       if (view.drawer) closeDrawer();
-      if (["git", "files", "changes"].includes(panel)) panels?.openPanel(panel, { worktrees });
+      if (["git", "files", "changes"].includes(panel)) panels?.openPanel(panel, { tab });
       setChanges(null);
       refreshChanged();
       loadCommands();
@@ -24,7 +24,7 @@
     } else if (opening) {
       // A different session or folder already schedules a summary refresh through freehand-state.
       if (same) panels?.scheduleRefresh(0);
-      if (opening.worktrees && (same || (from.project && from.project === state.project))) {
+      if (!same && opening.tab === "Worktrees" && from.project && from.project === state.project) {
         panels?.openPanel("git", { worktrees: true });
       }
     }

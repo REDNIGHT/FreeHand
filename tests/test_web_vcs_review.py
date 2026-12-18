@@ -21,6 +21,7 @@ def test_git_tabs_and_original_actions(client, chrome_page):
     assert page.eval("[...document.querySelectorAll('.wb-tabs button')].map(b => b.dataset.name)") == [
         'Changes', 'History', 'Branches', 'Remotes', 'Worktrees']
     page.eval("document.querySelector('.wb-tabs [data-name=History]').click()")
+    page.wait_for("!!document.querySelector('.commit-row')")
     assert 'saved' in page.eval("document.querySelector('.git-content').textContent")
     page.eval("document.querySelector('.git-options').click()")
     assert page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)") == [

@@ -157,6 +157,7 @@ def _remove_checkout(hub, sid: str, confirmation: str) -> None:
             revision = hgshares.check_removal(hub.workbench, root, target, records, exclude=sid)
             require(_consent(sid, here, identity, revision) == confirmation, CHANGED, 409)
             hgshares.retire(hub.workbench, root, target, records, exclude=sid)
+    hub.workbench.checkouts.changed(main)
 
 
 def remove(hub, c, confirmation) -> None:

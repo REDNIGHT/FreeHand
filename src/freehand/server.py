@@ -790,6 +790,7 @@ class Hub:
                 target = gitflow.new_worktree(cwd, worktree.get("branch"), base)
                 info = {"project": cwd, "branch": worktree["branch"], "base": base}
                 d = session.create(target, interactive=True, worktree=info, web=True, metadata=metadata)
+            self.workbench.checkouts.changed(cwd)
         else:
             d = session.create(cwd, interactive=True, web=True, metadata=metadata)
         if str(cwd) in ((session.load_settings().get("web_projects") or {}).get("hidden") or []):
@@ -1121,6 +1122,8 @@ class Handler(BaseHTTPRequestHandler):
             missed = c.replay_after(after) if after is not None else None
             c.listeners.append(inbox.put)
             hello_seq = c.seq
+        checkouts = self.hub.workbench.checkouts
+        checkouts.watch(c, inbox)
         try:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -1140,6 +1143,10 @@ class Handler(BaseHTTPRequestHandler):
                         event = inbox.get(timeout=PING_S)
                     except queue.Empty:
                         event = None
+                if event and "_checkout" in event:
+                    if not checkouts.matches(c.cwd, event["_checkout"]):
+                        continue
+                    event = {"type": "checkout", "debounce": event["debounce"]}
                 if event:
                     eid = f"id: {event['seq']}\n" if "seq" in event else ""
                     data = f"{eid}data: {json.dumps(event, ensure_ascii=False)}\n\n"
@@ -1150,6 +1157,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:
+            checkouts.forget(inbox)
             with c.lock:
                 if inbox.put in c.listeners:
                     c.listeners.remove(inbox.put)
@@ -1181,7 +1189,10 @@ class Handler(BaseHTTPRequestHandler):
             with c.folder_lock:
                 if "expected_cwd" in data and data["expected_cwd"] != str(c.cwd):
                     raise ApiError(409, "The working folder changed. Review the files again before restoring.")
-                return self._post(parts, data)
+                result = self._post(parts, data)
+                if parts[3] in ("undo", "revert-files", "put-back", "rewind"):
+                    self.hub.workbench.checkouts.changed(c.cwd)
+                return result
         return self._post(parts, data)
 
     def _post(self, parts: list[str], data: dict[str, Any]) -> dict[str, Any]:

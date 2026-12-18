@@ -208,6 +208,8 @@ class Controller:
             event = {**event, "seq": self.seq}
             self.buffer.append(event)
             listeners = list(self.listeners)
+        if self.workbench:
+            self.workbench.checkouts.observe(self, event)
         for listener in listeners:
             try:
                 listener(event)
