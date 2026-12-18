@@ -38,6 +38,10 @@
   不改 `context_block`、系统提示词或模型工具；和个人技能一样，启用后通过已有技能列表提供描述和路径。
   `worktree_task.py` 仅注册 CLI，经本机后台服务的普通消息入口派发，不启动 Worker 或在内核添加调度逻辑。
   升级检查包内 `SKILL.md`、同名覆盖、工作树归属、会话父子关系和验收后版本复核。
+- `tree_delete.py`：树视图单独预览、确认并移除工作树；普通删除不调用清理接口。
+  `git_worktrees.py` 登记 Git 创建时的目录和管理数据身份；Hg 复用 `hgshares.py` 的登记、检查和退役。
+  `checkout_guard.py` 保护托管目录绑定与最终占用检查。Hg 先取得 Share 登记锁，再取绑定锁；
+  改动会话创建、切换或恢复入口时，确认不能在最终检查与移除之间发布新绑定。
 - `extensions/scheduled_turn.py`：只有独立调度 Worker 在执行本轮时临时覆盖请求策略和调用计量，
   无论成功还是失败都恢复原对象。调度服务通过 `scheduler/conversation.py` 使用会话控制器。
 - `extensions/rewind.py`：终端和桌面端共用回退位置判断。`runtime/toolpairs.py` 是仅依赖标准库的

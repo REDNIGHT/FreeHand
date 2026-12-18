@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from freehand import __version__, attachments, builtin_skills, limits, safepath, session, vcs, workbench_state
+from freehand import (__version__, attachments, builtin_skills, checkout_guard, limits, safepath, session, vcs,
+                      workbench_state)
 from freehand.runtime import auth
 from freehand.terminals import Terminal
 
@@ -416,7 +417,7 @@ class Workbench:
         require(str(folder) in listed and folder.is_dir(), "That folder is not a project of the sidebar.", 404)
         return None, folder, str(folder)
 
-    def idle_folder(self, cwd: Path, terminals: bool = False) -> None:
+    def idle_folder(self, cwd: Path, terminals: bool = False, *, exclude: str | None = None) -> None:
         if terminals:
             require(not any(Path(t.cwd) == cwd.resolve() and t.process.poll() is None
                             for t in list(self.terminals.values())),
@@ -425,8 +426,18 @@ class Workbench:
             if Path(c.agent.cfg.get("workdir") or c.cwd).resolve() == cwd.resolve():
                 c.idle()
         for record in all_records():
-            if Path(record.get("cwd") or "/").resolve() == cwd.resolve():
+            if record["id"] != exclude and Path(record.get("cwd") or "/").resolve() == cwd.resolve():
                 require(not locked(record["path"]), "A session is working in this folder.", 409)
+
+    def remove_git_worktree(self, root: Path, target: Path, *, exclude: str | None = None, verify=None) -> str:
+        require(target != root, "Cannot remove the current worktree.")
+        require(any(Path(w["worktree"]).resolve() == target for w in listed_worktrees(root)), "Unknown worktree.")
+        self.idle_folder(target, terminals=True, exclude=exclude)
+        require(not any(s["id"] != exclude and Path(s.get("cwd") or "/").resolve() == target for s in all_records()),
+                "Move active conversations to Trash before removing their worktree.", 409)
+        if verify:
+            verify()
+        return git(root, "worktree", "remove", "--", str(target))
 
     def get(self, action: str, data: dict) -> dict:
         if action == "connections":
@@ -732,7 +743,9 @@ class Workbench:
             require(source.is_dir() and (source / "session.json").is_file(), "Not a session.")
             target = session.sessions_dir() / name
             require(not target.exists(), "A session already has this name; nothing was overwritten.", 409)
-            shutil.move(str(source), str(target))
+            cfg = read_json(source / "config.json")
+            with checkout_guard.binding(Path(cfg.get("workdir") or source), restore=True):
+                shutil.move(str(source), str(target))
             return {"id": name}
         if action == "cleanup":
             root = auth.home() / "workspaces"
@@ -991,6 +1004,8 @@ class Workbench:
                     parent.mkdir(parents=True, exist_ok=True)
                     target = parent / (re.sub(r"[^A-Za-z0-9_.-]", "-", ref)[:60] + "-" + str(time.time_ns()))
                     out = git(root, "worktree", "add", "-b", ref, str(target))
+                    from freehand import git_worktrees
+                    git_worktrees.register(target)
                     self.hub.list_project(str(target), True)
                     return {"output": out, "path": str(target)}
                 out = git(root, *({"switch": ["switch", ref], "branch": ["switch", "-c", ref],
@@ -999,14 +1014,8 @@ class Workbench:
                 raw = data.get("path")
                 require(isinstance(raw, str), "Select a worktree.")
                 target = Path(raw).resolve()
-                worktrees = git_status(root)["worktrees"]
-                require(any(Path(w["worktree"]).resolve() == target for w in worktrees), "Unknown worktree.")
-                require(target != root, "Cannot remove the current worktree.")
                 require(data.get("confirm") is True, "Confirm removing the clean worktree.")
-                self.idle_folder(target, terminals=True)
-                require(not any(Path(s.get("cwd") or "/").resolve() == target for s in all_records()),
-                        "Move active conversations to Trash before removing their worktree.", 409)
-                out = git(root, "worktree", "remove", "--", str(target))
+                out = self.remove_git_worktree(root, target)
             elif operation in ("stash", "stash-pop"):
                 out = git(root, "stash", *(["push", "-u"] if operation == "stash" else ["pop"]))
             else:

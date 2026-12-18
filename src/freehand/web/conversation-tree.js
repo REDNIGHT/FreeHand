@@ -337,6 +337,65 @@ function initConversationTree() {
     }
     return {text, items: []};
   }
-  return {render, switchTo, menu, attach, chip, chips, split, draftChanged,
-    hasChildren: id => Boolean(nodes.get(id)?.count)};
+  async function confirmDelete(id, title) {
+    let confirmation = null;
+    const extra = done => {
+      const group = el("div"), panel = el("section", "tree-cleanup");
+      group.append(el("p", "", "The conversation will move to Freehand's trash."));
+      if (nodes.get(id)?.count) group.append(el("p", "", "Child conversations will be kept and moved up one level."));
+      panel.setAttribute("aria-live", "polite");
+      group.append(panel);
+      const review = async () => {
+        confirmation = null;
+        panel.replaceChildren(el("p", "", "Checking the working folder…"));
+        let data;
+        try { data = await api(`/api/sessions/${id}/tree-delete-preview`, {}); }
+        catch { data = {reason: "Cannot safely verify the worktree and its conversations."}; }
+        panel.replaceChildren();
+        if (data.path) {
+          const label = el("label"), check = el("input");
+          check.type = "checkbox";
+          check.disabled = !data.confirmation;
+          check.onchange = () => { confirmation = check.checked ? data.confirmation : null; };
+          label.append(check, el("span", "", "Also delete the associated worktree"));
+          const hg = data.vcs === "mercurial", bookmark = hg && data.bookmark && data.bookmark !== "(none)";
+          const ref = el("div", "tree-ref");
+          ref.append(el("span", "", hg ? bookmark ? "Hg bookmark" : "Hg branch" : "Git branch"),
+            el("strong", "raw", (bookmark ? data.bookmark : data.branch) || "—"));
+          panel.append(label, ref, el("code", "", data.path));
+          if (data.confirmation) panel.append(el("p", "",
+            "The branch or bookmark stays. Restoring the conversation won't restore the worktree."));
+        }
+        if (data.reason) {
+          panel.append(el("p", "tree-reason", data.reason));
+          const head = el("div", "tree-usage"), retry = el("button", "", "Check again");
+          retry.type = "button";
+          retry.onclick = review;
+          const users = data.occupants || [];
+          if (users.length) {
+            head.append(el("strong", "", "Other conversations using this worktree"), el("span", "", users.length));
+          }
+          head.append(retry);
+          panel.append(head);
+          if (!users.length) return;
+          const list = el("div", "tree-occupants");
+          for (const user of users) {
+            const link = el("button"), name = el("span", "raw", user.title);
+            link.type = "button";
+            link.onclick = guard(async () => { done(false); await openSession(user.id); });
+            const status = {idle: "Idle", running: "Running", failed: "Failed / interrupted"}[user.status];
+            link.append(name, el("small", user.status, status));
+            if (user.archived) link.append(el("small", "", "Archived"));
+            list.append(link);
+          }
+          panel.append(list);
+        }
+      };
+      void review();
+      return group;
+    };
+    const sure = await confirmDialog("Delete this session?", `“${title || id}”`, "Delete", {danger: true, extra});
+    return sure ? {confirmation} : null;
+  }
+  return {render, switchTo, menu, attach, chip, chips, split, draftChanged, confirmDelete};
 }

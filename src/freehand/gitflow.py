@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from freehand import workbench
+from freehand import git_worktrees, workbench
 from freehand.runtime import auth
 from freehand.workbench import (WorkbenchError, filters, git, git_root, push_target, read_git, require, run,
                                 status_rows)
@@ -249,6 +249,7 @@ def new_worktree(project: Path, branch: str, base: str = "") -> Path:
     parent.mkdir(parents=True, exist_ok=True)
     target = parent / (re.sub(r"[^A-Za-z0-9_.-]", "-", branch)[:60] + "-" + format(time.time_ns() % 16**6, "06x"))
     git(root, "worktree", "add", "-b", branch, str(target), *([base] if base else []), timeout=120)
+    git_worktrees.register(target)
     return target.resolve()
 
 

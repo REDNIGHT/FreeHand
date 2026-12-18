@@ -27,6 +27,7 @@
 | F014 | 终端与桌面共用安全回退边界 | `refactor/extension-boundaries` | 适配 F001 | 部分：会话回退 |
 | F015 | 侧栏单行图标：新对话、搜索、活动、对话列表、对话树 | `feature/sidebar-icon-row` | 应用层 | 部分：纵向导航 |
 | F016 | 内置技能管理与独立工作树子对话任务 | `feature/builtin-worktree-task` | 应用层 | 部分：个人和项目技能 |
+| F017 | 对话树删除时可选清理独立工作树，列出占用对话 | `feature/tree-delete-worktree` | 应用层 | 无等价实现 |
 
 ## 实现、数据与升级检查
 
@@ -52,11 +53,16 @@
 | F014 | `extensions/rewind.py`、`control.py`、`ui.py` | 会话 `messages.json` 与上下文；两端不切断工具配对 |
 | F015 | `web/index.html`、`web/app.*`、`web/conversation-tree.*`、`web/workbench.js` | 无新增数据；窄栏两视图均可搜索，保留活动计数与按键提示 |
 | F016 | `builtin_skills.py`、`skills/`、`worktree_task.py`、`session.py` | 家目录 `config.json`、`worktree-tasks/`；覆盖、验收与快进 |
+| F017 | `tree_delete.py`、`git_worktrees.py`、`checkout_guard.py` | 家目录 `git-worktrees/`、`hg-shares/`；复核身份与占用 |
 
 F013 每个对话最多绑定一个计划，复用该对话的模型和工作目录，不自动创建新对话或新工作树。
 脚本位置、权限和唤醒条件见 [定时任务说明](scheduler.zh-CN.md)。
 
 F016 不调度后台任务，只在明确要求时交接，见[内置技能和工作树任务](worktree-task.zh-CN.md)。
+
+F017 仅在对话树删除确认框提供，默认不清理。完整检查其他会话（含归档、未发消息、子目录），可从名单跳转。
+无创建登记的旧 Git 工作树或外部目录只提示，不按名称推断归属。保留分支；Hg Share 连同本地书签移到 `retired-hg/`。
+恢复废纸篓中的会话不会重建工作树。
 
 ## 回归测试索引
 
@@ -77,5 +83,6 @@ F016 不调度后台任务，只在明确要求时交接，见[内置技能和�
 | F013 | `test_scheduler.py`、`test_workspace_context.py` |
 | F015 | `test_web_layout.py`、`test_web_conversation_tree.py`、`test_web_no_project.py`、`test_web_e2e_more.py` |
 | F016 | `test_builtin_skills.py`、`test_worktree_task.py`、`test_web_workbench.py`、`test_usercommands.py` |
+| F017 | `test_tree_delete.py`、`test_web_tree_delete.py`、`test_gitflow.py`、`test_hgshares.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
