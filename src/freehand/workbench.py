@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 
 from freehand import (__version__, attachments, checkout_guard, limits, safepath, session, vcs,
                       workbench_state)
+from freehand.git_executable import WORKTREE_LIST, git_command
 from freehand.runtime import auth
 from freehand.terminals import Terminal
 
@@ -86,7 +87,7 @@ def run(cwd: Path, args: list[str], timeout: int = 20, *, literal: bool = True) 
     except OSError:
         raise WorkbenchError(f"Could not start {args[0]}. Is it installed?", 409) from None
     # Git reports unsupported options as usage errors (129), even when stderr is localized.
-    if result.returncode == 129 and args == [*GIT, *WORKTREE_LIST]:
+    if result.returncode == 129 and args == git_command(GIT, *WORKTREE_LIST):
         executable = shutil.which(args[0]) or args[0]
         try:
             version = run(cwd, [executable, "--version"], timeout=2).strip().removeprefix("git version ")
@@ -100,7 +101,6 @@ def run(cwd: Path, args: list[str], timeout: int = 20, *, literal: bool = True) 
 
 
 GIT = [*session.GIT, "-c", "credential.interactive=false"]
-WORKTREE_LIST = ("worktree", "list", "--porcelain", "-z")
 # What reading a repository never needs, and what its own config could otherwise make a read start: hooks (a status
 # that refreshes the index runs post-index-change), a signature check (log.showSignature runs gpg.program), an
 # external diff. A refresh only reads, so it takes no optional lock and writes no index either.
@@ -110,7 +110,7 @@ READ_ONLY = ["--no-optional-locks", "-c", f"core.hooksPath={os.devnull}", "-c", 
 def git(cwd: Path, *args: str, timeout: int = 20) -> str:
     """Git for what the person asked for (commit, push, merge...): their hooks, signing and credentials apply."""
     # Stash uses its own pathspecs to clean untracked files. We never pass user paths to it.
-    return run(cwd, [*GIT, *args], timeout, literal=args[:1] != ("stash",))
+    return run(cwd, git_command(GIT, *args), timeout, literal=args[:1] != ("stash",))
 
 
 def filters(cwd: Path) -> list[str]:
@@ -140,7 +140,7 @@ def read_git(cwd: Path, *args: str, timeout: int = 20, names: list[str] | None =
     repository's config names is run. Content filters are turned off, so a file one of them would have to convert
     may look changed; git_status() marks such files as not checked rather than guess."""
     names = filters(cwd) if names is None else names
-    return run(cwd, [*GIT, *READ_ONLY, *no_filters(names), *args], timeout)
+    return run(cwd, git_command([*GIT, *READ_ONLY, *no_filters(names)], *args), timeout)
 
 
 def registered_worktrees(cwd: Path) -> list[dict[str, str]]:
