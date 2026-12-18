@@ -406,7 +406,8 @@
     [/^“(.+)” is done$/, "“$1”已完成"],
     [/^Add to favorites \((.+)\)$/, "加入收藏（$1）"], [/^Remove from favorites \((.+)\)$/, "取消收藏（$1）"],
     [/^Hide the sidebar \((.+)\)$/, "隐藏侧栏（$1）"], [/^Show the sidebar \((.+)\)$/, "显示侧栏（$1）"],
-    [/^Sessions, projects and actions \((.+)\)$/, "会话、项目与操作（$1）"],
+    [/^New conversation \((.+)\)$/, "新建会话（$1）"],
+    [/^Search sessions, projects and actions \((.+)\)$/, "搜索会话、项目和操作（$1）"],
     // by name: a session called "Rotate the API key" keeps its title
     [new RegExp("^((?:OpenAI|Anthropic|OpenRouter|Google Gemini|DeepSeek|Moonshot Kimi|Alibaba Qwen|Z\\.ai GLM"
       + "|Zhipu GLM|MiniMax|xAI|Groq|Mistral)(?: \\(CN\\))?) API key$"), "$1 API 密钥"],

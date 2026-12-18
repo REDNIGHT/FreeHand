@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 import test_web_e2e as e2e
 import test_workbench as wb
 from test_web_workbench import start
@@ -251,6 +253,86 @@ def test_sidebar_section_titles_and_add_buttons_share_alignment(client, chrome_p
     assert not chrome_page.exceptions
 
 
+def assert_sidebar_icon_row(page, tree):
+    assert page.eval("""(() => {
+      const nav = document.querySelector('.primary-nav'), bounds = nav.getBoundingClientRect();
+      const buttons = [...nav.querySelectorAll('button')], boxes = buttons.map(b => b.getBoundingClientRect());
+      const icons = buttons.map(b => b.querySelector('svg.i'));
+      const centers = icons.map(i => { const r = i.getBoundingClientRect(); return r.left + r.width / 2; });
+      const selected = nav.querySelector('[aria-pressed=true]'), other = nav.querySelector('[aria-pressed=false]');
+      return buttons.map(b => b.id).join() === 'new,quick,inbox,list-view,tree-view'
+        && getComputedStyle(selected).backgroundColor !== getComputedStyle(other).backgroundColor
+        && !nav.innerText.trim() && find.parentNode.hidden
+        && bounds.top >= document.querySelector('.brand').getBoundingClientRect().bottom
+        && bounds.right <= $('side').getBoundingClientRect().right && nav.scrollWidth <= nav.clientWidth
+        && boxes.every((b, i) => b.width >= 36 && b.height >= 36 && b.top === boxes[0].top
+          && b.left >= (i ? boxes[i-1].right : bounds.left) && b.right <= bounds.right
+          && icons[i].checkVisibility({checkOpacity: true, checkVisibilityCSS: true})
+          && Math.abs(centers[i] - b.left - b.width / 2) < 1
+          && (!i || Math.abs(centers[i] - centers[i-1] - (centers[1] - centers[0])) < 1));
+    })()""")
+    assert page.eval("[$('list-view').ariaPressed, $('tree-view').ariaPressed]") == (
+        ["false", "true"] if tree else ["true", "false"])
+
+
+@pytest.mark.parametrize("desktop", [False, True])
+def test_sidebar_icons_stay_in_one_row_and_search_in_both_views(client, chrome_page, desktop):
+    page = chrome_page
+    if desktop:
+        page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform:'darwin'}"})
+    sid = wb.create(client)
+    start(page, client, sid)
+    page.set_viewport(1440, 900)
+    page.eval("$('hide-side').focus()")
+    for name in ("new", "quick", "inbox", "list-view", "tree-view"):
+        e2e._press(page, "Tab", 9)
+        assert page.eval("document.activeElement.id") == name
+        assert page.eval("getComputedStyle(document.activeElement).outlineStyle !== 'none'")
+    for width, language in [(264, "en"), (210, "zh")]:
+        if width == 210:
+            page.eval("document.querySelector('.resize-side').focus()")
+            e2e._press(page, "Home", 36)
+        assert page.eval("$('side').offsetWidth") == width
+        page.eval(f"freehandLanguage('{language}')")
+        labels, hints = page.eval("""(() => {
+          const buttons = [...document.querySelectorAll('.primary-nav button')];
+          return [buttons.map(b => b.ariaLabel), buttons.map(b => b.title)];
+        })()""")
+        if language == "en":
+            assert labels == ["New conversation", "Quick switcher", "Activity", "List", "Tree"]
+            prefixes = ["New conversation", "Search", "Activity", "List", "Tree"]
+        else:
+            assert labels == ["新建会话", "快速切换", "活动", "对话列表", "对话树"]
+            prefixes = ["新建会话", "搜索", "活动", "对话列表", "对话树"]
+        assert all(hint.startswith(prefix) for hint, prefix in zip(hints, prefixes))
+        for tree in (False, True):
+            click_control(page, "#tree-view" if tree else "#list-view")
+            page.wait_for("!$('conversation-tree').hidden" if tree else "!$('projects').hidden")
+            assert_sidebar_icon_row(page, tree)
+            click_control(page, "#quick")
+            page.wait_for("dialog.open && document.activeElement.matches('.palette-search')")
+            e2e._press(page, "Escape", 27)
+            assert page.eval("view.tree") is tree
+    # At the minimum width even the largest count must fit without covering the activity glyph.
+    assert page.eval("""(() => {
+      const pinned = view.overview.pinned;
+      view.overview.pinned = Array.from({length: 100}, (_, id) => ({id, busy: true}));
+      drawActivity();
+      view.overview.pinned = pinned;
+      const link = $('inbox'), badge = link.querySelector('.badge'), box = link.getBoundingClientRect();
+      const count = badge.getBoundingClientRect(), icon = link.querySelector('svg').getBoundingClientRect();
+      return badge.innerText === '99+' && count.width > 0 && count.left >= box.left && count.right <= box.right
+        && count.top >= icon.bottom && count.bottom <= box.bottom;
+    })()""")
+    click_control(page, "#inbox")
+    page.wait_for("Boolean(document.querySelector('.workbench[data-section=tasks]'))")
+    page.eval("closeDrawer(); $('new').focus()")
+    press_enter(page)
+    assert page.eval("[view.session, view.newParent]") == [None, sid]
+    assert client.hub.controller(sid).agent.meta["model_calls"] == 0
+    assert not page.exceptions
+
+
 def test_sidebar_search_and_inbox_are_reachable_without_project_tabs(client, chrome_page):
     sid = wb.create(client, True)
     start(chrome_page, client, sid)
@@ -406,7 +488,7 @@ def test_grouped_settings_mobile_picker_shortcuts_and_chinese_labels(client, chr
     chrome_page.wait_for("Boolean(document.querySelector('dialog.settings select[aria-label=Language]'))")
     chrome_page.eval("(() => {const s = document.querySelector('dialog.settings select[aria-label=Language]'); "
                      "s.value='zh'; s.dispatchEvent(new Event('change'))})()")
-    chrome_page.wait_for("$('quick').textContent.includes('搜索') && input.placeholder.includes('问个问题')")
+    chrome_page.wait_for("$('quick').title.includes('搜索') && input.placeholder.includes('问个问题')")
     assert chrome_page.eval("document.querySelector('.workspace-menu').getAttribute('aria-label')") == "工作区总览"
     chrome_page.set_viewport(390, 700)
     assert chrome_page.eval("document.querySelector('.settings-select').checkVisibility()")

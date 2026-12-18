@@ -3012,8 +3012,8 @@ function setStopping(on) {
   view.state = { ...view.state, stopping: Boolean(on && view.state.busy) };
   drawStopping();
 }
-function setState(state) {
-  const moved = state && view.state?.id === state.id && view.state?.cwd && view.state.cwd !== state.cwd;
+function setState(state, previous = view.state) {
+  const moved = state && previous?.id === state.id && previous?.cwd && previous.cwd !== state.cwd;
   view.state = state;
   if (moved) {
     // The same session stays open, including the draft and event stream, but folder-bound views are stale.
@@ -4068,9 +4068,11 @@ async function openSession(id, carry = false) {
   markSeen(id);
   keep("freehand.lastSession", id);
   if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
+  const previous = view.state;
   setState(null);
   drawHistory(data.history, atWork(data.state), data);
-  setState(data.state);
+  setState(data.state, previous);
+  if (previous?.id === id && previous.cwd === data.state.cwd) window.freehandPanels?.reopened();
   window.freehandSuggestions?.resume();
   // Focus the loaded conversation now, not after the stream handshake: the person may navigate while it connects.
   // Keep the tree ready for arrow keys unless opening the conversation hid the sidebar.
@@ -6359,9 +6361,8 @@ async function openSettings(tab = null, adding = null) {
         pane.append(form);
       },
       skills() {
-        // the person's own skills are listed (and edited) above, by the workbench; a project's come from its folder
-        const mine = `${data.home}/skills/`;
-        const project = data.skills.filter((skill) => !skill.path.startsWith(mine));
+        // The workbench already lists packaged and personal skills.
+        const project = data.skills.filter((skill) => skill.source === "project");
         if (project.length) {
           pane.append(el("h3", "", "From this project"));
           for (const skill of project) pane.append(card(skill.name, skill.description || short(skill.path)));
@@ -6486,7 +6487,6 @@ $("drawer-close").append(icon("close"));
 $("hide-side").append(icon("side"));
 $("settings").prepend(icon("gear"));
 const NEW_KEY = desktop ? `${MOD}N` : `⇧${MOD}O`;
-$("new").querySelector("kbd").textContent = NEW_KEY;
 if (desktop) document.documentElement.classList.add("desktop", desktop.platform === "darwin" ? "mac" : "other");
 
 // Safari/WebKit can emit keyCode 229 with isComposing === false when confirming an IME candidate.
@@ -6664,8 +6664,7 @@ function search(on) {
   drawSessions();
 }
 const filterSessions = () => search(true);
-$("quick").replaceChildren(icon("search"), el("span", "", "Search"), el("kbd", "", `${MOD}K`));
-$("quick").title = `Sessions, projects and actions (${MOD}K)`;
+$("quick").append(icon("search"));
 $("quick").addEventListener("click", commandPalette);
 let searchTimer = 0;
 find.addEventListener("input", () => {

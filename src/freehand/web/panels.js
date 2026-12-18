@@ -904,7 +904,15 @@
     drawHeader();
   });
   addEventListener("focus", () => soon(100));
-  window.freehandPanels = { switchWorktree, shareOptions, drawTabs, openPanel, togglePanel, terminal, refresh,
+  function reopened() {
+    // A branch can change outside Freehand without changing the session or folder key.
+    soon(0);
+    if (view.drawer === "workbench" && window.freehandWorkbench?.selected() === "git"
+        && $("drawer-body").querySelector(".wb-tabs .on[data-name=Worktrees]")) {
+      openPanel("git", { worktrees: true });
+    }
+  }
+  window.freehandPanels = { switchWorktree, shareOptions, drawTabs, openPanel, togglePanel, terminal, refresh, reopened,
     summary: () => summary };
   drawAll();
 })();

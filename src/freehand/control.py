@@ -749,7 +749,7 @@ class Controller:
             raise ControlError("This waits until the model is done.")
 
     # ---- the person's own commands -------------------------------------------------------------------------------- #
-    def switch_worktree(self, source: Path, target: Path, branch: str) -> dict[str, Any]:
+    def switch_worktree(self, source: Path, target: Path, branch: str, *, saved: bool = False) -> dict[str, Any]:
         """Rebind this idle conversation in place, preserving the agent, its transcript and SSE listeners."""
         with self.folder_lock, self.lock:
             self.idle()
@@ -759,7 +759,10 @@ class Controller:
                 raise ControlError("Wait for the file checkpoint to finish first.")
             try:
                 with self.agent._session_lock():
-                    self._move_workdir(source, target, branch)
+                    if saved:
+                        self._resume_workdir(source, target)
+                    else:
+                        self._move_workdir(source, target, branch)
             except SessionBusy:
                 raise ControlError("This conversation is running in another Freehand process.") from None
             except (OSError, ValueError) as exc:
@@ -802,6 +805,21 @@ class Controller:
         self.emit({"type": "worktree", "state": state})
         return state
 
+    def _resume_workdir(self, source: Path, target: Path) -> None:
+        # Re-read the pair under the session lock. Never write stale configuration back on a page load.
+        info = session.info(self.dir)
+        cfg = json.loads((self.dir / "config.json").read_text(encoding="utf-8"))
+        if (not isinstance(cfg, dict) or info.get("cwd") != str(target) or cfg.get("workdir") != str(target)
+                or self.cwd.resolve() != source or self.snaps.workdir.resolve() != source
+                or self.agent.cfg.get("workdir") != str(source)):
+            raise ControlError("The saved working folder changed. Reopen the conversation.")
+        trusted = self.agent.cfg.get("project_instructions", True) is not False
+        if ((cfg.get("project_instructions", True) is not False) != trusted
+                or session.trust(target) not in (None, trusted)):
+            raise ControlError("Use a new conversation for working folders with different trust decisions.")
+        self.snaps.bind_workdir()
+        self._use_workdir(target, Snapshots(self.dir, target))
+
     def _move_workdir(self, source: Path, target: Path, branch: str, snaps: Snapshots | None = None) -> None:
         metadata, config = self.dir / "session.json", self.dir / "config.json"
         info = json.loads(metadata.read_text(encoding="utf-8"))
@@ -825,6 +843,9 @@ class Controller:
         except OSError:
             session._atomic_write_json(config, cfg)
             raise
+        self._use_workdir(target, snaps)
+
+    def _use_workdir(self, target: Path, snaps: Snapshots) -> None:
         self.cwd = target
         self.agent.cfg["workdir"] = str(target)
         self.snaps = snaps

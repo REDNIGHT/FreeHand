@@ -994,6 +994,7 @@ class Handler(BaseHTTPRequestHandler):
                                  for t in tools]})
         elif len(parts) == 3 and parts[:2] == ["api", "sessions"]:
             c = hub.controller(parts[2])
+            hub.workbench.refresh_checkout(c)
             page = history_page(c.dir) if query.get("page") == "recent" else {"history": history(c.dir)}
             self.json({"state": c.state(), **page,
                        "asset_ticket": hub.issue_ticket(f"/api/sessions/{parts[2]}/"),

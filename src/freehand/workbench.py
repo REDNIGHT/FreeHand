@@ -12,11 +12,12 @@ import subprocess
 import sys
 import threading
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from freehand import __version__, attachments, limits, safepath, session, vcs, workbench_state
+from freehand import __version__, attachments, builtin_skills, limits, safepath, session, vcs, workbench_state
 from freehand.runtime import auth
 from freehand.terminals import Terminal
 
@@ -220,6 +221,17 @@ def push_target(root: Path, branch: str, names: list[str] | None = None) -> tupl
     return remote, ref
 
 
+def listed_worktrees(root: Path) -> list[dict[str, str]]:
+    # The desktop's system Git may lack -z. Use the same rows as the panel, not as a grant of file access.
+    listing = read_git(root, "worktree", "list", "--porcelain", names=[])
+    rows = []
+    for block in listing.rstrip("\n").split("\n\n"):
+        entry = dict(line.partition(" ")[::2] for line in block.split("\n"))
+        if entry.get("worktree"):
+            rows.append(entry)
+    return rows
+
+
 def git_status(cwd: Path) -> dict:
     root = git_root(cwd)
     names = filters(root)
@@ -230,11 +242,7 @@ def git_status(cwd: Path) -> dict:
 
     branch = read("branch", "--show-current").strip()
     branches = read("for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines()
-    worktrees = []
-    for block in read("worktree", "list", "--porcelain").strip().split("\n\n"):
-        entry = dict(line.partition(" ")[::2] for line in block.splitlines())
-        if entry.get("worktree"):
-            worktrees.append(entry)
+    worktrees = listed_worktrees(root)
     log = read("log", "-30", "--format=%h%x09%an%x09%ar%x09%s") if branches else ""
     upstream, ahead, behind = "", 0, 0
     try:
@@ -504,7 +512,9 @@ class Workbench:
                 if path.is_symlink() or path.parent.is_symlink() or path.stat().st_size > 1_000_000:
                     continue
                 rows.append({"name": path.parent.name, "text": path.read_text(encoding="utf-8"), "path": str(path)})
-            return {"items": rows}
+            personal = {session.front_matter(row["text"]).get("name") or row["name"] for row in rows}
+            builtins = [{**row, "overridden": row["name"] in personal} for row in builtin_skills.catalog()]
+            return {"items": rows, "builtins": builtins}
         if action in ("git-summary", "scripts"):
             controller, cwd, project = self.place(data)
             if action == "scripts":
@@ -680,6 +690,29 @@ class Workbench:
                 "Close this conversation’s terminals before switching worktrees.", 409)
         return owned
 
+    def refresh_checkout(self, c) -> None:
+        # Another Freehand process can move an idle session without appending anything to its journal.
+        saved = read_json(c.dir / "session.json").get("cwd")
+        if not isinstance(saved, str) or saved == str(c.cwd) or c.busy or c.elsewhere:
+            return
+        with self.lock:
+            if saved == str(c.cwd):
+                return
+            self._check_switch(c)
+            target = Path(saved)
+            require(target.is_absolute() and target.is_dir() and target == target.resolve(),
+                    "The saved working folder is missing or has changed.", 409)
+            source = c.cwd.resolve()
+            resume = partial(c.switch_worktree, saved=True)
+            if root := vcs.hg_root(source):
+                from freehand import hgshares
+                hgshares.switch(resume, source, root, {"path": saved})
+            else:
+                row = next((w for w in listed_worktrees(source) if w["worktree"] == saved), None)
+                require(row and "bare" not in row and "prunable" not in row and same_repository(source, target),
+                        "The saved working folder is not a worktree of this repository.", 409)
+                resume(source, target, "")
+
     def _switch(self, c, cwd: Path, data: dict, move, *, model: bool = False) -> dict:
         owned = self._check_switch(c)
         if root := vcs.hg_root(cwd):
@@ -770,6 +803,12 @@ class Workbench:
                         settings[key] = value
                 session.sync_connection(settings)
                 session.write_settings(settings)
+            return {"ok": True}
+        if action == "builtin-skill":
+            try:
+                builtin_skills.set_enabled(data.get("name"), data.get("enabled"))
+            except ValueError as exc:
+                raise WorkbenchError(str(exc)) from exc
             return {"ok": True}
         if action == "skill":
             name = data.get("name", "")

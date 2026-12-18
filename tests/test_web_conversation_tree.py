@@ -45,7 +45,7 @@ def test_tree_drops_keep_order_and_update_the_shared_layout(tmp_path, page):
         page.eval("$('tree-view').click()")
         page.wait_for("document.querySelectorAll('.tree-row').length === 4")
         sel = f'.tree-row[data-sid="{a.name}"]'
-        assert page.eval("$('pinned').hidden && $('quick').hidden && find.parentNode.hidden")
+        assert page.eval("$('pinned').hidden && $('quick').checkVisibility() && find.parentNode.hidden")
         assert not drop(page, loose.name, sel)
         assert drop(page, b.name, sel)
         page.wait_for("document.querySelectorAll('.tree-children .tree-children .tree-row').length === 2")

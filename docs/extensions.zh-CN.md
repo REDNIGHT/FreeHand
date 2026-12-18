@@ -27,6 +27,10 @@
   续聊不重复注入首轮提示。无头执行不额外注入交互提示，工作目录变化不扩大项目指令的信任范围。
 - `extensions/worktree.py`：WebAgent 与单轮工作树命令桥。`worktree_cli.py` 仅保留客户端。
   只有具备项目与工作台的版本库会话才有切换回调。普通 Bash 仍由原 Agent 执行。
+- `builtin_skills.py`、`skills/`：应用包提供只读技能，由 `session.skills` 按来源合并，设置面板仅写用户开关。
+  不改 `context_block`、系统提示词或模型工具；和个人技能一样，启用后通过已有技能列表提供描述和路径。
+  `worktree_task.py` 仅注册 CLI，经本机后台服务的普通消息入口派发，不启动 Worker 或在内核添加调度逻辑。
+  升级检查包内 `SKILL.md`、同名覆盖、工作树归属、会话父子关系和验收后版本复核。
 - `extensions/scheduled_turn.py`：只有独立调度 Worker 在执行本轮时临时覆盖请求策略和调用计量，
   无论成功还是失败都恢复原对象。调度服务通过 `scheduler/conversation.py` 使用会话控制器。
 - `extensions/rewind.py`：终端和桌面端共用回退位置判断。`runtime/toolpairs.py` 是仅依赖标准库的

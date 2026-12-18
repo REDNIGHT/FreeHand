@@ -43,6 +43,7 @@ When changing `desktop/`, run `python3 ../.github/scripts/npm_audit.py`, `npm ru
 
 ## Rules
 
+- **明确授权**：未经用户明确指令，不得动手；提问和讨论不视为授权。
 - What the model sees (`prompt.md`, the tool descriptions in `tool_specs`, the status line, harness notes, the
   first message's context block in `session.context_block`) is not changed as part of another task. Ask first.
 - Do not add a feature that decides something for the model: no plan mode, todo tool, sub-agent tool, automatic

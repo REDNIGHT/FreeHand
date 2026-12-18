@@ -21,10 +21,12 @@
 | F008 | 上下滚动自动加载、阅读位置保持与重试 | `feature/history-autoload` | 应用层 | 无等价分页 |
 | F009 | Mercurial 仓库识别、状态、历史与版本操作 | `feature/mercurial` | 应用层 | 部分：Git 面板 |
 | F010 | Hg Share 登记、独立书签、工作目录管理及工作树标题以分支和书签显示 | `feature/mercurial` | 应用层 | 部分：Git 工作树 |
-| F011 | 已有会话切换 Git 工作树或 Hg Share、工作目录提示 | `feature/session-worktree-switch` | 适配 | 部分：新建 Git 工作树 |
+| F011 | 已有会话切换 Git 工作树或 Hg Share、重开时复核绑定与分支 | `feature/session-worktree-switch` | 适配 | 部分：新建 Git 工作树 |
 | F012 | 对话树、父子会话、排序、对话引用、草稿与任务状态并排常显及折叠汇总 | `feature/conversation-tree` | 适配 | 部分：会话分叉 |
 | F013 | 定时或按事件唤醒已绑定的会话 | `feature/scheduler` | 适配 | 无等价实现 |
 | F014 | 终端与桌面共用安全回退边界 | `refactor/extension-boundaries` | 适配 F001 | 部分：会话回退 |
+| F015 | 侧栏单行图标：新对话、搜索、活动、对话列表、对话树 | `feature/sidebar-icon-row` | 应用层 | 部分：纵向导航 |
+| F016 | 内置技能管理与独立工作树子对话任务 | `feature/builtin-worktree-task` | 应用层 | 部分：个人和项目技能 |
 
 ## 实现、数据与升级检查
 
@@ -43,13 +45,17 @@
 | F008 | `web/app.js`、`web/app.css`、`web/timeline.js` | 页面边界与请求状态；切换后旧请求不得插入，图片加载不回跳 |
 | F009 | `vcs.py`、`hgflow.py`、`hgremote.py`、`workbench.py`、`snapshots.py` | 仓库及私有快照；回退不得写入 `.hg/` 元数据 |
 | F010 | `hgshares.py`、`server.py`、`web/workbench.js` | 家目录 `hg-shares/`、`worktrees/hg/`；核实目录归属与移除保护 |
-| F011 | `extensions/worktree.py`、`worktree_cli.py`、`control.py`、`session.py` | 会话配置与快照；核对信任、忙碌、切换失败和跨目录回退 |
+| F011 | `extensions/worktree.py`、`worktree_cli.py`、`control.py`、`session.py` | 会话配置与快照；核对重开刷新、信任、忙碌、切换失败和跨目录回退 |
 | F012 | `conversation_tree.py`、`extensions/context.py`、`web/conversation-tree.js` | `conversation-tree.json`；项目边界与顺序 |
 | F013 | `scheduler/`、`extensions/scheduled_turn.py`、`server.py`、`web/scheduler.js` | `scheduler.sqlite`；预算、暂停与策略恢复 |
 | F014 | `extensions/rewind.py`、`control.py`、`ui.py` | 会话 `messages.json` 与上下文；两端不切断工具配对 |
+| F015 | `web/index.html`、`web/app.*`、`web/conversation-tree.*`、`web/workbench.js` | 无新增数据；窄栏两视图均可搜索，保留活动计数与按键提示 |
+| F016 | `builtin_skills.py`、`skills/`、`worktree_task.py`、`session.py` | 家目录 `config.json`、`worktree-tasks/`；覆盖、验收与快进 |
 
 F013 每个对话最多绑定一个计划，复用该对话的模型和工作目录，不自动创建新对话或新工作树。
 脚本位置、权限和唤醒条件见 [定时任务说明](scheduler.zh-CN.md)。
+
+F016 不调度后台任务，只在明确要求时交接，见[内置技能和工作树任务](worktree-task.zh-CN.md)。
 
 ## 回归测试索引
 
@@ -64,8 +70,10 @@ F013 每个对话最多绑定一个计划，复用该对话的模型和工作目
 | F007、F008 | `test_web_timeline.py`、`test_history_pages.py`、`test_web_feel.py` |
 | F009 | `test_mercurial.py`、`test_hg_management.py`、`test_web_mercurial.py` |
 | F010 | `test_hgshares.py`、`test_web_mercurial.py`、`test_worktree_files.py` |
-| F011 | `test_workspace_context.py`、`test_web_model_worktree.py`、`test_gitflow.py` |
+| F011 | `test_workspace_context.py`、`test_web_model_worktree.py`、`test_gitflow.py`、`test_reopen_checkout.py` |
 | F012 | `test_conversation_tree.py`、`test_web_conversation_tree.py` |
 | F013 | `test_scheduler.py`、`test_workspace_context.py` |
+| F015 | `test_web_layout.py`、`test_web_conversation_tree.py`、`test_web_no_project.py`、`test_web_e2e_more.py` |
+| F016 | `test_builtin_skills.py`、`test_worktree_task.py`、`test_web_workbench.py`、`test_usercommands.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。

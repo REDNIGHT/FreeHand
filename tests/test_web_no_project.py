@@ -263,7 +263,7 @@ def test_pinned_conversations_activity_and_sticky_section_headings(tmp_path, chr
         assert page.eval("$('pinned-list').checkVisibility()")
         # Activity is quiet with nothing to look at, and counts what is working or unread
         assert page.eval("$('inbox').querySelector('.badge').hidden")
-        assert page.eval("$('inbox').textContent.trim()") == "Activity"
+        assert page.eval("$('inbox').getAttribute('aria-label')") == "Activity"
         page.eval("view.overview.projects[0].sessions[1].busy = true; "
                   f"seen[{made[(1, 2)]!r}] = 0; drawSessions()")
         assert page.eval("$('inbox').querySelector('.badge').textContent") == "2"

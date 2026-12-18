@@ -16,8 +16,8 @@
   const syncKeys = () => {
     const keys = { ...defaultKeys, ...recall("freehand.keybindings", {}) };
     desktop?.setShortcuts?.(keys).catch(() => toast("Native shortcut settings could not be updated."));
-    const hint = $("new").querySelector("kbd");
-    if (hint) hint.textContent = keys.new.replace("Mod+", MOD);
+    $("new").title = `New conversation (${keys.new === defaultKeys.new ? NEW_KEY : pretty(keys.new)})`;
+    $("quick").title = `Search sessions, projects and actions (${pretty(keys.switcher)})`;
   };
   let selected = "files";
   // a commit message being written outlives the Git panel being drawn again (a stage, an unstage, a refresh), one per
@@ -2901,11 +2901,38 @@
           || file.name.replace(/\.md$/i, "").replace(/^SKILL$/i, "");
         upload.value = "";
       }));
+      const builtins = data.builtins.flatMap((skill) => {
+        const reader = field(`${skill.name} · SKILL.md`, skill.text, "textarea");
+        reader.input.readOnly = true;
+        reader.input.rows = 14;
+        reader.wrap.hidden = true;
+        const view = button(tr("View", "查看"), () => {
+          reader.wrap.hidden = !reader.wrap.hidden;
+          view.textContent = reader.wrap.hidden ? tr("View", "查看") : tr("Hide", "收起");
+          view.setAttribute("aria-expanded", String(!reader.wrap.hidden));
+        });
+        view.setAttribute("aria-expanded", "false");
+        const enabled = toggle(skill.enabled, guard(async (on) => {
+          enabled.disabled = true;
+          try {
+            await post("builtin-skill", { name: skill.name, enabled: on });
+            skill.enabled = on;
+            await loadCommands();
+          } finally {
+            enabled.setAttribute("aria-checked", String(skill.enabled));
+            enabled.disabled = false;
+          }
+        }), skill.name);
+        const note = skill.overridden ? tr("Your personal skill takes precedence.", "同名个人技能优先生效。")
+          : about(skill.text);
+        return [card(skill.name, note, view, enabled), reader.wrap];
+      });
       const rows = data.items.map((skill) => card(skill.name, about(skill.text) || short(skill.path),
         button(tr("Edit", "编辑"), () => edit(skill)),
         button(tr("Remove…", "移除…"), async () => {
           if (await danger("Remove skill?", skill.name, "Remove")) {
-            await post("skill", { name: skill.name, remove: true, confirm: true }); await open("skills");
+            await post("skill", { name: skill.name, remove: true, confirm: true });
+            await loadCommands(); await open("skills");
           }
         }, "danger")));
       const nameRow = card(tr("Name", "名称"), tr("Letters, digits and dashes", "字母、数字和连字符"), name);
@@ -2917,9 +2944,10 @@
             if (exists && !editing && !await danger("Replace skill?", "New conversations can discover these "
               + "instructions.", "Replace")) return;
             await post("skill", { name: name.value.trim(), text: content.input.value, replace: editing || exists });
-            await open("skills"); toast("Skill saved");
+            await loadCommands(); await open("skills"); toast("Skill saved");
           }, "ink")));
-      body.replaceChildren(heading(tr("Your skills", "你的技能"),
+      body.replaceChildren(heading(tr("Built-in skills", "内置技能")), ...builtins,
+      heading(tr("Your skills", "你的技能"),
         button(tr("Import…", "导入…"), () => upload.click()), button(tr("New skill", "新建技能"), () => edit(null))),
       ...rows, ...(rows.length ? [] : [el("div", "card empty", tr("No skills yet. Write one, or import a SKILL.md.",
         "还没有技能。新建一个，或导入 SKILL.md。"))]), upload, sheet);
@@ -3074,7 +3102,7 @@
     document.documentElement.dataset.density = prefs.density;
     document.documentElement.dataset.font = prefs.font;
     document.documentElement.style.setProperty("--user-font-size", `${prefs.size || 14}px`);
-    const translations = { "#new span": ["New conversation", "新建会话"], "#settings span": ["Settings", "设置"],
+    const translations = { "#settings span": ["Settings", "设置"],
       "#conversations-heading": ["Conversations", "会话"], "#projects-heading": ["Projects", "项目"] };
     for (const [selector, labels] of Object.entries(translations)) {
       const node = document.querySelector(selector); if (node) node.textContent = tr(...labels);
@@ -3109,6 +3137,6 @@
       label: label(s[0]), detail: settingsTab[s[0]] ? tr("Settings", "设置") : tr("Side panel", "侧边面板"),
       run: () => open(s[0]),
     })) };
-  applyAppearance();
   syncKeys();
+  applyAppearance();
 })();
