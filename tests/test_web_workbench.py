@@ -372,3 +372,21 @@ def test_a_turn_says_what_it_is_doing():
     now = doing({"type": "model_call"}, doing({"type": "tool_end"}, now))
     assert now == {"kind": "thinking", "label": "Build the site"}
     assert doing({"type": "turn_end"}, now) is None
+
+
+def test_builtin_skill_is_read_only_and_switch_updates_slash_commands(client, chrome_page):
+    start(chrome_page, client, create(client))
+    chrome_page.eval("freehandWorkbench.open('skills')")
+    switch = '''document.querySelector('dialog.settings [role=switch][aria-label="worktree-task"]')'''
+    reader = "document.querySelector('dialog.settings textarea[readonly]')"
+    listed = "view.commands.some(c => c.name === 'worktree-task')"
+    chrome_page.wait_for(f"{switch}?.getAttribute('aria-checked') === 'true' && {listed}")
+    names = chrome_page.eval("[...document.querySelectorAll('dialog.settings .card b')].map(n => n.textContent)")
+    assert names.count("worktree-task") == 1
+    assert not chrome_page.eval(f"Boolean({reader}.offsetHeight)")
+    chrome_page.eval(f"{switch}.closest('.card').querySelector('button[aria-expanded]').click()")
+    chrome_page.wait_for(f"{reader}.offsetHeight > 0 && {reader}.value.includes('worktree-task start')")
+    chrome_page.eval(f"{switch}.click()")
+    chrome_page.wait_for(f"!{listed} && !{switch}.disabled && {switch}.getAttribute('aria-checked') === 'false'")
+    chrome_page.eval(f"{switch}.click()")
+    chrome_page.wait_for(f"{listed} && !{switch}.disabled && {switch}.getAttribute('aria-checked') === 'true'")
