@@ -243,6 +243,11 @@ def listed_worktrees(root: Path) -> list[dict[str, str]]:
     return rows
 
 
+def git_history(root: Path, branches: list[str]) -> dict:
+    log = read_git(root, "log", "-30", "--format=%h%x09%an%x09%ar%x09%s", names=[]) if branches else ""
+    return {"log": log, "stashes": read_git(root, "stash", "list", names=[]).splitlines()}
+
+
 def git_status(cwd: Path) -> dict:
     root = git_root(cwd)
     names = filters(root)
@@ -254,7 +259,6 @@ def git_status(cwd: Path) -> dict:
     branch = read("branch", "--show-current").strip()
     branches = read("for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines()
     worktrees = listed_worktrees(root)
-    log = read("log", "-30", "--format=%h%x09%an%x09%ar%x09%s") if branches else ""
     upstream, ahead, behind = "", 0, 0
     try:
         upstream = read("rev-parse", "--abbrev-ref", "@{upstream}").strip()
@@ -262,10 +266,10 @@ def git_status(cwd: Path) -> dict:
     except WorkbenchError:
         pass
     target = push_target(root, branch, names) if upstream else None
-    return {"root": str(root), "branch": branch, "branches": branches, "files": rows, "log": log,
+    return {"root": str(root), "branch": branch, "branches": branches, "files": rows,
             "upstream": upstream, "ahead": ahead, "behind": behind, "worktrees": worktrees,
             "push_to": f"{target[0]}/{target[1][len('refs/heads/'):]}" if target else "",
-            "remotes": read("remote").splitlines(), "stashes": read("stash", "list").splitlines()}
+            "remotes": read("remote").splitlines(), **git_history(root, branches)}
 
 
 def endpoint(value: Any) -> str:
@@ -542,14 +546,37 @@ class Workbench:
             controller, cwd, project = self.place(data)
             if action == "scripts":
                 return {"items": scripts(project), "project": project}
+            # Reuse the composer's status read. Only a session can request details of its visible tab.
+            tab = data.get("tab", "") if controller else ""
+            if tab:
+                require(data.get("cwd") == str(cwd), "The working folder changed.", 409)
             if root := vcs.hg_root(cwd):
                 from freehand import hgflow, hgshares
                 result = {**hgflow.summary(root), "cwd": str(cwd)}
-                if not result.get('error'):
-                    result.update(hgshares.locations(root, include_saved=controller is None))
+                if result.get("error"):
+                    return result
+                if tab in ("Changes", "Worktrees"):
+                    result["files"] = hgflow.files(root)
+                elif tab == "History":
+                    result["history"] = hgflow.history(root)
+                elif tab == "Remotes":
+                    result.update(hgflow.details(root, {"tab": "remotes"}))
+                if tab == "Branches" or (controller and data.get("picker") == "branches"):
+                    result["refs"] = hgflow.details(root, {"tab": "refs"})
+                details = result if tab == "Worktrees" else None
+                include_saved = controller is None or data.get("picker") == "trees"
+                result.update(hgshares.locations(root, details, include_saved=include_saved))
+                if details:
+                    result["occupancy"] = checkout_lock.occupancy([w["path"] for w in result["worktrees"]])
                 return result
             from freehand import gitflow
-            result = gitflow.summary(cwd, pr=data.get("pr") != "0")
+            result = gitflow.summary(cwd, pr=data.get("pr") != "0", tab=tab)
+            if tab and result["repo"]:
+                result["cwd"] = str(cwd)
+                if tab == "Worktrees":
+                    trees = listed_worktrees(Path(result["root"]))
+                    result["trees"] = trees
+                    result["occupancy"] = checkout_lock.occupancy([w["worktree"] for w in trees])
             if controller and project and result["repo"]:
                 result["cwd"] = str(cwd)
                 try:

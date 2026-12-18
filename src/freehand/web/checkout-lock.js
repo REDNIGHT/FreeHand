@@ -126,7 +126,10 @@
         review = "";
         const s = result.actual, summary = freehandPanels.summary();
         if (s && !s.error && (s.root !== summary?.root || s.branch !== summary.branch
-            || (s.bookmark || "") !== (summary.bookmark || ""))) freehandPanels.scheduleRefresh(0);
+            || (s.bookmark || "") !== (summary.bookmark || ""))) {
+          // The lock check already read the actual branch; don't send it around the event loop again.
+          await freehandPanels.refresh({ review: false });
+        }
       }
     } catch (err) {
       if (request !== seq || place !== key()) return;
@@ -143,7 +146,6 @@
       state = await api(route, { session: s.session, action: name, level, version: s.version });
       channel?.postMessage(null);
       dispatchEvent(new Event("freehand-checkout-invalidated"));
-      freehandPanels.scheduleRefresh(0);
     } finally {
       saving = false;
       render();

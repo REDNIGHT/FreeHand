@@ -92,6 +92,7 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
         assert page.eval("freehandNewSession()") == {"worktree": {"branch": "freehand/from-main", "base": "main"}}
         assert wb.git(cwd, "branch", "--show-current").strip() == "feature/000"
         click(page, ".chip.worktree")
+        page.wait_for("!!document.querySelector('.worktrees-menu')")
         click(page, ".worktrees-menu button")
         assert page.eval("freehandNewSession()") == {}
     assert page.eval("input.value") == "Keep this draft"

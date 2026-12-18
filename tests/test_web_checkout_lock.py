@@ -128,10 +128,11 @@ def test_dual_picker_draft_shared_locks_and_cancel(client, chrome_page, tmp_path
     click(page, BUTTON)
     page.wait_for(TREE)
     click(page, '.chip.worktree')
-    assert page.eval("!!document.querySelector('.worktrees-menu .other-tree:disabled')")
+    page.wait_for("!!document.querySelector('.worktrees-menu .other-tree:disabled')")
     assert 'locked' in page.eval("document.querySelector('.worktrees-menu').textContent")
     key(page, 'Escape')
     click(page, '.chip.branch')
+    page.wait_for("!!document.querySelector('#branch-list button[title=local]')")
     click(page, '#branch-list button[title=local]')
     page.wait_for("document.querySelector('.chip.branch').textContent === 'local'")
     assert not state(client, sid)['drift']
@@ -139,7 +140,7 @@ def test_dual_picker_draft_shared_locks_and_cancel(client, chrome_page, tmp_path
     page.eval('freehandCheckoutLock.refresh()')
     assert len(page.eval(BADGES)) == 2 and page.eval(TREE)
     click(page, '.chip.branch')
-    assert page.eval("!!document.querySelector('#branch-list button:disabled')")
+    page.wait_for("!!document.querySelector('#branch-list button:disabled')")
     assert page.eval("!!document.querySelector('.branch-after button:last-child:enabled')")
     key(page, 'Escape')
     click(page, BUTTON)
@@ -149,6 +150,7 @@ def test_dual_picker_draft_shared_locks_and_cancel(client, chrome_page, tmp_path
     assert len(page.eval(BADGES)) == 2
     for cancel in (True, False):
         click(page, '.chip.worktree')
+        page.wait_for("!!document.querySelector('.worktrees-menu .other-tree')")
         click(page, '.worktrees-menu .other-tree')
         page.wait_for('dialog.open')
         if cancel:
@@ -231,6 +233,7 @@ def test_pending_branch_dialog_keeps_busy_and_shared_lock_checks(client, chrome_
     page.wait_for("!!document.querySelector('.wb-tabs [data-name=Branches]')")
     click(page, '.wb-tabs [data-name=Branches]')
     create_branch = '.git-content > button[data-checkout-action]'
+    page.wait_for(f"!!document.querySelector('{create_branch}')")
     click(page, create_branch)
     page.wait_for('dialog.open')
     page.eval('freehandCheckoutLock.refresh()')
