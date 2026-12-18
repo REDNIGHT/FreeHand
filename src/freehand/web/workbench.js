@@ -16,8 +16,8 @@
   const syncKeys = () => {
     const keys = { ...defaultKeys, ...recall("freehand.keybindings", {}) };
     desktop?.setShortcuts?.(keys).catch(() => toast("Native shortcut settings could not be updated."));
-    const hint = $("new").querySelector("kbd");
-    if (hint) hint.textContent = keys.new.replace("Mod+", MOD);
+    $("new").title = `New conversation (${keys.new === defaultKeys.new ? NEW_KEY : pretty(keys.new)})`;
+    $("quick").title = `Search sessions, projects and actions (${pretty(keys.switcher)})`;
   };
   let selected = "files";
   // a commit message being written outlives the Git panel being drawn again (a stage, an unstage, a refresh), one per
@@ -3074,7 +3074,7 @@
     document.documentElement.dataset.density = prefs.density;
     document.documentElement.dataset.font = prefs.font;
     document.documentElement.style.setProperty("--user-font-size", `${prefs.size || 14}px`);
-    const translations = { "#new span": ["New conversation", "新建会话"], "#settings span": ["Settings", "设置"],
+    const translations = { "#settings span": ["Settings", "设置"],
       "#conversations-heading": ["Conversations", "会话"], "#projects-heading": ["Projects", "项目"] };
     for (const [selector, labels] of Object.entries(translations)) {
       const node = document.querySelector(selector); if (node) node.textContent = tr(...labels);
@@ -3109,6 +3109,6 @@
       label: label(s[0]), detail: settingsTab[s[0]] ? tr("Settings", "设置") : tr("Side panel", "侧边面板"),
       run: () => open(s[0]),
     })) };
-  applyAppearance();
   syncKeys();
+  applyAppearance();
 })();

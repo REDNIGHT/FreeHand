@@ -6479,7 +6479,6 @@ $("drawer-close").append(icon("close"));
 $("hide-side").append(icon("side"));
 $("settings").prepend(icon("gear"));
 const NEW_KEY = desktop ? `${MOD}N` : `⇧${MOD}O`;
-$("new").querySelector("kbd").textContent = NEW_KEY;
 if (desktop) document.documentElement.classList.add("desktop", desktop.platform === "darwin" ? "mac" : "other");
 
 // Safari/WebKit can emit keyCode 229 with isComposing === false when confirming an IME candidate.
@@ -6657,8 +6656,7 @@ function search(on) {
   drawSessions();
 }
 const filterSessions = () => search(true);
-$("quick").replaceChildren(icon("search"), el("span", "", "Search"), el("kbd", "", `${MOD}K`));
-$("quick").title = `Sessions, projects and actions (${MOD}K)`;
+$("quick").append(icon("search"));
 $("quick").addEventListener("click", commandPalette);
 let searchTimer = 0;
 find.addEventListener("input", () => {

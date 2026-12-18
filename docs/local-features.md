@@ -25,6 +25,7 @@
 | F012 | 对话树、父子会话、排序和对话引用 | `feature/conversation-tree` | 适配 | 部分：会话分叉 |
 | F013 | 定时或按事件唤醒已绑定的会话 | `feature/scheduler` | 适配 | 无等价实现 |
 | F014 | 终端与桌面共用安全回退边界 | `refactor/extension-boundaries` | 适配 F001 | 部分：会话回退 |
+| F015 | 侧栏单行图标：新对话、搜索、活动、对话列表、对话树 | `feature/sidebar-icon-row` | 应用层 | 部分：纵向导航 |
 
 ## 实现、数据与升级检查
 
@@ -47,6 +48,7 @@
 | F012 | `conversation_tree.py`、`extensions/context.py`、`web/conversation-tree.js` | `conversation-tree.json`；项目边界与顺序 |
 | F013 | `scheduler/`、`extensions/scheduled_turn.py`、`server.py`、`web/scheduler.js` | `scheduler.sqlite`；预算、暂停与策略恢复 |
 | F014 | `extensions/rewind.py`、`control.py`、`ui.py` | 会话 `messages.json` 与上下文；两端不切断工具配对 |
+| F015 | `web/index.html`、`web/app.*`、`web/conversation-tree.*`、`web/workbench.js` | 无新增数据；窄栏两视图均可搜索，保留活动计数与按键提示 |
 
 F013 每个对话最多绑定一个计划，复用该对话的模型和工作目录，不自动创建新对话或新工作树。
 脚本位置、权限和唤醒条件见 [定时任务说明](scheduler.zh-CN.md)。
@@ -67,5 +69,6 @@ F013 每个对话最多绑定一个计划，复用该对话的模型和工作目
 | F011 | `test_workspace_context.py`、`test_web_model_worktree.py`、`test_gitflow.py` |
 | F012 | `test_conversation_tree.py`、`test_web_conversation_tree.py` |
 | F013 | `test_scheduler.py`、`test_workspace_context.py` |
+| F015 | `test_web_layout.py`、`test_web_conversation_tree.py`、`test_web_no_project.py`、`test_web_e2e_more.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。

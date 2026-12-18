@@ -142,25 +142,19 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .find input { width: 100%; background: var(--raised); border: 1px solid var(--hair); padding: 5px 10px;
               font-size: 13px; border-radius: 8px; }
 .find input:focus { outline: none; border-color: var(--muted); box-shadow: var(--ring); }
-.primary-nav { display: flex; flex-direction: column; gap: 3px; margin-bottom: 16px; }
-.new, .nav-action { display: flex; align-items: center; gap: 10px; padding: 9px 10px; text-align: left;
-  border-radius: 8px; font-size: 13px; color: var(--soft); min-height: 36px; }
-.new { font-weight: 500; background: var(--press); color: var(--ink); }
+.primary-nav { display: flex; margin-bottom: 8px; }
+.primary-nav button { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 40px;
+  border-radius: 8px; color: var(--muted); }
 .new:hover, .nav-action:hover, .nav-action[aria-current="page"] { background: var(--hover); color: var(--ink); }
-.primary-nav kbd { margin-left: auto; color: var(--faint); font-size: 11px; }
-.primary-nav .i { width: 16px; height: 16px; color: var(--muted); }
-.nav-action .badge { margin-left: auto; min-width: 18px; padding: 1px 6px; border-radius: 9px; font-size: 11px;
-  text-align: center; background: var(--press); color: var(--ink); font-variant-numeric: tabular-nums; }
-.nav-action .badge[hidden] { display: none; }
 .nav-action.quiet-nav:not([aria-current]) { color: var(--muted); }
-/* Activity's count: the bare number, no pill, so it reads first and the colours stay a hint beside it */
-#inbox .badge { min-width: 18px; height: 18px; padding: 0 6px; border-radius: 9px; font-size: 11px; font-weight: 500;
-  line-height: 18px; background: none; }
+/* Keep the count out of the row's flow, even at 99+ with the sidebar at its narrowest. */
+#inbox { position: relative; }
+#inbox .badge { position: absolute; bottom: 0; display: inline-flex; align-items: center; gap: 3px; color: var(--ink);
+  font-size: 11px; font-weight: 500; line-height: 12px; font-variant-numeric: tabular-nums; }
 /* Activity while something works: the trace in the logo's colours, flowing along it, and a dot in the same colours
    before the count, breathing as a recording light does; with only finished conversations waiting to be read, the
    dot is green and still, as their dots in the sidebar */
 #inbox.live .i path { stroke: url(#activity-flow); stroke-width: 1.9; }
-#inbox:is(.live, .unread) .badge { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px 0 0; }
 #inbox:is(.live, .unread) .badge::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%;
   background: var(--ok); }
 #inbox.live .badge::before { background: linear-gradient(135deg, #ff8a2a, #ff4d8d, #7a4dff, #3a78ff);

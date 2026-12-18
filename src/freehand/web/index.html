@@ -31,16 +31,15 @@
       </span>
     </div>
     <nav class="primary-nav" aria-label="Navigation">
-      <button id="new" class="new" type="button" aria-current="page"><span>New conversation</span>
-        <kbd data-key="N"></kbd></button>
-      <button id="quick" class="nav-action" type="button" title="Quick switcher" aria-label="Quick switcher"></button>
+      <button id="new" class="new" type="button" aria-current="page" aria-label="New conversation"></button>
+      <button id="quick" class="nav-action" type="button" aria-label="Quick switcher"></button>
       <button id="inbox" class="nav-action" type="button" title="Activity: running, failed and unread conversations"
-              aria-label="Activity"><span>Activity</span></button>
+              aria-label="Activity"></button>
+      <div class="session-views" role="group" aria-label="Conversation view">
+        <button id="list-view" type="button" aria-pressed="true" title="List" aria-label="List"></button>
+        <button id="tree-view" type="button" aria-pressed="false" title="Tree" aria-label="Tree"></button>
+      </div>
     </nav>
-    <div class="session-views" role="group" aria-label="Conversation view">
-      <button id="list-view" type="button" aria-pressed="true"><span>List</span></button>
-      <button id="tree-view" type="button" aria-pressed="false"><span>Tree</span></button>
-    </div>
     <label class="find" hidden><span class="sr">Search sessions</span>
       <input id="find" type="search" placeholder="Search sessions" autocomplete="off" spellcheck="false">
     </label>

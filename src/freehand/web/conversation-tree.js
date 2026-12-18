@@ -9,7 +9,6 @@ function initConversationTree() {
   const updateButtons = () => {
     $("list-view").setAttribute("aria-pressed", String(!view.tree));
     $("tree-view").setAttribute("aria-pressed", String(view.tree));
-    $("quick").hidden = view.tree;
   };
   view.tree = recall("freehand.treeView", false) === true;
   updateButtons();
