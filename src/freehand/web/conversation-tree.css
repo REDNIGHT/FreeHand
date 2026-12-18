@@ -8,7 +8,10 @@
 #conversation-tree .tree-children { border-left: 1px solid var(--hair); padding-left: 2px;
   margin-left: clamp(0px, 100% - 185px, 12px); }
 #conversation-tree .tree-children.deep { margin-left: 0; padding-left: 0; border: 0; }
-#sessions #conversation-tree .tree-row { align-items: center; padding: 3px 5px; min-height: 30px; gap: 3px; }
+#sessions #conversation-tree .tree-row { align-items: center; padding: 3px 5px 3px 22px; min-height: 30px; gap: 3px; }
+.tree-row .tree-fold { position: absolute; left: 0; width: 22px; height: 24px; }
+.tree-fold .i { width: 15px; height: 15px; }
+.tree-fold[aria-expanded=true] .i { transform: rotate(90deg); }
 #sessions #conversation-tree .tree-row .meta { display: block; visibility: visible; }
 #sessions #conversation-tree .tree-row .meta:empty { display: none; }
 #sessions #conversation-tree .tree-row .x { position: static; }

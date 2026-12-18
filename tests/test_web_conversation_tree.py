@@ -49,8 +49,12 @@ def test_tree_drops_keep_order_and_update_the_shared_layout(tmp_path, page):
         assert not drop(page, loose.name, sel)
         assert drop(page, b.name, sel)
         page.wait_for("document.querySelectorAll('.tree-children .tree-children .tree-row').length === 2")
-        assert not drop(page, a.name, f'.tree-row[data-sid="{c.name}"]')
-        assert not page.eval("Boolean(document.querySelector('.tree-fold'))")
+        leaf = f'.tree-row[data-sid="{c.name}"]'
+        assert not drop(page, a.name, leaf)
+        assert page.eval("[...document.querySelectorAll('.tree-fold')].map(b => b.parentNode.dataset.sid)") == [
+            a.name, b.name]
+        ui.click(page, f'.tree-row[data-sid="{b.name}"] .tree-fold')
+        assert not page.eval(f"document.querySelector('{leaf}').offsetHeight")
         page.eval(f"document.querySelector('{sel}').focus()")
         e2e.key(page, 'ArrowLeft', 'ArrowLeft', 37)
         assert page.eval('document.activeElement.dataset.sid') == a.name
@@ -61,6 +65,9 @@ def test_tree_drops_keep_order_and_update_the_shared_layout(tmp_path, page):
         page.eval(f"document.querySelector('{sel}').focus()")
         e2e.key(page, 'ArrowRight', 'ArrowRight', 39)
         assert page.eval("document.activeElement.getAttribute('aria-expanded')") == 'true'
+        child_button = f'.tree-row[data-sid="{b.name}"] .tree-fold'
+        assert page.eval(f"document.querySelector('{child_button}').getAttribute('aria-expanded')") == 'false'
+        ui.click(page, child_button)
         assert page.eval("[...document.querySelectorAll('.tree-row')].every(n => n.offsetHeight)")
         assert drop(page, b.name, sel, .1)
         page.wait_for("view.overview.projects[0].sessions[0].title === 'Root B'")
@@ -225,7 +232,18 @@ def test_tree_keyboard_after_open_and_menu_without_folding_actions(tmp_path, pag
         labels = page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)")
         assert labels == ['New child conversation', 'Rename', 'Archive', 'Delete']
         e2e.key(page, 'Escape', 'Escape', 27)
-        page.eval("const parentRow = document.querySelector('.tree-row'); parentRow.focus(); parentRow.click()")
+        child = page.eval('view.session')
+        fold = '.tree-row .tree-fold'
+        ui.click(page, fold)
+        assert page.eval('view.session') == child
+        assert page.eval('document.activeElement.dataset.sid') == parent
+        assert page.eval("document.querySelector('.tree-row.current').offsetHeight") == 0
+        assert page.eval("document.querySelector('.tree-fold').title") == 'Expand child conversations'
+        ui.click(page, fold)
+        assert page.eval('view.session') == child
+        assert page.eval("document.querySelector('.tree-row.current').offsetHeight")
+        assert page.eval("document.querySelector('.tree-fold').title") == 'Collapse child conversations'
+        ui.click(page, '.tree-row .name')
         page.wait_for(f"view.session === '{parent}' && view.state && !view.state.busy")
         assert page.eval('document.activeElement.dataset.sid') == parent
         e2e.key(page, 'ArrowLeft', 'ArrowLeft', 37)
@@ -324,7 +342,8 @@ def check_line(page, selector, expected, *, spinning=True):
     line = page.eval('''(() => {
       const row = document.querySelector(SELECTOR), box = row.getBoundingClientRect();
       const visible = el => el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true});
-      const parts = [...row.querySelectorAll('.name,.meta,.tree-status,.tree-new,.x,.tools')].filter(visible);
+      const parts = [...row.querySelectorAll('.tree-fold,.name,.meta,.tree-status,.tree-new,.x,.tools')]
+        .filter(visible);
       let edge = box.left;
       return parts.map(el => {
         const r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
@@ -342,7 +361,8 @@ def check_line(page, selector, expected, *, spinning=True):
         return key;
       });
     })()'''.replace('SELECTOR', json.dumps(selector)).replace('SPINNING', json.dumps(spinning)))
-    assert line == ['name', *expected.split()]
+    parent = page.eval(f"document.querySelector('{selector}').matches('.tree-row[aria-expanded]')")
+    assert line == (['tree-fold'] if parent else []) + ['name', *expected.split()]
 
 
 def test_tree_running_draft_stays_visible_through_actions_and_completion(tmp_path, page):
