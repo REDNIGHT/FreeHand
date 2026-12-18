@@ -247,20 +247,24 @@ def test_smooth_timeline_scroll_yields_to_wheel_new_target_and_latest(page, tmp_
     assert page.eval("new Set(positions).size >= 3 && log.querySelectorAll('.you').length === 6")
     click(page, '.timeline-mark[data-start="2"]')
     page.wait_for('log.scrollTop > 100 && !!log.timelinePage.glide', timeout=2)
+    assert page.eval("!log.querySelector('.timeline-landing')")
     wheel(page, -90)
     page.wait_for('!log.timelinePage.glide')
     next_paint(page)
+    assert page.eval("!log.querySelector('.timeline-landing')")
     assert page.eval("log.querySelector('.you[data-n=\"2\"]').getBoundingClientRect().top "
                      "- log.getBoundingClientRect().top > 50")
     click(page, '.timeline-mark:first-child')
     click(page, '.timeline-mark[data-start="1"]')
     page.wait_for("document.activeElement.dataset.n === '1' && !log.timelinePage.glide")
+    assert page.eval("[...log.querySelectorAll('.timeline-landing')].map(n => n.dataset.n)") == ['1']
     y = page.eval("document.activeElement.getBoundingClientRect().top - log.getBoundingClientRect().top")
     assert abs(y - 16) < 2
     click(page, '.timeline-mark:first-child')
     click(page, '#latest')
     page.wait_for('view.stuck && fromBottom() < 2 && !log.timelinePage.glide')
     assert page.eval("!log.style.overflowAnchor && log.querySelectorAll('.you').length === 3")
+    assert page.eval("!log.querySelector('.timeline-landing')")
 
 
 def test_timeline_all_turns_hover_jump_page_and_keep_stream(page, tmp_path):
@@ -300,8 +304,13 @@ def test_jump_group_and_keep_one_real_question_for_oversized_tail(page, tmp_path
     page.wait_for("document.querySelectorAll('.timeline-row').length >= 2", timeout=4)
     page.eval("document.querySelectorAll('.timeline-row')[1].click()")
     page.wait_for("log.querySelector('.you').dataset.n === '1'", timeout=4)
+    # Reduced motion still marks the chosen row, without animating or highlighting the entire group.
+    assert page.eval("[...log.querySelectorAll('.timeline-landing')].map(n => n.dataset.n)") == ['1']
+    assert page.eval("!document.activeElement.getAnimations().length && "
+                     "getComputedStyle(document.activeElement).boxShadow !== 'none'")
     page.eval("document.querySelector('.timeline-mark[data-start=\"498\"]').click()")
     page.wait_for("log.querySelector('.you').dataset.n === '498'", timeout=4)
+    assert page.eval("[...log.querySelectorAll('.timeline-landing')].map(n => n.dataset.n)") == ['498']
     assert page.eval("[...log.querySelectorAll('.you')].map(n=>+n.dataset.n)") == [498, 499]
     wheel(page, -2000)
     page.wait_for("log.querySelector('.you').dataset.n === '495'", timeout=4)
@@ -329,6 +338,7 @@ def test_older_result_cannot_replace_new_session_or_newer_jump(page, tmp_path):
     page.eval("blocked(); new Promise(r=>setTimeout(()=>r(true),200))")
     assert page.eval("log.querySelector('.you').dataset.n") == '6'
     page.eval("window.blocked=null; document.querySelector('.timeline-mark[data-start=\"1\"]').click()")
+    assert page.eval("!log.querySelector('.timeline-landing')")
     page.wait_for("!!window.blocked")
     draw(page, history(3))
     page.eval("blocked(); new Promise(r=>setTimeout(()=>r(true),200))")

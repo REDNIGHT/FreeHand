@@ -44,6 +44,19 @@ function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn
     preview.style.top = `${Math.max(bounds.top + 8, Math.min(mark.top - height / 2,
       bounds.bottom - height - 8))}px`;
   }
+  function highlight(node) {
+    const page = log.timelinePage;
+    const card = node.querySelector(":scope.has-attachments > .text") || node;
+    card.classList.add("timeline-landing");
+    // Don't keep the glide alive during the highlight: paging and reading must resume at arrival.
+    const clear = () => {
+      clearTimeout(timer);
+      card.classList.remove("timeline-landing");
+      page.clearLanding = null;
+    };
+    const timer = setTimeout(clear, 1200);
+    page.clearLanding = clear;
+  }
   async function jump(index) {
     const mine = ++navigation;
     hide();
@@ -54,8 +67,7 @@ function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn
     node.tabIndex = -1;
     node.focus({ preventScroll: true });
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (!reduced) node.animate([{ opacity: .5 }, { opacity: 1 }], { duration: 450 });
-    scrollToTurn(node, index, reduced);
+    scrollToTurn(node, index, reduced, () => highlight(node));
   }
   function show(button, start, end) {
     hide();

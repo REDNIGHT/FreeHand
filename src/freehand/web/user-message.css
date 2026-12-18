@@ -1,0 +1,37 @@
+/* The theme already sets color-scheme for both the system setting and explicit overrides. */
+#log > .you {
+  --question-ink: light-dark(#2d2146, #f2edff);
+  --question-accent: light-dark(#9374df, #a68adb);
+  --landing-bg: light-dark(#e2d9ff, #413657);
+  border-radius: 14px;
+}
+
+/* Attachments stay above their own full-width caption, never inside an extra bubble. */
+#log > .you:not(.has-attachments), #log > .you.has-attachments > .text {
+  --question-bg: light-dark(#f1edff, #292435);
+  background-color: var(--question-bg);
+  border-color: light-dark(#ddd3fa, #514564);
+  border-left: 3px solid var(--question-accent);
+  border-radius: 14px;
+  padding: 14px clamp(12px, 3vw, 18px);
+}
+#log > .you > .text {
+  display: block;
+  width: 100%;
+  color: var(--question-ink);
+  font-size: calc(var(--user-font-size, 14px) + 1.5px);
+  font-weight: 500;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Only paint changes: the scroll anchor and the hit targets below the message stay put. */
+#log > .you.timeline-landing, #log > .you.has-attachments > .text.timeline-landing {
+  background-color: var(--landing-bg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--question-accent) 38%, transparent);
+  animation: question-landing .85s ease-out .35s forwards;
+}
+@keyframes question-landing {
+  to { background-color: var(--question-bg, transparent); box-shadow: none; }
+}

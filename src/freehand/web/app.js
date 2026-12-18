@@ -2406,7 +2406,7 @@ function drawHistory(history, busy = false, page = {}) {
   view.asked = page.asked || null;
   view.clock = 0;
   setWorking(false);
-  log.timelinePage?.glide?.();
+  stopTimelineMotion();
   log.timelinePage?.dispose?.();
   log.timelinePage = { total: page.total };
   log.replaceChildren();
@@ -3912,7 +3912,7 @@ let sessionLoad = 0;
 let sessionReady = null;
 
 function stopListening() {
-  log.timelinePage?.glide?.();
+  stopTimelineMotion();
   log.timelinePage?.dispose?.();
   log.timelinePage = null;
   sessionLoad += 1;                                  // even two loads of the same session can finish out of order
@@ -6650,7 +6650,7 @@ for (const kind of ["mouseenter", "focus"]) {
 $("model").addEventListener("click", () => pickModelAndEffort());
 $("drawer-close").addEventListener("click", closeDrawer);
 $("latest").addEventListener("click", () => {
-  log.timelinePage?.glide?.();
+  stopTimelineMotion();
   log.timelinePage?.cancel?.();
   if (log.timelinePage?.range) { leaveHistoryWindow(); toBottom(); return; }
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) { toBottom(); return; }
@@ -6758,7 +6758,7 @@ async function jumpToTurn(n, chosen) {
 
 // Native smooth scrolling reports the same scroll events as a wheel. Drive the motion here so each
 // frame can commit its own baseline and any movement beyond it belongs to the reader.
-function scrollToTurn(node, index, reduced) {
+function scrollToTurn(node, index, reduced, onArrival) {
   const page = log.timelinePage;
   const destination = () => index === 0 ? 0
     : log.scrollTop + node.getBoundingClientRect().top - log.getBoundingClientRect().top - 16;
@@ -6786,6 +6786,7 @@ function scrollToTurn(node, index, reduced) {
     } else {
       stop();
       rememberReading({ element: node, top: node.getBoundingClientRect().top });
+      onArrival();
       page.observe?.();
     }
   };
@@ -6794,10 +6795,13 @@ function scrollToTurn(node, index, reduced) {
   move(began);
 }
 
+function stopTimelineMotion() {
+  log.timelinePage?.glide?.();
+  log.timelinePage?.clearLanding?.();
+}
 function interruptTimeline() {
-  const page = log.timelinePage;
-  if (page?.jump) page.cancel();
-  if (page?.glide) page.glide();
+  if (log.timelinePage?.jump) log.timelinePage.cancel();
+  stopTimelineMotion();
 }
 log.addEventListener("pointerdown", interruptTimeline, { passive: true });
 log.addEventListener("scroll", () => {
@@ -6815,7 +6819,7 @@ log.addEventListener("wheel", (event) => {
 }, { passive: true });
 initPanelResize();
 conversationTimeline(log, () => {
-  log.timelinePage?.glide?.();
+  stopTimelineMotion();
   log.timelinePage?.cancel?.();
   rememberReading(null);
   view.stuck = false;
