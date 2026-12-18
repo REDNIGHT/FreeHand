@@ -55,6 +55,8 @@
 | F016 | `builtin_skills.py`、`skills/`、`worktree_task.py`、`session.py` | 家目录 `config.json`、`worktree-tasks/`；覆盖、验收与快进 |
 | F017 | `tree_delete.py`、`git_worktrees.py`、`checkout_guard.py` | 家目录 `git-worktrees/`、`hg-shares/`；复核身份与占用 |
 
+F011 Git 不支持 `worktree list -z` 时提示实际版本、路径和处理办法，不降级校验。见 `test_web_branch_picker.py`。
+
 F013 每个对话最多绑定一个计划，复用该对话的模型和工作目录，不自动创建新对话或新工作树。
 脚本位置、权限和唤醒条件见 [定时任务说明](scheduler.zh-CN.md)。
 

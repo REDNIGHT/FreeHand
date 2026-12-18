@@ -85,11 +85,22 @@ def run(cwd: Path, args: list[str], timeout: int = 20, *, literal: bool = True) 
         raise WorkbenchError("The operation timed out. Check the terminal before trying it again.", 409) from None
     except OSError:
         raise WorkbenchError(f"Could not start {args[0]}. Is it installed?", 409) from None
+    # Git reports unsupported options as usage errors (129), even when stderr is localized.
+    if result.returncode == 129 and args == [*GIT, *WORKTREE_LIST]:
+        executable = shutil.which(args[0]) or args[0]
+        try:
+            version = run(cwd, [executable, "--version"], timeout=2).strip().removeprefix("git version ")
+        except WorkbenchError:
+            version = ""
+        installed = f"Git {version}" if version else "Git"
+        raise WorkbenchError(f"{installed} ({executable}) does not support git worktree list -z. "
+                             "Upgrade Git or check Freehand's PATH, then restart Freehand.", 409) from None
     require(result.returncode == 0, (result.stderr or result.stdout or "The operation failed.")[-4000:], 409)
     return result.stdout[:1_000_000]
 
 
 GIT = [*session.GIT, "-c", "credential.interactive=false"]
+WORKTREE_LIST = ("worktree", "list", "--porcelain", "-z")
 # What reading a repository never needs, and what its own config could otherwise make a read start: hooks (a status
 # that refreshes the index runs post-index-change), a signature check (log.showSignature runs gpg.program), an
 # external diff. A refresh only reads, so it takes no optional lock and writes no index either.
@@ -134,7 +145,7 @@ def read_git(cwd: Path, *args: str, timeout: int = 20, names: list[str] | None =
 
 def registered_worktrees(cwd: Path) -> list[dict[str, str]]:
     # NUL framing preserves spaces, quotes and Unicode; truncated output must not grant access.
-    listing = git(cwd, "worktree", "list", "--porcelain", "-z", timeout=2)
+    listing = git(cwd, *WORKTREE_LIST, timeout=2)
     if not listing.endswith("\0\0"):
         return []
     rows = []
