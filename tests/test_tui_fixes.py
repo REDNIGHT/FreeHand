@@ -777,7 +777,7 @@ def test_commands_of_your_own_are_in_the_menu_and_send_their_text(tmp_path):
     try:
         menu = drv.app.menu_commands()
         assert list(menu)[:len(ui.COMMANDS)] == list(ui.COMMANDS)           # Freehand's own first
-        assert menu["/explain"] == "explain a file" and "/review" in menu and "/init" in menu
+        assert menu["/explain"] == "explain a file" and {"/review", "/init", "/worktree-task"} <= set(menu)
         drv.turn("/explain main.py")
         assert "Explain main.py to me simply." in json.dumps(srv.requests[0]["input"])
         assert "› /explain main.py" in drv.out

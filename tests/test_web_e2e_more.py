@@ -534,6 +534,7 @@ def test_slash_commands_that_are_messages_are_offered_and_sent_as_their_text(tmp
     httpd, hub = serve(tmp_path, srv.url, page)
     try:
         page.wait_for("view.commands.some(c => c.name === 'hello')")
+        assert page.eval("view.commands.some(c => c.name === 'worktree-task' && c.kind === 'builtin')")
         _type(page, "/hell")
         page.wait_for("[...document.querySelectorAll('#popup .k')].some(k => k.textContent === '/hello')")
         assert page.eval("$('popup').getAttribute('role')") == "listbox"
@@ -543,7 +544,8 @@ def test_slash_commands_that_are_messages_are_offered_and_sent_as_their_text(tmp
         _press(page, "Enter", 13)
         page.wait_for("document.body.innerText.includes('hello sent')")
         page.eval("help()")                                   # the list of keys names it too
-        assert "/hello" in page.eval("document.getElementById('dialog').textContent")
+        listed = page.eval("document.getElementById('dialog').textContent")
+        assert "/hello" in listed and "/worktree-task" in listed
     finally:
         stop(httpd, srv)
     assert "Say hello to the world." in json.dumps(srv.requests[0]["input"])

@@ -93,6 +93,7 @@ sharing.
 | `/theme auto` | follow terminal appearance where supported; run again to recheck the background |
 | `/resume` keys | Ctrl-A every folder's sessions, Ctrl-R rename, Ctrl-D delete (to `~/.freehand/trash`) |
 | `/init`, `/review` | ask the model to write an AGENTS.md for this repository, or to review the uncommitted changes |
+| `/worktree-task` | hand off an agreed plan to a separate Git worktree or Mercurial Share (desktop service required) |
 | `/context` | open the model's editable transcript in `$EDITOR` |
 | `/skills` | the skills this folder's sessions are told about |
 | `/diff` | what the files changed since your last message (`/diff all`: the whole session; `/diff PATH` for one) |
@@ -155,7 +156,30 @@ it was. `/NAME` (a skill's name) asks the model to use that skill.
 A Markdown file in `~/.freehand/commands/` (and, in a folder you trust, in `.freehand/commands/` of the repository)
 is a command named after it, in the terminal and the browser: `/fix-issue 42` sends the text of `fix-issue.md`,
 with `42` put in at `$ARGUMENTS` (or after the text). A `description:` between `---` lines at the top is shown in
-the `/` menu. It sends a message as you would type it; Freehand's own commands keep their names.
+the `/` menu. Interactive actions such as `/model` keep their names. For message commands, trusted project files
+win over personal files, which win over skills, which win over the packaged defaults in `src/freehand/commands/`.
+
+### Hand off a task
+
+Use `/worktree-task` after discussing a plan. Add any last instructions after the command. It asks the model to
+prepare a self-contained message and use the current Freehand CLI. The new conversation is a child in the same
+project, with its own checkout and no copied chat history. This is an explicit command, not an auto-discovered skill.
+A personal `commands/worktree-task.md` still takes precedence; move it out of that directory to use the default.
+
+You can also send one message directly. Start in a trusted main checkout with this instance's desktop app or
+background service running. Without `FREEHAND_SESSION`, the new conversation is top-level.
+
+```bash
+freehand worktree-task start history-autoload <<'MESSAGE'
+Implement history autoloading, preserve scroll position, test it and commit locally. Do not merge or push.
+MESSAGE
+```
+
+The task name is used for the conversation, branch or independent bookmark, and folder when available. Use `--title`
+to override the title or `--base REV` to pick a starting revision. The default is the current commit; uncommitted
+files stay in the original checkout. There is no automatic merge, push or cleanup. `freehand worktree-task status ID`
+reads the delivery receipt and conversation state. `started` confirms delivery, not completion. If the result is
+uncertain, check that conversation rather than sending again: the same project and name cannot be dispatched twice.
 
 ## MCP servers
 
@@ -308,7 +332,7 @@ not start (no credentials, no task) and 130 when interrupted.
 - Nobody is asked whether to trust the folder, so a folder you have not trusted runs without its `AGENTS.md` and
   project skills, and stderr says so when it has them.
 - A task or message that is a slash command of the kind that is a message (your own, a trusted project's, a
-  skill, `/init`, `/review`) is sent as the text it stands for, as in the terminal. Freehand's own commands
+  skill, `/init`, `/review`, `/worktree-task`) expands just as in the terminal. Interactive commands
   (`/model`, `/undo`, ...) are interactive only.
 
 With `--json`, stdout carries one JSON object per line instead:

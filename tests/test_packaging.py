@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 import freehand
-from freehand import acp_mcp, cli, mcp, session
+from freehand import acp_mcp, cli, mcp, session, usercommands
 from freehand.runtime import agent
 from test_mcp import STDIO_SERVER
 
@@ -121,6 +121,16 @@ def test_the_bundled_cli_tells_the_model_a_command_that_reaches_its_mcp_servers(
     done = subprocess.run(command + """ call fake echo '{"text": "hi"}' --timeout 10""", shell=True, cwd=tmp_path,
                           capture_output=True, text=True, timeout=60)
     assert done.returncode == 0 and done.stdout.startswith("hi | "), done.stderr
+
+
+def test_packaged_handoff_uses_the_bundled_cli(frozen_cli, tmp_path):
+    import subprocess
+    body = usercommands.expand(tmp_path, "/worktree-task")
+    prefix = session.own_command() + " worktree-task"
+    assert prefix + " start" in body and prefix + " status" in body
+    done = subprocess.run([*shlex.split(prefix), "start", "--help"], cwd=tmp_path,
+                          capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0 and "--base" in done.stdout, done.stderr
 
 
 def test_update_uses_the_installer(tmp_path):
