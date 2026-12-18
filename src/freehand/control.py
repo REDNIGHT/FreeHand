@@ -20,10 +20,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from freehand import attachments, conversation_tree, export, hooks, inputs, session, ui
+from freehand import attachments, checkout_lock, conversation_tree, export, hooks, inputs, session, ui
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
-from freehand.extensions import reopen_checkout, rewind
+from freehand.extensions import checkout_policy, reopen_checkout, rewind
 from freehand.extensions.context import interactive_context
 from freehand.extensions.worktree import WebAgent
 from freehand.runtime import imagefiles
@@ -474,6 +474,7 @@ class Controller:
         if not text and not images:
             raise ControlError("The message is empty.")
         text = text or "(see the image)"
+        checkout_lock.check(self.cwd, self.dir)
         with self.lock:
             if self.busy:
                 parts = [image_part(data) for _, data in images or []]
@@ -816,6 +817,7 @@ class Controller:
         return state
 
     def _move_workdir(self, source: Path, target: Path, branch: str, snaps: Snapshots | None = None) -> None:
+        checkout_lock.can_leave(self.dir)
         metadata, config = self.dir / "session.json", self.dir / "config.json"
         info = json.loads(metadata.read_text(encoding="utf-8"))
         cfg = json.loads(config.read_text(encoding="utf-8"))
@@ -834,6 +836,7 @@ class Controller:
         self.snaps.bind_workdir()
         from freehand import checkout_guard
         with checkout_guard.binding(target):
+            checkout_lock.check(target)
             session._atomic_write_json(config, {**cfg, "workdir": str(target)})
             try:
                 session._atomic_write_json(metadata, info)
@@ -870,8 +873,10 @@ class Controller:
 
         try:
             self.emit({"type": "shell_start", "command": command})
-            rc, output = inputs.run_shell(command, self.cwd, int(self.agent.cfg.get("tool_output_max_chars") or 40000),
-                                          started=started)
+            with checkout_policy.command_scope(command, self.cwd, self.dir):
+                limit = int(self.agent.cfg.get("tool_output_max_chars") or 40000)
+                rc, output = inputs.run_shell(command, self.cwd, limit, started=started)
+            checkout_lock.check(self.cwd, self.dir)
         finally:
             with self.lock:
                 self.shell_proc = self.shell_cancel = None

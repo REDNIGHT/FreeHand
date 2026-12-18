@@ -57,6 +57,25 @@
 Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统一目录而重复实现。新增应用功能不应让
 `runtime/` 反向导入 `extensions/`。不要在全局替换官方类、修改提示词或改变默认工具定义。
 
+## F020 工作位置锁
+
+- `checkout_lock.py` 在会话目录单独保存 `checkout-lock.json`，不写配置、Agent 元数据或上下文。
+  `FREEHAND_HOME/checkout-defaults.json` 仅保存新对话偏好。工作树根目录、私有管理目录和共享存储均核对
+  设备与 inode（可用时附创建时间）。只比较分支、Hg 活动书签而不比较提交；路径只能触发拒绝，不能授权。
+  活动锁只取 `sessions/`，含空会话和归档。随目录成功移入废纸篓才释放；恢复前换版本并复核，失效记录
+  标记待确认，阻止原会话写入，不能用旧目标占用替换后的目录。手动解锁也保留版本，避免旧窗口覆盖新操作。
+- UI 修改按工作台 → 目录 → 控制器 → 跨进程会话锁顺序，沿用 F011、F017 目录发布和 Hg 登记保护。
+  `checkout-guards/` 下按共享存储身份进行非阻塞互斥，覆盖上锁、切换、移除与可识别的直接命令，
+  冲突拒绝重试；不在普通编辑和测试期间持有。清理仍须通过原占用、身份、确认、干净状态和未合入检查。
+- `extensions/checkout_policy.py` 通过局部 `CheckoutAgent` 适配 WebAgent、终端和无头执行。
+  保留用户前后钩子；可识别的 Git/Hg 直接切换先拒绝，同一批后续命令不执行。工作树 CLI 仍经过控制器，
+  不增加解锁命令或审批。仅防误操作，不是安全沙箱：动态展开、别名、任意脚本、同用户文件访问、交互终端
+  或外部进程不受系统级隔离。执行前后复核只报告偏离并停止，不自动修复工作区。
+- `GET /api/checkout-lock?session=…` 读真实目标与版本；同源 UI `POST` 提交 `session/action/version`，
+  动作为 `lock`、`unlock` 或 `relock`。不带会话时读写布尔 `auto`。`web/checkout-lock.js` 只在手动改变锁后
+  发无正文 `freehand-checkout-invalidated`，收到 `freehand-checkout-refreshed` 仅只读复核，不反向触发。
+  独立监听会话、焦点和窗口同步；升级时复查多窗口、仓库替换和中英文键盘操作。
+
 ## 内核例外：Responses 工具记录完整性（F001、F014）
 
 按已合入的官方提交 `f0e2395` 核对，内核差异限于 `runtime/agent.py`、`runtime/providers.py` 和

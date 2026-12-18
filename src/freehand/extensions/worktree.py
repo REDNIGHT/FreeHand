@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from freehand import session, vcs
-from freehand.runtime.agent import Agent
+from freehand.extensions.checkout_policy import CheckoutAgent
 from freehand.worktree_cli import SOCKET_ENV
 
 
@@ -35,10 +35,9 @@ def _compound(command: str) -> bool:
             or any(token and not token.strip(lexer.punctuation_chars) for token in lexer))
 
 
-class WebAgent(Agent):
+class WebAgent(CheckoutAgent):
     """Leave ordinary Bash calls and the standalone runtime alone. Only the controller owns the checkout."""
     worktree_command: Callable[[dict], dict] | None = None
-    failed_batch: int | None = None
 
     @contextlib.contextmanager
     def checkout_scope(self, controller, enabled: bool, move: Callable) -> Iterator[None]:
@@ -107,7 +106,7 @@ class WebAgent(Agent):
             worker = threading.Thread(target=serve, name='freehand-worktree')
             worker.start()
             try:
-                result = super().tool_bash(invocation, k)
+                result = self._checked_bash(invocation, k)
             finally:
                 finished.set()
                 worker.join()

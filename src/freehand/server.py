@@ -37,7 +37,7 @@ from typing import Any
 
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
                       vcs, workbench)
-from freehand import conversation_tree, tree_delete
+from freehand import checkout_lock, conversation_tree, tree_delete
 from freehand.control import IMAGES_MAX, ControlError, Controller
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
                                          turn_previews)
@@ -688,8 +688,10 @@ class Hub:
     def remove(self, sid: str) -> None:
         """Take a session out of the list. Its directory is moved to trash/ under Freehand's home, not deleted."""
         c = self.controller(sid)
-        self.check_removal(c)
-        self.trash(c)
+        with self.workbench.lock, c.folder_lock, c.lock:
+            self.check_removal(c)
+            with c.session_lock():
+                self.trash(c)
 
     def check_removal(self, c: Controller) -> None:
         c.idle()
@@ -941,6 +943,8 @@ class Handler(BaseHTTPRequestHandler):
         elif parts == ["api", "workbench", "bootstrap.js"]:
             values = json.dumps(workbench.workbench_state.read(), ensure_ascii=True).replace("<", "\\u003c")
             self.reply(200, ("window.freehandSavedState=" + values + ";").encode(), "text/javascript; charset=utf-8")
+        elif parts == ["api", "checkout-lock"]:
+            self.json(checkout_lock.api(hub, query))
         elif len(parts) == 3 and parts[:2] == ["api", "workbench"]:
             self.json(hub.workbench.get(parts[2], query))
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "pdf":
@@ -1179,6 +1183,8 @@ class Handler(BaseHTTPRequestHandler):
                 ("undo", "revert-files", "put-back", "rewind", "branch", "config", "title", "flag")):
             c = self.hub.controller(parts[2])
             with c.folder_lock:
+                if parts[3] in ("undo", "revert-files", "put-back", "rewind"):
+                    checkout_lock.check(c.cwd, c.dir)
                 if "expected_cwd" in data and data["expected_cwd"] != str(c.cwd):
                     raise ApiError(409, "The working folder changed. Review the files again before restoring.")
                 return self._post(parts, data)
@@ -1191,6 +1197,11 @@ class Handler(BaseHTTPRequestHandler):
                 return hub.scheduler.api(parts[2], data)
             except ValueError as exc:
                 raise ApiError(409, str(exc)) from None
+        if parts == ["api", "checkout-lock"]:
+            if (self.headers.get("Origin") not in self.own_origin()
+                    or self.headers.get("Sec-Fetch-Site") != "same-origin"):
+                raise ApiError(403, "Change checkout locks in the Freehand UI.")
+            return checkout_lock.api(hub, data, write=True)
         if parts == ["api", "model-icons"]:          # the brand icons of model names, asked for in one batch
             asked = data.get("models") if isinstance(data.get("models"), list) else []
             names = [str(n)[:200] for n in asked[:1000] if n]

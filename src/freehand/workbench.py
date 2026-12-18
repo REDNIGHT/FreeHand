@@ -446,11 +446,15 @@ class Workbench:
         self.idle_folder(target, terminals=True, exclude=exclude)
         require(not any(s["id"] != exclude and Path(s.get("cwd") or "/").resolve() == target for s in all_records()),
                 "Move active conversations to Trash before removing their worktree.", 409)
-        if verify:
-            verify()
-        return git(root, "worktree", "remove", "--", str(target))
+        from freehand import checkout_lock
+        with checkout_lock.changing(target):
+            checkout_lock.removable(target)
+            if verify:
+                verify()
+            return git(root, "worktree", "remove", "--", str(target))
 
     def get(self, action: str, data: dict) -> dict:
+        from freehand import checkout_lock
         if action == "connections":
             from freehand import connections
             return connections.overview()
@@ -589,10 +593,14 @@ class Workbench:
             from freehand import hgflow, hgshares
             if action == "git":
                 status = hgflow.status(root)
-                return {**status, "cwd": str(cwd), **hgshares.locations(root, status)}
+                locations = hgshares.locations(root, status)
+                users = checkout_lock.occupancy([w["path"] for w in locations["worktrees"]])
+                return {**status, "cwd": str(cwd), **locations, "occupancy": users}
             return hgflow.diff(root, data, action == "git-commit")
         if action == "git":
-            return {**git_status(cwd), "cwd": str(cwd)}
+            status = git_status(cwd)
+            users = checkout_lock.occupancy([w["worktree"] for w in status["worktrees"]])
+            return {**status, "cwd": str(cwd), "occupancy": users}
         if action == "git-commit":
             revision = data.get("commit", "")
             require(isinstance(revision, str) and re.fullmatch(r"[a-fA-F0-9]{4,64}", revision), "Invalid commit ID.")
@@ -670,8 +678,13 @@ class Workbench:
         require(mode in ("switch", "create") and isinstance(target, str) and target.strip()
                 and isinstance(base, str) and not (mode == "switch" and base),
                 "Specify an existing worktree or a new branch/bookmark name and optional base.")
+        from freehand import checkout_lock
         with self.lock, c.folder_lock:
             cwd = c.cwd.resolve()
+            if mode == "switch" or args.get("switch") is True:
+                checkout_lock.can_leave(c.dir)
+            else:
+                checkout_lock.check(cwd, c.dir)
             require(str(cwd) == c.agent.cfg.get("workdir") and not c.stopping and not c.elsewhere
                     and c.shell_proc is None and not c.waiting and not c.deferred,
                     "Wait for queued messages or shell commands before switching worktrees.", 409)
@@ -710,6 +723,8 @@ class Workbench:
         return owned
 
     def _switch(self, c, cwd: Path, data: dict, move, *, model: bool = False) -> dict:
+        from freehand import checkout_lock
+        checkout_lock.can_leave(c.dir)
         owned = self._check_switch(c)
         if root := vcs.hg_root(cwd):
             from freehand import hgshares
@@ -732,6 +747,11 @@ class Workbench:
         if action in ("state", "endpoint-key", "advanced", "connection", "connection-models", "limits-install"):
             return self._post(action, data)
         with self.lock:
+            if action == "git":
+                from freehand import checkout_lock
+                c, cwd = self.context(data)
+                with checkout_lock.operation(cwd, c.dir, data):
+                    return self._post(action, data)
             return self._post(action, data)
 
     def _post(self, action: str, data: dict) -> dict:
@@ -753,7 +773,9 @@ class Workbench:
             target = session.sessions_dir() / name
             require(not target.exists(), "A session already has this name; nothing was overwritten.", 409)
             cfg = read_json(source / "config.json")
-            with checkout_guard.binding(Path(cfg.get("workdir") or source), restore=True):
+            from freehand import checkout_lock
+            cwd = Path(cfg.get("workdir") or source)
+            with checkout_guard.binding(cwd, restore=True), checkout_lock.restoring(source, cwd):
                 shutil.move(str(source), str(target))
             return {"id": name}
         if action == "cleanup":

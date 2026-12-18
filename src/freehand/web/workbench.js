@@ -500,6 +500,7 @@
     const tabs = el("div", "wb-tabs hg-tabs"), content = el("div", "git-content");
     const revision = (w) => `${w.rev}:${w.node.slice(0, 12)}`;
     const op = async (action, extra = {}) => {
+      if (window.freehandCheckoutLock?.blocked(action, extra)) return;
       const result = await post("git", { action, expected_cwd: data.cwd, ...extra }, sid);
       if (sid !== view.session) return;
       if (action === "branch-create" || action === "bookmark-create") toast(tr("Switched to ", "已切换到 ") + extra.name);
@@ -765,9 +766,10 @@
           w.new_branch ? tr("Pending first commit", "待首次提交") : w.merging ? tr("Merging", "合并中")
           : tr(`${w.changes} changes`, `${w.changes} 个改动`)]).join(" · ");
         const controls = [], shortcuts = [];
+        let move;
         if (!w.error) {
           if (!w.unregistered || w.selectable || w.needsTrust) {
-            const move = button(current ? tr("Current", "当前") : tr("Switch", "切换"),
+            move = button(current ? tr("Current", "当前") : tr("Switch", "切换"),
               () => window.freehandPanels.switchWorktree(w, data.cwd));
             move.disabled = current;
             controls.push(move);
@@ -793,7 +795,7 @@
           const remove = button(tr("Remove", "移除"), async () => {
             const check = el("input");
             check.type = "checkbox";
-            check.disabled = !w.managed || !!w.error;
+            check.disabled = item.protected || !w.managed || !!w.error;
             const option = el("label", "wb-row");
             option.append(check, tr("Delete worktree", "删除工作树"));
             const note = !w.managed ? tr("Keep all files on disk. External Shares cannot be deleted.",
@@ -814,6 +816,7 @@
         const title = state || tr("Branch unavailable", "分支不可用");
         const item = card(title, path, ...controls, ...shortcuts);
         item.classList.add("hg-worktree");
+        window.freehandCheckoutLock?.decorate(item, path, data.occupancy, move);
         item.querySelector(".what").title = `${kind} · ${title}\n${path}`;
         content.append(item);
       }
@@ -960,12 +963,14 @@
     async git(body, sid, { worktrees = false, hgView = "Changes" } = {}) {
       // The turn can finish while the initial checkout status is still loading, before tabs exist.
       body.dataset.initialTab = worktrees ? "Worktrees" : hgView;
+      window.freehandCheckoutLock?.refresh();
       const data = await request("git", {}, sid);
       if (!active(body)) return;
       if (data.vcs === "hg") return hgPanel(body, sid, data, worktrees ? "Worktrees" : hgView);
       const content = el("div", "git-content"), tabs = el("div", "wb-tabs");
       const refresh = () => open("git", { worktrees: !!tabs.querySelector(".on[data-name=Worktrees]") });
       const op = async (action, extra = {}) => {
+        if (window.freehandCheckoutLock?.blocked(action, extra)) return;
         const result = await post("git", { action, expected_cwd: data.cwd, ...extra }, sid);
         if (result.output) toast(result.output.slice(-300));
         if (result.path) {
@@ -1133,7 +1138,7 @@
             const remove = button(tr("Remove", "移除"), async () => {
               const check = el("input");
               check.type = "checkbox";
-              check.disabled = path === main || "bare" in w || "prunable" in w;
+              check.disabled = entry.protected || path === main || "bare" in w || "prunable" in w;
               const option = el("label", "wb-row");
               option.append(check, tr("Delete worktree", "删除工作树"));
               const note = check.disabled ? tr("Only the list entry can be removed. All files are kept.",
@@ -1156,6 +1161,7 @@
             const entry = card(branch || tr("Detached HEAD", "游离 HEAD"), path, change,
               button("Open project", () => addProject(path)), remove);
             entry.classList.add("git-worktree");
+            window.freehandCheckoutLock?.decorate(entry, path, data.occupancy, change);
             entry.querySelector(".what").title = [branch, path].filter(Boolean).join("\n");
             content.append(entry);
           }
@@ -2958,6 +2964,7 @@
         el("h3", "", tr("Language", "语言")),
         card(tr("Language", "语言"), tr("Of Freehand's own words; the model answers in yours", "界面语言；模型会用你的语言回答"),
           language));
+      await window.freehandCheckoutLock?.settings(body);
     },
     async shortcuts(body) {
       body.replaceChildren();
