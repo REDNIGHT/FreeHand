@@ -3033,17 +3033,20 @@ function drawSendButton() {
     send.classList.toggle("stop", stop);
     send.replaceChildren(icon(stop ? "stop" : "send"));
   }
-  send.title = stop ? (stopping ? "Stopping…" : "Stop (Esc)")
-    : busy ? "Steer (Enter)"
-      : view.state && view.state.elsewhere ? "The model works on this session elsewhere; send once it is done"
-        : "Send (Enter)";
+  if (stop) send.title = stopping ? "Stopping…" : "Stop (Esc)";
+  else if (busy) send.title = view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
+    : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`;
+  else if (view.state?.elsewhere) send.title = "The model works on this session elsewhere; send once it is done";
+  else send.title = `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
   send.setAttribute("aria-label", stop ? (stopping ? "Stopping…" : "Stop") : "Send");
 }
 function drawStopping() {
   // State refreshes must use the same label path as tool events, not overwrite a model-provided description.
   tick();
   drawSendButton();
-  hint();
+  const state = view.state;
+  $("hint").textContent = state?.busy && state.stopping ? "Stopping…"
+    : state?.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes" : "";
 }
 function setStopping(on) {
   if (!view.state) return;
@@ -3073,8 +3076,7 @@ function setState(state, opening) {
   drawModel();
   $("more").disabled = !state;
   if (state) $("new").removeAttribute("aria-current"); else $("new").setAttribute("aria-current", "page");
-  if (!state) { setChanges(null); hint(); return; }
-  hint();
+  if (!state) setChanges(null);
 }
 
 // The tab's title: the session's, after a mark while a session works (● ) or one finished unseen (✓ ).
@@ -3260,17 +3262,6 @@ function drawModel() {
   // whose plan or key the open conversation uses (or a new one would), beside Settings where it is changed
   drawService(from.service || "");
   chip.hidden = !from.model;
-}
-
-function hint() {
-  const busy = view.state && view.state.busy;
-  const stopping = busy && view.state && view.state.stopping;
-  const left = stopping ? "Stopping…"
-    : busy ? (view.state && view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
-      : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`)
-    : view.state && view.state.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes"
-      : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
-  $("hint").replaceChildren(el("span", "", left));
 }
 
 // ---- the sidebar --------------------------------------------------------------------------------------------------

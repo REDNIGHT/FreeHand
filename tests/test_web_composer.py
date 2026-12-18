@@ -1,4 +1,4 @@
-"""Composer intent is explicit: steer now or wait for a separate turn, with the keys beside the input."""
+"""Composer intent is explicit: steer now or wait for a separate turn, with shortcuts on the send button."""
 from __future__ import annotations
 
 import json
@@ -56,14 +56,28 @@ def test_shift_enter_in_the_middle_of_a_long_list_keeps_the_edit_in_view(page):
     assert abs(page.eval("input.scrollTop") - top) <= 1
 
 
-def test_busy_composer_explains_both_intents_and_the_transport_fallback(page):
-    page.eval("setState({busy:true,steer:true,project:null}); hint()")
-    assert "Enter steers" in page.eval("$('hint').textContent")
-    assert "Enter queues" in page.eval("$('hint').textContent")
-    page.eval("setState({busy:true,steer:false,project:null}); hint()")
-    assert "next step" in page.eval("$('hint').textContent")
-    assert "Enter queues" in page.eval("$('hint').textContent")
+def test_send_tooltip_tracks_shortcuts_without_reserving_a_hint_row(page):
+    mod = page.eval("MOD")
+    assert page.eval("$('send').title") == f"Enter sends · {mod}Enter queues · Shift+Enter new line"
+    assert page.eval("$('send').getAttribute('aria-label')") == "Send"
+    assert page.eval("$('hint').offsetHeight") == 0
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("$('send').title === `Enter 发送 · ${MOD}Enter 排队 · Shift+Enter 换行`")
+    page.eval("freehandLanguage('en')")
+    page.wait_for("$('send').title.startsWith('Enter sends')")
+
+    page.eval("setState({busy:true,steer:true,project:null})")
+    assert page.eval("$('send').title") == "Stop (Esc)"
+    page.eval("input.focus()")
+    page.call("Input.insertText", {"text": "one more thing"})
+    assert page.eval("$('send').title") == f"Enter steers · {mod}Enter queues · Esc stops"
+    page.eval("setState({busy:true,steer:false,project:null})")
+    assert page.eval("$('send').title") == f"Enter sends for the next step · {mod}Enter queues · Esc stops"
+    assert page.eval("$('hint').offsetHeight") == 0
+    page.eval("input.value = ''; setStopping(true)")
+    assert page.eval("$('send').title === 'Stopping…' && $('hint').textContent === 'Stopping…'")
     page.eval("setState(null)")
+    assert page.eval("$('hint').offsetHeight") == 0
 
 
 def test_new_conversation_uses_readme_lettering_and_a_large_logo_in_default_dark(page):
