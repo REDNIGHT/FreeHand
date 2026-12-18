@@ -275,6 +275,9 @@
   };
   // strings with a number or a name in them
   const patterns = [
+    [new RegExp("^(Git .+) does not support git worktree list -z\\. "
+      + "Upgrade Git or check Freehand's PATH, then restart Freehand\\.$"),
+    "$1 不支持 git worktree list -z。请升级 Git 或检查 Freehand 的 PATH 设置，然后重启 Freehand。"],
     [new RegExp("^(?:The files could not be restored: )?Cannot restore files: nested Git repository at "
       + "([\\s\\S]+)\\. The checkpoint does not contain its files or history\\. "
       + "No files were changed; checkpoints were kept\\. "

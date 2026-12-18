@@ -215,3 +215,39 @@ def test_switch_existing_worktree_keeps_conversation_and_draft(client, chrome_pa
     assert "new-folder-only" not in page.eval("document.querySelector('.file-tree').textContent")
     assert page.eval("input.value") == "A draft"
     assert not page.exceptions
+
+
+def test_switch_explains_unsupported_git_without_changing_folder(client, chrome_page, tmp_path, monkeypatch):
+    import os
+    import shlex
+    import shutil
+    cwd, page = client.hub.cwd, chrome_page
+    repo(cwd)
+    wb.git(cwd, 'worktree', 'add', '-b', 'login', str(tmp_path / 'linked'))
+    sid = wb.create(client)
+    start(page, client, sid)
+    page.eval("freehandLanguage('zh')")
+    # An older Git can list checkouts for the panel but rejects NUL framing when switching.
+    binary = tmp_path / 'old git' / 'git'
+    binary.parent.mkdir()
+    binary.write_text(f'''#!/bin/sh
+case "$*" in
+    --version) echo 'git version 2.24.3 (Apple Git-128)' ;;
+    *'worktree list --porcelain -z') echo "error: unknown switch 'z'" >&2; exit 129 ;;
+    *) exec {shlex.quote(shutil.which('git'))} "$@" ;;
+esac
+''')
+    binary.chmod(0o755)
+    monkeypatch.setenv('PATH', str(binary.parent) + os.pathsep + os.environ['PATH'])
+    page.eval("freehandWorkbench.open('git', {worktrees:true})")
+    # Translating the adjacent Open project button shifts the switch button under the pointer.
+    page.wait_for("document.querySelector('.git-worktree button:nth-of-type(2)')?.textContent === '打开项目'")
+    click(page, '.git-worktree button:first-of-type:not(:disabled)')
+    page.wait_for('dialog.open')
+    click(page, 'dialog[open] .ink')
+    page.wait_for("document.querySelector('#notice').textContent.includes('升级 Git')")
+    message = page.eval("document.querySelector('#notice').textContent")
+    assert '2.24.3 (Apple Git-128)' in message and str(binary) in message
+    assert 'PATH' in message and 'unknown switch' not in message
+    assert page.eval('view.state.cwd') == str(cwd) and client.hub.controller(sid).cwd == cwd
+    assert not page.exceptions

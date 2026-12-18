@@ -23,7 +23,7 @@ from typing import Any, Callable, Iterator
 from freehand import attachments, conversation_tree, export, hooks, inputs, session, ui
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
-from freehand.extensions import rewind
+from freehand.extensions import reopen_checkout, rewind
 from freehand.extensions.context import interactive_context
 from freehand.extensions.worktree import WebAgent
 from freehand.runtime import imagefiles
@@ -772,7 +772,7 @@ class Controller:
             try:
                 with self.session_lock():
                     if saved:
-                        self._resume_workdir(source, target)
+                        reopen_checkout.resume_workdir(self, source, target)
                     else:
                         self._move_workdir(source, target, branch)
             except (OSError, ValueError) as exc:
@@ -814,21 +814,6 @@ class Controller:
         state = self.state()
         self.emit({"type": "worktree", "state": state})
         return state
-
-    def _resume_workdir(self, source: Path, target: Path) -> None:
-        # Re-read the pair under the session lock. Never write stale configuration back on a page load.
-        info = session.info(self.dir)
-        cfg = json.loads((self.dir / "config.json").read_text(encoding="utf-8"))
-        if (not isinstance(cfg, dict) or info.get("cwd") != str(target) or cfg.get("workdir") != str(target)
-                or self.cwd.resolve() != source or self.snaps.workdir.resolve() != source
-                or self.agent.cfg.get("workdir") != str(source)):
-            raise ControlError("The saved working folder changed. Reopen the conversation.")
-        trusted = self.agent.cfg.get("project_instructions", True) is not False
-        if ((cfg.get("project_instructions", True) is not False) != trusted
-                or session.trust(target) not in (None, trusted)):
-            raise ControlError("Use a new conversation for working folders with different trust decisions.")
-        self.snaps.bind_workdir()
-        self._use_workdir(target, Snapshots(self.dir, target))
 
     def _move_workdir(self, source: Path, target: Path, branch: str, snaps: Snapshots | None = None) -> None:
         metadata, config = self.dir / "session.json", self.dir / "config.json"

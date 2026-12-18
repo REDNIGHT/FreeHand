@@ -12,7 +12,6 @@ import subprocess
 import sys
 import threading
 import time
-from functools import partial
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -86,11 +85,22 @@ def run(cwd: Path, args: list[str], timeout: int = 20, *, literal: bool = True) 
         raise WorkbenchError("The operation timed out. Check the terminal before trying it again.", 409) from None
     except OSError:
         raise WorkbenchError(f"Could not start {args[0]}. Is it installed?", 409) from None
+    # Git reports unsupported options as usage errors (129), even when stderr is localized.
+    if result.returncode == 129 and args == [*GIT, *WORKTREE_LIST]:
+        executable = shutil.which(args[0]) or args[0]
+        try:
+            version = run(cwd, [executable, "--version"], timeout=2).strip().removeprefix("git version ")
+        except WorkbenchError:
+            version = ""
+        installed = f"Git {version}" if version else "Git"
+        raise WorkbenchError(f"{installed} ({executable}) does not support git worktree list -z. "
+                             "Upgrade Git or check Freehand's PATH, then restart Freehand.", 409) from None
     require(result.returncode == 0, (result.stderr or result.stdout or "The operation failed.")[-4000:], 409)
     return result.stdout[:1_000_000]
 
 
 GIT = [*session.GIT, "-c", "credential.interactive=false"]
+WORKTREE_LIST = ("worktree", "list", "--porcelain", "-z")
 # What reading a repository never needs, and what its own config could otherwise make a read start: hooks (a status
 # that refreshes the index runs post-index-change), a signature check (log.showSignature runs gpg.program), an
 # external diff. A refresh only reads, so it takes no optional lock and writes no index either.
@@ -135,7 +145,7 @@ def read_git(cwd: Path, *args: str, timeout: int = 20, names: list[str] | None =
 
 def registered_worktrees(cwd: Path) -> list[dict[str, str]]:
     # NUL framing preserves spaces, quotes and Unicode; truncated output must not grant access.
-    listing = git(cwd, "worktree", "list", "--porcelain", "-z", timeout=2)
+    listing = git(cwd, *WORKTREE_LIST, timeout=2)
     if not listing.endswith("\0\0"):
         return []
     rows = []
@@ -700,29 +710,6 @@ class Workbench:
         require(not any(t.process.poll() is None for t in owned),
                 "Close this conversation’s terminals before switching worktrees.", 409)
         return owned
-
-    def refresh_checkout(self, c) -> None:
-        # Another Freehand process can move an idle session without appending anything to its journal.
-        saved = read_json(c.dir / "session.json").get("cwd")
-        if not isinstance(saved, str) or saved == str(c.cwd) or c.busy or c.elsewhere:
-            return
-        with self.lock:
-            if saved == str(c.cwd):
-                return
-            self._check_switch(c)
-            target = Path(saved)
-            require(target.is_absolute() and target.is_dir() and target == target.resolve(),
-                    "The saved working folder is missing or has changed.", 409)
-            source = c.cwd.resolve()
-            resume = partial(c.switch_worktree, saved=True)
-            if root := vcs.hg_root(source):
-                from freehand import hgshares
-                hgshares.switch(resume, source, root, {"path": saved})
-            else:
-                row = next((w for w in listed_worktrees(source) if w["worktree"] == saved), None)
-                require(row and "bare" not in row and "prunable" not in row and same_repository(source, target),
-                        "The saved working folder is not a worktree of this repository.", 409)
-                resume(source, target, "")
 
     def _switch(self, c, cwd: Path, data: dict, move, *, model: bool = False) -> dict:
         owned = self._check_switch(c)

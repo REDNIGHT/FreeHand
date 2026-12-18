@@ -3012,21 +3012,10 @@ function setStopping(on) {
   view.state = { ...view.state, stopping: Boolean(on && view.state.busy) };
   drawStopping();
 }
-function setState(state, previous = view.state) {
-  const moved = state && previous?.id === state.id && previous?.cwd && previous.cwd !== state.cwd;
+function setState(state, opening) {
+  const previous = view.state;
   view.state = state;
-  if (moved) {
-    // The same session stays open, including the draft and event stream, but folder-bound views are stale.
-    closeMenus();
-    const panel = view.drawer === "workbench" ? window.freehandWorkbench?.selected() : view.drawer;
-    const worktrees = panel === "git" && Boolean($("drawer-body").querySelector(".wb-tabs .on[data-name=Worktrees]"));
-    if (view.drawer) closeDrawer();
-    if (["git", "files", "changes"].includes(panel)) window.freehandPanels?.openPanel(panel, { worktrees });
-    setChanges(null);
-    refreshChanged();
-    loadCommands();
-    loadOverview().catch(() => {});
-  }
+  window.freehandCheckout?.sync(previous, state, opening);
   if (syncModels() && state) prefetchModels();
   syncWaiting(state);
   queueMicrotask(() => dispatchEvent(new Event("freehand-state")));   // workspace tools follow the current session
@@ -4053,6 +4042,7 @@ async function openSession(id, carry = false) {
   if (!data.asset_ticket) throw new Error("This page is from a server that does not issue session tickets; reload it.");
   view.assetTicket = String(data.asset_ticket);
   scheduleAssetTicket(id, data.asset_ticket_expires_in);
+  const opening = window.freehandCheckout?.beforeOpen();
   if (view.session !== id) {
     closeDrawer();
     if (carry) {
@@ -4072,11 +4062,9 @@ async function openSession(id, carry = false) {
   markSeen(id);
   keep("freehand.lastSession", id);
   if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
-  const previous = view.state;
   setState(null);
   drawHistory(data.history, atWork(data.state), data);
-  setState(data.state, previous);
-  if (previous?.id === id && previous.cwd === data.state.cwd) window.freehandPanels?.reopened();
+  setState(data.state, opening);
   window.freehandSuggestions?.resume();
   // Focus the loaded conversation now, not after the stream handshake: the person may navigate while it connects.
   // Keep the tree ready for arrow keys unless opening the conversation hid the sidebar.
