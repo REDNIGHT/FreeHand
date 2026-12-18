@@ -59,11 +59,34 @@ When changing `desktop/`, run `python3 ../.github/scripts/npm_audit.py`, `npm ru
   include them.
 - Do not push or tag unless asked.
 
-## Local customization rules
+## 本地定制开发规范
 
-- Keep local features in separate modules. Do not monkey-patch upstream classes. Ask before changing `runtime/`,
-  `prompt.md`, or model-facing behavior. Preserve the tool-call and result pairing checks.
-- Use isolated test data and mock services, never real sessions, credentials, or user projects.
-- Use a separate branch and worktree based on `local-dev`. Test before merging. Only build or install when asked.
+### 1. 保护官方 Agent 内核
 
-See `docs/extensions.zh-CN.md` for extension boundaries and upgrade checks.
+- 新增定制功能原则上不改 `src/freehand/runtime/`。未经明确授权，不改系统提示词、模型工具定义、Agent 主循环或模型请求协议。
+- 确需修改内核时，先说明原因、替代方案和影响范围，获得用户确认后再实施。禁止用全局 Monkey Patch 替换官方 Agent 方法。
+- 不得通过改变模型上下文、裁剪历史或改变推理行为来优化界面性能。
+- 保留现有 HTTP 400 工具配对与上下文完整性保护，除非已验证替代实现具有等价保护。
+
+### 2. 独立扩展优先
+
+- 业务功能独立成模块；Agent 适配放在 `src/freehand/extensions/`。由扩展适配内核，内核不得反向依赖应用扩展。
+- 前端优先独立 JS、CSS；HTTP 处理、桌面能力和回归测试分别放入对应的独立模块。
+- 尽量少改 `control.py`、`session.py`、`server.py`、`ui.py`、`web/app.js`、`web/app.css` 和 `desktop/main.js`。
+  这些公共文件优先只做必要的注册、调用和集成。
+
+### 3. 优先兼容官方版本
+
+- 复用官方能力和接口，减少额外依赖。官方提供相似功能时，先对比完整性，再决定是否替换本地实现。
+- 不得为方便合并而删除已有定制功能。同步官方版本后，按 [扩展架构与升级检查](docs/extensions.zh-CN.md) 核对内核差异和扩展兼容性。
+
+### 4. 维护定制功能登记表
+
+- 开发前查阅 [本地功能清单](docs/local-features.md)。新增、修改或移除定制功能时同步更新登记；架构变化时同步更新扩展文档。
+- 同步官方版本时，按登记表逐项检查受影响的功能并执行相关回归测试。
+
+### 开发流程
+
+- 从 `local-dev` 建独立分支和工作树，不干扰其他对话。新增功能须有测试，验证通过再合并。
+- 用隔离目录、临时仓库和模拟服务测试，不使用真实会话、凭据或用户项目。
+- 构建产物统一放在项目 `dist/`。未经授权不推送、不打包、不安装。

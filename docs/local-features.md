@@ -1,0 +1,71 @@
+# 本地定制功能清单
+
+本表登记 `local-dev` 已集成的功能，不把设计提案、外部用户 Skill 或仅存在于其他工作树的原型当作已交付功能。
+本次核对基线：官方 `f0e2395`，本地 `2ac3e38`。上游栏仅描述该官方基线，升级后须复查。
+开发规则见 [AGENTS.md](../AGENTS.md)，内核例外和升级流程见 [扩展文档](extensions.zh-CN.md)。
+
+## 功能与来源
+
+编号固定，分支用于追溯来源，不表示该分支当前状态。上游“部分”表示已有基础能力但不能直接替换本地实现。
+“应用层”表示无需为该功能改动 Agent 内核；“适配”表示依赖内核接口；“内核”对应已记录的例外。
+
+| 编号 | 本地功能 | 来源分支 | 内核关系 | 上游 |
+|---|---|---|---|---|
+| F001 | Responses 工具调用与结果双向配对、异常备份恢复 | `fix/tool-pair-integrity` | 内核 | 部分：缺失结果修复 |
+| F002 | 最近三轮分页、超长轮次分段 | `feature/session-performance` | 应用层 | 部分：完整历史 |
+| F003 | 增量日志位置索引 | `feature/session-performance` | 应用层 | 无等价实现 |
+| F004 | 两个会话的有界索引缓存 | `feature/session-performance` | 应用层 | 无等价实现 |
+| F005 | 工具输出按需分段读取、搜索预览 | `feature/session-performance` | 应用层 | 部分：输出展示 |
+| F006 | 本地静态 SVG 预览、源码、背景、复制与下载 | `feature/svg-preview` | 应用层 | 部分：图片查看器 |
+| F007 | 全量对话时间轴、分组、预览与指定轮次跳转 | `feature/conversation-timeline` | 应用层 | 部分：已加载消息时间轴 |
+| F008 | 上下滚动自动加载、阅读位置保持与重试 | `feature/history-autoload` | 应用层 | 无等价分页 |
+| F009 | Mercurial 仓库识别、状态、历史与版本操作 | `feature/mercurial` | 应用层 | 部分：Git 面板 |
+| F010 | Hg Share 登记、独立书签和工作目录管理 | `feature/mercurial` | 应用层 | 部分：Git 工作树 |
+| F011 | 已有会话切换 Git 工作树或 Hg Share、工作目录提示 | `feature/session-worktree-switch` | 适配 | 部分：新建 Git 工作树 |
+| F012 | 对话树、父子会话、排序和对话引用 | `feature/conversation-tree` | 适配 | 部分：会话分叉 |
+| F013 | 定时或按事件唤醒已绑定的会话 | `feature/scheduler` | 适配 | 无等价实现 |
+| F014 | 终端与桌面共用安全回退边界 | `refactor/extension-boundaries` | 适配 F001 | 部分：会话回退 |
+
+## 实现、数据与升级检查
+
+源码路径相对 `src/freehand/`。`家目录` 指当前实例的 `FREEHAND_HOME`，`会话目录` 是其中的 `sessions/<id>/`。
+索引、缓存和界面状态不是模型历史。维护时不要把用户数据、上下文正文或密钥写入登记表。
+
+| 编号 | 实现与官方接入点 | 数据位置及升级时必须检查的行为 |
+|---|---|---|
+| F001 | `runtime/toolpairs.py`、`runtime/providers.py`、`runtime/agent.py` | 会话 `transcript.json`、`.state/`；先备份再隔离，验证恢复 |
+| F002 | `extensions/history.py`、`server.py`、`export.py` | 读取会话 `log/journal.jsonl`；保持全局轮次编号和游标边界 |
+| F003 | `extensions/history.py`、`export.py` | 内存偏移表；检查追加、截短、替换、半行与回退 |
+| F004 | `extensions/history.py`、`control.py` | 进程内按最近使用淘汰；超预算仍可读取，不留缓存 |
+| F005 | `extensions/history.py`、`server.py`、`web/app.js` | 会话 `log/outputs/`；折叠不读全文，保留中文分段与缺失提示 |
+| F006 | `svg_preview.py`、`server.py`、`web/app.js`、`web/md.js` | 读取原文件；不执行活动内容，不改模型图片格式 |
+| F007 | `web/timeline.js`、`extensions/history.py`、`server.py` | 日志和页面状态；首轮可见、分组可达，跳转保留实时尾部 |
+| F008 | `web/app.js`、`web/app.css`、`web/timeline.js` | 页面边界与请求状态；切换后旧请求不得插入，图片加载不回跳 |
+| F009 | `vcs.py`、`hgflow.py`、`hgremote.py`、`workbench.py`、`snapshots.py` | 仓库及私有快照；回退不得写入 `.hg/` 元数据 |
+| F010 | `hgshares.py`、`server.py`、`web/workbench.js` | 家目录 `hg-shares/`、`worktrees/hg/`；核实目录归属与移除保护 |
+| F011 | `extensions/worktree.py`、`worktree_cli.py`、`control.py`、`session.py` | 会话配置与快照；核对信任、忙碌、切换失败和跨目录回退 |
+| F012 | `conversation_tree.py`、`extensions/context.py`、`web/conversation-tree.js` | `conversation-tree.json`；项目边界与顺序 |
+| F013 | `scheduler/`、`extensions/scheduled_turn.py`、`server.py`、`web/scheduler.js` | `scheduler.sqlite`；预算、暂停与策略恢复 |
+| F014 | `extensions/rewind.py`、`control.py`、`ui.py` | 会话 `messages.json` 与上下文；两端不切断工具配对 |
+
+F013 每个对话最多绑定一个计划，复用该对话的模型和工作目录，不自动创建新对话或新工作树。
+脚本位置、权限和唤醒条件见 [定时任务说明](scheduler.zh-CN.md)。
+
+## 回归测试索引
+
+测试路径相对 `tests/`。在项目根运行 `uv run pytest -q tests/文件名`，涉及浏览器时追加 `--require-browser`。
+跨模块升级另跑 `test_extension_boundaries.py`，特别检查独立运行时导入、请求计量和适配器清理。
+
+| 编号 | 相关测试文件 |
+|---|---|
+| F001、F014 | `test_runtime.py`、`test_providers.py`、`test_compaction.py`、`test_rewind_preview.py` |
+| F002–F005 | `test_history_pages.py`、`test_server.py`、`test_acp.py` |
+| F006 | `test_web_svg.py`、`test_web_images.py`、`test_web_streamed_images.py` |
+| F007、F008 | `test_web_timeline.py`、`test_history_pages.py`、`test_web_feel.py` |
+| F009 | `test_mercurial.py`、`test_hg_management.py`、`test_web_mercurial.py` |
+| F010 | `test_hgshares.py`、`test_web_mercurial.py`、`test_worktree_files.py` |
+| F011 | `test_workspace_context.py`、`test_web_model_worktree.py`、`test_gitflow.py` |
+| F012 | `test_conversation_tree.py`、`test_web_conversation_tree.py` |
+| F013 | `test_scheduler.py`、`test_workspace_context.py` |
+
+新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
