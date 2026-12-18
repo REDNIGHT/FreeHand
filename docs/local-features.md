@@ -28,7 +28,7 @@
 | F015 | 侧栏单行图标：新对话、搜索、活动、对话列表、对话树 | `feature/sidebar-icon-row` | 应用层 | 部分：纵向导航 |
 | F016 | 内置技能管理与独立工作树子对话任务 | `feature/builtin-worktree-task` | 应用层 | 部分：个人和项目技能 |
 | F017 | 对话树删除时可选清理独立工作树，列出占用对话 | `feature/tree-delete-worktree` | 应用层 | 无等价实现 |
-| F018 | 已发送的用户正文卡片、时间轴落点高亮 | `feature/user-message-emphasis` | 应用层 | 部分：消息底色、跳转前淡入 |
+| F018 | 已发送的用户正文卡片（左右亮边）、时间轴落点高亮 | `feature/user-message-emphasis` | 应用层 | 部分：消息底色、跳转前淡入 |
 
 ## 实现、数据与升级检查
 

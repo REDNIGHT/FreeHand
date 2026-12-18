@@ -27,14 +27,14 @@ def test_sent_body_contrast_follows_system_and_overrides_without_restyling_neigh
                  {'name': 'prefers-reduced-motion', 'value': 'reduce'}]
         page.call('Emulation.setEmulatedMedia', {'features': media})
         page.eval(f"applyTheme('{choice}')")
-        bg, ink, edge, stripe, paper = page.eval("""(() => {
+        bg, ink, edge, left, right, paper = page.eval("""(() => {
           const card = getComputedStyle(log.querySelector('.you'));
           const text = getComputedStyle(log.querySelector('.you > .text'));
-          return [card.backgroundColor, text.color, card.borderTopColor, card.borderLeftColor,
+          return [card.backgroundColor, text.color, card.borderTopColor, card.borderLeftColor, card.borderRightColor,
                   getComputedStyle(document.body).backgroundColor];
         })()""")
         assert bg == ('rgb(41, 36, 53)' if dark else 'rgb(241, 237, 255)')
-        assert bg != paper and stripe != edge != bg
+        assert bg != paper and left == right != edge != bg
         high, low = sorted((luminance(bg), luminance(ink)), reverse=True)
         assert (high + .05) / (low + .05) >= 7
         assert page.eval("""(() => {
@@ -71,6 +71,7 @@ def test_full_width_multiline_code_and_queued_caption_fit_the_reading_column(pag
               const body = card.matches('.text') ? card : card.querySelector('.text'), t = getComputedStyle(body);
               return Math.abs(r.left - column.left) < 1 && Math.abs(r.width - column.width) < 1
                 && s.borderRadius === '14px' && s.borderLeftWidth === '3px' && s.paddingTop === '14px'
+                && s.borderLeft === s.borderRight && s.borderRightStyle === 'solid'
                 && t.fontSize === '15.5px' && t.fontWeight === '500' && t.textAlign === 'left'
                 && t.whiteSpace === 'pre-wrap' && body.clientHeight > 600
                 && body.scrollHeight <= body.clientHeight && body.scrollWidth <= body.clientWidth;

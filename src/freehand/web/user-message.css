@@ -11,7 +11,7 @@
   --question-bg: light-dark(#f1edff, #292435);
   background-color: var(--question-bg);
   border-color: light-dark(#ddd3fa, #514564);
-  border-left: 3px solid var(--question-accent);
+  border-inline: 3px solid var(--question-accent);
   border-radius: 14px;
   padding: 14px clamp(12px, 3vw, 18px);
 }
