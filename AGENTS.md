@@ -58,3 +58,14 @@ When changing `desktop/`, run `python3 ../.github/scripts/npm_audit.py`, `npm ru
 - Commit only your own changes; leave unrelated or pre-existing changes untouched unless explicitly asked to
   include them.
 - Do not push or tag unless asked.
+
+## Local customization rules
+
+- Keep local features in separate modules. Do not monkey-patch upstream classes. Ask before changing `runtime/`,
+  `prompt.md`, or model-facing behavior. Preserve the tool-call and result pairing checks.
+- **Enable all local features by default.** Preserve them through refactors and upstream updates.
+- Default-on is not permission to schedule jobs, change files, switch worktrees, merge, or publish.
+- Use isolated test data and mock services, never real sessions, credentials, or user projects.
+- Use a separate branch and worktree based on `local-dev`. Test before merging. Only build or install when asked.
+
+See `docs/extensions.zh-CN.md` for extension boundaries and upgrade checks.
