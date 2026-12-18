@@ -195,10 +195,21 @@ def test_picker_focus_ui_create_and_deferred_refresh(project, chrome_page):
     git_repo(root)
     sid = create(project)
     open_tab(page, project, sid, 'Worktrees')
+    # A delayed HTTP response must not invalidate a view already refreshed by the live notification.
+    page.eval("""window.originalApi = api;
+        api = async (...args) => {
+            const result = await originalApi(...args);
+            if (args[1]?.action === 'worktree-add') await new Promise(resolve => window.finishPost = resolve);
+            return result;
+        };""")
     page.eval("document.querySelector('.git-content > button:last-child').click()")
     page.wait_for('dialog.open')
     page.eval("dialog.querySelector('input').value = 'side'; dialog.querySelector('.ink').click()")
     page.wait_for("document.querySelectorAll('.git-worktree').length === 2")
+    page.wait_for('!!window.finishPost')
+    page.eval('api = originalApi; finishPost()')
+    time.sleep(.25)
+    assert page.eval('reads') == ['Worktrees']
     assert page.eval('view.session') == sid and project.hub.controller(sid).cwd == root
     git(root, 'branch', 'while-open')
     page.eval("document.querySelector('.chip.branch').click()")

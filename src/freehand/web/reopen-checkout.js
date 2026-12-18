@@ -23,7 +23,7 @@
       loadOverview().catch(() => {});
     } else if (opening) {
       // A different session or folder already schedules a summary refresh through freehand-state.
-      if (same) panels?.scheduleRefresh(0);
+      if (same) panels?.refresh();
       if (!same && opening.tab === "Worktrees" && from.project && from.project === state.project) {
         panels?.openPanel("git", { worktrees: true });
       }

@@ -495,6 +495,72 @@
   }
   const hgWorktreeName = (path) => baseName(path.startsWith("/") ? path : path.replaceAll("\\", "/"));
 
+  function keepPosition(body) {
+    const boxes = [$("drawer-body"), ...body.querySelectorAll(".git-files, .git-patch")];
+    const positions = boxes.map(box => [box, box.scrollTop, box.scrollLeft]);
+    const active = document.activeElement, row = active.closest(".card, .wb-row");
+    const name = item => item?.dataset.path || item?.querySelector(".what span, .file-name")?.textContent;
+    const commit = active.matches(".commit-row") && active.textContent.split(/\s/)[0];
+    const label = name(row), position = row && [...row.children].indexOf(active);
+    return () => {
+      if (!active.isConnected) {
+        const kept = label && [...body.querySelectorAll(".card, .wb-row")].find(r => name(r) === label);
+        const entry = commit && [...body.querySelectorAll(".commit-row")]
+          .find(r => r.textContent.split(/\s/)[0] === commit);
+        (entry || kept?.children[position] || body.querySelector(".wb-tabs .on"))?.focus({ preventScroll: true });
+      }
+      for (const [box, top, left] of positions) { box.scrollTop = top; box.scrollLeft = left; }
+    };
+  }
+
+  // Keep the tab strip and editor alive. Renderers decide which rows actually need updating.
+  function mountCheckout(body, sid, initial) {
+    let draw, repository, previous;
+    const panel = {
+      tab: initial,
+      select(name) {
+        panel.tab = name;
+        return freehandCheckoutRefresh.refresh();
+      },
+      apply(s, force = false) {
+        if (s.error || !s.repo) {
+          if (!s.repo) draw = repository = previous = null;
+          panel.error(new Error(s.error || "Not a repository."));
+          return;
+        }
+        if (s.repository !== repository) {
+          draw = s.vcs === "hg" ? hgPanel(body, sid, s, panel) : panels.gitPanel(body, sid, s, panel);
+          repository = s.repository;
+          previous = null;
+        }
+        const tab = panel.tab;
+        const fields = {
+          Changes: [s.files, s.merging, s.new_branch, s.branch],
+          Branches: [s.branch, s.branches, s.refs, s.node, s.new_branch, s.merging, s.bookmark],
+          Worktrees: [s.worktrees, s.can_create, s.node],
+          History: [s.log, s.history, s.stashes],
+          Remotes: [s.remotes, s.paths],
+        }[tab];
+        const signature = JSON.stringify(fields);
+        const same = previous?.tab === tab;
+        const changed = force || !same || signature !== previous.signature;
+        const restore = same && changed && keepPosition(body);
+        draw(s, tab, same, changed);
+        previous = { tab, signature };
+        if (restore) restore();
+      },
+      error(error) {
+        if (!draw) body.replaceChildren(el("p", "wb-error", error.message));
+        else if (previous && previous.tab !== panel.tab) {
+          panel.tab = previous.tab;
+          toast(error.message);
+        }
+      },
+    };
+    body.checkout = panel;
+    return freehandCheckoutRefresh.refresh();
+  }
+
   function drawPatch(patch, result, preserve) {
     const folded = new Map([...patch.querySelectorAll(".d-file")].map(f => [f.dataset.path, {
       open: f.open, left: f.querySelector(".d-body")?.scrollLeft,
@@ -532,11 +598,10 @@
           conflict: tr("Merge conflicts:", "合并冲突：") + " " + result.unresolved?.join(", "),
         };
         toast(messages[result.result]);
-        if (active(body) && ["pending", "diverged", "conflict"].includes(result.result)) panel.tab = "Changes";
+        if (active(body) && ["pending", "diverged", "conflict"].includes(result.result)) panel.select("Changes");
       }
       if (result.total) toast(tr(`Synchronized ${result.total} changesets`, `已同步 ${result.total} 个变更集`));
       if (result.retired) toast(tr("Moved to ", "已移至 ") + result.retired);
-      freehandCheckoutRefresh.schedule();
       if (result.share && sid === view.session) {
         toast(tr("Worktree created: ", "工作树已创建：") + hgWorktreeName(result.share));
         if (active(body)) body.dataset.added = result.share;
@@ -1006,9 +1071,7 @@
       await load();
     },
     git(body, sid, { worktrees = false, tab = "Changes" } = {}) {
-      body.dataset.initialTab = worktrees ? "Worktrees" : tab;
-      return freehandCheckoutRefresh.mount(body, body.dataset.initialTab, (data, panel) => data.vcs === "hg"
-        ? hgPanel(body, sid, data, panel) : panels.gitPanel(body, sid, data, panel));
+      return mountCheckout(body, sid, worktrees ? "Worktrees" : tab);
     },
     gitPanel(body, sid, data, panel) {
       const content = el("div", "git-content"), tabs = el("div", "wb-tabs");
@@ -1018,7 +1081,6 @@
         if (result.path) {
           toast(tr("Worktree created: ", "工作树已创建：") + result.path);
         }
-        freehandCheckoutRefresh.schedule();
       };
       const remote = async (action) => {
         const where = action === "push" && data.push_to ? ` Push goes to ${data.push_to}.` : "";
@@ -1123,30 +1185,26 @@
             }
           });
           content.append(message.wrap, commit);
-          const rows = new Map();
           updateFiles = (changed) => {
             if (changed) {
               const paths = new Set(data.files.map(f => f.path));
-              for (const path of rows.keys()) if (!paths.has(path)) {
-                rows.get(path).node.remove(); rows.delete(path); chosen.delete(path);
+              const rows = new Map();
+              for (const node of [...list.children]) {
+                const path = node.dataset.path;
+                if (paths.has(path)) rows.set(path, node);
+                else { node.remove(); chosen.delete(path); }
+              }
+              for (const [i, file] of data.files.entries()) {
+                const signature = JSON.stringify(file);
+                let node = rows.get(file.path);
+                if (node?.signature !== signature) {
+                  node?.remove();
+                  node = fileRow(file);
+                  node.signature = signature;
+                }
+                if (list.children[i] !== node) list.insertBefore(node, list.children[i] || null);
               }
               selection.hidden = !chosen.size;
-              let at = list.firstChild;
-              if (at && !at.dataset.path) { at.remove(); at = null; }
-              for (const f of data.files) {
-                const item = rows.get(f.path), signature = JSON.stringify(f);
-                if (item?.signature !== signature) {
-                  const node = fileRow(f);
-                  if (item) {
-                    if (item.node === at) at = node;
-                    item.node.replaceWith(node);
-                  }
-                  rows.set(f.path, { signature, node });
-                }
-                const { node } = rows.get(f.path);
-                if (node !== at) list.insertBefore(node, at);
-                at = node.nextSibling;
-              }
               if (!paths.size) list.append(panelEmpty("checkCircle", tr("Nothing to commit", "没有可提交的内容"),
                 tr("Working tree clean", "工作区干净")));
               message.wrap.hidden = !paths.size && !message.input.value && document.activeElement !== message.input;
@@ -3200,6 +3258,8 @@
     else if (adding) modelsView.adding = adding;
   };
   window.freehandWorkbench = { open, render, feedback, editor, resetModels, selected: () => selected,
+    checkout: () => view.drawer === "workbench" && selected === "git"
+      ? $("drawer-body").querySelector(".workbench")?.checkout : null,
     actions: () => sections.map((s) => ({
       label: label(s[0]), detail: settingsTab[s[0]] ? tr("Settings", "设置") : tr("Side panel", "侧边面板"),
       run: () => open(s[0]),

@@ -97,7 +97,7 @@
           : overviewRow(tr("Git actions…", "Git 操作…"), showGitMenu, "more")] : []),
       ...(project ? ["-", overviewRow(tr("Project scripts…", "项目脚本…"), showScriptsMenu, "terminal")] : []),
     ];
-    if (menu) menu.updateRows(rows);
+    if (menu) fillMenu(menu, rows);
     else popMenu(workspaceButton, rows, "workspace-overview");
     drawChangeCount();
     const quickButton = document.querySelector(".workspace-overview .git-action");
@@ -132,7 +132,7 @@
     }[action] || "";
   }
 
-  const { schedule: soon, refresh } = window.freehandCheckoutRefresh;
+  const { refresh } = window.freehandCheckoutRefresh;
   const read = (params) => get("git-summary", params);
   function accept(data) {
     const { files, log, history, stashes, paths, ...s } = data;
@@ -220,7 +220,6 @@
       result = await postGit(s, { action: "merge-back", confirm: true });
       toast(tr(`Merged into ${result.into}`, `已合并到 ${result.into}`));
     }
-    soon();
     return result;
   }
   function showGitMenu(menu) {
@@ -239,7 +238,7 @@
       "-",
       [tr("Open the Git panel", "打开 Git 面板"), () => openPanel("git")],
     ];
-    if (menu) menu.updateRows(rows);
+    if (menu) fillMenu(menu, rows);
     else popMenu(workspaceButton, rows, "workspace-git");
   }
 
@@ -437,19 +436,6 @@
     const pop = el("div", "pop branches-menu");
     pop.setAttribute("role", "dialog");
     pop.setAttribute("aria-label", tr("Choose a branch", "选择分支"));
-    const actions = (rows, cls) => {
-      const box = el("div", cls);
-      for (const row of rows) {
-        if (row === "-") { box.append(el("hr")); continue; }
-        if (typeof row === "string") { box.append(el("div", "sub", row)); continue; }
-        if (row instanceof Node) { box.append(row); continue; }
-        const [label, action] = row;
-        const b = button("", "", label);
-        b.addEventListener("click", () => { closeMenus(); action(); });
-        box.append(b);
-      }
-      return box;
-    };
     const search = el("input");
     search.type = "search";
     search.placeholder = tr("Search branches", "搜索分支");
@@ -490,8 +476,10 @@
         items[next]?.focus();
       }
     });
-    pop.append(actions(before, "branch-before"), search, list);
-    if (after.length) pop.append(actions(after, "branch-after"));
+    const head = el("div", "branch-before"), foot = el("div", "branch-after");
+    fillMenu(head, before); fillMenu(foot, after);
+    pop.append(head, search, list);
+    if (after.length) pop.append(foot);
     draw();
     document.body.append(pop);
     const box = branchChip.getBoundingClientRect();
@@ -510,16 +498,15 @@
     place();
     search.focus({ preventScroll: true });
     watchMenu(pop, branchChip);
-    pop.fill = (head, names, pick, foot) => {
-      const active = document.activeElement;
-      const at = list.scrollTop;
+    pop.fill = (before, names, pick, after) => {
+      const active = document.activeElement, at = list.scrollTop;
       branches = names; select = pick;
-      pop.querySelector(".branch-before").replaceWith(actions(head, "branch-before"));
-      if (foot.length) pop.querySelector(".branch-after").replaceWith(actions(foot, "branch-after"));
+      fillMenu(head, before); fillMenu(foot, after);
       draw(); place();
       list.scrollTop = at;
-      if (!active.isConnected) ([...pop.querySelectorAll("button")].find(b => b.title === active.title
-        && b.textContent === active.textContent) || search).focus({ preventScroll: true });
+      if (!active.isConnected && !pop.contains(document.activeElement)) {
+        ([...list.children].find(b => b.title === active.title) || search).focus({ preventScroll: true });
+      }
     };
   }
   branchChip.addEventListener("click", () => {
@@ -542,7 +529,6 @@
         const switchTo = guard(async (branch) => {
           if (!branch?.trim() || placeKey() !== key) return;
           await postGit(s, { action: "switch", branch: branch.trim() });
-          soon();
         });
         const choose = [tr("Switch revision…", "切换版本…"), guard(async () => {
           await switchTo(await askText(tr("Switch revision", "切换版本"),
@@ -573,7 +559,7 @@
       }
       // Before the first message there is no session-backed Worktrees tab yet.
       const folders = document.querySelector(".hg-folders");
-      if (folders) folders.updateRows([...items, panel]);
+      if (folders) fillMenu(folders, [...items, panel]);
       else popMenu(branchChip, [...items, panel], "hg-folders");
       return;
     }
@@ -597,14 +583,13 @@
     ], others, guard(async (branch) => {
       await postGit(s, { action: "switch", branch });
       toast(tr(`On ${branch}`, `已切换到 ${branch}`));
-      soon();
     }), [
       "-",
       [tr("New branch…", "新建分支…"), () => guard(async () => {
         const name = await askText(tr("New branch", "新建分支"), tr(`From ${s.branch || "HEAD"}; your changes come along.`,
           `基于 ${s.branch || "HEAD"}；未提交的改动会一起带过去。`), suggestBranch(), { action: tr("Create", "创建") });
         if (!name) return;
-        await postGit(s, { action: "branch", branch: name.trim() }); soon();
+        await postGit(s, { action: "branch", branch: name.trim() });
       })()],
       "-",
       [tr("Open the Git panel", "打开 Git 面板"), () => openPanel("git")],
@@ -895,11 +880,6 @@
   })();
 
   // ---- following the page -------------------------------------------------------------------------------------------
-  function gitTab() {
-    if (view.drawer !== "workbench" || window.freehandWorkbench?.selected() !== "git") return;
-    return $("drawer-body").querySelector(".wb-tabs .on")?.dataset.name
-      || $("drawer-body").querySelector(".workbench")?.dataset.initialTab;
-  }
   let lastKey = "";
   addEventListener("freehand-state", () => {
     const key = placeKey();
@@ -907,11 +887,11 @@
       if (view.nextWorktree?.vcs === "hg" || view.session) view.nextWorktree = null;
       lastKey = key; summary = null; scripts = [];
       if (key) loadScripts(key);
-      drawAll(); soon(0); terminal.sessionChanged();
+      drawAll(); refresh(); terminal.sessionChanged();
     }
     drawHeader();
   });
   window.freehandPanels = { switchWorktree, shareOptions, drawTabs, openPanel, togglePanel, terminal, refresh,
-    gitTab, scheduleRefresh: soon, read, accept, summary: () => summary };
+    gitTab: () => freehandWorkbench.checkout()?.tab, read, accept, summary: () => summary };
   drawAll();
 })();

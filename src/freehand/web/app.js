@@ -475,6 +475,29 @@ function growFrom(pop, box, left, below) {
   pop.style.transformOrigin = `${Math.round(x)}px ${below ? "top" : "bottom"}`;
 }
 
+function fillMenu(pop, rows, point) {
+  const focused = pop.contains(document.activeElement) && document.activeElement.textContent;
+  pop.replaceChildren();
+  for (const row of rows) {
+    if (row === "-") { pop.append(el("hr")); continue; }
+    if (typeof row === "string") { pop.append(el("div", "sub", row)); continue; }
+    if (row instanceof Node) { pop.append(row); continue; }
+    const [label, action, cls, shortcut] = row;
+    const button = el("button", cls || "");
+    button.append(label);
+    if (shortcut) button.append(el("kbd", "", shortcut));
+    button.type = "button";
+    if (pop.getAttribute("role") === "menu") button.setAttribute("role", "menuitem");
+    button.addEventListener("click", () => {
+      if (point) leaveMenu(); else closeMenus();
+      action();
+    });
+    pop.append(button);
+  }
+  if (focused) ([...pop.querySelectorAll("button")].find(b => b.textContent === focused) || pop)
+    .focus({ preventScroll: true });
+}
+
 function popMenu(anchor, rows, cls = "", point = null) {
   if (!point && toggleMenuClosed(anchor)) return;
   closeMenus();
@@ -482,30 +505,9 @@ function popMenu(anchor, rows, cls = "", point = null) {
   anchor.setAttribute("aria-expanded", "true");
   if (anchor.dataset.menu) anchor.classList.add("open");      // its row's button stays in sight while it is open
   const pop = el("div", `pop ${cls}`.trim());
-  pop.updateRows = (rows) => {
-    const focused = pop.contains(document.activeElement) && document.activeElement.textContent;
-    pop.replaceChildren();
-    for (const row of rows) {
-      if (row === "-") { pop.append(el("hr")); continue; }
-      if (typeof row === "string") { pop.append(el("div", "sub", row)); continue; }
-      const [label, action, cls, shortcut] = row;
-      const button = el("button", cls || "");
-      button.append(label);
-      if (shortcut) button.append(el("kbd", "", shortcut));
-      button.type = "button";
-      button.setAttribute("role", "menuitem");
-      button.addEventListener("click", () => {
-        if (point) leaveMenu(); else closeMenus();
-        action();
-      });
-      pop.append(button);
-    }
-    if (focused) ([...pop.querySelectorAll("button")].find(b => b.textContent === focused) || pop)
-      .focus({ preventScroll: true });
-  };
-  pop.updateRows(rows);
   pop.tabIndex = -1;
   pop.setAttribute("role", "menu");
+  fillMenu(pop, rows, point);
   let prefix = "", typedAt = 0;
   pop.addEventListener("keydown", (event) => {
     if (composing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
