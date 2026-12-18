@@ -21,7 +21,7 @@
 | F008 | 上下滚动自动加载、阅读位置保持与重试 | `feature/history-autoload` | 应用层 | 无等价分页 |
 | F009 | Mercurial 仓库识别、状态、历史与版本操作 | `feature/mercurial` | 应用层 | 部分：Git 面板 |
 | F010 | Hg Share 登记、独立书签、工作目录管理及工作树标题以分支和书签显示 | `feature/mercurial` | 应用层 | 部分：Git 工作树 |
-| F011 | 已有会话切换 Git 工作树或 Hg Share、工作目录提示 | `feature/session-worktree-switch` | 适配 | 部分：新建 Git 工作树 |
+| F011 | 已有会话切换 Git 工作树或 Hg Share、重开时复核绑定与分支 | `feature/session-worktree-switch` | 适配 | 部分：新建 Git 工作树 |
 | F012 | 对话树、父子会话、排序和对话引用 | `feature/conversation-tree` | 适配 | 部分：会话分叉 |
 | F013 | 定时或按事件唤醒已绑定的会话 | `feature/scheduler` | 适配 | 无等价实现 |
 | F014 | 终端与桌面共用安全回退边界 | `refactor/extension-boundaries` | 适配 F001 | 部分：会话回退 |
@@ -45,7 +45,7 @@
 | F008 | `web/app.js`、`web/app.css`、`web/timeline.js` | 页面边界与请求状态；切换后旧请求不得插入，图片加载不回跳 |
 | F009 | `vcs.py`、`hgflow.py`、`hgremote.py`、`workbench.py`、`snapshots.py` | 仓库及私有快照；回退不得写入 `.hg/` 元数据 |
 | F010 | `hgshares.py`、`server.py`、`web/workbench.js` | 家目录 `hg-shares/`、`worktrees/hg/`；核实目录归属与移除保护 |
-| F011 | `extensions/worktree.py`、`worktree_cli.py`、`control.py`、`session.py` | 会话配置与快照；核对信任、忙碌、切换失败和跨目录回退 |
+| F011 | `extensions/worktree.py`、`worktree_cli.py`、`control.py`、`session.py` | 会话配置与快照；核对重开刷新、信任、忙碌、切换失败和跨目录回退 |
 | F012 | `conversation_tree.py`、`extensions/context.py`、`web/conversation-tree.js` | `conversation-tree.json`；项目边界与顺序 |
 | F013 | `scheduler/`、`extensions/scheduled_turn.py`、`server.py`、`web/scheduler.js` | `scheduler.sqlite`；预算、暂停与策略恢复 |
 | F014 | `extensions/rewind.py`、`control.py`、`ui.py` | 会话 `messages.json` 与上下文；两端不切断工具配对 |
@@ -70,7 +70,7 @@ F016 不调度后台任务，只在明确要求时交接，见[内置技能和�
 | F007、F008 | `test_web_timeline.py`、`test_history_pages.py`、`test_web_feel.py` |
 | F009 | `test_mercurial.py`、`test_hg_management.py`、`test_web_mercurial.py` |
 | F010 | `test_hgshares.py`、`test_web_mercurial.py`、`test_worktree_files.py` |
-| F011 | `test_workspace_context.py`、`test_web_model_worktree.py`、`test_gitflow.py` |
+| F011 | `test_workspace_context.py`、`test_web_model_worktree.py`、`test_gitflow.py`、`test_reopen_checkout.py` |
 | F012 | `test_conversation_tree.py`、`test_web_conversation_tree.py` |
 | F013 | `test_scheduler.py`、`test_workspace_context.py` |
 | F015 | `test_web_layout.py`、`test_web_conversation_tree.py`、`test_web_no_project.py`、`test_web_e2e_more.py` |

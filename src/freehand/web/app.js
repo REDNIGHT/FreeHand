@@ -3012,8 +3012,8 @@ function setStopping(on) {
   view.state = { ...view.state, stopping: Boolean(on && view.state.busy) };
   drawStopping();
 }
-function setState(state) {
-  const moved = state && view.state?.id === state.id && view.state?.cwd && view.state.cwd !== state.cwd;
+function setState(state, previous = view.state) {
+  const moved = state && previous?.id === state.id && previous?.cwd && previous.cwd !== state.cwd;
   view.state = state;
   if (moved) {
     // The same session stays open, including the draft and event stream, but folder-bound views are stale.
@@ -4067,9 +4067,11 @@ async function openSession(id, carry = false) {
   markSeen(id);
   keep("freehand.lastSession", id);
   if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
+  const previous = view.state;
   setState(null);
   drawHistory(data.history, atWork(data.state), data);
-  setState(data.state);
+  setState(data.state, previous);
+  if (previous?.id === id && previous.cwd === data.state.cwd) window.freehandPanels?.reopened();
   window.freehandSuggestions?.resume();
   // Focus the loaded conversation now, not after the stream handshake: the person may navigate while it connects.
   // Keep the tree ready for arrow keys unless opening the conversation hid the sidebar.
