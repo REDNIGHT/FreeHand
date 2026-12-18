@@ -35,7 +35,7 @@ def test_create_and_enter_during_turn(request, vcs, chrome_page):
     responses.script[0] = [checkout_call(1, 'create', 'login', '--switch'),
                            call('bash', 2, command=f'echo changed > {filename}')]
     c.send('Create login and work there')
-    page.wait_for("document.querySelector('.chip.branch')?.textContent.includes('login · worktree')", timeout=35)
+    page.wait_for("document.querySelector('.chip.branch')?.textContent.includes('login')", timeout=35)
     page.wait_for("!view.state.busy && document.querySelector('.git-branch')?.textContent.includes('login')",
                   timeout=30)
     page.wait_for(f"document.querySelector('.git-files')?.textContent.includes('{filename}')", timeout=20)

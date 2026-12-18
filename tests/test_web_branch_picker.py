@@ -13,7 +13,7 @@ from test_web_workbench import start
 
 client = wb.client
 chrome_page = e2e.chrome_page
-CHIP = "#composer .chip.branch"
+CHIP = "#checkout-bar .chip.branch"
 SEARCH = ".branches-menu input[type=search]"
 
 
@@ -80,7 +80,7 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
     else:
         key(page, "Enter")
     if existing:
-        page.wait_for("document.querySelector('#composer .chip.branch').textContent === 'main'")
+        page.wait_for("document.querySelector('#checkout-bar .chip.branch').textContent === 'main'")
         assert wb.git(cwd, "branch", "--show-current").strip() == "main"
     else:
         page.wait_for("dialog.open")
@@ -91,8 +91,8 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
         page.wait_for("view.nextWorktree?.base === 'main' && !dialog.open")
         assert page.eval("freehandNewSession()") == {"worktree": {"branch": "freehand/from-main", "base": "main"}}
         assert wb.git(cwd, "branch", "--show-current").strip() == "feature/000"
-        open_picker(page)
-        click(page, ".branch-before button")  # The Local action remains available after choosing a worktree.
+        click(page, ".chip.worktree")
+        click(page, ".worktrees-menu button")
         assert page.eval("freehandNewSession()") == {}
     assert page.eval("input.value") == "Keep this draft"
     assert client.hub.controller(sid).agent.meta["model_calls"] == 0

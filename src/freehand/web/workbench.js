@@ -32,9 +32,18 @@
     node.type = "button";
     node.addEventListener("click", guard(async () => {
       node.disabled = true;
-      try { await run(); } finally { node.disabled = false; }
+      node.checkoutBusy = true;
+      try { await run(); } finally {
+        node.disabled = node.checkoutBusy = false;
+        if (node.dataset.checkoutAction) window.freehandCheckoutLock?.restrict(node);
+      }
     }));
     return node;
+  };
+  const branchButton = (...args) => {
+    const b = button(...args);
+    window.freehandCheckoutLock?.restrict(b, "switch");
+    return b;
   };
   const text = (value, cls = "lede") => el("p", cls, value);
   // a settings page's pieces: a heading with tools beside it, a box, a box with its unit, a value read out
@@ -621,12 +630,12 @@
       for (const item of refs.bookmarks) {
         const args = { old: item.bookmark, node: item.node };
         const actions = refRow((item.active ? "● " : "") + item.bookmark, item);
-        if (!item.active) actions.append(button(tr("Switch", "切换"), () => ok("bookmark-activate", args)));
-        actions.append(button(tr("Rename…", "重命名…"), async () => {
+        if (!item.active) actions.append(branchButton(tr("Switch", "切换"), () => ok("bookmark-activate", args)));
+        actions.append((item.active ? branchButton : button)(tr("Rename…", "重命名…"), async () => {
           const name = await askText(tr("Rename bookmark", "书签重命名"), item.bookmark, item.bookmark);
           if (name && name !== item.bookmark) await ok("bookmark-rename", { ...args, name });
         }));
-        if (item.active) actions.append(button(tr("Deactivate", "取消激活"), () => ok("bookmark-deactivate", args)));
+        if (item.active) actions.append(branchButton(tr("Deactivate", "取消激活"), () => ok("bookmark-deactivate", args)));
         if (!item.active) actions.append(button(tr("Delete…", "删除…"), async () => {
           if (await danger(tr("Delete bookmark?", "删除书签？"), item.bookmark, tr("Delete", "删除"))) {
             await ok("bookmark-delete", args);
@@ -645,7 +654,7 @@
         const current = b.node === data.node && b.branch === data.branch;
         const label = (current ? "● " : "") + b.branch + (b.closed ? tr(" · closed", " · 已关闭") : "");
         const actions = refRow(label, b);
-        if (!current) actions.append(button(tr("Switch", "切换"), () => op("switch", { branch: b.node })));
+        if (!current) actions.append(branchButton(tr("Switch", "切换"), () => op("switch", { branch: b.node })));
         if (!b.closed) {
           actions.append(button(tr("Close", "关闭"), async () => {
             if (data.merging) return toast(tr("Finish the merge first.", "请先完成当前合并。"));
@@ -665,7 +674,7 @@
       const createRef = (bookmark) => {
         const title = bookmark ? tr("Create & switch bookmark", "新建并切换书签")
           : tr("Create & switch branch", "新建并切换分支");
-        return button(title + "…", async () => {
+        return branchButton(title + "…", async () => {
           if (data.merging) return toast(tr("Finish the merge first.", "请先完成当前合并。"));
           const prompt = bookmark ? tr("Bookmark name", "书签名")
             : tr(`From ${data.branch} at ${revision(data)}. Your changes stay in place.`,
@@ -1094,7 +1103,7 @@
         Branches() {
           content.replaceChildren();
           for (const branch of data.branches) content.append(row(el("code", "file-name", branch),
-            button("Switch", () => op("switch", { branch })), button("Delete…", async () => {
+            branchButton("Switch", () => op("switch", { branch })), button("Delete…", async () => {
               if (await danger("Delete branch?", "Only merged branches can be deleted here. Worktrees are kept.",
                 "Delete"))
                 await op("branch-delete", { branch, confirm: true });
@@ -1102,7 +1111,7 @@
               if (await danger("Merge branch?", `Merge ${branch} into ${data.branch}?`, "Merge"))
                 await op("merge", { branch });
             })));
-          content.append(button("Create & switch branch…", async () => {
+          content.append(branchButton("Create & switch branch…", async () => {
             const branch = await askText("New branch", "Branch name");
             if (branch) await op("branch", { branch });
           }));

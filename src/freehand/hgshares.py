@@ -321,7 +321,8 @@ def _selectable(main: Path, target: Path, records: dict) -> dict:
     return {'managed': False}
 
 
-def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bool = False) -> Path:
+def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bool = False,
+         worktree_task: bool = False) -> Path:
     root = hg_root(cwd)
     require(root and data.get('vcs') == 'hg', 'Select a Mercurial project.')
     with writing(root) as (main, records):
@@ -336,7 +337,8 @@ def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bo
         here = hgflow.current(target)
         info = {'project': main, 'branch': here['bookmark'] or here['branch'], 'base': here['node'], 'vcs': 'hg'}
         info['external'] = external
-        return session.create(target, interactive=True, worktree=info, web=True, metadata=metadata)
+        return session.create(target, interactive=True, worktree=info, web=True, metadata=metadata,
+                              worktree_task=worktree_task)
 
 
 def switch(move, cwd: Path, root: Path, data: dict) -> dict:

@@ -79,7 +79,7 @@ def _changes(exe: str, path: Path, action: str, args: list[str]):
     """Yield the affected checkout, or a specific branch whose rename may affect a sibling checkout."""
     names = [s for s in args if not s.startswith('-')]
     if exe in ('rm', 'rmdir', 'mv'):
-        yield path, ('record', '') if action == 'record' else None
+        yield path, (action, '')
     elif exe == 'git':
         if action == 'branch':
             if any(s in ('--move', '--delete') or re.fullmatch('-[a-zA-Z]*[mMdD][a-zA-Z]*', s) for s in args):
@@ -91,17 +91,20 @@ def _changes(exe: str, path: Path, action: str, args: list[str]):
                     yield path, None
         elif action == 'worktree' and args and args[0] in ('remove', 'move'):
             if len(names) > 1:
-                yield path / Path(names[1]).expanduser(), None
+                yield path / Path(names[1]).expanduser(), ('tree', '')
                 # Git also accepts an unambiguous trailing path component instead of the full path.
                 yield path, ('worktree', names[1])
         elif (action == 'checkout' and '--' in args and args[-1] != '--'
               and not any(a.startswith(('-b', '-B', '--detach', '--orphan')) for a in args)):
             return  # restoring paths only
-        elif (action in ('switch', 'checkout', 'rebase') or action == 'stash' and args[:1] == ['branch']
+        elif (action in ('switch', 'checkout', 'rebase', 'bisect')
+              or action == 'stash' and args[:1] == ['branch']
               or action == 'symbolic-ref' and ('--delete' in args or '-d' in args or len(names) > 1)
               or action == 'update-ref' and 'HEAD' in names
               or action == 'pull' and any(a.startswith('--rebase') for a in args)):
             yield path, None
+    elif action == 'unshare':
+        yield path, ('tree', '')
     elif action in ('bookmark', 'bookmarks', 'book', 'bo'):
         if any(a in ('--rename', '-m', '--delete', '-d') for a in args):
             for name in names:
@@ -109,7 +112,7 @@ def _changes(exe: str, path: Path, action: str, args: list[str]):
         elif (names and not any(a in ('-i', '--inactive', '-T', '--template') for a in args)
               or not names and any(a in ('-i', '--inactive') for a in args)):
             yield path, None
-    elif (action in ('update', 'up', 'checkout', 'co', 'goto', 'unshare', 'rebase')
+    elif (action in ('update', 'up', 'checkout', 'co', 'goto', 'rebase')
           or action == 'branch' and (names or '-C' in args or '--clean' in args)
           or action == 'pull' and any(a in ('-u', '--update') for a in args)):
         yield path, None
@@ -120,19 +123,25 @@ def _verify(changes, rows: dict) -> None:
         if ref is None:
             require(not pins.check(path, rows=rows), pins.LOCKED, 409)
             continue
+        if ref == ('tree', ''):
+            pins.removable(path, rows=rows)
+            continue
         if ref == ('record', ''):
             folder = path.parent if path.name == pins.FILE else path
             require(folder.name not in rows, pins.LOCKED, 409)
             continue
         actual = pins.inspect(path)
+        removing = isinstance(ref, tuple) and ref[0] == 'worktree'
         for item in rows.values():
+            if item.get('pending') or (not removing and item['level'] != 'all'):
+                continue
             target = item['target']
             if isinstance(ref, tuple) and ref[0] == 'bookmark':
                 if target['tree'] == actual.get('tree'):
                     require(target.get('bookmark') != ref[1], pins.LOCKED, 409)
             elif actual.get('store') == target['store']:
-                affected = (Path(target['root']).match(ref[1]) if isinstance(ref, tuple) and ref[1] not in ('', '.')
-                            else target['branch'] == ref)
+                affected = (Path(target['root']).match(ref[1]) if removing and ref[1] not in ('', '.')
+                            else target.get('branch') == ref)
                 require(not affected, pins.LOCKED, 409)
 
 

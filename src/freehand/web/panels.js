@@ -289,35 +289,39 @@
     await terminal.start(item.command, item.name);
   }
 
-  // ---- the branch, under the message --------------------------------------------------------------------------------
-  const branchChip = button("chip branch", "");
+  // ---- checkout controls -----------------------------------------------------------------------------------------
+  const checkoutBar = el("div");
+  checkoutBar.id = "checkout-bar";
+  const treeChip = button("chip worktree", ""), branchChip = button("chip branch", "");
+  treeChip.setAttribute("aria-haspopup", "menu");
   branchChip.setAttribute("aria-haspopup", "dialog");
-  $("attach").after(branchChip);
+  checkoutBar.append(treeChip, branchChip);
+  $("composer").after(checkoutBar);
+  function chip(b, glyph, label, title) {
+    const mark = el("span", "checkout-icon");
+    mark.append(icon(glyph));
+    b.replaceChildren(mark, el("span", "checkout-label", label), icon("down"));
+    b.dataset.title = b.title = title;
+    b.setAttribute("aria-label", title);
+  }
   function drawBranch() {
     const s = summary;
     const next = view.session ? null : view.nextWorktree;
-    branchChip.hidden = !s?.repo || (!view.session && !view.cwd);
-    if (branchChip.hidden) return;
-    if (s.vcs === "hg") {
-      const tree = tr("worktree", "工作树");
-      const active = s.new_branch && s.bookmark ? `${s.branch} · ${s.bookmark}` : s.bookmark || s.branch;
+    treeChip.hidden = branchChip.hidden = !s?.repo || (!view.session && !view.cwd);
+    if (!branchChip.hidden) {
+      const path = next?.path || s.root;
+      const pending = next && !next.path;
+      const name = pending ? tr("New worktree", "新工作树") : baseName(path) || path;
+      const hg = s.vcs === "hg";
+      const ref = next?.path ? s.worktrees.find(w => w.path === path) : s;
+      const active = [ref?.branch, ref?.bookmark].filter(Boolean).join(" · ");
+      const branch = pending ? next.branch || next.base : active;
       const label = s.error ? tr("Hg unavailable", "Hg 不可用")
-        : `${active}${s.worktree ? ` · ${tree}` : ""}`;
-      const pending = next?.path ? `${baseName(next.path)} · ${tree}`
-        : [tr("New worktree", "新工作树"), next?.branch].filter(Boolean).join(" · ");
-      branchChip.replaceChildren(icon("gitbranch"), el("span", "", next ? pending : label), icon("down"));
-      branchChip.classList.toggle("worktree", Boolean(next || s.worktree));
-      branchChip.title = s.error || next?.path || [s.branch, s.bookmark, `r${s.rev}`].filter(Boolean).join(" · ");
-      return;
+        : branch || (hg ? tr("Hg Share", "Hg 共享目录") : tr("Detached HEAD", "游离 HEAD"));
+      chip(treeChip, "folder", name, pending ? name : path);
+      chip(branchChip, "gitbranch", label, s.error || `${tr("Branch", "分支")}: ${label}`);
     }
-    const label = next ? `${tr("New worktree", "新工作树")} · ${next.branch}`
-      : `${s.branch || tr("detached", "游离 HEAD")}${s.worktree ? ` · ${tr("worktree", "工作树")}` : ""}`;
-    branchChip.replaceChildren(icon("gitbranch"), el("span", "", label), icon("down"));
-    branchChip.classList.toggle("worktree", Boolean(next || s.worktree));
-    branchChip.title = next ? tr(`The conversation starts in a new folder on branch ${next.branch}, from `
-      + `${next.base || s.branch}`, `会话将在新目录中开始，分支 ${next.branch}，基于 ${next.base || s.branch}`)
-      : s.worktree ? tr(`A worktree of ${short(s.main)}`, `${short(s.main)} 的工作树`)
-        : tr("The branch the work is on", "当前工作所在分支");
+    window.freehandCheckoutLock?.render();
   }
   const suggestBranch = () => {
     const words = (input.value || "").toLowerCase().match(/[a-z0-9]+/g) || [];
@@ -325,11 +329,12 @@
     return `freehand/${slug || new Date().toISOString().slice(0, 10)}`;
   };
   async function chooseWorktree(base) {
+    const key = placeKey();
     const branch = await askText(tr("New worktree", "新工作树"), tr(`The conversation gets a folder of its own on a new `
       + `branch from ${base}, so it can work beside others without touching your checkout. Name the branch:`,
     `会话将获得独立目录，基于 ${base} 新建分支，可与其他会话并行而不影响当前检出。分支名：`), suggestBranch(),
     { action: tr("Use worktree", "使用工作树") });
-    if (!branch) return;
+    if (!branch || key !== placeKey()) return;
     view.nextWorktree = { branch: branch.trim(), base };
     drawBranch();
   }
@@ -355,8 +360,11 @@
       + "selected worktree. Close this conversation’s terminals first.",
       `在 ${tree.path} 继续当前会话？文件不会移动，撤销只影响所选工作树。请先关闭当前会话的终端。`);
     if (!await confirmDialog(title, detail, tr("Switch worktree", "切换工作树")) || view.session !== sid) return;
-    const { state } = await post("switch-worktree", { from, path: tree.path, branch: tree.branch });
-    if (view.session === sid && view.state?.cwd === from) setState(state);
+    try {
+      const { state } = await post("switch-worktree", { from, path: tree.path, branch: tree.branch });
+      if (view.session === sid && view.state?.cwd === from) setState(state);
+      dispatchEvent(new Event("freehand-checkout-invalidated"));
+    } finally { soon(0); }
   }
   function shareOptions(s, create = null) {
     if (s.rev < 0) {
@@ -423,6 +431,66 @@
       setTimeout(() => name.select());
     });
   }
+  treeChip.addEventListener("click", guard(async () => {
+    const s = summary, key = placeKey();
+    if (!s?.repo || summaryFor !== key) return;
+    if (s.error) return toast(s.error);
+    const hg = s.vcs === "hg";
+    const entries = [], rows = [tr("Worktrees", "工作树")];
+    const select = (option) => {
+      if (key !== placeKey()) return;
+      view.nextWorktree = option;
+      drawBranch();
+    };
+    const add = (tree, current, run) => {
+      const text = el("span", "menu-label", `${current ? "✓ " : ""}${short(tree.path)}`);
+      text.title = tree.path;
+      entries.push([text, guard(async () => { if (key === placeKey()) await run(); }),
+        current ? "current-tree" : "other-tree"]);
+    };
+    if (view.session) {
+      const reason = window.freehandCheckoutLock?.reason("move");
+      if (reason) rows.push(reason);
+      const trees = hg ? (await get("git")).worktrees : s.worktrees || [];
+      if (placeKey() !== key) return;
+      add({ path: s.root }, true, () => {});
+      for (const w of trees) {
+        if (w.path === s.root || w.error || (w.unregistered && !w.selectable && !w.needsTrust)) continue;
+        add(w, false, () => switchWorktree(w, s.cwd));
+      }
+      rows.push(...entries, "-", [tr("Manage worktrees…", "管理工作树…"), () => openPanel("git", { worktrees: true })]);
+    } else {
+      rows.push([`${view.nextWorktree ? "" : "✓ "}${tr("Local", "本地")} · ${short(s.root)}`, () => select(null)]);
+      if (!hg) rows.push([tr("New worktree…", "新建工作树…"), () => guard(chooseWorktree)(s.branch || "HEAD")]);
+      if (hg && s.can_create) rows.push([tr("New Hg Share…", "新建 Hg Share…"), guard(async () => {
+        const options = await shareOptions(s);
+        if (options) select(options);
+      })]);
+      if (hg) for (const w of s.worktrees) {
+        if (w.path === s.root || (w.unregistered && !w.selectable && !w.needsTrust)) continue;
+        add(w, view.nextWorktree?.path === w.path, async () => {
+          if (await trustShare(w)) select({ vcs: "hg", path: w.path });
+        });
+      }
+      rows.push(...entries);
+    }
+    const pop = popMenu(treeChip, rows, "worktrees-menu");
+    if (!pop) return;
+    const current = pop.querySelector(".current-tree");
+    if (current) current.disabled = true;
+    if (view.session) {
+      for (const b of pop.querySelectorAll(".other-tree")) window.freehandCheckoutLock?.restrict(b, "move");
+    }
+  }));
+  async function switchBranch(s, branch, action = "switch") {
+    if (!branch?.trim() || summaryFor !== placeKey() || s.cwd !== view.state?.cwd) return;
+    if (window.freehandCheckoutLock?.blocked(action)) return;
+    try {
+      await postGit(s, { action, branch: branch.trim() });
+      dispatchEvent(new Event("freehand-checkout-invalidated"));
+    } finally { await refresh(); }
+    if (view.drawer === "workbench" && window.freehandWorkbench.selected() === "git") openPanel("git");
+  }
   function branchMenu(before, branches, select, after = []) {
     if (toggleMenuClosed(branchChip)) return;
     closeMenus();
@@ -438,8 +506,9 @@
         if (row === "-") { box.append(el("hr")); continue; }
         if (typeof row === "string") { box.append(el("div", "sub", row)); continue; }
         if (row instanceof Node) { box.append(row); continue; }
-        const [label, action] = row;
+        const [label, action, restricted] = row;
         const b = button("", "", label);
+        if (restricted) window.freehandCheckoutLock?.restrict(b, "switch");
         b.addEventListener("click", () => { closeMenus(); action(); });
         box.append(b);
       }
@@ -461,6 +530,7 @@
       for (const name of branches.filter((b) => b.toLowerCase().includes(q))) {
         const b = button("", "", switching ? tr(`Switch to ${name}`, `切换到 ${name}`) : name);
         b.title = name;
+        if (switching) window.freehandCheckoutLock?.restrict(b, "switch");
         b.tabIndex = -1;
         b.setAttribute("role", "menuitem");
         b.addEventListener("click", () => { closeMenus(); select(name); });
@@ -472,7 +542,7 @@
     pop.addEventListener("keydown", (event) => {
       if (composing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.target !== search && !list.contains(event.target)) return;
-      const items = [...list.querySelectorAll("button")], at = items.indexOf(document.activeElement);
+      const items = [...list.querySelectorAll("button:enabled")], at = items.indexOf(document.activeElement);
       if (event.key === "Enter" && event.target === search) {
         event.preventDefault();
         items[0]?.click();
@@ -485,6 +555,8 @@
         items[next]?.focus();
       }
     });
+    const reason = switching && window.freehandCheckoutLock?.reason("switch");
+    if (reason) before.push(reason);
     pop.append(actions(before, "branch-before"), search, list);
     if (after.length) pop.append(actions(after, "branch-after"));
     draw();
@@ -512,8 +584,7 @@
     };
   }
   branchChip.addEventListener("click", () => {
-    if (window.freehandCheckoutLock?.blocked("switch")) return;
-    const s = summary;
+    const s = summary, key = placeKey();
     if (!s?.repo || summaryFor !== placeKey()) return;
     if (s.vcs === "hg") {
       if (s.error) return toast(s.error);
@@ -523,17 +594,11 @@
       location.title = path;
       const panel = [tr("Open the Hg panel", "打开 Hg 面板"), () => openPanel("git")];
       if (view.session) {
-        const key = placeKey();
-        const switchTo = guard(async (branch) => {
-          if (!branch?.trim() || placeKey() !== key) return;
-          await postGit(s, { action: "switch", branch: branch.trim() });
-          await refresh();
-          if (view.drawer === "workbench" && window.freehandWorkbench.selected() === "git") openPanel("git");
-        });
+        const switchTo = guard(branch => key === placeKey() && switchBranch(s, branch));
         const choose = [tr("Switch revision…", "切换版本…"), guard(async () => {
           await switchTo(await askText(tr("Switch revision", "切换版本"),
             tr("Branch, bookmark, revision number or hash", "命名分支、书签、修订号或哈希")));
-        })];
+        }), true];
         const fill = branchMenu([current, location], [], switchTo, ["-", choose, panel]);
         if (fill) guard(async () => {
           const refs = await get("hg-info", { cwd: s.cwd, tab: "refs" });
@@ -545,32 +610,12 @@
         })();
         return;
       }
-      const items = [current, short(path)];
-      if (s.can_create || s.worktrees.some((w) => w.selectable || w.needsTrust)) {
-        const select = (option) => { view.nextWorktree = option; drawBranch(); };
-        items.push(tr("Where the conversation works", "会话工作位置"),
-          [tr("Local", "本地"), () => select(null)]);
-        if (s.can_create) items.push([tr("New Hg Share…", "新建 Hg Share…"), guard(async () => {
-          const options = await shareOptions(s);
-          if (options && summary?.root === s.root) select(options);
-        })]);
-        for (const w of s.worktrees.filter((w) => w.path !== s.root)) {
-          if (w.unregistered && !w.selectable && !w.needsTrust) continue;
-          items.push([`${w.main ? tr("Main", "主目录") : "Share"} · ${short(w.path)}`, guard(async () => {
-            if (await trustShare(w) && !view.session && summary?.root === s.root) select({ vcs: "hg", path: w.path });
-          })]);
-        }
-      }
-      // Before the first message there is no session-backed Worktrees tab yet.
-      popMenu(branchChip, [...items, panel]);
+      popMenu(branchChip, [current, panel]);
       return;
     }
     const others = (s.branches || []).filter((b) => b !== s.branch);
     if (!view.session) {
       branchMenu([
-        tr("Where the conversation works", "会话工作位置"),
-        [`${view.nextWorktree ? "" : "✓ "}${tr("Local", "本地")} · ${s.branch || "HEAD"}`, () => {
-          view.nextWorktree = null; drawBranch(); }],
         [tr(`New worktree from ${s.branch || "HEAD"}…`, `基于 ${s.branch || "HEAD"} 新建工作树…`),
           () => guard(chooseWorktree)(s.branch || "HEAD")],
         ...(others.length ? ["-", tr("New worktree from another branch", "基于其他分支新建工作树")] : []),
@@ -582,18 +627,13 @@
     branchMenu([
       `${tr("On", "当前")} ${s.branch || "HEAD"}${s.changes ? ` · ${s.changes} ${tr("changed", "个改动")}` : ""}`,
       location,
-    ], others, guard(async (branch) => {
-      await postGit(s, { action: "switch", branch });
-      toast(tr(`On ${branch}`, `已切换到 ${branch}`));
-      await refresh();
-    }), [
+    ], others, guard(branch => key === placeKey() && switchBranch(s, branch)), [
       "-",
       [tr("New branch…", "新建分支…"), () => guard(async () => {
         const name = await askText(tr("New branch", "新建分支"), tr(`From ${s.branch || "HEAD"}; your changes come along.`,
           `基于 ${s.branch || "HEAD"}；未提交的改动会一起带过去。`), suggestBranch(), { action: tr("Create", "创建") });
-        if (!name) return;
-        await postGit(s, { action: "branch", branch: name.trim() }); await refresh();
-      })()],
+        if (key === placeKey()) await switchBranch(s, name, "branch");
+      })(), true],
       "-",
       [tr("Open the Git panel", "打开 Git 面板"), () => openPanel("git")],
     ]);
@@ -894,7 +934,7 @@
     const busy = Boolean(view.state?.busy);
     if (key !== lastKey) {
       movedDuringTurn = busy && lastKey.startsWith(`s:${view.session}:`);
-      if (view.nextWorktree?.vcs === "hg" || view.session) view.nextWorktree = null;
+      view.nextWorktree = null;
       lastKey = key; summary = null; scriptsFor = ""; scripts = [];
       drawAll(); soon(0); terminal.sessionChanged();
     } else if (wasBusy && !busy) {
@@ -911,6 +951,7 @@
     drawHeader();
   });
   addEventListener("focus", () => soon(100));
+  new MutationObserver(drawBranch).observe(document.documentElement, { attributeFilter: ["lang"] });
   window.freehandPanels = { switchWorktree, shareOptions, drawTabs, openPanel, togglePanel, terminal, refresh,
     gitTab, scheduleRefresh: soon, summary: () => summary };
   drawAll();

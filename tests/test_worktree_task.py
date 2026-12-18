@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from freehand import cli, control, daemon, git_worktrees, hgflow, hgshares, session, workbench
+from freehand import checkout_lock, cli, control, daemon, git_worktrees, hgflow, hgshares, session, workbench
 from freehand.commands import worktree_task as handoff
 from freehand.vcs import hg
 from test_gitflow import repo as init_git
@@ -70,6 +70,7 @@ def test_named_git_child_and_one_verbatim_delivery(main, service, run, monkeypat
     job = run('start', NAME)
     assert job['phase'] == 'started' and job['parent'] == parent.name
     tree = Path(job['tree'])
+    assert checkout_lock.records()[job['sid']]['level'] == 'worktree'
     assert tree.name == git(tree, 'branch', '--show-current').strip() == job['title'] == NAME
     assert git(tree, 'rev-parse', 'HEAD').strip() == job['base'] == git(main, 'rev-parse', 'HEAD').strip()
     git_worktrees.verified(main, tree)
@@ -92,6 +93,7 @@ def test_explicit_revision_title_and_collision_do_not_reuse_empty_directory(main
     git(main, 'commit', '--allow-empty', '-m', 'next')
     job = run('start', 'feature/history', '--base', 'HEAD~1', '--title', '历史加载')
     tree = Path(job['tree'])
+    assert checkout_lock.records()[job['sid']]['level'] == 'worktree'
     assert job['parent'] is None and session.info(service[0][0])['title'] == '历史加载'
     assert tree.name.startswith('feature-history-') and not list(existing.iterdir())
     assert git(tree, 'rev-parse', 'HEAD').strip() == initial != git(main, 'rev-parse', 'HEAD').strip()

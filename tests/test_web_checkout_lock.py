@@ -1,7 +1,7 @@
 """The real UI is the only unlock surface. Chrome and the repositories use disposable directories."""
 from browser_ui import click, key
 from freehand.vcs import hg
-from test_checkout_lock import state
+from test_checkout_lock import level, state
 from test_gitflow import repo as git_repo
 from test_mercurial import client as hg_client, repo as hg_repo
 from test_web_e2e import chrome_page as chrome
@@ -13,8 +13,11 @@ client = git_client
 mercurial = hg_client
 repo = hg_repo
 BUTTON = '#checkout-lock'
-ON = "document.querySelector('#checkout-lock[aria-pressed=true]') !== null"
-OFF = "document.querySelector('#checkout-lock[aria-pressed=false]:not([hidden])') !== null"
+OFF = "!!document.querySelector('#checkout-lock[data-level=none]:enabled:not([hidden])')"
+TREE = "!!document.querySelector('#checkout-lock[data-level=worktree]:enabled')"
+ALL = "!!document.querySelector('#checkout-lock[data-level=all]:enabled')"
+BADGES = "[...document.querySelectorAll('#checkout-bar .checkout-badge')].map(b=>b.closest('button').className)"
+SHAPE = "document.querySelector('#checkout-lock svg path').getAttribute('d')"
 
 
 def test_checkout_keyboard_drift_settings_and_occupancy(client, chrome_page):
@@ -23,20 +26,42 @@ def test_checkout_keyboard_drift_settings_and_occupancy(client, chrome_page):
     sid = create(client)
     start(page, client, sid)
     page.wait_for(OFF)
-    page.wait_for("!!document.querySelector('#composer .branch:not([hidden]) + #checkout-lock svg')")
+    assert page.eval("!!document.querySelector('#composer + #checkout-bar > .worktree + .branch + #checkout-lock')")
+    assert not page.eval("!!document.querySelector('#composer .branch')")
+    assert page.eval("document.querySelector('#checkout-bar .worktree').title") == str(root)
+    assert not page.eval(BADGES)
+    shapes = [page.eval(SHAPE)]
+    for width in (390, 1120):
+        page.set_viewport(width, 700)
+        assert page.eval("""(() => {
+            const r = s => document.querySelector(s).getBoundingClientRect();
+            const bar = r('#checkout-bar'), lock = r('#checkout-lock'), send = r('#send');
+            return bar.top === r('#composer').bottom && r('.chip.branch').right < lock.left
+              && lock.right <= innerWidth && Math.abs(lock.right - send.right) < 2
+              && lock.top === r('.chip.worktree').top && !document.querySelector('#checkout-lock').textContent;
+        })()""")
     page.eval("window.invalidations = 0; addEventListener('freehand-checkout-invalidated', () => invalidations++)")
     page.eval("document.querySelector('#checkout-lock').focus()")
     key(page, 'Enter')
-    page.wait_for(ON)
+    page.wait_for(TREE)
+    shapes.append(page.eval(SHAPE))
+    assert page.eval(BADGES) == ['chip worktree']
+    click(page, BUTTON)
+    page.wait_for(ALL)
+    shapes.append(page.eval(SHAPE))
+    assert len(set(shapes)) == 3 and page.eval(BADGES) == ['chip worktree', 'chip branch']
     assert state(client, sid)['target']['branch'] == 'main'
     page.eval("freehandPanels.openPanel('git', {worktrees:true})")
     page.wait_for("!!document.querySelector('.git-worktree .checkout-users .held')")
     assert page.eval("document.querySelector('.checkout-users .held').title").endswith(sid)
+    click(page, '.wb-tabs [data-name=Branches]')
+    page.wait_for("!!document.querySelector('.git-content [data-checkout-action]:disabled')")
     git(root, 'switch', '-c', 'outside')
-    page.eval("dispatchEvent(new Event('freehand-checkout-refreshed'))")
+    page.eval("dispatchEvent(new Event('freehand-checkout-refreshed')); freehandCheckoutLock.refresh()")
     page.wait_for("!document.querySelector('#checkout-drift').hidden")
+    page.wait_for("document.querySelector('.chip.branch').textContent === 'outside'")
     text = page.eval("document.querySelector('#checkout-drift').textContent")
-    assert 'outside' in text and 'main' in text and page.eval('invalidations') == 1
+    assert 'outside' in text and 'main' in text and page.eval('invalidations') == 2
     click(page, '#checkout-drift button:last-child')
     page.wait_for("document.querySelector('#checkout-drift').hidden")
     assert state(client, sid)['target']['branch'] == 'outside'
@@ -44,9 +69,10 @@ def test_checkout_keyboard_drift_settings_and_occupancy(client, chrome_page):
     page.wait_for(OFF)
     page.eval("freehandWorkbench.open('appearance')")
     page.wait_for("!!document.querySelector('#checkout-auto:enabled')")
-    click(page, '#checkout-auto')
-    page.wait_for("!!document.querySelector('#checkout-auto:checked:enabled')")
-    assert client.request('/api/checkout-lock')[1]['auto']
+    page.eval("document.querySelector('#checkout-auto').focus()")
+    page.call('Input.dispatchKeyEvent', {'type': 'char', 'text': 'f'})
+    page.wait_for("document.querySelector('#checkout-auto:enabled')?.value === 'all'")
+    assert client.request('/api/checkout-lock')[1]['level'] == 'all'
     assert not page.exceptions
 
 
@@ -64,15 +90,17 @@ def test_hg_lock_bookmark_drift_and_manual_release(mercurial, repo, chrome_page)
       };
     """})
     start(page, mercurial, sid)
-    page.wait_for("!!document.querySelector('#checkout-lock[aria-pressed=false]')", 35)
+    page.wait_for("!!document.querySelector('#checkout-lock[data-level=none]')", 35)
     assert page.eval("document.querySelector('#checkout-lock').hidden")
     page.eval('showBranch()')
     page.wait_for(OFF, 35)
-    assert page.eval("document.querySelector('#composer .branch').textContent.includes('active')")
+    assert page.eval("document.querySelector('#checkout-bar .branch').textContent.includes('active')")
     page.eval("freehandLanguage('zh')")
     click(page, BUTTON)
-    page.wait_for(ON, 35)
-    assert '解锁' in page.eval("document.querySelector('#checkout-lock').getAttribute('aria-label')")
+    page.wait_for(TREE, 35)
+    click(page, BUTTON)
+    page.wait_for(ALL, 35)
+    assert '解除锁定' in page.eval("document.querySelector('#checkout-lock').getAttribute('aria-label')")
     page.eval("freehandPanels.openPanel('git', {worktrees:true})")
     page.wait_for("!!document.querySelector('.hg-worktree .checkout-users .held')", 35)
     hg(repo, 'bookmark', '--inactive')
@@ -82,3 +110,112 @@ def test_hg_lock_bookmark_drift_and_manual_release(mercurial, repo, chrome_page)
     click(page, BUTTON)
     page.wait_for(OFF, 35)
     assert not state(mercurial, sid)['target'] and not page.exceptions
+
+
+def test_dual_picker_draft_shared_locks_and_cancel(client, chrome_page, tmp_path):
+    page, main = chrome_page, client.hub.cwd
+    git_repo(main)
+    tree = tmp_path / ('linked 中文' * 9)
+    git(main, 'branch', 'local')
+    git(main, 'worktree', 'add', '-b', 'feature', str(tree))
+    sid, other = create(client), create(client)
+    level(client, other, 'worktree')
+    start(page, client, sid)
+    page.wait_for(OFF)
+    assert page.eval(BADGES) == ['chip worktree']
+    click(page, '#input')
+    page.call('Input.insertText', {'text': 'Draft 保留'})
+    click(page, BUTTON)
+    page.wait_for(TREE)
+    click(page, '.chip.worktree')
+    assert page.eval("!!document.querySelector('.worktrees-menu .other-tree:disabled')")
+    assert 'locked' in page.eval("document.querySelector('.worktrees-menu').textContent")
+    key(page, 'Escape')
+    click(page, '.chip.branch')
+    click(page, '#branch-list button[title=local]')
+    page.wait_for("document.querySelector('.chip.branch').textContent === 'local'")
+    assert not state(client, sid)['drift']
+    level(client, other, 'all')
+    page.eval('freehandCheckoutLock.refresh()')
+    assert len(page.eval(BADGES)) == 2 and page.eval(TREE)
+    click(page, '.chip.branch')
+    assert page.eval("!!document.querySelector('#branch-list button:disabled')")
+    assert page.eval("!!document.querySelector('.branch-after button:last-child:enabled')")
+    key(page, 'Escape')
+    click(page, BUTTON)
+    page.wait_for(ALL)
+    click(page, BUTTON)
+    page.wait_for(OFF)
+    assert len(page.eval(BADGES)) == 2
+    for cancel in (True, False):
+        click(page, '.chip.worktree')
+        click(page, '.worktrees-menu .other-tree')
+        page.wait_for('dialog.open')
+        if cancel:
+            key(page, 'Escape')
+            page.wait_for('!dialog.open')
+            assert page.eval('view.state.cwd') == str(main)
+        else:
+            click(page, 'dialog .ink')
+    page.wait_for("document.querySelector('.chip.branch').textContent === 'feature'")
+    page.wait_for(OFF)
+    assert page.eval('view.state.cwd') == str(tree)
+    assert page.eval("document.querySelector('.chip.worktree').title") == str(tree)
+    assert page.eval("document.querySelector('.chip.worktree .checkout-label').scrollWidth > "
+                     "document.querySelector('.chip.worktree .checkout-label').clientWidth")
+    assert page.eval('input.value') == 'Draft 保留' and not page.eval(BADGES)
+    assert not page.exceptions
+
+
+def test_browser_downgrade_detached_failure_and_no_repo(client, chrome_page):
+    page, main = chrome_page, client.hub.cwd
+    sid = create(client)
+    start(page, client, sid)
+    page.eval('freehandPanels.refresh({pr:false})')
+    assert not page.eval("document.querySelector('#checkout-bar').offsetHeight")
+    git_repo(main)
+    page.eval('freehandPanels.refresh({pr:false})')
+    page.wait_for(OFF)
+    click(page, BUTTON)
+    page.wait_for(TREE)
+    click(page, BUTTON)
+    page.wait_for(ALL)
+    git(main, 'switch', '--detach')
+    page.eval("dispatchEvent(new Event('freehand-checkout-refreshed'))")
+    page.wait_for("!document.querySelector('#checkout-drift').hidden")
+    click(page, '#checkout-drift button:last-child')
+    page.wait_for(TREE)
+    click(page, BUTTON)
+    page.wait_for("document.querySelector('#notice').textContent.includes('Detached HEAD supports')")
+    page.wait_for(TREE)
+    assert state(client, sid)['level'] == 'worktree' and not page.exceptions
+    click(page, '#checkout-drift button')
+    page.wait_for(OFF)
+
+
+def test_switch_hg_share_and_bookmark_from_bottom_bar(mercurial, repo, chrome_page):
+    from test_hgshares import share
+    page = chrome_page
+    target = share(mercurial, branch='task-bookmark').cwd
+    hg(target, 'bookmark', 'second')
+    sid = create(mercurial)
+    start(page, mercurial, sid)
+    page.wait_for(OFF, 35)
+    page.eval("input.value = 'Keep me'")
+    click(page, '.chip.worktree')
+    page.wait_for("!!document.querySelector('.worktrees-menu .other-tree')", 35)
+    click(page, '.worktrees-menu .other-tree')
+    page.wait_for('dialog.open')
+    click(page, 'dialog .ink')
+    page.wait_for("document.querySelector('.chip.branch').textContent === 'default · second'", 35)
+    assert page.eval('view.state.cwd') == str(target)
+    assert page.eval("document.querySelector('.chip.worktree').title") == str(target)
+    page.wait_for(OFF, 35)
+    click(page, BUTTON)
+    page.wait_for(TREE, 35)
+    click(page, '.chip.branch')
+    page.wait_for("!!document.querySelector('#branch-list button[title=task-bookmark]')", 35)
+    click(page, '#branch-list button[title=task-bookmark]')
+    page.wait_for("document.querySelector('.chip.branch').textContent === 'default · task-bookmark'", 35)
+    assert page.eval('input.value') == 'Keep me' and not state(mercurial, sid)['drift']
+    assert not page.exceptions

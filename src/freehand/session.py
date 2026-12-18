@@ -578,7 +578,7 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
 
 def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | None = None,
            project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False,
-           metadata: dict[str, Any] | None = None) -> Path:
+           metadata: dict[str, Any] | None = None, worktree_task: bool = False) -> Path:
     from freehand import checkout_guard, checkout_lock
     sid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
     d = sessions_dir() / sid
@@ -607,8 +607,8 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
     if metadata:
         info = {**metadata, **info}
     working = Path(config["workdir"])
-    auto = interactive and project and not info.get("tree_parent")
-    with checkout_guard.binding(working), checkout_lock.creating(d, working, auto):
+    auto = interactive and project and (worktree_task or not info.get("tree_parent"))
+    with checkout_guard.binding(working), checkout_lock.creating(d, working, auto, task=worktree_task):
         d.mkdir(parents=True)
         (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8")
         (d / "config.json").write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8")

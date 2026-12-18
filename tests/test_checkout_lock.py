@@ -68,8 +68,8 @@ def test_shared_lock_stale_window_and_independent_worktree(client, main):
 
 
 def test_auto_children_archive_and_restore(client, main):
-    assert client.request('/api/checkout-lock')[1] == {'auto': False}
-    assert write(client, auto=True) == (200, {'auto': True})
+    assert client.request('/api/checkout-lock')[1] == {'level': 'none', 'task': 'worktree'}
+    assert write(client, level='all') == (200, {'level': 'all', 'task': 'all'})
     c = client.hub.create(main)
     sid = c.dir.name
     assert state(client, sid)['target']
@@ -268,3 +268,95 @@ def test_hg_share_pin_blocks_removal_and_cli_create_switch(mercurial, repo):
     assert post(client, 'git', sid, action='worktree-remove', path=str(c.cwd), confirm=True)[0] == 409
     assert c.cwd.exists() and state(client, c.dir.name)['target']['bookmark'] == 'pinned'
     assert 'confirmation' not in tree_delete.preview(client.hub, c.dir.name)
+
+
+def level(client, sid, value, status=200, before=None):
+    code, result = write(client, session=sid, action='set', level=value,
+                         version=(before or state(client, sid))['version'])
+    assert code == status, result
+    if code == 200:
+        assert result['level'] == value
+    return result
+
+
+def test_worktree_lock_shared_levels_and_detached(client, main):
+    sid, peer, free = create(client), create(client), create(client)
+    c = client.hub.controller(sid)
+    tree = gitflow.new_worktree(main, 'feature/native')
+    first = level(client, sid, 'worktree')
+    assert 'branch' not in first['target'] and first['holders'][0]['level'] == 'worktree'
+    assert switch(client, sid, main, tree)[0] == 409
+    assert 'locked' in bash(c, 'mv . ../moved')
+    with pytest.raises(WorkbenchError, match='locked'):
+        client.hub.workbench.worktree_for_turn(c, {'mode': 'create', 'target': 'never', 'switch': True}, None)
+    assert not git(main, 'branch', '--list', 'never')
+    assert post(client, 'git', peer, action='branch', branch='other')[0] == 200
+    assert '[exit 0,' in bash(c, 'git branch -m renamed && git switch --detach')
+    assert 'Detached' in level(client, sid, 'all', 409)['error']
+    assert state(client, sid)['level'] == 'worktree' and pins.matches(c.dir, main)
+    assert '[exit 0,' in bash(c, 'git switch renamed')
+    assert level(client, sid, 'all')['target']['branch'] == 'renamed'
+    level(client, peer, 'all')
+    level(client, sid, 'worktree')
+    assert 'locked' in bash(c, 'git branch -m blocked')
+    assert 'locked' in bash(c, 'git switch --detach')
+    assert post(client, 'git', free, action='switch', branch='main')[0] == 409
+    assert switch(client, free, main, tree)[0] == 200
+    assert level(client, sid, 'none')['holders'][0]['id'] == peer
+    assert 'locked' in bash(c, 'git switch main')
+    level(client, peer, 'worktree')
+    assert '[exit 0,' in bash(c, 'git switch main')
+    assert not state(client, peer)['drift']
+
+
+def test_legacy_lock_defaults_reopen_and_drift_downgrade(client, main):
+    from freehand.runtime import auth
+    defaults = auth.home() / 'checkout-defaults.json'
+    for value in (False, True):
+        defaults.write_text(json.dumps({'auto': value}))
+        expected = 'all' if value else 'none'
+        assert pins.default_level(task=True) == pins.default_level() == expected
+    sid = create(client)
+    folder = client.hub.controller(sid).dir
+    record = json.loads((folder / pins.FILE).read_text())
+    del record['level']
+    (folder / pins.FILE).write_text(json.dumps(record))
+    assert write(client, level='none')[1]['task'] == 'none'
+    assert not pins.pinned(client.hub.create(main).dir)
+    client.hub.controllers.pop(sid)
+    old = state(client, sid)
+    assert old['level'] == 'all'
+    git(main, 'switch', '-c', 'external')
+    level(client, sid, 'worktree', 409, before=old)
+    assert state(client, sid)['drift']
+    assert not level(client, sid, 'worktree')['drift']
+    client.hub.remove(sid)
+    git(main, 'switch', 'main')
+    assert post(client, 'restore', id=sid)[0] == 200
+    assert pins.matches(folder, main) and not state(client, sid)['drift']
+    level(client, sid, 'all')
+    main.rename(main.with_name('original'))
+    main.mkdir()
+    git_repo(main)
+    assert not state(client, sid)['canDowngrade']
+    level(client, sid, 'worktree', 409)
+    assert state(client, sid)['drift']
+    assert not change(client, sid, 'relock')['drift']
+
+
+def test_worktree_hg_bookmarks_and_named_branch(mercurial, repo):
+    client = mercurial
+    sid, peer = create(client), create(client)
+    c = client.hub.controller(sid)
+    level(client, sid, 'worktree')
+    assert '[exit 0,' in bash(c, 'hg bookmark active && hg book -m active new')
+    here = hgflow.current(repo)
+    assert post(client, 'git', peer, action='bookmark-deactivate', old='new', node=here['node'], confirm=True)[0] == 200
+    assert '[exit 0,' in bash(c, 'hg branch feature')
+    assert not state(client, sid)['drift']
+    assert level(client, peer, 'all')['target']['branch'] == 'feature'
+    assert 'locked' in bash(c, 'hg up new')
+    hg(repo, 'update', 'new')
+    assert state(client, sid)['conflict'] and not state(client, sid)['drift']
+    assert not level(client, peer, 'worktree')['drift']
+    assert not state(client, sid)['conflict']

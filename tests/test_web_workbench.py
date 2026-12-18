@@ -177,7 +177,7 @@ def test_overview_commits_shows_the_branch_and_settings_is_one_window(client, ch
     chrome_page.eval("freehandPanels.refresh({pr:false});")
     chrome_page.eval("document.querySelector('.workspace-menu').click()")
     chrome_page.wait_for("document.querySelector('.git-action')?.textContent.trim() === 'Commit'")
-    assert "main" in chrome_page.eval("document.querySelector('#composer .chip.branch').textContent")
+    assert "main" in chrome_page.eval("document.querySelector('#checkout-bar .chip.branch').textContent")
     chrome_page.eval("void document.querySelector('.git-action').click()")
     chrome_page.wait_for("document.querySelector('#dialog').open "
                          "&& document.querySelector('#dialog input')?.value === 'Update a.txt'")

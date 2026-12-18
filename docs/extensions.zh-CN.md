@@ -57,11 +57,13 @@
 Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统一目录而重复实现。新增应用功能不应让
 `runtime/` 反向导入 `extensions/`。不要在全局替换官方类、修改提示词或改变默认工具定义。
 
-## F020 工作位置锁
+## F020 工作位置锁与 F022 输入框底栏
 
 - `checkout_lock.py` 在会话目录单独保存 `checkout-lock.json`，不写配置、Agent 元数据或上下文。
   `FREEHAND_HOME/checkout-defaults.json` 仅保存新对话偏好。工作树根目录、私有管理目录和共享存储均核对
-  设备与 inode（可用时附创建时间）。只比较分支、Hg 活动书签而不比较提交；路径只能触发拒绝，不能授权。
+  设备与 inode（可用时附创建时间）。`none` 不持锁，`worktree` 仅保留物理身份和会话绑定，`all` 再比较实际分支、
+  Hg 活动书签而不比较提交；路径只能触发拒绝，不能授权。旧有效锁按 `all` 读取，空目标为 `none`。
+  任一有效锁禁止移除，任一全锁限制同树所有对话改变分支；仅自己的锁阻止离开。分支偏离后降级仍复核物理身份。
   活动锁只取 `sessions/`，含空会话和归档。随目录成功移入废纸篓才释放；恢复前换版本并复核，失效记录
   标记待确认，阻止原会话写入，不能用旧目标占用替换后的目录。手动解锁也保留版本，避免旧窗口覆盖新操作。
 - UI 修改按工作台 → 目录 → 控制器 → 跨进程会话锁顺序，沿用 F011、F017 目录发布和 Hg 登记保护。
@@ -71,10 +73,14 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
   保留用户前后钩子；可识别的 Git/Hg 直接切换先拒绝，同一批后续命令不执行。工作树 CLI 仍经过控制器，
   不增加解锁命令或审批。仅防误操作，不是安全沙箱：动态展开、别名、任意脚本、同用户文件访问、交互终端
   或外部进程不受系统级隔离。执行前后复核只报告偏离并停止，不自动修复工作区。
-- `GET /api/checkout-lock?session=…` 读真实目标与版本；同源 UI `POST` 提交 `session/action/version`，
-  动作为 `lock`、`unlock` 或 `relock`。不带会话时读写布尔 `auto`。`web/checkout-lock.js` 只在手动改变锁后
-  发无正文 `freehand-checkout-invalidated`，收到 `freehand-checkout-refreshed` 仅只读复核，不反向触发。
-  独立监听会话、焦点和窗口同步；升级时复查多窗口、仓库替换和中英文键盘操作。
+- `GET /api/checkout-lock?session=…` 读真实目标、各持锁者的级别与版本。手动变更时同源 UI `POST` 提交
+  `session/action/version`，`set` 指定 `level`；`relock` 明确接受新位置，保留 `lock`、`unlock` 兼容旧操作。
+  不带会话时读写默认 `level`，旧 `auto` 真/假对应 `all`/`none`，不回写旧记录。仅内置 `commands/worktree_task.py`
+  在新建独立任务时向 `session.create` 显式传递 `worktree_task`（含 Hg Share），无偏好时默认 `worktree`。
+  普通对话默认 `none`，普通子对话不复制锁。锁无模型工具或 CLI 写入口。
+- `web/panels.js` 在表单外绘制双选择器，复用原工作台、信任和切换流程；`web/checkout-lock.js` 分别展示
+  本对话级别与共享有效保护，允许查看受限列表。手动修改成功发送 `freehand-checkout-invalidated`，收到
+  `freehand-checkout-refreshed` 仅只读复核，不反向触发。升级时复查多窗口、仓库替换、中英文键盘和 F021。
 
 ## 内核例外：Responses 工具记录完整性（F001、F014）
 

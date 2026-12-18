@@ -12,10 +12,12 @@ from freehand.runtime import auth
 from freehand.workbench import WorkbenchError, git, read_json, require
 
 FILE = 'checkout-lock.json'
-LOCKED = 'Checkout locked. Unlock manually in Freehand. 工作树和分支已锁定，仅用户可在界面解锁。'
+LEVELS = ('none', 'worktree', 'all')
+TREE = ('root', 'vcs', 'tree', 'admin', 'store')
+LOCKED = 'Checkout locked. Unlock manually in Freehand. 工作位置受锁保护，仅用户可在界面解锁。'
 DRIFT = 'Checkout differs from the lock. Recheck in Freehand. 工作位置偏离锁定目标，请复核。'
 STALE = 'Checkout or lock changed. Refresh and review it again. 工作位置或锁已变化，请刷新核对。'
-DETACHED = 'Detached HEAD cannot be locked. 无法锁定游离 HEAD，请先切换到分支。'
+DETACHED = 'Detached HEAD supports only a worktree lock. 游离 HEAD 只能锁定工作树。'
 UNKNOWN = 'Cannot verify the checkout lock. 无法核实工作位置锁。'
 
 
@@ -60,6 +62,14 @@ def inspect(cwd: Path) -> dict:
     return here
 
 
+def _tree(actual: dict) -> dict:
+    return {key: actual.get(key) for key in TREE}
+
+
+def _matches(row: dict, actual: dict) -> bool:
+    return row['target'] == (_tree(actual) if row['level'] == 'worktree' else actual)
+
+
 def _record(folder: Path) -> dict:
     try:
         item = json.loads((folder / FILE).read_text(encoding='utf-8'))
@@ -68,6 +78,11 @@ def _record(folder: Path) -> dict:
     except (OSError, ValueError):
         raise WorkbenchError(UNKNOWN, 409) from None
     require(isinstance(item, dict) and item.get('version') and isinstance(item.get('target'), dict), UNKNOWN, 409)
+    target = item['target']
+    level = item.setdefault('level', 'all' if target else 'none')
+    require(level in LEVELS and bool(target) == (level != 'none'), UNKNOWN, 409)
+    if target:
+        require(all(target.get(k) for k in TREE) and (level == 'worktree' or target.get('branch')), UNKNOWN, 409)
     return item
 
 
@@ -101,7 +116,7 @@ def _binding(folder: Path, cwd: Path) -> bool:
 
 
 def check(cwd: Path, folder: Path | None = None, *, rows: dict | None = None) -> dict:
-    """Any holder protects the tree. Only a conversation's own pin prevents it from leaving."""
+    """Verify all pins, returning the protected branch only for a full lock. Only our own pin prevents leaving."""
     if rows is None:
         rows = records()
     if not rows:
@@ -113,10 +128,10 @@ def check(cwd: Path, folder: Path | None = None, *, rows: dict | None = None) ->
         return {}
     actual = inspect(cwd)
     if own:
-        require(not own.get('pending') and own['target'] == actual and own['cwd'] == str(cwd)
+        require(not own.get('pending') and _matches(own, actual) and own['cwd'] == str(cwd)
                 and _binding(folder, cwd), DRIFT, 409)
-    require(all(row['target'] == actual for row in others.values()), DRIFT, 409)
-    return actual
+    require(all(_matches(row, actual) for row in others.values()), DRIFT, 409)
+    return actual if any(row['level'] == 'all' for row in others.values()) else {}
 
 
 def pinned(folder: Path) -> bool:
@@ -126,15 +141,15 @@ def pinned(folder: Path) -> bool:
 def matches(folder: Path, cwd: Path) -> bool:
     row = _record(folder)
     return (not row.get('pending') and row.get('cwd') == str(cwd) and _binding(folder, cwd)
-            and row.get('target') == inspect(cwd))
+            and bool(row.get('target')) and _matches(row, inspect(cwd)))
 
 
 def can_leave(folder: Path) -> None:
     require(not pinned(folder), LOCKED, 409)
 
 
-def removable(path: Path) -> None:
-    require(not holders(records(), path.resolve()), LOCKED, 409)
+def removable(path: Path, *, rows: dict | None = None) -> None:
+    require(not holders(records() if rows is None else rows, path.resolve()), LOCKED, 409)
 
 
 @contextlib.contextmanager
@@ -177,30 +192,37 @@ def operation(cwd: Path, folder: Path, data: dict):
             if action in ('bookmark-rename', 'bookmark-delete'):
                 require(data.get('old') != pin.get('bookmark'), LOCKED, 409)
         yield
-        if pin:
-            check(cwd, folder)
+        check(cwd, folder)
 
 
-def auto_enabled() -> bool:
-    return read_json(auth.home() / 'checkout-defaults.json').get('auto') is True
+def default_level(*, task: bool = False) -> str:
+    prefs = read_json(auth.home() / 'checkout-defaults.json')
+    if prefs.get('level') in LEVELS:
+        return prefs['level']
+    if 'auto' in prefs:
+        return 'all' if prefs['auto'] is True else 'none'
+    return 'worktree' if task else 'none'
 
 
-def _save(folder: Path, cwd: Path, target: dict, *, pending: bool = False) -> None:
-    session._atomic_write_json(folder / FILE, {'version': uuid.uuid4().hex, 'cwd': str(cwd),
+def _save(folder: Path, cwd: Path, level: str, target: dict, *, pending: bool = False) -> None:
+    if level == 'worktree':
+        target = _tree(target)
+    session._atomic_write_json(folder / FILE, {'version': uuid.uuid4().hex, 'cwd': str(cwd), 'level': level,
                                                 'target': target, 'pending': pending})
 
 
 @contextlib.contextmanager
-def creating(folder: Path, cwd: Path, enabled: bool):
-    if not enabled or not auto_enabled() or not _root(cwd):
+def creating(folder: Path, cwd: Path, enabled: bool, *, task: bool = False):
+    level = default_level(task=task) if enabled else 'none'
+    if level == 'none' or not _root(cwd):
         yield
         return
     with changing(cwd):
         actual = inspect(cwd)
         check(cwd)
         yield
-        if actual.get('branch'):
-            _save(folder, cwd, actual)
+        if actual.get('branch') or (level == 'worktree' and actual.get('detached')):
+            _save(folder, cwd, level, actual)
 
 
 @contextlib.contextmanager
@@ -210,17 +232,17 @@ def restoring(folder: Path, cwd: Path):
         yield
         return
     with changing(cwd):
-        pending = (row['cwd'] != str(cwd) or not _binding(folder, cwd) or inspect(cwd) != row['target']
+        pending = (row['cwd'] != str(cwd) or not _binding(folder, cwd) or not _matches(row, inspect(cwd))
                    or row.get('pending', False))
-        _save(folder, Path(row['cwd']), row['target'], pending=pending)
+        _save(folder, Path(row['cwd']), row['level'], row['target'], pending=pending)
         yield
 
 
-def _user(sid: str) -> dict:
+def _user(sid: str, level: str = 'none') -> dict:
     folder = session.sessions_dir() / sid
     info = read_json(folder / 'session.json')
     title = info.get('title') or session.first_user_text(folder) or sid
-    return {'id': sid, 'title': title[:100], 'archived': bool(info.get('archived'))}
+    return {'id': sid, 'level': level, 'title': title[:100], 'archived': bool(info.get('archived'))}
 
 
 def occupancy(paths: list[str]) -> dict:
@@ -230,7 +252,8 @@ def occupancy(paths: list[str]) -> dict:
     result = {}
     roots = {raw: Path(raw).resolve() for raw in paths}
     for raw, root in roots.items():
-        result[raw] = {'holders': [_user(sid) for sid in holders(rows, root)], 'users': []}
+        locks = [_user(sid, r['level']) for sid, r in holders(rows, root).items()]
+        result[raw] = {'holders': locks, 'users': []}
     for d in session.sessions_dir().iterdir():
         if d.is_symlink() or not d.is_dir():
             continue
@@ -251,17 +274,21 @@ def state(c) -> dict:
     actual = inspect(cwd)
     rows = records()
     shared = holders(rows, Path(actual.get('root') or cwd))
-    conflict = next((r['target'] for r in shared.values() if r['target'] != actual), None)
+    conflict = next((r['target'] for r in shared.values() if not _matches(r, actual)), None)
     related = {}
     for sid, record in rows.items():
         if not record.get('pending') and record['target']['store'] == actual.get('store'):
-            related.setdefault(record['target']['root'], []).append(_user(sid))
+            related.setdefault(record['target']['root'], []).append(_user(sid, record['level']))
     bound = _binding(folder, cwd) and c.agent.cfg.get('workdir') == str(cwd)
-    drift = bool(target and (row.get('pending') or target != actual or row['cwd'] != str(cwd) or not bound))
+    level = row.get('level', 'none')
+    same = bound and row.get('cwd') == str(cwd) and _tree(target) == _tree(actual)
+    drift = bool(target and (row.get('pending') or not same or not _matches(row, actual)))
     version = json.dumps([folder.name, str(cwd), row.get('version'), actual, bound], sort_keys=True)
-    return {'session': folder.name, 'cwd': str(cwd), 'target': target or None, 'actual': actual or None,
+    return {'level': level, 'canDowngrade': level == 'all' and same,
+            'session': folder.name, 'cwd': str(cwd), 'target': target or None, 'actual': actual or None,
             'conflict': conflict, 'saved': read_json(folder / 'session.json').get('cwd'),
-            'holders': [_user(sid) for sid in shared], 'bound': bound, 'drift': drift, 'related': related,
+            'holders': [_user(sid, r['level']) for sid, r in shared.items()],
+            'bound': bound, 'drift': drift, 'related': related,
             'pending': row.get('pending', False), 'version': hashlib.sha256(version.encode()).hexdigest()}
 
 
@@ -269,28 +296,37 @@ def api(hub, data: dict, *, write: bool = False) -> dict:
     sid = data.get('session')
     if not sid:
         if write:
-            require(isinstance(data.get('auto'), bool), 'Choose whether to lock new conversations.')
-            session._atomic_write_json(auth.home() / 'checkout-defaults.json', {'auto': data['auto']})
-        return {'auto': auto_enabled()}
+            level = data.get('level')
+            require(level in LEVELS, 'Choose a default lock level.')
+            session._atomic_write_json(auth.home() / 'checkout-defaults.json', {'level': level})
+        return {'level': default_level(), 'task': default_level(task=True)}
     require(isinstance(sid, str), 'Select a conversation.')
     c = hub.controller(sid)
     if not write:
         return state(c)
     action = data.get('action')
-    require(action in ('lock', 'unlock', 'relock'), 'Choose a lock action.')
+    require(action in ('set', 'lock', 'unlock', 'relock'), 'Choose a lock action.')
     with hub.workbench.lock, c.folder_lock, c.lock:
         c.idle()
         require(not c.closed and c.shell_proc is None and c.dir.is_dir(), STALE, 409)
         with c.session_lock(), changing(c.cwd):
             before = state(c)
-            require(before['version'] == data.get('version') and bool(before['target']) == (action != 'lock'),
-                    STALE, 409)
+            require(before['version'] == data.get('version'), STALE, 409)
+            old = before['level']
+            if action == 'set':
+                level = data.get('level')
+                require(level in LEVELS and level != old, 'Choose a different lock level.')
+            else:
+                require((old == 'none') == (action == 'lock'), STALE, 409)
+                level = {'lock': 'all', 'unlock': 'none', 'relock': old}[action]
             target = {}
-            if action != 'unlock':
-                require(before['bound'] and (action == 'lock' or before['drift']), STALE, 409)
+            if level != 'none':
+                downgrade = level == 'worktree' and before['canDowngrade']
+                require(before['bound'] and (downgrade or before['drift'] == (action == 'relock')), STALE, 409)
                 target = before['actual'] or {}
-                require(not target.get('detached'), DETACHED, 409)
-                require(target.get('branch'), UNKNOWN, 409)
-                check(c.cwd, rows={k: v for k, v in records().items() if k != sid})
-            _save(c.dir, c.cwd, target)
+                require(level != 'all' or not target.get('detached'), DETACHED, 409)
+                require(target.get('branch') or target.get('detached'), UNKNOWN, 409)
+                if not downgrade:
+                    check(c.cwd, rows={k: v for k, v in records().items() if k != sid})
+            _save(c.dir, c.cwd, level, target)
             return state(c)
