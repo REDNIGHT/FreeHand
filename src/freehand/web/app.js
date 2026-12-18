@@ -6353,7 +6353,7 @@ async function openSettings(tab = null, adding = null) {
         pane.append(form);
       },
       skills() {
-        // The workbench already lists packaged and personal skills.
+        // The workbench already lists personal skills.
         const project = data.skills.filter((skill) => skill.source === "project");
         if (project.length) {
           pane.append(el("h3", "", "From this project"));

@@ -2901,32 +2901,6 @@
           || file.name.replace(/\.md$/i, "").replace(/^SKILL$/i, "");
         upload.value = "";
       }));
-      const builtins = data.builtins.flatMap((skill) => {
-        const reader = field(`${skill.name} · SKILL.md`, skill.text, "textarea");
-        reader.input.readOnly = true;
-        reader.input.rows = 14;
-        reader.wrap.hidden = true;
-        const view = button(tr("View", "查看"), () => {
-          reader.wrap.hidden = !reader.wrap.hidden;
-          view.textContent = reader.wrap.hidden ? tr("View", "查看") : tr("Hide", "收起");
-          view.setAttribute("aria-expanded", String(!reader.wrap.hidden));
-        });
-        view.setAttribute("aria-expanded", "false");
-        const enabled = toggle(skill.enabled, guard(async (on) => {
-          enabled.disabled = true;
-          try {
-            await post("builtin-skill", { name: skill.name, enabled: on });
-            skill.enabled = on;
-            await loadCommands();
-          } finally {
-            enabled.setAttribute("aria-checked", String(skill.enabled));
-            enabled.disabled = false;
-          }
-        }), skill.name);
-        const note = skill.overridden ? tr("Your personal skill takes precedence.", "同名个人技能优先生效。")
-          : about(skill.text);
-        return [card(skill.name, note, view, enabled), reader.wrap];
-      });
       const rows = data.items.map((skill) => card(skill.name, about(skill.text) || short(skill.path),
         button(tr("Edit", "编辑"), () => edit(skill)),
         button(tr("Remove…", "移除…"), async () => {
@@ -2946,8 +2920,7 @@
             await post("skill", { name: name.value.trim(), text: content.input.value, replace: editing || exists });
             await loadCommands(); await open("skills"); toast("Skill saved");
           }, "ink")));
-      body.replaceChildren(heading(tr("Built-in skills", "内置技能")), ...builtins,
-      heading(tr("Your skills", "你的技能"),
+      body.replaceChildren(heading(tr("Your skills", "你的技能"),
         button(tr("Import…", "导入…"), () => upload.click()), button(tr("New skill", "新建技能"), () => edit(null))),
       ...rows, ...(rows.length ? [] : [el("div", "card empty", tr("No skills yet. Write one, or import a SKILL.md.",
         "还没有技能。新建一个，或导入 SKILL.md。"))]), upload, sheet);

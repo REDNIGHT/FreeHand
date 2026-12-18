@@ -21,7 +21,7 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
         "---\nname: deploy\ndescription: ship it\n---\nsteps")
 
     names = {c["name"]: c for c in usercommands.available(project, project=True, taken=["/review"])}
-    assert set(names) == {"init", "fix-issue", "deploy", "worktree-task"}   # /review and bad names stay out
+    assert set(names) == {"init", "fix-issue", "deploy"}                     # /review is taken; a bad name is not
     assert names["fix-issue"]["description"] == "The project's own"          # the project's replaces the person's
     expected = "# The project's own\nFix it the project's way.\n\n42"
     assert usercommands.expand(project, "/fix-issue 42", project=True) == expected
@@ -31,6 +31,22 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
     assert usercommands.expand(project, "/init", project=False).startswith("Look through this repository")
     assert "Do not change any file." in usercommands.expand(project, "/review", project=False)
     assert usercommands.expand(project, "/nothing here", project=False) is None
+
+
+def test_personal_handoff_command_is_explicit_and_does_not_advertise_a_skill(tmp_path, isolated_home):
+    name = "worktree-task"
+    assert usercommands.expand(tmp_path, f"/{name}") is None
+    commands = isolated_home / "commands"
+    commands.mkdir(parents=True)
+    (commands / f"{name}.md").write_text(
+        "---\ndescription: Hand off a plan\n---\nSend the agreed plan. $ARGUMENTS", encoding="utf-8")
+    listed = [c for c in usercommands.available(tmp_path) if c["name"] == name]
+    assert [c["kind"] for c in listed] == ["file"]
+    assert usercommands.expand(tmp_path, f"/{name} Only the prototype.") == "Send the agreed plan. Only the prototype."
+    assert usercommands.expand(tmp_path, f"/{name}") == "Send the agreed plan."
+    assert not session.skills(tmp_path)
+    block = session.context_block(tmp_path)
+    assert name not in block and "Send the agreed plan" not in block
 
 
 def test_run_headless_uses_session_workdir_for_hooks_renderer_and_commands(tmp_path, isolated_home, monkeypatch):

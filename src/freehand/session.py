@@ -21,7 +21,7 @@ try:
 except ImportError:
     fcntl = None  # type: ignore[assignment]
 
-from freehand import attachments, builtin_skills, modelmetadata, vcs
+from freehand import attachments, modelmetadata, vcs
 from freehand.runtime import auth, imagefiles, providers
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model
 
@@ -1066,8 +1066,8 @@ def front_matter(text: str) -> dict[str, str]:
 
 
 def skill_dirs(cwd: Path, project: bool = True) -> list[Path]:
-    """Built-ins first, then personal skills and, only in a trusted folder, repository and cwd skills."""
-    dirs = [builtin_skills.ROOT, auth.home() / "skills"]
+    """Personal skills and, only in a trusted folder, repository and cwd skills."""
+    dirs = [auth.home() / "skills"]
     if project:
         cwd = cwd.resolve()
         for base in dict.fromkeys([git_root(cwd) or cwd, cwd]):
@@ -1079,19 +1079,14 @@ def skills(cwd: Path, project: bool = True) -> list[dict[str, str]]:
     """Skills as the Agent Skills format has them: a directory with a SKILL.md that opens with a name and a
     description. One entry per name; a later directory (the project's) replaces an earlier one (the person's)."""
     found: dict[str, dict[str, str]] = {}
-    disabled = builtin_skills.disabled(load_settings())
     for root in skill_dirs(cwd, project):
         source = "personal" if root == auth.home() / "skills" else "project"
-        if root == builtin_skills.ROOT:
-            source = "builtin"
         for f in sorted(root.glob("*/SKILL.md")) if root.is_dir() else []:
             try:
                 meta = front_matter(f.read_text(encoding="utf-8", errors="replace")[:8000])
             except OSError:
                 continue
             name = meta.get("name") or f.parent.name
-            if source == "builtin" and name in disabled:
-                continue
             found[name] = {"name": name, "source": source,
                            "description": " ".join((meta.get("description") or "").split())[:500],
                            "path": str(f), "model_invocation": _model_invocation(meta.get("disable-model-invocation"))}
