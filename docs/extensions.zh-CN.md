@@ -27,6 +27,9 @@
   续聊不重复注入首轮提示。无头执行不额外注入交互提示，工作目录变化不扩大项目指令的信任范围。
 - `extensions/worktree.py`：WebAgent 与单轮工作树命令桥。`worktree_cli.py` 仅保留客户端。
   只有具备项目与工作台的版本库会话才有切换回调。普通 Bash 仍由原 Agent 执行。
+- `git_executable.py`（F011）：`vcs.py` 和 `workbench.py` 在启动 Git 工作树命令前共用选择逻辑。
+  macOS 系统 Git 不支持 NUL 列表时，在独立临时仓库验证常用安装位置；按 PATH 缓存，不改进程环境，
+  不重试已执行的写操作。升级时核对工作树创建、面板、切换与同仓校验，不以普通文本列表替代严格登记。
 - `extensions/reopen_checkout.py`（F011）：会话详情入口调用 `refresh_checkout`。缓存目录与保存值不同时，
   先在工作台锁内复用终端、Git 同仓或 Hg Share 校验。Git 使用兼容旧版的面板列表，不替代文件访问的严格登记校验。
   `Controller.switch_worktree(saved=True)` 沿用空闲、快照和会话锁保护，再调用 `resume_workdir` 复核两份配置、

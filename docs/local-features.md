@@ -22,6 +22,7 @@
 | F009 | Mercurial 仓库识别、状态、历史与版本操作 | `feature/mercurial` | 应用层 | 部分：Git 面板 |
 | F010 | Hg Share 登记、独立书签、工作目录管理及工作树标题以分支和书签显示 | `feature/mercurial` | 应用层 | 部分：Git 工作树 |
 | F011 | Git 工作树与 Hg Share 切换、重开复核 | `feature/session-worktree-switch`、`refactor/reopen-checkout` | 适配 | 部分：新建 Git 工作树 |
+| F011 Git | macOS 系统 Git 缺少工作树列表能力时选择兼容版本 | `fix/mac-worktree-git` | 应用层 | 无等价实现 |
 | F012 | 对话树、父子会话、排序、对话引用、草稿与任务状态并排常显及折叠汇总 | `feature/conversation-tree` | 适配 | 部分：会话分叉 |
 | F013 | 定时或按事件唤醒已绑定的会话 | `feature/scheduler` | 适配 | 无等价实现 |
 | F014 | 终端与桌面共用安全回退边界 | `refactor/extension-boundaries` | 适配 F001 | 部分：会话回退 |
@@ -48,6 +49,7 @@
 | F009 | `vcs.py`、`hgflow.py`、`hgremote.py`、`workbench.py`、`snapshots.py` | 仓库及私有快照；回退不得写入 `.hg/` 元数据 |
 | F010 | `hgshares.py`、`server.py`、`web/workbench.js` | 家目录 `hg-shares/`、`worktrees/hg/`；核实目录归属与移除保护 |
 | F011 | `extensions/worktree.py`、`worktree_cli.py`、`control.py`、`session.py` | 会话配置与快照；信任、忙碌、切换失败和跨目录回退 |
+| F011 Git | `git_executable.py`、`vcs.py`、`workbench.py` | 仅进程缓存；检测 macOS 系统 Git 和备选 Git 的工作树能力 |
 | F011 重开 | `extensions/reopen_checkout.py`、`web/reopen-checkout.js` | 只读复核绑定；同目录分支变化、工作树页、锁与旧快照隔离 |
 | F012 | `conversation_tree.py`、`extensions/context.py`、`web/conversation-tree.js` | `conversation-tree.json`；项目边界与顺序 |
 | F013 | `scheduler/`、`extensions/scheduled_turn.py`、`server.py`、`web/scheduler.js` | `scheduler.sqlite`；预算、暂停与策略恢复 |
@@ -60,7 +62,9 @@
 F008 仅跟随最新时自动到底。时间轴定位或上滚后，流式输出、工具折叠、图片加载和同会话外部追加不挪动阅读内容。
 程序补偿同步更新滚动基线，不触发翻页。检查新内容提示、回到底部或点击“返回最新”恢复跟随，以及旧请求隔离。
 
-F011 Git 不支持 `worktree list -z` 时提示实际版本、路径和处理办法，不降级校验。见 `test_web_branch_picker.py`。
+F011 macOS 的 PATH 指向 `/usr/bin/git` 且该版本拒绝 `worktree list --porcelain -z` 时，
+在临时裸仓库验证 `/opt/homebrew/bin/git`、`/usr/local/bin/git`，工作树操作共用首个支持 NUL 分隔的版本。
+不更改 PATH，不覆盖自选 Git。没有兼容版本时仍提示实际版本、路径和处理办法，不降级切换校验。
 
 F013 每个对话最多绑定一个计划，复用该对话的模型和工作目录，不自动创建新对话或新工作树。
 脚本位置、权限和唤醒条件见 [定时任务说明](scheduler.zh-CN.md)。
@@ -88,6 +92,7 @@ F017 仅在对话树删除确认框提供，默认不清理。完整检查其他
 | F009 | `test_mercurial.py`、`test_hg_management.py`、`test_web_mercurial.py` |
 | F010 | `test_hgshares.py`、`test_web_mercurial.py`、`test_worktree_files.py` |
 | F011 | `test_workspace_context.py`、`test_web_model_worktree.py`、`test_gitflow.py`、`test_web_branch_picker.py` |
+| F011 Git | `test_git_executable.py`、`test_worktree_files.py` |
 | F011 重开 | `test_reopen_checkout.py`、`test_extension_boundaries.py`、`test_web_sessions.py` |
 | F012 | `test_conversation_tree.py`、`test_web_conversation_tree.py` |
 | F013 | `test_scheduler.py`、`test_workspace_context.py` |

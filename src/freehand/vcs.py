@@ -6,6 +6,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from freehand.git_executable import WORKTREE_LIST, git_command
+
 
 # A repository's own config may specify an executable file monitor, even in an untrusted project.
 GIT = ("git", "-c", "core.fsmonitor=false")
@@ -65,8 +67,8 @@ def workspace(cwd: Path) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
 
     def git(*args: str) -> str:
-        result = subprocess.run([*GIT, *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                                encoding='utf-8', errors='replace', timeout=2, check=True)
+        result = subprocess.run(git_command(GIT, *args), cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                capture_output=True, encoding='utf-8', errors='replace', timeout=2, check=True)
         return result.stdout.rstrip('\n')
 
     try:
@@ -75,7 +77,7 @@ def workspace(cwd: Path) -> dict[str, str]:
             return here
         here.update(vcs='git', worktree=root)
         # Git lists the primary checkout first, including when invoked in a linked worktree's subdirectory.
-        listing = git('worktree', 'list', '--porcelain', '-z')
+        listing = git(*WORKTREE_LIST)
         for index, block in enumerate(listing.split('\0\0')):
             fields = dict(line.partition(' ')[::2] for line in block.split('\0'))
             if not index and 'bare' not in fields and fields.get('worktree'):
