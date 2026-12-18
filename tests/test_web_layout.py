@@ -257,14 +257,18 @@ def test_sidebar_section_titles_and_add_buttons_share_alignment(client, chrome_p
 def assert_sidebar_controls(page, tree):
     assert page.eval("""(() => {
       const nav = document.querySelector('.primary-nav'), bounds = nav.getBoundingClientRect();
+      const logo = [...document.querySelectorAll('.brand .logo img')].find(i => i.offsetWidth).getBoundingClientRect();
+      const hide = $('hide-side').getBoundingClientRect(), side = $('side').getBoundingClientRect();
       const buttons = [...nav.querySelectorAll('button')], boxes = buttons.map(b => b.getBoundingClientRect());
       const icons = buttons.map(b => b.querySelector('svg.i'));
       const centers = icons.map(i => { const r = i.getBoundingClientRect(); return r.left + r.width / 2; });
       return buttons.map(b => b.id).join() === 'new,quick,inbox'
         && !nav.innerText.trim() && find.parentNode.hidden
-        && bounds.top >= document.querySelector('.brand').getBoundingClientRect().bottom
-        && bounds.right <= $('side').getBoundingClientRect().right && nav.scrollWidth <= nav.clientWidth
-        && boxes.every((b, i) => b.width >= 36 && b.height >= 36 && b.top === boxes[0].top
+        && logo.width >= 64 && logo.left >= side.left && logo.right <= bounds.left && bounds.left - logo.right <= 8
+        && bounds.right <= hide.left && hide.right <= side.right && nav.scrollWidth <= nav.clientWidth
+        && [logo, hide].every(r => Math.abs(r.top + r.height / 2 - bounds.top - bounds.height / 2) < 1)
+        && $('hide-side').contains(document.elementFromPoint(hide.left + hide.width / 2, hide.top + hide.height / 2))
+        && boxes.every((b, i) => b.width >= (side.width >= 264 ? 36 : 30) && b.height >= 36 && b.top === boxes[0].top
           && b.left >= (i ? boxes[i-1].right : bounds.left) && b.right <= bounds.right
           && icons[i].checkVisibility({checkOpacity: true, checkVisibilityCSS: true})
           && Math.abs(centers[i] - b.left - b.width / 2) < 1
@@ -298,7 +302,7 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
     sid = wb.create(client)
     start(page, client, sid)
     page.set_viewport(1440, 900)
-    for anchor, names in [("#hide-side", ("new", "quick", "inbox")),
+    for anchor, names in [("#new", ("quick", "inbox", "hide-side")),
                           ("#projects .side-head", ("list-view", "tree-view", "add-project"))]:
         page.eval(f"document.querySelector('{anchor}').focus()")
         for name in names:

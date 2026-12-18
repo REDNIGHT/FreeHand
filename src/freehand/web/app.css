@@ -134,22 +134,22 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .desktop.mac dialog, .desktop.mac .pop, .desktop.mac #toasts, .desktop.mac #scrim { -webkit-app-region: no-drag; }
 .desktop.mac:has(dialog[open]) :is(#head, #drawer > header, .drag),
 .desktop.mac:has(body > .pop) :is(#head, #drawer > header, .drag) { -webkit-app-region: no-drag; }
-.brand { display: flex; align-items: center; justify-content: space-between; padding: 2px 0 12px 8px; }
-.brand-tools { display: flex; gap: 2px; }
-.logo { display: block; line-height: 0; }
-.logo img { height: 27px; width: auto; }
+.brand { display: flex; align-items: center; margin-right: -4px; padding-bottom: 8px; }
+.brand-tools { display: flex; margin-left: auto; }
+.logo { min-width: 0; margin-right: 4px; line-height: 0; }
+.logo img { width: 94px; max-width: 100%; height: auto; }
 #search.on { color: var(--ink); background: var(--press); }
 .find input { width: 100%; background: var(--raised); border: 1px solid var(--hair); padding: 5px 10px;
               font-size: 13px; border-radius: 8px; }
 .find input:focus { outline: none; border-color: var(--muted); box-shadow: var(--ring); }
-.primary-nav { display: flex; margin-bottom: 8px; }
+.primary-nav { display: flex; flex: 0 0 clamp(90px, 46%, 108px); }
 .primary-nav button { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 40px;
   border-radius: 8px; color: var(--muted); }
 .new:hover, .nav-action:hover, .nav-action[aria-current="page"] { background: var(--hover); color: var(--ink); }
 .nav-action.quiet-nav:not([aria-current]) { color: var(--muted); }
 /* Keep the count out of the row's flow, even at 99+ with the sidebar at its narrowest. */
 #inbox { position: relative; }
-#inbox .badge { position: absolute; bottom: 0; display: inline-flex; align-items: center; gap: 3px; color: var(--ink);
+#inbox .badge { position: absolute; bottom: 0; display: inline-flex; align-items: center; gap: 2px; color: var(--ink);
   font-size: 11px; font-weight: 500; line-height: 12px; font-variant-numeric: tabular-nums; }
 /* Activity while something works: the trace in the logo's colours, flowing along it, and a dot in the same colours
    before the count, breathing as a recording light does; with only finished conversations waiting to be read, the
