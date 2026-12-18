@@ -7,6 +7,7 @@ import pytest
 
 import test_web_e2e as e2e
 import test_workbench as wb
+from freehand import server
 from test_web_workbench import start
 
 chrome_page = e2e.chrome_page
@@ -253,15 +254,13 @@ def test_sidebar_section_titles_and_add_buttons_share_alignment(client, chrome_p
     assert not chrome_page.exceptions
 
 
-def assert_sidebar_icon_row(page, tree):
+def assert_sidebar_controls(page, tree):
     assert page.eval("""(() => {
       const nav = document.querySelector('.primary-nav'), bounds = nav.getBoundingClientRect();
       const buttons = [...nav.querySelectorAll('button')], boxes = buttons.map(b => b.getBoundingClientRect());
       const icons = buttons.map(b => b.querySelector('svg.i'));
       const centers = icons.map(i => { const r = i.getBoundingClientRect(); return r.left + r.width / 2; });
-      const selected = nav.querySelector('[aria-pressed=true]'), other = nav.querySelector('[aria-pressed=false]');
-      return buttons.map(b => b.id).join() === 'new,quick,inbox,list-view,tree-view'
-        && getComputedStyle(selected).backgroundColor !== getComputedStyle(other).backgroundColor
+      return buttons.map(b => b.id).join() === 'new,quick,inbox'
         && !nav.innerText.trim() && find.parentNode.hidden
         && bounds.top >= document.querySelector('.brand').getBoundingClientRect().bottom
         && bounds.right <= $('side').getBoundingClientRect().right && nav.scrollWidth <= nav.clientWidth
@@ -271,23 +270,41 @@ def assert_sidebar_icon_row(page, tree):
           && Math.abs(centers[i] - b.left - b.width / 2) < 1
           && (!i || Math.abs(centers[i] - centers[i-1] - (centers[1] - centers[0])) < 1));
     })()""")
+    assert page.eval("""(() => {
+      const add = $(view.tree ? 'tree-add' : 'add-project'), head = add.closest('.side-head');
+      const bounds = head.getBoundingClientRect(), title = head.querySelector('h2').getBoundingClientRect();
+      const buttons = [...head.querySelectorAll('button')], boxes = buttons.map(b => b.getBoundingClientRect());
+      const selected = head.querySelector('[aria-pressed=true]'), other = head.querySelector('[aria-pressed=false]');
+      return document.querySelectorAll('.session-views').length === 1 && !head.closest('.folded')
+        && buttons.map(b => b.id).join() === 'list-view,tree-view,' + add.id
+        && getComputedStyle(selected).backgroundColor !== getComputedStyle(other).backgroundColor
+        && title.width > 0 && title.right <= boxes[0].left && boxes[2].right <= bounds.right
+        && bounds.right - boxes[2].right < 8 && bounds.right <= $('side').getBoundingClientRect().right
+        && boxes.every((b, i) => buttons[i].offsetWidth >= 24 && buttons[i].offsetHeight >= 24
+          && Math.abs(b.top + b.height / 2 - title.top - title.height / 2) < 1
+          && (!i || (b.left >= boxes[i-1].right && b.left - boxes[i-1].right <= 8))
+          && buttons[i].querySelector('svg.i').checkVisibility({checkOpacity: true, checkVisibilityCSS: true})
+          && buttons[i].contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)));
+    })()""")
     assert page.eval("[$('list-view').ariaPressed, $('tree-view').ariaPressed]") == (
         ["false", "true"] if tree else ["true", "false"])
 
 
 @pytest.mark.parametrize("desktop", [False, True])
-def test_sidebar_icons_stay_in_one_row_and_search_in_both_views(client, chrome_page, desktop):
+def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_page, desktop):
     page = chrome_page
     if desktop:
         page.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.freehandDesktop = {platform:'darwin'}"})
     sid = wb.create(client)
     start(page, client, sid)
     page.set_viewport(1440, 900)
-    page.eval("$('hide-side').focus()")
-    for name in ("new", "quick", "inbox", "list-view", "tree-view"):
-        e2e._press(page, "Tab", 9)
-        assert page.eval("document.activeElement.id") == name
-        assert page.eval("getComputedStyle(document.activeElement).outlineStyle !== 'none'")
+    for anchor, names in [("#hide-side", ("new", "quick", "inbox")),
+                          ("#projects .side-head", ("list-view", "tree-view", "add-project"))]:
+        page.eval(f"document.querySelector('{anchor}').focus()")
+        for name in names:
+            e2e._press(page, "Tab", 9)
+            assert page.eval("document.activeElement.id") == name
+            assert page.eval("getComputedStyle(document.activeElement).outlineStyle !== 'none'")
     for width, language in [(264, "en"), (210, "zh")]:
         if width == 210:
             page.eval("document.querySelector('.resize-side').focus()")
@@ -295,7 +312,7 @@ def test_sidebar_icons_stay_in_one_row_and_search_in_both_views(client, chrome_p
         assert page.eval("$('side').offsetWidth") == width
         page.eval(f"freehandLanguage('{language}')")
         labels, hints = page.eval("""(() => {
-          const buttons = [...document.querySelectorAll('.primary-nav button')];
+          const buttons = [...document.querySelectorAll('.primary-nav button, .session-views button')];
           return [buttons.map(b => b.ariaLabel), buttons.map(b => b.title)];
         })()""")
         if language == "en":
@@ -308,7 +325,7 @@ def test_sidebar_icons_stay_in_one_row_and_search_in_both_views(client, chrome_p
         for tree in (False, True):
             click_control(page, "#tree-view" if tree else "#list-view")
             page.wait_for("!$('conversation-tree').hidden" if tree else "!$('projects').hidden")
-            assert_sidebar_icon_row(page, tree)
+            assert_sidebar_controls(page, tree)
             click_control(page, "#quick")
             page.wait_for("dialog.open && document.activeElement.matches('.palette-search')")
             e2e._press(page, "Escape", 27)
@@ -330,6 +347,41 @@ def test_sidebar_icons_stay_in_one_row_and_search_in_both_views(client, chrome_p
     press_enter(page)
     assert page.eval("[view.session, view.newParent]") == [None, sid]
     assert client.hub.controller(sid).agent.meta["model_calls"] == 0
+    assert not page.exceptions
+
+
+def test_empty_narrow_sidebar_switches_by_keyboard_and_adds_projects_in_both_views(client, chrome_page, tmp_path):
+    page = chrome_page
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for("Boolean(view.overview)")
+    page.set_viewport(1440, 900)
+    page.eval("openFolder(null)")
+    page.eval("document.querySelector('.resize-side').focus()")
+    e2e._press(page, "Home", 36)
+    assert page.eval("$('side').offsetWidth === 210 && !view.overview.projects.length")
+    assert_sidebar_controls(page, False)
+    for tree in (True, False):
+        button = "tree-view" if tree else "list-view"
+        page.eval(f"$('{button}').focus()")
+        press_enter(page)
+        page.wait_for("!$('conversation-tree').hidden" if tree else "!$('projects').hidden")
+        assert page.eval("document.activeElement.id") == button
+        if tree:
+            assert page.eval("$('tree-groups').textContent") == "No projects yet"
+            page.eval("window.beforeReload = true")
+            page.call("Page.reload")
+            page.wait_for("!window.beforeReload && typeof view !== 'undefined' && view.tree && Boolean(view.overview)")
+        assert_sidebar_controls(page, tree)
+        folder = tmp_path / button
+        folder.mkdir()
+        click_control(page, "#tree-add" if tree else "#add-project")
+        page.wait_for("dialog.open && dialog.querySelector('h2')?.textContent === 'Add a project'")
+        path = json.dumps(str(folder))
+        page.eval(f"dialog.querySelector('input').value = {path}; dialog.querySelector('input').focus()")
+        press_enter(page)
+        page.wait_for(f"!dialog.open && !view.opening && view.cwd === {path}")
+        assert page.eval("view.tree") is tree
+        assert page.eval("document.querySelector('#sessions .proj.here .name').textContent") == folder.name
     assert not page.exceptions
 
 

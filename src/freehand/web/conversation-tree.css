@@ -1,9 +1,7 @@
-.session-views { display: flex; flex: 2; background: var(--fill); border-radius: 9px; }
+.session-views { display: flex; flex: none; margin-right: 4px; background: var(--fill); border-radius: 7px; }
 .session-views .i { width: 14px; height: 14px; }
-.session-views button:hover { color: var(--ink); }
 .session-views [aria-pressed=true] { color: var(--ink); background: var(--raised); box-shadow: 0 1px 3px #0001; }
 #conversation-tree .side-head { bottom: auto; }
-#tree-add { margin-left: auto; }
 #tree-groups .proj-head[draggable=true] { cursor: grab; }
 #tree-groups .proj-head[draggable=true]:active { cursor: grabbing; }
 /* Leave room for a count, four marks and both actions even at the deepest indentation. */

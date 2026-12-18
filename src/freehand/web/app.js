@@ -3540,6 +3540,7 @@ function drawSessions() {
   const focused = root.contains(active) ? active.closest?.(selector) : null;
   const menu = focused?.querySelector("[data-menu]")?.dataset.menu;
   drawSessionLists();
+  view.treeUI.placeViewSwitch(active);
   if (menu) {
     const button = [...root.querySelectorAll("[data-menu]")].find((b) => b.dataset.menu === menu);
     const target = active.tagName === "BUTTON" ? button : button?.closest(selector);

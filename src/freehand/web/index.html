@@ -35,10 +35,6 @@
       <button id="quick" class="nav-action" type="button" aria-label="Quick switcher"></button>
       <button id="inbox" class="nav-action" type="button" title="Activity: running, failed and unread conversations"
               aria-label="Activity"></button>
-      <div class="session-views" role="group" aria-label="Conversation view">
-        <button id="list-view" type="button" aria-pressed="true" title="List" aria-label="List"></button>
-        <button id="tree-view" type="button" aria-pressed="false" title="Tree" aria-label="Tree"></button>
-      </div>
     </nav>
     <label class="find" hidden><span class="sr">Search sessions</span>
       <input id="find" type="search" placeholder="Search sessions" autocomplete="off" spellcheck="false">
@@ -60,6 +56,12 @@
       <section id="projects" aria-labelledby="projects-heading">
         <div class="side-head"><h2 id="projects-heading">Projects</h2>
           <span class="side-tools">
+            <span class="session-views" role="group" aria-label="Conversation view">
+              <button id="list-view" class="icon" type="button" aria-pressed="true"
+                      title="List" aria-label="List"></button>
+              <button id="tree-view" class="icon" type="button" aria-pressed="false"
+                      title="Tree" aria-label="Tree"></button>
+            </span>
             <button id="add-project" class="icon" type="button" title="Add a project: a folder to work in"
                     aria-label="Add a project"></button>
           </span>
@@ -69,7 +71,9 @@
       <div id="session-search" hidden></div>
       <div id="conversation-tree" hidden>
         <div class="side-head"><h2>Projects</h2>
-          <button id="tree-add" type="button" class="icon" aria-label="Add a project"></button>
+          <span class="side-tools">
+            <button id="tree-add" type="button" class="icon" aria-label="Add a project"></button>
+          </span>
         </div>
         <div id="tree-groups"></div>
       </div>

@@ -1,11 +1,19 @@
 // This view shares rows and drafts with the recent list, but never applies its activity or pin ranking.
 function initConversationTree() {
   const root = $("sessions"), groups = $("tree-groups"), composer = $("composer");
+  const views = root.querySelector(".session-views");
   const folded = new Set(recall("freehand.treeFolded", []));
   const scroll = [0, 0];
   let nodes = new Map(), lastOpened = null, drag = null, hover, timer, animation, velocity = 0;
   const save = () => keep("freehand.treeFolded", [...folded]);
   const projectKey = p => `project:${p.path || ""}`;
+  function placeViewSwitch(active) {
+    const add = $(view.tree ? "tree-add" : "add-project");
+    if (views.nextElementSibling === add) return;
+    add.before(views);
+    // Hiding the previous heading drops focus, even when the button itself is reused.
+    if (views.contains(active)) active.focus({preventScroll: true});
+  }
   const updateButtons = () => {
     $("list-view").setAttribute("aria-pressed", String(!view.tree));
     $("tree-view").setAttribute("aria-pressed", String(view.tree));
@@ -397,5 +405,5 @@ function initConversationTree() {
     const sure = await confirmDialog("Delete this session?", `“${title || id}”`, "Delete", {danger: true, extra});
     return sure ? {confirmation} : null;
   }
-  return {render, switchTo, menu, attach, chip, chips, split, draftChanged, confirmDelete};
+  return {render, switchTo, placeViewSwitch, menu, attach, chip, chips, split, draftChanged, confirmDelete};
 }
