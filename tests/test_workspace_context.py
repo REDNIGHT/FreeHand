@@ -39,6 +39,7 @@ def test_web_switch_resume_and_external_git_changes(project, model):
     c._wait_snapshot()
     first = ui.user_item_text(model.requests[0]['input'][0])
     assert f'git repository: {root}\n' in first and 'branch: main\n' in first
+    assert 'checkout_lock: none\n' in first
     assert f'main_worktree: {root}' in first and not locations(model.requests[0])
     (target / 'AGENTS.md').write_text('Instructions from the other checkout')
     assert switch(project, sid, root, target)[0] == 200
@@ -85,7 +86,7 @@ def test_hg_share_and_external_bookmark_change(client, repo, model):
     c._wait_snapshot()
     first = ui.user_item_text(model.requests[0]['input'][0])
     assert 'vcs: mercurial' in first and 'branch: default' in first and 'bookmark: origin' in first
-    assert 'revision: 0:' in first
+    assert 'revision: 0:' in first and 'checkout_lock: none\n' in first
     assert post(client, 'switch-worktree', c.dir.name, **{'from': str(repo), 'path': str(target)})[0] == 200
     assert c.turn('share', [])
     c._wait_snapshot()
@@ -105,6 +106,7 @@ def test_headless_resume_from_another_folder_uses_saved_checkout(tmp_path, model
     git_repo(root)
     assert cli.run_print('start', root, {}) == 0
     d, = session.sessions_dir().iterdir()
+    assert 'checkout_lock: none\n' in ui.user_item_text(model.requests[0]['input'][0])
     assert cli.run_print('again', tmp_path, {}, resume=d.name) == 0
     assert not locations(model.requests[1])
     git(root, 'switch', '-c', 'new')
@@ -125,7 +127,7 @@ def test_older_terminal_session_and_temporarily_unavailable_git(tmp_path, model,
     resumed = ui.Interactive(d, tmp_path)
     assert resumed.send('back')
     resumed._wait_snapshot()
-    assert locations(model.requests[1]) == [vcs.workspace(tmp_path)]
+    assert locations(model.requests[1]) == [{**vcs.workspace(tmp_path), 'checkout_lock': 'none'}]
     with monkeypatch.context() as patch:
         patch.setenv('PATH', '')
         session.turn_context(resumed.agent, tmp_path, fresh=False)
@@ -147,7 +149,7 @@ def test_rewind_rechecks_the_location_in_the_remaining_conversation(project, mod
     assert c.rewind(1, 'conversation')['conversation']
     assert c.turn('retry', [])
     c._wait_snapshot()
-    assert locations(model.requests[2]) == [vcs.workspace(target)]
+    assert locations(model.requests[2]) == [{**vcs.workspace(target), 'checkout_lock': 'none'}]
 
 
 def test_unborn_git_branch_and_environment_field_boundaries(tmp_path):
@@ -297,7 +299,8 @@ def test_plain_folder_has_no_model_worktree_tool(project, model):
     c = project.hub.controller(create(project))
     send_turn(c, 'ordinary folder')
     assert [tool['name'] for tool in model.requests[0]['tools']] == ['bash']
-    assert 'worktree switch PATH' not in ui.user_item_text(model.requests[0]['input'][0])
+    first = ui.user_item_text(model.requests[0]['input'][0])
+    assert 'worktree switch PATH' not in first and 'checkout_lock' not in first
 
 
 def test_worktree_cli_requires_a_live_controller(tmp_path, monkeypatch, capsys):

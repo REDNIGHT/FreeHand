@@ -1013,12 +1013,14 @@ def project_files(cwd: Path) -> list[Path]:
     return found
 
 
-def _environment_value(value: str) -> str:
+def _environment_value(value: str | bool) -> str:
+    if isinstance(value, bool):
+        return json.dumps(value)
     # Paths and refs are data: keep embedded line breaks and context delimiters out of the envelope.
     return json.dumps(value, ensure_ascii=False)[1:-1].replace("<", r"\u003c").replace(">", r"\u003e")
 
 
-def environment(cwd: Path, workspace: dict[str, str] | None = None) -> str:
+def environment(cwd: Path, workspace: dict[str, str | bool] | None = None) -> str:
     system = platform.system()
     os_name = f"macOS {platform.mac_ver()[0]}" if system == "Darwin" else f"{system} {platform.release()}"
     shell = Path(os.environ.get("SHELL") or "sh").name
@@ -1102,7 +1104,7 @@ def _model_invocation(value: str | None) -> bool:
 
 
 def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
-                  mcp_names: list[str] | None = None, workspace: dict[str, str] | None = None, *,
+                  mcp_names: list[str] | None = None, workspace: dict[str, str | bool] | None = None, *,
                   hints: tuple[str, ...] = ()) -> str:
     """Environment and instructions, sent once at the start of a session as part of the first message: the person's
     own AGENTS.md, the project's, where the skills are, and which MCP servers there are. *project* is False in a

@@ -672,7 +672,8 @@ class Workbench:
         """Return query/create results, or None after a successful conversation move."""
         mode, target, base = args.get("mode"), args.get("target"), args.get("base", "")
         if mode == "current":
-            return vcs.workspace(c.cwd)
+            from freehand.extensions.context import session_workspace
+            return session_workspace(c.cwd, c.dir)
         if mode == "list":
             return {"worktrees": self._checkouts(c.cwd)}
         require(mode in ("switch", "create") and isinstance(target, str) and target.strip()

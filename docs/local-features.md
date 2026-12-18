@@ -30,7 +30,7 @@
 | F016 | 已移除：内置技能与工作树任务 | `refactor/command-handoff` | 应用层 | 交接改用 F018 命令 |
 | F017 | 对话树删除时可选清理独立工作树，列出占用对话 | `feature/tree-delete-worktree` | 应用层 | 无等价实现 |
 | F018 | Markdown 内置命令与工作树交接 | `feature/builtin-commands` | 应用层 | 部分：内置提示词和个人命令 |
-| F020 | Git/Hg 三级会话锁、占用跳转、漂移复核与新对话默认级别 | `checkout-lock`、`checkout-bar` | 适配 | 无等价实现 |
+| F020 | Git/Hg 三级会话锁、占用跳转、漂移复核、默认级别与模型感知 | `checkout-lock`、`checkout-bar`、`local-dev` | 适配 | 无等价实现 |
 | F021 | 发送按钮提示显示发送、排队、换行和引导快捷键 | `local-dev` | 应用层 | 部分：输入框下方常驻提示 |
 | F022 | 输入框外独立工作树、分支与书签选择器，显示有效保护 | `checkout-bar` | 应用层 | 部分：合并分支按钮 |
 
@@ -90,6 +90,8 @@ F020、F022 在输入框外下方分别选择工作树和分支（Hg 含命名�
 设置 → 外观可选默认级别；未设置时普通对话不锁，内置 `worktree-task` 默认仅锁工作树。普通子对话不继承父锁。
 锁定不授予信任，不隔离外部终端、间接脚本或其他家目录。偏离时可重新检查、解锁、明确重锁或在仅分支偏离时
 手动降为仅锁树，不会自动检出、重置或改写目标。归档不释放，移入废纸篓才释放，恢复时重新复核。
+F020 通过 `extensions/context.py` 让 `worktree current`、切换结果、首轮环境和后续变化通知共用锁状态。
+只报告本对话级别和其他对话额外施加的分支限制，不提供解锁操作或持锁对话信息。
 全锁仍可查看 Git 二分查找日志；从子目录执行 `hg unshare` 也要按 Share 根目录检查工作树保护。
 
 ## 回归测试索引
@@ -114,7 +116,7 @@ F020、F022 在输入框外下方分别选择工作树和分支（Hg 含命名�
 | F016 | `test_usercommands.py`、`test_setup.py`、`test_web_workbench.py` |
 | F017 | `test_tree_delete.py`、`test_web_tree_delete.py`、`test_gitflow.py`、`test_hgshares.py` |
 | F018 | `test_usercommands.py`、`test_worktree_task.py`、`test_packaging.py`、`test_web_e2e_more.py` |
-| F020 | `test_checkout_lock.py`、`test_web_checkout_lock.py`、F009–F011 与 F017 回归 |
+| F020 | `test_checkout_lock.py`、`test_workspace_context.py`、`test_web_checkout_lock.py`、F009–F011 与 F017 回归 |
 | F021 | `test_web_composer.py`、`test_web_e2e_more.py` |
 | F022 | `test_web_branch_picker.py`、`test_web_mercurial.py`、`test_web_checkout_lock.py`、`test_web_model_worktree.py` |
 

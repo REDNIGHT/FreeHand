@@ -3310,7 +3310,8 @@ JSON_SCHEMA = 1          # of the events `-p --json` prints; raised when an even
 
 
 def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, message: str | None = None,
-                 overrides: dict[str, Any] | None = None, workspace: dict[str, str] | None = None) -> tuple[int, str]:
+                 overrides: dict[str, Any] | None = None,
+                 workspace: dict[str, str | bool] | None = None) -> tuple[int, str]:
     """Run a session without the interface. A new one works on its task.md; with *message* an earlier one gets that
     as its next message (*overrides*: the model and effort for this run) and ends when the model replies."""
     agent = CheckoutAgent(session_dir)

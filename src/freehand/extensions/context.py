@@ -5,7 +5,26 @@ import json
 from pathlib import Path
 from typing import Any
 
-from freehand import session, vcs
+from freehand import checkout_lock, session, vcs
+
+
+def session_workspace(cwd: Path, folder: Path | None) -> dict[str, str | bool]:
+    """Report effective checkout restrictions without exposing other conversations or lock records."""
+    here: dict[str, str | bool] = dict(vcs.workspace(cwd))
+    if folder is None or 'worktree' not in here:
+        return here
+    try:
+        rows = checkout_lock.records()
+        level = rows.get(folder.name, {}).get('level', 'none')
+        protected = checkout_lock.check(cwd, folder, rows=rows)
+    except (OSError, ValueError):
+        # An unreadable or drifting lock must not look like permission to switch.
+        here['checkout_lock'] = 'unknown'
+        return here
+    here['checkout_lock'] = level
+    if protected and level != 'all':
+        here['branch_locked_by_other_session'] = True
+    return here
 
 
 def interactive_context(agent: Any, cwd: Path, *, fresh: bool, project: bool,
@@ -20,7 +39,7 @@ def interactive_context(agent: Any, cwd: Path, *, fresh: bool, project: bool,
 def turn_context(agent: Any, cwd: Path, *, fresh: bool, project: bool = True,
                  mcp_names: list[str] | None = None, worktree: bool = False, initial_hint: str = "") -> str:
     """Report where commands run without changing which folder was trusted for project instructions."""
-    here = vcs.workspace(Path(agent.cfg.get("workdir") or cwd))
+    here = session_workspace(Path(agent.cfg.get("workdir") or cwd), getattr(agent, "h", None))
     previous = agent.meta.get("workspace")
     if not isinstance(previous, dict):
         previous = None

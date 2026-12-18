@@ -10,8 +10,9 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from freehand import session, vcs
+from freehand import session
 from freehand.extensions.checkout_policy import CheckoutAgent
+from freehand.extensions.context import session_workspace
 from freehand.worktree_cli import SOCKET_ENV
 
 
@@ -46,7 +47,7 @@ class WebAgent(CheckoutAgent):
             result = controller.workbench.worktree_for_turn(controller, args, move)
             if result is not None:
                 return result
-            here = vcs.workspace(controller.cwd)
+            here = session_workspace(controller.cwd, controller.dir)
             self.meta["workspace"] = here
             return here
 

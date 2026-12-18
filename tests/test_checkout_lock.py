@@ -7,14 +7,14 @@ from pathlib import Path
 import pytest
 
 from fakes import call
-from freehand import checkout_lock as pins, gitflow, hgflow, session, tree_delete
+from freehand import checkout_lock as pins, gitflow, hgflow, session, tree_delete, ui
 from freehand.vcs import hg
 from freehand.workbench import WorkbenchError
 from test_gitflow import repo as git_repo, switch
 from test_mercurial import client as hg_client, repo as hg_repo
 from test_workbench import client as git_client, create, get, git, post
 
-from test_workspace_context import checkout_call, model as fake_model, send_turn
+from test_workspace_context import checkout_call, checkout_results, locations, model as fake_model, send_turn
 
 model = fake_model
 client = git_client
@@ -383,3 +383,64 @@ def test_unshare_from_subdirectory_respects_worktree_lock(mercurial, repo):
     command = f'hg --config extensions.share= --cwd {shlex.quote(str(child))} unshare'
     assert 'locked' in bash(other, command)
     assert (held.cwd / '.hg/sharedpath').is_file() and not state(mercurial, held.dir.name)['drift']
+
+
+def test_lock_changes_reach_the_model_once_and_match_current(client, main, model):
+    c = client.hub.create(main)
+    sid, peer = c.dir.name, create(client)
+    level(client, sid, 'worktree')
+    level(client, peer, 'all')
+    model.script[0] = [checkout_call(1, 'current')]
+    send_turn(c, 'inspect')
+    first = ui.user_item_text(model.requests[0]['input'][0])
+    assert 'checkout_lock: worktree\n' in first and 'branch_locked_by_other_session: true\n' in first
+    current, = checkout_results(model.requests[1])
+    assert current['checkout_lock'] == 'worktree' and current['branch_locked_by_other_session'] is True
+    assert peer not in first and peer not in json.dumps(current)
+
+    level(client, peer, 'worktree')
+    send_turn(c, 'other conversation released the branch')
+    here, = locations(model.requests[2])
+    assert here['checkout_lock'] == 'worktree' and 'branch_locked_by_other_session' not in here
+    level(client, sid, 'all')
+    send_turn(c, 'full lock')
+    send_turn(c, 'still locked')
+    assert locations(model.requests[4]) == locations(model.requests[3])
+    level(client, sid, 'none')
+    send_turn(c, 'unlocked')
+    assert [w['checkout_lock'] for w in locations(model.requests[5])] == ['worktree', 'all', 'none']
+
+
+def test_switch_result_tracks_only_the_destination_branch_lock(client, main, model):
+    c = client.hub.create(main)
+    target = gitflow.new_worktree(main, 'topic')
+    session.set_trust(target, True)
+    peer = client.hub.create(target)
+    level(client, peer.dir.name, 'all')
+    model.script[0] = [checkout_call(1, 'current'), checkout_call(2, 'switch', target), checkout_call(3, 'current')]
+    send_turn(c, 'move and check')
+    before, moved, after = checkout_results(model.requests[1])
+    assert 'branch_locked_by_other_session' not in before
+    assert moved == after and moved['checkout_lock'] == 'none' and moved['branch_locked_by_other_session'] is True
+    send_turn(c, 'same place')
+    assert not locations(model.requests[2])
+
+
+def test_hg_full_lock_in_environment_and_query(mercurial, repo, model):
+    c = mercurial.hub.create(repo)
+    level(mercurial, c.dir.name, 'all')
+    model.script[0] = [checkout_call(1, 'current')]
+    send_turn(c, 'inspect Hg lock')
+    first = ui.user_item_text(model.requests[0]['input'][0])
+    current, = checkout_results(model.requests[1])
+    assert 'checkout_lock: all\n' in first and current['checkout_lock'] == 'all'
+    assert 'branch_locked_by_other_session' not in current
+
+
+def test_invalid_lock_is_not_reported_as_unlocked(client, main):
+    c = client.hub.create(main)
+    (c.dir / pins.FILE).write_text('bad lock record')
+    current = client.hub.workbench.worktree_for_turn(c, {'mode': 'current'}, None)
+    assert current['checkout_lock'] == 'unknown'
+    with pytest.raises(WorkbenchError, match='Cannot verify'):
+        pins.check(main, c.dir)
