@@ -2,7 +2,7 @@
 (() => {
   const zh = {
     "List": "对话列表", "Tree": "对话树", "Conversation view": "对话视图", "Add a project": "添加项目",
-    "New child conversation": "新建子对话",
+    "New child conversation": "新建子对话", "Unsent draft": "未发送的草稿",
     "Finished, unread": "已完成，未读", "Conversation failed": "执行失败", "Remove reference": "移除引用",
     "Only conversations in this project can be referenced": "只能引用本项目内的对话",
     "Child conversations will be kept and moved up one level.": "子对话会保留，并提升一级。",
@@ -518,6 +518,7 @@
     [/^(.+) · The (.+) API$/, "$1 · $2 接口"],
     [/^The (.+) API, through your gateway$/, "$1 接口，经由你的网关"], [/^The (.+) API, at (.+)$/, "$1 接口，地址 $2"],
     [/^The (.+) API$/, "$1 接口"], [/^New conversation in (.+)$/, "在 $1 中新建会话"],
+    [/^(Unsent draft|Finished, unread|Conversation failed|Running) \((\d+)\)$/, (_, label, n) => `${zh[label]}（${n}）`],
     [/^(\d+) conversations? working$/, "$1 个会话正在运行"],
     [/^(\d+) conversations? finished since you last looked$/, "$1 个会话已完成，尚未查看"],
     // a picker group pick, with the connection's name and the model both captured

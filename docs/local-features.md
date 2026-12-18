@@ -22,7 +22,7 @@
 | F009 | Mercurial 仓库识别、状态、历史与版本操作 | `feature/mercurial` | 应用层 | 部分：Git 面板 |
 | F010 | Hg Share 登记、独立书签、工作目录管理及工作树标题以分支和书签显示 | `feature/mercurial` | 应用层 | 部分：Git 工作树 |
 | F011 | 已有会话切换 Git 工作树或 Hg Share、工作目录提示 | `feature/session-worktree-switch` | 适配 | 部分：新建 Git 工作树 |
-| F012 | 对话树、父子会话、排序和对话引用 | `feature/conversation-tree` | 适配 | 部分：会话分叉 |
+| F012 | 对话树、父子会话、排序、对话引用、草稿与任务状态并排常显及折叠汇总 | `feature/conversation-tree` | 适配 | 部分：会话分叉 |
 | F013 | 定时或按事件唤醒已绑定的会话 | `feature/scheduler` | 适配 | 无等价实现 |
 | F014 | 终端与桌面共用安全回退边界 | `refactor/extension-boundaries` | 适配 F001 | 部分：会话回退 |
 

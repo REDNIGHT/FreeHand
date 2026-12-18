@@ -1,9 +1,11 @@
 """Exercise tree drops, references and child creation in a real browser with a local scripted model."""
 from __future__ import annotations
 
+import base64
 import json
 import threading
 
+import browser_ui as ui
 from fakes import FakeResponses, say
 from freehand import session
 from test_conversation_tree import saved
@@ -307,6 +309,228 @@ def test_references_only_title_lists_every_conversation_in_drop_order(tmp_path, 
         assert session.info(d)['title'] == title
         assert session.auto_title(d) is None
         assert len(model.requests) == 1
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
+# A delayed sidebar refresh must not rescue a missed composer or turn event.
+NO_POLL = '''const interval = window.setInterval;
+window.setInterval = (fn, ms, ...args) => ms === 3000 ? 0 : interval(fn, ms, ...args);'''
+CURRENT = '.tree-row.current'
+
+
+def check_line(page, selector, expected, *, spinning=True):
+    line = page.eval('''(() => {
+      const row = document.querySelector(SELECTOR), box = row.getBoundingClientRect();
+      const visible = el => el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true});
+      const parts = [...row.querySelectorAll('.name,.meta,.tree-status,.tree-new,.x,.tools')].filter(visible);
+      let edge = box.left;
+      return parts.map(el => {
+        const r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+        const key = el.classList.contains('icon') || el.classList.contains('tree-status')
+          ? el.classList[1] : el.classList[0];
+        const fits = r.width > 0 && r.height > 0 && r.left >= edge && r.right <= box.right &&
+          r.top >= box.top && r.bottom <= box.bottom && Math.abs(y - (box.y + box.height / 2)) < 1 &&
+          el.contains(document.elementFromPoint(x, y));
+        edge = r.right;
+        if (!fits) return [key, 'clipped, overlapping or covered', r.toJSON()];
+        if (el.matches('.tree-status') && (!visible(el.querySelector('svg')) || !el.title ||
+            el.title !== el.getAttribute('aria-label') || el.getAttribute('role') !== 'img')) return [key, 'bad icon'];
+        if (key === 'running' && el.getAnimations().some(a => a.playState === 'running') !== SPINNING)
+          return [key, 'unexpected motion'];
+        return key;
+      });
+    })()'''.replace('SELECTOR', json.dumps(selector)).replace('SPINNING', json.dumps(spinning)))
+    assert line == ['name', *expected.split()]
+
+
+def test_tree_running_draft_stays_visible_through_actions_and_completion(tmp_path, page):
+    ref = saved(tmp_path, 'Reference', 1)
+    release = threading.Event()
+
+    def finish(_body):
+        release.wait(30)
+        return [say('finished in the tree')]
+
+    model = FakeResponses([finish, [say('sent the draft')]])
+    httpd, _ = e2e.serve(tmp_path, model.url, page, before=NO_POLL)
+    try:
+        page.eval("$('tree-view').click()")
+        page.wait_for("Boolean(document.querySelector('.tree-row'))")
+        e2e.send(page, 'Long running turn')
+        page.wait_for("view.state?.busy && document.querySelector('.tree-row.current .running') && !view.sending")
+        check_line(page, CURRENT, 'running')
+        page.eval("window.activeRow = document.querySelector('.tree-row.current'); window.h = activeRow.offsetHeight")
+        e2e._type(page, 'draft')
+        check_line(page, CURRENT, 'pencil running')
+        assert page.eval('activeRow.isConnected && document.activeElement === input && input.selectionStart === 5')
+        page.eval('input.select()')
+        e2e._type(page, '   ')
+        check_line(page, CURRENT, 'running')
+        page.eval('input.select()')
+        e2e.key(page, 'Backspace', 'Backspace', 8)
+        page.eval("attach([new File(['note'], 'note.txt', {type:'text/plain'})])")
+        page.wait_for("view.files.length === 1")
+        check_line(page, CURRENT, 'pencil running')
+        ui.click(page, '#thumbs .file button')
+        check_line(page, CURRENT, 'running')
+        png = base64.b64encode(e2e.PNG).decode()
+        page.eval(f"attach([new File([Uint8Array.from(atob('{png}'), c => c.charCodeAt(0))],"
+                  " 'one.png', {type:'image/png'})])")
+        page.wait_for('view.images.length === 1')
+        check_line(page, CURRENT, 'pencil running')
+        ui.click(page, '#thumbs .image-remove')
+        check_line(page, CURRENT, 'running')
+        assert drop(page, ref.name, '#input')
+        check_line(page, CURRENT, 'pencil running')
+        ui.click(page, '#thumbs .conversation-chip .icon')
+        check_line(page, CURRENT, 'running')
+        e2e._type(page, 'save for later')
+        page.eval("window.currentRow = document.querySelector('.tree-row.current'); currentRow.focus()")
+        ui.key(page, 'Tab')
+        assert page.eval("document.activeElement.matches('.tree-new')")
+        check_line(page, CURRENT, 'pencil running tree-new x')
+        page.eval('input.focus()')
+        x, y = page.eval('const rect = currentRow.getBoundingClientRect(); [rect.x + 9, rect.y + 10]')
+        page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x, 'y': y})
+        page.wait_for("currentRow.matches(':hover')")
+        check_line(page, CURRENT, 'pencil running tree-new x')
+        assert page.eval('currentRow.offsetHeight === h')
+        ui.click(page, CURRENT + ' .x')
+        page.wait_for("Boolean(document.querySelector('.pop'))")
+        check_line(page, CURRENT, 'pencil running tree-new x')
+        ui.key(page, 'Escape')
+        page.eval("currentRow.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true}))")
+        page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 600, 'y': 300})
+        page.wait_for("document.activeElement.matches('.pop') && !currentRow.matches(':hover')")
+        check_line(page, CURRENT, 'pencil running x')
+        page.eval("const ring = currentRow.querySelector('.running'); const angle = getComputedStyle(ring).transform")
+        page.wait_for('getComputedStyle(ring).transform !== angle')
+        page.call('Emulation.setEmulatedMedia', {'features': [{'name': 'prefers-reduced-motion', 'value': 'reduce'}]})
+        check_line(page, CURRENT, 'pencil running x', spinning=False)
+        ui.key(page, 'Escape')
+        page.eval("input.focus(); $('list-view').click()")
+        page.wait_for("Boolean(document.querySelector('#project-list .row.current .dot.working'))")
+        assert not page.eval("Boolean(document.querySelector('.tree-status, #project-list .row.current .draft'))")
+        page.eval("$('tree-view').click()")
+        page.wait_for("Boolean(document.querySelector('.tree-row.current'))")
+        check_line(page, CURRENT, 'pencil running', spinning=False)
+        release.set()
+        page.wait_for("!view.state.busy && document.body.textContent.includes('finished in the tree')")
+        check_line(page, CURRENT, 'pencil')
+        assert page.eval('input.value') == 'save for later'
+        ui.click(page, '#send')
+        page.wait_for("!view.state.busy && document.body.textContent.includes('sent the draft')")
+        assert page.eval('input.value') == ''
+        check_line(page, CURRENT, '')
+        assert not page.exceptions
+    finally:
+        release.set()
+        e2e.stop(httpd, model)
+
+
+def test_tree_folded_status_counts_and_narrow_layout(tmp_path, page):
+    model = FakeResponses([])
+    httpd, _ = e2e.serve(tmp_path, model.url, page, before=NO_POLL)
+    try:
+        page.eval("$('tree-view').click()")
+        page.wait_for('view.overview.tree_revision !== undefined')
+        page.eval('''(() => {
+          document.documentElement.style.setProperty('--sidebar-width', '210px');
+          const sessions = [];
+          const add = (id, parent, status = 'idle') => {
+            sessions.push({id, parent, title: id.repeat(18), status, busy: status === 'running', updated: 100});
+          };
+          for (let i = 0; i < 6; i++) add('depth' + i, 'depth' + (i - 1));
+          add('root', 'depth5', 'running');
+          add('child', 'root');
+          add('failure', 'child', 'failed');
+          add('nested', 'failure', 'running');
+          add('unread', 'nested');
+          add('broken', 'root', 'failed');
+          add('other', null, 'running');
+          Object.assign(drafts, {root: 'pending', failure: 'fix', unread: 'reply'});
+          Object.assign(seen, {root: 1, child: 1, failure: 1, unread: 1, broken: 1});
+          view.overview.projects = [{name: 'A long project title', path: view.cwd, sessions, count: sessions.length}];
+          drawSessions();
+        })()''')
+        project = '#tree-groups .proj-head'
+        root = '.tree-row[data-sid="root"]'
+        labels = f"[...document.querySelectorAll('{root} .tree-status')].map(el => el.title)"
+        check_line(page, root, 'pencil running')
+        check_line(page, '.tree-row[data-sid="failure"]', 'pencil failed')
+        check_line(page, '.tree-row[data-sid="unread"]', 'pencil checkCircle')
+        page.eval(f"document.querySelector('{root}').focus()")
+        ui.key(page, 'ArrowLeft')
+        assert page.eval('document.activeElement.offsetHeight') == 30
+        assert page.eval("document.activeElement.querySelector('.meta').textContent") == '5'
+        assert page.eval("$('sessions').scrollWidth === $('sessions').clientWidth")
+        assert page.eval("const nameEl = document.activeElement.querySelector('.name'); "
+                         "nameEl.scrollWidth > nameEl.clientWidth && "
+                         "getComputedStyle(nameEl).textOverflow === 'ellipsis'")
+        check_line(page, root, 'meta pencil checkCircle failed running tree-new x')
+        assert page.eval(labels) == [
+            'Unsent draft (3)', 'Finished, unread (2)', 'Conversation failed (2)', 'Running (2)']
+        page.eval("freehandLanguage('zh')")
+        assert page.eval(labels) == ['未发送的草稿（3）', '已完成，未读（2）', '执行失败（2）', '运行中（2）']
+        page.eval(f"document.querySelector('{project}').focus()")
+        ui.key(page, 'ArrowLeft')
+        check_line(page, project, 'pencil checkCircle failed running tools')
+        page.eval("freehandLanguage('en')")
+        assert page.eval(labels.replace(root, project)) == [
+            'Unsent draft (3)', 'Finished, unread (2)', 'Conversation failed (2)', 'Running (3)']
+        ui.key(page, 'ArrowRight')
+        check_line(page, project, 'tools')
+        page.eval("markSeen('unread', 100); drawSessions()")
+        check_line(page, root, 'meta pencil checkCircle failed running')
+        assert page.eval(labels)[1] == 'Finished, unread (1)'
+        page.eval(f"document.querySelector('{root}').focus()")
+        ui.key(page, 'ArrowRight')
+        check_line(page, root, 'pencil running tree-new x')
+        check_line(page, '.tree-row[data-sid="unread"]', 'pencil')
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
+def test_tree_draft_updates_folded_ancestors_without_rebuilding_the_drag_source(tmp_path, page):
+    parent = saved(tmp_path, 'Parent', 100)
+    for i in range(25):
+        saved(tmp_path, f'Other {i}', i + 1)
+    model = FakeResponses([[say('child ready')]])
+    httpd, _ = e2e.serve(tmp_path, model.url, page, before=NO_POLL)
+    try:
+        page.eval("$('tree-view').click()")
+        root = f'.tree-row[data-sid="{parent.name}"]'
+        page.wait_for(f"Boolean(document.querySelector('{root}'))")
+        page.eval(f"document.querySelector('{root} .tree-new').click()")
+        e2e.send(page, 'Child')
+        page.wait_for("!view.state?.busy && document.body.textContent.includes('child ready')")
+        page.wait_for("view.overview.projects[0].sessions.some(s => s.id === view.session && !s.busy)")
+        page.eval(f"document.querySelector('{root}').focus()")
+        ui.key(page, 'ArrowLeft')
+        page.eval(f'''window.sourceRow = document.querySelector('{root}');
+          $('sessions').scrollTop = 80;
+          sourceRow.dispatchEvent(new DragEvent('dragstart', {{dataTransfer: new DataTransfer()}}))''')
+        e2e._type(page, 'New draft')
+        assert page.eval("view.treeDragging && sourceRow.isConnected && $('sessions').scrollTop === 80")
+        assert page.eval("sourceRow.querySelector('.pencil').title") == 'Unsent draft (1)'
+        page.eval("sourceRow.dispatchEvent(new DragEvent('dragend')); $('sessions').scrollTop = 0")
+        project = '#tree-groups .proj-head'
+        page.eval(f"document.querySelector('{project}').focus()")
+        ui.key(page, 'ArrowLeft')
+        check_line(page, project, 'pencil tools')
+        page.eval('input.focus(); input.select()')
+        e2e.key(page, 'Backspace', 'Backspace', 8)
+        check_line(page, project, '')
+        page.eval('''attach([{name: 'slow.txt', type: 'text/plain', size: 7,
+          text: () => new Promise(resolve => window.finishRead = resolve)}]); $('new').click()''')
+        page.wait_for('!view.session')
+        page.eval("finishRead('delayed')")
+        page.wait_for(f"Boolean(document.querySelector('{project} .pencil'))")
+        check_line(page, project, 'pencil')
+        assert not page.eval('view.files.length')
         assert not page.exceptions
     finally:
         e2e.stop(httpd, model)

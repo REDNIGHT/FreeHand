@@ -34,18 +34,60 @@ function initConversationTree() {
   $("tree-add").append(icon("plus"));
   $("tree-add").onclick = () => $("add-project").click();
 
-  const glyphs = [null, ["pencil", "draft in its input"], ["checkCircle", "Finished, unread"],
-    ["failed", "Conversation failed"], ["running", "working"]];
-  const rank = s => s.busy ? 4 : s.status === "failed" ? 3 : unreadRow(s) ? 2 : hasDraft(s.id) ? 1 : 0;
-  function status(node, level) {
-    if (!level) return;
-    const [name, title] = glyphs[level], mark = el("span", `tree-status ${name}`);
-    mark.title = title;
-    mark.setAttribute("aria-label", title);
-    mark.setAttribute("role", "img");
-    mark.append(icon(name));
-    node.append(mark);
+  const labels = {pencil: "Unsent draft", checkCircle: "Finished, unread", failed: "Conversation failed",
+    running: "Running"};
+  const kinds = Object.keys(labels);
+  function states(s) {
+    // Folding can redraw the tree after an idle event but before the new overview arrives.
+    const busy = s.id === view.session && view.state?.id === s.id ? atWork(view.state) : s.busy;
+    const failed = !busy && s.status === "failed";
+    return {pencil: Number(hasDraft(s.id)), checkCircle: Number(!busy && !failed && unreadRow(s)),
+      failed: Number(failed), running: Number(busy)};
   }
+  function showStatus(node) {
+    const {row, own, total, id, count} = node, closed = count && folded.has(id);
+    const counts = closed ? total : own;
+    let after = row.querySelector(".meta") || row.querySelector(".name");
+    for (const kind of kinds) {
+      const n = counts?.[kind];
+      let mark = row.querySelector(".tree-status." + kind);
+      if (!n) { mark?.remove(); continue; }
+      const title = labels[kind] + (closed ? ` (${n})` : "");
+      if (mark?.dataset.label !== title) {
+        mark?.remove();
+        mark = el("span", "tree-status " + kind);
+        mark.dataset.label = mark.title = title;
+        mark.setAttribute("aria-label", title);
+        mark.setAttribute("role", "img");
+        mark.append(icon(kind));
+        // Keep the rotation in phase across overview refreshes, like the recent list's working dot.
+        if (kind === "running") mark.style.animationDelay = `-${Date.now() % 1000}ms`;
+        after.after(mark);
+      }
+      after = mark;
+    }
+  }
+  function update(node, next) {
+    // Only touch the affected marks: the row may be focused, a menu anchor or a native drag source.
+    const previous = node.own, changed = kinds.filter(k => next[k] !== previous[k]);
+    if (!changed.length) return;
+    node.own = next;
+    for (let p = node; p; p = p.parent) {
+      for (const k of changed) p.total[k] += next[k] - previous[k];
+      if (p === node || folded.has(p.id)) showStatus(p);
+    }
+  }
+  function draftChanged(id) {
+    const node = nodes.get(id);
+    // Attachment arrays are mutated in place before the composer saves them. Compare with the rendered state.
+    if (!node) return;
+    const pencil = Number(hasDraft(id));
+    if (node.own.pencil !== pencil) update(node, {...node.own, pencil});
+  }
+  addEventListener("freehand-state", () => {
+    const node = view.tree && nodes.get(view.session);
+    if (node && view.state?.id === node.id) update(node, states(node.s));
+  });
   function toggle(id) {
     if (folded.has(id)) folded.delete(id); else folded.add(id);
     save();
@@ -88,9 +130,8 @@ function initConversationTree() {
     row.classList.add("tree-row");
     if (count) bindFolding(row, id);
     if (!project.missing) {
-      row.append(button("plus", "New child conversation", "tree-new", () => newChild(node)));
+      row.querySelector(".x").before(button("plus", "New child conversation", "tree-new", () => newChild(node)));
     }
-    status(row, closed ? node.level : rank(s));
     dragSource(row, node);
     dropTarget(row, node);
     return row;
@@ -105,13 +146,14 @@ function initConversationTree() {
     let reveal;
     for (const project of projects) {
       const id = projectKey(project);
-      const top = {id, project, count: 0, level: 0, depth: 0};
+      const top = {id, project, count: 0, depth: 0, total: Object.fromEntries(kinds.map(k => [k, 0]))};
       const ordered = [];
       // The server sends parents before their children, including children promoted past archived rows.
       for (const s of project.sessions) {
         const parent = nodes.get(s.parent) || top;
         if (!(s.id in seen)) markSeen(s.id, s.updated);
-        const n = {id: s.id, s, project, parent, count: 0, level: rank(s), depth: parent.depth + 1};
+        const own = states(s);
+        const n = {id: s.id, s, project, parent, count: 0, own, total: {...own}, depth: parent.depth + 1};
         nodes.set(n.id, n);
         ordered.push(n);
         if (n.id === view.session && lastOpened !== n.id) {
@@ -124,13 +166,14 @@ function initConversationTree() {
       for (let i = ordered.length - 1; i >= 0; i--) {
         const n = ordered[i];
         n.parent.count += n.count + 1;
-        n.parent.level = Math.max(n.level, n.parent.level);
+        for (const k of kinds) n.parent.total[k] += n.total[k];
       }
       const open = !folded.has(id);
       const box = el("section", "proj" + (project.path === view.cwd ? " here" : "") + (open ? " open" : ""));
       const head = projectHead(project, open, () => toggle(id));
       bindFolding(head, id);
-      if (!open) status(head, top.level);
+      top.row = head;
+      if (!open && top.count) showStatus(top);
       box.append(head);
       if (project.path) dragSource(head, top);
       dropTarget(head, top);
@@ -142,6 +185,7 @@ function initConversationTree() {
       }
       for (const n of ordered) {
         n.row = makeRow(n);
+        showStatus(n);
         n.parent.box.append(n.row);
         if (n.count) {
           n.box = el("div", "tree-children" + (n.depth > 6 ? " deep" : ""));
@@ -216,6 +260,8 @@ function initConversationTree() {
           folded.delete(n.id);
           n.box.hidden = false;
           row.setAttribute("aria-expanded", "true");
+          if (n.s) row.querySelector(".meta").textContent = "";
+          showStatus(n);
           save();
         }, 600);
       }
@@ -292,5 +338,6 @@ function initConversationTree() {
     }
     return {text, items: []};
   }
-  return {render, switchTo, menu, attach, chip, chips, split, hasChildren: id => Boolean(nodes.get(id)?.count)};
+  return {render, switchTo, menu, attach, chip, chips, split, draftChanged,
+    hasChildren: id => Boolean(nodes.get(id)?.count)};
 }

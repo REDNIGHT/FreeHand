@@ -3968,7 +3968,7 @@ addEventListener("storage", (event) => {               // typed in another tab: 
 addEventListener("pagehide", saveDrafts);
 function keepDraft() {
   window.freehandSuggestions?.draftChanged();
-  const key = draftKey(), had = hasDraft(key);
+  const key = draftKey(), had = !view.tree && hasDraft(key);
   if ((drafts[key] || "") !== input.value) draftsTouched.add(key);
   if (input.value) drafts[key] = input.value; else delete drafts[key];
   if (view.images.length || pendingAttachments().some((r) => r.image)) draftImages[key] = view.images;
@@ -3978,7 +3978,8 @@ function keepDraft() {
   clearTimeout(draftTimer);
   draftTimer = setTimeout(saveDrafts, 300);
   // the first character typed, or the last one taken out, moves the session in the sidebar and puts its pen on or off
-  if (view.session && view.overview && had !== hasDraft(key)) drawSessions();
+  if (view.tree) view.treeUI.draftChanged(key);
+  else if (view.session && view.overview && had !== hasDraft(key)) drawSessions();
 }
 function bringDraft() {
   hidePopup();
@@ -4507,7 +4508,11 @@ function attach(files, asPaths = false) {
       draftImages[key] = images;
       attachmentReads.splice(attachmentReads.indexOf(read), 1);
     }).catch((err) => { if (!read.cancelled) read.error = err.message || "Could not read this file"; })
-      .finally(() => { saveDrafts(); if (draftKey() === key) drawThumbs(); });
+      .finally(() => {
+        saveDrafts();
+        if (draftKey() === key) drawThumbs();
+        else if (view.tree) view.treeUI.draftChanged(key);
+      });
   }
   if (paths.length) { insertPaths(paths); toast("Paths inserted only — file contents are not attached"); }
   drawThumbs();
@@ -4551,6 +4556,7 @@ async function attachStored(names) {
       }
     } catch { if (!read.cancelled) read.error = "This image could not be read back"; }
     if (draftKey() === key) drawThumbs();
+    else if (view.tree) view.treeUI.draftChanged(key);
   }
 }
 
@@ -4649,6 +4655,7 @@ function waitingNode(entry) {
         draftImages[sid] = [...(draftImages[sid] || []), ...images];
         draftsTouched.add(sid);
         saveDrafts();
+        if (view.tree) view.treeUI.draftChanged(sid);
       }
     } finally { back.disabled = false; }
   }));

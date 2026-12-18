@@ -8,20 +8,23 @@
 #tree-add { margin-left: auto; }
 #tree-groups .proj-head[draggable=true] { cursor: grab; }
 #tree-groups .proj-head[draggable=true]:active { cursor: grabbing; }
-#conversation-tree .tree-children { border-left: 1px solid var(--hair); margin-left: 12px; padding-left: 2px; }
+/* Leave room for a count, four marks and both actions even at the deepest indentation. */
+#conversation-tree .tree-children { border-left: 1px solid var(--hair); padding-left: 2px;
+  margin-left: clamp(0px, 100% - 185px, 12px); }
 #conversation-tree .tree-children.deep { margin-left: 0; padding-left: 0; border: 0; }
-#sessions #conversation-tree .tree-row { align-items: center; padding: 4px 6px; min-height: 30px; gap: 3px; }
-.tree-status .i { width: 14px; height: 14px; }
-.tree-row .tree-new { position: absolute; right: 26px; top: 3px; width: 24px; height: 24px; display: none; }
+#sessions #conversation-tree .tree-row { align-items: center; padding: 3px 5px; min-height: 30px; gap: 3px; }
+#sessions #conversation-tree .tree-row .meta { display: block; visibility: visible; }
+#sessions #conversation-tree .tree-row .meta:empty { display: none; }
+#sessions #conversation-tree .tree-row .x { position: static; }
+.tree-row .tree-new { width: 24px; height: 24px; display: none; }
 .tree-row:is(:hover, :focus-within) .tree-new { display: inline-flex; }
-.tree-row:is(:hover, :focus-within) .name { margin-right: 46px; }
-.tree-status { display: inline-flex; align-items: center; color: var(--muted); margin-left: 3px; }
+.tree-status { display: inline-flex; flex: none; align-items: center; color: var(--muted); }
+.tree-status .i { width: 14px; height: 14px; }
 .tree-status.checkCircle { color: var(--ok); }
 .tree-status.failed { color: var(--red); }
 .tree-status.running { color: var(--accent); animation: tree-turn 1s linear infinite; }
 @keyframes tree-turn { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .tree-status.running { animation: none; } }
-.tree-row:is(:hover, :focus-within, :has(.x.open)) .tree-status { display: none; }
 #tree-groups :is([data-drop=inside], [data-drop=root]) { box-shadow: inset 0 0 0 1px var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, transparent); }
 #tree-groups [data-drop=before] { box-shadow: inset 0 2px var(--accent); }
