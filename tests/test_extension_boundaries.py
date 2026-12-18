@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from freehand import control, conversation_tree, session, vcs
-from freehand.extensions import history, rewind
+from freehand.extensions import history, reopen_checkout, rewind
 from freehand.extensions.context import interactive_context
 from freehand.extensions.scheduled_turn import turn_policy
 from freehand.extensions.worktree import WebAgent
@@ -61,6 +61,23 @@ def test_web_checkout_bridge_is_scoped_and_ordinary_bash_delegates(tmp_path, mon
     assert web.worktree_command is None
     with web.checkout_scope(None, False, None):
         assert web.worktree_command is None
+
+
+@pytest.mark.parametrize('mismatch', ['instructions', 'agent', 'snapshots'])
+def test_reopen_adapter_rejects_inconsistent_live_state_before_rebinding(tmp_path, mismatch):
+    source, target = tmp_path / 'source', tmp_path / 'target'
+    source.mkdir()
+    target.mkdir()
+    session._atomic_write_json(tmp_path / 'session.json', {'cwd': str(target)})
+    session._atomic_write_json(tmp_path / 'config.json', {'workdir': str(target),
+                                                         'project_instructions': mismatch == 'instructions'})
+    agent = SimpleNamespace(cfg={'workdir': str(target if mismatch == 'agent' else source),
+                                 'project_instructions': False})
+    snaps = SimpleNamespace(workdir=target if mismatch == 'snapshots' else source)
+    controller = SimpleNamespace(dir=tmp_path, cwd=source, agent=agent, snaps=snaps)
+    with pytest.raises(control.ControlError, match='trust' if mismatch == 'instructions' else 'changed'):
+        reopen_checkout.resume_workdir(controller, source, target)
+    assert controller.cwd == source and session.trust(target) is None
 
 
 def test_unattended_settings_and_meter_are_restored_after_budget_failure(tmp_path):

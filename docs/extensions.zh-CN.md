@@ -27,6 +27,13 @@
   续聊不重复注入首轮提示。无头执行不额外注入交互提示，工作目录变化不扩大项目指令的信任范围。
 - `extensions/worktree.py`：WebAgent 与单轮工作树命令桥。`worktree_cli.py` 仅保留客户端。
   只有具备项目与工作台的版本库会话才有切换回调。普通 Bash 仍由原 Agent 执行。
+- `extensions/reopen_checkout.py`（F011）：会话详情入口调用 `refresh_checkout`。缓存目录与保存值不同时，
+  先在工作台锁内复用终端、Git 同仓或 Hg Share 校验。Git 使用兼容旧版的面板列表，不替代文件访问的严格登记校验。
+  `Controller.switch_worktree(saved=True)` 沿用空闲、快照和会话锁保护，再调用 `resume_workdir` 复核两份配置、
+  内存目录与信任。先给旧快照绑定原目录，再原位切换，不重写绑定、不授权、不检出分支。
+- `web/reopen-checkout.js`（F011）：加载成功后、清空旧视图前记录会话和可见工作树页。重开与实时换目录共用刷新逻辑，
+  同项目切回时恢复可见工作树页。会话或目录变化沿用 `freehand-state`，两者都没变也要刷新实际分支和可见列表，
+  不轮询。升级时用 Git 和 Hg 实际点击复核输入框下方分支、“当前”标记、草稿和事件流。
 - `builtin_skills.py`、`skills/`：应用包提供只读技能，由 `session.skills` 按来源合并，设置面板仅写用户开关。
   不改 `context_block`、系统提示词或模型工具；和个人技能一样，启用后通过已有技能列表提供描述和路径。
   `worktree_task.py` 仅注册 CLI，经本机后台服务的普通消息入口派发，不启动 Worker 或在内核添加调度逻辑。

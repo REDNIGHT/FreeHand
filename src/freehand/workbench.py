@@ -12,7 +12,6 @@ import subprocess
 import sys
 import threading
 import time
-from functools import partial
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -700,29 +699,6 @@ class Workbench:
         require(not any(t.process.poll() is None for t in owned),
                 "Close this conversation’s terminals before switching worktrees.", 409)
         return owned
-
-    def refresh_checkout(self, c) -> None:
-        # Another Freehand process can move an idle session without appending anything to its journal.
-        saved = read_json(c.dir / "session.json").get("cwd")
-        if not isinstance(saved, str) or saved == str(c.cwd) or c.busy or c.elsewhere:
-            return
-        with self.lock:
-            if saved == str(c.cwd):
-                return
-            self._check_switch(c)
-            target = Path(saved)
-            require(target.is_absolute() and target.is_dir() and target == target.resolve(),
-                    "The saved working folder is missing or has changed.", 409)
-            source = c.cwd.resolve()
-            resume = partial(c.switch_worktree, saved=True)
-            if root := vcs.hg_root(source):
-                from freehand import hgshares
-                hgshares.switch(resume, source, root, {"path": saved})
-            else:
-                row = next((w for w in listed_worktrees(source) if w["worktree"] == saved), None)
-                require(row and "bare" not in row and "prunable" not in row and same_repository(source, target),
-                        "The saved working folder is not a worktree of this repository.", 409)
-                resume(source, target, "")
 
     def _switch(self, c, cwd: Path, data: dict, move, *, model: bool = False) -> dict:
         owned = self._check_switch(c)
