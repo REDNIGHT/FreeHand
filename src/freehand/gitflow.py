@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -234,7 +235,7 @@ def branch_name(raw: Any) -> str:
     return name
 
 
-def new_worktree(project: Path, branch: str, base: str = "") -> Path:
+def new_worktree(project: Path, branch: str, base: str = "", *, prefer_name: bool = False) -> Path:
     """A worktree of *project*'s repository on a new *branch* (from *base*, else from what is checked out), in
     ~/.freehand/worktrees/<repository>/: its own files and index, the same history."""
     root = git_root(project)
@@ -245,9 +246,20 @@ def new_worktree(project: Path, branch: str, base: str = "") -> Path:
     if base:
         require(not base.startswith("-"), "Invalid base branch.")
         git(root, "rev-parse", "--verify", "--quiet", base + "^{commit}")
-    parent = auth.home() / "worktrees" / (re.sub(r"[^A-Za-z0-9_.-]", "-", root.name) or "repository")
+    home = auth.home().resolve() if prefer_name else auth.home()
+    parent = home / "worktrees" / (re.sub(r"[^A-Za-z0-9_.-]", "-", root.name) or "repository")
+    if prefer_name:
+        require(parent.resolve() == parent and not parent.is_relative_to(root), "Choose a separate Freehand home.")
     parent.mkdir(parents=True, exist_ok=True)
-    target = parent / (re.sub(r"[^A-Za-z0-9_.-]", "-", branch)[:60] + "-" + format(time.time_ns() % 16**6, "06x"))
+    if prefer_name:
+        target = parent / branch.replace("/", "-")
+        try:
+            target.mkdir()  # Git would otherwise reuse an existing empty directory.
+        except FileExistsError:
+            target = Path(tempfile.mkdtemp(prefix=target.name + "-", dir=parent))
+    else:
+        leaf = re.sub(r"[^A-Za-z0-9_.-]", "-", branch)[:60]
+        target = parent / (leaf + "-" + format(time.time_ns() % 16**6, "06x"))
     git(root, "worktree", "add", "-b", branch, str(target), *([base] if base else []), timeout=120)
     git_worktrees.register(target)
     return target.resolve()

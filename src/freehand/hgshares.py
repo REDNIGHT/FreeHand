@@ -273,7 +273,7 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
     return result
 
 
-def create(root: Path, main: Path, records: dict, data: dict) -> Path:
+def create(root: Path, main: Path, records: dict, data: dict, *, prefer_name: bool = False) -> Path:
     if root != main:
         _selectable(main, root, records)
     mode = data.get('mode', 'bookmark')
@@ -293,7 +293,10 @@ def create(root: Path, main: Path, records: dict, data: dict) -> Path:
     # Publish only a complete checkout. Never clean up an existing or already published working folder.
     with tempfile.TemporaryDirectory(dir=parent) as staging:
         checkout = Path(staging) / 'checkout'
-        target = parent / (name.replace('/', '-')[:48] + '-' + uuid.uuid4().hex[:10])
+        leaf = name.replace('/', '-')
+        target = parent / leaf
+        if not prefer_name or os.path.lexists(target) or str(target) in records:
+            target = parent / (leaf[:48] + '-' + uuid.uuid4().hex[:10])
         # Do not use -B: a Share's bookmarks must never move those of another working copy.
         hg(root, '--config', 'extensions.share=', 'share', '-U', '--', str(main), str(checkout))
         require(main_root(checkout) == main, 'Mercurial did not create a Share of this repository.')
@@ -318,7 +321,7 @@ def _selectable(main: Path, target: Path, records: dict) -> dict:
     return {'managed': False}
 
 
-def bind(cwd: Path, data: dict, *, metadata: dict | None = None) -> Path:
+def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bool = False) -> Path:
     root = hg_root(cwd)
     require(root and data.get('vcs') == 'hg', 'Select a Mercurial project.')
     with writing(root) as (main, records):
@@ -328,7 +331,7 @@ def bind(cwd: Path, data: dict, *, metadata: dict | None = None) -> Path:
             target = Path(str(data['path']))
             external = target != main and not _selectable(main, target, records)['managed']
         else:
-            target = create(root, main, records, data)
+            target = create(root, main, records, data, prefer_name=prefer_name)
             external = False
         here = hgflow.current(target)
         info = {'project': main, 'branch': here['bookmark'] or here['branch'], 'base': here['node'], 'vcs': 'hg'}
