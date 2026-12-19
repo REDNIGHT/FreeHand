@@ -48,6 +48,12 @@ def test_compact_row_grows_scrolls_and_submits_from_outside_the_border(client, c
     page.set_viewport(width, 720)
     page.wait_for("$('checkout-lock').checkVisibility() && document.querySelector('.chip.branch').textContent "
                   "=== 'feature/composer'")
+    if width == 320:
+        for chip, menu in (('.worktree', '.worktrees-menu'), ('.branch', '.branches-menu')):
+            click(page, '#checkout-bar ' + chip)
+            page.wait_for(f"!!document.querySelector('{menu}')")
+            key(page, 'Escape')
+            page.wait_for(f"!document.querySelector('{menu}')")
     page.eval("freehandLanguage('zh')")
     click(page, '#input')
     single = check_row(page, 1)
@@ -75,12 +81,14 @@ def test_compact_row_grows_scrolls_and_submits_from_outside_the_border(client, c
     assert check_row(page, 1) == single
     assert controller.agent.meta['model_calls'] == 0 and not page.exceptions
 
-    # Stress all labels together; the effort and menu arrows must fit on the same toolbar line.
+    page.eval("freehandLanguage('en'); document.querySelector('#model .effort').textContent = 'Extra high'")
+    # Stress all labels together; the effort and menu controls must fit on the same toolbar line.
     assert page.eval("""(() => {
       const tools = $('composer-tools');
       tools.querySelectorAll('.checkout-label, .name, .source').forEach(n => n.append('很长的名称'.repeat(20)));
       const [lock, tree, branch, model] = [...tools.querySelectorAll('button')].map(n => n.getBoundingClientRect());
-      return lock.left === tools.getBoundingClientRect().left && lock.right < tree.left && tree.right < branch.left
+      return lock.left === $('composer').getBoundingClientRect().left
+        && lock.right < tree.left && tree.right < branch.left
         && branch.right < model.left && lock.top === model.top && model.bottom <= innerHeight
         && model.right === $('composer').getBoundingClientRect().right
         && [...tools.querySelectorAll('button, .effort')].every(n => n.clientWidth && n.scrollWidth <= n.clientWidth)

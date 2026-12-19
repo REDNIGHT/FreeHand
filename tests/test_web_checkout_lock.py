@@ -31,7 +31,7 @@ def test_checkout_keyboard_drift_settings_and_occupancy(client, chrome_page):
     assert page.eval("document.querySelector('#checkout-bar .worktree').title") == str(root)
     assert not page.eval(BADGES)
     shapes = [page.eval(SHAPE)]
-    page.set_viewport(500, 700)
+    page.set_viewport(530, 700)
     tree_width = page.eval("$('checkout-bar').offsetWidth")
     model_width = page.eval("$('model').offsetWidth")
     for width in (320, 390, 1120):
@@ -41,7 +41,7 @@ def test_checkout_keyboard_drift_settings_and_occupancy(client, chrome_page):
             const bar = r('#checkout-bar'), lock = r('#checkout-lock'), model = r('#model');
             const tree = r('.chip.worktree'), branch = r('.chip.branch');
             return r('#composer-tools').top === r('#composer').bottom && lock.left === bar.left
-              && lock.left === r('#attach').left && lock.right < tree.left && tree.right < branch.left
+              && lock.left === r('#composer').left && lock.right < tree.left && tree.right < branch.left
               && lock.top === tree.top && lock.top === branch.top && !$('checkout-lock').textContent
               && branch.right < model.left && model.top === lock.top
               && model.right === r('#composer').right && model.right <= innerWidth && model.bottom <= innerHeight;
