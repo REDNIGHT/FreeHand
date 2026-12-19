@@ -31,7 +31,7 @@ def test_checkout_keyboard_drift_settings_and_occupancy(client, chrome_page):
     assert page.eval("document.querySelector('#checkout-bar .worktree').title") == str(root)
     assert not page.eval(BADGES)
     shapes = [page.eval(SHAPE)]
-    page.set_viewport(530, 700)
+    page.set_viewport(500, 700)
     tree_width = page.eval("$('checkout-bar').offsetWidth")
     model_width = page.eval("$('model').offsetWidth")
     for width in (320, 390, 1120):
