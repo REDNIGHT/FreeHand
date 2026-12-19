@@ -26,22 +26,36 @@ def test_checkout_keyboard_drift_settings_and_occupancy(client, chrome_page):
     sid = create(client)
     start(page, client, sid)
     page.wait_for(OFF)
-    assert page.eval("!!document.querySelector('#composer + #checkout-bar > .worktree + .branch + #checkout-lock')")
+    assert page.eval("!!document.querySelector('#checkout-bar > #checkout-lock + .worktree + .branch')")
     assert not page.eval("!!document.querySelector('#composer .branch')")
     assert page.eval("document.querySelector('#checkout-bar .worktree').title") == str(root)
     assert not page.eval(BADGES)
     shapes = [page.eval(SHAPE)]
-    for width in (390, 1120):
+    page.set_viewport(500, 700)
+    tree_width = page.eval("$('checkout-bar').offsetWidth")
+    model_width = page.eval("$('model').offsetWidth")
+    for width in (320, 390, 1120):
         page.set_viewport(width, 700)
         assert page.eval("""(() => {
             const r = s => document.querySelector(s).getBoundingClientRect();
-            const bar = r('#checkout-bar'), lock = r('#checkout-lock'), send = r('#send');
-            return bar.top === r('#composer').bottom && r('.chip.branch').right < lock.left
-              && lock.right <= innerWidth && Math.abs(lock.right - send.right) < 2
-              && lock.top === r('.chip.worktree').top && !document.querySelector('#checkout-lock').textContent;
+            const bar = r('#checkout-bar'), lock = r('#checkout-lock'), model = r('#model');
+            const tree = r('.chip.worktree'), branch = r('.chip.branch');
+            return r('#composer-tools').top === r('#composer').bottom && lock.left === bar.left
+              && lock.left === r('#attach').left && lock.right < tree.left && tree.right < branch.left
+              && lock.top === tree.top && lock.top === branch.top && !$('checkout-lock').textContent
+              && branch.right < model.left && model.top === lock.top
+              && model.right === r('#composer').right && model.right <= innerWidth && model.bottom <= innerHeight;
         })()""")
+    assert page.eval("$('checkout-bar').offsetWidth") == tree_width
+    assert page.eval("$('model').offsetWidth") > model_width
     page.eval("window.invalidations = 0; addEventListener('freehand-checkout-invalidated', () => invalidations++)")
-    page.eval("document.querySelector('#checkout-lock').focus()")
+    page.eval("$('attach').focus()")
+    for target in ('#input', '#send', BUTTON, '.chip.worktree', '.chip.branch', '#model'):
+        key(page, 'Tab')
+        assert page.eval(f"document.activeElement.matches('{target}')")
+    for _ in range(3):
+        key(page, 'Tab', modifiers=8)
+    assert page.eval("document.activeElement === $('checkout-lock')")
     key(page, 'Enter')
     page.wait_for(TREE)
     shapes.append(page.eval(SHAPE))

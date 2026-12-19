@@ -14,7 +14,7 @@
   toggle.id = "checkout-lock";
   toggle.type = "button";
   toggle.hidden = true;
-  chip.after(toggle);
+  tree.before(toggle);
   const warning = el("div");
   warning.id = "checkout-drift";
   warning.setAttribute("role", "status");

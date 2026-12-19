@@ -1,12 +1,17 @@
-#checkout-bar { display: flex; align-items: center; gap: 4px; padding: 4px 11px 0 5px; }
+#checkout-bar { display: flex; align-items: center; gap: 4px; flex: none; max-width: 100%; }
 #checkout-bar:not(:has(> button:not([hidden]))) { display: none; }
-#checkout-bar .chip { min-width: 0; max-width: 56%; border: 0; background: none; padding: 4px 7px;
+/* Shrink the model first, but leave it room for the effort and menu arrow. */
+#checkout-bar:has(+ #model:not([hidden])) { max-width: 56%; }
+#checkout-bar .chip { min-width: 54px; max-width: 56%; border: 0; background: none; padding: 4px 7px;
   color: var(--muted); height: 30px; }
 #checkout-bar .chip:hover, #checkout-bar .chip[aria-expanded=true] { color: var(--ink); background: var(--hover); }
 #checkout-bar .checkout-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #checkout-bar .checkout-icon { position: relative; display: flex; flex: none; }
 #checkout-bar .checkout-icon .i { width: 16px; height: 16px; }
 #checkout-bar .chip > .i { width: 12px; height: 12px; flex: none; }
+@container (max-width: 360px) {
+  #checkout-bar .chip { min-width: 41px; gap: 2px; padding-inline: 2px; }
+}
 .worktrees-menu { width: min(420px, calc(100vw - 16px)); }
 .worktrees-menu .sub, .branches-menu .sub { overflow-wrap: anywhere; }
 .pop button[data-checkout-action]:disabled { color: var(--faint); cursor: not-allowed; background: none; }
