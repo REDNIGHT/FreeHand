@@ -161,6 +161,9 @@ with `42` put in at `$ARGUMENTS` (or after the text). A `description:` between `
 the `/` menu. Interactive actions such as `/model` keep their names. For message commands, trusted project files
 win over personal files, which win over skills, which win over the packaged defaults in `src/freehand/commands/`.
 
+The first argument can follow the command on the same line or the next. Blank lines and indentation inside the
+argument are preserved. This also applies to skills invoked by name.
+
 ### Trim older display history
 
 Use `/trim` to ask the session model to review older **display history**. `/trim 50` keeps at least 50 recent
@@ -179,13 +182,16 @@ compaction archives and original project files intact. This is not a context res
 ### Plan a task
 
 Send `/plan` to plan what you've been discussing, or add a goal, e.g. `/plan Add CSV export. Budget: 30 minutes.`
-Refine the plan in ordinary messages. The prompt asks the model to investigate as needed without editing files or
+Ordinary discussion alone does not enter planning. Refine the plan in ordinary messages.
+The prompt asks the model to investigate as needed without editing files or
 assigning work, suggest defaults and ask only for decisions it needs from you. The plan covers scope, acceptance
 checks, steps and whether to involve other conversations. If you don't set a time budget, the model suggests one
-separately from its estimate of how long the work will take.
+separately from its estimate of how long the work will take. If the estimate exceeds the budget, the model
+should suggest adjustments.
 
 - Send `/plan` again to summarize the latest agreement and end planning **without** authorizing work.
 - Say “go ahead” to have the model coordinate execution here, or send `/worktree-task` to hand off the agreed plan.
+  The handoff should include the goal, steps, time budget, constraints, stop conditions and acceptance checks.
 - Questions and hypotheticals don't authorize work. Cancel to end planning without proceeding.
 
 By default the model should stop and report when the goal is met and checks pass, the budget runs out (list unfinished

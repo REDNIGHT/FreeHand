@@ -33,11 +33,31 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
     assert usercommands.expand(project, "/nothing here", project=False) is None
 
 
+def test_message_commands_accept_whitespace_before_multiline_arguments(tmp_path, isolated_home):
+    mine = isolated_home / "commands"
+    mine.mkdir(parents=True)
+    (mine / "format.md").write_text("Format: $ARGUMENTS", encoding="utf-8")
+    skill = isolated_home / "skills" / "deploy"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: deploy\n---\nDeploy", encoding="utf-8")
+
+    args = "First line\n  second line\n\nlast line"
+    for command in ("/plan", "/format", "/deploy"):
+        expected = usercommands.expand(tmp_path, f"{command} {args}")
+        assert expected.endswith(args)
+        for separator in ("\n", "\r\n", "\t", " \n  "):
+            assert usercommands.expand(tmp_path, command + separator + args) == expected
+    assert usercommands.expand(tmp_path, " \n\t") is None
+
+
 def test_builtin_plan_is_an_explicit_message_with_optional_requirements(tmp_path, isolated_home):
     plan, = [c for c in usercommands.available(tmp_path, project=False) if c["name"] == "plan"]
     assert plan["kind"] == "builtin" and "规划" in plan["description"]
     body = usercommands.expand(tmp_path, "/plan", project=False)
     assert "/plan" in body and "只读" in body and "/worktree-task" in body
+    assert "此前已用 `/plan`" in body and "尚未结束" in body
+    assert "执行预算" in body and "预计完成耗时" in body
+    assert "目标、步骤、时间预算、约束、退出条件和验收要求" in body
     assert "description:" not in body and "$ARGUMENTS" not in body
     requirements = "为导出增加 CSV 格式，限时 30 分钟。\n保留现有格式。"
     assert usercommands.expand(tmp_path, f"/plan {requirements}") == f"{body}\n\n{requirements}"
