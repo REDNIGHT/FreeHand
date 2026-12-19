@@ -9,7 +9,7 @@ from PIL import Image
 
 import test_web_e2e as e2e
 from browser_ui import click
-from freehand import server
+from freehand import server, session
 
 
 @pytest.fixture()
@@ -625,3 +625,70 @@ def test_timeline_glides_to_first_and_local_turns_without_paging(page, tmp_path)
         assert page.eval('new Set(steps).size') >= 3
         assert page.eval('!view.stuck && log.querySelectorAll(".you").length === 6')
     assert page.eval("performance.getEntriesByType('resource').filter(r=>r.name.includes('/history?')).length") == 1
+
+
+def test_history_replay_scrolls_only_once(page):
+    page.call('Performance.enable')
+
+    def layouts():
+        return next(m['value'] for m in page.call('Performance.getMetrics')['metrics'] if m['name'] == 'LayoutCount')
+
+    before = layouts()
+    page.eval(f'drawHistory({json.dumps(history(40))})')
+    assert layouts() - before < 12
+    assert page.eval('fromBottom() < 2')
+
+
+def long_session(count=75):
+    d = session.create(None, interactive=True)
+    (d / 'log').mkdir(exist_ok=True)
+    with (d / 'log' / 'journal.jsonl').open('w', encoding='utf-8') as journal:
+        for i in range(count):
+            for event in [dict(kind='user', text=f'Question {i}', ts=1700000000 + i * 10),
+                          dict(kind='tool_call', tool='bash', args=json.dumps({'command': f'echo example-{i}'})),
+                          dict(kind='tool_result', tool='bash', exit_code=0),
+                          dict(kind='assistant', text=f'Answer {i}', ts=1700000005 + i * 10)]:
+                journal.write(json.dumps(event) + '\n')
+    return d.name
+
+
+def test_up_recalls_unloaded_session_inputs_before_other_sessions_without_rendering_work(page):
+    d = session.create(None, interactive=True)
+    (d / 'log').mkdir(exist_ok=True)
+    first = 'First request ' + 'x' * 300  # the timeline preview alone cannot restore this
+    events = [dict(kind='user', text=first), dict(kind='user', text='Follow-up', queued=True),
+              dict(kind='user', text='Latest request')]
+    for i in range(210):
+        events.extend([dict(kind='tool_call', tool='bash', args='{}'), dict(kind='tool_result', tool='bash')])
+    (d / 'log' / 'journal.jsonl').write_text(''.join(json.dumps(e) + '\n' for e in events))
+    page.eval(f'openSession("{d.name}")')
+    page.eval("rememberSent('Another conversation'); setInput('Draft', 0)")
+    assert page.eval("log.querySelectorAll('.you').length") == 1
+    for expected in ['Latest request', 'Follow-up', first, 'Another conversation']:
+        e2e._press(page, 'ArrowUp', 38)
+        page.wait_for(f'input.value === {json.dumps(expected)}', timeout=2)
+    for expected in [first, 'Follow-up', 'Latest request', 'Draft']:
+        e2e._press(page, 'ArrowDown', 40)
+        assert page.eval('input.value') == expected
+    assert page.eval("log.querySelectorAll('.you').length === 1 && !!log.timelinePage.before")
+
+
+def test_rapid_recall_shares_a_page_request_and_never_replaces_new_typing(page):
+    sid = long_session(6)
+    page.eval(f'openSession("{sid}")')
+    page.eval("window.originalFetch = fetch; window.requestCount = 0; "
+              "fetch = async (...args) => {if (String(args[0]).includes('history=sent')) {requestCount++; await gate;} "
+              "return originalFetch(...args)}")
+    for edit in (False, True):
+        page.eval("window.gate = new Promise(resolve => window.release = resolve); "
+                  "input.focus(); for(let i=0; i<5; i++) backlogStep(true)")
+        assert page.eval('input.value') == 'Question 3'
+        if edit:
+            e2e._type(page, ' edited')
+        page.eval('release()')
+        page.wait_for('!backlog.loading')
+        assert page.eval('input.value') == ('Question 3 edited' if edit else 'Question 1')
+        assert page.eval('requestCount') == (2 if edit else 1)
+        if not edit:
+            page.eval('for (let i=0; i<5; i++) backlogStep(false)')
+            assert page.eval('input.value') == ''

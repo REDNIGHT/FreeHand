@@ -171,3 +171,18 @@ uv run --frozen freehand web
 [上游中文说明](https://github.com/microsoft/FreeHand/blob/main/README.zh-CN.md) ·
 [官方文档](https://microsoft.github.io/FreeHand/) · [全部分支](https://github.com/REDNIGHT/FreeHand/branches/all) ·
 [MIT 许可证](LICENSE)
+
+<details>
+<summary>运行基准测试</summary>
+
+**进行基准评测时，请使用 Freehand 的无交互运行时（Headless Runtime）。** 它与交互式产品共用相同的 Agent Loop 和基础系统提示词，
+但不要求模型生成面向用户的命令描述。交互式进度汇报和下一句建议默认关闭。
+
+- **基于 Harbor 的基准测试：** 使用内置的 [Harbor 适配器](docs/benchmarks.md#using-harbor)。
+- **其他评测框架：** 在任务环境中直接运行 [Freehand Runtime](src/freehand/runtime/)。使用默认的 Responses API 时，
+  仅需 Python 3.9+ 和标准库。
+- **简单自动化：** 使用 `freehand -p` 进行非交互式执行，同时保留本地配置。
+
+安装和配置方法见[基准测试文档](docs/benchmarks.md)。
+
+</details>

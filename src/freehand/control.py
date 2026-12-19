@@ -43,6 +43,7 @@ IMAGES_MAX = attachments.IMAGES_MAX
 
 # Existing callers (including ACP) import the history API from control. The implementation owns its cache.
 history = replay.history
+HistoryIndex = replay.TurnHistoryIndex
 history_page = replay.history_page
 history_index = replay.history_index
 history_around = replay.history_around
@@ -131,6 +132,7 @@ class Controller:
     def __init__(self, session_dir: Path, cwd: Path, *, workbench: Any = None) -> None:
         self.workbench = workbench
         self.dir, self.cwd = session_dir, cwd
+        self.history_index = HistoryIndex()
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
         self.agent.observer = self.observe

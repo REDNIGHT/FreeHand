@@ -21,7 +21,9 @@
 ## 代码归属
 
 - `extensions/history.py`：历史索引、分页、轮次预览和工具输出分段读取。
-  HTTP 与控制器共用同一个索引。`control_events.py` 负责历史与实时消息的公共格式和异常类型。
+  桌面 `page=recent` 与控制器共用分段索引；官方 `history=recent` 与 `history=sent` 按整轮分页，
+  仅使用该接口时填充独立尾部缓存。两者复用 `export.timeline` 的事件解析及图片偏移规则。
+  `control_events.py` 负责历史与实时消息的公共格式和异常类型。
   保留 `control.history()` 等旧入口，ACP 和旧调用方不需要更换接口。
 - `extensions/context.py`：交互入口只在首轮追加对话树提示；基础环境使用命令目录，不扩大项目指令的信任范围。
   续聊不查询检出身份或写入工作区提示。Web、终端与无头执行都使用原生 Git/Hg 命令；不提供回合内切换会话的
@@ -91,7 +93,7 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 
 ## 内核例外：Responses 工具记录完整性（F001、F014）
 
-按已合入的官方提交 `f0e2395` 核对，内核差异限于 `runtime/agent.py`、`runtime/providers.py` 和
+按已合入的官方提交 `e4bfb39` 核对，内核差异限于 `runtime/agent.py`、`runtime/providers.py` 和
 新增的 `runtime/toolpairs.py`。`prompt.md` 无差异。这里记录现有例外，不是对未来内核改动的预先授权。
 
 | 例外 | 必须保留的行为 | 为什么不能只靠界面 |
@@ -115,7 +117,7 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 以下为检查示例。下次同步时将 `upstream` 换成本次实际合入的官方提交。测试使用隔离目录与模拟服务。
 
 ```bash
-upstream=f0e2395
+upstream=e4bfb39
 git merge-base --is-ancestor "$upstream" HEAD && \
   git diff --stat "$upstream" HEAD -- src/freehand/runtime src/freehand/prompt.md
 uv run pyflakes src tests .github/scripts

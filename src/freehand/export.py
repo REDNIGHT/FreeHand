@@ -12,7 +12,7 @@ import json
 import re
 import time
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
 
 from freehand import __version__, session
 from freehand.runtime.agent import image_mime
@@ -88,21 +88,22 @@ def _known_calls(d: Path) -> dict[str, Any]:
     return out
 
 
-def timeline(d: Path, *, pictures: bool = False) -> Iterator[dict[str, Any]]:
+def timeline(d: Path, events: Iterable[dict[str, Any]] | None = None, first: int = 0, *,
+             pictures: bool = False, image_start: int = 0) -> Iterator[dict[str, Any]]:
     """Entries: user, shared, assistant, reasoning, bash, apply_patch, view_image, finish, edit, interrupt, refusal,
     changes, step, turn_end. A rewind (Esc Esc) takes back everything from the message it went back before."""
     out: list[dict[str, Any]] = []
-    for e in _timeline(d, pictures):
+    for e in _timeline(d, pictures, source=events, image_start=image_start):
         if e["kind"] != "rewind":
             out.append(e)
             continue
         starts = [i for i, x in enumerate(out) if x["kind"] == "user" and not x.get("queued")]
-        n = int(e.get("users") or 0)
+        n = max(0, int(e.get("users") or 0) - first)
         del out[starts[n] if n < len(starts) else len(out):]
     yield from out
 
 
-def _timeline(d: Path, pictures: bool = False, *, source: Iterator[dict[str, Any]] | None = None,
+def _timeline(d: Path, pictures: bool = False, *, source: Iterable[dict[str, Any]] | None = None,
               image_start: int = 0) -> Iterator[dict[str, Any]]:
     pending: dict[str, Any] | None = None
     known = None

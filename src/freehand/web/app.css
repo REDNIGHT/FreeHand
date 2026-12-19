@@ -209,6 +209,7 @@ section.folded > :not(.side-head, .side-mark) { display: none; }
 #sessions .row:hover { background: var(--hover); }
 #sessions .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
                        font-size: 13.5px; color: var(--soft); }
+#sessions .row[aria-busy] { background: var(--hover); cursor: progress; }
 #sessions .row.current { background: var(--press); }
 #sessions .row.current .name { color: var(--ink); font-weight: 500; }
 #sessions .row .meta { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -996,6 +997,7 @@ a, .file-open { color: var(--link); }
 .code.wrap pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .step .cmd > .i { vertical-align: -.2em; margin-right: 7px; color: var(--muted); }
 #latest { box-shadow: var(--shadow); padding: 6px 12px; }
+#sessions .row[aria-busy] { background: var(--hover); cursor: progress; }
 #sessions .row.current { box-shadow: none; }
 #sessions .row.unread > .name { font-weight: 600; }
 #sessions .row:focus-visible { outline-offset: -2px; }

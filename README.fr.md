@@ -203,3 +203,21 @@ fictif, `edge-atlas`, et des conversations simulées.
 [README d’origine en français](https://github.com/microsoft/FreeHand/blob/main/README.fr.md) ·
 [Documentation officielle](https://microsoft.github.io/FreeHand/) ·
 [Toutes les branches](https://github.com/REDNIGHT/FreeHand/branches/all) · [Licence MIT](LICENSE)
+
+<details>
+<summary>Exécuter les benchmarks</summary>
+
+**Pour les benchmarks, utilisez le moteur d'exécution de Freehand en mode non interactif.** Il utilise la même boucle
+d'agent et le même prompt système de base que la version interactive, sans demander au modèle de décrire les commandes
+à l'utilisateur. Les messages de progression et les suggestions de questions de suivi sont désactivés par défaut.
+
+- **Benchmarks basés sur Harbor :** Utilisez l'[adaptateur Harbor](docs/benchmarks.md#using-harbor) intégré.
+- **Autres frameworks d'évaluation :** Lancez le [moteur de Freehand](src/freehand/runtime/) directement dans
+  l'environnement de la tâche. Avec l'API Responses par défaut, Python 3.9 ou ultérieur et sa bibliothèque standard
+  suffisent.
+- **Automatisation simple :** Utilisez `freehand -p` pour exécuter des tâches sans interaction avec votre configuration
+  locale.
+
+Pour l'installation et la configuration, consultez [Exécuter les benchmarks](docs/benchmarks.md).
+
+</details>

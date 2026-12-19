@@ -180,3 +180,18 @@ Microsoft Freehand とその開発に参加した皆さんに感謝します。�
 [上流の日本語版 README](https://github.com/microsoft/FreeHand/blob/main/README.ja.md) ·
 [公式ドキュメント](https://microsoft.github.io/FreeHand/) · [全ブランチ](https://github.com/REDNIGHT/FreeHand/branches/all) ·
 [MIT ライセンス](LICENSE)
+
+<details>
+<summary>ベンチマークの実行</summary>
+
+**ベンチマークには Freehand のヘッドレスランタイムを使用してください。** 対話版と同じエージェントループと基本システムプロンプトを使いますが、
+ユーザー向けのコマンド説明をモデルに求めません。進捗報告と次の質問の提案はデフォルトで無効です。
+
+- **Harbor ベースのベンチマーク：** 組み込みの [Harbor アダプター](docs/benchmarks.md#using-harbor)を使用します。
+- **その他の評価フレームワーク：** タスク環境内で [Freehand ランタイム](src/freehand/runtime/)を直接実行します。
+  デフォルトの Responses API を使う場合、Python 3.9 以降とその標準ライブラリだけで動作します。
+- **簡単な自動化：** `freehand -p` を使うと、ローカル設定をそのまま使って非対話形式で実行できます。
+
+セットアップと設定については、[ベンチマークの実行](docs/benchmarks.md)を参照してください。
+
+</details>

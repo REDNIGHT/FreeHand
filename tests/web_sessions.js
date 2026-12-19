@@ -1,5 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
+const path = require("node:path");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const app = fs.readFileSync(process.argv[3], "utf8");
@@ -29,21 +30,25 @@ function browser(render = false) {
     },
     history: { replaceState(_a, _b, path) { hash = path; }, pushState(_a, _b, path) { hash = path; } },
     location: { pathname: "/" },
-    log: { classList, replaceChildren(...nodes) { visible = nodes; }, append(...nodes) { visible.push(...nodes); },
+    log: { classList, replaceChildren(...nodes) { visible = nodes[0]?.children || nodes; },
+           append(...nodes) { visible.push(...nodes); },
            querySelector() { return null; }, querySelectorAll() { return []; } },
     welcome: () => "welcome", drawThumbs() {}, grow() {}, setWorking() {}, closeDrawer() {}, hidePopup() {},
     markSeen() {}, drawSessions() {}, refreshChanged() {}, applyTheme() {}, drawModel() {}, drawRetry() {},
     atWork: (state) => Boolean(state && (state.busy || state.elsewhere)), URLSearchParams,
+    stopTimelineMotion() {},
     closeBlocks() {}, endGroup() {}, foldTurn() {}, toBottom() {}, ensureLive() {}, foldLive() {},
+    followScroll: () => true,
     nearBottom: () => true, syncLatest() {}, syncOutbox() {}, removeWaiting() {}, pendingAttachments: () => [],
-    add(node) { visible.push(node); return node; },
+    add(node) { (view.replayRoot?.children || visible).push(node); return node; },
     userNode(event) { return { ...event, dataset: {}, classList }; },
     setState(state) { view.state = state; }, syncModels() {},
     setChanges(data) { view.changes = data; },
     setStopping(on) { if (view.state) view.state = { ...view.state, stopping: Boolean(on && view.state.busy) }; },
     drawHistory(events) { visible = Array.from(events); },
     show(event) { shown.push(event); visible.push(event); if (event.state) view.state = event.state; },
-    document: { querySelector() { return null; } },   // no menu is open over the page
+    document: { querySelector() { return null; },
+      createDocumentFragment: () => ({ children: [], querySelectorAll: () => [] }) },   // no menu is open over the page
     dialog: { open: false }, notice() {}, guard: (fn) => (...args) => fn(...args),
     addEventListener() {}, backlog: { at: -1 },
     // the page's motion, which this stand-in for it does without
@@ -54,6 +59,8 @@ function browser(render = false) {
   vm.runInContext(app.slice(app.indexOf("function hasDraft("), app.indexOf("// Status takes precedence")), context);
   vm.runInContext(app.slice(app.indexOf("// ---- sessions"), app.indexOf("// ---- the composer")), context);
   if (render) {
+    const history = path.join(path.dirname(process.argv[3]), "history-window.js");
+    vm.runInContext(fs.readFileSync(history, "utf8"), context);
     const end = app.indexOf("// ---- state: the header");
     assert.ok(end > 0, "the end of the rendering code is not where it was");   // a slice to -1 ran the whole file
     vm.runInContext(app.slice(app.indexOf("const FOLDS_LIVE ="), end), context);

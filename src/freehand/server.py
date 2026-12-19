@@ -1008,7 +1008,19 @@ class Handler(BaseHTTPRequestHandler):
         elif len(parts) == 3 and parts[:2] == ["api", "sessions"]:
             c = hub.controller(parts[2])
             refresh_checkout(hub.workbench, c)
-            page = history_page(c.dir) if query.get("page") == "recent" else {"history": history(c.dir)}
+            if query.get("history") in ("recent", "sent"):
+                before = query.get("before", "")
+                sent_only = query["history"] == "sent"
+                if (before or sent_only) and not re.fullmatch(r"[0-9]{1,12}:[0-9]{1,20}", before):
+                    raise ApiError(400, "Invalid history cursor.")
+                page = c.history_index.page(c.dir, before, sent_only=sent_only)
+                if page is None:
+                    raise ApiError(409, "Conversation changed. Reopen it to see earlier messages.", "history_changed")
+                if before:
+                    self.json(page)
+                    return
+            else:
+                page = history_page(c.dir) if query.get("page") == "recent" else {"history": history(c.dir)}
             self.json({"state": c.state(), **page,
                        "asset_ticket": hub.issue_ticket(f"/api/sessions/{parts[2]}/"),
                        "asset_ticket_expires_in": TICKET_TTL_S})
@@ -1026,7 +1038,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(history_around(folder, number("around"), number("until"), query.get("after", ""),
                                          query.get("boundary", "")))
             else:
-                self.json(history_page(folder, query.get("before", "")))
+                page = history_page(folder, query.get("before", ""))
+                if query.get("history") == "sent":
+                    # The desktop cursor can land inside a turn. Keep the same boundary for recalled inputs.
+                    sent = [event["text"] for event in page["history"] if event["type"] == "user"]
+                    self.json({"sent": sent, "older": page["before"]})
+                else:
+                    self.json(page)
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "tool-output":
             offset = query.get("offset", "0")
             if not re.fullmatch(r"[0-9]{1,19}", offset):

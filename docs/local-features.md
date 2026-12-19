@@ -1,7 +1,7 @@
 # 本地定制功能清单
 
 本表登记 `local-dev` 已集成的功能，不把设计提案、外部用户 Skill 或仅存在于其他工作树的原型当作已交付功能。
-本次核对基线：官方 `f0e2395`，本地 `2ac3e38`。上游栏仅描述该官方基线，升级后须复查。
+本次核对基线：官方 `e4bfb39`，合并前本地 `e7cf231`。上游栏仅描述该官方基线，升级后须复查。
 开发规则见 [AGENTS.md](../AGENTS.md)，内核例外和升级流程见 [扩展文档](extensions.zh-CN.md)。
 
 ## 功能与来源
@@ -12,13 +12,13 @@
 | 编号 | 本地功能 | 来源分支 | 内核关系 | 上游 |
 |---|---|---|---|---|
 | F001 | Responses 工具调用与结果双向配对、异常备份恢复 | `fix/tool-pair-integrity` | 内核 | 部分：缺失结果修复 |
-| F002 | 最近三轮分页、超长轮次分段 | `feature/session-performance` | 应用层 | 部分：完整历史 |
-| F003 | 增量日志位置索引 | `feature/session-performance` | 应用层 | 无等价实现 |
+| F002 | 最近三轮分页、超长轮次分段 | `feature/session-performance` | 应用层 | 部分：整轮分页，最多 32 轮 |
+| F003 | 增量日志位置索引 | `feature/session-performance` | 应用层 | 部分：按轮索引和尾部缓存 |
 | F004 | 两个会话的有界索引缓存 | `feature/session-performance` | 应用层 | 无等价实现 |
-| F005 | 工具输出按需分段读取、搜索预览 | `feature/session-performance` | 应用层 | 部分：输出展示 |
+| F005 | 工具输出按需分段读取、搜索预览 | `feature/session-performance` | 应用层 | 部分：按页读取输出 |
 | F006 | 本地静态 SVG 预览、源码、背景、复制与下载 | `feature/svg-preview` | 应用层 | 部分：图片查看器 |
-| F007 | 最近 64 轮时间轴、分组、预览与指定轮次跳转 | `feature/conversation-timeline` | 应用层 | 部分：已加载消息时间轴 |
-| F008 | 双向自动分页与重试、回复折叠和外部追加时保持阅读位置 | `feature/history-autoload`、`fix-reading-position` | 应用层 | 无等价分页 |
+| F007 | 最近 64 轮时间轴、分组、预览与指定轮次跳转 | `feature/conversation-timeline` | 应用层 | 部分：旧轮预览与跳转 |
+| F008 | 双向自动分页与重试、回复折叠和外部追加时保持阅读位置 | `feature/history-autoload`、`fix-reading-position` | 应用层 | 部分：向前翻页和离屏回放 |
 | F009 | Mercurial 仓库识别、状态、历史与版本操作 | `feature/mercurial` | 应用层 | 部分：Git 面板 |
 | F010 | Hg Share 登记、独立书签、工作目录管理及工作树标题以分支和书签显示 | `feature/mercurial` | 应用层 | 部分：Git 工作树 |
 | F011 | Git/Hg 界面切换、重开复核及原生 Bash | `feature/session-worktree-switch`、`refactor/reopen-checkout` | 适配 | 部分：新建 Git 工作树 |
@@ -48,7 +48,7 @@
 | 编号 | 实现与官方接入点 | 数据位置及升级时必须检查的行为 |
 |---|---|---|
 | F001 | `runtime/toolpairs.py`、`runtime/providers.py`、`runtime/agent.py` | 会话 `transcript.json`、`.state/`；先备份再隔离，验证恢复 |
-| F002 | `extensions/history.py`、`server.py`、`export.py` | 读取会话 `log/journal.jsonl`；保持全局轮次编号和游标边界 |
+| F002 | `extensions/history.py`、`server.py`、`export.py` | 读取会话 `log/journal.jsonl`；保持全局轮次编号、两套游标边界与旧输入召回 |
 | F003 | `extensions/history.py`、`export.py` | 内存偏移表；检查追加、截短、替换、半行与回退 |
 | F004 | `extensions/history.py`、`control.py` | 进程内按最近使用淘汰；超预算仍可读取，不留缓存 |
 | F005 | `extensions/history.py`、`server.py`、`web/app.js` | 会话 `log/outputs/`；折叠不读全文，保留中文分段与缺失提示 |
@@ -138,7 +138,7 @@ F027 和 F018 共用 Markdown 发现、覆盖与参数展开。当前对话的 A
 | 编号 | 相关测试文件 |
 |---|---|
 | F001、F014 | `test_runtime.py`、`test_providers.py`、`test_compaction.py`、`test_rewind_preview.py` |
-| F002–F005 | `test_history_pages.py`、`test_server.py`、`test_acp.py` |
+| F002–F005 | `test_history_pages.py`、`test_session_history.py`、`test_server.py`、`test_acp.py` |
 | F006 | `test_web_svg.py`、`test_web_images.py`、`test_web_streamed_images.py` |
 | F007、F008 | `test_web_timeline.py`、`test_web_reading_position.py`、`test_history_pages.py`、`test_web_feel.py` |
 | F009 | `test_mercurial.py`、`test_hg_management.py`、`test_web_mercurial.py` |

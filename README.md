@@ -208,3 +208,19 @@ The following chart is from Microsoft Freehand. It measures model performance, n
 Read [the original design rationale](https://github.com/microsoft/FreeHand#the-idea) and benchmark notes upstream.
 
 </details>
+
+<details>
+<summary>Running benchmarks</summary>
+
+**Use Freehand's headless runtime for benchmark evaluations.** It runs the same agent loop and base system prompt as
+the interactive product, without requiring the model to produce human-facing command descriptions. Interactive
+progress updates and follow-up suggestions are off by default.
+
+- **Harbor-based benchmarks:** Use the built-in [Harbor adapter](docs/benchmarks.md#using-harbor).
+- **Other evaluation frameworks:** Run the [Freehand runtime](src/freehand/runtime/) directly inside your task
+  environment. It requires only Python 3.9+ and the standard library for the default Responses API path.
+- **Simple automation:** Use `freehand -p` for non-interactive execution with your local configuration.
+
+See [Benchmark runs](docs/benchmarks.md) for setup and configuration.
+
+</details>
