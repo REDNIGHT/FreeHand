@@ -1,10 +1,14 @@
-#dock { --composer-button: 30px; --composer-gap: 6px; }
+/* Reserve the button gutters outside the shared conversation width, including in full-width mode. */
+#log, #dock { --composer-button: 30px; --composer-gap: 6px;
+  --composer-gutter: calc(var(--composer-button) + var(--composer-gap));
+  padding-inline: calc(var(--composer-gutter) + 6px); }
 #composer-row { display: flex; align-items: flex-end; gap: var(--composer-gap); }
 #composer-row > button { width: var(--composer-button); height: var(--composer-button); margin-bottom: 5px; }
+#attach { margin-inline-start: calc(-1 * var(--composer-gutter)); }
+#send { margin-inline-end: calc(-1 * var(--composer-gutter)); }
 #composer { flex: 1; min-width: 0; }
 
-#composer-tools { display: flex; align-items: center; gap: 8px; container-type: inline-size;
-  padding-inline: calc(var(--composer-button) + var(--composer-gap)); }
+#composer-tools { display: flex; align-items: center; gap: 8px; container-type: inline-size; }
 #composer-tools > * { margin-top: 4px; }
 #model { margin-inline-start: auto; min-width: 0; max-width: min(100%, 360px); height: 30px;
   gap: 5px; padding: 4px 0 4px 7px; border: 0; background: none; color: var(--ink); }

@@ -15,9 +15,9 @@ def appearance(page):
 def measure(page):
     timeline.next_paint(page)
     widths = page.eval("""[log.querySelector('.you'), log.querySelector('.say'),
-        $('composer-row'), $('composer-tools')]
+        $('composer'), $('composer-row'), $('composer-tools')]
         .map(n => [n.getBoundingClientRect().left, n.getBoundingClientRect().width])""")
-    assert widths[0] == widths[1] == widths[2] == widths[3], widths
+    assert all(pair == widths[0] for pair in widths), widths
     return widths[0][1]
 
 
