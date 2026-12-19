@@ -69,24 +69,28 @@ def turn_target(page, n):
     return row
 
 
-def test_group_after_25_even_on_tall_screens_and_keep_recent_dots(page):
+def test_group_after_16_even_on_tall_screens_and_keep_recent_dots(page):
     page.set_viewport(1280, 1200)
-    draw(page, history(25))
-    assert page.eval("document.querySelectorAll('.timeline-mark:not(.group)').length") == 25
+    draw(page, history(16))
+    dots = "[...document.querySelectorAll('.timeline-mark:not(.group)')].map(m => +m.dataset.start)"
+    assert page.eval(dots) == list(range(16))
     page.eval("show({type:'user',queued:true,text:'follow-up'})")
     next_paint(page)
     assert page.eval("!document.querySelector('.timeline-mark.group')")
-    page.eval("show({type:'user',n:25,text:'Question 26'})")
+    page.eval("show({type:'user',n:16,text:'Question 17'})")
     page.wait_for("!!document.querySelector('.timeline-mark.group')")
-    dots = "[...document.querySelectorAll('.timeline-mark:not(.group)')].map(m => +m.dataset.start)"
-    assert page.eval(dots) == list(range(16, 26))
-    click(page, turn_target(page, 1))
-    page.wait_for("document.activeElement.dataset.n === '1' && document.activeElement.matches('.timeline-landing')")
+    assert page.eval(dots) == list(range(1, 17))
+    hover(page, '.timeline-mark.group')
+    page.wait_for("document.querySelectorAll('.timeline-row').length === 1")
+    click(page, '.timeline-row')
+    page.wait_for("document.activeElement.dataset.n === '0' && document.activeElement.matches('.timeline-landing')")
     draw(page, history(56))
     page.wait_for("document.querySelector('.timeline-mark:last-child')?.dataset.end === '55'")
-    assert page.eval(dots) == list(range(46, 56))
-    draw(page, history(25))
-    page.wait_for("document.querySelectorAll('.timeline-mark:not(.group)').length === 25")
+    assert page.eval(dots) == list(range(40, 56))
+    assert page.eval("[...document.querySelectorAll('.timeline-mark.group')].map(m => +m.dataset.end)") == [15, 31, 39]
+    draw(page, history(16))
+    page.wait_for("!document.querySelector('.timeline-mark.group')")
+    assert page.eval(dots) == list(range(16))
 
 
 def test_turn_previews_jump_follow_scroll_and_clear(page):
@@ -124,28 +128,26 @@ def test_long_chat_groups_preview_list_keyboard_and_mobile(page):
     # The initial composer layout can still move the centered rail under the pointer.
     page.wait_for("!log.classList.contains('arriving') && "
                   "document.querySelector('.timeline-mark[aria-current]')?.dataset.start === '142'")
-    # A compact column: earlier turns fold into equal bars from the start, the latest keep their own dots.
+    # The retained window uses absolute journal numbers, including the three complete history groups.
     marks = page.eval("[...document.querySelectorAll('.timeline-mark')].map(m => "
                       "[m.classList.contains('group'), +m.dataset.start, +m.dataset.end])")
-    bars = [m for m in marks if m[0]]
-    size = bars[0][2] - bars[0][1] + 1
-    assert size > 1 and all(m[2] - m[1] + 1 == size for m in bars)
-    assert marks[:len(bars)] == bars and bars[0][1] == 0
-    assert [m[1] for m in marks[len(bars):]] == list(range(len(bars) * size, 143))
-    assert len(marks) - len(bars) >= 10
+    size = 16
+    assert marks[:3] == [[True, 79, 94], [True, 95, 110], [True, 111, 126]]
+    assert marks[3:] == [[False, n, n] for n in range(127, 143)]
+    assert page.eval("[...log.querySelectorAll('.you')].map(n => +n.dataset.n)") == list(range(79, 143))
     assert page.eval("document.querySelector('.timeline-marks').getBoundingClientRect().height <= log.clientHeight*.8")
-    hover(page, '.timeline-mark[data-start="0"]')
+    hover(page, '.timeline-mark[data-start="79"]')
     page.wait_for(f"document.querySelectorAll('.timeline-row').length === {size}")
     assert f"{size} turns" in page.eval("document.querySelector('.timeline-meta').textContent")
     # The preview stays open across the gap, and its own list can scroll.
     hover(page, '.timeline-list')
     page.eval("document.querySelector('.timeline-list').scrollTop = 90")
     assert page.eval("!document.querySelector('.timeline-preview').hidden")
-    assert page.eval("document.querySelector('.timeline-mark[aria-expanded=true]').dataset.start") == '0'
+    assert page.eval("document.querySelector('.timeline-mark[aria-expanded=true]').dataset.start") == '79'
     page.eval(f"document.querySelectorAll('.timeline-row')[{size - 2}].click()")
     hover(page, '#input')
     # Reading inside a folded run lights its bar; the rail does not reshuffle under the reader.
-    page.wait_for("document.querySelector('.timeline-mark[aria-current]')?.dataset.start === '0'")
+    page.wait_for("document.querySelector('.timeline-mark[aria-current]')?.dataset.start === '79'")
     assert page.eval("document.querySelector('.timeline-mark[aria-current]').classList.contains('group')")
     assert page.eval("document.querySelectorAll('.timeline-mark').length") == len(marks)
     page.eval("document.querySelector('.timeline-mark[aria-current]').focus()")
@@ -244,12 +246,13 @@ def test_find_reveals_matches_inside_both_scroll_areas(page):
     })()""")
 
 
-def paged_chat(page, tmp_path, count, long_tail=False, *, image=False):
+def paged_chat(page, tmp_path, count, long_tail=False, *, image=False, events=None):
     from freehand import session
     d = session.create(tmp_path, interactive=True, web=True)
     (d / 'messages.json').write_text('[{"time":1}]')
     (d / 'log').mkdir(exist_ok=True)
-    events = history(count)
+    if events is None:
+        events = history(count)
     if image:
         session.set_trust(tmp_path, True)
         Image.new('RGB', (1, 1)).save(tmp_path / 'dot.png')
@@ -341,9 +344,9 @@ def test_jump_group_and_keep_one_real_question_for_oversized_tail(page, tmp_path
     hover(page, '.timeline-mark.group')
     page.wait_for("document.querySelectorAll('.timeline-row').length >= 2", timeout=4)
     page.eval("document.querySelectorAll('.timeline-row')[1].click()")
-    page.wait_for("log.querySelector('.you').dataset.n === '1'", timeout=4)
+    page.wait_for("log.querySelector('.you').dataset.n === '437'", timeout=4)
     # Reduced motion still marks the chosen row, without animating or highlighting the entire group.
-    assert page.eval("[...log.querySelectorAll('.timeline-landing')].map(n => n.dataset.n)") == ['1']
+    assert page.eval("[...log.querySelectorAll('.timeline-landing')].map(n => n.dataset.n)") == ['437']
     assert page.eval("!document.activeElement.getAnimations().length && "
                      "getComputedStyle(document.activeElement).boxShadow !== 'none'")
     page.eval("document.querySelector('.timeline-mark[data-start=\"498\"]').click()")
@@ -364,7 +367,7 @@ def test_jump_group_and_keep_one_real_question_for_oversized_tail(page, tmp_path
 
 
 def test_older_result_cannot_replace_new_session_or_newer_jump(page, tmp_path):
-    paged_chat(page, tmp_path, 25)
+    paged_chat(page, tmp_path, 16)
     page.eval("""window.actualRequest=api; window.blocked=null;
       api=(url, ...args) => url.includes('history?around=1&') ? new Promise(resolve=>{
         window.blocked=()=>resolve(actualRequest(url, ...args));
@@ -394,7 +397,7 @@ def test_cold_open_long_first_reply_and_switch_without_scrolling(page, tmp_path)
     page.wait_for("log.scrollTop < 50")
     paged_chat(page, tmp_path, 20, long_tail=True)
     assert page.eval("log.querySelectorAll('.you').length") == 1
-    assert page.eval("document.querySelectorAll('.timeline-mark').length") == 20
+    assert page.eval("document.querySelectorAll('.timeline-mark').length") == 17
     assert page.eval("document.querySelector('.timeline-mark[aria-current]').dataset.start") == '19'
 
 
@@ -453,7 +456,7 @@ def test_history_failure_requires_explicit_retry_in_both_directions(page, tmp_pa
     page.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
     page.wait_for("log.querySelectorAll('.you').length === 6")
     assert page.eval(f"!{retry} && attempts === 2 && log.contains(document.activeElement)")
-    page.eval("document.querySelector('.timeline-mark[data-start=\"2\"]').click()")
+    click(page, turn_target(page, 2))
     page.wait_for("log.querySelector('.you').dataset.n === '2'")
     wheel(page, 800)
     page.wait_for(f"{retry}?.textContent === '重试加载后续消息'")
@@ -474,7 +477,7 @@ def test_stale_page_after_latest_redraw_or_switch_cannot_insert(page, tmp_path):
           }
           return result;
         }; true""")
-    page.eval("document.querySelector('.timeline-mark[data-start=\"3\"]').click()")
+    click(page, turn_target(page, 3))
     page.wait_for("log.querySelector('.you').dataset.n === '3'")
     wheel(page, 800)
     page.wait_for("!!window.releasePage")

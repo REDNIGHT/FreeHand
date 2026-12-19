@@ -75,7 +75,7 @@ function updateExternalHistory(data) {
   if (!nearBottom() && page && Number.isInteger(last?.n) && !rewind) {
     const reading = readingPosition();
     if (mergeExternalPage(page, data, last, reading)) {
-      page.total = data.total;
+      advanceHistory(page, data.total);
       view.unseenContent = true;
       finishReading(reading);
       return;

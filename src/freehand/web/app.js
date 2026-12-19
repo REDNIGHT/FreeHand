@@ -1852,6 +1852,7 @@ function show(ev) {
   // A wheel or scrollbar can move the viewport before its scroll event reaches us.
   if (!view.replaying) followScroll();
   if (ev.type === "user") {
+    if (!view.replaying && !ev.queued && ev.n < firstVisibleTurn(log.timelinePage?.total || 0)) return;
     // History and a live echo can name the same message; identical text in another turn is still a new one.
     const key = !ev.queued && Number.isSafeInteger(ev.n) ? `turn:${ev.n}`
       : Number.isSafeInteger(ev.seq) ? `event:${ev.seq}` : null;
@@ -1922,6 +1923,12 @@ function showEvent(ev) {
       const mine = add(userNode(ev));
       mine.dataset.at = view.clock;
       if (!view.replaying) {                          // just sent: it settles into place; history is simply there
+        const page = log.timelinePage;
+        if (!ev.queued && page && ev.n >= page.total) {
+          const reading = ev.n >= HISTORY_LIMIT ? readingPosition() : null;
+          advanceHistory(page, ev.n + 1);
+          if (reading) finishReading(reading);
+        }
         mine.classList.add("fresh");
         setTimeout(() => mine.classList.remove("fresh"), 400);
       }
@@ -2326,13 +2333,15 @@ function loadHistoryEdge(page, edge) {
   else edge.append(el("span", "", "Loading…"));
   edge.pending = api(route, undefined, signal).then((data) => {
     if (signal.aborted || !edge.isConnected || page !== log.timelinePage) return;
+    if (!forward) data = recentPage(data, firstVisibleTurn(page.total));
     if (!data.history.length || (forward ? data.after : data.before) === edge.cursor) throw new Error();
     // Measure on arrival, not at request time: the reader (or the stream) can move in the meantime.
     followScroll();
     const viewport = log.getBoundingClientRect();
     const above = edge.getBoundingClientRect().top < viewport.top;
     // At the beginning of a sliced first turn the question, not the reply below the gap, is in view.
-    const first = edge.question?.dataset.n === "0" && edge.question.getBoundingClientRect().bottom > viewport.top;
+    const first = Number(edge.question?.dataset.n) === firstVisibleTurn(page.total)
+      && edge.question.getBoundingClientRect().bottom > viewport.top;
     const anchor = first ? edge.question : forward && !above ? edge.previousElementSibling : edge.nextElementSibling;
     const top = anchor?.getBoundingClientRect().top;
     const focused = edge.contains(document.activeElement);
@@ -2432,6 +2441,8 @@ function resetSentHistory(page) {
 }
 
 function drawHistory(history, busy = false, page = {}) {
+  page = recentTranscript(history, page);
+  history = page.history;
   resetSentHistory(page);
   stopTimelineMotion();
   log.timelinePage?.dispose?.();
@@ -6768,14 +6779,16 @@ function historyRoute({ start, until, live }) {
 async function jumpToTurn(n, chosen) {
   const page = log.timelinePage;
   const live = page?.range?.live || page?.before;
-  if (!live || !view.session) return;
+  if (!live || !view.session || n < firstVisibleTurn(page.total)) return;
   const until = page.range?.until ?? Number(log.querySelector(":scope > .you[data-n]")?.dataset.n);
   if (!(n < until)) return;
   const range = { start: n, live, until, sent: [], userMessages: new Set() };
   const jump = page.jump = new AbortController();
   try {
-    const data = await api(historyRoute(range), undefined, jump.signal);
-    if (jump.signal.aborted || !chosen() || page !== log.timelinePage) return;
+    const result = await api(historyRoute(range), undefined, jump.signal);
+    const first = firstVisibleTurn(page.total);
+    if (jump.signal.aborted || !chosen() || page !== log.timelinePage || n < first) return;
+    const data = recentPage(result, first);
     const gap = range.gap = historyEdge(data.after);
     const nodes = earlierNodes(data, range);
     leaveHistoryWindow();
@@ -6797,7 +6810,7 @@ async function jumpToTurn(n, chosen) {
 // frame can commit its own baseline and any movement beyond it belongs to the reader.
 function scrollToTurn(node, index, reduced, onArrival) {
   const page = log.timelinePage;
-  const destination = () => index === 0 ? 0
+  const destination = () => index === firstVisibleTurn(page.total) ? 0
     : log.scrollTop + node.getBoundingClientRect().top - log.getBoundingClientRect().top - 16;
   const start = log.scrollTop;
   const distance = Math.abs(destination() - start);

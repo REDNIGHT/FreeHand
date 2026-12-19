@@ -17,7 +17,7 @@
 | F004 | 两个会话的有界索引缓存 | `feature/session-performance` | 应用层 | 无等价实现 |
 | F005 | 工具输出按需分段读取、搜索预览 | `feature/session-performance` | 应用层 | 部分：输出展示 |
 | F006 | 本地静态 SVG 预览、源码、背景、复制与下载 | `feature/svg-preview` | 应用层 | 部分：图片查看器 |
-| F007 | 全量对话时间轴、分组、预览与指定轮次跳转 | `feature/conversation-timeline` | 应用层 | 部分：已加载消息时间轴 |
+| F007 | 最近 64 轮时间轴、分组、预览与指定轮次跳转 | `feature/conversation-timeline` | 应用层 | 部分：已加载消息时间轴 |
 | F008 | 双向自动分页与重试、回复折叠和外部追加时保持阅读位置 | `feature/history-autoload`、`fix-reading-position` | 应用层 | 无等价分页 |
 | F009 | Mercurial 仓库识别、状态、历史与版本操作 | `feature/mercurial` | 应用层 | 部分：Git 面板 |
 | F010 | Hg Share 登记、独立书签、工作目录管理及工作树标题以分支和书签显示 | `feature/mercurial` | 应用层 | 部分：Git 工作树 |
@@ -37,6 +37,7 @@
 | F023 | 对话与输入区共用可调最大宽度，默认 1080 px | `feature/history-autoload` | 应用层 | 无等价设置 |
 | F024 | 紧凑输入区：框外附件与发送，模型及推理强度移到下方 | `compact-composer` | 应用层 | 部分：框内按钮栏 |
 | F025 | 已发送的用户正文卡片（左右亮边）、时间轴落点高亮 | `feature/user-message-emphasis` | 应用层 | 部分：消息底色、跳转前淡入 |
+| F026 | 对话区与时间轴固定展示最近 64 轮 | `feature/user-message-emphasis` | 应用层 | 无等价限制 |
 
 ## 实现、数据与升级检查
 
@@ -72,8 +73,12 @@
 | F023 | `web/app.*`、`web/workbench.js` | `freehand.appearance`；检查预设、自适应、自定义、窄屏及阅读位置 |
 | F024 | `web/index.html`、`web/composer.css`、`web/app.*` | 无新增数据；检查自动增高、附件、发送与无仓库模型菜单 |
 | F025 | `web/user-message.css`、`web/timeline.js`、`web/app.js` | 仅页面状态；明暗主题、附件操作、抵达后高亮及中断清理 |
+| F026 | `web/history-window.js`、`web/history-update.js`、`web/app.js` | 仅页面状态；检查翻页止点、外部追加和在途跳转 |
 
-F007 超过 25 轮或高度不足时合并早期提问为竖条；空间允许时最近 10 轮保留独立圆点，排队消息不计入轮数。
+F007 最近 16 轮各有一个圆点，此前每 16 轮一根竖条（末组可不满），最多 3 根；排队消息不计入轮数。
+
+F026 时间轴、正文、会话内查找共用最近 64 轮边界。首次仍优先加载 3 轮，超长回复按段读取。
+新提问到达后，移除越界的整轮展示；不删除日志，不改变导出、全局回退编号和模型上下文。
 
 F008 仅跟随最新时自动到底。时间轴定位或上滚后，流式输出、工具折叠、图片加载和同会话外部追加不挪动阅读内容。
 程序补偿同步更新滚动基线，不触发翻页。检查新内容提示、回到底部或点击“返回最新”恢复跟随，以及旧请求隔离。
@@ -143,5 +148,6 @@ F024 输入框默认一行，换行、折行和改变可用宽度时重新计算
 | F023 | `test_web_conversation_width.py`、`test_web_reading_position.py`、`test_web_layout.py` |
 | F024 | `test_web_compact_composer.py`、`test_web_attachments.py`、`test_web_suggestions.py`、F021 和 F022 回归 |
 | F025 | `test_web_user_message.py`、`test_web_timeline.py`、`test_web_sent_files.py`、`test_web_layout.py` |
+| F026 | `test_web_history_window.py`、`test_web_timeline.py`、`test_web_reading_position.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
