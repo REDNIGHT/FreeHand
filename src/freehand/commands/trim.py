@@ -309,17 +309,18 @@ EXPIRED = '没有匹配的待确认方案，请重新输入 /trim。'
 
 
 REQUEST = '请评估当前对话的历史裁剪需求。'
-PROPOSAL = re.compile(r'裁剪建议[：:]\s*最早\s*([0-9]{1,9})\s*轮[，,]\s*图片(清理|保留)[，,]\s*工具输出(清理|保留)。?')
+PROPOSAL = '.state/trim-proposal.json'
 
 
-def request(d: Path, inventory: Inventory) -> tuple[str, Inventory]:
+def request(d: Path, inventory: Inventory) -> tuple[str, Inventory, list]:
     if len(inventory.turns) < 2:
         raise Refused('还没有可裁剪的旧对话。')
     # The command is an ordinary message. Its own turn never counts towards a retention target.
     current = inventory.turns[-1]
     with (d / 'log/journal.jsonl').open('rb') as stream:
         stream.seek(current.offset)
-        text = export.user_text(json.loads(stream.readline())['text'])
+        event = json.loads(stream.readline())
+    text = export.user_text(event['text'])
     body, marker, args = text.partition('\n裁剪意图：')
     if not marker or not body.startswith(REQUEST):
         raise Refused('请在当前对话中使用 /trim。')
@@ -327,7 +328,9 @@ def request(d: Path, inventory: Inventory) -> tuple[str, Inventory]:
                       inventory.version)
     if len(args) > 2000:
         raise Refused('裁剪要求过长，请简要描述后重试。')
-    return args.strip(), prior
+    # Tool calls append to this journal before the reply. A new request, fork or rewrite must not inherit the offer.
+    identity = [d.name, inventory.version[0][0], current.offset, event.get('ts')]
+    return args.strip(), prior, identity
 
 
 def limit(intent: str, inventory: Inventory, now: float) -> int:
@@ -349,7 +352,7 @@ def limit(intent: str, inventory: Inventory, now: float) -> int:
 
 
 def inspect(d: Path) -> dict:
-    intent, inv = request(d, scan(d))
+    intent, inv, _ = request(d, scan(d))
     now = time.time()
     maximum = limit(intent, inv, now)
     size = len(inv.turns)
@@ -368,9 +371,33 @@ def inspect(d: Path) -> dict:
             'output_bytes': sum(turn.output_bytes for turn in inv.turns), 'sample': summaries}
 
 
+def validate(choice: Selection, intent: str, prior: Inventory) -> None:
+    if type(choice.images) is not bool or type(choice.outputs) is not bool:
+        raise Refused('请明确图片和工具输出的处理方式。')
+    if type(choice.remove) is not int or not 0 < choice.remove <= limit(intent, prior, time.time()):
+        raise Refused('建议超出可裁剪范围，未裁剪。')
+
+
+def propose(d: Path, choice: Selection) -> dict:
+    intent, prior, identity = request(d, scan(d))
+    path = d / PROPOSAL
+    # A failed revision must not leave the earlier choice available for confirmation.
+    if stamp(path):
+        path.unlink()
+    validate(choice, intent, prior)
+    data = {'request': identity, 'remove': choice.remove, 'images': choice.images, 'outputs': choice.outputs}
+    session._atomic_write_json(path, data)
+    return {'status': 'proposed', 'remove': choice.remove, 'message': '已提交建议，尚未删除。回合结束后由用户确认。'}
+
+
 def register(sub: argparse._SubParsersAction) -> None:
-    parser = sub.add_parser('trim', help='inspect display history for the interactive /trim command')
-    parser.add_argument('operation', choices=['inspect'])
+    parser = sub.add_parser('trim', help='inspect display history or propose a trim for user review')
+    actions = parser.add_subparsers(dest='operation', required=True)
+    actions.add_parser('inspect', help='read history samples and retention limits')
+    plan = actions.add_parser('propose', help='submit a proposal; never confirms or deletes')
+    plan.add_argument('--remove', type=int, required=True, help='number of oldest whole turns to remove')
+    plan.add_argument('--images', choices=['keep', 'clean'], required=True)
+    plan.add_argument('--outputs', choices=['keep', 'clean'], required=True)
     parser.set_defaults(func=command)
 
 
@@ -379,12 +406,17 @@ def command(args: argparse.Namespace) -> int:
         current = os.environ.get('FREEHAND_SESSION')
         if not current or Path(current).resolve().parent != session.sessions_dir().resolve():
             raise Refused('请在当前 Freehand 对话中运行 /trim。')
-        print(json.dumps(inspect(Path(current)), ensure_ascii=False))
+        d = Path(current)
+        if args.operation == 'inspect':
+            result = inspect(d)
+        else:
+            result = propose(d, Selection(args.remove, args.images == 'clean', args.outputs == 'clean'))
+        print(json.dumps(result, ensure_ascii=False))
     except Refused as exc:
         print(exc, file=sys.stderr)
         return 1
     except (OSError, ValueError, KeyError, TypeError, OverflowError):
-        print('无法安全读取对话历史，未裁剪。', file=sys.stderr)
+        print('无法核对对话历史或提交建议，未裁剪。', file=sys.stderr)
         return 1
     return 0
 
@@ -407,21 +439,27 @@ class Dialogue:
         self.pending: Manifest | None = None
         self.key = ''
 
-    def offer(self, d: Path, asked: str, reply: str) -> dict | None:
+    def offer(self, d: Path, asked: str) -> dict | None:
         # Only an explicit recommendation from the completed Markdown turn can create a preview.
         with self.lock:
             self.pending = None
             if not asked.startswith(REQUEST):
                 return None
-            match = PROPOSAL.fullmatch(reply.strip().split('\n')[-1].strip())
-            if not match:
-                return None
+            path = d / PROPOSAL
             try:
+                if not path.exists():
+                    return None
                 inventory = scan(d)
-                intent, prior = request(d, inventory)
-                choice = Selection(int(match[1]), match[2] == '清理', match[3] == '清理')
-                if not 0 < choice.remove <= limit(intent, prior, time.time()):
-                    raise Refused('建议超出可裁剪范围，未裁剪。')
+                intent, prior, identity = request(d, inventory)
+                if not stamp(path) or path.stat().st_size > 4096:
+                    raise Refused('无法核对裁剪建议，未裁剪。')
+                raw = path.read_bytes()
+                path.unlink()
+                proposal = json.loads(raw)
+                if not isinstance(proposal, dict) or proposal.get('request') != identity:
+                    return None
+                choice = Selection(proposal['remove'], proposal['images'], proposal['outputs'])
+                validate(choice, intent, prior)
                 plan = prepare(d, inventory, choice)
             except Refused as exc:
                 return {'text': str(exc)}
@@ -429,9 +467,11 @@ class Dialogue:
                 return {'text': '无法核对裁剪方案，未裁剪。'}
             self.key = uuid.uuid4().hex
             self.pending = plan
-            return {'plan': self.key, 'text': f'拟{stats(plan)}，预计释放 {space(plan.saved)}。本次分析另保留。\n'
-                    '操作不可撤销，不改模型上下文和原始文件。回复「确认裁剪」执行，或「取消裁剪」。'
-                    '调整方案请重新输入 /trim。'}
+            text = (f'裁剪预览 · 预计释放 {space(plan.saved)}\n'
+                    f'拟{stats(plan)}。本次分析另行保留。\n'
+                    '确认后不可撤销。不会删除原始文件或修改模型上下文。\n'
+                    '回复「确认裁剪」执行，或「取消裁剪」放弃。调整方案请重新输入 /trim。')
+            return {'plan': self.key, 'text': text}
 
     def send(self, agent, text: str, key: str, access) -> dict:
         if not self.lock.acquire(blocking=False):

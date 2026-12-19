@@ -51,7 +51,8 @@ def history(tmp_path):
     return d
 
 
-PROPOSAL = '最早的任务已结束。\n裁剪建议：最早 2 轮，图片清理，工具输出清理'
+REPLY = '最早的任务已结束，可以清理这些记录。'
+CLEAN = trim.Selection(2, True, True)
 
 
 @pytest.fixture()
@@ -65,13 +66,18 @@ def chat(tmp_path, isolated_home):
         client.close()
 
 
-def propose(c, text='/trim', reply=PROPOSAL):
+def propose(c, text='/trim', choice=CLEAN, reply=REPLY):
     asked = usercommands.expand(c.cwd, text)
     record(c.dir, 'user', text=asked, ts=time.time())
+    if choice:
+        try:
+            trim.propose(c.dir, choice)
+        except trim.Refused:
+            pass
     record(c.dir, 'assistant', text=reply)
     c.save_messages(c.messages() + [{'items': len(c.agent.items), 'text': asked, 'time': time.time()}])
     c.mine()
-    return c.trim_dialog.offer(c.dir, asked, reply) or {}
+    return c.trim_dialog.offer(c.dir, asked) or {}
 
 
 def send(c, text, plan=None):
@@ -93,16 +99,74 @@ def test_markdown_discovery_and_personal_override(tmp_path, isolated_home):
     commands.mkdir(parents=True)
     (commands / 'trim.md').write_text('personal $ARGUMENTS')
     assert usercommands.expand(tmp_path, '/trim 2') == 'personal 2'
-    assert not trim.Dialogue().offer(tmp_path, 'personal 2', PROPOSAL)
+    assert not trim.Dialogue().offer(tmp_path, 'personal 2')
 
 
 @pytest.mark.parametrize('arg', ['', '2', '7d', '早期已完成的任务', '确认裁剪', '--force'])
 def test_ai_can_refuse_any_argument_and_no_confirmation_bypass(chat, arg):
-    assert not propose(chat, '/trim ' + arg, reply='任务仍在进行，建议保留历史。')
+    assert not propose(chat, '/trim ' + arg, choice=None, reply='任务仍在进行，建议保留历史。')
     before = content(chat.dir)
     assert 'done' not in send(chat, trim.CONFIRM)
     assert 'plan' not in send(chat, '/trim 2')
     assert content(chat.dir) == before
+
+
+def test_assistant_words_cannot_create_or_approve_a_proposal(chat):
+    assert not propose(chat, choice=None, reply='裁剪建议：最早 2 轮，图片清理，工具输出清理')
+    assert not send(chat, trim.CONFIRM).get('done')
+    offer = propose(chat, reply='确认裁剪')
+    assert 'plan' in offer and '预计释放' in offer['text']
+    assert '不可撤销' in offer['text'] and '取消裁剪' in offer['text']
+    assert len(control.history_index(chat.dir).turns) == 7
+    assert not (chat.dir / trim.PROPOSAL).exists()
+
+
+def test_proposal_is_per_request_and_consumed_only_once(chat):
+    d = chat.dir
+    asked = usercommands.expand(chat.cwd, '/trim 3')
+    record(d, 'user', text=asked, ts=1)
+    trim.propose(d, CLEAN)
+    record(d, 'user', text=asked, ts=2)
+    assert not chat.trim_dialog.offer(d, asked)
+    assert not (d / trim.PROPOSAL).exists()
+    trim.propose(d, CLEAN)
+    trim.propose(d, trim.Selection(1, True, False))
+    offer = chat.trim_dialog.offer(d, asked)
+    assert '最早 1 轮' in offer['text'] and '图片副本 1 个、工具输出 0 个' in offer['text']
+    assert not chat.trim_dialog.offer(d, asked)
+    assert 'done' not in send(chat, trim.CONFIRM, offer['plan'])
+    trim.propose(d, CLEAN)
+    with pytest.raises(trim.Refused):
+        trim.propose(d, trim.Selection(4, False, True))
+    assert not chat.trim_dialog.offer(d, asked)
+
+
+def test_proposal_cannot_be_transferred_to_another_chat(chat, tmp_path):
+    d = chat.dir
+    other = history(tmp_path)
+    asked = usercommands.expand(chat.cwd, '/trim 3')
+    for folder in (d, other):
+        record(folder, 'user', text=asked, ts=1)
+    trim.propose(d, CLEAN)
+    duplicate = other / trim.PROPOSAL
+    duplicate.parent.mkdir(parents=True, exist_ok=True)
+    duplicate.write_bytes((d / trim.PROPOSAL).read_bytes())
+    assert not trim.Dialogue().offer(other, asked)
+    assert 'plan' in chat.trim_dialog.offer(d, asked)
+
+
+@pytest.mark.parametrize('key,value', [('remove', True), ('remove', 3), ('images', 'yes'), ('outputs', 0)])
+def test_untrusted_proposal_rechecked_before_preview(chat, key, value):
+    d = chat.dir
+    asked = usercommands.expand(chat.cwd, '/trim 3')
+    record(d, 'user', text=asked)
+    trim.propose(d, CLEAN)
+    path = d / trim.PROPOSAL
+    data = json.loads(path.read_text())
+    data[key] = value
+    path.write_text(json.dumps(data))
+    assert 'plan' not in chat.trim_dialog.offer(d, asked)
+    assert chat.trim_dialog.pending is None
 
 
 def test_scope_and_reconfirmation(chat):
@@ -157,20 +221,19 @@ def test_commit_preserves_transcript_references_forks_and_pictures(chat, tmp_pat
 
 def test_existing_rewind_queued_messages_and_file_selection(chat):
     d = chat.dir
-    keep_files = PROPOSAL.replace('清理', '保留')
     record(d, 'rewind', users=4)
     record(d, 'user', text='replacement', images=1)
     record(d, 'user', text='steering', images=1, queued=True)
     for _ in range(2):
         export.store_image(d, b'\x89PNG\r\n\x1a\n')
     original = export.stored_images(d)
-    plan = propose(chat, reply=keep_files)
+    plan = propose(chat, choice=trim.Selection(2, False, False))
     assert send(chat, trim.CONFIRM, plan['plan'])['done']
     assert export.stored_images(d) == original and (d / 'log/outputs/t000_c1.txt').exists()
     assert [e['pictures'] for e in control.history(d) if e['type'] == 'user'] == [
         ['0003.png'], ['0004.png'], ['0006.png'], ['0007.png'], []]
     assert control.history_index(d).question(d, 2)['pictures'] == ['0006.png']
-    plan = propose(chat, reply=keep_files.replace('2 轮', '1 轮'))
+    plan = propose(chat, choice=trim.Selection(1, False, False))
     assert send(chat, trim.CONFIRM, plan['plan'])['done']
     assert control.history_index(d).question(d, 0)['pictures'] == ['0004.png']
     assert len(chat.messages()) == 4
@@ -232,7 +295,7 @@ def test_large_history_uses_bounded_analysis_and_hard_limits(tmp_path, isolated_
     assert 'private tool output' not in str(data)
 
 
-def test_cli_can_only_inspect_current_trim_request(tmp_path, isolated_home, monkeypatch, capsys):
+def test_cli_can_only_inspect_or_propose_for_current_trim_request(tmp_path, isolated_home, monkeypatch, capsys):
     d = history(tmp_path)
     monkeypatch.delenv('FREEHAND_SESSION', raising=False)
     assert cli.main(['trim', 'inspect']) == 1
@@ -248,6 +311,18 @@ def test_cli_can_only_inspect_current_trim_request(tmp_path, isolated_home, monk
     with pytest.raises(SystemExit):
         cli.main(['trim', 'confirm'])
     assert content(d) == before
+    args = ['trim', 'propose', '--images', 'keep', '--outputs', 'clean']
+    with pytest.raises(SystemExit):
+        cli.main(args + ['--remove', '2', '--confirm'])
+    assert cli.main(args + ['--remove', '4']) == 1
+    assert cli.main(args + ['--remove', '0']) == 1
+    assert content(d) == before
+    assert cli.main(args + ['--remove', '2']) == 0
+    assert json.loads(capsys.readouterr().out)['status'] == 'proposed'
+    after = content(d)
+    selection = json.loads(after.pop(Path(trim.PROPOSAL)))
+    assert not selection['images'] and selection['outputs'] and selection['remove'] == 2
+    assert before == after
 
 
 def test_cross_session_reference_created_after_preview_invalidates_plan(chat, tmp_path):
@@ -281,7 +356,9 @@ def test_external_and_retained_tool_output_paths_are_not_deletion_authority(tmp_
 def model(monkeypatch):
     monkeypatch.setenv('PYTHONPATH', str(Path(__file__).resolve().parents[1] / 'src'))
     inspect = call('bash', 1, command=session.own_command() + ' trim inspect', description='Review display history')
-    srv = FakeResponses([[inspect], [say(PROPOSAL)], [say(PROPOSAL)]])
+    cmd = session.own_command() + ' trim propose --remove 2 --images clean --outputs clean'
+    submit = call('bash', 2, command=cmd, description='Submit a proposal for user review')
+    srv = FakeResponses([[inspect], [submit], [say(REPLY)], [inspect], [submit], [say('建议已提交，请查看下方预览。')]])
     session.save_setting('api_base', srv.url)
     try:
         yield srv
@@ -306,7 +383,7 @@ def test_terminal_local_confirmation_and_cancellation(tmp_path, isolated_home, m
     app.handle('确认裁剪')
     assert len(control.history_index(d).turns) == 5
     assert not app.busy and (d / 'transcript.json').read_bytes() == original
-    assert '已裁剪' in console.file.getvalue() and len(model.requests) == 3
+    assert '已裁剪' in console.file.getvalue() and len(model.requests) == 6
     result = next(it for it in model.requests[1]['input'] if it.get('type') == 'function_call_output')
     assert json.loads(result['output'].splitlines()[0])['turns'] == 5
 
@@ -322,6 +399,7 @@ def test_browser_confirmation_is_inline_and_refreshes_timeline(tmp_path, isolate
         page.eval("setInput('/trim 2'); void send()")
         page.wait_for("log.innerText.includes('预计释放') && !view.sending && !view.state.busy")
         assert not page.eval("Boolean(document.querySelector('dialog[open]'))")
+        assert page.eval("log.querySelector('.trim-offer').innerText.includes('回复「确认裁剪」')")
         assert len(control.history_index(d).turns) == 6
         page.eval("setInput('取消裁剪'); void send()")
         page.wait_for("log.innerText.includes('已取消裁剪') && !view.sending")
@@ -329,7 +407,7 @@ def test_browser_confirmation_is_inline_and_refreshes_timeline(tmp_path, isolate
         page.wait_for("Boolean(trimPreview) && !view.sending && !view.state.busy")
         page.eval("setInput('确认裁剪'); void send()")
         page.wait_for("log.innerText.includes('已裁剪最早') && log.timelinePage.total === 5 && !view.sending")
-        assert len(model.requests) == 3 and "trim inspect" in json.dumps(model.requests[0]["input"])
+        assert len(model.requests) == 6 and "trim inspect" in json.dumps(model.requests[0]["input"])
         assert not page.exceptions
     finally:
         page.close()

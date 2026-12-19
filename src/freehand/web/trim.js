@@ -13,6 +13,7 @@ function trimNote(text) {
 
 function showTrimOffer({ text, plan }) {
   const node = trimNote(text);
+  if (plan) node.classList.add("trim-offer");
   trimPreview = plan ? { session: view.session, node, plan } : null;
 }
 

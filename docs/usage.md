@@ -164,11 +164,14 @@ win over personal files, which win over skills, which win over the packaged defa
 
 Use `/trim` to ask the session model to review older **display history**. `/trim 50` keeps at least 50 recent
 turns, `/trim 7d` protects the last seven days, and free text describes other preferences. Like `/worktree-task`,
-this is a packaged Markdown message command. The current model can use the read-only `freehand trim inspect` helper
-for sampled questions, replies and file statistics, then recommend removing fewer turns or refuse. The command
-itself is a normal conversation turn and does not count toward the retention target. The interactive interface
-shows the proposed counts and estimated savings.
-Reply `确认裁剪` to permanently remove the proposed prefix or `取消裁剪` to cancel. Submit a new `/trim` to revise it.
+this is a packaged Markdown message command. The current model uses `freehand trim inspect` to read sampled
+questions, replies and file statistics, including history outside the latest 64 visible turns. It can refuse or
+submit a structured proposal, for example `freehand trim propose --remove 3 --images keep --outputs clean`.
+Neither helper deletes history. The analysis turn does not count toward the retention target.
+
+After the reply, the app displays a local preview with counts and estimated savings. Reply `确认裁剪` to permanently
+remove the proposed prefix or `取消裁剪` to cancel. Submit a new `/trim` to revise it. A model reply alone cannot
+create or confirm a proposal. Changes to the history or planned deletions require a fresh preview.
 Only unused session image copies and command output files are eligible. Trimming leaves the transcript, snapshots,
 compaction archives and original project files intact. This is not a context reset or a way to erase every copy.
 

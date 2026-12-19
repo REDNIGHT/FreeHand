@@ -7,3 +7,12 @@
   overflow-wrap: anywhere;
   line-height: 1.6;
 }
+
+.trim-offer {
+  color: var(--soft);
+  background: var(--side);
+  border-left-color: var(--accent);
+  border-radius: 0 8px 8px 0;
+  line-height: 1.9;
+}
+.trim-offer::first-line { font-weight: 600; color: var(--ink); }
