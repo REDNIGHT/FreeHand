@@ -2100,7 +2100,11 @@ function showEvent(ev) {
       break;
     case "external": {                                // another Freehand process works on this session
       if (view.replaying) break;
-      updateExternalHistory(ev);
+      if (ev.trimmed) {
+        trimPreview = null;
+        drawHistory(ev.history, false, ev);
+        trimNote(ev.trimmed);
+      } else updateExternalHistory(ev);
       setState(ev.state);
       // "send it once that turn is done": it is done, and the note would stay to say otherwise
       if (!ev.state.elsewhere && $("notice").textContent.includes("another Freehand window or terminal")) notice("");
@@ -2159,6 +2163,7 @@ function showEvent(ev) {
       }
       if (!view.replaying) syncOutbox();
       settle(foldTurn);
+      if (!view.replaying && ev.trim_offer) showTrimOffer(ev.trim_offer);
       view.workDescription = "";
       const text = good ? "" : ev.summary || ENDINGS[ev.status] || "The turn failed.";
       if (text) {
@@ -4734,6 +4739,13 @@ async function send(mode = "steer") {
   }
   const text = input.value.trim();
   if (!text && !view.images.length && !view.files.length) return;
+  if (text === "确认裁剪" || text === "取消裁剪") {
+    hidePopup();
+    notice("");
+    if (!view.images.length && !view.files.length) { setInput(""); grow(); }
+    return trimCommand(text);
+  }
+  trimPreview = null;
   if (text) rememberSent(text);
   backlog.at = -1;
   notice("");

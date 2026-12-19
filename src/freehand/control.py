@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from freehand import attachments, checkout_lock, conversation_tree, export, hooks, inputs, session, ui
+from freehand.commands import trim
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
 from freehand.extensions import reopen_checkout, rewind
@@ -140,6 +141,7 @@ class Controller:
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
         self.listeners: list[Callable[[dict[str, Any]], Any]] = []
         self.lock = threading.RLock()
+        self.trim_dialog = trim.Dialogue()
         # A restore may wait on a snapshot whose completion needs self.lock.
         self.folder_lock = threading.Lock()
         self.busy = False
@@ -695,8 +697,9 @@ class Controller:
         ready.wait()
         self.report_changes(snap.get("commit"))
         elapsed_s = round(time.time() - t0, 1)
+        offer = self.trim_dialog.offer(self.dir, asked, summary) if status in ("replied", "done") else None
         self.emit({"type": "turn_end", "status": status, "summary": summary if status != "replied" else "",
-                   "elapsed_s": elapsed_s})
+                   "elapsed_s": elapsed_s, **({"trim_offer": offer} if offer else {})})
         hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
                                       "elapsed_s": elapsed_s}, cwd=self.cwd, blocking=False)
         if status in ("replied", "done") and not self.titling and session.auto_titles():

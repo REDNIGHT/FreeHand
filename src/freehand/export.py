@@ -113,7 +113,12 @@ def _timeline(d: Path, pictures: bool = False, *, source: Iterator[dict[str, Any
             pending["stopped"] = kind == "interrupt"
             yield pending
             pending = None
-        if kind == "user":
+        if kind == "history_trim":
+            # Some earlier pictures may still be referenced by the transcript or another session.
+            if pictures:
+                for _ in range(ev["skipped"]):
+                    next(stored, None)
+        elif kind == "user":
             text = str(ev.get("text", ""))
             # A rewind removes messages, not their files. Consume images in journal order, before rewinding.
             count = int(ev.get("images") or 0)

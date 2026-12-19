@@ -39,6 +39,7 @@ from freehand import (__version__, attachments, connections, export, mcp, modeli
                       vcs, workbench)
 from freehand import checkout_lock, conversation_tree, tree_delete
 from freehand.control import IMAGES_MAX, ControlError, Controller
+from freehand.commands import trim
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
                                          turn_previews)
 from freehand.extensions.reopen_checkout import refresh_checkout
@@ -1281,6 +1282,11 @@ class Handler(BaseHTTPRequestHandler):
             if parts[3] == "tree-delete-preview":
                 return tree_delete.preview(hub, parts[2])
             c, action = hub.controller(parts[2]), parts[3]
+            if action == "trim":
+                if (self.headers.get("Origin") not in self.own_origin()
+                        or self.headers.get("Sec-Fetch-Site") != "same-origin"):
+                    raise ApiError(403, "Use /trim in the Freehand UI.")
+                return trim.web(c, data)
             if action == "tree-delete":
                 tree_delete.remove(hub, c, data.get("confirmation"))
                 return {"ok": True}
