@@ -11,7 +11,7 @@ import unicodedata
 import uuid
 from pathlib import Path
 
-from freehand import checkout_lock, hgflow, session
+from freehand import hgflow, session
 from freehand.runtime import auth
 from freehand.vcs import HgError, hg, hg_root
 from freehand.workbench import Workbench, WorkbenchError, all_records, locked, read_json, require
@@ -384,10 +384,8 @@ def merge(bench: Workbench, main: Path, target: Path, data: dict) -> dict:
     idle(bench, main)
     idle(bench, target)
     require(hgflow.clean(target)['node'] == node, 'The Share has moved. Review its new revision.', 409)
-    checkout_lock.check(target)
     destination = hgflow.clean(main)
-    pin = checkout_lock.check(main)
-    return hgflow.integrate(main, node, destination['node'], target=destination if pin else None)
+    return hgflow.integrate(main, node, destination['node'])
 
 
 def check_removal(bench: Workbench, main: Path, target: Path, records: dict, *, exclude: str | None = None) -> dict:
@@ -435,9 +433,7 @@ def retire(bench: Workbench, main: Path, target: Path, records: dict, *, exclude
     dest = retired / uuid.uuid4().hex
     verified(main, target, records)
     idle(bench, target, removing=True, exclude=exclude)
-    with checkout_lock.changing(target):
-        checkout_lock.removable(target)
-        target.rename(dest)
+    target.rename(dest)
     del records[str(target)]
     session._atomic_write_json(registry(main), records)
     return {'retired': str(dest)}

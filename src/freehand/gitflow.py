@@ -80,14 +80,15 @@ def main_worktree(root: Path) -> Path:
     return Path(first[len("worktree "):]).resolve() if first.startswith("worktree ") else root
 
 
-def summary(cwd: Path, pr: bool = True) -> dict[str, Any]:
+def summary(cwd: Path, pr: bool = True, *, tab: str = "") -> dict[str, Any]:
     """What the header and the composer show about the repository *cwd* is in, and the one action offered."""
     try:
         root = git_root(cwd)
     except WorkbenchError:
         return {"repo": False}
     branch = _try(root, "branch", "--show-current")
-    files = [r["path"] for r in status_rows(root, filters(root))]
+    rows = status_rows(root, filters(root))
+    files = [r["path"] for r in rows]
     remotes = _try(root, "remote").splitlines()
     upstream = _try(root, "rev-parse", "--abbrev-ref", "@{upstream}")
     ahead = behind = 0
@@ -113,6 +114,12 @@ def summary(cwd: Path, pr: bool = True) -> dict[str, Any]:
     out["push_to"] = (f"{target[0]}/{target[1][len('refs/heads/'):]}" if target
                       else f"{remote}/{branch}" if remote and branch and not upstream else "")
     out["quick"] = quick_action(out)
+    if tab:
+        out["remotes"] = remotes
+    if tab == "Changes":
+        out["files"] = rows
+    elif tab == "History":
+        out.update(workbench.git_history(root, out["branches"]))
     return out
 
 
@@ -269,9 +276,7 @@ def merge_back(worktree: Path) -> dict[str, Any]:
     """Merge the branch of a linked worktree into the branch checked out in the repository's main folder. Refused,
     not half done, when the main folder has changes of its own; a merge that conflicts is aborted."""
     root = git_root(worktree)
-    from freehand import checkout_lock
     main = main_worktree(root)
-    checkout_lock.check(main)
     require(main != root, "This conversation is not in a linked worktree.")
     branch = _try(root, "branch", "--show-current")
     require(branch, "The worktree is not on a branch.")

@@ -67,6 +67,7 @@ def test_share_menu_binds_isolated_conversation(client, repo, chrome_page):
     page.eval(f'openFolder({json.dumps(str(repo))})')
     page.wait_for("!view.session && freehandPanels.summary()?.vcs === 'hg'", timeout=30)
     page.eval("document.querySelector('.chip.worktree').click()")
+    page.wait_for("!!document.querySelector('.worktrees-menu')")
     page.eval("[...document.querySelectorAll('.pop button')].find(b=>b.textContent.includes('Hg Share')).click()")
     page.wait_for("!!document.querySelector('dialog[open] .hg-share-form')")
     assert 'Created when the conversation starts' in page.eval('dialog.innerText')
@@ -80,6 +81,7 @@ def test_share_menu_binds_isolated_conversation(client, repo, chrome_page):
     assert folder != repo and (folder / '.hg/sharedpath').exists()
     page.eval("freehandWorkbench.open('git')")
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)
     page.wait_for("document.querySelector('.git-content').textContent.includes('Hg Share')")
     assert str(repo) in page.eval("document.querySelector('.git-content').textContent")
 
@@ -134,6 +136,7 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     page.eval("input.value = 'Keep this draft'")
     page.eval("freehandPanels.refresh({pr:false})")
     page.eval("document.querySelector('.chip.branch').click()")
+    page.wait_for("!!document.querySelector('.hg-location')")
     assert page.eval("document.querySelector('.hg-location').title") == str(repo)
     assert not page.eval("document.querySelector('.pop').textContent.includes('Share')")
     page.eval("document.querySelector('.chip.branch').click()")
@@ -143,6 +146,7 @@ def test_manage_and_switch_share(client, repo, chrome_page):
         return tabs.scrollWidth <= tabs.clientWidth;
     })()""")
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)
     assert page.eval("""[...document.querySelectorAll('.hg-worktree')].map(r =>
         [...r.querySelectorAll('button')].map(b => b.textContent))""") == [
             ['Current', 'Open project'], ['Switch', 'Open project', 'Remove']]
@@ -168,6 +172,7 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     page.wait_for(f"document.querySelector('.chip.branch').textContent.includes('default · {bookmark}')")
     assert page.eval("document.querySelector('[data-name=Worktrees]').classList.contains('on')")
     page.eval("document.querySelector('.chip.branch').click()")
+    page.wait_for("!!document.querySelector('.hg-location')")
     assert page.eval("document.querySelector('.hg-location').title") == str(folder)
     assert page.eval("""[...document.querySelectorAll('.hg-revision, .hg-location')].every(e =>
         e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight)""")
@@ -187,6 +192,7 @@ def test_native_shares_in_worktree_list(client, repo, tmp_path, chrome_page):
     start(page, client, create(client))
     page.eval("freehandWorkbench.open('git')")
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)
     rows = "[...document.querySelectorAll('.hg-worktree')]"
     assert page.eval(rows + '.length') == 1
     page.eval("document.querySelector('.hg-discover').click()")
@@ -227,11 +233,13 @@ def test_new_conversation_selects_sibling_without_registry(client, repo, tmp_pat
     start(page, client, create(client))
     page.eval("freehandWorkbench.open('git')")
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)
     page.eval("document.querySelector('.hg-discover').click()")
     page.wait_for("document.querySelectorAll('.hg-worktree').length === 2", timeout=30)
     page.eval(f'openFolder({json.dumps(str(repo))})')
     page.wait_for("!view.session && freehandPanels.summary()?.vcs === 'hg'", timeout=30)
     page.eval("document.querySelector('.chip.worktree').click()")
+    page.wait_for("!!document.querySelector('.worktrees-menu')")
     page.eval("[...document.querySelectorAll('.pop button')].find(b=>b.textContent.includes('sibling-share')).click()")
     page.wait_for('view.nextWorktree?.path?.endsWith("/sibling-share")')
     assert page.eval('ensureSession()')
@@ -246,6 +254,7 @@ def test_find_shares_refreshes_open_panel_without_registration(client, repo, tmp
     start(page, client, create(client))
     page.eval("freehandWorkbench.open('git')")
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)
     rows = "[...document.querySelectorAll('.hg-worktree')]"
     assert page.eval(rows + '.length') == 1
     buttons = "[...document.querySelectorAll('.git-content > :last-child > button')].map(b => b.textContent)"
@@ -268,6 +277,7 @@ def test_find_shares_refreshes_open_panel_without_registration(client, repo, tmp
     hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(tmp_path / 'later'))
     page.eval("freehandWorkbench.open('git')")
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)
     assert page.eval(rows + '.length') == 3
     page.eval(rows + '[1].querySelector("button").click()')
     page.wait_for("dialog.open && dialog.textContent.includes('Trust this Hg Share?')")
@@ -282,6 +292,7 @@ def test_remove_discovered_share_from_list(client, repo, tmp_path, chrome_page):
     start(page, client, create(client))
     page.eval("freehandWorkbench.open('git')")
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)
     scan = "document.querySelector('.hg-discover').click()"
     count = "document.querySelectorAll('.hg-worktree').length"
     page.eval(scan)
@@ -311,6 +322,7 @@ def test_remove_managed_worktree_requires_explicit_delete(client, repo, chrome_p
     start(page, client, sid)
     page.eval("freehandWorkbench.open('git')")
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)
     count = "document.querySelectorAll('.hg-worktree').length"
     checkbox = "dialog.querySelector('input[type=checkbox]')"
     for delete in (False, True):
@@ -367,6 +379,7 @@ def test_create_hg_share_in_panel_and_retry_name(client, repo, chrome_page):
     start(page, client, create(client))
     page.eval("freehandWorkbench.open('git')")
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)
     page.eval("document.querySelector('.hg-discover + button').click()")
     assert page.eval("dialog.querySelector('select').value") == 'bookmark'
     assert page.eval("dialog.querySelector('[name=base]').placeholder").startswith('default · 0:')
@@ -433,6 +446,7 @@ def test_create_named_worktree_from_external_share(client, repo, tmp_path, chrom
     start(page, client, c.dir.name)
     page.eval("freehandWorkbench.open('git')")
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
+    page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)
     page.eval("document.querySelector('.hg-discover + button').click()")
     page.eval("dialog.querySelector('select').value='branch';dialog.querySelector('select').onchange()")
     page.eval("dialog.querySelector('[name=base]').value='default'")

@@ -23,9 +23,8 @@ from typing import Any, Callable, Iterator
 from freehand import attachments, checkout_lock, conversation_tree, export, hooks, inputs, session, ui
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
-from freehand.extensions import checkout_policy, reopen_checkout, rewind
+from freehand.extensions import reopen_checkout, rewind
 from freehand.extensions.context import interactive_context
-from freehand.extensions.worktree import WebAgent
 from freehand.runtime import imagefiles
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
@@ -131,7 +130,7 @@ class Controller:
     def __init__(self, session_dir: Path, cwd: Path, *, workbench: Any = None) -> None:
         self.workbench = workbench
         self.dir, self.cwd = session_dir, cwd
-        self.agent = WebAgent(session_dir)
+        self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
         self.agent.observer = self.observe
         self.agent.steerable = True                # someone types here: a message can steer a running response
@@ -636,9 +635,8 @@ class Controller:
         trusted = self.agent.cfg.get("project_instructions", True) is not False
         if not self.fresh and self.mcp_refresh is not None:
             text = self.mcp_refresh + "\n\n" + text
-        can_switch = bool(self.workbench and session.project_path(session.info(self.dir)))
         text = interactive_context(self.agent, self.cwd, fresh=self.fresh, project=trusted,
-                                   mcp_names=self.mcp_names, worktree=can_switch) + text
+                                   mcp_names=self.mcp_names) + text
         self.fresh = False
         self.mcp_refresh = None
         t0 = time.time()
@@ -660,13 +658,8 @@ class Controller:
                 self.agent.save_transcript()
                 self.agent.save_meta()
 
-        def move(source: Path, target: Path, branch: str) -> dict:
-            return self._move_in_turn(source, target, branch, snap, sent, asked)
-
         try:
-            with self.agent.checkout_scope(self, can_switch, move):
-                status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False,
-                                                    on_cancel=stopped)
+            status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
             self._said = ""
             pending = self.agent.take_pending()
@@ -782,41 +775,7 @@ class Controller:
             self.emit({"type": "worktree", "state": state})
             return state
 
-    def _move_in_turn(self, source: Path, target: Path, branch: str, snap: dict, sent: float, asked: str) -> dict:
-        # submit already owns the session lock. Close the source segment and checkpoint the destination
-        # before allowing another command. One message can have a different rewind point in each checkout.
-        records = self.messages()
-        if not records or records[-1].get("time") != sent:
-            raise ControlError("No saved file checkpoint for this message.")
-        self.snaps.bind_workdir()
-        dest = Snapshots(self.dir, target)
-        commit = dest.checkpoint(asked.splitlines()[0][:80])
-        if not commit:
-            raise ControlError(dest.disabled or "Could not checkpoint the destination worktree.")
-        record = records[-1]
-        points = dict(record.get("worktree_commits", {}))
-        points.setdefault(str(source), snap.get("commit"))
-        points.setdefault(str(target), commit)
-        try:
-            with self.lock:
-                if self.stopping or self.waiting or self.deferred or self.shell_proc is not None:
-                    raise ControlError("The conversation changed while switching worktrees.")
-                self.save_messages([*records[:-1], dict(record, worktree_commits=points, commit=points[str(target)])])
-                try:
-                    self.report_changes(snap.get("commit"))
-                    self._move_workdir(source, target, branch, dest)
-                except Exception:
-                    self.save_messages(records)
-                    raise
-                snap["commit"] = commit
-        except Exception:
-            dest.discard_checkpoint(commit)
-            raise
-        state = self.state()
-        self.emit({"type": "worktree", "state": state})
-        return state
-
-    def _move_workdir(self, source: Path, target: Path, branch: str, snaps: Snapshots | None = None) -> None:
+    def _move_workdir(self, source: Path, target: Path, branch: str) -> None:
         checkout_lock.can_leave(self.dir)
         metadata, config = self.dir / "session.json", self.dir / "config.json"
         info = json.loads(metadata.read_text(encoding="utf-8"))
@@ -832,11 +791,10 @@ class Controller:
             info.pop("worktree", None)
         else:
             info["worktree"] = {"branch": branch, "base": ""}
-        snaps = snaps or Snapshots(self.dir, target)
+        snaps = Snapshots(self.dir, target)
         self.snaps.bind_workdir()
         from freehand import checkout_guard
         with checkout_guard.binding(target):
-            checkout_lock.check(target)
             session._atomic_write_json(config, {**cfg, "workdir": str(target)})
             try:
                 session._atomic_write_json(metadata, info)
@@ -873,10 +831,8 @@ class Controller:
 
         try:
             self.emit({"type": "shell_start", "command": command})
-            with checkout_policy.command_scope(command, self.cwd, self.dir):
-                limit = int(self.agent.cfg.get("tool_output_max_chars") or 40000)
-                rc, output = inputs.run_shell(command, self.cwd, limit, started=started)
-            checkout_lock.check(self.cwd, self.dir)
+            limit = int(self.agent.cfg.get("tool_output_max_chars") or 40000)
+            rc, output = inputs.run_shell(command, self.cwd, limit, started=started)
         finally:
             with self.lock:
                 self.shell_proc = self.shell_cancel = None

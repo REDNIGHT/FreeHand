@@ -86,52 +86,20 @@ def _record(folder: Path) -> dict:
     return item
 
 
-def records() -> dict[str, dict]:
-    # Only published sessions participate. The same rename that trashes a session releases its pin, not
-    # a best-effort second write. Include empty, archived and other processes' sessions, unlike all_sessions().
-    base = session.sessions_dir()
-    if not base.is_dir():
-        return {}
-    return {d.name: row for d in base.iterdir() if not d.is_symlink() and (d / FILE).is_file()
-            and (row := _record(d)) and row['target']}
-
-
-def _same_tree(target: dict, root: Path) -> bool:
-    # A retained path may veto an operation, but never authorizes one, even after replacement.
-    if target['root'] == str(root):
-        return True
-    try:
-        return target['tree'] == _identity(root)
-    except OSError:
-        return False
-
-
-def holders(rows: dict, root: Path) -> dict:
-    return {sid: row for sid, row in rows.items() if not row.get('pending') and _same_tree(row['target'], root)}
-
-
 def _binding(folder: Path, cwd: Path) -> bool:
     return (read_json(folder / 'session.json').get('cwd') == str(cwd)
             and read_json(folder / 'config.json').get('workdir') == str(cwd))
 
 
-def check(cwd: Path, folder: Path | None = None, *, rows: dict | None = None) -> dict:
-    """Verify all pins, returning the protected branch only for a full lock. Only our own pin prevents leaving."""
-    if rows is None:
-        rows = records()
-    if not rows:
-        return {}
-    own = rows.get(folder.name) if folder else None
-    root = _root(cwd) or cwd.resolve()
-    others = holders(rows, root)
-    if not (own or others):
+def check(cwd: Path, folder: Path) -> dict:
+    """Only the conversation being used can require a review. Never consult a sibling's pin."""
+    row = _record(folder)
+    if not row.get('target'):
         return {}
     actual = inspect(cwd)
-    if own:
-        require(not own.get('pending') and _matches(own, actual) and own['cwd'] == str(cwd)
-                and _binding(folder, cwd), DRIFT, 409)
-    require(all(_matches(row, actual) for row in others.values()), DRIFT, 409)
-    return actual if any(row['level'] == 'all' for row in others.values()) else {}
+    require(not row.get('pending') and _matches(row, actual) and row['cwd'] == str(cwd)
+            and _binding(folder, cwd), DRIFT, 409)
+    return actual if row['level'] == 'all' else {}
 
 
 def pinned(folder: Path) -> bool:
@@ -148,50 +116,19 @@ def can_leave(folder: Path) -> None:
     require(not pinned(folder), LOCKED, 409)
 
 
-def removable(path: Path, *, rows: dict | None = None) -> None:
-    require(not holders(records() if rows is None else rows, path.resolve()), LOCKED, 409)
-
-
-@contextlib.contextmanager
-def changing(*paths: Path):
-    """Last lock in the order. Serialize pin publication and identity changes, not ordinary edits/turns.
-
-    A rename in a sibling Git worktree can affect our branch, so serialize per common store. Never wait
-    for another shell (it could itself be waiting for the workbench).
-    """
-    keys = set()
-    for path in paths:
-        root = _root(path)
-        if root:
-            actual = inspect(path)
-            keys.add('-'.join(map(str, actual.get('store') or _identity(root))))
-    with contextlib.ExitStack() as stack:
-        for key in sorted(keys):
-            base = auth.home() / 'checkout-guards'
-            base.mkdir(parents=True, exist_ok=True)
-            f = stack.enter_context((base / key).open('a+'))
-            if session.fcntl:
-                try:
-                    session.fcntl.flock(f, session.fcntl.LOCK_EX | session.fcntl.LOCK_NB)
-                except BlockingIOError:
-                    raise WorkbenchError('Checkout busy. 工作位置正在变更，请重试。', 409) from None
-        yield
-
-
 SWITCH = {'switch', 'branch', 'branch-create', 'bookmark-create', 'bookmark-activate', 'bookmark-deactivate'}
 
 
 @contextlib.contextmanager
 def operation(cwd: Path, folder: Path, data: dict):
     action = data.get('action')
-    changes = action in SWITCH or action in ('bookmark-rename', 'bookmark-delete', 'merge-back')
-    with changing(cwd) if changes else contextlib.nullcontext():
-        pin = check(cwd, folder)
-        if pin:
-            require(action not in SWITCH, LOCKED, 409)
-            if action in ('bookmark-rename', 'bookmark-delete'):
-                require(data.get('old') != pin.get('bookmark'), LOCKED, 409)
-        yield
+    pin = check(cwd, folder)
+    if pin:
+        require(action not in SWITCH, LOCKED, 409)
+        if action in ('bookmark-rename', 'bookmark-delete'):
+            require(data.get('old') != pin.get('bookmark'), LOCKED, 409)
+    yield
+    if pin:
         check(cwd, folder)
 
 
@@ -217,12 +154,10 @@ def creating(folder: Path, cwd: Path, enabled: bool, *, task: bool = False):
     if level == 'none' or not _root(cwd):
         yield
         return
-    with changing(cwd):
-        actual = inspect(cwd)
-        check(cwd)
-        yield
-        if actual.get('branch') or (level == 'worktree' and actual.get('detached')):
-            _save(folder, cwd, level, actual)
+    actual = inspect(cwd)
+    yield
+    if actual.get('branch') or (level == 'worktree' and actual.get('detached')):
+        _save(folder, cwd, level, actual)
 
 
 @contextlib.contextmanager
@@ -231,11 +166,10 @@ def restoring(folder: Path, cwd: Path):
     if not row.get('target'):
         yield
         return
-    with changing(cwd):
-        pending = (row['cwd'] != str(cwd) or not _binding(folder, cwd) or not _matches(row, inspect(cwd))
-                   or row.get('pending', False))
-        _save(folder, Path(row['cwd']), row['level'], row['target'], pending=pending)
-        yield
+    pending = (row['cwd'] != str(cwd) or not _binding(folder, cwd) or not _matches(row, inspect(cwd))
+               or row.get('pending', False))
+    _save(folder, Path(row['cwd']), row['level'], row['target'], pending=pending)
+    yield
 
 
 def _user(sid: str, level: str = 'none') -> dict:
@@ -248,12 +182,8 @@ def _user(sid: str, level: str = 'none') -> dict:
 def occupancy(paths: list[str]) -> dict:
     """Only called for rows already listed by the workbench, never for arbitrary client paths."""
     from freehand import checkout_guard
-    rows = records()
-    result = {}
     roots = {raw: Path(raw).resolve() for raw in paths}
-    for raw, root in roots.items():
-        locks = [_user(sid, r['level']) for sid, r in holders(rows, root).items()]
-        result[raw] = {'holders': locks, 'users': []}
+    result = {raw: {'users': []} for raw in roots}
     for d in session.sessions_dir().iterdir():
         if d.is_symlink() or not d.is_dir():
             continue
@@ -263,7 +193,13 @@ def occupancy(paths: list[str]) -> dict:
         path = Path(cwd).resolve()
         for raw, root in roots.items():
             if checkout_guard.within(path, root):
-                result[raw]['users'].append(_user(d.name))
+                # A peer's pin is just a label here; it must not prevent listing or using this tree.
+                try:
+                    row = _record(d)
+                except WorkbenchError:
+                    row = {}
+                level = row.get('level', 'none') if not row.get('pending') else 'none'
+                result[raw]['users'].append(_user(d.name, level))
     return result
 
 
@@ -272,13 +208,6 @@ def state(c) -> dict:
     row = _record(folder)
     target = row.get('target') or {}
     actual = inspect(cwd)
-    rows = records()
-    shared = holders(rows, Path(actual.get('root') or cwd))
-    conflict = next((r['target'] for r in shared.values() if not _matches(r, actual)), None)
-    related = {}
-    for sid, record in rows.items():
-        if not record.get('pending') and record['target']['store'] == actual.get('store'):
-            related.setdefault(record['target']['root'], []).append(_user(sid, record['level']))
     bound = _binding(folder, cwd) and c.agent.cfg.get('workdir') == str(cwd)
     level = row.get('level', 'none')
     same = bound and row.get('cwd') == str(cwd) and _tree(target) == _tree(actual)
@@ -286,9 +215,7 @@ def state(c) -> dict:
     version = json.dumps([folder.name, str(cwd), row.get('version'), actual, bound], sort_keys=True)
     return {'level': level, 'canDowngrade': level == 'all' and same,
             'session': folder.name, 'cwd': str(cwd), 'target': target or None, 'actual': actual or None,
-            'conflict': conflict, 'saved': read_json(folder / 'session.json').get('cwd'),
-            'holders': [_user(sid, r['level']) for sid, r in shared.items()],
-            'bound': bound, 'drift': drift, 'related': related,
+            'saved': read_json(folder / 'session.json').get('cwd'), 'bound': bound, 'drift': drift,
             'pending': row.get('pending', False), 'version': hashlib.sha256(version.encode()).hexdigest()}
 
 
@@ -309,7 +236,7 @@ def api(hub, data: dict, *, write: bool = False) -> dict:
     with hub.workbench.lock, c.folder_lock, c.lock:
         c.idle()
         require(not c.closed and c.shell_proc is None and c.dir.is_dir(), STALE, 409)
-        with c.session_lock(), changing(c.cwd):
+        with c.session_lock():
             before = state(c)
             require(before['version'] == data.get('version'), STALE, 409)
             old = before['level']
@@ -326,7 +253,5 @@ def api(hub, data: dict, *, write: bool = False) -> dict:
                 target = before['actual'] or {}
                 require(level != 'all' or not target.get('detached'), DETACHED, 409)
                 require(target.get('branch') or target.get('detached'), UNKNOWN, 409)
-                if not downgrade:
-                    check(c.cwd, rows={k: v for k, v in records().items() if k != sid})
             _save(c.dir, c.cwd, level, target)
             return state(c)

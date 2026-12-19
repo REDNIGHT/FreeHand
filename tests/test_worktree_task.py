@@ -70,7 +70,7 @@ def test_named_git_child_and_one_verbatim_delivery(main, service, run, monkeypat
     job = run('start', NAME)
     assert job['phase'] == 'started' and job['parent'] == parent.name
     tree = Path(job['tree'])
-    assert checkout_lock.records()[job['sid']]['level'] == 'worktree'
+    assert checkout_lock.pinned(session.sessions_dir() / job['sid'])
     assert tree.name == git(tree, 'branch', '--show-current').strip() == job['title'] == NAME
     assert git(tree, 'rev-parse', 'HEAD').strip() == job['base'] == git(main, 'rev-parse', 'HEAD').strip()
     git_worktrees.verified(main, tree)
@@ -93,7 +93,7 @@ def test_explicit_revision_title_and_collision_do_not_reuse_empty_directory(main
     git(main, 'commit', '--allow-empty', '-m', 'next')
     job = run('start', 'feature/history', '--base', 'HEAD~1', '--title', '历史加载')
     tree = Path(job['tree'])
-    assert checkout_lock.records()[job['sid']]['level'] == 'worktree'
+    assert checkout_lock.pinned(session.sessions_dir() / job['sid'])
     assert job['parent'] is None and session.info(service[0][0])['title'] == '历史加载'
     assert tree.name.startswith('feature-history-') and not list(existing.iterdir())
     assert git(tree, 'rev-parse', 'HEAD').strip() == initial != git(main, 'rev-parse', 'HEAD').strip()
@@ -113,7 +113,7 @@ def test_hg_share_uses_independent_bookmark_and_committed_revision(repo, service
     args = ['--base', '0'] if older else []
     job = run('start', NAME, *args)
     tree = Path(job['tree'])
-    assert checkout_lock.records()[job['sid']]['level'] == 'worktree'
+    assert checkout_lock.pinned(session.sessions_dir() / job['sid'])
     assert job['base'] == hgflow.current(tree)['node'] == initial
     assert hgflow.current(tree)['bookmark'] == tree.name == NAME
     assert (tree / 'code').read_text() == 'initial\n' and (repo / 'code').read_text() == 'uncommitted'

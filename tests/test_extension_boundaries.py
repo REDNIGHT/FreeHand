@@ -11,7 +11,6 @@ from freehand import control, conversation_tree, session, vcs
 from freehand.extensions import history, reopen_checkout, rewind
 from freehand.extensions.context import interactive_context
 from freehand.extensions.scheduled_turn import turn_policy
-from freehand.extensions.worktree import WebAgent
 from freehand.runtime import agent, providers, toolpairs
 from freehand.runtime.calltrace import Trace
 
@@ -40,27 +39,12 @@ def test_interactive_hints_default_on_once_and_do_not_expand_trust(tmp_path, iso
     (tmp_path / 'AGENTS.md').write_text('do not load this project file')
     monkeypatch.setattr(vcs, 'workspace', lambda cwd: {'cwd': str(cwd), 'vcs': 'git', 'branch': 'work'})
     target = SimpleNamespace(meta={}, cfg={}, notes=[])
-    first = interactive_context(target, tmp_path, fresh=True, project=False, worktree=True)
+    first = interactive_context(target, tmp_path, fresh=True, project=False)
     assert first.count(conversation_tree.context_hint()) == 1
-    assert first.count(session.own_command() + ' worktree current') == 1
+    assert 'worktree current' not in first and 'branch: work' not in first
     assert 'do not load this project file' not in first
-    assert not interactive_context(target, tmp_path, fresh=False, project=False, worktree=True)
+    assert not interactive_context(target, tmp_path, fresh=False, project=False)
     assert not target.notes
-
-
-def test_web_checkout_bridge_is_scoped_and_ordinary_bash_delegates(tmp_path, monkeypatch):
-    web = WebAgent(tmp_path)
-    web.meta.update(turn=1, workspace={'vcs': 'git'})
-    monkeypatch.setattr(agent.Agent, 'tool_bash', lambda self, args, k: (args, k))
-    invocation = {'command': 'echo worktree'}
-    with pytest.raises(InterruptedError):
-        with web.checkout_scope(None, True, None):
-            assert web.worktree_command is not None
-            assert web.tool_bash(invocation, 1) == (invocation, 1)
-            raise InterruptedError
-    assert web.worktree_command is None
-    with web.checkout_scope(None, False, None):
-        assert web.worktree_command is None
 
 
 @pytest.mark.parametrize('mismatch', ['instructions', 'agent', 'snapshots'])

@@ -93,7 +93,6 @@ def _checkout(hub, sid: str, result: dict, *, locked: bool) -> dict | None:
     if not locked:
         occupants(hub, target, sid, result.setdefault('occupants', []))
     checkout_lock.can_leave(folder)
-    checkout_lock.removable(target)
     require(here.get('main_worktree') and cwd.is_relative_to(target) and Path(info['cwd']).resolve() == cwd,
             CHANGED, 409)
     if here['vcs'] == 'git':

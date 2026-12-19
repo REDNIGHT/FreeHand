@@ -43,7 +43,6 @@ from rich.text import Text
 from freehand import (__version__, attachments, brand, cli, connections, conversation_tree, export, hooks, inputs,
                       meter, session, style, tui, usercommands)
 from freehand.extensions import rewind
-from freehand.extensions.checkout_policy import CheckoutAgent
 from freehand.extensions.context import interactive_context
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
@@ -1334,7 +1333,7 @@ class Interactive:
 
     def open(self, session_dir: Path) -> None:
         self.dir = session_dir
-        self.agent = CheckoutAgent(session_dir)
+        self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
         self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
         self.agent.observer = self.observe
@@ -3310,11 +3309,10 @@ JSON_SCHEMA = 1          # of the events `-p --json` prints; raised when an even
 
 
 def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, message: str | None = None,
-                 overrides: dict[str, Any] | None = None,
-                 workspace: dict[str, str | bool] | None = None) -> tuple[int, str]:
+                 overrides: dict[str, Any] | None = None) -> tuple[int, str]:
     """Run a session without the interface. A new one works on its task.md; with *message* an earlier one gets that
     as its next message (*overrides*: the model and effort for this run) and ends when the model replies."""
-    agent = CheckoutAgent(session_dir)
+    agent = Agent(session_dir)
     agent.log_to_stderr = False
     # Agent.__init__ keeps DEFAULT_CONFIG["workdir"] ("/app") until start()/run() reads config.json.
     try:
@@ -3343,8 +3341,6 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
 
     try:
         if message is None:
-            if workspace is not None:
-                agent.meta["workspace"] = workspace
             rc = agent.run()
             status, summary = str(agent.meta["status"]), agent.meta.get("finish_summary")
         else:
@@ -3360,7 +3356,6 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             # a slash command that is a message is sent as the text it stands for, as the terminal sends it
             trusted = agent.cfg.get("project_instructions", True) is not False
             message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
-            session.turn_context(agent, workdir, fresh=False)
             # leaves the session idle, for the next message
             status, summary = agent.submit(message, on_cancel=stopped)
             rc = 1 if status in ("error", "stopped_usage_limit") else 0

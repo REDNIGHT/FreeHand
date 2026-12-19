@@ -92,8 +92,7 @@ propres fichiers.
 - Créez un répertoire de travail Git (*worktree*) ou une copie partagée Mercurial (*Share*). Cette opération ne
   déplace pas la conversation.
 - Passez à une autre copie de travail du même dépôt en conservant l’historique de la conversation.
-- Dans l’outil Bash de la conversation, `freehand worktree list` affiche les copies disponibles et
-  `freehand worktree current` indique laquelle vous utilisez.
+- Utilisez `git worktree list` pour lister les copies Git ou `hg root` pour situer la copie Mercurial.
 
 <img src="docs/assets/rednight/worktrees-en.png" width="480" alt="Répertoires Git et boutons de sélection">
 

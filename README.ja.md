@@ -83,7 +83,7 @@ Intel Mac の Chrome で、短い会話とツール呼び出しを 1,600 回含�
 
 - Git の worktree や Mercurial の Share を作成できます。作成しただけでは会話の作業先は変わりません。
 - 同じリポジトリの別の作業コピーに切り替えても、会話の履歴は残ります。
-- 会話の Bash ツールで `freehand worktree list` を実行すると一覧を、`freehand worktree current` で現在の作業先を確認できます。
+- `git worktree list` で Git の作業ツリーを一覧表示し、`hg root` で Mercurial の作業ディレクトリを確認できます。
 
 <img src="docs/assets/rednight/worktrees-en.png" width="480" alt="Git の作業ツリー一覧と切り替えボタン">
 

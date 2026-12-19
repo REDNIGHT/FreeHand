@@ -1,5 +1,5 @@
 // Panels owns the checkout data, trust checks and mutations. The bar only renders and routes user choices.
-window.freehandCheckoutBar = ({ tr, button, summary, placeKey, get, openPanel,
+window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, openPanel,
   switchWorktree, chooseWorktree, shareOptions, trustShare }) => {
   const checkoutBar = el("div");
   checkoutBar.id = "checkout-bar";
@@ -35,7 +35,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, get, openPanel,
     window.freehandCheckoutLock?.render();
   }
   treeChip.addEventListener("click", guard(async () => {
-    const s = summary(), key = placeKey();
+    const key = placeKey(), s = await forMenu(treeChip, "trees");
     if (!s?.repo) return;
     if (s.error) return toast(s.error);
     const hg = s.vcs === "hg";
@@ -54,8 +54,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, get, openPanel,
     if (view.session) {
       const reason = window.freehandCheckoutLock?.reason("move");
       if (reason) rows.push(reason);
-      const trees = hg ? (await get("git")).worktrees : s.worktrees || [];
-      if (placeKey() !== key) return;
+      const trees = s.worktrees || [];
       add({ path: s.root }, true, () => {});
       for (const w of trees) {
         if (w.path === s.root || w.error || (w.unregistered && !w.selectable && !w.needsTrust)) continue;
