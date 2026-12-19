@@ -88,8 +88,7 @@ while another tests image conversion in `image-formats`. Each checkout has its o
 
 - Create a Git worktree or Mercurial Share. Creating a checkout and moving a conversation into it are separate actions.
 - Switch the current conversation to another checkout of the same repository and keep its history.
-- In a conversation's Bash tool, use `freehand worktree list` to see checkouts or `freehand worktree current`
-  to confirm where you are.
+- Use `git worktree list` to list Git checkouts or `hg root` to locate a Mercurial working copy.
 
 <img src="docs/assets/rednight/worktrees-en.png" width="480" alt="Git worktrees and Switch actions">
 

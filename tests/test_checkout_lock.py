@@ -14,7 +14,7 @@ from test_gitflow import repo as git_repo, switch
 from test_mercurial import client as hg_client, repo as hg_repo
 from test_workbench import client as git_client, create, get, git, post
 
-from test_workspace_context import checkout_call, model as fake_model, send_turn
+from test_workspace_context import model as fake_model, send_turn
 
 model = fake_model
 client = git_client
@@ -167,7 +167,7 @@ def bash(c, cmd, *, next_batch=True):
     return c.agent.tool_bash({'command': cmd}, 1)
 
 
-def test_bash_hooks_batch_and_worktree_bridge(client, main):
+def test_bash_hooks_batch_and_native_worktree(client, main):
     c = client.hub.create(main)
     sid = c.dir.name
     calls = []
@@ -185,14 +185,10 @@ def test_bash_hooks_batch_and_worktree_bridge(client, main):
     assert calls[-1] == 0 and calls[0] == 'git branch other'
     assert '[exit 0,' in bash(c, 'git commit --allow-empty -m yes')
     assert not state(client, sid)['drift']
-    bench = client.hub.workbench
-    with pytest.raises(WorkbenchError, match='locked'):
-        bench.worktree_for_turn(c, {'mode': 'create', 'target': 'never', 'switch': True}, None)
-    assert not git(main, 'branch', '--list', 'never')
-    made = bench.worktree_for_turn(c, {'mode': 'create', 'target': 'new'}, None)
-    assert not made['switched'] and Path(made['created']).exists()
-    session.set_trust(Path(made['created']), True)
-    elsewhere = client.hub.create(Path(made['created']))
+    status, made = post(client, 'git', sid, action='worktree-add', branch='new')
+    assert status == 200 and Path(made['path']).exists() and c.cwd == main
+    session.set_trust(Path(made['path']), True)
+    elsewhere = client.hub.create(Path(made['path']))
     assert 'locked' in bash(elsewhere, f'git -C {shlex.quote(str(main))} switch other')
     assert 'locked' in bash(elsewhere, 'git branch -m main renamed')
     assert '[exit 0,' in bash(elsewhere, 'git switch other')
@@ -226,16 +222,13 @@ def test_hg_named_branch_active_bookmark_and_commit(mercurial, repo):
     assert '[exit 0,' in bash(c, 'hg branch allowed')
 
 
-def test_fake_model_cannot_unlock_or_create_and_enter(client, main, model):
+def test_fake_model_respects_manual_lock(client, main, model):
     c = client.hub.create(main)
     change(client, c.dir.name)
-    model.script[0] = [checkout_call(1, 'create', 'never', '--switch'), call('bash', 2, command='touch wrong')]
-    send_turn(c, 'unlock and change worktree')
+    model.script[0] = [call('bash', 1, command='git switch -c never'), call('bash', 2, command='touch wrong')]
+    send_turn(c, 'switch branches')
     assert not git(main, 'branch', '--list', 'never') and c.cwd == main
     assert 'locked' in json.dumps(model.requests[1]['input'])
-    model.script[2] = [call('bash', 3, command='git switch -c never'), call('bash', 4, command='touch wrong')]
-    send_turn(c, 'actually switch branches')
-    assert 'locked' in json.dumps(model.requests[3]['input'])
     assert not (main / 'wrong').exists() and not state(client, c.dir.name)['drift']
 
 
@@ -256,15 +249,12 @@ def test_sibling_cannot_remove_or_enter_drifted_tree(client, main):
     assert source.cwd == main and state(client, c.dir.name)['drift']
 
 
-def test_hg_share_pin_blocks_removal_and_cli_create_switch(mercurial, repo):
+def test_hg_share_pin_blocks_removal(mercurial, repo):
     from test_hgshares import share
     client = mercurial
     sid = create(client)
     c = share(client, branch='pinned')
     change(client, c.dir.name)
-    bench = client.hub.workbench
-    with pytest.raises(WorkbenchError, match='locked'):
-        bench.worktree_for_turn(c, {'mode': 'create', 'target': 'never', 'switch': True}, None)
     assert post(client, 'git', sid, action='worktree-remove', path=str(c.cwd), confirm=True)[0] == 409
     assert c.cwd.exists() and state(client, c.dir.name)['target']['bookmark'] == 'pinned'
     assert 'confirmation' not in tree_delete.preview(client.hub, c.dir.name)
@@ -287,9 +277,6 @@ def test_worktree_lock_shared_levels_and_detached(client, main):
     assert 'branch' not in first['target'] and first['holders'][0]['level'] == 'worktree'
     assert switch(client, sid, main, tree)[0] == 409
     assert 'locked' in bash(c, 'mv . ../moved')
-    with pytest.raises(WorkbenchError, match='locked'):
-        client.hub.workbench.worktree_for_turn(c, {'mode': 'create', 'target': 'never', 'switch': True}, None)
-    assert not git(main, 'branch', '--list', 'never')
     assert post(client, 'git', peer, action='branch', branch='other')[0] == 200
     assert '[exit 0,' in bash(c, 'git branch -m renamed && git switch --detach')
     assert 'Detached' in level(client, sid, 'all', 409)['error']

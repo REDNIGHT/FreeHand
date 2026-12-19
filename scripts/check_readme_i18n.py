@@ -134,7 +134,7 @@ def check_page(name: str, text: str):
             yield f"{number}: {issue}"
 
     yield from check_benchmark(modules["02"])
-    for command in ("freehand worktree list", "freehand worktree current"):
+    for command in ("git worktree list", "hg root"):
         if f"`{command}`" not in modules["03"]:
             yield f"03: restore `{command}`"
     scheduling = modules["05"]

@@ -676,72 +676,6 @@ class Workbench:
             return str(exc)
         return None
 
-    @staticmethod
-    def _checkouts(cwd: Path) -> list[dict]:
-        if root := vcs.hg_root(cwd):
-            from freehand import hgflow, hgshares
-            rows = hgshares.locations(root, details=hgflow.status(root))["worktrees"]
-        else:
-            root = git_root(cwd)
-            rows = registered_worktrees(cwd)
-        return [dict(row, current=row["path"] == str(root)) for row in rows]
-
-    def _checkout_path(self, cwd: Path, target: str) -> str:
-        path = Path(target).expanduser()
-        if path.is_absolute() or target.startswith(("./", "../")):
-            return str((cwd / path).resolve())
-        matches = [r["path"] for r in self._checkouts(cwd)
-                   if target in (r.get("branch"), r.get("bookmark"), Path(r["path"]).name)]
-        require(len(matches) == 1, "Choose a unique worktree name or specify its absolute path.", 409)
-        return matches[0]
-
-    def worktree_for_turn(self, c, args: dict, move) -> dict | None:
-        """Return query/create results, or None after a successful conversation move."""
-        mode, target, base = args.get("mode"), args.get("target"), args.get("base", "")
-        if mode == "current":
-            return vcs.workspace(c.cwd)
-        if mode == "list":
-            return {"worktrees": self._checkouts(c.cwd)}
-        require(mode in ("switch", "create") and isinstance(target, str) and target.strip()
-                and isinstance(base, str) and not (mode == "switch" and base),
-                "Specify an existing worktree or a new branch/bookmark name and optional base.")
-        from freehand import checkout_lock
-        with self.lock, c.folder_lock:
-            cwd = c.cwd.resolve()
-            if mode == "switch" or args.get("switch") is True:
-                checkout_lock.can_leave(c.dir)
-            else:
-                checkout_lock.check(cwd, c.dir)
-            require(str(cwd) == c.agent.cfg.get("workdir") and not c.stopping and not c.elsewhere
-                    and c.shell_proc is None and not c.waiting and not c.deferred,
-                    "Wait for queued messages or shell commands before switching worktrees.", 409)
-
-            def enter(source: Path, dest: Path, branch: str) -> dict:
-                self.idle_folder(dest, terminals=True)
-                level = session.trust(dest)
-                require(level is None or level == (c.agent.cfg.get("project_instructions", True) is not False),
-                        "Use a new conversation for working folders with different trust decisions.", 403)
-                return move(source, dest, branch)
-
-            if mode == "switch":
-                self._switch(c, cwd, {"path": self._checkout_path(cwd, target)}, enter, model=True)
-                return None
-            self._check_switch(c)
-            if root := vcs.hg_root(cwd):
-                from freehand import hgshares
-                with hgshares.writing(root) as (main, records):
-                    path = hgshares.create(root, main, records, {"branch": target, "base": base})
-            else:
-                from freehand import gitflow
-                path = gitflow.new_worktree(cwd, target, base)
-            if args.get("switch") is not True:
-                return {"created": str(path), "cwd": str(cwd), "switched": False}
-            try:
-                self._switch(c, cwd, {"path": str(path)}, enter, model=True)
-                return None
-            except Exception as exc:
-                raise WorkbenchError(f"Created {path}, but could not switch: {exc}") from exc
-
     def _check_switch(self, c) -> list[Terminal]:
         require(session.project_path(session.info(c.dir)), "Select a project conversation first.", 409)
         owned = [t for t in self.terminals.values() if t.owner == c.dir.name]
@@ -749,21 +683,21 @@ class Workbench:
                 "Close this conversation’s terminals before switching worktrees.", 409)
         return owned
 
-    def _switch(self, c, cwd: Path, data: dict, move, *, model: bool = False) -> dict:
+    def _switch(self, c, cwd: Path, data: dict) -> dict:
         from freehand import checkout_lock
         checkout_lock.can_leave(c.dir)
         owned = self._check_switch(c)
         if root := vcs.hg_root(cwd):
             from freehand import hgshares
-            state = hgshares.switch(move, cwd, root, data)
+            state = hgshares.switch(c.switch_worktree, cwd, root, data)
         else:
             row = next((r for r in registered_worktrees(cwd) if r["path"] == data.get("path")), None)
-            require(row and (model or row["branch"] == data.get("branch")),
+            require(row and row["branch"] == data.get("branch"),
                     "The worktree changed. Refresh and try again.", 409)
             target = Path(row["path"])
             require(target == target.resolve() and same_repository(cwd, target),
                     "Choose another registered worktree of this repository.", 409)
-            state = move(cwd, target, row["branch"])
+            state = c.switch_worktree(cwd, target, row["branch"])
         self.hub.scheduler.revoke(c.dir.name)
         for term in owned:
             term.close()
@@ -893,7 +827,7 @@ class Workbench:
             return hgshares.locations(root, scan=True)
         if action == "switch-worktree":
             require(data.get("from") == str(cwd), "The working folder changed. Refresh and try again.", 409)
-            return {"state": self._switch(c, cwd, data, c.switch_worktree)}
+            return {"state": self._switch(c, cwd, data)}
         if action == "terminal":
             operation = data.get("action")
             if operation == "start":

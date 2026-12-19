@@ -1018,25 +1018,15 @@ def _environment_value(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)[1:-1].replace("<", r"\u003c").replace(">", r"\u003e")
 
 
-def environment(cwd: Path, workspace: dict[str, str] | None = None) -> str:
+def environment(cwd: Path) -> str:
     system = platform.system()
     os_name = f"macOS {platform.mac_ver()[0]}" if system == "Darwin" else f"{system} {platform.release()}"
     shell = Path(os.environ.get("SHELL") or "sh").name
-    here = workspace if workspace is not None else vcs.workspace(cwd)
-    lines = [f"cwd: {_environment_value(here['cwd'])}", f"os: {os_name} ({platform.machine()})",
+    lines = [f"cwd: {_environment_value(str(cwd))}", f"os: {os_name} ({platform.machine()})",
              f"shell: {shell} (commands run in bash -lc)", f"date: {time.strftime('%Y-%m-%d')}"]
-    if "worktree" in here:
-        lines.append(f"{here['vcs']} repository: {_environment_value(here['worktree'])}")
-    lines.extend(f"{key}: {_environment_value(value)}" for key, value in here.items() if key != "cwd")
+    if root := git_root(cwd):
+        lines.append(f"git repository: {_environment_value(str(root))}")
     return "\n".join(lines)
-
-
-def turn_context(agent: Any, cwd: Path, *, fresh: bool, project: bool = True,
-                 mcp_names: list[str] | None = None, worktree: bool = False, initial_hint: str = "") -> str:
-    """Compatibility entry point for CLI callers and existing integrations."""
-    from freehand.extensions.context import turn_context as build
-    return build(agent, cwd, fresh=fresh, project=project, mcp_names=mcp_names,
-                 worktree=worktree, initial_hint=initial_hint)
 
 
 def user_file() -> Path | None:
@@ -1102,13 +1092,14 @@ def _model_invocation(value: str | None) -> bool:
 
 
 def context_block(cwd: Path, max_chars: int = 40000, project: bool = True,
-                  mcp_names: list[str] | None = None, workspace: dict[str, str] | None = None, *,
+                  mcp_names: list[str] | None = None, *, workdir: Path | None = None,
                   hints: tuple[str, ...] = ()) -> str:
     """Environment and instructions, sent once at the start of a session as part of the first message: the person's
     own AGENTS.md, the project's, where the skills are, and which MCP servers there are. *project* is False in a
     folder the person does not trust, whose AGENTS.md and skills are then left out.
     Nothing is added for what is not there, so a session without these files starts as it always did."""
-    parts = [f"<environment>\n{environment(cwd, workspace)}\n</environment>"]
+    # A command directory override does not grant trust to its project instructions.
+    parts = [f"<environment>\n{environment(workdir or cwd)}\n</environment>"]
     parts.extend(hint for hint in hints if hint)
     mine = user_file()
     for f, tag in ([(mine, "user_instructions")] if mine else []) + [

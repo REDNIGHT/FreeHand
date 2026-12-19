@@ -575,7 +575,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     task is the next message of an earlier session; `-` reads the task from standard input."""
     from rich.console import Console
 
-    from freehand import session, ui, usercommands, vcs
+    from freehand import session, ui, usercommands
     if task.strip() == "-":
         task = sys.stdin.read()
     if not task.strip():
@@ -622,10 +622,10 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
         # a slash command that is a message (yours, a trusted project's, a skill, /init, /review) is sent as the
         # text it stands for, as the terminal sends it
         task = usercommands.expand(cwd, task.strip(), project=trusted, taken=ui.COMMANDS) or task.strip()
-        workspace = vcs.workspace(Path(agent.cfg.get("workdir") or cwd))
-        (d / "task.md").write_text(session.context_block(cwd, project=trusted, workspace=workspace)
+        workdir = Path(agent.cfg.get("workdir") or cwd)
+        (d / "task.md").write_text(session.context_block(cwd, project=trusted, workdir=workdir)
                                    + task + "\n", encoding="utf-8")
-        rc, summary = ui.run_headless(d, console=console, json_out=json_out, workspace=workspace)
+        rc, summary = ui.run_headless(d, console=console, json_out=json_out)
     if summary:
         # the answer is what stdout is for: `x=$(freehand -p ...)` must not take an error for one
         print(summary, file=sys.stdout if rc == 0 else sys.stderr)
@@ -1287,10 +1287,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("-o", "--output", help="--request: write to this file instead of stdout")
     p.set_defaults(func=cmd_trace)
     sub.add_parser("skills", help="list the skills a session here is told about").set_defaults(func=cmd_skills)
-    from freehand import conversation_tree, worktree_cli
+    from freehand import conversation_tree
     from freehand.commands import worktree_task
     conversation_tree.register(sub)
-    worktree_cli.register(sub)
     worktree_task.register(sub)
     p = sub.add_parser("mcp", help="MCP servers: list, add, remove; `tools` and `call` reach one from a command")
     p.set_defaults(func=cmd_mcp)
