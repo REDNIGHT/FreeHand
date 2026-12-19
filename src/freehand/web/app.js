@@ -159,7 +159,7 @@ const refreshAssetTicket = async (id) => {
     scheduleAssetTicket(id, data.expires_in);
     // It had run out all the same (the computer slept past it): what the page built with it is refused now, so
     // the session is loaded again, as it is after a lost connection.
-    if (data.ticket !== held) guard(openSession)(id);
+    if (data.ticket !== held) reloadCurrentSession(id);
   } catch {
     if (current()) view.assetTimer = setTimeout(() => { void refreshAssetTicket(id); }, 30000);
   }
@@ -3968,7 +3968,7 @@ function stopListening() {
   stopTimelineMotion();
   log.timelinePage?.dispose?.();
   log.timelinePage = null;
-  sessionLoad += 1;                                  // even two loads of the same session can finish out of order
+  sessionLoad += 1;
   clearTimeout(view.assetTimer);
   view.assetTimer = null;
   view.assetTicket = "";
@@ -4062,6 +4062,7 @@ function putInInput(text) {
 // because the draft of the new session was taken out
 const newFromCurrent = () => clearSession(false, view.session);
 function clearSession(loading = false, parent = null) {
+  cancelSessionOpen();
   window.freehandSuggestions?.leave();
   if (!loading) keepDraft();
   view.newParent = parent;
@@ -4089,21 +4090,10 @@ function clearSession(loading = false, parent = null) {
 
 // carry: the session is being made for what is in the input (picking a model, sending): the text and the images
 // stay where they are, instead of the input showing the new session's empty draft
-async function openSession(id, carry = false) {
+async function displaySession(id, data, carry, focusStart) {
   window.freehandSuggestions?.leave();
-  const focusStart = typeof document === "undefined" ? null : document.activeElement;
   const load = stopListening();
   const current = () => load === sessionLoad;
-  let data;
-  try {
-    data = await api(`/api/sessions/${id}?page=recent`);
-  } catch (err) {
-    if (!current()) return false;
-    window.freehandSuggestions?.resume();
-    throw err;
-  }
-  if (!current()) return false;
-  if (!data.asset_ticket) throw new Error("This page is from a server that does not issue session tickets; reload it.");
   view.assetTicket = String(data.asset_ticket);
   scheduleAssetTicket(id, data.asset_ticket_expires_in);
   const opening = window.freehandCheckout?.beforeOpen();
@@ -4167,7 +4157,7 @@ async function openSession(id, carry = false) {
           ready();
           return;
         }
-        guard(openSession)(id);                       // gap exceeded buffer: reload history cleanly
+        reloadCurrentSession(id);                     // gap exceeded buffer: reload history cleanly
         return;
       }
       if (ev.type === "hello") greeted = true;
@@ -4197,7 +4187,7 @@ function watchServer(id, stream) {
       if (view.stream !== stream || view.session !== id) return;
       view.reconnecting = false;
       notice("");
-      guard(openSession)(id);                         // back: the session again, as it now is
+      reloadCurrentSession(id);                       // back: the session again, as it now is
     } catch (err) {
       if (view.stream !== stream || view.session !== id) return;
       notice(err.message);
@@ -7252,7 +7242,7 @@ window.addEventListener("hashchange", () => {
     const draft = history.state?.childDraft;
     if (draft && draft.cwd !== view.cwd) openFolder(draft.cwd, draft.parent);
     else clearSession(false, draft?.parent);
-  }
+  } else cancelSessionOpen();
 });
 
 view.treeUI = initConversationTree();
@@ -7267,7 +7257,7 @@ view.treeUI = initConversationTree();
     const saved = desktop?.lastFolder ? await desktop.lastFolder() : desktop ? null : undefined;
     const folder = child ? child.cwd : last === "null" ? null : last || saved;
     await loadOverview(folder).catch(() => loadOverview(desktop ? null : undefined));
-    if (sessionLoad !== initialLoad || view.session) {
+    if (sessionLoad !== initialLoad || view.session || pendingSession) {
       // Navigation may still be loading; startup must not cancel the person's selection.
     } else if (wanted) await openSession(wanted).catch(missing);
     else clearSession(true, child && child.cwd === view.cwd ? child.parent : null);

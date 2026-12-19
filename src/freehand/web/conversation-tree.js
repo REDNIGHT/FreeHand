@@ -153,7 +153,25 @@ function initConversationTree() {
     dropTarget(row, node);
     return row;
   }
+  // Replacing a pressed row before mouseup makes the browser discard the click. Coalesce redraws until release.
+  let pressed = null, deferred = false;
+  groups.addEventListener("pointerdown", e => {
+    if (e.isPrimary && e.button === 0 && e.target.closest(".tree-row, .proj-head")) pressed = e.pointerId;
+  });
+  function release(e) {
+    if (pressed === null || (e.pointerId != null && e.pointerId !== pressed)) return;
+    pressed = null;
+    if (deferred) {
+      deferred = false;
+      setTimeout(drawSessions, 0);  // Let the click following pointerup reach its original target.
+    }
+  }
+  addEventListener("pointerup", release, true);
+  addEventListener("pointercancel", release, true);
+  addEventListener("blur", release);
+  groups.addEventListener("dragstart", release);
   function render() {
+    if (pressed !== null) { deferred = true; return; }
     if (!view.session) lastOpened = null;
     const data = view.overview;
     if (data?.tree_revision === undefined) return;

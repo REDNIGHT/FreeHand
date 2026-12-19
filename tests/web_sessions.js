@@ -15,12 +15,12 @@ function browser(render = false) {
   const classList = { add() {}, remove() {}, toggle() {} };   // the page marks what just arrived, for the motion
   const node = { focus() {}, classList };
   const context = vm.createContext({
-    view, input, console, setTimeout, clearTimeout, window: {freehandAuthHeaders: () => ({})},
+    view, input, console, setTimeout, clearTimeout, AbortController, window: {freehandAuthHeaders: () => ({})},
     authURL: (path) => `${path}?ticket=test-ticket`, scheduleAssetTicket() {},
     localStorage: { getItem() { return null; }, setItem() {} },
     $: (id) => id === "input" ? input : node,
-    api(url) {
-      return new Promise((resolve, reject) => requests.push({ url, resolve, reject, done: false }));
+    api(url, body, signal) {
+      return new Promise((resolve, reject) => requests.push({ url, signal, resolve, reject, done: false }));
     },
     EventSource: class {
       constructor(url) { this.url = url; this.closed = false; streams.push(this); }
@@ -57,6 +57,7 @@ function browser(render = false) {
   vm.runInContext(app.slice(app.indexOf("const recall ="), app.indexOf("view.folded =")), context);
   vm.runInContext(app.slice(app.indexOf("async function loadOverview("), app.indexOf("const SHOWN =")), context);
   vm.runInContext(app.slice(app.indexOf("function hasDraft("), app.indexOf("// Status takes precedence")), context);
+  vm.runInContext(fs.readFileSync(path.join(path.dirname(process.argv[3]), "session-open.js"), "utf8"), context);
   vm.runInContext(app.slice(app.indexOf("// ---- sessions"), app.indexOf("// ---- the composer")), context);
   if (render) {
     const history = path.join(path.dirname(process.argv[3]), "history-window.js");
@@ -167,7 +168,7 @@ const cases = {
     const b = browser(true);
     const first = b.context.openSession("A");
     const second = b.context.openSession("A");
-    await b.answer("A");
+    assert.equal(b.requests.length, 1, "concurrent opens must share the history request");
     await b.answer("A");
     for (const stream of b.streams) b.greet(stream, "A");
     await Promise.all([first, second]);
@@ -243,7 +244,13 @@ const cases = {
     const b = browser();
     const first = b.context.openSession("A");
     const older = b.request("/api/sessions/A?page=recent");
+    const other = b.context.openSession("B");
+    assert.equal(older.signal.aborted, true);
     await b.open("A");
+    const obsolete = b.request("/api/sessions/B?page=recent");
+    assert.equal(obsolete.signal.aborted, true);
+    obsolete.reject(new Error("cancelled"));
+    assert.equal(await other, false);
     older.resolve(b.data("A", "/work", true));
     await tick();
     assert.equal(b.view.state.busy, false, "an older load of the same session must not revive its busy state");
@@ -255,7 +262,9 @@ const cases = {
     const old = await b.open("A", true);
     const pending = b.context.openSession("B");
     old.emit({ type: "tool_start", args: { command: "from A while B loads" } });
-    assert.equal(b.shown.length, 1, "old events must be ignored as soon as switching starts");
+    assert.equal(b.view.session, "A");
+    assert.equal(b.shown.length, 2, "the displayed session must remain live until its replacement is ready");
+    b.greet(old, "A", true);   // A reconnect must not override the explicit selection of B.
     await b.answer("B");
     b.greet(b.streams.at(-1), "B");
     await pending;
@@ -278,6 +287,7 @@ const cases = {
     const pending = b.context.openSession("A");
     b.context.clearSession();
     await b.answer("A");
+    assert.equal(b.requests[0].signal.aborted, true);
     assert.equal(b.view.session, null, "late history must not replace the new-session screen");
     assert.equal(b.visible()[0], "welcome");
     assert.equal(b.streams.length, 0);
@@ -306,6 +316,53 @@ const cases = {
     b.request("/api/sessions/A?page=recent").reject(new Error("A no longer exists"));
     await pending;
     assert.equal(failure, null, "an obsolete request must not show an error over the current session");
+    assert.equal(b.view.session, "B");
+  },
+  async failed_switch() {
+    const b = browser();
+    const old = await b.open("A", true);
+    const ticket = b.view.assetTicket;
+    const failed = b.context.openSession("B");
+    b.request("/api/sessions/B?page=recent").reject(new Error("unavailable"));
+    await assert.rejects(failed, /unavailable/);
+    const invalid = b.context.openSession("B");
+    b.request("/api/sessions/B?page=recent").resolve({ ...b.data("B"), history: null });
+    await assert.rejects(invalid, /failed/);
+    assert.equal(old.closed, false);
+    assert.equal(b.view.assetTicket, ticket);
+    assert.equal(b.hash(), "#A");
+    old.emit({ type: "assistant", text: "still live" });
+    assert.equal(b.visible().at(-1).text, "still live");
+    await b.open("B");
+    assert.equal(old.closed, true);
+    assert.equal(b.view.session, "B");
+  },
+  async reconnect_during_failure() {
+    const b = browser();
+    const old = await b.open("A");
+    const pending = b.context.openSession("B");
+    b.greet(old, "A");
+    assert.equal(b.requests.filter(r => !r.done && r.url.includes("?page=recent")).length, 1);
+    b.request("/api/sessions/B?page=recent").reject(new Error("unavailable"));
+    await assert.rejects(pending, /unavailable/);
+    await b.answer("A");
+    b.greet(b.streams.at(-1), "A");
+    assert.equal(old.closed, true);
+    assert.equal(b.view.session, "A");
+    assert.equal(b.streams.filter(s => !s.closed).length, 1);
+  },
+  async timeout_retry() {
+    const b = browser();
+    const old = await b.open("A");
+    let expire;
+    b.context.setTimeout = fn => { expire = fn; };
+    const slow = b.context.openSession("B");
+    const request = b.request("/api/sessions/B?page=recent");
+    request.signal.addEventListener("abort", () => request.reject(new Error("aborted")));
+    expire();
+    await assert.rejects(slow, /timed out/);
+    assert.equal(old.closed, false);
+    await b.open("B");
     assert.equal(b.view.session, "B");
   },
   async reconnect() {
