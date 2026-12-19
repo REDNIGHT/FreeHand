@@ -112,7 +112,7 @@ def test_hg_lock_bookmark_drift_and_manual_release(mercurial, repo, chrome_page)
     assert not state(mercurial, sid)['target'] and not page.exceptions
 
 
-def test_dual_picker_draft_shared_locks_and_cancel(client, chrome_page, tmp_path):
+def test_dual_picker_draft_private_locks_and_cancel(client, chrome_page, tmp_path):
     page, main = chrome_page, client.hub.cwd
     git_repo(main)
     tree = tmp_path / ('linked 中文' * 9)
@@ -122,7 +122,7 @@ def test_dual_picker_draft_shared_locks_and_cancel(client, chrome_page, tmp_path
     level(client, other, 'worktree')
     start(page, client, sid)
     page.wait_for(OFF)
-    assert page.eval(BADGES) == ['chip worktree']
+    assert not page.eval(BADGES)
     click(page, '#input')
     page.call('Input.insertText', {'text': 'Draft 保留'})
     click(page, BUTTON)
@@ -138,16 +138,16 @@ def test_dual_picker_draft_shared_locks_and_cancel(client, chrome_page, tmp_path
     assert not state(client, sid)['drift']
     level(client, other, 'all')
     page.eval('freehandCheckoutLock.refresh()')
-    assert len(page.eval(BADGES)) == 2 and page.eval(TREE)
+    assert page.eval(BADGES) == ['chip worktree'] and page.eval(TREE)
     click(page, '.chip.branch')
-    page.wait_for("!!document.querySelector('#branch-list button:disabled')")
+    page.wait_for("!!document.querySelector('#branch-list button:enabled')")
     assert page.eval("!!document.querySelector('.branch-after button:last-child:enabled')")
     key(page, 'Escape')
     click(page, BUTTON)
     page.wait_for(ALL)
     click(page, BUTTON)
     page.wait_for(OFF)
-    assert len(page.eval(BADGES)) == 2
+    assert not page.eval(BADGES)
     for cancel in (True, False):
         click(page, '.chip.worktree')
         page.wait_for("!!document.querySelector('.worktrees-menu .other-tree')")
@@ -223,7 +223,7 @@ def test_switch_hg_share_and_bookmark_from_bottom_bar(mercurial, repo, chrome_pa
     assert not page.exceptions
 
 
-def test_pending_branch_dialog_keeps_busy_and_shared_lock_checks(client, chrome_page):
+def test_pending_branch_dialog_keeps_busy_but_ignores_peer_lock(client, chrome_page):
     page = chrome_page
     git_repo(client.hub.cwd)
     sid, other = create(client), create(client)
@@ -240,11 +240,9 @@ def test_pending_branch_dialog_keeps_busy_and_shared_lock_checks(client, chrome_
     assert page.eval(f"document.querySelector('{create_branch}').disabled")
     level(client, other, 'all')
     page.eval('freehandCheckoutLock.refresh()')
-    page.wait_for("!!freehandCheckoutLock.reason('switch')")
+    assert not page.eval("freehandCheckoutLock.reason('switch')")
+    assert page.eval(f"document.querySelector('{create_branch}').disabled")
     key(page, 'Escape')
     page.wait_for('!dialog.open')
-    assert page.eval(f"document.querySelector('{create_branch}').disabled")
-    level(client, other, 'none')
-    page.eval('freehandCheckoutLock.refresh()')
     page.wait_for(f"!document.querySelector('{create_branch}').disabled")
     assert not page.exceptions

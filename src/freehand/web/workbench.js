@@ -861,7 +861,7 @@
           const remove = button(tr("Remove", "移除"), async () => {
             const check = el("input");
             check.type = "checkbox";
-            check.disabled = item.protected || !w.managed || !!w.error;
+            check.disabled = !w.managed || !!w.error;
             const option = el("label", "wb-row");
             option.append(check, tr("Delete worktree", "删除工作树"));
             const note = !w.managed ? tr("Keep all files on disk. External Shares cannot be deleted.",
@@ -1235,7 +1235,7 @@
             const remove = button(tr("Remove", "移除"), async () => {
               const check = el("input");
               check.type = "checkbox";
-              check.disabled = entry.protected || path === main || "bare" in w || "prunable" in w;
+              check.disabled = path === main || "bare" in w || "prunable" in w;
               const option = el("label", "wb-row");
               option.append(check, tr("Delete worktree", "删除工作树"));
               const note = check.disabled ? tr("Only the list entry can be removed. All files are kept.",

@@ -23,7 +23,7 @@ from typing import Any, Callable, Iterator
 from freehand import attachments, checkout_lock, conversation_tree, export, hooks, inputs, session, ui
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
-from freehand.extensions import checkout_policy, reopen_checkout, rewind
+from freehand.extensions import reopen_checkout, rewind
 from freehand.extensions.context import interactive_context
 from freehand.runtime import imagefiles
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
@@ -130,7 +130,7 @@ class Controller:
     def __init__(self, session_dir: Path, cwd: Path, *, workbench: Any = None) -> None:
         self.workbench = workbench
         self.dir, self.cwd = session_dir, cwd
-        self.agent = checkout_policy.CheckoutAgent(session_dir)
+        self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
         self.agent.observer = self.observe
         self.agent.steerable = True                # someone types here: a message can steer a running response
@@ -795,7 +795,6 @@ class Controller:
         self.snaps.bind_workdir()
         from freehand import checkout_guard
         with checkout_guard.binding(target):
-            checkout_lock.check(target)
             session._atomic_write_json(config, {**cfg, "workdir": str(target)})
             try:
                 session._atomic_write_json(metadata, info)
@@ -832,10 +831,8 @@ class Controller:
 
         try:
             self.emit({"type": "shell_start", "command": command})
-            with checkout_policy.command_scope(command, self.cwd, self.dir):
-                limit = int(self.agent.cfg.get("tool_output_max_chars") or 40000)
-                rc, output = inputs.run_shell(command, self.cwd, limit, started=started)
-            checkout_lock.check(self.cwd, self.dir)
+            limit = int(self.agent.cfg.get("tool_output_max_chars") or 40000)
+            rc, output = inputs.run_shell(command, self.cwd, limit, started=started)
         finally:
             with self.lock:
                 self.shell_proc = self.shell_cancel = None

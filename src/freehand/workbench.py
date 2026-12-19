@@ -450,12 +450,9 @@ class Workbench:
         self.idle_folder(target, terminals=True, exclude=exclude)
         require(not any(s["id"] != exclude and Path(s.get("cwd") or "/").resolve() == target for s in all_records()),
                 "Move active conversations to Trash before removing their worktree.", 409)
-        from freehand import checkout_lock
-        with checkout_lock.changing(target):
-            checkout_lock.removable(target)
-            if verify:
-                verify()
-            return git(root, "worktree", "remove", "--", str(target))
+        if verify:
+            verify()
+        return git(root, "worktree", "remove", "--", str(target))
 
     def get(self, action: str, data: dict) -> dict:
         from freehand import checkout_lock

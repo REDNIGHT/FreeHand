@@ -276,9 +276,7 @@ def merge_back(worktree: Path) -> dict[str, Any]:
     """Merge the branch of a linked worktree into the branch checked out in the repository's main folder. Refused,
     not half done, when the main folder has changes of its own; a merge that conflicts is aborted."""
     root = git_root(worktree)
-    from freehand import checkout_lock
     main = main_worktree(root)
-    checkout_lock.check(main)
     require(main != root, "This conversation is not in a linked worktree.")
     branch = _try(root, "branch", "--show-current")
     require(branch, "The worktree is not on a branch.")
