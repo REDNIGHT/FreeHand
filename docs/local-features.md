@@ -34,6 +34,7 @@
 | F020 | Git/Hg 本对话三级界面锁、占用跳转、漂移复核与新对话默认级别 | `checkout-lock`、`checkout-bar` | 适配 | 无等价实现 |
 | F021 | 发送按钮提示显示发送、排队、换行和引导快捷键 | `local-dev` | 应用层 | 部分：输入框下方常驻提示 |
 | F022 | 输入框外独立工作树、分支与书签选择器，仅显示本对话锁 | `checkout-bar` | 应用层 | 部分：合并分支按钮 |
+| F023 | 对话与输入区共用可调最大宽度，默认 1080 px | `feature/history-autoload` | 应用层 | 无等价设置 |
 
 ## 实现、数据与升级检查
 
@@ -66,6 +67,7 @@
 | F020 | `checkout_lock.py`、`web/checkout-lock.*` | 会话目录 `checkout-lock.json`；身份与版本复核 |
 | F021 | `web/app.js`、`web/app.css` | 无新增数据；快捷键随发送状态变化，保留停止和其他窗口运行提示 |
 | F022 | `web/checkout-bar.*`、`web/panels.js` | 复用 F011、F020；检查切换、失败、只读列表、键盘和窄屏 |
+| F023 | `web/app.*`、`web/workbench.js` | `freehand.appearance`；检查预设、自适应、自定义、窄屏及阅读位置 |
 
 F008 仅跟随最新时自动到底。时间轴定位或上滚后，流式输出、工具折叠、图片加载和同会话外部追加不挪动阅读内容。
 程序补偿同步更新滚动基线，不触发翻页。检查新内容提示、回到底部或点击“返回最新”恢复跟随，以及旧请求隔离。
@@ -128,5 +130,6 @@ F020、F022 在输入框外下方分别选择工作树和分支（Hg 含命名�
 | F020 | `test_checkout_lock.py`、`test_web_checkout_lock.py`、F009–F011 与 F017 回归 |
 | F021 | `test_web_composer.py`、`test_web_e2e_more.py` |
 | F022 | `test_web_branch_picker.py`、`test_web_mercurial.py`、`test_web_checkout_lock.py`、`test_web_model_worktree.py` |
+| F023 | `test_web_conversation_width.py`、`test_web_reading_position.py`、`test_web_layout.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。

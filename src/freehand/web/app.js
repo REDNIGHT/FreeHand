@@ -3012,7 +3012,11 @@ function initPanelResize() {
       });
     }
   }, true);
-  const resized = new ResizeObserver(restorePanel);
+  const resized = new ResizeObserver(() => {
+    // Classic scrollbars reserve space inside the transcript; overlay scrollbars reserve none.
+    $("dock").style.marginRight = `${log.offsetWidth - log.clientWidth}px`;
+    restorePanel();
+  });
   resized.observe(log);
 }
 

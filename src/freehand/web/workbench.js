@@ -7,6 +7,11 @@
     ["skills", "Skills", "技能管理"], ["appearance", "Appearance", "外观"],
     ["health", "About", "关于"], ["compaction", "Context", "上下文"], ["shortcuts", "Shortcuts", "快捷键"]];
   const prefs = recall("freehand.appearance", { language: "en", font: "system", size: 14, density: "comfortable" });
+  const defaultWidth = 1080;
+  const widths = [680, 760, 900, defaultWidth, 1280];
+  const validWidth = (n) => Number.isInteger(n) && n >= 320 && n <= 4096;
+  const conversationWidth = () => prefs.conversationWidth === "full" || validWidth(prefs.conversationWidth)
+    ? prefs.conversationWidth : defaultWidth;
   // The active language may change after the startup preferences were loaded.
   const tr = (en, zh) => document.documentElement.lang === "zh-CN" ? zh || en : en;
   const label = (key) => { const s = sections.find((s) => s[0] === key); return tr(s[1], s[2]); };
@@ -3059,6 +3064,7 @@
         card(tr("Density", "密度"), tr("Room between lines of lists and messages", "列表与消息的间距"),
           seg([["comfortable", tr("Comfortable", "舒适")], ["compact", tr("Compact", "紧凑")]], prefs.density,
             (v) => { change("density", v); open("appearance"); })),
+        ...widthControls(change),
         el("h3", "", tr("Text", "文字")),
         card(tr("Font", "字体"), tr("Of conversations and the message box", "用于对话与输入框"), font),
         card(tr("Font size", "字号"), "", fontSize),
@@ -3178,9 +3184,48 @@
       event.preventDefault(); event.stopImmediatePropagation();
     }
   }, true);
+  function widthControls(change) {
+    const title = tr("Conversation width", "对话区域宽度");
+    const current = conversationWidth();
+    const custom = el("input");
+    custom.type = "number";
+    custom.min = "320";
+    custom.max = "4096";
+    custom.value = String(current === "full" ? defaultWidth : current);
+    const customTitle = tr("Custom width (px)", "自定义宽度（像素）");
+    custom.setAttribute("aria-label", customTitle);
+    const row = card(customTitle, "320–4096 px", custom);
+    const apply = (value) => {
+      // The modal covers the transcript, so hit testing now would sample the settings, not the line being read.
+      const position = panelReading || readingPosition();
+      change("conversationWidth", value);
+      if (input.value) grow();
+      restoreReading(position);
+      rememberReading(position);
+      syncLatest();
+    };
+    custom.addEventListener("input", () => {
+      if (validWidth(custom.valueAsNumber)) apply(custom.valueAsNumber);
+    });
+    custom.addEventListener("blur", () => { custom.value = String(conversationWidth()); });
+    const choices = widths.map((n) => [String(n), `${n} px` + (n === defaultWidth ? tr(" (default)", "（默认）") : "")]);
+    choices.push(["full", tr("Full width", "自适应")], ["custom", tr("Custom", "自定义")]);
+    const selected = current === "full" || widths.includes(current) ? String(current) : "custom";
+    row.hidden = selected !== "custom";
+    const picker = select(choices, selected, (value) => {
+      row.hidden = value !== "custom";
+      if (row.hidden) apply(value === "full" ? value : Number(value));
+      else { apply(custom.valueAsNumber); custom.focus(); custom.select(); }
+    });
+    picker.setAttribute("aria-label", title);
+    return [card(title, tr("Maximum width of messages and the message box", "消息和输入框的最大宽度"), picker), row];
+  }
+
   function applyAppearance() {
     document.documentElement.lang = prefs.language === "zh" ? "zh-CN" : "en";
     document.documentElement.dataset.density = prefs.density;
+    const width = conversationWidth();
+    document.documentElement.style.setProperty("--conversation-width", width === "full" ? "100%" : `${width}px`);
     document.documentElement.dataset.font = prefs.font;
     document.documentElement.style.setProperty("--user-font-size", `${prefs.size || 14}px`);
     const translations = { "#settings span": ["Settings", "设置"],
