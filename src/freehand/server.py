@@ -79,7 +79,7 @@ MAX_LISTED = 60                                   # projects in the sidebar, and
 PICTURE = re.compile(r"\d{4}\.(png|jpg|gif|webp)")    # an image kept with a session (export.store_image)
 # the page's own slash commands: a command file or skill of the same name does not take their place
 PAGE_COMMANDS = ("new", "model", "effort", "diff", "undo", "rewind", "context", "rename", "export", "copy", "mcp",
-                 "skills", "login", "settings", "help", "pin", "archive", "trim")
+                 "skills", "login", "settings", "help", "pin", "archive")
 SETTINGS = {"show_thinking": (None, "titles", "full", "off"), "web_theme": (None, "system", "light", "dark"),
             "notify": (None, "bell", "system", "off"), "progress_updates": (None, False, True),
             "next_question": (None, False, True)}

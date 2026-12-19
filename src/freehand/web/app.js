@@ -2156,6 +2156,7 @@ function showEvent(ev) {
       }
       if (!view.replaying) syncOutbox();
       settle(foldTurn);
+      if (!view.replaying && ev.trim_offer) showTrimOffer(ev.trim_offer);
       view.workDescription = "";
       const text = good ? "" : ev.summary || ENDINGS[ev.status] || "The turn failed.";
       if (text) {
@@ -4727,7 +4728,7 @@ async function send(mode = "steer") {
   }
   const text = input.value.trim();
   if (!text && !view.images.length && !view.files.length) return;
-  if (/^\/trim(?:\s|$)/.test(input.value) || text === "确认裁剪" || text === "取消裁剪") {
+  if (text === "确认裁剪" || text === "取消裁剪") {
     hidePopup();
     notice("");
     if (!view.images.length && !view.files.length) { setInput(""); grow(); }
@@ -4849,7 +4850,6 @@ const COMMANDS = [
   ["/effort", "reasoning effort", () => pickEffort($("model"))],
   ["/diff", "what the files changed since your last message", () => showChanges()],
   ["/undo", "put the files back as they were before your last message", () => undo()],
-  ["/trim", "AI 分析并裁剪旧对话，需在对话中确认", () => trimCommand("/trim")],
   ["/rewind", "go back to before one of your messages", () => pickRewind()],
   ["/context", "look inside the model's context", () => showContext()],
   ["/rename", "give this session a title",
@@ -4924,7 +4924,7 @@ async function suggest() {
                      .map((c) => ({ key: `/${c.name}`, detail: c.description, message: true }))];
     showPopup(items, (item) => {
       hidePopup();
-      if (item.message || item.key === "/trim") {   // Leave room for command arguments.
+      if (item.message) {                             // a command that is a message: written out, for its words
         const rest = input.value.slice(input.selectionStart).replace(/^\s+/, "");
         setInput(`${item.key} ${rest}`, item.key.length + 1);
         grow();
@@ -6568,8 +6568,7 @@ input.addEventListener("keydown", (event) => {
     showPopup(view.popupItems, view.popupPick);
   } else if (menu && (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey))) {
     event.preventDefault();
-    if (event.key === "Enter" && input.value === "/trim") send();
-    else view.popupPick(view.popupItems[view.popupAt]);
+    view.popupPick(view.popupItems[view.popupAt]);
   } else if ((menu || fileSuggestPending) && event.key === "Escape") {
     event.stopPropagation();
     hidePopup();

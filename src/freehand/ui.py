@@ -55,7 +55,6 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")      # offered for a model w
 COMMAND_GROUPS = [
     ("Conversation", {
         "/diff": "file changes since your last message (/diff all: since the first; /diff PATH: one file)",
-        "/trim": "review older display history with AI and trim only after chat confirmation",
         "/undo": "put the files back as they were before your last message",
         "/copy": "copy the model's last reply (/copy 2: the one before it; /copy code: a code block in it)",
         "/fork": "copy this conversation into a new session and go on there (also /branch)",
@@ -1786,7 +1785,7 @@ class Interactive:
             self.shell(stripped)
             return None
         cmd = stripped.split()[0] if stripped and not literal else ""
-        if not literal and (cmd == "/trim" or stripped in (trim.CONFIRM, trim.CANCEL)):
+        if not literal and stripped in (trim.CONFIRM, trim.CANCEL):
             trim.terminal(self, stripped)
             return None
         if cmd in ALIASES:
@@ -2072,6 +2071,9 @@ class Interactive:
             self.renderer.close_turn(Text(f"{status}: {summary}", style="err"))
         else:
             self.renderer.close_turn(Text.assemble(("✓ ", "ok"), (f"Worked for {tui.duration(elapsed)}", "dim")))
+            offer = self.trim_dialog.offer(self.dir, asked, summary)
+            if offer:
+                self.say(offer["text"])
             if not getattr(self, "titling", False) and session.auto_titles():
                 self.titling = True                       # one try per session opened: a failed one is not repeated
                 threading.Thread(target=session.auto_title, args=(self.dir,), name="freehand-title", daemon=True).start()
