@@ -54,6 +54,41 @@ def hover(page, selector):
     page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
 
 
+def turn_target(page, n):
+    """Resolve the same turn through a dot or the actual row of its folded group."""
+    start = page.eval("[...document.querySelectorAll('.timeline-mark')]"
+                      f".find(m => +m.dataset.end >= {n}).dataset.start")
+    marker = f'.timeline-mark[data-start="{start}"]'
+    if int(start) == n:
+        return marker
+    # A previous click can have closed this same bar's preview without leaving the bar.
+    hover(page, '#input')
+    hover(page, marker)
+    row = f'.timeline-row[aria-label^="Turn {n + 1}:"]'
+    page.wait_for(f"!document.querySelector('.timeline-preview').hidden && !!document.querySelector('{row}')")
+    return row
+
+
+def test_group_after_25_even_on_tall_screens_and_keep_recent_dots(page):
+    page.set_viewport(1280, 1200)
+    draw(page, history(25))
+    assert page.eval("document.querySelectorAll('.timeline-mark:not(.group)').length") == 25
+    page.eval("show({type:'user',queued:true,text:'follow-up'})")
+    next_paint(page)
+    assert page.eval("!document.querySelector('.timeline-mark.group')")
+    page.eval("show({type:'user',n:25,text:'Question 26'})")
+    page.wait_for("!!document.querySelector('.timeline-mark.group')")
+    dots = "[...document.querySelectorAll('.timeline-mark:not(.group)')].map(m => +m.dataset.start)"
+    assert page.eval(dots) == list(range(16, 26))
+    click(page, turn_target(page, 1))
+    page.wait_for("document.activeElement.dataset.n === '1' && document.activeElement.matches('.timeline-landing')")
+    draw(page, history(56))
+    page.wait_for("document.querySelector('.timeline-mark:last-child')?.dataset.end === '55'")
+    assert page.eval(dots) == list(range(46, 56))
+    draw(page, history(25))
+    page.wait_for("document.querySelectorAll('.timeline-mark:not(.group)').length === 25")
+
+
 def test_turn_previews_jump_follow_scroll_and_clear(page):
     draw(page, history(4))
     page.wait_for("document.querySelectorAll('.timeline-mark').length === 4")
@@ -86,7 +121,9 @@ def test_turn_previews_jump_follow_scroll_and_clear(page):
 
 def test_long_chat_groups_preview_list_keyboard_and_mobile(page):
     draw(page, history(143))
-    page.wait_for("document.querySelector('.timeline-mark[aria-current]')?.dataset.start === '142'")
+    # The initial composer layout can still move the centered rail under the pointer.
+    page.wait_for("!log.classList.contains('arriving') && "
+                  "document.querySelector('.timeline-mark[aria-current]')?.dataset.start === '142'")
     # A compact column: earlier turns fold into equal bars from the start, the latest keep their own dots.
     marks = page.eval("[...document.querySelectorAll('.timeline-mark')].map(m => "
                       "[m.classList.contains('group'), +m.dataset.start, +m.dataset.end])")
@@ -95,7 +132,7 @@ def test_long_chat_groups_preview_list_keyboard_and_mobile(page):
     assert size > 1 and all(m[2] - m[1] + 1 == size for m in bars)
     assert marks[:len(bars)] == bars and bars[0][1] == 0
     assert [m[1] for m in marks[len(bars):]] == list(range(len(bars) * size, 143))
-    assert len(marks) - len(bars) >= 2
+    assert len(marks) - len(bars) >= 10
     assert page.eval("document.querySelector('.timeline-marks').getBoundingClientRect().height <= log.clientHeight*.8")
     hover(page, '.timeline-mark[data-start="0"]')
     page.wait_for(f"document.querySelectorAll('.timeline-row').length === {size}")
@@ -104,6 +141,7 @@ def test_long_chat_groups_preview_list_keyboard_and_mobile(page):
     hover(page, '.timeline-list')
     page.eval("document.querySelector('.timeline-list').scrollTop = 90")
     assert page.eval("!document.querySelector('.timeline-preview').hidden")
+    assert page.eval("document.querySelector('.timeline-mark[aria-expanded=true]').dataset.start") == '0'
     page.eval(f"document.querySelectorAll('.timeline-row')[{size - 2}].click()")
     hover(page, '#input')
     # Reading inside a folded run lights its bar; the rail does not reshuffle under the reader.
@@ -245,7 +283,7 @@ def test_smooth_timeline_scroll_yields_to_wheel_new_target_and_latest(page, tmp_
     click(page, '.timeline-mark:first-child')
     page.wait_for("document.activeElement.dataset.n === '0' && log.scrollTop === 0 && !log.timelinePage.glide")
     assert page.eval("new Set(positions).size >= 3 && log.querySelectorAll('.you').length === 6")
-    click(page, '.timeline-mark[data-start="2"]')
+    click(page, turn_target(page, 2))
     page.wait_for('log.scrollTop > 100 && !!log.timelinePage.glide', timeout=2)
     assert page.eval("!log.querySelector('.timeline-landing')")
     wheel(page, -90)
@@ -255,7 +293,7 @@ def test_smooth_timeline_scroll_yields_to_wheel_new_target_and_latest(page, tmp_
     assert page.eval("log.querySelector('.you[data-n=\"2\"]').getBoundingClientRect().top "
                      "- log.getBoundingClientRect().top > 50")
     click(page, '.timeline-mark:first-child')
-    click(page, '.timeline-mark[data-start="1"]')
+    click(page, turn_target(page, 1))
     page.wait_for("document.activeElement.dataset.n === '1' && !log.timelinePage.glide")
     assert page.eval("[...log.querySelectorAll('.timeline-landing')].map(n => n.dataset.n)") == ['1']
     y = page.eval("document.activeElement.getBoundingClientRect().top - log.getBoundingClientRect().top")
@@ -270,16 +308,16 @@ def test_smooth_timeline_scroll_yields_to_wheel_new_target_and_latest(page, tmp_
 def test_timeline_all_turns_hover_jump_page_and_keep_stream(page, tmp_path):
     page.set_viewport(1280, 900)
     paged_chat(page, tmp_path, 50)
-    assert page.eval("document.querySelectorAll('.timeline-mark').length") == 50
+    assert page.eval("document.querySelectorAll('.timeline-mark.group').length") > 0
     assert page.eval("log.querySelectorAll('.you').length") == 3
     page.eval("window.tail = log.querySelector('.you'); show({type:'text', delta:'Live'}); window.streamNode=view.text;"
               "performance.clearResourceTimings(); true")
-    hover(page, '.timeline-mark[data-start="9"]')
-    page.wait_for("document.querySelector('.timeline-title').textContent.includes('问题 10')", timeout=4)
-    assert '10 of 50' in page.eval("document.querySelector('.timeline-meta').textContent")
+    target = turn_target(page, 9)
+    assert '问题 10' in page.eval(f"document.querySelector('{target}').textContent")
+    assert 'of 50' in page.eval("document.querySelector('.timeline-meta').textContent")
     assert page.eval("log.querySelectorAll('.you').length") == 3
-    page.eval("document.querySelector('.timeline-mark[data-start=\"9\"]').click()")
-    page.wait_for("document.querySelector('.timeline-mark[aria-current]')?.dataset.start === '9'", timeout=4)
+    click(page, target)
+    page.wait_for("document.activeElement.dataset.n === '9' && !!document.querySelector('.group[aria-current]')")
     page.eval("new Promise(done => setTimeout(() => done(true), 200))")
     assert page.eval("performance.getEntriesByType('resource').filter(r => r.name.includes('/history?')).length") == 1
     assert page.eval("log.querySelectorAll('.you').length") == 6
@@ -290,7 +328,7 @@ def test_timeline_all_turns_hover_jump_page_and_keep_stream(page, tmp_path):
     wheel(page, -2000)
     page.wait_for("log.querySelectorAll('.you').length === 12", timeout=4)
     assert page.eval("[...log.querySelectorAll('.you')].map(n=>+n.dataset.n)") == [*range(6, 15), 47, 48, 49]
-    page.eval("document.querySelector('.timeline-mark[data-start=\"22\"]').click()")
+    click(page, turn_target(page, 22))
     page.wait_for("log.querySelector('.you').dataset.n === '22'", timeout=4)
     page.eval("$('latest').click()")
     page.wait_for("log.querySelectorAll('.you').length === 3 && view.stuck", timeout=4)
@@ -552,7 +590,7 @@ def test_new_scroll_wins_over_pending_jump_and_image_restore(page, tmp_path):
     page.eval('window.readAt = log.scrollTop; resumeJump()')
     next_paint(page)
     assert page.eval("log.scrollTop === readAt && log.querySelector('.you').dataset.n === '27'")
-    click(page, '.timeline-mark[data-start="7"]')
+    click(page, turn_target(page, 7))
     page.wait_for("document.activeElement.dataset.n === '7'")
     next_paint(page)
     y = page.eval("document.activeElement.getBoundingClientRect().top - log.getBoundingClientRect().top")
@@ -573,7 +611,7 @@ def test_timeline_glides_to_first_and_local_turns_without_paging(page, tmp_path)
               "performance.clearResourceTimings()")
     for target in (0, 2, 0):
         page.eval('steps.length = 0')
-        click(page, f'.timeline-mark[data-start="{target}"]')
+        click(page, turn_target(page, target))
         page.wait_for(f"document.activeElement.dataset.n === '{target}'")
         if target:
             page.wait_for('Math.abs(document.activeElement.getBoundingClientRect().top - '

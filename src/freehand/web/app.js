@@ -6851,7 +6851,8 @@ log.addEventListener("wheel", (event) => {
     view.stuck = false;
     panelReading = null;
     syncLatest();
-  } else if (event.deltaY > 0 && !nearBottom() && fromBottom() < 2 && log.scrollTop === lastScrollTop) {
+  } else if (event.deltaY > 0 && !nearBottom() && fromBottom() < 2 && Math.abs(log.scrollTop - lastScrollTop) < 2) {
+    // A clamped timeline jump can settle one CSS pixel above the requested bottom on the compositor.
     toBottom();
   }
   if (event.deltaY < 0 ? log.scrollTop <= 1 : fromBottom() <= 1) log.timelinePage?.scroll?.(event.deltaY);

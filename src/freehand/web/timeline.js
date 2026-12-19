@@ -17,7 +17,7 @@ function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn
   log.after(rail, preview);
   let turns = [], active = -1, shape = "", anchor = null, frame = 0, closeTimer = 0, dirty = true;
   let mounted = [], generation = null, previewTimer, navigation = 0;
-  const DOT = 10, BAR = 16;
+  const DOT = 10, BAR = 16, GROUP_AFTER = 25, RECENT = 10;
   const date = (turn, options) => turn.at ? new Date(turn.at).toLocaleString(undefined, options) : "";
   const time = (turn) => date(turn, { hour: "numeric", minute: "2-digit" });
   const engaged = () => rail.matches(":hover") || preview.matches(":hover")
@@ -135,14 +135,17 @@ function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn
     button.addEventListener("click", () => jump(start));
     return button;
   }
-  // When every turn cannot have a dot, the earliest fold into bars of equal size, counted from the first turn so
-  // that a new turn rarely moves them. The latest turns keep their own dots: they are where a reader goes most.
+  // Group long chats even on tall screens. Count from the first turn to keep earlier bars stable.
+  // On short screens leave room for at least one bar before reserving the most recent dots.
   function layout(count, room) {
-    if (count * 8 <= room) return { size: 1, bars: 0, pitch: Math.min(DOT, Math.floor(room / count)) };
+    if (count <= GROUP_AFTER && count * 8 <= room) {
+      return { size: 1, bars: 0, pitch: Math.min(DOT, Math.floor(room / count)) };
+    }
     room = Math.max(BAR + 2 * DOT, room);
+    const recent = Math.min(RECENT, Math.floor((room - BAR) / DOT));
     // Bound the work by the viewport, not by the length of a many-thousand-turn journal.
-    for (let bars = Math.floor((room - 2 * DOT) / BAR); bars > 0; bars--) {
-      const size = Math.floor((count - 2) / bars);
+    for (let bars = Math.floor((room - recent * DOT) / BAR); bars > 0; bars--) {
+      const size = Math.floor((count - recent) / bars);
       if (size >= 2 && (count - bars * size) * DOT + bars * BAR <= room) return { size, bars };
     }
     return { size: 1, bars: 0 };
