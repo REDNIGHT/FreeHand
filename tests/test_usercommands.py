@@ -21,7 +21,7 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
         "---\nname: deploy\ndescription: ship it\n---\nsteps")
 
     names = {c["name"]: c for c in usercommands.available(project, project=True, taken=["/review"])}
-    assert set(names) == {"init", "fix-issue", "deploy", "worktree-task"}  # /review and bad names stay out
+    assert set(names) == {"init", "fix-issue", "deploy", "plan", "worktree-task"}  # /review and bad names stay out
     assert names["fix-issue"]["description"] == "The project's own"          # the project's replaces the person's
     expected = "# The project's own\nFix it the project's way.\n\n42"
     assert usercommands.expand(project, "/fix-issue 42", project=True) == expected
@@ -31,6 +31,19 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
     assert usercommands.expand(project, "/init", project=False).startswith("Look through this repository")
     assert "Do not change any file." in usercommands.expand(project, "/review", project=False)
     assert usercommands.expand(project, "/nothing here", project=False) is None
+
+
+def test_builtin_plan_is_an_explicit_message_with_optional_requirements(tmp_path, isolated_home):
+    plan, = [c for c in usercommands.available(tmp_path, project=False) if c["name"] == "plan"]
+    assert plan["kind"] == "builtin" and "规划" in plan["description"]
+    body = usercommands.expand(tmp_path, "/plan", project=False)
+    assert "/plan" in body and "只读" in body and "/worktree-task" in body
+    assert "description:" not in body and "$ARGUMENTS" not in body
+    requirements = "为导出增加 CSV 格式，限时 30 分钟。\n保留现有格式。"
+    assert usercommands.expand(tmp_path, f"/plan {requirements}") == f"{body}\n\n{requirements}"
+    assert not session.skills(tmp_path)
+    block = session.context_block(tmp_path)
+    assert "<skills>" not in block and plan["description"] not in block and body not in block
 
 
 def test_personal_handoff_command_is_explicit_and_does_not_advertise_a_skill(tmp_path, isolated_home):
@@ -53,7 +66,7 @@ def test_personal_handoff_command_is_explicit_and_does_not_advertise_a_skill(tmp
     assert name not in block and "Send the agreed plan" not in block
 
 
-def test_markdown_defaults_use_the_existing_precedence_and_arguments(tmp_path, isolated_home, monkeypatch):
+def test_markdown_defaults_expand_arguments(tmp_path, isolated_home, monkeypatch):
     packaged = tmp_path / "defaults"
     packaged.mkdir()
     monkeypatch.setattr(usercommands, "BUILTIN_DIR", packaged)
@@ -61,19 +74,22 @@ def test_markdown_defaults_use_the_existing_precedence_and_arguments(tmp_path, i
     (packaged / "skip.py").write_text("ignored")
     assert [c["description"] for c in usercommands.available(tmp_path)] == ["bundled"]
     assert usercommands.expand(tmp_path, "/extra test") == "One test two"
-    skill = isolated_home / "skills" / "extra"
+
+
+def test_plan_uses_the_existing_command_precedence(tmp_path, isolated_home):
+    skill = isolated_home / "skills" / "plan"
     skill.mkdir(parents=True)
-    (skill / "SKILL.md").write_text("---\nname: extra\n---\nskill")
-    assert "SKILL.md first" in usercommands.expand(tmp_path, "/extra")
+    (skill / "SKILL.md").write_text("---\nname: plan\n---\nskill")
+    assert "SKILL.md first" in usercommands.expand(tmp_path, "/plan")
     mine = isolated_home / "commands"
     mine.mkdir()
-    (mine / "extra.md").write_text("My $FREEHAND_CLI")
+    (mine / "plan.md").write_text("My $FREEHAND_CLI")
     project = tmp_path / ".freehand" / "commands"
     project.mkdir(parents=True)
-    (project / "extra.md").write_text("Project")
-    assert usercommands.expand(tmp_path, "/extra", project=False) == "My $FREEHAND_CLI"
-    assert usercommands.expand(tmp_path, "/extra", project=True) == "Project"
-    assert usercommands.expand(tmp_path, "/extra", taken=["/extra"]) is None
+    (project / "plan.md").write_text("Project")
+    assert usercommands.expand(tmp_path, "/plan", project=False) == "My $FREEHAND_CLI"
+    assert usercommands.expand(tmp_path, "/plan", project=True) == "Project"
+    assert usercommands.expand(tmp_path, "/plan", taken=["/plan"]) is None
 
 
 def test_run_headless_uses_session_workdir_for_hooks_renderer_and_commands(tmp_path, isolated_home, monkeypatch):

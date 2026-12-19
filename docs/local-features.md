@@ -29,7 +29,7 @@
 | F015 | 侧栏 Freehand 右侧：新建会话、搜索、活动；项目标题行：对话列表、对话树、＋ | `feature/sidebar-icon-row`、`project-view-switch` | 应用层 | 部分：纵向导航 |
 | F016 | 已移除：内置技能与工作树任务 | `refactor/command-handoff` | 应用层 | 交接改用 F018 命令 |
 | F017 | 对话树删除时可选清理独立工作树，列出占用对话 | `feature/tree-delete-worktree` | 应用层 | 无等价实现 |
-| F018 | Markdown 内置命令与工作树交接 | `feature/builtin-commands` | 应用层 | 部分：内置提示词和个人命令 |
+| F018 | Markdown 内置命令、任务规划与工作树交接 | `feature/builtin-commands`、`plan-cmd` | 应用层 | 部分：内置提示词和个人命令 |
 | F019 | Git/Hg 工作树、分支与可见分页按需刷新 | `refactor/checkout-management` | 应用层 | 部分：回合后摘要 |
 | F020 | Git/Hg 本对话三级界面锁、占用跳转、漂移复核与新对话默认级别 | `checkout-lock`、`checkout-bar` | 适配 | 无等价实现 |
 | F021 | 发送按钮提示显示发送、排队、换行和引导快捷键 | `local-dev` | 应用层 | 部分：输入框下方常驻提示 |
@@ -65,7 +65,7 @@
 | F015 | `web/index.html`、`web/app.*`、`web/conversation-tree.*`、`web/workbench.js` | 视图偏好；窄栏无项目时仍可切换、添加项目；搜索、活动计数与按键提示 |
 | F016 | 内置 Skill 已移除 | F018 复用投递记录，不恢复自动合并和技能开关 |
 | F017 | `tree_delete.py`、`git_worktrees.py`、`checkout_guard.py` | 家目录 `git-worktrees/`、`hg-shares/`；复核身份与占用 |
-| F018 | `commands/`、`usercommands.py`、`cli.py` | 家目录 `worktree-tasks/`；命令覆盖、登记、同项目父子关系与投递去重 |
+| F018 | `commands/`、`usercommands.py`、`cli.py` | 家目录 `worktree-tasks/`；命令展开与覆盖、登记、同项目父子关系与投递去重 |
 | F019 | `workbench.py`、`web/panels.js`、`web/workbench.js` | 不落盘；验证只建不切换、空闲回合与切页 |
 | F020 | `checkout_lock.py`、`web/checkout-lock.*` | 会话目录 `checkout-lock.json`；身份与版本复核 |
 | F021 | `web/app.js`、`web/app.css` | 无新增数据；快捷键随发送状态变化，保留停止和其他窗口运行提示 |
@@ -93,8 +93,10 @@ F011 macOS 的 PATH 指向 `/usr/bin/git` 且该版本拒绝 `worktree list --po
 F013 每个对话最多绑定一个计划，复用该对话的模型和工作目录，不自动创建新对话或新工作树。
 脚本位置、权限和唤醒条件见 [定时任务说明](scheduler.zh-CN.md)。
 
-F016 已移除。F018 将 `/init`、`/review`、`/worktree-task` 作为内置消息命令，不自动列入新对话的技能列表。
+F016 已移除。F018 将 `/init`、`/review`、`/plan`、`/worktree-task` 作为内置消息命令，不自动列入新对话的技能列表。
 受信任的项目命令、个人命令、同名技能均可覆盖默认命令。个人版 `commands/worktree-task.md` 移出后才使用内置版。
+`/plan` 按前文或附加需求讨论方案，再次调用只汇总、不授权执行。明确要求动手后在当前对话组织执行，或用 `/worktree-task` 交接。
+规划、只读调查、时间预算与退出条件都依赖对话中的提示词，不新增持久状态、强制只读、精确定时或自动调度。
 交接只创建独立副本和新对话，原样投递一条开发消息。需当前实例的后台服务；不自动合并、推送或清理。
 
 F017 仅在对话树删除确认框提供，默认不清理。完整检查其他会话（含归档、未发消息、子目录），可从名单跳转。
@@ -140,7 +142,8 @@ F024 输入框默认一行，换行、折行和改变可用宽度时重新计算
 | F015 | `test_web_layout.py`、`test_web_conversation_tree.py`、`test_web_no_project.py`、`test_web_e2e_more.py` |
 | F016 | `test_usercommands.py`、`test_setup.py`、`test_web_workbench.py` |
 | F017 | `test_tree_delete.py`、`test_web_tree_delete.py`、`test_gitflow.py`、`test_hgshares.py` |
-| F018 | `test_usercommands.py`、`test_worktree_task.py`、`test_packaging.py`、`test_web_e2e_more.py` |
+| F018 | `test_usercommands.py`、`test_tui_fixes.py`、`test_web_server_extras.py`、`test_web_e2e_more.py` |
+| F018 交接 | `test_worktree_task.py`、`test_packaging.py` |
 | F019 | `test_checkout_views.py`、`test_web_checkout_refresh.py`、`test_web_vcs_review.py`、F011 和 F022 回归 |
 | F020 | `test_checkout_lock.py`、`test_web_checkout_lock.py`、F009–F011 与 F017 回归 |
 | F021 | `test_web_composer.py`、`test_web_e2e_more.py` |

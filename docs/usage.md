@@ -93,6 +93,7 @@ sharing.
 | `/theme auto` | follow terminal appearance where supported; run again to recheck the background |
 | `/resume` keys | Ctrl-A every folder's sessions, Ctrl-R rename, Ctrl-D delete (to `~/.freehand/trash`) |
 | `/init`, `/review` | ask the model to write an AGENTS.md for this repository, or to review the uncommitted changes |
+| `/plan [goal]` | plan a task together; send `/plan` again to summarize without starting work |
 | `/worktree-task` | hand off an agreed plan to a separate Git worktree or Mercurial Share (desktop service required) |
 | `/context` | open the model's editable transcript in `$EDITOR` |
 | `/skills` | the skills this folder's sessions are told about |
@@ -158,6 +159,27 @@ is a command named after it, in the terminal and the browser: `/fix-issue 42` se
 with `42` put in at `$ARGUMENTS` (or after the text). A `description:` between `---` lines at the top is shown in
 the `/` menu. Interactive actions such as `/model` keep their names. For message commands, trusted project files
 win over personal files, which win over skills, which win over the packaged defaults in `src/freehand/commands/`.
+
+### Plan a task
+
+Send `/plan` to plan what you've been discussing, or add a goal, e.g. `/plan Add CSV export. Budget: 30 minutes.`
+Refine the plan in ordinary messages. The prompt asks the model to investigate as needed without editing files or
+assigning work, suggest defaults and ask only for decisions it needs from you. The plan covers scope, acceptance
+checks, steps and whether to involve other conversations. If you don't set a time budget, the model suggests one
+separately from its estimate of how long the work will take.
+
+- Send `/plan` again to summarize the latest agreement and end planning **without** authorizing work.
+- Say “go ahead” to have the model coordinate execution here, or send `/worktree-task` to hand off the agreed plan.
+- Questions and hypotheticals don't authorize work. Cancel to end planning without proceeding.
+
+By default the model should stop and report when the goal is met and checks pass, the budget runs out (list unfinished
+work and wait for an extension), or you need to decide something (offer options and a recommendation). You can add
+stop conditions. The budget starts at execution, excludes planning and time waiting for decisions, and counts parallel
+work only once.
+
+After preserving results, the model may keep, archive or move to trash only conversations it created for this task,
+without deleting code or worktrees. These instructions rely on conversation context. `/plan` is an explicit message
+template, not a skill or persistent mode. It doesn't enforce read-only access, keep precise time or schedule work.
 
 ### Hand off a task
 
@@ -327,7 +349,7 @@ not start (no credentials, no task) and 130 when interrupted.
 - Nobody is asked whether to trust the folder, so a folder you have not trusted runs without its `AGENTS.md` and
   project skills, and stderr says so when it has them.
 - A task or message that is a slash command of the kind that is a message (your own, a trusted project's, a
-  skill, `/init`, `/review`, `/worktree-task`) expands just as in the terminal. Interactive commands
+  skill, `/init`, `/review`, `/plan`, `/worktree-task`) expands just as in the terminal. Interactive commands
   (`/model`, `/undo`, ...) are interactive only.
 
 With `--json`, stdout carries one JSON object per line instead:

@@ -159,7 +159,7 @@ def test_slash_commands_that_are_messages_are_listed_and_sent_as_their_text(tmp_
         (mine / "model.md").write_text("not this one\n")                # the page's own /model stays the page's
         status, listed = client.request("/api/commands")
         names = {c["name"]: c for c in listed["commands"]}
-        assert status == 200 and {"hello", "init", "review"} <= set(names) and "model" not in names
+        assert status == 200 and {"hello", "init", "plan", "review"} <= set(names) and "model" not in names
         assert names["worktree-task"]["kind"] == "builtin" and "path" not in names["worktree-task"]
         assert names["hello"]["description"] == "say hello" and "path" not in names["hello"]
         sid, seen = client.request("/api/sessions", {})[1]["id"], []
