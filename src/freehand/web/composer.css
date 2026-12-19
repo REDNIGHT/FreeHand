@@ -4,7 +4,7 @@
 #composer { flex: 1; min-width: 0; }
 
 #composer-tools { display: flex; align-items: center; gap: 8px; container-type: inline-size;
-  padding-inline-end: calc(var(--composer-button) + var(--composer-gap)); }
+  padding-inline: calc(var(--composer-button) + var(--composer-gap)); }
 #composer-tools > * { margin-top: 4px; }
 #model { margin-inline-start: auto; min-width: 0; max-width: min(100%, 360px); height: 30px;
   gap: 5px; padding: 4px 0 4px 7px; border: 0; background: none; color: var(--ink); }
@@ -18,4 +18,7 @@
 @container (max-width: 440px) {
   #checkout-bar:has(> button:not([hidden])) + #model .source { display: none; }
   #model { gap: 3px; padding-inline: 0; }
+}
+@container (max-width: 180px) {
+  #model .effort { flex: none; max-width: calc(100% - 32px); overflow: hidden; text-overflow: ellipsis; }
 }
