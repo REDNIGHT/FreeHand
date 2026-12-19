@@ -21,7 +21,8 @@ def check_row(page, lines):
         gaps: [box.left - plus.right, send.left - box.right],
         bottom: [box.bottom - plus.bottom, box.bottom - send.bottom],
         fits: plus.left >= 0 && send.right <= innerWidth && box.bottom <= innerHeight,
-        modelBelow: r('model').top >= box.bottom && r('model').bottom <= innerHeight};
+        modelBelow: r('model').top >= box.bottom && r('model').right === box.right
+          && r('model').bottom <= innerHeight};
     })()""")
     assert layout['border'] and layout['inside'] and layout['fits'] and layout['modelBelow'], layout
     left, right = layout['gaps']
@@ -74,17 +75,25 @@ def test_compact_row_grows_scrolls_and_submits_from_outside_the_border(client, c
     assert check_row(page, 1) == single
     assert controller.agent.meta['model_calls'] == 0 and not page.exceptions
 
-    # Stress all labels together; the effort and menu arrows should still fit even on a second toolbar line.
+    # Stress all labels together; the effort and menu arrows must fit on the same toolbar line.
     assert page.eval("""(() => {
       const tools = $('composer-tools');
       tools.querySelectorAll('.checkout-label, .name, .source').forEach(n => n.append('很长的名称'.repeat(20)));
       const [lock, tree, branch, model] = [...tools.querySelectorAll('button')].map(n => n.getBoundingClientRect());
       return lock.left === tools.getBoundingClientRect().left && lock.right < tree.left && tree.right < branch.left
-        && (branch.right < model.left || branch.bottom <= model.top) && model.bottom <= innerHeight
+        && branch.right < model.left && lock.top === model.top && model.bottom <= innerHeight
+        && model.right === $('composer').getBoundingClientRect().right
         && [...tools.querySelectorAll('button, .effort')].every(n => n.clientWidth && n.scrollWidth <= n.clientWidth)
         && [...tools.querySelectorAll('button > .i')].every(n => n.getBoundingClientRect().right <= innerWidth)
         && tools.scrollWidth <= tools.clientWidth && document.documentElement.scrollWidth <= innerWidth;
     })()""")
+    # A single very long label must not push the other button's arrow past its hit area.
+    page.eval("document.querySelector('.branch .checkout-label').textContent = 'a'")
+    assert page.eval("[...$('checkout-bar').querySelectorAll('.chip')].every(n => n.scrollWidth <= n.clientWidth)")
+    page.eval("$('model').hidden = true")
+    assert page.eval("$('composer-tools').scrollWidth <= $('composer-tools').clientWidth "
+                     "&& document.querySelector('.chip.branch').getBoundingClientRect().right <= "
+                     "$('composer').getBoundingClientRect().right")
 
 
 def test_no_repo_keeps_model_menu_and_reflows_wrapped_text(client, chrome_page, monkeypatch):
