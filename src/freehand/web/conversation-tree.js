@@ -135,7 +135,17 @@ function initConversationTree() {
     row.querySelector(".dot, .draft")?.remove();
     row.dataset.sid = id;
     row.classList.add("tree-row");
-    if (count) bindFolding(row, id);
+    if (count) {
+      bindFolding(row, id);
+      const label = closed ? "Expand child conversations" : "Collapse child conversations";
+      const fold = button("chev", label, "tree-fold", () => {
+        // Restore the row rather than its menu button when the sidebar redraws.
+        row.focus({preventScroll: true});
+        toggle(id);
+      });
+      fold.setAttribute("aria-expanded", String(!closed));
+      row.prepend(fold);
+    }
     if (!project.missing) {
       row.querySelector(".x").before(button("plus", "New child conversation", "tree-new", () => newChild(node)));
     }
