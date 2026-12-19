@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from freehand import attachments, checkout_lock, conversation_tree, export, hooks, inputs, session, ui
+from freehand.commands import trim
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
 from freehand.extensions import reopen_checkout, rewind
@@ -140,6 +141,7 @@ class Controller:
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
         self.listeners: list[Callable[[dict[str, Any]], Any]] = []
         self.lock = threading.RLock()
+        self.trim_dialog = trim.Dialogue()
         # A restore may wait on a snapshot whose completion needs self.lock.
         self.folder_lock = threading.Lock()
         self.busy = False

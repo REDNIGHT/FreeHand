@@ -39,6 +39,7 @@ from freehand import (__version__, attachments, connections, export, mcp, modeli
                       vcs, workbench)
 from freehand import checkout_lock, conversation_tree, tree_delete
 from freehand.control import IMAGES_MAX, ControlError, Controller
+from freehand.commands import trim
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
                                          turn_previews)
 from freehand.extensions.reopen_checkout import refresh_checkout
@@ -78,7 +79,7 @@ MAX_LISTED = 60                                   # projects in the sidebar, and
 PICTURE = re.compile(r"\d{4}\.(png|jpg|gif|webp)")    # an image kept with a session (export.store_image)
 # the page's own slash commands: a command file or skill of the same name does not take their place
 PAGE_COMMANDS = ("new", "model", "effort", "diff", "undo", "rewind", "context", "rename", "export", "copy", "mcp",
-                 "skills", "login", "settings", "help", "pin", "archive")
+                 "skills", "login", "settings", "help", "pin", "archive", "trim")
 SETTINGS = {"show_thinking": (None, "titles", "full", "off"), "web_theme": (None, "system", "light", "dark"),
             "notify": (None, "bell", "system", "off"), "progress_updates": (None, False, True),
             "next_question": (None, False, True)}
@@ -1281,6 +1282,11 @@ class Handler(BaseHTTPRequestHandler):
             if parts[3] == "tree-delete-preview":
                 return tree_delete.preview(hub, parts[2])
             c, action = hub.controller(parts[2]), parts[3]
+            if action == "trim":
+                if (self.headers.get("Origin") not in self.own_origin()
+                        or self.headers.get("Sec-Fetch-Site") != "same-origin"):
+                    raise ApiError(403, "Use /trim in the Freehand UI.")
+                return trim.web(c, data)
             if action == "tree-delete":
                 tree_delete.remove(hub, c, data.get("confirmation"))
                 return {"ok": True}

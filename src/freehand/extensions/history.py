@@ -119,6 +119,9 @@ class HistoryIndex:
             except ValueError:
                 continue
             kind = event.get("kind")
+            if kind == "history_trim":
+                self.image_count += event["skipped"]
+                continue
             if kind == "rewind":
                 n = max(0, int(event.get("users") or 0))
                 if n < len(self.turns):

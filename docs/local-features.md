@@ -37,6 +37,7 @@
 | F023 | 对话与输入区共用可调最大宽度，默认 1080 px | `feature/history-autoload` | 应用层 | 无等价设置 |
 | F024 | 紧凑输入区：框外附件与发送，模型及推理强度移到下方 | `compact-composer` | 应用层 | 部分：框内按钮栏 |
 | F025 | 已发送的用户正文卡片（左右亮边）、时间轴落点高亮 | `feature/user-message-emphasis` | 应用层 | 部分：消息底色、跳转前淡入 |
+| F026 | `/trim` AI 分析历史、对话二次确认、整轮清理与失败回滚 | `feature/trim-history` | 适配 | 无 |
 
 ## 实现、数据与升级检查
 
@@ -72,6 +73,7 @@
 | F023 | `web/app.*`、`web/workbench.js` | `freehand.appearance`；检查预设、自适应、自定义、窄屏及阅读位置 |
 | F024 | `web/index.html`、`web/composer.css`、`web/app.*` | 无新增数据；检查自动增高、附件、发送与无仓库模型菜单 |
 | F025 | `web/user-message.css`、`web/timeline.js`、`web/app.js` | 仅页面状态；明暗主题、附件操作、抵达后高亮及中断清理 |
+| F026 | `commands/trim*.py`、`extensions/trim_model.py`、`web/trim.*` | 日志、回退记录、图片及工具输出；保持上下文及跨会话引用 |
 
 F007 超过 25 轮或高度不足时合并早期提问为竖条；空间允许时最近 10 轮保留独立圆点，排队消息不计入轮数。
 
@@ -114,6 +116,9 @@ F024 输入框默认一行，换行、折行和改变可用宽度时重新计算
 附件和发送按钮在边框两侧；下方锁按钮、模型按钮分别与输入框左右边框对齐。模型与 F022 各自控制显隐，不依赖仓库状态。
 窄屏工具栏保持单行，优先压缩右侧模型信息，再省略过长的工作树和分支名称，极窄时只显示两者的图标。
 
+F026 是保留名的交互命令，不是消息模板。参数是保留意图，不是执行授权。方案仅在当前实例内存中存在；
+收到「确认裁剪」后重新核对文件和引用，变化即作废。`history_trim` 记录保留的前置图片数，完整和分页重放必须一致。
+
 ## 回归测试索引
 
 测试路径相对 `tests/`。在项目根运行 `uv run pytest -q tests/文件名`，涉及浏览器时追加 `--require-browser`。
@@ -143,5 +148,6 @@ F024 输入框默认一行，换行、折行和改变可用宽度时重新计算
 | F023 | `test_web_conversation_width.py`、`test_web_reading_position.py`、`test_web_layout.py` |
 | F024 | `test_web_compact_composer.py`、`test_web_attachments.py`、`test_web_suggestions.py`、F021 和 F022 回归 |
 | F025 | `test_web_user_message.py`、`test_web_timeline.py`、`test_web_sent_files.py`、`test_web_layout.py` |
+| F026 | `test_trim.py`、`test_history_pages.py`、`test_rewind_preview.py`、`test_terminal.py` 的命令帮助 |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。

@@ -42,6 +42,7 @@ from rich.text import Text
 
 from freehand import (__version__, attachments, brand, cli, connections, conversation_tree, export, hooks, inputs,
                       meter, session, style, tui, usercommands)
+from freehand.commands import trim
 from freehand.extensions import rewind
 from freehand.extensions.context import interactive_context
 from freehand.runtime import auth, providers
@@ -54,6 +55,7 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")      # offered for a model w
 COMMAND_GROUPS = [
     ("Conversation", {
         "/diff": "file changes since your last message (/diff all: since the first; /diff PATH: one file)",
+        "/trim": "review older display history with AI and trim only after chat confirmation",
         "/undo": "put the files back as they were before your last message",
         "/copy": "copy the model's last reply (/copy 2: the one before it; /copy code: a code block in it)",
         "/fork": "copy this conversation into a new session and go on there (also /branch)",
@@ -1333,6 +1335,7 @@ class Interactive:
 
     def open(self, session_dir: Path) -> None:
         self.dir = session_dir
+        self.trim_dialog = trim.Dialogue()
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
         self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
@@ -1783,6 +1786,9 @@ class Interactive:
             self.shell(stripped)
             return None
         cmd = stripped.split()[0] if stripped and not literal else ""
+        if not literal and (cmd == "/trim" or stripped in (trim.CONFIRM, trim.CANCEL)):
+            trim.terminal(self, stripped)
+            return None
         if cmd in ALIASES:
             stripped = ALIASES[cmd] + stripped[len(cmd):]
             cmd = ALIASES[cmd]

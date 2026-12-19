@@ -97,6 +97,7 @@ sharing.
 | `/context` | open the model's editable transcript in `$EDITOR` |
 | `/skills` | the skills this folder's sessions are told about |
 | `/diff` | what the files changed since your last message (`/diff all`: the whole session; `/diff PATH` for one) |
+| `/trim` | review older display history with AI, then confirm or cancel in chat (interactive only) |
 | `/undo` | restore the files to before one of your messages, one turn at a time |
 | `/copy` | copy the model's last reply as Markdown; `/copy N` the Nth from the end, `/copy code` a code block |
 | `/fork` (or `/branch`) | go on in a copy of this session; it stays as it was (`--resume ID --fork` from the shell) |
@@ -158,6 +159,16 @@ is a command named after it, in the terminal and the browser: `/fix-issue 42` se
 with `42` put in at `$ARGUMENTS` (or after the text). A `description:` between `---` lines at the top is shown in
 the `/` menu. Interactive actions such as `/model` keep their names. For message commands, trusted project files
 win over personal files, which win over skills, which win over the packaged defaults in `src/freehand/commands/`.
+
+### Trim older display history
+
+Use `/trim` to ask the session model to review older **display history**. `/trim 50` keeps at least 50 recent
+turns, `/trim 7d` protects the last seven days, and free text describes other preferences. An independent,
+potentially billable request uses sampled question and reply excerpts, age and storage statistics, not images or
+tool output. The model can recommend removing fewer turns or refuse. The preview shows the exact counts and size.
+Reply `确认裁剪` to permanently remove the proposed prefix or `取消裁剪` to cancel. Submit a new `/trim` to revise it.
+Only unused session image copies and command output files are eligible. The model transcript, snapshots, compaction
+archives and original project files stay intact. This is not a context reset or a way to erase every copy.
 
 ### Hand off a task
 
