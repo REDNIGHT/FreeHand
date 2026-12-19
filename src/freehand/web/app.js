@@ -4271,10 +4271,22 @@ function setInput(text, caret = text.length) {
   input.setSelectionRange(caret, caret);
 }
 
-function grow() {
+function fitInput() {
   input.style.height = "auto";
-  input.style.height = `${Math.min(input.scrollHeight, innerHeight * 0.4)}px`;
+  input.style.height = `${input.scrollHeight}px`;   // max-height in CSS tracks the viewport even after a resize
+}
+
+// Opening a side panel can rewrap a draft without an input event. Resizing alone mustn't save the draft.
+let inputWidth;
+new ResizeObserver(([entry]) => {
+  if (entry.contentRect.width === inputWidth) return;
+  inputWidth = entry.contentRect.width;
+  requestAnimationFrame(fitInput);   // the new height can resize the observed form
+}).observe($("composer"));
+
+function grow() {
   $("composer").classList.toggle("shell", input.value.startsWith("!"));
+  fitInput();
   drawSendButton();
   keepDraft();
 }

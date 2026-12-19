@@ -559,7 +559,7 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 #notice { margin-bottom: 8px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--amber) 50%, var(--hair));
           color: var(--amber); background: var(--raised); border-radius: 10px; white-space: pre-wrap;
           font-size: 13px; }
-#composer { position: relative; background: var(--raised); border-radius: 16px; padding: 14px 10px 8px 16px;
+#composer { position: relative; background: var(--raised); border-radius: 14px; padding: 4px 12px;
   box-shadow: 0 3px 14px rgba(0, 0, 0, .035); border: 1px solid var(--hair); container-type: inline-size;
   transition: border-color .15s; }
 #composer:focus-within { border-color: var(--faint); }
@@ -579,7 +579,7 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 @keyframes drop-turn { to { --drop-turn: 360deg; } }
 @keyframes drop-in { from { opacity: 0; } }
 #composer.shell #input { font-family: var(--mono); font-size: 13px; }
-#input { display: block; width: 100%; resize: none; max-height: 40vh; background: none; border: 0; padding: 4px 0 14px;
+#input { display: block; width: 100%; resize: none; max-height: 40vh; background: none; border: 0; padding: 4px 0;
          font-size: 14.5px; line-height: 1.55; }
 #input-wrap { position: relative; min-width: 0; }
 #next-question { position: absolute; top: 4px; left: 0; width: 100%; display: flex; align-items: baseline; gap: 12px;
@@ -592,25 +592,11 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 :root[data-font="serif"] #next-question { font-family: Georgia, "Songti SC", serif; }
 @media (pointer: coarse) { #next-question kbd { display: none; } }
 #input:focus { outline: none; }
-#input::placeholder { color: var(--faint); }
-#composer .bar { display: flex; align-items: flex-end; gap: 6px; margin-left: -8px; min-width: 0; }
-#composer .bar > .icon, #composer .bar > .chip { margin-bottom: 1px; }
-#composer .bar .chip { min-width: 0; overflow: hidden; text-overflow: ellipsis; display: block;
-                       border-color: transparent; background: none; color: var(--muted); }
-#composer .bar .chip:hover { background: var(--hover); color: var(--ink); }
-#composer .bar #model { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); max-width: 78%; }
-#composer .bar #model :is(.name, .source) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#composer .bar #model .source { color: var(--muted); font-size: 11.5px; }
-#composer .bar #model .source::before, #composer .bar #model .source + .effort::before { content: "· "; }
+#input::placeholder { color: var(--faint); white-space: nowrap; text-overflow: ellipsis; }
 .model-logo { display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; flex: none;
               background: var(--logo) center / contain no-repeat; }
 .model-logo.mono { background: currentColor; -webkit-mask: var(--logo) center / contain no-repeat;
                    mask: var(--logo) center / contain no-repeat; }
-@media (max-width: 480px) {
-  #composer .bar #model { gap: 4px; padding-inline: 3px; }
-}
-#composer .bar #model .effort { color: var(--muted); white-space: nowrap; }
-#composer .bar #model .i { width: 14px; height: 14px; color: var(--faint); }
 #thumbs { display: flex; gap: 8px; flex-wrap: wrap; padding: 2px 0 8px; }
 #thumbs .image-thumb { position: relative; flex: none; width: 76px; height: 76px; margin: 0; }
 #thumbs .image-preview { display: block; width: 100%; height: 100%; padding: 4px; border: 1px solid var(--hair);

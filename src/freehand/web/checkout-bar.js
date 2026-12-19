@@ -7,7 +7,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, openPane
   treeChip.setAttribute("aria-haspopup", "menu");
   branchChip.setAttribute("aria-haspopup", "dialog");
   checkoutBar.append(treeChip, branchChip);
-  $("composer").after(checkoutBar);
+  $("composer-tools").prepend(checkoutBar);
   function chip(b, glyph, label, title) {
     const mark = el("span", "checkout-icon");
     mark.append(icon(glyph));

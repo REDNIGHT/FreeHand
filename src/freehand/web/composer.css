@@ -1,0 +1,15 @@
+#composer-row { display: flex; align-items: flex-end; gap: 6px; }
+#composer-row > button { width: 30px; height: 30px; margin-bottom: 5px; }
+#composer { flex: 1; min-width: 0; }
+
+/* Let the two pickers wrap as groups rather than squeezing out their icons or the reasoning effort. */
+#composer-tools { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; }
+#composer-tools > * { margin-top: 4px; }
+#model { margin-inline-start: auto; min-width: 0; max-width: min(100%, 360px); height: 30px;
+  gap: 5px; padding: 4px 7px; border: 0; background: none; color: var(--ink); }
+#model:hover, #model[aria-expanded=true] { background: var(--hover); }
+#model :is(.name, .source) { overflow: hidden; text-overflow: ellipsis; }
+#model .source { color: var(--muted); font-size: 11.5px; max-width: 110px; }
+#model .source::before, #model .source + .effort::before { content: "· "; }
+#model .effort { color: var(--muted); }
+#model .i { width: 14px; height: 14px; color: var(--faint); }

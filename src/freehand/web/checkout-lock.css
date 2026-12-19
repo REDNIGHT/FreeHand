@@ -1,4 +1,4 @@
-#checkout-bar #checkout-lock { flex: none; width: 30px; height: 30px; padding: 5px; margin-inline-start: auto;
+#checkout-bar #checkout-lock { flex: none; width: 30px; height: 30px; padding: 5px;
   color: var(--muted); }
 #checkout-lock:not([data-level=none]), .checkout-users .held { color: var(--accent); }
 #checkout-bar button:focus-visible { outline: 2px solid var(--accent); }
