@@ -81,7 +81,7 @@
 
 - 创建 Git Worktree 或 Mercurial Share，再决定是否把当前会话切过去。创建目录不会自动切换对话。
 - 在工作树列表中直接切换到同一仓库的其他工作副本，保留已有对话历史。
-- 在当前对话的 Bash 工具里可用 `freehand worktree list` 查询，或用 `freehand worktree current` 确认所在位置。
+- 使用 `git worktree list` 查看 Git 工作树，或用 `hg root` 确认当前 Mercurial 工作目录。
 
 <img src="docs/assets/rednight/worktrees-zh.png" width="480" alt="主工作目录与两个可切换的 Git 工作树">
 

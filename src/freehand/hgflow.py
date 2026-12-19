@@ -28,9 +28,13 @@ def summary(root: Path) -> dict:
         return {**info, 'error': str(exc)}
 
 
+def history(root: Path) -> list[dict]:
+    return json.loads(hg(root, 'log', '-l', '30', '-Tjson'))
+
+
 def status(root: Path) -> dict:
     return {'vcs': 'hg', 'root': str(root), **current(root), 'files': files(root),
-            'history': json.loads(hg(root, 'log', '-l', '30', '-Tjson'))}
+            'history': history(root)}
 
 
 def revision(root: Path, ref: str) -> tuple[str, str]:

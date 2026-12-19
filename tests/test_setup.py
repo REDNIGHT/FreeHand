@@ -138,7 +138,6 @@ def test_a_message_without_credentials_is_kept_in_the_input_and_nothing_is_sent(
 # ---- what the first message carries -------------------------------------------------------------------------------- #
 def test_the_persons_own_instructions_come_before_the_projects(tmp_path, isolated_home):
     (tmp_path / "AGENTS.md").write_text("project rules")
-    session.save_setting("disabled_builtin_skills", ["worktree-task"])
     plain = session.context_block(tmp_path)
     assert "user_instructions" not in plain and "<skills>" not in plain       # nothing there, nothing added
     isolated_home.mkdir(parents=True, exist_ok=True)
@@ -161,7 +160,7 @@ def test_skills_are_named_with_their_description_and_the_projects_only_in_a_trus
     (theirs / "SKILL.md").write_text('---\ndescription: "Write and test a schema migration"\n---\nbody\n')
     (tmp_path / ".agents" / "skills" / "not-a-skill").mkdir()
 
-    found = [s for s in session.skills(tmp_path) if s["source"] != "builtin"]
+    found = session.skills(tmp_path)
     assert [(s["name"], s["description"]) for s in found] == [
         ("release", "Cut a release: tag, build, publish."), ("db-migrations", "Write and test a schema migration")]
     block = session.context_block(tmp_path)

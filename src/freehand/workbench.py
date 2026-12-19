@@ -16,8 +16,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from freehand import (__version__, attachments, builtin_skills, checkout_guard, limits, safepath, session, vcs,
+from freehand import (__version__, attachments, checkout_guard, limits, safepath, session, vcs,
                       workbench_state)
+from freehand.git_executable import WORKTREE_LIST, git_command
 from freehand.runtime import auth
 from freehand.terminals import Terminal
 
@@ -86,7 +87,7 @@ def run(cwd: Path, args: list[str], timeout: int = 20, *, literal: bool = True) 
     except OSError:
         raise WorkbenchError(f"Could not start {args[0]}. Is it installed?", 409) from None
     # Git reports unsupported options as usage errors (129), even when stderr is localized.
-    if result.returncode == 129 and args == [*GIT, *WORKTREE_LIST]:
+    if result.returncode == 129 and args == git_command(GIT, *WORKTREE_LIST):
         executable = shutil.which(args[0]) or args[0]
         try:
             version = run(cwd, [executable, "--version"], timeout=2).strip().removeprefix("git version ")
@@ -100,7 +101,6 @@ def run(cwd: Path, args: list[str], timeout: int = 20, *, literal: bool = True) 
 
 
 GIT = [*session.GIT, "-c", "credential.interactive=false"]
-WORKTREE_LIST = ("worktree", "list", "--porcelain", "-z")
 # What reading a repository never needs, and what its own config could otherwise make a read start: hooks (a status
 # that refreshes the index runs post-index-change), a signature check (log.showSignature runs gpg.program), an
 # external diff. A refresh only reads, so it takes no optional lock and writes no index either.
@@ -110,7 +110,7 @@ READ_ONLY = ["--no-optional-locks", "-c", f"core.hooksPath={os.devnull}", "-c", 
 def git(cwd: Path, *args: str, timeout: int = 20) -> str:
     """Git for what the person asked for (commit, push, merge...): their hooks, signing and credentials apply."""
     # Stash uses its own pathspecs to clean untracked files. We never pass user paths to it.
-    return run(cwd, [*GIT, *args], timeout, literal=args[:1] != ("stash",))
+    return run(cwd, git_command(GIT, *args), timeout, literal=args[:1] != ("stash",))
 
 
 def filters(cwd: Path) -> list[str]:
@@ -140,7 +140,7 @@ def read_git(cwd: Path, *args: str, timeout: int = 20, names: list[str] | None =
     repository's config names is run. Content filters are turned off, so a file one of them would have to convert
     may look changed; git_status() marks such files as not checked rather than guess."""
     names = filters(cwd) if names is None else names
-    return run(cwd, [*GIT, *READ_ONLY, *no_filters(names), *args], timeout)
+    return run(cwd, git_command([*GIT, *READ_ONLY, *no_filters(names)], *args), timeout)
 
 
 def registered_worktrees(cwd: Path) -> list[dict[str, str]]:
@@ -243,6 +243,11 @@ def listed_worktrees(root: Path) -> list[dict[str, str]]:
     return rows
 
 
+def git_history(root: Path, branches: list[str]) -> dict:
+    log = read_git(root, "log", "-30", "--format=%h%x09%an%x09%ar%x09%s", names=[]) if branches else ""
+    return {"log": log, "stashes": read_git(root, "stash", "list", names=[]).splitlines()}
+
+
 def git_status(cwd: Path) -> dict:
     root = git_root(cwd)
     names = filters(root)
@@ -254,7 +259,6 @@ def git_status(cwd: Path) -> dict:
     branch = read("branch", "--show-current").strip()
     branches = read("for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines()
     worktrees = listed_worktrees(root)
-    log = read("log", "-30", "--format=%h%x09%an%x09%ar%x09%s") if branches else ""
     upstream, ahead, behind = "", 0, 0
     try:
         upstream = read("rev-parse", "--abbrev-ref", "@{upstream}").strip()
@@ -262,10 +266,10 @@ def git_status(cwd: Path) -> dict:
     except WorkbenchError:
         pass
     target = push_target(root, branch, names) if upstream else None
-    return {"root": str(root), "branch": branch, "branches": branches, "files": rows, "log": log,
+    return {"root": str(root), "branch": branch, "branches": branches, "files": rows,
             "upstream": upstream, "ahead": ahead, "behind": behind, "worktrees": worktrees,
             "push_to": f"{target[0]}/{target[1][len('refs/heads/'):]}" if target else "",
-            "remotes": read("remote").splitlines(), "stashes": read("stash", "list").splitlines()}
+            "remotes": read("remote").splitlines(), **git_history(root, branches)}
 
 
 def endpoint(value: Any) -> str:
@@ -451,6 +455,7 @@ class Workbench:
         return git(root, "worktree", "remove", "--", str(target))
 
     def get(self, action: str, data: dict) -> dict:
+        from freehand import checkout_lock
         if action == "connections":
             from freehand import connections
             return connections.overview()
@@ -533,21 +538,42 @@ class Workbench:
                 if path.is_symlink() or path.parent.is_symlink() or path.stat().st_size > 1_000_000:
                     continue
                 rows.append({"name": path.parent.name, "text": path.read_text(encoding="utf-8"), "path": str(path)})
-            personal = {session.front_matter(row["text"]).get("name") or row["name"] for row in rows}
-            builtins = [{**row, "overridden": row["name"] in personal} for row in builtin_skills.catalog()]
-            return {"items": rows, "builtins": builtins}
+            return {"items": rows}
         if action in ("git-summary", "scripts"):
             controller, cwd, project = self.place(data)
             if action == "scripts":
                 return {"items": scripts(project), "project": project}
+            # Reuse the composer's status read. Only a session can request details of its visible tab.
+            tab = data.get("tab", "") if controller else ""
+            if tab:
+                require(data.get("cwd") == str(cwd), "The working folder changed.", 409)
             if root := vcs.hg_root(cwd):
                 from freehand import hgflow, hgshares
                 result = {**hgflow.summary(root), "cwd": str(cwd)}
-                if not result.get('error'):
-                    result.update(hgshares.locations(root, include_saved=controller is None))
+                if result.get("error"):
+                    return result
+                if tab in ("Changes", "Worktrees"):
+                    result["files"] = hgflow.files(root)
+                elif tab == "History":
+                    result["history"] = hgflow.history(root)
+                elif tab == "Remotes":
+                    result.update(hgflow.details(root, {"tab": "remotes"}))
+                if tab == "Branches" or (controller and data.get("picker") == "branches"):
+                    result["refs"] = hgflow.details(root, {"tab": "refs"})
+                details = result if tab == "Worktrees" else None
+                include_saved = controller is None or data.get("picker") == "trees"
+                result.update(hgshares.locations(root, details, include_saved=include_saved))
+                if details:
+                    result["occupancy"] = checkout_lock.occupancy([w["path"] for w in result["worktrees"]])
                 return result
             from freehand import gitflow
-            result = gitflow.summary(cwd, pr=data.get("pr") != "0")
+            result = gitflow.summary(cwd, pr=data.get("pr") != "0", tab=tab)
+            if tab and result["repo"]:
+                result["cwd"] = str(cwd)
+                if tab == "Worktrees":
+                    trees = listed_worktrees(Path(result["root"]))
+                    result["trees"] = trees
+                    result["occupancy"] = checkout_lock.occupancy([w["worktree"] for w in trees])
             if controller and project and result["repo"]:
                 result["cwd"] = str(cwd)
                 try:
@@ -591,10 +617,14 @@ class Workbench:
             from freehand import hgflow, hgshares
             if action == "git":
                 status = hgflow.status(root)
-                return {**status, "cwd": str(cwd), **hgshares.locations(root, status)}
+                locations = hgshares.locations(root, status)
+                users = checkout_lock.occupancy([w["path"] for w in locations["worktrees"]])
+                return {**status, "cwd": str(cwd), **locations, "occupancy": users}
             return hgflow.diff(root, data, action == "git-commit")
         if action == "git":
-            return {**git_status(cwd), "cwd": str(cwd)}
+            status = git_status(cwd)
+            users = checkout_lock.occupancy([w["worktree"] for w in status["worktrees"]])
+            return {**status, "cwd": str(cwd), "occupancy": users}
         if action == "git-commit":
             revision = data.get("commit", "")
             require(isinstance(revision, str) and re.fullmatch(r"[a-fA-F0-9]{4,64}", revision), "Invalid commit ID.")
@@ -643,67 +673,6 @@ class Workbench:
             return str(exc)
         return None
 
-    @staticmethod
-    def _checkouts(cwd: Path) -> list[dict]:
-        if root := vcs.hg_root(cwd):
-            from freehand import hgflow, hgshares
-            rows = hgshares.locations(root, details=hgflow.status(root))["worktrees"]
-        else:
-            root = git_root(cwd)
-            rows = registered_worktrees(cwd)
-        return [dict(row, current=row["path"] == str(root)) for row in rows]
-
-    def _checkout_path(self, cwd: Path, target: str) -> str:
-        path = Path(target).expanduser()
-        if path.is_absolute() or target.startswith(("./", "../")):
-            return str((cwd / path).resolve())
-        matches = [r["path"] for r in self._checkouts(cwd)
-                   if target in (r.get("branch"), r.get("bookmark"), Path(r["path"]).name)]
-        require(len(matches) == 1, "Choose a unique worktree name or specify its absolute path.", 409)
-        return matches[0]
-
-    def worktree_for_turn(self, c, args: dict, move) -> dict | None:
-        """Return query/create results, or None after a successful conversation move."""
-        mode, target, base = args.get("mode"), args.get("target"), args.get("base", "")
-        if mode == "current":
-            return vcs.workspace(c.cwd)
-        if mode == "list":
-            return {"worktrees": self._checkouts(c.cwd)}
-        require(mode in ("switch", "create") and isinstance(target, str) and target.strip()
-                and isinstance(base, str) and not (mode == "switch" and base),
-                "Specify an existing worktree or a new branch/bookmark name and optional base.")
-        with self.lock, c.folder_lock:
-            cwd = c.cwd.resolve()
-            require(str(cwd) == c.agent.cfg.get("workdir") and not c.stopping and not c.elsewhere
-                    and c.shell_proc is None and not c.waiting and not c.deferred,
-                    "Wait for queued messages or shell commands before switching worktrees.", 409)
-
-            def enter(source: Path, dest: Path, branch: str) -> dict:
-                self.idle_folder(dest, terminals=True)
-                level = session.trust(dest)
-                require(level is None or level == (c.agent.cfg.get("project_instructions", True) is not False),
-                        "Use a new conversation for working folders with different trust decisions.", 403)
-                return move(source, dest, branch)
-
-            if mode == "switch":
-                self._switch(c, cwd, {"path": self._checkout_path(cwd, target)}, enter, model=True)
-                return None
-            self._check_switch(c)
-            if root := vcs.hg_root(cwd):
-                from freehand import hgshares
-                with hgshares.writing(root) as (main, records):
-                    path = hgshares.create(root, main, records, {"branch": target, "base": base})
-            else:
-                from freehand import gitflow
-                path = gitflow.new_worktree(cwd, target, base)
-            if args.get("switch") is not True:
-                return {"created": str(path), "cwd": str(cwd), "switched": False}
-            try:
-                self._switch(c, cwd, {"path": str(path)}, enter, model=True)
-                return None
-            except Exception as exc:
-                raise WorkbenchError(f"Created {path}, but could not switch: {exc}") from exc
-
     def _check_switch(self, c) -> list[Terminal]:
         require(session.project_path(session.info(c.dir)), "Select a project conversation first.", 409)
         owned = [t for t in self.terminals.values() if t.owner == c.dir.name]
@@ -711,19 +680,21 @@ class Workbench:
                 "Close this conversation’s terminals before switching worktrees.", 409)
         return owned
 
-    def _switch(self, c, cwd: Path, data: dict, move, *, model: bool = False) -> dict:
+    def _switch(self, c, cwd: Path, data: dict) -> dict:
+        from freehand import checkout_lock
+        checkout_lock.can_leave(c.dir)
         owned = self._check_switch(c)
         if root := vcs.hg_root(cwd):
             from freehand import hgshares
-            state = hgshares.switch(move, cwd, root, data)
+            state = hgshares.switch(c.switch_worktree, cwd, root, data)
         else:
             row = next((r for r in registered_worktrees(cwd) if r["path"] == data.get("path")), None)
-            require(row and (model or row["branch"] == data.get("branch")),
+            require(row and row["branch"] == data.get("branch"),
                     "The worktree changed. Refresh and try again.", 409)
             target = Path(row["path"])
             require(target == target.resolve() and same_repository(cwd, target),
                     "Choose another registered worktree of this repository.", 409)
-            state = move(cwd, target, row["branch"])
+            state = c.switch_worktree(cwd, target, row["branch"])
         self.hub.scheduler.revoke(c.dir.name)
         for term in owned:
             term.close()
@@ -734,6 +705,11 @@ class Workbench:
         if action in ("state", "endpoint-key", "advanced", "connection", "connection-models", "limits-install"):
             return self._post(action, data)
         with self.lock:
+            if action == "git":
+                from freehand import checkout_lock
+                c, cwd = self.context(data)
+                with checkout_lock.operation(cwd, c.dir, data):
+                    return self._post(action, data)
             return self._post(action, data)
 
     def _post(self, action: str, data: dict) -> dict:
@@ -755,7 +731,9 @@ class Workbench:
             target = session.sessions_dir() / name
             require(not target.exists(), "A session already has this name; nothing was overwritten.", 409)
             cfg = read_json(source / "config.json")
-            with checkout_guard.binding(Path(cfg.get("workdir") or source), restore=True):
+            from freehand import checkout_lock
+            cwd = Path(cfg.get("workdir") or source)
+            with checkout_guard.binding(cwd, restore=True), checkout_lock.restoring(source, cwd):
                 shutil.move(str(source), str(target))
             return {"id": name}
         if action == "cleanup":
@@ -804,12 +782,6 @@ class Workbench:
                 session.sync_connection(settings)
                 session.write_settings(settings)
             return {"ok": True}
-        if action == "builtin-skill":
-            try:
-                builtin_skills.set_enabled(data.get("name"), data.get("enabled"))
-            except ValueError as exc:
-                raise WorkbenchError(str(exc)) from exc
-            return {"ok": True}
         if action == "skill":
             name = data.get("name", "")
             require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,80}", name),
@@ -852,7 +824,7 @@ class Workbench:
             return hgshares.locations(root, scan=True)
         if action == "switch-worktree":
             require(data.get("from") == str(cwd), "The working folder changed. Refresh and try again.", 409)
-            return {"state": self._switch(c, cwd, data, c.switch_worktree)}
+            return {"state": self._switch(c, cwd, data)}
         if action == "terminal":
             operation = data.get("action")
             if operation == "start":

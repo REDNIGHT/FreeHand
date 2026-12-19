@@ -731,10 +731,14 @@ const toBottom = () => {
   syncLatest();
 };
 function followScroll() {
-  if (log.scrollTop < lastScrollTop - 1) view.stuck = fromBottom() < 8;      // up: let go, unless at the bottom
-  else if (fromBottom() < 24) { view.stuck = true; view.unseenContent = false; }
+  const delta = log.scrollTop - lastScrollTop;
+  if (!delta) return;
+  interruptTimeline();
+  if (delta < 0 && fromBottom() > 0) view.stuck = false;
+  else if (fromBottom() < 2) { view.stuck = true; view.unseenContent = false; }
   rememberReading();
   syncLatest();
+  log.timelinePage?.scroll?.(delta);
 }
 
 function add(node, where) {
@@ -775,6 +779,7 @@ function scheduleRender() {
   view.pendingRender = true;
   requestAnimationFrame(() => {
     view.pendingRender = false;
+    followScroll();
     const stick = nearBottom();
     if (stick) toBottom(); else syncLatest();
   });
@@ -804,6 +809,8 @@ function feed(p, delta) {
 
 // *now*: shown in full at once, as when a reply is stopped
 function closePaced(p, now = false) {
+  // block_end may already have finished this Markdown. Don't replace the reader's text nodes again.
+  if (p.closed && !view.paced.has(p)) return;
   p.closed = true;
   if (now || view.replaying || calm()) {
     view.paced.delete(p);
@@ -821,7 +828,8 @@ function paceFrame(now) {
   // a frame long in coming (a tab in the background) does not turn into a burst
   const dt = pacedAt ? Math.min(now - pacedAt, 100) : 1000 / 60;
   pacedAt = now;
-  const stick = nearBottom();
+  followScroll();
+  const reading = panelReading;
   const picked = getSelection();
   let more = false;
   for (const p of [...view.paced]) {
@@ -846,7 +854,7 @@ function paceFrame(now) {
     if (p.shown !== p.drawn) { p.drawn = p.shown; p.draw(p.raw.slice(0, p.shown)); }
     more ||= p.shown < p.raw.length;
   }
-  if (stick) toBottom(); else syncLatest();
+  finishReading(reading);
   if (more) pace(); else pacedAt = 0;
 }
 
@@ -1062,9 +1070,9 @@ function foldLive() {
     if (n.matches(".turn:not(.live)")) return;
     if (n !== view.working) nodes.unshift(n);
   }
-  const stick = nearBottom();
+  const reading = readingPosition();
   foldRun(nodes, 0, true);
-  if (stick) toBottom();
+  finishReading(reading);
 }
 
 // The line a turn's work folds into, there from the moment the model starts: it says the model is working and for
@@ -1078,6 +1086,7 @@ function ensureLive() {
   box.append(el("summary"), workBody());
   log.appendChild(box);
   foldRun([box], 0, true);
+  if (nearBottom()) toBottom();
 }
 
 // Keep diagnostics outside the folded work so an outage never looks like silent thinking.
@@ -1145,7 +1154,8 @@ function transportNotice(ev) {
 // stays in sight (the answer, a note under it) glides up to where it now is. Positions are taken before the change
 // and after it, and each is moved from the old to the new (the FLIP way).
 function settle(change) {
-  if (view.replaying || document.hidden || calm()) {
+  // In reading mode the fold compensates the viewport. Inverting that motion would move the text again.
+  if (view.replaying || !nearBottom() || document.hidden || calm()) {
     change();
     return;
   }
@@ -1166,9 +1176,7 @@ function settle(change) {
 
 // *end*: when the turn's last event happened.
 function foldTurn(end = view.clock) {
-  const stick = nearBottom();
-  const anchor = view.replaying ? null : log.lastElementChild;
-  const top = anchor ? anchor.getBoundingClientRect().top : 0;
+  const reading = !view.replaying && readingPosition();
   const finished = end;
   let nodes = [];
   let last = null;                                    // the nodes after the turn's last message from the person
@@ -1193,8 +1201,7 @@ function foldTurn(end = view.clock) {
       answer.querySelector(":scope > .foot").before(changed);
     }
   }
-  if (stick) toBottom();                              // else what the person is reading stays where it is
-  else if (anchor) log.scrollTop += anchor.getBoundingClientRect().top - top;
+  if (!view.replaying) finishReading(reading);
 }
 
 function setWorking(on) {
@@ -1841,6 +1848,9 @@ const CALL_THROUGH = new Set(["reasoning", "text", "tool_start", "assistant", "c
   "retry_end", "transport_fallback"]);
 
 function show(ev) {
+  if (ev.type === "external" && ev.state?.id && ev.state.id !== view.session) return;
+  // A wheel or scrollbar can move the viewport before its scroll event reaches us.
+  if (!view.replaying) followScroll();
   if (ev.type === "user") {
     // History and a live echo can name the same message; identical text in another turn is still a new one.
     const key = !ev.queued && Number.isSafeInteger(ev.n) ? `turn:${ev.n}`
@@ -1904,7 +1914,7 @@ function showEvent(ev) {
         setState({ ...view.state, busy: true, stopping: false });
       }
       if (!ev.queued) {                               // the one "Try again" sends, and only the newest failure has it
-        view.asked = { n: ev.n, text: ev.text };
+        view.asked = { n: ev.n, text: ev.text, at: ev.at };
         log.querySelectorAll(".again").forEach((b) => b.remove());
         if (!view.replaying) setChanges(null);        // a new message: nothing has changed since it yet
       }
@@ -1918,7 +1928,6 @@ function showEvent(ev) {
       if (view.state && !view.state.title && !$("title").isContentEditable) {
         $("title").textContent = clipTitle(ev.text);
       }
-      toBottom();
       break;
     case "returned": {
       if (view.replaying) break;
@@ -1967,7 +1976,7 @@ function showEvent(ev) {
         : "Not shared with the model"));
       view.group.classList.add("mine");               // the person's own command: no summary line over it
       endGroup();
-      toBottom();
+      if (nearBottom()) toBottom();
       break;
     }
     case "model_call":
@@ -2084,10 +2093,8 @@ function showEvent(ev) {
       break;
     case "external": {                                // another Freehand process works on this session
       if (view.replaying) break;
-      const top = log.scrollTop, stick = nearBottom();
-      drawHistory(ev.history, atWork(ev.state), ev);
+      updateExternalHistory(ev);
       setState(ev.state);
-      if (!stick) { view.stuck = false; log.scrollTop = top; rememberReading(); syncLatest(); }
       // "send it once that turn is done": it is done, and the note would stay to say otherwise
       if (!ev.state.elsewhere && $("notice").textContent.includes("another Freehand window or terminal")) notice("");
       refreshChanged();
@@ -2310,7 +2317,7 @@ function loadHistoryEdge(page, edge) {
   if (edge.pending) return edge.pending;
   const forward = edge === page.range?.gap;
   const cursor = encodeURIComponent(edge.cursor);
-  const route = forward ? `${page.range.route}&after=${cursor}` : at(`history?before=${cursor}`);
+  const route = forward ? `${historyRoute(page.range)}&after=${cursor}` : at(`history?before=${cursor}`);
   const controller = edge.controller = new AbortController();
   const { signal } = controller;
   const retry = edge.querySelector("button");
@@ -2321,6 +2328,7 @@ function loadHistoryEdge(page, edge) {
     if (signal.aborted || !edge.isConnected || page !== log.timelinePage) return;
     if (!data.history.length || (forward ? data.after : data.before) === edge.cursor) throw new Error();
     // Measure on arrival, not at request time: the reader (or the stream) can move in the meantime.
+    followScroll();
     const viewport = log.getBoundingClientRect();
     const above = edge.getBoundingClientRect().top < viewport.top;
     // At the beginning of a sliced first turn the question, not the reply below the gap, is in view.
@@ -2392,7 +2400,7 @@ function earlierNodes(page, target, forward = false) {
   } finally { view = live; log = current; }
 }
 
-function drawHistory(history, busy = false, page = {}) {
+function replayTail(history, busy, page) {
   clearTimeout(view.retryTimer);
   view.retry = null;
   view.callNodes = new Set();
@@ -2401,28 +2409,36 @@ function drawHistory(history, busy = false, page = {}) {
   view.paced = new Set();
   view.waiting = [];
   syncOutbox();
-  view.userMessages = new Set();
-  view.sent = [];
-  view.asked = page.asked || null;
-  view.clock = 0;
   setWorking(false);
-  stopTimelineMotion();
-  log.timelinePage?.dispose?.();
-  log.timelinePage = { total: page.total };
-  log.replaceChildren();
-  if (!history.length) { log.append(welcome()); toBottom(); return; }
   const last = history[history.length - 1];
-  const running = busy && last.type === "tool" && !last.done;     // opened mid-turn: this command is still going
+  const running = busy && last?.type === "tool" && !last.done;     // opened mid-turn: this command is still going
   view.replaying = true;
   try {
     for (const ev of running ? history.slice(0, -1) : history) show(ev);
     closeBlocks();
     if (running) view.tool = addTool(last.name, last.args);
     if (!busy) { endGroup(); foldTurn(); }
-    log.timelinePage.before = startHistory(page);
+    if (page) log.timelinePage.before = startHistory(page);
   } finally { view.replaying = false; }
   if (busy) { ensureLive(); foldLive(); }             // opened while the model works
   if (busy) view.clock = Date.now();
+}
+
+function resetSentHistory(page) {
+  view.userMessages = new Set();
+  view.sent = [];
+  view.asked = page.asked || null;
+  view.clock = 0;
+}
+
+function drawHistory(history, busy = false, page = {}) {
+  resetSentHistory(page);
+  stopTimelineMotion();
+  log.timelinePage?.dispose?.();
+  log.timelinePage = { total: page.total };
+  log.replaceChildren();
+  replayTail(history, busy && history.length > 0, page);
+  if (!history.length) { log.append(welcome()); toBottom(); return; }
   toBottom();
   if (log.timelinePage.before) watchHistory(log.timelinePage);
   log.classList.add("arriving");
@@ -2490,6 +2506,7 @@ function readingPosition() {
   const bounds = log.getBoundingClientRect();
   const x = Math.min(bounds.right - 28, bounds.left + Math.max(50, bounds.width * .4));
   const y = bounds.top + 32;
+  const transient = ".history-edge, .turn.live";
   const range = document.caretRangeFromPoint?.(x, y);
   if (range && log.contains(range.startContainer) && range.startContainer.nodeType === Node.TEXT_NODE) {
     const count = range.startContainer.length;
@@ -2497,22 +2514,43 @@ function readingPosition() {
       const at = Math.min(range.startOffset, count - 1);
       range.setStart(range.startContainer, at);
       range.setEnd(range.startContainer, at + 1);
-      return { range, top: range.getBoundingClientRect().top };
+      const rect = range.getBoundingClientRect();
+      const element = range.startContainer.parentElement.closest("#log > *");
+      if (element && !element.matches(transient) && rect.height
+          && rect.bottom > bounds.top && rect.top < bounds.bottom) {
+        return { range, top: rect.top, element, elementTop: element.getBoundingClientRect().top };
+      }
     }
   }
-  const element = [...log.children].find((n) => n.getBoundingClientRect().bottom > bounds.top + 4);
+  const element = [...log.children].find((n) => {
+    const rect = n.getBoundingClientRect();
+    return rect.bottom > bounds.top + 4 && rect.top < bounds.bottom && rect.height && !n.matches(transient);
+  });
   return element ? { element, top: element.getBoundingClientRect().top } : null;
 }
 function restoreReading(position) {
   if (!position) return;
   if (position.bottom) { if (nearBottom()) toBottom(); return; }
-  const target = position.range || position.element;
-  const connected = position.range ? log.contains(position.range.startContainer) : position.element.isConnected;
-  if (!connected) return;
-  const rect = target.getBoundingClientRect();
-  if (!rect.height) return;                           // its fold was intentionally closed
-  log.scrollTop += rect.top - position.top;
+  const { range, element } = position;
+  // Replacing Markdown collapses a Range to its parent; a fold may also move it into closed details.
+  if (element?.parentElement !== log) return;
+  const text = range && !range.collapsed && element.contains(range.startContainer);
+  const rect = (text ? range : element).getBoundingClientRect();
+  if (!rect.height) return;
+  const delta = rect.top - (text ? position.top : position.elementTop ?? position.top);
+  // Most stream frames change only the tail. Don't interrupt a wheel gesture or re-sample the same line.
+  if (Math.abs(delta) < .5 && (!range || text)) return position;
+  if (Math.abs(delta) >= .5) log.scrollTop += delta;
   lastScrollTop = log.scrollTop;
+}
+
+function finishReading(position) {
+  if (nearBottom()) { toBottom(); return; }
+  // A jump owns its own destination. Even if the text went away or the browser clamped the offset,
+  // commit the baseline now: the resulting scroll event is not a request to fetch another page.
+  if (log.timelinePage?.glide || log.timelinePage?.jump) rememberReading(null);
+  else rememberReading(restoreReading(position));
+  syncLatest();
 }
 
 let drawerRequest = 0;
@@ -2974,7 +3012,11 @@ function initPanelResize() {
       });
     }
   }, true);
-  const resized = new ResizeObserver(restorePanel);
+  const resized = new ResizeObserver(() => {
+    // Classic scrollbars reserve space inside the transcript; overlay scrollbars reserve none.
+    $("dock").style.marginRight = `${log.offsetWidth - log.clientWidth}px`;
+    restorePanel();
+  });
   resized.observe(log);
 }
 
@@ -2995,17 +3037,20 @@ function drawSendButton() {
     send.classList.toggle("stop", stop);
     send.replaceChildren(icon(stop ? "stop" : "send"));
   }
-  send.title = stop ? (stopping ? "Stopping…" : "Stop (Esc)")
-    : busy ? "Steer (Enter)"
-      : view.state && view.state.elsewhere ? "The model works on this session elsewhere; send once it is done"
-        : "Send (Enter)";
+  if (stop) send.title = stopping ? "Stopping…" : "Stop (Esc)";
+  else if (busy) send.title = view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
+    : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`;
+  else if (view.state?.elsewhere) send.title = "The model works on this session elsewhere; send once it is done";
+  else send.title = `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
   send.setAttribute("aria-label", stop ? (stopping ? "Stopping…" : "Stop") : "Send");
 }
 function drawStopping() {
   // State refreshes must use the same label path as tool events, not overwrite a model-provided description.
   tick();
   drawSendButton();
-  hint();
+  const state = view.state;
+  $("hint").textContent = state?.busy && state.stopping ? "Stopping…"
+    : state?.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes" : "";
 }
 function setStopping(on) {
   if (!view.state) return;
@@ -3035,8 +3080,7 @@ function setState(state, opening) {
   drawModel();
   $("more").disabled = !state;
   if (state) $("new").removeAttribute("aria-current"); else $("new").setAttribute("aria-current", "page");
-  if (!state) { setChanges(null); hint(); return; }
-  hint();
+  if (!state) setChanges(null);
 }
 
 // The tab's title: the session's, after a mark while a session works (● ) or one finished unseen (✓ ).
@@ -3222,17 +3266,6 @@ function drawModel() {
   // whose plan or key the open conversation uses (or a new one would), beside Settings where it is changed
   drawService(from.service || "");
   chip.hidden = !from.model;
-}
-
-function hint() {
-  const busy = view.state && view.state.busy;
-  const stopping = busy && view.state && view.state.stopping;
-  const left = stopping ? "Stopping…"
-    : busy ? (view.state && view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
-      : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`)
-    : view.state && view.state.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes"
-      : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
-  $("hint").replaceChildren(el("span", "", left));
 }
 
 // ---- the sidebar --------------------------------------------------------------------------------------------------
@@ -3502,6 +3535,7 @@ function drawSessions() {
   const focused = root.contains(active) ? active.closest?.(selector) : null;
   const menu = focused?.querySelector("[data-menu]")?.dataset.menu;
   drawSessionLists();
+  view.treeUI.placeViewSwitch(active);
   if (menu) {
     const button = [...root.querySelectorAll("[data-menu]")].find((b) => b.dataset.menu === menu);
     const target = active.tagName === "BUTTON" ? button : button?.closest(selector);
@@ -4241,10 +4275,22 @@ function setInput(text, caret = text.length) {
   input.setSelectionRange(caret, caret);
 }
 
-function grow() {
+function fitInput() {
   input.style.height = "auto";
-  input.style.height = `${Math.min(input.scrollHeight, innerHeight * 0.4)}px`;
+  input.style.height = `${input.scrollHeight}px`;   // max-height in CSS tracks the viewport even after a resize
+}
+
+// Opening a side panel can rewrap a draft without an input event. Resizing alone mustn't save the draft.
+let inputWidth;
+new ResizeObserver(([entry]) => {
+  if (entry.contentRect.width === inputWidth) return;
+  inputWidth = entry.contentRect.width;
+  requestAnimationFrame(fitInput);   // the new height can resize the observed form
+}).observe($("composer"));
+
+function grow() {
   $("composer").classList.toggle("shell", input.value.startsWith("!"));
+  fitInput();
   drawSendButton();
   keepDraft();
 }
@@ -6353,7 +6399,7 @@ async function openSettings(tab = null, adding = null) {
         pane.append(form);
       },
       skills() {
-        // The workbench already lists packaged and personal skills.
+        // The workbench already lists personal skills.
         const project = data.skills.filter((skill) => skill.source === "project");
         if (project.length) {
           pane.append(el("h3", "", "From this project"));
@@ -6644,7 +6690,7 @@ $("latest").addEventListener("click", () => {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) { toBottom(); return; }
   view.stuck = true;                                  // what streams in meanwhile keeps to the bottom
   view.unseenContent = false;
-  lastScrollTop = log.scrollTop;
+  rememberReading(null);
   log.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
 });
 const find = $("find");
@@ -6714,20 +6760,23 @@ function appendHistory(page, nodes, after) {
   }
 }
 
+function historyRoute({ start, until, live }) {
+  return at(`history?around=${start}&until=${until}`)
+    + (live.question ? `&boundary=${encodeURIComponent(live.cursor)}` : "");
+}
+
 async function jumpToTurn(n, chosen) {
   const page = log.timelinePage;
   const live = page?.range?.live || page?.before;
   if (!live || !view.session) return;
   const until = page.range?.until ?? Number(log.querySelector(":scope > .you[data-n]")?.dataset.n);
   if (!(n < until)) return;
-  const route = at(`history?around=${n}&until=${until}`)
-    + (live.question ? `&boundary=${encodeURIComponent(live.cursor)}` : "");
+  const range = { start: n, live, until, sent: [], userMessages: new Set() };
   const jump = page.jump = new AbortController();
   try {
-    const data = await api(route, undefined, jump.signal);
+    const data = await api(historyRoute(range), undefined, jump.signal);
     if (jump.signal.aborted || !chosen() || page !== log.timelinePage) return;
-    const gap = historyEdge(data.after);
-    const range = { gap, live, until, route, sent: [], userMessages: new Set() };
+    const gap = range.gap = historyEdge(data.after);
     const nodes = earlierNodes(data, range);
     leaveHistoryWindow();
     (live.question || live).before(gap);
@@ -6792,17 +6841,19 @@ function interruptTimeline() {
   stopTimelineMotion();
 }
 log.addEventListener("pointerdown", interruptTimeline, { passive: true });
-log.addEventListener("scroll", () => {
-  const delta = log.scrollTop - lastScrollTop;
-  if (!delta) return;
-  interruptTimeline();
-  followScroll();
-  log.timelinePage?.scroll?.(delta);
-}, { passive: true });
+log.addEventListener("scroll", followScroll, { passive: true });
 // A timeline jump may land right at the limit, where another wheel gesture produces no scroll event.
 log.addEventListener("wheel", (event) => {
   if (event.ctrlKey || !event.deltaY || event.target.closest("pre, .turn > .body")) return;
   interruptTimeline();
+  if (event.deltaY < 0 && log.scrollTop > 0 && nearBottom()) {
+    // The compositor may already have moved. Leave its delta for followScroll and the paging edges.
+    view.stuck = false;
+    panelReading = null;
+    syncLatest();
+  } else if (event.deltaY > 0 && !nearBottom() && fromBottom() < 2 && log.scrollTop === lastScrollTop) {
+    toBottom();
+  }
   if (event.deltaY < 0 ? log.scrollTop <= 1 : fromBottom() <= 1) log.timelinePage?.scroll?.(event.deltaY);
 }, { passive: true });
 initPanelResize();

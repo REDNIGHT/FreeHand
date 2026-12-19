@@ -79,7 +79,7 @@ def test_no_project_api_does_not_inherit_the_launch_folder_or_ask_for_trust(clie
     assert session.trust(c.cwd) is None
 
 
-def test_no_project_only_loads_builtin_and_personal_commands_and_skills(client, isolated_home):
+def test_no_project_only_loads_personal_commands_and_skills(client, isolated_home):
     folder = client.hub.cwd
     session.set_trust(folder, True)
     for base, name in [(folder / ".freehand", "projectonly"), (isolated_home, "personal")]:
@@ -90,9 +90,9 @@ def test_no_project_only_loads_builtin_and_personal_commands_and_skills(client, 
     names = {c["name"] for c in client.request("/api/commands?no_project=1")[1]["commands"]}
     assert "personal" in names and "projectonly" not in names
     skills = client.request("/api/settings?no_project=1")[1]["skills"]
-    assert [s["name"] for s in skills] == ["worktree-task", "personal"]
+    assert [s["name"] for s in skills] == ["personal"]
     status, data = client.request("/api/settings", {"project": None, "key": "web_theme", "value": "dark"})
-    assert status == 200 and [s["name"] for s in data["skills"]] == ["worktree-task", "personal"]
+    assert status == 200 and [s["name"] for s in data["skills"]] == ["personal"]
     names = {c["name"] for c in client.request("/api/commands")[1]["commands"]}
     assert "projectonly" in names
 

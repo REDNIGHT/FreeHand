@@ -5,7 +5,7 @@ import json
 from functools import partial
 from pathlib import Path
 
-from freehand import session, vcs
+from freehand import checkout_lock, session, vcs
 from freehand.control_events import ControlError
 from freehand.snapshots import Snapshots
 from freehand.workbench import Workbench, listed_worktrees, read_json, require, same_repository
@@ -15,6 +15,9 @@ def refresh_checkout(bench: Workbench, c) -> None:
     # Another Freehand process can move an idle session without appending anything to its journal.
     saved = read_json(c.dir / "session.json").get("cwd")
     if not isinstance(saved, str) or saved == str(c.cwd) or c.busy or c.elsewhere:
+        return
+    # Do not follow an edited saved path over a pin. Keep the conversation accessible for manual recovery.
+    if checkout_lock.pinned(c.dir) and not checkout_lock.matches(c.dir, Path(saved)):
         return
     with bench.lock:
         if saved == str(c.cwd):
@@ -37,6 +40,8 @@ def refresh_checkout(bench: Workbench, c) -> None:
 
 def resume_workdir(c, source: Path, target: Path) -> None:
     # Re-read the pair under the session lock. Never write stale configuration back on a page load.
+    if checkout_lock.pinned(c.dir):
+        checkout_lock.check(target, c.dir)
     info = session.info(c.dir)
     cfg = json.loads((c.dir / "config.json").read_text(encoding="utf-8"))
     if (not isinstance(cfg, dict) or info.get("cwd") != str(target) or cfg.get("workdir") != str(target)

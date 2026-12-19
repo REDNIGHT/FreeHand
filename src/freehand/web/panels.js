@@ -129,25 +129,54 @@
     }[action] || "";
   }
 
-  async function refresh({ pr = true } = {}) {
-    const key = placeKey();
-    const id = ++summaryReq, revision = scriptsRevision;
-    if (!key) { summary = null; scripts = []; drawAll(); return; }
-    try {
-      const [s, sc] = await Promise.all([get("git-summary", pr ? {} : { pr: "0" }),
-        scriptsFor === key ? Promise.resolve({ items: scripts }) : get("scripts")]);
-      if (id !== summaryReq || key !== placeKey()) return;
-      summary = s; summaryFor = key;
-      // A background refresh must not replace scripts just saved through the workspace menu.
-      if (revision === scriptsRevision) { scripts = sc.items || []; scriptsFor = key; }
-    } catch {
-      if (id !== summaryReq || key !== placeKey()) return;
-      summary = null;
+  function checkout() {
+    if (view.drawer === "workbench" && !$("drawer").hidden) {
+      return $("drawer-body").querySelector('.workbench[data-section="git"]')?.checkout;
     }
-    drawAll();
   }
-  let refreshTimer = 0;
-  const soon = (delay = 250) => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => refresh(), delay); };
+  let refreshTimer;
+  async function refresh({ pr = true, picker = "", review = true } = {}) {
+    clearTimeout(refreshTimer);
+    const key = placeKey(), id = ++summaryReq, revision = scriptsRevision;
+    if (!key) { summary = null; scripts = []; drawAll(); return; }
+    const panel = checkout(), tab = panel?.tab, cwd = view.state?.cwd;
+    const current = () => id === summaryReq && key === placeKey();
+    const showing = () => panel && panel === checkout() && tab === panel.tab;
+    const params = { pr: pr ? "1" : "0", picker, ...(tab ? { tab, cwd } : {}) };
+    let result;
+    try {
+      const [s, sc] = await Promise.all([get("git-summary", params),
+        scriptsFor === key ? null : get("scripts").catch(() => null)]);
+      if (!current() || (view.session && s.cwd && s.cwd !== cwd)) return;
+      if (sc && revision === scriptsRevision) { scripts = sc.items || []; scriptsFor = key; }
+      result = s;
+    } catch (err) {
+      if (current() && showing()) panel.failed(err.message);
+      else if (current() && picker) toast(err.message);
+      return;
+    }
+    const { files, history, log, stashes, refs, paths, occupancy, trees: entries, ...head } = result;
+    if (summaryFor !== key || JSON.stringify(summary) !== JSON.stringify(head)) {
+      summary = head; summaryFor = key;
+      drawAll();
+    }
+    if (showing()) {
+      if (result.repo && !result.error) panel.update(result);
+      else panel.failed(result.error || tr("Not a repository.", "不是版本库。"));
+    }
+    if (review && !result.error) dispatchEvent(new Event("freehand-checkout-refreshed"));
+    return result;
+  }
+  const soon = (delay = 0) => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => refresh(), delay); };
+
+  // Don't open a delayed picker if the user has moved on while the repository was being read.
+  async function forMenu(anchor, picker) {
+    if (toggleMenuClosed(anchor)) return;
+    closeMenus();
+    const focused = document.activeElement;
+    const data = await refresh({ picker });
+    if (focused === document.activeElement && !view.menuFrom) return data;
+  }
   function drawAll() {
     drawHeader(); drawBranch();
     const tab = document.querySelector('.drawer-tabs [data-panel="git"]');
@@ -288,47 +317,23 @@
     await terminal.start(item.command, item.name);
   }
 
-  // ---- the branch, under the message --------------------------------------------------------------------------------
-  const branchChip = button("chip branch", "");
-  branchChip.setAttribute("aria-haspopup", "dialog");
-  $("attach").after(branchChip);
-  function drawBranch() {
-    const s = summary;
-    const next = view.session ? null : view.nextWorktree;
-    branchChip.hidden = !s?.repo || (!view.session && !view.cwd);
-    if (branchChip.hidden) return;
-    if (s.vcs === "hg") {
-      const tree = tr("worktree", "工作树");
-      const active = s.new_branch && s.bookmark ? `${s.branch} · ${s.bookmark}` : s.bookmark || s.branch;
-      const label = s.error ? tr("Hg unavailable", "Hg 不可用")
-        : `${active}${s.worktree ? ` · ${tree}` : ""}`;
-      const pending = next?.path ? `${baseName(next.path)} · ${tree}`
-        : [tr("New worktree", "新工作树"), next?.branch].filter(Boolean).join(" · ");
-      branchChip.replaceChildren(icon("gitbranch"), el("span", "", next ? pending : label), icon("down"));
-      branchChip.classList.toggle("worktree", Boolean(next || s.worktree));
-      branchChip.title = s.error || next?.path || [s.branch, s.bookmark, `r${s.rev}`].filter(Boolean).join(" · ");
-      return;
-    }
-    const label = next ? `${tr("New worktree", "新工作树")} · ${next.branch}`
-      : `${s.branch || tr("detached", "游离 HEAD")}${s.worktree ? ` · ${tr("worktree", "工作树")}` : ""}`;
-    branchChip.replaceChildren(icon("gitbranch"), el("span", "", label), icon("down"));
-    branchChip.classList.toggle("worktree", Boolean(next || s.worktree));
-    branchChip.title = next ? tr(`The conversation starts in a new folder on branch ${next.branch}, from `
-      + `${next.base || s.branch}`, `会话将在新目录中开始，分支 ${next.branch}，基于 ${next.base || s.branch}`)
-      : s.worktree ? tr(`A worktree of ${short(s.main)}`, `${short(s.main)} 的工作树`)
-        : tr("The branch the work is on", "当前工作所在分支");
-  }
+  // ---- checkout controls -----------------------------------------------------------------------------------------
+  const { branchChip, drawBranch } = window.freehandCheckoutBar({
+    tr, button, summary: () => summaryFor === placeKey() ? summary : null, placeKey, forMenu, openPanel,
+    switchWorktree, chooseWorktree, shareOptions, trustShare,
+  });
   const suggestBranch = () => {
     const words = (input.value || "").toLowerCase().match(/[a-z0-9]+/g) || [];
     const slug = words.slice(0, 5).join("-").slice(0, 40);
     return `freehand/${slug || new Date().toISOString().slice(0, 10)}`;
   };
   async function chooseWorktree(base) {
+    const key = placeKey();
     const branch = await askText(tr("New worktree", "新工作树"), tr(`The conversation gets a folder of its own on a new `
       + `branch from ${base}, so it can work beside others without touching your checkout. Name the branch:`,
     `会话将获得独立目录，基于 ${base} 新建分支，可与其他会话并行而不影响当前检出。分支名：`), suggestBranch(),
     { action: tr("Use worktree", "使用工作树") });
-    if (!branch) return;
+    if (!branch || key !== placeKey()) return;
     view.nextWorktree = { branch: branch.trim(), base };
     drawBranch();
   }
@@ -342,6 +347,7 @@
     return true;
   }
   async function switchWorktree(tree, from) {
+    if (window.freehandCheckoutLock?.blocked("move")) return;
     const sid = view.session;
     if (atWork(view.state)) {
       toast(tr("Wait for this turn to finish before switching worktrees.", "请等待本轮任务结束后再切换工作树。"));
@@ -353,8 +359,11 @@
       + "selected worktree. Close this conversation’s terminals first.",
       `在 ${tree.path} 继续当前会话？文件不会移动，撤销只影响所选工作树。请先关闭当前会话的终端。`);
     if (!await confirmDialog(title, detail, tr("Switch worktree", "切换工作树")) || view.session !== sid) return;
-    const { state } = await post("switch-worktree", { from, path: tree.path, branch: tree.branch });
-    if (view.session === sid && view.state?.cwd === from) setState(state);
+    try {
+      const { state } = await post("switch-worktree", { from, path: tree.path, branch: tree.branch });
+      if (view.session === sid && view.state?.cwd === from) setState(state);
+      dispatchEvent(new Event("freehand-checkout-invalidated"));
+    } catch (err) { soon(); throw err; }
   }
   function shareOptions(s, create = null) {
     if (s.rev < 0) {
@@ -421,9 +430,15 @@
       setTimeout(() => name.select());
     });
   }
+  async function switchBranch(s, branch, action = "switch") {
+    if (!branch?.trim() || summaryFor !== placeKey() || s.cwd !== view.state?.cwd) return;
+    if (window.freehandCheckoutLock?.blocked(action)) return;
+    try {
+      await postGit(s, { action, branch: branch.trim() });
+      dispatchEvent(new Event("freehand-checkout-invalidated"));
+    } catch (err) { soon(); throw err; }
+  }
   function branchMenu(before, branches, select, after = []) {
-    if (toggleMenuClosed(branchChip)) return;
-    closeMenus();
     view.menuFrom = branchChip;
     branchChip.setAttribute("aria-expanded", "true");
     const switching = Boolean(view.session);
@@ -436,8 +451,9 @@
         if (row === "-") { box.append(el("hr")); continue; }
         if (typeof row === "string") { box.append(el("div", "sub", row)); continue; }
         if (row instanceof Node) { box.append(row); continue; }
-        const [label, action] = row;
+        const [label, action, restricted] = row;
         const b = button("", "", label);
+        if (restricted) window.freehandCheckoutLock?.restrict(b, "switch");
         b.addEventListener("click", () => { closeMenus(); action(); });
         box.append(b);
       }
@@ -459,6 +475,7 @@
       for (const name of branches.filter((b) => b.toLowerCase().includes(q))) {
         const b = button("", "", switching ? tr(`Switch to ${name}`, `切换到 ${name}`) : name);
         b.title = name;
+        if (switching) window.freehandCheckoutLock?.restrict(b, "switch");
         b.tabIndex = -1;
         b.setAttribute("role", "menuitem");
         b.addEventListener("click", () => { closeMenus(); select(name); });
@@ -470,7 +487,7 @@
     pop.addEventListener("keydown", (event) => {
       if (composing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.target !== search && !list.contains(event.target)) return;
-      const items = [...list.querySelectorAll("button")], at = items.indexOf(document.activeElement);
+      const items = [...list.querySelectorAll("button:enabled")], at = items.indexOf(document.activeElement);
       if (event.key === "Enter" && event.target === search) {
         event.preventDefault();
         items[0]?.click();
@@ -483,6 +500,8 @@
         items[next]?.focus();
       }
     });
+    const reason = switching && window.freehandCheckoutLock?.reason("switch");
+    if (reason) before.push(reason);
     pop.append(actions(before, "branch-before"), search, list);
     if (after.length) pop.append(actions(after, "branch-after"));
     draw();
@@ -503,14 +522,9 @@
     place();
     search.focus({ preventScroll: true });
     watchMenu(pop, branchChip);
-    return (names) => {
-      if (!pop.isConnected) return;
-      branches = names;
-      draw(); place();
-    };
   }
-  branchChip.addEventListener("click", () => {
-    const s = summary;
+  branchChip.addEventListener("click", guard(async () => {
+    const key = placeKey(), s = await forMenu(branchChip, "branches");
     if (!s?.repo || summaryFor !== placeKey()) return;
     if (s.vcs === "hg") {
       if (s.error) return toast(s.error);
@@ -520,54 +534,24 @@
       location.title = path;
       const panel = [tr("Open the Hg panel", "打开 Hg 面板"), () => openPanel("git")];
       if (view.session) {
-        const key = placeKey();
-        const switchTo = guard(async (branch) => {
-          if (!branch?.trim() || placeKey() !== key) return;
-          await postGit(s, { action: "switch", branch: branch.trim() });
-          await refresh();
-          if (view.drawer === "workbench" && window.freehandWorkbench.selected() === "git") openPanel("git");
-        });
+        const switchTo = guard(branch => key === placeKey() && switchBranch(s, branch));
         const choose = [tr("Switch revision…", "切换版本…"), guard(async () => {
           await switchTo(await askText(tr("Switch revision", "切换版本"),
             tr("Branch, bookmark, revision number or hash", "命名分支、书签、修订号或哈希")));
-        })];
-        const fill = branchMenu([current, location], [], switchTo, ["-", choose, panel]);
-        if (fill) guard(async () => {
-          const refs = await get("hg-info", { cwd: s.cwd, tab: "refs" });
-          const names = refs.bookmarks.filter((b) => !b.active).map((b) => b.bookmark);
-          for (const b of refs.branches) {
-            if (!b.closed && b.node !== s.node && b.branch !== s.bookmark) names.push(b.branch);
-          }
-          if (placeKey() === key) fill([...new Set(names)]);
-        })();
+        }), true];
+        const names = s.refs.bookmarks.filter(b => !b.active).map(b => b.bookmark);
+        for (const b of s.refs.branches) {
+          if (!b.closed && b.node !== s.node && b.branch !== s.bookmark) names.push(b.branch);
+        }
+        branchMenu([current, location], [...new Set(names)], switchTo, ["-", choose, panel]);
         return;
       }
-      const items = [current, short(path)];
-      if (s.can_create || s.worktrees.some((w) => w.selectable || w.needsTrust)) {
-        const select = (option) => { view.nextWorktree = option; drawBranch(); };
-        items.push(tr("Where the conversation works", "会话工作位置"),
-          [tr("Local", "本地"), () => select(null)]);
-        if (s.can_create) items.push([tr("New Hg Share…", "新建 Hg Share…"), guard(async () => {
-          const options = await shareOptions(s);
-          if (options && summary?.root === s.root) select(options);
-        })]);
-        for (const w of s.worktrees.filter((w) => w.path !== s.root)) {
-          if (w.unregistered && !w.selectable && !w.needsTrust) continue;
-          items.push([`${w.main ? tr("Main", "主目录") : "Share"} · ${short(w.path)}`, guard(async () => {
-            if (await trustShare(w) && !view.session && summary?.root === s.root) select({ vcs: "hg", path: w.path });
-          })]);
-        }
-      }
-      // Before the first message there is no session-backed Worktrees tab yet.
-      popMenu(branchChip, [...items, panel]);
+      popMenu(branchChip, [current, panel]);
       return;
     }
     const others = (s.branches || []).filter((b) => b !== s.branch);
     if (!view.session) {
       branchMenu([
-        tr("Where the conversation works", "会话工作位置"),
-        [`${view.nextWorktree ? "" : "✓ "}${tr("Local", "本地")} · ${s.branch || "HEAD"}`, () => {
-          view.nextWorktree = null; drawBranch(); }],
         [tr(`New worktree from ${s.branch || "HEAD"}…`, `基于 ${s.branch || "HEAD"} 新建工作树…`),
           () => guard(chooseWorktree)(s.branch || "HEAD")],
         ...(others.length ? ["-", tr("New worktree from another branch", "基于其他分支新建工作树")] : []),
@@ -579,22 +563,17 @@
     branchMenu([
       `${tr("On", "当前")} ${s.branch || "HEAD"}${s.changes ? ` · ${s.changes} ${tr("changed", "个改动")}` : ""}`,
       location,
-    ], others, guard(async (branch) => {
-      await postGit(s, { action: "switch", branch });
-      toast(tr(`On ${branch}`, `已切换到 ${branch}`));
-      await refresh();
-    }), [
+    ], others, guard(branch => key === placeKey() && switchBranch(s, branch)), [
       "-",
       [tr("New branch…", "新建分支…"), () => guard(async () => {
         const name = await askText(tr("New branch", "新建分支"), tr(`From ${s.branch || "HEAD"}; your changes come along.`,
           `基于 ${s.branch || "HEAD"}；未提交的改动会一起带过去。`), suggestBranch(), { action: tr("Create", "创建") });
-        if (!name) return;
-        await postGit(s, { action: "branch", branch: name.trim() }); await refresh();
-      })()],
+        if (key === placeKey()) await switchBranch(s, name, "branch");
+      })(), true],
       "-",
       [tr("Open the Git panel", "打开 Git 面板"), () => openPanel("git")],
     ]);
-  });
+  }));
   // what a new conversation is created with: its worktree, then the person's setup scripts in it
   window.freehandNewSession = () => (view.nextWorktree && view.cwd ? { worktree: view.nextWorktree } : {});
   addEventListener("freehand-session-created", (event) => {
@@ -880,35 +859,19 @@
   })();
 
   // ---- following the page -------------------------------------------------------------------------------------------
-  function gitTab() {
-    if (view.drawer !== "workbench" || window.freehandWorkbench?.selected() !== "git") return;
-    return $("drawer-body").querySelector(".wb-tabs .on")?.dataset.name
-      || $("drawer-body").querySelector(".workbench")?.dataset.initialTab;
-  }
-  let lastKey = "", wasBusy = false, movedDuringTurn = false;
+  let lastKey = "", wasBusy = false;
   addEventListener("freehand-state", () => {
-    const key = placeKey();
-    const busy = Boolean(view.state?.busy);
+    const key = placeKey(), busy = Boolean(view.state?.busy);
     if (key !== lastKey) {
-      movedDuringTurn = busy && lastKey.startsWith(`s:${view.session}:`);
-      if (view.nextWorktree?.vcs === "hg" || view.session) view.nextWorktree = null;
+      view.nextWorktree = null;
       lastKey = key; summary = null; scriptsFor = ""; scripts = [];
-      drawAll(); soon(0); terminal.sessionChanged();
-    } else if (wasBusy && !busy) {
-      soon(0);
-      // A mid-turn switch opened the panel before the model made its edits in the new checkout.
-      const tab = gitTab();
-      if (movedDuringTurn && ["Changes", "Worktrees"].includes(tab)
-          && !$("drawer-body").contains(document.activeElement)) {
-        openPanel("git", { worktrees: tab === "Worktrees" });
-      }
-      movedDuringTurn = false;
-    }
+      drawAll(); soon(); terminal.sessionChanged();
+    } else if (wasBusy && !busy) soon();
     wasBusy = busy;
     drawHeader();
   });
-  addEventListener("focus", () => soon(100));
+  addEventListener("freehand-checkout-invalidated", () => soon());
   window.freehandPanels = { switchWorktree, shareOptions, drawTabs, openPanel, togglePanel, terminal, refresh,
-    gitTab, scheduleRefresh: soon, summary: () => summary };
+    gitTab: () => checkout()?.tab, scheduleRefresh: soon, summary: () => summary };
   drawAll();
 })();

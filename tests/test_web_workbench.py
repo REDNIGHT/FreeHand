@@ -177,7 +177,7 @@ def test_overview_commits_shows_the_branch_and_settings_is_one_window(client, ch
     chrome_page.eval("freehandPanels.refresh({pr:false});")
     chrome_page.eval("document.querySelector('.workspace-menu').click()")
     chrome_page.wait_for("document.querySelector('.git-action')?.textContent.trim() === 'Commit'")
-    assert "main" in chrome_page.eval("document.querySelector('#composer .chip.branch').textContent")
+    assert "main" in chrome_page.eval("document.querySelector('#checkout-bar .chip.branch').textContent")
     chrome_page.eval("void document.querySelector('.git-action').click()")
     chrome_page.wait_for("document.querySelector('#dialog').open "
                          "&& document.querySelector('#dialog input')?.value === 'Update a.txt'")
@@ -374,19 +374,19 @@ def test_a_turn_says_what_it_is_doing():
     assert doing({"type": "turn_end"}, now) is None
 
 
-def test_builtin_skill_is_read_only_and_switch_updates_slash_commands(client, chrome_page):
+def test_personal_command_is_in_slash_menu_not_skill_settings(client, chrome_page, isolated_home):
+    commands = isolated_home / "commands"
+    commands.mkdir(parents=True)
+    (commands / "worktree-task.md").write_text("Hand off a plan. $ARGUMENTS", encoding="utf-8")
+    for base, name in [(isolated_home, "personal-skill"), (client.hub.cwd / ".agents", "project-skill")]:
+        folder = base / "skills" / name
+        folder.mkdir(parents=True)
+        (folder / "SKILL.md").write_text(f"---\nname: {name}\n---\nInstructions", encoding="utf-8")
     start(chrome_page, client, create(client))
+    chrome_page.wait_for("view.commands.some(c => c.name === 'worktree-task' && c.kind === 'file')")
     chrome_page.eval("freehandWorkbench.open('skills')")
-    switch = '''document.querySelector('dialog.settings [role=switch][aria-label="worktree-task"]')'''
-    reader = "document.querySelector('dialog.settings textarea[readonly]')"
-    listed = "view.commands.some(c => c.name === 'worktree-task')"
-    chrome_page.wait_for(f"{switch}?.getAttribute('aria-checked') === 'true' && {listed}")
+    chrome_page.wait_for("document.querySelector('dialog.settings')?.textContent.includes('personal-skill')")
     names = chrome_page.eval("[...document.querySelectorAll('dialog.settings .card b')].map(n => n.textContent)")
-    assert names.count("worktree-task") == 1
-    assert not chrome_page.eval(f"Boolean({reader}.offsetHeight)")
-    chrome_page.eval(f"{switch}.closest('.card').querySelector('button[aria-expanded]').click()")
-    chrome_page.wait_for(f"{reader}.offsetHeight > 0 && {reader}.value.includes('worktree-task start')")
-    chrome_page.eval(f"{switch}.click()")
-    chrome_page.wait_for(f"!{listed} && !{switch}.disabled && {switch}.getAttribute('aria-checked') === 'false'")
-    chrome_page.eval(f"{switch}.click()")
-    chrome_page.wait_for(f"{listed} && !{switch}.disabled && {switch}.getAttribute('aria-checked') === 'true'")
+    assert names.count("personal-skill") == 1 and names.count("project-skill") == 1
+    assert "worktree-task" not in names
+    assert "Built-in skills" not in chrome_page.eval("document.querySelector('dialog.settings').textContent")

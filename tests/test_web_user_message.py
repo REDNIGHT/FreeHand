@@ -38,7 +38,8 @@ def test_sent_body_contrast_follows_system_and_overrides_without_restyling_neigh
         high, low = sorted((luminance(bg), luminance(ink)), reverse=True)
         assert (high + .05) / (low + .05) >= 7
         assert page.eval("""(() => {
-          const sheet = document.querySelector('link[href="/user-message.css"]');
+          // Disabling the link itself can trigger an asynchronous refetch on re-enable.
+          const sheet = document.querySelector('link[href="/user-message.css"]').sheet;
           const neighbors = () => ['.say', '.step pre', '#composer', '#input'].map(selector => {
             const s = getComputedStyle(document.querySelector(selector));
             return [s.backgroundColor, s.color, s.fontSize, s.fontWeight, s.padding, s.borderLeft].join();

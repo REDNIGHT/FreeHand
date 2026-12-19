@@ -82,7 +82,7 @@ Intel Mac의 Chrome에서 짧은 대화와 도구 호출 1,600회가 포함된 �
 
 - Git worktree 또는 Mercurial Share를 만듭니다. 작업 사본을 만드는 것과 대화를 그곳으로 옮기는 것은 별개의 작업입니다.
 - 같은 저장소의 다른 작업 사본으로 전환해도 현재 대화 기록은 그대로 남습니다.
-- 대화의 Bash 도구에서 `freehand worktree list`로 목록을 보고 `freehand worktree current`로 현재 위치를 확인하세요.
+- `git worktree list`로 Git 작업 트리를 나열하거나 `hg root`로 Mercurial 작업 디렉터리를 확인합니다.
 
 <img src="docs/assets/rednight/worktrees-en.png" width="480" alt="Git 작업 트리 목록과 전환 버튼">
 

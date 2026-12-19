@@ -62,6 +62,8 @@ When changing `desktop/`, run `python3 ../.github/scripts/npm_audit.py`, `npm ru
 
 ## 本地定制开发规范
 
+**方案设计原则：** 制定方案时，在满足需求的前提下，优先选择简单、实用、改动最少的方案，避免过度设计和无关重构。
+
 ### 1. 保护官方 Agent 内核
 
 - 新增定制功能原则上不改 `src/freehand/runtime/`。未经明确授权，不改系统提示词、模型工具定义、Agent 主循环或模型请求协议。

@@ -6,7 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from freehand import checkout_guard, conversation_tree, git_worktrees, hgshares, session, vcs, workbench
+from freehand import checkout_guard, checkout_lock, conversation_tree, git_worktrees, hgshares, session, vcs, workbench
 from freehand.control_events import ControlError
 from freehand.workbench import WorkbenchError, read_json, require
 
@@ -92,6 +92,7 @@ def _checkout(hub, sid: str, result: dict, *, locked: bool) -> dict | None:
     result.update(path=str(target), vcs=here['vcs'], branch=here.get('branch'), bookmark=here.get('bookmark'))
     if not locked:
         occupants(hub, target, sid, result.setdefault('occupants', []))
+    checkout_lock.can_leave(folder)
     require(here.get('main_worktree') and cwd.is_relative_to(target) and Path(info['cwd']).resolve() == cwd,
             CHANGED, 409)
     if here['vcs'] == 'git':

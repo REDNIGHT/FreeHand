@@ -59,7 +59,7 @@ def test_local_number_formats_and_reworded_heading(pages):
     ("README.ko.md", "uv sync --frozen", "uv sync", "setup"),
     ("README.fr.md", "`local-dev`", "`main`", "default branch"),
     ("README.fr.md", "| `main` |", "| `master` |", "branch table"),
-    ("README.md", "freehand worktree current", "freehand current", "worktree current"),
+    ("README.md", "git worktree list", "git list", "git worktree list"),
     ("README.md", "30 per conversation", "50 per conversation", "30-call UTC"),
     ("README.zh-CN.md", "5 万", "6 万", "50000"),
     ("README.es.md", "1600", "16000", "1600"),

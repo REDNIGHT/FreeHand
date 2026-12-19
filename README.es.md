@@ -91,8 +91,7 @@ propios archivos.
 - Crea un árbol de trabajo de Git (*worktree*) o una copia compartida de Mercurial (*Share*). Crear la copia no
   traslada la conversación a ella.
 - Cambia a otra copia de trabajo del mismo repositorio sin perder el historial de la conversación.
-- En la herramienta Bash de la conversación, usa `freehand worktree list` para ver todas las copias y
-  `freehand worktree current` para saber en cuál estás.
+- Usa `git worktree list` para ver las copias de Git o `hg root` para ubicar la copia actual de Mercurial.
 
 <img src="docs/assets/rednight/worktrees-en.png" width="480" alt="Árboles de trabajo de Git y botones para cambiar">
 

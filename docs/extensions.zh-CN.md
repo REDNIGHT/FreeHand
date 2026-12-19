@@ -23,10 +23,12 @@
 - `extensions/history.py`：历史索引、分页、轮次预览和工具输出分段读取。
   HTTP 与控制器共用同一个索引。`control_events.py` 负责历史与实时消息的公共格式和异常类型。
   保留 `control.history()` 等旧入口，ACP 和旧调用方不需要更换接口。
-- `extensions/context.py`：应用层工作目录变化、工作树命令和对话树提示。交互入口默认提供原有提示，
-  续聊不重复注入首轮提示。无头执行不额外注入交互提示，工作目录变化不扩大项目指令的信任范围。
-- `extensions/worktree.py`：WebAgent 与单轮工作树命令桥。`worktree_cli.py` 仅保留客户端。
-  只有具备项目与工作台的版本库会话才有切换回调。普通 Bash 仍由原 Agent 执行。
+- `extensions/context.py`：交互入口只在首轮追加对话树提示；基础环境使用命令目录，不扩大项目指令的信任范围。
+  续聊不查询检出身份或写入工作区提示。Web、终端与无头执行都使用原生 Git/Hg 命令；不提供回合内切换会话的
+  专用 CLI 或通信桥。用户通过工作台切换会话目录；仍兼容旧的多目录快照。F018 的单独任务交接不受影响。
+- `git_executable.py`（F011）：`vcs.py` 和 `workbench.py` 在启动 Git 工作树命令前共用选择逻辑。
+  macOS 系统 Git 不支持 NUL 列表时，在独立临时仓库验证常用安装位置；按 PATH 缓存，不改进程环境，
+  不重试已执行的写操作。升级时核对工作树创建、面板、切换与同仓校验，不以普通文本列表替代严格登记。
 - `extensions/reopen_checkout.py`（F011）：会话详情入口调用 `refresh_checkout`。缓存目录与保存值不同时，
   先在工作台锁内复用终端、Git 同仓或 Hg Share 校验。Git 使用兼容旧版的面板列表，不替代文件访问的严格登记校验。
   `Controller.switch_worktree(saved=True)` 沿用空闲、快照和会话锁保护，再调用 `resume_workdir` 复核两份配置、
@@ -34,10 +36,16 @@
 - `web/reopen-checkout.js`（F011）：加载成功后、清空旧视图前记录会话和可见工作树页。重开与实时换目录共用刷新逻辑，
   同项目切回时恢复可见工作树页。会话或目录变化沿用 `freehand-state`，两者都没变也要刷新实际分支和可见列表，
   不轮询。升级时用 Git 和 Hg 实际点击复核输入框下方分支、“当前”标记、草稿和事件流。
-- `builtin_skills.py`、`skills/`：应用包提供只读技能，由 `session.skills` 按来源合并，设置面板仅写用户开关。
-  不改 `context_block`、系统提示词或模型工具；和个人技能一样，启用后通过已有技能列表提供描述和路径。
-  `worktree_task.py` 仅注册 CLI，经本机后台服务的普通消息入口派发，不启动 Worker 或在内核添加调度逻辑。
-  升级检查包内 `SKILL.md`、同名覆盖、工作树归属、会话父子关系和验收后版本复核。
+- `web/panels.js`、`web/workbench.js`（F019）：沿用 `freehand-state` 的目录变更和忙碌到空闲转换，不监听
+  单条工具事件。用户打开选择器、进入版本分页、手动刷新或完成版本操作时，共用 `git-summary` 的只读查询。
+  可选 `tab` 只给当前会话和匹配的 `cwd` 返回对应详情；`picker` 可请求 Hg 引用或已知 Share，不执行收集。
+  原 `git` 接口不变。工作台持有分页和编辑状态；摘要按请求顺序和会话目录筛选，已关闭的面板不应用旧结果。
+  同目录变化也刷新当前分页。其他对话或外部命令的变化在这些时点可见，不另外广播或轮询。
+- `commands/`（F018）：每个内置消息命令是一个同名 Markdown 文件，`usercommands.py` 读取说明，显式调用时才展开。
+  `description` 用于菜单；`fold: true` 保持原来单段消息的换行语义。`$ARGUMENTS` 替换参数或默认追加参数，
+  `$FREEHAND_CLI` 仅在内置模板中替换为当前安装的命令前缀。终端、网页和无头命令共用发现和覆盖规则。
+  `commands/worktree_task.py` 经本实例后台服务的普通消息入口投递一次，复用已有 Git、Hg 登记与会话绑定保护。
+  不经过 Skill 发现或 Agent 适配。升级时核对包资源、旧命令原文、同名覆盖和桌面版命令前缀。
 - `tree_delete.py`：树视图单独预览、确认并移除工作树；普通删除不调用清理接口。
   清理与切换均通过 `Controller.session_lock()` 获取跨进程会话锁，由控制器处理运行时锁冲突。
   清理依次取得工作台锁、目录锁、控制器锁，预检后再取会话锁，覆盖最终复核、移除和对话移入废纸篓。
@@ -52,6 +60,28 @@
 
 Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统一目录而重复实现。新增应用功能不应让
 `runtime/` 反向导入 `extensions/`。不要在全局替换官方类、修改提示词或改变默认工具定义。
+
+## F020 工作位置锁与 F022 输入框底栏
+
+- `checkout_lock.py` 在会话目录单独保存 `checkout-lock.json`，不写配置、Agent 元数据或上下文。
+  `FREEHAND_HOME/checkout-defaults.json` 仅保存新对话偏好。工作树根目录、私有管理目录和共享存储均核对
+  设备与 inode（可用时附创建时间）。`none` 不持锁，`worktree` 仅保留物理身份和会话绑定，`all` 再比较实际分支、
+  Hg 活动书签而不比较提交；路径只能触发拒绝，不能授权。旧有效锁按 `all` 读取，空目标为 `none`。
+  锁只作用于本对话。持锁时禁止从本对话界面切走或清理本对话的工作树；全锁还限制本对话的界面分支操作。
+  其他对话及 Bash 仍可以改变检出状态。偏离时原对话在 Web 发送、重开及界面操作前复核；不改写旧目标或自动切回。
+  恢复前更新版本并复核，失效记录标记待确认。仅分支变化时允许降级，手动解锁也保留版本以拒绝过期操作。
+- 沿用官方会话写入和忙碌检查、F011 和 F017 的信任、目录身份和删除确认。移除共享存储级互斥和跨对话锁否决。
+  只有列出工作树时读取其他对话的锁级别作标签；损坏的其他对话记录不影响当前会话。Web、终端与无头入口复用
+  官方 Agent 和用户前后钩子，不解析命令、不设置批次阻断，不保证 Bash 不会改变或删除工作目录。
+- `GET /api/checkout-lock?session=…` 读取当前会话的实际位置、锁目标、级别和版本。手动变更时同源 UI `POST` 提交
+  `session/action/version`，`set` 指定 `level`；`relock` 明确接受新位置，保留 `lock`、`unlock` 兼容旧操作。
+  不带会话时读写默认 `level`，旧 `auto` 真/假对应 `all`/`none`，不回写旧记录。仅内置 `commands/worktree_task.py`
+  在新建独立任务时向 `session.create` 显式传递 `worktree_task`（含 Hg Share），无偏好时默认 `worktree`。
+  普通对话默认 `none`，普通子对话不复制锁。锁无模型工具或 CLI 写入口。
+- `web/checkout-bar.js` 和同名 CSS 负责表单外双选择器及工作树菜单。`web/panels.js` 注入查询、信任和切换流程，
+  保留原分支搜索；工作台仅在分支操作按钮上维护锁相关忙碌状态。`web/checkout-lock.js` 的角标仅表示
+  本对话级别，允许查看受限列表。手动修改成功发送 `freehand-checkout-invalidated`，收到
+  `freehand-checkout-refreshed` 仅只读复核，不反向触发。升级时复查多窗口、仓库替换、中英文键盘和 F021。
 
 ## 内核例外：Responses 工具记录完整性（F001、F014）
 
