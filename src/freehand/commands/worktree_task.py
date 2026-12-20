@@ -12,7 +12,8 @@ import sys
 import tempfile
 from urllib.parse import urlsplit
 
-from freehand import conversation_tree, daemon, git_worktrees, gitflow, hgflow, hgshares, session, workbench
+from freehand import (checkout_lock, conversation_tree, daemon, git_worktrees, gitflow, hgflow, hgshares, session,
+                      workbench)
 from freehand.runtime import auth
 from freehand.vcs import hg, hg_root
 from freehand.workbench import git
@@ -31,11 +32,11 @@ def register(sub: argparse._SubParsersAction) -> None:
     parser = sub.add_parser('worktree-task', help='hand off a message to a new conversation in a separate checkout')
     parser.set_defaults(func=command)
     actions = parser.add_subparsers(dest='operation', required=True)
-    new = actions.add_parser('start', help='send one message from stdin in a trusted main checkout')
+    new = actions.add_parser('start', help='send one message from stdin in a trusted project')
     new.add_argument('name', help='conversation, working folder and Git branch name')
     new.add_argument('--bookmark', action='store_true', help='Hg only: create an independent bookmark with this name')
     new.add_argument('--title', help='override the conversation title')
-    new.add_argument('--base', help='starting revision (default: current commit, without uncommitted edits)')
+    new.add_argument('--base', help='starting revision (default: parent checkout commit, otherwise current commit)')
     actions.add_parser('status', help='read delivery and conversation status').add_argument('task')
 
 
@@ -57,16 +58,44 @@ def command(args: argparse.Namespace) -> int:
     return 0
 
 
-def parent_id(root: Path) -> str | None:
+def origin(cwd: Path) -> tuple[Path, Path, str, str | None]:
+    """Keep ownership and deduplication on the main repository, but read HEAD from the parent's live checkout."""
+    repo = hg_root(cwd)
+    here = repo or session.git_root(cwd)
+    check(here, 'Start from a Git or Mercurial repository.')
+    if repo:
+        root = hgshares.main_root(here)
+    else:
+        try:
+            rows = workbench.registered_worktrees(here)
+        except workbench.WorkbenchError:
+            raise HandoffError('Cannot verify worktrees. Check that Git on PATH supports worktree list -z.') from None
+        check(rows, 'Cannot identify the main Git checkout.')
+        root = Path(rows[0]['path']).resolve()
+    check(session.trust(root) is True, 'Start from a trusted project.')
+    kind = 'hg' if repo else 'git'
     current = os.environ.get('FREEHAND_SESSION')
     if not current:
-        return None
+        check(here == root, 'Start from the main checkout outside a conversation.')
+        return root, root, kind, None
     folder = Path(current).resolve()
     check(folder.parent == session.sessions_dir().resolve(), 'The parent belongs to a different Freehand instance.')
     try:
-        return conversation_tree.member(folder.name, str(root))['id']
+        info = conversation_tree.member(folder.name, str(root))
     except conversation_tree.TreeError:
         raise HandoffError('Choose a parent conversation in this project.') from None
+    source = Path(info['cwd'])
+    check(here in (root, source) and source.is_dir() and source.resolve() == source
+          and workbench.read_json(folder / 'config.json').get('workdir') == str(source),
+          'Parent checkout changed or is unavailable. Check the parent conversation.')
+    if source != root:
+        if repo:
+            hgshares._selectable(root, source, workbench.read_json(hgshares.registry(root)))
+        else:
+            check(any(Path(row['path']) == source for row in rows) and workbench.same_repository(root, source),
+                  'The parent checkout is not a worktree of this project.')
+    checkout_lock.check(source, folder)
+    return root, source, kind, folder.name
 
 
 def claim(path: Path, record: dict) -> None:
@@ -98,22 +127,15 @@ def status(state: Path, task: str) -> None:
     print(json.dumps(record, ensure_ascii=False), flush=True)
 
 
-def revision(root: Path, kind: str, name: str, base: str | None, *, bookmark: bool) -> str:
+def revision(root: Path, source: Path, kind: str, name: str, base: str | None, *, bookmark: bool) -> str:
     if kind == 'hg':
-        check(hgshares.main_root(root) == root, 'Start from the main Mercurial checkout.')
         if bookmark:
             hgflow.check_name(root, name)
             check(name not in hg(root, 'bookmarks', '-T', '{bookmark}\\n').splitlines(), 'Bookmark already exists.')
-        return hgflow.revision(root, base or '.')[0]
-    # Check strict registration support before creating a branch, not just after the checkout is published.
-    try:
-        rows = workbench.registered_worktrees(root)
-    except workbench.WorkbenchError:
-        raise HandoffError('Cannot verify Git worktrees. Check that Git on PATH supports worktree list -z.') from None
-    check(rows and Path(rows[0]['path']).resolve() == root, 'Start from the main Git checkout.')
+        return hgflow.revision(source, base or '.')[0]
     git(root, 'check-ref-format', '--branch', name)
     check(not git(root, 'branch', '--list', name), 'Branch already exists.')
-    return git(root, 'rev-parse', '--verify', '--end-of-options', (base or 'HEAD') + '^{commit}').strip()
+    return git(source, 'rev-parse', '--verify', '--end-of-options', (base or 'HEAD') + '^{commit}').strip()
 
 
 def create(root: Path, record: dict) -> Path:
@@ -139,12 +161,9 @@ def start(state: Path, args: argparse.Namespace) -> None:
           'Choose a short task name, for example history-autoload or 历史自动加载.')
     check(args.base is None or args.base.strip(), 'Choose a revision or omit --base.')
     cwd = Path.cwd()
-    repo = hg_root(cwd)
-    root = repo or session.git_root(cwd)
-    check(root and session.trust(root) is True, 'Start from a trusted Git or Mercurial repository.')
+    root, source, kind, parent = origin(cwd)
     check(not state.parent.is_relative_to(root), 'Choose a Freehand home outside the repository.')
-    check(not args.bookmark or repo, '--bookmark requires a Mercurial repository.')
-    parent = parent_id(root)
+    check(not args.bookmark or kind == 'hg', '--bookmark requires a Mercurial repository.')
     task = hashlib.sha256(os.fsencode(root) + b'\0' + name.encode()).hexdigest()[:20]
     path = state / (task + '.json')
     if path.exists():
@@ -155,10 +174,10 @@ def start(state: Path, args: argparse.Namespace) -> None:
     check(url and url.scheme == 'http' and url.hostname == '127.0.0.1' and url.port
           and url.path in ('', '/') and not url.username and daemon.ping(server),
           'Open the Freehand desktop app or background service for this instance first.')
-    kind = 'hg' if repo else 'git'
-    base = revision(root, kind, name, args.base, bookmark=args.bookmark)
+    # Explicit relative revisions and Hg bookmarks belong to the invoking checkout.
+    base = revision(root, cwd if args.base else source, kind, name, args.base, bookmark=args.bookmark)
     record = dict(id=task, name=name, title=title, parent=parent, vcs=kind, main=str(root), base=base, phase='creating')
-    if repo:
+    if kind == 'hg':
         record['bookmark'] = name if args.bookmark else None
     claim(path, record)
     print('Task ID:', task, file=sys.stderr, flush=True)
@@ -169,7 +188,7 @@ def start(state: Path, args: argparse.Namespace) -> None:
           and tree.is_relative_to(state.parent / 'worktrees') and tree.is_dir() and tree.resolve() == tree
           and info['worktree']['base'] == base, 'New conversation or checkout mismatch. Not sending.')
     branch = name
-    if repo:
+    if kind == 'hg':
         here = hgflow.current(tree)
         check((here['bookmark'] or None) == record['bookmark'] and here['node'] == base,
               'New Share bookmark or revision mismatch. Not sending.')

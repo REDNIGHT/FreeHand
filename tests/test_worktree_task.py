@@ -88,6 +88,69 @@ def test_named_git_child_and_one_verbatim_delivery(main, service, run, monkeypat
     assert '请调整历史' not in str(receipt) and 'merge' not in receipt
 
 
+@pytest.mark.parametrize('from_parent', [False, True])
+def test_git_parent_current_checkout_overrides_main_and_old_branch_hint(main, service, run, monkeypatch, from_parent):
+    tree = main.parent / 'parent tree'
+    git(main, 'worktree', 'add', '-b', 'original', str(tree))
+    parent = session.create(tree, interactive=True, worktree={'project': main, 'branch': 'original'})
+    monkeypatch.setenv('FREEHAND_SESSION', str(parent))
+    git(tree, 'switch', '-c', 'current')
+    (tree / 'a.txt').write_text('from parent')
+    git(tree, 'commit', '-am', 'parent changes')
+    tip = git(tree, 'rev-parse', 'HEAD').strip()
+    (tree / 'a.txt').write_text('parent draft')
+    git(main, 'commit', '--allow-empty', '-m', 'main moved')
+    other = git(main, 'rev-parse', 'HEAD').strip()
+    if from_parent:
+        monkeypatch.chdir(tree)
+    job = run('start', NAME)
+    child = Path(job['tree'])
+    assert job['main'] == str(main) and job['parent'] == parent.name and job['base'] == tip != other
+    assert git(child, 'rev-parse', 'HEAD').strip() == tip and (child / 'a.txt').read_text() == 'from parent'
+    assert git(child, 'branch', '--show-current').strip() == NAME
+    assert run('start', 'override', '--base', 'main')['base'] == other
+    assert (tree / 'a.txt').read_text() == 'parent draft' and git(tree, 'branch', '--show-current').strip() == 'current'
+    assert len(service) == 2 and session.info(service[0][0])['project'] == str(main)
+
+
+def test_parent_checkout_unavailable_or_drifted_does_not_fall_back(main, service, run, monkeypatch, isolated_home):
+    tree = main.parent / 'parent'
+    git(main, 'worktree', 'add', '-b', 'original', str(tree))
+    parent = session.create(tree, interactive=True, worktree_task=True,
+                            worktree={'project': main, 'branch': 'original'})
+    monkeypatch.setenv('FREEHAND_SESSION', str(parent))
+    git(tree, 'switch', '-c', 'drifted')
+    run('start', NAME, success=False)
+    tree.rename(main.parent / 'moved')
+    run('start', NAME, success=False)
+    assert not service and not (isolated_home / 'worktree-tasks').exists()
+
+
+def test_hg_parent_share_uses_checked_out_commit_not_branch_tip(repo, service, run, monkeypatch):
+    session.set_trust(repo, True)
+    hg(repo, 'bookmark', 'main-start')
+    parent = hgshares.bind(repo, dict(vcs='hg', mode='folder'))
+    tree = Path(session.info(parent)['cwd'])
+    monkeypatch.setenv('FREEHAND_SESSION', str(parent))
+    hg(tree, 'branch', 'parent-work')
+    (tree / 'code').write_text('parent version')
+    hg(tree, 'commit', '-m', 'parent work')
+    tip = hgflow.current(tree)['node']
+    (tree / 'code').write_text('later tip')
+    hg(tree, 'commit', '-m', 'later tip')
+    hg(tree, 'update', '-r', tip)
+    monkeypatch.chdir(tree)
+    job = run('start', NAME)
+    child = Path(job['tree'])
+    assert job['main'] == str(repo) and job['parent'] == parent.name and job['base'] == tip
+    assert hgflow.current(child)['branch'] == 'parent-work' and not hgflow.current(child)['bookmark']
+    assert (child / 'code').read_text() == 'parent version'
+    monkeypatch.chdir(repo)
+    assert run('start', 'from-main')['base'] == tip
+    assert run('start', 'override', '--base', 'main-start')['base'] == hgflow.current(repo)['node'] != tip
+    assert len(service) == 3
+
+
 def test_explicit_revision_title_and_collision_do_not_reuse_empty_directory(main, service, run, isolated_home):
     existing = isolated_home / 'worktrees' / 'project-with-spaces' / 'feature-history'
     existing.mkdir(parents=True)

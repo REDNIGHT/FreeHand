@@ -212,8 +212,8 @@ prepare a self-contained message and use the current Freehand CLI. The new conve
 project, with its own checkout and no copied chat history. This is an explicit command, not an auto-discovered skill.
 A personal `commands/worktree-task.md` still takes precedence; move it out of that directory to use the default.
 
-You can also send one message directly. Start in a trusted main checkout with this instance's desktop app or
-background service running. Without `FREEHAND_SESSION`, the new conversation is top-level.
+Run in the parent conversation's checkout or the trusted project's main checkout with this instance's desktop app
+or background service running. Outside a conversation, run from the main checkout to create a top-level conversation.
 
 ```bash
 freehand worktree-task start history-autoload <<'MESSAGE'
@@ -224,7 +224,10 @@ MESSAGE
 The task name is used for the conversation, Git branch and folder when available. Mercurial creates a Share on the
 starting revision's named branch, with no new bookmark. Pass `--bookmark` to create an independent bookmark named
 after the task. Use `--title` to override the title or `--base REV` to pick a starting revision.
-The default is the current commit; uncommitted files stay in the original checkout.
+By default, the starting revision is the commit checked out in the parent conversation, even when the command runs
+from the main checkout. Without a parent it is the current commit.
+An explicit `--base` is resolved where you run the command instead.
+Changes made later in the parent and uncommitted files are not copied. Git still creates a separate task branch.
 Unless you set a default lock level in Appearance, new task conversations lock both the worktree and branch
 (including the active Mercurial bookmark) in their UI. This does not block shell commands or other conversations.
 There is no automatic merge, push or cleanup. `freehand worktree-task status ID`
