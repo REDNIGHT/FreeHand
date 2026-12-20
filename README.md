@@ -24,7 +24,7 @@ Freehand, not a Microsoft release.
 | [01 Conversations](#01-conversations) | Nest related tasks, reorder projects and reference another conversation |
 | [02 History and timeline](#02-history-and-timeline) | Browse the last 64 turns and preview optional cleanup |
 | [03 Worktrees](#03-worktrees) | Switch or lock a checkout and hand off a task |
-| [04 Git and Mercurial](#04-git-and-mercurial) | Inspect changes, commits, branches and Hg bookmarks |
+| [04 Git and Mercurial](#04-git-and-mercurial) | Switch branches or Hg bookmarks and review changes and history |
 | [05 Scheduled tasks](#05-scheduled-tasks) | Resume later, watch for a file event or authorize the next wake-up |
 | [06 SVG previews](#06-svg-previews) | Zoom into local diagrams, inspect source and download the original |
 
@@ -113,6 +113,14 @@ UI. It does not reserve the directory or intercept Bash commands.
 its own Git worktree or Hg Share. It does not copy the chat history, merge or push automatically.
 
 ## 04 Git and Mercurial
+
+**Quick switch.** Click the branch name below the composer to search. Git lists branches. In Mercurial, the same
+search covers named branches and bookmarks, each with its own icon. On the left, Git is on `main`. On the right,
+Hg is on `default` with `image-formats` as the active bookmark.
+
+![Git branch picker on the left, Hg branch and bookmark search on the right](docs/assets/rednight/picker-en.png)
+
+### Right-hand workbench
 
 **Both workbenches have five tabs: Changes, History, Branches, Remotes and Worktrees.** Install `git` or `hg`
 for the repositories you work with.

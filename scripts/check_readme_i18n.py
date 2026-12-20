@@ -20,7 +20,7 @@ ARTWORK = {
     "01": ("tree", "reference"),
     "02": ("timeline",),
     "03": ("worktrees",),
-    "04": ("git", "hg"),
+    "04": ("picker", "git", "hg"),
     "05": ("schedule",),
     "06": ("before", "after", "viewer"),
 }

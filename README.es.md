@@ -22,7 +22,7 @@ Freehand no es una versión oficial de Microsoft.
 | [01 Árbol de conversaciones](#01-árbol-de-conversaciones) | Agrupar tareas y citar otra conversación |
 | [02 Historial y cronología](#02-historial-y-cronología) | Consultar los últimos 64 turnos y revisar la limpieza |
 | [03 Directorios de trabajo](#03-directorios-de-trabajo) | Cambiar o fijar el directorio y delegar tareas |
-| [04 Git y Mercurial](#04-git-y-mercurial) | Revisar cambios, commits, ramas y marcadores de Hg |
+| [04 Git y Mercurial](#04-git-y-mercurial) | Cambiar de rama o marcador de Hg y consultar el historial |
 | [05 Tareas programadas](#05-tareas-programadas) | Reanudar a una hora dada o según el estado de un archivo |
 | [06 Vista previa de SVG](#06-vista-previa-de-svg) | Ampliar diagramas, ver el código fuente y descargar el original |
 
@@ -116,6 +116,14 @@ conversación hija en su propio árbol de trabajo de Git o Hg Share. No copia el
 cambios automáticamente.
 
 ## 04 Git y Mercurial
+
+**Cambio rápido.** Haz clic en la rama bajo el cuadro de texto para buscar ramas de Git. En Mercurial, el mismo
+buscador incluye ramas con nombre y marcadores, cada uno con su propio icono. A la izquierda, Git está en `main`.
+A la derecha, Hg está en `default` con el marcador activo `image-formats`.
+
+![A la izquierda, ramas de Git. A la derecha, ramas y marcadores de Hg](docs/assets/rednight/picker-en.png)
+
+### Panel derecho
 
 **Los dos paneles tienen cinco pestañas: cambios, historial, ramas, repositorios remotos y árboles de trabajo.**
 Instala `git` o `hg` según el repositorio que utilices.

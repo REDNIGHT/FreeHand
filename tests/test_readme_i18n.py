@@ -53,6 +53,7 @@ def test_local_number_formats_and_reworded_heading(pages):
     ("README.ko.md", "## 03 ", "### 03 ", "modules 01"),
     ("README.md", "tree-en.png", "tree-zh.png", "tree-en.png"),
     ("README.zh-CN.md", "timeline-zh.gif", "timeline-en.gif", "timeline-zh.gif"),
+    ("README.zh-CN.md", "picker-zh.png", "picker-en.png", "picker-zh.png"),
     ("README.es.md", "git-en.png", "hg-en.png", "git-en.png"),
     ("README.zh-CN.md", "/tree/local-dev", "/tree/main", "source link"),
     ("README.ja.md", "git clone https://", "git clone --branch main https://", "clone"),

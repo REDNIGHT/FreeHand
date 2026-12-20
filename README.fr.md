@@ -21,7 +21,7 @@ communautaire de Microsoft Freehand n’est pas une version officielle de Micros
 | [01 Arborescence et références](#01-arborescence-et-références) | Classer les tâches et citer une conversation |
 | [02 Historique et chronologie](#02-historique-et-chronologie) | Relire les 64 derniers échanges et préparer le tri |
 | [03 Répertoires de travail](#03-répertoires-de-travail) | Changer ou verrouiller le répertoire, déléguer une tâche |
-| [04 Git et Mercurial](#04-git-et-mercurial) | Examiner les changements, les commits, les branches et les signets Hg |
+| [04 Git et Mercurial](#04-git-et-mercurial) | Changer de branche ou de signet Hg et consulter l’historique |
 | [05 Tâches planifiées](#05-tâches-planifiées) | Reprendre à une heure donnée ou selon l’état d’un fichier |
 | [06 Aperçu des SVG](#06-aperçu-des-svg) | Agrandir un schéma, examiner le code source et télécharger l’original |
 
@@ -117,6 +117,14 @@ commande intégrée envoie les consignes à une conversation enfant dans son pro
 copier l’historique, fusionner ni pousser automatiquement les modifications.
 
 ## 04 Git et Mercurial
+
+**Changement rapide.** Cliquez sur le nom de la branche sous le champ de saisie. Dans Git, la recherche porte sur
+les branches. Dans Mercurial, elle porte à la fois sur les branches nommées et les signets, distingués par leurs
+icônes. À gauche, Git est sur `main`. À droite, Hg est sur `default` avec le signet actif `image-formats`.
+
+![À gauche, les branches Git. À droite, les branches et les signets Hg](docs/assets/rednight/picker-en.png)
+
+### Panneau de droite
 
 **Les deux panneaux proposent cinq onglets : modifications, historique, branches, dépôts distants et répertoires de
 travail.** Installez `git` ou `hg` selon le dépôt utilisé.
