@@ -2,9 +2,11 @@
 the person, offline, with no model call."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import subprocess
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -224,6 +226,73 @@ def linked(client):
 
 def switch(client, sid, source, target, branch="feature/native"):
     return post(client, "switch-worktree", sid, path=str(target), branch=branch, **{"from": str(source)})
+
+
+@pytest.mark.parametrize("location", ["cwd", "workdir", "terminal"])
+def test_remove_worktree_checks_subfolders(client, tmp_path, location):
+    main, target, sid = linked(client)
+    nested = target / "src" / "child"
+    nested.mkdir(parents=True)
+    alias = tmp_path / "alias"
+    alias.symlink_to(nested, target_is_directory=True)
+    if location == "cwd":
+        d = session.create(alias, interactive=True)
+        session.set_flag(d, "archived", True)
+    elif location == "workdir":
+        d = session.create(main, interactive=False)
+        config = d / "config.json"
+        session._atomic_write_json(config, dict(json.loads(config.read_text()), workdir=str(alias)))
+    else:
+        client.hub.workbench.terminals["child"] = SimpleNamespace(cwd=alias, process=SimpleNamespace(poll=lambda: None))
+    try:
+        status, _ = post(client, "git", sid, action="worktree-remove", path=str(target), confirm=True)
+        assert status == 409 and nested.is_dir()
+        assert str(target) in git(main, "worktree", "list", "--porcelain")
+    finally:
+        client.hub.workbench.terminals.pop("child", None)
+
+
+def test_remove_worktree_ignores_similar_sibling_name(client):
+    _, target, sid = linked(client)
+    sibling = target.with_name(target.name + "-copy")
+    sibling.mkdir()
+    session.create(sibling, interactive=True)
+    assert post(client, "git", sid, action="worktree-remove", path=str(target), confirm=True)[0] == 200
+    assert sibling.is_dir() and not target.exists()
+
+
+@pytest.mark.parametrize("location", ["root", "subfolder", "session-lock"])
+def test_merge_back_waits_for_main_then_allows_idle_conversation(client, location):
+    main, target, sid = linked(client)
+    session.set_trust(target, True)
+    source = client.hub.create(target)
+    (target / "a.txt").write_text("from linked\n")
+    git(target, "commit", "-am", "work")
+    before = git(main, "rev-parse", "HEAD")
+    owner = client.hub.controller(sid)
+    if location == "subfolder":
+        child = main / "src"
+        child.mkdir()
+        session.set_trust(child, True)
+        owner = client.hub.create(child)
+
+    def merge():
+        return post(client, "git", source.dir.name, action="merge-back", confirm=True)
+
+    if location == "session-lock":
+        if not session.fcntl:
+            pytest.skip("session locking requires flock")
+        with owner.session_lock():
+            assert merge()[0] == 409
+    else:
+        owner.busy = True
+        try:
+            assert merge()[0] == 409
+        finally:
+            owner.busy = False
+    assert git(main, "rev-parse", "HEAD") == before and (main / "a.txt").read_text() == "one\n"
+    assert merge()[0] == 200
+    assert (main / "a.txt").read_text() == "from linked\n"
 
 
 def test_move_only_one_conversation_between_existing_worktrees(client):

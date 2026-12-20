@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from freehand import (__version__, attachments, checkout_guard, limits, safepath, session, vcs,
@@ -432,24 +432,37 @@ class Workbench:
         require(str(folder) in listed and folder.is_dir(), "That folder is not a project of the sidebar.", 404)
         return None, folder, str(folder)
 
-    def idle_folder(self, cwd: Path, terminals: bool = False, *, exclude: str | None = None) -> None:
-        if terminals:
-            require(not any(Path(t.cwd) == cwd.resolve() and t.process.poll() is None
-                            for t in list(self.terminals.values())),
+    def idle_folder(self, cwd: Path, terminals: bool = False, *, exclude: str | None = None,
+                    tree_action: Literal["merge", "remove"] | None = None) -> None:
+        root = cwd.resolve()
+        removing = tree_action == "remove"
+
+        def matches(raw: str | Path | None) -> bool:
+            if not raw:
+                return False
+            path = Path(raw).resolve()
+            return checkout_guard.within(path, root) if tree_action else path == root
+
+        if terminals or removing:
+            require(not any(matches(t.cwd) and t.process.poll() is None for t in list(self.terminals.values())),
                     "Close terminals in this working folder before moving or removing it.", 409)
         for c in list(self.hub.controllers.values()):
-            if Path(c.agent.cfg.get("workdir") or c.cwd).resolve() == cwd.resolve():
+            if matches(c.agent.cfg.get("workdir") or c.cwd):
                 c.idle()
         for record in all_records():
-            if record["id"] != exclude and Path(record.get("cwd") or "/").resolve() == cwd.resolve():
-                require(not locked(record["path"]), "A session is working in this folder.", 409)
+            if record["id"] == exclude:
+                continue
+            # A command directory override can point inside the tree even when the session was created elsewhere.
+            if not matches(record.get("cwd")):
+                if not tree_action or not matches(read_json(record["path"] / "config.json").get("workdir")):
+                    continue
+            require(not removing, "Move active conversations to Trash before removing their worktree.", 409)
+            require(not locked(record["path"]), "A session is working in this folder.", 409)
 
     def remove_git_worktree(self, root: Path, target: Path, *, exclude: str | None = None, verify=None) -> str:
         require(target != root, "Cannot remove the current worktree.")
         require(any(Path(w["worktree"]).resolve() == target for w in listed_worktrees(root)), "Unknown worktree.")
-        self.idle_folder(target, terminals=True, exclude=exclude)
-        require(not any(s["id"] != exclude and Path(s.get("cwd") or "/").resolve() == target for s in all_records()),
-                "Move active conversations to Trash before removing their worktree.", 409)
+        self.idle_folder(target, exclude=exclude, tree_action="remove")
         if verify:
             verify()
         return git(root, "worktree", "remove", "--", str(target))
@@ -948,7 +961,7 @@ class Workbench:
                                                 expect=data.get("expect")),
                             "commit": out}
                 if operation == "merge-back":
-                    return gitflow.merge_back(root)
+                    return gitflow.merge_back(root, self)
                 return {"output": out}
             elif operation == "commit":
                 message = data.get("message")
