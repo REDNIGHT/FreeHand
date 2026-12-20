@@ -217,7 +217,7 @@
     const result = await api(route);
     const implicit = result.task !== result.level;
     if (implicit) {
-      const fallback = new Option(tr("Unlocked (worktree tasks: worktree)", "不锁定（独立任务锁工作树）"), "");
+      const fallback = new Option(tr("Unlocked (tasks: fully locked)", "不锁定（独立任务全部锁定）"), "");
       fallback.hidden = fallback.disabled = true;
       box.add(fallback);
     }

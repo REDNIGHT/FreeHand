@@ -225,6 +225,8 @@ The task name is used for the conversation, Git branch and folder when available
 starting revision's named branch, with no new bookmark. Pass `--bookmark` to create an independent bookmark named
 after the task. Use `--title` to override the title or `--base REV` to pick a starting revision.
 The default is the current commit; uncommitted files stay in the original checkout.
+Unless you set a default lock level in Appearance, new task conversations lock both the worktree and branch
+(including the active Mercurial bookmark) in their UI. This does not block shell commands or other conversations.
 There is no automatic merge, push or cleanup. `freehand worktree-task status ID`
 reads the delivery receipt and conversation state. `started` confirms delivery, not completion. If the result is
 uncertain, check that conversation rather than sending again: the same project and name cannot be dispatched twice.

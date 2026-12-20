@@ -96,7 +96,7 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 - `GET /api/checkout-lock?session=…` 读取当前会话的实际位置、锁目标、级别和版本。手动变更时同源 UI `POST` 提交
   `session/action/version`，`set` 指定 `level`；`relock` 明确接受新位置，保留 `lock`、`unlock` 兼容旧操作。
   不带会话时读写默认 `level`，旧 `auto` 真/假对应 `all`/`none`，不回写旧记录。仅内置 `commands/worktree_task.py`
-  在新建独立任务时向 `session.create` 显式传递 `worktree_task`（含 Hg Share），无偏好时默认 `worktree`。
+  在新建独立任务时向 `session.create` 显式传递 `worktree_task`（含 Hg Share），无偏好时默认 `all`（工作树和分支）。
   普通对话默认 `none`，普通子对话不复制锁。锁无模型工具或 CLI 写入口。
 - `web/checkout-bar.js` 和同名 CSS 负责表单外双选择器，共用搜索、键盘导航与定位。`web/panels.js` 注入查询、
   信任和切换流程；工作台仅在分支操作按钮上维护锁相关忙碌状态。`web/checkout-lock.js` 的角标仅表示
