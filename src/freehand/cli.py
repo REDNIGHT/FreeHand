@@ -580,6 +580,7 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
     from rich.console import Console
 
     from freehand import session, ui, usercommands
+    from freehand.commands import trim
     if task.strip() == "-":
         task = sys.stdin.read()
     if not task.strip():
@@ -608,6 +609,9 @@ def run_print(task: str, cwd: Path, overrides: dict[str, Any], as_json: bool = F
                                       overrides={k: v for k, v in overrides.items() if k not in bound})
     else:
         trusted = session.trust(cwd) is True
+        if trim.builtin(task.strip(), cwd, trusted):
+            print(trim.INTERACTIVE, file=sys.stderr)
+            return 2
         if not trusted and (session.project_files(cwd) or session.skills(cwd) != session.skills(cwd, project=False)):
             # Nobody is asked here, so without this line the project's instructions would just quietly be missing.
             print(UNTRUSTED_HEADLESS, file=sys.stderr)

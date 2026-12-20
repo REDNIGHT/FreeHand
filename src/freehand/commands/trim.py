@@ -17,7 +17,8 @@ import time
 import uuid
 from typing import BinaryIO
 
-from freehand import export, session
+from freehand import export, session, usercommands
+from freehand.extensions import trim_model
 from freehand.runtime.agent import SessionBusy
 
 
@@ -306,8 +307,16 @@ CONFIRM = '确认裁剪'
 CANCEL = '取消裁剪'
 BUSY = '请等当前对话和文件检查点处理完毕后再输入 /trim。'
 EXPIRED = '没有匹配的待确认方案，请重新输入 /trim。'
+INTERACTIVE = '请在对话中单独输入 /trim，分析后需由用户确认。'
 
 
+def builtin(text: str, cwd: Path, project: bool) -> bool:
+    if not re.match(r'^/trim(?:\s|$)', text, re.I):
+        return False
+    return any(c['name'] == 'trim' and c['kind'] == 'builtin' for c in usercommands.available(cwd, project))
+
+
+# Legacy inspect/propose helpers are scoped to an already expanded old-format command. New reviews are in memory.
 REQUEST = '请评估当前对话的历史裁剪需求。'
 PROPOSAL = '.state/trim-proposal.json'
 
@@ -335,7 +344,7 @@ def request(d: Path, inventory: Inventory) -> tuple[str, Inventory, list]:
 
 def limit(intent: str, inventory: Inventory, now: float) -> int:
     turns = inventory.turns
-    maximum = len(turns) - 1
+    maximum = max(0, len(turns) - 1)
     match = re.match(r'^(\d+)([dD]?)(?=\s|$)', intent)
     if match:
         amount = int(match[1])
@@ -351,24 +360,70 @@ def limit(intent: str, inventory: Inventory, now: float) -> int:
     return maximum
 
 
-def inspect(d: Path) -> dict:
-    intent, inv, _ = request(d, scan(d))
+def review_input(inv: Inventory, intent: str) -> tuple[str, str]:
+    template = Path(__file__).with_name('trim.md').read_text(encoding='utf-8')
+    prompt = usercommands._without_front_matter(template).strip()
     now = time.time()
+    if len(intent) > 2000:
+        raise Refused('裁剪要求过长，请简要描述后重试。')
     maximum = limit(intent, inv, now)
     size = len(inv.turns)
-    # Bound tool output for multi-year histories but always include the retention boundary and live tail.
-    sample = {i * (size - 1) // 39 for i in range(40)} | set(range(max(0, size - 8), size))
-    sample.update(range(max(0, maximum - 3), min(size, maximum + 3)))
-    summaries = []
-    for i in sorted(sample):
+    if not maximum:
+        raise Refused('没有可裁剪的历史：需保留最近一轮和指定范围内的对话。')
+    data = {'intent': intent, 'turns': size, 'max_remove': maximum, 'journal_bytes': inv.version[0][-1],
+            'image_bytes': sum(p.stat().st_size for p in inv.pictures),
+            'output_bytes': sum(turn.output_bytes for turn in inv.turns)}
+
+    def payload() -> str:
+        return json.dumps({**data, 'sample': [sample[i] for i in sorted(sample)]}, ensure_ascii=False,
+                          separators=(',', ':'))
+
+    sample: dict[int, list] = {}
+    budget = trim_model.INPUT_BYTES - len(prompt.encode())
+    if budget - len(payload().encode()) < 1024:
+        raise Refused('裁剪要求过长，请简要描述后重试。')
+    # Spend the budget first on both sides of the retention boundary and the current task, then fill in gaps.
+    priority = [maximum - 1, maximum, size - 1, 0, size - 2]
+    # Visit the middle, then quarters, etc. so a tight budget never samples just the start of a long chat.
+    for parts in (2, 4, 8, 16, 32):
+        priority.extend(i * (size - 1) // parts for i in range(1, parts, 2))
+    for i in dict.fromkeys(priority):
+        if not 0 <= i < size:
+            continue
         turn = inv.turns[i]
         stop = inv.turns[i + 1].image_start if i + 1 < size else len(inv.pictures)
-        summaries.append({'n': i + 1, 'age_days': round((now - turn.last) / 86400, 2) if turn.last else None,
-                          'question': turn.question, 'last_reply': turn.reply, 'images': stop - turn.image_start,
-                          'outputs': turn.outputs, 'output_bytes': turn.output_bytes})
-    return {'intent': intent, 'turns': size, 'max_remove': maximum, 'journal_bytes': inv.version[0][-1],
-            'image_bytes': sum(p.stat().st_size for p in inv.pictures),
-            'output_bytes': sum(turn.output_bytes for turn in inv.turns), 'sample': summaries}
+        age = round((now - turn.last) / 86400, 2) if turn.last else None
+        fields = [i + 1, age, stop - turn.image_start, turn.outputs, turn.output_bytes]
+        sample[i] = [*fields, turn.question[:80], turn.reply[-40:]]
+        if len(payload().encode()) > budget:
+            del sample[i]
+    if not {maximum - 1, maximum, size - 1} <= sample.keys():
+        raise Refused('输入预算不足以核对保留范围，请缩短裁剪要求。')
+    return prompt, payload()
+
+
+def inspect(d: Path) -> dict:
+    intent, prior, _ = request(d, scan(d))
+    _, text = review_input(prior, intent)
+    return json.loads(text)
+
+
+def review(cfg: dict, inv: Inventory, intent: str) -> tuple[Selection, str]:
+    prompt, text = review_input(inv, intent)
+    try:
+        answer = trim_model.analyze(cfg, prompt, text)
+    except Exception:  # Provider errors can include private request details. Never retry with the main agent.
+        raise Refused('独立分析失败，未裁剪。请检查模型连接后重试。') from None
+    if not isinstance(answer, dict) or not isinstance(answer.get('reason'), str):
+        raise Refused('未收到有效的分析结果，未裁剪。')
+    reason = ' '.join(answer['reason'].split())[:300]
+    if not reason:
+        raise Refused('AI 未提供裁剪理由，未裁剪。')
+    choice = Selection(answer.get('remove'), answer.get('images'), answer.get('outputs'))
+    if type(choice.remove) is int and not choice.remove:
+        raise Refused('AI 建议不裁剪：' + reason)
+    validate(choice, intent, inv)
+    return choice, reason
 
 
 def validate(choice: Selection, intent: str, prior: Inventory) -> None:
@@ -427,9 +482,9 @@ def space(size: int) -> str:
     return f'{size:,} 字节'
 
 
-def stats(plan: Manifest) -> str:
+def stats(plan: Manifest, analysis_turn: bool = False) -> str:
     images = sum(p.parent.name == 'images' for p in plan.files)
-    return (f'裁剪最早 {plan.choice.remove} 轮，保留最近 {plan.keep - 1} 轮；'
+    return (f'裁剪最早 {plan.choice.remove} 轮，保留最近 {plan.keep - analysis_turn} 轮；'
             f'清理图片副本 {images} 个、工具输出 {len(plan.files) - images} 个')
 
 
@@ -438,13 +493,24 @@ class Dialogue:
         self.lock = threading.Lock()
         self.pending: Manifest | None = None
         self.key = ''
+        self.analysis_turn = False
+
+    def preview(self, plan: Manifest, reason: str = '', *, analysis_turn: bool = False) -> dict:
+        self.key = uuid.uuid4().hex
+        self.pending = plan
+        self.analysis_turn = analysis_turn
+        note = f'AI 分析：{reason}\n' if reason else ''
+        text = (f'裁剪预览 · 预计释放 {space(plan.saved)}\n{note}'
+                f'拟{stats(plan, self.analysis_turn)}。\n'
+                '确认后不可撤销。不会删除原始文件或修改模型上下文。\n'
+                '回复「确认裁剪」执行，或「取消裁剪」放弃。调整方案请重新输入 /trim。')
+        return {'plan': self.key, 'text': text}
 
     def offer(self, d: Path, asked: str) -> dict | None:
-        # Only an explicit recommendation from the completed Markdown turn can create a preview.
+        if not asked.startswith(REQUEST):
+            return None
         with self.lock:
             self.pending = None
-            if not asked.startswith(REQUEST):
-                return None
             path = d / PROPOSAL
             try:
                 if not path.exists():
@@ -465,18 +531,21 @@ class Dialogue:
                 return {'text': str(exc)}
             except (OSError, ValueError, TypeError, KeyError, OverflowError):
                 return {'text': '无法核对裁剪方案，未裁剪。'}
-            self.key = uuid.uuid4().hex
-            self.pending = plan
-            text = (f'裁剪预览 · 预计释放 {space(plan.saved)}\n'
-                    f'拟{stats(plan)}。本次分析另行保留。\n'
-                    '确认后不可撤销。不会删除原始文件或修改模型上下文。\n'
-                    '回复「确认裁剪」执行，或「取消裁剪」放弃。调整方案请重新输入 /trim。')
-            return {'plan': self.key, 'text': text}
+            return self.preview(plan, analysis_turn=True)
 
     def send(self, agent, text: str, key: str, access) -> dict:
         if not self.lock.acquire(blocking=False):
             return {'text': '当前裁剪操作尚未结束。'}
         try:
+            if re.match(r'^/trim(?:\s|$)', text, re.I):
+                self.pending = None
+                with access():
+                    cfg = dict(agent.cfg)
+                    inv = scan(agent.h)
+                # The network wait must not hold either the controller lock or the cross-process session lock.
+                choice, reason = review(cfg, inv, text[5:].strip())
+                with access():
+                    return self.preview(prepare(agent.h, inv, choice), reason)
             if text in (CONFIRM, CANCEL):
                 if self.pending is None or key != self.key:
                     raise Refused(EXPIRED)
@@ -486,7 +555,7 @@ class Dialogue:
                 with access():
                     cleaned = commit(agent.h, plan)
                     suffix = f'，释放 {space(plan.saved)}。' if cleaned else '。临时备份未清除，空间尚未完全释放。'
-                    return {'text': '已' + stats(plan) + suffix, 'done': True}
+                    return {'text': '已' + stats(plan, self.analysis_turn) + suffix, 'done': True}
             raise Refused(EXPIRED)
         except Refused as exc:
             return {'text': str(exc)}
@@ -512,6 +581,10 @@ def web(controller, data: dict) -> dict:
     from freehand.extensions.history import history_page
 
     text = str(data.get('text', '')).strip()
+    if text not in (CONFIRM, CANCEL):
+        project = controller.agent.cfg.get('project_instructions', True) is not False
+        if not builtin(text, controller.cwd, project):
+            return {'text': INTERACTIVE}
     if text != CONFIRM:
         return controller.trim_dialog.send(controller.agent, text, data.get('plan'), access)
     with controller.lock:
@@ -534,7 +607,9 @@ def terminal(app, text: str) -> None:
                 yield
 
     app.renderer.command(text)
-    if text == CONFIRM:
+    if text.lower().startswith('/trim'):
+        app.say('正在独立分析历史和文件占用…', 'dim')
+    elif text == CONFIRM:
         app.say('正在复核方案并验证裁剪结果…', 'dim')
     result = app.trim_dialog.send(app.agent, text, app.trim_dialog.key, access)
     if result.get('done'):
