@@ -285,7 +285,7 @@ def create(root: Path, main: Path, records: dict, data: dict, *, prefer_name: bo
     name = data.get('branch') or 'freehand-' + uuid.uuid4().hex[:8]
     if mode != 'folder':
         hgflow.check_name(root, name)
-    else:
+    elif not prefer_name:
         name = 'freehand'
     base = data.get('base') or '.'
     require(base != '0' * 40, 'Make a first commit before creating a Share. 请先完成首次提交。')
