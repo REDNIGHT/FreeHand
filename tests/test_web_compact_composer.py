@@ -143,3 +143,26 @@ def test_outside_attach_opens_the_file_input_and_paste_keeps_the_draft(client, c
     page.wait_for("$('thumbs').textContent.includes('notes.txt') && !pendingAttachments().length")
     assert page.eval("input.value === '保留草稿' && $('thumbs').scrollWidth <= $('thumbs').clientWidth")
     assert not page.exceptions
+
+
+def test_model_uses_available_toolbar_space_before_truncating(client, chrome_page):
+    page = chrome_page
+    repo(client.hub.cwd)
+    start(page, client, wb.create(client))
+    page.wait_for("!!document.querySelector('#checkout-bar .branch:not([hidden])') && !$('model').hidden")
+    page.eval("""const chip = $('model');
+      chip.querySelector('.name').textContent = 'Example Model With A Long Reasoning Variant Name';
+      let source = chip.querySelector('.source');
+      if (!source) { source = el('span', 'source'); chip.querySelector('.name').after(source); }
+      source.textContent = 'Example Connection › Extended Provider'; true""")
+    for width in (1680, 390, 1680):
+        page.set_viewport(width, 800)
+        layout = page.eval("""(() => {
+          const bar = $('composer-tools'), chip = $('model');
+          const fits = n => n.clientWidth > 0 && n.scrollWidth <= n.clientWidth;
+          return {full: [...chip.querySelectorAll('.name, .source')].every(fits),
+            aligned: chip.getBoundingClientRect().right === $('composer').getBoundingClientRect().right,
+            separate: $('checkout-bar').getBoundingClientRect().right < chip.getBoundingClientRect().left,
+            fits: fits(bar) && fits(chip) && fits(chip.querySelector('.effort'))};
+        })()""")
+        assert layout == dict(full=width == 1680, aligned=True, separate=True, fits=True)
