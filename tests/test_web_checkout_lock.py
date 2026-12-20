@@ -1,5 +1,8 @@
 """The real UI is the only unlock surface. Chrome and the repositories use disposable directories."""
+import pytest
+
 from browser_ui import click, key
+from freehand import session
 from freehand.vcs import hg
 from test_checkout_lock import level, state
 from test_gitflow import repo as git_repo
@@ -259,4 +262,35 @@ def test_pending_branch_dialog_keeps_busy_but_ignores_peer_lock(client, chrome_p
     key(page, 'Escape')
     page.wait_for('!dialog.open')
     page.wait_for(f"!document.querySelector('{create_branch}').disabled")
+    assert not page.exceptions
+
+
+@pytest.mark.parametrize('vcs', ['git', 'hg'])
+def test_worktree_conversation_tags_wrap_and_open(request, chrome_page, vcs):
+    server = request.getfixturevalue('client' if vcs == 'git' else 'mercurial')
+    if vcs == 'git':
+        git_repo(server.hub.cwd)
+    page = chrome_page
+    ids = [create(server) for _ in range(3)]
+    for sid, title in zip(ids, ['Review', 'Login', 'Long title ' * 10]):
+        session.set_title(server.hub.controller(sid).dir, title)
+    page.set_viewport(1440, 840)
+    start(page, server, ids[0])
+    page.eval("document.documentElement.style.setProperty('--drawer-width', '800px')")
+    page.eval("freehandPanels.openPanel('git', {worktrees:true})")
+    selector = f'.{vcs}-worktree .checkout-users'
+    page.wait_for(f"document.querySelectorAll('{selector} a').length === 3", timeout=30)
+    assert page.eval(f"""(() => {{
+        const tags = [...document.querySelectorAll('{selector} a')];
+        const [a, b] = tags.filter(t => !t.textContent.includes('Long title'));
+        return a.offsetTop === b.offsetTop && a.offsetLeft !== b.offsetLeft && tags.every(t =>
+          getComputedStyle(t).borderStyle === 'solid' && t.getBoundingClientRect().width > 0);
+    }})()""")
+    page.eval("document.documentElement.style.setProperty('--drawer-width', '340px')")
+    assert page.eval(f"""(() => {{
+        const list = document.querySelector('{selector}');
+        return list.scrollWidth <= list.clientWidth && new Set([...list.children].map(t => t.offsetTop)).size > 1;
+    }})()""")
+    click(page, f'{selector} a[href="#{ids[1]}"]')
+    page.wait_for(f"view.session === '{ids[1]}'")
     assert not page.exceptions

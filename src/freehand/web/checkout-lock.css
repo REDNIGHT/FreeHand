@@ -9,6 +9,9 @@
 #checkout-drift { color: var(--amber); overflow-wrap: anywhere; max-height: 25vh; overflow: auto;
   font-size: 12px; border-bottom: 1px solid var(--hair); padding-block: 6px; }
 #checkout-drift button { color: var(--ink); font-size: inherit; }
-.checkout-users { display: grid; gap: 2px; max-height: 100px; overflow-y: auto; }
-.checkout-users a { display: block; color: var(--muted); font-size: 11px; padding: 2px 0;
-  text-decoration: none; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.what .checkout-users { display: flex; flex-wrap: wrap; gap: 4px; max-height: 100px; overflow-y: auto; }
+.checkout-users:not(:empty) { margin-top: 4px; }
+.checkout-users a { max-width: 100%; min-width: 0; color: var(--muted); font-size: 11px; padding: 2px 6px;
+  border: 1px solid var(--hair); border-radius: 6px; text-decoration: none; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.checkout-users a:hover, .checkout-users a:focus-visible { border-color: currentColor; background: var(--hover); }
