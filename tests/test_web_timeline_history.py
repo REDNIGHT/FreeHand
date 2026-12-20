@@ -46,7 +46,9 @@ def test_history_summary_is_local_and_accessible_without_jumping(page, tmp_path)
         assert page.eval("""(() => {
           const box = s => document.querySelector(s).getBoundingClientRect();
           const history = box('.timeline-history'), first = box('.timeline-mark.group'), logBox = box('#log');
-          return history.top >= logBox.top && history.bottom <= first.top
+          const icon = box('.timeline-history svg');
+          return icon.width === 12 && icon.height === 12 && history.width === 30 && history.height === 24
+            && history.top >= logBox.top && history.bottom <= first.top
             && Math.abs(history.left + history.width / 2 - first.left - first.width / 2) < 1;
         })()""")
         click(page, '.timeline-history')
