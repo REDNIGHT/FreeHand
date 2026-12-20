@@ -38,8 +38,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
       : branch || (hg ? tr("Hg Share", "Hg 共享目录") : tr("Detached HEAD", "游离 HEAD"));
     return { label, bookmark: hg && !s.error && !pending && ref?.bookmark };
   }
-  function drawBranch() {
-    const s = summary();
+  function drawBranch(s = summary()) {
     const next = view.session ? null : view.nextWorktree;
     treeChip.hidden = branchChip.hidden = !s?.repo || (!view.session && !view.cwd);
     if (!branchChip.hidden) {
@@ -179,7 +178,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     const select = (option) => {
       if (key !== placeKey()) return;
       view.nextWorktree = option;
-      drawBranch();
+      drawBranch(s);
     };
     const next = switching ? null : view.nextWorktree;
     const current = next && !next.path ? el("span", "", tr("New worktree", "新工作树"))
@@ -213,6 +212,6 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     }
     picker(treeChip, current, entries, { after });
   }));
-  new MutationObserver(drawBranch).observe(document.documentElement, { attributeFilter: ["lang"] });
+  new MutationObserver(() => drawBranch()).observe(document.documentElement, { attributeFilter: ["lang"] });
   return { branchChip, drawBranch, branchMenu };
 };

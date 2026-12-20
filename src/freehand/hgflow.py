@@ -146,15 +146,16 @@ def operate(root: Path, data: dict) -> dict:
     return {'output': out[-4000:]}
 
 
+def refs(root: Path, *args: str, fields: str) -> list[dict]:
+    template = '{dict(' + fields + ',node,rev,active,date)|json}\n'
+    return [json.loads(line) for line in hg(root, *args, '-T', template).splitlines()]
+
+
 def details(root: Path, data: dict) -> dict:
     tab = data.get('tab')
     if tab == 'refs':
-        def refs(*args: str, fields: str) -> list[dict]:
-            template = '{dict(' + fields + ',node,rev,active,date)|json}\n'
-            return [json.loads(line) for line in hg(root, *args, '-T', template).splitlines()]
-
-        return {'branches': refs('branches', '--closed', fields='branch,closed,current'),
-                'bookmarks': refs('bookmarks', fields='bookmark')}
+        return {'branches': refs(root, 'branches', '--closed', fields='branch,closed,current'),
+                'bookmarks': refs(root, 'bookmarks', fields='bookmark')}
     require(tab == 'remotes', 'Choose a Mercurial tab.')
     from freehand import hgremote
     return {'paths': hgremote.paths(root)}

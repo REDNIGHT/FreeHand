@@ -142,3 +142,57 @@ def test_create_from_workbench_keeps_session_and_reads_once(project, chrome_page
     assert page.eval("view.stream === before && input.value === 'draft'")
     assert page.eval("document.querySelector('.chip.branch').textContent") == 'main'
     assert not page.exceptions
+
+
+def test_bottom_menus_do_not_wait_for_or_replace_worktree_panel_read(project, chrome_page, tmp_path):
+    page, root = chrome_page, project.hub.cwd
+    git_repo(root)
+    watch(page, project, create(project), 'Worktrees')
+    git(root, 'worktree', 'add', '-b', 'new-tree', str(tmp_path / 'other'))
+    page.eval('''(() => {
+      const read = api;
+      window.menuReads = [];
+      const wait = new Promise(done => window.finishPanel = done);
+      api = async (url, ...args) => {
+        if (url.startsWith('/api/workbench/git-summary?')) await wait;
+        if (url.startsWith('/api/workbench/checkout-picker?')) menuReads.push(new URL(url, location).search);
+        return read(url, ...args);
+      };
+      window.panelRead = freehandPanels.refresh();
+    })()''')
+    try:
+        page.eval("document.querySelector('.chip.worktree').click()")
+        page.wait_for("!!document.querySelector('.worktrees-menu .other-tree')")
+        page.eval("closeMenus(); document.querySelector('.chip.branch').click()")
+        page.wait_for('!!document.querySelector(\'.branch-list button[title="new-tree"]\')')
+        assert page.eval('menuReads.length === 2 && menuReads.every(s => !s.includes("tab="))')
+        assert page.eval("document.querySelectorAll('.git-worktree').length") == 1
+    finally:
+        page.eval('finishPanel(); panelRead.then(() => true)')
+    assert page.eval("document.querySelectorAll('.git-worktree').length") == 2
+    assert page.eval("reads.length === 1 && input.value === 'draft' && view.stream === before")
+    assert not page.exceptions
+
+
+def test_late_bottom_menu_read_cannot_reopen_after_next_menu_closed(project, chrome_page):
+    page, root = chrome_page, project.hub.cwd
+    git_repo(root)
+    watch(page, project, create(project), 'Changes')
+    page.eval("""(() => {
+      const read = api;
+      api = async (url, ...args) => {
+        if (url.includes('/checkout-picker?') && url.includes('picker=trees')) {
+          const data = await read(url, ...args);
+          await new Promise(done => window.releaseMenu = done);
+          return data;
+        }
+        return read(url, ...args);
+      };
+      document.querySelector('.chip.worktree').click();
+    })()""")
+    page.wait_for('!!window.releaseMenu')
+    page.eval("document.querySelector('.chip.branch').click()")
+    page.wait_for("!!document.querySelector('.branches-menu')")
+    page.eval('closeMenus(); releaseMenu(); new Promise(done => requestAnimationFrame(() => done(true)))')
+    assert page.eval("!document.querySelector('.pop') && !reads.length")
+    assert not page.exceptions

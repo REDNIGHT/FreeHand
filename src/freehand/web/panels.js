@@ -135,14 +135,14 @@
     }
   }
   let refreshTimer;
-  async function refresh({ pr = true, picker = "", review = true } = {}) {
+  async function refresh({ pr = true, review = true } = {}) {
     clearTimeout(refreshTimer);
     const key = placeKey(), id = ++summaryReq, revision = scriptsRevision;
     if (!key) { summary = null; scripts = []; drawAll(); return; }
     const panel = checkout(), tab = panel?.tab, cwd = view.state?.cwd;
     const current = () => id === summaryReq && key === placeKey();
     const showing = () => panel && panel === checkout() && tab === panel.tab;
-    const params = { pr: pr ? "1" : "0", picker, ...(tab ? { tab, cwd } : {}) };
+    const params = { pr: pr ? "1" : "0", ...(tab ? { tab, cwd } : {}) };
     let result;
     try {
       const [s, sc] = await Promise.all([get("git-summary", params),
@@ -152,7 +152,6 @@
       result = s;
     } catch (err) {
       if (current() && showing()) panel.failed(err.message);
-      else if (current() && picker) toast(err.message);
       return;
     }
     const { files, history, log, stashes, refs, branch_dates, paths, occupancy, trees: entries, ...head } = result;
@@ -169,13 +168,26 @@
   }
   const soon = (delay = 0) => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => refresh(), delay); };
 
-  // Don't open a delayed picker if the user has moved on while the repository was being read.
+  // Menu reads must neither wait for a visible tab nor invalidate an in-flight panel refresh.
+  let menuReq = 0;
   async function forMenu(anchor, picker) {
+    const id = ++menuReq;
     if (toggleMenuClosed(anchor)) return;
     closeMenus();
-    const focused = document.activeElement;
-    const data = await refresh({ picker });
-    if (focused === document.activeElement && !view.menuFrom) return data;
+    const focused = document.activeElement, key = placeKey(), cwd = view.state?.cwd;
+    const current = () => id === menuReq && key === placeKey() && focused === document.activeElement && !view.menuFrom;
+    try {
+      const data = await get("checkout-picker", { picker, ...(view.session ? { cwd } : {}) });
+      if (!current() || (view.session && data.cwd !== cwd)) return;
+      if (data.error) return toast(data.error);
+      if (summaryFor === key && summary?.root === data.root) {
+        if (data.branch === summary.branch) data.changes = summary.changes;
+        if (data.branch !== undefined) drawBranch(data);
+      }
+      return data;
+    } catch (err) {
+      if (current()) toast(err.message);
+    }
   }
   function drawAll() {
     drawHeader(); drawBranch();
@@ -754,6 +766,7 @@
     const key = placeKey(), busy = Boolean(view.state?.busy);
     if (key !== lastKey) {
       view.nextWorktree = null;
+      menuReq++;
       lastKey = key; summary = null; scriptsFor = ""; scripts = [];
       drawAll(); soon(); terminal.sessionChanged();
     } else if (wasBusy && !busy) soon();

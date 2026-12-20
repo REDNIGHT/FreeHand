@@ -145,7 +145,9 @@ F020、F022 在输入框外下方分别选择工作树和分支（Hg 含命名�
 不解析、拦截 AI 或用户的 Bash，不因其他对话的锁拒绝分支或工作树操作。命令改变位置后，原锁目标不变；
 持锁对话在下次复核时显示偏离。保留原有同目录忙碌、会话写入、信任、清理确认和绑定目录删除检查。
 
-F022 工作树与分支菜单顶部直接显示路径或分支名，不加“当前”前缀。搜索只筛选其他选项，工作树搜索匹配完整路径、
+F022 底部菜单通过 `checkout_picker.py`（`perf/checkout-picker`）单独读取，不等待右侧分页、文件状态、
+活动时间、对话占用或 PR 查询。Git 按需读取分支或工作树；Hg 切换目录复用已有登记，分支与书签并行读取。
+工作树与分支菜单顶部直接显示路径或分支名，不加“当前”前缀。搜索只筛选其他选项，工作树搜索匹配完整路径、
 缩写路径及可用的分支和书签。工作树菜单按最长路径自适应宽度，绝对路径不缩写、单行显示，超出窗口时可横向滚动。
 工作树下拉不提供管理入口；分支下拉不重复路径，不提供新建分支或打开面板入口。管理功能保留在右侧面板。
 Git 和 Hg 分支候选项只显示图标与名称。Hg 以书签图标区分活动书签和其他书签，支持同时搜索命名分支和书签；
@@ -192,6 +194,7 @@ AI 可拒绝或提出轮数与两个清理开关，待确认方案只在内存�
 | F019 | `test_checkout_views.py`、`test_web_checkout_refresh.py`、`test_web_vcs_review.py`、`test_web_ui.py`、F011、F022 |
 | F020 | `test_checkout_lock.py`、`test_web_checkout_lock.py`、F009–F011 与 F017 回归 |
 | F021 | `test_web_composer.py`、`test_web_e2e_more.py` |
+| F022 菜单读取 | `test_checkout_picker.py`、`test_web_checkout_refresh.py` |
 | F022 | `test_web_branch_picker.py`、`test_web_mercurial.py`、`test_web_checkout_lock.py`、`test_web_model_worktree.py` |
 | F023 | `test_web_conversation_width.py`、`test_web_reading_position.py`、`test_web_layout.py` |
 | F024 | `test_web_compact_composer.py`、`test_web_attachments.py`、`test_web_suggestions.py`、F021 和 F022 回归 |

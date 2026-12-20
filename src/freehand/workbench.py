@@ -553,6 +553,11 @@ class Workbench:
                     continue
                 rows.append({"name": path.parent.name, "text": path.read_text(encoding="utf-8"), "path": str(path)})
             return {"items": rows}
+        if action == "checkout-picker":
+            from freehand import checkout_picker
+            controller, cwd, project = self.place(data)
+            require(not controller or data.get("cwd") == str(cwd), "The working folder changed.", 409)
+            return checkout_picker.choices(cwd, data.get("picker"), session=bool(controller), project=bool(project))
         if action in ("git-summary", "scripts"):
             controller, cwd, project = self.place(data)
             if action == "scripts":
