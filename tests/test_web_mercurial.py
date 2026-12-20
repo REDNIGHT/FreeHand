@@ -17,8 +17,9 @@ def test_hg_composer_and_panel(client, repo, chrome_page):
     start(page, client, create(client))
     page.wait_for("document.querySelector('.chip.branch')?.textContent.trim() === 'default'")
     page.eval("document.querySelector('.chip.branch').click()")
-    page.wait_for("document.querySelector('.pop')?.textContent.includes('Hg')")
-    page.eval("[...document.querySelectorAll('.pop button')].find(b=>b.textContent.includes('Hg')).click()")
+    page.wait_for("!!document.querySelector('.branches-menu input')")
+    assert 'Open the Hg panel' not in page.eval("document.querySelector('.pop').textContent")
+    page.eval("closeMenus(); freehandWorkbench.open('git')")
     page.wait_for("document.querySelector('.git-files .file-name')?.textContent.includes('code')")
     assert page.eval("document.querySelector('[data-panel=git]').textContent") == 'Hg'
     page.eval("document.querySelector('.git-files .file-name').click()")
@@ -136,8 +137,8 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     page.eval("input.value = 'Keep this draft'")
     page.eval("freehandPanels.refresh({pr:false})")
     page.eval("document.querySelector('.chip.branch').click()")
-    page.wait_for("!!document.querySelector('.hg-location')")
-    assert page.eval("document.querySelector('.hg-location').title") == str(repo)
+    page.wait_for("!!document.querySelector('.branches-menu input')")
+    assert str(repo) not in page.eval("document.querySelector('.branches-menu').textContent")
     assert not page.eval("document.querySelector('.pop').textContent.includes('Share')")
     page.eval("document.querySelector('.chip.branch').click()")
     page.eval("document.querySelector('.workbench').style.width = '300px'")
@@ -173,9 +174,10 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     page.wait_for(f"document.querySelector('.chip.branch').textContent.includes('default · {bookmark}')")
     assert page.eval("document.querySelector('[data-name=Worktrees]').classList.contains('on')")
     page.eval("document.querySelector('.chip.branch').click()")
-    page.wait_for("!!document.querySelector('.hg-location')")
-    assert page.eval("document.querySelector('.hg-location').title") == str(folder)
-    assert page.eval("""[...document.querySelectorAll('.hg-revision, .hg-location')].every(e =>
+    page.wait_for("!!document.querySelector('.branches-menu input')")
+    assert str(folder) not in page.eval("document.querySelector('.branches-menu').textContent")
+    assert page.eval("document.querySelector('.chip.worktree').title") == str(folder)
+    assert page.eval("""[...document.querySelectorAll('.hg-revision')].every(e =>
         e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight)""")
     assert page.eval('view.session') == sid and page.eval('input.value') == 'Keep this draft'
     assert not page.exceptions
@@ -241,7 +243,9 @@ def test_new_conversation_selects_sibling_without_registry(client, repo, tmp_pat
     page.wait_for("!view.session && freehandPanels.summary()?.vcs === 'hg'", timeout=30)
     page.eval("document.querySelector('.chip.worktree').click()")
     page.wait_for("!!document.querySelector('.worktrees-menu')")
-    page.eval("[...document.querySelectorAll('.pop button')].find(b=>b.textContent.includes('sibling-share')).click()")
+    page.call('Input.insertText', {'text': 'SIBLING-share'})
+    assert page.eval("[...document.querySelectorAll('.worktree-list button')].map(b => b.title)") == [str(target)]
+    page.eval("document.querySelector('.worktree-list button').click()")
     page.wait_for('view.nextWorktree?.path?.endsWith("/sibling-share")')
     assert page.eval('ensureSession()')
     assert client.hub.controller(page.eval('view.session')).cwd == target

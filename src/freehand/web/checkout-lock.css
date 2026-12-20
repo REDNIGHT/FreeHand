@@ -10,7 +10,8 @@
   font-size: 12px; border-bottom: 1px solid var(--hair); padding-block: 6px; }
 #checkout-drift button { color: var(--ink); font-size: inherit; }
 .checkout-users:not(:empty) { display: flex; gap: 4px; margin-top: 4px; }
-.checkout-label { flex: none; white-space: nowrap; color: var(--muted); font-size: 11px; padding-top: 3px; }
+.checkout-users .checkout-label { flex: none; white-space: nowrap; color: var(--muted); font-size: 11px;
+  padding-top: 3px; }
 .checkout-tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; max-height: 100px; overflow-y: auto; }
 .checkout-users a { max-width: 100%; min-width: 0; color: var(--muted); font-size: 11px; padding: 2px 6px;
   border: 1px solid var(--hair); border-radius: 6px; text-decoration: none; overflow: hidden;

@@ -318,8 +318,8 @@
   }
 
   // ---- checkout controls -----------------------------------------------------------------------------------------
-  const { branchChip, drawBranch } = window.freehandCheckoutBar({
-    tr, button, summary: () => summaryFor === placeKey() ? summary : null, placeKey, forMenu, openPanel,
+  const { branchChip, drawBranch, branchMenu } = window.freehandCheckoutBar({
+    tr, button, summary: () => summaryFor === placeKey() ? summary : null, placeKey, forMenu,
     switchWorktree, chooseWorktree, shareOptions, trustShare,
   });
   const suggestBranch = () => {
@@ -430,98 +430,13 @@
       setTimeout(() => name.select());
     });
   }
-  async function switchBranch(s, branch, action = "switch") {
+  async function switchBranch(s, branch) {
     if (!branch?.trim() || summaryFor !== placeKey() || s.cwd !== view.state?.cwd) return;
-    if (window.freehandCheckoutLock?.blocked(action)) return;
+    if (window.freehandCheckoutLock?.blocked("switch")) return;
     try {
-      await postGit(s, { action, branch: branch.trim() });
+      await postGit(s, { action: "switch", branch: branch.trim() });
       dispatchEvent(new Event("freehand-checkout-invalidated"));
     } catch (err) { soon(); throw err; }
-  }
-  function branchMenu(before, branches, select, after = []) {
-    view.menuFrom = branchChip;
-    branchChip.setAttribute("aria-expanded", "true");
-    const switching = Boolean(view.session);
-    const pop = el("div", "pop branches-menu");
-    pop.setAttribute("role", "dialog");
-    pop.setAttribute("aria-label", tr("Choose a branch", "选择分支"));
-    const actions = (rows, cls) => {
-      const box = el("div", cls);
-      for (const row of rows) {
-        if (row === "-") { box.append(el("hr")); continue; }
-        if (typeof row === "string") { box.append(el("div", "sub", row)); continue; }
-        if (row instanceof Node) { box.append(row); continue; }
-        const [label, action, restricted] = row;
-        const b = button("", "", label);
-        if (restricted) window.freehandCheckoutLock?.restrict(b, "switch");
-        b.addEventListener("click", () => { closeMenus(); action(); });
-        box.append(b);
-      }
-      return box;
-    };
-    const search = el("input");
-    search.type = "search";
-    search.placeholder = tr("Search branches", "搜索分支");
-    search.setAttribute("aria-label", search.placeholder);
-    search.setAttribute("aria-controls", "branch-list");
-    search.autocomplete = "off";
-    const list = el("div", "branch-list");
-    list.id = "branch-list";
-    list.setAttribute("role", "menu");
-    list.setAttribute("aria-label", tr("Branches", "分支"));
-    const draw = () => {
-      const q = search.value.trim().toLowerCase();
-      list.replaceChildren();
-      for (const name of branches.filter((b) => b.toLowerCase().includes(q))) {
-        const b = button("", "", switching ? tr(`Switch to ${name}`, `切换到 ${name}`) : name);
-        b.title = name;
-        if (switching) window.freehandCheckoutLock?.restrict(b, "switch");
-        b.tabIndex = -1;
-        b.setAttribute("role", "menuitem");
-        b.addEventListener("click", () => { closeMenus(); select(name); });
-        list.append(b);
-      }
-      if (!list.childElementCount) list.append(el("p", "empty", q ? tr("No branches match", "没有匹配的分支")
-        : tr("No other branches", "没有其他分支")));
-    };
-    pop.addEventListener("keydown", (event) => {
-      if (composing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.target !== search && !list.contains(event.target)) return;
-      const items = [...list.querySelectorAll("button:enabled")], at = items.indexOf(document.activeElement);
-      if (event.key === "Enter" && event.target === search) {
-        event.preventDefault();
-        items[0]?.click();
-      } else if (["ArrowDown", "ArrowUp"].includes(event.key)
-          || (at >= 0 && ["Home", "End"].includes(event.key))) {
-        event.preventDefault();
-        const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
-          : (at + (event.key === "ArrowDown" ? 1 : items.length - 1)
-             + (at < 0 && event.key === "ArrowUp" ? 1 : 0)) % items.length;
-        items[next]?.focus();
-      }
-    });
-    const reason = switching && window.freehandCheckoutLock?.reason("switch");
-    if (reason) before.push(reason);
-    pop.append(actions(before, "branch-before"), search, list);
-    if (after.length) pop.append(actions(after, "branch-after"));
-    draw();
-    document.body.append(pop);
-    const box = branchChip.getBoundingClientRect();
-    const belowRoom = innerHeight - box.bottom - 16, aboveRoom = box.top - 16;
-    const below = belowRoom >= pop.offsetHeight || belowRoom >= aboveRoom;
-    const chrome = pop.offsetHeight - list.offsetHeight;
-    list.style.maxHeight = `${Math.max(0, Math.min(320, (below ? belowRoom : aboveRoom) - chrome))}px`;
-    const place = () => {
-      const left = Math.min(Math.max(box.right - pop.offsetWidth, 8), innerWidth - pop.offsetWidth - 8);
-      pop.style.left = `${left}px`;
-      pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
-      growFrom(pop, box, left, below);
-    };
-    // Filtering keeps the popup attached to the chip, on the same side as the unfiltered list.
-    search.addEventListener("input", () => { draw(); place(); });
-    place();
-    search.focus({ preventScroll: true });
-    watchMenu(pop, branchChip);
   }
   branchChip.addEventListener("click", guard(async () => {
     const key = placeKey(), s = await forMenu(branchChip, "branches");
@@ -529,10 +444,6 @@
     if (s.vcs === "hg") {
       if (s.error) return toast(s.error);
       const current = [s.branch, s.bookmark, `r${s.rev}`].filter(Boolean).join(" · ");
-      const path = !view.session && view.nextWorktree?.path || s.root;
-      const location = el("div", "sub hg-location", short(path));
-      location.title = path;
-      const panel = [tr("Open the Hg panel", "打开 Hg 面板"), () => openPanel("git")];
       if (view.session) {
         const switchTo = guard(branch => key === placeKey() && switchBranch(s, branch));
         const choose = [tr("Switch revision…", "切换版本…"), guard(async () => {
@@ -543,10 +454,10 @@
         for (const b of s.refs.branches) {
           if (!b.closed && b.node !== s.node && b.branch !== s.bookmark) names.push(b.branch);
         }
-        branchMenu([current, location], [...new Set(names)], switchTo, ["-", choose, panel]);
+        branchMenu([current], [...new Set(names)], switchTo, ["-", choose]);
         return;
       }
-      popMenu(branchChip, [current, panel]);
+      popMenu(branchChip, [current]);
       return;
     }
     const others = (s.branches || []).filter((b) => b !== s.branch);
@@ -558,21 +469,9 @@
       ], others, guard(chooseWorktree));
       return;
     }
-    const location = el("div", "sub branch-path", short(s.root));
-    location.title = s.root;
-    branchMenu([
-      `${tr("On", "当前")} ${s.branch || "HEAD"}${s.changes ? ` · ${s.changes} ${tr("changed", "个改动")}` : ""}`,
-      location,
-    ], others, guard(branch => key === placeKey() && switchBranch(s, branch)), [
-      "-",
-      [tr("New branch…", "新建分支…"), () => guard(async () => {
-        const name = await askText(tr("New branch", "新建分支"), tr(`From ${s.branch || "HEAD"}; your changes come along.`,
-          `基于 ${s.branch || "HEAD"}；未提交的改动会一起带过去。`), suggestBranch(), { action: tr("Create", "创建") });
-        if (key === placeKey()) await switchBranch(s, name, "branch");
-      })(), true],
-      "-",
-      [tr("Open the Git panel", "打开 Git 面板"), () => openPanel("git")],
-    ]);
+    const changes = s.changes ? ` · ${s.changes} ${tr("changed", "个改动")}` : "";
+    branchMenu([`${tr("On", "当前")} ${s.branch || "HEAD"}${changes}`], others,
+      guard(branch => key === placeKey() && switchBranch(s, branch)));
   }));
   // what a new conversation is created with: its worktree, then the person's setup scripts in it
   window.freehandNewSession = () => (view.nextWorktree && view.cwd ? { worktree: view.nextWorktree } : {});

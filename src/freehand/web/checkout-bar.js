@@ -1,10 +1,10 @@
 // Panels owns the checkout data, trust checks and mutations. The bar only renders and routes user choices.
-window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, openPanel,
+window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
   switchWorktree, chooseWorktree, shareOptions, trustShare }) => {
   const checkoutBar = el("div");
   checkoutBar.id = "checkout-bar";
   const treeChip = button("chip worktree", ""), branchChip = button("chip branch", "");
-  treeChip.setAttribute("aria-haspopup", "menu");
+  treeChip.setAttribute("aria-haspopup", "dialog");
   branchChip.setAttribute("aria-haspopup", "dialog");
   checkoutBar.append(treeChip, branchChip);
   $("composer-tools").prepend(checkoutBar);
@@ -34,37 +34,138 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, openPane
     }
     window.freehandCheckoutLock?.render();
   }
+  function picker(anchor, before, choices, after = []) {
+    const trees = anchor === treeChip, kind = trees ? "worktree" : "branch";
+    view.menuFrom = anchor;
+    anchor.setAttribute("aria-expanded", "true");
+    const pop = el("div", `pop checkout-menu ${trees ? "worktrees" : "branches"}-menu`);
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-label", trees ? tr("Choose a worktree", "选择工作树") : tr("Choose a branch", "选择分支"));
+    const actions = (rows, cls) => {
+      const box = el("div", cls);
+      for (const row of rows) {
+        if (row === "-") { box.append(el("hr")); continue; }
+        if (typeof row === "string") { box.append(el("div", "sub", row)); continue; }
+        const [label, action, restricted] = row;
+        const b = button("", "", label);
+        if (restricted) window.freehandCheckoutLock?.restrict(b, "switch");
+        b.addEventListener("click", () => { closeMenus(); action(); });
+        box.append(b);
+      }
+      return box;
+    };
+    const search = el("input");
+    search.type = "search";
+    search.placeholder = trees ? tr("Search worktrees", "搜索工作树") : tr("Search branches", "搜索分支");
+    search.setAttribute("aria-label", search.placeholder);
+    search.setAttribute("aria-controls", `${kind}-list`);
+    search.autocomplete = "off";
+    const list = el("div", `checkout-list ${kind}-list`);
+    list.id = `${kind}-list`;
+    list.setAttribute("role", "menu");
+    list.setAttribute("aria-label", trees ? tr("Worktrees", "工作树") : tr("Branches", "分支"));
+    const draw = () => {
+      const q = search.value.trim().toLowerCase();
+      list.replaceChildren();
+      for (const item of choices) {
+        if (!item.match.toLowerCase().includes(q)) continue;
+        const b = button(item.cls || "", "", item.label);
+        b.title = item.title;
+        if (item.restrict) window.freehandCheckoutLock?.restrict(b, item.restrict);
+        if (item.disabled) b.disabled = true;
+        b.tabIndex = -1;
+        b.setAttribute("role", "menuitem");
+        b.addEventListener("click", () => { closeMenus(); item.run(); });
+        list.append(b);
+      }
+      const empty = trees ? tr("No worktrees match", "没有匹配的工作树")
+        : q ? tr("No branches match", "没有匹配的分支") : tr("No other branches", "没有其他分支");
+      if (!list.childElementCount) list.append(el("p", "empty", empty));
+    };
+    pop.addEventListener("keydown", (event) => {
+      if (composing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.target !== search && !list.contains(event.target)) return;
+      const items = [...list.querySelectorAll("button:enabled")], at = items.indexOf(document.activeElement);
+      if (event.key === "Enter" && event.target === search) {
+        event.preventDefault();
+        items[0]?.click();
+      } else if (["ArrowDown", "ArrowUp"].includes(event.key)
+          || (at >= 0 && ["Home", "End"].includes(event.key))) {
+        event.preventDefault();
+        const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+          : (at + (event.key === "ArrowDown" ? 1 : items.length - 1)
+             + (at < 0 && event.key === "ArrowUp" ? 1 : 0)) % items.length;
+        items[next]?.focus();
+      }
+    });
+    if (before.length) pop.append(actions(before, `${kind}-before`));
+    pop.append(search, list);
+    if (after.length) pop.append(actions(after, `${kind}-after`));
+    draw();
+    document.body.append(pop);
+    const box = anchor.getBoundingClientRect();
+    const belowRoom = innerHeight - box.bottom - 16, aboveRoom = box.top - 16;
+    const below = belowRoom >= pop.offsetHeight || belowRoom >= aboveRoom;
+    const chrome = pop.offsetHeight - list.offsetHeight;
+    list.style.maxHeight = `${Math.max(0, Math.min(320, (below ? belowRoom : aboveRoom) - chrome))}px`;
+    const place = () => {
+      const left = Math.min(Math.max(box.right - pop.offsetWidth, 8), innerWidth - pop.offsetWidth - 8);
+      pop.style.left = `${left}px`;
+      pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
+      growFrom(pop, box, left, below);
+    };
+    // Filtering keeps the popup attached to the chip, on the same side as the unfiltered list.
+    search.addEventListener("input", () => { draw(); place(); });
+    place();
+    search.focus({ preventScroll: true });
+    watchMenu(pop, anchor);
+  }
+
+  function branchMenu(before, branches, select, after) {
+    const switching = Boolean(view.session);
+    const reason = switching && window.freehandCheckoutLock?.reason("switch");
+    if (reason) before.push(reason);
+    picker(branchChip, before, branches.map(name => ({
+      title: name, match: name, label: switching ? tr(`Switch to ${name}`, `切换到 ${name}`) : name,
+      restrict: switching && "switch", run: () => select(name),
+    })), after);
+  }
+
   treeChip.addEventListener("click", guard(async () => {
     const key = placeKey(), s = await forMenu(treeChip, "trees");
     if (!s?.repo) return;
     if (s.error) return toast(s.error);
-    const hg = s.vcs === "hg";
-    const entries = [], rows = [tr("Worktrees", "工作树")];
+    const hg = s.vcs === "hg", switching = Boolean(view.session);
+    const entries = [], after = [];
     const select = (option) => {
       if (key !== placeKey()) return;
       view.nextWorktree = option;
       drawBranch();
     };
-    const add = (tree, current, run) => {
-      const text = el("span", "menu-label", `${current ? "✓ " : ""}${short(tree.path)}`);
-      text.title = tree.path;
-      entries.push([text, guard(async () => { if (key === placeKey()) await run(); }),
-        current ? "current-tree" : "other-tree"]);
+    const add = (tree, current, run, prefix = "") => {
+      const path = short(tree.path);
+      const label = el("span", "menu-label");
+      label.title = tree.path;
+      // Elide the parent first so long common paths do not hide the checkout name.
+      const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
+      if (current || prefix) label.append(el("span", "", (current ? "✓ " : "") + prefix));
+      const location = el("span", "tree-path");
+      location.append(el("span", "tree-parent", path.slice(0, cut)), el("span", "tree-name", path.slice(cut)));
+      label.append(location);
+      entries.push({ label, title: tree.path, match: [tree.path, path, tree.branch, tree.bookmark].join(" "),
+        cls: current ? "current-tree" : "other-tree", disabled: switching && current,
+        restrict: switching && !current && "move", run: guard(async () => { if (key === placeKey()) await run(); }) });
     };
-    if (view.session) {
-      const reason = window.freehandCheckoutLock?.reason("move");
-      if (reason) rows.push(reason);
-      const trees = s.worktrees || [];
-      add({ path: s.root }, true, () => {});
-      for (const w of trees) {
+    if (switching) {
+      add({ ...s, path: s.root }, true, () => {});
+      for (const w of s.worktrees || []) {
         if (w.path === s.root || w.error || (w.unregistered && !w.selectable && !w.needsTrust)) continue;
         add(w, false, () => switchWorktree(w, s.cwd));
       }
-      rows.push(...entries, "-", [tr("Manage worktrees…", "管理工作树…"), () => openPanel("git", { worktrees: true })]);
     } else {
-      rows.push([`${view.nextWorktree ? "" : "✓ "}${tr("Local", "本地")} · ${short(s.root)}`, () => select(null)]);
-      if (!hg) rows.push([tr("New worktree…", "新建工作树…"), () => guard(chooseWorktree)(s.branch || "HEAD")]);
-      if (hg && s.can_create) rows.push([tr("New Hg Share…", "新建 Hg Share…"), guard(async () => {
+      add({ ...s, path: s.root }, !view.nextWorktree, () => select(null), `${tr("Local", "本地")} · `);
+      if (!hg) after.push([tr("New worktree…", "新建工作树…"), () => guard(chooseWorktree)(s.branch || "HEAD")]);
+      if (hg && s.can_create) after.push([tr("New Hg Share…", "新建 Hg Share…"), guard(async () => {
         const options = await shareOptions(s);
         if (options) select(options);
       })]);
@@ -74,16 +175,10 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, openPane
           if (await trustShare(w)) select({ vcs: "hg", path: w.path });
         });
       }
-      rows.push(...entries);
     }
-    const pop = popMenu(treeChip, rows, "worktrees-menu");
-    if (!pop) return;
-    const current = pop.querySelector(".current-tree");
-    if (current) current.disabled = true;
-    if (view.session) {
-      for (const b of pop.querySelectorAll(".other-tree")) window.freehandCheckoutLock?.restrict(b, "move");
-    }
+    const reason = switching && window.freehandCheckoutLock?.reason("move");
+    picker(treeChip, reason ? [reason] : [], entries, after);
   }));
   new MutationObserver(drawBranch).observe(document.documentElement, { attributeFilter: ["lang"] });
-  return { branchChip, drawBranch };
+  return { branchChip, drawBranch, branchMenu };
 };

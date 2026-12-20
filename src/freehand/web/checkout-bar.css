@@ -16,6 +16,20 @@
   #checkout-bar:has(+ #model:not([hidden])) .chip { min-width: 28px; justify-content: center; }
   #checkout-bar:has(+ #model:not([hidden])) .chip > :not(.checkout-icon) { display: none; }
 }
-.worktrees-menu { width: min(420px, calc(100vw - 16px)); }
+/* Keep checkout search and actions in reach while the full result list scrolls. */
+.pop.checkout-menu { width: min(380px, calc(100vw - 16px)); display: flex; flex-direction: column; gap: 4px;
+                     overflow: hidden; }
+.pop.checkout-menu > :not(.checkout-list) { flex: none; }
+.pop.checkout-menu input { width: 100%; padding: 7px 10px; border: 1px solid transparent; border-radius: 8px;
+                          background: var(--fill); color: var(--ink); font: inherit; font-size: 13px; }
+.pop.checkout-menu input:focus { outline: none; border-color: var(--muted); box-shadow: var(--ring);
+                                background: var(--bg); }
+.pop.checkout-menu .checkout-list { min-height: 0; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }
+.pop.checkout-menu .empty { color: var(--muted); font-size: 13px; padding: 10px; margin: 0; }
+.pop.worktrees-menu { width: min(420px, calc(100vw - 16px)); }
+.worktree-list :is(.menu-label, .tree-path) { display: flex; min-width: 0; white-space: nowrap; }
+.worktree-list .menu-label > :first-child:not(.tree-path) { white-space: pre; }
+.worktree-list :is(.tree-parent, .tree-name) { overflow: hidden; text-overflow: ellipsis; }
+.worktree-list .tree-name { flex: none; max-width: 100%; }
 .worktrees-menu .sub, .branches-menu .sub { overflow-wrap: anywhere; }
 .pop button[data-checkout-action]:disabled { color: var(--faint); cursor: not-allowed; background: none; }
