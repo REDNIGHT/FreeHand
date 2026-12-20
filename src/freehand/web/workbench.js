@@ -531,7 +531,27 @@
 
   // The drawer owns the selected tab. A read updates this instance, never opens another drawer.
   function checkoutPanel(body, sid, tab) {
-    let draw, previous, signature, root;
+    let draw, previous, signature, root, pressed, deferred;
+    // A refresh between pointerdown and click would replace the next row and swallow the click.
+    body.addEventListener("pointerdown", event => {
+      if (!event.isPrimary || event.button || !event.target.closest(".git-worktree, .hg-worktree")) return;
+      pressed?.abort();
+      const hold = pressed = new AbortController();
+      const release = e => {
+        if (e.pointerId != null && e.pointerId !== event.pointerId) return;
+        hold.abort();
+        setTimeout(() => {
+          if (pressed !== hold) return;
+          pressed = null;
+          if (deferred && panel.tab === "Worktrees") panel.update(deferred);
+          deferred = null;
+        });
+      };
+      for (const type of ["pointerup", "pointercancel"]) {
+        window.addEventListener(type, release, { capture: true, signal: hold.signal });
+      }
+      window.addEventListener("blur", release, { signal: hold.signal });
+    });
     const panel = body.checkout = {
       tab,
       select(name) {
@@ -542,8 +562,19 @@
         if (!draw) body.replaceChildren(text(message, "wb-error"));
         else { panel.tab = previous; toast(message); }
       },
+      removed(data, path) {
+        // A successful removal must not leave a clickable ghost while the next repository scan is pending.
+        if (panel.tab !== "Worktrees" || previous !== "Worktrees") return;
+        const latest = deferred || data;
+        const key = latest.trees ? "trees" : "worktrees";
+        const occupancy = { ...latest.occupancy };
+        delete occupancy[path];
+        panel.update({ ...latest, occupancy, [key]: latest[key].filter(w => (w.worktree ?? w.path) !== path) });
+      },
       update(data) {
         if (!active(body) || view.session !== sid || view.state?.cwd !== data.cwd) return;
+        if (pressed && panel.tab === "Worktrees") { deferred = data; return; }
+        deferred = null;
         const tab = panel.tab, same = previous === tab && root === data.root;
         if (!draw || root !== data.root) {
           root = data.root;
@@ -589,6 +620,7 @@
         if (["pending", "diverged", "conflict"].includes(result.result)) panel.tab = "Changes";
       }
       if (result.total) toast(tr(`Synchronized ${result.total} changesets`, `已同步 ${result.total} 个变更集`));
+      if (action === "worktree-remove") panel.removed(data, extra.path);
       if (result.retired) toast(tr("Moved to ", "已移至 ") + result.retired);
       await freehandPanels.refresh();
       if (result.share && sid === view.session) {
@@ -1061,6 +1093,7 @@
         if (sid !== view.session) return;
         if (result.output) toast(result.output.slice(-300));
         if (result.path) toast(tr("Worktree created: ", "工作树已创建：") + result.path);
+        if (action === "worktree-remove") panel.removed(data, extra.path);
         await freehandPanels.refresh();
       };
       const remote = async (action) => {

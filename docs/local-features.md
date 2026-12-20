@@ -128,6 +128,9 @@ F019 右侧 Git/Hg 工作树分页当前目录置顶，其余按最近活动倒�
 最近活动取当前提交、可读取的未提交文件修改时间和占用对话更新时间中的最新值。忽略文件和已删除文件不提供时间。
 工作树、分支和书签的时间紧跟左侧名称，悬停可查来源和本地时间。分支和书签显示所指提交时间，不代表切换或移动时间。Hg 工作树标题不显示修订号。
 
+F019 右侧分页支持连续移除 Git 工作树和 Hg Share（`fix/repeat-remove`）。后台确认成功后按路径更新列表，
+按下工作树行至点击完成期间延后重绘。每次单独勾选删除，拒绝或取消不移除目录，失败可原地重试。
+
 F019 在进入或重开对话、打开选择器或版本分页、手动刷新、界面操作完成及回合结束时核对实际目录。
 不按 Bash 命令逐条刷新，也不为检出列表轮询或推送跨对话通知。外部修改在下次上述操作时显示。
 窗口获焦仅沿用 F020 锁复核，不额外读取版本面板。刷新不切换目录，不改变信任或锁级别。
@@ -184,6 +187,7 @@ AI 可拒绝或提出轮数与两个清理开关，待确认方案只在内存�
 | F018 | `test_usercommands.py`、`test_tui_fixes.py`、`test_web_server_extras.py`、`test_web_e2e_more.py` |
 | F018 终端 | `test_inputs.py`、`test_interactive.py`、`test_status_line_command.py` |
 | F018 交接 | `test_worktree_task.py`、`test_packaging.py` |
+| F019 移除 | `test_web_worktree_removal.py`、`test_web_vcs_review.py`、`test_web_mercurial.py` |
 | F019 | `test_checkout_views.py`、`test_web_checkout_refresh.py`、`test_web_vcs_review.py`、`test_web_ui.py`、F011、F022 |
 | F020 | `test_checkout_lock.py`、`test_web_checkout_lock.py`、F009–F011 与 F017 回归 |
 | F021 | `test_web_composer.py`、`test_web_e2e_more.py` |
