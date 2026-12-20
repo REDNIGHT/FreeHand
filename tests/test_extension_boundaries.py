@@ -29,7 +29,8 @@ assert providers.Responses.unmatched([]) == (set(), set())
 def test_history_api_shares_the_same_index_and_errors(tmp_path):
     (tmp_path / 'log').mkdir()
     (tmp_path / 'log/journal.jsonl').write_text('{"kind":"user","text":"test"}\n')
-    assert control.history_index(tmp_path) is history.history_index(tmp_path)
+    assert control.history_index is history.history_index
+    assert control.history_index(tmp_path) == history.history_index(tmp_path)
     assert control.history_page(tmp_path)['history'] == control.history(tmp_path)
     with pytest.raises(control.ControlError):
         history.tool_detail(tmp_path, 'stale', 0)

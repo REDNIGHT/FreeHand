@@ -8,12 +8,13 @@ import os
 import threading
 from array import array
 from bisect import bisect_left
-from collections import OrderedDict, deque
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, BinaryIO, Iterator, NamedTuple
 
 from freehand import export, ui
+from freehand.extensions import history_store
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 
 
@@ -193,13 +194,12 @@ class TurnHistoryIndex:
 
 
 PAGE_EVENTS = 80
-HISTORY_CACHE_SESSIONS = 2
 OUTPUT_BYTES = 64 * 1024
 
 
 # Index journal positions, not the payloads. A segment ends at a turn boundary or a safe point within
 # a long turn. Never split a pending tool from its result or an assistant from its interrupt.
-INDEX_BYTES = 32 * 1024 * 1024  # per session, at most two sessions
+INDEX_BYTES = 32 * 1024 * 1024  # maximum persisted position data per journal
 SEGMENT_LINES = 128
 
 
@@ -212,7 +212,6 @@ class HistoryIndex:
     image_count: int = 0
     pending: str | None = None
     complete: bool = True
-    boundary: bytes = b""
 
     def extend(self, f: BinaryIO, end: int) -> None:
         pos = f.tell()
@@ -268,8 +267,6 @@ class HistoryIndex:
                                                                 and self.pending == event.get("tool")):
                 self.pending = None
             self.offsets.append(offset)
-        f.seek(max(0, end - 4096))
-        self.boundary = f.read(min(end, 4096))
 
     def question(self, d: Path, n: int) -> dict[str, Any]:
         if not 0 <= n < len(self.turns):
@@ -301,45 +298,28 @@ class HistoryIndex:
             return display_events(entries, True, asked)
 
 
-_history_lock = threading.Lock()
-_history_cache: OrderedDict[Path, tuple[tuple, HistoryIndex]] = OrderedDict()
-
-
 def history_index(d: Path) -> HistoryIndex:
+    """Own the arrays only for this request; even a live controller need not hold old session indexes."""
     path = d / "log" / "journal.jsonl"
+    sidecar = path.with_suffix(".index")
     try:
         f = path.open("rb")
     except FileNotFoundError:
         return HistoryIndex()
     with f:
-        stat = os.fstat(f.fileno())
-        stamp = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-        with _history_lock:
-            cached = _history_cache.get(d)
-            if cached and cached[0] == stamp:
-                _history_cache.move_to_end(d)
-                return cached[1]
-        index = HistoryIndex()
-        if cached:
-            old, previous = cached
-            # Only append to a complete, unchanged boundary. Readers may still be paging through the old index.
-            if old[0] == stamp[0] and old[1] < stamp[1] and previous.complete:
-                f.seek(old[1] - len(previous.boundary))
-                if f.read(len(previous.boundary)) == previous.boundary:
-                    index = HistoryIndex(previous.offsets[:], previous.turns[:], previous.segments[:],
-                                         previous.images[:], previous.image_count, previous.pending)
-                else:
-                    f.seek(0)
-        index.extend(f, stamp[1])
-    size = sum(a.__sizeof__() for a in (index.offsets, index.turns, index.segments, index.images))
-    with _history_lock:
-        if _history_cache.get(d) is cached:
-            _history_cache.pop(d, None)
-            if index.complete and size <= INDEX_BYTES:
-                _history_cache[d] = stamp, index
-                if len(_history_cache) > HISTORY_CACHE_SESSIONS:
-                    _history_cache.popitem(last=False)
-    return index
+        stamp = history_store.stamp(os.fstat(f.fileno()))
+        saved = history_store.load(sidecar, f, stamp, SEGMENT_LINES, INDEX_BYTES)
+        if saved is None:
+            start, index = 0, HistoryIndex()
+        else:
+            start, columns, images, pending = saved
+            index = HistoryIndex(*columns, image_count=images, pending=pending)
+            if start == stamp[2]:
+                return index
+        f.seek(start)
+        index.extend(f, stamp[2])
+        history_store.save(sidecar, f, stamp, SEGMENT_LINES, INDEX_BYTES, index)
+        return index
 
 
 def event_key(segment: int, i: int, event: dict[str, Any]) -> str:

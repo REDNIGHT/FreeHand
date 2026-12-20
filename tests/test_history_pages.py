@@ -1,5 +1,8 @@
 """Paged session replay, including a real browser against an isolated journal."""
+import gc
 import json
+import weakref
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -66,26 +69,106 @@ def test_recent_history_reads_no_outputs_and_bounds_each_expansion(tmp_path, iso
         control.tool_detail(d, "../anything", 0)
 
 
-def test_history_cache_keeps_the_two_most_recently_used_sessions(tmp_path, isolated_home):
-    a, b, c = (tmp_path / name for name in ("a", "b", "c"))
-    for d in (a, b, c):
-        (d / "log").mkdir(parents=True)
-        record(d, "user", text=d.name)
-    first = control.history_index(a)
-    second = control.history_index(b)
-    assert control.history_index(a) is first
-    third = control.history_index(c)
-    assert control.history_index(a) is first
-    assert control.history_index(c) is third
-    reloaded = control.history_index(b)
-    assert reloaded is not second and reloaded == second
+def test_indexes_are_released_after_use_and_reopened_from_disk(tmp_path, isolated_home, monkeypatch):
+    sessions = [tmp_path / name for name in ('a', 'b', 'c')]
+    refs = []
+    for d in sessions:
+        (d / 'log').mkdir(parents=True)
+        for i in range(10):
+            record(d, 'user', text=f'private message {i}')
+        index = control.history_index(d)
+        refs.append(weakref.ref(index))
+        del index
+        gc.collect()
+        assert refs[-1]() is None
+        assert b'private message' not in (d / 'log/journal.index').read_bytes()
+
+    def no_scan(*args):
+        pytest.fail('An unchanged journal must not be scanned again')
+
+    monkeypatch.setattr(pages.HistoryIndex, 'extend', no_scan)
+    for d in sessions:
+        assert [e['n'] for e in control.history_page(d)['history']] == [7, 8, 9]
+
+
+@pytest.mark.parametrize('damage', ['missing', 'truncated', 'corrupt', 'foreign'])
+def test_invalid_sidecar_rebuilds_without_changing_journal(tmp_path, isolated_home, damage):
+    d, _ = history(tmp_path)
+    log, cache = d / 'log/journal.jsonl', d / 'log/journal.index'
+    raw = log.read_bytes()
+    expected = control.history_page(d)
+    good = cache.read_bytes()
+    if damage == 'missing':
+        cache.unlink()
+    elif damage == 'truncated':
+        cache.write_bytes(good[:10])
+    elif damage == 'corrupt':
+        bad = bytearray(good)
+        bad[-35] ^= 1
+        cache.write_bytes(bad)
+    else:
+        other, _ = history(tmp_path)
+        control.history_page(other)
+        cache.write_bytes((other / 'log/journal.index').read_bytes())
+    assert control.history_page(d) == expected
+    assert cache.read_bytes() == good and log.read_bytes() == raw
+
+
+def test_failed_index_write_is_disposable(tmp_path, isolated_home, monkeypatch):
+    d, _ = history(tmp_path)
+    cache = d / 'log/journal.index'
+    before = set(cache.parent.iterdir())
+
+    def refuse(*args):
+        raise PermissionError('read only')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pages.history_store.os, 'replace', refuse)
+        page = control.history_page(d)
+        assert [e['n'] for e in page['history'] if 'n' in e] == [5, 6, 7]
+        assert set(cache.parent.iterdir()) == before
+    assert control.history_page(d) == page and cache.is_file()
+
+
+def test_append_during_build_does_not_publish_stale_positions(tmp_path, isolated_home, monkeypatch):
+    d, _ = history(tmp_path)
+    extend = pages.HistoryIndex.extend
+
+    def append(index, stream, end):
+        extend(index, stream, end)
+        record(d, 'user', text='late')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pages.HistoryIndex, 'extend', append)
+        assert len(control.history_index(d).turns) == 8
+        assert not (d / 'log/journal.index').exists()
+    assert control.history_page(d)['history'][-1]['text'] == 'late'
+
+
+def test_concurrent_index_builds_publish_a_complete_snapshot(tmp_path, isolated_home, monkeypatch):
+    d, _ = history(tmp_path)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(control.history_index, [d] * 8))
+    assert all(index == results[0] for index in results)
+    assert not list((d / 'log').glob('.journal-index-*'))
+    monkeypatch.setattr(pages.HistoryIndex, 'extend', lambda *_: pytest.fail('missing final snapshot'))
+    assert control.history_index(d) == results[0]
+
+
+def test_same_file_rewrite_then_growth_invalidates_positions(tmp_path, isolated_home):
+    d, _ = history(tmp_path)
+    log = d / 'log/journal.jsonl'
+    control.history_index(d)
+    log.write_bytes(b'{"kind":"user","text":"longer first question"}\n' + log.read_bytes())
+    assert control.history_index(d).question(d, 0)['text'] == 'longer first question'
+    assert len(control.history_index(d).turns) == 9
 
 
 def test_paging_rewind_cache_and_long_turn(tmp_path, isolated_home):
     d, _ = history(tmp_path)
     first = control.history_page(d)
     index = control.history_index(d)
-    assert control.history_index(d) is index
+    assert control.history_index(d) == index
     record(d, "user", text="queued", queued=True)
     assert control.history_index(d) is not index
     older = control.history_page(d, first["before"])
@@ -258,6 +341,7 @@ def test_history_index_over_budget_is_not_retained(tmp_path, isolated_home, monk
     first = control.history_index(d)
     second = control.history_index(d)
     assert first == second and first is not second
+    assert not (d / "log/journal.index").exists()
     assert control.history_page(d)["history"][0]["n"] == 5
 
 

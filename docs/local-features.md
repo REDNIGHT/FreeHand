@@ -13,8 +13,8 @@
 |---|---|---|---|---|
 | F001 | Responses 工具调用与结果双向配对、异常备份恢复 | `fix/tool-pair-integrity` | 内核 | 部分：缺失结果修复 |
 | F002 | 最近三轮分页、超长轮次分段 | `feature/session-performance` | 应用层 | 部分：整轮分页，最多 32 轮 |
-| F003 | 增量日志位置索引 | `feature/session-performance` | 应用层 | 部分：按轮索引和尾部缓存 |
-| F004 | 两个会话的有界索引缓存 | `feature/session-performance` | 应用层 | 无等价实现 |
+| F003 | 增量日志位置索引与磁盘复用 | `feature/session-performance`、`feature/history-index` | 应用层 | 部分：按轮索引和尾部缓存 |
+| F004 | 分段索引按请求释放，替代两会话常驻缓存 | `feature/history-index` | 应用层 | 无等价实现 |
 | F005 | 工具输出按需分段读取、搜索预览 | `feature/session-performance` | 应用层 | 部分：按页读取输出 |
 | F006 | 本地静态 SVG 预览、源码、背景、复制与下载 | `feature/svg-preview` | 应用层 | 部分：图片查看器 |
 | F007 | 最近 64 轮时间轴、分组、预览与指定轮次跳转 | `feature/conversation-timeline` | 应用层 | 部分：旧轮预览与跳转 |
@@ -49,8 +49,8 @@
 |---|---|---|
 | F001 | `runtime/toolpairs.py`、`runtime/providers.py`、`runtime/agent.py` | 会话 `transcript.json`、`.state/`；先备份再隔离，验证恢复 |
 | F002 | `extensions/history.py`、`server.py`、`export.py` | 读取会话 `log/journal.jsonl`；保持全局轮次编号、两套游标边界与旧输入召回 |
-| F003 | `extensions/history.py`、`export.py` | 内存偏移表；检查追加、截短、替换、半行与回退 |
-| F004 | `extensions/history.py`、`control.py` | 进程内按最近使用淘汰；超预算仍可读取，不留缓存 |
+| F003 | `extensions/history.py`、`extensions/history_store.py` | 会话 `log/journal.index`；检查追加、截短、替换、半行与回退 |
+| F004 | `extensions/history.py`、`control.py` | 请求结束不常驻；超预算、损坏或只读时仍可从日志读取 |
 | F005 | `extensions/history.py`、`server.py`、`web/app.js` | 会话 `log/outputs/`；折叠不读全文，保留中文分段与缺失提示 |
 | F006 | `svg_preview.py`、`server.py`、`web/app.js`、`web/md.js` | 读取原文件；不执行活动内容，不改模型图片格式 |
 | F007 | `web/timeline.js`、`extensions/history.py`、`server.py` | 日志和页面状态；首轮可见、分组可达，跳转保留实时尾部 |
