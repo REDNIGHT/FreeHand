@@ -454,23 +454,24 @@
         for (const b of s.refs.branches) {
           if (!b.closed && b.node !== s.node && b.branch !== s.bookmark) names.push(b.branch);
         }
-        branchMenu([current], [...new Set(names)], switchTo, ["-", choose]);
+        branchMenu(current, [...new Set(names)], switchTo, { after: ["-", choose] });
         return;
       }
-      popMenu(branchChip, [current]);
+      branchMenu(branchChip.querySelector(".checkout-label").textContent, []);
       return;
     }
     const others = (s.branches || []).filter((b) => b !== s.branch);
     if (!view.session) {
-      branchMenu([
+      const before = [
         [tr(`New worktree from ${s.branch || "HEAD"}…`, `基于 ${s.branch || "HEAD"} 新建工作树…`),
           () => guard(chooseWorktree)(s.branch || "HEAD")],
         ...(others.length ? ["-", tr("New worktree from another branch", "基于其他分支新建工作树")] : []),
-      ], others, guard(chooseWorktree));
+      ];
+      branchMenu(branchChip.querySelector(".checkout-label").textContent, others, guard(chooseWorktree), { before });
       return;
     }
     const changes = s.changes ? ` · ${s.changes} ${tr("changed", "个改动")}` : "";
-    branchMenu([`${tr("On", "当前")} ${s.branch || "HEAD"}${changes}`], others,
+    branchMenu(`${s.branch || "HEAD"}${changes}`, others,
       guard(branch => key === placeKey() && switchBranch(s, branch)));
   }));
   // what a new conversation is created with: its worktree, then the person's setup scripts in it
