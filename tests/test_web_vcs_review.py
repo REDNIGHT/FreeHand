@@ -72,3 +72,19 @@ def test_git_worktree_remove_only_deletes_when_checked(client, chrome_page, tmp_
     assert not target.exists() and (root / 'a.txt').is_file()
     assert git(root, 'branch', '--list', 'side').strip() == 'side'
     assert not page.exceptions
+
+
+def test_git_worktrees_with_conversations_sort_first_on_refresh(client, chrome_page, tmp_path):
+    from freehand import session
+    root, page = client.hub.cwd, chrome_page
+    init_git(root)
+    for name in ('a', 'b', 'c'):
+        git(root, 'worktree', 'add', '-b', name, str(tmp_path / name))
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git', {worktrees:true})")
+    titles = "[...document.querySelectorAll('.git-worktree .what b')].map(b => b.textContent)"
+    assert page.eval(titles) == ['main', 'a', 'b', 'c']
+    session.create(tmp_path / 'c', interactive=True, web=True)
+    page.eval('freehandPanels.refresh()')
+    assert page.eval(titles) == ['main', 'c', 'a', 'b']
+    assert not page.exceptions

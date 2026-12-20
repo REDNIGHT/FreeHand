@@ -515,6 +515,16 @@
   }
   const hgWorktreeName = (path) => baseName(path.startsWith("/") ? path : path.replaceAll("\\", "/"));
 
+  function occupiedFirst(rows, occupancy) {
+    // Keep the original order within each group and the primary Git checkout first in the source data.
+    const used = [], unused = [];
+    for (const w of rows) {
+      const users = occupancy?.[w.path ?? w.worktree]?.users;
+      (users?.length ? used : unused).push(w);
+    }
+    return used.concat(unused);
+  }
+
   function updatePatch(patch, result) {
     if (patch.last === result.patch) return;
     const { scrollTop, scrollLeft } = patch;
@@ -829,11 +839,11 @@
         result.setAttribute("role", "status");
         content.append(result);
       }
-      for (const w of data.worktrees) {
+      for (const w of occupiedFirst(data.worktrees, data.occupancy)) {
         const { path } = w, current = path === data.root;
         const kind = w.main ? tr("Main folder", "主目录") : w.managed ? "Hg Share" : tr("External", "外部目录");
         const refs = [w.branch, w.bookmark].filter(Boolean);
-        const state = w.error || (w.unregistered ? refs : [...refs, `r${w.rev}`,
+        const state = w.error || (w.unregistered ? refs : [...refs,
           w.new_branch ? tr("Pending first commit", "待首次提交") : w.merging ? tr("Merging", "合并中")
           : tr(`${w.changes} changes`, `${w.changes} 个改动`)]).join(" · ");
         const controls = [], shortcuts = [];
@@ -1230,7 +1240,7 @@
           const key = "freehand.hiddenGitWorktrees";
           const hidden = new Set(recall(key, {})[main] || []);
           let skipped = false;
-          for (const w of data.trees) {
+          for (const w of occupiedFirst(data.trees, data.occupancy)) {
             const path = w.worktree, branch = (w.branch || "").replace(/^refs\/heads\//, "");
             const current = path === data.root;
             if (!current && hidden.has(path)) { skipped = true; continue; }
