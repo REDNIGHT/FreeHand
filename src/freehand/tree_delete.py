@@ -146,13 +146,14 @@ def _remove_checkout(hub, sid: str, confirmation: str) -> None:
             revision = git_worktrees.check_clean(target, identity)
             require(_consent(sid, here, identity, revision) == confirmation, CHANGED, 409)
 
-        with checkout_guard.binding(target):
+        with checkout_guard.binding(target, blocking=False):
             occupants(hub, target, sid, [])
             hub.workbench.remove_git_worktree(main, target, exclude=sid, verify=verify)
             with contextlib.suppress(OSError):  # A stale receipt cannot authorize a replacement directory.
                 git_worktrees.receipt(target).unlink(missing_ok=True)
     else:
-        with hgshares.writing(target) as (root, records), checkout_guard.binding(target):
+        with (hgshares.writing(target, blocking=False) as (root, records),
+              checkout_guard.binding(target, blocking=False)):
             occupants(hub, target, sid, [])
             identity = hgshares.identity(target)
             revision = hgshares.check_removal(hub.workbench, root, target, records, exclude=sid)
@@ -162,7 +163,7 @@ def _remove_checkout(hub, sid: str, confirmation: str) -> None:
 
 def remove(hub, c, confirmation) -> None:
     require(isinstance(confirmation, str) and confirmation, CHANGED, 409)
-    with hub.workbench.lock, c.folder_lock, c.lock_for_removal():
+    with c.lock_for_removal():
         hub.check_removal(c)
         try:
             with c.session_lock(busy_error=WorkbenchError(BUSY, 409)):
@@ -171,6 +172,8 @@ def remove(hub, c, confirmation) -> None:
                     hub.trash(c)
                 except Exception as exc:
                     raise WorkbenchError('Worktree removed, but moving the conversation to trash failed.', 409) from exc
+        except checkout_guard.Busy:
+            raise WorkbenchError('The worktree is busy. Please try again shortly.', 409) from None
         except WorkbenchError:
             raise
         except (OSError, ValueError, KeyError, TypeError, RuntimeError):

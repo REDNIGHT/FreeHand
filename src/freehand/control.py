@@ -16,7 +16,7 @@ import threading
 import time
 import uuid
 from collections import deque
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
@@ -477,6 +477,7 @@ class Controller:
         text = text or "(see the image)"
         checkout_lock.check(self.cwd, self.dir)
         with self.lock:
+            self._check_open()
             if self.busy:
                 parts = [image_part(data) for _, data in images or []]
                 attachments = [{"name": name, "picture": export.store_image(self.dir / ".state" / "queue", data).name}
@@ -783,18 +784,33 @@ class Controller:
         if snap is not None:
             snap.wait()
 
+    def _check_open(self) -> None:
+        # A request can have resolved the controller just before another tab moved it to Trash.
+        if self.closed:
+            raise ControlError("This conversation is closed. Refresh the conversation list.")
+
     @contextmanager
     def lock_for_removal(self) -> Iterator[None]:
-        # A text-only reply can go idle before its checkpoint callback acquires self.lock.
-        # Wait outside that lock, then check again in case another turn started in the meantime.
-        while True:
-            with self.lock:
-                self.idle()
-                pending = self._last_snap
-                if pending is None or pending.is_set():
-                    yield
-                    return
-            pending.wait()
+        # Never queue behind a restore, a send or a checkout switch. In particular, switches take the
+        # workbench first, so attempting it last here is safe only with a non-blocking acquisition.
+        busy = "The conversation or workspace is busy. Please try again shortly."
+        with ExitStack() as stack:
+            def take(lock) -> None:
+                if not lock.acquire(blocking=False):
+                    raise ControlError(busy)
+                stack.callback(lock.release)
+
+            take(self.folder_lock)
+            take(self.lock)
+            self._check_open()
+            if self.busy or self.elsewhere or self.shell_proc is not None or self.waiting or self.deferred:
+                raise ControlError(busy)
+            # Text-only turns can finish first. The checkpoint callback still needs self.lock to save its record.
+            if self._last_snap is not None and not self._last_snap.is_set():
+                raise ControlError("The file checkpoint is still being saved. Please try again shortly.")
+            if self.workbench is not None:
+                take(self.workbench.lock)
+            yield
 
     def idle(self) -> None:
         if self.busy:
@@ -804,6 +820,7 @@ class Controller:
     def switch_worktree(self, source: Path, target: Path, branch: str, *, saved: bool = False) -> dict[str, Any]:
         """Rebind this idle conversation in place, preserving the agent, its transcript and SSE listeners."""
         with self.folder_lock, self.lock:
+            self._check_open()
             self.idle()
             if self.elsewhere or self.shell_proc is not None or self.waiting or self.deferred:
                 raise ControlError("Wait for this conversation and its shell commands to finish first.")
@@ -864,6 +881,7 @@ class Controller:
         box: list[Any] = []
         cancel = threading.Event()
         with self.lock:
+            self._check_open()
             if self.shell_proc is not None:
                 raise ControlError("A shell command is already running. Stop it before starting another.")
             self.invalidate_suggestion()

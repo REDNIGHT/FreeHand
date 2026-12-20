@@ -689,7 +689,7 @@ class Hub:
     def remove(self, sid: str) -> None:
         """Take a session out of the list. Its directory is moved to trash/ under Freehand's home, not deleted."""
         c = self.controller(sid)
-        with self.workbench.lock, c.folder_lock, c.lock_for_removal():
+        with c.lock_for_removal():
             self.check_removal(c)
             with c.session_lock():
                 self.trash(c)

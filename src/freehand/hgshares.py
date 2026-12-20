@@ -11,7 +11,7 @@ import unicodedata
 import uuid
 from pathlib import Path
 
-from freehand import hgflow, session
+from freehand import checkout_guard, hgflow, session
 from freehand.runtime import auth
 from freehand.vcs import HgError, hg, hg_root
 from freehand.workbench import Workbench, WorkbenchError, all_records, locked, read_json, require
@@ -52,14 +52,13 @@ def registry(main: Path) -> Path:
 
 
 @contextlib.contextmanager
-def writing(root: Path):
+def writing(root: Path, *, blocking: bool = True):
     # This lock covers multi-command decisions across Freehand processes. Hg takes its own native locks.
     main = main_root(root)
     index = registry(main)
     index.parent.mkdir(parents=True, exist_ok=True)
-    with _locks.setdefault(index, threading.Lock()), index.with_suffix('.lock').open('a+') as stream:
-        if session.fcntl:
-            session.fcntl.flock(stream, session.fcntl.LOCK_EX)
+    lock = _locks.setdefault(index, threading.Lock())
+    with checkout_guard.exclusive(lock, index.with_suffix('.lock'), blocking=blocking):
         require(root.is_dir() and hg_root(root) == root, 'Mercurial working folder changed.', 409)
         yield main, read_json(index)
 

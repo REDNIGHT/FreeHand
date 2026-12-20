@@ -1,10 +1,13 @@
 """Tree deletion accepts only fresh consent to a verified checkout. All repositories are disposable."""
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
 
-from freehand import git_worktrees, gitflow, hgflow, hgshares, session, tree_delete, workbench
+from fakes import FakeResponses, say
+from freehand import checkout_guard, git_worktrees, gitflow, hgflow, hgshares, session, tree_delete, workbench
+from freehand.control_events import ControlError
 from freehand.runtime import auth
 from freehand.vcs import hg
 from test_conversation_tree import saved, rows
@@ -43,39 +46,137 @@ def linked(client):
     return d, target
 
 
+def remove(client, d, confirmation):
+    if confirmation is None:
+        return client.request(f'/api/sessions/{d.name}/delete', {})
+    return delete(client, d, confirmation)
+
+
 @pytest.mark.parametrize('with_checkout', [False, True])
-def test_removal_waits_without_blocking_the_checkpoint_callback(client, linked, with_checkout):
-    d, target = linked
-    confirmation = review(client, d)['confirmation']
-    controller = client.hub.controller(d.name)
-    waiting = threading.Event()
-
-    class Checkpoint(threading.Event):
-        def wait(self, timeout=None):
-            waiting.set()
-            assert super().wait(5), 'deletion blocked the checkpoint callback'
-            return True
-
-    pending = controller._last_snap = Checkpoint()
-    recorded = []
-
-    def finish_checkpoint():
-        if waiting.wait(5):
-            with controller.lock:
-                recorded.append(d.exists() and target.exists())
-            pending.set()
-
-    worker = threading.Thread(target=finish_checkpoint)
-    worker.start()
+def test_removal_refuses_unfinished_checkpoint_then_retries(client, with_checkout, monkeypatch):
+    git_repo(client.hub.cwd)
+    srv = FakeResponses([[say('Text only')]])
+    started, release = threading.Event(), threading.Event()
     try:
-        if with_checkout:
-            result = delete(client, d, confirmation)
-        else:
-            result = client.request(f'/api/sessions/{d.name}/delete', {})
-        assert result == (200, {'ok': True})
+        session.save_setting('api_base', srv.url)
+        c = client.hub.create(client.hub.cwd, {'branch': 'pending'})
+        d, target = c.dir, c.cwd
+        consent = review(client, d)['confirmation'] if with_checkout else None
+        other = client.hub.create(client.hub.cwd)
+        checkpoint = c.snaps.checkpoint
+
+        def slow(label):
+            started.set()
+            assert release.wait(15)
+            return checkpoint(label)
+
+        monkeypatch.setattr(c.snaps, 'checkpoint', slow)
+        c.send('Question')
+        assert started.wait(5)
+        c.worker.join(5)
+        assert not c.busy and not c._last_snap.is_set() and c.messages()[0]['commit'] is None
+        with ThreadPoolExecutor(2) as pool:
+            try:
+                code, data = pool.submit(remove, client, d, consent).result(timeout=2)
+                assert code == 409 and 'checkpoint' in data['error'] and 'try again' in data['error']
+                assert d.exists() and target.exists() and not c.closed and not workbench.locked(d)
+                # Another conversation must be able to use the workbench before this checkpoint completes.
+                assert pool.submit(remove, client, other.dir, None).result(timeout=2) == (200, {'ok': True})
+            finally:
+                release.set()
+        assert c._last_snap.wait(5)
+        assert c.messages()[0]['commit'] == c.snaps.entries()[0]['commit'] is not None
+        assert remove(client, d, consent) == (200, {'ok': True})
+        assert not d.exists() and target.exists() != with_checkout
     finally:
-        worker.join(6)
-    assert recorded == [True] and not d.exists() and target.exists() != with_checkout
+        release.set()
+        srv.close()
+
+
+@pytest.mark.parametrize('with_checkout', [False, True])
+def test_removal_does_not_queue_behind_a_busy_resource(client, linked, with_checkout):
+    d, target = linked
+    c = client.hub.controller(d.name)
+    consent = review(client, d)['confirmation'] if with_checkout else None
+    locks = [client.hub.workbench.lock, c.folder_lock, c.lock]
+    if with_checkout:
+        locks.append(checkout_guard.binding(target))
+    with ThreadPoolExecutor(1) as pool:
+        for lock in locks:
+            with lock:
+                code, data = pool.submit(remove, client, d, consent).result(timeout=2)
+                assert code == 409 and 'try again' in data['error'], data
+                assert d.is_dir() and target.is_dir() and not c.closed and not workbench.locked(d)
+        c.shell_proc = []
+        try:
+            assert remove(client, d, consent)[0] == 409
+        finally:
+            c.shell_proc = None
+    assert remove(client, d, consent) == (200, {'ok': True})
+    assert not d.exists() and target.exists() != with_checkout
+
+
+@pytest.mark.parametrize('with_checkout', [False, True])
+def test_removal_excludes_send_and_switch_even_with_a_cached_controller(client, linked, with_checkout, monkeypatch):
+    d, target = linked
+    hub = client.hub
+    c = hub.controller(d.name)
+    consent = review(client, d)['confirmation'] if with_checkout else None
+    entered, release = threading.Event(), threading.Event()
+    trash = hub.trash
+
+    def pause(controller):
+        entered.set()
+        assert release.wait(5)
+        trash(controller)
+
+    monkeypatch.setattr(hub, 'trash', pause)
+    with ThreadPoolExecutor(3) as pool:
+        deleting = pool.submit(remove, client, d, consent)
+        try:
+            assert entered.wait(5)
+            sending = pool.submit(c.send, 'Not delivered')
+            switching = pool.submit(c.switch_worktree, target, hub.cwd, 'main')
+            assert c.folder_lock.locked() and not c.lock.acquire(blocking=False)
+        finally:
+            release.set()
+        assert deleting.result() == (200, {'ok': True})
+        for request in (sending, switching):
+            with pytest.raises(ControlError, match='closed'):
+                request.result()
+    assert not d.exists() and target.exists() != with_checkout
+
+
+@pytest.mark.skipif(session.fcntl is None, reason='File locks require fcntl')
+def test_busy_binding_file_lock_rejects_cleanup_but_not_plain_delete(client, linked):
+    d, target = linked
+    consent = review(client, d)['confirmation']
+    with ThreadPoolExecutor(1) as pool, (auth.home() / 'checkout-bindings.lock').open('a+') as stream:
+        session.fcntl.flock(stream, session.fcntl.LOCK_EX)
+        code, data = pool.submit(delete, client, d, consent).result(timeout=2)
+        assert code == 409 and 'try again' in data['error']
+        assert d.exists() and target.exists()
+        assert pool.submit(remove, client, d, None).result(timeout=2) == (200, {'ok': True})
+    assert not d.exists() and target.exists()
+
+
+def test_hg_removal_rejects_pending_snapshot_and_busy_registry_then_retries(mercurial, repo):
+    c = share(mercurial, branch='pending')
+    d, target = c.dir, c.cwd
+    consent = review(mercurial, d)['confirmation']
+    c._last_snap = threading.Event()
+    with ThreadPoolExecutor(1) as pool:
+        try:
+            code, data = pool.submit(delete, mercurial, d, consent).result(timeout=2)
+            assert code == 409 and 'checkpoint' in data['error']
+        finally:
+            c._last_snap.set()
+        with hgshares.writing(target):
+            code, data = pool.submit(delete, mercurial, d, consent).result(timeout=5)
+            assert code == 409 and 'try again' in data['error']
+            assert d.exists() and target.exists() and not c.closed and not workbench.locked(d)
+    assert delete(mercurial, d, consent) == (200, {'ok': True})
+    assert not d.exists() and not target.exists()
 
 
 def test_git_confirmed_deletion_preserves_branch_and_promotes_only_direct_children(client, linked):
@@ -258,8 +359,7 @@ def test_hg_external_and_main_never_removed(mercurial, repo, tmp_path):
 
 
 def test_creation_cannot_enter_between_occupancy_check_and_removal(client, linked, monkeypatch):
-    from concurrent.futures import ThreadPoolExecutor, TimeoutError
-    import threading
+    from concurrent.futures import TimeoutError
 
     d, target = linked
     consent = review(client, d)['confirmation']
