@@ -41,6 +41,8 @@ def test_live_window_evicts_whole_turn_and_not_the_reading_anchor(page):
     events.insert(1, {'type': 'user', 'text': 'queued in first turn', 'queued': True})
     events.insert(2, {'type': 'tool', 'name': 'bash', 'args': {'command': 'echo old'}, 'output': 'old output'})
     timeline.draw(page, events)
+    # Initial composer resizing can move the preview between pointer down and release.
+    page.wait_for("!log.classList.contains('arriving')")
     click(page, timeline.turn_target(page, 23))
     page.wait_for("document.activeElement.dataset.n === '23'")
     page.eval("""window.held = document.activeElement; window.y = held.getBoundingClientRect().top;

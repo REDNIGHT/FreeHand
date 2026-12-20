@@ -17,7 +17,7 @@
 | F004 | 分段索引按请求释放，替代两会话常驻缓存 | `feature/history-index` | 应用层 | 无等价实现 |
 | F005 | 工具输出按需分段读取、搜索预览 | `feature/session-performance` | 应用层 | 部分：按页读取输出 |
 | F006 | 本地静态 SVG 预览、源码、背景、复制与下载 | `feature/svg-preview` | 应用层 | 部分：图片查看器 |
-| F007 | 最近 64 轮时间轴、分组、预览与指定轮次跳转 | `feature/conversation-timeline` | 应用层 | 部分：旧轮预览与跳转 |
+| F007 | 最近 64 轮时间轴、分组、预览、跳转与历史统计 | `feature/conversation-timeline` | 应用层 | 部分：旧轮预览与跳转 |
 | F008 | 双向自动分页与重试、回复折叠和外部追加时保持阅读位置 | `feature/history-autoload`、`fix-reading-position` | 应用层 | 部分：向前翻页和离屏回放 |
 | F009 | Mercurial 仓库识别、状态、历史与版本操作 | `feature/mercurial` | 应用层 | 部分：Git 面板 |
 | F010 | Hg Share 登记、独立书签、工作目录管理、分支与书签显示，收集时同步占用对话 | `feature/mercurial` | 应用层 | 部分：Git 工作树 |
@@ -78,6 +78,9 @@
 | F027 | `commands/trim.md`、`commands/trim.py`、`web/trim.*` | 日志、回退记录、图片及工具输出；保持上下文及跨会话引用 |
 
 F007 最近 16 轮各有一个圆点，此前每 16 轮一根竖条（末组可不满），最多 3 根；排队消息不计入轮数。
+
+超过 64 轮后，竖条上方只显示历史图标，悬停、聚焦或点击可查看总轮数、最近及更早轮数和范围；不请求历史。
+样式见 `web/timeline-history.css`。
 
 F026 时间轴、正文、会话内查找共用最近 64 轮边界。首次仍优先加载 3 轮，超长回复按段读取。
 新提问到达后，移除越界的整轮展示；不删除日志，不改变导出、全局回退编号和模型上下文。
@@ -173,7 +176,7 @@ F027 和 F018 共用 Markdown 发现、覆盖与参数展开。当前对话的 A
 | F024 | `test_web_compact_composer.py`、`test_web_attachments.py`、`test_web_suggestions.py`、F021 和 F022 回归 |
 | F024 模型菜单 | `test_web_model_picker.py`、`test_web_model_picker_groups.py`、`test_web_ui.py` |
 | F025 | `test_web_user_message.py`、`test_web_timeline.py`、`test_web_sent_files.py`、`test_web_layout.py` |
-| F026 | `test_web_history_window.py`、`test_web_timeline.py`、`test_web_reading_position.py` |
+| F007、F026 | `test_web_history_window.py`、`test_web_timeline_history.py`、`test_web_reading_position.py` |
 | F027 | `test_trim.py`、`test_usercommands.py`、`test_history_pages.py`、`test_rewind_preview.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。

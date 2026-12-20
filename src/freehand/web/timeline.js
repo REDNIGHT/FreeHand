@@ -9,9 +9,16 @@ function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn
   const rail = make("nav", "timeline");
   rail.setAttribute("aria-label", "Conversation turns");
   const marks = make("div", "timeline-marks");
-  rail.append(marks);
+  const history = make("button", "timeline-history");
+  history.type = "button";
+  history.hidden = true;
+  history.append(icon("history"));
+  history.setAttribute("aria-label", "Conversation history");
+  history.setAttribute("aria-expanded", "false");
+  rail.append(history, marks);
   const preview = make("aside", "timeline-preview");
   preview.id = "timeline-preview";
+  history.setAttribute("aria-controls", preview.id);
   preview.setAttribute("aria-label", "Conversation preview");
   rail.hidden = preview.hidden = true;
   log.after(rail, preview);
@@ -27,6 +34,7 @@ function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn
     clearTimeout(closeTimer);
     clearTimeout(previewTimer);
     if (anchor) anchor.setAttribute("aria-expanded", "false");
+    if (anchor === history) history.removeAttribute("aria-describedby");
     preview.hidden = true;
     anchor = null;
   }
@@ -38,12 +46,36 @@ function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn
     if (!anchor || preview.hidden) return;
     const bounds = log.getBoundingClientRect(), mark = anchor.getBoundingClientRect();
     preview.style.maxHeight = `${Math.max(0, bounds.height - 16)}px`;
-    preview.style.width = `${Math.min(340, Math.max(0, bounds.width - 48))}px`;
+    const width = anchor === history ? 240 : 340;
+    preview.style.width = `${Math.min(width, Math.max(0, bounds.width - 48))}px`;
     preview.style.left = `${bounds.left + 36}px`;
     const height = preview.getBoundingClientRect().height;
     preview.style.top = `${Math.max(bounds.top + 8, Math.min(mark.top - height / 2,
       bounds.bottom - height - 8))}px`;
   }
+  function showHistory() {
+    hide();
+    anchor = history;
+    history.setAttribute("aria-expanded", "true");
+    const earlier = firstVisibleTurn(total);
+    const number = n => n.toLocaleString("en-US");
+    const stats = make("div", "timeline-stats");
+    stats.id = "timeline-stats";
+    history.setAttribute("aria-describedby", stats.id);
+    stats.append(make("div", "timeline-title", "Conversation history"));
+    for (const [label, value] of [
+      ["Total turns", number(total)], ["Recent turns", number(total - earlier)],
+      ["Earlier turns", number(earlier)], ["Visible range", `${number(earlier + 1)}–${number(total)}`],
+    ]) {
+      stats.append(make("span", "", label), make("span", "timeline-value", value));
+    }
+    preview.replaceChildren(stats);
+    preview.hidden = false;
+    placePreview();
+  }
+  history.addEventListener("mouseenter", showHistory);
+  history.addEventListener("focus", showHistory);
+  history.addEventListener("click", () => { if (anchor !== history) showHistory(); });
   function highlight(node) {
     const page = log.timelinePage;
     const card = node.querySelector(":scope.has-attachments > .text") || node;
@@ -131,10 +163,12 @@ function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn
     return button;
   }
   function draw() {
-    hide();
+    const first = firstVisibleTurn(total), dots = Math.max(first, total - RECENT);
+    history.hidden = first === 0;
+    if (anchor === history && !history.hidden) showHistory();
+    else hide();
     marks.replaceChildren();
     // An incomplete last group stays a bar even if it contains just one older question.
-    const first = firstVisibleTurn(total), dots = Math.max(first, total - RECENT);
     for (let n = first; n < dots; n += GROUP_SIZE) {
       marks.append(marker(n, Math.min(n + GROUP_SIZE, dots) - 1, true));
     }
@@ -149,6 +183,7 @@ function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn
       // A sliced reply may only have its pinned question mounted. Keep journal IDs for navigation.
       const count = Math.max(page?.total || 0, Number(nodes[nodes.length - 1]?.dataset.n ?? nodes.length - 1) + 1);
       const changed = generation !== page || total !== count;
+      if (generation !== page) hide();
       if (changed) turns = {};
       generation = page;
       total = count;
@@ -196,10 +231,14 @@ function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn
     const buttons = [...marks.children], index = buttons.indexOf(document.activeElement);
     let next;
     if (event.key === "ArrowDown") next = Math.min(buttons.length - 1, index + 1);
-    if (event.key === "ArrowUp") next = Math.max(0, index - 1);
+    if (event.key === "ArrowUp") next = Math.max(history.hidden ? 0 : -1, index - 1);
     if (event.key === "Home") next = 0;
     if (event.key === "End") next = buttons.length - 1;
-    if (next !== undefined) { event.preventDefault(); event.stopPropagation(); buttons[next]?.focus(); }
+    if (next !== undefined) {
+      event.preventDefault();
+      event.stopPropagation();
+      (next === -1 ? history : buttons[next])?.focus();
+    }
     if (event.key === "ArrowRight" && !preview.hidden) {
       event.preventDefault(); preview.querySelector("button")?.focus();
     }

@@ -380,6 +380,8 @@
     "Clear the screen": "清屏", "Hide the terminal": "隐藏终端", "Dismiss": "关闭提示",
     "Previous match": "上一个匹配", "Next match": "下一个匹配", "Sessions": "会话", "Suggestions": "建议",
     "Details": "详情", "Conversation turns": "会话轮次", "Conversation preview": "会话预览", "Undo": "撤销",
+    "Conversation history": "对话历史", "Total turns": "总对话轮数", "Recent turns": "当前展示轮数",
+    "Earlier turns": "更早历史轮数", "Visible range": "当前范围",
     "Only archived sessions": "只有已归档的会话", "Unarchive": "取消归档",
     "Archived": "已归档", "Unarchived": "已取消归档", "Pinned to the top": "已置顶", "Unpinned": "已取消置顶",
   });
@@ -579,7 +581,8 @@
     + ".model-status,#next-question-text,.raw";
   const roots = "#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,#log .welcome,"
     + "#log details.work > summary,#log .turn > summary,#log .retry-status,#log .transport-warning,"
-    + "#log .history-edge,#log .foot,#log .ctx,#log .tag,#log .chip,#latest";
+    + "#log .history-edge,#log .foot,#log .ctx,#log .tag,#log .chip,#latest,"
+    + ".timeline:has(> .timeline-history:not([hidden])),.timeline-stats";
   function update() {
     scheduled = false;
     for (const root of document.querySelectorAll(roots)) {
