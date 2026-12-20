@@ -272,7 +272,7 @@ def new_worktree(project: Path, branch: str, base: str = "", *, prefer_name: boo
     return target.resolve()
 
 
-def merge_back(worktree: Path) -> dict[str, Any]:
+def merge_back(worktree: Path, bench: workbench.Workbench) -> dict[str, Any]:
     """Merge the branch of a linked worktree into the branch checked out in the repository's main folder. Refused,
     not half done, when the main folder has changes of its own; a merge that conflicts is aborted."""
     root = git_root(worktree)
@@ -288,6 +288,8 @@ def merge_back(worktree: Path) -> dict[str, Any]:
     require(target != branch, "The main folder has this branch checked out already.", 409)
     require(not git(main, "status", "--porcelain=v1", "--untracked-files=no").strip(),
             f"The main folder ({main}) has uncommitted changes. Commit or stash them, then merge again.", 409)
+    # A clean index does not mean the conversation working in the destination has finished.
+    bench.idle_folder(main, tree_action="merge")
     try:
         out = git(main, "merge", "--no-ff", "--no-edit", branch, timeout=120)
     except WorkbenchError as exc:
