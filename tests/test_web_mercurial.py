@@ -20,8 +20,9 @@ def test_hg_composer_and_panel(client, repo, chrome_page):
     page.eval("document.querySelector('.chip.branch').click()")
     page.wait_for("!!document.querySelector('.branches-menu input')")
     assert 'Open the Hg panel' not in page.eval("document.querySelector('.pop').textContent")
-    assert page.eval("document.querySelector('.branches-menu .checkout-current .checkout-ref').title").startswith(
-        'default · r')
+    assert page.eval("document.querySelector('.branches-menu .checkout-current').textContent") == 'default'
+    assert page.eval("!!document.querySelector('.checkout-current .ref-branch svg')")
+    assert not page.eval("document.querySelector('.checkout-current .ref-bookmark, .branch-after')")
     page.eval("closeMenus(); freehandWorkbench.open('git')")
     page.wait_for("document.querySelector('.git-files .file-name')?.textContent.includes('code')")
     assert page.eval("document.querySelector('[data-panel=git]').textContent") == 'Hg'
@@ -90,17 +91,52 @@ def test_share_menu_binds_isolated_conversation(client, repo, chrome_page):
     assert str(repo) in page.eval("document.querySelector('.git-content').textContent")
 
 
+def test_hg_picker_searches_distinct_bookmarks_and_branches(client, repo, chrome_page):
+    from browser_ui import click, key
+    hg(repo, 'branch', 'release')
+    (repo / 'code').write_text('release\n')
+    hg(repo, 'commit', '-m', 'release')
+    hg(repo, 'update', 'default')
+    hg(repo, 'bookmark', 'review')
+    hg(repo, 'bookmark', 'local')
+    page = chrome_page
+    start(page, client, create(client))
+    page.wait_for("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'local'")
+    page.eval("freehandLanguage('zh')")
+    click(page, '.chip.branch')
+    page.wait_for("document.activeElement.placeholder === '搜索分支或书签'")
+    assert page.eval("[...document.querySelectorAll('.checkout-current .picker-ref')].map(e => e.textContent)") == [
+        'default', 'local']
+    assert page.eval("[...document.querySelectorAll('.branches-menu button')].map(e => e.textContent)") == [
+        'review', 'release']
+    assert page.eval("""(() => {
+        const path = cls => document.querySelector('#branch-list .' + cls + ' svg path').getAttribute('d');
+        return path('ref-bookmark') !== path('ref-branch');
+    })()""")
+    page.call('Input.insertText', {'text': 'VIEW'})
+    assert page.eval("document.querySelector('#branch-list').textContent") == 'review'
+    page.eval('document.activeElement.select()')
+    page.call('Input.insertText', {'text': 'LEASE'})
+    assert page.eval("document.querySelector('#branch-list').textContent") == 'release'
+    key(page, 'Enter')
+    page.wait_for("document.querySelector('.chip.branch .checkout-label').textContent === 'release'", timeout=30)
+    assert not page.eval("document.querySelector('.chip.branch .ref-bookmark')")
+    assert hg(repo, 'branch').strip() == 'release'
+    assert not page.exceptions
+
+
 def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
     hg(repo, 'bookmark', 'first')
     hg(repo, 'bookmark', 'second')
     sid = create(client)
     page = chrome_page
     start(page, client, sid)
-    page.wait_for("document.querySelector('.chip.branch')?.textContent.trim() === 'default · second'")
+    page.wait_for("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'second'")
+    assert page.eval("document.querySelector('.chip.branch .checkout-label').textContent") == 'default'
     page.eval("document.querySelector('.chip.branch').click()")
     page.wait_for("!!document.querySelector('#branch-list button[title=first]')")
     page.eval("document.querySelector('#branch-list button[title=first]').click()")
-    page.wait_for("document.querySelector('.chip.branch')?.textContent.trim() === 'default · first'")
+    page.wait_for("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'first'")
     assert page.eval('view.session') == sid and page.eval('view.state.cwd') == str(repo)
     page.eval("freehandWorkbench.open('git')")
     page.eval("document.querySelector('[data-name=Branches]').click()")
@@ -123,7 +159,7 @@ def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
             ['Rename…', 'Deactivate'], ['Switch', 'Rename…', 'Delete…'], ['Close']]
     page.eval("document.querySelector('.hg-create-refs button:last-child').click()")
     page.eval("dialog.querySelector('input').value = 'my/bookmark'; dialog.querySelector('.ink').click()")
-    page.wait_for("document.querySelector('.chip.branch')?.textContent.trim() === 'default · my/bookmark'", timeout=30)
+    page.wait_for("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'my/bookmark'", timeout=30)
     assert 'my/bookmark' in hg(repo, 'bookmarks')
     assert not page.exceptions
 
@@ -179,7 +215,7 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     assert page.eval("document.querySelector('.hg-worktree .what span').textContent") == str(folder)
     assert 'Checked-out commit' in page.eval("document.querySelector('.hg-worktree time').title")
     check_checkout_times(page)
-    page.wait_for(f"document.querySelector('.chip.branch').textContent.includes('default · {bookmark}')")
+    page.wait_for(f"document.querySelector('.chip.branch .ref-bookmark')?.textContent === '{bookmark}'")
     assert page.eval("document.querySelector('[data-name=Worktrees]').classList.contains('on')")
     page.eval("document.querySelector('.chip.branch').click()")
     page.wait_for("!!document.querySelector('.branches-menu input')")

@@ -230,7 +230,7 @@ def test_switch_hg_share_and_bookmark_from_bottom_bar(mercurial, repo, chrome_pa
     click(page, '.worktrees-menu .other-tree')
     page.wait_for('dialog.open')
     click(page, 'dialog .ink')
-    page.wait_for("document.querySelector('.chip.branch').textContent === 'default · second'", 35)
+    page.wait_for("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'second'", 35)
     assert page.eval('view.state.cwd') == str(target)
     assert page.eval("document.querySelector('.chip.worktree').title") == str(target)
     page.wait_for(OFF, 35)
@@ -239,7 +239,7 @@ def test_switch_hg_share_and_bookmark_from_bottom_bar(mercurial, repo, chrome_pa
     click(page, '.chip.branch')
     page.wait_for("!!document.querySelector('#branch-list button[title=task-bookmark]')", 35)
     click(page, '#branch-list button[title=task-bookmark]')
-    page.wait_for("document.querySelector('.chip.branch').textContent === 'default · task-bookmark'", 35)
+    page.wait_for("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'task-bookmark'", 35)
     assert page.eval('input.value') == 'Keep me' and not state(mercurial, sid)['drift']
     assert not page.exceptions
 

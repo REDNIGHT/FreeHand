@@ -443,21 +443,13 @@
     if (!s?.repo || summaryFor !== placeKey()) return;
     if (s.vcs === "hg") {
       if (s.error) return toast(s.error);
-      const current = [s.branch, s.bookmark, `r${s.rev}`].filter(Boolean).join(" · ");
-      if (view.session) {
-        const switchTo = guard(branch => key === placeKey() && switchBranch(s, branch));
-        const choose = [tr("Switch revision…", "切换版本…"), guard(async () => {
-          await switchTo(await askText(tr("Switch revision", "切换版本"),
-            tr("Branch, bookmark, revision number or hash", "命名分支、书签、修订号或哈希")));
-        }), true];
-        const names = s.refs.bookmarks.filter(b => !b.active).map(b => b.bookmark);
-        for (const b of s.refs.branches) {
-          if (!b.closed && b.node !== s.node && b.branch !== s.bookmark) names.push(b.branch);
-        }
-        branchMenu(current, [...new Set(names)], switchTo, { after: ["-", choose] });
-        return;
-      }
-      branchMenu(branchChip.querySelector(".checkout-label").textContent, []);
+      if (!view.session) return branchMenu(s, []);
+      const bookmarks = s.refs.bookmarks.filter(b => !b.active).map(b => b.bookmark);
+      // Mercurial resolves a shared name as a bookmark before a named branch.
+      const taken = new Set(s.refs.bookmarks.map(b => b.bookmark));
+      const branches = s.refs.branches.filter(b => !b.closed && b.node !== s.node && !taken.has(b.branch))
+        .map(b => b.branch);
+      branchMenu(s, branches, guard(name => key === placeKey() && switchBranch(s, name)), { bookmarks });
       return;
     }
     const others = (s.branches || []).filter((b) => b !== s.branch);
@@ -467,12 +459,10 @@
           () => guard(chooseWorktree)(s.branch || "HEAD")],
         ...(others.length ? ["-", tr("New worktree from another branch", "基于其他分支新建工作树")] : []),
       ];
-      branchMenu(branchChip.querySelector(".checkout-label").textContent, others, guard(chooseWorktree), { before });
+      branchMenu(s, others, guard(chooseWorktree), { before });
       return;
     }
-    const changes = s.changes ? ` · ${s.changes} ${tr("changed", "个改动")}` : "";
-    branchMenu(`${s.branch || "HEAD"}${changes}`, others,
-      guard(branch => key === placeKey() && switchBranch(s, branch)));
+    branchMenu(s, others, guard(branch => key === placeKey() && switchBranch(s, branch)));
   }));
   // what a new conversation is created with: its worktree, then the person's setup scripts in it
   window.freehandNewSession = () => (view.nextWorktree && view.cwd ? { worktree: view.nextWorktree } : {});

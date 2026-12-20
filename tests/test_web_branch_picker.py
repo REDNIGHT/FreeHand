@@ -49,6 +49,9 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
     open_picker(page)
     assert page.eval("[...document.querySelectorAll('.branch-list button')].map(b => b.title)") == branches[1:]
     assert page.eval("document.activeElement.matches('.branches-menu input')")
+    assert page.eval("[...document.querySelectorAll('.branch-list button')].every(b => "
+                     "b.textContent === b.title && b.querySelector('.ref-branch svg'))")
+    assert page.eval("!!document.querySelector('.checkout-current .ref-branch svg')")
     heading = "document.querySelector('.branches-menu > :first-child .checkout-current')"
     assert page.eval(heading + '.textContent').startswith('feature/000')
     assert in_view(page)

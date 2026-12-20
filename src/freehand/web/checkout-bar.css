@@ -32,7 +32,11 @@
 .worktree-list button { min-width: max-content; }
 .checkout-menu .checkout-current, .worktree-list .menu-label { display: flex; min-width: 0; gap: 5px;
   white-space: nowrap; }
-.checkout-menu .checkout-ref { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-ref { display: inline-flex; align-items: center; min-width: 0; gap: 5px; overflow: hidden; }
+.picker-ref .ref-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.branches-menu .checkout-current { gap: 12px; }
+.branches-menu .checkout-current .i, #checkout-bar .picker-ref .i { width: 14px; height: 14px; }
+.branches-menu .branch-list .picker-ref { gap: 8px; }
 .worktrees-menu .tree-path { flex: none; white-space: nowrap; }
 .checkout-menu .sub { overflow-wrap: anywhere; }
 .pop button[data-checkout-action]:disabled { color: var(--faint); cursor: not-allowed; background: none; }

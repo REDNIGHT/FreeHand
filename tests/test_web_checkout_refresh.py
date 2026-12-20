@@ -101,7 +101,8 @@ def test_hg_same_directory_bookmark_after_failed_command(client, repo, chrome_pa
     model.script[0] = [call('bash', 1, command='hg bookmark -m old renamed && false')]
     client.hub.controller(sid).send('Rename')
     page.wait_for("document.querySelector('.hg-ref')?.textContent.includes('● renamed')", timeout=40)
-    assert page.eval("document.querySelector('.chip.branch').textContent") == 'default · renamed'
+    assert page.eval("document.querySelector('.chip.branch .checkout-label').textContent") == 'default'
+    assert page.eval("document.querySelector('.chip.branch .ref-bookmark').textContent") == 'renamed'
     assert page.eval("view.stream === before && input.value === 'draft'") and not page.exceptions
 
 

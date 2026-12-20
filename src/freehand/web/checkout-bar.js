@@ -8,12 +8,35 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
   branchChip.setAttribute("aria-haspopup", "dialog");
   checkoutBar.append(treeChip, branchChip);
   $("composer-tools").prepend(checkoutBar);
-  function chip(b, glyph, label, title) {
+  function refLabel(name, bookmark = false) {
+    const label = el("span", `picker-ref raw ${bookmark ? "ref-bookmark" : "ref-branch"}`);
+    const type = bookmark ? tr("Bookmark", "书签") : tr("Branch", "分支");
+    label.title = `${type}: ${name}`;
+    label.append(icon(bookmark ? "bookmark" : "gitbranch"), el("span", "ref-name", name));
+    return label;
+  }
+  function chip(b, glyph, label, title, bookmark) {
     const mark = el("span", "checkout-icon");
     mark.append(icon(glyph));
-    b.replaceChildren(mark, el("span", "checkout-label", label), icon("down"));
+    b.replaceChildren(mark, el("span", "checkout-label raw", label));
+    if (bookmark) {
+      const active = refLabel(bookmark, true);
+      title += ` · ${active.title}`;
+      b.append(active);
+    }
+    b.append(icon("down"));
     b.dataset.title = b.title = title;
     b.setAttribute("aria-label", title);
+  }
+  function selectedRef(s) {
+    const next = view.session ? null : view.nextWorktree;
+    const pending = next && !next.path;
+    const ref = next?.path ? s.worktrees.find(w => w.path === next.path) : s;
+    const branch = pending ? next.branch || next.base : ref?.branch;
+    const hg = s.vcs === "hg";
+    const label = s.error ? tr("Hg unavailable", "Hg 不可用")
+      : branch || (hg ? tr("Hg Share", "Hg 共享目录") : tr("Detached HEAD", "游离 HEAD"));
+    return { label, bookmark: hg && !s.error && !pending && ref?.bookmark };
   }
   function drawBranch() {
     const s = summary();
@@ -23,14 +46,9 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
       const path = next?.path || s.root;
       const pending = next && !next.path;
       const name = pending ? tr("New worktree", "新工作树") : baseName(path) || path;
-      const hg = s.vcs === "hg";
-      const ref = next?.path ? s.worktrees.find(w => w.path === path) : s;
-      const active = [ref?.branch, ref?.bookmark].filter(Boolean).join(" · ");
-      const branch = pending ? next.branch || next.base : active;
-      const label = s.error ? tr("Hg unavailable", "Hg 不可用")
-        : branch || (hg ? tr("Hg Share", "Hg 共享目录") : tr("Detached HEAD", "游离 HEAD"));
+      const { label, bookmark } = selectedRef(s);
       chip(treeChip, "folder", name, pending ? name : path);
-      chip(branchChip, "gitbranch", label, s.error || `${tr("Branch", "分支")}: ${label}`);
+      chip(branchChip, "gitbranch", label, s.error || `${tr("Branch", "分支")}: ${label}`, bookmark);
     }
     window.freehandCheckoutLock?.render();
   }
@@ -40,21 +58,21 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     text.dir = "ltr";
     return text;
   }
-  function picker(anchor, current, choices, { before = [], after = [] } = {}) {
+  function picker(anchor, current, choices, { before = [], after = [], hg = false } = {}) {
     const trees = anchor === treeChip, kind = trees ? "worktree" : "branch";
     view.menuFrom = anchor;
     anchor.setAttribute("aria-expanded", "true");
     const pop = el("div", `pop checkout-menu ${trees ? "worktrees" : "branches"}-menu`);
     pop.setAttribute("role", "dialog");
-    pop.setAttribute("aria-label", trees ? tr("Choose a worktree", "选择工作树") : tr("Choose a branch", "选择分支"));
+    const refs = hg ? tr("Branches and bookmarks", "分支和书签") : tr("Branches", "分支");
+    pop.setAttribute("aria-label", trees ? tr("Choose a worktree", "选择工作树") : refs);
     const actions = (rows, cls) => {
       const box = el("div", cls);
       for (const row of rows) {
         if (row === "-") { box.append(el("hr")); continue; }
         if (typeof row === "string") { box.append(el("div", "sub", row)); continue; }
-        const [label, action, restricted] = row;
+        const [label, action] = row;
         const b = button("", "", label);
-        if (restricted) window.freehandCheckoutLock?.restrict(b, "switch");
         b.addEventListener("click", () => { closeMenus(); action(); });
         box.append(b);
       }
@@ -62,14 +80,15 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     };
     const search = el("input");
     search.type = "search";
-    search.placeholder = trees ? tr("Search worktrees", "搜索工作树") : tr("Search branches", "搜索分支");
+    search.placeholder = trees ? tr("Search worktrees", "搜索工作树")
+      : hg ? tr("Search branches or bookmarks", "搜索分支或书签") : tr("Search branches", "搜索分支");
     search.setAttribute("aria-label", search.placeholder);
     search.setAttribute("aria-controls", `${kind}-list`);
     search.autocomplete = "off";
     const list = el("div", `checkout-list ${kind}-list`);
     list.id = `${kind}-list`;
     list.setAttribute("role", "menu");
-    list.setAttribute("aria-label", trees ? tr("Worktrees", "工作树") : tr("Branches", "分支"));
+    list.setAttribute("aria-label", trees ? tr("Worktrees", "工作树") : refs);
     const draw = () => {
       const q = search.value.trim().toLowerCase();
       list.replaceChildren();
@@ -77,6 +96,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
         if (!item.match.toLowerCase().includes(q)) continue;
         const b = button(item.cls || "", "", item.label);
         b.title = item.title;
+        if (item.description) b.setAttribute("aria-label", item.description);
         if (item.restrict) window.freehandCheckoutLock?.restrict(b, item.restrict);
         b.tabIndex = -1;
         b.setAttribute("role", "menuitem");
@@ -85,6 +105,8 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
       }
       const empty = trees
         ? (q ? tr("No worktrees match", "没有匹配的工作树") : tr("No other worktrees", "没有其他工作树"))
+        : hg ? (q ? tr("No branches or bookmarks match", "没有匹配的分支或书签")
+          : tr("No other branches or bookmarks", "没有其他分支或书签"))
         : (q ? tr("No branches match", "没有匹配的分支") : tr("No other branches", "没有其他分支"));
       if (!list.childElementCount) list.append(el("p", "empty", empty));
     };
@@ -132,14 +154,20 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     watchMenu(pop, anchor);
   }
 
-  function branchMenu(current, branches, select, options) {
-    const switching = Boolean(view.session);
-    const ref = el("span", "checkout-ref", current);
-    ref.title = current;
-    picker(branchChip, ref, branches.map(name => ({
-      title: name, match: name, label: switching ? tr(`Switch to ${name}`, `切换到 ${name}`) : name,
-      restrict: switching && "switch", run: () => select(name),
-    })), options);
+  function branchMenu(s, branches, select, { before, bookmarks = [] } = {}) {
+    const hg = s.vcs === "hg";
+    const { label: branch, bookmark: active } = selectedRef(s);
+    const changes = !hg && view.session && s.changes ? ` · ${s.changes} ${tr("changed", "个改动")}` : "";
+    const heading = document.createDocumentFragment();
+    heading.append(refLabel(branch + changes));
+    if (active) heading.append(refLabel(active, true));
+    const choice = (name, bookmark) => {
+      const label = refLabel(name, bookmark);
+      return { title: name, match: name, label, description: label.title,
+        restrict: view.session && "switch", run: () => select(name) };
+    };
+    const choices = [...bookmarks.map(name => choice(name, true)), ...branches.map(name => choice(name, false))];
+    picker(branchChip, heading, choices, { before, hg });
   }
 
   treeChip.addEventListener("click", guard(async () => {
