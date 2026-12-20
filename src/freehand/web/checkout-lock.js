@@ -175,11 +175,13 @@
   function updateRow(row) {
     const s = current();
     const info = row.querySelector(".checkout-users");
+    const tags = el("div", "checkout-tags");
     info.replaceChildren();
+    if (row.occupancy.users.length) info.append(el("div", "checkout-label", tr("In use:", "占用：")), tags);
     for (const u of row.occupancy.users) {
       const level = u.id === s?.session ? s.level : u.level;
       const locked = level !== "none";
-      const name = `${locked ? label(level) : tr("In use", "占用")} · ${u.title}`;
+      const name = locked ? `${label(level)} · ${u.title}` : u.title;
       const jump = el("a", "", name);
       jump.href = `#${encodeURIComponent(u.id)}`;
       jump.addEventListener("click", guard(event => {
@@ -188,7 +190,7 @@
       }));
       jump.title = `${name}\n${u.id}`;
       jump.classList.toggle("held", locked);
-      info.append(jump);
+      tags.append(jump);
     }
     if (row.move && !row.fixed) {
       row.move.disabled = !!s?.target;

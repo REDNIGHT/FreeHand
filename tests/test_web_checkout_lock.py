@@ -272,23 +272,28 @@ def test_worktree_conversation_tags_wrap_and_open(request, chrome_page, vcs):
         git_repo(server.hub.cwd)
     page = chrome_page
     ids = [create(server) for _ in range(3)]
-    for sid, title in zip(ids, ['Review', 'Login', 'Long title ' * 10]):
+    for sid, title in zip(ids, ['Review', 'Login', 'Long title ' * 4]):
         session.set_title(server.hub.controller(sid).dir, title)
     page.set_viewport(1440, 840)
     start(page, server, ids[0])
     page.eval("document.documentElement.style.setProperty('--drawer-width', '800px')")
+    page.eval("freehandLanguage('zh')")
     page.eval("freehandPanels.openPanel('git', {worktrees:true})")
     selector = f'.{vcs}-worktree .checkout-users'
     page.wait_for(f"document.querySelectorAll('{selector} a').length === 3", timeout=30)
     assert page.eval(f"""(() => {{
         const tags = [...document.querySelectorAll('{selector} a')];
+        const labels = document.querySelectorAll('{selector} .checkout-label');
+        if (labels.length !== 1 || labels[0].textContent !== '占用：') return false;
+        if (tags.some(t => t.offsetLeft < labels[0].offsetLeft + labels[0].offsetWidth)) return false;
         const [a, b] = tags.filter(t => !t.textContent.includes('Long title'));
+        if (![a, b].some(t => t.textContent === 'Login')) return false;
         return a.offsetTop === b.offsetTop && a.offsetLeft !== b.offsetLeft && tags.every(t =>
           getComputedStyle(t).borderStyle === 'solid' && t.getBoundingClientRect().width > 0);
     }})()""")
     page.eval("document.documentElement.style.setProperty('--drawer-width', '340px')")
     assert page.eval(f"""(() => {{
-        const list = document.querySelector('{selector}');
+        const list = document.querySelector('{selector} .checkout-tags');
         return list.scrollWidth <= list.clientWidth && new Set([...list.children].map(t => t.offsetTop)).size > 1;
     }})()""")
     click(page, f'{selector} a[href="#{ids[1]}"]')

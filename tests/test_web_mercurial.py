@@ -276,7 +276,7 @@ def test_find_shares_refreshes_open_panel_without_registration(client, repo, tmp
     page.wait_for(rows + '.length === 3', timeout=30)
     assert page.eval(rows + '.map(r => r.querySelector(".what span").textContent)') == list(map(str, (repo, a, b)))
     user = f"""document.querySelector('.hg-worktree .checkout-users a[href="#{peer.name}"]')"""
-    assert page.eval(f'{user}?.textContent') == 'In use · Share conversation'
+    assert page.eval(f'{user}?.textContent') == 'Share conversation'
     assert page.eval(f'{user}.closest(".hg-worktree").querySelector(".what span").textContent') == str(a)
     assert '2' in page.eval("document.querySelector('.hg-scan-result').textContent")
     assert page.eval(buttons) == ['Collect worktrees', 'New Hg Share…']
