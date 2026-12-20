@@ -19,6 +19,7 @@ function replaceRecentPage(page, data) {
   range.until = first.n;
   resetSentHistory(data);
   replayTail(data.history, atWork(data.state));
+  if (data.asked && !atWork(data.state)) foldPagedTurn(gap.nextElementSibling);
   return true;
 }
 

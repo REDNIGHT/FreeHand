@@ -1019,9 +1019,9 @@ function workBody() {
   return body;
 }
 
-function foldRun(nodes, took, live = false) {
-  let box = nodes.find((n) => n.matches(".turn.live")) || null;
-  const all = [...(box ? box.lastChild.children : []), ...nodes.filter((n) => n !== box)]
+function foldRun(nodes, took, live = false, joined = null) {
+  let box = joined?.box || nodes.find((n) => n.matches(".turn.live")) || null;
+  const all = joined?.ordered || [...(box ? box.lastChild.children : []), ...nodes.filter((n) => n !== box)]
     .sort((a, b) => seqOf(a) - seqOf(b));
   const lastOf = (selector) => all.reduce((at, node, i) => (node.matches(selector) ? i : at), -1);
   const work = lastOf(WORK);
@@ -1039,8 +1039,20 @@ function foldRun(nodes, took, live = false) {
   // "Working" and a moment later jumped above it. Once the turn is over the line heads it, over its answer.
   const first = nodes.find((n) => n !== box);
   if (live) { if (!box.isConnected || box.nextElementSibling) log.append(box); }
-  else if (first && first !== box) first.before(box);
-  if (inside.some((node, i) => box.lastChild.children[i] !== node)) box.lastChild.append(...inside);
+  else if (first && nodes[0] !== box && (!joined?.box || !inside.includes(first))) first.before(box);
+  // Keep existing disclosures and their focused controls mounted when older steps arrive.
+  if (joined) {
+    let next = box.lastChild.firstElementChild;
+    for (const node of inside) {
+      // A partial page may have provisionally marked a progress message as its last answer.
+      if (node.matches(".say.final")) {
+        node.classList.remove("final");
+        node.querySelector(":scope > .foot")?.remove();
+      }
+      if (node === next) next = next.nextElementSibling;
+      else box.lastChild.insertBefore(node, next);
+    }
+  } else if (inside.some((node, i) => box.lastChild.children[i] !== node)) box.lastChild.append(...inside);
   // The turn is the only group disclosure; its steps remain individually inspectable.
   for (const run of box.lastChild.children) if (run.matches(".work.cmds")) run.open = true;
   box.classList.toggle("live", live);
@@ -1065,7 +1077,7 @@ function foldRun(nodes, took, live = false) {
 function foldLive() {
   if (view.replaying) return;
   const nodes = [];
-  for (let n = log.lastElementChild; n && !n.matches(".you"); n = n.previousElementSibling) {
+  for (let n = log.lastElementChild; n && !n.matches(".you, .history-edge"); n = n.previousElementSibling) {
     if (n.matches(".turn:not(.live)")) return;
     if (n !== view.working) nodes.unshift(n);
   }
@@ -1078,7 +1090,7 @@ function foldLive() {
 // how long, so nothing else needs to.
 function ensureLive() {
   if (view.replaying) return;
-  for (let n = log.lastElementChild; n && !n.matches(".you"); n = n.previousElementSibling) {
+  for (let n = log.lastElementChild; n && !n.matches(".you, .history-edge"); n = n.previousElementSibling) {
     if (n.matches(".turn")) return;                   // there already, or the turn is over
   }
   const box = el("details", "turn live");
@@ -1182,6 +1194,7 @@ function foldTurn(end = view.clock) {
   let last = null;                                    // the nodes after the turn's last message from the person
   let start = null;                                   // the message that started the turn
   for (let n = root.lastElementChild; n && !n.matches(".turn:not(.live)"); n = n.previousElementSibling) {
+    if (n.matches(".history-edge") && !n.question) break;
     if (n === view.working || n.matches(".history-edge")) continue;
     if (!n.matches(".you")) { nodes.unshift(n); continue; }
     last = last || nodes;
@@ -1809,6 +1822,7 @@ function clockTime(ms) {
 // Under a turn's answer: copy it, branch the conversation from here into a new chat, and when the turn ended.
 function answerFoot(node, n, ended) {
   node.classList.add("final");
+  node.ended = ended;
   const foot = el("div", "foot");
   const button = (name, title, act) => {
     const b = el("button", "act");
@@ -2010,7 +2024,7 @@ function showEvent(ev) {
     case "assistant":
       closeBlocks();
       endGroup();
-      add(sayNode(ev.text, ev.cut ? "say cut" : "say"));
+      add(sayNode(ev.text, ev.cut ? "say cut" : "say")).ended = view.clock;
       break;
     case "reasoning":
     case "thought":
@@ -2254,6 +2268,7 @@ function startHistory(page) {
   // A slice starting mid-reply still needs one rewind target, but isn't another sent message.
   if (page.asked) {
     edge.question = userNode(page.asked);
+    edge.question.dataset.at = (page.asked.at || 0) * 1000;
     edge.before(edge.question);
   }
   return edge;
@@ -2281,6 +2296,9 @@ function watchHistory(page) {
       // The mounted tail can make a short window look scrollable. Bound unattended work even if the
       // service keeps sending invisible events with fresh cursors.
       if (fills >= 12) return;
+      // Older slices of a collapsed tool run add no visible height. Wait for upward intent rather
+      // than reading page after page just to fill the space its disclosure saved.
+      if (!gap && page.before?.question && page.before.nextElementSibling?.matches(".turn:not([open])")) return;
       edge = gap || page.before;
     }
     if (!edge || edge.failed || edge.pending) return;
@@ -2349,9 +2367,10 @@ function loadHistoryEdge(page, edge) {
     const first = Number(edge.question?.dataset.n) === firstVisibleTurn(page.total)
       && edge.question.getBoundingClientRect().bottom > viewport.top;
     const anchor = first ? edge.question : forward && !above ? edge.previousElementSibling : edge.nextElementSibling;
-    const top = anchor?.getBoundingClientRect().top;
+    const offset = log.scrollTop, top = anchor?.getBoundingClientRect().top;
     const focused = edge.contains(document.activeElement);
-    const nodes = earlierNodes(data, page.range || view, forward);
+    const continuation = edge.question && edge.nextElementSibling;
+    const nodes = earlierNodes(data, page.range || view, forward, !!continuation);
     if (forward) {
       appendHistory(page, nodes, data.after);
     } else {
@@ -2367,6 +2386,8 @@ function loadHistoryEdge(page, edge) {
       }
       page.before = nodes.beforeEdge;
       edge.replaceWith(...nodes.children);
+      if (continuation) foldPagedTurn(continuation, true);
+      else if (page.before?.question) foldPagedTurn(page.before.nextElementSibling);
     }
     if (focused && anchor?.isConnected) {
       anchor.tabIndex = -1;
@@ -2374,7 +2395,9 @@ function loadHistoryEdge(page, edge) {
     }
     if (nearBottom()) toBottom();
     else {
-      if (anchor?.isConnected) log.scrollTop += anchor.getBoundingClientRect().top - top;
+      // A forward page can turn the previous last paragraph into a step inside a closed disclosure.
+      if (anchor?.parentElement === log) log.scrollTop += anchor.getBoundingClientRect().top - top;
+      else if (forward) log.scrollTop = offset;
       rememberReading();
       syncLatest();
     }
@@ -2395,7 +2418,7 @@ function loadHistoryEdge(page, edge) {
 
 // Replay this slice synchronously off-screen. Never rebuild the live tail: it owns streams, selections,
 // open disclosures and in-flight output requests.
-function earlierNodes(page, target, forward = false) {
+function earlierNodes(page, target, forward = false, continues = false) {
   const live = view, current = log;
   try {
     log = el("div");
@@ -2405,7 +2428,7 @@ function earlierNodes(page, target, forward = false) {
     for (const event of page.history) show(event);
     closeBlocks();
     endGroup();
-    foldTurn();
+    if (!continues) foldTurn();
     log.querySelectorAll(".again").forEach((b) => b.remove());
     log.beforeEdge = startHistory(page);
     if (forward) target.sent.push(...view.sent);
@@ -2440,6 +2463,7 @@ function replayTail(history, busy, page) {
   if (page) {
     log.replaceChildren(fragment);
     log.timelinePage.before = startHistory(page);
+    if (!busy && page.asked) foldPagedTurn(log.timelinePage.before.nextElementSibling);
   }
   if (busy) { ensureLive(); foldLive(); }             // opened while the model works
   if (busy) view.clock = Date.now();
@@ -6800,7 +6824,9 @@ function appendHistory(page, nodes, after) {
   const { gap, live, until } = page.range;
   // Once we reach the actual start of a sliced reply its pinned copy must disappear.
   if (live.question && nodes.querySelector(`.you[data-n="${until}"]`)) live.question.remove();
+  const continuation = nodes.firstElementChild;
   gap.before(...nodes.children);
+  foldPagedTurn(continuation);
   if (after) {
     gap.cursor = after;
     gap.replaceChildren();
@@ -6808,7 +6834,9 @@ function appendHistory(page, nodes, after) {
     // Only a contiguous window becomes part of the input history. Abandoned jumps leave no duplicates.
     view.sent.unshift(...page.range.sent);
     for (const key of page.range.userMessages) view.userMessages.add(key);
+    const tail = gap.nextElementSibling;
     gap.remove();
+    if (live.question) foldPagedTurn(tail, true);
     page.range = null;
   }
 }

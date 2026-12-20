@@ -56,3 +56,44 @@ function advanceHistory(page, total) {
   target.sent.splice(0, removed);
   page.observe?.();
 }
+
+// A later fetch may prepend older events. Only the run crossing this seam needs stitching; the
+// neighbouring questions, queued follow-ups and any still-unloaded gap are hard boundaries.
+function foldPagedTurn(right, prepend = false) {
+  const boundary = ".you, .history-edge";
+  if (!right || right.matches(boundary)) return;
+  let first = right;
+  while (first.previousElementSibling && !first.previousElementSibling.matches(boundary)) {
+    first = first.previousElementSibling;
+  }
+  const start = first.previousElementSibling;
+  const question = start?.question || start;
+  const nodes = [], left = [], tail = [];
+  let side = left;
+  for (let n = first; n && !n.matches(boundary); n = n.nextElementSibling) {
+    if (n === right) side = tail;
+    nodes.push(n);
+    if (n.matches(".turn")) side.push(...n.lastChild.children);
+    else side.push(n);
+  }
+  const boxes = nodes.filter(n => n.matches(".turn"));
+  // Reuse the mounted disclosure (including its open state) rather than its off-screen counterpart.
+  const box = boxes.find(n => n.matches(".live")) || (prepend ? boxes.at(-1) : boxes[0]);
+  const live = !!box?.matches(".live");
+  if (live && tail.length) {
+    // Live work sits below the reply. Reconstruct its interleaving and number the older prefix before it
+    // so subsequent streamed events and turn_end can continue to use foldRun's normal sequence order.
+    tail.sort((a, b) => seqOf(a) - seqOf(b));
+    let seq = seqOf(tail[0]) - left.length;
+    for (const node of left) node.dataset.seq = seq++;
+  }
+  const ordered = left.concat(tail);
+  if (!boxes.length && !ordered.some(n => n.matches(WORK))) return;
+  for (const other of boxes) if (other !== box) other.remove();
+  const answer = ordered.findLast(n => n.matches(".say:not(.think)"));
+  const ended = answer?.ended;
+  foldRun(nodes.filter(n => n.isConnected), (ended - Number(question?.dataset.at)) / 1000, live, { box, ordered });
+  if (!live && answer?.parentNode === log && !answer.matches(".final") && question?.dataset.n !== undefined) {
+    answerFoot(answer, Number(question.dataset.n), ended);
+  }
+}

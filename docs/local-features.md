@@ -12,7 +12,7 @@
 | 编号 | 本地功能 | 来源分支 | 内核关系 | 上游 |
 |---|---|---|---|---|
 | F001 | Responses 工具调用与结果双向配对、异常备份恢复 | `fix/tool-pair-integrity` | 内核 | 部分：缺失结果修复 |
-| F002 | 最近三轮分页、超长轮次分段 | `feature/session-performance` | 应用层 | 部分：整轮分页，最多 32 轮 |
+| F002 | 最近三轮分页、超长轮次分段与跨页操作折叠 | `feature/session-performance`、`fix/paged-turns` | 应用层 | 部分：整轮分页，最多 32 轮 |
 | F003 | 增量日志位置索引与磁盘复用 | `feature/session-performance`、`feature/history-index` | 应用层 | 部分：按轮索引和尾部缓存 |
 | F004 | 分段索引按请求释放，替代两会话常驻缓存 | `feature/history-index` | 应用层 | 无等价实现 |
 | F005 | 工具输出按需分段读取、搜索预览 | `feature/session-performance` | 应用层 | 部分：按页读取输出 |
@@ -48,7 +48,7 @@
 | 编号 | 实现与官方接入点 | 数据位置及升级时必须检查的行为 |
 |---|---|---|
 | F001 | `runtime/toolpairs.py`、`runtime/providers.py`、`runtime/agent.py` | 会话 `transcript.json`、`.state/`；先备份再隔离，验证恢复 |
-| F002 | `extensions/history.py`、`server.py`、`export.py` | 读取会话 `log/journal.jsonl`；保持全局轮次编号、两套游标边界与旧输入召回 |
+| F002 | `extensions/history.py`、`server.py`、`export.py`、`web/history-window.js` | `log/journal.jsonl`；轮次编号、游标与旧输入召回 |
 | F003 | `extensions/history.py`、`extensions/history_store.py` | 会话 `log/journal.index`；检查追加、截短、替换、半行与回退 |
 | F004 | `extensions/history.py`、`control.py` | 请求结束不常驻；超预算、损坏或只读时仍可从日志读取 |
 | F005 | `extensions/history.py`、`server.py`、`web/app.js` | 会话 `log/outputs/`；折叠不读全文，保留中文分段与缺失提示 |
@@ -84,6 +84,9 @@ F007 最近 16 轮各有一个圆点，此前每 16 轮一根竖条（末组可�
 
 F026 时间轴、正文、会话内查找共用最近 64 轮边界。首次仍优先加载 3 轮，超长回复按段读取。
 新提问到达后，移除越界的整轮展示；不删除日志，不改变导出、全局回退编号和模型上下文。
+
+F002 超长回复按实际页序拼接操作，保留折叠与工具状态。最终结论独立于操作过程，补页或发送下一轮不应隐藏它。
+收起的操作段不因内容不足一屏而连续向前翻页；上滚仍可继续加载。
 
 F008 仅跟随最新时自动到底。时间轴定位或上滚后，流式输出、工具折叠、图片加载和同会话外部追加不挪动阅读内容。
 程序补偿同步更新滚动基线，不触发翻页。检查新内容提示、回到底部或点击“返回最新”恢复跟随，以及旧请求隔离。
@@ -157,6 +160,7 @@ AI 可拒绝或提出轮数与两个清理开关，待确认方案只在内存�
 | 编号 | 相关测试文件 |
 |---|---|
 | F001、F014 | `test_runtime.py`、`test_providers.py`、`test_compaction.py`、`test_rewind_preview.py` |
+| F002 跨页折叠 | `test_web_paged_turns.py` |
 | F002–F005 | `test_history_pages.py`、`test_session_history.py`、`test_server.py`、`test_acp.py` |
 | F006 | `test_web_svg.py`、`test_web_images.py`、`test_web_streamed_images.py` |
 | F007、F008 | `test_web_timeline.py`、`test_web_reading_position.py`、`test_history_pages.py`、`test_web_feel.py` |
