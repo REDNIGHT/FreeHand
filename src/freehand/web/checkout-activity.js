@@ -37,6 +37,13 @@ window.freehandCheckoutActivity = (() => {
     wrap.append(label, time(stamp, `${source}: ${formatters().full.format(stamp * 1000)}`));
     return wrap;
   }
+  function treeTime(card, date) {
+    if (!date) return;
+    const name = card.querySelector(".what b");
+    const line = el("div", "checkout-title");
+    name.replaceWith(line);
+    line.append(name, date);
+  }
   function sorted(rows, data) {
     const items = rows.map(tree => {
       const path = tree.path ?? tree.worktree;
@@ -54,5 +61,5 @@ window.freehandCheckoutActivity = (() => {
     });
     return items.sort((a, b) => b.current - a.current || b.stamp - a.stamp || b.used - a.used);
   }
-  return { ref, sorted, refresh: body => body.querySelectorAll(".checkout-time").forEach(show) };
+  return { ref, treeTime, sorted, refresh: body => body.querySelectorAll(".checkout-time").forEach(show) };
 })();

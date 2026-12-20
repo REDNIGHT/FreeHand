@@ -891,7 +891,7 @@
         const title = state || tr("Branch unavailable", "分支不可用");
         const item = card(title, path, ...controls, ...shortcuts);
         item.classList.add("hg-worktree");
-        if (date) item.querySelector(".what").prepend(date);
+        activity.treeTime(item, date);
         window.freehandCheckoutLock?.decorate(item, path, data.occupancy, move);
         item.querySelector(".what").title = `${kind} · ${title}\n${path}`;
         content.append(item);
@@ -1268,7 +1268,7 @@
             const entry = card(branch || tr("Detached HEAD", "游离 HEAD"), path, change,
               button("Open project", () => addProject(path)), remove);
             entry.classList.add("git-worktree");
-            if (date) entry.querySelector(".what").prepend(date);
+            activity.treeTime(entry, date);
             window.freehandCheckoutLock?.decorate(entry, path, data.occupancy, change);
             entry.querySelector(".what").title = [branch, w.HEAD, path].filter(Boolean).join("\n");
             content.append(entry);

@@ -2,6 +2,7 @@
 import os
 import time
 
+from browser_ui import check_checkout_times
 from test_gitflow import client as git_client, repo as init_git
 from test_web_e2e import chrome_page as page_fixture
 from test_web_workbench import start
@@ -98,7 +99,9 @@ def test_git_worktrees_sort_by_activity_after_current_on_refresh(client, chrome_
     assert page.eval(titles) == ['main', 'b', 'c', 'a']
     times = "[...document.querySelectorAll('.git-worktree time')].map(t => t.title)"
     assert 'Uncommitted file' in page.eval(times)[1] and 'Conversation' in page.eval(times)[2]
+    check_checkout_times(page)
     page.eval("document.querySelector('[data-name=Branches]').click()")
     page.wait_for("document.querySelectorAll('.checkout-ref time').length === 4")
     assert 'Branch tip commit' in page.eval("document.querySelector('.checkout-ref time').title")
+    check_checkout_times(page)
     assert not page.exceptions

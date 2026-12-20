@@ -216,8 +216,9 @@ dialog.settings .card.conn-sub .model-checklist-row .model-checklist-mark { colo
   border-radius: 8px; background-color: var(--bg); color: var(--ink); }
 .hg-share-form .wb-error { color: var(--red); }
 
-.checkout-time { font-size: 11px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.what > .checkout-time { float: right; margin: 2px 0 0 6px; max-width: 50%; overflow: hidden; text-overflow: ellipsis; }
-.checkout-ref { display: flex; flex: 1; align-items: center; flex-wrap: wrap; gap: 2px 8px; min-width: 0; }
-.checkout-ref .file-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.checkout-ref .checkout-time { margin-left: auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.checkout-title, .checkout-ref { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.checkout-ref { flex: 1; }
+.checkout-title b, .checkout-ref .file-name { min-width: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.checkout-time { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
