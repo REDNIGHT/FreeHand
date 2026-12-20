@@ -138,7 +138,7 @@ def default_level(*, task: bool = False) -> str:
         return prefs['level']
     if 'auto' in prefs:
         return 'all' if prefs['auto'] is True else 'none'
-    return 'worktree' if task else 'none'
+    return 'all' if task else 'none'
 
 
 def _save(folder: Path, cwd: Path, level: str, target: dict, *, pending: bool = False) -> None:

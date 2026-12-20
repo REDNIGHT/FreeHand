@@ -81,7 +81,7 @@ def test_malformed_peer_record_never_blocks_other_sessions(client, main):
 
 
 def test_auto_children_archive_and_restore(client, main):
-    assert client.request('/api/checkout-lock')[1] == {'level': 'none', 'task': 'worktree'}
+    assert client.request('/api/checkout-lock')[1] == {'level': 'none', 'task': 'all'}
     assert write(client, level='all') == (200, {'level': 'all', 'task': 'all'})
     c = client.hub.create(main)
     sid = c.dir.name

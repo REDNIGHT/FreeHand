@@ -1,8 +1,8 @@
 """The real UI is the only unlock surface. Chrome and the repositories use disposable directories."""
 import pytest
 
-from browser_ui import click, key
-from freehand import session
+from browser_ui import click, key, review_screenshots
+from freehand import gitflow, session
 from freehand.vcs import hg
 from test_checkout_lock import level, state
 from test_gitflow import repo as git_repo
@@ -21,6 +21,24 @@ TREE = "!!document.querySelector('#checkout-lock[data-level=worktree]:enabled')"
 ALL = "!!document.querySelector('#checkout-lock[data-level=all]:enabled')"
 BADGES = "[...document.querySelectorAll('#checkout-bar .checkout-badge')].map(b=>b.closest('button').className)"
 SHAPE = "document.querySelector('#checkout-lock svg path').getAttribute('d')"
+
+
+def test_new_task_locks_worktree_and_branch_by_default(client, chrome_page):
+    root = client.hub.cwd
+    git_repo(root)
+    parent = create(client)
+    name = 'history-autoload'
+    base = git(root, 'rev-parse', 'HEAD').strip()
+    tree = gitflow.new_worktree(root, name, base, prefer_name=True)
+    child = session.create(tree, interactive=True, web=True, worktree_task=True,
+                           metadata={'tree_parent': parent, 'title': name},
+                           worktree={'project': root, 'branch': name, 'base': base})
+    start(chrome_page, client, child.name)
+    chrome_page.wait_for(ALL)
+    chrome_page.wait_for(f"{BADGES}.length === 2")
+    assert chrome_page.eval(BADGES) == ['chip worktree', 'chip branch']
+    assert state(client, parent)['level'] == 'none'
+    review_screenshots(chrome_page, 'new-task-full-lock')
 
 
 def test_checkout_keyboard_drift_settings_and_occupancy(client, chrome_page):
@@ -86,6 +104,10 @@ def test_checkout_keyboard_drift_settings_and_occupancy(client, chrome_page):
     page.wait_for(OFF)
     page.eval("freehandWorkbench.open('appearance')")
     page.wait_for("!!document.querySelector('#checkout-auto:enabled')")
+    assert page.eval("document.querySelector('#checkout-auto').selectedOptions[0].text") == (
+        'Unlocked (tasks: fully locked)')
+    page.eval("document.querySelector('#checkout-auto').scrollIntoView({block: 'center'})")
+    review_screenshots(page, 'task-lock-default')
     page.eval("document.querySelector('#checkout-auto').focus()")
     page.call('Input.dispatchKeyEvent', {'type': 'char', 'text': 'f'})
     page.wait_for("document.querySelector('#checkout-auto:enabled')?.value === 'all'")
