@@ -27,9 +27,9 @@
 .pop.checkout-menu .checkout-list { min-height: 0; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }
 .pop.checkout-menu .empty { color: var(--muted); font-size: 13px; padding: 10px; margin: 0; }
 .pop.worktrees-menu { width: min(420px, calc(100vw - 16px)); }
-.worktree-list :is(.menu-label, .tree-path) { display: flex; min-width: 0; white-space: nowrap; }
-.worktree-list .menu-label > :first-child:not(.tree-path) { white-space: pre; }
-.worktree-list :is(.tree-parent, .tree-name) { overflow: hidden; text-overflow: ellipsis; }
-.worktree-list .tree-name { flex: none; max-width: 100%; }
-.worktrees-menu .sub, .branches-menu .sub { overflow-wrap: anywhere; }
+.checkout-menu .checkout-current, .worktree-list .menu-label { display: flex; min-width: 0; gap: 5px;
+  white-space: nowrap; }
+.checkout-menu :is(.tree-path, .checkout-ref) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.worktrees-menu .tree-path { direction: rtl; text-align: left; }
+.checkout-menu .sub { overflow-wrap: anywhere; }
 .pop button[data-checkout-action]:disabled { color: var(--faint); cursor: not-allowed; background: none; }

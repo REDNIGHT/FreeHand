@@ -19,6 +19,8 @@ def test_hg_composer_and_panel(client, repo, chrome_page):
     page.eval("document.querySelector('.chip.branch').click()")
     page.wait_for("!!document.querySelector('.branches-menu input')")
     assert 'Open the Hg panel' not in page.eval("document.querySelector('.pop').textContent")
+    assert page.eval("document.querySelector('.branches-menu .checkout-current .checkout-ref').title").startswith(
+        'default · r')
     page.eval("closeMenus(); freehandWorkbench.open('git')")
     page.wait_for("document.querySelector('.git-files .file-name')?.textContent.includes('code')")
     assert page.eval("document.querySelector('[data-panel=git]').textContent") == 'Hg'
@@ -246,6 +248,7 @@ def test_new_conversation_selects_sibling_without_registry(client, repo, tmp_pat
     page.wait_for("!view.session && freehandPanels.summary()?.vcs === 'hg'", timeout=30)
     page.eval("document.querySelector('.chip.worktree').click()")
     page.wait_for("!!document.querySelector('.worktrees-menu')")
+    assert page.eval("document.querySelector('.checkout-current .tree-path').title") == str(repo)
     page.call('Input.insertText', {'text': 'SIBLING-share'})
     assert page.eval("[...document.querySelectorAll('.worktree-list button')].map(b => b.title)") == [str(target)]
     page.eval("document.querySelector('.worktree-list button').click()")
