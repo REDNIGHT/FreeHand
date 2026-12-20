@@ -295,7 +295,7 @@ def test_skill_steer_and_deferred_command_keep_distinct_originals_in_history(tmp
         for events in (seen, server.history(c.dir), server.history_page(c.dir)['history']):
             users = [e for e in events if e['type'] == 'user']
             assert [e['text'] for e in users] == ['start', follow, '/plan']
-            assert users[1]['queued'] and users[1]['command'] == {'kind': 'skill', 'name': 'audit', 'inline': ['check']}
+            assert users[1]['queued'] and users[1]['command'] == {'kinds': {'audit': 'skill', 'check': 'skill'}}
             assert users[2]['command'] == {'kind': 'builtin', 'name': 'plan'}
         sent = json.dumps(srv.requests[1]['input'])
         assert 'Use the `audit` skill' in sent and 'Use the `check` skill' in sent

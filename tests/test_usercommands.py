@@ -166,3 +166,18 @@ def test_no_command_lookup_for_ordinary_messages(tmp_path, monkeypatch):
     monkeypatch.setattr(usercommands, "available", unexpected)
     for text in ("hello", "see /usr/bin", "`run /deploy now`"):
         assert usercommands.expand_inline(tmp_path, text) == text
+
+
+def test_web_command_boundaries_repeated_names_code_and_special_commands(tmp_path, isolated_home):
+    mine = isolated_home / 'commands'
+    mine.mkdir(parents=True, exist_ok=True)
+    (mine / 'do.md').write_text('[$ARGUMENTS] /do')
+    (mine / 'other.md').write_text('Other')
+    (mine / 'new.md').write_text('not a message')
+    display = {}
+    code = '```sh\n/do a\n```\n~~~~\n/do b\n~~~~\n`/do` /do/a /do.py a/do /new /trim'
+    text = f'说明 /do /DO one\ntwo\n{code}\n/other end /do'
+    assert usercommands.expand_message(tmp_path, text, True, ['new'], display) == (
+        f'说明\n\n[] /do\n\n[one\ntwo\n{code}] /do\n\nOther\n\nend\n\n[] /do')
+    assert display == {'kinds': {'do': 'file', 'other': 'file'}}
+    assert usercommands.expand_message(tmp_path, code, True, ['new'], {}) == code

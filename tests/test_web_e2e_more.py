@@ -539,9 +539,9 @@ def test_slash_commands_that_are_messages_are_offered_and_sent_as_their_text(tmp
         page.wait_for("[...document.querySelectorAll('#popup .k')].some(k => k.textContent === '/hello')")
         assert page.eval("$('popup').getAttribute('role')") == "listbox"
         _press(page, "Enter", 13)
-        chip = "document.querySelector('#thumbs .command-chip')"
+        chip = "document.querySelector('#command-marks .command-chip')"
         assert page.eval(f"{chip}.textContent") == "/hello"
-        assert page.eval("input.value") == ""
+        assert page.eval("input.value") == "/hello "
         _press(page, "Backspace", 8)
         assert not page.eval(f"Boolean({chip})")
         _type(page, "/hell")
@@ -550,14 +550,14 @@ def test_slash_commands_that_are_messages_are_offered_and_sent_as_their_text(tmp
         _press(page, "Enter", 13)
         page.wait_for("document.body.innerText.includes('hello sent')")
         assert page.eval("log.querySelector('.you .command-chip').textContent") == "/hello"
-        assert page.eval("log.querySelector('.you > .text').textContent") == "the world"
+        assert page.eval("log.querySelector('.you > .text').textContent") == "/hello the world"
         assert page.eval("view.sent.at(-1)") == "/hello the world"
         page.eval("copy = text => { window.copied = text }; log.querySelector('.you .acts button').click()")
         assert page.eval("window.copied") == "/hello the world"
         assert not page.eval(f"Boolean({chip})")
         _press(page, "ArrowUp", 38)
         assert page.eval(f"{chip}.textContent") == "/hello"
-        assert page.eval("input.value") == "the world"
+        assert page.eval("input.value") == "/hello the world"
         page.eval(f"{chip}.querySelector('button').click()")
         assert page.eval("input.value") == "the world"
         assert not page.eval(f"Boolean({chip})")
@@ -819,5 +819,47 @@ def test_the_effort_buttons_are_those_the_picked_model_takes(tmp_path, page, mon
         pick("gpt-other")
         assert offered("gpt-other")[0] == ["Low", "Medium", "High", "Extra high", "Max"]
         assert not page.exceptions, f"JS exceptions: {page.exceptions}"
+    finally:
+        stop(httpd, srv)
+
+
+def test_inline_commands_complete_at_caret_and_send_one_ordered_message(tmp_path, isolated_home, page):
+    commands = isolated_home / 'commands'
+    commands.mkdir(parents=True, exist_ok=True)
+    (commands / 'collect.md').write_text('Collect [$ARGUMENTS]')
+    skill = isolated_home / 'skills' / 'audit'
+    skill.mkdir(parents=True)
+    (skill / 'SKILL.md').write_text('---\nname: audit\ndescription: demo\n---\nSteps\n')
+    srv = FakeResponses([[say('combined')]])
+    httpd, hub = serve(tmp_path, srv.url, page)
+    try:
+        page.wait_for("view.commands.some(c => c.name === 'collect')")
+        _type(page, '目标 🔍 `/collect`\n/collect 前端\n后端 /collect 总结')
+        page.eval("input.selectionStart = input.selectionEnd = input.value.indexOf('后端')")
+        _type(page, '/aud')
+        assert page.eval("view.popupItems.map(i=>i.key)") == ['/audit']
+        _press(page, 'Tab', 9)
+        original = '目标 🔍 `/collect`\n/collect 前端\n/audit 后端 /collect 总结'
+        assert page.eval('input.value') == original
+        chips = "document.querySelectorAll('#command-marks .command-chip')"
+        assert page.eval(f"[...{chips}].map(n=>n.textContent)") == ['/collect', '/audit', '/collect']
+        page.eval(f"{chips}[1].querySelector('button').click()")
+        assert page.eval('input.value') == original.replace('/audit ', '')
+        page.eval("document.execCommand('undo')")
+        assert page.eval('input.value') == original
+        page.eval("document.execCommand('redo')")
+        assert page.eval('input.value') == original.replace('/audit ', '')
+        page.eval("document.execCommand('undo'); hidePopup()")
+        _press(page, 'Enter', 13)
+        page.wait_for("document.body.innerText.includes('combined') && !view.state.busy")
+        assert page.eval("log.querySelector('.you .text').textContent") == original
+        assert page.eval("[...log.querySelectorAll('.you .command-chip')].map(n=>n.textContent)") == [
+            '/collect', '/audit', '/collect']
+        assert len(srv.requests) == 1
+        assert srv.requests[0]['input'][-1]['content'][0]['text'].endswith(
+            f'目标 🔍 `/collect`\n\nCollect [前端]\n\nUse the `audit` skill: read {skill}/SKILL.md '
+            'first and follow it.\n\n后端\n\nCollect [总结]')
+        # Disconnect the page while the server can still finish any outstanding history requests.
+        page.call("Page.navigate", {"url": "about:blank"})
     finally:
         stop(httpd, srv)

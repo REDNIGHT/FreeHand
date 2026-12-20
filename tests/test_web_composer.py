@@ -440,26 +440,45 @@ def test_plan_chip_survives_queue_withdrawal_reload_and_sending_without_argument
     assert page.eval("document.querySelector('#outbox .command-chip').textContent") == '/plan'
     assert queued_session.state()['queued'] == ['/plan\n检查页面']
     ui.click(page, '#outbox .link')
-    page.wait_for("!view.waiting.length && Boolean(document.querySelector('#thumbs .command-chip'))")
-    assert page.eval("input.value") == '检查页面'
+    page.wait_for("!view.waiting.length && Boolean(document.querySelector('#command-marks .command-chip'))")
+    assert page.eval("input.value") == '/plan\n检查页面'
     page.eval('saveDrafts()')
     page.navigate(page.eval('location.href'))
-    page.wait_for("document.querySelector('#thumbs .command-chip') && view.commands.some(c => c.name === 'plan')")
-    assert page.eval('commandText()') == '/plan\n检查页面'
-    queue_text(page, '')
+    page.wait_for("Boolean(document.querySelector('#command-marks .command-chip'))")
+    assert page.eval('input.value') == '/plan\n检查页面'
+    queue_text(page, '/plan')
     assert queued_session.state()['queued'] == ['/plan']
     assert page.eval("document.querySelector('#outbox .queue-body').textContent") == '/plan'
     assert page.eval("document.querySelector('#thumbs').hidden")
 
 
-def test_command_chips_share_the_attachment_row_and_only_use_actual_invocations(page):
+def test_legacy_command_chips_stay_inline_and_only_use_actual_invocations(page):
     refs = '<conversation_references>[{"id":"abc","title":"Earlier"}]</conversation_references>'
     text = '/audit /check Keep `/demo` here\n\n/tmp/example.py\n\n' + refs
     timeline.draw(page, [{'type': 'user', 'n': 0, 'text': text,
                           'command': {'name': 'audit', 'kind': 'skill', 'inline': ['check']}},
                          {'type': 'user', 'n': 1, 'text': '/review ordinary text'}])
-    assert page.eval("[...log.querySelectorAll('.you .conversation-refs .reference')].map(n=>n.textContent)") == [
-        '/audit', '/check', 'Earlier']
+    assert page.eval("[...log.querySelectorAll('.you .reference')].map(n=>n.textContent)") == [
+        'Earlier', '/audit', '/check']
     assert page.eval("[...log.querySelectorAll('.you > .text')].map(n => n.textContent)") == [
-        'Keep `/demo` here', '/review ordinary text']
+        '/audit /check Keep `/demo` here', '/review ordinary text']
     assert 'example.py' in page.eval("log.querySelector('.you .sent-files').textContent")
+
+
+def test_inline_menu_skips_code_and_local_actions_and_marks_track_scrolled_text(page):
+    page.wait_for("view.commands.some(c => c.name === 'plan')")
+    page.eval("input.focus(); input.value='正文 /'; suggest()")
+    offered = page.eval('view.popupItems.map(item=>item.key)')
+    assert '/plan' in offered and not {'/new', '/trim', '/model'}.intersection(offered)
+    page.eval(r"input.value='例子 ```\n/plan'; suggest(); grow()")
+    assert page.eval("$('popup').hidden && $('command-marks').hidden")
+    page.eval(r"input.value='/plan\n/plan/x `/plan`\n~~~\n/plan\n~~~\n'+'多行\n'.repeat(30)+'/review';"
+              "grow(); input.scrollTop=input.scrollHeight;")
+    page.wait_for("$('command-marks').scrollTop === input.scrollTop && input.scrollTop > 0")
+    assert page.eval("[...$('command-marks').children].map(n=>n.textContent)") == ['/plan', '/review']
+    assert page.eval("Math.abs($('command-marks').scrollHeight-input.scrollHeight) <= 1")
+    page.eval("freehandWorkbench.open('appearance')")
+    page.wait_for("Boolean(document.querySelector('dialog.settings select[aria-label=Font]'))")
+    page.eval("(() => { const font = document.querySelector('dialog.settings select[aria-label=Font]');"
+              "font.value = 'mono'; font.dispatchEvent(new Event('change')); })()")
+    assert page.eval("getComputedStyle($('command-marks')).fontFamily === getComputedStyle(input).fontFamily")

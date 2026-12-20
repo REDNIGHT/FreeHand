@@ -1367,7 +1367,7 @@ function userNode(ev) {
   }
   if (message.files.length) node.append(sentFileList(message.files));
   if (message.text && !(hasImages && ev.text === IMAGE_ONLY_TEXT)) {
-    node.append(el("span", "text", message.text));
+    node.append(messageText("text", message.text, ev.command));
   }
   // under the message, when the pointer is over it: copy it, or rewind to before it
   const actions = el("div", "acts");
@@ -3392,6 +3392,7 @@ async function loadCommands(cwd = view.cwd) {
   } catch {
     view.commands = [];
   }
+  drawCommandMarks();
 }
 
 const SHOWN = 6;                                      // leave room for both conversations and projects
@@ -4024,6 +4025,13 @@ function stopListening() {
 // keeps it there and brings back the other one's. The text outlives a reload (localStorage), the images do not.
 const drafts = (() => { try { return JSON.parse(localStorage.getItem("freehand.drafts") || "{}"); } catch { return {}; } })();
 const draftImages = recall("freehand.draftImages", {}), draftFiles = recall("freehand.draftFiles", {});
+// Unpack drafts saved before commands became part of the editable text.
+for (const [key, files] of Object.entries(draftFiles)) {
+  const old = files.find(f => f.command);
+  if (!old) continue;
+  drafts[key] = old.prefix + (drafts[key] || "");
+  draftFiles[key] = files.filter(f => !f.command);
+}
 for (const images of Object.values(draftImages)) {
   for (const image of images) {
     const mime = image.mime || (/\.png$/i.test(image.name) ? "image/png" : "image/jpeg");
@@ -4328,7 +4336,7 @@ function backlogStep(older) {
   if (backlog.at < 0) {
     // A jump window has its own sent list. Recall follows the live tail, not the temporary jump target.
     const page = log.timelinePage;
-    backlog = { at: -1, draft: commandText(), cursor: (page?.range?.live || page?.before)?.cursor, list: [] };
+    backlog = { at: -1, draft: input.value, cursor: (page?.range?.live || page?.before)?.cursor, list: [] };
     appendSent(backlog, view.sent);
   }
   const next = backlog.at + (older ? 1 : -1);
@@ -4343,11 +4351,7 @@ function appendSent(browse, sent) {
   browse.list = [...new Set([...browse.list, ...sent.slice().reverse(), ...fallback])];
 }
 function showBacklog() {
-  const recalled = editableCommand(backlog.at < 0 ? backlog.draft : backlog.list[backlog.at]);
-  view.files = view.files.filter(f => !f.command);
-  if (recalled.file) view.files.unshift(recalled.file);
-  setInput(recalled.text);
-  drawThumbs();
+  setInput(backlog.at < 0 ? backlog.draft : backlog.list[backlog.at]);
   grow();
 }
 async function olderInputs(browse) {
@@ -4383,9 +4387,12 @@ function setInput(text, caret = text.length) {
   input.setSelectionRange(caret, caret);
 }
 
+input.addEventListener("scroll", () => { $("command-marks").scrollTop = input.scrollTop; });
+
 function fitInput() {
   input.style.height = "auto";
   input.style.height = `${input.scrollHeight}px`;   // max-height in CSS tracks the viewport even after a resize
+  drawCommandMarks();
 }
 
 // Opening a side panel can rewrap a draft without an input event. Resizing alone mustn't save the draft.
@@ -4397,7 +4404,7 @@ new ResizeObserver(([entry]) => {
 }).observe($("composer"));
 
 function grow() {
-  $("composer").classList.toggle("shell", !draftCommand() && input.value.startsWith("!"));
+  $("composer").classList.toggle("shell", input.value.startsWith("!"));
   fitInput();
   drawSendButton();
   keepDraft();
@@ -4430,7 +4437,6 @@ function drawThumbs() {
   box.replaceChildren();
   box.hidden = !view.images.length && !view.files.length && !attachmentReads.some((r) => r.key === draftKey());
   view.files.forEach((file, i) => {
-    if (file.command) { box.append(commandChip(file.command, true)); return; }
     if (file.conversation) { box.append(view.treeUI.chip(file, i)); return; }
     if (file.path) { box.append(localFileCard(file, i)); return; }
     const chip = el("span", "file");
@@ -4747,8 +4753,7 @@ function waitingNode(entry) {
   const preview = message.text.split("\n")[0]
     || [...message.refs, ...message.files, ...(entry.images || [])].map(f => f.name).join(", ")
     || (entry.command ? "" : "Attached files");
-  const line = el("span", "queue-preview", preview);
-  if (message.commands.length) line.prepend(...message.commands.flatMap(c => [commandChip(c), " "]));
+  const line = messageText("queue-preview", preview, entry.command);
   summary.append(line);
   const caption = how + ": " + line.textContent;
   summary.setAttribute("aria-label", caption);
@@ -4756,7 +4761,8 @@ function waitingNode(entry) {
     summary.setAttribute("aria-label", details.open ? "Collapse queued message" : caption);
   });
   details.append(summary);
-  const body = el("div", "queue-body", message.text);
+  const body = el("div", "queue-body");
+  body.append(messageText("", message.text, entry.command));
   if (message.chips) body.prepend(message.chips);
   if (message.files.length) body.append(sentFileList(message.files));
   if (entry.images?.length) {
@@ -4795,14 +4801,14 @@ function waitingNode(entry) {
       const result = await api(`/api/sessions/${sid}/unqueue`, { text: entry.text, queue_id: entry.id });
       if (view.session === sid) {
         if (result.state) setState(result.state); else removeWaiting({ text: entry.text, queue_id: entry.id });
-        restoreUserMessage(entry.text, entry.command);
+        restoreUserMessage(entry.text);
         view.images.push(...images);
         drawThumbs();
         keepDraft();
         input.focus();
       } else {
         // A navigation during the request must return input to its own conversation, not discard it.
-        const restored = restoredDraft(entry.text, entry.command, drafts[sid] || "", draftFiles[sid] || []);
+        const restored = restoredDraft(entry.text, drafts[sid] || "", draftFiles[sid] || []);
         drafts[sid] = restored.text;
         draftFiles[sid] = restored.files;
         draftImages[sid] = [...(draftImages[sid] || []), ...images];
@@ -4834,7 +4840,7 @@ async function send(mode = "steer") {
     notice("Some attachments could not be added. Remove or reattach the failed files before sending.");
     return;
   }
-  const text = commandText().trim();
+  const text = input.value.trim();
   if (!text && !view.images.length && !view.files.length) return;
   if (isTrimCommand(text) || text === "确认裁剪" || text === "取消裁剪") {
     hidePopup();
@@ -4848,7 +4854,7 @@ async function send(mode = "steer") {
   notice("");
   hidePopup();
   if (text.startsWith("!")) return runShell(text);
-  if (draftCommand() || input.value.startsWith("/")) {   // " /like this" goes to the model as it is
+  if (input.value.startsWith("/")) {   // " /like this" goes to the model as it is
     const ran = runCommand(text);
     if (ran === "ran") { setInput(""); grow(); return; }
     if (ran === "unknown") return;
@@ -4882,7 +4888,7 @@ async function send(mode = "steer") {
       }
     } catch (error) { notice(error.message); return; }
     finally { view.sending = false; }
-    if (commandText().trim() !== text || imageBudget() !== budget || attachmentReads.some(r => r.key === draftKey())) {
+    if (input.value.trim() !== text || imageBudget() !== budget || attachmentReads.some(r => r.key === draftKey())) {
       return;
     }
   }
@@ -4900,7 +4906,7 @@ async function send(mode = "steer") {
     if (!(await ensureSession())) { giveBack(); return; }
     log.querySelector(".welcome")?.remove();
     view.sentPics = images.length ? images.map((i) => i.url) : null;
-    const body = { mode, text: withFiles(text, files.filter(f => !f.conversation && !f.command)),
+    const body = { mode, text: withFiles(text, files.filter(f => !f.conversation)),
                    images: images.map(({ name, data }) => ({ name, data })) };
     const references = files.filter(f => f.conversation).map(f => f.conversation);
     if (references.length) body.references = references;
@@ -5026,22 +5032,21 @@ async function suggest() {
   const mine = ++fileQuery, draft = draftKey();
   fileSuggestPending = false;
   const before = input.value.slice(0, input.selectionStart);
-  if (!draftCommand() && /^\/[\w-]*$/.test(before)) {
-    const word = before.toLowerCase();
-    const items = [...COMMANDS.filter((c) => c[0].startsWith(word)).map(([key, detail, run]) => ({ key, detail, run })),
-                   ...view.commands.filter((c) => `/${c.name}`.startsWith(word))
-                     .map((c) => ({ key: `/${c.name}`, detail: c.description, message: true }))];
+  const slash = before.match(/(?<!\S)\/[\w-]*$/);
+  if (slash && !before.trimStart().startsWith("!") && (!slash.index || !isTrimCommand(before.trimStart()))
+      && commandProse(before).endsWith(slash[0])) {
+    const word = slash[0].toLowerCase(), first = slash.index === 0;
+    const items = first ? COMMANDS.filter(c => c[0].startsWith(word))
+      .map(([key, detail, run]) => ({ key, detail, run })) : [];
+    for (const c of view.commands) {
+      if (!first && c.name === "trim" && c.kind === "builtin") continue;
+      if (`/${c.name}`.startsWith(word)) items.push({key: `/${c.name}`, detail: c.description, message: true});
+    }
     showPopup(items, (item) => {
       hidePopup();
       if (item.message) {                             // a command that is a message: written out, for its words
-        const rest = input.value.slice(input.selectionStart).replace(/^\s+/, "");
-        const choice = editableCommand(`${item.key} ${rest}`);
-        if (choice.file) {
-          view.files.unshift(choice.file);
-          setInput(choice.text, 0);
-          drawThumbs();
-        } else setInput(`${item.key} ${rest}`, item.key.length + 1);
-        grow();
+        const end = input.selectionEnd;
+        replaceInputRange(slash.index, end + (input.value[end] === " " ? 1 : 0), `${item.key} `);
         return;
       }
       // the command's word goes; what was written after it stays
@@ -5987,16 +5992,9 @@ function confirmRewind(id, n) {
   }, "rewind-dialog");
 }
 
-function restoredDraft(text, command, typed, files) {
+function restoredDraft(text, typed, files) {
   const refs = view.treeUI.split(text);
-  const restored = editableCommand(refs.text, command);
-  const message = splitMessageFiles(restored.text);
-  const old = files.find(f => f.command);
-  if (old) {
-    typed = old.prefix + typed;
-    files = files.filter(f => !f.command);
-  }
-  if (restored.file) files.unshift(restored.file);
+  const message = splitMessageFiles(refs.text);
   for (const ref of refs.items) {
     if (!files.some(f => f.conversation === ref.conversation)) files.push(ref);
   }
@@ -6007,8 +6005,8 @@ function restoredDraft(text, command, typed, files) {
   return {text: combined, files, caret: message.text.length};
 }
 
-function restoreUserMessage(text, command) {
-  const restored = restoredDraft(text, command, input.value, view.files);
+function restoreUserMessage(text) {
+  const restored = restoredDraft(text, input.value, view.files);
   view.files = restored.files;
   setInput(restored.text, restored.caret);
   drawThumbs();
@@ -6036,7 +6034,7 @@ const rewind = guard(async (n, text) => {
   if (!current()) return;
   if (done.conversation) drawHistory(done.history, false, done);
   setState(done.state);
-  if (done.text) restoreUserMessage(done.text, done.command);
+  if (done.text) restoreUserMessage(done.text);
   if (done.pictures && done.pictures.length) await attachStored(done.pictures);   // its images, back with it
   if (!current()) return;
   keepDraft();
@@ -6081,7 +6079,7 @@ const tryAgain = guard(async (n, text) => {
   } catch (err) {
     if (!current()) return;
     view.sentPics = null;
-    restoreUserMessage(text, done.command);          // rewound but not sent: keep its files out of the editable text
+    restoreUserMessage(text);          // rewound but not sent: keep its files out of the editable text
     await attachStored(pictures);
     throw err;
   }
@@ -6673,11 +6671,7 @@ input.addEventListener("input", (event) => {
 });
 input.addEventListener("keydown", (event) => {
   if (composing(event)) return;
-  if (event.key === "Backspace" && !input.value && draftCommand()) {
-    event.preventDefault();
-    removeCommand();
-    return;
-  }
+  if (backspaceCommand(event)) return;
   const menu = view.popupItems.length > 0;
   if (!menu && !fileSuggestPending && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey
       && (event.key === "Tab" || event.key === "ArrowRight") && window.freehandSuggestions?.accept()) {

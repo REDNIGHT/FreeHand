@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="/checkout-lock.css">
 <link rel="stylesheet" href="/conversation-tree.css">
 <link rel="stylesheet" href="/user-message.css">
+<link rel="stylesheet" href="/command-chips.css">
 <link rel="stylesheet" href="/timeline-history.css">
 <link rel="stylesheet" href="/trim.css">
 <link rel="stylesheet" href="/file-icons.css">
@@ -131,6 +132,7 @@
           <div id="input-wrap">
             <textarea id="input" rows="1" placeholder="Ask anything, or describe a task"
                       aria-label="Message to the model" autofocus></textarea>
+            <div id="command-marks" hidden></div>
             <div id="next-question" role="note" aria-label="Suggested next message" hidden>
               <span id="next-question-text"></span><kbd aria-hidden="true">Tab</kbd>
             </div>

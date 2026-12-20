@@ -752,14 +752,10 @@ class Hub:
                 for cmd in usercommands.available(c.cwd if c else cwd or auth.home(), project, PAGE_COMMANDS)]
 
     def expand(self, c: Controller, text: str, invocation: dict[str, Any] | None = None) -> str:
-        """A message that starts with the name of a command (`/review this`): the text it stands for. Anything else
-        is sent as it was written."""
-        if not text.lstrip().startswith("/"):
-            return text
         project = c.agent.cfg.get("project_instructions", True) is not False
         if trim.builtin(text.strip(), c.cwd, project):
             raise ApiError(400, trim.INTERACTIVE)
-        return usercommands.expand(c.cwd, text, project, PAGE_COMMANDS, invocation=invocation) or text
+        return usercommands.expand_message(c.cwd, text, project, PAGE_COMMANDS, invocation)
 
     def pictures(self, c: Controller, names: Any) -> list[tuple[str, bytes]]:
         """Images kept with the session, by name, to send again (a message tried again or edited)."""
