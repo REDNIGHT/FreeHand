@@ -216,6 +216,44 @@ def test_list_new_and_project_plus_keep_distinct_parents(tmp_path, page):
         e2e.stop(httpd, model)
 
 
+def test_tree_click_survives_overview_redraw_and_coalesces_repeated_selection(tmp_path, page):
+    model = FakeResponses([])
+    target = saved(tmp_path, 'Selected conversation', 1)
+    httpd, hub = e2e.serve(tmp_path, model.url, page)
+    try:
+        page.eval("$('tree-view').click()")
+        page.wait_for("document.querySelector('.tree-row .name')?.checkVisibility()")
+        page.eval(f"window.choiceId = '{target.name}'")
+        page.eval("""(() => {
+          const fetch = window.fetch.bind(window);
+          window.opens = 0;
+          const gate = new Promise(resolve => { window.resumeOpen = resolve; });
+          window.fetch = async (path, options) => {
+            if (path === `/api/sessions/${choiceId}?page=recent`) { opens++; await gate; }
+            return fetch(path, options);
+          };
+          window.pressedRow = document.querySelector('.tree-row');
+        })()""")
+        x, y = page.eval("""(() => {
+          const rect = pressedRow.querySelector('.name').getBoundingClientRect();
+          return [rect.left + 10, rect.top + rect.height / 2];
+        })()""")
+        point = {'x': x, 'y': y, 'button': 'left', 'clickCount': 1}
+        page.call('Input.dispatchMouseEvent', dict(point, type='mousePressed', buttons=1))
+        page.eval('loadOverview().then(() => true)')
+        assert page.eval('pressedRow.isConnected')
+        page.call('Input.dispatchMouseEvent', dict(point, type='mouseReleased', buttons=0))
+        page.wait_for('opens === 1 && !pressedRow.isConnected')
+        ui.click(page, '.tree-row .name')
+        ui.click(page, '.tree-row .name')
+        assert page.eval('opens') == 1
+        page.eval('resumeOpen()')
+        page.wait_for('view.session === choiceId && view.stream?.readyState === 1')
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
 def test_tree_keyboard_after_open_and_menu_without_folding_actions(tmp_path, page):
     model = FakeResponses([[say('first reply')], [say('second reply')]])
     httpd, hub = e2e.serve(tmp_path, model.url, page)

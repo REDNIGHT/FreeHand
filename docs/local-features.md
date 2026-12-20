@@ -60,6 +60,7 @@
 | F011 | `extensions/context.py`、`control.py`、`session.py` | 界面管理绑定与快照；命令不移动会话 |
 | F011 Git | `git_executable.py`、`vcs.py`、`workbench.py` | 仅进程缓存；检测 macOS 系统 Git 和备选 Git 的工作树能力 |
 | F011 重开 | `extensions/reopen_checkout.py`、`web/reopen-checkout.js` | 只读复核绑定；同目录变化见 F019，核对锁与旧快照隔离 |
+| F012 切换 | `web/session-open.js`、`web/app.js`（`fix/session-open`） | 按下时延后重绘，合并重复请求，失败保留原对话连接 |
 | F012 | `conversation_tree.py`、`extensions/context.py`、`web/conversation-tree.js` | `conversation-tree.json`；项目边界与顺序 |
 | F013 | `scheduler/`、`extensions/scheduled_turn.py`、`server.py`、`web/scheduler.js` | `scheduler.sqlite`；预算、暂停与策略恢复 |
 | F014 | `extensions/rewind.py`、`control.py`、`ui.py` | 会话 `messages.json` 与上下文；两端不切断工具配对 |
@@ -170,7 +171,7 @@ AI 可拒绝或提出轮数与两个清理开关，待确认方案只在内存�
 | F011 | `test_workspace_context.py`、`test_web_model_worktree.py`、`test_gitflow.py`、`test_web_branch_picker.py` |
 | F011 Git | `test_git_executable.py`、`test_worktree_files.py` |
 | F011 重开 | `test_reopen_checkout.py`、`test_extension_boundaries.py`、`test_web_sessions.py` |
-| F012 | `test_conversation_tree.py`、`test_web_conversation_tree.py` |
+| F012 | `test_conversation_tree.py`、`test_web_conversation_tree.py`、`test_web_sessions.py` |
 | F013 | `test_scheduler.py`、`test_workspace_context.py` |
 | F015 | `test_web_layout.py`、`test_web_conversation_tree.py`、`test_web_no_project.py`、`test_web_e2e_more.py` |
 | F016 | `test_usercommands.py`、`test_setup.py`、`test_web_workbench.py` |

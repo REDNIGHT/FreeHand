@@ -39,6 +39,7 @@
     "Nested repositories must be moved first.": "请先移走嵌套仓库。",
     "Choose another project to reorder.": "请选择另一个项目来调整顺序。",
     "Choose a conversation in this project.": "请在当前项目内选择对话。",
+    "Opening the conversation timed out. Select it again to retry.": "打开对话超时，请重新点击该对话重试。",
     "The tree changed. Refresh and try again.": "对话树已更新，请重试。",
     "Saved connections": "已保存的连接", "Connection name": "连接名称", "Service preset": "服务预设",
     "Context window": "上下文窗口", "Output token limit": "输出 Token 上限",
