@@ -156,7 +156,7 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     })""")
     assert page.eval("document.querySelector('.hg-worktree + .hg-worktree .what span').innerText") == str(folder)
     title = page.eval("document.querySelector('.hg-worktree + .hg-worktree .what b').innerText")
-    assert title.startswith(f'default · {bookmark} · r0')
+    assert title == f'default · {bookmark} · 0 changes'
     for width in (300, 420, 520):
         page.eval(f"document.querySelector('.workbench').style.width = '{width}px'")
         assert page.eval("document.querySelector('.hg-open .i').getBoundingClientRect().width > 0") == (width == 300)
@@ -168,7 +168,8 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     assert str(folder) in page.eval('dialog.textContent')
     page.eval("dialog.querySelector('.ink').click()")
     page.wait_for(f'view.state.cwd === {json.dumps(str(folder))}', timeout=30)
-    page.wait_for("document.querySelector('.hg-worktree + .hg-worktree .btn')?.disabled", timeout=30)
+    page.wait_for("document.querySelector('.hg-worktree .btn')?.disabled", timeout=30)
+    assert page.eval("document.querySelector('.hg-worktree .what span').textContent") == str(folder)
     page.wait_for(f"document.querySelector('.chip.branch').textContent.includes('default · {bookmark}')")
     assert page.eval("document.querySelector('[data-name=Worktrees]').classList.contains('on')")
     page.eval("document.querySelector('.chip.branch').click()")
@@ -273,7 +274,7 @@ def test_find_shares_refreshes_open_panel_without_registration(client, repo, tmp
     session.set_title(peer, 'Share conversation')
     page.eval(scan)
     page.wait_for(rows + '.length === 3', timeout=30)
-    assert set(page.eval(rows + '.map(r => r.querySelector(".what span").textContent)')) == set(map(str, (repo, a, b)))
+    assert page.eval(rows + '.map(r => r.querySelector(".what span").textContent)') == list(map(str, (repo, a, b)))
     user = f"""document.querySelector('.hg-worktree .checkout-users a[href="#{peer.name}"]')"""
     assert page.eval(f'{user}?.textContent') == 'In use · Share conversation'
     assert page.eval(f'{user}.closest(".hg-worktree").querySelector(".what span").textContent') == str(a)
@@ -459,8 +460,9 @@ def test_create_named_worktree_from_external_share(client, repo, tmp_path, chrom
     page.eval("dialog.querySelector('[name=base]').value='default'")
     page.eval("dialog.querySelector('[name=name]').value='feature/ui';dialog.querySelector('.ink').click()")
     page.wait_for("!dialog.open && document.querySelectorAll('.hg-worktree').length === 3", timeout=30)
-    target = page.eval("document.querySelectorAll('.hg-worktree')[1].querySelector('.what span').textContent")
-    page.eval("document.querySelectorAll('.hg-worktree')[1].querySelector('button').click()")
+    entry = "[...document.querySelectorAll('.hg-worktree')].find(r => r.textContent.includes('feature/ui'))"
+    target = page.eval(entry + ".querySelector('.what span').textContent")
+    page.eval(entry + ".querySelector('button').click()")
     page.wait_for("dialog.open && dialog.innerText.includes('Switch worktree?')")
     page.eval("dialog.querySelector('.ink').click()")
     page.wait_for(f'view.state.cwd === {json.dumps(target)}', timeout=30)
