@@ -34,7 +34,16 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     }
     window.freehandCheckoutLock?.render();
   }
-  function picker(anchor, before, choices, after = []) {
+  function treePath(path) {
+    const box = el("span", "tree-path");
+    box.title = path;
+    // The outer box clips at the left; the path itself must keep its usual slash and drive-letter order.
+    const text = el("bdi", "", short(path));
+    text.dir = "ltr";
+    box.append(text);
+    return box;
+  }
+  function picker(anchor, current, choices, { before = [], after = [] } = {}) {
     const trees = anchor === treeChip, kind = trees ? "worktree" : "branch";
     view.menuFrom = anchor;
     anchor.setAttribute("aria-expanded", "true");
@@ -72,14 +81,14 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
         const b = button(item.cls || "", "", item.label);
         b.title = item.title;
         if (item.restrict) window.freehandCheckoutLock?.restrict(b, item.restrict);
-        if (item.disabled) b.disabled = true;
         b.tabIndex = -1;
         b.setAttribute("role", "menuitem");
         b.addEventListener("click", () => { closeMenus(); item.run(); });
         list.append(b);
       }
-      const empty = trees ? tr("No worktrees match", "没有匹配的工作树")
-        : q ? tr("No branches match", "没有匹配的分支") : tr("No other branches", "没有其他分支");
+      const empty = trees
+        ? (q ? tr("No worktrees match", "没有匹配的工作树") : tr("No other worktrees", "没有其他工作树"))
+        : (q ? tr("No branches match", "没有匹配的分支") : tr("No other branches", "没有其他分支"));
       if (!list.childElementCount) list.append(el("p", "empty", empty));
     };
     pop.addEventListener("keydown", (event) => {
@@ -98,8 +107,13 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
         items[next]?.focus();
       }
     });
-    if (before.length) pop.append(actions(before, `${kind}-before`));
-    pop.append(search, list);
+    const reason = view.session && window.freehandCheckoutLock?.reason(trees ? "move" : "switch");
+    if (reason) before.push(reason);
+    const top = actions(before, `${kind}-before`);
+    const heading = el("div", "sub checkout-current");
+    heading.append(current);
+    top.prepend(heading);
+    pop.append(top, search, list);
     if (after.length) pop.append(actions(after, `${kind}-after`));
     draw();
     document.body.append(pop);
@@ -121,14 +135,14 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     watchMenu(pop, anchor);
   }
 
-  function branchMenu(before, branches, select, after) {
+  function branchMenu(current, branches, select, options) {
     const switching = Boolean(view.session);
-    const reason = switching && window.freehandCheckoutLock?.reason("switch");
-    if (reason) before.push(reason);
-    picker(branchChip, before, branches.map(name => ({
+    const ref = el("span", "checkout-ref", current);
+    ref.title = current;
+    picker(branchChip, ref, branches.map(name => ({
       title: name, match: name, label: switching ? tr(`Switch to ${name}`, `切换到 ${name}`) : name,
       restrict: switching && "switch", run: () => select(name),
-    })), after);
+    })), options);
   }
 
   treeChip.addEventListener("click", guard(async () => {
@@ -142,42 +156,37 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
       view.nextWorktree = option;
       drawBranch();
     };
-    const add = (tree, current, run, prefix = "") => {
-      const path = short(tree.path);
+    const next = switching ? null : view.nextWorktree;
+    const current = next && !next.path ? el("span", "", tr("New worktree", "新工作树"))
+      : treePath(next?.path || s.root);
+    const add = (tree, run, prefix = "") => {
       const label = el("span", "menu-label");
-      label.title = tree.path;
-      // Elide the parent first so long common paths do not hide the checkout name.
-      const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
-      if (current || prefix) label.append(el("span", "", (current ? "✓ " : "") + prefix));
-      const location = el("span", "tree-path");
-      location.append(el("span", "tree-parent", path.slice(0, cut)), el("span", "tree-name", path.slice(cut)));
-      label.append(location);
-      entries.push({ label, title: tree.path, match: [tree.path, path, tree.branch, tree.bookmark].join(" "),
-        cls: current ? "current-tree" : "other-tree", disabled: switching && current,
-        restrict: switching && !current && "move", run: guard(async () => { if (key === placeKey()) await run(); }) });
+      if (prefix) label.append(el("span", "", prefix));
+      label.append(treePath(tree.path));
+      const match = [tree.path, short(tree.path), tree.branch, tree.bookmark].join(" ");
+      entries.push({ label, title: tree.path, match, cls: "other-tree", restrict: switching && "move",
+        run: guard(async () => { if (key === placeKey()) await run(); }) });
     };
     if (switching) {
-      add({ ...s, path: s.root }, true, () => {});
       for (const w of s.worktrees || []) {
         if (w.path === s.root || w.error || (w.unregistered && !w.selectable && !w.needsTrust)) continue;
-        add(w, false, () => switchWorktree(w, s.cwd));
+        add(w, () => switchWorktree(w, s.cwd));
       }
     } else {
-      add({ ...s, path: s.root }, !view.nextWorktree, () => select(null), `${tr("Local", "本地")} · `);
+      if (next) add({ ...s, path: s.root }, () => select(null), `${tr("Local", "本地")} ·`);
       if (!hg) after.push([tr("New worktree…", "新建工作树…"), () => guard(chooseWorktree)(s.branch || "HEAD")]);
       if (hg && s.can_create) after.push([tr("New Hg Share…", "新建 Hg Share…"), guard(async () => {
         const options = await shareOptions(s);
         if (options) select(options);
       })]);
       if (hg) for (const w of s.worktrees) {
-        if (w.path === s.root || (w.unregistered && !w.selectable && !w.needsTrust)) continue;
-        add(w, view.nextWorktree?.path === w.path, async () => {
+        if (w.path === s.root || w.path === next?.path || (w.unregistered && !w.selectable && !w.needsTrust)) continue;
+        add(w, async () => {
           if (await trustShare(w)) select({ vcs: "hg", path: w.path });
         });
       }
     }
-    const reason = switching && window.freehandCheckoutLock?.reason("move");
-    picker(treeChip, reason ? [reason] : [], entries, after);
+    picker(treeChip, current, entries, { after });
   }));
   new MutationObserver(drawBranch).observe(document.documentElement, { attributeFilter: ["lang"] });
   return { branchChip, drawBranch, branchMenu };

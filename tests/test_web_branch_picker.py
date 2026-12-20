@@ -49,6 +49,8 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
     open_picker(page)
     assert page.eval("[...document.querySelectorAll('.branch-list button')].map(b => b.title)") == branches[1:]
     assert page.eval("document.activeElement.matches('.branches-menu input')")
+    heading = "document.querySelector('.branches-menu > :first-child .checkout-current')"
+    assert page.eval(heading + '.textContent').startswith('feature/000')
     assert in_view(page)
     assert page.eval("(() => { const l = document.querySelector('.branch-list'); "
                      "return l.scrollHeight > l.clientHeight; })()")
@@ -64,6 +66,7 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
     search(page, "")
     assert page.eval("document.querySelectorAll('.branch-list button').length") == 205
     search(page, "no-such-branch")
+    assert page.eval(heading + '.textContent').startswith('feature/000')
     assert page.eval("document.querySelector('.branch-list').textContent") == "No branches match"
     key(page, "Enter")
     assert page.eval("Boolean(document.querySelector('.branches-menu')) && !dialog.open")
@@ -149,6 +152,7 @@ def test_only_current_branch_shows_localized_search_without_extra_actions(client
     open_picker(page)
     assert page.eval("document.querySelector('.branches-menu input').placeholder") == "搜索分支"
     assert page.eval("document.querySelector('.branch-list').textContent") == "没有其他分支"
+    assert page.eval("document.querySelector('.branches-menu > :first-child .checkout-current').innerText") == 'main'
     key(page, "ArrowDown")
     key(page, "Enter")
     assert page.eval("Boolean(document.querySelector('.branches-menu')) && !dialog.open")
@@ -173,14 +177,26 @@ def test_worktree_search_single_line_paths_and_keyboard(client, chrome_page, tmp
     page.wait_for("document.activeElement.matches('.worktrees-menu input[type=search]')")
     assert page.eval('document.activeElement.placeholder') == 'Search worktrees'
     assert in_view(page)
-    assert page.eval("document.querySelectorAll('.worktree-list button').length") == 3
+    current = "document.querySelector('.worktrees-menu > :first-child .checkout-current .tree-path')"
+    assert page.eval(current + '.title') == str(cwd)
+    assert page.eval(current + '.parentElement.textContent') == page.eval(current + '.textContent')
+    assert page.eval("document.querySelectorAll('.worktree-list button').length") == 2
+    assert not page.eval("[...document.querySelectorAll('.worktree-list button')].some(b => b.title === "
+                         + json.dumps(str(cwd)) + ")")
     assert 'Manage worktrees' not in page.eval("document.querySelector('.worktrees-menu').textContent")
     assert page.eval("""[...document.querySelectorAll('.worktree-list button')].every(b => {
         const path = b.querySelector('.tree-path');
         const line = parseFloat(getComputedStyle(path).lineHeight) || 21;
         return path.offsetHeight <= line + 1 && b.scrollWidth <= b.clientWidth && path.clientWidth > 0;
     })""")
+    # The path starts outside the clipped area on the left; even a long basename keeps its last character.
+    assert page.eval("""[...document.querySelectorAll('.worktrees-menu .tree-path')].every(path => {
+        const box = path.getBoundingClientRect(), text = path.querySelector('bdi').getBoundingClientRect();
+        return path.scrollWidth > path.clientWidth && text.left < box.left && Math.abs(text.right - box.right) < 1
+          && getComputedStyle(path).textOverflow === 'ellipsis';
+    })""")
     page.call('Input.insertText', {'text': 'not-there'})
+    assert page.eval(current + '.title') == str(cwd)
     assert page.eval("document.querySelector('.worktree-list').textContent") == 'No worktrees match'
     key(page, 'Enter')
     assert page.eval("!dialog.open && document.activeElement.matches('.worktrees-menu input')")
