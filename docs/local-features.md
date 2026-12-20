@@ -20,7 +20,7 @@
 | F007 | 最近 64 轮时间轴、分组、预览与指定轮次跳转 | `feature/conversation-timeline` | 应用层 | 部分：旧轮预览与跳转 |
 | F008 | 双向自动分页与重试、回复折叠和外部追加时保持阅读位置 | `feature/history-autoload`、`fix-reading-position` | 应用层 | 部分：向前翻页和离屏回放 |
 | F009 | Mercurial 仓库识别、状态、历史与版本操作 | `feature/mercurial` | 应用层 | 部分：Git 面板 |
-| F010 | Hg Share 登记、独立书签、工作目录管理及工作树标题以分支和书签显示 | `feature/mercurial` | 应用层 | 部分：Git 工作树 |
+| F010 | Hg Share 登记、独立书签、工作目录管理、分支与书签显示，收集时同步占用对话 | `feature/mercurial` | 应用层 | 部分：Git 工作树 |
 | F011 | Git/Hg 界面切换、重开复核及原生 Bash | `feature/session-worktree-switch`、`refactor/reopen-checkout` | 适配 | 部分：新建 Git 工作树 |
 | F011 Git | macOS 系统 Git 缺少工作树列表能力时选择兼容版本 | `fix/mac-worktree-git` | 应用层 | 无等价实现 |
 | F012 | 对话树、父子会话、排序、对话引用、父节点按钮与方向键展开收起、草稿与任务状态并排常显及折叠汇总 | `feature/conversation-tree` | 适配 | 部分：会话分叉 |

@@ -268,9 +268,15 @@ def test_find_shares_refreshes_open_panel_without_registration(client, repo, tmp
     a, b = tmp_path / 'new-neighbour', group / 'new-nested'
     hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(a))
     hg(repo, '--config', 'extensions.share=', 'share', '--relative', str(repo), str(b))
+    session.set_trust(a, True)
+    peer = session.create(a, interactive=True, web=True)
+    session.set_title(peer, 'Share conversation')
     page.eval(scan)
     page.wait_for(rows + '.length === 3', timeout=30)
     assert set(page.eval(rows + '.map(r => r.querySelector(".what span").textContent)')) == set(map(str, (repo, a, b)))
+    user = f"""document.querySelector('.hg-worktree .checkout-users a[href="#{peer.name}"]')"""
+    assert page.eval(f'{user}?.textContent') == 'In use · Share conversation'
+    assert page.eval(f'{user}.closest(".hg-worktree").querySelector(".what span").textContent') == str(a)
     assert '2' in page.eval("document.querySelector('.hg-scan-result').textContent")
     assert page.eval(buttons) == ['Collect worktrees', 'New Hg Share…']
     assert not hgshares.registry(repo).exists() and session.trust(b) is None
@@ -279,7 +285,8 @@ def test_find_shares_refreshes_open_panel_without_registration(client, repo, tmp
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
     page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)
     assert page.eval(rows + '.length') == 3
-    page.eval(rows + '[1].querySelector("button").click()')
+    page.eval(rows + '.find(r => r.querySelector(".what span").textContent.endsWith("new-nested"))'
+              + '.querySelector("button").click()')
     page.wait_for("dialog.open && dialog.textContent.includes('Trust this Hg Share?')")
     assert not page.exceptions
 

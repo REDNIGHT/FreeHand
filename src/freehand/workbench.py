@@ -818,10 +818,12 @@ class Workbench:
             return {"items": save_scripts(project, data.get("items"))}
         c, cwd = self.context(data)
         if action == "hg-discover":
-            from freehand import hgshares
+            from freehand import checkout_lock, hgshares
             root = vcs.hg_root(cwd)
             require(root and data.get("expected_cwd") == str(cwd), "Refresh the Mercurial panel.", 409)
-            return hgshares.locations(root, scan=True)
+            locations = hgshares.locations(root, scan=True)
+            locations["occupancy"] = checkout_lock.occupancy([w["path"] for w in locations["worktrees"]])
+            return locations
         if action == "switch-worktree":
             require(data.get("from") == str(cwd), "The working folder changed. Refresh and try again.", 409)
             return {"state": self._switch(c, cwd, data)}
