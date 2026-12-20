@@ -50,8 +50,7 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
     assert page.eval("[...document.querySelectorAll('.branch-list button')].map(b => b.title)") == branches[1:]
     assert page.eval("document.activeElement.matches('.branches-menu input')")
     heading = "document.querySelector('.branches-menu > :first-child .checkout-current')"
-    assert page.eval(heading + '.firstChild.textContent') == 'Current'
-    assert page.eval(heading + '.lastChild.textContent').startswith('feature/000')
+    assert page.eval(heading + '.textContent').startswith('feature/000')
     assert in_view(page)
     assert page.eval("(() => { const l = document.querySelector('.branch-list'); "
                      "return l.scrollHeight > l.clientHeight; })()")
@@ -67,7 +66,7 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
     search(page, "")
     assert page.eval("document.querySelectorAll('.branch-list button').length") == 205
     search(page, "no-such-branch")
-    assert page.eval(heading + '.lastChild.textContent').startswith('feature/000')
+    assert page.eval(heading + '.textContent').startswith('feature/000')
     assert page.eval("document.querySelector('.branch-list').textContent") == "No branches match"
     key(page, "Enter")
     assert page.eval("Boolean(document.querySelector('.branches-menu')) && !dialog.open")
@@ -153,8 +152,7 @@ def test_only_current_branch_shows_localized_search_without_extra_actions(client
     open_picker(page)
     assert page.eval("document.querySelector('.branches-menu input').placeholder") == "搜索分支"
     assert page.eval("document.querySelector('.branch-list').textContent") == "没有其他分支"
-    assert page.eval("document.querySelector('.branches-menu > :first-child .checkout-current').innerText"
-                     ".split(/\\s+/)") == ['当前', 'main']
+    assert page.eval("document.querySelector('.branches-menu > :first-child .checkout-current').innerText") == 'main'
     key(page, "ArrowDown")
     key(page, "Enter")
     assert page.eval("Boolean(document.querySelector('.branches-menu')) && !dialog.open")
@@ -181,7 +179,7 @@ def test_worktree_search_single_line_paths_and_keyboard(client, chrome_page, tmp
     assert in_view(page)
     current = "document.querySelector('.worktrees-menu > :first-child .checkout-current .tree-path')"
     assert page.eval(current + '.title') == str(cwd)
-    assert page.eval(current + '.previousElementSibling.textContent') == 'Current'
+    assert page.eval(current + '.parentElement.textContent') == page.eval(current + '.textContent')
     assert page.eval("document.querySelectorAll('.worktree-list button').length") == 2
     assert not page.eval("[...document.querySelectorAll('.worktree-list button')].some(b => b.title === "
                          + json.dumps(str(cwd)) + ")")

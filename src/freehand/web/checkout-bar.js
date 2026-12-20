@@ -111,7 +111,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     if (reason) before.push(reason);
     const top = actions(before, `${kind}-before`);
     const heading = el("div", "sub checkout-current");
-    heading.append(el("span", "", tr("Current", "当前")), current);
+    heading.append(current);
     top.prepend(heading);
     pop.append(top, search, list);
     if (after.length) pop.append(actions(after, `${kind}-after`));
