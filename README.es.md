@@ -7,9 +7,9 @@
 
 # Freehand · Edición REDNIGHT
 
-Organiza tus conversaciones con la IA en un árbol, vuelve a una pregunta que hiciste hace cientos de turnos y
-trabaja en paralelo en directorios distintos. Esta edición es una variante de Microsoft Freehand mantenida por la
-comunidad, no una versión oficial de Microsoft.
+Organiza las conversaciones en un árbol, prepara un plan y encarga su ejecución a una conversación hija en otro
+directorio de trabajo. Puedes ver qué conversaciones usan cada directorio. Esta edición comunitaria de Microsoft
+Freehand no es una versión oficial de Microsoft.
 
 > **La rama predeterminada es `local-dev`.** Clona este repositorio para obtener la edición REDNIGHT.
 
@@ -20,8 +20,8 @@ comunidad, no una versión oficial de Microsoft.
 | Función | Qué puedes hacer |
 | --- | --- |
 | [01 Árbol de conversaciones](#01-árbol-de-conversaciones) | Agrupar tareas y citar otra conversación |
-| [02 Historial y cronología](#02-historial-y-cronología) | Releer preguntas y volver a la última respuesta |
-| [03 Directorios de trabajo](#03-directorios-de-trabajo) | Cambiar de copia de trabajo sin perder el historial |
+| [02 Historial y cronología](#02-historial-y-cronología) | Consultar los últimos 64 turnos y revisar la limpieza |
+| [03 Directorios de trabajo](#03-directorios-de-trabajo) | Cambiar o fijar el directorio y delegar tareas |
 | [04 Git y Mercurial](#04-git-y-mercurial) | Revisar cambios, commits, ramas y marcadores de Hg |
 | [05 Tareas programadas](#05-tareas-programadas) | Reanudar a una hora dada o según el estado de un archivo |
 | [06 Vista previa de SVG](#06-vista-previa-de-svg) | Ampliar diagramas, ver el código fuente y descargar el original |
@@ -49,19 +49,30 @@ conversación en tu próximo mensaje sin copiar todo el historial.
 </tr>
 </table>
 
+En Ajustes → Apariencia puedes configurar el ancho de los mensajes y del cuadro de texto. Este crece al escribir.
+Debajo puedes elegir el modelo y el nivel de razonamiento.
+
+**Planifica antes de editar.** Escribe [`/plan`](docs/usage.md#plan-a-task) y un objetivo, por ejemplo «Añadir
+pruebas de caducidad de la caché». Envía `/plan` de nuevo para obtener un resumen sin iniciar el trabajo.
+
 ## 02 Historial y cronología
 
-**La cronología abarca toda la conversación, pero el panel de mensajes solo carga los fragmentos que necesitas.**
+**La conversación, la cronología y la búsqueda dentro del chat abarcan los últimos 64 turnos.** Los 3 más
+recientes se cargan primero. Los últimos 16 tienen un punto cada uno. Los demás se agrupan de 16 en 16. Si hay más
+de 64, el reloj muestra el total y el intervalo visible. Los turnos más antiguos se conservan en el disco.
 
-Pasa el cursor sobre un punto para leer la pregunta y haz clic para ir a ese turno. En conversaciones largas, abre un
-grupo para elegir el turno. Desplázate hacia arriba o hacia abajo para cargar los mensajes contiguos. Puedes leer
-intercambios anteriores mientras se genera una respuesta y volver a la respuesta en curso con un clic.
+Pasa el cursor por un punto para leer la pregunta. Haz clic en el punto o en una entrada del grupo para ir a la
+respuesta. Desplázate en cualquier dirección para cargar más mensajes. Las respuestas e imágenes nuevas no te
+hacen perder la posición. Vuelve al último mensaje para seguir la respuesta en curso.
 
 ![Vista previa del turno 18 de 34, su respuesta y vuelta al último diagrama](docs/assets/rednight/timeline-en.gif)
 
-Los turnos más recientes se cargan primero. Un índice incremental registra dónde empieza cada pregunta en el archivo
-de registro. La salida de los comandos se carga por bloques al desplegarla. Estas mejoras no borran el historial ni
-recortan el contexto que recibe el modelo.
+**Eliminar registros es una acción aparte.** [`/trim`](docs/usage.md#trim-older-display-history) puede revisar
+turnos fuera del intervalo visible. Por ejemplo, `/trim 7d` conserva como mínimo los últimos siete días. El
+análisis puede enviar estadísticas y fragmentos al modelo en una solicitud que se factura por separado. Revisa la
+propuesta y responde `取消裁剪` para cancelar o `确认裁剪` para eliminar definitivamente los turnos iniciales indicados y
+las copias sin referencias que figuran en la lista. El contexto del modelo y los archivos originales del proyecto
+se conservan.
 
 <details>
 <summary>Prueba local: de 39,47 s a 174 ms para abrir una conversación de 3520 eventos</summary>
@@ -95,6 +106,15 @@ propios archivos.
 
 <img src="docs/assets/rednight/worktrees-en.png" width="480" alt="Árboles de trabajo de Git y botones para cambiar">
 
+**Evita cambios accidentales.** Busca directorios y ramas por separado debajo del cuadro de texto. Puedes dejar
+ambos libres, fijar solo el directorio o fijar también la rama. El bloqueo solo afecta a la interfaz de esta
+conversación. No reserva el directorio ni intercepta comandos de Bash.
+
+**Para encargar la implementación a otra conversación**, usa [`/worktree-task`](docs/usage.md#hand-off-a-task) en
+el directorio principal de un proyecto de confianza. El comando integrado envía las instrucciones a una
+conversación hija en su propio árbol de trabajo de Git o Hg Share. No copia el historial ni fusiona o publica
+cambios automáticamente.
+
 ## 04 Git y Mercurial
 
 **Los dos paneles tienen cinco pestañas: cambios, historial, ramas, repositorios remotos y árboles de trabajo.**
@@ -107,6 +127,10 @@ Instala `git` o `hg` según el repositorio que utilices.
 Las acciones disponibles dependen del tipo de repositorio. Puedes revisar las diferencias y el historial, cambiar de
 rama o gestionar los marcadores y las ramas con nombre de Mercurial. Freehand también detecta las copias Hg Share que
 ya existen. Cambiar de rama en el mismo directorio no equivale a mover la conversación a otra copia de trabajo.
+
+El directorio actual aparece primero y los demás se ordenan por actividad reciente. Haz clic en el nombre de una
+conversación para abrirla. Las fechas de las ramas y los marcadores corresponden al commit, no al último cambio de
+rama.
 
 ## 05 Tareas programadas
 
@@ -163,8 +187,8 @@ una versión más limitada de esta función.
   anterior, Freehand comprueba que cada llamada tenga su resultado y viceversa. Rechaza los cambios que romperían
   esas parejas y hace una copia de seguridad de los registros dañados en vez de volver a ejecutar las herramientas.
   Así se evitan los errores HTTP 400 repetidos por resultados sin una llamada correspondiente.
-- **Límites de recursos.** Se pueden reutilizar en memoria los índices de las dos últimas conversaciones consultadas.
-  No se conservan los índices demasiado grandes ni se precargan archivos de salida completos de herramientas contraídas.
+- **Índice del historial.** Se reutiliza un índice incremental en disco y se libera la memoria al terminar cada
+  solicitud. La salida de las herramientas se carga por bloques al desplegarla sin acortar el contexto del modelo.
 
 ## Cómo ejecutar esta versión
 
@@ -190,7 +214,7 @@ versión nativa para Windows.
 | Rama | Finalidad |
 | --- | --- |
 | [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | Rama predeterminada · versión integrada |
-| `main` | Código base del proyecto original y documentación del fork |
+| `main` | Sigue el código de Microsoft Freehand sin las funciones de esta edición |
 | `feature/*`, `fix/*`, `refactor/*` | Desarrollo de funciones, correcciones y refactorización |
 | `pr/*` | Parches independientes para su revisión por el proyecto original |
 

@@ -6,9 +6,9 @@
 
 # Freehand · Édition REDNIGHT
 
-Regroupez vos conversations avec l’IA dans une arborescence, retrouvez une question posée des centaines d’échanges
-plus tôt et travaillez en parallèle dans des répertoires distincts. Cette version de Microsoft Freehand est maintenue
-par la communauté. Ce n’est pas une distribution officielle de Microsoft.
+Regroupez vos conversations par projet, préparez un plan et confiez sa mise en œuvre à une conversation enfant
+dans un répertoire distinct. Vous pouvez voir quelles conversations utilisent chaque répertoire. Cette édition
+communautaire de Microsoft Freehand n’est pas une version officielle de Microsoft.
 
 > **La branche par défaut est `local-dev`.** Clonez ce dépôt pour obtenir l’édition REDNIGHT.
 
@@ -19,8 +19,8 @@ par la communauté. Ce n’est pas une distribution officielle de Microsoft.
 | Fonction | Ce que vous pouvez faire |
 | --- | --- |
 | [01 Arborescence et références](#01-arborescence-et-références) | Classer les tâches et citer une conversation |
-| [02 Historique et chronologie](#02-historique-et-chronologie) | Retrouver une question et revenir au dernier échange |
-| [03 Répertoires de travail](#03-répertoires-de-travail) | Changer de copie de travail sans perdre le fil |
+| [02 Historique et chronologie](#02-historique-et-chronologie) | Relire les 64 derniers échanges et préparer le tri |
+| [03 Répertoires de travail](#03-répertoires-de-travail) | Changer ou verrouiller le répertoire, déléguer une tâche |
 | [04 Git et Mercurial](#04-git-et-mercurial) | Examiner les changements, les commits, les branches et les signets Hg |
 | [05 Tâches planifiées](#05-tâches-planifiées) | Reprendre à une heure donnée ou selon l’état d’un fichier |
 | [06 Aperçu des SVG](#06-aperçu-des-svg) | Agrandir un schéma, examiner le code source et télécharger l’original |
@@ -48,20 +48,30 @@ prochain message sans copier tout l’historique.
 </tr>
 </table>
 
+Dans Paramètres → Apparence, réglez la largeur commune des messages et du champ de saisie. Celui-ci s’agrandit à
+mesure que vous écrivez. Choisissez le modèle et le niveau de raisonnement juste en dessous.
+
+**Préparez un plan.** Envoyez [`/plan`](docs/usage.md#plan-a-task) suivi d’un objectif, par exemple « Ajouter des
+tests d’expiration du cache ». Envoyez à nouveau `/plan` pour obtenir un résumé sans lancer les travaux.
+
 ## 02 Historique et chronologie
 
-**La chronologie couvre toute la conversation. Le volet des messages ne charge que les passages nécessaires.**
+**Le fil, la chronologie et la recherche dans la conversation couvrent les 64 derniers échanges.** Les 3 derniers
+se chargent en premier. Les 16 plus récents ont chacun un point. Les autres sont regroupés par 16 au maximum.
+Au-delà de 64, l’horloge indique le total et la plage visible. Les échanges plus anciens restent sur le disque.
 
-Survolez un point pour lire la question, puis cliquez pour retrouver l’échange. Dans une longue conversation,
-dépliez un groupe pour choisir un échange. Faites défiler dans un sens ou dans l’autre pour charger les messages
-voisins. Même pendant la génération d’une réponse, vous pouvez relire les premiers échanges et revenir en un clic
-à la réponse en cours.
+Survolez un point pour lire la question. Cliquez sur ce point ou sur une entrée d’un groupe pour afficher la
+réponse. Faites défiler dans les deux sens pour charger les messages voisins. Les images et réponses qui arrivent
+ne déplacent pas votre lecture. Revenez au dernier message pour suivre la réponse en cours.
 
 ![Aperçu du 18e échange sur 34, accès à la réponse et retour au dernier schéma](docs/assets/rednight/timeline-en.gif)
 
-Les échanges récents s’affichent en premier. Un index mis à jour au fil de l’eau repère le début des questions dans
-le journal. La sortie d’une commande se charge par blocs quand vous la dépliez. Ces optimisations ne suppriment pas
-d’historique et ne raccourcissent pas le contexte transmis au modèle.
+**La suppression est une opération distincte.** [`/trim`](docs/usage.md#trim-older-display-history) peut examiner
+les échanges hors de la plage visible. Par exemple, `/trim 7d` préserve au moins les sept derniers jours.
+L’analyse peut transmettre des statistiques et des extraits au modèle lors d’une requête facturée séparément.
+Après vérification, répondez `取消裁剪` pour annuler ou `确认裁剪` pour supprimer définitivement les premiers échanges
+proposés et les copies non référencées indiquées. Le contexte du modèle et les fichiers originaux du projet
+restent intacts.
 
 <details>
 <summary>Mesure locale : de 39,47 s à 174 ms pour ouvrir une conversation de 3 520 événements</summary>
@@ -96,6 +106,16 @@ propres fichiers.
 
 <img src="docs/assets/rednight/worktrees-en.png" width="480" alt="Répertoires Git et boutons de sélection">
 
+**Évitez les changements accidentels.** Sous le champ de saisie, recherchez séparément les répertoires et les
+branches. Vous pouvez laisser les deux libres, verrouiller le répertoire seul ou verrouiller aussi la branche. Ce
+verrou agit uniquement dans l’interface de cette conversation. Il ne réserve pas le répertoire et ne bloque pas
+les commandes Bash.
+
+**Pour confier la réalisation à une autre conversation**, utilisez
+[`/worktree-task`](docs/usage.md#hand-off-a-task) dans le répertoire principal d’un projet de confiance. La
+commande intégrée envoie les consignes à une conversation enfant dans son propre répertoire Git ou Hg Share, sans
+copier l’historique, fusionner ni pousser automatiquement les modifications.
+
 ## 04 Git et Mercurial
 
 **Les deux panneaux proposent cinq onglets : modifications, historique, branches, dépôts distants et répertoires de
@@ -108,6 +128,10 @@ travail.** Installez `git` ou `hg` selon le dépôt utilisé.
 Les commandes s’adaptent au dépôt. Examinez les différences et l’historique, changez de branche ou gérez les signets
 et les branches nommées de Mercurial. Freehand repère aussi les copies Hg Share existantes. Changer de branche sur
 place et déplacer la conversation vers une autre copie de travail sont deux opérations distinctes.
+
+Le répertoire courant apparaît en tête, les autres par ordre d’activité récente. Cliquez sur le nom d’une
+conversation pour l’ouvrir. Les dates des branches et des marque-pages sont celles des commits, pas celles du
+dernier changement de branche.
 
 ## 05 Tâches planifiées
 
@@ -164,8 +188,8 @@ au projet d’origine.
   Responses, Freehand vérifie que chaque appel a un résultat et inversement. Il refuse les modifications qui séparent
   ces paires et sauvegarde les données endommagées au lieu de relancer les outils. Cela évite les erreurs HTTP 400
   à répétition dues aux résultats sans appel correspondant.
-- **Limites de ressources.** Freehand peut réutiliser en mémoire les index des deux dernières conversations consultées.
-  Il ne conserve pas les index trop volumineux et ne précharge pas toute la sortie des outils repliés.
+- **Index de l’historique.** L’index incrémental est réutilisé sur disque et libéré en mémoire après chaque
+  requête. La sortie des outils se charge par blocs à l’ouverture, sans réduire le contexte du modèle.
 
 ## Lancer cette version
 
@@ -191,7 +215,7 @@ est prévue.
 | Branche | Rôle |
 | --- | --- |
 | [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | Branche par défaut · version intégrée |
-| `main` | Code de base du projet amont et documentation du fork |
+| `main` | Suit Microsoft Freehand sans les ajouts de cette édition |
 | `feature/*`, `fix/*`, `refactor/*` | Développement, corrections et remaniement du code |
 | `pr/*` | Correctifs isolés à soumettre au projet d’origine |
 

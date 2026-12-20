@@ -9,8 +9,9 @@
 
 **REDNIGHT edition**
 
-Organize related AI conversations in a tree, jump back hundreds of turns, and work on separate checkouts in parallel.
-This is a community fork of Microsoft Freehand, not a Microsoft release.
+Organize conversations in a tree, plan a change and hand it off to a child conversation in a separate checkout.
+See which conversations use each directory while you work in parallel. This is a community fork of Microsoft
+Freehand, not a Microsoft release.
 
 > **`local-dev` is the default branch.** Clone this repository to get the REDNIGHT edition.
 
@@ -21,8 +22,8 @@ This is a community fork of Microsoft Freehand, not a Microsoft release.
 | Feature | What you can do |
 | --- | --- |
 | [01 Conversations](#01-conversations) | Nest related tasks, reorder projects and reference another conversation |
-| [02 History and timeline](#02-history-and-timeline) | Preview, jump, scroll both ways and return to live output |
-| [03 Worktrees](#03-worktrees) | Change checkouts without starting a new conversation |
+| [02 History and timeline](#02-history-and-timeline) | Browse the last 64 turns and preview optional cleanup |
+| [03 Worktrees](#03-worktrees) | Switch or lock a checkout and hand off a task |
 | [04 Git and Mercurial](#04-git-and-mercurial) | Inspect changes, commits, branches and Hg bookmarks |
 | [05 Scheduled tasks](#05-scheduled-tasks) | Resume later, watch for a file event or authorize the next wake-up |
 | [06 SVG previews](#06-svg-previews) | Zoom into local diagrams, inspect source and download the original |
@@ -49,18 +50,29 @@ copying the entire transcript.
 </tr>
 </table>
 
+Set a shared width for messages and the composer in Settings → Appearance. The composer grows as you type. Pick
+the model and reasoning effort below it.
+
+**Plan before editing.** Try [`/plan`](docs/usage.md#plan-a-task) followed by “Add tests for cache expiry.” Send
+`/plan` again to summarize the plan without starting work.
+
 ## 02 History and timeline
 
-**The timeline covers the entire conversation. The message pane loads only the parts you need.**
+**The conversation pane, timeline and in-chat search cover the latest 64 turns.** The last 3 load first. The
+newest 16 have individual dots. Earlier visible turns appear in groups of up to 16. Beyond 64, the clock shows the
+total and visible range. Older records stay on disk.
 
-Hover over a dot to preview a question, then click to jump. For longer threads, pick a turn from a group.
-Scroll either way to load nearby messages. You can browse earlier turns while a reply is streaming and return to
-live output in one click.
+Hover to preview a question. Click a dot or an entry in a group to jump. Scroll either way to load nearby
+messages. New replies and images keep your reading position. Return to the latest message to follow live output
+again.
 
 ![Preview turn 18 of 34, jump to its answer and return to the latest diagram](docs/assets/rednight/timeline-en.gif)
 
-The most recent turns load first. An incremental index records where questions begin in the journal, and command
-output loads in chunks when expanded. This does not delete history or shorten the model's context to speed up display.
+**Deleting older records is a separate step.** [`/trim`](docs/usage.md#trim-older-display-history) can review
+turns outside the visible range. For example, `/trim 7d` protects at least the last seven days. Analysis may send
+statistics and excerpts to the model in a separate billable request. Review the preview, then reply `取消裁剪` to
+cancel or `确认裁剪` to permanently remove the proposed oldest turns and listed unreferenced copies. This cannot be
+undone. Model context and original project files stay intact.
 
 <details>
 <summary>Local benchmark: opening a 3,520-event conversation went from 39.47 seconds to 174 ms</summary>
@@ -92,6 +104,14 @@ while another tests image conversion in `image-formats`. Each checkout has its o
 
 <img src="docs/assets/rednight/worktrees-en.png" width="480" alt="Git worktrees and Switch actions">
 
+**Avoid accidental switches.** Search worktrees and branches separately below the composer. Leave the checkout
+unlocked, lock the worktree while allowing branch changes, or lock both. The lock only affects this conversation’s
+UI. It does not reserve the directory or intercept Bash commands.
+
+**Want a separate conversation to implement the plan?** In a trusted main checkout, use
+[`/worktree-task`](docs/usage.md#hand-off-a-task). The built-in command sends a brief to a child conversation in
+its own Git worktree or Hg Share. It does not copy the chat history, merge or push automatically.
+
 ## 04 Git and Mercurial
 
 **Both workbenches have five tabs: Changes, History, Branches, Remotes and Worktrees.** Install `git` or `hg`
@@ -104,6 +124,9 @@ for the repositories you work with.
 The controls reflect the repository type. Review diffs and history, switch branches, or manage Hg bookmarks and
 named branches. Existing Hg Shares are detected too. Switching branches in place is different from moving a
 conversation to a separate checkout.
+
+The current checkout comes first, followed by others in order of recent activity. Select a conversation label to
+open the chat using that checkout. Times next to branches and bookmarks refer to commits, not the last switch.
 
 ## 05 Scheduled tasks
 
@@ -152,8 +175,8 @@ Previews support static SVGs up to 2 MB and do not change which image formats th
 - **Tool call integrity.** When adopting edits or rewinding an OpenAI Responses conversation, Freehand checks
   that calls and results match in both directions. It rejects edits that break pairs and backs up damaged input
   rather than rerunning tools. This addresses repeated HTTP 400 responses caused by orphaned tool results.
-- **Resource limits.** The two most recently used conversations can reuse in-memory indexes. Oversized indexes
-  are not retained. Collapsed tools do not preload entire output files.
+- **History index.** Freehand reuses an incremental index on disk and releases it from memory after each request.
+  Tool output loads in chunks on expansion without shortening the model’s context.
 
 ## Run this fork
 
@@ -177,7 +200,7 @@ or later and `freehand` on your PATH. Native Windows support is listed as “com
 | Branch | Purpose |
 | --- | --- |
 | [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | Default branch · integrated edition |
-| `main` | Upstream base code with fork documentation |
+| `main` | Tracks Microsoft Freehand without this fork’s custom features |
 | `feature/*`, `fix/*`, `refactor/*` | Development, fixes and refactoring |
 | `pr/*` | Isolated patches for upstream review |
 
