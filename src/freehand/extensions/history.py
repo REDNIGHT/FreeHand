@@ -18,6 +18,10 @@ from freehand.extensions import history_store
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 
 
+def display_text(ev: dict[str, Any]) -> str:
+    return ev["display"]["text"] if ev.get("display") else export.user_text(str(ev.get("text") or ""))
+
+
 def history(d: Path, *, lazy: bool = False) -> list[dict[str, Any]]:
     """The session so far as the events an interface shows, from its journal. "at" is when each happened, where the
     journal says: how long a turn took is read from it."""
@@ -31,6 +35,8 @@ def display_events(entries: Iterator[dict[str, Any]], lazy: bool, asked: int) ->
         if k == "user":
             entry = {"type": "user", "text": e["text"], "queued": bool(e.get("queued")), "images": e.get("images", 0),
                      "at": e.get("ts"), "pictures": e["pictures"]}
+            if display := e.get("display"):
+                entry.update(text=display["text"], command=display["command"])
             if not e.get("queued"):
                 entry["n"] = asked               # which of the person's messages this is: what a rewind names
                 asked += 1
@@ -138,7 +144,7 @@ class TurnHistoryIndex:
                 self.images += ev["skipped"]
             elif ev.get("kind") == "user":
                 if not ev.get("queued") and not ev.get("context_only"):
-                    preview = export.user_text(str(ev.get("text", "")))[:240]
+                    preview = display_text(ev)[:240]
                     self.turns.append(TurnStart(offset, self.lines, self.images, preview, ev.get("ts") or 0))
                 self.images += int(ev.get("images") or 0)
             elif ev.get("kind") == "rewind":
@@ -187,7 +193,7 @@ class TurnHistoryIndex:
         if sent_only:
             # The composer needs full messages, including queued ones, but not the work between them.
             inputs = (ev for ev in records if ev.get("kind") in ("user", "rewind"))
-            sent = [e["text"] for e in export.timeline(d, inputs, first) if e["kind"] == "user"]
+            sent = [e.get("display", e)["text"] for e in export.timeline(d, inputs, first) if e["kind"] == "user"]
             return {"sent": sent, "older": older}
         entries = export.timeline(d, records, first, pictures=True, image_start=start.images)
         return {"history": display_events(entries, False, first), "previews": previews, "older": older}
@@ -354,7 +360,7 @@ def turn_previews(d: Path, start: int, count: int) -> dict[str, Any]:
             for n in range(start, min(start + min(count, 128), len(index.turns))):
                 stream.seek(index.offsets[index.turns[n]])
                 ev = json.loads(stream.readline())
-                text = export.user_text(str(ev.get("text") or ""))
+                text = display_text(ev)
                 turns.append({"n": n, "text": " ".join(text[:240].split())[:150], "at": ev.get("ts")})
     return {"total": len(index.turns), "turns": turns}
 

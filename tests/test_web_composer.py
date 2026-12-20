@@ -432,3 +432,34 @@ def test_withdrawal_during_navigation_restores_the_original_conversation_draft(p
         assert not controller.deferred
     finally:
         page.eval("api=originalWithdrawalApi")
+
+
+def test_plan_chip_survives_queue_withdrawal_reload_and_sending_without_arguments(page, queued_session):
+    page.wait_for("view.commands.some(c => c.name === 'plan')")
+    queue_text(page, '/plan\n检查页面')
+    assert page.eval("document.querySelector('#outbox .command-chip').textContent") == '/plan'
+    assert queued_session.state()['queued'] == ['/plan\n检查页面']
+    ui.click(page, '#outbox .link')
+    page.wait_for("!view.waiting.length && Boolean(document.querySelector('#thumbs .command-chip'))")
+    assert page.eval("input.value") == '检查页面'
+    page.eval('saveDrafts()')
+    page.navigate(page.eval('location.href'))
+    page.wait_for("document.querySelector('#thumbs .command-chip') && view.commands.some(c => c.name === 'plan')")
+    assert page.eval('commandText()') == '/plan\n检查页面'
+    queue_text(page, '')
+    assert queued_session.state()['queued'] == ['/plan']
+    assert page.eval("document.querySelector('#outbox .queue-body').textContent") == '/plan'
+    assert page.eval("document.querySelector('#thumbs').hidden")
+
+
+def test_command_chips_share_the_attachment_row_and_only_use_actual_invocations(page):
+    refs = '<conversation_references>[{"id":"abc","title":"Earlier"}]</conversation_references>'
+    text = '/audit /check Keep `/demo` here\n\n/tmp/example.py\n\n' + refs
+    timeline.draw(page, [{'type': 'user', 'n': 0, 'text': text,
+                          'command': {'name': 'audit', 'kind': 'skill', 'inline': ['check']}},
+                         {'type': 'user', 'n': 1, 'text': '/review ordinary text'}])
+    assert page.eval("[...log.querySelectorAll('.you .conversation-refs .reference')].map(n=>n.textContent)") == [
+        '/audit', '/check', 'Earlier']
+    assert page.eval("[...log.querySelectorAll('.you > .text')].map(n => n.textContent)") == [
+        'Keep `/demo` here', '/review ordinary text']
+    assert 'example.py' in page.eval("log.querySelector('.you .sent-files').textContent")

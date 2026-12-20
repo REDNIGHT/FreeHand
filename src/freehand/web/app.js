@@ -35,6 +35,7 @@ const ICONS = {
   side: "M4 5h16v14H4zM9.5 5v14",
   file: "M7 3h7l4 4v14H7zM14 3v4h4",
   folder: "M3 7V5h6l2 2h10v13H3z", folderOpen: "M3 20V5h6l2 2h8v3M3 20l3-10h15l-3 10z", refresh: "M20 5v5h-5M20 10a8 8 0 1 0-1 7",
+  skill: "M12 2l3 7 7 3-7 3-3 7-3-7-7-3 7-3z",
   terminal: "M3 5h18v14H3zM6 9l3 3-3 3M12 15h5",
   play: "M8 5.5v13l10.5-6.5z", panel: "M4 5h16v14H4zM14.5 5v14", code: "M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5",
   bookmark: "M6 3h12v18l-6-4-6 4z",
@@ -1341,9 +1342,8 @@ const IMAGE_ONLY_TEXT = "(see the image)";
 function userNode(ev) {
   const node = el("div", "you" + (ev.queued ? " queued" : ""));
   if (ev.queued) node.append(el("span", "tag", "Sent while the model worked"));
-  const refs = view.treeUI.split(ev.text);
-  const message = splitMessageFiles(refs.text);
-  if (refs.items.length) node.append(view.treeUI.chips(refs.items));
+  const message = messageParts(ev);
+  if (message.chips) node.append(message.chips);
   const hasImages = ev.pics?.length || ev.pictures?.length || ev.images;
   if (message.files.length || hasImages) node.classList.add("has-attachments");
   if (ev.pics && ev.pics.length) {
@@ -1960,7 +1960,8 @@ function showEvent(ev) {
         setTimeout(() => mine.classList.remove("fresh"), 400);
       }
       if (view.state && !view.state.title && !$("title").isContentEditable) {
-        $("title").textContent = clipTitle(ev.text);
+        const title = ev.command ? view.treeUI.split(ev.text).text.replace(/^(\S+)\s+/, "$1 ") : ev.text;
+        $("title").textContent = clipTitle(title);
       }
       break;
     case "returned": {
@@ -4327,7 +4328,7 @@ function backlogStep(older) {
   if (backlog.at < 0) {
     // A jump window has its own sent list. Recall follows the live tail, not the temporary jump target.
     const page = log.timelinePage;
-    backlog = { at: -1, draft: input.value, cursor: (page?.range?.live || page?.before)?.cursor, list: [] };
+    backlog = { at: -1, draft: commandText(), cursor: (page?.range?.live || page?.before)?.cursor, list: [] };
     appendSent(backlog, view.sent);
   }
   const next = backlog.at + (older ? 1 : -1);
@@ -4342,7 +4343,11 @@ function appendSent(browse, sent) {
   browse.list = [...new Set([...browse.list, ...sent.slice().reverse(), ...fallback])];
 }
 function showBacklog() {
-  setInput(backlog.at < 0 ? backlog.draft : backlog.list[backlog.at]);
+  const recalled = editableCommand(backlog.at < 0 ? backlog.draft : backlog.list[backlog.at]);
+  view.files = view.files.filter(f => !f.command);
+  if (recalled.file) view.files.unshift(recalled.file);
+  setInput(recalled.text);
+  drawThumbs();
   grow();
 }
 async function olderInputs(browse) {
@@ -4392,7 +4397,7 @@ new ResizeObserver(([entry]) => {
 }).observe($("composer"));
 
 function grow() {
-  $("composer").classList.toggle("shell", input.value.startsWith("!"));
+  $("composer").classList.toggle("shell", !draftCommand() && input.value.startsWith("!"));
   fitInput();
   drawSendButton();
   keepDraft();
@@ -4425,6 +4430,7 @@ function drawThumbs() {
   box.replaceChildren();
   box.hidden = !view.images.length && !view.files.length && !attachmentReads.some((r) => r.key === draftKey());
   view.files.forEach((file, i) => {
+    if (file.command) { box.append(commandChip(file.command, true)); return; }
     if (file.conversation) { box.append(view.treeUI.chip(file, i)); return; }
     if (file.path) { box.append(localFileCard(file, i)); return; }
     const chip = el("span", "file");
@@ -4737,18 +4743,21 @@ function waitingNode(entry) {
   if (entry.id) node.dataset.id = entry.id;
   const details = el("details"), summary = el("summary");
   const how = entry.mode === "queue" ? "Queued for after this turn" : "Waiting to be sent";
-  const refs = view.treeUI.split(entry.text);
-  const message = splitMessageFiles(refs.text);
+  const message = messageParts(entry);
   const preview = message.text.split("\n")[0]
-    || [...refs.items, ...message.files, ...(entry.images || [])].map(f => f.name).join(", ") || "Attached files";
-  summary.append(el("span", "queue-preview", preview));
-  summary.setAttribute("aria-label", how + ": " + preview);
+    || [...message.refs, ...message.files, ...(entry.images || [])].map(f => f.name).join(", ")
+    || (entry.command ? "" : "Attached files");
+  const line = el("span", "queue-preview", preview);
+  if (message.commands.length) line.prepend(...message.commands.flatMap(c => [commandChip(c), " "]));
+  summary.append(line);
+  const caption = how + ": " + line.textContent;
+  summary.setAttribute("aria-label", caption);
   details.addEventListener("toggle", () => {
-    summary.setAttribute("aria-label", details.open ? "Collapse queued message" : how + ": " + preview);
+    summary.setAttribute("aria-label", details.open ? "Collapse queued message" : caption);
   });
   details.append(summary);
   const body = el("div", "queue-body", message.text);
-  if (refs.items.length) body.append(view.treeUI.chips(refs.items));
+  if (message.chips) body.prepend(message.chips);
   if (message.files.length) body.append(sentFileList(message.files));
   if (entry.images?.length) {
     const pics = el("div", "pics");
@@ -4786,15 +4795,16 @@ function waitingNode(entry) {
       const result = await api(`/api/sessions/${sid}/unqueue`, { text: entry.text, queue_id: entry.id });
       if (view.session === sid) {
         if (result.state) setState(result.state); else removeWaiting({ text: entry.text, queue_id: entry.id });
-        restoreUserMessage(entry.text);
+        restoreUserMessage(entry.text, entry.command);
         view.images.push(...images);
         drawThumbs();
         keepDraft();
         input.focus();
       } else {
         // A navigation during the request must return input to its own conversation, not discard it.
-        drafts[sid] = message.text + (drafts[sid] ? "\n\n" + drafts[sid] : "");
-        draftFiles[sid] = [...(draftFiles[sid] || []), ...message.files, ...refs.items];
+        const restored = restoredDraft(entry.text, entry.command, drafts[sid] || "", draftFiles[sid] || []);
+        drafts[sid] = restored.text;
+        draftFiles[sid] = restored.files;
         draftImages[sid] = [...(draftImages[sid] || []), ...images];
         draftsTouched.add(sid);
         saveDrafts();
@@ -4824,7 +4834,7 @@ async function send(mode = "steer") {
     notice("Some attachments could not be added. Remove or reattach the failed files before sending.");
     return;
   }
-  const text = input.value.trim();
+  const text = commandText().trim();
   if (!text && !view.images.length && !view.files.length) return;
   if (isTrimCommand(text) || text === "确认裁剪" || text === "取消裁剪") {
     hidePopup();
@@ -4838,7 +4848,7 @@ async function send(mode = "steer") {
   notice("");
   hidePopup();
   if (text.startsWith("!")) return runShell(text);
-  if (input.value.startsWith("/")) {                 // " /like this" goes to the model as it is
+  if (draftCommand() || input.value.startsWith("/")) {   // " /like this" goes to the model as it is
     const ran = runCommand(text);
     if (ran === "ran") { setInput(""); grow(); return; }
     if (ran === "unknown") return;
@@ -4872,14 +4882,15 @@ async function send(mode = "steer") {
       }
     } catch (error) { notice(error.message); return; }
     finally { view.sending = false; }
-    if (input.value.trim() !== text || imageBudget() !== budget || attachmentReads.some(r => r.key === draftKey())) {
+    if (commandText().trim() !== text || imageBudget() !== budget || attachmentReads.some(r => r.key === draftKey())) {
       return;
     }
   }
   view.sending = true;
   view.sentAt = Date.now();
   const images = view.images, files = view.files;
-  const giveBack = () => { input.value = text; view.images = images; view.files = files; drawThumbs(); grow(); };
+  const typed = input.value;
+  const giveBack = () => { input.value = typed; view.images = images; view.files = files; drawThumbs(); grow(); };
   input.value = "";
   view.images = [];
   view.files = [];
@@ -4889,7 +4900,7 @@ async function send(mode = "steer") {
     if (!(await ensureSession())) { giveBack(); return; }
     log.querySelector(".welcome")?.remove();
     view.sentPics = images.length ? images.map((i) => i.url) : null;
-    const body = { mode, text: withFiles(text, files.filter(f => !f.conversation)),
+    const body = { mode, text: withFiles(text, files.filter(f => !f.conversation && !f.command)),
                    images: images.map(({ name, data }) => ({ name, data })) };
     const references = files.filter(f => f.conversation).map(f => f.conversation);
     if (references.length) body.references = references;
@@ -5015,7 +5026,7 @@ async function suggest() {
   const mine = ++fileQuery, draft = draftKey();
   fileSuggestPending = false;
   const before = input.value.slice(0, input.selectionStart);
-  if (/^\/[\w-]*$/.test(before)) {
+  if (!draftCommand() && /^\/[\w-]*$/.test(before)) {
     const word = before.toLowerCase();
     const items = [...COMMANDS.filter((c) => c[0].startsWith(word)).map(([key, detail, run]) => ({ key, detail, run })),
                    ...view.commands.filter((c) => `/${c.name}`.startsWith(word))
@@ -5024,7 +5035,12 @@ async function suggest() {
       hidePopup();
       if (item.message) {                             // a command that is a message: written out, for its words
         const rest = input.value.slice(input.selectionStart).replace(/^\s+/, "");
-        setInput(`${item.key} ${rest}`, item.key.length + 1);
+        const choice = editableCommand(`${item.key} ${rest}`);
+        if (choice.file) {
+          view.files.unshift(choice.file);
+          setInput(choice.text, 0);
+          drawThumbs();
+        } else setInput(`${item.key} ${rest}`, item.key.length + 1);
         grow();
         return;
       }
@@ -5971,15 +5987,32 @@ function confirmRewind(id, n) {
   }, "rewind-dialog");
 }
 
-function restoreUserMessage(text) {
+function restoredDraft(text, command, typed, files) {
   const refs = view.treeUI.split(text);
-  const message = splitMessageFiles(refs.text);
-  for (const ref of refs.items) view.treeUI.attach(ref);
-  if (message.text) putInInput(message.text);
-  for (const file of message.files) {
-    if (!view.files.some((f) => f.path === file.path)) view.files.push(file);
+  const restored = editableCommand(refs.text, command);
+  const message = splitMessageFiles(restored.text);
+  const old = files.find(f => f.command);
+  if (old) {
+    typed = old.prefix + typed;
+    files = files.filter(f => !f.command);
   }
+  if (restored.file) files.unshift(restored.file);
+  for (const ref of refs.items) {
+    if (!files.some(f => f.conversation === ref.conversation)) files.push(ref);
+  }
+  for (const file of message.files) {
+    if (!files.some(f => f.path === file.path)) files.push(file);
+  }
+  const combined = [message.text, typed].filter(Boolean).join("\n\n");
+  return {text: combined, files, caret: message.text.length};
+}
+
+function restoreUserMessage(text, command) {
+  const restored = restoredDraft(text, command, input.value, view.files);
+  view.files = restored.files;
+  setInput(restored.text, restored.caret);
   drawThumbs();
+  grow();
 }
 
 const rewind = guard(async (n, text) => {
@@ -6003,7 +6036,7 @@ const rewind = guard(async (n, text) => {
   if (!current()) return;
   if (done.conversation) drawHistory(done.history, false, done);
   setState(done.state);
-  if (done.text) restoreUserMessage(done.text);
+  if (done.text) restoreUserMessage(done.text, done.command);
   if (done.pictures && done.pictures.length) await attachStored(done.pictures);   // its images, back with it
   if (!current()) return;
   keepDraft();
@@ -6041,11 +6074,14 @@ const tryAgain = guard(async (n, text) => {
   view.sentPics = pictures.length ? pictures.map((name) => authURL(`/api/sessions/${view.session}/images/${name}`)) : null;
   const sentState = view.state;
   try {
-    await api(at("message"), { text, pictures });
+    const refs = done.command ? view.treeUI.split(text) : {text, items: []};
+    const body = {text: refs.text, pictures};
+    if (refs.items.length) body.references = refs.items.map(ref => ref.conversation);
+    await api(at("message"), body);
   } catch (err) {
     if (!current()) return;
     view.sentPics = null;
-    restoreUserMessage(text);                        // rewound but not sent: keep its files out of the editable text
+    restoreUserMessage(text, done.command);          // rewound but not sent: keep its files out of the editable text
     await attachStored(pictures);
     throw err;
   }
@@ -6637,6 +6673,11 @@ input.addEventListener("input", (event) => {
 });
 input.addEventListener("keydown", (event) => {
   if (composing(event)) return;
+  if (event.key === "Backspace" && !input.value && draftCommand()) {
+    event.preventDefault();
+    removeCommand();
+    return;
+  }
   const menu = view.popupItems.length > 0;
   if (!menu && !fileSuggestPending && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey
       && (event.key === "Tab" || event.key === "ArrowRight") && window.freehandSuggestions?.accept()) {

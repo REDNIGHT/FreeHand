@@ -128,12 +128,39 @@ def item_summary(item: Any) -> dict[str, Any]:
 said_item = ui.said_item
 
 
+class _CommandText(str):
+    """Keep a command's display data with its exact inbox entry, even for identical expanded strings."""
+    display: dict[str, Any]
+
+    def __new__(cls, text: str, display: dict[str, Any]):
+        value = super().__new__(cls, text)
+        value.display = display
+        return value
+
+    def __getnewargs__(self):
+        # Some providers copy the request for prompt cache keepalives.
+        return str(self), self.display
+
+
+def _shown(text: str) -> dict[str, Any]:
+    return text.display if isinstance(text, _CommandText) else {"text": text}
+
+
+class _WebAgent(Agent):
+    def journal(self, kind: str, **fields: Any) -> None:
+        # Keep the model transcript and the journal's text intact for rewind and branch matching.
+        text = fields.get("text")
+        if kind == "user" and isinstance(text, _CommandText):
+            fields["display"] = text.display
+        super().journal(kind, **fields)
+
+
 class Controller:
     def __init__(self, session_dir: Path, cwd: Path, *, workbench: Any = None) -> None:
         self.workbench = workbench
         self.dir, self.cwd = session_dir, cwd
         self.history_index = HistoryIndex()
-        self.agent = Agent(session_dir)
+        self.agent = _WebAgent(session_dir)
         self.agent.log_to_stderr = False
         self.agent.observer = self.observe
         self.agent.steerable = True                # someone types here: a message can steer a running response
@@ -232,7 +259,8 @@ class Controller:
         cfg, m = self.agent.cfg, self.agent.meta
         info = session.info(self.dir)
         with self.lock:
-            queued, waiting = list(self.queued), list(self.waiting)
+            waiting = [{**e, **_shown(e["text"])} for e in self.waiting]
+            queued = [e["text"] for e in waiting]
         return {"id": self.dir.name, "title": info.get("title") or "", "cwd": str(self.cwd), "busy": self.busy,
                 "project": session.project_path(info), "stopping": self.stopping,
                 "retry": self.retry, "transport_notice": self.transport_notice,
@@ -408,12 +436,12 @@ class Controller:
         elif kind == "transcript_edit":
             self.emit({**edit_event(data, data.get("when") == "between turns"), "state": self.state()})
         elif kind == "delivered":
-            text = str(data.get("text", ""))
+            text = data.get("text", "")
             with self.lock:
                 entry = self.forget_waiting(text, "steer")
                 pictures = [export.store_image(self.dir, base64.b64decode(p["image_url"].split(",", 1)[1])).name
                             for p in data.get("images", [])]
-            self.emit({"type": "user", "text": text, "queued": True,
+            self.emit({"type": "user", **_shown(text), "queued": True,
                        "queue_id": entry.get("id") if entry else None, "images": len(pictures), "pictures": pictures})
         elif kind == "retry":
             self._said = ""                               # the call streams the whole reply again
@@ -466,7 +494,8 @@ class Controller:
         threading.Thread(target=read, name="freehand-tail", daemon=True).start()
 
     # ---- turns ---------------------------------------------------------------------------------------------------- #
-    def send(self, text: str, images: list[tuple[str, bytes]] | None = None, mode: str = "steer") -> str:
+    def send(self, text: str, images: list[tuple[str, bytes]] | None = None, mode: str = "steer",
+             *, display: dict[str, Any] | None = None) -> str:
         """Start a turn, steer the running one, or defer a separate turn until it finishes.
         Returns "started" or "queued". Raises ControlError when there is nothing to sign a request with."""
         if mode not in ("steer", "queue"):
@@ -475,6 +504,8 @@ class Controller:
         if not text and not images:
             raise ControlError("The message is empty.")
         text = text or "(see the image)"
+        if display:
+            text = _CommandText(text, display)
         checkout_lock.check(self.cwd, self.dir)
         with self.lock:
             self._check_open()
@@ -502,7 +533,8 @@ class Controller:
             self.stopping = False
             self.busy = True
             self.asked_at = time.time()
-        self.emit({"type": "user", "text": text, "images": len(images or []), "n": len(history_index(self.dir).turns)})
+        self.emit({"type": "user", **_shown(text), "images": len(images or []),
+                   "n": len(history_index(self.dir).turns)})
         self.worker = threading.Thread(target=self.work, args=(text, images or []), name="freehand-turn", daemon=True)
         self.worker.start()
         return "started"
@@ -534,7 +566,7 @@ class Controller:
                     if removed:
                         self.waiting.remove(removed)
                     self.queued.remove(text)
-                    self.emit({"type": "unqueued", "text": text, "queue_id": removed["id"] if removed else None,
+                    self.emit({"type": "unqueued", **_shown(text), "queue_id": removed["id"] if removed else None,
                                "state": self.state()})
                     return
             if entry is not None:
@@ -544,7 +576,7 @@ class Controller:
             if text not in self.queued or not self.agent.unqueue(text):
                 raise ControlError("The model has read it already.")
             removed = self.forget_waiting(text, "steer", latest=True)
-            self.emit({"type": "unqueued", "text": text, "queue_id": removed["id"] if removed else None,
+            self.emit({"type": "unqueued", **_shown(text), "queue_id": removed["id"] if removed else None,
                        "state": self.state()})
 
     def name(self) -> None:
@@ -575,7 +607,7 @@ class Controller:
                         parts = [p for p in parts if p]
                     if message:
                         entry = self.forget_waiting(message, mode)
-                        self.emit({"type": "user", "text": message, "images": len(images),
+                        self.emit({"type": "user", **_shown(message), "images": len(images),
                                    "queue_id": entry.get("id") if entry else None,
                                    "pics": [p["image_url"] for p in parts], "n": len(history_index(self.dir).turns)})
                     else:
@@ -589,7 +621,7 @@ class Controller:
                 self.stopping = False
                 if self.deferred:
                     # A failed turn must not silently discard the follow-ups it never started.
-                    self.emit({"type": "returned", "texts": [text for text, _ in self.deferred],
+                    self.emit({"type": "returned", "texts": [_shown(t)["text"] for t, _ in self.deferred],
                                "images": [{"name": name, "data": base64.b64encode(data).decode("ascii"),
                                            "url": (image_part(data) or {}).get("image_url")}
                                           for _, images in self.deferred for name, data in images]})
@@ -621,6 +653,9 @@ class Controller:
         asked, at, sent = text, len(self.agent.items), time.time()
         tools_before = self.agent.meta["tool_calls"]
         entry = {"items": at, "commit": None, "text": asked[:4000], "time": sent}
+        if isinstance(asked, _CommandText):
+            original = asked.display["text"].partition("\n\n<conversation_references>")[0]
+            entry["command_title"] = session.clip_title(" ".join(original.split(maxsplit=1)).splitlines()[0])
         slot: int | None = None
         snap: dict[str, str | None] = {}
 
@@ -665,6 +700,8 @@ class Controller:
             text = self.mcp_refresh + "\n\n" + text
         text = interactive_context(self.agent, self.cwd, fresh=self.fresh, project=trusted,
                                    mcp_names=self.mcp_names) + text
+        if isinstance(asked, _CommandText):
+            text = _CommandText(text, asked.display)
         self.fresh = False
         self.mcp_refresh = None
         t0 = time.time()
@@ -693,8 +730,9 @@ class Controller:
             pending = self.agent.take_pending()
             with self.lock:
                 deferred, self.deferred = self.deferred, []
+                give_back = [_shown(e["text"])["text"] for e in self.waiting]
             pending += [(text, [p for _, data in images if (p := image_part(data))]) for text, images in deferred]
-            dropped = [text for text, _ in pending]
+            dropped = [_shown(text)["text"] for text, _ in pending]
             returned_images = [{"name": "image", "data": p["image_url"].split(",", 1)[1], "url": p["image_url"]}
                                for _, parts in pending for p in parts]
             # Never block stop on an unfinished initial snapshot, and skip diffing when no tool ran in this turn.
@@ -704,14 +742,15 @@ class Controller:
                 finish_text()
             # the person's own messages as typed go back to the input (not_sent also holds shared `!` output)
             self._interrupted_event = {"type": "turn_end", "status": "interrupted", "summary": "",
-                                       "not_sent": dropped, "give_back": list(self.queued),
+                                       "not_sent": dropped, "give_back": give_back,
                                        "returned_images": returned_images, "kept": bool(kept)}
             return False
         except SessionBusy:
             ready.wait()
             # taken by another process just now: the message was not sent, and goes back to the input
             self.elsewhere = True
-            self.emit({"type": "turn_end", "status": "error", "not_sent": [asked], "give_back": [asked],
+            original = _shown(asked)["text"]
+            self.emit({"type": "turn_end", "status": "error", "not_sent": [original], "give_back": [original],
                        "summary": "The model is working on this session in another Freehand window or terminal; "
                                   "your message was not sent."})
             return False
@@ -1060,7 +1099,8 @@ class Controller:
         elif code and changes:
             self.agent.notes.append(f"[harness] the user put the files back as they were before their message "
                                     f"“{firsts[n][:80]}”: {listing}.")
-        return {"text": text if talk else "", "files": len(changes) if code else 0, "conversation": talk,
+        restored = shown[n].get("display") or {"text": text}
+        return {**(restored if talk else {"text": ""}), "files": len(changes) if code else 0, "conversation": talk,
                 "overwritten": overwritten}
 
     def put_back(self) -> dict[str, Any]:

@@ -649,6 +649,8 @@ def info(d: Path) -> dict[str, Any]:
         records = json.loads((d / "messages.json").read_text(encoding="utf-8"))
         data["asked"] = float(records[-1]["time"]) if records else 0.0
         data["has_messages"] = bool(records)
+        if records and isinstance(records[0], dict) and not data.get("title") and records[0].get("command_title"):
+            data["title"] = records[0]["command_title"]
     except (FileNotFoundError, ValueError, KeyError, TypeError, IndexError):
         data["asked"], data["has_messages"] = 0.0, False
     data["asked"] = data["asked"] or data["updated"]
@@ -844,7 +846,8 @@ def auto_title(d: Path) -> str | None:
     if json.loads((d / "session.json").read_text(encoding="utf-8")).get("title"):
         return None
     entries = list(export.timeline(d))
-    asked = next((e["text"] for e in entries if e["kind"] == "user" and not e.get("queued")), "").strip()
+    first = next((e for e in entries if e["kind"] == "user" and not e.get("queued")), {})
+    asked = first.get("display", first).get("text", "").strip()
     said = next((e["text"] for e in entries if e["kind"] == "assistant"), "").strip()
     if not asked or attachments.message_title(asked):
         return None

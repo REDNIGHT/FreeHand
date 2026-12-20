@@ -128,6 +128,7 @@ def _timeline(d: Path, pictures: bool = False, *, source: Iterable[dict[str, Any
                 yield {"kind": "shared", "text": text}
             else:
                 yield {"kind": "user", "text": user_text(text), "queued": bool(ev.get("queued")),
+                       **({"display": ev["display"]} if ev.get("display") else {}),
                        "images": count, "ts": ev.get("ts"), **({"pictures": names} if pictures else {})}
         elif kind == "assistant":
             text = str(ev.get("text", ""))

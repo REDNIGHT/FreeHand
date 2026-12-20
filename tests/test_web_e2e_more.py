@@ -539,10 +539,28 @@ def test_slash_commands_that_are_messages_are_offered_and_sent_as_their_text(tmp
         page.wait_for("[...document.querySelectorAll('#popup .k')].some(k => k.textContent === '/hello')")
         assert page.eval("$('popup').getAttribute('role')") == "listbox"
         _press(page, "Enter", 13)
-        assert page.eval("$('input').value") == "/hello "
+        chip = "document.querySelector('#thumbs .command-chip')"
+        assert page.eval(f"{chip}.textContent") == "/hello"
+        assert page.eval("input.value") == ""
+        _press(page, "Backspace", 8)
+        assert not page.eval(f"Boolean({chip})")
+        _type(page, "/hell")
+        _press(page, "Tab", 9)
         _type(page, "the world")
         _press(page, "Enter", 13)
         page.wait_for("document.body.innerText.includes('hello sent')")
+        assert page.eval("log.querySelector('.you .command-chip').textContent") == "/hello"
+        assert page.eval("log.querySelector('.you > .text').textContent") == "the world"
+        assert page.eval("view.sent.at(-1)") == "/hello the world"
+        page.eval("copy = text => { window.copied = text }; log.querySelector('.you .acts button').click()")
+        assert page.eval("window.copied") == "/hello the world"
+        assert not page.eval(f"Boolean({chip})")
+        _press(page, "ArrowUp", 38)
+        assert page.eval(f"{chip}.textContent") == "/hello"
+        assert page.eval("input.value") == "the world"
+        page.eval(f"{chip}.querySelector('button').click()")
+        assert page.eval("input.value") == "the world"
+        assert not page.eval(f"Boolean({chip})")
         page.eval("help()")                                   # the list of keys names it too
         listed = page.eval("document.getElementById('dialog').textContent")
         assert "/hello" in listed and "/worktree-task" in listed

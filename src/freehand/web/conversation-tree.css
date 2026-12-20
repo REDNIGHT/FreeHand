@@ -38,7 +38,8 @@
 .conversation-chip .icon { width: 20px; height: 20px; }
 .conversation-refs { display: flex; flex-wrap: wrap; gap: 6px; align-self: stretch; }
 .you .conversation-refs + .text { display: block; margin-top: 8px; }
-.queue-body .conversation-refs:not(:first-child) { margin-top: 8px; }
+.queue-body .conversation-refs { margin-bottom: 6px; }
+.queue-preview .command-chip { padding-block: 0; line-height: 18px; }
 .tree-cleanup:not(:empty) { border-top: 1px solid var(--hair); margin-top: 14px; padding-top: 12px; font-size: 13px; }
 .tree-cleanup label, .tree-ref, .tree-usage, .tree-occupants button { display: flex; align-items: center; gap: 8px; }
 .tree-cleanup label { font-weight: 600; }

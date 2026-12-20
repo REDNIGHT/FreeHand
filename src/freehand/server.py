@@ -413,7 +413,8 @@ class Hub:
                     continue
                 if needle not in raw.lower():                   # most sessions are passed over without parsing
                     continue
-                said = (e.get("text") or "" for e in export.timeline(d) if e["kind"] in ("user", "assistant"))
+                said = (e.get("display", e).get("text") or "" for e in export.timeline(d)
+                        if e["kind"] in ("user", "assistant"))
                 line = next((ln.strip() for text in said for ln in text.splitlines() if needle in ln.lower()), "")
                 if not line:
                     continue                                    # only in commands or their output
@@ -750,7 +751,7 @@ class Hub:
         return [{k: cmd[k] for k in ("name", "description", "kind")}
                 for cmd in usercommands.available(c.cwd if c else cwd or auth.home(), project, PAGE_COMMANDS)]
 
-    def expand(self, c: Controller, text: str) -> str:
+    def expand(self, c: Controller, text: str, invocation: dict[str, Any] | None = None) -> str:
         """A message that starts with the name of a command (`/review this`): the text it stands for. Anything else
         is sent as it was written."""
         if not text.lstrip().startswith("/"):
@@ -758,7 +759,7 @@ class Hub:
         project = c.agent.cfg.get("project_instructions", True) is not False
         if trim.builtin(text.strip(), c.cwd, project):
             raise ApiError(400, trim.INTERACTIVE)
-        return usercommands.expand(c.cwd, text, project, PAGE_COMMANDS) or text
+        return usercommands.expand(c.cwd, text, project, PAGE_COMMANDS, invocation=invocation) or text
 
     def pictures(self, c: Controller, names: Any) -> list[tuple[str, bytes]]:
         """Images kept with the session, by name, to send again (a message tried again or edited)."""
@@ -1336,12 +1337,16 @@ class Handler(BaseHTTPRequestHandler):
                 mode = data.get("mode", "steer")
                 if mode not in ("steer", "queue"):
                     raise ApiError(400, "Message mode must be steer or queue.")
-                text = hub.expand(c, str(data.get("text") or ""))
+                original = str(data.get("text") or "")
+                invocation: dict[str, Any] = {}
+                text = hub.expand(c, original, invocation)
                 if data.get("references"):
                     project = session.project_path(session.info(c.dir))
                     refs = conversation_tree.references(data["references"], project)
                     text = f"{text}\n\n{refs}" if text else refs
-                return {"result": c.send(text, images[:IMAGES_MAX], mode=mode)}
+                    original = f"{original}\n\n{refs}" if original else refs
+                display = {"text": original.strip(), "command": invocation} if invocation else None
+                return {"result": c.send(text, images[:IMAGES_MAX], mode=mode, display=display)}
             if action == "shell":
                 return c.shell(str(data.get("command") or ""), share=data.get("share") is not False)
             if action == "revert-files":

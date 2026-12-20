@@ -55,8 +55,9 @@ def available(cwd: Path, project: bool = True, taken: Any = ()) -> list[dict[str
     return sorted((c for c in found.values() if c["name"] not in gone), key=lambda c: c["name"])
 
 
-def expand(cwd: Path, text: str, project: bool = True, taken: Any = ()) -> str | None:
-    """The message a `/name words` stands for, or None when no such command is here."""
+def expand(cwd: Path, text: str, project: bool = True, taken: Any = (), *,
+           invocation: dict[str, Any] | None = None) -> str | None:
+    """Expand `/name words`, or return None if unknown. Optionally identify the invocation for display."""
     parts = text.split(maxsplit=1)
     if not parts:
         return None
@@ -68,7 +69,7 @@ def expand(cwd: Path, text: str, project: bool = True, taken: Any = ()) -> str |
     if command is None:
         return None
     if command["kind"] == "skill":
-        return _with_skills(args, inline_names(text.strip()), commands, leading=name)
+        body = _with_skills(args, inline_names(text.strip()), commands, leading=name, invocation=invocation)
     else:
         try:
             template = Path(command["path"]).read_text(encoding="utf-8", errors="replace")
@@ -81,10 +82,12 @@ def expand(cwd: Path, text: str, project: bool = True, taken: Any = ()) -> str |
                 body = " ".join(body.strip().splitlines())
             if "$FREEHAND_CLI" in body:
                 body = body.replace("$FREEHAND_CLI", session.own_command())
-    if "$ARGUMENTS" in body:
-        body = body.replace("$ARGUMENTS", args)
-    elif args:
-        body = body.rstrip() + "\n\n" + args
+        if "$ARGUMENTS" in body:
+            body = body.replace("$ARGUMENTS", args)
+        elif args:
+            body = body.rstrip() + "\n\n" + args
+    if invocation is not None and body.strip():
+        invocation.update(name=name, kind=command["kind"])
     return body.strip()
 
 
@@ -123,13 +126,17 @@ def inline_names(text: str) -> list[str]:
     return list(dict.fromkeys(m[1].lower() for m in INLINE.finditer(prose(text))))
 
 
-def _with_skills(text: str, names: list[str], commands: list[dict[str, str]], leading: str = "") -> str:
+def _with_skills(text: str, names: list[str], commands: list[dict[str, str]], leading: str = "",
+                 invocation: dict[str, Any] | None = None) -> str:
     skills = {c["name"]: c for c in commands if c["kind"] == "skill"}
 
     def note(name: str) -> str:
         return f"Use the `{name}` skill: read {skills[name]['path']} first and follow it."
 
-    notes = [note(n) for n in names if n in skills and n != leading]
+    inline = [n for n in names if n in skills and n != leading]
+    if invocation is not None and inline:
+        invocation["inline"] = inline
+    notes = [note(n) for n in inline]
     if leading:
         text = (note(leading) + "\n\n" + text).rstrip()
     return text.rstrip() + "\n\n" + "\n".join(notes) if notes else text
