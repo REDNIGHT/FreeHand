@@ -53,6 +53,7 @@
 - `commands/`（F018）：每个内置消息命令是一个同名 Markdown 文件，`usercommands.py` 读取说明，显式调用时才展开。
   `description` 用于菜单；`fold: true` 保持原来单段消息的换行语义。`$ARGUMENTS` 替换参数或默认追加参数，
   `$FREEHAND_CLI` 仅在内置模板中替换为当前安装的命令前缀。终端、网页和无头命令共用发现和覆盖规则。
+  终端行内补全保留技能与普通命令的区分；个人状态行只在终端显示。切换工作树重新绑定钩子时不重复触发会话启动。
   `commands/worktree_task.py` 经本实例后台服务的普通消息入口投递一次，复用已有 Git、Hg 登记与会话绑定保护。
   不经过 Skill 发现或 Agent 适配。升级时核对包资源、旧命令原文、同名覆盖和桌面版命令前缀。
 - `commands/trim.md`（F027）：沿用 F018 发现与同名覆盖。仅命中内置版本时由网页和终端拦截，不展开为主对话消息。
@@ -104,7 +105,7 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 
 ## 内核例外：Responses 工具记录完整性（F001、F014）
 
-按已合入的官方提交 `deb5893` 核对，内核差异限于 `runtime/agent.py`、`runtime/providers.py` 和
+按已合入的官方提交 `7baf3e5` 核对，内核差异限于 `runtime/agent.py`、`runtime/providers.py` 和
 新增的 `runtime/toolpairs.py`。`prompt.md` 无差异。这里记录现有例外，不是对未来内核改动的预先授权。
 
 | 例外 | 必须保留的行为 | 为什么不能只靠界面 |
@@ -128,7 +129,7 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 以下为检查示例。下次同步时将 `upstream` 换成本次实际合入的官方提交。测试使用隔离目录与模拟服务。
 
 ```bash
-upstream=deb5893
+upstream=7baf3e5
 git merge-base --is-ancestor "$upstream" HEAD && \
   git diff --stat "$upstream" HEAD -- src/freehand/runtime src/freehand/prompt.md
 uv run pyflakes src tests .github/scripts
