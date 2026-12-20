@@ -99,11 +99,11 @@ def test_explicit_revision_title_and_collision_do_not_reuse_empty_directory(main
     assert git(tree, 'rev-parse', 'HEAD').strip() == initial != git(main, 'rev-parse', 'HEAD').strip()
 
 
-@pytest.mark.parametrize('older', [False, True])
-def test_hg_share_uses_independent_bookmark_and_committed_revision(repo, service, run, monkeypatch, older):
+@pytest.mark.parametrize('older, bookmark', [(False, False), (True, False), (False, True)])
+def test_hg_share_uses_bookmark_only_on_request(repo, service, run, monkeypatch, older, bookmark):
     monkeypatch.chdir(repo)
     session.set_trust(repo, True)
-    hg(repo, 'bookmark', 'stable')
+    hg(repo, 'bookmark', 'stable' if bookmark else NAME)
     initial = hgflow.current(repo)['node']
     if older:
         (repo / 'code').write_text('second')
@@ -111,11 +111,17 @@ def test_hg_share_uses_independent_bookmark_and_committed_revision(repo, service
     (repo / 'code').write_text('uncommitted')
     before = hgflow.current(repo)
     args = ['--base', '0'] if older else []
+    if bookmark:
+        args.append('--bookmark')
     job = run('start', NAME, *args)
     tree = Path(job['tree'])
     assert checkout_lock.pinned(session.sessions_dir() / job['sid'])
-    assert job['base'] == hgflow.current(tree)['node'] == initial
-    assert hgflow.current(tree)['bookmark'] == tree.name == NAME
+    here = hgflow.current(tree)
+    assert job['base'] == here['node'] == initial
+    assert tree.name == NAME and here['branch'] == 'default'
+    assert (here['bookmark'] or None) == job['bookmark'] == (NAME if bookmark else None)
+    assert hg(tree, 'bookmarks', '-T', '{bookmark}') == (NAME if bookmark else '')
+    assert session.info(service[0][0])['worktree']['branch'] == (NAME if bookmark else 'default')
     assert (tree / 'code').read_text() == 'initial\n' and (repo / 'code').read_text() == 'uncommitted'
     assert hgflow.current(repo) == before and service[0][1] == MESSAGE
     records = workbench.read_json(hgshares.registry(repo))
@@ -125,6 +131,7 @@ def test_hg_share_uses_independent_bookmark_and_committed_revision(repo, service
 def test_failed_preflight_does_not_create_checkout_or_claim(main, service, run, monkeypatch, tmp_path, isolated_home):
     for name in ['../escape', 'main', 'feature/']:
         run('start', name, success=False)
+    run('start', NAME, '--bookmark', success=False)
     run('start', NAME, '--base', 'missing', success=False)
     run('start', NAME, message=' ', success=False)
     session.set_trust(main, False)

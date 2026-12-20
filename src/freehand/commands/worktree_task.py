@@ -32,7 +32,8 @@ def register(sub: argparse._SubParsersAction) -> None:
     parser.set_defaults(func=command)
     actions = parser.add_subparsers(dest='operation', required=True)
     new = actions.add_parser('start', help='send one message from stdin in a trusted main checkout')
-    new.add_argument('name', help='conversation, working folder and Git branch or Hg bookmark name')
+    new.add_argument('name', help='conversation, working folder and Git branch name')
+    new.add_argument('--bookmark', action='store_true', help='Hg only: create an independent bookmark with this name')
     new.add_argument('--title', help='override the conversation title')
     new.add_argument('--base', help='starting revision (default: current commit, without uncommitted edits)')
     actions.add_parser('status', help='read delivery and conversation status').add_argument('task')
@@ -97,11 +98,12 @@ def status(state: Path, task: str) -> None:
     print(json.dumps(record, ensure_ascii=False), flush=True)
 
 
-def revision(root: Path, kind: str, name: str, base: str | None) -> str:
+def revision(root: Path, kind: str, name: str, base: str | None, *, bookmark: bool) -> str:
     if kind == 'hg':
         check(hgshares.main_root(root) == root, 'Start from the main Mercurial checkout.')
-        hgflow.check_name(root, name)
-        check(name not in hg(root, 'bookmarks', '-T', '{bookmark}\\n').splitlines(), 'Bookmark already exists.')
+        if bookmark:
+            hgflow.check_name(root, name)
+            check(name not in hg(root, 'bookmarks', '-T', '{bookmark}\\n').splitlines(), 'Bookmark already exists.')
         return hgflow.revision(root, base or '.')[0]
     # Check strict registration support before creating a branch, not just after the checkout is published.
     try:
@@ -118,7 +120,7 @@ def create(root: Path, record: dict) -> Path:
     name, base = record['name'], record['base']
     metadata = conversation_tree.parent_metadata(record['parent'])
     if record['vcs'] == 'hg':
-        data = dict(vcs='hg', mode='bookmark', branch=name, base=base)
+        data = dict(vcs='hg', mode='bookmark' if record['bookmark'] else 'folder', branch=name, base=base)
         return hgshares.bind(root, data, metadata=metadata, prefer_name=True, worktree_task=True)
     tree = gitflow.new_worktree(root, name, base, prefer_name=True)
     git_worktrees.verified(root, tree)
@@ -141,6 +143,7 @@ def start(state: Path, args: argparse.Namespace) -> None:
     root = repo or session.git_root(cwd)
     check(root and session.trust(root) is True, 'Start from a trusted Git or Mercurial repository.')
     check(not state.parent.is_relative_to(root), 'Choose a Freehand home outside the repository.')
+    check(not args.bookmark or repo, '--bookmark requires a Mercurial repository.')
     parent = parent_id(root)
     task = hashlib.sha256(os.fsencode(root) + b'\0' + name.encode()).hexdigest()[:20]
     path = state / (task + '.json')
@@ -153,8 +156,10 @@ def start(state: Path, args: argparse.Namespace) -> None:
           and url.path in ('', '/') and not url.username and daemon.ping(server),
           'Open the Freehand desktop app or background service for this instance first.')
     kind = 'hg' if repo else 'git'
-    base = revision(root, kind, name, args.base)
+    base = revision(root, kind, name, args.base, bookmark=args.bookmark)
     record = dict(id=task, name=name, title=title, parent=parent, vcs=kind, main=str(root), base=base, phase='creating')
+    if repo:
+        record['bookmark'] = name if args.bookmark else None
     claim(path, record)
     print('Task ID:', task, file=sys.stderr, flush=True)
     folder = create(root, record)
@@ -162,7 +167,14 @@ def start(state: Path, args: argparse.Namespace) -> None:
     tree = Path(info['cwd'])
     check(info.get('tree_parent') == parent and info['project'] == str(root) and tree != root
           and tree.is_relative_to(state.parent / 'worktrees') and tree.is_dir() and tree.resolve() == tree
-          and info['worktree'] == dict(branch=name, base=base), 'New conversation or checkout mismatch. Not sending.')
+          and info['worktree']['base'] == base, 'New conversation or checkout mismatch. Not sending.')
+    branch = name
+    if repo:
+        here = hgflow.current(tree)
+        check((here['bookmark'] or None) == record['bookmark'] and here['node'] == base,
+              'New Share bookmark or revision mismatch. Not sending.')
+        branch = here['bookmark'] or here['branch']
+    check(info['worktree']['branch'] == branch, 'New conversation branch mismatch. Not sending.')
     session.set_title(folder, title)
     # A timeout is not proof of non-delivery. Record the session before the only send attempt.
     record.update(tree=str(tree), sid=folder.name, phase='delivery_unconfirmed')

@@ -221,9 +221,11 @@ Implement history autoloading, preserve scroll position, test it and commit loca
 MESSAGE
 ```
 
-The task name is used for the conversation, branch or independent bookmark, and folder when available. Use `--title`
-to override the title or `--base REV` to pick a starting revision. The default is the current commit; uncommitted
-files stay in the original checkout. There is no automatic merge, push or cleanup. `freehand worktree-task status ID`
+The task name is used for the conversation, Git branch and folder when available. Mercurial creates a Share on the
+starting revision's named branch, with no new bookmark. Pass `--bookmark` to create an independent bookmark named
+after the task. Use `--title` to override the title or `--base REV` to pick a starting revision.
+The default is the current commit; uncommitted files stay in the original checkout.
+There is no automatic merge, push or cleanup. `freehand worktree-task status ID`
 reads the delivery receipt and conversation state. `started` confirms delivery, not completion. If the result is
 uncertain, check that conversation rather than sending again: the same project and name cannot be dispatched twice.
 
