@@ -155,7 +155,7 @@
       else if (current() && picker) toast(err.message);
       return;
     }
-    const { files, history, log, stashes, refs, paths, occupancy, trees: entries, ...head } = result;
+    const { files, history, log, stashes, refs, branch_dates, paths, occupancy, trees: entries, ...head } = result;
     if (summaryFor !== key || JSON.stringify(summary) !== JSON.stringify(head)) {
       summary = head; summaryFor = key;
       drawAll();

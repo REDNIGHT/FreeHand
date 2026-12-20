@@ -215,3 +215,9 @@ dialog.settings .card.conn-sub .model-checklist-row .model-checklist-mark { colo
 .hg-share-form select { width: 100%; padding: 7px 30px 7px 10px; margin-top: 8px; border: 1px solid var(--hair);
   border-radius: 8px; background-color: var(--bg); color: var(--ink); }
 .hg-share-form .wb-error { color: var(--red); }
+
+.checkout-time { font-size: 11px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.what > .checkout-time { float: right; margin: 2px 0 0 6px; max-width: 50%; overflow: hidden; text-overflow: ellipsis; }
+.checkout-ref { display: flex; flex: 1; align-items: center; flex-wrap: wrap; gap: 2px 8px; min-width: 0; }
+.checkout-ref .file-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.checkout-ref .checkout-time { margin-left: auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }

@@ -102,13 +102,23 @@ def summary(cwd: Path, pr: bool = True, *, tab: str = "") -> dict[str, Any]:
                                                            (remotes[0] if remotes else ""))
     base = default_branch(root, remote)
     main = main_worktree(root)
+    fmt = "%(refname:short)"
+    if tab in ("Branches", "Worktrees"):
+        fmt += "%09%(objectname)%09%(committerdate:unix)"
+    refs = _try(root, "for-each-ref", "--sort=-committerdate", "--format=" + fmt, "refs/heads").splitlines()
+    branches, dates = [], {}
+    for ref in refs:
+        name, _, extra = ref.partition("\t")
+        branches.append(name)
+        oid, _, stamp = extra.partition("\t")
+        if stamp.isdigit():
+            dates[oid if tab == "Worktrees" else name] = int(stamp)
     out = {"repo": True, "root": str(root), "branch": branch, "changes": len(files), "upstream": upstream,
            "changed": files[:20],
            "ahead": ahead, "behind": behind, "remote": remote, "default": base,
            "web": web_url(_try(root, "remote", "get-url", remote)) if remote else None,
            "worktree": main != root, "main": str(main), "gh": bool(shutil.which("gh")),
-           "branches": _try(root, "for-each-ref", "--sort=-committerdate",
-                            "--format=%(refname:short)", "refs/heads").splitlines(),
+           "branches": branches,
            "pr": pull_request(root, branch) if pr and remote and branch and branch != base else None}
     target = push_target(root, branch) if upstream else None
     out["push_to"] = (f"{target[0]}/{target[1][len('refs/heads/'):]}" if target
@@ -118,6 +128,12 @@ def summary(cwd: Path, pr: bool = True, *, tab: str = "") -> dict[str, Any]:
         out["remotes"] = remotes
     if tab == "Changes":
         out["files"] = rows
+    elif tab == "Worktrees":
+        from freehand import checkout_activity
+        out["trees"] = workbench.listed_worktrees(root)
+        checkout_activity.git_trees(root, out["trees"], rows, dates)
+    elif tab == "Branches":
+        out["branch_dates"] = dates
     elif tab == "History":
         out.update(workbench.git_history(root, out["branches"]))
     return out

@@ -11,7 +11,7 @@ import unicodedata
 import uuid
 from pathlib import Path
 
-from freehand import checkout_guard, hgflow, session
+from freehand import checkout_activity, checkout_guard, hgflow, session
 from freehand.runtime import auth
 from freehand.vcs import HgError, hg, hg_root
 from freehand.workbench import Workbench, WorkbenchError, all_records, locked, read_json, require
@@ -246,11 +246,14 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
             try:
                 if details and target == root:
                     row.update({k: details[k] for k in ('branch', 'bookmark', 'rev', 'node', 'merging', 'new_branch')})
-                    row['changes'] = len(details['files'])
+                    row['committed'] = details.get('committed')
+                    files = details['files']
                 else:
                     if target not in (root, main):
                         verified(main, target, records)
-                    row.update(hgflow.current(target), changes=len(hgflow.files(target)))
+                    row.update(hgflow.current(target))
+                    files = hgflow.files(target)
+                row.update(changes=len(files), modified=checkout_activity.modified(target, files))
             except (HgError, WorkbenchError, OSError) as exc:
                 row['error'] = str(exc)
         rows.append(row)
@@ -266,7 +269,9 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
             for row in rows:
                 if row.get('unregistered') and row.get('selectable'):
                     try:
-                        row.update(hgflow.current(Path(row['path'])))
+                        target = Path(row['path'])
+                        row.update(hgflow.current(target))
+                        row['modified'] = checkout_activity.modified(target, hgflow.files(target))
                     except HgError as exc:
                         row['error'] = str(exc)
     return result

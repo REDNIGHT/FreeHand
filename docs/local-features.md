@@ -30,7 +30,7 @@
 | F016 | 已移除：内置技能与工作树任务 | `refactor/command-handoff` | 应用层 | 交接改用 F018 命令 |
 | F017 | 删除遇忙即退；可选清理独立工作树，列出占用对话 | `feature/tree-delete-worktree`、`fix/session-removal-locks` | 应用层 | 无等价实现 |
 | F018 | Markdown 内置命令、任务规划与工作树交接 | `feature/builtin-commands`、`plan-cmd` | 应用层 | 部分：内置提示词和个人命令 |
-| F019 | Git/Hg 工作树、分支与可见分页按需刷新 | `refactor/checkout-management` | 应用层 | 部分：回合后摘要与文件变更去重刷新 |
+| F019 | Git/Hg 工作树最近活动、分支和书签提交时间、可见分页按需刷新 | `refactor/checkout-management` | 应用层 | 部分：回合后摘要与文件变更去重刷新 |
 | F020 | Git/Hg 本对话三级界面锁、左侧统一标注占用、横排带框对话标签与跳转、漂移复核与新对话默认级别 | `checkout-lock`、`checkout-bar` | 适配 | 无等价实现 |
 | F021 | 发送按钮提示显示发送、排队、换行和引导快捷键 | `local-dev` | 应用层 | 部分：输入框下方常驻提示 |
 | F022 | 下方工具栏左端为本对话锁，独立搜索工作树、分支与书签 | `checkout-bar`、`compact-composer`、`fix/checkout-picker` | 应用层 | 部分：合并分支按钮 |
@@ -67,7 +67,7 @@
 | F016 | 内置 Skill 已移除 | F018 复用投递记录，不恢复自动合并和技能开关 |
 | F017 | `tree_delete.py`、`git_worktrees.py`、`checkout_guard.py` | 家目录 `git-worktrees/`、`hg-shares/`；复核身份与占用 |
 | F018 | `commands/`、`usercommands.py`、`cli.py` | 家目录 `worktree-tasks/`；命令展开与覆盖、登记、同项目父子关系与投递去重 |
-| F019 | `workbench.py`、`web/panels.js`、`web/workbench.js` | 不落盘；验证只建不切换、空闲回合、快捷命令刷新与切页 |
+| F019 | `checkout_activity.py`、`web/checkout-activity.js`、`workbench.py`、`web/panels.js`、`web/workbench.js` | 只读，不落盘 |
 | F020 | `checkout_lock.py`、`web/checkout-lock.*` | 会话目录 `checkout-lock.json`；身份与版本复核 |
 | F021 | `web/app.js`、`web/app.css` | 无新增数据；快捷键随发送状态变化，保留停止和其他窗口运行提示 |
 | F022 | `web/checkout-bar.*`、`web/panels.js` | 复用 F011、F020；检查切换、失败、只读列表、键盘和窄屏 |
@@ -112,7 +112,9 @@ F017 仅在对话树删除确认框提供，默认不清理。完整检查其他
 通过 `Controller.session_lock()` 保护移除与移入废纸篓的过程；锁冲突时拒绝删除，异常退出后释放锁。
 恢复废纸篓中的会话不会重建工作树。
 
-F019 右侧 Git/Hg 工作树分页按有无占用对话排序，空闲项置底，组内顺序不变。Hg 工作树标题不显示修订号。
+F019 右侧 Git/Hg 工作树分页当前目录置顶，其余按最近活动倒序，同一时间优先有对话占用的目录。
+最近活动取当前提交、可读取的未提交文件修改时间和占用对话更新时间中的最新值。忽略文件和已删除文件不提供时间。
+分支和书签显示所指提交时间，不代表切换或移动时间。悬停可查来源和本地时间。Hg 工作树标题不显示修订号。
 
 F019 在进入或重开对话、打开选择器或版本分页、手动刷新、界面操作完成及回合结束时核对实际目录。
 不按 Bash 命令逐条刷新，也不为检出列表轮询或推送跨对话通知。外部修改在下次上述操作时显示。

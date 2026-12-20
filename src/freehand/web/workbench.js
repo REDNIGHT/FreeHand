@@ -515,15 +515,7 @@
   }
   const hgWorktreeName = (path) => baseName(path.startsWith("/") ? path : path.replaceAll("\\", "/"));
 
-  function occupiedFirst(rows, occupancy) {
-    // Keep the original order within each group and the primary Git checkout first in the source data.
-    const used = [], unused = [];
-    for (const w of rows) {
-      const users = occupancy?.[w.path ?? w.worktree]?.users;
-      (users?.length ? used : unused).push(w);
-    }
-    return used.concat(unused);
-  }
+  const activity = window.freehandCheckoutActivity;
 
   function updatePatch(patch, result) {
     if (patch.last === result.patch) return;
@@ -560,13 +552,15 @@
         const fields = {
           Changes: [data.files, data.merging, data.new_branch],
           History: [data.history, data.log, data.stashes],
-          Branches: [data.branch, data.branches, data.refs, data.node, data.new_branch, data.merging],
+          Branches: [data.branch, data.branches, data.branch_dates, data.refs, data.node, data.new_branch,
+            data.merging],
           Remotes: [data.remotes, data.paths],
           Worktrees: [data.trees || data.worktrees, data.occupancy, data.can_create],
         };
         const next = JSON.stringify(fields[tab]);
         const scroll = $("drawer-body").scrollTop;
         draw(data, tab, same, !same || next !== signature);
+        if (same && next === signature) activity.refresh(body);
         if (same) $("drawer-body").scrollTop = scroll;
         previous = tab; signature = next;
       },
@@ -678,7 +672,7 @@
       const refRow = (name, item) => {
         const label = el("code", "file-name", name);
         label.title = `${name} · ${revision(item)}`;
-        const line = row(label);
+        const line = row(activity.ref(label, item.date?.[0], Boolean(item.bookmark)));
         line.classList.add("hg-ref");
         return line;
       };
@@ -839,7 +833,7 @@
         result.setAttribute("role", "status");
         content.append(result);
       }
-      for (const w of occupiedFirst(data.worktrees, data.occupancy)) {
+      for (const { tree: w, date } of activity.sorted(data.worktrees, data)) {
         const { path } = w, current = path === data.root;
         const kind = w.main ? tr("Main folder", "主目录") : w.managed ? "Hg Share" : tr("External", "外部目录");
         const refs = [w.branch, w.bookmark].filter(Boolean);
@@ -897,6 +891,7 @@
         const title = state || tr("Branch unavailable", "分支不可用");
         const item = card(title, path, ...controls, ...shortcuts);
         item.classList.add("hg-worktree");
+        if (date) item.querySelector(".what").prepend(date);
         window.freehandCheckoutLock?.decorate(item, path, data.occupancy, move);
         item.querySelector(".what").title = `${kind} · ${title}\n${path}`;
         content.append(item);
@@ -1204,8 +1199,8 @@
         },
         Branches() {
           content.replaceChildren();
-          for (const branch of data.branches) content.append(row(el("code", "file-name",
-            (branch === data.branch ? "● " : "") + branch),
+          for (const branch of data.branches) content.append(row(activity.ref(el("code", "file-name",
+            (branch === data.branch ? "● " : "") + branch), data.branch_dates?.[branch]),
             branchButton("Switch", () => op("switch", { branch })), button("Delete…", async () => {
               if (await danger("Delete branch?", "Only merged branches can be deleted here. Worktrees are kept.",
                 "Delete"))
@@ -1240,7 +1235,7 @@
           const key = "freehand.hiddenGitWorktrees";
           const hidden = new Set(recall(key, {})[main] || []);
           let skipped = false;
-          for (const w of occupiedFirst(data.trees, data.occupancy)) {
+          for (const { tree: w, date } of activity.sorted(data.trees, data)) {
             const path = w.worktree, branch = (w.branch || "").replace(/^refs\/heads\//, "");
             const current = path === data.root;
             if (!current && hidden.has(path)) { skipped = true; continue; }
@@ -1273,6 +1268,7 @@
             const entry = card(branch || tr("Detached HEAD", "游离 HEAD"), path, change,
               button("Open project", () => addProject(path)), remove);
             entry.classList.add("git-worktree");
+            if (date) entry.querySelector(".what").prepend(date);
             window.freehandCheckoutLock?.decorate(entry, path, data.occupancy, change);
             entry.querySelector(".what").title = [branch, w.HEAD, path].filter(Boolean).join("\n");
             content.append(entry);

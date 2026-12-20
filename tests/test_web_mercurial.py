@@ -102,6 +102,8 @@ def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
     page.eval("freehandWorkbench.open('git')")
     page.eval("document.querySelector('[data-name=Branches]').click()")
     page.wait_for("document.querySelector('.vcs-pane')?.textContent.includes('default')", timeout=30)
+    times = page.eval("[...document.querySelectorAll('.hg-ref time')].map(t => t.title)")
+    assert len(times) == 3 and 'Bookmark target commit' in times[0] and 'Branch tip commit' in times[-1]
     assert page.eval("""(() => {
         const pane = document.querySelector('.vcs-pane');
         const lines = [...pane.querySelectorAll('.hg-ref')];
@@ -171,6 +173,7 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     page.wait_for(f'view.state.cwd === {json.dumps(str(folder))}', timeout=30)
     page.wait_for("document.querySelector('.hg-worktree .btn')?.disabled", timeout=30)
     assert page.eval("document.querySelector('.hg-worktree .what span').textContent") == str(folder)
+    assert 'Checked-out commit' in page.eval("document.querySelector('.hg-worktree time').title")
     page.wait_for(f"document.querySelector('.chip.branch').textContent.includes('default · {bookmark}')")
     assert page.eval("document.querySelector('[data-name=Worktrees]').classList.contains('on')")
     page.eval("document.querySelector('.chip.branch').click()")

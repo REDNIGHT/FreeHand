@@ -10,9 +10,11 @@ from freehand.workbench import inside, require
 
 
 def current(root: Path) -> dict:
-    template = '{dict(branch,activebookmark,p1node,p1rev,p2rev,parent=join(p1 % "{branch}"))|json}'
+    template = ('{dict(branch,activebookmark,p1node,p1rev,p2rev,parent=join(p1 % "{branch}"),'
+                'stamp=join(p1 % "{date|hgdate}"))|json}')
     w = json.loads(hg(root, 'log', '-r', 'wdir()', '-T', template))
     return {'branch': w['branch'], 'bookmark': w['activebookmark'], 'node': w['p1node'],
+            'committed': int(w['stamp'].split()[0]) if w['p1rev'] >= 0 and w['stamp'] else None,
             'rev': w['p1rev'], 'merging': w['p2rev'] != -1, 'new_branch': w['branch'] != w['parent']}
 
 
@@ -147,8 +149,12 @@ def operate(root: Path, data: dict) -> dict:
 def details(root: Path, data: dict) -> dict:
     tab = data.get('tab')
     if tab == 'refs':
-        return {'branches': json.loads(hg(root, 'branches', '--closed', '-Tjson')),
-                'bookmarks': json.loads(hg(root, 'bookmarks', '-Tjson'))}
+        def refs(*args: str, fields: str) -> list[dict]:
+            template = '{dict(' + fields + ',node,rev,active,date)|json}\n'
+            return [json.loads(line) for line in hg(root, *args, '-T', template).splitlines()]
+
+        return {'branches': refs('branches', '--closed', fields='branch,closed,current'),
+                'bookmarks': refs('bookmarks', fields='bookmark')}
     require(tab == 'remotes', 'Choose a Mercurial tab.')
     from freehand import hgremote
     return {'paths': hgremote.paths(root)}

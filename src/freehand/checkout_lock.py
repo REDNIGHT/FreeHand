@@ -200,6 +200,11 @@ def occupancy(paths: list[str]) -> dict:
                     row = {}
                 level = row.get('level', 'none') if not row.get('pending') else 'none'
                 result[raw]['users'].append(_user(d.name, level))
+                # Match the sidebar's session update time without reading the transcript or changing the lock.
+                meta = d / '.state' / 'meta.json'
+                with contextlib.suppress(OSError):
+                    updated = (meta if meta.is_file() else d / 'session.json').stat().st_mtime
+                    result[raw]['conversation'] = max(updated, result[raw].get('conversation', 0))
     return result
 
 

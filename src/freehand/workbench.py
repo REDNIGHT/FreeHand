@@ -185,12 +185,13 @@ def git_root(cwd: Path) -> Path:
     return Path(read_git(cwd, "rev-parse", "--show-toplevel", names=[]).strip()).resolve()
 
 
-def status_rows(root: Path, names: list[str]) -> list[dict]:
+def status_rows(root: Path, names: list[str], *, all_untracked: bool = False) -> list[dict]:
     """`git status`, read only. Submodules are compared by the commit they are at, not by running a status in each
     (their own config is not read). A changed file whose attributes name a filter that was turned off is marked
     `unchecked`: it may not really have changed."""
-    fields = read_git(root, "status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignore-submodules=dirty",
-                      names=names).split("\0")
+    untracked = "all" if all_untracked else "normal"
+    fields = read_git(root, "status", "--porcelain=v1", "-z", f"--untracked-files={untracked}",
+                      "--ignore-submodules=dirty", names=names).split("\0")
     rows = []
     while fields:
         row = fields.pop(0)
@@ -584,9 +585,8 @@ class Workbench:
             if tab and result["repo"]:
                 result["cwd"] = str(cwd)
                 if tab == "Worktrees":
-                    trees = listed_worktrees(Path(result["root"]))
-                    result["trees"] = trees
-                    result["occupancy"] = checkout_lock.occupancy([w["worktree"] for w in trees])
+                    paths = [w["worktree"] for w in result["trees"]]
+                    result["occupancy"] = checkout_lock.occupancy(paths)
             if controller and project and result["repo"]:
                 result["cwd"] = str(cwd)
                 try:

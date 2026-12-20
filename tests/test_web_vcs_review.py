@@ -1,4 +1,7 @@
 """Git keeps its original tabs and actions even during a merge conflict."""
+import os
+import time
+
 from test_gitflow import client as git_client, repo as init_git
 from test_web_e2e import chrome_page as page_fixture
 from test_web_workbench import start
@@ -74,7 +77,7 @@ def test_git_worktree_remove_only_deletes_when_checked(client, chrome_page, tmp_
     assert not page.exceptions
 
 
-def test_git_worktrees_with_conversations_sort_first_on_refresh(client, chrome_page, tmp_path):
+def test_git_worktrees_sort_by_activity_after_current_on_refresh(client, chrome_page, tmp_path):
     from freehand import session
     root, page = client.hub.cwd, chrome_page
     init_git(root)
@@ -87,4 +90,15 @@ def test_git_worktrees_with_conversations_sort_first_on_refresh(client, chrome_p
     session.create(tmp_path / 'c', interactive=True, web=True)
     page.eval('freehandPanels.refresh()')
     assert page.eval(titles) == ['main', 'c', 'a', 'b']
+    file = tmp_path / 'b' / 'a.txt'
+    file.write_text('edited')
+    future = time.time() + 120
+    os.utime(file, (future, future))
+    page.eval('freehandPanels.refresh()')
+    assert page.eval(titles) == ['main', 'b', 'c', 'a']
+    times = "[...document.querySelectorAll('.git-worktree time')].map(t => t.title)"
+    assert 'Uncommitted file' in page.eval(times)[1] and 'Conversation' in page.eval(times)[2]
+    page.eval("document.querySelector('[data-name=Branches]').click()")
+    page.wait_for("document.querySelectorAll('.checkout-ref time').length === 4")
+    assert 'Branch tip commit' in page.eval("document.querySelector('.checkout-ref time').title")
     assert not page.exceptions
