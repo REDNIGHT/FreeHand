@@ -9,7 +9,8 @@
   border-radius: 6px;
   color: var(--faint);
 }
-.timeline-history .i { width: 8px; height: 8px; }
+/* Account for the SVG inset and the mark list's top padding without moving the marks. */
+.timeline-history .i { width: 10px; height: 10px; align-self: end; transform: translateY(2px); }
 .timeline-history:is(:hover, :focus-visible, [aria-expanded="true"]) { color: var(--violet); }
 .timeline-history:focus-visible { outline-offset: -2px; }
 .timeline-stats {

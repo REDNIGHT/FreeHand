@@ -47,7 +47,15 @@ def test_history_summary_is_local_and_accessible_without_jumping(page, tmp_path)
           const box = s => document.querySelector(s).getBoundingClientRect();
           const history = box('.timeline-history'), first = box('.timeline-mark.group'), logBox = box('#log');
           const icon = box('.timeline-history svg');
-          return icon.width === 8 && icon.height === 8 && history.width === 30 && history.height === 24
+          const height = s => parseFloat(getComputedStyle(document.querySelector(s), '::before').height);
+          const dot = '.timeline-mark:not(.group)';
+          const gap = box(dot).height - height(dot);
+          const barTop = first.top + (first.height - height('.timeline-mark.group')) / 2;
+          const path = document.querySelector('.timeline-history path');
+          const stroke = parseFloat(getComputedStyle(path).strokeWidth) * path.getScreenCTM().d;
+          const clockBottom = path.getBoundingClientRect().bottom + stroke / 2;
+          return icon.width === 10 && icon.height === 10 && history.width === 30 && history.height === 24
+            && Math.abs(barTop - clockBottom - gap) < .5
             && history.top >= logBox.top && history.bottom <= first.top
             && Math.abs(history.left + history.width / 2 - first.left - first.width / 2) < 1;
         })()""")
