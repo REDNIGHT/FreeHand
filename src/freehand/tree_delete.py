@@ -162,7 +162,7 @@ def _remove_checkout(hub, sid: str, confirmation: str) -> None:
 
 def remove(hub, c, confirmation) -> None:
     require(isinstance(confirmation, str) and confirmation, CHANGED, 409)
-    with hub.workbench.lock, c.folder_lock, c.lock:
+    with hub.workbench.lock, c.folder_lock, c.lock_for_removal():
         hub.check_removal(c)
         try:
             with c.session_lock(busy_error=WorkbenchError(BUSY, 409)):

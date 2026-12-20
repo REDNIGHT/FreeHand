@@ -689,13 +689,12 @@ class Hub:
     def remove(self, sid: str) -> None:
         """Take a session out of the list. Its directory is moved to trash/ under Freehand's home, not deleted."""
         c = self.controller(sid)
-        with self.workbench.lock, c.folder_lock, c.lock:
+        with self.workbench.lock, c.folder_lock, c.lock_for_removal():
             self.check_removal(c)
             with c.session_lock():
                 self.trash(c)
 
     def check_removal(self, c: Controller) -> None:
-        c.idle()
         if c.locked_elsewhere():
             raise ApiError(409, "This session is working in another process. Stop it before deleting it.")
         if any(t.owner == c.dir.name and t.process.poll() is None for t in list(self.workbench.terminals.values())):

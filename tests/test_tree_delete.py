@@ -1,4 +1,5 @@
 """Tree deletion accepts only fresh consent to a verified checkout. All repositories are disposable."""
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -40,6 +41,41 @@ def linked(client):
     target = gitflow.new_worktree(main, 'review/topic')
     d = saved(target, 'Review', 3, worktree={'project': main, 'branch': 'old name'})
     return d, target
+
+
+@pytest.mark.parametrize('with_checkout', [False, True])
+def test_removal_waits_without_blocking_the_checkpoint_callback(client, linked, with_checkout):
+    d, target = linked
+    confirmation = review(client, d)['confirmation']
+    controller = client.hub.controller(d.name)
+    waiting = threading.Event()
+
+    class Checkpoint(threading.Event):
+        def wait(self, timeout=None):
+            waiting.set()
+            assert super().wait(5), 'deletion blocked the checkpoint callback'
+            return True
+
+    pending = controller._last_snap = Checkpoint()
+    recorded = []
+
+    def finish_checkpoint():
+        if waiting.wait(5):
+            with controller.lock:
+                recorded.append(d.exists() and target.exists())
+            pending.set()
+
+    worker = threading.Thread(target=finish_checkpoint)
+    worker.start()
+    try:
+        if with_checkout:
+            result = delete(client, d, confirmation)
+        else:
+            result = client.request(f'/api/sessions/{d.name}/delete', {})
+        assert result == (200, {'ok': True})
+    finally:
+        worker.join(6)
+    assert recorded == [True] and not d.exists() and target.exists() != with_checkout
 
 
 def test_git_confirmed_deletion_preserves_branch_and_promotes_only_direct_children(client, linked):

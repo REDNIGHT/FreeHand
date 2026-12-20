@@ -60,6 +60,8 @@
   裁剪不重写模型上下文。升级时核对消息模板、提案传递、`export` 和分页索引的 `history_trim` 图片偏移、回退轮次重编号、
   分叉会话的输出引用和 F026 窗口刷新。
 - `tree_delete.py`：树视图单独预览、确认并移除工作树；普通删除不调用清理接口。
+  纯文本回复结束后快照仍可能写入。两条删除路径共用 `Controller.lock_for_removal()`，
+  等待快照时不能持有回调需要的会话锁，重获锁后须复核空闲状态与最新快照。
   清理与切换均通过 `Controller.session_lock()` 获取跨进程会话锁，由控制器处理运行时锁冲突。
   清理依次取得工作台锁、目录锁、控制器锁，预检后再取会话锁，覆盖最终复核、移除和对话移入废纸篓。
   `git_worktrees.py` 登记 Git 创建时的目录和管理数据身份；Hg 复用 `hgshares.py` 的登记、检查和退役。
@@ -98,7 +100,7 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 
 ## 内核例外：Responses 工具记录完整性（F001、F014）
 
-按已合入的官方提交 `e4bfb39` 核对，内核差异限于 `runtime/agent.py`、`runtime/providers.py` 和
+按已合入的官方提交 `deb5893` 核对，内核差异限于 `runtime/agent.py`、`runtime/providers.py` 和
 新增的 `runtime/toolpairs.py`。`prompt.md` 无差异。这里记录现有例外，不是对未来内核改动的预先授权。
 
 | 例外 | 必须保留的行为 | 为什么不能只靠界面 |
@@ -122,7 +124,7 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 以下为检查示例。下次同步时将 `upstream` 换成本次实际合入的官方提交。测试使用隔离目录与模拟服务。
 
 ```bash
-upstream=e4bfb39
+upstream=deb5893
 git merge-base --is-ancestor "$upstream" HEAD && \
   git diff --stat "$upstream" HEAD -- src/freehand/runtime src/freehand/prompt.md
 uv run pyflakes src tests .github/scripts
