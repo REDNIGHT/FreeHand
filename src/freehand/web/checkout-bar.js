@@ -35,13 +35,10 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     window.freehandCheckoutLock?.render();
   }
   function treePath(path) {
-    const box = el("span", "tree-path");
-    box.title = path;
-    // The outer box clips at the left; the path itself must keep its usual slash and drive-letter order.
-    const text = el("bdi", "", short(path));
+    const text = el("bdi", "tree-path", path);
+    text.title = path;
     text.dir = "ltr";
-    box.append(text);
-    return box;
+    return text;
   }
   function picker(anchor, current, choices, { before = [], after = [] } = {}) {
     const trees = anchor === treeChip, kind = trees ? "worktree" : "branch";

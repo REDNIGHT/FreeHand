@@ -161,40 +161,54 @@ def test_only_current_branch_shows_localized_search_without_extra_actions(client
     assert not page.exceptions
 
 
-def test_worktree_search_single_line_paths_and_keyboard(client, chrome_page, tmp_path):
+def test_worktree_search_single_line_paths_and_keyboard(client, chrome_page, tmp_path, isolated_home):
     cwd, page = client.hub.cwd, chrome_page
     repo(cwd)
-    target = tmp_path / ("parent path " * 6) / "Login 空格"
+    target = isolated_home / ("parent path " * 6) / "Login 空格"
     target.parent.mkdir()
     wb.git(cwd, "worktree", "add", "-b", "feature/signin", str(target))
     other = tmp_path / ("长名称 " * 18 + "end")
     wb.git(cwd, "worktree", "add", "-b", "other", str(other))
     sid = wb.create(client)
     start(page, client, sid)
-    page.set_viewport(320, 600)
+    page.set_viewport(1800, 800)
     page.wait_for("document.querySelector('.chip.worktree')?.checkVisibility()")
+    click(page, '.chip.worktree')
+    page.wait_for("document.activeElement.matches('.worktrees-menu input[type=search]')")
+    current = "document.querySelector('.worktrees-menu > :first-child .checkout-current .tree-path')"
+    assert page.eval(current + '.textContent') == str(cwd)
+    paths = page.eval("[...document.querySelectorAll('.worktree-list .tree-path')].map(p => p.textContent)")
+    assert set(paths) == {str(target), str(other)}
+    assert page.eval("""(() => {
+        const menu = document.querySelector('.worktrees-menu'), list = menu.querySelector('.worktree-list');
+        const widest = Math.max(...[...menu.querySelectorAll('.tree-path')].map(p => p.offsetWidth));
+        return widest > 420 && menu.offsetWidth >= widest && menu.offsetWidth < widest + 60
+          && list.scrollWidth <= list.clientWidth && menu.querySelector('.checkout-current').scrollLeft === 0;
+    })()""")
+    assert in_view(page)
+    key(page, 'Escape')
+    page.set_viewport(320, 600)
     click(page, '.chip.worktree')
     page.wait_for("document.activeElement.matches('.worktrees-menu input[type=search]')")
     assert page.eval('document.activeElement.placeholder') == 'Search worktrees'
     assert in_view(page)
-    current = "document.querySelector('.worktrees-menu > :first-child .checkout-current .tree-path')"
     assert page.eval(current + '.title') == str(cwd)
-    assert page.eval(current + '.parentElement.textContent') == page.eval(current + '.textContent')
+    assert page.eval(current + '.parentElement.textContent') == str(cwd)
     assert page.eval("document.querySelectorAll('.worktree-list button').length") == 2
     assert not page.eval("[...document.querySelectorAll('.worktree-list button')].some(b => b.title === "
                          + json.dumps(str(cwd)) + ")")
     assert 'Manage worktrees' not in page.eval("document.querySelector('.worktrees-menu').textContent")
-    assert page.eval("""[...document.querySelectorAll('.worktree-list button')].every(b => {
-        const path = b.querySelector('.tree-path');
-        const line = parseFloat(getComputedStyle(path).lineHeight) || 21;
-        return path.offsetHeight <= line + 1 && b.scrollWidth <= b.clientWidth && path.clientWidth > 0;
-    })""")
-    # The path starts outside the clipped area on the left; even a long basename keeps its last character.
     assert page.eval("""[...document.querySelectorAll('.worktrees-menu .tree-path')].every(path => {
-        const box = path.getBoundingClientRect(), text = path.querySelector('bdi').getBoundingClientRect();
-        return path.scrollWidth > path.clientWidth && text.left < box.left && Math.abs(text.right - box.right) < 1
-          && getComputedStyle(path).textOverflow === 'ellipsis';
+        const line = parseFloat(getComputedStyle(path).lineHeight) || 21;
+        return path.offsetHeight <= line + 1 && path.scrollWidth <= path.clientWidth && path.clientWidth > 0
+          && getComputedStyle(path).textOverflow !== 'ellipsis';
     })""")
+    assert page.eval("""(() => {
+        const list = document.querySelector('.worktree-list');
+        list.scrollLeft = list.scrollWidth;
+        return list.scrollLeft > 0 && [...list.querySelectorAll('.tree-path')].every(p =>
+          p.getBoundingClientRect().right <= list.getBoundingClientRect().right);
+    })()""")
     page.call('Input.insertText', {'text': 'not-there'})
     assert page.eval(current + '.title') == str(cwd)
     assert page.eval("document.querySelector('.worktree-list').textContent") == 'No worktrees match'
