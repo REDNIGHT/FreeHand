@@ -756,6 +756,8 @@ class Hub:
         if not text.lstrip().startswith("/"):
             return text
         project = c.agent.cfg.get("project_instructions", True) is not False
+        if trim.builtin(text.strip(), c.cwd, project):
+            raise ApiError(400, trim.INTERACTIVE)
         return usercommands.expand(c.cwd, text, project, PAGE_COMMANDS) or text
 
     def pictures(self, c: Controller, names: Any) -> list[tuple[str, bytes]]:

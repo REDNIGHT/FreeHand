@@ -1785,7 +1785,8 @@ class Interactive:
             self.shell(stripped)
             return None
         cmd = stripped.split()[0] if stripped and not literal else ""
-        if not literal and stripped in (trim.CONFIRM, trim.CANCEL):
+        if not literal and (stripped in (trim.CONFIRM, trim.CANCEL)
+                            or (cmd.lower() == "/trim" and trim.builtin(stripped, self.cwd, self.trusted()))):
             trim.terminal(self, stripped)
             return None
         if cmd in ALIASES:
@@ -3363,6 +3364,9 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
                 return 2, ""
             # a slash command that is a message is sent as the text it stands for, as the terminal sends it
             trusted = agent.cfg.get("project_instructions", True) is not False
+            if trim.builtin(message.strip(), workdir, trusted):
+                console.print(Text(trim.INTERACTIVE))
+                return 2, ""
             message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
             # leaves the session idle, for the next message
             status, summary = agent.submit(message, on_cancel=stopped, interactive=False)

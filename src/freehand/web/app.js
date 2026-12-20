@@ -4782,7 +4782,7 @@ async function send(mode = "steer") {
   }
   const text = input.value.trim();
   if (!text && !view.images.length && !view.files.length) return;
-  if (text === "确认裁剪" || text === "取消裁剪") {
+  if (isTrimCommand(text) || text === "确认裁剪" || text === "取消裁剪") {
     hidePopup();
     notice("");
     if (!view.images.length && !view.files.length) { setInput(""); grow(); }

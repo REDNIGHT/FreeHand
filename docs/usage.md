@@ -166,16 +166,18 @@ argument are preserved. This also applies to skills invoked by name.
 
 ### Trim older display history
 
-Use `/trim` to ask the session model to review older **display history**. `/trim 50` keeps at least 50 recent
-turns, `/trim 7d` protects the last seven days, and free text describes other preferences. Like `/worktree-task`,
-this is a packaged Markdown message command. The current model uses `freehand trim inspect` to read sampled
-questions, replies and file statistics, including history outside the latest 64 visible turns. It can refuse or
-submit a structured proposal, for example `freehand trim propose --remove 3 --images keep --outputs clean`.
-Neither helper deletes history. The analysis turn does not count toward the retention target.
+Use `/trim` in the web, desktop or terminal chat to review older **display history**. `/trim 50` keeps at least
+50 recent turns, `/trim 7d` protects the last seven days, and free text describes other preferences. A local scan
+includes turns outside the latest 64 visible ones. If there is a removable prefix, the built-in command can make
+one separately billable, tool-free request to the selected model. The Markdown instructions and JSON input (intent,
+statistics and sampled questions and replies) together are capped at 4,608 UTF-8 bytes, not a tokenizer-specific
+billing limit. It sends no full transcript, images or command output. Personal and trusted project overrides still
+run as regular message commands. The built-in command requires an interactive session.
 
-After the reply, the app displays a local preview with counts and estimated savings. Reply `确认裁剪` to permanently
-remove the proposed prefix or `取消裁剪` to cancel. Submit a new `/trim` to revise it. A model reply alone cannot
-create or confirm a proposal. Changes to the history or planned deletions require a fresh preview.
+The model can refuse or recommend a smaller cut. The local preview shows the reason, counts and estimated savings.
+Reply `确认裁剪` to permanently remove the proposed prefix or `取消裁剪` to cancel. Submit a new `/trim` to revise it.
+Analysis and confirmation never add turns to the main model context. Confirmation and cancellation are local;
+changes to history or planned deletions require a fresh preview. Failure does not retry through the main agent.
 Only unused session image copies and command output files are eligible. Trimming leaves the transcript, snapshots,
 compaction archives and original project files intact. This is not a context reset or a way to erase every copy.
 
