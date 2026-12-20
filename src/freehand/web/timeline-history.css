@@ -9,7 +9,7 @@
   border-radius: 6px;
   color: var(--faint);
 }
-.timeline-history .i { width: 12px; height: 12px; }
+.timeline-history .i { width: 8px; height: 8px; }
 .timeline-history:is(:hover, :focus-visible, [aria-expanded="true"]) { color: var(--violet); }
 .timeline-history:focus-visible { outline-offset: -2px; }
 .timeline-stats {
