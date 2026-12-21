@@ -86,10 +86,10 @@ def test_compact_row_grows_scrolls_and_submits_from_outside_the_border(client, c
     assert page.eval("""(() => {
       const tools = $('composer-tools');
       tools.querySelectorAll('.checkout-label, .name, .source').forEach(n => n.append('很长的名称'.repeat(20)));
-      const [lock, tree, branch, model] = [...tools.querySelectorAll('button')].map(n => n.getBoundingClientRect());
-      return lock.left === $('composer').getBoundingClientRect().left
-        && lock.right < tree.left && tree.right < branch.left
-        && branch.right < model.left && lock.top === model.top && model.bottom <= innerHeight
+      const [tree, branch, lock, model] = [...tools.querySelectorAll('button')].map(n => n.getBoundingClientRect());
+      return tree.left === $('composer').getBoundingClientRect().left
+        && tree.right < branch.left && branch.right === lock.left
+        && lock.right < model.left && lock.top === model.top && model.bottom <= innerHeight
         && model.right === $('composer').getBoundingClientRect().right
         && [...tools.querySelectorAll('button, .effort')].every(n => n.clientWidth && n.scrollWidth <= n.clientWidth)
         && [...tools.querySelectorAll('button > .i')].every(n => n.getBoundingClientRect().right <= innerWidth)
@@ -100,7 +100,7 @@ def test_compact_row_grows_scrolls_and_submits_from_outside_the_border(client, c
     assert page.eval("[...$('checkout-bar').querySelectorAll('.chip')].every(n => n.scrollWidth <= n.clientWidth)")
     page.eval("$('model').hidden = true")
     assert page.eval("$('composer-tools').scrollWidth <= $('composer-tools').clientWidth "
-                     "&& document.querySelector('.chip.branch').getBoundingClientRect().right <= "
+                     "&& $('checkout-lock').getBoundingClientRect().right <= "
                      "$('composer').getBoundingClientRect().right")
 
 

@@ -3,13 +3,12 @@
   const tr = (en, zh) => document.documentElement.lang === "zh-CN" ? zh : en;
   const route = "/api/checkout-lock";
   const chip = document.querySelector("#checkout-bar .branch");
-  const tree = document.querySelector("#checkout-bar .worktree");
   const label = () => tr("Branch locked", "分支已锁定");
   const toggle = el("button", "icon");
   toggle.id = "checkout-lock";
   toggle.type = "button";
   toggle.hidden = true;
-  tree.before(toggle);
+  chip.after(toggle);
   let state, seq = 0, saving = false, last = "";
   const current = () => state?.session === view.session ? state : null;
   const icon = (locked) => {
@@ -17,8 +16,9 @@
     svg.setAttribute("viewBox", "0 0 24 24");
     svg.setAttribute("aria-hidden", "true");
     const path = document.createElementNS(svg.namespaceURI, "path");
-    path.setAttribute("d", locked ? "M4 11h16v10H4ZM7 11V7a5 5 0 0 1 10 0v4M12 15v2"
-      : "M3 11h12v10H3ZM10 11V7a5 5 0 0 1 10 0v1M9 15v2");
+    const body = "h12a2 2 0 0 1 2 2v6.5a2 2 0 0 1-2 2h-12a2 2 0 0 1-2-2v-6.5a2 2 0 0 1 2-2Z";
+    path.setAttribute("d", locked ? `M6 10.5${body}M12 15v2M7 10.5V7a5 5 0 0 1 10 0v3.5`
+      : `M4 10.5${body}M10 15v2M13 10.5V6.5a4.5 4.5 0 0 1 9 0v1`);
     svg.append(path);
     return svg;
   };
@@ -26,14 +26,7 @@
     const s = current();
     toggle.hidden = !s || chip.hidden;
     const locked = !!s?.locked;
-    const wrap = chip.querySelector(".checkout-icon");
-    if (wrap) {
-      wrap.querySelector(".checkout-badge")?.remove();
-      if (locked) {
-        const badge = icon(true);
-        badge.classList.add("checkout-badge");
-        wrap.append(badge);
-      }
+    if (chip.dataset.title) {
       chip.title = chip.dataset.title + (locked ? `\n${label()}` : "");
       chip.setAttribute("aria-label", chip.title);
     }

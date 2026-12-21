@@ -93,7 +93,7 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
   提示限本轮，不包含目录或 Hg 书签；取消时清理未发送提示。不改系统提示词、运行时或工具协议，不拦截命令。
 - `GET /api/checkout-lock?session=…` 返回会话、开关和版本；同源 UI `POST` 提交 `session/locked/version`。
   不带会话时读写新对话偏好。点击不查仓库、不扫描占用、不刷新版本面板；保留原有会话写入和版本检查。
-- `web/checkout-bar.js` 负责底部双选择器；`web/checkout-lock.js` 点击立即切换，仅在分支显示角标。
+- `web/checkout-bar.js` 负责底部双选择器；`web/checkout-lock.js` 将锁置于分支选择器右侧，两个按钮可单独聚焦。
   右栏可查看会话占用和分支锁状态，不影响用户切换或其他对话，保留 F011、F017 的信任与清理检查。
 
 ## 内核例外：Responses 工具记录完整性（F001、F014）

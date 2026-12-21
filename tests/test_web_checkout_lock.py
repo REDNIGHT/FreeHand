@@ -18,7 +18,7 @@ repo = hg_repo
 BUTTON = '#checkout-lock'
 OFF = "!!document.querySelector('#checkout-lock[aria-pressed=false]:enabled:not([hidden])')"
 ON = "!!document.querySelector('#checkout-lock[aria-pressed=true]:enabled')"
-BADGES = "[...document.querySelectorAll('#checkout-bar .checkout-badge')].map(b=>b.closest('button').className)"
+BRANCH = "document.querySelector('#checkout-bar .branch')"
 SHAPE = "document.querySelector('#checkout-lock svg path').getAttribute('d')"
 
 
@@ -34,8 +34,8 @@ def test_new_task_locks_only_branch_by_default(client, chrome_page):
                            worktree={'project': root, 'branch': name, 'base': base})
     start(chrome_page, client, child.name)
     chrome_page.wait_for(ON)
-    chrome_page.wait_for(f"{BADGES}.length === 1")
-    assert chrome_page.eval(BADGES) == ['chip branch']
+    chrome_page.wait_for(f"{BRANCH}.title.includes('Branch locked')")
+    assert chrome_page.eval("document.querySelectorAll('#checkout-lock, .checkout-badge').length") == 1
     assert state(client, parent)['locked'] is False
     review_screenshots(chrome_page, 'task-branch-lock')
 
@@ -46,10 +46,10 @@ def test_checkout_keyboard_immediate_save_settings_and_occupancy(client, chrome_
     sid = create(client)
     start(page, client, sid)
     page.wait_for(OFF)
-    assert page.eval("!!document.querySelector('#checkout-bar > #checkout-lock + .worktree + .branch')")
+    assert page.eval("!!document.querySelector('#checkout-bar > .worktree + .branch + #checkout-lock')")
     assert not page.eval("!!document.querySelector('#composer .branch')")
     assert page.eval("document.querySelector('#checkout-bar .worktree').title") == str(root)
-    assert not page.eval(BADGES)
+    assert not page.eval(f"{BRANCH}.title.includes('Branch locked')")
     shapes = [page.eval(SHAPE)]
     page.set_viewport(500, 700)
     tree_width = page.eval("$('checkout-bar').offsetWidth")
@@ -60,10 +60,10 @@ def test_checkout_keyboard_immediate_save_settings_and_occupancy(client, chrome_
             const r = s => document.querySelector(s).getBoundingClientRect();
             const bar = r('#checkout-bar'), lock = r('#checkout-lock'), model = r('#model');
             const tree = r('.chip.worktree'), branch = r('.chip.branch');
-            return r('#composer-tools').top === r('#composer').bottom && lock.left === bar.left
-              && lock.left === r('#composer').left && lock.right < tree.left && tree.right < branch.left
+            return r('#composer-tools').top === r('#composer').bottom && tree.left === bar.left
+              && tree.left === r('#composer').left && tree.right < branch.left && branch.right === lock.left
               && lock.top === tree.top && lock.top === branch.top && !$('checkout-lock').textContent
-              && branch.right < model.left && model.top === lock.top
+              && lock.width === 30 && lock.right < model.left && model.top === lock.top
               && model.right === r('#composer').right && model.right <= innerWidth && model.bottom <= innerHeight;
         })()""")
     assert page.eval("$('checkout-bar').offsetWidth") == tree_width
@@ -81,11 +81,10 @@ def test_checkout_keyboard_immediate_save_settings_and_occupancy(client, chrome_
       };
     })()""")
     page.eval("$('attach').focus()")
-    for target in ('#input', '#send', BUTTON, '.chip.worktree', '.chip.branch', '#model'):
+    for target in ('#input', '#send', '.chip.worktree', '.chip.branch', BUTTON, '#model'):
         key(page, 'Tab')
         assert page.eval(f"document.activeElement.matches('{target}')")
-    for _ in range(3):
-        key(page, 'Tab', modifiers=8)
+    key(page, 'Tab', modifiers=8)
     assert page.eval("document.activeElement === $('checkout-lock')")
     key(page, 'Enter')
     page.wait_for("!!document.querySelector('#checkout-lock[aria-pressed=true]:disabled')")
@@ -93,7 +92,11 @@ def test_checkout_keyboard_immediate_save_settings_and_occupancy(client, chrome_
     page.eval('saveLock()')
     page.wait_for(ON)
     shapes.append(page.eval(SHAPE))
-    assert len(set(shapes)) == 2 and page.eval(BADGES) == ['chip branch']
+    assert len(set(shapes)) == 2 and page.eval(f"{BRANCH}.title.includes('Branch locked')")
+    assert page.eval("$('checkout-bar').offsetWidth") == tree_width
+    page.wait_for(f"getComputedStyle({BRANCH}).backgroundColor === "
+                  "getComputedStyle($('checkout-lock')).backgroundColor")
+    assert not page.eval("!!document.querySelector('.branches-menu')")
     assert state(client, sid)['locked'] is True
     assert page.eval('requests') == ['save']
     assert 'AI' in page.eval("$('checkout-lock').title")
@@ -163,7 +166,7 @@ def test_dual_picker_draft_private_locks_and_cancel(client, chrome_page, tmp_pat
     change(client, other)
     start(page, client, sid)
     page.wait_for(OFF)
-    assert not page.eval(BADGES)
+    assert not page.eval(f"{BRANCH}.title.includes('Branch locked')")
     click(page, '#input')
     page.call('Input.insertText', {'text': 'Draft 保留'})
     click(page, BUTTON)
@@ -182,7 +185,7 @@ def test_dual_picker_draft_private_locks_and_cancel(client, chrome_page, tmp_pat
     assert state(client, sid)['locked'] is True
     change(client, other, False)
     page.eval('freehandCheckoutLock.refresh()')
-    assert page.eval(BADGES) == ['chip branch'] and page.eval(ON)
+    assert page.eval(f"{BRANCH}.title.includes('Branch locked')") and page.eval(ON)
     click(page, '.chip.branch')
     page.wait_for("!!document.querySelector('#branch-list button:enabled')")
     assert not page.eval("!!document.querySelector('.branch-after')")
@@ -207,7 +210,7 @@ def test_dual_picker_draft_private_locks_and_cancel(client, chrome_page, tmp_pat
     page.wait_for(OFF)
     assert page.eval("document.querySelector('.chip.worktree .checkout-label').scrollWidth > "
                      "document.querySelector('.chip.worktree .checkout-label').clientWidth")
-    assert page.eval('input.value') == 'Draft 保留' and not page.eval(BADGES)
+    assert page.eval('input.value') == 'Draft 保留' and not page.eval(f"{BRANCH}.title.includes('Branch locked')")
     assert not page.exceptions
 
 
