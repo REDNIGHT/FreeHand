@@ -24,6 +24,7 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     page.wait_for("!!document.querySelector('.targets-menu .merge-now:enabled')", 35)
     assert page.eval("document.querySelectorAll('.hg-target').length") == 2
     assert page.eval("document.querySelector('.targets-menu input').placeholder") == '搜索分支或书签'
+    assert page.eval("document.querySelector('.merge-sync input').checked")
     review_screenshots(page, 'hg-target')
     page.call('Input.insertText', {'text': 'release'})
     assert page.eval("document.querySelectorAll('.hg-target').length") == 1

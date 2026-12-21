@@ -47,10 +47,15 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       anchor.disabled = true;
       try {
         const result = await post('merge-target', { action, target, expected_cwd: s.cwd, branch: s.branch,
-          bookmark: s.bookmark, destination, confirm: action === 'merge', sourceId: s.sourceId, targetId: s.targetId });
+          syncBack: sync.checked, bookmark: s.bookmark, destination,
+          confirm: action === 'merge', sourceId: s.sourceId, targetId: s.targetId });
         if (here !== placeKey()) return;
         if (action === 'select') { ++seq; draw(result); return; }
-        if (result.merged) toast(tr(`Merged into ${target}`, `已合并到 ${target}`));
+        if (result.synced === false) {
+          const message = tr('Merged, but sync back failed. ', '目标已合并，同步回当前分支失败。');
+          toast(message + (result.handoff ? tr('Sent to AI.', '已交给 AI 处理') : result.deliveryError));
+        } else if (result.synced) toast(tr(`Merged into ${target} and synced back`, `已合并到 ${target} 并同步回当前分支`));
+        else if (result.merged) toast(tr(`Merged into ${target}`, `已合并到 ${target}`));
         else if (result.handoff) toast(result.handoff === 'queued'
           ? tr('Merge failed. Queued for AI.', '合并失败，已排队交给 AI 处理')
           : tr('Merge failed. Sent to AI.', '合并失败，已交给 AI 处理'));
@@ -88,7 +93,25 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     if (s.changes) footer.append(el('div', 'sub', tr('Uncommitted changes', '存在未提交修改')));
     if (!action.disabled) footer.append(el('div', 'sub', tr('On failure, ask AI in this chat to take over.',
       '合并失败时，自动交给本对话的 AI 处理。')));
-    footer.append(action);
+    const option = el('label', 'merge-sync');
+    const sync = el('input');
+    sync.type = 'checkbox';
+    sync.checked = s.syncBack !== false;
+    sync.addEventListener('change', guard(async () => {
+      if (here !== placeKey()) return;
+      sync.disabled = action.disabled = true;
+      try {
+        await post('merge-target', { action: 'sync-preference', expected_cwd: s.cwd, syncBack: sync.checked });
+      } catch (err) {
+        sync.checked = !sync.checked;
+        throw err;
+      } finally {
+        sync.disabled = false;
+        action.disabled = !s.target || s.merged;
+      }
+    }));
+    option.append(sync, tr('Sync back to current branch after merging', '合并后自动同步回当前分支'));
+    footer.append(option, action);
     picker(anchor, name(), entries, { footer, hg: s.vcs === 'hg' });
   }));
   return { render, update };

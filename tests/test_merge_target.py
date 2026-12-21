@@ -35,10 +35,10 @@ def status(client, c):
     return info
 
 
-def submit(client, c, state, target=None):
+def submit(client, c, state, target=None, *, sync=False):
     return post(client, 'merge-target', c.dir.name, expected_cwd=str(c.cwd), branch=state['branch'],
                 action='select' if target else 'merge', target=target or state['target'], confirm=not target,
-                sourceId=state['sourceId'], targetId=state['targetId'])
+                sourceId=state['sourceId'], targetId=state['targetId'], syncBack=sync)
 
 
 def commit(folder, text):
@@ -124,3 +124,39 @@ def test_preserve_existing_pending_merge_and_keep_selections_per_chat(client, ch
     code, result = submit(client, c, status(client, c))
     assert code == 200 and not result['merged'] and len(sent) == 1
     assert '未完成' in sent[0][0] and git(main, 'rev-parse', 'MERGE_HEAD') == pending
+
+
+@pytest.mark.parametrize('sync', [True, False])
+def test_sync_back_after_diverging_without_switching(client, checkout, sync):
+    c, sent = checkout
+    main = client.hub.cwd
+    initial = status(client, c)
+    assert initial['syncBack'] is True
+    assert post(client, 'merge-target', c.dir.name, action='sync-preference', expected_cwd=str(c.cwd),
+                syncBack=sync) == (200, {'syncBack': sync})
+    assert submit(client, c, initial, 'main')[1]['syncBack'] is sync
+    (main / 'main-only').write_text('main')
+    git(main, 'add', 'main-only')
+    git(main, 'commit', '-m', 'main update')
+    commit(c.cwd, 'feature')
+    state = status(client, c)
+    code, result = submit(client, c, state, sync=state['syncBack'])
+    assert code == 200 and result['merged'] and result.get('synced', False) is sync, result
+    assert (c.cwd / 'main-only').exists() is sync
+    assert (git(c.cwd, 'rev-parse', 'HEAD') == git(main, 'rev-parse', 'HEAD')) is sync
+    assert git(c.cwd, 'branch', '--show-current').strip() == 'feature/login' and not sent
+    assert status(client, c)['merged']
+
+
+def test_sync_failure_preserves_target_merge_and_hands_off_once(client, checkout):
+    c, sent = checkout
+    main = client.hub.cwd
+    (main / 'file').write_text('main')
+    git(main, 'add', 'file')
+    git(main, 'commit', '-m', 'new file')
+    (c.cwd / 'file').write_text('untracked')
+    commit(c.cwd, 'feature')
+    code, result = submit(client, c, status(client, c), sync=True)
+    assert code == 200 and result['merged'] and result['synced'] is False
+    assert (main / 'a.txt').read_text() == 'feature' and (c.cwd / 'file').read_text() == 'untracked'
+    assert len(sent) == 1 and '不要重复合并目标' in sent[0][0]

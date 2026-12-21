@@ -27,6 +27,7 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     review_screenshots(page, 'checkout-dividers')
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.targets-menu .merge-now:enabled')")
+    assert page.eval("document.querySelector('.merge-sync input').checked")
     review_screenshots(page, 'merge-target')
     page.call('Input.insertText', {'text': 'RELE'})
     assert page.eval("document.querySelector('.targets-menu .branch-list').textContent") == 'release'
@@ -35,11 +36,16 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     assert page.eval("document.querySelector('.chip.branch').textContent") == 'feature/login'
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-now:enabled')")
+    click(page, '.merge-sync')
+    page.wait_for("!!document.querySelector('.merge-sync input:enabled:not(:checked)')")
+    review_screenshots(page, 'merge-unchecked')
     click(page, '.merge-now')
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
     assert not sent
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-now:disabled')")
+    assert not page.eval("document.querySelector('.merge-sync input').checked")
+    assert wb.git(c.cwd, 'rev-parse', 'HEAD') != wb.git(c.cwd, 'rev-parse', 'release')
     review_screenshots(page, 'merge-success')
     click(page, '.targets-menu button[title=main]')
     page.wait_for("document.querySelector('.merge-target').textContent === 'main'")
@@ -49,3 +55,22 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     click(page, '.merge-now')
     page.wait_for("!!document.querySelector('.merge-target:enabled[data-status=pending]')")
     assert len(sent) == 1 and page.eval("$('input').value") == '保留这份草稿'
+
+
+def test_default_sync_back_updates_source_after_merge(client, checkout, chrome_page):
+    c, sent = checkout
+    main = client.hub.cwd
+    (main / 'main-only').write_text('new on main')
+    wb.git(main, 'add', 'main-only')
+    wb.git(main, 'commit', '-m', 'main change')
+    commit(c.cwd, 'feature')
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.wait_for("!!document.querySelector('.merge-target[data-status=pending]')")
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.merge-sync input:checked')")
+    click(page, '.merge-now')
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    assert (c.cwd / 'main-only').read_text() == 'new on main'
+    assert wb.git(c.cwd, 'rev-parse', 'HEAD') == wb.git(main, 'rev-parse', 'HEAD') and not sent
+    assert page.eval("document.querySelector('.chip.branch').textContent") == 'feature/login'
