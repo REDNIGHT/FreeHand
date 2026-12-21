@@ -571,7 +571,7 @@
           Branches: [data.branch, data.branches, data.branch_dates, data.refs, data.node, data.new_branch,
             data.merging, data.bookmark],
           Remotes: [data.remotes, data.paths],
-          Worktrees: [data.trees || data.worktrees, data.occupancy, data.can_create],
+          Worktrees: [data.trees || data.worktrees, data.occupancy, data.can_create, data.scan],
         };
         const next = JSON.stringify(fields[tab]);
         const scroll = $("drawer-body").scrollTop;

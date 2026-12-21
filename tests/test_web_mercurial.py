@@ -227,6 +227,34 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     assert not page.exceptions
 
 
+def test_hg_worktrees_follow_checked_out_commits_not_edits_or_bookmarks(client, repo, chrome_page):
+    from test_hgshares import share
+    first = share(client, branch='first').cwd
+    second = share(client, branch='second').cwd
+    for path, stamp in [(first, 1700000000), (second, 1700000100)]:
+        (path / 'code').write_text(path.name)
+        hg(path, 'commit', '-m', path.name, '-d', f'{stamp} 0')
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git', {worktrees:true})")
+    rows = "[...document.querySelectorAll('.hg-worktree .what > span')].map(r => r.textContent)"
+    times = "[...document.querySelectorAll('.hg-worktree time')].map(t => t.dataset.stamp)"
+    expected = [str(repo), str(second), str(first)]
+    assert page.eval(rows) == expected
+    stamps = page.eval(times)
+    assert stamps[1:] == ['1700000100', '1700000000']
+    (first / 'code').write_text('unsaved changes')
+    hg(first, 'bookmark', 'renamed')
+    page.eval('freehandPanels.refresh()')
+    assert page.eval(rows) == expected and page.eval(times) == stamps
+    assert 'renamed' in page.eval("document.querySelectorAll('.hg-worktree .what b')[2].textContent")
+    hg(first, 'commit', '-m', 'latest', '-d', '1700000200 0')
+    page.eval('freehandPanels.refresh()')
+    assert page.eval(rows) == [str(repo), str(first), str(second)]
+    assert page.eval(times)[1] == '1700000200'
+    assert not page.exceptions
+
+
 def test_native_shares_in_worktree_list(client, repo, tmp_path, chrome_page):
     from freehand import session
     a, b = tmp_path / 'external-a', tmp_path / 'external-b'

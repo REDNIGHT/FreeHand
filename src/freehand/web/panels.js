@@ -81,7 +81,7 @@
   }
   // Everything is in this one list, short as it is; the web preview is a tab of the side panel.
   workspaceButton.addEventListener("click", async () => {
-    // Branch reads don't know the current push target, changes or PR. Resolve actions only when requested.
+    // Local tab reads don't know the current push target, changes or PR. Resolve actions only when requested.
     if (overviewDirty) {
       closeMenus();
       const id = ++menuReq, focus = document.activeElement;
@@ -147,14 +147,14 @@
     const key = placeKey(), id = overview ? summaryReq : ++summaryReq, revision = scriptsRevision;
     if (!key) { summary = null; scripts = []; drawAll(); return; }
     const panel = !overview && checkout(), tab = panel?.tab, cwd = view.state?.cwd;
-    const branches = tab === "Branches";
+    const localView = tab === "Branches" || tab === "Worktrees";
     const current = () => id === summaryReq && key === placeKey() && (!overview || overview());
     const showing = () => panel && panel === checkout() && tab === panel.tab;
     const params = { pr: pr ? "1" : "0", ...(tab ? { tab, cwd } : {}) };
     let result;
     try {
       const [s, sc] = await Promise.all([get("git-summary", params),
-        branches || scriptsFor === key ? null : get("scripts").catch(() => null)]);
+        localView || scriptsFor === key ? null : get("scripts").catch(() => null)]);
       if (!current() || (view.session && s.cwd && s.cwd !== cwd)) return;
       if (sc && revision === scriptsRevision) { scripts = sc.items || []; scriptsFor = key; }
       result = s;
@@ -163,7 +163,7 @@
       if (current() && overview) toast(err.message);
       return;
     }
-    if (branches) {
+    if (localView) {
       if (!showing()) return;
       if (result.repo && !result.error) {
         overviewDirty = true;

@@ -78,27 +78,42 @@ def test_git_worktree_remove_only_deletes_when_checked(client, chrome_page, tmp_
     assert not page.exceptions
 
 
-def test_git_worktrees_sort_by_activity_after_current_on_refresh(client, chrome_page, tmp_path):
+def test_git_worktrees_sort_only_by_commit_after_current(client, chrome_page, tmp_path, monkeypatch):
     from freehand import session
     root, page = client.hub.cwd, chrome_page
     init_git(root)
-    for name in ('a', 'b', 'c'):
+    for name, stamp in [('a', 1700000000), ('b', 1700000100), ('c', 1700000100)]:
         git(root, 'worktree', 'add', '-b', name, str(tmp_path / name))
+        monkeypatch.setenv('GIT_COMMITTER_DATE', f'{stamp} +0000')
+        git(tmp_path / name, 'commit', '--allow-empty', '-m', name)
+    monkeypatch.setenv('GIT_COMMITTER_DATE', '1600000000 +0000')
+    git(root, 'commit', '--allow-empty', '-m', 'older but current')
     start(page, client, create(client))
     page.eval("freehandWorkbench.open('git', {worktrees:true})")
     titles = "[...document.querySelectorAll('.git-worktree .what b')].map(b => b.textContent)"
-    assert page.eval(titles) == ['main', 'a', 'b', 'c']
+    assert page.eval("""(() => {
+      const rows = [{worktree:'missing'}, {worktree:'older', committed:1}, {worktree:'newer', committed:2},
+                    {worktree:'current'}, {worktree:'unborn', committed:null}];
+      return freehandCheckoutActivity.sorted(rows, {root:'current'}).map(({tree, date}) => [tree.worktree, !!date]);
+    })()""") == [['current', False], ['newer', True], ['older', True], ['missing', False], ['unborn', False]]
+    expected = ['main', 'b', 'c', 'a']
+    assert page.eval(titles) == expected
+    times = "[...document.querySelectorAll('.git-worktree time')].map(t => t.dataset.stamp)"
+    stamps = page.eval(times)
+    assert stamps == ['1600000000', '1700000100', '1700000100', '1700000000']
     session.create(tmp_path / 'c', interactive=True, web=True)
-    page.eval('freehandPanels.refresh()')
-    assert page.eval(titles) == ['main', 'c', 'a', 'b']
-    file = tmp_path / 'b' / 'a.txt'
+    file = tmp_path / 'a' / 'a.txt'
     file.write_text('edited')
     future = time.time() + 120
     os.utime(file, (future, future))
     page.eval('freehandPanels.refresh()')
-    assert page.eval(titles) == ['main', 'b', 'c', 'a']
-    times = "[...document.querySelectorAll('.git-worktree time')].map(t => t.title)"
-    assert 'Uncommitted file' in page.eval(times)[1] and 'Conversation' in page.eval(times)[2]
+    assert page.eval(titles) == expected and page.eval(times) == stamps
+    assert page.eval("[...document.querySelectorAll('.git-worktree time')].every(t => "
+                     "t.title.startsWith('Checked-out commit:') && !t.title.includes('Conversation'))")
+    monkeypatch.setenv('GIT_COMMITTER_DATE', '1700000200 +0000')
+    git(tmp_path / 'a', 'commit', '-am', 'now newest')
+    page.eval('freehandPanels.refresh()')
+    assert page.eval(titles) == ['main', 'a', 'b', 'c'] and page.eval(times)[1] == '1700000200'
     check_checkout_times(page)
     page.eval("document.querySelector('[data-name=Branches]').click()")
     page.wait_for("document.querySelectorAll('.checkout-ref time').length === 4")

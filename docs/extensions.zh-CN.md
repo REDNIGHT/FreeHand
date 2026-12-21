@@ -101,7 +101,11 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
   `Controller.send` 在排队或开始任务前校验，待另起一轮的消息执行前再次核对。仅作用于控制器，不修改模型上下文。
 - `web/checkout-bar.js` 负责底部工作树与分支选择器。底栏使用 `assigned_branch`，真实 `branch` 仍供版本面板和合并使用。
   `checkout-picker` 的 `current` 查询不请求摘要或引用列表。显示不一致时在原图标位置提示，切换会话或重绘后丢弃迟到结果。
-- `checkout_activity.py` 和 `web/checkout-activity.js` 在工作树列表显示占用会话、跳转链接和活动时间。
+- `checkout_activity.py` 和 `web/checkout-activity.js` 在工作树列表显示占用会话、跳转链接和检出提交时间。
+  `tab=Worktrees` 与分支页一样独立于完整摘要。Git 批量查询提交者时间，游离检出按缺失对象补查；
+  Hg 并发核实登记并读取第一父提交，文件状态只用于改动数量。占用按路径祖先匹配，右侧列表不查对话活动时间。
+  新建会话选择器仍只读取占用 ID 与最近使用时间，不加载会话标题。
+  当前项置顶，其余按提交时间稳定降序，未知时间排末尾。
   不参与操作授权；保留 F011、F017 的信任、忙碌与清理检查。
 - F028 `web/merge-target.js` 只将底栏已确认的合并结果交给 F012；`web/conversation-tree.js` 按会话缓存
   `freehand.treeMerged`，仅标记该会话，不汇总给父级。重绘不查询版本库；未合并或无主线时清除标记。

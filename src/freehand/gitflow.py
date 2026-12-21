@@ -113,6 +113,18 @@ def branch_view(root: Path) -> dict[str, Any]:
             "branch_dates": dates, "branch_commits": commits, "upstream": upstream, "ahead": ahead, "behind": behind}
 
 
+def worktree_view(root: Path) -> dict[str, Any]:
+    from freehand import checkout_activity
+    view = branch_view(root)
+    commits = view.pop("branch_commits")
+    dates = view.pop("branch_dates")
+    view.pop("branches")
+    trees = workbench.listed_worktrees(root)
+    checkout_activity.git_trees(root, trees, {commits[name]: stamp for name, stamp in dates.items()})
+    main = trees[0]["worktree"] if trees else str(root)
+    return {**view, "trees": trees, "main": main, "worktree": main != str(root)}
+
+
 def summary(cwd: Path, pr: bool = True, *, tab: str = "") -> dict[str, Any]:
     """What the header and the composer show about the repository *cwd* is in, and the one action offered."""
     try:
@@ -121,6 +133,8 @@ def summary(cwd: Path, pr: bool = True, *, tab: str = "") -> dict[str, Any]:
         return {"repo": False}
     if tab == "Branches":
         return branch_view(root)
+    if tab == "Worktrees":
+        return worktree_view(root)
     branch = _try(root, "branch", "--show-current")
     rows = status_rows(root, filters(root))
     files = [r["path"] for r in rows]
@@ -134,22 +148,9 @@ def summary(cwd: Path, pr: bool = True, *, tab: str = "") -> dict[str, Any]:
     remote = upstream.split("/", 1)[0] if upstream else ("origin" if "origin" in remotes else
                                                            (remotes[0] if remotes else ""))
     base = default_branch(root, remote)
-    # Git lists the primary checkout first. Reuse that read for the merge-back action.
-    trees = workbench.listed_worktrees(root) if tab == "Worktrees" else []
-    main = Path(trees[0]["worktree"]).resolve() if trees else root
-    if not trees and not (root / ".git").is_dir():
-        main = main_worktree(root)
-    fmt = "%(refname:short)"
-    if tab == "Worktrees":
-        fmt += "%09%(objectname)%09%(committerdate:unix)"
-    refs = _try(root, "for-each-ref", "--sort=-committerdate", "--format=" + fmt, "refs/heads").splitlines()
-    branches, dates = [], {}
-    for ref in refs:
-        name, _, extra = ref.partition("\t")
-        branches.append(name)
-        oid, _, stamp = extra.partition("\t")
-        if stamp.isdigit():
-            dates[oid] = int(stamp)
+    main = root if (root / ".git").is_dir() else main_worktree(root)
+    refs = _try(root, "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads")
+    branches = [ref.partition("\t")[0] for ref in refs.splitlines()]
     out = {"repo": True, "root": str(root), "branch": branch, "changes": len(files), "upstream": upstream,
            "changed": files[:20],
            "ahead": ahead, "behind": behind, "remote": remote, "default": base,
@@ -165,10 +166,6 @@ def summary(cwd: Path, pr: bool = True, *, tab: str = "") -> dict[str, Any]:
         out["remotes"] = remotes
     if tab == "Changes":
         out["files"] = rows
-    elif tab == "Worktrees":
-        from freehand import checkout_activity
-        out["trees"] = trees
-        checkout_activity.git_trees(root, trees, rows, dates)
     elif tab == "History":
         out.update(workbench.git_history(root, out["branches"]))
     return out

@@ -1,7 +1,9 @@
 """The visible checkout page shares its read with the composer and never runs a mutation."""
 import os
+import subprocess
+from pathlib import Path
 
-from freehand import checkout_activity, gitflow, hgflow, hgshares, workbench
+from freehand import checkout_activity, gitflow, hgflow, hgshares, session, workbench
 from test_gitflow import repo as git_repo
 from test_mercurial import client as hg_client, repo as hg_repo
 from test_workbench import client as git_client, create, get
@@ -73,13 +75,13 @@ def test_git_dates_detached_and_untracked_files(client, tmp_path):
     data = get(client, 'git-summary', sid, cwd=root, tab='Worktrees')[1]
     main, detached = data['trees']
     assert main['committed'] == detached['committed'] == commit
-    assert main['modified'] is None and detached['modified'] == commit + 100
-    assert data['occupancy'][str(root)]['conversation'] > 0
+    assert all('modified' not in row for row in data['trees'])
+    assert 'conversation' not in data['occupancy'][str(root)]
+    assert data['occupancy'][str(root)]['users'][0]['id'] == sid
     assert index.stat().st_mtime_ns == before
 
 
 def test_hg_bookmark_target_and_branch_tip_dates(mercurial, repo, tmp_path):
-    from freehand import session
     from freehand.vcs import hg
     from test_hgshares import find_shares
     hg(repo, 'bookmark', 'start')
@@ -99,16 +101,110 @@ def test_hg_bookmark_target_and_branch_tip_dates(mercurial, repo, tmp_path):
     assert 'modified' not in rows[1] and 'committed' not in rows[1]
     session.set_trust(other, True)
     rows = get(mercurial, 'git-summary', sid, cwd=repo, tab='Worktrees')[1]['worktrees']
-    assert rows[0]['committed'] == 1700000000 and rows[0]['modified'] is None
-    assert rows[1]['modified'] == file.stat().st_mtime
+    assert rows[0]['committed'] == rows[1]['committed'] == 1700000000
+    assert all('modified' not in row for row in rows)
+    hg(other, 'bookmark', 'another')
+    rows = get(mercurial, 'git-summary', sid, cwd=repo, tab='Worktrees')[1]['worktrees']
+    assert rows[1]['bookmark'] == 'another' and rows[1]['committed'] == 1700000000
 
 
-def test_modified_skips_missing_entries_and_never_follows_links(tmp_path):
-    root = tmp_path / 'working'
-    root.mkdir()
-    other = tmp_path / 'other'
-    other.mkdir()
-    (other / 'data').write_text('not ours')
-    (root / 'linked').symlink_to(other, target_is_directory=True)
-    files = [{'path': 'removed'}, {'path': '../other/data'}, {'path': 'linked/data'}]
-    assert checkout_activity.modified(root, files) is None
+def test_git_worktrees_only_read_refs_and_checkout_heads(client, tmp_path, monkeypatch):
+    from test_workbench import git
+    root = client.hub.cwd
+    git_repo(root)
+    git(root, 'switch', '-c', 'topic')
+    git(root, 'remote', 'add', 'origin', 'https://example.invalid/project')
+    for i in range(5):
+        git(root, 'worktree', 'add', '-b', f'topic-{i}', str(tmp_path / f'checkout-{i}'))
+    sid = create(client)
+    calls = []
+    run = subprocess.run
+
+    def record(args, **kwargs):
+        calls.append(args)
+        assert args[0].endswith('git') and '--no-optional-locks' in args
+        return run(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, 'run', record)
+    status, page = get(client, 'git-summary', sid, cwd=root, tab='Worktrees')
+    assert status == 200 and len(page['trees']) == 6 and page['branch'] == 'topic'
+    assert all(tree['committed'] for tree in page['trees'])
+    assert not {'changed', 'files', 'pr', 'quick', 'remotes', 'branches'} & page.keys()
+    assert len(calls) == 3
+    assert all(any(cmd in args for args in calls) for cmd in ('rev-parse', 'for-each-ref', 'worktree'))
+
+
+def test_git_worktree_unborn_and_unique_detached_head(client, tmp_path, monkeypatch):
+    from test_workbench import git
+    root = client.hub.cwd
+    git(root, 'init', '-b', 'main')
+    sid = create(client)
+    data = get(client, 'git-summary', sid, cwd=root, tab='Worktrees')[1]
+    assert data['branch'] == 'main' and data['trees'][0]['committed'] is None
+    git(root, 'commit', '--allow-empty', '-m', 'initial')
+    other = tmp_path / 'side'
+    git(root, 'worktree', 'add', '--detach', str(other))
+    monkeypatch.setenv('GIT_COMMITTER_DATE', '1700000000 +0000')
+    git(other, 'commit', '--allow-empty', '-m', 'detached')
+    main, side = get(client, 'git-summary', sid, cwd=root, tab='Worktrees')[1]['trees']
+    assert main['committed'] != side['committed'] == 1700000000
+
+
+def test_worktree_users_include_enclosing_directories_and_archived_aliases(tmp_path):
+    root, nested, other = tmp_path / 'project', tmp_path / 'project' / 'nested', tmp_path / 'project-copy'
+    sub = nested / 'src'
+    sub.mkdir(parents=True)
+    alias = tmp_path / 'alias'
+    alias.symlink_to(sub, target_is_directory=True)
+    d = session.create(alias, interactive=True)
+    session.set_flag(d, 'archived', True)
+    rows = checkout_activity.occupancy([str(root), str(nested), str(other)])
+    for path in (root, nested):
+        user, = rows[str(path)]['users']
+        assert user['id'] == d.name and user['archived']
+    assert rows[str(other)]['users'] == []
+
+
+def test_hg_worktree_counts_are_independent_of_commit_time(mercurial, repo, monkeypatch):
+    from test_workbench import post
+    sid = create(mercurial)
+    code, data = post(mercurial, 'git', sid, action='worktree-add', mode='folder', base='0')
+    assert code == 200
+    target = Path(data['share'])
+    (target / 'code').write_text('dirty')
+    (target / 'new').write_text('untracked')
+
+    def hidden(*args):
+        raise AssertionError('The worktree page does not need a separate summary or a file list')
+
+    monkeypatch.setattr(hgflow, 'summary', hidden)
+    monkeypatch.setattr(hgflow, 'files', hidden)
+    code, data = get(mercurial, 'git-summary', sid, cwd=repo, tab='Worktrees')
+    assert code == 200 and 'files' not in data
+    here, other = data['worktrees']
+    assert here['changes'] == 0 and other['changes'] == 2
+    assert here['committed'] == other['committed'] == data['committed']
+    assert here['branch'] == data['branch'] == data['assigned_branch'] == 'default' and data['main'] == str(repo)
+
+
+def test_draft_recency_is_independent_of_worktree_panel(tmp_path, isolated_home, monkeypatch):
+    folder = tmp_path / 'repo'
+    folder.mkdir()
+    paths = [str(folder)]
+    assert checkout_activity.occupancy(paths, ids_only=True) == {str(folder): {'users': []}}
+    d = session.create(folder, interactive=True)
+    meta = d / '.state' / 'meta.json'
+    meta.parent.mkdir(exist_ok=True)
+    meta.write_text('{}')
+    os.utime(meta, (1700000200, 1700000200))
+
+    def no_title(*args):
+        raise AssertionError('Draft should not read the transcript')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(session, 'first_user_text', no_title)
+        draft = checkout_activity.occupancy(paths, ids_only=True)[str(folder)]
+        assert draft == {'users': [{'id': d.name}], 'conversation': 1700000200}
+    session.set_title(d, 'Worktree test')
+    panel = checkout_activity.occupancy(paths)[str(folder)]
+    assert panel == {'users': [{'id': d.name, 'title': 'Worktree test', 'archived': False}]}
