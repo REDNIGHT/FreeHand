@@ -144,7 +144,7 @@ F019 右侧分页支持连续移除 Git 工作树和 Hg Share（`fix/repeat-remo
 F019 在进入或重开对话、打开选择器或版本分页、手动刷新、界面操作完成及回合结束时核对实际目录。
 不按 Bash 命令逐条刷新，也不为检出列表轮询或推送跨对话通知。外部修改在下次上述操作时显示。
 已绑定对话的普通摘要不附带工作树候选列表。切换时由可见版本分页一并更新底栏，不再为同一目录重复读取摘要。
-窗口获焦仅重读 F020 分支锁状态；版本刷新不重查锁，也不改变信任或分支锁状态。
+窗口获焦重读 F020 分支锁状态并轻量核对 F022 当前分支，不刷新版本面板，也不改变信任或分支锁状态。
 
 F020、F022 在输入框下方分别选择工作树和分支。分支右侧的锁单击锁定、再点解锁，与分支选择器分开操作。
 底栏三个菜单间距 12px（窄屏 6px），竖线居中。锁图标靠近当前分支，两者之间不加竖线。
@@ -152,6 +152,10 @@ F020、F022 在输入框下方分别选择工作树和分支。分支右侧的�
 用户仍可手动切换，下次发送按当时分支提示。提示不是命令拦截，不能保证模型遵守，不限制其他会话。
 设置 → 外观可开启新对话分支锁。未设置时普通对话默认关闭，独立任务默认开启，普通子对话不继承。
 点击立即更新图标，读写不查询仓库。右栏占用标签可跳转；保留原有忙碌、信任和删除安全检查。
+
+F022 窗口、输入框或分支按钮获焦及悬停分支时，只读核对 Git 当前分支或 Hg 命名分支。与底栏不一致时，
+分支图标变为黄色三角叹号，悬停查看实际和显示分支。切回后一致或刷新后恢复，不更改检出、分支锁或草稿。
+不比较主分支合并目标、Hg 书签和待创建工作树，不轮询。
 
 F022 底部菜单通过 `checkout_picker.py`（`perf/checkout-picker`）单独读取，不等待右侧分页、文件状态、
 活动时间、对话占用或 PR 查询。Git 按需读取分支或工作树；Hg 切换目录复用已有登记，分支与书签并行读取。
@@ -213,6 +217,7 @@ Hg 默认合回主目录，可选主目录或其他已登记 Share 的当前命�
 | F020 | `test_checkout_lock.py`、`test_web_checkout_lock.py`、F009–F011 与 F017 回归 |
 | F021 | `test_web_composer.py`、`test_web_e2e_more.py` |
 | F022 菜单读取 | `test_checkout_picker.py`、`test_web_checkout_refresh.py` |
+| F022 分支核对 | `test_web_branch_warning.py`、`test_checkout_picker.py` |
 | F022 | `test_web_branch_picker.py`、`test_web_mercurial.py`、`test_web_checkout_lock.py`、`test_web_model_worktree.py` |
 | F023 | `test_web_conversation_width.py`、`test_web_reading_position.py`、`test_web_layout.py` |
 | F024 | `test_web_compact_composer.py`、`test_web_attachments.py`、`test_web_suggestions.py`、F021 和 F022 回归 |

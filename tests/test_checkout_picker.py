@@ -34,6 +34,10 @@ def test_git_menus_only_read_local_choices(client, monkeypatch):
     monkeypatch.setattr(checkout_lock, 'occupancy', unexpected)
     assert get(client, 'checkout-picker', sid, cwd=target, picker='trees')[0] == 409
     assert get(client, 'checkout-picker', sid, cwd=root, picker='other')[0] == 400
+    assert get(client, 'checkout-picker', sid, cwd=target, picker='current')[0] == 409
+    assert get(client, 'checkout-picker', sid, cwd=root, picker='current') == (
+        200, {'cwd': str(root), 'branch': 'working'})
+    assert len(requests) == 1 and requests[0][-2:] == ['branch', '--show-current']
     for picker in ('trees', 'branches'):
         requests.clear()
         code, data = get(client, 'checkout-picker', sid, cwd=root, picker=picker, tab='Worktrees')
