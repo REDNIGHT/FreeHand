@@ -1,0 +1,133 @@
+"""A conversation's local merge destination. Only an explicit click may merge or request a handoff."""
+from __future__ import annotations
+
+import json
+import tempfile
+from pathlib import Path
+
+from freehand import session
+from freehand.control_events import ControlError
+from freehand.workbench import (WorkbenchError, git, git_root, read_git, read_json, registered_worktrees,
+                                require, same_repository)
+
+FILE = 'merge-target.json'
+STALE = 'Merge branches changed. Reopen the menu. 分支已变化，请重新打开菜单。'
+
+
+def choices(c, cwd: Path) -> dict:
+    root = git_root(cwd)
+    refs = read_git(root, 'for-each-ref', '--sort=-committerdate', '--format=%(HEAD)%(objectname)%09%(refname:strip=2)',
+                    'refs/heads', names=[])
+    heads = {}
+    source = ''
+    for line in refs.splitlines():
+        oid, _, name = line[1:].partition('\t')
+        if name:
+            heads[name] = oid
+            if line.startswith('*'):
+                source = name
+    trees = registered_worktrees(root)
+    default = trees[0]['branch'] if trees else ''
+    target = read_json(c.dir / FILE).get('target', default)
+    if not isinstance(target, str) or target not in heads or target == source:
+        target = ''
+    merged = None
+    if source and target:
+        merged = not read_git(root, 'rev-list', '-1', heads[source], '^' + heads[target], names=[]).strip()
+    return {'repo': True, 'root': str(root), 'cwd': str(cwd), 'branch': source, 'branches': list(heads),
+            'target': target, 'sourceId': heads.get(source), 'targetId': heads.get(target), 'merged': merged}
+
+
+class MergeBlocked(Exception):
+    """Only these controlled diagnostics can become part of a conversation."""
+
+
+def _check_clean(bench, tree: Path, label: str) -> None:
+    try:
+        bench.idle_folder(tree, tree_action='merge')
+    except (ControlError, WorkbenchError):
+        raise MergeBlocked(f'{label}工作树正被占用。') from None
+    if git(tree, 'status', '--porcelain=v1', '--untracked-files=no').strip():
+        raise MergeBlocked(f'{label}工作树存在未提交的修改。')
+
+
+def _merge(bench, root: Path, dest: Path, state: dict) -> None:
+    target = state['target']
+    require(same_repository(root, dest), STALE, 409)
+    _check_clean(bench, dest, '目标')
+    # Never abort an operation that was already in progress before this request.
+    git_dir = Path(git(dest, 'rev-parse', '--absolute-git-dir').strip())
+    if any((git_dir / name).exists() for name in ('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD',
+                                                  'rebase-apply', 'rebase-merge', 'sequencer')):
+        raise MergeBlocked('目标工作树有未完成的 Git 操作。')
+    require(git(dest, 'symbolic-ref', 'HEAD').strip() == f'refs/heads/{target}'
+            and git(dest, 'rev-parse', 'HEAD').strip() == state['targetId'], STALE, 409)
+    try:
+        git(dest, 'merge', '--no-ff', '--no-edit', '--no-overwrite-ignore', state['sourceId'], timeout=120)
+    except WorkbenchError:
+        if (git_dir / 'MERGE_HEAD').exists():
+            try:
+                git(dest, 'merge', '--abort')
+            except WorkbenchError:
+                raise MergeBlocked('合并中断且未能撤销，请先检查目标工作树。') from None
+            raise MergeBlocked('合并遇到冲突或无法提交，已撤销本次合并。') from None
+        raise
+
+
+def _handoff(c, state: dict, dest: Path | None, reason: str) -> dict:
+    details = json.dumps({'source': state['branch'], 'target': state['target'], 'sourceFolder': state['root'],
+                          'targetFolder': str(dest) if dest else None}, ensure_ascii=False)
+    text = (f'合并失败，请接手处理并验证合并结果。原因：{reason}\n分支和目录信息：{details}\n'
+            '请先核对分支和工作树，不切换当前分支，不推送。保留双方改动；'
+            '如有其他任务占用、未提交修改或无法确定的冲突，请先询问我。')
+    try:
+        return {'handoff': c.send(text, mode='queue')}
+    except ControlError as exc:
+        return {'deliveryError': str(exc)}
+
+
+def operate(bench, c, cwd: Path, data: dict) -> dict:
+    require(data.get('expected_cwd') == str(cwd), STALE, 409)
+    state = choices(c, cwd)
+    source, target = state['branch'], data.get('target')
+    require(source and source == data.get('branch') and target in state['branches'] and target != source, STALE, 409)
+    if data.get('action') == 'select':
+        session._atomic_write_json(c.dir / FILE, {'target': target})
+        return choices(c, cwd)
+    require(data.get('action') == 'merge' and data.get('confirm') is True, 'Confirm the merge.')
+    require(all(state[k] == data.get(k) for k in ('target', 'sourceId', 'targetId')), STALE, 409)
+    if state['merged']:
+        return {'merged': True}
+    root = Path(state['root'])
+    dest = next((Path(w['path']).resolve() for w in registered_worktrees(root) if w['branch'] == target), None)
+    temporary = None
+    result = {'merged': False}
+    try:
+        _check_clean(bench, root, '来源')
+        if dest is None:
+            # Git owns removal. Never recursively erase a checkout left dirty by a hook or failed abort.
+            temporary = Path(tempfile.mkdtemp(prefix='freehand-merge-')).resolve()
+            git(root, 'worktree', 'add', '--', str(temporary), target, timeout=120)
+            dest = temporary
+        _merge(bench, root, dest, state)
+        result['merged'] = True
+    except MergeBlocked as exc:
+        result['reason'] = str(exc)
+    except (WorkbenchError, OSError) as exc:
+        if str(exc) == STALE:
+            raise
+        # Hooks may print arbitrary text. Keep it out of the model message.
+        result['reason'] = 'Git 操作失败，请检查本地仓库状态。'
+    finally:
+        if temporary:
+            try:
+                if dest:
+                    git(root, 'worktree', 'remove', '--', str(temporary))
+                else:
+                    temporary.rmdir()
+                dest = None
+            except (OSError, WorkbenchError):
+                result['retained'] = str(temporary)
+    if not result['merged']:
+        result.update(_handoff(c, state, dest, result['reason']))
+    return result

@@ -1,0 +1,46 @@
+"""Target selection does not switch the source branch or consume the draft."""
+from browser_ui import click, review_screenshots
+import test_web_e2e as e2e
+import test_workbench as wb
+import test_merge_target as targets
+from test_merge_target import commit
+from test_web_workbench import start
+
+client = wb.client
+checkout = targets.checkout
+chrome_page = e2e.chrome_page
+
+
+def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
+    c, sent = checkout
+    page = chrome_page
+    commit(c.cwd, 'feature')
+    start(page, client, c.dir.name)
+    page.wait_for("!!document.querySelector('.merge-target[data-status=pending]')")
+    page.eval("freehandLanguage('zh')")
+    click(page, '#input')
+    page.call('Input.insertText', {'text': '保留这份草稿'})
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.targets-menu .merge-now:enabled')")
+    review_screenshots(page, 'merge-target')
+    page.call('Input.insertText', {'text': 'RELE'})
+    assert page.eval("document.querySelector('.targets-menu .branch-list').textContent") == 'release'
+    click(page, '.targets-menu .branch-list button')
+    page.wait_for("document.querySelector('.merge-target').textContent === 'release'")
+    assert page.eval("document.querySelector('.chip.branch').textContent") == 'feature/login'
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.merge-now:enabled')")
+    click(page, '.merge-now')
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    assert not sent
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.merge-now:disabled')")
+    review_screenshots(page, 'merge-success')
+    click(page, '.targets-menu button[title=main]')
+    page.wait_for("document.querySelector('.merge-target').textContent === 'main'")
+    commit(client.hub.cwd, 'different')
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.merge-now:enabled')")
+    click(page, '.merge-now')
+    page.wait_for("!!document.querySelector('.merge-target:enabled[data-status=pending]')")
+    assert len(sent) == 1 and page.eval("$('input').value") == '保留这份草稿'

@@ -1,0 +1,126 @@
+"""Local branch targets and explicit merge handoff; no provider calls."""
+from __future__ import annotations
+
+import pytest
+
+from freehand.control_events import ControlError
+from test_gitflow import repo
+import test_workbench as wb
+from test_workbench import git, post
+
+client = wb.client
+
+
+@pytest.fixture()
+def checkout(client, monkeypatch):
+    main = client.hub.cwd
+    repo(main)
+    git(main, 'branch', 'release')
+    status, made = client.request('/api/sessions', {'cwd': str(main), 'worktree': {'branch': 'feature/login'}})
+    assert status == 200, made
+    c = client.hub.controller(made['id'])
+    sent = []
+
+    def send(text, *, mode):
+        sent.append((text, mode))
+        return 'queued' if c.busy else 'started'
+
+    monkeypatch.setattr(c, 'send', send)
+    return c, sent
+
+
+def status(client, c):
+    code, info = wb.get(client, 'checkout-picker', c.dir.name, cwd=c.cwd, picker='targets')
+    assert code == 200, info
+    return info
+
+
+def submit(client, c, state, target=None):
+    return post(client, 'merge-target', c.dir.name, expected_cwd=str(c.cwd), branch=state['branch'],
+                action='select' if target else 'merge', target=target or state['target'], confirm=not target,
+                sourceId=state['sourceId'], targetId=state['targetId'])
+
+
+def commit(folder, text):
+    (folder / 'a.txt').write_text(text)
+    git(folder, 'commit', '-am', text)
+
+
+@pytest.mark.parametrize('target', ['main', 'release'])
+def test_manual_merge_into_checked_out_or_temporary_branch(client, checkout, target):
+    c, sent = checkout
+    initial = status(client, c)
+    assert initial['target'] == 'main' and initial['merged']
+    if target == 'release':
+        assert submit(client, c, initial, target)[0] == 200
+    commit(c.cwd, 'update')
+    before = status(client, c)
+    assert not before['merged'] and before['target'] == target
+    trees = git(c.cwd, 'worktree', 'list', '--porcelain').count('worktree ')
+    assert submit(client, c, before) == (200, {'merged': True})
+    assert status(client, c)['merged'] and not sent
+    assert git(c.cwd, 'worktree', 'list', '--porcelain').count('worktree ') == trees
+    assert git(c.cwd, 'branch', '--show-current').strip() == 'feature/login'
+    assert git(c.cwd, 'show', f'{target}:a.txt') == 'update'
+    assert (client.hub.cwd / 'a.txt').read_text() == ('update' if target == 'main' else 'one\n')
+    commit(c.cwd, 'again')
+    assert not status(client, c)['merged']
+
+
+def test_stale_merge_rejected_without_starting_ai(client, checkout):
+    c, sent = checkout
+    commit(c.cwd, 'feature')
+    before = status(client, c)
+    commit(client.hub.cwd, 'main')
+    assert submit(client, c, before)[0] == 409
+    assert submit(client, c, before, 'feature/login')[0] == 409
+    assert not sent
+
+
+def test_conflict_rolls_back_and_sends_one_message(client, checkout):
+    c, sent = checkout
+    commit(c.cwd, 'feature')
+    commit(client.hub.cwd, 'main')
+    code, result = submit(client, c, status(client, c))
+    assert code == 200 and result['handoff'] == 'started' and not result['merged'], result
+    assert not git(client.hub.cwd, 'status', '--porcelain')
+    assert (client.hub.cwd / 'a.txt').read_text() == 'main'
+    assert len(sent) == 1 and sent[0][1] == 'queue'
+    assert all(s in sent[0][0] for s in ('feature/login', 'main', str(c.cwd), '已撤销'))
+
+
+def test_busy_conversation_queues_and_delivery_failure_is_reported(client, checkout, monkeypatch):
+    c, sent = checkout
+    commit(c.cwd, 'feature')
+    state = status(client, c)
+    with monkeypatch.context() as m:
+        m.setattr(c, 'busy', True)
+        assert submit(client, c, state)[1]['handoff'] == 'queued'
+    assert len(sent) == 1 and sent[0][1] == 'queue'
+    (client.hub.cwd / 'a.txt').write_text('keep me')
+
+    def reject(*args, **kwargs):
+        raise ControlError('unavailable')
+
+    monkeypatch.setattr(c, 'send', reject)
+    assert submit(client, c, state)[1]['deliveryError'] == 'unavailable'
+    assert (client.hub.cwd / 'a.txt').read_text() == 'keep me'
+
+
+def test_preserve_existing_pending_merge_and_keep_selections_per_chat(client, checkout):
+    c, sent = checkout
+    main = client.hub.cwd
+    second = wb.create(client)
+    other = client.hub.controller(second)
+    assert submit(client, other, status(client, other), 'release')[0] == 200
+    assert status(client, c)['target'] == 'main'
+    assert status(client, other)['target'] == 'release'
+    commit(c.cwd, 'new work')
+    git(main, 'switch', 'release')
+    git(main, 'commit', '--allow-empty', '-m', 'release')
+    git(main, 'switch', 'main')
+    git(main, 'merge', '--no-ff', '--no-commit', 'release')
+    pending = git(main, 'rev-parse', 'MERGE_HEAD')
+    code, result = submit(client, c, status(client, c))
+    assert code == 200 and not result['merged'] and len(sent) == 1
+    assert '未完成' in sent[0][0] and git(main, 'rev-parse', 'MERGE_HEAD') == pending
