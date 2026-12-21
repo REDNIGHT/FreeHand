@@ -6,6 +6,10 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
   $('composer-tools').after(panel);
   let page;
   const current = p => page === p && !view.session && p.load === sessionLoad && p.cwd === view.cwd;
+  const init = window.freehandProjectInit({ tr, button, current, reload() {
+    sync(true);
+    window.freehandPanels.refresh({ pr: false });
+  } });
   const creating = action => ['isolate', 'new', 'share'].includes(action);
   const targetKey = p => `freehand.${p.hg ? 'hgTarget' : 'mergeTarget'}:${p.cwd}`;
   const mercurial = window.freehandHgDraft({ tr, button, select, suggestBranch });
@@ -166,7 +170,15 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
         select: () => select(p, w) };
     });
     fill(p.left, rows);
-    if (hg) for (const b of p.right.header.querySelectorAll('button')) b.disabled = !tree.refs;
+    const firstCommit = tr('Make a first commit before creating another checkout.', '请先完成首次提交，再新建工作位置。');
+    for (const col of [p.left, p.right]) {
+      const source = hg && col === p.left ? p.root : tree;
+      const unborn = hg ? source.rev < 0 : /^0+$/.test(source.node);
+      for (const b of col.header.querySelectorAll('button')) {
+        b.disabled = unborn || (hg && !source.refs);
+        b.title = unborn ? firstCommit : b.getAttribute('aria-label');
+      }
+    }
     fill(p.right, hg ? mercurial.rows(p, chosen) : gitRows(p, branch, target));
     targets(p, hg ? null : branch, target);
     const path = tree.path === data.root ? data.cwd : tree.path;
@@ -220,7 +232,12 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
       if (view.opening) await view.opening;
       if (!current(p)) return;
       const data = await get('checkout-picker', { picker: 'draft' });
-      if (!current(p) || !data.repo) return;
+      if (!current(p)) return;
+      if (data.init) {
+        p.init = data.init;
+        return init.show(p);
+      }
+      if (!data.repo) return;
       p.data = data;
       p.hg = data.vcs === 'hg';
       p.root = p.tree = data.worktrees.find(w => w.path === data.root);
@@ -243,6 +260,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
 
   function sync(force = false) {
     if (!force && page && current(page)) return;
+    init.reset();
     panel.hidden = true;
     panel.replaceChildren();
     page = null;
@@ -253,6 +271,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
   addEventListener('freehand-state', () => sync());
   new MutationObserver(() => {
     if (page?.tree && current(page)) show(page);
+    if (page?.init && current(page)) init.show(page);
   }).observe(document.documentElement, { attributeFilter: ['lang'] });
   addEventListener('freehand-session-created', ({ detail: { worktree } }) => {
     if (worktree && page) keep(targetKey(page), page.target);
@@ -264,6 +283,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     await p.ready;
     if (!current(p)) return null;
     if (p.error) throw p.error;
+    if (p.creating) throw new Error(tr('Wait for initialization to finish.', '请等待初始化完成。'));
     if (!p.data) return {};
     const { tree, plan, data } = p;
     if (!firstSend && (tree !== p.root || plan.action !== 'use')) {

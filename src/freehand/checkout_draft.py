@@ -51,7 +51,8 @@ def choices(bench, cwd: Path) -> dict:
         try:
             root = workbench.git_root(cwd)
         except workbench.WorkbenchError:
-            return {'repo': False}
+            from freehand import project_init
+            return {'repo': False, **project_init.offer(cwd)}
         rows = registered_worktrees(root, details=True)
         require(rows, STALE, 409)
         rows[0]['main'] = True
