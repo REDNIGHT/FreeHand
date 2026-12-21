@@ -79,17 +79,27 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     }) : s.branches.filter(b => b !== s.branch).map(b => ({
       title: b, match: b, label: refLabel(b), selected: b === s.target, run: act('select', b),
     }));
-    const incoming = button('merge-from-main', '', tr('Main → current', '主线合入当前分支'));
+    const dest = s.destination;
+    let current = s.branch, main = s.target || name();
+    if (dest && current === main) {
+      current = s.bookmark || current;
+      main = dest.bookmark || main;
+      if (current === main) [current, main] = [baseName(s.root), baseName(dest.path)];
+    }
+    function direction(cls, from, to) {
+      const b = button(cls, '', el('span', '', from), ' → ', el('span', '', to));
+      b.title = `${from} → ${to}`;
+      return b;
+    }
+    const incoming = direction('merge-from-main', main, current);
     incoming.disabled = !s.incoming;
-    incoming.title = s.target && !s.incoming
-      ? tr('Current branch already includes main', '当前分支已包含主线') : '';
+    if (s.target && !s.incoming) incoming.title += tr(' (already included)', '（当前分支已包含主线）');
     incoming.addEventListener('click', () => { closeMenus(); act('merge-from-main', s.target, s.destination)(); });
-    const action = button('merge-now', '', tr('Current → main', '当前分支合入主线'));
+    const action = direction('merge-now', current, main);
     action.disabled = !s.target || s.merged;
     action.addEventListener('click', () => { closeMenus(); act('merge', s.target, s.destination)(); });
     const footer = el('div', 'merge-footer');
     const row = el('div', 'sub');
-    const dest = s.destination;
     const route = dest ? `${labelOf(s)} → ${labelOf(dest)}` : `${s.branch} → ${s.target}`;
     const label = s.target ? route : tr('Choose a main branch', '请选择主分支');
     row.append(el('span', 'raw', label));
@@ -120,7 +130,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     }));
     option.append(sync, tr('Sync back after merging into main', '合入主线后自动同步回当前分支'));
     const buttons = el('div', 'merge-actions');
-    buttons.append(incoming, action);
+    buttons.append(action, incoming);
     footer.append(option, buttons);
     picker(anchor, name(), entries, { footer, hg: s.vcs === 'hg' });
   }));
