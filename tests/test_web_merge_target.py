@@ -28,6 +28,8 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.targets-menu .merge-now:enabled')")
     assert page.eval("document.querySelector('.merge-sync input').checked")
+    assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(b => b.textContent)") == [
+        'feature/login → main', 'main → feature/login']
     review_screenshots(page, 'merge-target')
     page.call('Input.insertText', {'text': 'RELE'})
     assert page.eval("document.querySelector('.targets-menu .branch-list').textContent") == 'release'
@@ -39,6 +41,9 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     click(page, '.merge-sync')
     page.wait_for("!!document.querySelector('.merge-sync input:enabled:not(:checked)')")
     review_screenshots(page, 'merge-unchecked')
+    assert page.eval("document.querySelector('.merge-actions button:first-child.merge-now').textContent") == (
+        'feature/login → release')
+    assert page.eval("document.querySelector('.merge-from-main').textContent") == 'release → feature/login'
     click(page, '.merge-now')
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
     assert not sent
