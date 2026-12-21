@@ -17,8 +17,9 @@ def info(client, c):
     return data
 
 
-def submit(client, c, state, choice=None, *, sync=False):
-    return post(client, 'merge-target', c.dir.name, action='select' if choice else 'merge', confirm=True,
+def submit(client, c, state, choice=None, *, sync=False, incoming=False):
+    action = 'merge-from-main' if incoming else 'merge'
+    return post(client, 'merge-target', c.dir.name, action='select' if choice else action, confirm=True,
                 branch=state['branch'], bookmark=state['bookmark'], expected_cwd=str(c.cwd),
                 sourceId=state['sourceId'], targetId=state.get('targetId'), target=state['target'],
                 destination=choice or state.get('destination'), syncBack=sync)
@@ -142,3 +143,36 @@ def test_sync_back_includes_main_without_switching_branch(client, repo, task, na
     assert info(client, c)['merged'] and not sent
     edit(c.cwd, 'more changes')
     assert not info(client, c)['merged']
+
+
+@pytest.mark.parametrize('named', [False, True])
+def test_merge_from_main_leaves_selected_share_intact(client, repo, task, named):
+    c, sent = task
+    if named:
+        hg(c.cwd, 'branch', 'feature')
+        edit(c.cwd, 'keep feature')
+    (repo / 'other').write_text('main only')
+    hg(repo, 'add', 'other')
+    hg(repo, 'commit', '-m', 'main changes')
+    before = hgflow.current(repo)
+    state = info(client, c)
+    assert state['incoming'] and state['merged'] is not named
+    assert submit(client, c, state, sync=True, incoming=True) == (200, {'merged': True})
+    assert hgflow.current(repo) == before and not sent
+    assert (c.cwd / 'other').read_text() == 'main only' and (repo / 'code').read_text() == 'initial\n'
+    here = hgflow.current(c.cwd)
+    assert here['branch'] == ('feature' if named else 'default') and here['bookmark'] == 'topic'
+    after = info(client, c)
+    assert not after['incoming'] and after['merged'] is not named
+
+
+def test_hg_incoming_conflict_protects_main(client, repo, task):
+    c, sent = task
+    edit(repo, 'main')
+    edit(c.cwd, 'feature')
+    before, main = hgflow.current(c.cwd), hgflow.current(repo)
+    code, result = submit(client, c, info(client, c), incoming=True)
+    assert code == 200 and not result['merged'] and len(sent) == 1
+    assert '不要修改主线' in sent[0][0] and f'"targetFolder": "{c.cwd}"' in sent[0][0]
+    assert hgflow.current(c.cwd) == before and hgflow.current(repo) == main
+    assert (c.cwd / 'code').read_text() == 'feature'

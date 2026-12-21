@@ -40,3 +40,21 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-now:disabled')", 35)
     review_screenshots(page, 'hg-merged')
+
+
+def test_hg_main_to_current(client, repo, task, chrome_page):
+    c, sent = task
+    targets.edit(repo, 'from main')
+    main = hgflow.current(repo)
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')", 40)
+    page.eval("freehandLanguage('zh')")
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.merge-from-main:enabled')", 35)
+    assert page.eval("document.querySelector('.merge-now').disabled")
+    review_screenshots(page, 'hg-incoming')
+    click(page, '.merge-from-main')
+    page.wait_for("!!document.querySelector('.merge-target:enabled')", 40)
+    assert (c.cwd / 'code').read_text() == 'from main' and hgflow.current(repo) == main
+    assert hgflow.current(c.cwd)['bookmark'] == 'topic' and not sent

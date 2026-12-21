@@ -35,11 +35,13 @@ def choices(c, cwd: Path, *, menu: bool = True) -> dict:
     target = prefs.get('target', default)
     if not isinstance(target, str) or target not in heads or target == source:
         target = ''
-    merged = None
+    merged = incoming = None
     if source and target:
         merged = not read_git(root, 'rev-list', '-1', heads[source], '^' + heads[target], names=[]).strip()
+        if menu:
+            incoming = bool(read_git(root, 'rev-list', '-1', heads[target], '^' + heads[source], names=[]).strip())
     return {'repo': True, 'root': str(root), 'cwd': str(cwd), 'branch': source, 'branches': list(heads),
-            'syncBack': prefs.get('syncBack', True),
+            'syncBack': prefs.get('syncBack', True), 'incoming': incoming,
             'target': target, 'sourceId': heads.get(source), 'targetId': heads.get(target), 'merged': merged}
 
 
@@ -63,14 +65,15 @@ def _check_clean(bench, tree: Path, label: str) -> Path:
     return git_dir
 
 
-def _merge(bench, root: Path, dest: Path, state: dict) -> None:
+def _merge(bench, root: Path, dest: Path, state: dict, *, incoming=False) -> None:
     target = state['target']
-    require(same_repository(root, dest), STALE, 409)
+    require(dest == root if incoming else same_repository(root, dest), STALE, 409)
     git_dir = _check_clean(bench, dest, '目标')
     require(git(dest, 'symbolic-ref', 'HEAD').strip() == f'refs/heads/{target}'
             and git(dest, 'rev-parse', 'HEAD').strip() == state['targetId'], STALE, 409)
     try:
-        git(dest, 'merge', '--no-ff', '--no-edit', '--no-overwrite-ignore', state['sourceId'], timeout=120)
+        git(dest, 'merge', '--ff' if incoming else '--no-ff', '--no-edit', '--no-overwrite-ignore',
+            state['sourceId'], timeout=120)
     except WorkbenchError:
         if (git_dir / 'MERGE_HEAD').exists():
             try:
@@ -91,10 +94,12 @@ def _sync_back(bench, root: Path, dest: Path, state: dict) -> None:
     git(root, 'merge', '--ff-only', '--no-overwrite-ignore', head, timeout=120)
 
 
-def handoff(c, state: dict, dest: Path | None, reason: str, *, merged: bool = False) -> dict:
+def handoff(c, state: dict, dest: Path | None, reason: str, *, merged=False, incoming=False) -> dict:
     details = json.dumps({'source': state['branch'], 'target': state['target'], 'sourceFolder': state['root'],
                           'targetFolder': str(dest) if dest else None}, ensure_ascii=False)
     task = '目标已合并，请只处理同步回来源分支失败的问题，不要重复合并目标。' if merged else '合并失败，请接手处理并验证合并结果。'
+    if incoming:
+        task = '主线合入当前分支失败，请接手处理。只更新当前分支，不要修改主线。'
     text = (f'{task}原因：{reason}\n分支和目录信息：{details}\n'
             '请先核对分支和工作树，不切换当前分支，不推送。保留双方改动；'
             '如有其他任务占用、未提交修改或无法确定的冲突，请先询问我。')
@@ -119,15 +124,23 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
     if data.get('action') == 'select':
         session._atomic_write_json(c.dir / FILE, {**read_json(c.dir / FILE), 'target': target})
         return choices(c, cwd)
-    require(data.get('action') == 'merge' and data.get('confirm') is True, 'Confirm the merge.')
+    incoming = data.get('action') == 'merge-from-main'
+    require((incoming or data.get('action') == 'merge') and data.get('confirm') is True, 'Confirm the merge.')
     require(all(state[k] == data.get(k) for k in ('target', 'sourceId', 'targetId')), STALE, 409)
-    if state['merged']:
+    if (incoming and not state['incoming']) or (not incoming and state['merged']):
         return {'merged': True}
     root = Path(state['root'])
     dest = next((Path(w['path']).resolve() for w in registered_worktrees(root) if w['branch'] == target), None)
     temporary = None
     result = {'merged': False}
     try:
+        if incoming:
+            # Read the selected commit directly, even when the main branch has no checkout.
+            state = {'branch': target, 'target': source, 'root': str(dest) if dest else None,
+                     'sourceId': state['targetId'], 'targetId': state['sourceId']}
+            dest = root
+            _merge(bench, root, dest, state, incoming=True)
+            return {'merged': True}
         _check_clean(bench, root, '来源')
         if dest is None:
             # Git owns removal. Never recursively erase a checkout left dirty by a hook or failed abort.
@@ -158,5 +171,5 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
             except (OSError, WorkbenchError):
                 result['retained'] = str(temporary)
     if 'reason' in result:
-        result.update(handoff(c, state, dest, result['reason'], merged=result['merged']))
+        result.update(handoff(c, state, dest, result['reason'], merged=result['merged'], incoming=incoming))
     return result
