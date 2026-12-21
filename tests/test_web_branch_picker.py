@@ -279,11 +279,18 @@ def test_switch_existing_worktree_keeps_conversation_and_draft(client, chrome_pa
     click(page, ".git-worktree button:first-of-type:not(:disabled)")
     page.wait_for("dialog.open")
     assert str(target) in page.eval("dialog.textContent")
+    page.eval(r"""window.switchReads = []; window.originalApi = api;
+        api = (url, data) => {
+          if (!data && /^\/api\/(checkout-lock|workbench\/git-summary)/.test(url)) switchReads.push(url);
+          return originalApi(url, data);
+        };""")
     click(page, "dialog[open] .ink")
     page.wait_for("document.querySelector('.chip.branch').textContent.includes('feature/native')")
     page.wait_for("document.querySelector('.wb-tabs .on')?.dataset.name === 'Worktrees'")
     page.wait_for("document.querySelector('.git-worktree button:disabled')?.closest('.card')"
                   "?.textContent.includes('feature/native')")
+    assert page.eval("switchReads.map(url => new URL(url, location).pathname)") == ['/api/workbench/git-summary']
+    review_screenshots(page, "manual-worktree")
     open_picker(page)
     assert str(target) not in page.eval("document.querySelector('.branches-menu').textContent")
     assert page.eval("document.querySelector('.chip.worktree').title") == str(target)

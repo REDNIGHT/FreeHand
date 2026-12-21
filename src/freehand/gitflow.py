@@ -134,7 +134,11 @@ def summary(cwd: Path, pr: bool = True, *, tab: str = "") -> dict[str, Any]:
     remote = upstream.split("/", 1)[0] if upstream else ("origin" if "origin" in remotes else
                                                            (remotes[0] if remotes else ""))
     base = default_branch(root, remote)
-    main = main_worktree(root)
+    # Git lists the primary checkout first. Reuse that read for the merge-back action.
+    trees = workbench.listed_worktrees(root) if tab == "Worktrees" else []
+    main = Path(trees[0]["worktree"]).resolve() if trees else root
+    if not trees and not (root / ".git").is_dir():
+        main = main_worktree(root)
     fmt = "%(refname:short)"
     if tab == "Worktrees":
         fmt += "%09%(objectname)%09%(committerdate:unix)"
@@ -163,8 +167,8 @@ def summary(cwd: Path, pr: bool = True, *, tab: str = "") -> dict[str, Any]:
         out["files"] = rows
     elif tab == "Worktrees":
         from freehand import checkout_activity
-        out["trees"] = workbench.listed_worktrees(root)
-        checkout_activity.git_trees(root, out["trees"], rows, dates)
+        out["trees"] = trees
+        checkout_activity.git_trees(root, trees, rows, dates)
     elif tab == "History":
         out.update(workbench.git_history(root, out["branches"]))
     return out

@@ -361,12 +361,6 @@ class Snapshots:
         self._save(entries)
         return commit
 
-    def discard_checkpoint(self, commit: str) -> None:
-        """A failed move never started a turn in this folder. Keep earlier checkpoints intact."""
-        entries = self.entries()
-        if entries and entries[-1]["commit"] == commit:
-            self._save(entries[:-1])
-
     def finish(self, commit: str, end: str) -> None:
         """Record the end of a turn, so undo cannot claim later edits as that turn's work."""
         with self._locked():

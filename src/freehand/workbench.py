@@ -582,27 +582,20 @@ class Workbench:
                     result["history"] = hgflow.history(root)
                 elif tab == "Remotes":
                     result.update(hgflow.details(root, {"tab": "remotes"}))
-                if controller and data.get("picker") == "branches":
-                    result["refs"] = hgflow.details(root, {"tab": "refs"})
-                details = result if tab == "Worktrees" else None
-                include_saved = controller is None or data.get("picker") == "trees"
-                result.update(hgshares.locations(root, details, include_saved=include_saved))
-                if details:
+                if tab == "Worktrees":
+                    result.update(hgshares.locations(root, result))
                     result["occupancy"] = checkout_lock.occupancy([w["path"] for w in result["worktrees"]])
+                elif not controller:
+                    # A new conversation can have a Share selected before it has a bound directory.
+                    result.update(hgshares.locations(root, include_saved=True))
                 return result
             from freehand import gitflow
             result = gitflow.summary(cwd, pr=data.get("pr") != "0", tab=tab)
-            if tab and result["repo"]:
+            if controller and result["repo"]:
                 result["cwd"] = str(cwd)
                 if tab == "Worktrees":
                     paths = [w["worktree"] for w in result["trees"]]
                     result["occupancy"] = checkout_lock.occupancy(paths)
-            if tab != "Branches" and controller and project and result["repo"]:
-                result["cwd"] = str(cwd)
-                try:
-                    result["worktrees"] = [row for row in registered_worktrees(cwd) if row["path"] != result["root"]]
-                except WorkbenchError:
-                    result["worktrees"] = []   # Older Git can still switch branches in place.
             return result
         c, cwd = self.context(data)
         if action == "files":

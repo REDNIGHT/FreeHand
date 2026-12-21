@@ -86,7 +86,7 @@
       closeMenus();
       const id = ++menuReq, focus = document.activeElement;
       const overview = () => id === menuReq && focus === document.activeElement && !view.menuFrom;
-      if (!await refresh({ overview, review: false }) || !overview()) return;
+      if (!await refresh({ overview }) || !overview()) return;
     }
     const project = view.session ? view.state?.project : view.cwd;
     const quick = summary?.quick;
@@ -142,7 +142,7 @@
     }
   }
   let refreshTimer;
-  async function refresh({ pr = true, review = true, overview } = {}) {
+  async function refresh({ pr = true, overview } = {}) {
     if (!overview) clearTimeout(refreshTimer);
     const key = placeKey(), id = overview ? summaryReq : ++summaryReq, revision = scriptsRevision;
     if (!key) { summary = null; scripts = []; drawAll(); return; }
@@ -182,10 +182,7 @@
       if (result.repo && !result.error) panel.update(result);
       else panel.failed(result.error || tr("Not a repository.", "不是版本库。"));
     }
-    if (review && !result.error) {
-      const { root, branch, bookmark } = result;
-      dispatchEvent(new CustomEvent("freehand-checkout-refreshed", { detail: { root, branch, bookmark } }));
-    }
+    if (!overview && !result.error) dispatchEvent(new Event("freehand-checkout-refreshed"));
     return result;
   }
   const soon = (delay = 0) => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => refresh(), delay); };
@@ -395,7 +392,6 @@
     try {
       const { state } = await post("switch-worktree", { from, path: tree.path, branch: tree.branch });
       if (view.session === sid && view.state?.cwd === from) setState(state);
-      dispatchEvent(new Event("freehand-checkout-invalidated"));
     } catch (err) { soon(); throw err; }
   }
   function shareOptions(s, create = null) {
@@ -788,7 +784,10 @@
       view.nextWorktree = null;
       menuReq++;
       lastKey = key; summary = null; overviewDirty = false; scriptsFor = ""; scripts = [];
-      drawAll(); soon(); terminal.sessionChanged();
+      drawAll();
+      // Reopening the visible version tab already reads the new directory and the composer together.
+      if (!checkout()) soon();
+      terminal.sessionChanged();
     } else if (wasBusy && !busy) soon();
     wasBusy = busy;
     drawHeader();

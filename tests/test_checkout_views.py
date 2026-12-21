@@ -1,7 +1,7 @@
 """The visible checkout page shares its read with the composer and never runs a mutation."""
 import os
 
-from freehand import checkout_activity, hgflow, hgshares, workbench
+from freehand import checkout_activity, gitflow, hgflow, hgshares, workbench
 from test_gitflow import repo as git_repo
 from test_mercurial import client as hg_client, repo as hg_repo
 from test_workbench import client as git_client, create, get
@@ -23,6 +23,8 @@ def test_summary_only_includes_requested_git_page(client, monkeypatch):
         def hidden(*args):
             raise AssertionError('Read a hidden page')
         m.setattr(workbench, 'listed_worktrees', hidden)
+        m.setattr(workbench, 'registered_worktrees', hidden)
+        m.setattr(gitflow, 'main_worktree', hidden)
         m.setattr(workbench, 'git_history', hidden)
         status, changes = get(client, 'git-summary', sid, cwd=root, tab='Changes')
         assert status == 200 and changes['files'][0]['path'] == 'a.txt'
@@ -40,6 +42,7 @@ def test_hg_history_skips_files_refs_and_does_not_register(mercurial, repo, monk
 
     monkeypatch.setattr(hgflow, 'files', hidden)
     monkeypatch.setattr(hgflow, 'details', hidden)
+    monkeypatch.setattr(hgshares, 'locations', hidden)
     status, page = get(mercurial, 'git-summary', sid, cwd=repo, tab='History')
     assert status == 200 and page['history'][0]['desc'] == 'initial'
     assert not {'files', 'refs', 'occupancy'} & page.keys()

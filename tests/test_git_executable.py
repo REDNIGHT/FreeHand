@@ -49,7 +49,7 @@ def test_panel_creation_and_switch_share_a_verified_git(client, tmp_path, monkey
     sid = create(client)
     target = gitflow.new_worktree(root, 'feature/native', 'main')
     assert [row['worktree'] for row in workbench.listed_worktrees(root)] == [str(root), str(target)]
-    status, summary = get(client, 'git-summary', sid, pr=0)
+    status, summary = get(client, 'checkout-picker', sid, cwd=root, picker='trees')
     assert status == 200 and summary['worktrees'] == [{'path': str(target), 'branch': 'feature/native'}]
     assert switch(client, sid, root, target)[0] == 200
     assert client.hub.controller(sid).cwd == target

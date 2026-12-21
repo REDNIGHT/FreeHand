@@ -95,8 +95,9 @@ def test_second_remove_click_during_first_refresh(client, chrome_page, delay):
     })()''')
     point = {'x': x, 'y': y, 'button': 'left', 'clickCount': 1}
     page.call('Input.dispatchMouseEvent', dict(point, type='mousePressed', buttons=1))
-    page.eval('releaseRefresh()')
-    page.wait_for("freehandPanels.summary().worktrees.length === 1")
+    page.eval("""addEventListener('freehand-checkout-refreshed', () => window.done = true, {once:true});
+        releaseRefresh()""")
+    page.wait_for("window.done === true")
     page.call('Input.dispatchMouseEvent', dict(point, type='mouseReleased', buttons=0))
     assert page.eval('dialog.open'), 'The second click was dropped while the first removal refreshed the list'
     assert str(second) in page.eval("dialog.querySelector('p').textContent")
@@ -128,7 +129,7 @@ def test_failed_second_removal_keeps_the_row_and_can_retry(client, chrome_page):
         click(page, 'dialog[open] button.danger')
 
     remove('clean')
-    page.wait_for("freehandPanels.summary().worktrees.length === 1")
+    page.wait_for("document.querySelectorAll('.git-worktree').length === 2")
     remove('dirty')
     page.wait_for("!$('notice').hidden && !!document.querySelector('.git-worktree .danger:enabled')")
     assert untracked.read_text() == 'not committed'

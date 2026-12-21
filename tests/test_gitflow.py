@@ -116,7 +116,7 @@ def test_commit_and_push_from_the_header_and_the_pr_page_without_gh(client, tmp_
     assert "feature" in git(tmp_path / "remote.git", "branch")
 
 
-def test_a_conversation_in_a_new_worktree_is_listed_under_its_project_and_merges_back(client):
+def test_a_conversation_in_a_new_worktree_is_listed_under_its_project_and_merges_back(client, monkeypatch):
     cwd = client.hub.cwd
     repo(cwd)
     status, data = client.request("/api/sessions", {"cwd": str(cwd), "worktree": {"branch": "fh/task"}})
@@ -132,6 +132,12 @@ def test_a_conversation_in_a_new_worktree_is_listed_under_its_project_and_merges
     (work / "a.txt").write_text("from the worktree\n")
     s = get(client, "git-summary", sid)[1]
     assert s["worktree"] and s["main"] == str(cwd.resolve())
+    with monkeypatch.context() as patch:
+        def duplicate(*_):
+            raise AssertionError("The Worktrees tab already has the primary checkout")
+        patch.setattr(gitflow, "main_worktree", duplicate)
+        status, page = get(client, "git-summary", sid, cwd=work, tab="Worktrees")
+        assert status == 200 and page["worktree"] and page["main"] == s["main"]
     status, refused = post(client, "git", sid, action="merge-back", confirm=True)
     assert status == 409 and "Commit the worktree" in refused["error"]
     git(work, "commit", "-am", "work")
@@ -305,7 +311,7 @@ def test_move_only_one_conversation_between_existing_worktrees(client):
     events = []
     c.listeners.append(events.append)
     (cwd / "a.txt").write_text("uncommitted")
-    info = get(client, "git-summary", sid, pr=0)[1]
+    info = get(client, "checkout-picker", sid, cwd=cwd, picker="trees")[1]
     assert info["worktrees"] == [{"path": str(target), "branch": "feature/native"}]
     status, data = switch(client, sid, cwd, target)
     assert status == 200, data
@@ -369,7 +375,8 @@ def test_switch_to_detached_worktree_rebinds_hooks_without_restarting(client, mo
     cwd, target, sid = linked(client)
     c = client.hub.controller(sid)
     git(target, "switch", "--detach")
-    assert get(client, "git-summary", sid, pr=0)[1]["worktrees"] == [{"path": str(target), "branch": ""}]
+    menu = get(client, "checkout-picker", sid, cwd=cwd, picker="trees")[1]
+    assert menu["worktrees"] == [{"path": str(target), "branch": ""}]
     events = []
 
     def record(event, payload, cwd, *, blocking):
