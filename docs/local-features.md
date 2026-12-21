@@ -39,7 +39,7 @@
 | F025 | 已发送的用户正文卡片（左右亮边）、时间轴落点高亮 | `feature/user-message-emphasis` | 应用层 | 部分：消息底色、跳转前淡入 |
 | F026 | 对话区与时间轴固定展示最近 64 轮 | `feature/user-message-emphasis` | 应用层 | 无等价限制 |
 | F027 | `/trim` 限量独立分析、对话二次确认及整轮清理与回滚 | `feature/trim-bounded-analysis` | 应用层 | 无 |
-| F028 | Git 主分支选择、合并状态、立即合并与失败交接 | `feature/merge-target` | 应用层 | 部分：合并回主工作树 |
+| F028 | Git / Hg 主分支选择、合并状态、立即合并与失败交接 | `feature/merge-target`、`feature/hg-merge-target` | 应用层 | 部分：合并回主工作树 |
 | F029 | [独立浏览器按钮耗时测量（含底栏、对话树和右键）](button-perf.md) | `button-perf` | 仅测试 | 功能 E2E 不统计按钮耗时 |
 
 ## 实现、数据与升级检查
@@ -80,7 +80,7 @@
 | F025 | `web/user-message.css`、`web/timeline.js`、`web/app.js` | 仅页面状态；明暗主题、附件操作、抵达后高亮及中断清理 |
 | F026 | `web/history-window.js`、`web/history-update.js`、`web/app.js` | 仅页面状态；检查翻页止点、外部追加和在途跳转 |
 | F027 | `commands/trim.*`、`extensions/trim_model.py`、`web/trim.*` | 展示历史和文件引用；隔离模型请求及确认 |
-| F028 | `merge_target.py`、`workbench.py`、`web/merge-target.js`、F022 | 会话 `merge-target.json`；只保存目标分支 |
+| F028 | `merge_target.py`、`hg_merge_target.py`、`web/merge-target.js`、F022 | 会话 `merge-target.json` 保存目标 |
 | F029 | 仓库根 `tests/button_perf.py`、`tests/button_probe.js`、`tests/browser_ui.py` | 临时仓库；核对左右键和终点 |
 
 F007 最近 16 轮各有一个圆点，此前每 16 轮一根竖条（末组可不满），最多 3 根；排队消息不计入轮数。
@@ -173,10 +173,14 @@ F027 和 F018 共用 Markdown 发现与覆盖规则。仅内置 `/trim` 由网�
 AI 可拒绝或提出轮数与两个清理开关，待确认方案只在内存中有效。分析、取消、确认均不添加模型消息。
 收到「确认裁剪」后重新核对文件和引用，变化即作废。`history_trim` 记录保留的前置图片数，完整和分页重放必须一致。
 
-F028 在已有 Git 对话底栏的分支锁右侧显示第三个菜单，默认目标为主工作树分支，排除来源分支。
-按对话选择其他本地分支，不切换检出。合并状态只看目标是否包含来源提交，在刷新和打开菜单时复核。
-仅「立即合并」可发起合并。复核来源、目标和提交，变化时拒绝旧请求。目标未检出时借用临时工作树，
+F028 在已有 Git / Hg 对话底栏的分支锁右侧显示第三个菜单，默认目标为主工作树分支，排除来源分支。
+Git 按对话选择其他本地分支，不切换检出。合并状态只看目标是否包含来源提交，在刷新和打开菜单时复核。
+仅「立即合并」可发起合并。复核来源、目标和提交，变化时拒绝旧请求。Git 目标未检出时借用临时工作树，
 不强制清理。合并失败向发起对话发送一次普通消息，忙时排队；不自动重试、不推送，不直接转发钩子输出。
+
+Hg 默认合回主目录，可选主目录或其他已登记 Share 的当前命名分支和活动书签，同名目标按路径区分。
+按两端工作父提交判断已合并，不以共享仓库的最新提交代替。同分支可快进，跨命名分支保留目标分支。
+「立即合并」提交干净的合并，冲突时仅撤销本次合并后交给对话；旧面板的非快进合并仍需审阅并提交。
 
 ## 回归测试索引
 
@@ -216,7 +220,7 @@ F028 在已有 Git 对话底栏的分支锁右侧显示第三个菜单，默认�
 | F025 | `test_web_user_message.py`、`test_web_timeline.py`、`test_web_sent_files.py`、`test_web_layout.py` |
 | F007、F026 | `test_web_history_window.py`、`test_web_timeline_history.py`、`test_web_reading_position.py` |
 | F027 | `test_trim.py`、`test_usercommands.py`、`test_history_pages.py`、`test_rewind_preview.py` |
-| F028 | `test_merge_target.py`、`test_web_merge_target.py`、F022、F024 |
+| F028 | `test_merge_target.py`、`test_web_merge_target.py`、`test_hg_merge_target.py`、`test_web_hg_merge_target.py` |
 | F029 | `test_button_perf.py`；实测另行指定 `button_perf.py --require-browser -s`，不设 CI 耗时门槛 |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。

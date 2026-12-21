@@ -389,7 +389,7 @@ def merge(bench: Workbench, main: Path, target: Path, data: dict) -> dict:
     idle(bench, target)
     require(hgflow.clean(target)['node'] == node, 'The Share has moved. Review its new revision.', 409)
     destination = hgflow.clean(main)
-    return hgflow.integrate(main, node, destination['node'])
+    return hgflow.integrate(main, node, destination['node'], target=destination)
 
 
 def check_removal(bench: Workbench, main: Path, target: Path, records: dict, *, exclude: str | None = None) -> dict:
