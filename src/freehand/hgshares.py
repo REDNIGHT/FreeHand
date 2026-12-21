@@ -9,9 +9,10 @@ import tempfile
 import threading
 import unicodedata
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from freehand import checkout_activity, checkout_guard, hgflow, session
+from freehand import checkout_guard, hgflow, session
 from freehand.runtime import auth
 from freehand.vcs import HgError, hg, hg_root
 from freehand.workbench import Workbench, WorkbenchError, all_records, locked, read_json, require
@@ -209,7 +210,7 @@ def _scan_neighbours(root: Path, main: Path, listed: set[Path], found: set[Path]
 
 
 def locations(root: Path, details: dict | None = None, *, include_saved: bool = False,
-              scan: bool = False) -> dict:
+              scan: bool = False, panel: bool = False) -> dict:
     main = main_root(root)
     records = read_json(registry(main))
     if scan and root == main and any(r.get('hidden') for r in records.values()) and session.trust(main) is True:
@@ -230,34 +231,45 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
     rows = result['worktrees']
     if registered:
         result['main'] = str(main)
-    elif not (details or include_saved or scan):
+    elif not (panel or details or include_saved or scan):
         return result
     # A sharedpath alone is not permission to inspect the source working copy or its registry.
     sources = [(str(main), {}), *records.items()] if registered else [(str(root), {})]
     if trusted_external:
         # A trusted native Share can create siblings, without making it a managed checkout itself.
         sources.extend((path, r) for path, r in records.items() if r.get('managed'))
-    for path, record in sources:
+
+    def describe(entry):
+        path, record = entry
         target = Path(path)
-        if target != root and record.get('hidden'):
-            continue
         row = {'path': path, 'main': target == main, 'managed': bool(record.get('managed'))}
-        if details or scan:
+        if panel or details or scan:
             try:
                 if details and target == root:
                     row.update({k: details[k] for k in ('branch', 'bookmark', 'rev', 'node', 'merging', 'new_branch')})
                     row['committed'] = details.get('committed')
-                    files = details['files']
+                    row['changes'] = len(details['files'])
                 else:
                     if target not in (root, main):
                         verified(main, target, records)
                     row.update(hgflow.current(target))
-                    files = hgflow.files(target)
-                row.update(changes=len(files), modified=checkout_activity.modified(target, files))
+                    # The page needs the count, not file names, mtimes or per-file objects.
+                    row['changes'] = len(hg(target, 'status', '-T', '.'))
             except (HgError, WorkbenchError, OSError) as exc:
                 row['error'] = str(exc)
-        rows.append(row)
-    if details or include_saved or scan:
+        return row
+
+    visible = [(path, r) for path, r in sources if Path(path) == root or not r.get('hidden')]
+    if panel and len(visible) > 1:
+        # Keep the original order for tied commit times. Each Share is verified before reading its state.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            rows.extend(pool.map(describe, visible))
+    else:
+        rows.extend(map(describe, visible))
+    if panel:
+        current = next(w for w in rows if w['path'] == str(root))
+        result.update({k: v for k, v in current.items() if k not in ('path', 'managed', 'main')})
+    if panel or details or include_saved or scan:
         report = result.setdefault('scan', {}) if scan else None
         found = _external_shares(root, main, {Path(w['path']) for w in rows if not w.get('error')}, report)
         if not registered:
@@ -265,13 +277,12 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
                          'selectable': session.trust(root) is True and session.trust(main) is True})
         rows.extend(w for w in found if not registered or w['path'] not in records)
         # Discovery alone does not authorize running Mercurial in a neighbouring checkout.
-        if details or scan:
+        if panel or details or scan:
             for row in rows:
                 if row.get('unregistered') and row.get('selectable'):
                     try:
                         target = Path(row['path'])
                         row.update(hgflow.current(target))
-                        row['modified'] = checkout_activity.modified(target, hgflow.files(target))
                     except HgError as exc:
                         row['error'] = str(exc)
     return result

@@ -47,19 +47,12 @@ window.freehandCheckoutActivity = (() => {
   function sorted(rows, data) {
     const items = rows.map(tree => {
       const path = tree.path ?? tree.worktree;
-      const usage = data.occupancy?.[path];
-      const sources = [
-        [tr("Checked-out commit", "当前版本提交"), tree.committed],
-        [tr("Uncommitted file", "未提交文件修改"), tree.modified],
-        [tr("Conversation", "对话活动"), usage?.conversation],
-      ].filter(([, stamp]) => valid(stamp)).sort((a, b) => b[1] - a[1]);
-      const stamp = sources[0]?.[1] ?? -Infinity;
-      const title = [tr("Last activity", "最近活动"), ...sources.map(([name, value]) =>
-        `${name}: ${formatters().full.format(value * 1000)}`)].join("\n");
-      const date = valid(stamp) ? time(stamp, title) : null;
-      return { tree, date, stamp, current: path === data.root, used: Boolean(usage?.users.length) };
+      const stamp = tree.committed;
+      const date = valid(stamp) ? time(stamp,
+        `${tr("Checked-out commit", "当前版本提交")}: ${formatters().full.format(stamp * 1000)}`) : null;
+      return { tree, date, stamp: date ? stamp : -Infinity, current: path === data.root };
     });
-    return items.sort((a, b) => b.current - a.current || b.stamp - a.stamp || b.used - a.used);
+    return items.sort((a, b) => b.current - a.current || (a.stamp === b.stamp ? 0 : b.stamp - a.stamp));
   }
   function conversations(row, path, occupancy) {
     const users = occupancy?.[path]?.users;

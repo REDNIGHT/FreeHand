@@ -573,19 +573,20 @@ class Workbench:
                 from freehand import hgflow, hgshares
                 if tab == "Branches":
                     return {"repo": True, "vcs": "hg", "root": str(root), "cwd": str(cwd), **hgflow.branch_view(root)}
+                if tab == "Worktrees":
+                    result = hgshares.locations(root, panel=True)
+                    result["occupancy"] = checkout_activity.occupancy([w["path"] for w in result["worktrees"]])
+                    return {"repo": True, "vcs": "hg", "root": str(root), "cwd": str(cwd), **result}
                 result = {**hgflow.summary(root), "cwd": str(cwd)}
                 if result.get("error"):
                     return result
-                if tab in ("Changes", "Worktrees"):
+                if tab == "Changes":
                     result["files"] = hgflow.files(root)
                 elif tab == "History":
                     result["history"] = hgflow.history(root)
                 elif tab == "Remotes":
                     result.update(hgflow.details(root, {"tab": "remotes"}))
-                if tab == "Worktrees":
-                    result.update(hgshares.locations(root, result))
-                    result["occupancy"] = checkout_activity.occupancy([w["path"] for w in result["worktrees"]])
-                elif not controller:
+                if not controller:
                     # A new conversation can have a Share selected before it has a bound directory.
                     result.update(hgshares.locations(root, include_saved=True))
                 return result

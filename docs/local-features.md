@@ -30,7 +30,7 @@
 | F016 | 已移除：内置技能与工作树任务 | `refactor/command-handoff` | 应用层 | 交接改用 F018 命令 |
 | F017 | 删除遇忙即退；可选清理独立工作树，列出占用对话 | `feature/tree-delete-worktree`、`fix/session-removal-locks` | 应用层 | 无等价实现 |
 | F018 | Markdown 内置命令、任务规划与工作树交接 | `feature/builtin-commands`、`plan-cmd` | 应用层 | 部分：内置提示词和个人命令 |
-| F019 | Git/Hg 工作树最近活动、分支和书签提交时间、可见分页按需刷新 | `refactor/checkout-management`、`branch-speed` | 应用层 | 部分：回合后摘要与文件变更去重刷新 |
+| F019 | Git/Hg 检出与引用提交时间、分页按需刷新 | `refactor/checkout-management`、`branch-speed`、`worktree-speed` | 应用层 | 部分：回合后摘要刷新 |
 | F020 | 已移除：AI 分支锁及默认开关 | `checkout-lock` | — | — |
 | F021 | 发送按钮提示显示发送、排队、换行和引导快捷键 | `local-dev` | 应用层 | 部分：输入框下方常驻提示 |
 | F022 | 底栏独立搜索工作树、分支与书签 | `checkout-bar`、`compact-composer`、`fix/checkout-picker` | 应用层 | 部分：合并分支按钮 |
@@ -130,8 +130,9 @@ F017 仅在对话树删除确认框提供，默认不清理。完整检查其他
 通过 `Controller.session_lock()` 保护移除与移入废纸篓的过程；锁冲突时拒绝删除，异常退出后释放锁。
 恢复废纸篓中的会话不会重建工作树。
 
-F019 右侧 Git/Hg 工作树分页当前目录置顶，其余按最近活动倒序，同一时间优先有对话占用的目录。
-最近活动取当前提交、可读取的未提交文件修改时间和占用对话更新时间中的最新值。忽略文件和已删除文件不提供时间。
+F019 右侧工作树分页当前目录置顶，其余只按检出提交时间倒序（Git HEAD 提交者时间、Hg 第一父提交时间）。
+同时间保持列表原顺序，未知时间不显示并排在末尾。文件修改、书签移动和对话活动不影响时间或排序。
+Git 不扫描工作树文件，Hg 仍保留改动数量。占用标签和跳转独立于排序，操作前的核验不变。
 工作树、分支和书签的时间紧跟左侧名称，悬停可查来源和本地时间。分支和书签显示所指提交时间，不代表切换或移动时间。Hg 工作树标题不显示修订号。
 
 F019 右侧「分支」只读本地引用。Git 批量读取分支、当前标识、提交和时间；未出生或游离时补查当前名称，
@@ -210,6 +211,7 @@ Git 只快进，Hg 同命名分支可快进，跨命名分支追加回合并提�
 | F018 | `test_usercommands.py`、`test_tui_fixes.py`、`test_web_server_extras.py`、`test_web_e2e_more.py` |
 | F018 终端 | `test_inputs.py`、`test_interactive.py`、`test_status_line_command.py` |
 | F018 交接 | `test_worktree_task.py`、`test_packaging.py` |
+| F019 工作树 | `test_checkout_views.py`、`test_web_vcs_review.py`、`test_web_mercurial.py`、`test_web_checkout_menus.py` |
 | F019 分支 | `test_branch_view.py`、`test_web_checkout_refresh.py`、`test_checkout_picker.py`、F009、F022 |
 | F019 移除 | `test_web_worktree_removal.py`、`test_web_vcs_review.py`、`test_web_mercurial.py` |
 | F019 | `test_checkout_views.py`、`test_web_checkout_refresh.py`、`test_web_vcs_review.py`、`test_web_ui.py`、F011、F022 |

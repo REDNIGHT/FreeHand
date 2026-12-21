@@ -1,12 +1,13 @@
-"""Read-only activity signals for the visible worktree list. No checkout scans on a composer refresh."""
+"""Read-only worktree commit times and conversation links. Neither grants permission to change a checkout."""
 from __future__ import annotations
 
-import contextlib
 import re
-import stat
+import unicodedata
 from pathlib import Path
 
-from freehand import safepath
+
+def _key(path: Path) -> str:
+    return unicodedata.normalize('NFC', str(path)).casefold()
 
 
 def occupancy(paths: list[str]) -> dict:
@@ -14,8 +15,11 @@ def occupancy(paths: list[str]) -> dict:
     from freehand import checkout_guard, session
     from freehand.workbench import read_json
 
-    roots = {raw: Path(raw).resolve() for raw in paths}
-    result = {raw: {'users': []} for raw in roots}
+    roots: dict[str, list[tuple[str, Path]]] = {}
+    for raw in dict.fromkeys(paths):
+        root = Path(raw).resolve()
+        roots.setdefault(_key(root), []).append((raw, root))
+    result = {raw: {'users': []} for raw in paths}
     for d in session.sessions_dir().iterdir():
         if d.is_symlink() or not d.is_dir():
             continue
@@ -24,52 +28,29 @@ def occupancy(paths: list[str]) -> dict:
         if not isinstance(cwd, str) or not Path(cwd).is_absolute():
             continue
         path = Path(cwd).resolve()
-        for raw, root in roots.items():
-            if checkout_guard.within(path, root):
-                title = info.get('title') or session.first_user_text(d) or d.name
-                user = {'id': d.name, 'title': title[:100], 'archived': bool(info.get('archived'))}
-                result[raw]['users'].append(user)
-                meta = d / '.state' / 'meta.json'
-                with contextlib.suppress(OSError):
-                    updated = (meta if meta.is_file() else d / 'session.json').stat().st_mtime
-                    result[raw]['conversation'] = max(updated, result[raw].get('conversation', 0))
+        # Include every enclosing tree. A case-folded match alone doesn't imply the same directory.
+        for parent in (path, *path.parents):
+            for raw, root in roots.get(_key(parent), ()):
+                if checkout_guard.within(path, root):
+                    title = info.get('title') or session.first_user_text(d) or d.name
+                    user = {'id': d.name, 'title': title[:100], 'archived': bool(info.get('archived'))}
+                    result[raw]['users'].append(user)
     return result
 
 
-def modified(root: Path, files: list[dict]) -> float | None:
-    latest = None
-    for item in files:
-        try:
-            info = safepath.check_within(root, root / item['path']).lstat()
-        except (OSError, ValueError):
-            continue  # A deletion has no reliable file timestamp. Don't substitute the parent's mtime.
-        if stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
-            latest = max(latest, info.st_mtime) if latest is not None else info.st_mtime
-    return latest
-
-
-def git_trees(root: Path, trees: list[dict], current_files: list[dict], stamps: dict) -> None:
+def git_trees(root: Path, trees: list[dict], stamps: dict) -> None:
     from freehand import workbench as wb
-    for tree in trees:
-        oid = tree.get('HEAD', '')
-        if re.fullmatch(r'[0-9a-f]{40,64}', oid) and oid.strip('0') and oid not in stamps:
-            try:
-                stamps[oid] = int(wb.read_git(root, 'log', '-1', '--format=%ct', oid, '--', names=[]))
-            except ValueError:
-                stamps[oid] = None
-        tree['committed'] = stamps.get(oid)
-        if 'bare' in tree or 'prunable' in tree:
-            continue
-        path = Path(tree['worktree'])
+    # Detached HEADs may not be branch tips. Query their commits in the shared repository, never in a neighbour.
+    missing = {w['HEAD'] for w in trees if re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', w.get('HEAD', ''))
+               and w['HEAD'].strip('0') and w['HEAD'] not in stamps}
+    if missing:
         try:
-            if path == root:
-                files = current_files
-                if any(f['path'].endswith('/') for f in files):
-                    files = wb.status_rows(root, wb.filters(root), all_untracked=True)
-            elif path.is_absolute() and path.resolve() == path and wb.same_repository(root, path):
-                files = wb.status_rows(path, wb.filters(path), all_untracked=True)
-            else:
-                continue
-            tree['modified'] = modified(path, files)
-        except (OSError, ValueError, RuntimeError):
-            continue  # A missing or busy neighbour must not prevent listing the remaining worktrees.
+            rows = wb.read_git(root, 'log', '--no-walk=unsorted', '--format=%H %ct', *missing, '--', names=[])
+            for line in rows.splitlines():
+                oid, _, value = line.partition(' ')
+                if oid in missing and value.isdigit():
+                    stamps[oid] = int(value)
+        except wb.WorkbenchError:
+            pass  # Unavailable commits have no time; the rest of the list is still usable.
+    for tree in trees:
+        tree['committed'] = stamps.get(tree.get('HEAD'))
