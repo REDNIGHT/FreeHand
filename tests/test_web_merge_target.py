@@ -20,6 +20,11 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     page.eval("freehandLanguage('zh')")
     click(page, '#input')
     page.call('Input.insertText', {'text': '保留这份草稿'})
+    assert page.eval("""[...$('checkout-bar').children].filter(b => {
+      const rule = getComputedStyle(b, '::before');
+      return rule.content !== 'none' && rule.width === '1px';
+    }).map(b => b.className)""") == ['chip branch', 'chip merge-target']
+    review_screenshots(page, 'checkout-dividers')
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.targets-menu .merge-now:enabled')")
     review_screenshots(page, 'merge-target')
