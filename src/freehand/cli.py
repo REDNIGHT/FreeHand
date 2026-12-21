@@ -1307,10 +1307,10 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_trace)
     sub.add_parser("skills", help="list the skills a session here is told about").set_defaults(func=cmd_skills)
     from freehand import conversation_tree
-    from freehand.commands import trim, worktree_task
+    from freehand.commands import trim, worktree
     conversation_tree.register(sub)
     trim.register(sub)
-    worktree_task.register(sub)
+    worktree.register(sub)
     p = sub.add_parser("mcp", help="MCP servers: list, add, remove; `tools` and `call` reach one from a command")
     p.set_defaults(func=cmd_mcp)
     m = p.add_subparsers(dest="action")

@@ -117,14 +117,14 @@ F011 macOS 的 PATH 指向 `/usr/bin/git` 且该版本拒绝 `worktree list --po
 F013 每个对话最多绑定一个计划，复用该对话的模型和工作目录，不自动创建新对话或新工作树。
 脚本位置、权限和唤醒条件见 [定时任务说明](scheduler.zh-CN.md)。
 
-F016 已移除。F018 将 `/init`、`/review`、`/plan`、`/worktree-task` 作为内置消息命令，不自动列入新对话的技能列表。
-受信任的项目命令、个人命令、同名技能均可覆盖默认命令。个人版 `commands/worktree-task.md` 移出后才使用内置版。
+F016 已移除。F018 将 `/init`、`/review`、`/plan`、`/worktree` 作为内置消息命令，不自动列入新对话的技能列表。
+受信任的项目命令、个人命令、同名技能均可覆盖默认命令。个人版 `commands/worktree.md` 移出后才使用内置版。
 消息命令和技能名后可用空格、换行或制表符分隔参数。终端行内补全仅列技能，不把普通 Markdown 命令作为行内技能。
 网页和桌面端允许正文穿插或重复消息命令和技能，在光标处补全，用行内标签展示；引用和附件仍属于整条消息。
 各命令以后一条有效调用为参数边界，按原文顺序展开成一个模型回合，跳过代码、路径、界面命令和内置 `/trim`。
 复制、撤回和回退使用原文。日志保留发送时的命令类型，旧记录不反推命令。
 首次 `/plan` 开始规划，普通讨论不算开启。规划中再次调用只汇总、不授权执行；明确要求动手后在当前对话组织执行。
-规划区分预算和预计耗时；用 `/worktree-task` 交接时，要求在消息中写明目标、步骤、预算、约束、退出条件和验收要求。
+规划区分预算和预计耗时；用 `/worktree` 交接时，要求在消息中写明目标、步骤、预算、约束、退出条件和验收要求。
 规划、只读调查、时间预算与退出条件都依赖对话中的提示词，不新增持久状态、强制只读、精确定时或自动调度。
 交接默认从父对话当前工作副本的已提交版本创建，`--base` 优先；无父对话时从主目录当前提交创建。Git 仍使用独立分支。
 Hg 交接默认只创建同名 Share，沿用起点的命名分支；显式指定 `--bookmark` 才创建同名独立书签。
@@ -239,7 +239,7 @@ F031 仅当已选项目及其上级未受版本管理且有可用工具时，输
 | F018 | `test_usercommands.py`、`test_tui_fixes.py`、`test_web_server_extras.py`、`test_web_e2e_more.py` |
 | F018 行内标签 | `test_web_composer.py`、`test_web_e2e_more.py`、`test_web_server_extras.py` |
 | F018 终端 | `test_inputs.py`、`test_interactive.py`、`test_status_line_command.py` |
-| F018 交接 | `test_worktree_task.py`、`test_packaging.py` |
+| F018 交接 | `test_worktree.py`、`test_packaging.py` |
 | F019 分支 | `test_branch_view.py`、`test_web_checkout_refresh.py`、`test_checkout_picker.py`、F009、F022 |
 | F019 移除 | `test_web_worktree_removal.py`、`test_web_vcs_review.py`、`test_web_mercurial.py` |
 | F019 | `test_checkout_views.py`、`test_web_checkout_refresh.py`、`test_web_vcs_review.py`、`test_web_ui.py`、F011、F022 |

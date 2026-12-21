@@ -112,7 +112,7 @@ verrou agit uniquement dans l’interface de cette conversation. Il ne réserve 
 les commandes Bash.
 
 **Pour confier la réalisation à une autre conversation**, utilisez
-[`/worktree-task`](docs/usage.md#hand-off-a-task) dans le répertoire principal d’un projet de confiance. La
+[`/worktree`](docs/usage.md#hand-off-a-task) dans le répertoire principal d’un projet de confiance. La
 commande intégrée envoie les consignes à une conversation enfant dans son propre répertoire Git ou Hg Share, sans
 copier l’historique, fusionner ni pousser automatiquement les modifications.
 

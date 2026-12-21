@@ -204,7 +204,8 @@ def test_model_can_use_another_checkout_without_moving_the_conversation(project,
 def test_no_model_switch_command(capsys):
     with pytest.raises(SystemExit) as stopped:
         cli.main(['worktree', 'current'])
-    assert stopped.value.code == 2 and 'worktree-task' in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert stopped.value.code == 2 and 'current' in err and 'start' in err and 'status' in err
 
 
 def bash(c, cmd):

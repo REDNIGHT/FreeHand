@@ -110,7 +110,7 @@ propios archivos.
 ambos libres, fijar solo el directorio o fijar también la rama. El bloqueo solo afecta a la interfaz de esta
 conversación. No reserva el directorio ni intercepta comandos de Bash.
 
-**Para encargar la implementación a otra conversación**, usa [`/worktree-task`](docs/usage.md#hand-off-a-task) en
+**Para encargar la implementación a otra conversación**, usa [`/worktree`](docs/usage.md#hand-off-a-task) en
 el directorio principal de un proyecto de confianza. El comando integrado envía las instrucciones a una
 conversación hija en su propio árbol de trabajo de Git o Hg Share. No copia el historial ni fusiona o publica
 cambios automáticamente.

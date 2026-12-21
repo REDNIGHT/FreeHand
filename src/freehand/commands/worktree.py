@@ -29,7 +29,7 @@ def check(ok, message: str) -> None:
 
 
 def register(sub: argparse._SubParsersAction) -> None:
-    parser = sub.add_parser('worktree-task', help='hand off a message to a new conversation in a separate checkout')
+    parser = sub.add_parser('worktree', help='hand off a message to a new conversation in a separate checkout')
     parser.set_defaults(func=command)
     actions = parser.add_subparsers(dest='operation', required=True)
     new = actions.add_parser('start', help='send one message from stdin in a trusted project')
@@ -202,6 +202,6 @@ def start(state: Path, args: argparse.Namespace) -> None:
     except (OSError, ValueError, http.client.HTTPException):
         response = None
     check(isinstance(response, dict) and response.get('result') == 'started',
-          f'Start unconfirmed. Check conversation {folder.name} or worktree-task status {task}. Do not resend.')
+          f'Start unconfirmed. Check conversation {folder.name} or worktree status {task}. Do not resend.')
     session._atomic_write_json(path, dict(record, phase='started'))
     status(state, task)

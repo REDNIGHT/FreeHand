@@ -21,7 +21,7 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
         "---\nname: deploy\ndescription: ship it\n---\nsteps")
 
     names = {c["name"]: c for c in usercommands.available(project, project=True, taken=["/review"])}
-    assert set(names) == {"init", "fix-issue", "deploy", "plan", "trim", "worktree-task"}  # /review stays out
+    assert set(names) == {"init", "fix-issue", "deploy", "plan", "trim", "worktree"}  # /review stays out
     assert names["fix-issue"]["description"] == "The project's own"          # the project's replaces the person's
     expected = "# The project's own\nFix it the project's way.\n\n42"
     assert usercommands.expand(project, "/fix-issue 42", project=True) == expected
@@ -54,7 +54,7 @@ def test_builtin_plan_is_an_explicit_message_with_optional_requirements(tmp_path
     plan, = [c for c in usercommands.available(tmp_path, project=False) if c["name"] == "plan"]
     assert plan["kind"] == "builtin" and "规划" in plan["description"]
     body = usercommands.expand(tmp_path, "/plan", project=False)
-    assert "/plan" in body and "只读" in body and "/worktree-task" in body
+    assert "/plan" in body and "只读" in body and "`/worktree`" in body
     assert "此前已用 `/plan`" in body and "尚未结束" in body
     assert "执行预算" in body and "预计完成耗时" in body
     assert "目标、步骤、时间预算、约束、退出条件和验收要求" in body
@@ -67,11 +67,12 @@ def test_builtin_plan_is_an_explicit_message_with_optional_requirements(tmp_path
 
 
 def test_personal_handoff_command_is_explicit_and_does_not_advertise_a_skill(tmp_path, isolated_home):
-    name = "worktree-task"
+    name = "worktree"
     defaults = [c for c in usercommands.available(tmp_path) if c["name"] == name]
     assert [c["kind"] for c in defaults] == ["builtin"]
+    assert usercommands.expand(tmp_path, "/worktree-task") is None
     body = usercommands.expand(tmp_path, f"/{name} 只做原型")
-    assert f"{session.own_command()} worktree-task start" in body and body.endswith("只做原型")
+    assert f"{session.own_command()} worktree start" in body and body.endswith("只做原型")
     assert "$FREEHAND_CLI" not in body and "$ARGUMENTS" not in body and "SKILL.md" not in body
     commands = isolated_home / "commands"
     commands.mkdir(parents=True)
@@ -83,7 +84,7 @@ def test_personal_handoff_command_is_explicit_and_does_not_advertise_a_skill(tmp
     assert usercommands.expand(tmp_path, f"/{name}") == "Send the agreed plan."
     assert not session.skills(tmp_path)
     block = session.context_block(tmp_path)
-    assert name not in block and "Send the agreed plan" not in block
+    assert "/worktree" not in block and "Send the agreed plan" not in block
 
 
 def test_markdown_defaults_expand_arguments(tmp_path, isolated_home, monkeypatch):

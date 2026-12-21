@@ -13,12 +13,12 @@ Hg 默认只创建 Share，不新建书签或命名分支；仅在用户明确�
 未提交的修改不会带入；任务依赖它们时先确认如何处理。
 
 ```bash
-$FREEHAND_CLI worktree-task start 任务名 <<'MESSAGE'
+$FREEHAND_CLI worktree start 任务名 <<'MESSAGE'
 完整的开发消息
 MESSAGE
 ```
 
 替换示例中的任务名和消息。告知我新对话、工作目录和启动结果。
-投递结果不确定时用 `$FREEHAND_CLI worktree-task status 任务ID` 核对，不重复派发。
+投递结果不确定时用 `$FREEHAND_CLI worktree status 任务ID` 核对，不重复派发。
 
 $ARGUMENTS

@@ -94,7 +94,7 @@ sharing.
 | `/resume` keys | Ctrl-A every folder's sessions, Ctrl-R rename, Ctrl-D delete (to `~/.freehand/trash`) |
 | `/init`, `/review` | ask the model to write an AGENTS.md for this repository, or to review the uncommitted changes |
 | `/plan [goal]` | plan a task together; send `/plan` again to summarize without starting work |
-| `/worktree-task` | hand off an agreed plan to a separate Git worktree or Mercurial Share (desktop service required) |
+| `/worktree` | hand off an agreed plan to a separate Git worktree or Mercurial Share (desktop service required) |
 | `/context` | open the model's editable transcript in `$EDITOR` |
 | `/skills` | the skills this folder's sessions are told about |
 | `/diff` | what the files changed since your last message (`/diff all`: the whole session; `/diff PATH` for one) |
@@ -192,7 +192,7 @@ separately from its estimate of how long the work will take. If the estimate exc
 should suggest adjustments.
 
 - Send `/plan` again to summarize the latest agreement and end planning **without** authorizing work.
-- Say “go ahead” to have the model coordinate execution here, or send `/worktree-task` to hand off the agreed plan.
+- Say “go ahead” to have the model coordinate execution here, or send `/worktree` to hand off the agreed plan.
   The handoff should include the goal, steps, time budget, constraints, stop conditions and acceptance checks.
 - Questions and hypotheticals don't authorize work. Cancel to end planning without proceeding.
 
@@ -207,16 +207,16 @@ template, not a skill or persistent mode. It doesn't enforce read-only access, k
 
 ### Hand off a task
 
-Use `/worktree-task` after discussing a plan. Add any last instructions after the command. It asks the model to
+Use `/worktree` after discussing a plan. Add any last instructions after the command. It asks the model to
 prepare a self-contained message and use the current Freehand CLI. The new conversation is a child in the same
 project, with its own checkout and no copied chat history. This is an explicit command, not an auto-discovered skill.
-A personal `commands/worktree-task.md` still takes precedence; move it out of that directory to use the default.
+A personal `commands/worktree.md` still takes precedence; move it out of that directory to use the default.
 
 Run in the parent conversation's checkout or the trusted project's main checkout with this instance's desktop app
 or background service running. Outside a conversation, run from the main checkout to create a top-level conversation.
 
 ```bash
-freehand worktree-task start history-autoload <<'MESSAGE'
+freehand worktree start history-autoload <<'MESSAGE'
 Implement history autoloading, preserve scroll position, test it and commit locally. Do not merge or push.
 MESSAGE
 ```
@@ -230,7 +230,7 @@ An explicit `--base` is resolved where you run the command instead.
 Changes made later in the parent and uncommitted files are not copied. Git still creates a separate task branch.
 Unless you set a default lock level in Appearance, new task conversations lock both the worktree and branch
 (including the active Mercurial bookmark) in their UI. This does not block shell commands or other conversations.
-There is no automatic merge, push or cleanup. `freehand worktree-task status ID`
+There is no automatic merge, push or cleanup. `freehand worktree status ID`
 reads the delivery receipt and conversation state. `started` confirms delivery, not completion. If the result is
 uncertain, check that conversation rather than sending again: the same project and name cannot be dispatched twice.
 
@@ -302,7 +302,7 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   `hg root` and `hg share` (with the share extension enabled). `git -C PATH` and `hg --cwd PATH` affect only
   that command. To move the conversation, close its terminals and choose **Switch** in the worktree menu.
   Creating a checkout or running `cd` does not rebind the conversation. Panels and file undo follow the selected
-  folder, not files edited elsewhere. The separate `/worktree-task` command starts a new conversation.
+  folder, not files edited elsewhere. The separate `/worktree` command starts a new conversation.
 - **Mercurial worktrees.** In a trusted project, choose **Hg → Worktrees → Find Shares** to refresh the list.
   Only this button searches neighbouring folders and one level inside nearby groups for copies of the same store.
   Independent clones are not Shares. Matching paths are remembered and checked again when the list opens.
@@ -380,7 +380,7 @@ not start (no credentials, no task) and 130 when interrupted.
 - Nobody is asked whether to trust the folder, so a folder you have not trusted runs without its `AGENTS.md` and
   project skills, and stderr says so when it has them.
 - A task or message that is a slash command of the kind that is a message (your own, a trusted project's, a
-  skill, `/init`, `/review`, `/plan`, `/worktree-task`) expands just as in the terminal. Interactive commands
+  skill, `/init`, `/review`, `/plan`, `/worktree`) expands just as in the terminal. Interactive commands
   (`/model`, `/undo`, ...) are interactive only.
 
 With `--json`, stdout carries one JSON object per line instead:

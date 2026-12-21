@@ -9,7 +9,7 @@ import sys
 import pytest
 
 from freehand import cli, control, daemon, git_worktrees, hgflow, hgshares, session, workbench
-from freehand.commands import worktree_task as handoff
+from freehand.commands import worktree as handoff
 from freehand.vcs import hg
 from test_gitflow import repo as init_git
 from test_mercurial import repo as hg_repo
@@ -54,7 +54,7 @@ def main(tmp_path, monkeypatch):
 def run(monkeypatch, capsys):
     def invoke(*args, message=MESSAGE, success=True):
         monkeypatch.setattr(sys, 'stdin', io.StringIO(message))
-        rc = cli.main(['worktree-task', *args])
+        rc = cli.main(['worktree', *args])
         out, err = capsys.readouterr()
         assert rc == (0 if success else 1), err
         return json.loads(out) if out else None
@@ -211,7 +211,7 @@ def test_unavailable_git_listing_stops_before_creating_branch(main, service, mon
 
     monkeypatch.setattr(workbench, 'registered_worktrees', unsupported)
     monkeypatch.setattr(sys, 'stdin', io.StringIO(MESSAGE))
-    assert cli.main(['worktree-task', 'start', NAME]) == 1
+    assert cli.main(['worktree', 'start', NAME]) == 1
     assert 'worktree list -z' in capsys.readouterr().err
     assert not (isolated_home / 'worktree-tasks').exists() and not git(main, 'branch', '--list', NAME)
     assert not service

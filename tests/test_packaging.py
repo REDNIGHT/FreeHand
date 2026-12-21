@@ -125,8 +125,8 @@ def test_the_bundled_cli_tells_the_model_a_command_that_reaches_its_mcp_servers(
 
 def test_packaged_handoff_uses_the_bundled_cli(frozen_cli, tmp_path):
     import subprocess
-    body = usercommands.expand(tmp_path, "/worktree-task")
-    prefix = session.own_command() + " worktree-task"
+    body = usercommands.expand(tmp_path, "/worktree")
+    prefix = session.own_command() + " worktree"
     assert prefix + " start" in body and prefix + " status" in body
     done = subprocess.run([*shlex.split(prefix), "start", "--help"], cwd=tmp_path,
                           capture_output=True, text=True, timeout=30)

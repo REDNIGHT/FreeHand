@@ -109,7 +109,7 @@ A yellow triangle means the actual branch differs. Your draft is kept. Choose **
 conversation branch, or **Adopt** to use the checked-out branch without changing files.
 
 **Want a separate conversation to implement the plan?** In a trusted main checkout, use
-[`/worktree-task`](docs/usage.md#hand-off-a-task). The built-in command sends a brief to a child conversation in
+[`/worktree`](docs/usage.md#hand-off-a-task). The built-in command sends a brief to a child conversation in
 its own Git worktree or Hg Share. It does not copy the chat history, merge or push automatically.
 
 ## 04 Git and Mercurial

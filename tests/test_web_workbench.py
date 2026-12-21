@@ -377,16 +377,16 @@ def test_a_turn_says_what_it_is_doing():
 def test_personal_command_is_in_slash_menu_not_skill_settings(client, chrome_page, isolated_home):
     commands = isolated_home / "commands"
     commands.mkdir(parents=True)
-    (commands / "worktree-task.md").write_text("Hand off a plan. $ARGUMENTS", encoding="utf-8")
+    (commands / "worktree.md").write_text("Hand off a plan. $ARGUMENTS", encoding="utf-8")
     for base, name in [(isolated_home, "personal-skill"), (client.hub.cwd / ".agents", "project-skill")]:
         folder = base / "skills" / name
         folder.mkdir(parents=True)
         (folder / "SKILL.md").write_text(f"---\nname: {name}\n---\nInstructions", encoding="utf-8")
     start(chrome_page, client, create(client))
-    chrome_page.wait_for("view.commands.some(c => c.name === 'worktree-task' && c.kind === 'file')")
+    chrome_page.wait_for("view.commands.some(c => c.name === 'worktree' && c.kind === 'file')")
     chrome_page.eval("freehandWorkbench.open('skills')")
     chrome_page.wait_for("document.querySelector('dialog.settings')?.textContent.includes('personal-skill')")
     names = chrome_page.eval("[...document.querySelectorAll('dialog.settings .card b')].map(n => n.textContent)")
     assert names.count("personal-skill") == 1 and names.count("project-skill") == 1
-    assert "worktree-task" not in names
+    assert "worktree" not in names
     assert "Built-in skills" not in chrome_page.eval("document.querySelector('dialog.settings').textContent")

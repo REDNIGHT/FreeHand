@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 import test_web_e2e as e2e
+from browser_ui import review_screenshots
 from fakes import FakeResponses, call, say, send_json, send_sse, stream_events
 from freehand import server, session
 from freehand.runtime.agent import Agent
@@ -526,6 +527,23 @@ def test_sessions_are_pinned_and_archived_from_their_menu(tmp_path, isolated_hom
         stop(httpd, srv)
 
 
+def test_worktree_handoff_menu_uses_the_short_name(tmp_path, page):
+    srv = FakeResponses([])
+    httpd, _ = serve(tmp_path, srv.url, page)
+    try:
+        page.wait_for("view.commands.some(c => c.name === 'worktree' && c.kind === 'builtin')")
+        _type(page, "/worktree")
+        page.wait_for("[...document.querySelectorAll('#popup .k')].some(k => k.textContent === '/worktree')")
+        assert "/worktree-task" not in page.eval("$('popup').textContent")
+        review_screenshots(page, "worktree-command")
+        _press(page, "Enter", 13)
+        assert page.eval("input.value") == "/worktree "
+        assert page.eval("document.querySelector('#command-marks .command-chip').textContent") == "/worktree"
+    finally:
+        stop(httpd, srv)
+    assert not srv.requests
+
+
 def test_slash_commands_that_are_messages_are_offered_and_sent_as_their_text(tmp_path, isolated_home, page):
     srv = FakeResponses([[say("hello sent")]])
     mine = isolated_home / "commands"
@@ -534,7 +552,7 @@ def test_slash_commands_that_are_messages_are_offered_and_sent_as_their_text(tmp
     httpd, hub = serve(tmp_path, srv.url, page)
     try:
         page.wait_for("view.commands.some(c => c.name === 'hello')")
-        assert page.eval("view.commands.some(c => c.name === 'worktree-task' && c.kind === 'builtin')")
+        assert page.eval("view.commands.some(c => c.name === 'worktree' && c.kind === 'builtin')")
         _type(page, "/hell")
         page.wait_for("[...document.querySelectorAll('#popup .k')].some(k => k.textContent === '/hello')")
         assert page.eval("$('popup').getAttribute('role')") == "listbox"
@@ -563,7 +581,7 @@ def test_slash_commands_that_are_messages_are_offered_and_sent_as_their_text(tmp
         assert not page.eval(f"Boolean({chip})")
         page.eval("help()")                                   # the list of keys names it too
         listed = page.eval("document.getElementById('dialog').textContent")
-        assert "/hello" in listed and "/worktree-task" in listed
+        assert "/hello" in listed and "/worktree" in listed
     finally:
         stop(httpd, srv)
     assert "Say hello to the world." in json.dumps(srv.requests[0]["input"])
