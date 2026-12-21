@@ -44,6 +44,19 @@
 .picker-ref { display: inline-flex; align-items: center; min-width: 0; gap: 5px; overflow: hidden; }
 .picker-ref .ref-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .branches-menu .checkout-current { gap: 12px; }
+.branches-menu .checkout-current > .i { margin-inline-start: auto; color: var(--ok); flex: none; }
+.branch-comparison { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; width: 100%;
+  align-items: center; gap: 6px 10px; padding-bottom: 9px; border-bottom: 1px solid var(--hair); }
+.branch-comparison strong { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px;
+  color: var(--amber); font-size: 13px; font-weight: 600; }
+.branch-comparison .branch-warning { width: 16px; height: 16px; }
+.branch-pair { display: contents; }
+.branch-pair > :first-child { grid-column: 1; color: var(--muted); }
+.branch-pair .picker-ref { color: var(--ink); font-size: 13px; }
+.pop .branch-pair button { width: auto; padding: 5px 9px; color: var(--accent); font-size: 12px;
+  background: var(--fill); justify-content: center; }
+.pop .branch-pair button:hover { background: var(--press); }
+.pop .branch-pair button:focus-visible { outline: 2px solid var(--accent); }
 .branches-menu .checkout-current .i, #checkout-bar .picker-ref .i { width: 14px; height: 14px; }
 .branches-menu .branch-list .picker-ref { gap: 8px; }
 .worktrees-menu .tree-path { flex: none; white-space: nowrap; }

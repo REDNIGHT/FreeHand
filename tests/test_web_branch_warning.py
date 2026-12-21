@@ -1,7 +1,7 @@
 """Compare the actual branch with the displayed label without changing either checkout or draft."""
 import pytest
 
-from browser_ui import click, review_screenshots
+from browser_ui import click, key, review_screenshots
 from freehand.vcs import hg
 from test_gitflow import repo as git_repo
 from test_mercurial import client as hg_client, repo as source
@@ -44,6 +44,13 @@ def test_external_branch_warning_and_return(request, chrome_page, kind):
     assert '分支不一致' in title and 'feature/current' in title and original in title
     assert page.eval(f"{CHIP}.getAttribute('aria-label')") == title
     review_screenshots(page, 'branch-warning-' + kind)
+    click(page, '#checkout-bar .branch')
+    page.wait_for("!!document.querySelector('.branch-comparison .adopt-branch')")
+    assert page.eval("[...document.querySelectorAll('.branch-pair .ref-name')].map(e=>e.textContent)") == [
+        original, 'feature/current']
+    assert page.eval("[...document.querySelectorAll('.branch-pair button')].map(e=>e.textContent)") == ['切回', '采用']
+    key(page, 'Escape')
+    page.wait_for("!document.querySelector('.branches-menu')")
     if kind == 'git':
         git(root, 'switch', 'main')
     else:
@@ -66,6 +73,7 @@ def test_detached_warning_survives_menu_and_stale_response_ignored(client, chrom
     click(page, '#checkout-bar .branch')
     page.wait_for("!!document.querySelector('.branches-menu')")
     assert page.eval(f"{CHIP}.textContent === 'main' && {WARNING}")
+    assert page.eval("!!document.querySelector('.switch-back') && !document.querySelector('.adopt-branch')")
     git(root, 'switch', '-c', 'delayed')
     page.eval('''closeMenus(); window.read = api; window.pending = null;
         api = async (url, ...args) => {
@@ -87,6 +95,8 @@ def test_mismatch_preserves_draft_and_reopen_until_manual_choice(client, chrome_
     sid = create(client)
     start(page, client, sid)
     page.wait_for(f"{CHIP}.textContent === 'main'")
+    git(root, 'branch', 'release')
+    git(root, 'branch', 'dev')
     git(root, 'switch', '-c', 'feature/current')
     page.eval("freehandLanguage('zh'); input.value = '保留这条消息'; input.dispatchEvent(new Event('input'))")
     click(page, '#send')
@@ -97,10 +107,14 @@ def test_mismatch_preserves_draft_and_reopen_until_manual_choice(client, chrome_
     page.eval(f"openSession('{sid}')")
     page.wait_for(f"{WARNING} && {CHIP}.textContent === 'main'")
     click(page, '#checkout-bar .branch')
-    page.wait_for("!!document.querySelector('.branch-before button')")
+    page.wait_for("!!document.querySelector('.branch-comparison .adopt-branch')")
+    assert page.eval("[...document.querySelectorAll('#branch-list button')].map(b=>b.title).sort()") == [
+        'dev', 'release']
     assert page.eval(f"{CHIP}.textContent") == 'main'
     review_screenshots(page, 'assigned-branch-menu')
-    click(page, '.branch-before button')
+    page.call('Input.insertText', {'text': 'release'})
+    assert page.eval("document.querySelector('#branch-list').textContent") == 'release'
+    click(page, '.adopt-branch')
     page.wait_for(f"{CHIP}.textContent === 'feature/current' && !{WARNING}")
     assert git(root, 'branch', '--show-current').strip() == 'feature/current'
     assert page.eval('input.value') == '保留这条消息' and not page.exceptions
@@ -115,11 +129,42 @@ def test_selecting_assigned_branch_restores_send_without_reassigning(client, chr
     page.wait_for(WARNING)
     assert page.eval(f"{CHIP}.textContent") == 'main'
     click(page, '#checkout-bar .branch')
-    page.wait_for("!!document.querySelector('#branch-list [title=main]')")
-    click(page, '#branch-list [title=main]')
+    page.wait_for("!!document.querySelector('.branch-comparison .switch-back')")
+    click(page, '.branch-comparison .switch-back')
     page.wait_for('!' + WARNING)
     assert git(root, 'branch', '--show-current').strip() == 'main'
     page.eval("input.value = 'my draft'; input.dispatchEvent(new Event('input'))")
     click(page, '#send')
     page.wait_for("!view.sending && !view.state.busy && !input.value")
     assert len(model.requests) == 1 and not page.exceptions
+
+
+def test_switch_back_error_keeps_assignment_working_copy_and_other_choices(client, chrome_page):
+    root, page = client.hub.cwd, chrome_page
+    git_repo(root)
+    sid = create(client)
+    git(root, 'switch', '-c', 'feature/long-' + 'name' * 16)
+    actual = git(root, 'branch', '--show-current').strip()
+    (root / 'a.txt').write_text('different')
+    git(root, 'commit', '-am', 'changed')
+    git(root, 'branch', 'other')
+    (root / 'a.txt').write_text('keep these edits')
+    start(page, client, sid)
+    page.wait_for(WARNING)
+    page.set_viewport(320, 680)
+    click(page, '#checkout-bar .branch')
+    page.wait_for("!!document.querySelector('.branch-comparison .switch-back')")
+    assert page.eval("[...document.querySelectorAll('.branch-pair button')].every(b => "
+                     "b.getBoundingClientRect().right <= innerWidth)")
+    review_screenshots(page, 'branch-menu-narrow')
+    click(page, '.switch-back')
+    page.wait_for("$('notice').textContent.includes('a.txt')")
+    assert (root / 'a.txt').read_text() == 'keep these edits'
+    assert git(root, 'branch', '--show-current').strip() == actual
+    assert page.eval(f"{CHIP}.textContent === 'main' && {WARNING}")
+    click(page, '#checkout-bar .branch')
+    page.wait_for("!!document.querySelector('#branch-list [title=other]')")
+    click(page, '#branch-list [title=other]')
+    page.wait_for(f"{CHIP}.textContent === 'other' && !{WARNING}")
+    assert git(root, 'branch', '--show-current').strip() == 'other'
+    assert not page.exceptions
