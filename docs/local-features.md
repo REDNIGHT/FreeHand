@@ -80,7 +80,7 @@
 | F025 | `web/user-message.css`、`web/timeline.js`、`web/app.js` | 仅页面状态；明暗主题、附件操作、抵达后高亮及中断清理 |
 | F026 | `web/history-window.js`、`web/history-update.js`、`web/app.js` | 仅页面状态；检查翻页止点、外部追加和在途跳转 |
 | F027 | `commands/trim.*`、`extensions/trim_model.py`、`web/trim.*` | 展示历史和文件引用；隔离模型请求及确认 |
-| F028 | `merge_target.py`、`hg_merge_target.py`、`web/merge-target.js`、F022 | 会话 `merge-target.json` 保存目标 |
+| F028 | `merge_target.py`、`hg_merge_target.py`、`web/merge-target.js`、F022 | 会话 `merge-target.json` 保存目标与回同步偏好 |
 | F029 | 仓库根 `tests/button_perf.py`、`tests/button_probe.js`、`tests/browser_ui.py` | 临时仓库；核对左右键和终点 |
 
 F007 最近 16 轮各有一个圆点，此前每 16 轮一根竖条（末组可不满），最多 3 根；排队消息不计入轮数。
@@ -185,6 +185,11 @@ Git 按对话选择其他本地分支，不切换检出。合并状态只看目�
 Hg 默认合回主目录，可选主目录或其他已登记 Share 的当前命名分支和活动书签，同名目标按路径区分。
 按两端工作父提交判断已合并，不以共享仓库的最新提交代替。同分支可快进，跨命名分支保留目标分支。
 「立即合并」提交干净的合并，冲突时仅撤销本次合并后交给对话；旧面板的非快进合并仍需审阅并提交。
+
+F028「合并后自动同步回当前分支」默认勾选，按对话保存。仅在点击「立即合并」并成功后生效。
+Git 只快进，Hg 同命名分支可快进，跨命名分支追加回合并提交，保留两端分支与活动书签。
+无内容差异且第二父提交已在目标中的专用回合并提交不算新工作。回同步失败保留已完成的合并，
+单独提示并交给原对话，不重复合并目标。取消勾选保留原单向流程。
 
 ## 回归测试索引
 

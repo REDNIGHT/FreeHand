@@ -10,6 +10,9 @@ from freehand.vcs import HgError, hg, hg_root
 from freehand.workbench import WorkbenchError, read_json, require
 
 
+SYNC_MESSAGE = 'Freehand: sync merged changes back to the source branch'
+
+
 def _ref(path: Path, here: dict) -> dict:
     # Multiple Shares can use the same named branch and even identically named private bookmarks.
     return {'path': str(path), 'branch': here['branch'], 'bookmark': here['bookmark']}
@@ -28,9 +31,11 @@ def choices(c, cwd: Path, root: Path, *, menu: bool) -> dict:
     records = read_json(hgshares.registry(main))
     _check(main, root, records)
     here = hgflow.current(root)
-    saved = read_json(c.dir / FILE).get('hg')
+    prefs = read_json(c.dir / FILE)
+    saved = prefs.get('hg')
     selected = saved.get('path') if isinstance(saved, dict) else str(main)
     state = {'repo': True, 'vcs': 'hg', 'root': str(root), 'cwd': str(cwd), 'branch': here['branch'],
+             'syncBack': prefs.get('syncBack', True),
              'bookmark': here['bookmark'], 'sourceId': here['node'], 'target': '', 'merged': None, 'targets': []}
     for path in [str(main), *records]:
         if path == str(root) or (not menu and path != selected):
@@ -49,11 +54,16 @@ def choices(c, cwd: Path, root: Path, *, menu: bool) -> dict:
             node, base = here['node'], other['node']
             included = f'id("{node}") and ancestors(id("{base}"))'
             merged = node == base or bool(hg(root, 'log', '-r', included, '-T', '{node}'))
+            # Across named branches the return merge adds a changeset, but no new source work.
+            if not merged and here['branch'] != other['branch']:
+                parent = hg(root, 'log', '-r', f'p2(id("{node}")) and ancestors(id("{base}"))', '-T', '{node}')
+                if parent and hg(root, 'log', '-r', node, '-T', '{desc}') == SYNC_MESSAGE:
+                    merged = not hg(root, 'status', '--rev', parent, '--rev', node)
             state.update(target=ref['branch'], destination=ref, targetId=base, merged=merged)
     return state
 
 
-def _merge(bench, root: Path, dest: Path, data: dict, main: Path, records: dict) -> str:
+def _merge(bench, root: Path, dest: Path, data: dict, main: Path, records: dict, outcome: dict) -> str:
     try:
         hgshares.idle(bench, root)
         hgshares.idle(bench, dest)
@@ -66,6 +76,28 @@ def _merge(bench, root: Path, dest: Path, data: dict, main: Path, records: dict)
     require(source['node'] == data.get('sourceId') and target['node'] == data.get('targetId')
             and source['branch'] == data.get('branch') and source['bookmark'] == data.get('bookmark')
             and _ref(dest, target) == data['destination'], STALE, 409)
+    reason = _integrate(main, records, source, target, dest)
+    if reason:
+        return reason
+    outcome['merged'] = True
+    if data.get('syncBack') is not True:
+        return ''
+    outcome['synced'] = False
+    merged = hgflow.current(dest)
+    require(_ref(dest, merged) == _ref(dest, target) and not merged['merging'], STALE, 409)
+    if merged['node'] != source['node']:
+        require(hg(dest, 'parents', '-T', '{node} ', '-r', merged['node']).split()
+                == [target['node'], source['node']], STALE, 409)
+        hgshares.idle(bench, root)
+        require(hgflow.clean(root) == source, STALE, 409)
+        reason = _integrate(main, records, merged, source, root, back=True)
+        if reason:
+            return reason
+    outcome['synced'] = True
+    return ''
+
+
+def _integrate(main: Path, records: dict, source: dict, target: dict, dest: Path, *, back=False) -> str:
     result = hgflow.integrate(dest, source['node'], target['node'], target=target)
     if result['result'] in ('integrated', 'fast-forward'):
         return ''
@@ -75,7 +107,7 @@ def _merge(bench, root: Path, dest: Path, data: dict, main: Path, records: dict)
     if result['result'] == 'conflict':
         hg(dest, 'merge', '--abort')
         return 'Hg 合并冲突，本次合并已撤销。'
-    hg(dest, 'commit', '-m', f"Merge {source['branch']} into {target['branch']}")
+    hg(dest, 'commit', '-m', SYNC_MESSAGE if back else f"Merge {source['branch']} into {target['branch']}")
     record = records.get(str(dest), {})
     if record.get('managed'):
         node = hgflow.current(dest)['node']
@@ -97,19 +129,20 @@ def operate(bench, c, root: Path, data: dict) -> dict:
         require(here['branch'] == data.get('branch') and here['bookmark'] == data.get('bookmark')
                 and ref == _ref(dest, other) and not other['new_branch'] and other['rev'] >= 0, STALE, 409)
         if data.get('action') == 'select':
-            session._atomic_write_json(c.dir / FILE, {'hg': ref})
+            session._atomic_write_json(c.dir / FILE, {**read_json(c.dir / FILE), 'hg': ref})
             return choices(c, Path(data['expected_cwd']), root, menu=False)
         require(data.get('action') == 'merge' and data.get('confirm') is True, 'Confirm the merge.')
         saved = read_json(c.dir / FILE).get('hg')
         require((saved == ref if saved else dest == main) and data.get('target') == ref['branch']
                 and here['node'] == data.get('sourceId') and other['node'] == data.get('targetId'), STALE, 409)
+        outcome = {'merged': False}
         try:
-            reason = _merge(bench, root, dest, data, main, records)
-        except (HgError, OSError, WorkbenchError) as exc:
-            if str(exc) == STALE:
+            reason = _merge(bench, root, dest, data, main, records, outcome)
+        except (HgError, OSError, WorkbenchError, ControlError) as exc:
+            if str(exc) == STALE and not outcome['merged']:
                 raise
             reason = 'Hg 操作失败，请检查合并状态，保留原有分支和活动书签。'
     if not reason:
-        return {'merged': True}
+        return outcome
     state = {'root': str(root), 'branch': _ref(root, here), 'target': ref}
-    return {'merged': False, 'reason': reason, **handoff(c, state, dest, reason)}
+    return {**outcome, 'reason': reason, **handoff(c, state, dest, reason, merged=outcome['merged'])}

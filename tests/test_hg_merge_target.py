@@ -17,11 +17,11 @@ def info(client, c):
     return data
 
 
-def submit(client, c, state, choice=None):
+def submit(client, c, state, choice=None, *, sync=False):
     return post(client, 'merge-target', c.dir.name, action='select' if choice else 'merge', confirm=True,
                 branch=state['branch'], bookmark=state['bookmark'], expected_cwd=str(c.cwd),
                 sourceId=state['sourceId'], targetId=state.get('targetId'), target=state['target'],
-                destination=choice or state.get('destination'))
+                destination=choice or state.get('destination'), syncBack=sync)
 
 
 def edit(root, text):
@@ -120,3 +120,25 @@ def test_refuse_unrelated_target_and_protect_uncommitted_work(client, repo, task
     assert code == 200 and not result['merged'] and len(sent) == 1
     assert '未提交' in sent[0][0] and (repo / 'code').read_text() == 'uncommitted'
     assert not hgflow.current(repo)['merging']
+
+
+@pytest.mark.parametrize('named', [False, True])
+def test_sync_back_includes_main_without_switching_branch(client, repo, task, named):
+    c, sent = task
+    if named:
+        hg(c.cwd, 'branch', 'feature')
+    edit(c.cwd, 'feature changes')
+    (repo / 'other').write_text('main only')
+    hg(repo, 'add', 'other')
+    hg(repo, 'commit', '-m', 'main changes')
+    state = info(client, c)
+    assert state['syncBack'] and not state['merged']
+    code, result = submit(client, c, state, sync=True)
+    assert code == 200 and result == {'merged': True, 'synced': True}, result
+    assert (c.cwd / 'other').read_text() == 'main only' and (repo / 'code').read_text() == 'feature changes'
+    assert hgflow.current(repo)['bookmark'] == 'stable' and hgflow.current(repo)['branch'] == 'default'
+    here = hgflow.current(c.cwd)
+    assert here['branch'] == ('feature' if named else 'default') and here['bookmark'] == 'topic'
+    assert info(client, c)['merged'] and not sent
+    edit(c.cwd, 'more changes')
+    assert not info(client, c)['merged']

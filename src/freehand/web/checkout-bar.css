@@ -28,9 +28,9 @@
 .pop.checkout-menu { width: min(380px, calc(100vw - 16px)); display: flex; flex-direction: column; gap: 4px;
                      overflow: hidden; }
 .pop.checkout-menu > :not(.checkout-list) { flex: none; }
-.pop.checkout-menu input { width: 100%; padding: 7px 10px; border: 1px solid transparent; border-radius: 8px;
-                          background: var(--fill); color: var(--ink); font: inherit; font-size: 13px; }
-.pop.checkout-menu input:focus { outline: none; border-color: var(--muted); box-shadow: var(--ring);
+.pop.checkout-menu input[type=search] { width: 100%; padding: 7px 10px; border: 1px solid transparent;
+  border-radius: 8px; background: var(--fill); color: var(--ink); font: inherit; font-size: 13px; }
+.pop.checkout-menu input[type=search]:focus { outline: none; border-color: var(--muted); box-shadow: var(--ring);
                                 background: var(--bg); }
 .pop.checkout-menu .checkout-list { min-height: 0; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; }
 .pop.checkout-menu .empty { color: var(--muted); font-size: 13px; padding: 10px; margin: 0; }
@@ -67,3 +67,6 @@
 .targets-menu .hg-target { min-width: 0; display: flex; align-items: center; gap: 8px; }
 .targets-menu .hg-target > .raw:last-child { color: var(--muted); font-size: 12px; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; }
+.merge-footer .merge-sync { display: flex; align-items: center; gap: 7px; padding: 7px 10px 10px;
+  color: var(--ink); font-size: 13px; cursor: pointer; }
+.merge-sync input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); cursor: pointer; }
