@@ -71,8 +71,7 @@ def test_named_git_child_and_one_verbatim_delivery(main, service, run, monkeypat
     job = run('start', NAME)
     assert job['phase'] == 'started' and job['parent'] == parent.name
     tree = Path(job['tree'])
-    pin = checkout_lock.check(tree, session.sessions_dir() / job['sid'])
-    assert pin['root'] == str(tree) and pin['branch'] == NAME
+    assert checkout_lock.state(session.sessions_dir() / job['sid'])['locked'] is True
     assert tree.name == git(tree, 'branch', '--show-current').strip() == job['title'] == NAME
     assert git(tree, 'rev-parse', 'HEAD').strip() == job['base'] == git(main, 'rev-parse', 'HEAD').strip()
     git_worktrees.verified(main, tree)
@@ -113,14 +112,12 @@ def test_git_parent_current_checkout_overrides_main_and_old_branch_hint(main, se
     assert len(service) == 2 and session.info(service[0][0])['project'] == str(main)
 
 
-def test_parent_checkout_unavailable_or_drifted_does_not_fall_back(main, service, run, monkeypatch, isolated_home):
+def test_unavailable_parent_checkout_does_not_fall_back(main, service, run, monkeypatch, isolated_home):
     tree = main.parent / 'parent'
     git(main, 'worktree', 'add', '-b', 'original', str(tree))
     parent = session.create(tree, interactive=True, worktree_task=True,
                             worktree={'project': main, 'branch': 'original'})
     monkeypatch.setenv('FREEHAND_SESSION', str(parent))
-    git(tree, 'switch', '-c', 'drifted')
-    run('start', NAME, success=False)
     tree.rename(main.parent / 'moved')
     run('start', NAME, success=False)
     assert not service and not (isolated_home / 'worktree-tasks').exists()
@@ -158,8 +155,7 @@ def test_explicit_revision_title_and_collision_do_not_reuse_empty_directory(main
     git(main, 'commit', '--allow-empty', '-m', 'next')
     job = run('start', 'feature/history', '--base', 'HEAD~1', '--title', '历史加载')
     tree = Path(job['tree'])
-    pin = checkout_lock.check(tree, session.sessions_dir() / job['sid'])
-    assert pin['root'] == str(tree) and pin['branch'] == 'feature/history'
+    assert checkout_lock.state(session.sessions_dir() / job['sid'])['locked'] is True
     assert job['parent'] is None and session.info(service[0][0])['title'] == '历史加载'
     assert tree.name.startswith('feature-history-') and not list(existing.iterdir())
     assert git(tree, 'rev-parse', 'HEAD').strip() == initial != git(main, 'rev-parse', 'HEAD').strip()
@@ -181,9 +177,7 @@ def test_hg_share_uses_bookmark_only_on_request(repo, service, run, monkeypatch,
         args.append('--bookmark')
     job = run('start', NAME, *args)
     tree = Path(job['tree'])
-    pin = checkout_lock.check(tree, session.sessions_dir() / job['sid'])
-    assert pin['root'] == str(tree) and pin['branch'] == 'default'
-    assert pin['bookmark'] == (NAME if bookmark else '')
+    assert checkout_lock.state(session.sessions_dir() / job['sid'])['locked'] is True
     here = hgflow.current(tree)
     assert job['base'] == here['node'] == initial
     assert tree.name == NAME and here['branch'] == 'default'

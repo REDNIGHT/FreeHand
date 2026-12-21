@@ -608,11 +608,13 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
         info = {**metadata, **info}
     working = Path(config["workdir"])
     auto = interactive and project and (worktree_task or not info.get("tree_parent"))
-    with checkout_guard.binding(working), checkout_lock.creating(d, working, auto, task=worktree_task):
+    with checkout_guard.binding(working):
         d.mkdir(parents=True)
         (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8")
         (d / "config.json").write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8")
         (d / "session.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")
+        if auto:
+            checkout_lock.initialize(d, working, task=worktree_task)
     return d
 
 

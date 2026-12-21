@@ -1,5 +1,5 @@
 // Project tools stay together so the conversation has room even when a side panel is open.
-// These are the person's actions: none runs a model or adds a tool to its context.
+// Only the explicit merge action can hand a failure to the conversation.
 (() => {
   const T = window.FreehandTerminal;
   const zh = () => document.documentElement.lang === "zh-CN";
@@ -177,6 +177,7 @@
         drawAll();
       }
     }
+    if (!overview) mergeTarget.update(result);
     if (showing()) {
       if (result.repo && !result.error) panel.update(result);
       else panel.failed(result.error || tr("Not a repository.", "不是版本库。"));
@@ -351,9 +352,9 @@
   }
 
   // ---- checkout controls -----------------------------------------------------------------------------------------
-  const { branchChip, drawBranch, branchMenu } = window.freehandCheckoutBar({
+  const { branchChip, drawBranch, branchMenu, mergeTarget } = window.freehandCheckoutBar({
     tr, button, summary: () => summaryFor === placeKey() ? summary : null, placeKey, forMenu,
-    switchWorktree, chooseWorktree, shareOptions, trustShare,
+    switchWorktree, chooseWorktree, shareOptions, trustShare, get, post, refresh,
   });
   const suggestBranch = () => {
     const words = (input.value || "").toLowerCase().match(/[a-z0-9]+/g) || [];
@@ -380,7 +381,6 @@
     return true;
   }
   async function switchWorktree(tree, from) {
-    if (window.freehandCheckoutLock?.blocked("move")) return;
     const sid = view.session;
     if (atWork(view.state)) {
       toast(tr("Wait for this turn to finish before switching worktrees.", "请等待本轮任务结束后再切换工作树。"));
@@ -465,7 +465,6 @@
   }
   async function switchBranch(s, branch) {
     if (!branch?.trim() || summaryFor !== placeKey() || s.cwd !== view.state?.cwd) return;
-    if (window.freehandCheckoutLock?.blocked("switch")) return;
     try {
       await postGit(s, { action: "switch", branch: branch.trim() });
       dispatchEvent(new Event("freehand-checkout-invalidated"));

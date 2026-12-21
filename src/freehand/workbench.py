@@ -557,6 +557,9 @@ class Workbench:
             from freehand import checkout_picker
             controller, cwd, project = self.place(data)
             require(not controller or data.get("cwd") == str(cwd), "The working folder changed.", 409)
+            if controller and data.get('picker') == 'targets':
+                from freehand import merge_target
+                return merge_target.choices(controller, cwd)
             return checkout_picker.choices(cwd, data.get("picker"), session=bool(controller), project=bool(project))
         if action in ("git-summary", "scripts"):
             controller, cwd, project = self.place(data)
@@ -701,8 +704,6 @@ class Workbench:
         return owned
 
     def _switch(self, c, cwd: Path, data: dict) -> dict:
-        from freehand import checkout_lock
-        checkout_lock.can_leave(c.dir)
         owned = self._check_switch(c)
         if root := vcs.hg_root(cwd):
             from freehand import hgshares
@@ -725,11 +726,6 @@ class Workbench:
         if action in ("state", "endpoint-key", "advanced", "connection", "connection-models", "limits-install"):
             return self._post(action, data)
         with self.lock:
-            if action == "git":
-                from freehand import checkout_lock
-                c, cwd = self.context(data)
-                with checkout_lock.operation(cwd, c.dir, data):
-                    return self._post(action, data)
             return self._post(action, data)
 
     def _post(self, action: str, data: dict) -> dict:
@@ -751,9 +747,8 @@ class Workbench:
             target = session.sessions_dir() / name
             require(not target.exists(), "A session already has this name; nothing was overwritten.", 409)
             cfg = read_json(source / "config.json")
-            from freehand import checkout_lock
             cwd = Path(cfg.get("workdir") or source)
-            with checkout_guard.binding(cwd, restore=True), checkout_lock.restoring(source, cwd):
+            with checkout_guard.binding(cwd, restore=True):
                 shutil.move(str(source), str(target))
             return {"id": name}
         if action == "cleanup":
@@ -837,6 +832,9 @@ class Workbench:
             require(project, "Project scripts belong to a project; this conversation has none.", 409)
             return {"items": save_scripts(project, data.get("items"))}
         c, cwd = self.context(data)
+        if action == 'merge-target':
+            from freehand import merge_target
+            return merge_target.operate(self, c, cwd, data)
         if action == "hg-discover":
             from freehand import checkout_lock, hgshares
             root = vcs.hg_root(cwd)
