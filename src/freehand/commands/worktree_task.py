@@ -12,7 +12,7 @@ import sys
 import tempfile
 from urllib.parse import urlsplit
 
-from freehand import (checkout_lock, conversation_tree, daemon, git_worktrees, gitflow, hgflow, hgshares, session,
+from freehand import (conversation_tree, daemon, git_worktrees, gitflow, hgflow, hgshares, session,
                       workbench)
 from freehand.runtime import auth
 from freehand.vcs import hg, hg_root
@@ -94,7 +94,6 @@ def origin(cwd: Path) -> tuple[Path, Path, str, str | None]:
         else:
             check(any(Path(row['path']) == source for row in rows) and workbench.same_repository(root, source),
                   'The parent checkout is not a worktree of this project.')
-    checkout_lock.check(source, folder)
     return root, source, kind, folder.name
 
 

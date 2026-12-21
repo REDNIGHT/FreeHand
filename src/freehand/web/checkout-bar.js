@@ -96,7 +96,6 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
         const b = button(item.cls || "", "", item.label);
         b.title = item.title;
         if (item.description) b.setAttribute("aria-label", item.description);
-        if (item.restrict) window.freehandCheckoutLock?.restrict(b, item.restrict);
         b.tabIndex = -1;
         b.setAttribute("role", "menuitem");
         b.addEventListener("click", () => { closeMenus(); item.run(); });
@@ -125,8 +124,6 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
         items[next]?.focus();
       }
     });
-    const reason = view.session && window.freehandCheckoutLock?.reason(trees ? "move" : "switch");
-    if (reason) before.push(reason);
     const top = actions(before, `${kind}-before`);
     const heading = el("div", "sub checkout-current");
     heading.append(current);
@@ -163,7 +160,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     const choice = (name, bookmark) => {
       const label = refLabel(name, bookmark);
       return { title: name, match: name, label, description: label.title,
-        restrict: view.session && "switch", run: () => select(name) };
+        run: () => select(name) };
     };
     const choices = [...bookmarks.map(name => choice(name, true)), ...branches.map(name => choice(name, false))];
     picker(branchChip, heading, choices, { before, hg });
@@ -188,7 +185,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
       if (prefix) label.append(el("span", "", prefix));
       label.append(treePath(tree.path));
       const match = [tree.path, short(tree.path), tree.branch, tree.bookmark].join(" ");
-      entries.push({ label, title: tree.path, match, cls: "other-tree", restrict: switching && "move",
+      entries.push({ label, title: tree.path, match, cls: "other-tree",
         run: guard(async () => { if (key === placeKey()) await run(); }) });
     };
     if (switching) {

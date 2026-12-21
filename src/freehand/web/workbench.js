@@ -41,21 +41,6 @@
     }));
     return node;
   };
-  const branchButton = (text, run) => {
-    const b = el("button", "btn", text);
-    b.type = "button";
-    const locks = window.freehandCheckoutLock;
-    locks.restrict(b, "switch");
-    b.addEventListener("click", guard(async () => {
-      // A concurrent lock refresh must neither enable a pending action nor lose a newly acquired lock.
-      b.disabled = b.checkoutBusy = true;
-      try { await run(); } finally {
-        b.checkoutBusy = false;
-        locks.restrict(b);
-      }
-    }));
-    return b;
-  };
   const text = (value, cls = "lede") => el("p", cls, value);
   // a settings page's pieces: a heading with tools beside it, a box, a box with its unit, a value read out
   const heading = (title, ...tools) => {
@@ -603,7 +588,6 @@
     const tabs = el("div", "wb-tabs hg-tabs"), content = el("div", "git-content");
     const revision = (w) => `${w.rev}:${w.node.slice(0, 12)}`;
     const op = async (action, extra = {}) => {
-      if (window.freehandCheckoutLock?.blocked(action, extra)) return;
       const result = await post("git", { action, expected_cwd: data.cwd, ...extra }, sid);
       if (sid !== view.session) return;
       if (action === "branch-create" || action === "bookmark-create") toast(tr("Switched to ", "已切换到 ") + extra.name);
@@ -729,12 +713,12 @@
       for (const item of refs.bookmarks) {
         const args = { old: item.bookmark, node: item.node };
         const actions = refRow((item.active ? "● " : "") + item.bookmark, item);
-        if (!item.active) actions.append(branchButton(tr("Switch", "切换"), () => ok("bookmark-activate", args)));
-        actions.append((item.active ? branchButton : button)(tr("Rename…", "重命名…"), async () => {
+        if (!item.active) actions.append(button(tr("Switch", "切换"), () => ok("bookmark-activate", args)));
+        actions.append(button(tr("Rename…", "重命名…"), async () => {
           const name = await askText(tr("Rename bookmark", "书签重命名"), item.bookmark, item.bookmark);
           if (name && name !== item.bookmark) await ok("bookmark-rename", { ...args, name });
         }));
-        if (item.active) actions.append(branchButton(tr("Deactivate", "取消激活"), () => ok("bookmark-deactivate", args)));
+        if (item.active) actions.append(button(tr("Deactivate", "取消激活"), () => ok("bookmark-deactivate", args)));
         if (!item.active) actions.append(button(tr("Delete…", "删除…"), async () => {
           if (await danger(tr("Delete bookmark?", "删除书签？"), item.bookmark, tr("Delete", "删除"))) {
             await ok("bookmark-delete", args);
@@ -753,7 +737,7 @@
         const current = b.node === data.node && b.branch === data.branch;
         const label = (current ? "● " : "") + b.branch + (b.closed ? tr(" · closed", " · 已关闭") : "");
         const actions = refRow(label, b);
-        if (!current) actions.append(branchButton(tr("Switch", "切换"), () => op("switch", { branch: b.node })));
+        if (!current) actions.append(button(tr("Switch", "切换"), () => op("switch", { branch: b.node })));
         if (!b.closed) {
           actions.append(button(tr("Close", "关闭"), async () => {
             if (data.merging) return toast(tr("Finish the merge first.", "请先完成当前合并。"));
@@ -773,7 +757,7 @@
       const createRef = (bookmark) => {
         const title = bookmark ? tr("Create & switch bookmark", "新建并切换书签")
           : tr("Create & switch branch", "新建并切换分支");
-        return branchButton(title + "…", async () => {
+        return button(title + "…", async () => {
           if (data.merging) return toast(tr("Finish the merge first.", "请先完成当前合并。"));
           const prompt = bookmark ? tr("Bookmark name", "书签名")
             : tr(`From ${data.branch} at ${revision(data)}. Your changes stay in place.`,
@@ -873,10 +857,9 @@
           w.new_branch ? tr("Pending first commit", "待首次提交") : w.merging ? tr("Merging", "合并中")
           : tr(`${w.changes} changes`, `${w.changes} 个改动`)]).join(" · ");
         const controls = [], shortcuts = [];
-        let move;
         if (!w.error) {
           if (!w.unregistered || w.selectable || w.needsTrust) {
-            move = button(current ? tr("Current", "当前") : tr("Switch", "切换"),
+            const move = button(current ? tr("Current", "当前") : tr("Switch", "切换"),
               () => window.freehandPanels.switchWorktree(w, data.cwd));
             move.disabled = current;
             controls.push(move);
@@ -924,7 +907,7 @@
         const item = card(title, path, ...controls, ...shortcuts);
         item.classList.add("hg-worktree");
         activity.treeTime(item, date);
-        window.freehandCheckoutLock?.decorate(item, path, data.occupancy, move);
+        window.freehandCheckoutLock?.decorate(item, path, data.occupancy);
         item.querySelector(".what").title = `${kind} · ${title}\n${path}`;
         content.append(item);
       }
@@ -1088,7 +1071,6 @@
     gitPanel(body, sid, data, panel) {
       const content = el("div", "git-content"), tabs = el("div", "wb-tabs");
       const op = async (action, extra = {}) => {
-        if (window.freehandCheckoutLock?.blocked(action, extra)) return;
         const result = await post("git", { action, expected_cwd: data.cwd, ...extra }, sid);
         if (sid !== view.session) return;
         if (result.output) toast(result.output.slice(-300));
@@ -1234,7 +1216,7 @@
           content.replaceChildren();
           for (const branch of data.branches) content.append(row(activity.ref(el("code", "file-name",
             (branch === data.branch ? "● " : "") + branch), data.branch_dates?.[branch]),
-            branchButton("Switch", () => op("switch", { branch })), button("Delete…", async () => {
+            button("Switch", () => op("switch", { branch })), button("Delete…", async () => {
               if (await danger("Delete branch?", "Only merged branches can be deleted here. Worktrees are kept.",
                 "Delete"))
                 await op("branch-delete", { branch, confirm: true });
@@ -1242,7 +1224,7 @@
               if (await danger("Merge branch?", `Merge ${branch} into ${data.branch}?`, "Merge"))
                 await op("merge", { branch });
             })));
-          content.append(branchButton("Create & switch branch…", async () => {
+          content.append(button("Create & switch branch…", async () => {
             const branch = await askText("New branch", "Branch name");
             if (branch) await op("branch", { branch });
           }));
@@ -1302,7 +1284,7 @@
               button("Open project", () => addProject(path)), remove);
             entry.classList.add("git-worktree");
             activity.treeTime(entry, date);
-            window.freehandCheckoutLock?.decorate(entry, path, data.occupancy, change);
+            window.freehandCheckoutLock?.decorate(entry, path, data.occupancy);
             entry.querySelector(".what").title = [branch, w.HEAD, path].filter(Boolean).join("\n");
             content.append(entry);
           }

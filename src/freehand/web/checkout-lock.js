@@ -1,4 +1,4 @@
-// The UI only applies this conversation’s pin. Native commands can move the checkout independently.
+// The level is an instruction for this conversation’s AI, never a restriction on user controls.
 (() => {
   const tr = (en, zh) => document.documentElement.lang === "zh-CN" ? zh : en;
   const route = "/api/checkout-lock";
@@ -15,21 +15,8 @@
   toggle.type = "button";
   toggle.hidden = true;
   tree.before(toggle);
-  const warning = el("div");
-  warning.id = "checkout-drift";
-  warning.setAttribute("role", "status");
-  warning.hidden = true;
-  $("composer").prepend(warning);
-  let state, seq = 0, saving = false, last = "", busy = false;
-  const key = () => `${view.session}:${view.state?.cwd}`;
-  const current = () => state?.session === view.session && state?.cwd === view.state?.cwd ? state : null;
-  function location(s) {
-    if (!s) return tr("Unavailable", "不可用");
-    if (s.tree && !("branch" in s)) return s.root;
-    const ref = s.branch || (s.detached ? `HEAD ${s.detached.slice(0, 12)}` : tr("Unavailable", "不可用"));
-    const bookmark = s.vcs === "hg" && (s.bookmark || tr("No active bookmark", "无活动书签"));
-    return [s.root, ref, bookmark].filter(Boolean).join(" · ");
-  }
+  let state, seq = 0, saving = false, last = "";
+  const current = () => state?.session === view.session ? state : null;
   const icon = (level) => {
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     svg.setAttribute("viewBox", "0 0 24 24");
@@ -43,12 +30,6 @@
     svg.append(path);
     return svg;
   };
-  function action(label, run) {
-    const b = el("button", "quiet", label);
-    b.type = "button";
-    b.addEventListener("click", guard(run));
-    return b;
-  }
   function mark(b, level) {
     const wrap = b.querySelector(".checkout-icon");
     if (!wrap) return;
@@ -67,111 +48,57 @@
     const s = current();
     mark(tree, s?.level);
     mark(chip, s?.level === "all" && s.level);
-    const detached = s?.level === "worktree" && !!s.actual?.detached;
-    warning.hidden = !s?.drift && !detached;
-    toggle.hidden = warning.hidden && (chip.hidden || !s?.actual);
+    toggle.hidden = !s || chip.hidden;
     if (!s) return;
     const { level } = s;
-    const on = level !== "none";
-    const name = tr(`This conversation: ${label(level)} · Click: ${step(level)}`,
-      `本对话：${label(level)} · 点击${step(level)}`);
-    const here = tr("Current: ", "当前：") + location(s.actual);
-    const target = on ? tr("Locked: ", "锁定目标：") + location(s.target) : "";
-    const reason = s.pending ? tr("Restored lock needs review", "恢复后请复核原锁")
-      : tr("Checkout changed or replaced", "工作位置已偏离或被替换");
+    const name = tr(`AI in this conversation: ${label(level)} · Click: ${step(level)}`,
+      `本对话 AI：${label(level)} · 点击${step(level)}`);
     toggle.replaceChildren(icon(level));
     toggle.dataset.level = level;
-    toggle.disabled = saving || (s.drift && level === "worktree");
+    toggle.disabled = saving;
     toggle.setAttribute("aria-label", name);
-    const scope = tr("Only applies here. Other conversations and shell commands can change this checkout.",
-      "仅限本对话界面，其他对话和命令仍可改变工作位置。");
-    toggle.title = [name, scope, s.drift && reason, target, here].filter(Boolean).join("\n");
-    if (detached && !s.drift) {
-      // The next step (full lock) cannot succeed here. Keep a manual way out without skipping a level.
-      warning.replaceChildren(tr("Detached HEAD supports only a worktree lock.", "游离 HEAD 只能锁定工作树。"),
-        action(tr("Unlock", "解锁"), e => change(e, "unlock", s)));
-    } else if (!warning.hidden) {
-      warning.replaceChildren(el("strong", "", reason), el("div", "", here));
-      if (target) warning.append(el("div", "", target));
-      if (!s.bound) warning.append(el("div", "", tr("Saved folder: ", "保存目录：") + s.saved));
-      warning.append(action(tr("Recheck", "重新检查"), () => { freehandPanels.scheduleRefresh(0); return refresh(); }));
-      if (on) warning.append(action(tr("Unlock", "解锁"), e => change(e, "unlock", s)));
-      if (s.drift && s.canDowngrade) warning.append(action(tr("Keep only worktree lock", "仅保留工作树锁"),
-        e => change(e, "set", s, "worktree")));
-      if (s.drift && s.bound && (s.actual?.branch || level === "worktree" && s.actual?.detached)) {
-        warning.append(action(tr("Lock current location", "锁定当前位置"), e => change(e, "relock", s)));
-      }
-    }
+    toggle.title = name + "\n" + tr("Only instructs the AI. You can still switch manually.",
+      "仅提示 AI 遵守锁定范围，你仍可手动切换。");
     for (const row of document.querySelectorAll("[data-pin-path]")) updateRow(row);
-    for (const b of document.querySelectorAll("[data-checkout-action]")) restrict(b);
   }
-  let review = "";
   async function refresh() {
-    const request = ++seq, place = key();
+    if (saving) return;
+    const request = ++seq, sid = view.session;
     if (!current()) { state = null; render(); }
-    if (!view.session || !view.state || saving) return;
+    if (!sid || !view.state) return;
     try {
-      const result = await api(`${route}?session=${encodeURIComponent(view.session)}`);
-      if (request !== seq || place !== key()) return;
+      const result = await api(`${route}?session=${encodeURIComponent(sid)}`);
+      if (request !== seq || sid !== view.session) return;
       state = result;
       render();
-      // Another read can supersede the event's request. Compare only after the winning response arrives.
-      if (review === place) {
-        review = "";
-        const s = result.actual, summary = freehandPanels.summary();
-        if (s && !s.error && (s.root !== summary?.root || s.branch !== summary.branch
-            || (s.bookmark || "") !== (summary.bookmark || ""))) {
-          // The lock check already read the actual branch; don't send it around the event loop again.
-          await freehandPanels.refresh({ review: false });
-        }
-      }
     } catch (err) {
-      if (request !== seq || place !== key()) return;
+      if (request !== seq || sid !== view.session) return;
       toggle.disabled = true;
       toggle.title = err.message;
     }
   }
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("freehand-checkout-lock") : null;
-  async function change(event, name, s, level) {
-    if (!event.isTrusted || saving || !s || s !== current()) return;
+  toggle.addEventListener("click", guard(async event => {
+    const s = current();
+    if (!event.isTrusted || saving || !s) return;
     ++seq;
-    toggle.disabled = saving = true;
+    saving = true;
+    state = { ...s, level: next(s.level) };
+    render();
     try {
-      state = await api(route, { session: s.session, action: name, level, version: s.version });
+      state = await api(route, { session: s.session, action: "set", level: state.level, version: s.version });
       channel?.postMessage(s.session);
-      dispatchEvent(new Event("freehand-checkout-invalidated"));
+    } catch (err) {
+      state = s;
+      saving = false;
+      if (s.session === view.session) await refresh();
+      throw err;
     } finally {
       saving = false;
       render();
-      await refresh();
+      if (s.session !== view.session) refresh();
     }
-  }
-  toggle.addEventListener("click", guard(e => {
-    const s = current();
-    if (s) return change(e, "set", s, next(s.level));
   }));
-  function reason(name, extra = {}) {
-    const s = current();
-    if (!s) return "";
-    if (name === "move") return s.target ? tr("This conversation is locked to its worktree.",
-      "本对话已锁定工作树，不能切换。") : "";
-    if (s.drift) return tr("Review the changed checkout first.", "请先复核已偏离的工作位置。");
-    const switching = ["switch", "branch", "branch-create", "bookmark-create", "bookmark-activate",
-      "bookmark-deactivate"].includes(name) || (name === "bookmark-rename" && extra.old === s.actual?.bookmark);
-    return switching && s.level === "all" ? tr("This conversation's branch is locked.", "本对话已锁定分支。") : "";
-  }
-  function restrict(b, action = b.dataset.checkoutAction) {
-    b.dataset.checkoutAction = action;
-    const message = reason(action);
-    b.disabled = !!message || !!b.checkoutBusy;
-    b.dataset.originalTitle ??= b.title;
-    b.title = message || b.dataset.originalTitle;
-  }
-  function blocked(name, extra) {
-    const message = reason(name, extra);
-    if (message) toast(message);
-    return !!message;
-  }
   function updateRow(row) {
     const s = current();
     const info = row.querySelector(".checkout-users");
@@ -192,16 +119,10 @@
       jump.classList.toggle("held", locked);
       tags.append(jump);
     }
-    if (row.move && !row.fixed) {
-      row.move.disabled = !!s?.target;
-      row.move.title = reason("move");
-    }
   }
-  function decorate(row, path, occupancy, move) {
+  function decorate(row, path, occupancy) {
     row.dataset.pinPath = path;
     row.occupancy = occupancy?.[path] || { users: [] };
-    row.move = move;
-    row.fixed = move?.disabled;
     row.querySelector(".what").append(el("div", "checkout-users"));
     updateRow(row);
   }
@@ -211,9 +132,9 @@
     const name = tr("Default lock for new conversations", "新对话默认锁定级别");
     box.setAttribute("aria-label", name);
     box.disabled = true;
-    body.append(card(name, tr("Only this conversation’s UI is affected. Other conversations and shell commands can "
-      + "change the checkout. Child conversations do not inherit locks.",
-      "仅限制本对话界面。其他对话和命令仍可改变工作位置；子对话不继承父锁。"), box));
+    body.append(card(name, tr("Instruct the AI not to switch, even if asked in chat. You can still switch manually. "
+      + "Child conversations do not inherit locks.",
+      "仅提示本对话 AI 不得切换，即使你在聊天中要求也不行。你仍可手动切换，子对话不继承。"), box));
     const result = await api(route);
     const implicit = result.task !== result.level;
     if (implicit) {
@@ -236,17 +157,14 @@
     }));
   }
   addEventListener("freehand-state", () => {
-    if (last !== key() || (busy && !view.state?.busy)) refresh();
-    last = key(); busy = !!view.state?.busy;
+    if (last !== view.session || (view.session && !current())) refresh();
+    last = view.session;
   });
   addEventListener("focus", refresh);
-  addEventListener("freehand-checkout-refreshed", () => {
-    review = key();
-    refresh();
-  });
+  addEventListener("freehand-checkout-refreshed", refresh);
   channel?.addEventListener("message", e => { if (e.data === view.session) refresh(); });
   const observer = new MutationObserver(render);
   observer.observe(document.documentElement, { attributeFilter: ["lang"] });
-  window.freehandCheckoutLock = { refresh, render, reason, restrict, blocked, settings, decorate };
+  window.freehandCheckoutLock = { refresh, render, settings, decorate };
   refresh();
 })();

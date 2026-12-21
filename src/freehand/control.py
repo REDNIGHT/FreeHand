@@ -20,12 +20,12 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from freehand import attachments, checkout_lock, conversation_tree, export, hooks, inputs, session, ui
+from freehand import attachments, conversation_tree, export, hooks, inputs, session, ui
 from freehand.commands import trim
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
 from freehand.extensions import reopen_checkout, rewind
-from freehand.extensions.context import interactive_context
+from freehand.extensions.context import checkout_note, interactive_context
 from freehand.runtime import imagefiles
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
@@ -506,7 +506,6 @@ class Controller:
         text = text or "(see the image)"
         if display:
             text = _CommandText(text, display)
-        checkout_lock.check(self.cwd, self.dir)
         with self.lock:
             self._check_open()
             if self.busy:
@@ -724,7 +723,9 @@ class Controller:
                 self.agent.save_meta()
 
         try:
-            status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
+            with checkout_note(self.agent, Path(self.agent.cfg.get("workdir") or self.cwd)):
+                status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False,
+                                                    on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
             self._said = ""
             pending = self.agent.take_pending()
@@ -878,7 +879,6 @@ class Controller:
             return state
 
     def _move_workdir(self, source: Path, target: Path, branch: str) -> None:
-        checkout_lock.can_leave(self.dir)
         metadata, config = self.dir / "session.json", self.dir / "config.json"
         info = json.loads(metadata.read_text(encoding="utf-8"))
         cfg = json.loads(config.read_text(encoding="utf-8"))
