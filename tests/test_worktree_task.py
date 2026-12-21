@@ -25,6 +25,7 @@ MESSAGE = '  请调整历史加载。\n\n验证后提交，不合并。  \n'
 def service(tmp_path, monkeypatch):
     monkeypatch.delenv('FREEHAND_SESSION', raising=False)
     client = Client(tmp_path / 'server')
+    client.hub.build = daemon.build_id()
     received = []
 
     def send(controller, text, images, mode, *, display=None):
@@ -205,6 +206,20 @@ def test_failed_preflight_does_not_create_checkout_or_claim(main, service, run, 
     assert not (isolated_home / 'worktree-tasks').exists()
 
 
+@pytest.mark.parametrize('reply', [{'build': 'different'}, {}, {'build': ''}])
+def test_mismatched_service_stops_before_creation(main, service, monkeypatch, isolated_home, capsys, reply):
+    # The state file alone may still advertise a matching build after a server change.
+    state = dict(daemon.read_state(), build=daemon.build_id())
+    monkeypatch.setattr(daemon, 'read_state', lambda: state)
+    monkeypatch.setattr(daemon, 'ping', lambda state: reply)
+    monkeypatch.setattr(sys, 'stdin', io.StringIO(MESSAGE))
+    assert cli.main(['worktree-task', 'start', NAME]) == 1
+    assert 'matching Freehand build' in capsys.readouterr().err
+    assert not service and not git(main, 'branch', '--list', NAME)
+    assert not (isolated_home / 'worktree-tasks').exists()
+    assert not (isolated_home / 'worktrees').exists()
+
+
 def test_unavailable_git_listing_stops_before_creating_branch(main, service, monkeypatch, capsys, isolated_home):
     def unsupported(root):
         raise workbench.WorkbenchError('unsupported option')
@@ -224,7 +239,7 @@ def test_unconfirmed_delivery_is_never_retried(main, service, run, monkeypatch, 
         raise error(b'')
 
     monkeypatch.setattr(daemon, '_call', disconnect)
-    monkeypatch.setattr(daemon, 'ping', lambda state: True)
+    monkeypatch.setattr(daemon, 'ping', lambda state: {'build': daemon.build_id()})
     run('start', NAME, success=False)
     record, = (isolated_home / 'worktree-tasks').glob('*.json')
     assert run('start', NAME, success=False)['phase'] == 'delivery_unconfirmed'
