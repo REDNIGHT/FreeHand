@@ -575,6 +575,8 @@ class Workbench:
             if tab:
                 require(data.get("cwd") == str(cwd), "The working folder changed.", 409)
             if root := vcs.hg_root(cwd):
+                if not tab and shutil.which("hg") is None:
+                    return {"repo": False}
                 from freehand import hgflow, hgshares
                 if tab == "Branches":
                     return {"repo": True, "vcs": "hg", "root": str(root), "cwd": str(cwd), **hgflow.branch_view(root)}
