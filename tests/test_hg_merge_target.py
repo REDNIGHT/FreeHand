@@ -1,0 +1,122 @@
+"""Mercurial composer merges use actual working parents, including private same-name bookmarks."""
+import pytest
+
+from freehand import hgflow
+from freehand.vcs import hg
+from test_hgshares import share
+from test_mercurial import client as hg_client, repo as hg_repo
+from test_workbench import create, get, post
+
+client = hg_client
+repo = hg_repo
+
+
+def info(client, c):
+    status, data = get(client, 'checkout-picker', c.dir.name, cwd=c.cwd, picker='targets')
+    assert status == 200, data
+    return data
+
+
+def submit(client, c, state, choice=None):
+    return post(client, 'merge-target', c.dir.name, action='select' if choice else 'merge', confirm=True,
+                branch=state['branch'], bookmark=state['bookmark'], expected_cwd=str(c.cwd),
+                sourceId=state['sourceId'], targetId=state.get('targetId'), target=state['target'],
+                destination=choice or state.get('destination'))
+
+
+def edit(root, text):
+    (root / 'code').write_text(text)
+    hg(root, 'commit', '-m', text)
+
+
+@pytest.fixture
+def task(client, repo, monkeypatch):
+    hg(repo, 'bookmark', 'stable')
+    c = share(client, branch='topic')
+    sent = []
+
+    def send(text, *, mode):
+        sent.append((text, mode))
+        return 'started'
+
+    monkeypatch.setattr(c, 'send', send)
+    return c, sent
+
+
+def test_same_branch_private_bookmarks_and_stale_request(client, repo, task):
+    c, sent = task
+    assert info(client, c)['merged']
+    edit(c.cwd, 'topic changes')
+    source = hgflow.current(c.cwd)
+    before = info(client, c)
+    assert not before['merged'] and before['destination']['bookmark'] == 'stable'
+    assert submit(client, c, before) == (200, {'merged': True})
+    assert hgflow.current(c.cwd) == source and hgflow.current(repo)['bookmark'] == 'stable'
+    assert hgflow.current(repo)['node'] == source['node'] and info(client, c)['merged']
+    assert submit(client, c, before)[0] == 409 and not sent
+    edit(c.cwd, 'another change')
+    assert not info(client, c)['merged']
+
+
+def test_named_branch_preserves_both_checkouts(client, repo, task):
+    c, sent = task
+    hg(c.cwd, 'branch', 'feature')
+    edit(c.cwd, 'feature changes')
+    source = hgflow.current(c.cwd)
+    assert submit(client, c, info(client, c)) == (200, {'merged': True})
+    main = hgflow.current(repo)
+    assert main['branch'] == 'default' and main['bookmark'] == 'stable' and not main['merging']
+    assert hgflow.current(c.cwd) == source and info(client, c)['merged'] and not sent
+    assert (repo / 'code').read_text() == 'feature changes'
+
+
+def test_same_names_bound_to_share_and_invalidated_on_switch(client, repo, task):
+    c, sent = task
+    other = share(client, branch='stable')
+    edit(c.cwd, 'topic changes')
+    before = info(client, c)
+    assert len(before['targets']) == 2
+    choice = next(t for t in before['targets'] if t['path'] == str(other.cwd))
+    assert submit(client, c, before, choice)[0] == 200
+    assert submit(client, c, before)[0] == 409
+    state = info(client, c)
+    assert state['destination'] == choice
+    assert submit(client, c, state) == (200, {'merged': True})
+    assert (other.cwd / 'code').read_text() == 'topic changes' and (repo / 'code').read_text() == 'initial\n'
+    hg(other.cwd, 'bookmark', 'moved')
+    assert not info(client, c)['target'] and not sent
+
+
+def test_conflict_aborts_and_hands_off_once(client, repo, task):
+    c, sent = task
+    edit(c.cwd, 'feature')
+    edit(repo, 'main')
+    source, main = hgflow.current(c.cwd), hgflow.current(repo)
+    code, result = submit(client, c, info(client, c))
+    assert code == 200 and not result['merged'] and result['handoff'] == 'started', result
+    assert len(sent) == 1 and sent[0][1] == 'queue' and '冲突' in sent[0][0]
+    assert hgflow.current(c.cwd) == source and hgflow.current(repo) == main
+    assert (repo / 'code').read_text() == 'main'
+
+
+def test_legacy_merge_back_keeps_branch_and_waits_for_review(client, repo):
+    sid = create(client)
+    c = share(client, mode='branch', branch='feature')
+    edit(c.cwd, 'feature changes')
+    code, data = post(client, 'git', sid, action='merge-back', path=str(c.cwd),
+                      commit=hgflow.current(c.cwd)['node'], confirm=True)
+    assert code == 200 and data['result'] == 'pending', data
+    assert hgflow.current(repo)['merging'] and hgflow.current(repo)['branch'] == 'default'
+
+
+def test_refuse_unrelated_target_and_protect_uncommitted_work(client, repo, task, tmp_path):
+    c, sent = task
+    edit(c.cwd, 'topic changes')
+    state = info(client, c)
+    foreign = dict(state['destination'], path=str(tmp_path))
+    assert submit(client, c, state, foreign)[0] == 409 and not sent
+    (repo / 'code').write_text('uncommitted')
+    code, result = submit(client, c, state)
+    assert code == 200 and not result['merged'] and len(sent) == 1
+    assert '未提交' in sent[0][0] and (repo / 'code').read_text() == 'uncommitted'
+    assert not hgflow.current(repo)['merging']

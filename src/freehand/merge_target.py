@@ -5,7 +5,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from freehand import session
+from freehand import session, vcs
 from freehand.control_events import ControlError
 from freehand.workbench import (WorkbenchError, git, git_root, read_git, read_json, registered_worktrees,
                                 require, same_repository)
@@ -14,7 +14,10 @@ FILE = 'merge-target.json'
 STALE = 'Merge branches changed. Reopen the menu. 分支已变化，请重新打开菜单。'
 
 
-def choices(c, cwd: Path) -> dict:
+def choices(c, cwd: Path, *, menu: bool = True) -> dict:
+    if root := vcs.hg_root(cwd):
+        from freehand import hg_merge_target
+        return hg_merge_target.choices(c, cwd, root, menu=menu)
     root = git_root(cwd)
     refs = read_git(root, 'for-each-ref', '--sort=-committerdate', '--format=%(HEAD)%(objectname)%09%(refname:strip=2)',
                     'refs/heads', names=[])
@@ -74,7 +77,7 @@ def _merge(bench, root: Path, dest: Path, state: dict) -> None:
         raise
 
 
-def _handoff(c, state: dict, dest: Path | None, reason: str) -> dict:
+def handoff(c, state: dict, dest: Path | None, reason: str) -> dict:
     details = json.dumps({'source': state['branch'], 'target': state['target'], 'sourceFolder': state['root'],
                           'targetFolder': str(dest) if dest else None}, ensure_ascii=False)
     text = (f'合并失败，请接手处理并验证合并结果。原因：{reason}\n分支和目录信息：{details}\n'
@@ -88,6 +91,9 @@ def _handoff(c, state: dict, dest: Path | None, reason: str) -> dict:
 
 def operate(bench, c, cwd: Path, data: dict) -> dict:
     require(data.get('expected_cwd') == str(cwd), STALE, 409)
+    if root := vcs.hg_root(cwd):
+        from freehand import hg_merge_target
+        return hg_merge_target.operate(bench, c, root, data)
     state = choices(c, cwd)
     source, target = state['branch'], data.get('target')
     require(source and source == data.get('branch') and target in state['branches'] and target != source, STALE, 409)
@@ -129,5 +135,5 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
             except (OSError, WorkbenchError):
                 result['retained'] = str(temporary)
     if not result['merged']:
-        result.update(_handoff(c, state, dest, result['reason']))
+        result.update(handoff(c, state, dest, result['reason']))
     return result

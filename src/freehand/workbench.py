@@ -559,7 +559,7 @@ class Workbench:
             require(not controller or data.get("cwd") == str(cwd), "The working folder changed.", 409)
             if controller and data.get('picker') == 'targets':
                 from freehand import merge_target
-                return merge_target.choices(controller, cwd)
+                return merge_target.choices(controller, cwd, menu=data.get('summary') != '1')
             return checkout_picker.choices(cwd, data.get("picker"), session=bool(controller), project=bool(project))
         if action in ("git-summary", "scripts"):
             controller, cwd, project = self.place(data)

@@ -1,0 +1,41 @@
+"""Exercise a real Hg Share and both target identities in the composer."""
+from browser_ui import click, review_screenshots
+from freehand import hgflow
+from test_hgshares import share
+import test_hg_merge_target as targets
+from test_web_e2e import chrome_page as chrome
+from test_web_workbench import start
+
+client = targets.client
+repo = targets.repo
+task = targets.task
+chrome_page = chrome
+
+
+def test_hg_target_menu(client, repo, task, chrome_page):
+    page = chrome_page
+    c, sent = task
+    other = share(client, branch='release')
+    targets.edit(c.cwd, 'changes')
+    start(page, client, c.dir.name)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("!!document.querySelector('.merge-target[data-status=pending] .ref-bookmark')", 40)
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.targets-menu .merge-now:enabled')", 35)
+    assert page.eval("document.querySelectorAll('.hg-target').length") == 2
+    assert page.eval("document.querySelector('.targets-menu input').placeholder") == '搜索分支或书签'
+    review_screenshots(page, 'hg-target')
+    page.call('Input.insertText', {'text': 'release'})
+    assert page.eval("document.querySelectorAll('.hg-target').length") == 1
+    click(page, '.targets-menu .branch-list button')
+    page.wait_for("document.querySelector('.merge-target .ref-bookmark')?.textContent === 'release'", 35)
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.merge-now:enabled')", 35)
+    click(page, '.merge-now')
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')", 40)
+    assert page.eval("document.querySelector('.chip.branch .ref-bookmark').textContent") == 'topic'
+    assert (other.cwd / 'code').read_text() == 'changes' and hgflow.current(other.cwd)['bookmark'] == 'release'
+    assert (repo / 'code').read_text() == 'initial\n' and not sent
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.merge-now:disabled')", 35)
+    review_screenshots(page, 'hg-merged')
