@@ -119,3 +119,29 @@ def test_main_to_current_independent_of_merge_and_sync_back(client, checkout, ch
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-from-main:disabled')")
     assert page.eval("document.querySelector('.merge-now').disabled")
+
+
+def test_no_mainline_persists_without_resetting_sync(client, checkout, chrome_page):
+    c, sent = checkout
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    page.eval("freehandLanguage('zh')")
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.merge-sync input:checked')")
+    click(page, '.merge-sync')
+    page.wait_for("!!document.querySelector('.merge-sync input:enabled:not(:checked)')")
+    click(page, '.targets-menu .branch-list button:first-child.no-mainline')
+    page.wait_for("document.querySelector('.merge-target').textContent === '无主线'")
+    assert targets.status(client, c)['target'] == ''
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.no-mainline .i')")
+    assert not page.eval("document.querySelector('.merge-actions, .merge-sync, .merge-target[data-status=merged]')")
+    assert page.eval("document.querySelector('.no-mainline').textContent") == '无主线'
+    review_screenshots(page, 'no-mainline')
+    click(page, '.targets-menu button[title=release]')
+    page.wait_for("document.querySelector('.merge-target').textContent === 'release'")
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.merge-sync input:not(:checked)')")
+    assert page.eval("document.querySelector('.merge-now').textContent") == 'feature/login → release'
+    assert not sent

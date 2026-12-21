@@ -69,7 +69,7 @@ def test_optional_bookmarks_and_mainline(client, repo, chrome_page, model):
     assert len(model.requests) == 1
     page.eval(f'openFolder({json.dumps(str(repo))})')
     page.wait_for("document.querySelector('.draft-targets [aria-pressed=true]')?.title === 'trunk'", timeout=30)
-    click(page, '.draft-targets [title=None]')
+    click(page, '.draft-targets [title="No mainline"]')
     assert page.eval('freehandNewSession(true)')['worktree']['target'] == ''
 
 
