@@ -88,9 +88,12 @@ def test_compact_row_grows_scrolls_and_submits_from_outside_the_border(client, c
       tools.querySelectorAll('.checkout-label, .name, .source').forEach(n => n.append('很长的名称'.repeat(20)));
       const [tree, branch, lock, target, model] = [...tools.querySelectorAll('button')]
         .map(n => n.getBoundingClientRect());
+      const gap = tools.clientWidth <= 420 ? 6 : 12;
+      const glyph = $('checkout-lock').querySelector('svg').getBoundingClientRect();
       return tree.left === $('composer').getBoundingClientRect().left
-        && tree.right < branch.left && branch.right === lock.left
-        && lock.right < target.left && target.right < model.left && lock.top === target.top
+        && branch.left - tree.right === gap && branch.right === lock.left
+        && target.left - lock.right === gap && target.right < model.left && lock.top === target.top
+        && glyph.left - lock.left < lock.right - glyph.right
         && lock.top === model.top && model.bottom <= innerHeight
         && model.right === $('composer').getBoundingClientRect().right
         && [...tools.querySelectorAll('button, .effort')].every(n => n.clientWidth && n.scrollWidth <= n.clientWidth)

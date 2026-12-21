@@ -1,7 +1,7 @@
 /* Join the two hit areas without nesting buttons or changing how long branch names shrink. */
 #checkout-bar .branch:has(+ #checkout-lock:not([hidden])) { border-radius: 7px 0 0 7px; }
-#checkout-bar #checkout-lock { flex: none; margin-inline-start: -4px;
-  width: 30px; height: 30px; padding: 6px; border-radius: 0 7px 7px 0; color: var(--muted); }
+#checkout-bar #checkout-lock { flex: none; margin-inline-start: calc(-1 * var(--menu-gap));
+  width: 30px; height: 30px; padding: 6px 10px 6px 2px; border-radius: 0 7px 7px 0; color: var(--muted); }
 #checkout-bar .branch:has(+ #checkout-lock[aria-pressed=true]:not([hidden])),
 #checkout-bar #checkout-lock[aria-pressed=true] { color: var(--accent);
   background: color-mix(in srgb, var(--accent) 9%, transparent); }
