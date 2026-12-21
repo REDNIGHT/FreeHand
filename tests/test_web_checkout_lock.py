@@ -52,7 +52,7 @@ def test_checkout_keyboard_immediate_save_settings_and_occupancy(client, chrome_
     assert not page.eval(f"{BRANCH}.title.includes('Branch locked')")
     shapes = [page.eval(SHAPE)]
     page.set_viewport(500, 700)
-    tree_width = page.eval("$('checkout-bar').offsetWidth")
+    compact_width = page.eval("$('checkout-bar').offsetWidth")
     model_width = page.eval("$('model').offsetWidth")
     for width in (320, 390, 1120):
         page.set_viewport(width, 700)
@@ -66,8 +66,9 @@ def test_checkout_keyboard_immediate_save_settings_and_occupancy(client, chrome_
               && lock.width === 30 && lock.right < model.left && model.top === lock.top
               && model.right === r('#composer').right && model.right <= innerWidth && model.bottom <= innerHeight;
         })()""")
-    assert page.eval("$('checkout-bar').offsetWidth") == tree_width
-    assert page.eval("$('model').offsetWidth") > model_width
+    tree_width = page.eval("$('checkout-bar').offsetWidth")
+    assert tree_width > compact_width
+    assert page.eval("$('model').offsetWidth") >= model_width
     page.eval("""(() => {
       const fetch = window.fetch;
       const gate = new Promise(resolve => { window.saveLock = resolve; });
@@ -81,9 +82,11 @@ def test_checkout_keyboard_immediate_save_settings_and_occupancy(client, chrome_
       };
     })()""")
     page.eval("$('attach').focus()")
-    for target in ('#input', '#send', '.chip.worktree', '.chip.branch', BUTTON, '#model'):
+    for target in ('#input', '#send', '.chip.worktree', '.chip.branch', BUTTON, '.merge-target', '#model'):
         key(page, 'Tab')
         assert page.eval(f"document.activeElement.matches('{target}')")
+    key(page, 'Tab', modifiers=8)
+    assert page.eval("document.activeElement.matches('.merge-target')")
     key(page, 'Tab', modifiers=8)
     assert page.eval("document.activeElement === $('checkout-lock')")
     key(page, 'Enter')

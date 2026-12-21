@@ -557,6 +557,9 @@ class Workbench:
             from freehand import checkout_picker
             controller, cwd, project = self.place(data)
             require(not controller or data.get("cwd") == str(cwd), "The working folder changed.", 409)
+            if controller and data.get('picker') == 'targets':
+                from freehand import merge_target
+                return merge_target.choices(controller, cwd)
             return checkout_picker.choices(cwd, data.get("picker"), session=bool(controller), project=bool(project))
         if action in ("git-summary", "scripts"):
             controller, cwd, project = self.place(data)
@@ -829,6 +832,9 @@ class Workbench:
             require(project, "Project scripts belong to a project; this conversation has none.", 409)
             return {"items": save_scripts(project, data.get("items"))}
         c, cwd = self.context(data)
+        if action == 'merge-target':
+            from freehand import merge_target
+            return merge_target.operate(self, c, cwd, data)
         if action == "hg-discover":
             from freehand import checkout_lock, hgshares
             root = vcs.hg_root(cwd)
