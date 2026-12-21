@@ -99,12 +99,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     action.disabled = !s.target || s.merged;
     action.addEventListener('click', () => { closeMenus(); act('merge', s.target, s.destination)(); });
     const footer = el('div', 'merge-footer');
-    const row = el('div', 'sub');
-    const route = dest ? `${labelOf(s)} → ${labelOf(dest)}` : `${s.branch} → ${s.target}`;
-    const label = s.target ? route : tr('Choose a main branch', '请选择主分支');
-    row.append(el('span', 'raw', label));
-    if (s.target) row.append(el('b', s.merged ? 'merged' : 'pending', status(s)));
-    footer.append(row);
+    if (!s.target) footer.append(el('div', 'sub', tr('Choose a main branch', '请选择主分支')));
     if (s.targets && !s.targets.length) footer.append(el('div', 'sub',
       tr('Check out the target in another registered Share first.', '请先在主目录或其他已登记的 Share 中检出目标。')));
     if (dest) footer.append(el('div', 'sub raw', dest.path));

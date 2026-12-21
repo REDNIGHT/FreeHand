@@ -35,6 +35,7 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
         const bottom = document.querySelector('.merge-from-main').getBoundingClientRect();
         return top.bottom < bottom.top && top.left === bottom.left && top.right === bottom.right;
     })()""")
+    assert page.eval("[...document.querySelectorAll('.merge-footer .sub')].every(n => !n.textContent.includes('→'))")
     review_screenshots(page, 'merge-target')
     page.call('Input.insertText', {'text': 'RELE'})
     assert page.eval("document.querySelector('.targets-menu .branch-list').textContent") == 'release'
@@ -64,6 +65,7 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     page.wait_for("!!document.querySelector('.merge-sync input:enabled:checked')")
     assert page.eval("document.querySelector('.merge-now').textContent") == 'feature/login ↔ release'
     assert page.eval("document.querySelector('.merge-from-main').textContent") == 'release → feature/login'
+    assert page.eval("[...document.querySelectorAll('.merge-footer .sub')].every(n => !n.textContent.includes('→'))")
     review_screenshots(page, 'merge-success')
     click(page, '.targets-menu button[title=main]')
     page.wait_for("document.querySelector('.merge-target').textContent === 'main'")
