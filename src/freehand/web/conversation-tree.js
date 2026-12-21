@@ -3,6 +3,7 @@ function initConversationTree() {
   const root = $("sessions"), groups = $("tree-groups"), composer = $("composer");
   const views = root.querySelector(".session-views");
   const folded = new Set(recall("freehand.treeFolded", []));
+  const merged = recall("freehand.treeMerged", {});
   const scroll = [0, 0];
   let nodes = new Map(), lastOpened = null, drag = null, hover, timer, animation, velocity = 0;
   const save = () => keep("freehand.treeFolded", [...folded]);
@@ -52,6 +53,23 @@ function initConversationTree() {
     const unread = !busy && (markedUnread(s.id) || unreadRow(s));
     return {pencil: Number(hasDraft(s.id)), checkCircle: Number(unread && s.status !== "failed"),
       failed: Number(unread && s.status === "failed"), running: Number(busy)};
+  }
+  // A child being merged says nothing about its parent. Do not aggregate it with task states.
+  function showMerged(row, id) {
+    if (!merged[id]) { row.querySelector(".tree-status.merged")?.remove(); return; }
+    const mark = el("span", "tree-status merged");
+    mark.title = "Merged into main";
+    mark.setAttribute("aria-label", mark.title);
+    mark.setAttribute("role", "img");
+    mark.append(icon("gitmerge"), icon("check"));
+    row.querySelector(".tree-new, .x").before(mark);
+  }
+  function mergeChanged(id, value) {
+    if (Boolean(merged[id]) === value) return;
+    if (value) merged[id] = true; else delete merged[id];
+    keep("freehand.treeMerged", merged);
+    const node = view.tree && nodes.get(id);
+    if (node) showMerged(node.row, id);
   }
   function showStatus(node) {
     const {row, own, total, id, count} = node, closed = count && folded.has(id);
@@ -159,6 +177,7 @@ function initConversationTree() {
     if (!project.missing) {
       row.querySelector(".x").before(button("plus", "New child conversation", "tree-new", () => newChild(node)));
     }
+    if (merged[id]) showMerged(row, id);
     dragSource(row, node);
     dropTarget(row, node);
     return row;
@@ -443,5 +462,6 @@ function initConversationTree() {
     const sure = await confirmDialog("Delete this session?", `“${title || id}”`, "Delete", {danger: true, extra});
     return sure ? {confirmation} : null;
   }
-  return {render, switchTo, placeViewSwitch, menu, attach, chip, chips, split, draftChanged, confirmDelete};
+  return {render, switchTo, placeViewSwitch, menu, attach, chip, chips, split, draftChanged, mergeChanged,
+    confirmDelete};
 }

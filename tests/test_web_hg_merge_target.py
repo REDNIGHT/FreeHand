@@ -15,6 +15,7 @@ chrome_page = chrome
 def test_hg_target_menu(client, repo, task, chrome_page):
     page = chrome_page
     c, sent = task
+    (c.dir / 'messages.json').write_text('[{"time": 1}]')
     other = share(client, branch='release')
     targets.edit(c.cwd, 'changes')
     start(page, client, c.dir.name)
@@ -45,6 +46,8 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-now:disabled')", 35)
     review_screenshots(page, 'hg-merged')
+    page.eval("$('tree-view').click()")
+    page.wait_for("document.querySelector('.tree-row.current .merged')?.title === '已合并回主线'", 35)
 
 
 def test_hg_main_to_current(client, repo, task, chrome_page):

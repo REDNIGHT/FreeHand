@@ -64,6 +64,7 @@
 | F011 | `extensions/context.py`、`control.py`、`session.py` | 界面管理绑定与快照；命令不移动会话 |
 | F011 Git | `git_executable.py`、`vcs.py`、`workbench.py` | 仅进程缓存；检测 macOS 系统 Git 和备选 Git 的工作树能力 |
 | F011 重开 | `extensions/reopen_checkout.py`、`web/reopen-checkout.js` | 只读复核绑定；同目录变化见 F019，核对锁与旧快照隔离 |
+| F012 合并 | `web/merge-target.js`、`web/conversation-tree.js`、`web/state.js` | 按会话缓存 F028 底栏已合并标记 |
 | F012 切换 | `web/session-open.js`、`web/app.js`（`fix/session-open`） | 按下时延后重绘，合并重复请求，失败保留原对话连接 |
 | F012 | `conversation_tree.py`、`extensions/context.py`、`web/conversation-tree.js` | `conversation-tree.json`；项目边界与顺序 |
 | F013 | `scheduler/`、`extensions/scheduled_turn.py`、`server.py`、`web/scheduler.js` | `scheduler.sqlite`；预算、暂停与策略恢复 |

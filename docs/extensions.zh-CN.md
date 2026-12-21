@@ -103,6 +103,8 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
   `checkout-picker` 的 `current` 查询不请求摘要或引用列表。显示不一致时在原图标位置提示，切换会话或重绘后丢弃迟到结果。
 - `checkout_activity.py` 和 `web/checkout-activity.js` 在工作树列表显示占用会话、跳转链接和活动时间。
   不参与操作授权；保留 F011、F017 的信任、忙碌与清理检查。
+- F028 `web/merge-target.js` 只将底栏已确认的合并结果交给 F012；`web/conversation-tree.js` 按会话缓存
+  `freehand.treeMerged`，仅标记该会话，不汇总给父级。重绘不查询版本库；未合并或无主线时清除标记。
 
 ## F030 新对话工作位置
 

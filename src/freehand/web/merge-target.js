@@ -20,6 +20,11 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     anchor.dataset.status = s.target ? (s.merged ? 'merged' : 'pending') : '';
     if (s.merged) anchor.querySelector('.checkout-icon').append(icon('check'));
   }
+  // Only confirmed results can replace the last known badge, never loading or error placeholders.
+  function received(s) {
+    draw(s);
+    if (view.session && s && !s.error) view.treeUI.mergeChanged(view.session, Boolean(s.target && s.merged));
+  }
   function render(s) {
     if (!view.session || !s?.repo || !s.branch) {
       ++seq;
@@ -30,10 +35,13 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
   }
   async function update(s) {
     const id = ++seq, here = placeKey();
-    if (!view.session || !s?.repo || !s.branch) return render(null);
+    if (!view.session || !s?.repo || !s.branch) {
+      if (view.session && s && !s.error) view.treeUI.mergeChanged(view.session, false);
+      return render(null);
+    }
     try {
       const data = await get('checkout-picker', { picker: 'targets', cwd: view.state.cwd, summary: '1' });
-      if (id === seq && here === placeKey()) draw(data);
+      if (id === seq && here === placeKey()) received(data);
     } catch {
       if (id === seq && here === placeKey()) draw({ branch: s.branch, bookmark: s.bookmark });
     }
@@ -42,7 +50,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     const here = placeKey(), s = await forMenu(anchor, 'targets');
     if (!s?.branch || here !== placeKey()) return;
     ++seq;
-    draw(s);
+    received(s);
     const act = (action, target, destination) => guard(async () => {
       if (here !== placeKey() || anchor.disabled) return;
       anchor.disabled = true;
@@ -51,7 +59,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
           syncBack: action === 'merge' && sync.checked, bookmark: s.bookmark, destination,
           confirm: action !== 'select', sourceId: s.sourceId, targetId: s.targetId });
         if (here !== placeKey()) return;
-        if (action === 'select') { ++seq; draw(result); return; }
+        if (action === 'select') { ++seq; received(result); return; }
         if (result.synced === false) {
           const message = tr('Merged, but sync back failed. ', '目标已合并，同步回当前分支失败。');
           toast(message + (result.handoff ? tr('Sent to AI.', '已交给 AI 处理') : result.deliveryError));

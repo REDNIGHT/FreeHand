@@ -3,6 +3,7 @@ from browser_ui import click, review_screenshots
 import test_web_e2e as e2e
 import test_workbench as wb
 import test_merge_target as targets
+from test_conversation_tree import saved
 from test_merge_target import commit
 from test_web_workbench import start
 
@@ -145,3 +146,48 @@ def test_no_mainline_persists_without_resetting_sync(client, checkout, chrome_pa
     page.wait_for("!!document.querySelector('.merge-sync input:not(:checked)')")
     assert page.eval("document.querySelector('.merge-now').textContent") == 'feature/login → release'
     assert not sent
+
+
+def test_tree_reuses_last_confirmed_merge_per_conversation(client, checkout, chrome_page):
+    c, _ = checkout
+    (c.dir / 'messages.json').write_text('[{"time": 2}]')
+    other = saved(client.hub.cwd, 'Other conversation', 1)
+    # The target includes the source but their tips are not equal.
+    wb.git(client.hub.cwd, 'commit', '--allow-empty', '-m', 'later main change')
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    queries = "performance.getEntriesByType('resource').filter(e => e.name.includes('picker=targets')).length"
+    before = page.eval(queries)
+    assert before > 0
+    page.eval("$('tree-view').click()")
+    mark = f'.tree-row[data-sid="{c.dir.name}"] .tree-status.merged'
+    page.wait_for(f"!!document.querySelector('{mark}')")
+    assert page.eval("document.querySelectorAll('.tree-status.merged').length") == 1
+    assert page.eval(f"document.querySelector('{mark}').innerHTML === "
+                     "document.querySelector('.merge-target .checkout-icon').innerHTML")
+    page.eval('loadOverview()')
+    assert page.eval(queries) == before
+    page.eval(f"openSession('{other.name}')")
+    page.wait_for(f"view.session === '{other.name}' && !!document.querySelector('.tree-row.current')")
+    page.wait_for('freehandStorage.flush()')
+    page.call('Page.reload')
+    page.wait_for("typeof view !== 'undefined' && "
+                  f"view.session === '{other.name}' && !!document.querySelector('{mark}')")
+    page.wait_for("!!document.querySelector('.merge-target[data-status=\"\"]:not([hidden])')")
+    page.wait_for(queries + ' >= 1')
+    assert not page.eval("!!document.querySelector('.tree-row.current .merged')")
+    assert page.eval(queries) == 1
+    commit(c.cwd, 'new change')
+    page.eval(f"openSession('{c.dir.name}')")
+    page.wait_for("!!document.querySelector('.merge-target[data-status=pending]')")
+    assert not page.eval(f"!!document.querySelector('{mark}')")
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.merge-now:enabled')")
+    click(page, '.merge-now')
+    page.wait_for(f"!!document.querySelector('{mark}')")
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.targets-menu .no-mainline')")
+    click(page, '.targets-menu .no-mainline')
+    page.wait_for(f"!document.querySelector('{mark}')")
+    assert not page.exceptions
