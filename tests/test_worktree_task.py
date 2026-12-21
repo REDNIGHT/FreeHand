@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from freehand import cli, control, daemon, git_worktrees, hgflow, hgshares, session, workbench
+from freehand import checkout_lock, cli, control, daemon, git_worktrees, hgflow, hgshares, session, workbench
 from freehand.commands import worktree_task as handoff
 from freehand.vcs import hg
 from test_gitflow import repo as init_git
@@ -27,7 +27,8 @@ def service(tmp_path, monkeypatch):
     client = Client(tmp_path / 'server')
     received = []
 
-    def send(controller, text, images, mode):
+    def send(controller, text, images, mode, *, display=None):
+        assert display is None
         received.append((controller.dir, text))
         return 'started'
 
@@ -70,6 +71,7 @@ def test_named_git_child_and_one_verbatim_delivery(main, service, run, monkeypat
     job = run('start', NAME)
     assert job['phase'] == 'started' and job['parent'] == parent.name
     tree = Path(job['tree'])
+    assert checkout_lock.state(session.sessions_dir() / job['sid'])['locked'] is True
     assert tree.name == git(tree, 'branch', '--show-current').strip() == job['title'] == NAME
     assert git(tree, 'rev-parse', 'HEAD').strip() == job['base'] == git(main, 'rev-parse', 'HEAD').strip()
     git_worktrees.verified(main, tree)
@@ -85,6 +87,67 @@ def test_named_git_child_and_one_verbatim_delivery(main, service, run, monkeypat
     assert '请调整历史' not in str(receipt) and 'merge' not in receipt
 
 
+@pytest.mark.parametrize('from_parent', [False, True])
+def test_git_parent_current_checkout_overrides_main_and_old_branch_hint(main, service, run, monkeypatch, from_parent):
+    tree = main.parent / 'parent tree'
+    git(main, 'worktree', 'add', '-b', 'original', str(tree))
+    parent = session.create(tree, interactive=True, worktree={'project': main, 'branch': 'original'})
+    monkeypatch.setenv('FREEHAND_SESSION', str(parent))
+    git(tree, 'switch', '-c', 'current')
+    (tree / 'a.txt').write_text('from parent')
+    git(tree, 'commit', '-am', 'parent changes')
+    tip = git(tree, 'rev-parse', 'HEAD').strip()
+    (tree / 'a.txt').write_text('parent draft')
+    git(main, 'commit', '--allow-empty', '-m', 'main moved')
+    other = git(main, 'rev-parse', 'HEAD').strip()
+    if from_parent:
+        monkeypatch.chdir(tree)
+    job = run('start', NAME)
+    child = Path(job['tree'])
+    assert job['main'] == str(main) and job['parent'] == parent.name and job['base'] == tip != other
+    assert git(child, 'rev-parse', 'HEAD').strip() == tip and (child / 'a.txt').read_text() == 'from parent'
+    assert git(child, 'branch', '--show-current').strip() == NAME
+    assert run('start', 'override', '--base', 'main')['base'] == other
+    assert (tree / 'a.txt').read_text() == 'parent draft' and git(tree, 'branch', '--show-current').strip() == 'current'
+    assert len(service) == 2 and session.info(service[0][0])['project'] == str(main)
+
+
+def test_unavailable_parent_checkout_does_not_fall_back(main, service, run, monkeypatch, isolated_home):
+    tree = main.parent / 'parent'
+    git(main, 'worktree', 'add', '-b', 'original', str(tree))
+    parent = session.create(tree, interactive=True, worktree_task=True,
+                            worktree={'project': main, 'branch': 'original'})
+    monkeypatch.setenv('FREEHAND_SESSION', str(parent))
+    tree.rename(main.parent / 'moved')
+    run('start', NAME, success=False)
+    assert not service and not (isolated_home / 'worktree-tasks').exists()
+
+
+def test_hg_parent_share_uses_checked_out_commit_not_branch_tip(repo, service, run, monkeypatch):
+    session.set_trust(repo, True)
+    hg(repo, 'bookmark', 'main-start')
+    parent = hgshares.bind(repo, dict(vcs='hg', mode='folder'))
+    tree = Path(session.info(parent)['cwd'])
+    monkeypatch.setenv('FREEHAND_SESSION', str(parent))
+    hg(tree, 'branch', 'parent-work')
+    (tree / 'code').write_text('parent version')
+    hg(tree, 'commit', '-m', 'parent work')
+    tip = hgflow.current(tree)['node']
+    (tree / 'code').write_text('later tip')
+    hg(tree, 'commit', '-m', 'later tip')
+    hg(tree, 'update', '-r', tip)
+    monkeypatch.chdir(tree)
+    job = run('start', NAME)
+    child = Path(job['tree'])
+    assert job['main'] == str(repo) and job['parent'] == parent.name and job['base'] == tip
+    assert hgflow.current(child)['branch'] == 'parent-work' and not hgflow.current(child)['bookmark']
+    assert (child / 'code').read_text() == 'parent version'
+    monkeypatch.chdir(repo)
+    assert run('start', 'from-main')['base'] == tip
+    assert run('start', 'override', '--base', 'main-start')['base'] == hgflow.current(repo)['node'] != tip
+    assert len(service) == 3
+
+
 def test_explicit_revision_title_and_collision_do_not_reuse_empty_directory(main, service, run, isolated_home):
     existing = isolated_home / 'worktrees' / 'project-with-spaces' / 'feature-history'
     existing.mkdir(parents=True)
@@ -92,16 +155,17 @@ def test_explicit_revision_title_and_collision_do_not_reuse_empty_directory(main
     git(main, 'commit', '--allow-empty', '-m', 'next')
     job = run('start', 'feature/history', '--base', 'HEAD~1', '--title', '历史加载')
     tree = Path(job['tree'])
+    assert checkout_lock.state(session.sessions_dir() / job['sid'])['locked'] is True
     assert job['parent'] is None and session.info(service[0][0])['title'] == '历史加载'
     assert tree.name.startswith('feature-history-') and not list(existing.iterdir())
     assert git(tree, 'rev-parse', 'HEAD').strip() == initial != git(main, 'rev-parse', 'HEAD').strip()
 
 
-@pytest.mark.parametrize('older', [False, True])
-def test_hg_share_uses_independent_bookmark_and_committed_revision(repo, service, run, monkeypatch, older):
+@pytest.mark.parametrize('older, bookmark', [(False, False), (True, False), (False, True)])
+def test_hg_share_uses_bookmark_only_on_request(repo, service, run, monkeypatch, older, bookmark):
     monkeypatch.chdir(repo)
     session.set_trust(repo, True)
-    hg(repo, 'bookmark', 'stable')
+    hg(repo, 'bookmark', 'stable' if bookmark else NAME)
     initial = hgflow.current(repo)['node']
     if older:
         (repo / 'code').write_text('second')
@@ -109,10 +173,17 @@ def test_hg_share_uses_independent_bookmark_and_committed_revision(repo, service
     (repo / 'code').write_text('uncommitted')
     before = hgflow.current(repo)
     args = ['--base', '0'] if older else []
+    if bookmark:
+        args.append('--bookmark')
     job = run('start', NAME, *args)
     tree = Path(job['tree'])
-    assert job['base'] == hgflow.current(tree)['node'] == initial
-    assert hgflow.current(tree)['bookmark'] == tree.name == NAME
+    assert checkout_lock.state(session.sessions_dir() / job['sid'])['locked'] is True
+    here = hgflow.current(tree)
+    assert job['base'] == here['node'] == initial
+    assert tree.name == NAME and here['branch'] == 'default'
+    assert (here['bookmark'] or None) == job['bookmark'] == (NAME if bookmark else None)
+    assert hg(tree, 'bookmarks', '-T', '{bookmark}') == (NAME if bookmark else '')
+    assert session.info(service[0][0])['worktree']['branch'] == (NAME if bookmark else 'default')
     assert (tree / 'code').read_text() == 'initial\n' and (repo / 'code').read_text() == 'uncommitted'
     assert hgflow.current(repo) == before and service[0][1] == MESSAGE
     records = workbench.read_json(hgshares.registry(repo))
@@ -122,6 +193,7 @@ def test_hg_share_uses_independent_bookmark_and_committed_revision(repo, service
 def test_failed_preflight_does_not_create_checkout_or_claim(main, service, run, monkeypatch, tmp_path, isolated_home):
     for name in ['../escape', 'main', 'feature/']:
         run('start', name, success=False)
+    run('start', NAME, '--bookmark', success=False)
     run('start', NAME, '--base', 'missing', success=False)
     run('start', NAME, message=' ', success=False)
     session.set_trust(main, False)

@@ -1,4 +1,5 @@
 """The desktop/web Mercurial panel, in an isolated Chromium profile."""
+from browser_ui import check_checkout_times
 from test_mercurial import client as hg_client, repo as hg_repo
 from test_web_e2e import chrome_page as page_fixture
 from test_web_workbench import start
@@ -17,8 +18,12 @@ def test_hg_composer_and_panel(client, repo, chrome_page):
     start(page, client, create(client))
     page.wait_for("document.querySelector('.chip.branch')?.textContent.trim() === 'default'")
     page.eval("document.querySelector('.chip.branch').click()")
-    page.wait_for("document.querySelector('.pop')?.textContent.includes('Hg')")
-    page.eval("[...document.querySelectorAll('.pop button')].find(b=>b.textContent.includes('Hg')).click()")
+    page.wait_for("!!document.querySelector('.branches-menu input')")
+    assert 'Open the Hg panel' not in page.eval("document.querySelector('.pop').textContent")
+    assert page.eval("document.querySelector('.branches-menu .checkout-current').textContent") == 'default'
+    assert page.eval("!!document.querySelector('.checkout-current .ref-branch svg')")
+    assert not page.eval("document.querySelector('.checkout-current .ref-bookmark, .branch-after')")
+    page.eval("closeMenus(); freehandWorkbench.open('git')")
     page.wait_for("document.querySelector('.git-files .file-name')?.textContent.includes('code')")
     assert page.eval("document.querySelector('[data-panel=git]').textContent") == 'Hg'
     page.eval("document.querySelector('.git-files .file-name').click()")
@@ -66,7 +71,8 @@ def test_share_menu_binds_isolated_conversation(client, repo, chrome_page):
     start(page, client, create(client))
     page.eval(f'openFolder({json.dumps(str(repo))})')
     page.wait_for("!view.session && freehandPanels.summary()?.vcs === 'hg'", timeout=30)
-    page.eval("document.querySelector('.chip.branch').click()")
+    page.eval("document.querySelector('.chip.worktree').click()")
+    page.wait_for("!!document.querySelector('.worktrees-menu')")
     page.eval("[...document.querySelectorAll('.pop button')].find(b=>b.textContent.includes('Hg Share')).click()")
     page.wait_for("!!document.querySelector('dialog[open] .hg-share-form')")
     assert 'Created when the conversation starts' in page.eval('dialog.innerText')
@@ -85,21 +91,59 @@ def test_share_menu_binds_isolated_conversation(client, repo, chrome_page):
     assert str(repo) in page.eval("document.querySelector('.git-content').textContent")
 
 
+def test_hg_picker_searches_distinct_bookmarks_and_branches(client, repo, chrome_page):
+    from browser_ui import click, key
+    hg(repo, 'branch', 'release')
+    (repo / 'code').write_text('release\n')
+    hg(repo, 'commit', '-m', 'release')
+    hg(repo, 'update', 'default')
+    hg(repo, 'bookmark', 'review')
+    hg(repo, 'bookmark', 'local')
+    page = chrome_page
+    start(page, client, create(client))
+    page.wait_for("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'local'")
+    page.eval("freehandLanguage('zh')")
+    click(page, '.chip.branch')
+    page.wait_for("document.activeElement.placeholder === '搜索分支或书签'")
+    assert page.eval("[...document.querySelectorAll('.checkout-current .picker-ref')].map(e => e.textContent)") == [
+        'default', 'local']
+    assert page.eval("[...document.querySelectorAll('.branches-menu button')].map(e => e.textContent)") == [
+        'review', 'release']
+    assert page.eval("""(() => {
+        const path = cls => document.querySelector('#branch-list .' + cls + ' svg path').getAttribute('d');
+        return path('ref-bookmark') !== path('ref-branch');
+    })()""")
+    page.call('Input.insertText', {'text': 'VIEW'})
+    assert page.eval("document.querySelector('#branch-list').textContent") == 'review'
+    page.eval('document.activeElement.select()')
+    page.call('Input.insertText', {'text': 'LEASE'})
+    assert page.eval("document.querySelector('#branch-list').textContent") == 'release'
+    key(page, 'Enter')
+    page.wait_for("document.querySelector('.chip.branch .checkout-label').textContent === 'release'", timeout=30)
+    assert not page.eval("document.querySelector('.chip.branch .ref-bookmark')")
+    assert hg(repo, 'branch').strip() == 'release'
+    assert not page.exceptions
+
+
 def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
     hg(repo, 'bookmark', 'first')
     hg(repo, 'bookmark', 'second')
     sid = create(client)
     page = chrome_page
     start(page, client, sid)
-    page.wait_for("document.querySelector('.chip.branch')?.textContent.trim() === 'second'")
+    page.wait_for("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'second'")
+    assert page.eval("document.querySelector('.chip.branch .checkout-label').textContent") == 'default'
     page.eval("document.querySelector('.chip.branch').click()")
     page.wait_for("!!document.querySelector('#branch-list button[title=first]')")
     page.eval("document.querySelector('#branch-list button[title=first]').click()")
-    page.wait_for("document.querySelector('.chip.branch')?.textContent.trim() === 'first'")
+    page.wait_for("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'first'")
     assert page.eval('view.session') == sid and page.eval('view.state.cwd') == str(repo)
     page.eval("freehandWorkbench.open('git')")
     page.eval("document.querySelector('[data-name=Branches]').click()")
     page.wait_for("document.querySelector('.vcs-pane')?.textContent.includes('default')", timeout=30)
+    times = page.eval("[...document.querySelectorAll('.hg-ref time')].map(t => t.title)")
+    assert len(times) == 3 and 'Bookmark target commit' in times[0] and 'Branch tip commit' in times[-1]
+    check_checkout_times(page)
     assert page.eval("""(() => {
         const pane = document.querySelector('.vcs-pane');
         const lines = [...pane.querySelectorAll('.hg-ref')];
@@ -115,7 +159,7 @@ def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
             ['Rename…', 'Deactivate'], ['Switch', 'Rename…', 'Delete…'], ['Close']]
     page.eval("document.querySelector('.hg-create-refs button:last-child').click()")
     page.eval("dialog.querySelector('input').value = 'my/bookmark'; dialog.querySelector('.ink').click()")
-    page.wait_for("document.querySelector('.chip.branch')?.textContent.trim() === 'my/bookmark'", timeout=30)
+    page.wait_for("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'my/bookmark'", timeout=30)
     assert 'my/bookmark' in hg(repo, 'bookmarks')
     assert not page.exceptions
 
@@ -135,7 +179,8 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     page.eval("input.value = 'Keep this draft'")
     page.eval("freehandPanels.refresh({pr:false})")
     page.eval("document.querySelector('.chip.branch').click()")
-    assert page.eval("document.querySelector('.hg-location').title") == str(repo)
+    page.wait_for("!!document.querySelector('.branches-menu input')")
+    assert str(repo) not in page.eval("document.querySelector('.branches-menu').textContent")
     assert not page.eval("document.querySelector('.pop').textContent.includes('Share')")
     page.eval("document.querySelector('.chip.branch').click()")
     page.eval("document.querySelector('.workbench').style.width = '300px'")
@@ -154,7 +199,7 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     })""")
     assert page.eval("document.querySelector('.hg-worktree + .hg-worktree .what span').innerText") == str(folder)
     title = page.eval("document.querySelector('.hg-worktree + .hg-worktree .what b').innerText")
-    assert title.startswith(f'default · {bookmark} · r0')
+    assert title == f'default · {bookmark} · 0 changes'
     for width in (300, 420, 520):
         page.eval(f"document.querySelector('.workbench').style.width = '{width}px'")
         assert page.eval("document.querySelector('.hg-open .i').getBoundingClientRect().width > 0") == (width == 300)
@@ -166,12 +211,17 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     assert str(folder) in page.eval('dialog.textContent')
     page.eval("dialog.querySelector('.ink').click()")
     page.wait_for(f'view.state.cwd === {json.dumps(str(folder))}', timeout=30)
-    page.wait_for("document.querySelector('.hg-worktree + .hg-worktree .btn')?.disabled", timeout=30)
-    page.wait_for(f"document.querySelector('.chip.branch').textContent.includes('{bookmark} · worktree')")
+    page.wait_for("document.querySelector('.hg-worktree .btn')?.disabled", timeout=30)
+    assert page.eval("document.querySelector('.hg-worktree .what span').textContent") == str(folder)
+    assert 'Checked-out commit' in page.eval("document.querySelector('.hg-worktree time').title")
+    check_checkout_times(page)
+    page.wait_for(f"document.querySelector('.chip.branch .ref-bookmark')?.textContent === '{bookmark}'")
     assert page.eval("document.querySelector('[data-name=Worktrees]').classList.contains('on')")
     page.eval("document.querySelector('.chip.branch').click()")
-    assert page.eval("document.querySelector('.hg-location').title") == str(folder)
-    assert page.eval("""[...document.querySelectorAll('.hg-revision, .hg-location')].every(e =>
+    page.wait_for("!!document.querySelector('.branches-menu input')")
+    assert str(folder) not in page.eval("document.querySelector('.branches-menu').textContent")
+    assert page.eval("document.querySelector('.chip.worktree').title") == str(folder)
+    assert page.eval("""[...document.querySelectorAll('.hg-revision')].every(e =>
         e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight)""")
     assert page.eval('view.session') == sid and page.eval('input.value') == 'Keep this draft'
     assert not page.exceptions
@@ -235,8 +285,12 @@ def test_new_conversation_selects_sibling_without_registry(client, repo, tmp_pat
     page.wait_for("document.querySelectorAll('.hg-worktree').length === 2", timeout=30)
     page.eval(f'openFolder({json.dumps(str(repo))})')
     page.wait_for("!view.session && freehandPanels.summary()?.vcs === 'hg'", timeout=30)
-    page.eval("document.querySelector('.chip.branch').click()")
-    page.eval("[...document.querySelectorAll('.pop button')].find(b=>b.textContent.includes('sibling-share')).click()")
+    page.eval("document.querySelector('.chip.worktree').click()")
+    page.wait_for("!!document.querySelector('.worktrees-menu')")
+    assert page.eval("document.querySelector('.checkout-current .tree-path').title") == str(repo)
+    page.call('Input.insertText', {'text': 'SIBLING-share'})
+    assert page.eval("[...document.querySelectorAll('.worktree-list button')].map(b => b.title)") == [str(target)]
+    page.eval("document.querySelector('.worktree-list button').click()")
     page.wait_for('view.nextWorktree?.path?.endsWith("/sibling-share")')
     assert page.eval('ensureSession()')
     assert client.hub.controller(page.eval('view.session')).cwd == target
@@ -264,9 +318,15 @@ def test_find_shares_refreshes_open_panel_without_registration(client, repo, tmp
     a, b = tmp_path / 'new-neighbour', group / 'new-nested'
     hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(a))
     hg(repo, '--config', 'extensions.share=', 'share', '--relative', str(repo), str(b))
+    session.set_trust(a, True)
+    peer = session.create(a, interactive=True, web=True)
+    session.set_title(peer, 'Share conversation')
     page.eval(scan)
     page.wait_for(rows + '.length === 3', timeout=30)
-    assert set(page.eval(rows + '.map(r => r.querySelector(".what span").textContent)')) == set(map(str, (repo, a, b)))
+    assert page.eval(rows + '.map(r => r.querySelector(".what span").textContent)') == list(map(str, (repo, a, b)))
+    user = f"""document.querySelector('.hg-worktree .checkout-users a[href="#{peer.name}"]')"""
+    assert page.eval(f'{user}?.textContent') == 'Share conversation'
+    assert page.eval(f'{user}.closest(".hg-worktree").querySelector(".what span").textContent') == str(a)
     assert '2' in page.eval("document.querySelector('.hg-scan-result').textContent")
     assert page.eval(buttons) == ['Collect worktrees', 'New Hg Share…']
     assert not hgshares.registry(repo).exists() and session.trust(b) is None
@@ -275,7 +335,8 @@ def test_find_shares_refreshes_open_panel_without_registration(client, repo, tmp
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
     page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)
     assert page.eval(rows + '.length') == 3
-    page.eval(rows + '[1].querySelector("button").click()')
+    page.eval(rows + '.find(r => r.querySelector(".what span").textContent.endsWith("new-nested"))'
+              + '.querySelector("button").click()')
     page.wait_for("dialog.open && dialog.textContent.includes('Trust this Hg Share?')")
     assert not page.exceptions
 
@@ -448,8 +509,9 @@ def test_create_named_worktree_from_external_share(client, repo, tmp_path, chrom
     page.eval("dialog.querySelector('[name=base]').value='default'")
     page.eval("dialog.querySelector('[name=name]').value='feature/ui';dialog.querySelector('.ink').click()")
     page.wait_for("!dialog.open && document.querySelectorAll('.hg-worktree').length === 3", timeout=30)
-    target = page.eval("document.querySelectorAll('.hg-worktree')[1].querySelector('.what span').textContent")
-    page.eval("document.querySelectorAll('.hg-worktree')[1].querySelector('button').click()")
+    entry = "[...document.querySelectorAll('.hg-worktree')].find(r => r.textContent.includes('feature/ui'))"
+    target = page.eval(entry + ".querySelector('.what span').textContent")
+    page.eval(entry + ".querySelector('button').click()")
     page.wait_for("dialog.open && dialog.innerText.includes('Switch worktree?')")
     page.eval("dialog.querySelector('.ink').click()")
     page.wait_for(f'view.state.cwd === {json.dumps(target)}', timeout=30)

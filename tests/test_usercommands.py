@@ -21,7 +21,7 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
         "---\nname: deploy\ndescription: ship it\n---\nsteps")
 
     names = {c["name"]: c for c in usercommands.available(project, project=True, taken=["/review"])}
-    assert set(names) == {"init", "fix-issue", "deploy", "worktree-task"}  # /review and bad names stay out
+    assert set(names) == {"init", "fix-issue", "deploy", "plan", "trim", "worktree-task"}  # /review stays out
     assert names["fix-issue"]["description"] == "The project's own"          # the project's replaces the person's
     expected = "# The project's own\nFix it the project's way.\n\n42"
     assert usercommands.expand(project, "/fix-issue 42", project=True) == expected
@@ -31,6 +31,39 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
     assert usercommands.expand(project, "/init", project=False).startswith("Look through this repository")
     assert "Do not change any file." in usercommands.expand(project, "/review", project=False)
     assert usercommands.expand(project, "/nothing here", project=False) is None
+
+
+def test_message_commands_accept_whitespace_before_multiline_arguments(tmp_path, isolated_home):
+    mine = isolated_home / "commands"
+    mine.mkdir(parents=True)
+    (mine / "format.md").write_text("Format: $ARGUMENTS", encoding="utf-8")
+    skill = isolated_home / "skills" / "deploy"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: deploy\n---\nDeploy", encoding="utf-8")
+
+    args = "First line\n  second line\n\nlast line"
+    for command in ("/plan", "/format", "/deploy"):
+        expected = usercommands.expand(tmp_path, f"{command} {args}")
+        assert expected.endswith(args)
+        for separator in ("\n", "\r\n", "\t", " \n  "):
+            assert usercommands.expand(tmp_path, command + separator + args) == expected
+    assert usercommands.expand(tmp_path, " \n\t") is None
+
+
+def test_builtin_plan_is_an_explicit_message_with_optional_requirements(tmp_path, isolated_home):
+    plan, = [c for c in usercommands.available(tmp_path, project=False) if c["name"] == "plan"]
+    assert plan["kind"] == "builtin" and "规划" in plan["description"]
+    body = usercommands.expand(tmp_path, "/plan", project=False)
+    assert "/plan" in body and "只读" in body and "/worktree-task" in body
+    assert "此前已用 `/plan`" in body and "尚未结束" in body
+    assert "执行预算" in body and "预计完成耗时" in body
+    assert "目标、步骤、时间预算、约束、退出条件和验收要求" in body
+    assert "description:" not in body and "$ARGUMENTS" not in body
+    requirements = "为导出增加 CSV 格式，限时 30 分钟。\n保留现有格式。"
+    assert usercommands.expand(tmp_path, f"/plan {requirements}") == f"{body}\n\n{requirements}"
+    assert not session.skills(tmp_path)
+    block = session.context_block(tmp_path)
+    assert "<skills>" not in block and plan["description"] not in block and body not in block
 
 
 def test_personal_handoff_command_is_explicit_and_does_not_advertise_a_skill(tmp_path, isolated_home):
@@ -53,7 +86,7 @@ def test_personal_handoff_command_is_explicit_and_does_not_advertise_a_skill(tmp
     assert name not in block and "Send the agreed plan" not in block
 
 
-def test_markdown_defaults_use_the_existing_precedence_and_arguments(tmp_path, isolated_home, monkeypatch):
+def test_markdown_defaults_expand_arguments(tmp_path, isolated_home, monkeypatch):
     packaged = tmp_path / "defaults"
     packaged.mkdir()
     monkeypatch.setattr(usercommands, "BUILTIN_DIR", packaged)
@@ -61,19 +94,22 @@ def test_markdown_defaults_use_the_existing_precedence_and_arguments(tmp_path, i
     (packaged / "skip.py").write_text("ignored")
     assert [c["description"] for c in usercommands.available(tmp_path)] == ["bundled"]
     assert usercommands.expand(tmp_path, "/extra test") == "One test two"
-    skill = isolated_home / "skills" / "extra"
+
+
+def test_plan_uses_the_existing_command_precedence(tmp_path, isolated_home):
+    skill = isolated_home / "skills" / "plan"
     skill.mkdir(parents=True)
-    (skill / "SKILL.md").write_text("---\nname: extra\n---\nskill")
-    assert "SKILL.md first" in usercommands.expand(tmp_path, "/extra")
+    (skill / "SKILL.md").write_text("---\nname: plan\n---\nskill")
+    assert "SKILL.md first" in usercommands.expand(tmp_path, "/plan")
     mine = isolated_home / "commands"
     mine.mkdir()
-    (mine / "extra.md").write_text("My $FREEHAND_CLI")
+    (mine / "plan.md").write_text("My $FREEHAND_CLI")
     project = tmp_path / ".freehand" / "commands"
     project.mkdir(parents=True)
-    (project / "extra.md").write_text("Project")
-    assert usercommands.expand(tmp_path, "/extra", project=False) == "My $FREEHAND_CLI"
-    assert usercommands.expand(tmp_path, "/extra", project=True) == "Project"
-    assert usercommands.expand(tmp_path, "/extra", taken=["/extra"]) is None
+    (project / "plan.md").write_text("Project")
+    assert usercommands.expand(tmp_path, "/plan", project=False) == "My $FREEHAND_CLI"
+    assert usercommands.expand(tmp_path, "/plan", project=True) == "Project"
+    assert usercommands.expand(tmp_path, "/plan", taken=["/plan"]) is None
 
 
 def test_run_headless_uses_session_workdir_for_hooks_renderer_and_commands(tmp_path, isolated_home, monkeypatch):
@@ -94,3 +130,54 @@ def test_run_headless_uses_session_workdir_for_hooks_renderer_and_commands(tmp_p
     assert rc == 0 and summary == "ok"
     assert seen["hook_cwd"] == project
     assert seen["submitted"] == "Say hello to world"
+
+
+def test_a_skill_named_in_the_middle_of_a_message_is_expanded(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    skill = home / "skills" / "deploy"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: deploy\ndescription: ship it\n---\nSteps\n")
+    monkeypatch.setenv("FREEHAND_HOME", str(home))
+    out = usercommands.expand(tmp_path, "please /deploy staging", project=False)
+    assert out.startswith("please /deploy staging") and "Use the `deploy` skill" in out
+    assert usercommands.expand(tmp_path, "see /nothing and a/deploy and /usr/bin", project=False) is None \
+        or "skill" not in usercommands.expand(tmp_path, "see /nothing a/deploy", project=False)
+    assert "skill" not in usercommands.expand(tmp_path, "x\n```\n/deploy\n```", project=False) \
+        if usercommands.expand(tmp_path, "x\n```\n/deploy\n```", project=False) else True
+    assert usercommands.inline_names("a /deploy /Deploy\n`b` /x-y") == ["deploy", "x-y"]
+
+
+def test_skill_combinations_and_code_examples(tmp_path, isolated_home):
+    for name in ("audit", "deploy"):
+        skill = isolated_home / "skills" / name
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(f"---\nname: {name}\ndescription: demo\n---\nSteps\n")
+    for text in ("/audit then /deploy and /audit", "/audit\n/deploy", "check /audit\n/deploy"):
+        out = usercommands.expand(tmp_path, text)
+        assert out.count("Use the `audit` skill") == out.count("Use the `deploy` skill") == 1
+    for text in ("show `run /deploy now`", "``code ` /deploy ` ``", "example\n~~~~\n```\n /deploy\n~~~~"):
+        assert usercommands.inline_names(text) == []
+
+
+def test_no_command_lookup_for_ordinary_messages(tmp_path, monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("ordinary messages should not read skill directories")
+
+    monkeypatch.setattr(usercommands, "available", unexpected)
+    for text in ("hello", "see /usr/bin", "`run /deploy now`"):
+        assert usercommands.expand_inline(tmp_path, text) == text
+
+
+def test_web_command_boundaries_repeated_names_code_and_special_commands(tmp_path, isolated_home):
+    mine = isolated_home / 'commands'
+    mine.mkdir(parents=True, exist_ok=True)
+    (mine / 'do.md').write_text('[$ARGUMENTS] /do')
+    (mine / 'other.md').write_text('Other')
+    (mine / 'new.md').write_text('not a message')
+    display = {}
+    code = '```sh\n/do a\n```\n~~~~\n/do b\n~~~~\n`/do` /do/a /do.py a/do /new /trim'
+    text = f'说明 /do /DO one\ntwo\n{code}\n/other end /do'
+    assert usercommands.expand_message(tmp_path, text, True, ['new'], display) == (
+        f'说明\n\n[] /do\n\n[one\ntwo\n{code}] /do\n\nOther\n\nend\n\n[] /do')
+    assert display == {'kinds': {'do': 'file', 'other': 'file'}}
+    assert usercommands.expand_message(tmp_path, code, True, ['new'], {}) == code

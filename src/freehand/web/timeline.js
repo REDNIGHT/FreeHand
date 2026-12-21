@@ -9,15 +9,22 @@ function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn
   const rail = make("nav", "timeline");
   rail.setAttribute("aria-label", "Conversation turns");
   const marks = make("div", "timeline-marks");
-  rail.append(marks);
+  const history = make("button", "timeline-history");
+  history.type = "button";
+  history.hidden = true;
+  history.append(icon("history"));
+  history.setAttribute("aria-label", "Conversation history");
+  history.setAttribute("aria-expanded", "false");
+  rail.append(history, marks);
   const preview = make("aside", "timeline-preview");
   preview.id = "timeline-preview";
+  history.setAttribute("aria-controls", preview.id);
   preview.setAttribute("aria-label", "Conversation preview");
   rail.hidden = preview.hidden = true;
   log.after(rail, preview);
-  let turns = [], active = -1, shape = "", anchor = null, frame = 0, closeTimer = 0, dirty = true;
+  let turns = {}, total = 0, active = -1, anchor = null, frame = 0, closeTimer = 0, dirty = true;
   let mounted = [], generation = null, previewTimer, navigation = 0;
-  const DOT = 10, BAR = 16;
+  const RECENT = 16, GROUP_SIZE = 16;
   const date = (turn, options) => turn.at ? new Date(turn.at).toLocaleString(undefined, options) : "";
   const time = (turn) => date(turn, { hour: "numeric", minute: "2-digit" });
   const engaged = () => rail.matches(":hover") || preview.matches(":hover")
@@ -27,6 +34,7 @@ function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn
     clearTimeout(closeTimer);
     clearTimeout(previewTimer);
     if (anchor) anchor.setAttribute("aria-expanded", "false");
+    if (anchor === history) history.removeAttribute("aria-describedby");
     preview.hidden = true;
     anchor = null;
   }
@@ -38,11 +46,48 @@ function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn
     if (!anchor || preview.hidden) return;
     const bounds = log.getBoundingClientRect(), mark = anchor.getBoundingClientRect();
     preview.style.maxHeight = `${Math.max(0, bounds.height - 16)}px`;
-    preview.style.width = `${Math.min(340, Math.max(0, bounds.width - 48))}px`;
+    const width = anchor === history ? 240 : 340;
+    preview.style.width = `${Math.min(width, Math.max(0, bounds.width - 48))}px`;
     preview.style.left = `${bounds.left + 36}px`;
     const height = preview.getBoundingClientRect().height;
     preview.style.top = `${Math.max(bounds.top + 8, Math.min(mark.top - height / 2,
       bounds.bottom - height - 8))}px`;
+  }
+  function showHistory() {
+    hide();
+    anchor = history;
+    history.setAttribute("aria-expanded", "true");
+    const earlier = firstVisibleTurn(total);
+    const number = n => n.toLocaleString("en-US");
+    const stats = make("div", "timeline-stats");
+    stats.id = "timeline-stats";
+    history.setAttribute("aria-describedby", stats.id);
+    stats.append(make("div", "timeline-title", "Conversation history"));
+    for (const [label, value] of [
+      ["Total turns", number(total)], ["Recent turns", number(total - earlier)],
+      ["Earlier turns", number(earlier)], ["Visible range", `${number(earlier + 1)}–${number(total)}`],
+    ]) {
+      stats.append(make("span", "", label), make("span", "timeline-value", value));
+    }
+    preview.replaceChildren(stats);
+    preview.hidden = false;
+    placePreview();
+  }
+  history.addEventListener("mouseenter", showHistory);
+  history.addEventListener("focus", showHistory);
+  history.addEventListener("click", () => { if (anchor !== history) showHistory(); });
+  function highlight(node) {
+    const page = log.timelinePage;
+    const card = node.querySelector(":scope.has-attachments > .text") || node;
+    card.classList.add("timeline-landing");
+    // Don't keep the glide alive during the highlight: paging and reading must resume at arrival.
+    const clear = () => {
+      clearTimeout(timer);
+      card.classList.remove("timeline-landing");
+      page.clearLanding = null;
+    };
+    const timer = setTimeout(clear, 1200);
+    page.clearLanding = clear;
   }
   async function jump(index) {
     const mine = ++navigation;
@@ -54,46 +99,40 @@ function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn
     node.tabIndex = -1;
     node.focus({ preventScroll: true });
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (!reduced) node.animate([{ opacity: .5 }, { opacity: 1 }], { duration: 450 });
-    scrollToTurn(node, index, reduced);
+    scrollToTurn(node, index, reduced, () => highlight(node));
   }
-  function show(button, start, end) {
+  function show(button, start, end, group) {
     hide();
     anchor = button;
     button.setAttribute("aria-expanded", "true");
     const first = turns[start] || {}, last = turns[end] || {};
-    const missing = [];
-    for (let i = start; i <= end; i += 128) {
-      const stop = Math.min(i + 128, end + 1);
-      for (let j = i; j < stop; j++) if (!turns[j]) { missing.push([i, stop - i]); break; }
-    }
-    if (missing.length) {
+    const count = end - start + 1;
+    let missing = false;
+    for (let i = start; i <= end; i++) if (!turns[i]) { missing = true; break; }
+    if (missing) {
       const saved = turns;
       previewTimer = setTimeout(async () => {
-        for (const [i, count] of missing) {
-          const result = await summaries(i, count);
-          if (anchor !== button || turns !== saved || !result?.turns.length) return;
-          for (const item of result.turns) {
-            turns[item.n] ||= { text: item.text || "Attached image", at: item.at * 1000 };
-          }
-          if (result.turns.length !== count) return;
+        const result = await summaries(start, count);
+        if (anchor !== button || turns !== saved || result?.turns.length !== count) return;
+        for (const item of result.turns) {
+          turns[item.n] ||= { text: item.text || "Attached image", at: item.at * 1000 };
         }
-        show(button, start, end);
+        show(button, start, end, group);
       }, 70);
     }
     preview.replaceChildren(make("div", "timeline-title", first.text || "…"));
     const meta = make("div", "timeline-meta");
-    if (start === end) {
-      meta.append(make("span", "", `${start + 1} of ${turns.length}`), make("span", "", date(first)));
+    if (!group) {
+      meta.append(make("span", "", `${start + 1} of ${total}`), make("span", "", date(first)));
     } else {
       const day = date(first, { month: "short", day: "numeric" });
       const lastDay = date(last, { month: "short", day: "numeric" });
       const range = first.at && last.at ? `${day}, ${time(first)} – `
         + `${day === lastDay ? "" : lastDay + ", "}${time(last)} · ` : "";
-      meta.textContent = `${range}${end - start + 1} turns · ${start + 1}–${end + 1} of ${turns.length}`;
+      meta.textContent = `${range}${count} ${count === 1 ? "turn" : "turns"} · ${start + 1}–${end + 1} of ${total}`;
     }
     preview.append(meta);
-    if (start !== end && !missing.length) {
+    if (group && !missing) {
       const list = make("div", "timeline-list");
       for (let i = start; i <= end; i++) {
         const row = make("button", "timeline-row");
@@ -109,50 +148,45 @@ function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn
     preview.hidden = false;
     placePreview();
   }
-  function marker(start, end) {
-    const button = make("button", "timeline-mark" + (start !== end ? " group" : ""));
+  function marker(start, end, group = false) {
+    const button = make("button", "timeline-mark" + (group ? " group" : ""));
     button.type = "button";
     button.dataset.start = start;
     button.dataset.end = end;
-    button.setAttribute("aria-label", start === end ? `Turn ${start + 1}: ${turns[start]?.text || ""}`
+    button.setAttribute("aria-label", !group ? `Turn ${start + 1}: ${turns[start]?.text || ""}`
       : `Turns ${start + 1}–${end + 1}: ${turns[start]?.text || ""}`);
     button.setAttribute("aria-controls", preview.id);
     button.setAttribute("aria-expanded", "false");
-    button.addEventListener("mouseenter", () => show(button, start, end));
-    button.addEventListener("focus", () => show(button, start, end));
+    button.addEventListener("mouseenter", () => show(button, start, end, group));
+    button.addEventListener("focus", () => show(button, start, end, group));
     button.addEventListener("click", () => jump(start));
     return button;
   }
-  // When every turn cannot have a dot, the earliest fold into bars of equal size, counted from the first turn so
-  // that a new turn rarely moves them. The latest turns keep their own dots: they are where a reader goes most.
-  function layout(count, room) {
-    if (count * 8 <= room) return { size: 1, bars: 0, pitch: Math.min(DOT, Math.floor(room / count)) };
-    room = Math.max(BAR + 2 * DOT, room);
-    // Bound the work by the viewport, not by the length of a many-thousand-turn journal.
-    for (let bars = Math.floor((room - 2 * DOT) / BAR); bars > 0; bars--) {
-      const size = Math.floor((count - 2) / bars);
-      if (size >= 2 && (count - bars * size) * DOT + bars * BAR <= room) return { size, bars };
-    }
-    return { size: 1, bars: 0 };
-  }
-  function draw(plan) {
-    hide();
-    marks.style.setProperty("--pitch", `${plan.pitch || DOT}px`);
+  function draw() {
+    const first = firstVisibleTurn(total), dots = Math.max(first, total - RECENT);
+    history.hidden = first === 0;
+    if (anchor === history && !history.hidden) showHistory();
+    else hide();
     marks.replaceChildren();
-    // There are no model-generated topics in Freehand. Consecutive runs of turns keep long chats navigable instead.
-    for (let b = 0; b < plan.bars; b++) marks.append(marker(b * plan.size, (b + 1) * plan.size - 1));
-    for (let i = plan.bars * plan.size; i < turns.length; i++) marks.append(marker(i, i));
+    // An incomplete last group stays a bar even if it contains just one older question.
+    for (let n = first; n < dots; n += GROUP_SIZE) {
+      marks.append(marker(n, Math.min(n + GROUP_SIZE, dots) - 1, true));
+    }
+    for (let n = dots; n < total; n++) marks.append(marker(n, n));
   }
   function update() {
     frame = 0;
-    let changed = false;
     if (dirty) {
       dirty = false;
       const nodes = [...log.querySelectorAll(":scope > .you:not(.queued)")];
-      const reset = generation !== log.timelinePage;
-      generation = log.timelinePage;
-      if (reset) { turns = []; hide(); }
-      const previous = turns.length;
+      const page = log.timelinePage;
+      // A sliced reply may only have its pinned question mounted. Keep journal IDs for navigation.
+      const count = Math.max(page?.total || 0, Number(nodes[nodes.length - 1]?.dataset.n ?? nodes.length - 1) + 1);
+      const changed = generation !== page || total !== count;
+      if (generation !== page) hide();
+      if (changed) turns = {};
+      generation = page;
+      total = count;
       for (const turn of mounted) turn.node = null;
       mounted = nodes.map((node, i) => {
         const n = Number(node.dataset.n ?? i);
@@ -161,13 +195,10 @@ function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn
         turns[n] = turn;
         return turn;
       });
-      // The first page can be just the end of a long reply. Count indexed questions, not visible bubbles.
-      turns.length = Math.max(mounted.length ? turns.length : 0, generation?.total || 0);
-      changed = reset || previous !== turns.length;
+      if (changed) draw();
     }
-    // Even a single reply can span many screens: its mark takes the reader back to the question.
-    rail.hidden = !turns.length;
-    if (!turns.length) { active = -1; shape = ""; marks.replaceChildren(); hide(); return; }
+    rail.hidden = !total;
+    if (!total) return;
     const bounds = log.getBoundingClientRect();
     rail.style.top = `${log.offsetTop + 8}px`;
     rail.style.height = `${Math.max(0, bounds.height - 16)}px`;
@@ -179,17 +210,10 @@ function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn
       else high = mid;
     }
     const bottom = log.scrollHeight - log.clientHeight - log.scrollTop < 2;
-    active = bottom || !mounted.length ? turns.length - 1 : mounted[Math.max(0, low - 1)].n;
-    const plan = layout(turns.length, Math.floor(bounds.height * .8) - 6);
-    const nextShape = `${turns.length}:${plan.size}:${plan.bars}:${plan.pitch}`;
-    // A resize may refold the marks, but not under a pointer or focus that is using them.
-    if (changed || (nextShape !== shape && !engaged())) {
-      shape = nextShape;
-      draw(plan);
-    }
+    active = bottom || !mounted.length ? total - 1 : mounted[Math.max(0, low - 1)].n;
     const running = Boolean(log.querySelector(".turn.live, .working"));
     for (const button of marks.children) {
-      button.classList.toggle("running", Number(button.dataset.end) === turns.length - 1 && running);
+      button.classList.toggle("running", Number(button.dataset.end) === total - 1 && running);
       const current = active >= Number(button.dataset.start) && active <= Number(button.dataset.end);
       if (current) button.setAttribute("aria-current", "step"); else button.removeAttribute("aria-current");
       button.tabIndex = current ? 0 : -1;
@@ -207,10 +231,14 @@ function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn
     const buttons = [...marks.children], index = buttons.indexOf(document.activeElement);
     let next;
     if (event.key === "ArrowDown") next = Math.min(buttons.length - 1, index + 1);
-    if (event.key === "ArrowUp") next = Math.max(0, index - 1);
+    if (event.key === "ArrowUp") next = Math.max(history.hidden ? 0 : -1, index - 1);
     if (event.key === "Home") next = 0;
     if (event.key === "End") next = buttons.length - 1;
-    if (next !== undefined) { event.preventDefault(); event.stopPropagation(); buttons[next]?.focus(); }
+    if (next !== undefined) {
+      event.preventDefault();
+      event.stopPropagation();
+      (next === -1 ? history : buttons[next])?.focus();
+    }
     if (event.key === "ArrowRight" && !preview.hidden) {
       event.preventDefault(); preview.querySelector("button")?.focus();
     }

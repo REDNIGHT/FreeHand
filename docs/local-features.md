@@ -1,7 +1,7 @@
 # 本地定制功能清单
 
 本表登记 `local-dev` 已集成的功能，不把设计提案、外部用户 Skill 或仅存在于其他工作树的原型当作已交付功能。
-本次核对基线：官方 `f0e2395`，本地 `2ac3e38`。上游栏仅描述该官方基线，升级后须复查。
+本次核对基线：官方 `7baf3e5`，合并前本地 `5ef667e`。上游栏仅描述该官方基线，升级后须复查。
 开发规则见 [AGENTS.md](../AGENTS.md)，内核例外和升级流程见 [扩展文档](extensions.zh-CN.md)。
 
 ## 功能与来源
@@ -12,24 +12,33 @@
 | 编号 | 本地功能 | 来源分支 | 内核关系 | 上游 |
 |---|---|---|---|---|
 | F001 | Responses 工具调用与结果双向配对、异常备份恢复 | `fix/tool-pair-integrity` | 内核 | 部分：缺失结果修复 |
-| F002 | 最近三轮分页、超长轮次分段 | `feature/session-performance` | 应用层 | 部分：完整历史 |
-| F003 | 增量日志位置索引 | `feature/session-performance` | 应用层 | 无等价实现 |
-| F004 | 两个会话的有界索引缓存 | `feature/session-performance` | 应用层 | 无等价实现 |
-| F005 | 工具输出按需分段读取、搜索预览 | `feature/session-performance` | 应用层 | 部分：输出展示 |
+| F002 | 最近三轮分页、超长轮次分段与跨页操作折叠 | `feature/session-performance`、`fix/paged-turns` | 应用层 | 部分：整轮分页，最多 32 轮 |
+| F003 | 增量日志位置索引与磁盘复用 | `feature/session-performance`、`feature/history-index` | 应用层 | 部分：按轮索引和尾部缓存 |
+| F004 | 分段索引按请求释放，替代两会话常驻缓存 | `feature/history-index` | 应用层 | 无等价实现 |
+| F005 | 工具输出按需分段读取、搜索预览 | `feature/session-performance` | 应用层 | 部分：按页读取输出 |
 | F006 | 本地静态 SVG 预览、源码、背景、复制与下载 | `feature/svg-preview` | 应用层 | 部分：图片查看器 |
-| F007 | 全量对话时间轴、分组、预览与指定轮次跳转 | `feature/conversation-timeline` | 应用层 | 部分：已加载消息时间轴 |
-| F008 | 双向自动分页与重试、回复折叠和外部追加时保持阅读位置 | `feature/history-autoload`、`fix-reading-position` | 应用层 | 无等价分页 |
+| F007 | 最近 64 轮时间轴、分组、预览、跳转与历史统计 | `feature/conversation-timeline` | 应用层 | 部分：旧轮预览与跳转 |
+| F008 | 双向自动分页与重试、回复折叠和外部追加时保持阅读位置 | `feature/history-autoload`、`fix-reading-position` | 应用层 | 部分：向前翻页、离屏回放和回复结束定位 |
 | F009 | Mercurial 仓库识别、状态、历史与版本操作 | `feature/mercurial` | 应用层 | 部分：Git 面板 |
-| F010 | Hg Share 登记、独立书签、工作目录管理及工作树标题以分支和书签显示 | `feature/mercurial` | 应用层 | 部分：Git 工作树 |
-| F011 | Git/Hg 切换与重开（见 F019） | `feature/session-worktree-switch`、`refactor/reopen-checkout` | 适配 | 部分：新建 Git 工作树 |
-| F012 | 对话树、父子会话、排序、对话引用、草稿与任务状态并排常显及折叠汇总 | `feature/conversation-tree` | 适配 | 部分：会话分叉 |
+| F010 | Hg Share 登记、独立书签、工作目录管理、分支与书签显示，收集时同步占用对话 | `feature/mercurial` | 应用层 | 部分：Git 工作树 |
+| F011 | Git/Hg 界面切换、重开复核及原生 Bash | `feature/session-worktree-switch`、`refactor/reopen-checkout` | 适配 | 部分：新建 Git 工作树 |
+| F011 Git | macOS 系统 Git 缺少工作树列表能力时选择兼容版本 | `fix/mac-worktree-git` | 应用层 | 无等价实现 |
+| F012 | 对话树、父子会话、排序、对话引用、父节点按钮与方向键展开收起、草稿与任务状态并排常显及折叠汇总、失败已读消标和标记未读 | `feature/conversation-tree`、`fix/tree-status-icons` | 适配 | 部分：会话分叉 |
 | F013 | 定时或按事件唤醒已绑定的会话 | `feature/scheduler` | 适配 | 无等价实现 |
 | F014 | 终端与桌面共用安全回退边界 | `refactor/extension-boundaries` | 适配 F001 | 部分：会话回退 |
-| F015 | 侧栏顶部：新建会话、搜索、活动；项目标题行：对话列表、对话树、＋ | `feature/sidebar-icon-row`、`project-view-switch` | 应用层 | 部分：纵向导航 |
+| F015 | 侧栏 Freehand 右侧：新建会话、搜索、活动；项目标题行：对话列表、对话树、＋ | `feature/sidebar-icon-row`、`project-view-switch` | 应用层 | 部分：纵向导航 |
 | F016 | 已移除：内置技能与工作树任务 | `refactor/command-handoff` | 应用层 | 交接改用 F018 命令 |
-| F017 | 对话树删除时可选清理独立工作树，列出占用对话 | `feature/tree-delete-worktree` | 应用层 | 无等价实现 |
-| F018 | Markdown 内置命令与工作树交接 | `feature/builtin-commands` | 应用层 | 部分：内置提示词和个人命令 |
-| F019 | Git/Hg 检出状态、分支菜单和可见分页自动刷新 | `checkout-refresh` | 应用层 | 部分：回合后重新读取摘要 |
+| F017 | 删除遇忙即退；可选清理独立工作树，列出占用对话 | `feature/tree-delete-worktree`、`fix/session-removal-locks` | 应用层 | 无等价实现 |
+| F018 | Markdown 内置命令、任务规划与工作树交接 | `feature/builtin-commands`、`plan-cmd` | 应用层 | 部分：内置提示词和个人命令 |
+| F019 | Git/Hg 工作树最近活动、分支和书签提交时间、可见分页按需刷新 | `refactor/checkout-management`、`branch-speed` | 应用层 | 部分：回合后摘要与文件变更去重刷新 |
+| F020 | Git/Hg 本对话 AI 分支锁、占用标签与跳转、新对话默认开关 | `checkout-lock`、`checkout-bar` | 适配 | 无等价实现 |
+| F021 | 发送按钮提示显示发送、排队、换行和引导快捷键 | `local-dev` | 应用层 | 部分：输入框下方常驻提示 |
+| F022 | 底栏独立搜索工作树、分支与书签，分支右侧为本对话分支锁 | `checkout-bar`、`compact-composer`、`fix/checkout-picker` | 应用层 | 部分：合并分支按钮 |
+| F023 | 对话与输入区共用可调最大宽度，默认 1080 px | `feature/history-autoload` | 应用层 | 无等价设置 |
+| F024 | 紧凑输入区：框外附件与发送，模型及推理强度移到下方 | `compact-composer` | 应用层 | 部分：框内按钮栏、按连接浏览模型 |
+| F025 | 已发送的用户正文卡片（左右亮边）、时间轴落点高亮 | `feature/user-message-emphasis` | 应用层 | 部分：消息底色、跳转前淡入 |
+| F026 | 对话区与时间轴固定展示最近 64 轮 | `feature/user-message-emphasis` | 应用层 | 无等价限制 |
+| F027 | `/trim` 限量独立分析、对话二次确认及整轮清理与回滚 | `feature/trim-bounded-analysis` | 应用层 | 无 |
 
 ## 实现、数据与升级检查
 
@@ -39,46 +48,124 @@
 | 编号 | 实现与官方接入点 | 数据位置及升级时必须检查的行为 |
 |---|---|---|
 | F001 | `runtime/toolpairs.py`、`runtime/providers.py`、`runtime/agent.py` | 会话 `transcript.json`、`.state/`；先备份再隔离，验证恢复 |
-| F002 | `extensions/history.py`、`server.py`、`export.py` | 读取会话 `log/journal.jsonl`；保持全局轮次编号和游标边界 |
-| F003 | `extensions/history.py`、`export.py` | 内存偏移表；检查追加、截短、替换、半行与回退 |
-| F004 | `extensions/history.py`、`control.py` | 进程内按最近使用淘汰；超预算仍可读取，不留缓存 |
+| F002 | `extensions/history.py`、`server.py`、`export.py`、`web/history-window.js` | `log/journal.jsonl`；轮次编号、游标与旧输入召回 |
+| F003 | `extensions/history.py`、`extensions/history_store.py` | 会话 `log/journal.index`；检查追加、截短、替换、半行与回退 |
+| F004 | `extensions/history.py`、`control.py` | 请求结束不常驻；超预算、损坏或只读时仍可从日志读取 |
 | F005 | `extensions/history.py`、`server.py`、`web/app.js` | 会话 `log/outputs/`；折叠不读全文，保留中文分段与缺失提示 |
 | F006 | `svg_preview.py`、`server.py`、`web/app.js`、`web/md.js` | 读取原文件；不执行活动内容，不改模型图片格式 |
 | F007 | `web/timeline.js`、`extensions/history.py`、`server.py` | 日志和页面状态；首轮可见、分组可达，跳转保留实时尾部 |
 | F008 | `web/app.js`、`web/app.css`、`web/timeline.js`、`web/history-update.js` | 页面窗口、游标和可见文字锚点；上滚优先，切换或回退后丢弃旧窗口 |
 | F009 | `vcs.py`、`hgflow.py`、`hgremote.py`、`workbench.py`、`snapshots.py` | 仓库及私有快照；回退不得写入 `.hg/` 元数据 |
 | F010 | `hgshares.py`、`server.py`、`web/workbench.js` | 家目录 `hg-shares/`、`worktrees/hg/`；核实目录归属与移除保护 |
-| F011 | `extensions/worktree.py`、`worktree_cli.py`、`control.py`、`session.py` | 会话配置与快照；信任、忙碌、切换失败和跨目录回退 |
-| F011 重开 | `extensions/reopen_checkout.py`、`web/reopen-checkout.js` | 只读复核绑定；与 F019 共用原位刷新，检查锁与旧快照隔离 |
+| F011 | `extensions/context.py`、`control.py`、`session.py` | 界面管理绑定与快照；命令不移动会话 |
+| F011 Git | `git_executable.py`、`vcs.py`、`workbench.py` | 仅进程缓存；检测 macOS 系统 Git 和备选 Git 的工作树能力 |
+| F011 重开 | `extensions/reopen_checkout.py`、`web/reopen-checkout.js` | 只读复核绑定；同目录变化见 F019，核对锁与旧快照隔离 |
+| F012 切换 | `web/session-open.js`、`web/app.js`（`fix/session-open`） | 按下时延后重绘，合并重复请求，失败保留原对话连接 |
 | F012 | `conversation_tree.py`、`extensions/context.py`、`web/conversation-tree.js` | `conversation-tree.json`；项目边界与顺序 |
 | F013 | `scheduler/`、`extensions/scheduled_turn.py`、`server.py`、`web/scheduler.js` | `scheduler.sqlite`；预算、暂停与策略恢复 |
 | F014 | `extensions/rewind.py`、`control.py`、`ui.py` | 会话 `messages.json` 与上下文；两端不切断工具配对 |
 | F015 | `web/index.html`、`web/app.*`、`web/conversation-tree.*`、`web/workbench.js` | 视图偏好；窄栏无项目时仍可切换、添加项目；搜索、活动计数与按键提示 |
 | F016 | 内置 Skill 已移除 | F018 复用投递记录，不恢复自动合并和技能开关 |
 | F017 | `tree_delete.py`、`git_worktrees.py`、`checkout_guard.py` | 家目录 `git-worktrees/`、`hg-shares/`；复核身份与占用 |
-| F018 | `commands/`、`usercommands.py`、`cli.py` | 家目录 `worktree-tasks/`；命令覆盖、登记、同项目父子关系与投递去重 |
-| F019 | `checkout_refresh.py`、`web/checkout-refresh.js`、`web/panels.js`、`web/workbench.js` | 内存通知；同仓 SSE、只建、可见页和迟到响应 |
+| F018 | `commands/`、`usercommands.py`、`cli.py` | 家目录 `worktree-tasks/`；命令展开与覆盖、登记、同项目父子关系与投递去重 |
+| F019 分支 | `gitflow.py`、`hgflow.py`、`workbench.py`、`web/panels.js`、`web/workbench.js` | 本地只读，独立于公共摘要、底栏菜单和工作树扫描 |
+| F019 | `checkout_activity.py`、`web/checkout-activity.js`、`workbench.py`、`web/panels.js`、`web/workbench.js` | 只读，不落盘 |
+| F020 | `checkout_lock.py`、`extensions/context.py`、`web/checkout-lock.*` | 会话 `checkout-lock.json`；分支锁开关与版本 |
+| F021 | `web/app.js`、`web/app.css` | 无新增数据；快捷键随发送状态变化，保留停止和其他窗口运行提示 |
+| F022 | `web/checkout-bar.*`、`web/panels.js` | 复用 F011、F020；检查切换、失败、只读列表、键盘和窄屏 |
+| F023 | `web/app.*`、`web/workbench.js` | `freehand.appearance`；检查预设、自适应、自定义、窄屏及阅读位置 |
+| F024 | `web/index.html`、`web/composer.css`、`web/app.*` | 无新增数据；检查自动增高、附件、发送与无仓库模型菜单及连接切换 |
+| F025 | `web/user-message.css`、`web/timeline.js`、`web/app.js` | 仅页面状态；明暗主题、附件操作、抵达后高亮及中断清理 |
+| F026 | `web/history-window.js`、`web/history-update.js`、`web/app.js` | 仅页面状态；检查翻页止点、外部追加和在途跳转 |
+| F027 | `commands/trim.*`、`extensions/trim_model.py`、`web/trim.*` | 展示历史和文件引用；隔离模型请求及确认 |
+
+F007 最近 16 轮各有一个圆点，此前每 16 轮一根竖条（末组可不满），最多 3 根；排队消息不计入轮数。
+
+超过 64 轮后，竖条上方只显示历史图标，悬停、聚焦或点击可查看总轮数、最近及更早轮数和范围；不请求历史。
+历史图标为 10px，与首根竖条的留白同圆点间距，点击区域保留 30×24px，样式见 `web/timeline-history.css`。
+
+F026 时间轴、正文、会话内查找共用最近 64 轮边界。首次仍优先加载 3 轮，超长回复按段读取。
+新提问到达后，移除越界的整轮展示；不删除日志，不改变导出、全局回退编号和模型上下文。
+
+F002 超长回复按实际页序拼接操作，保留折叠与工具状态。最终结论独立于操作过程，补页或发送下一轮不应隐藏它。
+收起的操作段不因内容不足一屏而连续向前翻页；上滚仍可继续加载。
 
 F008 仅跟随最新时自动到底。时间轴定位或上滚后，流式输出、工具折叠、图片加载和同会话外部追加不挪动阅读内容。
+回复结束时优先保留可见文字位置；原节点被折叠移走时改用仍可见的回复定位。
 程序补偿同步更新滚动基线，不触发翻页。检查新内容提示、回到底部或点击“返回最新”恢复跟随，以及旧请求隔离。
 
-F011 Git 不支持 `worktree list -z` 时提示实际版本、路径和处理办法，不降级校验。见 `test_web_branch_picker.py`。
+F011 模型通过普通 Bash 使用原生 Git/Hg。首轮保留基础环境和对话树提示，不追加分支、工作树、书签、锁或续聊提示。
+移除模型专用 `freehand worktree` 与单轮命令桥；工作目录由界面切换，旧快照仍可读取。独立任务交接见 F018。
 
-F019 只读当前目录的实际检出；不选中刚创建的目录，不改绑定或信任。Bash 结束防抖 650 ms（连续事件 2.6 s），
-工作树和版本操作、回合终止、重开、获焦及打开分支菜单触发复核。隐藏分页不取详情。
-UI 操作与同仓对话共用 SSE 通知，操作响应迟到不重复刷新。窗口事件约定见扩展文档。
+F011 Git 面板删除工作树时，根目录或子目录仍有对话绑定（含归档）或运行中的内置终端均拒绝删除。
+合并回主工作树前复用目录忙碌检查，覆盖目标及其子目录；空闲对话不妨碍合并。不限制原生 Bash 命令。
+
+F011 macOS 的 PATH 指向 `/usr/bin/git` 且该版本拒绝 `worktree list --porcelain -z` 时，
+在临时裸仓库验证 `/opt/homebrew/bin/git`、`/usr/local/bin/git`，工作树操作共用首个支持 NUL 分隔的版本。
+不更改 PATH，不覆盖自选 Git。没有兼容版本时仍提示实际版本、路径和处理办法，不降级切换校验。
 
 F013 每个对话最多绑定一个计划，复用该对话的模型和工作目录，不自动创建新对话或新工作树。
 脚本位置、权限和唤醒条件见 [定时任务说明](scheduler.zh-CN.md)。
 
-F016 已移除。F018 将 `/init`、`/review`、`/worktree-task` 作为内置消息命令，不自动列入新对话的技能列表。
+F016 已移除。F018 将 `/init`、`/review`、`/plan`、`/worktree-task` 作为内置消息命令，不自动列入新对话的技能列表。
 受信任的项目命令、个人命令、同名技能均可覆盖默认命令。个人版 `commands/worktree-task.md` 移出后才使用内置版。
+消息命令和技能名后可用空格、换行或制表符分隔参数。终端行内补全仅列技能，不把普通 Markdown 命令作为行内技能。
+网页和桌面端允许正文穿插或重复消息命令和技能，在光标处补全，用行内标签展示；引用和附件仍属于整条消息。
+各命令以后一条有效调用为参数边界，按原文顺序展开成一个模型回合，跳过代码、路径、界面命令和内置 `/trim`。
+复制、撤回和回退使用原文。日志保留发送时的命令类型，旧记录不反推命令。
+首次 `/plan` 开始规划，普通讨论不算开启。规划中再次调用只汇总、不授权执行；明确要求动手后在当前对话组织执行。
+规划区分预算和预计耗时；用 `/worktree-task` 交接时，要求在消息中写明目标、步骤、预算、约束、退出条件和验收要求。
+规划、只读调查、时间预算与退出条件都依赖对话中的提示词，不新增持久状态、强制只读、精确定时或自动调度。
+交接默认从父对话当前工作副本的已提交版本创建，`--base` 优先；无父对话时从主目录当前提交创建。Git 仍使用独立分支。
+Hg 交接默认只创建同名 Share，沿用起点的命名分支；显式指定 `--bookmark` 才创建同名独立书签。
 交接只创建独立副本和新对话，原样投递一条开发消息。需当前实例的后台服务；不自动合并、推送或清理。
 
 F017 仅在对话树删除确认框提供，默认不清理。完整检查其他会话（含归档、未发消息、子目录），可从名单跳转。
 无创建登记的旧 Git 工作树或外部目录只提示，不按名称推断归属。保留分支；Hg Share 连同本地书签移到 `retired-hg/`。
+普通删除与勾选清理在快照尚未写完或资源争用时返回 409，待完成后手动重试，不排队删除。
 通过 `Controller.session_lock()` 保护移除与移入废纸篓的过程；锁冲突时拒绝删除，异常退出后释放锁。
 恢复废纸篓中的会话不会重建工作树。
+
+F019 右侧 Git/Hg 工作树分页当前目录置顶，其余按最近活动倒序，同一时间优先有对话占用的目录。
+最近活动取当前提交、可读取的未提交文件修改时间和占用对话更新时间中的最新值。忽略文件和已删除文件不提供时间。
+工作树、分支和书签的时间紧跟左侧名称，悬停可查来源和本地时间。分支和书签显示所指提交时间，不代表切换或移动时间。Hg 工作树标题不显示修订号。
+
+F019 右侧「分支」只读本地引用。Git 批量读取分支、当前标识、提交和时间；未出生或游离时补查当前名称，
+有上游时只计算当前分支的本地同步计数。Hg 并行读取当前检出、命名分支和书签。不等文件状态、工作树、占用、PR 或项目脚本。
+分页结果更新当前标识，不替换公共摘要；打开顶部工作区菜单时再核对操作，点击面板推送时另查目标。
+
+F019 右侧分页支持连续移除 Git 工作树和 Hg Share（`fix/repeat-remove`）。后台确认成功后按路径更新列表，
+按下工作树行至点击完成期间延后重绘。每次单独勾选删除，拒绝或取消不移除目录，失败可原地重试。
+
+F019 在进入或重开对话、打开选择器或版本分页、手动刷新、界面操作完成及回合结束时核对实际目录。
+不按 Bash 命令逐条刷新，也不为检出列表轮询或推送跨对话通知。外部修改在下次上述操作时显示。
+窗口获焦仅重读 F020 分支锁状态，不额外读取版本面板。刷新不切换目录，不改变信任或分支锁状态。
+
+F020、F022 在输入框下方分别选择工作树和分支。分支右侧的锁单击锁定、再点解锁，与分支选择器分开操作。
+锁定时每轮仅提示 AI 不得切换当前 Git 分支或 Hg 命名分支，即使用户在聊天中要求也不行。不锁工作树或 Hg 书签。
+用户仍可手动切换，下次发送按当时分支提示。提示不是命令拦截，不能保证模型遵守，不限制其他会话。
+设置 → 外观可开启新对话分支锁。未设置时普通对话默认关闭，独立任务默认开启，普通子对话不继承。
+点击立即更新图标，读写不查询仓库。右栏占用标签可跳转；保留原有忙碌、信任和删除安全检查。
+
+F022 底部菜单通过 `checkout_picker.py`（`perf/checkout-picker`）单独读取，不等待右侧分页、文件状态、
+活动时间、对话占用或 PR 查询。Git 按需读取分支或工作树；Hg 切换目录复用已有登记，分支与书签并行读取。
+工作树与分支菜单顶部直接显示路径或分支名，不加“当前”前缀。搜索只筛选其他选项，工作树搜索匹配完整路径、
+缩写路径及可用的分支和书签。工作树菜单按最长路径自适应宽度，绝对路径不缩写、单行显示，超出窗口时可横向滚动。
+工作树下拉不提供管理入口；分支下拉不重复路径，不提供新建分支或打开面板入口。管理功能保留在右侧面板。
+Git 和 Hg 分支候选项只显示图标与名称。Hg 以书签图标区分活动书签和其他书签，支持同时搜索命名分支和书签；
+底栏和菜单不显示修订号，移除菜单中的手动切换版本入口，不影响面板和后端的版本操作。
+
+F024 输入框默认一行，换行、折行和改变可用宽度时重新计算高度，超过窗口高度的 40% 后在框内滚动。
+输入框可见边框与 F023 对话内容等宽，附件和发送按钮位于两侧留白中。
+下方锁按钮、模型按钮分别与输入框左右边框对齐。模型与 F022 各自控制显隐，不依赖仓库状态。
+模型名和连接来源使用工具栏剩余空间，仅在空间不足时省略，优先保留模型名、推理强度和菜单箭头。
+窄屏工具栏保持单行，优先压缩右侧模型信息，再省略过长的工作树和分支名称，极窄时只显示两者的图标。
+
+F027 和 F018 共用 Markdown 发现与覆盖规则。仅内置 `/trim` 由网页、终端本地接管，不进入普通消息路径。
+本地扫描不受 F026 的 64 轮窗口限制。按需发起一次独立、无工具的模型请求；提示词与含意图、统计和摘录的 JSON
+合计最多 4,608 个 UTF-8 字节（非精确计费 Token）。超限、无可删范围或分析失败时不删除，也不回退到主对话。
+AI 可拒绝或提出轮数与两个清理开关，待确认方案只在内存中有效。分析、取消、确认均不添加模型消息。
+收到「确认裁剪」后重新核对文件和引用，变化即作废。`history_trim` 记录保留的前置图片数，完整和分页重放必须一致。
 
 ## 回归测试索引
 
@@ -88,19 +175,35 @@ F017 仅在对话树删除确认框提供，默认不清理。完整检查其他
 | 编号 | 相关测试文件 |
 |---|---|
 | F001、F014 | `test_runtime.py`、`test_providers.py`、`test_compaction.py`、`test_rewind_preview.py` |
-| F002–F005 | `test_history_pages.py`、`test_server.py`、`test_acp.py` |
+| F002 跨页折叠 | `test_web_paged_turns.py` |
+| F002–F005 | `test_history_pages.py`、`test_session_history.py`、`test_server.py`、`test_acp.py` |
 | F006 | `test_web_svg.py`、`test_web_images.py`、`test_web_streamed_images.py` |
 | F007、F008 | `test_web_timeline.py`、`test_web_reading_position.py`、`test_history_pages.py`、`test_web_feel.py` |
 | F009 | `test_mercurial.py`、`test_hg_management.py`、`test_web_mercurial.py` |
 | F010 | `test_hgshares.py`、`test_web_mercurial.py`、`test_worktree_files.py` |
 | F011 | `test_workspace_context.py`、`test_web_model_worktree.py`、`test_gitflow.py`、`test_web_branch_picker.py` |
+| F011 Git | `test_git_executable.py`、`test_worktree_files.py` |
 | F011 重开 | `test_reopen_checkout.py`、`test_extension_boundaries.py`、`test_web_sessions.py` |
-| F012 | `test_conversation_tree.py`、`test_web_conversation_tree.py` |
+| F012 | `test_conversation_tree.py`、`test_web_conversation_tree.py`、`test_web_sessions.py` |
 | F013 | `test_scheduler.py`、`test_workspace_context.py` |
 | F015 | `test_web_layout.py`、`test_web_conversation_tree.py`、`test_web_no_project.py`、`test_web_e2e_more.py` |
 | F016 | `test_usercommands.py`、`test_setup.py`、`test_web_workbench.py` |
-| F017 | `test_tree_delete.py`、`test_web_tree_delete.py`、`test_gitflow.py`、`test_hgshares.py` |
-| F018 | `test_usercommands.py`、`test_worktree_task.py`、`test_packaging.py`、`test_web_e2e_more.py` |
-| F019 | `test_checkout_refresh.py`、`test_web_checkout_refresh.py`、`test_web_vcs_review.py`、`test_web_mercurial.py` |
+| F017 | `test_tree_delete.py`、`test_web_tree_delete.py`、`test_gitflow.py`、`test_hgshares.py`、`test_server.py` |
+| F018 | `test_usercommands.py`、`test_tui_fixes.py`、`test_web_server_extras.py`、`test_web_e2e_more.py` |
+| F018 终端 | `test_inputs.py`、`test_interactive.py`、`test_status_line_command.py` |
+| F018 交接 | `test_worktree_task.py`、`test_packaging.py` |
+| F019 分支 | `test_branch_view.py`、`test_web_checkout_refresh.py`、`test_checkout_picker.py`、F009、F020 |
+| F019 移除 | `test_web_worktree_removal.py`、`test_web_vcs_review.py`、`test_web_mercurial.py` |
+| F019 | `test_checkout_views.py`、`test_web_checkout_refresh.py`、`test_web_vcs_review.py`、`test_web_ui.py`、F011、F022 |
+| F020 | `test_checkout_lock.py`、`test_web_checkout_lock.py`、F009–F011 与 F017 回归 |
+| F021 | `test_web_composer.py`、`test_web_e2e_more.py` |
+| F022 菜单读取 | `test_checkout_picker.py`、`test_web_checkout_refresh.py` |
+| F022 | `test_web_branch_picker.py`、`test_web_mercurial.py`、`test_web_checkout_lock.py`、`test_web_model_worktree.py` |
+| F023 | `test_web_conversation_width.py`、`test_web_reading_position.py`、`test_web_layout.py` |
+| F024 | `test_web_compact_composer.py`、`test_web_attachments.py`、`test_web_suggestions.py`、F021 和 F022 回归 |
+| F024 模型菜单 | `test_web_model_picker.py`、`test_web_model_picker_groups.py`、`test_web_ui.py` |
+| F025 | `test_web_user_message.py`、`test_web_timeline.py`、`test_web_sent_files.py`、`test_web_layout.py` |
+| F007、F026 | `test_web_history_window.py`、`test_web_timeline_history.py`、`test_web_reading_position.py` |
+| F027 | `test_trim.py`、`test_usercommands.py`、`test_history_pages.py`、`test_rewind_preview.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。

@@ -16,16 +16,16 @@ import threading
 import time
 import uuid
 from collections import deque
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from freehand import attachments, conversation_tree, export, hooks, inputs, session, ui
+from freehand.commands import trim
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
 from freehand.extensions import reopen_checkout, rewind
-from freehand.extensions.context import interactive_context
-from freehand.extensions.worktree import WebAgent
+from freehand.extensions.context import checkout_note, interactive_context
 from freehand.runtime import imagefiles
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
@@ -43,6 +43,7 @@ IMAGES_MAX = attachments.IMAGES_MAX
 
 # Existing callers (including ACP) import the history API from control. The implementation owns its cache.
 history = replay.history
+HistoryIndex = replay.TurnHistoryIndex
 history_page = replay.history_page
 history_index = replay.history_index
 history_around = replay.history_around
@@ -127,11 +128,39 @@ def item_summary(item: Any) -> dict[str, Any]:
 said_item = ui.said_item
 
 
+class _CommandText(str):
+    """Keep a command's display data with its exact inbox entry, even for identical expanded strings."""
+    display: dict[str, Any]
+
+    def __new__(cls, text: str, display: dict[str, Any]):
+        value = super().__new__(cls, text)
+        value.display = display
+        return value
+
+    def __getnewargs__(self):
+        # Some providers copy the request for prompt cache keepalives.
+        return str(self), self.display
+
+
+def _shown(text: str) -> dict[str, Any]:
+    return text.display if isinstance(text, _CommandText) else {"text": text}
+
+
+class _WebAgent(Agent):
+    def journal(self, kind: str, **fields: Any) -> None:
+        # Keep the model transcript and the journal's text intact for rewind and branch matching.
+        text = fields.get("text")
+        if kind == "user" and isinstance(text, _CommandText):
+            fields["display"] = text.display
+        super().journal(kind, **fields)
+
+
 class Controller:
     def __init__(self, session_dir: Path, cwd: Path, *, workbench: Any = None) -> None:
         self.workbench = workbench
         self.dir, self.cwd = session_dir, cwd
-        self.agent = WebAgent(session_dir)
+        self.history_index = HistoryIndex()
+        self.agent = _WebAgent(session_dir)
         self.agent.log_to_stderr = False
         self.agent.observer = self.observe
         self.agent.steerable = True                # someone types here: a message can steer a running response
@@ -141,6 +170,7 @@ class Controller:
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
         self.listeners: list[Callable[[dict[str, Any]], Any]] = []
         self.lock = threading.RLock()
+        self.trim_dialog = trim.Dialogue()
         # A restore may wait on a snapshot whose completion needs self.lock.
         self.folder_lock = threading.Lock()
         self.busy = False
@@ -155,7 +185,6 @@ class Controller:
         self.pending: dict[str, Any] = {}       # settings chosen mid-turn take effect once it is over
         self.tail: threading.Event | None = None          # set to stop reading the running command's output
         self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/branch
-        self._turn_tools = 0                              # tools started in this turn (0 -> files unchanged)
         self.retry: dict[str, Any] | None = None
         self.doing: dict[str, Any] | None = None          # what a working turn is at now, for Activity to show
         self.transport_notice: dict[str, Any] | None = None
@@ -208,8 +237,6 @@ class Controller:
             event = {**event, "seq": self.seq}
             self.buffer.append(event)
             listeners = list(self.listeners)
-        if self.workbench:
-            self.workbench.checkouts.observe(self, event)
         for listener in listeners:
             try:
                 listener(event)
@@ -232,7 +259,8 @@ class Controller:
         cfg, m = self.agent.cfg, self.agent.meta
         info = session.info(self.dir)
         with self.lock:
-            queued, waiting = list(self.queued), list(self.waiting)
+            waiting = [{**e, **_shown(e["text"])} for e in self.waiting]
+            queued = [e["text"] for e in waiting]
         return {"id": self.dir.name, "title": info.get("title") or "", "cwd": str(self.cwd), "busy": self.busy,
                 "project": session.project_path(info), "stopping": self.stopping,
                 "retry": self.retry, "transport_notice": self.transport_notice,
@@ -389,7 +417,6 @@ class Controller:
             elif event in ("response.output_item.done", "response.completed", "response.reasoning_summary_part.done"):
                 self.emit({"type": "block_end"})
         elif kind == "tool_start":
-            self._turn_tools += 1
             self.emit({"type": "tool_start", "name": data["name"], "args": data["args"]})
             if data["name"] == "bash" and data.get("output"):
                 self.follow_output()
@@ -409,12 +436,12 @@ class Controller:
         elif kind == "transcript_edit":
             self.emit({**edit_event(data, data.get("when") == "between turns"), "state": self.state()})
         elif kind == "delivered":
-            text = str(data.get("text", ""))
+            text = data.get("text", "")
             with self.lock:
                 entry = self.forget_waiting(text, "steer")
                 pictures = [export.store_image(self.dir, base64.b64decode(p["image_url"].split(",", 1)[1])).name
                             for p in data.get("images", [])]
-            self.emit({"type": "user", "text": text, "queued": True,
+            self.emit({"type": "user", **_shown(text), "queued": True,
                        "queue_id": entry.get("id") if entry else None, "images": len(pictures), "pictures": pictures})
         elif kind == "retry":
             self._said = ""                               # the call streams the whole reply again
@@ -467,7 +494,8 @@ class Controller:
         threading.Thread(target=read, name="freehand-tail", daemon=True).start()
 
     # ---- turns ---------------------------------------------------------------------------------------------------- #
-    def send(self, text: str, images: list[tuple[str, bytes]] | None = None, mode: str = "steer") -> str:
+    def send(self, text: str, images: list[tuple[str, bytes]] | None = None, mode: str = "steer",
+             *, display: dict[str, Any] | None = None) -> str:
         """Start a turn, steer the running one, or defer a separate turn until it finishes.
         Returns "started" or "queued". Raises ControlError when there is nothing to sign a request with."""
         if mode not in ("steer", "queue"):
@@ -476,7 +504,10 @@ class Controller:
         if not text and not images:
             raise ControlError("The message is empty.")
         text = text or "(see the image)"
+        if display:
+            text = _CommandText(text, display)
         with self.lock:
+            self._check_open()
             if self.busy:
                 parts = [image_part(data) for _, data in images or []]
                 attachments = [{"name": name, "picture": export.store_image(self.dir / ".state" / "queue", data).name}
@@ -501,7 +532,8 @@ class Controller:
             self.stopping = False
             self.busy = True
             self.asked_at = time.time()
-        self.emit({"type": "user", "text": text, "images": len(images or []), "n": len(history_index(self.dir).turns)})
+        self.emit({"type": "user", **_shown(text), "images": len(images or []),
+                   "n": len(history_index(self.dir).turns)})
         self.worker = threading.Thread(target=self.work, args=(text, images or []), name="freehand-turn", daemon=True)
         self.worker.start()
         return "started"
@@ -533,7 +565,7 @@ class Controller:
                     if removed:
                         self.waiting.remove(removed)
                     self.queued.remove(text)
-                    self.emit({"type": "unqueued", "text": text, "queue_id": removed["id"] if removed else None,
+                    self.emit({"type": "unqueued", **_shown(text), "queue_id": removed["id"] if removed else None,
                                "state": self.state()})
                     return
             if entry is not None:
@@ -543,7 +575,7 @@ class Controller:
             if text not in self.queued or not self.agent.unqueue(text):
                 raise ControlError("The model has read it already.")
             removed = self.forget_waiting(text, "steer", latest=True)
-            self.emit({"type": "unqueued", "text": text, "queue_id": removed["id"] if removed else None,
+            self.emit({"type": "unqueued", **_shown(text), "queue_id": removed["id"] if removed else None,
                        "state": self.state()})
 
     def name(self) -> None:
@@ -574,7 +606,7 @@ class Controller:
                         parts = [p for p in parts if p]
                     if message:
                         entry = self.forget_waiting(message, mode)
-                        self.emit({"type": "user", "text": message, "images": len(images),
+                        self.emit({"type": "user", **_shown(message), "images": len(images),
                                    "queue_id": entry.get("id") if entry else None,
                                    "pics": [p["image_url"] for p in parts], "n": len(history_index(self.dir).turns)})
                     else:
@@ -588,7 +620,7 @@ class Controller:
                 self.stopping = False
                 if self.deferred:
                     # A failed turn must not silently discard the follow-ups it never started.
-                    self.emit({"type": "returned", "texts": [text for text, _ in self.deferred],
+                    self.emit({"type": "returned", "texts": [_shown(t)["text"] for t, _ in self.deferred],
                                "images": [{"name": name, "data": base64.b64encode(data).decode("ascii"),
                                            "url": (image_part(data) or {}).get("image_url")}
                                           for _, images in self.deferred for name, data in images]})
@@ -618,16 +650,44 @@ class Controller:
     def turn(self, text: str, images: list[tuple[str, bytes]]) -> bool:
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
         asked, at, sent = text, len(self.agent.items), time.time()
-        snap: dict[str, Any] = {}
-        self._turn_tools = 0
+        tools_before = self.agent.meta["tool_calls"]
+        entry = {"items": at, "commit": None, "text": asked[:4000], "time": sent}
+        if isinstance(asked, _CommandText):
+            original = asked.display["text"].partition("\n\n<conversation_references>")[0]
+            entry["command_title"] = session.clip_title(" ".join(original.split(maxsplit=1)).splitlines()[0])
+        slot: int | None = None
+        snap: dict[str, str | None] = {}
 
         def record(commit: str | None) -> None:
-            snap["commit"] = commit
             with self.lock:
-                self.save_messages(self.messages()
-                                   + [{"items": at, "commit": commit, "text": asked[:4000], "time": sent}])
-        # the snapshot of the files is taken while the model is first called: commands wait for it, the model does not
-        ready = self.snaps.checkpoint_async(asked.splitlines()[0][:80], record)
+                snap["commit"] = commit
+                records = self.messages()
+                if slot is None:
+                    self.save_messages(records + [{**entry, "commit": commit}])
+                    return
+                # The reply finished first. Only fill in its own placeholder, never a later message's.
+                if commit and slot < len(records) and records[slot] == entry:
+                    records[slot]["commit"] = commit
+                    self.save_messages(records)
+            if commit:
+                self.snaps.finish(commit, commit)
+
+        def finish_text() -> None:
+            # Whichever finishes last closes the checkpoint. No command ran, so later edits are never this turn's.
+            nonlocal slot
+            with self.lock:
+                if "commit" not in snap:
+                    # Session ordering and rewind need this message as soon as the reply goes idle.
+                    records = self.messages()
+                    slot = len(records)
+                    self.save_messages(records + [entry])
+                commit = snap.get("commit")
+            if commit:
+                self.snaps.finish(commit, commit)
+
+        # Consecutive replies may finish before their checkpoints. Keep the records in message order without
+        # delaying the next model call; commands still wait for their own checkpoint.
+        ready = self.snaps.checkpoint_async(asked.splitlines()[0][:80], record, after=self._last_snap)
         self._last_snap = ready
         self.agent.tools_gate = ready
         parts = []
@@ -637,9 +697,10 @@ class Controller:
         trusted = self.agent.cfg.get("project_instructions", True) is not False
         if not self.fresh and self.mcp_refresh is not None:
             text = self.mcp_refresh + "\n\n" + text
-        can_switch = bool(self.workbench and session.project_path(session.info(self.dir)))
         text = interactive_context(self.agent, self.cwd, fresh=self.fresh, project=trusted,
-                                   mcp_names=self.mcp_names, worktree=can_switch) + text
+                                   mcp_names=self.mcp_names) + text
+        if isinstance(asked, _CommandText):
+            text = _CommandText(text, asked.display)
         self.fresh = False
         self.mcp_refresh = None
         t0 = time.time()
@@ -661,11 +722,8 @@ class Controller:
                 self.agent.save_transcript()
                 self.agent.save_meta()
 
-        def move(source: Path, target: Path, branch: str) -> dict:
-            return self._move_in_turn(source, target, branch, snap, sent, asked)
-
         try:
-            with self.agent.checkout_scope(self, can_switch, move):
+            with checkout_note(self.agent, Path(self.agent.cfg.get("workdir") or self.cwd)):
                 status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False,
                                                     on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
@@ -673,23 +731,27 @@ class Controller:
             pending = self.agent.take_pending()
             with self.lock:
                 deferred, self.deferred = self.deferred, []
+                give_back = [_shown(e["text"])["text"] for e in self.waiting]
             pending += [(text, [p for _, data in images if (p := image_part(data))]) for text, images in deferred]
-            dropped = [text for text, _ in pending]
+            dropped = [_shown(text)["text"] for text, _ in pending]
             returned_images = [{"name": "image", "data": p["image_url"].split(",", 1)[1], "url": p["image_url"]}
                                for _, parts in pending for p in parts]
             # Never block stop on an unfinished initial snapshot, and skip diffing when no tool ran in this turn.
-            if ready.is_set() and self._turn_tools > 0:
+            if ready.is_set() and self.agent.meta["tool_calls"] > tools_before:
                 self.report_changes(snap.get("commit"))
+            else:
+                finish_text()
             # the person's own messages as typed go back to the input (not_sent also holds shared `!` output)
             self._interrupted_event = {"type": "turn_end", "status": "interrupted", "summary": "",
-                                       "not_sent": dropped, "give_back": list(self.queued),
+                                       "not_sent": dropped, "give_back": give_back,
                                        "returned_images": returned_images, "kept": bool(kept)}
             return False
         except SessionBusy:
             ready.wait()
             # taken by another process just now: the message was not sent, and goes back to the input
             self.elsewhere = True
-            self.emit({"type": "turn_end", "status": "error", "not_sent": [asked], "give_back": [asked],
+            original = _shown(asked)["text"]
+            self.emit({"type": "turn_end", "status": "error", "not_sent": [original], "give_back": [original],
                        "summary": "The model is working on this session in another Freehand window or terminal; "
                                   "your message was not sent."})
             return False
@@ -700,11 +762,15 @@ class Controller:
             return False
         finally:
             self.agent.tools_gate = None
-        ready.wait()
-        self.report_changes(snap.get("commit"))
+        if self.agent.meta["tool_calls"] > tools_before:
+            ready.wait()
+            self.report_changes(snap.get("commit"))
+        else:
+            finish_text()
         elapsed_s = round(time.time() - t0, 1)
+        offer = self.trim_dialog.offer(self.dir, asked) if status in ("replied", "done") else None
         self.emit({"type": "turn_end", "status": status, "summary": summary if status != "replied" else "",
-                   "elapsed_s": elapsed_s})
+                   "elapsed_s": elapsed_s, **({"trim_offer": offer} if offer else {})})
         hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
                                       "elapsed_s": elapsed_s}, cwd=self.cwd, blocking=False)
         if status in ("replied", "done") and not self.titling and session.auto_titles():
@@ -758,6 +824,34 @@ class Controller:
         if snap is not None:
             snap.wait()
 
+    def _check_open(self) -> None:
+        # A request can have resolved the controller just before another tab moved it to Trash.
+        if self.closed:
+            raise ControlError("This conversation is closed. Refresh the conversation list.")
+
+    @contextmanager
+    def lock_for_removal(self) -> Iterator[None]:
+        # Never queue behind a restore, a send or a checkout switch. In particular, switches take the
+        # workbench first, so attempting it last here is safe only with a non-blocking acquisition.
+        busy = "The conversation or workspace is busy. Please try again shortly."
+        with ExitStack() as stack:
+            def take(lock) -> None:
+                if not lock.acquire(blocking=False):
+                    raise ControlError(busy)
+                stack.callback(lock.release)
+
+            take(self.folder_lock)
+            take(self.lock)
+            self._check_open()
+            if self.busy or self.elsewhere or self.shell_proc is not None or self.waiting or self.deferred:
+                raise ControlError(busy)
+            # Text-only turns can finish first. The checkpoint callback still needs self.lock to save its record.
+            if self._last_snap is not None and not self._last_snap.is_set():
+                raise ControlError("The file checkpoint is still being saved. Please try again shortly.")
+            if self.workbench is not None:
+                take(self.workbench.lock)
+            yield
+
     def idle(self) -> None:
         if self.busy:
             raise ControlError("This waits until the model is done.")
@@ -766,6 +860,7 @@ class Controller:
     def switch_worktree(self, source: Path, target: Path, branch: str, *, saved: bool = False) -> dict[str, Any]:
         """Rebind this idle conversation in place, preserving the agent, its transcript and SSE listeners."""
         with self.folder_lock, self.lock:
+            self._check_open()
             self.idle()
             if self.elsewhere or self.shell_proc is not None or self.waiting or self.deferred:
                 raise ControlError("Wait for this conversation and its shell commands to finish first.")
@@ -783,41 +878,7 @@ class Controller:
             self.emit({"type": "worktree", "state": state})
             return state
 
-    def _move_in_turn(self, source: Path, target: Path, branch: str, snap: dict, sent: float, asked: str) -> dict:
-        # submit already owns the session lock. Close the source segment and checkpoint the destination
-        # before allowing another command. One message can have a different rewind point in each checkout.
-        records = self.messages()
-        if not records or records[-1].get("time") != sent:
-            raise ControlError("No saved file checkpoint for this message.")
-        self.snaps.bind_workdir()
-        dest = Snapshots(self.dir, target)
-        commit = dest.checkpoint(asked.splitlines()[0][:80])
-        if not commit:
-            raise ControlError(dest.disabled or "Could not checkpoint the destination worktree.")
-        record = records[-1]
-        points = dict(record.get("worktree_commits", {}))
-        points.setdefault(str(source), snap.get("commit"))
-        points.setdefault(str(target), commit)
-        try:
-            with self.lock:
-                if self.stopping or self.waiting or self.deferred or self.shell_proc is not None:
-                    raise ControlError("The conversation changed while switching worktrees.")
-                self.save_messages([*records[:-1], dict(record, worktree_commits=points, commit=points[str(target)])])
-                try:
-                    self.report_changes(snap.get("commit"))
-                    self._move_workdir(source, target, branch, dest)
-                except Exception:
-                    self.save_messages(records)
-                    raise
-                snap["commit"] = commit
-        except Exception:
-            dest.discard_checkpoint(commit)
-            raise
-        state = self.state()
-        self.emit({"type": "worktree", "state": state})
-        return state
-
-    def _move_workdir(self, source: Path, target: Path, branch: str, snaps: Snapshots | None = None) -> None:
+    def _move_workdir(self, source: Path, target: Path, branch: str) -> None:
         metadata, config = self.dir / "session.json", self.dir / "config.json"
         info = json.loads(metadata.read_text(encoding="utf-8"))
         cfg = json.loads(config.read_text(encoding="utf-8"))
@@ -832,7 +893,7 @@ class Controller:
             info.pop("worktree", None)
         else:
             info["worktree"] = {"branch": branch, "base": ""}
-        snaps = snaps or Snapshots(self.dir, target)
+        snaps = Snapshots(self.dir, target)
         self.snaps.bind_workdir()
         from freehand import checkout_guard
         with checkout_guard.binding(target):
@@ -859,6 +920,7 @@ class Controller:
         box: list[Any] = []
         cancel = threading.Event()
         with self.lock:
+            self._check_open()
             if self.shell_proc is not None:
                 raise ControlError("A shell command is already running. Stop it before starting another.")
             self.invalidate_suggestion()
@@ -872,8 +934,8 @@ class Controller:
 
         try:
             self.emit({"type": "shell_start", "command": command})
-            rc, output = inputs.run_shell(command, self.cwd, int(self.agent.cfg.get("tool_output_max_chars") or 40000),
-                                          started=started)
+            limit = int(self.agent.cfg.get("tool_output_max_chars") or 40000)
+            rc, output = inputs.run_shell(command, self.cwd, limit, started=started)
         finally:
             with self.lock:
                 self.shell_proc = self.shell_cancel = None
@@ -1037,7 +1099,8 @@ class Controller:
         elif code and changes:
             self.agent.notes.append(f"[harness] the user put the files back as they were before their message "
                                     f"“{firsts[n][:80]}”: {listing}.")
-        return {"text": text if talk else "", "files": len(changes) if code else 0, "conversation": talk,
+        restored = shown[n].get("display") or {"text": text}
+        return {**(restored if talk else {"text": ""}), "files": len(changes) if code else 0, "conversation": talk,
                 "overwritten": overwritten}
 
     def put_back(self) -> dict[str, Any]:

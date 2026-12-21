@@ -636,6 +636,8 @@ def test_a_session_is_exported_and_deleted_and_files_are_found_for_a_mention(pro
     headers, text = project.raw(f"/api/sessions/{sid}/export?format=md")
     assert headers["Content-Type"].startswith("text/markdown") and b"Hello." in text
 
+    # A text-only turn can report idle before its checkpoint is ready for removal.
+    assert project.hub.controller(sid)._last_snap.wait(5)
     assert project.request(f"/api/sessions/{sid}/delete", {}) == (200, {"ok": True})
     assert project.request("/api/state")[1]["sessions"] == [] and project.request(f"/api/sessions/{sid}")[0] == 404
     assert (session.sessions_dir().parent / "trash" / sid / "transcript.json").is_file()   # moved, not erased
@@ -929,6 +931,65 @@ def test_markdown_shows_a_local_image_and_leaves_one_on_the_web_a_link(tmp_path)
     web = out.split(" and ")[1]
     assert 'class="web-link" href="https://example.com/a.png"' in web and 'src="https://example.com' not in web
     assert web.count("<img") == 1 and 'class="web-icon web-favicon"' in web
+
+
+@pytest.mark.parametrize("stop_first", [False, True])
+def test_text_turns_finish_before_slow_checkpoint_and_preserve_undo_order(project, monkeypatch, stop_first):
+    responding = threading.Event()
+    resume = threading.Event()
+
+    def first(_body):
+        responding.set()
+        if stop_first:
+            resume.wait(10)
+        return [say("First answer")]
+
+    srv = FakeResponses([first, [say("Second answer")]])
+    session.save_setting("api_base", srv.url)
+    session.set_trust(project.hub.cwd, True)
+    c = project.hub.create(project.hub.cwd)
+    started, release = threading.Event(), threading.Event()
+    checkpoint = c.snaps.checkpoint
+    events = []
+    c.listeners.append(events.append)
+
+    def slow(label):
+        if label == "First question":
+            started.set()
+            release.wait(10)
+        return checkpoint(label)
+
+    monkeypatch.setattr(c.snaps, "checkpoint", slow)
+    try:
+        c.send("First question")
+        assert started.wait(5) and responding.wait(5)
+        if stop_first:
+            c.interrupt()
+            resume.set()
+        c.worker.join(3)
+        assert not c.busy and not c._last_snap.is_set()
+        c.send("Second question")
+        c.worker.join(3)
+        assert not c.busy and not c._last_snap.is_set()
+        assert [r["text"] for r in c.messages()] == ["First question", "Second question"]
+        assert [r["commit"] for r in c.messages()] == [None, None]
+        first_status = "interrupted" if stop_first else "replied"
+        assert [e["status"] for e in events if e["type"] == "turn_end"] == [first_status, "replied"]
+        assert not any(e["type"] == "changes" for e in events)
+    finally:
+        resume.set()
+        release.set()
+        c.worker.join(5)
+        assert c._last_snap.wait(5)
+        srv.close()
+    entries = c.snaps.entries()
+    assert [r["text"] for r in c.messages()] == ["First question", "Second question"]
+    assert [r["commit"] for r in c.messages()] == [e["commit"] for e in entries]
+    assert all(e["end"] == e["commit"] for e in entries)
+    later = project.hub.cwd / "personal.txt"
+    later.write_text("mine")
+    assert c.undo()["files"] == []
+    assert later.read_text() == "mine"
 
 
 def test_interrupt_does_not_wait_for_slow_snapshot_and_emits_stopping(tmp_path, client, monkeypatch):

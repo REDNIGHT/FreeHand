@@ -1,0 +1,81 @@
+"""Worktree selection with a graphical-session PATH, without depending on the host's Apple Git."""
+from __future__ import annotations
+
+import os
+import shlex
+import shutil
+
+import pytest
+
+from freehand import git_executable as selection, gitflow, vcs, workbench
+from test_gitflow import client as git_client, repo, switch
+from test_workbench import create, get
+
+
+client = git_client
+
+
+def wrapper(folder, script):
+    folder.mkdir()
+    binary = folder / 'git'
+    binary.write_text(f'#!/bin/sh\n{script}\nexec {shlex.quote(shutil.which("git"))} "$@"\n')
+    binary.chmod(0o755)
+    return str(binary)
+
+
+def graphical_path(monkeypatch, system, *candidates):
+    monkeypatch.setattr(selection, 'MACOS', True)
+    monkeypatch.setattr(selection, 'SYSTEM_GIT', system)
+    monkeypatch.setattr(selection, 'LOCAL_GITS', candidates)
+    monkeypatch.setenv('PATH', os.path.dirname(system) + os.pathsep + os.environ['PATH'])
+
+
+OLD_GIT = '''
+case "$*" in
+    --version) echo 'git version 2.24.3 (Apple Git-128)'; exit 0 ;;
+    *'worktree list --porcelain -z') exit 129 ;;
+    *'worktree '*) exit 1 ;;
+esac
+'''
+
+
+def test_panel_creation_and_switch_share_a_verified_git(client, tmp_path, monkeypatch):
+    root = client.hub.cwd
+    repo(root)
+    system = wrapper(tmp_path / 'Apple Git', OLD_GIT)
+    malformed = wrapper(tmp_path / 'broken', 'echo "worktree /without-nul"; exit 0')
+    local = wrapper(tmp_path / 'local git', '')
+    graphical_path(monkeypatch, system, malformed, local)
+    sid = create(client)
+    target = gitflow.new_worktree(root, 'feature/native', 'main')
+    assert [row['worktree'] for row in workbench.listed_worktrees(root)] == [str(root), str(target)]
+    status, summary = get(client, 'git-summary', sid, pr=0)
+    assert status == 200 and summary['worktrees'] == [{'path': str(target), 'branch': 'feature/native'}]
+    assert switch(client, sid, root, target)[0] == 200
+    assert client.hub.controller(sid).cwd == target
+    assert vcs.workspace(target)['main_worktree'] == str(root)
+    assert switch(client, sid, target, root, 'main')[0] == 200
+    assert shutil.which('git') == system
+    assert selection.git_command(vcs.GIT, 'status') == [*vcs.GIT, 'status']
+
+
+def test_no_compatible_git_retains_strict_error(tmp_path, monkeypatch):
+    repo(tmp_path)
+    system = wrapper(tmp_path / 'Apple Git', OLD_GIT)
+    graphical_path(monkeypatch, system, wrapper(tmp_path / 'also old', OLD_GIT))
+    with pytest.raises(workbench.WorkbenchError, match='2.24.3') as exc:
+        workbench.registered_worktrees(tmp_path)
+    assert system in str(exc.value) and 'worktree list -z' in str(exc.value)
+
+
+@pytest.mark.parametrize('scenario', ['compatible', 'custom', 'not-macos', 'other-error'])
+def test_unrelated_git_choices_are_preserved(tmp_path, monkeypatch, scenario):
+    scripts = {'compatible': '', 'other-error': OLD_GIT.replace('129', '128')}
+    system = wrapper(tmp_path / 'system', scripts.get(scenario, OLD_GIT))
+    local = wrapper(tmp_path / 'local', '')
+    graphical_path(monkeypatch, system, local)
+    if scenario == 'custom':
+        monkeypatch.setattr(selection, 'SYSTEM_GIT', '/usr/bin/git')
+    if scenario == 'not-macos':
+        monkeypatch.setattr(selection, 'MACOS', False)
+    assert selection.git_command(vcs.GIT, *selection.WORKTREE_LIST) == [*vcs.GIT, *selection.WORKTREE_LIST]

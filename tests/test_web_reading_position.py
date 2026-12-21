@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from browser_ui import click
 import test_web_timeline as timeline
 
 page = timeline.page
@@ -123,7 +124,7 @@ def append_turns(folder, n, count=1):
 @pytest.mark.parametrize('motion', ['no-preference', 'reduce'])
 def test_external_append_keeps_history_window_and_paging(page, tmp_path, motion):
     folder = chat(page, tmp_path, motion)
-    page.eval("""document.querySelector('.timeline-mark[data-start="7"]').click()""")
+    click(page, timeline.turn_target(page, 7))
     page.wait_for("document.activeElement.dataset.n === '7' && !log.timelinePage.glide")
     page.eval("""window.line = log.querySelector('.say p'); window.topBefore = y(line);
         window.gap = log.timelinePage.range.gap; requests.length = 0""")
@@ -174,7 +175,8 @@ def test_external_during_jump_and_rewind_cannot_restore_an_old_window(page, tmp_
         const result = await realApi(url, ...args);
         if (url.includes('history?around=7&')) await new Promise(resolve => {window.resume = resolve});
         return result;
-      }; document.querySelector('.timeline-mark[data-start="7"]').click()""")
+      }; true""")
+    click(page, timeline.turn_target(page, 7))
     page.wait_for('!!window.resume')
     append_turns(folder, 30)
     page.wait_for("log.textContent.includes('Answer 31')")
@@ -194,7 +196,7 @@ def test_external_during_jump_and_rewind_cannot_restore_an_old_window(page, tmp_
 
 def test_external_append_to_sliced_reply_keeps_history_window(page, tmp_path):
     folder = timeline.paged_chat(page, tmp_path, 30, long_tail=True)
-    page.eval("""document.querySelector('.timeline-mark[data-start="3"]').click()""")
+    click(page, timeline.turn_target(page, 3))
     page.wait_for("document.activeElement.dataset.n === '3'")
     page.eval('window.held = document.activeElement; window.beforeY = held.getBoundingClientRect().top')
     with (folder / 'log/journal.jsonl').open('a') as f:
@@ -224,6 +226,19 @@ def test_wheel_takes_over_while_answer_is_still_flowing(page, tmp_path):
     assert page.eval("view.unseenContent && !view.stuck && !$('latest').hidden && !requests.length")
     page.eval("$('latest').click()")
     page.wait_for('view.stuck && fromBottom() < 2')
+
+
+def test_downward_wheel_at_rounded_timeline_limit_resumes_following(page):
+    timeline.draw(page, timeline.history(3))
+    click(page, '.timeline-mark:last-child')
+    page.wait_for("document.activeElement.dataset.n === '2' && !view.stuck && fromBottom() < 2")
+    # Deliver the wheel before the scroll event for the compositor's one-pixel correction.
+    assert page.eval("""(() => {
+      log.scrollTop = lastScrollTop - 1;
+      if (fromBottom() !== 1 || log.scrollTop === lastScrollTop) return false;
+      log.dispatchEvent(new WheelEvent('wheel', {deltaY: 100}));
+      return view.stuck && fromBottom() < 2 && !view.unseenContent;
+    })()""")
 
 
 def test_external_next_three_turns_do_not_discard_contiguous_page(page, tmp_path):

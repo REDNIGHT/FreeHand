@@ -93,10 +93,12 @@ sharing.
 | `/theme auto` | follow terminal appearance where supported; run again to recheck the background |
 | `/resume` keys | Ctrl-A every folder's sessions, Ctrl-R rename, Ctrl-D delete (to `~/.freehand/trash`) |
 | `/init`, `/review` | ask the model to write an AGENTS.md for this repository, or to review the uncommitted changes |
+| `/plan [goal]` | plan a task together; send `/plan` again to summarize without starting work |
 | `/worktree-task` | hand off an agreed plan to a separate Git worktree or Mercurial Share (desktop service required) |
 | `/context` | open the model's editable transcript in `$EDITOR` |
 | `/skills` | the skills this folder's sessions are told about |
 | `/diff` | what the files changed since your last message (`/diff all`: the whole session; `/diff PATH` for one) |
+| `/trim` | review older display history with AI, then confirm or cancel in chat (interactive only) |
 | `/undo` | restore the files to before one of your messages, one turn at a time |
 | `/copy` | copy the model's last reply as Markdown; `/copy N` the Nth from the end, `/copy code` a code block |
 | `/fork` (or `/branch`) | go on in a copy of this session; it stays as it was (`--resume ID --fork` from the shell) |
@@ -159,6 +161,50 @@ with `42` put in at `$ARGUMENTS` (or after the text). A `description:` between `
 the `/` menu. Interactive actions such as `/model` keep their names. For message commands, trusted project files
 win over personal files, which win over skills, which win over the packaged defaults in `src/freehand/commands/`.
 
+The first argument can follow the command on the same line or the next. Blank lines and indentation inside the
+argument are preserved. This also applies to skills invoked by name.
+
+### Trim older display history
+
+Use `/trim` in the web, desktop or terminal chat to review older **display history**. `/trim 50` keeps at least
+50 recent turns, `/trim 7d` protects the last seven days, and free text describes other preferences. A local scan
+includes turns outside the latest 64 visible ones. If there is a removable prefix, the built-in command can make
+one separately billable, tool-free request to the selected model. The Markdown instructions and JSON input (intent,
+statistics and sampled questions and replies) together are capped at 4,608 UTF-8 bytes, not a tokenizer-specific
+billing limit. It sends no full transcript, images or command output. Personal and trusted project overrides still
+run as regular message commands. The built-in command requires an interactive session.
+
+The model can refuse or recommend a smaller cut. The local preview shows the reason, counts and estimated savings.
+Reply `确认裁剪` to permanently remove the proposed prefix or `取消裁剪` to cancel. Submit a new `/trim` to revise it.
+Analysis and confirmation never add turns to the main model context. Confirmation and cancellation are local;
+changes to history or planned deletions require a fresh preview. Failure does not retry through the main agent.
+Only unused session image copies and command output files are eligible. Trimming leaves the transcript, snapshots,
+compaction archives and original project files intact. This is not a context reset or a way to erase every copy.
+
+### Plan a task
+
+Send `/plan` to plan what you've been discussing, or add a goal, e.g. `/plan Add CSV export. Budget: 30 minutes.`
+Ordinary discussion alone does not enter planning. Refine the plan in ordinary messages.
+The prompt asks the model to investigate as needed without editing files or
+assigning work, suggest defaults and ask only for decisions it needs from you. The plan covers scope, acceptance
+checks, steps and whether to involve other conversations. If you don't set a time budget, the model suggests one
+separately from its estimate of how long the work will take. If the estimate exceeds the budget, the model
+should suggest adjustments.
+
+- Send `/plan` again to summarize the latest agreement and end planning **without** authorizing work.
+- Say “go ahead” to have the model coordinate execution here, or send `/worktree-task` to hand off the agreed plan.
+  The handoff should include the goal, steps, time budget, constraints, stop conditions and acceptance checks.
+- Questions and hypotheticals don't authorize work. Cancel to end planning without proceeding.
+
+By default the model should stop and report when the goal is met and checks pass, the budget runs out (list unfinished
+work and wait for an extension), or you need to decide something (offer options and a recommendation). You can add
+stop conditions. The budget starts at execution, excludes planning and time waiting for decisions, and counts parallel
+work only once.
+
+After preserving results, the model may keep, archive or move to trash only conversations it created for this task,
+without deleting code or worktrees. These instructions rely on conversation context. `/plan` is an explicit message
+template, not a skill or persistent mode. It doesn't enforce read-only access, keep precise time or schedule work.
+
 ### Hand off a task
 
 Use `/worktree-task` after discussing a plan. Add any last instructions after the command. It asks the model to
@@ -166,8 +212,8 @@ prepare a self-contained message and use the current Freehand CLI. The new conve
 project, with its own checkout and no copied chat history. This is an explicit command, not an auto-discovered skill.
 A personal `commands/worktree-task.md` still takes precedence; move it out of that directory to use the default.
 
-You can also send one message directly. Start in a trusted main checkout with this instance's desktop app or
-background service running. Without `FREEHAND_SESSION`, the new conversation is top-level.
+Run in the parent conversation's checkout or the trusted project's main checkout with this instance's desktop app
+or background service running. Outside a conversation, run from the main checkout to create a top-level conversation.
 
 ```bash
 freehand worktree-task start history-autoload <<'MESSAGE'
@@ -175,9 +221,16 @@ Implement history autoloading, preserve scroll position, test it and commit loca
 MESSAGE
 ```
 
-The task name is used for the conversation, branch or independent bookmark, and folder when available. Use `--title`
-to override the title or `--base REV` to pick a starting revision. The default is the current commit; uncommitted
-files stay in the original checkout. There is no automatic merge, push or cleanup. `freehand worktree-task status ID`
+The task name is used for the conversation, Git branch and folder when available. Mercurial creates a Share on the
+starting revision's named branch, with no new bookmark. Pass `--bookmark` to create an independent bookmark named
+after the task. Use `--title` to override the title or `--base REV` to pick a starting revision.
+By default, the starting revision is the commit checked out in the parent conversation, even when the command runs
+from the main checkout. Without a parent it is the current commit.
+An explicit `--base` is resolved where you run the command instead.
+Changes made later in the parent and uncommitted files are not copied. Git still creates a separate task branch.
+Unless you set a default lock level in Appearance, new task conversations lock both the worktree and branch
+(including the active Mercurial bookmark) in their UI. This does not block shell commands or other conversations.
+There is no automatic merge, push or cleanup. `freehand worktree-task status ID`
 reads the delivery receipt and conversation state. `started` confirms delivery, not completion. If the result is
 uncertain, check that conversation rather than sending again: the same project and name cannot be dispatched twice.
 
@@ -245,16 +298,11 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   **Split** compares old/new side by side; **Wrap** wraps long lines. Files can fold independently, and live
   refresh keeps the reading position. Panels can be resized by dragging their separators (arrow keys also work).
   Beside a narrow window's conversation the diff takes the sidebar's place; a click beside it closes it.
-- **Working in another checkout.** In a web or desktop project conversation you can ask the model to
-  “create a worktree named login and work there” or “switch this conversation to the worktree at …”.
-  Standalone Bash commands `freehand worktree current` and `freehand worktree list` show the active checkout
-  and known worktrees. `freehand worktree create NAME [--base REV]` creates a Git worktree or Hg Share with an
-  independent bookmark without moving the conversation. Add `--switch` to enter it immediately.
-  `freehand worktree switch PATH` enters an existing checkout of the same repository. An unambiguous branch,
-  bookmark or folder name also works. These commands require an active web or desktop project turn, not a separate
-  terminal. The CLI returns the new location. Subsequent commands, panels and file undo follow that folder.
-  Neither `cd` nor `git worktree add` alone moves the conversation. No files are moved. If a message edits both
-  folders, rewind files in one folder at a time. Close active terminals before switching.
+- **Working in another checkout.** Use native commands such as `git worktree list`, `git worktree add`,
+  `hg root` and `hg share` (with the share extension enabled). `git -C PATH` and `hg --cwd PATH` affect only
+  that command. To move the conversation, close its terminals and choose **Switch** in the worktree menu.
+  Creating a checkout or running `cd` does not rebind the conversation. Panels and file undo follow the selected
+  folder, not files edited elsewhere. The separate `/worktree-task` command starts a new conversation.
 - **Mercurial worktrees.** In a trusted project, choose **Hg → Worktrees → Find Shares** to refresh the list.
   Only this button searches neighbouring folders and one level inside nearby groups for copies of the same store.
   Independent clones are not Shares. Matching paths are remembered and checked again when the list opens.
@@ -332,7 +380,7 @@ not start (no credentials, no task) and 130 when interrupted.
 - Nobody is asked whether to trust the folder, so a folder you have not trusted runs without its `AGENTS.md` and
   project skills, and stderr says so when it has them.
 - A task or message that is a slash command of the kind that is a message (your own, a trusted project's, a
-  skill, `/init`, `/review`, `/worktree-task`) expands just as in the terminal. Interactive commands
+  skill, `/init`, `/review`, `/plan`, `/worktree-task`) expands just as in the terminal. Interactive commands
   (`/model`, `/undo`, ...) are interactive only.
 
 With `--json`, stdout carries one JSON object per line instead:

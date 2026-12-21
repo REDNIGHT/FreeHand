@@ -1,263 +1,302 @@
-"""A checkout hint is a read, including while another conversation is running."""
+"""Refresh on navigation and at end of turn, not on each command or window focus."""
+import shlex
 import time
-from pathlib import Path
-
-import pytest
 
 from fakes import call
-from freehand import session, vcs
-from test_web_model_worktree import (checkout_call, chrome_page as page_fixture, client as hg_client, git_repo,
-                                     model as fake_model, project as git_client, repo as hg_repo)
+from freehand import session
+from freehand.vcs import hg
+from test_web_e2e import chrome_page as browser
 from test_web_workbench import start
-from test_workbench import create, git, post
+from test_workbench import create, git
+from test_workspace_context import (client as hg_client, git_repo, model as fake_model,
+                                    project as git_client, repo as source)
 
-client = hg_client
-repo = hg_repo
+chrome_page = browser
 project = git_client
+client = hg_client
+repo = source
 model = fake_model
-chrome_page = page_fixture
 
 
-def open_tab(page, server, sid, tab):
+def watch(page, server, sid, tab):
     start(page, server, sid)
-    page.wait_for('view.stream?.readyState === 1')
-    page.eval(f"freehandWorkbench.open('git', {{tab: '{tab}'}})")
-    page.wait_for(f"freehandPanels.gitTab() === '{tab}' && !!document.querySelector('.wb-tabs .on')", timeout=30)
-    page.eval('''window.streamBefore = view.stream; input.value = 'unchanged draft';
-        window.reads = []; window.refreshed = 0;
-        window.readSnapshot = freehandPanels.read;
-        freehandPanels.read = params => { reads.push(params.tab); return readSnapshot(params); };
-        addEventListener('freehand-checkout-refreshed', () => refreshed++);''')
+    page.wait_for('view.stream?.readyState === 1 && !!freehandPanels.summary()', timeout=30)
+    page.eval(f"freehandWorkbench.open('git', {{tab: '{tab}', worktrees: {str(tab == 'Worktrees').lower()}}})")
+    page.wait_for('!!document.querySelector(".wb-tabs .on")', timeout=30)
+    page.eval('''window.original = api; window.reads = []; window.before = view.stream; input.value = 'draft';
+        api = (url, data) => {
+          if (!data && url.startsWith('/api/workbench/git-summary?')) reads.push(new URL(url, location).search);
+          return original(url, data);
+        }''')
 
 
-def assert_stable(page):
-    assert page.eval("streamBefore === view.stream && input.value === 'unchanged draft'")
+def test_native_worktree_add_reads_once_after_turn(project, model, chrome_page, tmp_path):
+    page, root = chrome_page, project.hub.cwd
+    git_repo(root)
+    sid = create(project)
+    c = project.hub.controller(sid)
+    watch(page, project, sid, 'Worktrees')
+    target = tmp_path / 'side'
+    model.script[0] = [call('bash', 1, command=f'git worktree add -b side {shlex.quote(str(target))}'),
+                       call('bash', 2, command='while [ ! -f release ]; do sleep 0.1; done', timeout_s=30)]
+    c.send('Create only')
+    try:
+        page.wait_for("view.state.busy && log.textContent.includes('while [')")
+        page.eval("dispatchEvent(new Event('focus'))")
+        time.sleep(.9)
+        assert page.eval('reads.length') == 0
+    finally:
+        (root / 'release').touch()
+        c.worker.join(25)
+    page.wait_for("!view.state.busy && document.querySelectorAll('.git-worktree').length === 2")
+    assert page.eval('reads.length') == 1
+    assert page.eval("document.querySelector('.chip.branch').textContent") == 'main'
+    assert page.eval("view.stream === before && input.value === 'draft'")
+    assert session.trust(target) is None and c.cwd == root
+    assert session.info(c.dir)['cwd'] == str(root)
+    git(root, 'worktree', 'remove', str(target))
+    page.eval("document.querySelector('.chip.worktree').click()")
+    page.wait_for("!!document.querySelector('.worktrees-menu') && !document.querySelector('.other-tree')")
     assert not page.exceptions
 
 
-@pytest.mark.parametrize('kind', ['git', 'hg'])
-def test_model_create_without_switch_and_remove(request, kind, chrome_page):
-    page = chrome_page
-    server = request.getfixturevalue('project' if kind == 'git' else 'client')
-    responses = request.getfixturevalue('model')
-    source = server.hub.cwd
-    if kind == 'git':
-        git_repo(source)
-    sid = create(server)
-    c = server.hub.controller(sid)
-    open_tab(page, server, sid, 'Worktrees')
-    rows = f"document.querySelectorAll('.{kind}-worktree')"
-    # Hold the next command until the UI sees the new sibling, not just until idle.
-    responses.script[0] = [checkout_call(1, 'create', 'sibling'),
-                           call('bash', 2, command='while [ ! -f release ]; do sleep 0.1; done', timeout_s=45)]
-    c.send('Create a sibling and stay here')
-    try:
-        page.wait_for(rows + '.length === 2', timeout=35)
-        assert c.busy and c.cwd == source and session.info(c.dir)['cwd'] == str(source)
-        assert page.eval(rows + "[0].querySelector('button').textContent") == 'Current'
-        assert 'sibling' in page.eval(rows + '[1].textContent')
-        assert 'sibling' not in page.eval("document.querySelector('.chip.branch').textContent")
-        target = Path(page.eval(rows + "[1].querySelector('.what span').textContent"))
-    finally:
-        (source / 'release').touch()
-        c.worker.join(30)
-    assert session.trust(target) is None
-    other = create(server)
-    assert post(server, 'git', other, action='worktree-remove', path=str(target), confirm=True)[0] == 200
-    page.wait_for(rows + '.length === 1', timeout=30)
-    assert not target.exists() and c.cwd == source
-    assert_stable(page)
-
-
-def test_same_cwd_bash_updates_files_and_patch_without_resetting_editor(project, model, chrome_page):
+def test_branch_menu_and_history_read_on_open(project, chrome_page):
     page, root = chrome_page, project.hub.cwd
     git_repo(root)
-    for i in range(50):
-        (root / f'note{i:02d}').write_text('before')
-    sid = create(project)
-    open_tab(page, project, sid, 'Changes')
-    page.eval('''window.picked = document.querySelector('.git-files [data-path=note20]');
-        picked.querySelector('input').click(); picked.querySelector('button').click();
-        window.editorBefore = document.querySelector('.git-content .wb-field input');
-        editorBefore.value = 'half written'; editorBefore.dispatchEvent(new Event('input'));
-        editorBefore.focus(); editorBefore.setSelectionRange(2, 6);
-        document.querySelector('.git-files').scrollTop = 200;
-        $('drawer-body').scrollTop = 100; window.beforeScroll = $('drawer-body').scrollTop;''')
-    page.wait_for("!!document.querySelector('.git-patch')")
-    assert 'before' in page.eval("document.querySelector('.git-patch').textContent")
-    model.script[0] = [call('bash', 1, command='git switch -c other && echo after > note20 && echo new > extra')]
-    c = project.hub.controller(sid)
-    c.send('Switch branch in this folder')
-    page.wait_for("document.querySelector('.git-branch b').textContent === 'other'", timeout=30)
-    page.wait_for("document.querySelector('.git-patch').textContent.includes('after')")
-    assert page.eval("document.querySelector('.chip.branch').textContent") == 'other'
-    assert page.eval("picked.isConnected && picked.querySelector('input').checked && picked.classList.contains('on')")
-    assert page.eval("document.activeElement === editorBefore && editorBefore.value === 'half written' && "
-                     "editorBefore.selectionStart === 2 && editorBefore.selectionEnd === 6")
-    assert page.eval("$('drawer-body').scrollTop === beforeScroll && !!document.querySelector('[data-path=extra]')")
-    assert page.eval("document.querySelector('.git-files').scrollTop") == 200
-    assert c.cwd == root and page.eval('reads.every(t => t === "Changes")')
-    assert_stable(page)
-
-
-def test_other_conversation_rename_while_searching_and_latest_history(project, chrome_page, tmp_path):
-    root, page = project.hub.cwd, chrome_page
-    git_repo(root)
-    linked = tmp_path / 'linked'
-    git(root, 'worktree', 'add', '-b', 'linked', str(linked))
-    sid = create(project)
-    session.set_trust(linked, True)
-    other = project.hub.create(linked)
-    open_tab(page, project, sid, 'Branches')
-    page.eval('''document.querySelector('.chip.branch').click();
-        window.searchBefore = document.activeElement; searchBefore.value = 'name';
-        searchBefore.dispatchEvent(new Event('input'));''')
-    git(linked, 'branch', '-m', 'renamed')
-    other.emit({'type': 'tool_end', 'name': 'bash'})
-    page.wait_for("document.querySelector('.branch-list button')?.title === 'renamed'")
-    page.wait_for("document.querySelector('.git-content').textContent.includes('renamed')")
-    assert page.eval("document.activeElement === searchBefore && searchBefore.value === 'name'")
-    assert 'linked' not in page.eval("document.querySelector('.git-content').textContent")
-    page.eval("closeMenus(); document.querySelector('[data-name=History]').click()")
-    page.wait_for("!!document.querySelector('.commit-row')")
-    page.eval("document.querySelector('.commit-row').click()")
-    page.wait_for("document.querySelector('.git-patch').textContent.includes('initial')")
-    page.eval("document.querySelector('.commit-row').focus()")
+    watch(page, project, create(project), 'Changes')
+    git(root, 'switch', '-c', 'new-branch')
     git(root, 'commit', '--allow-empty', '-m', 'latest revision')
-    other.emit({'type': 'idle'})
-    page.wait_for("document.querySelector('.commit-row').textContent.includes('latest revision')")
-    assert page.eval("document.querySelector('.git-patch').textContent.includes('initial')")
-    assert page.eval("document.activeElement.matches('.commit-row') && "
-                     "document.activeElement.textContent.includes('initial')")
-    assert_stable(page)
-
-
-def test_hg_other_session_bookmark_and_error_end(client, repo, chrome_page):
-    page = chrome_page
-    vcs.hg(repo, 'bookmark', 'old')
-    sid = create(client)
-    other = client.hub.controller(create(client))
-    open_tab(page, client, sid, 'Branches')
     page.eval("document.querySelector('.chip.branch').click()")
-    vcs.hg(repo, 'bookmark', '-m', 'old', 'fresh')
-    other.emit({'type': 'turn_end', 'status': 'error'})
-    page.wait_for("document.querySelector('.chip.branch').textContent === 'fresh'", timeout=30)
-    assert '● fresh' in page.eval("document.querySelector('.hg-ref').textContent")
-    assert 'fresh' in page.eval("document.querySelector('.branch-before').textContent")
-    assert 'old' not in page.eval("document.querySelector('.hg-refs').textContent")
-    assert_stable(page)
+    page.wait_for("document.querySelector('.branch-before')?.textContent.includes('new-branch')")
+    assert page.eval("document.querySelector('.chip.branch').textContent") == 'new-branch'
+    page.eval("closeMenus(); document.querySelector('[data-name=History]').click()")
+    page.wait_for("document.querySelector('.commit-row')?.textContent.includes('latest revision')")
+    assert page.eval("view.stream === before && input.value === 'draft'")
+    assert not page.exceptions
 
 
-def test_bounded_debounce_final_refresh_and_late_read(project, chrome_page):
-    root, page = project.hub.cwd, chrome_page
+def test_commit_input_and_selection_survive_same_folder_turn(project, chrome_page, model):
+    page, root = chrome_page, project.hub.cwd
     git_repo(root)
+    (root / 'a.txt').write_text('changed')
     sid = create(project)
-    open_tab(page, project, sid, 'Worktrees')
-    page.eval('''window.tool = () => freehandCheckoutRefresh.live({type: 'tool_end', name: 'bash'});
-        for (let i=0; i<40; i++) tool();''')
-    time.sleep(.3)
-    assert page.eval('reads.length') == 0
-    page.wait_for('refreshed === 1')
-    assert page.eval('reads.length') == 1
-    page.eval('window.burst = setInterval(tool, 160)')
-    page.wait_for('reads.length === 2', timeout=4)
-    page.eval('''clearInterval(burst); tool();
-        freehandCheckoutRefresh.live({type:'turn_end', status:'interrupted'});
-        freehandCheckoutRefresh.live({type:'idle'});''')
-    page.wait_for('reads.length === 3', timeout=.6)
-    page.wait_for('refreshed >= 2')
-    page.eval('''window.originalRead = freehandPanels.read;
-        freehandPanels.read = async (params) => {
-          const result = await originalRead(params);
-          await new Promise(resolve => window.releaseRead = resolve);
+    watch(page, project, sid, 'Changes')
+    page.eval('''document.querySelector('.git-files input').click();
+        window.editor = document.querySelector('.git-content .wb-field input');
+        editor.value = 'not submitted'; editor.focus(); editor.setSelectionRange(2, 5);''')
+    model.script[0] = [call('bash', 1, command='git switch -c topic && echo extra > new-file')]
+    project.hub.controller(sid).send('Edit here')
+    page.wait_for("document.querySelector('.git-branch b')?.textContent === 'topic'")
+    assert page.eval("!!document.querySelector('[data-path=new-file]')")
+    assert page.eval("document.querySelector('.git-files input').checked")
+    assert page.eval("editor === document.activeElement && editor.value === 'not submitted' "
+                     "&& editor.selectionEnd === 5")
+    assert not page.exceptions
+
+
+def test_hg_same_directory_bookmark_after_failed_command(client, repo, chrome_page, model):
+    page, sid = chrome_page, create(client)
+    hg(repo, 'bookmark', 'old')
+    watch(page, client, sid, 'Branches')
+    model.script[0] = [call('bash', 1, command='hg bookmark -m old renamed && false')]
+    client.hub.controller(sid).send('Rename')
+    page.wait_for("document.querySelector('.hg-ref')?.textContent.includes('● renamed')", timeout=40)
+    assert page.eval("document.querySelector('.chip.branch .checkout-label').textContent") == 'default'
+    assert page.eval("document.querySelector('.chip.branch .ref-bookmark').textContent") == 'renamed'
+    assert page.eval("view.stream === before && input.value === 'draft'") and not page.exceptions
+
+
+def test_out_of_order_tabs_and_failed_read_keep_active_view(project, chrome_page):
+    page, root = chrome_page, project.hub.cwd
+    git_repo(root)
+    watch(page, project, create(project), 'Changes')
+    page.eval('''api = async (url, data) => {
+          const result = await original(url, data);
+          if (url.includes('tab=History')) await new Promise(resolve => window.finish = resolve);
           return result;
         };
-        void freehandPanels.refresh({force:true});''')
-    page.wait_for('!!window.releaseRead')
-    git(root, 'switch', '-c', 'winner')
-    page.eval('''freehandPanels.read = originalRead;
-        dispatchEvent(new Event('freehand-checkout-invalidated'));''')
-    page.wait_for("document.querySelector('.chip.branch').textContent === 'winner'")
-    page.eval('releaseRead()')
-    assert page.eval("document.querySelector('.git-branch b').textContent") == 'winner'
-    assert 'winner' in page.eval("document.querySelector('.git-worktree').textContent")
-    before = page.eval('refreshed')
-    page.eval('''freehandPanels.read = async () => {throw new Error('offline')}; freehandPanels.refresh()''')
-    assert page.eval('refreshed') == before
-    assert page.eval("document.querySelector('.chip.branch').textContent") == 'winner'
-    page.eval('freehandPanels.read = originalRead')
-    page.wait_for(f'refreshed === {before + 1}')
-    assert_stable(page)
+        document.querySelector('[data-name=History]').click()''')
+    page.wait_for('!!window.finish')
+    git(root, 'branch', '-m', 'renamed')
+    page.eval("document.querySelector('[data-name=Branches]').click()")
+    page.wait_for("document.querySelector('.git-branch b').textContent === 'renamed'")
+    page.eval('finish()')
+    assert page.eval("document.querySelector('.wb-tabs .on').dataset.name") == 'Branches'
+    assert page.eval("document.querySelector('.chip.branch').textContent") == 'renamed'
+    page.eval('''api = async () => {throw new Error('offline')}; freehandPanels.refresh()''')
+    assert page.eval("document.querySelector('.git-content').textContent.includes('● renamed')")
+    assert not page.exceptions
 
 
-def test_picker_focus_ui_create_and_deferred_refresh(project, chrome_page):
-    root, page = project.hub.cwd, chrome_page
+def test_create_from_workbench_keeps_session_and_reads_once(project, chrome_page):
+    page, root = chrome_page, project.hub.cwd
     git_repo(root)
     sid = create(project)
-    open_tab(page, project, sid, 'Worktrees')
-    # A delayed HTTP response must not invalidate a view already refreshed by the live notification.
-    page.eval("""window.originalApi = api;
-        api = async (...args) => {
-            const result = await originalApi(...args);
-            if (args[1]?.action === 'worktree-add') await new Promise(resolve => window.finishPost = resolve);
-            return result;
-        };""")
+    watch(page, project, sid, 'Worktrees')
     page.eval("document.querySelector('.git-content > button:last-child').click()")
     page.wait_for('dialog.open')
     page.eval("dialog.querySelector('input').value = 'side'; dialog.querySelector('.ink').click()")
     page.wait_for("document.querySelectorAll('.git-worktree').length === 2")
-    page.wait_for('!!window.finishPost')
-    page.eval('api = originalApi; finishPost()')
-    time.sleep(.25)
-    assert page.eval('reads') == ['Worktrees']
-    assert page.eval('view.session') == sid and project.hub.controller(sid).cwd == root
-    git(root, 'branch', 'while-open')
+    assert page.eval('reads.length') == 1
+    assert page.eval('view.session') == sid and page.eval('view.state.cwd') == str(root)
+    assert page.eval("view.stream === before && input.value === 'draft'")
+    assert page.eval("document.querySelector('.chip.branch').textContent") == 'main'
+    assert not page.exceptions
+
+
+def test_bottom_menus_do_not_wait_for_or_replace_worktree_panel_read(project, chrome_page, tmp_path):
+    page, root = chrome_page, project.hub.cwd
+    git_repo(root)
+    watch(page, project, create(project), 'Worktrees')
+    git(root, 'worktree', 'add', '-b', 'new-tree', str(tmp_path / 'other'))
+    page.eval('''(() => {
+      const read = api;
+      window.menuReads = [];
+      const wait = new Promise(done => window.finishPanel = done);
+      api = async (url, ...args) => {
+        if (url.startsWith('/api/workbench/git-summary?')) await wait;
+        if (url.startsWith('/api/workbench/checkout-picker?')) menuReads.push(new URL(url, location).search);
+        return read(url, ...args);
+      };
+      window.panelRead = freehandPanels.refresh();
+    })()''')
+    try:
+        page.eval("document.querySelector('.chip.worktree').click()")
+        page.wait_for("!!document.querySelector('.worktrees-menu .other-tree')")
+        page.eval("closeMenus(); document.querySelector('.chip.branch').click()")
+        page.wait_for('!!document.querySelector(\'.branch-list button[title="new-tree"]\')')
+        assert page.eval('menuReads.length === 2 && menuReads.every(s => !s.includes("tab="))')
+        assert page.eval("document.querySelectorAll('.git-worktree').length") == 1
+    finally:
+        page.eval('finishPanel(); panelRead.then(() => true)')
+    assert page.eval("document.querySelectorAll('.git-worktree').length") == 2
+    assert page.eval("reads.length === 1 && input.value === 'draft' && view.stream === before")
+    assert not page.exceptions
+
+
+def test_late_bottom_menu_read_cannot_reopen_after_next_menu_closed(project, chrome_page):
+    page, root = chrome_page, project.hub.cwd
+    git_repo(root)
+    watch(page, project, create(project), 'Changes')
+    page.eval("""(() => {
+      const read = api;
+      api = async (url, ...args) => {
+        if (url.includes('/checkout-picker?') && url.includes('picker=trees')) {
+          const data = await read(url, ...args);
+          await new Promise(done => window.releaseMenu = done);
+          return data;
+        }
+        return read(url, ...args);
+      };
+      document.querySelector('.chip.worktree').click();
+    })()""")
+    page.wait_for('!!window.releaseMenu')
     page.eval("document.querySelector('.chip.branch').click()")
-    page.wait_for("!!document.querySelector('.branch-list [title=while-open]')")
-    page.eval('''closeMenus(); document.querySelector('.workspace-menu').click();
-        window.held = document.querySelector('.workspace-overview button');
-        held.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true}));
-        window.done = refreshed;''')
-    (root / 'a.txt').write_text('changed')
-    git(root, 'switch', '-c', 'after-focus')
-    page.eval("""freehandPanels.read = p => readSnapshot(p).then(s => {window.checked = true; return s;});
-        dispatchEvent(new Event('focus'))""")
-    page.wait_for('window.checked')
-    assert page.eval('refreshed === done && held.isConnected')
-    page.eval("dispatchEvent(new PointerEvent('pointerup'))")
-    page.wait_for("document.querySelector('.git-action')?.title.includes('after-focus')")
-    assert page.eval("document.querySelector('.git-branch b').textContent") == 'after-focus'
-    assert_stable(page)
+    page.wait_for("!!document.querySelector('.branches-menu')")
+    page.eval('closeMenus(); releaseMenu(); new Promise(done => requestAnimationFrame(() => done(true)))')
+    assert page.eval("!document.querySelector('.pop') && !reads.length")
+    assert not page.exceptions
 
 
-def test_stale_repository_and_session_and_replayed_tools(project, chrome_page):
-    root, page = project.hub.cwd, chrome_page
+def test_branch_page_reads_without_scripts_and_refreshes_actions_on_demand(project, chrome_page):
+    page, root = chrome_page, project.hub.cwd
+    git_repo(root)
+    sid = create(project)
+    # Keep scripts uncached so an accidental dependency on them is observable even after startup.
+    page.call('Page.addScriptToEvaluateOnNewDocument', {'source': '''
+        const realFetch = window.fetch;
+        window.fetch = (url, ...args) => String(url).includes('/workbench/scripts?')
+          ? Promise.reject(new Error('scripts unavailable')) : realFetch(url, ...args);
+    '''})
+    start(page, project, sid)
+    page.wait_for('!!freehandPanels.summary()?.quick')
+    page.eval('''window.headBefore = freehandPanels.summary(); window.reads = [];
+        const read = api;
+        api = (url, ...args) => {
+          if (url.includes('/workbench/scripts?') || url.includes('/workbench/git-summary?')) reads.push(url);
+          return read(url, ...args);
+        };
+        freehandWorkbench.open('git', {tab:'Branches'})''')
+    page.wait_for("document.querySelector('.git-content > button:enabled')?.textContent === 'Create & switch branch…'")
+    git(root, 'branch', 'second')
+    page.eval("document.querySelector('#drawer .refresh').click()")
+    page.wait_for("document.querySelectorAll('.checkout-ref').length === 2")
+    page.eval("document.querySelector('.git-content > button:enabled').click()")
+    page.wait_for('dialog.open')
+    page.eval("dialog.querySelector('input').value = 'created'; dialog.querySelector('.ink').click()")
+    page.wait_for("document.querySelector('.git-content').textContent.includes('● created')")
+    assert git(root, 'branch', '--show-current').strip() == 'created'
+    assert page.eval("document.querySelector('.chip.branch').textContent") == 'created'
+    assert page.eval('reads.length === 3 && reads.every(url => url.includes("tab=Branches"))')
+    assert page.eval('headBefore === freehandPanels.summary()')
+    page.eval("document.querySelector('.workspace-menu').click()")
+    page.wait_for("!!document.querySelector('.workspace-overview')")
+    assert page.eval("freehandPanels.summary().branch === 'created' && !!freehandPanels.summary().quick")
+    assert page.eval("document.querySelector('.wb-tabs .on').dataset.name") == 'Branches'
+    assert not page.exceptions
+
+
+def test_late_branch_read_cannot_replace_a_refresh_tab_or_session(project, chrome_page):
+    page, root = chrome_page, project.hub.cwd
     git_repo(root)
     sid, other = create(project), create(project)
-    open_tab(page, project, sid, 'Branches')
-    page.eval('''freehandPanels.read = async p => {
-        freehandPanels.read = readSnapshot;
-        return {...await readSnapshot(p), repository:'replaced', branch:'wrong'};
-    }; freehandPanels.refresh()''')
-    assert page.eval("document.querySelector('.chip.branch').textContent") == 'main'
-    page.wait_for('refreshed === 1')
-    page.eval('''freehandPanels.read = async p => {
-        freehandPanels.read = readSnapshot;
-        const result = await readSnapshot(p);
-        await new Promise(resolve => window.finishOld = resolve);
-        return {...result, branch:'late'};
-    }; void freehandPanels.refresh()''')
-    page.wait_for('!!window.finishOld')
-    page.eval(f"openSession('{other}')")
-    page.wait_for("document.querySelector('.chip.branch').checkVisibility() && refreshed === 2")
-    page.eval('finishOld()')
-    assert page.eval("document.querySelector('.chip.branch').textContent") == 'main'
-    page.eval('''reads.length = 0;
-        freehandPanels.read = p => { reads.push(p.tab); return readSnapshot(p); };
-        const sendEvent = data => view.stream.onmessage({data:JSON.stringify(data)});
-        sendEvent({type:'hello', state:view.state, seq:80, resumed:true});
-        for (let seq=1; seq<=80; ++seq) sendEvent({type:'tool_end', name:'bash', ok:true, output:'', seq});''')
-    page.wait_for('refreshed === 3')
-    time.sleep(.9)
-    assert page.eval('reads') == ['']
+    watch(page, project, sid, 'Branches')
+    page.eval('''window.delayBranch = () => {
+        window.releaseBranch = null;
+        api = async (url, ...args) => {
+          const result = await original(url, ...args);
+          if (url.includes('tab=Branches')) {
+            api = original;
+            await new Promise(resolve => window.releaseBranch = resolve);
+          }
+          return result;
+        };
+        window.pendingBranch = freehandPanels.refresh();
+    }''')
+    for next_view in ('Branches', 'History', 'session'):
+        page.eval('delayBranch()')
+        page.wait_for('!!window.releaseBranch')
+        git(root, 'branch', '-m', next_view)
+        if next_view == 'session':
+            page.eval(f"openSession('{other}')")
+            page.eval("freehandWorkbench.open('git', {tab:'Branches'})")
+        else:
+            page.eval(f"document.querySelector('[data-name={next_view}]').click()")
+        page.wait_for(f"document.querySelector('.git-branch b')?.textContent === '{next_view}'")
+        page.eval('releaseBranch(); pendingBranch.then(() => true)')
+        assert page.eval("document.querySelector('.chip.branch').textContent") == next_view
+        assert page.eval("document.querySelector('.git-branch b').textContent") == next_view
+        if next_view == 'History':
+            assert page.eval("!!document.querySelector('.commit-row')")
+            page.eval("document.querySelector('[data-name=Branches]').click()")
+            page.wait_for("!!document.querySelector('.checkout-ref')")
     assert page.eval('view.session') == other and not page.exceptions
+
+
+def test_git_branch_actions_disambiguate_tags_and_load_push_target_on_click(project, chrome_page, monkeypatch):
+    from freehand import gitflow
+    page, root = chrome_page, project.hub.cwd
+    git_repo(root)
+    git(root, 'tag', 'topic')
+    git(root, 'switch', '-c', 'topic')
+    git(root, 'commit', '--allow-empty', '-m', 'on branch only')
+    git(root, 'switch', 'main')
+    git(root, 'remote', 'add', 'origin', 'https://example.invalid/test')
+    monkeypatch.setattr(gitflow, 'pull_request', lambda *_: None)
+    watch(page, project, create(project), 'Branches')
+    page.eval('''window.refreshed = false;
+        addEventListener('freehand-checkout-refreshed', () => window.refreshed = true, {once:true});
+        [...document.querySelectorAll('.git-content .wb-row')]
+        .find(row => row.querySelector('code').textContent === 'topic').querySelector('button:last-child').click()''')
+    page.wait_for('dialog.open')
+    page.eval("dialog.querySelector('.danger').click()")
+    page.wait_for('window.refreshed && reads.length === 1')
+    assert git(root, 'log', '-1', '--format=%s').strip() == 'on branch only'
+    assert page.eval("reads[0].includes('tab=Branches')")
+    page.eval("document.querySelector('.git-options').click()")
+    page.eval("[...document.querySelectorAll('.pop button')].find(b => b.innerText === 'Push').click()")
+    page.wait_for('dialog.open')
+    assert 'Push goes to origin/main' in page.eval('dialog.innerText')
+    assert page.eval("reads.length === 2 && reads[1].includes('tab=Remotes') && reads[1].includes('pr=0')")
+    page.eval('dialog.close()')
+    assert not page.exceptions

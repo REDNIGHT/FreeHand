@@ -80,43 +80,93 @@ def main_worktree(root: Path) -> Path:
     return Path(first[len("worktree "):]).resolve() if first.startswith("worktree ") else root
 
 
-def summary(cwd: Path, pr: bool = True, *, changes: bool = False) -> dict[str, Any]:
+def _tracking_counts(root: Path) -> tuple[int, int] | None:
+    counts = _try(root, "rev-list", "--left-right", "--count", "HEAD...@{upstream}").split()
+    if len(counts) == 2:
+        return int(counts[0]), int(counts[1])
+    return None
+
+
+def branch_view(root: Path) -> dict[str, Any]:
+    # :short can produce heads/name when a tag has the same name. Keep the exact local branch name.
+    fmt = "%(HEAD)%(refname:strip=2)%09%(objectname)%09%(committerdate:unix)%09%(upstream:short)"
+    refs = read_git(root, "for-each-ref", "--sort=-committerdate", "--format=" + fmt, "refs/heads", names=[])
+    commits, dates = {}, {}
+    branch = upstream = ""
+    require(not refs or refs.endswith("\n"), "Incomplete branch list.", 409)
+    for line in refs.split("\n")[:-1]:
+        ref, oid, stamp, tracking = line.split("\t")
+        name = ref[1:]
+        commits[name] = oid
+        if stamp.isdigit():
+            dates[name] = int(stamp)
+        if ref.startswith("*"):
+            branch, upstream = name, tracking
+    if not branch:  # Unborn branches have no ref; a detached HEAD has no branch.
+        branch = read_git(root, "branch", "--show-current", names=[]).strip()
+    # Only the current branch needs local tracking counts. Its configured upstream may have gone away.
+    counts = _tracking_counts(root) if upstream else None
+    if counts is None:
+        upstream = ""
+    ahead, behind = counts or (0, 0)
+    return {"repo": True, "root": str(root), "branch": branch, "branches": list(commits),
+            "branch_dates": dates, "branch_commits": commits, "upstream": upstream, "ahead": ahead, "behind": behind}
+
+
+def summary(cwd: Path, pr: bool = True, *, tab: str = "") -> dict[str, Any]:
     """What the header and the composer show about the repository *cwd* is in, and the one action offered."""
     try:
         root = git_root(cwd)
     except WorkbenchError:
         return {"repo": False}
+    if tab == "Branches":
+        return branch_view(root)
     branch = _try(root, "branch", "--show-current")
     rows = status_rows(root, filters(root))
     files = [r["path"] for r in rows]
     remotes = _try(root, "remote").splitlines()
     upstream = _try(root, "rev-parse", "--abbrev-ref", "@{upstream}")
-    ahead = behind = 0
     if upstream:
-        counts = _try(root, "rev-list", "--left-right", "--count", "HEAD...@{upstream}").split()
-        if len(counts) == 2:
-            ahead, behind = int(counts[0]), int(counts[1])
+        ahead, behind = _tracking_counts(root) or (0, 0)
     else:
+        behind = 0
         ahead = int(_try(root, "rev-list", "--count", "HEAD") or 0) if branch else 0
     remote = upstream.split("/", 1)[0] if upstream else ("origin" if "origin" in remotes else
                                                            (remotes[0] if remotes else ""))
     base = default_branch(root, remote)
     main = main_worktree(root)
+    fmt = "%(refname:short)"
+    if tab == "Worktrees":
+        fmt += "%09%(objectname)%09%(committerdate:unix)"
+    refs = _try(root, "for-each-ref", "--sort=-committerdate", "--format=" + fmt, "refs/heads").splitlines()
+    branches, dates = [], {}
+    for ref in refs:
+        name, _, extra = ref.partition("\t")
+        branches.append(name)
+        oid, _, stamp = extra.partition("\t")
+        if stamp.isdigit():
+            dates[oid] = int(stamp)
     out = {"repo": True, "root": str(root), "branch": branch, "changes": len(files), "upstream": upstream,
            "changed": files[:20],
            "ahead": ahead, "behind": behind, "remote": remote, "default": base,
            "web": web_url(_try(root, "remote", "get-url", remote)) if remote else None,
            "worktree": main != root, "main": str(main), "gh": bool(shutil.which("gh")),
-           "branches": _try(root, "for-each-ref", "--sort=-committerdate",
-                            "--format=%(refname:short)", "refs/heads").splitlines(),
+           "branches": branches,
            "pr": pull_request(root, branch) if pr and remote and branch and branch != base else None}
     target = push_target(root, branch) if upstream else None
     out["push_to"] = (f"{target[0]}/{target[1][len('refs/heads/'):]}" if target
                       else f"{remote}/{branch}" if remote and branch and not upstream else "")
-    out["remotes"] = remotes
-    if changes:
-        out["files"] = rows
     out["quick"] = quick_action(out)
+    if tab:
+        out["remotes"] = remotes
+    if tab == "Changes":
+        out["files"] = rows
+    elif tab == "Worktrees":
+        from freehand import checkout_activity
+        out["trees"] = workbench.listed_worktrees(root)
+        checkout_activity.git_trees(root, out["trees"], rows, dates)
+    elif tab == "History":
+        out.update(workbench.git_history(root, out["branches"]))
     return out
 
 
@@ -269,7 +319,7 @@ def new_worktree(project: Path, branch: str, base: str = "", *, prefer_name: boo
     return target.resolve()
 
 
-def merge_back(worktree: Path) -> dict[str, Any]:
+def merge_back(worktree: Path, bench: workbench.Workbench) -> dict[str, Any]:
     """Merge the branch of a linked worktree into the branch checked out in the repository's main folder. Refused,
     not half done, when the main folder has changes of its own; a merge that conflicts is aborted."""
     root = git_root(worktree)
@@ -285,6 +335,8 @@ def merge_back(worktree: Path) -> dict[str, Any]:
     require(target != branch, "The main folder has this branch checked out already.", 409)
     require(not git(main, "status", "--porcelain=v1", "--untracked-files=no").strip(),
             f"The main folder ({main}) has uncommitted changes. Commit or stash them, then merge again.", 409)
+    # A clean index does not mean the conversation working in the destination has finished.
+    bench.idle_folder(main, tree_action="merge")
     try:
         out = git(main, "merge", "--no-ff", "--no-edit", branch, timeout=120)
     except WorkbenchError as exc:

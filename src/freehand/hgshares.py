@@ -11,7 +11,7 @@ import unicodedata
 import uuid
 from pathlib import Path
 
-from freehand import hgflow, session
+from freehand import checkout_activity, checkout_guard, hgflow, session
 from freehand.runtime import auth
 from freehand.vcs import HgError, hg, hg_root
 from freehand.workbench import Workbench, WorkbenchError, all_records, locked, read_json, require
@@ -52,14 +52,13 @@ def registry(main: Path) -> Path:
 
 
 @contextlib.contextmanager
-def writing(root: Path):
+def writing(root: Path, *, blocking: bool = True):
     # This lock covers multi-command decisions across Freehand processes. Hg takes its own native locks.
     main = main_root(root)
     index = registry(main)
     index.parent.mkdir(parents=True, exist_ok=True)
-    with _locks.setdefault(index, threading.Lock()), index.with_suffix('.lock').open('a+') as stream:
-        if session.fcntl:
-            session.fcntl.flock(stream, session.fcntl.LOCK_EX)
+    lock = _locks.setdefault(index, threading.Lock())
+    with checkout_guard.exclusive(lock, index.with_suffix('.lock'), blocking=blocking):
         require(root.is_dir() and hg_root(root) == root, 'Mercurial working folder changed.', 409)
         yield main, read_json(index)
 
@@ -80,32 +79,27 @@ def verified(main: Path, target: Path, records: dict) -> dict:
     return record
 
 
-def shared_metadata(target: Path) -> Path | None:
+def _points_to(target: Path, main: Path) -> bool:
     # Only read Hg's small, local markers; do not invoke hg in a newly discovered directory.
     meta = target / '.hg'
     pointer = meta / 'sharedpath'
     requires = meta / 'requires'
     if target.is_symlink() or meta.is_symlink() or not pointer.is_file() or pointer.is_symlink():
-        return None
+        return False
     if not requires.is_file() or requires.is_symlink() or (target / '.git').exists() or target.resolve() != target:
-        return None
+        return False
     with requires.open('rb') as stream:
         flags = stream.read(4096).splitlines()
     with pointer.open('rb') as stream:
         raw = stream.read(8192)
     if not raw or len(raw) == 8192:
-        return None
+        return False
     path = Path(os.fsdecode(raw.rstrip(b'\r\n')))
     if b'relshared' in flags and not path.is_absolute():
         path = meta / path
     elif b'shared' not in flags or not path.is_absolute():
-        return None
-    return Path(os.path.normpath(path))
-
-
-def _points_to(target: Path, main: Path) -> bool:
-    path = shared_metadata(target)
-    return path is not None and _same_metadata(path, main / '.hg')
+        return False
+    return _same_metadata(Path(os.path.normpath(path)), main / '.hg')
 
 
 def _external_shares(root: Path, main: Path, listed: set[Path], scan: dict | None) -> list[dict]:
@@ -252,11 +246,14 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
             try:
                 if details and target == root:
                     row.update({k: details[k] for k in ('branch', 'bookmark', 'rev', 'node', 'merging', 'new_branch')})
-                    row['changes'] = len(details['files'])
+                    row['committed'] = details.get('committed')
+                    files = details['files']
                 else:
                     if target not in (root, main):
                         verified(main, target, records)
-                    row.update(hgflow.current(target), changes=len(hgflow.files(target)))
+                    row.update(hgflow.current(target))
+                    files = hgflow.files(target)
+                row.update(changes=len(files), modified=checkout_activity.modified(target, files))
             except (HgError, WorkbenchError, OSError) as exc:
                 row['error'] = str(exc)
         rows.append(row)
@@ -272,7 +269,9 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
             for row in rows:
                 if row.get('unregistered') and row.get('selectable'):
                     try:
-                        row.update(hgflow.current(Path(row['path'])))
+                        target = Path(row['path'])
+                        row.update(hgflow.current(target))
+                        row['modified'] = checkout_activity.modified(target, hgflow.files(target))
                     except HgError as exc:
                         row['error'] = str(exc)
     return result
@@ -286,7 +285,7 @@ def create(root: Path, main: Path, records: dict, data: dict, *, prefer_name: bo
     name = data.get('branch') or 'freehand-' + uuid.uuid4().hex[:8]
     if mode != 'folder':
         hgflow.check_name(root, name)
-    else:
+    elif not prefer_name:
         name = 'freehand'
     base = data.get('base') or '.'
     require(base != '0' * 40, 'Make a first commit before creating a Share. 请先完成首次提交。')
@@ -326,7 +325,8 @@ def _selectable(main: Path, target: Path, records: dict) -> dict:
     return {'managed': False}
 
 
-def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bool = False) -> Path:
+def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bool = False,
+         worktree_task: bool = False) -> Path:
     root = hg_root(cwd)
     require(root and data.get('vcs') == 'hg', 'Select a Mercurial project.')
     with writing(root) as (main, records):
@@ -341,7 +341,8 @@ def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bo
         here = hgflow.current(target)
         info = {'project': main, 'branch': here['bookmark'] or here['branch'], 'base': here['node'], 'vcs': 'hg'}
         info['external'] = external
-        return session.create(target, interactive=True, worktree=info, web=True, metadata=metadata)
+        return session.create(target, interactive=True, worktree=info, web=True, metadata=metadata,
+                              worktree_task=worktree_task)
 
 
 def switch(move, cwd: Path, root: Path, data: dict) -> dict:
@@ -387,7 +388,8 @@ def merge(bench: Workbench, main: Path, target: Path, data: dict) -> dict:
     idle(bench, main)
     idle(bench, target)
     require(hgflow.clean(target)['node'] == node, 'The Share has moved. Review its new revision.', 409)
-    return hgflow.integrate(main, node, hgflow.clean(main)['node'])
+    destination = hgflow.clean(main)
+    return hgflow.integrate(main, node, destination['node'])
 
 
 def check_removal(bench: Workbench, main: Path, target: Path, records: dict, *, exclude: str | None = None) -> dict:

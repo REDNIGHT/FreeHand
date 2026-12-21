@@ -9,7 +9,7 @@ from PIL import Image
 
 import test_web_e2e as e2e
 from browser_ui import click
-from freehand import server
+from freehand import server, session
 
 
 @pytest.fixture()
@@ -54,6 +54,45 @@ def hover(page, selector):
     page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
 
 
+def turn_target(page, n):
+    """Resolve the same turn through a dot or the actual row of its folded group."""
+    start = page.eval("[...document.querySelectorAll('.timeline-mark')]"
+                      f".find(m => +m.dataset.end >= {n}).dataset.start")
+    marker = f'.timeline-mark[data-start="{start}"]'
+    if int(start) == n:
+        return marker
+    # A previous click can have closed this same bar's preview without leaving the bar.
+    hover(page, '#input')
+    hover(page, marker)
+    row = f'.timeline-row[aria-label^="Turn {n + 1}:"]'
+    page.wait_for(f"!document.querySelector('.timeline-preview').hidden && !!document.querySelector('{row}')")
+    return row
+
+
+def test_group_after_16_even_on_tall_screens_and_keep_recent_dots(page):
+    page.set_viewport(1280, 1200)
+    draw(page, history(16))
+    dots = "[...document.querySelectorAll('.timeline-mark:not(.group)')].map(m => +m.dataset.start)"
+    assert page.eval(dots) == list(range(16))
+    page.eval("show({type:'user',queued:true,text:'follow-up'})")
+    next_paint(page)
+    assert page.eval("!document.querySelector('.timeline-mark.group')")
+    page.eval("show({type:'user',n:16,text:'Question 17'})")
+    page.wait_for("!!document.querySelector('.timeline-mark.group')")
+    assert page.eval(dots) == list(range(1, 17))
+    hover(page, '.timeline-mark.group')
+    page.wait_for("document.querySelectorAll('.timeline-row').length === 1")
+    click(page, '.timeline-row')
+    page.wait_for("document.activeElement.dataset.n === '0' && document.activeElement.matches('.timeline-landing')")
+    draw(page, history(56))
+    page.wait_for("document.querySelector('.timeline-mark:last-child')?.dataset.end === '55'")
+    assert page.eval(dots) == list(range(40, 56))
+    assert page.eval("[...document.querySelectorAll('.timeline-mark.group')].map(m => +m.dataset.end)") == [15, 31, 39]
+    draw(page, history(16))
+    page.wait_for("!document.querySelector('.timeline-mark.group')")
+    assert page.eval(dots) == list(range(16))
+
+
 def test_turn_previews_jump_follow_scroll_and_clear(page):
     draw(page, history(4))
     page.wait_for("document.querySelectorAll('.timeline-mark').length === 4")
@@ -86,28 +125,29 @@ def test_turn_previews_jump_follow_scroll_and_clear(page):
 
 def test_long_chat_groups_preview_list_keyboard_and_mobile(page):
     draw(page, history(143))
-    page.wait_for("document.querySelector('.timeline-mark[aria-current]')?.dataset.start === '142'")
-    # A compact column: earlier turns fold into equal bars from the start, the latest keep their own dots.
+    # The initial composer layout can still move the centered rail under the pointer.
+    page.wait_for("!log.classList.contains('arriving') && "
+                  "document.querySelector('.timeline-mark[aria-current]')?.dataset.start === '142'")
+    # The retained window uses absolute journal numbers, including the three complete history groups.
     marks = page.eval("[...document.querySelectorAll('.timeline-mark')].map(m => "
                       "[m.classList.contains('group'), +m.dataset.start, +m.dataset.end])")
-    bars = [m for m in marks if m[0]]
-    size = bars[0][2] - bars[0][1] + 1
-    assert size > 1 and all(m[2] - m[1] + 1 == size for m in bars)
-    assert marks[:len(bars)] == bars and bars[0][1] == 0
-    assert [m[1] for m in marks[len(bars):]] == list(range(len(bars) * size, 143))
-    assert len(marks) - len(bars) >= 2
+    size = 16
+    assert marks[:3] == [[True, 79, 94], [True, 95, 110], [True, 111, 126]]
+    assert marks[3:] == [[False, n, n] for n in range(127, 143)]
+    assert page.eval("[...log.querySelectorAll('.you')].map(n => +n.dataset.n)") == list(range(79, 143))
     assert page.eval("document.querySelector('.timeline-marks').getBoundingClientRect().height <= log.clientHeight*.8")
-    hover(page, '.timeline-mark[data-start="0"]')
+    hover(page, '.timeline-mark[data-start="79"]')
     page.wait_for(f"document.querySelectorAll('.timeline-row').length === {size}")
     assert f"{size} turns" in page.eval("document.querySelector('.timeline-meta').textContent")
     # The preview stays open across the gap, and its own list can scroll.
     hover(page, '.timeline-list')
     page.eval("document.querySelector('.timeline-list').scrollTop = 90")
     assert page.eval("!document.querySelector('.timeline-preview').hidden")
+    assert page.eval("document.querySelector('.timeline-mark[aria-expanded=true]').dataset.start") == '79'
     page.eval(f"document.querySelectorAll('.timeline-row')[{size - 2}].click()")
     hover(page, '#input')
     # Reading inside a folded run lights its bar; the rail does not reshuffle under the reader.
-    page.wait_for("document.querySelector('.timeline-mark[aria-current]')?.dataset.start === '0'")
+    page.wait_for("document.querySelector('.timeline-mark[aria-current]')?.dataset.start === '79'")
     assert page.eval("document.querySelector('.timeline-mark[aria-current]').classList.contains('group')")
     assert page.eval("document.querySelectorAll('.timeline-mark').length") == len(marks)
     page.eval("document.querySelector('.timeline-mark[aria-current]').focus()")
@@ -179,6 +219,29 @@ def test_work_and_output_have_independent_bounded_scroll_areas(page):
     assert page.eval("document.querySelector('.step pre').getBoundingClientRect().height") <= 161
 
 
+@pytest.mark.parametrize("tool", [False, True])
+@pytest.mark.parametrize("distance", [0, 150, 450])
+def test_finishing_a_reply_keeps_the_reading_position_or_follows_the_bottom(page, tool, distance):
+    draw(page, history(3))
+    page.eval("show({type:'user', text:'A long reply', n:3}); show({type:'model_call'})")
+    if tool:
+        page.eval("show({type:'tool_start', name:'bash', args:{command:'echo ready'}}); "
+                  "show({type:'tool_end', ok:true, output:'ready'}); show({type:'model_call'})")
+    page.eval("show({type:'text', delta:'One long paragraph.\\n\\n'.repeat(60)}); show({type:'block_end'})")
+    page.wait_for("view.text.node.querySelectorAll('p').length === 60 && fromBottom() < 2")
+    if distance:
+        page.eval(f"log.scrollTop -= {distance}")
+        page.wait_for("!view.stuck")
+        top = page.eval("window.answer = view.text.node; window.mark = [...answer.querySelectorAll('p')].findIndex("
+                        "p => p.getBoundingClientRect().top > log.getBoundingClientRect().top + 40); "
+                        "answer.querySelectorAll('p')[mark].getBoundingClientRect().top")
+    page.eval("show({type:'turn_end', status:'replied'})")
+    if distance:
+        assert abs(page.eval("answer.querySelectorAll('p')[mark].getBoundingClientRect().top") - top) < 2
+    else:
+        assert page.eval("fromBottom() < 2 && view.stuck")
+
+
 def test_live_output_does_not_drag_reader_back_to_bottom(page):
     page.eval("drawHistory([{type:'user', n:0, text:'Working'}], true); "
               "show({type:'tool_start', name:'bash', args:{command:'long-running command'}}); foldLive(); "
@@ -206,12 +269,13 @@ def test_find_reveals_matches_inside_both_scroll_areas(page):
     })()""")
 
 
-def paged_chat(page, tmp_path, count, long_tail=False, *, image=False):
+def paged_chat(page, tmp_path, count, long_tail=False, *, image=False, events=None):
     from freehand import session
     d = session.create(tmp_path, interactive=True, web=True)
     (d / 'messages.json').write_text('[{"time":1}]')
     (d / 'log').mkdir(exist_ok=True)
-    events = history(count)
+    if events is None:
+        events = history(count)
     if image:
         session.set_trust(tmp_path, True)
         Image.new('RGB', (1, 1)).save(tmp_path / 'dot.png')
@@ -245,37 +309,41 @@ def test_smooth_timeline_scroll_yields_to_wheel_new_target_and_latest(page, tmp_
     click(page, '.timeline-mark:first-child')
     page.wait_for("document.activeElement.dataset.n === '0' && log.scrollTop === 0 && !log.timelinePage.glide")
     assert page.eval("new Set(positions).size >= 3 && log.querySelectorAll('.you').length === 6")
-    click(page, '.timeline-mark[data-start="2"]')
+    click(page, turn_target(page, 2))
     page.wait_for('log.scrollTop > 100 && !!log.timelinePage.glide', timeout=2)
+    assert page.eval("!log.querySelector('.timeline-landing')")
     wheel(page, -90)
     page.wait_for('!log.timelinePage.glide')
     next_paint(page)
+    assert page.eval("!log.querySelector('.timeline-landing')")
     assert page.eval("log.querySelector('.you[data-n=\"2\"]').getBoundingClientRect().top "
                      "- log.getBoundingClientRect().top > 50")
     click(page, '.timeline-mark:first-child')
-    click(page, '.timeline-mark[data-start="1"]')
+    click(page, turn_target(page, 1))
     page.wait_for("document.activeElement.dataset.n === '1' && !log.timelinePage.glide")
+    assert page.eval("[...log.querySelectorAll('.timeline-landing')].map(n => n.dataset.n)") == ['1']
     y = page.eval("document.activeElement.getBoundingClientRect().top - log.getBoundingClientRect().top")
     assert abs(y - 16) < 2
     click(page, '.timeline-mark:first-child')
     click(page, '#latest')
     page.wait_for('view.stuck && fromBottom() < 2 && !log.timelinePage.glide')
     assert page.eval("!log.style.overflowAnchor && log.querySelectorAll('.you').length === 3")
+    assert page.eval("!log.querySelector('.timeline-landing')")
 
 
 def test_timeline_all_turns_hover_jump_page_and_keep_stream(page, tmp_path):
     page.set_viewport(1280, 900)
     paged_chat(page, tmp_path, 50)
-    assert page.eval("document.querySelectorAll('.timeline-mark').length") == 50
+    assert page.eval("document.querySelectorAll('.timeline-mark.group').length") > 0
     assert page.eval("log.querySelectorAll('.you').length") == 3
     page.eval("window.tail = log.querySelector('.you'); show({type:'text', delta:'Live'}); window.streamNode=view.text;"
               "performance.clearResourceTimings(); true")
-    hover(page, '.timeline-mark[data-start="9"]')
-    page.wait_for("document.querySelector('.timeline-title').textContent.includes('问题 10')", timeout=4)
-    assert '10 of 50' in page.eval("document.querySelector('.timeline-meta').textContent")
+    target = turn_target(page, 9)
+    assert '问题 10' in page.eval(f"document.querySelector('{target}').textContent")
+    assert 'of 50' in page.eval("document.querySelector('.timeline-meta').textContent")
     assert page.eval("log.querySelectorAll('.you').length") == 3
-    page.eval("document.querySelector('.timeline-mark[data-start=\"9\"]').click()")
-    page.wait_for("document.querySelector('.timeline-mark[aria-current]')?.dataset.start === '9'", timeout=4)
+    click(page, target)
+    page.wait_for("document.activeElement.dataset.n === '9' && !!document.querySelector('.group[aria-current]')")
     page.eval("new Promise(done => setTimeout(() => done(true), 200))")
     assert page.eval("performance.getEntriesByType('resource').filter(r => r.name.includes('/history?')).length") == 1
     assert page.eval("log.querySelectorAll('.you').length") == 6
@@ -286,7 +354,7 @@ def test_timeline_all_turns_hover_jump_page_and_keep_stream(page, tmp_path):
     wheel(page, -2000)
     page.wait_for("log.querySelectorAll('.you').length === 12", timeout=4)
     assert page.eval("[...log.querySelectorAll('.you')].map(n=>+n.dataset.n)") == [*range(6, 15), 47, 48, 49]
-    page.eval("document.querySelector('.timeline-mark[data-start=\"22\"]').click()")
+    click(page, turn_target(page, 22))
     page.wait_for("log.querySelector('.you').dataset.n === '22'", timeout=4)
     page.eval("$('latest').click()")
     page.wait_for("log.querySelectorAll('.you').length === 3 && view.stuck", timeout=4)
@@ -299,9 +367,14 @@ def test_jump_group_and_keep_one_real_question_for_oversized_tail(page, tmp_path
     hover(page, '.timeline-mark.group')
     page.wait_for("document.querySelectorAll('.timeline-row').length >= 2", timeout=4)
     page.eval("document.querySelectorAll('.timeline-row')[1].click()")
-    page.wait_for("log.querySelector('.you').dataset.n === '1'", timeout=4)
+    page.wait_for("log.querySelector('.you').dataset.n === '437'", timeout=4)
+    # Reduced motion still marks the chosen row, without animating or highlighting the entire group.
+    assert page.eval("[...log.querySelectorAll('.timeline-landing')].map(n => n.dataset.n)") == ['437']
+    assert page.eval("!document.activeElement.getAnimations().length && "
+                     "getComputedStyle(document.activeElement).boxShadow !== 'none'")
     page.eval("document.querySelector('.timeline-mark[data-start=\"498\"]').click()")
     page.wait_for("log.querySelector('.you').dataset.n === '498'", timeout=4)
+    assert page.eval("[...log.querySelectorAll('.timeline-landing')].map(n => n.dataset.n)") == ['498']
     assert page.eval("[...log.querySelectorAll('.you')].map(n=>+n.dataset.n)") == [498, 499]
     wheel(page, -2000)
     page.wait_for("log.querySelector('.you').dataset.n === '495'", timeout=4)
@@ -317,7 +390,7 @@ def test_jump_group_and_keep_one_real_question_for_oversized_tail(page, tmp_path
 
 
 def test_older_result_cannot_replace_new_session_or_newer_jump(page, tmp_path):
-    paged_chat(page, tmp_path, 25)
+    paged_chat(page, tmp_path, 16)
     page.eval("""window.actualRequest=api; window.blocked=null;
       api=(url, ...args) => url.includes('history?around=1&') ? new Promise(resolve=>{
         window.blocked=()=>resolve(actualRequest(url, ...args));
@@ -329,6 +402,7 @@ def test_older_result_cannot_replace_new_session_or_newer_jump(page, tmp_path):
     page.eval("blocked(); new Promise(r=>setTimeout(()=>r(true),200))")
     assert page.eval("log.querySelector('.you').dataset.n") == '6'
     page.eval("window.blocked=null; document.querySelector('.timeline-mark[data-start=\"1\"]').click()")
+    assert page.eval("!log.querySelector('.timeline-landing')")
     page.wait_for("!!window.blocked")
     draw(page, history(3))
     page.eval("blocked(); new Promise(r=>setTimeout(()=>r(true),200))")
@@ -346,7 +420,7 @@ def test_cold_open_long_first_reply_and_switch_without_scrolling(page, tmp_path)
     page.wait_for("log.scrollTop < 50")
     paged_chat(page, tmp_path, 20, long_tail=True)
     assert page.eval("log.querySelectorAll('.you').length") == 1
-    assert page.eval("document.querySelectorAll('.timeline-mark').length") == 20
+    assert page.eval("document.querySelectorAll('.timeline-mark').length") == 17
     assert page.eval("document.querySelector('.timeline-mark[aria-current]').dataset.start") == '19'
 
 
@@ -405,7 +479,7 @@ def test_history_failure_requires_explicit_retry_in_both_directions(page, tmp_pa
     page.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
     page.wait_for("log.querySelectorAll('.you').length === 6")
     assert page.eval(f"!{retry} && attempts === 2 && log.contains(document.activeElement)")
-    page.eval("document.querySelector('.timeline-mark[data-start=\"2\"]').click()")
+    click(page, turn_target(page, 2))
     page.wait_for("log.querySelector('.you').dataset.n === '2'")
     wheel(page, 800)
     page.wait_for(f"{retry}?.textContent === '重试加载后续消息'")
@@ -426,7 +500,7 @@ def test_stale_page_after_latest_redraw_or_switch_cannot_insert(page, tmp_path):
           }
           return result;
         }; true""")
-    page.eval("document.querySelector('.timeline-mark[data-start=\"3\"]').click()")
+    click(page, turn_target(page, 3))
     page.wait_for("log.querySelector('.you').dataset.n === '3'")
     wheel(page, 800)
     page.wait_for("!!window.releasePage")
@@ -542,7 +616,7 @@ def test_new_scroll_wins_over_pending_jump_and_image_restore(page, tmp_path):
     page.eval('window.readAt = log.scrollTop; resumeJump()')
     next_paint(page)
     assert page.eval("log.scrollTop === readAt && log.querySelector('.you').dataset.n === '27'")
-    click(page, '.timeline-mark[data-start="7"]')
+    click(page, turn_target(page, 7))
     page.wait_for("document.activeElement.dataset.n === '7'")
     next_paint(page)
     y = page.eval("document.activeElement.getBoundingClientRect().top - log.getBoundingClientRect().top")
@@ -563,7 +637,7 @@ def test_timeline_glides_to_first_and_local_turns_without_paging(page, tmp_path)
               "performance.clearResourceTimings()")
     for target in (0, 2, 0):
         page.eval('steps.length = 0')
-        click(page, f'.timeline-mark[data-start="{target}"]')
+        click(page, turn_target(page, target))
         page.wait_for(f"document.activeElement.dataset.n === '{target}'")
         if target:
             page.wait_for('Math.abs(document.activeElement.getBoundingClientRect().top - '
@@ -574,3 +648,70 @@ def test_timeline_glides_to_first_and_local_turns_without_paging(page, tmp_path)
         assert page.eval('new Set(steps).size') >= 3
         assert page.eval('!view.stuck && log.querySelectorAll(".you").length === 6')
     assert page.eval("performance.getEntriesByType('resource').filter(r=>r.name.includes('/history?')).length") == 1
+
+
+def test_history_replay_scrolls_only_once(page):
+    page.call('Performance.enable')
+
+    def layouts():
+        return next(m['value'] for m in page.call('Performance.getMetrics')['metrics'] if m['name'] == 'LayoutCount')
+
+    before = layouts()
+    page.eval(f'drawHistory({json.dumps(history(40))})')
+    assert layouts() - before < 12
+    assert page.eval('fromBottom() < 2')
+
+
+def long_session(count=75):
+    d = session.create(None, interactive=True)
+    (d / 'log').mkdir(exist_ok=True)
+    with (d / 'log' / 'journal.jsonl').open('w', encoding='utf-8') as journal:
+        for i in range(count):
+            for event in [dict(kind='user', text=f'Question {i}', ts=1700000000 + i * 10),
+                          dict(kind='tool_call', tool='bash', args=json.dumps({'command': f'echo example-{i}'})),
+                          dict(kind='tool_result', tool='bash', exit_code=0),
+                          dict(kind='assistant', text=f'Answer {i}', ts=1700000005 + i * 10)]:
+                journal.write(json.dumps(event) + '\n')
+    return d.name
+
+
+def test_up_recalls_unloaded_session_inputs_before_other_sessions_without_rendering_work(page):
+    d = session.create(None, interactive=True)
+    (d / 'log').mkdir(exist_ok=True)
+    first = 'First request ' + 'x' * 300  # the timeline preview alone cannot restore this
+    events = [dict(kind='user', text=first), dict(kind='user', text='Follow-up', queued=True),
+              dict(kind='user', text='Latest request')]
+    for i in range(210):
+        events.extend([dict(kind='tool_call', tool='bash', args='{}'), dict(kind='tool_result', tool='bash')])
+    (d / 'log' / 'journal.jsonl').write_text(''.join(json.dumps(e) + '\n' for e in events))
+    page.eval(f'openSession("{d.name}")')
+    page.eval("rememberSent('Another conversation'); setInput('Draft', 0)")
+    assert page.eval("log.querySelectorAll('.you').length") == 1
+    for expected in ['Latest request', 'Follow-up', first, 'Another conversation']:
+        e2e._press(page, 'ArrowUp', 38)
+        page.wait_for(f'input.value === {json.dumps(expected)}', timeout=2)
+    for expected in [first, 'Follow-up', 'Latest request', 'Draft']:
+        e2e._press(page, 'ArrowDown', 40)
+        assert page.eval('input.value') == expected
+    assert page.eval("log.querySelectorAll('.you').length === 1 && !!log.timelinePage.before")
+
+
+def test_rapid_recall_shares_a_page_request_and_never_replaces_new_typing(page):
+    sid = long_session(6)
+    page.eval(f'openSession("{sid}")')
+    page.eval("window.originalFetch = fetch; window.requestCount = 0; "
+              "fetch = async (...args) => {if (String(args[0]).includes('history=sent')) {requestCount++; await gate;} "
+              "return originalFetch(...args)}")
+    for edit in (False, True):
+        page.eval("window.gate = new Promise(resolve => window.release = resolve); "
+                  "input.focus(); for(let i=0; i<5; i++) backlogStep(true)")
+        assert page.eval('input.value') == 'Question 3'
+        if edit:
+            e2e._type(page, ' edited')
+        page.eval('release()')
+        page.wait_for('!backlog.loading')
+        assert page.eval('input.value') == ('Question 3 edited' if edit else 'Question 1')
+        assert page.eval('requestCount') == (2 if edit else 1)
+        if not edit:
+            page.eval('for (let i=0; i<5; i++) backlogStep(false)')
+            assert page.eval('input.value') == ''

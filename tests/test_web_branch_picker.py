@@ -13,7 +13,7 @@ from test_web_workbench import start
 
 client = wb.client
 chrome_page = e2e.chrome_page
-CHIP = "#composer .chip.branch"
+CHIP = "#checkout-bar .chip.branch"
 SEARCH = ".branches-menu input[type=search]"
 
 
@@ -49,6 +49,11 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
     open_picker(page)
     assert page.eval("[...document.querySelectorAll('.branch-list button')].map(b => b.title)") == branches[1:]
     assert page.eval("document.activeElement.matches('.branches-menu input')")
+    assert page.eval("[...document.querySelectorAll('.branch-list button')].every(b => "
+                     "b.textContent === b.title && b.querySelector('.ref-branch svg'))")
+    assert page.eval("!!document.querySelector('.checkout-current .ref-branch svg')")
+    heading = "document.querySelector('.branches-menu > :first-child .checkout-current')"
+    assert page.eval(heading + '.textContent').startswith('feature/000')
     assert in_view(page)
     assert page.eval("(() => { const l = document.querySelector('.branch-list'); "
                      "return l.scrollHeight > l.clientHeight; })()")
@@ -64,6 +69,7 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
     search(page, "")
     assert page.eval("document.querySelectorAll('.branch-list button').length") == 205
     search(page, "no-such-branch")
+    assert page.eval(heading + '.textContent').startswith('feature/000')
     assert page.eval("document.querySelector('.branch-list').textContent") == "No branches match"
     key(page, "Enter")
     assert page.eval("Boolean(document.querySelector('.branches-menu')) && !dialog.open")
@@ -80,7 +86,7 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
     else:
         key(page, "Enter")
     if existing:
-        page.wait_for("document.querySelector('#composer .chip.branch').textContent === 'main'")
+        page.wait_for("document.querySelector('#checkout-bar .chip.branch').textContent === 'main'")
         assert wb.git(cwd, "branch", "--show-current").strip() == "main"
     else:
         page.wait_for("dialog.open")
@@ -91,8 +97,9 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
         page.wait_for("view.nextWorktree?.base === 'main' && !dialog.open")
         assert page.eval("freehandNewSession()") == {"worktree": {"branch": "freehand/from-main", "base": "main"}}
         assert wb.git(cwd, "branch", "--show-current").strip() == "feature/000"
-        open_picker(page)
-        click(page, ".branch-before button")  # The Local action remains available after choosing a worktree.
+        click(page, ".chip.worktree")
+        page.wait_for("!!document.querySelector('.worktrees-menu')")
+        click(page, ".worktrees-menu button")
         assert page.eval("freehandNewSession()") == {}
     assert page.eval("input.value") == "Keep this draft"
     assert client.hub.controller(sid).agent.meta["model_calls"] == 0
@@ -139,7 +146,7 @@ def test_branch_picker_dismissal_search_reset_and_small_viewports(client, chrome
     assert not page.exceptions
 
 
-def test_only_current_branch_still_offers_actions_and_localized_search(client, chrome_page):
+def test_only_current_branch_shows_localized_search_without_extra_actions(client, chrome_page):
     page = chrome_page
     repo(client.hub.cwd)
     start(page, client, wb.create(client))
@@ -148,13 +155,90 @@ def test_only_current_branch_still_offers_actions_and_localized_search(client, c
     open_picker(page)
     assert page.eval("document.querySelector('.branches-menu input').placeholder") == "搜索分支"
     assert page.eval("document.querySelector('.branch-list').textContent") == "没有其他分支"
+    assert page.eval("document.querySelector('.branches-menu > :first-child .checkout-current').innerText") == 'main'
     key(page, "ArrowDown")
     key(page, "Enter")
     assert page.eval("Boolean(document.querySelector('.branches-menu')) && !dialog.open")
-    assert page.eval("document.querySelector('.branch-after').textContent") == "新建分支…打开 Git 面板"
-    click(page, ".branch-after button")
-    page.wait_for("dialog.open")
-    assert "新建分支" in page.eval("dialog.textContent")
+    assert not page.eval("document.querySelector('.branches-menu button, .branch-path')")
+    assert str(client.hub.cwd) not in page.eval("document.querySelector('.branches-menu').textContent")
+    assert not page.exceptions
+
+
+def test_worktree_search_single_line_paths_and_keyboard(client, chrome_page, tmp_path, isolated_home):
+    cwd, page = client.hub.cwd, chrome_page
+    repo(cwd)
+    target = isolated_home / ("parent path " * 6) / "Login 空格"
+    target.parent.mkdir()
+    wb.git(cwd, "worktree", "add", "-b", "feature/signin", str(target))
+    other = tmp_path / ("长名称 " * 18 + "end")
+    wb.git(cwd, "worktree", "add", "-b", "other", str(other))
+    sid = wb.create(client)
+    start(page, client, sid)
+    page.set_viewport(1800, 800)
+    page.wait_for("document.querySelector('.chip.worktree')?.checkVisibility()")
+    click(page, '.chip.worktree')
+    page.wait_for("document.activeElement.matches('.worktrees-menu input[type=search]')")
+    current = "document.querySelector('.worktrees-menu > :first-child .checkout-current .tree-path')"
+    assert page.eval(current + '.textContent') == str(cwd)
+    paths = page.eval("[...document.querySelectorAll('.worktree-list .tree-path')].map(p => p.textContent)")
+    assert set(paths) == {str(target), str(other)}
+    assert page.eval("""(() => {
+        const menu = document.querySelector('.worktrees-menu'), list = menu.querySelector('.worktree-list');
+        const widest = Math.max(...[...menu.querySelectorAll('.tree-path')].map(p => p.offsetWidth));
+        return widest > 420 && menu.offsetWidth >= widest && menu.offsetWidth < widest + 60
+          && list.scrollWidth <= list.clientWidth && menu.querySelector('.checkout-current').scrollLeft === 0;
+    })()""")
+    assert in_view(page)
+    key(page, 'Escape')
+    page.set_viewport(320, 600)
+    click(page, '.chip.worktree')
+    page.wait_for("document.activeElement.matches('.worktrees-menu input[type=search]')")
+    assert page.eval('document.activeElement.placeholder') == 'Search worktrees'
+    assert in_view(page)
+    assert page.eval(current + '.title') == str(cwd)
+    assert page.eval(current + '.parentElement.textContent') == str(cwd)
+    assert page.eval("document.querySelectorAll('.worktree-list button').length") == 2
+    assert not page.eval("[...document.querySelectorAll('.worktree-list button')].some(b => b.title === "
+                         + json.dumps(str(cwd)) + ")")
+    assert 'Manage worktrees' not in page.eval("document.querySelector('.worktrees-menu').textContent")
+    assert page.eval("""[...document.querySelectorAll('.worktrees-menu .tree-path')].every(path => {
+        const line = parseFloat(getComputedStyle(path).lineHeight) || 21;
+        return path.offsetHeight <= line + 1 && path.scrollWidth <= path.clientWidth && path.clientWidth > 0
+          && getComputedStyle(path).textOverflow !== 'ellipsis';
+    })""")
+    assert page.eval("""(() => {
+        const list = document.querySelector('.worktree-list');
+        list.scrollLeft = list.scrollWidth;
+        return list.scrollLeft > 0 && [...list.querySelectorAll('.tree-path')].every(p =>
+          p.getBoundingClientRect().right <= list.getBoundingClientRect().right);
+    })()""")
+    page.call('Input.insertText', {'text': 'not-there'})
+    assert page.eval(current + '.title') == str(cwd)
+    assert page.eval("document.querySelector('.worktree-list').textContent") == 'No worktrees match'
+    key(page, 'Enter')
+    assert page.eval("!dialog.open && document.activeElement.matches('.worktrees-menu input')")
+    page.eval('document.activeElement.select()')
+    page.call('Input.insertText', {'text': ' SIGNIN '})
+    assert page.eval("[...document.querySelectorAll('.worktree-list button')].map(b => b.title)") == [str(target)]
+    page.eval('document.activeElement.select()')
+    page.call('Input.insertText', {'text': 'login 空格'})
+    page.eval("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', "
+              "{key:'Enter', keyCode:229, bubbles:true}))")
+    assert in_view(page) and not page.eval('dialog.open')
+    key(page, 'ArrowDown')
+    assert page.eval('document.activeElement.title') == str(target)
+    key(page, 'Enter')
+    page.wait_for('dialog.open')
+    assert str(target) in page.eval('dialog.textContent')
+    key(page, 'Escape')
+    page.wait_for('!dialog.open')
+    assert page.eval('view.state.cwd') == str(cwd)
+    page.eval("freehandLanguage('zh')")
+    click(page, '.chip.worktree')
+    page.wait_for("document.activeElement.placeholder === '搜索工作树'")
+    assert page.eval('document.activeElement.value') == ''
+    key(page, 'Escape')
+    assert page.eval("document.activeElement.matches('.chip.worktree')")
     assert not page.exceptions
 
 
@@ -172,11 +256,13 @@ def test_switch_existing_worktree_keeps_conversation_and_draft(client, chrome_pa
     click(page, "#input")
     page.call("Input.insertText", {"text": "A draft"})
     open_picker(page)
-    assert page.eval("document.querySelector('.branch-path').title") == str(cwd)
+    assert not page.eval("!!document.querySelector('.branch-path, .branch-after')")
+    assert str(cwd) not in page.eval("document.querySelector('.branches-menu').textContent")
     search(page, "feature/native")
     assert page.eval("[...document.querySelectorAll('.branch-list button')].map(b => b.title)") == ["feature/native"]
     page.eval("document.documentElement.style.setProperty('--drawer-width', '340px')")
-    click(page, ".branch-after button:last-child")
+    key(page, "Escape")
+    page.eval("freehandWorkbench.open('git')")
     page.wait_for("Boolean(document.querySelector('.wb-tabs [data-name=Worktrees]'))")
     click(page, ".wb-tabs [data-name=Worktrees]")
     page.wait_for("document.querySelectorAll('.git-worktree').length === 2")
@@ -199,7 +285,8 @@ def test_switch_existing_worktree_keeps_conversation_and_draft(client, chrome_pa
     page.wait_for("document.querySelector('.git-worktree button:disabled')?.closest('.card')"
                   "?.textContent.includes('feature/native')")
     open_picker(page)
-    assert page.eval("document.querySelector('.branch-path').title") == str(target)
+    assert str(target) not in page.eval("document.querySelector('.branches-menu').textContent")
+    assert page.eval("document.querySelector('.chip.worktree').title") == str(target)
     key(page, "Escape")
     page.eval("freehandWorkbench.open('files')")
     page.wait_for("document.querySelector('.file-tree')?.textContent.includes('new-folder-only')")

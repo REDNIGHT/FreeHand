@@ -12,7 +12,7 @@ import json
 import re
 import time
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
 
 from freehand import __version__, session
 from freehand.runtime.agent import image_mime
@@ -88,21 +88,22 @@ def _known_calls(d: Path) -> dict[str, Any]:
     return out
 
 
-def timeline(d: Path, *, pictures: bool = False) -> Iterator[dict[str, Any]]:
+def timeline(d: Path, events: Iterable[dict[str, Any]] | None = None, first: int = 0, *,
+             pictures: bool = False, image_start: int = 0) -> Iterator[dict[str, Any]]:
     """Entries: user, shared, assistant, reasoning, bash, apply_patch, view_image, finish, edit, interrupt, refusal,
     changes, step, turn_end. A rewind (Esc Esc) takes back everything from the message it went back before."""
     out: list[dict[str, Any]] = []
-    for e in _timeline(d, pictures):
+    for e in _timeline(d, pictures, source=events, image_start=image_start):
         if e["kind"] != "rewind":
             out.append(e)
             continue
         starts = [i for i, x in enumerate(out) if x["kind"] == "user" and not x.get("queued")]
-        n = int(e.get("users") or 0)
+        n = max(0, int(e.get("users") or 0) - first)
         del out[starts[n] if n < len(starts) else len(out):]
     yield from out
 
 
-def _timeline(d: Path, pictures: bool = False, *, source: Iterator[dict[str, Any]] | None = None,
+def _timeline(d: Path, pictures: bool = False, *, source: Iterable[dict[str, Any]] | None = None,
               image_start: int = 0) -> Iterator[dict[str, Any]]:
     pending: dict[str, Any] | None = None
     known = None
@@ -113,7 +114,12 @@ def _timeline(d: Path, pictures: bool = False, *, source: Iterator[dict[str, Any
             pending["stopped"] = kind == "interrupt"
             yield pending
             pending = None
-        if kind == "user":
+        if kind == "history_trim":
+            # Some earlier pictures may still be referenced by the transcript or another session.
+            if pictures:
+                for _ in range(ev["skipped"]):
+                    next(stored, None)
+        elif kind == "user":
             text = str(ev.get("text", ""))
             # A rewind removes messages, not their files. Consume images in journal order, before rewinding.
             count = int(ev.get("images") or 0)
@@ -122,6 +128,7 @@ def _timeline(d: Path, pictures: bool = False, *, source: Iterator[dict[str, Any
                 yield {"kind": "shared", "text": text}
             else:
                 yield {"kind": "user", "text": user_text(text), "queued": bool(ev.get("queued")),
+                       **({"display": ev["display"]} if ev.get("display") else {}),
                        "images": count, "ts": ev.get("ts"), **({"pictures": names} if pictures else {})}
         elif kind == "assistant":
             text = str(ev.get("text", ""))

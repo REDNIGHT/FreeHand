@@ -21,39 +21,62 @@
 ## 代码归属
 
 - `extensions/history.py`：历史索引、分页、轮次预览和工具输出分段读取。
-  HTTP 与控制器共用同一个索引。`control_events.py` 负责历史与实时消息的公共格式和异常类型。
+  桌面 `page=recent` 与控制器共用分段索引；官方 `history=recent` 与 `history=sent` 按整轮分页，
+  仅使用该接口时填充独立尾部缓存。两者复用 `export.timeline` 的事件解析及图片偏移规则。
+- `extensions/history_store.py`（F003、F004）：分段索引只在请求内持有，替代双会话常驻缓存。
+  会话 `log/journal.index` 原子替换，仅含偏移数组、图片及工具配对状态与校验信息，无消息正文。
+  核对版本、分段规则、日志文件标识、时间戳和索引校验和；追加时核对既有前缀首尾再增量解析。
+  半行、超预算或写入失败时不发布；索引缺失或失效则从日志重建。改变索引语义时须更新格式版本。
+  索引可丢弃，不替代原日志，不读写模型上下文或压缩备份。
+  `control_events.py` 负责历史与实时消息的公共格式和异常类型。
   保留 `control.history()` 等旧入口，ACP 和旧调用方不需要更换接口。
-- `extensions/context.py`：应用层工作目录变化、工作树命令和对话树提示。交互入口默认提供原有提示，
-  续聊不重复注入首轮提示。无头执行不额外注入交互提示，工作目录变化不扩大项目指令的信任范围。
-- `extensions/worktree.py`：WebAgent 与单轮工作树命令桥。`worktree_cli.py` 仅保留客户端。
-  只有具备项目与工作台的版本库会话才有切换回调。普通 Bash 仍由原 Agent 执行。
+- `extensions/context.py`：交互入口只在首轮追加对话树提示；基础环境使用命令目录，不扩大项目指令的信任范围。
+  未锁定时不查询检出身份或写入工作区提示（锁定见 F020）。Web、终端与无头执行使用原生 Git/Hg 命令；不提供回合内切换会话的
+  专用 CLI 或通信桥。用户通过工作台切换会话目录；仍兼容旧的多目录快照。F018 的单独任务交接不受影响。
+- `git_executable.py`（F011）：`vcs.py` 和 `workbench.py` 在启动 Git 工作树命令前共用选择逻辑。
+  macOS 系统 Git 不支持 NUL 列表时，在独立临时仓库验证常用安装位置；按 PATH 缓存，不改进程环境，
+  不重试已执行的写操作。升级时核对工作树创建、面板、切换与同仓校验，不以普通文本列表替代严格登记。
 - `extensions/reopen_checkout.py`（F011）：会话详情入口调用 `refresh_checkout`。缓存目录与保存值不同时，
   先在工作台锁内复用终端、Git 同仓或 Hg Share 校验。Git 使用兼容旧版的面板列表，不替代文件访问的严格登记校验。
   `Controller.switch_worktree(saved=True)` 沿用空闲、快照和会话锁保护，再调用 `resume_workdir` 复核两份配置、
   内存目录与信任。先给旧快照绑定原目录，再原位切换，不重写绑定、不授权、不检出分支。
+- `web/session-open.js`（F012）：重复选择共用详情请求，换目标或清空会话时取消；校验通过后才由 `displaySession`
+  交接历史与事件流。请求失败保留原会话，重连不得抢占新选择。树行按下期间延后重绘，避免替换点击目标。
 - `web/reopen-checkout.js`（F011）：加载成功后、清空旧视图前记录会话和可见工作树页。重开与实时换目录共用刷新逻辑，
   同项目切回时恢复可见工作树页。会话或目录变化沿用 `freehand-state`，两者都没变也要刷新实际分支和可见列表，
   不轮询。升级时用 Git 和 Hg 实际点击复核输入框下方分支、“当前”标记、草稿和事件流。
-- `checkout_refresh.py`、`web/checkout-refresh.js`（F019）：工作台通过 `git-summary?checkout=1` 在同一次读取中
-  返回摘要、当前可见的版本分页及需要的菜单引用。沿用原有目录、只读 Git、Hg 和 Share 访问检查。检出标识用于
-  丢弃过期读取，不代替任何操作授权。旧的工作台查询保留给其他调用方。不要把收集外部 Share 等写操作接到刷新上。
-  控制器只转交实时事件，工作台和服务端在创建、删除及版本操作后通知；实例内通过当前会话的 SSE 送达同仓库
-  视图。`checkout` 不带路径、命令、会话内容或序号，不入历史和重放缓冲。断线重连重查一次，避免回放逐条请求。
-  UI 版本操作与跨对话更新共用此通知，操作响应不再单独触发读取。`checkout-refresh.js` 负责调度和校验，
-  `workbench.js` 持有当前分页、滚动与焦点；`panels.js` 更新摘要与菜单。不要从 DOM 再推断一份当前分页。
-  窗口事件均无正文：监听 `freehand-checkout-invalidated` 请求重查；仅在当前视图接受有效结果后发送
-  `freehand-checkout-refreshed`。订阅者只读同步自己的显示，不据此再发失效事件。刷新不实现锁策略。
+- `web/panels.js`、`web/workbench.js`（F019）：沿用 `freehand-state` 的目录变更和忙碌到空闲转换，不监听
+  单条工具事件。进入版本分页、手动刷新或完成版本操作时，共用 `git-summary` 的只读查询。
+  可选 `tab` 只给当前会话和匹配的 `cwd` 返回对应详情；`picker` 可请求 Hg 引用或已知 Share，不执行收集。
+  `tab=Branches` 仅返回本地分支视图，不读公共摘要或项目脚本。Git 批量读取本地引用；Hg 与底栏共用三项并发只读逻辑。
+  分支页不覆盖顶部操作摘要；工作区菜单按需更新完整数据，面板推送前单独核对目标。锁复核对照本次读取的身份，
+  不拿旧摘要触发重复刷新。核对迟到结果、同名标签、未出生分支、游离 HEAD、Hg 活动书签和待提交分支。
+  底栏菜单走独立 `checkout-picker`（F022），由 `checkout_picker.py` 按当前会话目录或已列项目读取，
+  不调用页面摘要、PR、活动或占用查询。菜单请求独立判序，只更新底栏，不改面板和顶部操作数据。
+  原 `git` 接口不变。工作台持有分页和编辑状态；摘要按请求顺序和会话目录筛选，已关闭的面板不应用旧结果。
+  同目录变化也刷新当前分页。其他对话或外部命令的变化在这些时点可见，不另外广播或轮询。
 - `commands/`（F018）：每个内置消息命令是一个同名 Markdown 文件，`usercommands.py` 读取说明，显式调用时才展开。
   `description` 用于菜单；`fold: true` 保持原来单段消息的换行语义。`$ARGUMENTS` 替换参数或默认追加参数，
   `$FREEHAND_CLI` 仅在内置模板中替换为当前安装的命令前缀。终端、网页和无头命令共用发现和覆盖规则。
+  终端行内补全保留技能与普通命令的区分；个人状态行只在终端显示。切换工作树重新绑定钩子时不重复触发会话启动。
   `commands/worktree_task.py` 经本实例后台服务的普通消息入口投递一次，复用已有 Git、Hg 登记与会话绑定保护。
   不经过 Skill 发现或 Agent 适配。升级时核对包资源、旧命令原文、同名覆盖和桌面版命令前缀。
+- `commands/trim.md`（F027）：沿用 F018 发现与同名覆盖。仅命中内置版本时由网页和终端拦截，不展开为主对话消息。
+  `commands/trim.py` 本地扫描所有展示历史，优先抽样保留边界和最近任务。指令与序列化输入合计最多 4,608 字节。
+  `extensions/trim_model.py` 使用本会话模型配置、临时目录和独立 `SummaryRequest`，只调用一次 `_send_once`，
+  不发送主上下文、工具定义、工具输出或图片。模型分析期间释放会话锁，回来后核对历史版本和保留上限。
+  新流程直接接收 JSON 建议，不调用 `trim inspect/propose`，旧 CLI 桥仅兼容此前已经展开的命令。
+  清单留在内存，用户在对话内确认后，才在会话锁下复核文件、引用和版本，验证成功后清除临时备份。
+  升级时核对请求隔离和输入预算、`export` 和分页索引的 `history_trim` 图片偏移、回退轮次重编号、分叉引用和 F026 刷新。
 - `tree_delete.py`：树视图单独预览、确认并移除工作树；普通删除不调用清理接口。
+  纯文本回复结束后快照仍可能写入。两条删除路径共用 `Controller.lock_for_removal()`，
+  依次尝试目录锁、控制器锁，复核空闲状态和最新快照；未完成即返回 409，绝不等待快照回调。
+  通过后才尝试工作台锁，覆盖终端检查和最终操作。切换先拿工作台锁，删除的反向取锁必须保持非阻塞。
   清理与切换均通过 `Controller.session_lock()` 获取跨进程会话锁，由控制器处理运行时锁冲突。
-  清理依次取得工作台锁、目录锁、控制器锁，预检后再取会话锁，覆盖最终复核、移除和对话移入废纸篓。
+  预检后再取跨进程会话锁，覆盖最终复核、移除和对话移入废纸篓；排队的发送和切换须在锁内排除已关闭的控制器。
   `git_worktrees.py` 登记 Git 创建时的目录和管理数据身份；Hg 复用 `hgshares.py` 的登记、检查和退役。
   `checkout_guard.py` 保护托管目录绑定与最终占用检查。Hg 先取得 Share 登记锁，再取绑定锁；
-  改动会话创建、切换或恢复入口时，确认不能在最终检查与移除之间发布新绑定。
+  仅删除在这两层锁上也采用非阻塞模式。创建、切换或恢复不能在最终检查与移除之间发布新绑定。
 - `extensions/scheduled_turn.py`：只有独立调度 Worker 在执行本轮时临时覆盖请求策略和调用计量，
   无论成功还是失败都恢复原对象。调度服务通过 `scheduler/conversation.py` 使用会话控制器。
 - `extensions/rewind.py`：终端和桌面端共用回退位置判断。`runtime/toolpairs.py` 是仅依赖标准库的
@@ -63,9 +86,22 @@
 Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统一目录而重复实现。新增应用功能不应让
 `runtime/` 反向导入 `extensions/`。不要在全局替换官方类、修改提示词或改变默认工具定义。
 
+## F020 AI 分支锁与 F022 输入框底栏
+
+- `checkout_lock.py` 在会话 `checkout-lock.json` 中保存布尔 `locked` 和版本。旧 `all` 视为开启，
+  `none` 和仅工作树 `worktree` 视为关闭。`FREEHAND_HOME/checkout-defaults.json` 保留新对话偏好，
+  未设置时普通对话默认关闭，独立任务默认开启。旧 `auto` 和无级别的旧目标仍可读取，不改写历史。
+- `extensions/context.py` 的 `checkout_note` 在 Web、终端和无头续聊提交前读取本对话开关。关闭时不查询仓库；
+  开启时只取 `vcs.workspace()` 的当前分支，经现有 `notes` 通道要求 AI 即使收到聊天指令也不切换分支。
+  提示限本轮，不包含目录或 Hg 书签；取消时清理未发送提示。不改系统提示词、运行时或工具协议，不拦截命令。
+- `GET /api/checkout-lock?session=…` 返回会话、开关和版本；同源 UI `POST` 提交 `session/locked/version`。
+  不带会话时读写新对话偏好。点击不查仓库、不扫描占用、不刷新版本面板；保留原有会话写入和版本检查。
+- `web/checkout-bar.js` 负责底部双选择器；`web/checkout-lock.js` 将锁置于分支选择器右侧，两个按钮可单独聚焦。
+  右栏可查看会话占用和分支锁状态，不影响用户切换或其他对话，保留 F011、F017 的信任与清理检查。
+
 ## 内核例外：Responses 工具记录完整性（F001、F014）
 
-按已合入的官方提交 `f0e2395` 核对，内核差异限于 `runtime/agent.py`、`runtime/providers.py` 和
+按已合入的官方提交 `7baf3e5` 核对，内核差异限于 `runtime/agent.py`、`runtime/providers.py` 和
 新增的 `runtime/toolpairs.py`。`prompt.md` 无差异。这里记录现有例外，不是对未来内核改动的预先授权。
 
 | 例外 | 必须保留的行为 | 为什么不能只靠界面 |
@@ -89,7 +125,7 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 以下为检查示例。下次同步时将 `upstream` 换成本次实际合入的官方提交。测试使用隔离目录与模拟服务。
 
 ```bash
-upstream=f0e2395
+upstream=7baf3e5
 git merge-base --is-ancestor "$upstream" HEAD && \
   git diff --stat "$upstream" HEAD -- src/freehand/runtime src/freehand/prompt.md
 uv run pyflakes src tests .github/scripts

@@ -1,0 +1,86 @@
+"""Fast composer reads do not depend on workbench tab data or a remote."""
+import threading
+
+from freehand import checkout_activity, checkout_lock, gitflow, hgflow, hgshares, session, workbench
+from freehand.vcs import hg
+from test_gitflow import linked
+from test_mercurial import client as hg_client, repo as hg_repo
+from test_workbench import client as git_client, create, get, git
+
+client = git_client
+mercurial = hg_client
+repo = hg_repo
+
+
+def test_git_menus_only_read_local_choices(client, monkeypatch):
+    root, target, sid = linked(client)
+    git(root, 'switch', '-c', 'working')
+    git(root, 'remote', 'add', 'origin', 'https://example.invalid/example/repo')
+    git(root, 'tag', 'main')
+    requests = []
+    run = workbench.run
+
+    def trace(cwd, args, *a, **kw):
+        requests.append(args)
+        return run(cwd, args, *a, **kw)
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError('A menu must not read the panel or remote')
+
+    monkeypatch.setattr(workbench, 'run', trace)
+    monkeypatch.setattr(gitflow, 'summary', unexpected)
+    monkeypatch.setattr(gitflow, 'pull_request', unexpected)
+    monkeypatch.setattr(checkout_activity, 'git_trees', unexpected)
+    monkeypatch.setattr(checkout_lock, 'occupancy', unexpected)
+    assert get(client, 'checkout-picker', sid, cwd=target, picker='trees')[0] == 409
+    assert get(client, 'checkout-picker', sid, cwd=root, picker='other')[0] == 400
+    for picker in ('trees', 'branches'):
+        requests.clear()
+        code, data = get(client, 'checkout-picker', sid, cwd=root, picker=picker, tab='Worktrees')
+        assert code == 200 and data['branch'] == 'working' and data['cwd'] == str(root)
+        assert len(requests) == 2 and not any('status' in args or 'remote' in args for args in requests)
+        if picker == 'trees':
+            assert data['worktrees'] == [{'path': str(target), 'branch': 'feature/native'}]
+        else:
+            assert set(data['branches']) == {'main', 'working', 'feature/native'}
+    git(root, 'switch', '--detach')
+    assert get(client, 'checkout-picker', sid, cwd=root, picker='branches')[1]['branch'] == ''
+
+
+def test_hg_menus_skip_activity_and_query_refs_concurrently(mercurial, repo, monkeypatch):
+    sid = create(mercurial)
+    hg(repo, 'bookmark', 'active')
+    gate = threading.Barrier(3)
+    original = hgflow.hg
+
+    def concurrent(root, cmd, *args, **kwargs):
+        assert cmd in ('log', 'branches', 'bookmarks')
+        gate.wait(timeout=5)
+        return original(root, cmd, *args, **kwargs)
+
+    monkeypatch.setattr(hgflow, 'hg', concurrent)
+    code, trees = get(mercurial, 'checkout-picker', sid, cwd=repo, picker='trees')
+    assert code == 200 and trees['worktrees'][0]['path'] == str(repo)
+    assert not gate.n_waiting and 'refs' not in trees
+    def no_shares(*args, **kwargs):
+        raise AssertionError('Branch menus must not scan neighbouring Shares')
+
+    monkeypatch.setattr(hgshares, 'locations', no_shares)
+    code, refs = get(mercurial, 'checkout-picker', sid, cwd=repo, picker='branches')
+    assert code == 200 and refs['bookmark'] == 'active'
+    assert refs['refs']['branches'][0]['branch'] == 'default'
+    assert refs['refs']['bookmarks'][0]['bookmark'] == 'active'
+
+
+def test_new_git_repository_and_subdirectory(client):
+    root = client.hub.cwd
+    git(root, 'init', '-b', 'initial')
+    for kind in ('trees', 'branches'):
+        status, data = get(client, 'checkout-picker', folder=root, picker=kind)
+        assert status == 200 and data['branch'] == 'initial'
+    nested = root / 'sub'
+    nested.mkdir()
+    session.set_trust(nested, True)
+    sid = client.hub.create(nested).dir.name
+    status, data = get(client, 'checkout-picker', sid, cwd=nested, picker='branches')
+    assert status == 200 and data['root'] == str(root) and data['cwd'] == str(nested)

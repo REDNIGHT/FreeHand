@@ -19,6 +19,7 @@ function replaceRecentPage(page, data) {
   range.until = first.n;
   resetSentHistory(data);
   replayTail(data.history, atWork(data.state));
+  if (data.asked && !atWork(data.state)) foldPagedTurn(gap.nextElementSibling);
   return true;
 }
 
@@ -75,7 +76,7 @@ function updateExternalHistory(data) {
   if (!nearBottom() && page && Number.isInteger(last?.n) && !rewind) {
     const reading = readingPosition();
     if (mergeExternalPage(page, data, last, reading)) {
-      page.total = data.total;
+      advanceHistory(page, data.total);
       view.unseenContent = true;
       finishReading(reading);
       return;

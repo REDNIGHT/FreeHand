@@ -1,4 +1,8 @@
 """Git keeps its original tabs and actions even during a merge conflict."""
+import os
+import time
+
+from browser_ui import check_checkout_times
 from test_gitflow import client as git_client, repo as init_git
 from test_web_e2e import chrome_page as page_fixture
 from test_web_workbench import start
@@ -71,4 +75,33 @@ def test_git_worktree_remove_only_deletes_when_checked(client, chrome_page, tmp_
             page.eval("document.querySelector('.git-show-hidden').click()")
     assert not target.exists() and (root / 'a.txt').is_file()
     assert git(root, 'branch', '--list', 'side').strip() == 'side'
+    assert not page.exceptions
+
+
+def test_git_worktrees_sort_by_activity_after_current_on_refresh(client, chrome_page, tmp_path):
+    from freehand import session
+    root, page = client.hub.cwd, chrome_page
+    init_git(root)
+    for name in ('a', 'b', 'c'):
+        git(root, 'worktree', 'add', '-b', name, str(tmp_path / name))
+    start(page, client, create(client))
+    page.eval("freehandWorkbench.open('git', {worktrees:true})")
+    titles = "[...document.querySelectorAll('.git-worktree .what b')].map(b => b.textContent)"
+    assert page.eval(titles) == ['main', 'a', 'b', 'c']
+    session.create(tmp_path / 'c', interactive=True, web=True)
+    page.eval('freehandPanels.refresh()')
+    assert page.eval(titles) == ['main', 'c', 'a', 'b']
+    file = tmp_path / 'b' / 'a.txt'
+    file.write_text('edited')
+    future = time.time() + 120
+    os.utime(file, (future, future))
+    page.eval('freehandPanels.refresh()')
+    assert page.eval(titles) == ['main', 'b', 'c', 'a']
+    times = "[...document.querySelectorAll('.git-worktree time')].map(t => t.title)"
+    assert 'Uncommitted file' in page.eval(times)[1] and 'Conversation' in page.eval(times)[2]
+    check_checkout_times(page)
+    page.eval("document.querySelector('[data-name=Branches]').click()")
+    page.wait_for("document.querySelectorAll('.checkout-ref time').length === 4")
+    assert 'Branch tip commit' in page.eval("document.querySelector('.checkout-ref time').title")
+    check_checkout_times(page)
     assert not page.exceptions

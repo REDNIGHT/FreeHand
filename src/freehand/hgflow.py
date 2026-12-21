@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from freehand.vcs import HgError, hg
@@ -10,9 +11,11 @@ from freehand.workbench import inside, require
 
 
 def current(root: Path) -> dict:
-    template = '{dict(branch,activebookmark,p1node,p1rev,p2rev,parent=join(p1 % "{branch}"))|json}'
+    template = ('{dict(branch,activebookmark,p1node,p1rev,p2rev,parent=join(p1 % "{branch}"),'
+                'stamp=join(p1 % "{date|hgdate}"))|json}')
     w = json.loads(hg(root, 'log', '-r', 'wdir()', '-T', template))
     return {'branch': w['branch'], 'bookmark': w['activebookmark'], 'node': w['p1node'],
+            'committed': int(w['stamp'].split()[0]) if w['p1rev'] >= 0 and w['stamp'] else None,
             'rev': w['p1rev'], 'merging': w['p2rev'] != -1, 'new_branch': w['branch'] != w['parent']}
 
 
@@ -28,9 +31,13 @@ def summary(root: Path) -> dict:
         return {**info, 'error': str(exc)}
 
 
+def history(root: Path) -> list[dict]:
+    return json.loads(hg(root, 'log', '-l', '30', '-Tjson'))
+
+
 def status(root: Path) -> dict:
     return {'vcs': 'hg', 'root': str(root), **current(root), 'files': files(root),
-            'history': json.loads(hg(root, 'log', '-l', '30', '-Tjson'))}
+            'history': history(root)}
 
 
 def revision(root: Path, ref: str) -> tuple[str, str]:
@@ -140,11 +147,25 @@ def operate(root: Path, data: dict) -> dict:
     return {'output': out[-4000:]}
 
 
+def refs(root: Path, *args: str, fields: str) -> list[dict]:
+    template = '{dict(' + fields + ',node,rev,active,date)|json}\n'
+    return [json.loads(line) for line in hg(root, *args, '-T', template).splitlines()]
+
+
+def branch_view(root: Path, *, fields: str = 'branch,closed,current') -> dict:
+    # These three local reads are independent; neither the panel nor the picker needs other Shares.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        here = pool.submit(current, root)
+        branches = pool.submit(refs, root, 'branches', '--closed', fields=fields)
+        bookmarks = pool.submit(refs, root, 'bookmarks', fields='bookmark')
+        return {**here.result(), 'refs': {'branches': branches.result(), 'bookmarks': bookmarks.result()}}
+
+
 def details(root: Path, data: dict) -> dict:
     tab = data.get('tab')
     if tab == 'refs':
-        return {'branches': json.loads(hg(root, 'branches', '--closed', '-Tjson')),
-                'bookmarks': json.loads(hg(root, 'bookmarks', '-Tjson'))}
+        return {'branches': refs(root, 'branches', '--closed', fields='branch,closed,current'),
+                'bookmarks': refs(root, 'bookmarks', fields='bookmark')}
     require(tab == 'remotes', 'Choose a Mercurial tab.')
     from freehand import hgremote
     return {'paths': hgremote.paths(root)}

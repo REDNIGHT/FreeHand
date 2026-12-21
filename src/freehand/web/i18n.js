@@ -2,7 +2,9 @@
 (() => {
   const zh = {
     "List": "对话列表", "Tree": "对话树", "Conversation view": "对话视图", "Add a project": "添加项目",
+    "Mark as unread": "标记未读",
     "New child conversation": "新建子对话", "Unsent draft": "未发送的草稿",
+    "Expand child conversations": "展开子对话", "Collapse child conversations": "收起子对话",
     "Finished, unread": "已完成，未读", "Conversation failed": "执行失败", "Remove reference": "移除引用",
     "Only conversations in this project can be referenced": "只能引用本项目内的对话",
     "Child conversations will be kept and moved up one level.": "子对话会保留，并提升一级。",
@@ -20,6 +22,10 @@
     "Cannot safely verify the worktree and its conversations.": "无法安全核实工作树及其占用情况。",
     "Worktree removed, but moving the conversation to trash failed.": "工作树已移除，但对话移到废纸篓时失败。",
     "The conversation or worktree changed. Review it again before deleting.": "对话或工作树已变化，请重新确认后再删除。",
+    "The conversation or workspace is busy. Please try again shortly.": "对话或工作区正忙，请稍后重试。",
+    "The file checkpoint is still being saved. Please try again shortly.": "正在保存文件检查点，请稍后重试。",
+    "This conversation is closed. Refresh the conversation list.": "对话已关闭，请刷新对话列表。",
+    "The worktree is busy. Please try again shortly.": "工作树正忙，请稍后重试。",
     "Wait for the conversation, shell commands and checkpoints to finish.": "请等待对话、终端命令和文件检查点完成。",
     "Close integrated terminals in this worktree first.": "请先关闭此工作树中的内置终端。",
     "The worktree is locked or a repository operation is in progress.": "工作树已锁定，或仓库操作尚未完成。",
@@ -33,6 +39,7 @@
     "Nested repositories must be moved first.": "请先移走嵌套仓库。",
     "Choose another project to reorder.": "请选择另一个项目来调整顺序。",
     "Choose a conversation in this project.": "请在当前项目内选择对话。",
+    "Opening the conversation timed out. Select it again to retry.": "打开对话超时，请重新点击该对话重试。",
     "The tree changed. Refresh and try again.": "对话树已更新，请重试。",
     "Saved connections": "已保存的连接", "Connection name": "连接名称", "Service preset": "服务预设",
     "Context window": "上下文窗口", "Output token limit": "输出 Token 上限",
@@ -87,6 +94,7 @@
     "Show rendered HTML": "显示 HTML 渲染结果", "Show HTML source": "显示 HTML 源码",
     "Show rendered Markdown": "显示 Markdown 渲染结果", "Show Markdown source": "显示 Markdown 源码",
     "No project": "无项目", "New session": "新建会话", "New conversation": "新建会话", "Projects": "项目",
+    "Load earlier messages": "加载更早的消息",
     "Conversations": "会话", "Go anywhere": "快速跳转", "Search sessions": "搜索会话", "Quick switcher": "快速切换",
     "Scheduled tasks": "定时任务",
     "Files": "文件", "Git": "Git", "Terminal": "终端", "Activity": "活动", "More…": "更多…",
@@ -315,8 +323,8 @@
     "The model works on this session elsewhere; send once it is done": "模型正在别处处理此会话，完成后再发送",
     "Search models, connections or sources": "搜索模型、连接或来源",
     "Pin to the top": "置顶", "Search models": "搜索模型", "Models": "模型", "Favorites": "收藏",
-    "Recent": "最近使用", "All models": "全部模型", "Loading models…": "正在加载模型…",
-    "Other connections' models": "其他连接的模型",
+    "All models": "全部模型", "Loading models…": "正在加载模型…",
+    "All connections": "所有连接", "Manage connections": "管理连接", "Set by the model": "由模型决定",
     "This connection lists no models.": "该连接没有提供模型列表。",
     "Add a key or sign in under Settings → Models.": "请前往 设置 → 模型 添加密钥或登录。",
     "This service does not list its models. Type a model's name to use it.":
@@ -374,6 +382,8 @@
     "Clear the screen": "清屏", "Hide the terminal": "隐藏终端", "Dismiss": "关闭提示",
     "Previous match": "上一个匹配", "Next match": "下一个匹配", "Sessions": "会话", "Suggestions": "建议",
     "Details": "详情", "Conversation turns": "会话轮次", "Conversation preview": "会话预览", "Undo": "撤销",
+    "Conversation history": "对话历史", "Total turns": "总对话轮数", "Recent turns": "当前展示轮数",
+    "Earlier turns": "更早历史轮数", "Visible range": "当前范围",
     "Only archived sessions": "只有已归档的会话", "Unarchive": "取消归档",
     "Archived": "已归档", "Unarchived": "已取消归档", "Pinned to the top": "已置顶", "Unpinned": "已取消置顶",
   });
@@ -573,7 +583,8 @@
     + ".model-status,#next-question-text,.raw";
   const roots = "#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,#log .welcome,"
     + "#log details.work > summary,#log .turn > summary,#log .retry-status,#log .transport-warning,"
-    + "#log .history-edge,#log .foot,#log .ctx,#log .tag,#log .chip,#latest";
+    + "#log .history-edge,#log .foot,#log .ctx,#log .tag,#log .chip,#latest,"
+    + ".timeline:has(> .timeline-history:not([hidden])),.timeline-stats";
   function update() {
     scheduled = false;
     for (const root of document.querySelectorAll(roots)) {

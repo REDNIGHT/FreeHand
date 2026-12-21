@@ -8,13 +8,18 @@ import os
 import threading
 from array import array
 from bisect import bisect_left
-from collections import OrderedDict
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, BinaryIO, Iterator
+from typing import Any, BinaryIO, Iterator, NamedTuple
 
 from freehand import export, ui
+from freehand.extensions import history_store
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
+
+
+def display_text(ev: dict[str, Any]) -> str:
+    return ev["display"]["text"] if ev.get("display") else export.user_text(str(ev.get("text") or ""))
 
 
 def history(d: Path, *, lazy: bool = False) -> list[dict[str, Any]]:
@@ -30,6 +35,8 @@ def display_events(entries: Iterator[dict[str, Any]], lazy: bool, asked: int) ->
         if k == "user":
             entry = {"type": "user", "text": e["text"], "queued": bool(e.get("queued")), "images": e.get("images", 0),
                      "at": e.get("ts"), "pictures": e["pictures"]}
+            if display := e.get("display"):
+                entry.update(text=display["text"], command=display["command"])
             if not e.get("queued"):
                 entry["n"] = asked               # which of the person's messages this is: what a rewind names
                 asked += 1
@@ -82,14 +89,123 @@ def display_events(entries: Iterator[dict[str, Any]], lazy: bool, asked: int) ->
     return out
 
 
+# The upstream history=recent API pages by whole turns. Only clients using that API populate this cache;
+# the desktop page=recent API below can also split a single large turn and load tool output on demand.
+class TurnStart(NamedTuple):
+    offset: int
+    line: int
+    images: int
+    preview: str = ""
+    at: float = 0
+
+
+class TurnHistoryIndex:
+    """Keep turn boundaries and a small parsed tail, never the (much larger) command outputs.
+
+    Journal writes append, even a rewind. Image files from withdrawn messages still occupy their original slots.
+    Older pages end at the next visible question, so a queued message and its work always travel together.
+    """
+    LINES = 420
+    BYTES = 512 * 1024
+    TURNS = 32
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.stamp: os.stat_result | None = None
+        self.turns: list[TurnStart] = []
+        self.tail: deque[tuple[int, dict[str, Any]]] = deque(maxlen=self.LINES)
+        self.lines = self.images = 0
+
+    def _extend(self, stream, stamp: os.stat_result) -> None:
+        prev = self.stamp
+        if prev and os.path.samestat(prev, stamp):
+            if prev.st_size == stamp.st_size and prev.st_mtime_ns == stamp.st_mtime_ns:
+                return
+            if prev.st_size < stamp.st_size:
+                stream.seek(prev.st_size)
+        if not stream.tell():
+            self.turns.clear()
+            self.tail.clear()
+            self.lines = self.images = 0
+        self.stamp = None
+        complete = True
+        while (offset := stream.tell()) < stamp.st_size:
+            raw = stream.readline(stamp.st_size - offset)
+            if not raw:
+                return
+            if not raw.endswith(b"\n"):
+                # A writer can still be finishing a record. Never cache that boundary.
+                complete = False
+            try:
+                ev = json.loads(raw)
+            except ValueError:
+                continue
+            if ev.get("kind") == "history_trim":
+                self.images += ev["skipped"]
+            elif ev.get("kind") == "user":
+                if not ev.get("queued") and not ev.get("context_only"):
+                    preview = display_text(ev)[:240]
+                    self.turns.append(TurnStart(offset, self.lines, self.images, preview, ev.get("ts") or 0))
+                self.images += int(ev.get("images") or 0)
+            elif ev.get("kind") == "rewind":
+                del self.turns[max(0, int(ev.get("users") or 0)):]
+            self.lines += 1
+            self.tail.append((offset, ev))
+            while self.tail and stream.tell() - self.tail[0][0] > self.BYTES:
+                self.tail.popleft()
+        if complete:
+            self.stamp = stamp
+
+    def page(self, d: Path, before: str = "", *, sent_only: bool = False) -> dict[str, Any] | None:
+        try:
+            stream = (d / "log" / "journal.jsonl").open("rb")
+        except FileNotFoundError:
+            return None if before else {"history": [], "older": None}
+        with stream, self.lock:
+            stamp = os.fstat(stream.fileno())
+            self._extend(stream, stamp)
+            end = len(self.turns)
+            stop = TurnStart(stamp.st_size, self.lines, self.images)
+            if before:
+                end = int(before.split(":")[0])
+                if not 0 < end < len(self.turns) or before != f"{end}:{self.turns[end].offset}":
+                    return None  # the selected turn was rewound, not merely followed by more turns
+                stop = self.turns[end]
+            first = max(0, end - 1)
+            while first > max(0, end - self.TURNS):
+                prev = self.turns[first - 1]
+                if stop.line - prev.line > self.LINES or stop.offset - prev.offset > self.BYTES:
+                    break
+                first -= 1
+            start = self.turns[first] if first else TurnStart(0, 0, 0)
+            previews = [] if before else [{"text": t.preview, "at": t.at} for t in self.turns[:first]]
+            if self.tail and start.offset >= self.tail[0][0]:
+                records = [ev for pos, ev in self.tail if start.offset <= pos < stop.offset]
+            else:
+                stream.seek(start.offset)
+                records = []
+                for raw in stream.read(stop.offset - start.offset).splitlines():
+                    try:
+                        records.append(json.loads(raw))
+                    except ValueError:
+                        continue
+        older = f"{first}:{start.offset}" if first else None
+        if sent_only:
+            # The composer needs full messages, including queued ones, but not the work between them.
+            inputs = (ev for ev in records if ev.get("kind") in ("user", "rewind"))
+            sent = [e.get("display", e)["text"] for e in export.timeline(d, inputs, first) if e["kind"] == "user"]
+            return {"sent": sent, "older": older}
+        entries = export.timeline(d, records, first, pictures=True, image_start=start.images)
+        return {"history": display_events(entries, False, first), "previews": previews, "older": older}
+
+
 PAGE_EVENTS = 80
-HISTORY_CACHE_SESSIONS = 2
 OUTPUT_BYTES = 64 * 1024
 
 
 # Index journal positions, not the payloads. A segment ends at a turn boundary or a safe point within
 # a long turn. Never split a pending tool from its result or an assistant from its interrupt.
-INDEX_BYTES = 32 * 1024 * 1024  # per session, at most two sessions
+INDEX_BYTES = 32 * 1024 * 1024  # maximum persisted position data per journal
 SEGMENT_LINES = 128
 
 
@@ -102,7 +218,6 @@ class HistoryIndex:
     image_count: int = 0
     pending: str | None = None
     complete: bool = True
-    boundary: bytes = b""
 
     def extend(self, f: BinaryIO, end: int) -> None:
         pos = f.tell()
@@ -119,6 +234,9 @@ class HistoryIndex:
             except ValueError:
                 continue
             kind = event.get("kind")
+            if kind == "history_trim":
+                self.image_count += event["skipped"]
+                continue
             if kind == "rewind":
                 n = max(0, int(event.get("users") or 0))
                 if n < len(self.turns):
@@ -155,8 +273,6 @@ class HistoryIndex:
                                                                 and self.pending == event.get("tool")):
                 self.pending = None
             self.offsets.append(offset)
-        f.seek(max(0, end - 4096))
-        self.boundary = f.read(min(end, 4096))
 
     def question(self, d: Path, n: int) -> dict[str, Any]:
         if not 0 <= n < len(self.turns):
@@ -188,45 +304,28 @@ class HistoryIndex:
             return display_events(entries, True, asked)
 
 
-_history_lock = threading.Lock()
-_history_cache: OrderedDict[Path, tuple[tuple, HistoryIndex]] = OrderedDict()
-
-
 def history_index(d: Path) -> HistoryIndex:
+    """Own the arrays only for this request; even a live controller need not hold old session indexes."""
     path = d / "log" / "journal.jsonl"
+    sidecar = path.with_suffix(".index")
     try:
         f = path.open("rb")
     except FileNotFoundError:
         return HistoryIndex()
     with f:
-        stat = os.fstat(f.fileno())
-        stamp = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-        with _history_lock:
-            cached = _history_cache.get(d)
-            if cached and cached[0] == stamp:
-                _history_cache.move_to_end(d)
-                return cached[1]
-        index = HistoryIndex()
-        if cached:
-            old, previous = cached
-            # Only append to a complete, unchanged boundary. Readers may still be paging through the old index.
-            if old[0] == stamp[0] and old[1] < stamp[1] and previous.complete:
-                f.seek(old[1] - len(previous.boundary))
-                if f.read(len(previous.boundary)) == previous.boundary:
-                    index = HistoryIndex(previous.offsets[:], previous.turns[:], previous.segments[:],
-                                         previous.images[:], previous.image_count, previous.pending)
-                else:
-                    f.seek(0)
-        index.extend(f, stamp[1])
-    size = sum(a.__sizeof__() for a in (index.offsets, index.turns, index.segments, index.images))
-    with _history_lock:
-        if _history_cache.get(d) is cached:
-            _history_cache.pop(d, None)
-            if index.complete and size <= INDEX_BYTES:
-                _history_cache[d] = stamp, index
-                if len(_history_cache) > HISTORY_CACHE_SESSIONS:
-                    _history_cache.popitem(last=False)
-    return index
+        stamp = history_store.stamp(os.fstat(f.fileno()))
+        saved = history_store.load(sidecar, f, stamp, SEGMENT_LINES, INDEX_BYTES)
+        if saved is None:
+            start, index = 0, HistoryIndex()
+        else:
+            start, columns, images, pending = saved
+            index = HistoryIndex(*columns, image_count=images, pending=pending)
+            if start == stamp[2]:
+                return index
+        f.seek(start)
+        index.extend(f, stamp[2])
+        history_store.save(sidecar, f, stamp, SEGMENT_LINES, INDEX_BYTES, index)
+        return index
 
 
 def event_key(segment: int, i: int, event: dict[str, Any]) -> str:
@@ -261,7 +360,7 @@ def turn_previews(d: Path, start: int, count: int) -> dict[str, Any]:
             for n in range(start, min(start + min(count, 128), len(index.turns))):
                 stream.seek(index.offsets[index.turns[n]])
                 ev = json.loads(stream.readline())
-                text = export.user_text(str(ev.get("text") or ""))
+                text = display_text(ev)
                 turns.append({"n": n, "text": " ".join(text[:240].split())[:150], "at": ev.get("ts")})
     return {"total": len(index.turns), "turns": turns}
 

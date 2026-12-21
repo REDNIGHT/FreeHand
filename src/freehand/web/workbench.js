@@ -7,6 +7,11 @@
     ["skills", "Skills", "技能管理"], ["appearance", "Appearance", "外观"],
     ["health", "About", "关于"], ["compaction", "Context", "上下文"], ["shortcuts", "Shortcuts", "快捷键"]];
   const prefs = recall("freehand.appearance", { language: "en", font: "system", size: 14, density: "comfortable" });
+  const defaultWidth = 1080;
+  const widths = [680, 760, 900, defaultWidth, 1280];
+  const validWidth = (n) => Number.isInteger(n) && n >= 320 && n <= 4096;
+  const conversationWidth = () => prefs.conversationWidth === "full" || validWidth(prefs.conversationWidth)
+    ? prefs.conversationWidth : defaultWidth;
   // The active language may change after the startup preferences were loaded.
   const tr = (en, zh) => document.documentElement.lang === "zh-CN" ? zh || en : en;
   const label = (key) => { const s = sections.find((s) => s[0] === key); return tr(s[1], s[2]); };
@@ -251,7 +256,7 @@
     const sid = view.session;
     const body = el("div", "workbench");
     body.dataset.section = key;
-    const reload = () => body.checkout ? freehandCheckoutRefresh.refresh({ force: true }) : open(key);
+    const reload = () => body.checkout ? freehandPanels.refresh() : open(key);
     openDrawer("workbench", label(key), [iconButton("refresh", tr("Refresh", "刷新"), reload, "refresh")], [body]);
     if (["files", "git", "preview"].includes(key) && !sid) { explainFolder(body); return; }
     body.append(text(tr("Loading…", "加载中…")));
@@ -495,90 +500,88 @@
   }
   const hgWorktreeName = (path) => baseName(path.startsWith("/") ? path : path.replaceAll("\\", "/"));
 
-  function keepPosition(body) {
-    const boxes = [$("drawer-body"), ...body.querySelectorAll(".git-files, .git-patch")];
-    const positions = boxes.map(box => [box, box.scrollTop, box.scrollLeft]);
-    const active = document.activeElement, row = active.closest(".card, .wb-row");
-    const name = item => item?.dataset.path || item?.querySelector(".what span, .file-name")?.textContent;
-    const commit = active.matches(".commit-row") && active.textContent.split(/\s/)[0];
-    const label = name(row), position = row && [...row.children].indexOf(active);
-    return () => {
-      if (!active.isConnected) {
-        const kept = label && [...body.querySelectorAll(".card, .wb-row")].find(r => name(r) === label);
-        const entry = commit && [...body.querySelectorAll(".commit-row")]
-          .find(r => r.textContent.split(/\s/)[0] === commit);
-        (entry || kept?.children[position] || body.querySelector(".wb-tabs .on"))?.focus({ preventScroll: true });
-      }
-      for (const [box, top, left] of positions) { box.scrollTop = top; box.scrollLeft = left; }
-    };
-  }
+  const activity = window.freehandCheckoutActivity;
 
-  // Keep the tab strip and editor alive. Renderers decide which rows actually need updating.
-  function mountCheckout(body, sid, initial) {
-    let draw, repository, previous;
-    const panel = {
-      tab: initial,
-      select(name) {
-        panel.tab = name;
-        return freehandCheckoutRefresh.refresh();
-      },
-      apply(s, force = false) {
-        if (s.error || !s.repo) {
-          if (!s.repo) draw = repository = previous = null;
-          panel.error(new Error(s.error || "Not a repository."));
-          return;
-        }
-        if (s.repository !== repository) {
-          draw = s.vcs === "hg" ? hgPanel(body, sid, s, panel) : panels.gitPanel(body, sid, s, panel);
-          repository = s.repository;
-          previous = null;
-        }
-        const tab = panel.tab;
-        const fields = {
-          Changes: [s.files, s.merging, s.new_branch, s.branch],
-          Branches: [s.branch, s.branches, s.refs, s.node, s.new_branch, s.merging, s.bookmark],
-          Worktrees: [s.worktrees, s.can_create, s.node],
-          History: [s.log, s.history, s.stashes],
-          Remotes: [s.remotes, s.paths],
-        }[tab];
-        const signature = JSON.stringify(fields);
-        const same = previous?.tab === tab;
-        const changed = force || !same || signature !== previous.signature;
-        const restore = same && changed && keepPosition(body);
-        draw(s, tab, same, changed);
-        previous = { tab, signature };
-        if (restore) restore();
-      },
-      error(error) {
-        if (!draw) body.replaceChildren(el("p", "wb-error", error.message));
-        else if (previous && previous.tab !== panel.tab) {
-          panel.tab = previous.tab;
-          toast(error.message);
-        }
-      },
-    };
-    body.checkout = panel;
-    return freehandCheckoutRefresh.refresh();
-  }
-
-  function drawPatch(patch, result, preserve) {
-    const folded = new Map([...patch.querySelectorAll(".d-file")].map(f => [f.dataset.path, {
-      open: f.open, left: f.querySelector(".d-body")?.scrollLeft,
-    }]));
+  function updatePatch(patch, result) {
+    if (patch.last === result.patch) return;
     const { scrollTop, scrollLeft } = patch;
+    const folded = new Set([...patch.querySelectorAll(".d-file:not([open])")].map(f => f.dataset.path));
+    patch.last = result.patch;
     patch.innerHTML = result.patch ? diffHtml(result.patch) : "";
-    // Untracked files have no diff --git header. Treat that fallback as text, not markup.
     if (!patch.hasChildNodes()) patch.textContent = result.patch || tr("No textual difference.", "没有文本差异。");
     if (result.cut) patch.append(text(tr("Diff truncated", "差异已截断")));
-    if (!preserve) return;
-    for (const file of patch.querySelectorAll(".d-file")) {
-      const old = folded.get(file.dataset.path);
-      if (old) {
-        file.open = old.open;
-        file.querySelector(".d-body").scrollLeft = old.left;
-      }
-    }
+    for (const file of patch.querySelectorAll(".d-file")) if (folded.has(file.dataset.path)) file.open = false;
     patch.scrollTop = scrollTop; patch.scrollLeft = scrollLeft;
+  }
+
+  // The drawer owns the selected tab. A read updates this instance, never opens another drawer.
+  function checkoutPanel(body, sid, tab) {
+    let draw, previous, signature, root, pressed, deferred;
+    // A refresh between pointerdown and click would replace the next row and swallow the click.
+    body.addEventListener("pointerdown", event => {
+      if (!event.isPrimary || event.button || !event.target.closest(".git-worktree, .hg-worktree")) return;
+      pressed?.abort();
+      const hold = pressed = new AbortController();
+      const release = e => {
+        if (e.pointerId != null && e.pointerId !== event.pointerId) return;
+        hold.abort();
+        setTimeout(() => {
+          if (pressed !== hold) return;
+          pressed = null;
+          if (deferred && panel.tab === "Worktrees") panel.update(deferred);
+          deferred = null;
+        });
+      };
+      for (const type of ["pointerup", "pointercancel"]) {
+        window.addEventListener(type, release, { capture: true, signal: hold.signal });
+      }
+      window.addEventListener("blur", release, { signal: hold.signal });
+    });
+    const panel = body.checkout = {
+      tab,
+      select(name) {
+        panel.tab = name;
+        return freehandPanels.refresh();
+      },
+      failed(message) {
+        if (!draw) body.replaceChildren(text(message, "wb-error"));
+        else { panel.tab = previous; toast(message); }
+      },
+      removed(data, path) {
+        // A successful removal must not leave a clickable ghost while the next repository scan is pending.
+        if (panel.tab !== "Worktrees" || previous !== "Worktrees") return;
+        const latest = deferred || data;
+        const key = latest.trees ? "trees" : "worktrees";
+        const occupancy = { ...latest.occupancy };
+        delete occupancy[path];
+        panel.update({ ...latest, occupancy, [key]: latest[key].filter(w => (w.worktree ?? w.path) !== path) });
+      },
+      update(data) {
+        if (!active(body) || view.session !== sid || view.state?.cwd !== data.cwd) return;
+        if (pressed && panel.tab === "Worktrees") { deferred = data; return; }
+        deferred = null;
+        const tab = panel.tab, same = previous === tab && root === data.root;
+        if (!draw || root !== data.root) {
+          root = data.root;
+          draw = data.vcs === "hg" ? hgPanel(body, sid, data, panel) : panels.gitPanel(body, sid, data, panel);
+        }
+        const fields = {
+          Changes: [data.files, data.merging, data.new_branch],
+          History: [data.history, data.log, data.stashes],
+          Branches: [data.branch, data.branches, data.branch_dates, data.refs, data.node, data.new_branch,
+            data.merging, data.bookmark],
+          Remotes: [data.remotes, data.paths],
+          Worktrees: [data.trees || data.worktrees, data.occupancy, data.can_create],
+        };
+        const next = JSON.stringify(fields[tab]);
+        const scroll = $("drawer-body").scrollTop;
+        draw(data, tab, same, !same || next !== signature);
+        if (same && next === signature) activity.refresh(body);
+        if (same) $("drawer-body").scrollTop = scroll;
+        previous = tab; signature = next;
+      },
+    };
+    return freehandPanels.refresh();
   }
 
   function hgPanel(body, sid, data, panel) {
@@ -598,13 +601,17 @@
           conflict: tr("Merge conflicts:", "合并冲突：") + " " + result.unresolved?.join(", "),
         };
         toast(messages[result.result]);
-        if (active(body) && ["pending", "diverged", "conflict"].includes(result.result)) panel.select("Changes");
+        if (["pending", "diverged", "conflict"].includes(result.result)) panel.tab = "Changes";
       }
       if (result.total) toast(tr(`Synchronized ${result.total} changesets`, `已同步 ${result.total} 个变更集`));
+      if (action === "worktree-remove") panel.removed(data, extra.path);
       if (result.retired) toast(tr("Moved to ", "已移至 ") + result.retired);
+      await freehandPanels.refresh();
       if (result.share && sid === view.session) {
         toast(tr("Worktree created: ", "工作树已创建：") + hgWorktreeName(result.share));
-        if (active(body)) body.dataset.added = result.share;
+        const rows = document.querySelectorAll(".hg-worktree");
+        const added = [...rows].find(r => r.querySelector(".what span")?.textContent === result.share);
+        added?.scrollIntoView({ block: "nearest" });
       }
     };
     const info = el("span", "git-branch hg-revision");
@@ -614,18 +621,13 @@
     info.title = data.root;
     body.replaceChildren(info, tabs, content);
     const patch = el("div", "git-patch diff");
-    let selected, sequence = 0, shown;
+    let selected, version = 0;
     const show = async (params) => {
-      const preserve = selected?.path === params.path && selected?.commit === params.commit;
+      const id = ++version;
       selected = params;
-      const id = ++sequence;
-      const d = await request(params.commit ? "git-commit" : "git-diff",
-        { ...params, cwd: data.cwd, repository: data.repository }, sid);
-      if (!active(patch) || sequence !== id || data.cwd !== view.state?.cwd) return;
-      const signature = JSON.stringify([params, d]);
-      if (shown === signature) return;
-      shown = signature;
-      drawPatch(patch, d, preserve);
+      const d = await request(params.commit ? "git-commit" : "git-diff", params, sid);
+      if (id !== version || !active(patch) || data.cwd !== view.state?.cwd) return;
+      updatePatch(patch, d);
     };
     const views = new Map();
     const select = (name) => {
@@ -644,7 +646,6 @@
       for (const f of data.files) {
         const name = button(`${f.status}  ${f.path}`, () => show({ path: f.path }), "file-name");
         const r = row(name);
-        r.dataset.path = f.path;
         if (f.status === "?") r.append(button(tr("Add", "添加"), () => op("add", { paths: [f.path] })));
         list.append(r);
       }
@@ -687,7 +688,7 @@
       const refRow = (name, item) => {
         const label = el("code", "file-name", name);
         label.title = `${name} · ${revision(item)}`;
-        const line = row(label);
+        const line = row(activity.ref(label, item.date?.[0], Boolean(item.bookmark)));
         line.classList.add("hg-ref");
         return line;
       };
@@ -825,9 +826,8 @@
         find.textContent = tr("Collecting…", "收集中…");
         try {
           const result = await post("hg-discover", { expected_cwd: data.cwd }, sid);
-          if (sid === view.session && active(body) && panel.tab === "Worktrees" && data.cwd === view.state?.cwd) {
-            panel.apply({ ...data, ...result }, true);
-          }
+          if (sid !== view.session || !content.isConnected) return;
+          if (panel.tab === "Worktrees") panel.update({ ...data, ...result });
         } finally { find.textContent = label; }
       }, "hg-discover");
       const actions = row(find);
@@ -849,11 +849,11 @@
         result.setAttribute("role", "status");
         content.append(result);
       }
-      for (const w of data.worktrees) {
+      for (const { tree: w, date } of activity.sorted(data.worktrees, data)) {
         const { path } = w, current = path === data.root;
         const kind = w.main ? tr("Main folder", "主目录") : w.managed ? "Hg Share" : tr("External", "外部目录");
         const refs = [w.branch, w.bookmark].filter(Boolean);
-        const state = w.error || (w.unregistered ? refs : [...refs, `r${w.rev}`,
+        const state = w.error || (w.unregistered ? refs : [...refs,
           w.new_branch ? tr("Pending first commit", "待首次提交") : w.merging ? tr("Merging", "合并中")
           : tr(`${w.changes} changes`, `${w.changes} 个改动`)]).join(" · ");
         const controls = [], shortcuts = [];
@@ -906,6 +906,8 @@
         const title = state || tr("Branch unavailable", "分支不可用");
         const item = card(title, path, ...controls, ...shortcuts);
         item.classList.add("hg-worktree");
+        activity.treeTime(item, date);
+        window.freehandCheckoutLock?.decorate(item, path, data.occupancy);
         item.querySelector(".what").title = `${kind} · ${title}\n${path}`;
         content.append(item);
       }
@@ -917,25 +919,18 @@
     });
     return (next, name, same, changed) => {
       data = next;
-      const label = [data.branch, data.bookmark].filter(Boolean).join(" · ");
-      if (ref.textContent !== label) ref.title = ref.textContent = label;
-      const sync = info.querySelector(".git-sync");
-      if (sync.textContent !== revision(data)) sync.textContent = revision(data);
-      if (!same) {
-        selected = shown = null; sequence++;
-        patch.replaceChildren();
+      ref.title = ref.textContent = [data.branch, data.bookmark].filter(Boolean).join(" · ");
+      info.querySelector(".git-sync").textContent = revision(data);
+      if (!same || (selected?.path && !data.files?.some(f => f.path === selected.path))) {
+        selected = null; version++;
+        patch.replaceChildren(); patch.last = null;
       }
       if (same && name === "Changes") {
-        if (changed) renderFiles(content.querySelector(".git-files"));
-        if (selected && data.files.some(f => f.path === selected.path)) show(selected).catch(() => {});
-        else if (selected) { selected = shown = null; sequence++; patch.replaceChildren(); }
+        const list = content.querySelector(".git-files"), top = list.scrollTop;
+        if (changed) renderFiles(list);
+        list.scrollTop = top;
+        if (selected) show(selected).catch(() => {});
       } else if (changed) select(name);
-      if (name === "Worktrees" && body.dataset.added) {
-        const rows = [...content.querySelectorAll(".hg-worktree")];
-        const added = rows.find(r => r.querySelector(".what span")?.textContent === body.dataset.added);
-        added?.scrollIntoView({ block: "nearest" });
-        delete body.dataset.added;
-      }
     };
   }
 
@@ -1071,33 +1066,41 @@
       await load();
     },
     git(body, sid, { worktrees = false, tab = "Changes" } = {}) {
-      return mountCheckout(body, sid, worktrees ? "Worktrees" : tab);
+      return checkoutPanel(body, sid, worktrees ? "Worktrees" : tab);
     },
     gitPanel(body, sid, data, panel) {
       const content = el("div", "git-content"), tabs = el("div", "wb-tabs");
       const op = async (action, extra = {}) => {
         const result = await post("git", { action, expected_cwd: data.cwd, ...extra }, sid);
+        if (sid !== view.session) return;
         if (result.output) toast(result.output.slice(-300));
-        if (result.path) {
-          toast(tr("Worktree created: ", "工作树已创建：") + result.path);
-        }
+        if (result.path) toast(tr("Worktree created: ", "工作树已创建：") + result.path);
+        if (action === "worktree-remove") panel.removed(data, extra.path);
+        await freehandPanels.refresh();
       };
       const remote = async (action) => {
-        const where = action === "push" && data.push_to ? ` Push goes to ${data.push_to}.` : "";
+        const target = data;
+        const info = action === "push" && !target.remotes
+          ? await request("git-summary", { tab: "Remotes", cwd: target.cwd, pr: "0" }, sid) : target;
+        if (sid !== view.session || data !== target || !active(body)) return;
+        if (info.root !== target.root || info.branch !== target.branch || info.vcs !== target.vcs) {
+          return toast(tr("Checkout changed. Refresh first.", "检出已变更，请先刷新。"));
+        }
+        const where = action === "push" && info.push_to ? ` Push goes to ${info.push_to}.` : "";
         if (await danger(cap(action), "Use this branch's configured remote? Git credentials and hooks are used. "
           + "Pull is fast-forward only; push never force-pushes." + where, cap(action))) {
           let upstream = "";
-          if (action === "push" && !data.upstream) {
-            upstream = await askText("Set upstream", "Remote name for this branch", data.remotes[0] || "origin");
+          if (action === "push" && !info.upstream) {
+            upstream = await askText("Set upstream", "Remote name for this branch", info.remotes[0] || "origin");
             if (!upstream) return;
           }
           await op(action, { confirm: true, upstream,
-            ...(action === "push" && data.push_to && !upstream ? { expect: data.push_to } : {}) });
+            ...(action === "push" && info.push_to && !upstream ? { expect: info.push_to } : {}) });
         }
       };
       const summary = el("span", "git-branch");
-      const branch = el("b"), sync = el("span", "git-sync");
-      summary.append(icon("gitbranch"), branch, sync);
+      const current = el("b"), sync = el("span", "git-sync");
+      summary.append(icon("gitbranch"), current, sync);
       const more = iconButton("more", tr("Git actions", "Git 操作"), () => popMenu(more, [
         ...["fetch", "pull", "push"].map((action) => [tr(cap(action)), () => guard(remote)(action)]),
         [tr("Open in editor", "在编辑器中打开"), () => guard(() => editor(".", 1, sid))()],
@@ -1118,45 +1121,48 @@
           selection.classList.add("git-selection");
           patch.tabIndex = 0;
           const detail = el("div", "wb-review"), selected = { path: "", staged: false };
-          let sequence = 0, shown;
+          let version = 0;
           const show = async (file, staged) => {
-            const id = ++sequence;
-            const preserve = selected.path === file.path && selected.staged === staged;
+            const id = ++version, same = selected.path === file.path && selected.staged === staged;
             selected.path = file.path; selected.staged = staged;
-            list.querySelectorAll(".wb-row").forEach(r => r.classList.toggle("on", r.dataset.path === file.path));
             const diff = await request("git-diff", { path: file.path, staged: staged ? "1" : "0",
-              cwd: data.cwd, repository: data.repository, untracked: file.index === "?" ? "1" : "0" }, sid);
-            if (id !== sequence || !active(detail) || panel.tab !== "Changes" || data.cwd !== view.state?.cwd) return;
-            const signature = JSON.stringify([file.path, staged, diff]);
-            if (signature === shown) return;
-            shown = signature;
-            drawPatch(patch, diff, preserve);
-            if (preserve && detail.contains(patch)) return;
+              untracked: file.index === "?" ? "1" : "0" }, sid);
+            if (id !== version || !active(detail) || data.cwd !== view.state?.cwd) return;
+            updatePatch(patch, diff);
+            list.querySelectorAll(".wb-row").forEach((r) => r.classList.toggle("on", r.dataset.path === file.path));
+            if (same && detail.contains(patch)) return;
             detail.replaceChildren(row(text(tr(staged ? "Staged" : "Working tree", staged ? "已暂存" : "工作目录")),
               button("Preview", () => previewFile(sid, data.root + "/" + file.path)),
               button("Feedback", () => feedback(file.path)),
               button("Editor", () => editor(data.root + "/" + file.path, 1, sid))), patch);
           };
-          const fileRow = (f) => {
-            const check = el("input"); check.type = "checkbox"; check.setAttribute("aria-label", `Select ${f.path}`);
-            check.addEventListener("change", () => {
-              if (check.checked) chosen.add(f.path); else chosen.delete(f.path);
-              selection.hidden = !chosen.size;
-            });
-            const name = button("", () => show(f, false), "file-name");
-            const code = `${f.index}${f.worktree}`.trim() || "M";
-            name.replaceChildren(el("span", `git-st st-${code[0] === "?" ? "U" : code[0]}`, code), el("span", "",
-              f.path));
-            const line = row(check, name);
-            if (f.unchecked) {
-              line.title = tr("A content filter this repository configures was not run, so this file may not have "
-                + "changed", "此仓库配置的内容过滤器未运行，该文件可能并未改动");
-              line.append(el("span", "git-unchecked", tr("not checked", "未计算")));
+          const renderList = () => {
+            const top = list.scrollTop;
+            list.replaceChildren();
+            for (const f of data.files) {
+              const check = el("input"); check.type = "checkbox"; check.setAttribute("aria-label", `Select ${f.path}`);
+              check.checked = chosen.has(f.path);
+              check.addEventListener("change", () => {
+                if (check.checked) chosen.add(f.path); else chosen.delete(f.path);
+                selection.hidden = !chosen.size;
+              });
+              const name = button("", () => show(f, false), "file-name");
+              const code = `${f.index}${f.worktree}`.trim() || "M";
+              name.replaceChildren(el("span", `git-st st-${code[0] === "?" ? "U" : code[0]}`, code), el("span", "",
+                f.path));
+              const line = row(check, name);
+              if (f.unchecked) {
+                line.title = tr("A content filter this repository configures was not run, so this file may not have "
+                  + "changed", "此仓库配置的内容过滤器未运行，该文件可能并未改动");
+                line.append(el("span", "git-unchecked", tr("not checked", "未计算")));
+              }
+              line.dataset.path = f.path;
+              if (f.index !== " " && f.index !== "?") line.append(button("Staged", () => show(f, true)));
+              list.append(line);
             }
-            line.dataset.path = f.path;
-            if (f.index !== " " && f.index !== "?") line.append(button("Staged", () => show(f, true)));
-            check.checked = chosen.has(f.path);
-            return line;
+            if (!data.files.length) list.append(panelEmpty("checkCircle", tr("Nothing to commit", "没有可提交的内容"),
+              tr("Working tree clean", "工作区干净")));
+            list.scrollTop = top;
           };
           const message = field("Commit message");
           message.input.value = commitDrafts.get(data.root) || "";
@@ -1174,46 +1180,28 @@
             }, "danger"));
           content.replaceChildren(list, selection, detail);
           const commit = button("Commit staged", async () => {
-            if (await confirmDialog("Commit staged files?", "Git hooks and signing run as configured. "
-              + "Only the index is committed.", "Commit")) {
-              const said = message.input.value;
-              commitDrafts.delete(data.root);             // before the panel is drawn again around the commit
-              try {
-                await op("commit", { message: said });
-                if (message.input.value === said) message.input.value = "";
-              } catch (err) { commitDrafts.set(data.root, said); throw err; }
-            }
+            if (!await confirmDialog("Commit staged files?", "Git hooks and signing run as configured. "
+              + "Only the index is committed.", "Commit")) return;
+            const said = message.input.value;
+            commitDrafts.delete(data.root);
+            try {
+              await op("commit", { message: said });
+              if (message.input.value === said) message.input.value = "";
+            } catch (err) { commitDrafts.set(data.root, said); throw err; }
           });
           content.append(message.wrap, commit);
-          updateFiles = (changed) => {
+          updateFiles = changed => {
             if (changed) {
               const paths = new Set(data.files.map(f => f.path));
-              const rows = new Map();
-              for (const node of [...list.children]) {
-                const path = node.dataset.path;
-                if (paths.has(path)) rows.set(path, node);
-                else { node.remove(); chosen.delete(path); }
-              }
-              for (const [i, file] of data.files.entries()) {
-                const signature = JSON.stringify(file);
-                let node = rows.get(file.path);
-                if (node?.signature !== signature) {
-                  node?.remove();
-                  node = fileRow(file);
-                  node.signature = signature;
-                }
-                if (list.children[i] !== node) list.insertBefore(node, list.children[i] || null);
-              }
+              for (const path of chosen) if (!paths.has(path)) chosen.delete(path);
               selection.hidden = !chosen.size;
-              if (!paths.size) list.append(panelEmpty("checkCircle", tr("Nothing to commit", "没有可提交的内容"),
-                tr("Working tree clean", "工作区干净")));
+              renderList();
               message.wrap.hidden = !paths.size && !message.input.value && document.activeElement !== message.input;
               commit.hidden = !paths.size;
             }
-            const selectedFile = data.files.find(f => f.path === selected.path);
-            const file = selectedFile || data.files[0];
-            if (file) show(file, !!selectedFile && selected.staged && !["?", " "].includes(file.index)).catch(() => {});
-            else { sequence++; shown = null; detail.replaceChildren(); }
+            const file = data.files.find(f => f.path === selected.path);
+            if (file || data.files.length) show(file || data.files[0], !!file && selected.staged).catch(() => {});
+            else { version++; detail.replaceChildren(); }
           };
           updateFiles(true);
         },
@@ -1224,7 +1212,7 @@
             content.append(button(line, async () => {
               const commit = line.split("\t")[0];
               detail.dataset.commit = commit;
-              const found = await request("git-commit", { commit, cwd: data.cwd, repository: data.repository }, sid);
+              const found = await request("git-commit", { commit }, sid);
               if (!active(detail) || detail.dataset.commit !== commit || data.cwd !== view.state?.cwd) return;
               detail.textContent = found.patch + (found.cut ? "\n[Truncated]" : "");
             }, "commit-row"));
@@ -1233,15 +1221,15 @@
         },
         Branches() {
           content.replaceChildren();
-          for (const branch of data.branches) content.append(row(el("code", "file-name",
-            (branch === data.branch ? "● " : "") + branch),
+          for (const branch of data.branches) content.append(row(activity.ref(el("code", "file-name",
+            (branch === data.branch ? "● " : "") + branch), data.branch_dates?.[branch]),
             button("Switch", () => op("switch", { branch })), button("Delete…", async () => {
               if (await danger("Delete branch?", "Only merged branches can be deleted here. Worktrees are kept.",
                 "Delete"))
                 await op("branch-delete", { branch, confirm: true });
             }), button("Merge…", async () => {
               if (await danger("Merge branch?", `Merge ${branch} into ${data.branch}?`, "Merge"))
-                await op("merge", { branch });
+                await op("merge", { branch: `refs/heads/${branch}` });
             })));
           content.append(button("Create & switch branch…", async () => {
             const branch = await askText("New branch", "Branch name");
@@ -1265,11 +1253,11 @@
           content.replaceChildren(text("Parallel conversations sharing a folder can overlap. A worktree isolates "
             + "files and the Git index while sharing repository history."));
           // The primary checkout comes first even when this conversation is in a linked worktree.
-          const main = data.worktrees[0]?.worktree;
+          const main = data.trees[0]?.worktree;
           const key = "freehand.hiddenGitWorktrees";
           const hidden = new Set(recall(key, {})[main] || []);
           let skipped = false;
-          for (const w of data.worktrees) {
+          for (const { tree: w, date } of activity.sorted(data.trees, data)) {
             const path = w.worktree, branch = (w.branch || "").replace(/^refs\/heads\//, "");
             const current = path === data.root;
             if (!current && hidden.has(path)) { skipped = true; continue; }
@@ -1302,6 +1290,8 @@
             const entry = card(branch || tr("Detached HEAD", "游离 HEAD"), path, change,
               button("Open project", () => addProject(path)), remove);
             entry.classList.add("git-worktree");
+            activity.treeTime(entry, date);
+            window.freehandCheckoutLock?.decorate(entry, path, data.occupancy);
             entry.querySelector(".what").title = [branch, w.HEAD, path].filter(Boolean).join("\n");
             content.append(entry);
           }
@@ -1324,11 +1314,9 @@
       }
       return (next, name, same, changed) => {
         data = next;
-        const label = data.branch || tr("Detached HEAD", "游离 HEAD");
-        const status = data.upstream && (data.ahead || data.behind) ? `↑${data.ahead} ↓${data.behind}`
+        current.textContent = data.branch || tr("Detached HEAD", "游离 HEAD");
+        sync.textContent = data.upstream && (data.ahead || data.behind) ? `↑${data.ahead} ↓${data.behind}`
           : data.upstream ? tr("Up to date", "已同步") : tr("No upstream", "未设置上游");
-        if (branch.textContent !== label) branch.textContent = label;
-        if (sync.textContent !== status) sync.textContent = status;
         summary.title = [data.root, data.upstream || tr("No upstream", "未设置上游")].join("\n");
         if (!same) for (const b of tabs.children) b.classList.toggle("on", b.dataset.name === name);
         if (same && name === "Changes") updateFiles(changed);
@@ -3104,12 +3092,14 @@
         card(tr("Density", "密度"), tr("Room between lines of lists and messages", "列表与消息的间距"),
           seg([["comfortable", tr("Comfortable", "舒适")], ["compact", tr("Compact", "紧凑")]], prefs.density,
             (v) => { change("density", v); open("appearance"); })),
+        ...widthControls(change),
         el("h3", "", tr("Text", "文字")),
         card(tr("Font", "字体"), tr("Of conversations and the message box", "用于对话与输入框"), font),
         card(tr("Font size", "字号"), "", fontSize),
         el("h3", "", tr("Language", "语言")),
         card(tr("Language", "语言"), tr("Of Freehand's own words; the model answers in yours", "界面语言；模型会用你的语言回答"),
           language));
+      await window.freehandCheckoutLock?.settings(body);
     },
     async shortcuts(body) {
       body.replaceChildren();
@@ -3222,11 +3212,51 @@
       event.preventDefault(); event.stopImmediatePropagation();
     }
   }, true);
+  function widthControls(change) {
+    const title = tr("Conversation width", "对话区域宽度");
+    const current = conversationWidth();
+    const custom = el("input");
+    custom.type = "number";
+    custom.min = "320";
+    custom.max = "4096";
+    custom.value = String(current === "full" ? defaultWidth : current);
+    const customTitle = tr("Custom width (px)", "自定义宽度（像素）");
+    custom.setAttribute("aria-label", customTitle);
+    const row = card(customTitle, "320–4096 px", custom);
+    const apply = (value) => {
+      // The modal covers the transcript, so hit testing now would sample the settings, not the line being read.
+      const position = panelReading || readingPosition();
+      change("conversationWidth", value);
+      if (input.value) grow();
+      restoreReading(position);
+      rememberReading(position);
+      syncLatest();
+    };
+    custom.addEventListener("input", () => {
+      if (validWidth(custom.valueAsNumber)) apply(custom.valueAsNumber);
+    });
+    custom.addEventListener("blur", () => { custom.value = String(conversationWidth()); });
+    const choices = widths.map((n) => [String(n), `${n} px` + (n === defaultWidth ? tr(" (default)", "（默认）") : "")]);
+    choices.push(["full", tr("Full width", "自适应")], ["custom", tr("Custom", "自定义")]);
+    const selected = current === "full" || widths.includes(current) ? String(current) : "custom";
+    row.hidden = selected !== "custom";
+    const picker = select(choices, selected, (value) => {
+      row.hidden = value !== "custom";
+      if (row.hidden) apply(value === "full" ? value : Number(value));
+      else { apply(custom.valueAsNumber); custom.focus(); custom.select(); }
+    });
+    picker.setAttribute("aria-label", title);
+    return [card(title, tr("Maximum width of messages and the message box", "消息和输入框的最大宽度"), picker), row];
+  }
+
   function applyAppearance() {
     document.documentElement.lang = prefs.language === "zh" ? "zh-CN" : "en";
     document.documentElement.dataset.density = prefs.density;
+    const width = conversationWidth();
+    document.documentElement.style.setProperty("--conversation-width", width === "full" ? "100%" : `${width}px`);
     document.documentElement.dataset.font = prefs.font;
     document.documentElement.style.setProperty("--user-font-size", `${prefs.size || 14}px`);
+    if (!$("command-marks").hidden) fitInput();
     const translations = { "#settings span": ["Settings", "设置"],
       "#conversations-heading": ["Conversations", "会话"], "#projects-heading": ["Projects", "项目"] };
     for (const [selector, labels] of Object.entries(translations)) {
@@ -3258,8 +3288,6 @@
     else if (adding) modelsView.adding = adding;
   };
   window.freehandWorkbench = { open, render, feedback, editor, resetModels, selected: () => selected,
-    checkout: () => view.drawer === "workbench" && selected === "git"
-      ? $("drawer-body").querySelector(".workbench")?.checkout : null,
     actions: () => sections.map((s) => ({
       label: label(s[0]), detail: settingsTab[s[0]] ? tr("Settings", "设置") : tr("Side panel", "侧边面板"),
       run: () => open(s[0]),

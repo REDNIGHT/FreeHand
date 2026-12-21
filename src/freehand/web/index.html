@@ -11,7 +11,14 @@
 <link rel="stylesheet" href="/workbench.css">
 <link rel="stylesheet" href="/panels.css">
 <link rel="stylesheet" href="/scheduler.css">
+<link rel="stylesheet" href="/composer.css">
+<link rel="stylesheet" href="/checkout-bar.css">
+<link rel="stylesheet" href="/checkout-lock.css">
 <link rel="stylesheet" href="/conversation-tree.css">
+<link rel="stylesheet" href="/user-message.css">
+<link rel="stylesheet" href="/command-chips.css">
+<link rel="stylesheet" href="/timeline-history.css">
+<link rel="stylesheet" href="/trim.css">
 <link rel="stylesheet" href="/file-icons.css">
 </head>
 <body>
@@ -26,16 +33,16 @@
         <img class="on-light" src="logo-on-light.svg" alt="Freehand">
         <img class="on-dark" src="logo-on-dark.svg" alt="Freehand">
       </span>
+      <nav class="primary-nav" aria-label="Navigation">
+        <button id="new" class="new" type="button" aria-current="page" aria-label="New conversation"></button>
+        <button id="quick" class="nav-action" type="button" aria-label="Quick switcher"></button>
+        <button id="inbox" class="nav-action" type="button" title="Activity: running, failed and unread conversations"
+                aria-label="Activity"></button>
+      </nav>
       <span class="brand-tools">
         <button id="hide-side" class="icon" type="button" aria-label="Hide the sidebar"></button>
       </span>
     </div>
-    <nav class="primary-nav" aria-label="Navigation">
-      <button id="new" class="new" type="button" aria-current="page" aria-label="New conversation"></button>
-      <button id="quick" class="nav-action" type="button" aria-label="Quick switcher"></button>
-      <button id="inbox" class="nav-action" type="button" title="Activity: running, failed and unread conversations"
-              aria-label="Activity"></button>
-    </nav>
     <label class="find" hidden><span class="sr">Search sessions</span>
       <input id="find" type="search" placeholder="Search sessions" autocomplete="off" spellcheck="false">
     </label>
@@ -117,23 +124,25 @@
       <section id="outbox" aria-label="Waiting messages" hidden></section>
       <div id="notice" hidden></div>
       <div id="popup" class="menu" role="listbox" aria-label="Suggestions" hidden></div>
-      <form id="composer" autocomplete="off">
-        <div id="thumbs" hidden></div>
-        <div id="input-wrap">
-        <textarea id="input" rows="1" placeholder="Ask anything, or describe a task" aria-label="Message to the model"
-                  autofocus></textarea>
-          <div id="next-question" role="note" aria-label="Suggested next message" hidden>
-            <span id="next-question-text"></span><kbd aria-hidden="true">Tab</kbd>
+      <div id="composer-row">
+        <button id="attach" class="icon" type="button" title="Add images or files (or paste, or drop them here)"
+                aria-label="Attach images or files"></button>
+        <form id="composer" autocomplete="off">
+          <div id="thumbs" hidden></div>
+          <div id="input-wrap">
+            <textarea id="input" rows="1" placeholder="Ask anything, or describe a task"
+                      aria-label="Message to the model" autofocus></textarea>
+            <div id="command-marks" hidden></div>
+            <div id="next-question" role="note" aria-label="Suggested next message" hidden>
+              <span id="next-question-text"></span><kbd aria-hidden="true">Tab</kbd>
+            </div>
           </div>
-        </div>
-        <div class="bar">
-          <button id="attach" class="icon" type="button" title="Add images or files (or paste, or drop them here)"
-                  aria-label="Attach images or files"></button>
-          <span class="grow"></span>
-          <button id="model" class="chip" type="button" title="Model and reasoning effort" hidden></button>
-          <button id="send" class="round" type="submit" title="Send (Enter)"></button>
-        </div>
-      </form>
+        </form>
+        <button id="send" class="round" type="submit" form="composer" title="Send (Enter)"></button>
+      </div>
+      <div id="composer-tools">
+        <button id="model" class="chip" type="button" title="Model and reasoning effort" hidden></button>
+      </div>
       <div id="hint"></div>
     </div>
   </main>
@@ -151,18 +160,24 @@
 <input id="file" type="file" multiple hidden>
 <script src="/file-icons.js"></script>
 <script src="/md.js"></script>
+<script src="/history-window.js"></script>
 <script src="/timeline.js"></script>
 <script src="/history-update.js"></script>
 <script src="/state.js"></script>
 <script src="/conversation-tree.js"></script>
 <script src="/reopen-checkout.js"></script>
+<script src="/trim.js"></script>
+<script src="/command-chips.js"></script>
+<script src="/session-open.js"></script>
 <script src="/app.js"></script>
 <script src="/suggestions.js"></script>
 <script src="/i18n.js"></script>
+<script src="/checkout-activity.js"></script>
 <script src="/workbench.js"></script>
 <script src="/terminal.js"></script>
-<script src="/checkout-refresh.js"></script>
+<script src="/checkout-bar.js"></script>
 <script src="/panels.js"></script>
 <script src="/scheduler.js"></script>
+<script src="/checkout-lock.js"></script>
 </body>
 </html>

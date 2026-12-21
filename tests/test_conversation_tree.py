@@ -26,12 +26,13 @@ def test_tree_metadata_and_hint_are_supplied_by_the_interactive_entry_points(tmp
     assert session.info(source)['id'] == source.name and session.info(source)['label'] == 'example'
     assert 'tree_parent' not in session.info(session.fork(source))
     agent = SimpleNamespace(cfg={}, meta={}, notes=[])
-    plain = session.turn_context(agent, tmp_path, fresh=True)
+    from freehand.extensions.context import interactive_context
+    plain = session.context_block(tmp_path)
     assert 'tree --help' not in plain
     hint = tree.context_hint()
     expected = plain.replace('</environment>', '</environment>\n' + hint, 1)
-    assert session.turn_context(agent, tmp_path, fresh=True, initial_hint=hint) == expected
-    assert session.turn_context(agent, tmp_path, fresh=False, initial_hint=hint) == ''
+    assert interactive_context(agent, tmp_path, fresh=True, project=True) == expected
+    assert interactive_context(agent, tmp_path, fresh=False, project=True) == ''
     assert agent.notes == []
 
 

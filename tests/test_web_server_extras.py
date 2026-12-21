@@ -159,17 +159,31 @@ def test_slash_commands_that_are_messages_are_listed_and_sent_as_their_text(tmp_
         (mine / "model.md").write_text("not this one\n")                # the page's own /model stays the page's
         status, listed = client.request("/api/commands")
         names = {c["name"]: c for c in listed["commands"]}
-        assert status == 200 and {"hello", "init", "review"} <= set(names) and "model" not in names
+        assert status == 200 and {"hello", "init", "plan", "review"} <= set(names) and "model" not in names
         assert names["worktree-task"]["kind"] == "builtin" and "path" not in names["worktree-task"]
         assert names["hello"]["description"] == "say hello" and "path" not in names["hello"]
         sid, seen = client.request("/api/sessions", {})[1]["id"], []
         at = f"/api/sessions/{sid}"
         client.events(sid, seen)
         assert {c["name"] for c in client.request(f"/api/commands?session={sid}")[1]["commands"]} == set(names)
-        client.request(at + "/message", {"text": "/hello the world"})
+        original = "/hello\nthe world"
+        client.request(at + "/message", {"text": original})
         wait_until(lambda: any(e["type"] == "idle" for e in seen), what="the turn")
+        first = next(e for e in seen if e["type"] == "user")
+        assert first["text"] == original and first["command"] == {"name": "hello", "kind": "file"}
+        (mine / "hello.md").unlink()
+        c = client.hub.controller(sid)
+        for history in [server.history(c.dir), server.history_page(c.dir)["history"]]:
+            assert history[0]["text"] == first["text"] and history[0]["command"] == first["command"]
+        assert server.turn_previews(c.dir, 0, 1)["turns"][0]["text"] == "/hello the world"
+        assert c.state()["title"] == "/hello the world"
+        assert c.history_index.page(c.dir, sent_only=True)["sent"] == [original]
         client.request(at + "/message", {"text": "/nothing-like-it stays as written"})
         wait_until(lambda: len([e for e in seen if e["type"] == "idle"]) >= 2, what="the second turn")
+        assert "command" not in [e for e in seen if e["type"] == "user"][-1]
+        assert server.history(c.branch(0))[0]["command"] == first["command"]
+        done = c.rewind(0, "conversation")
+        assert done["text"] == first["text"] and done["command"] == first["command"]
     finally:
         client.close()
         srv.close()
@@ -245,5 +259,49 @@ def test_a_service_that_needs_no_key_is_not_said_to_be_signed_out_and_models_are
                                                        "efforts": {"fake-a": list(ui.EFFORTS),
                                                                    "fake-b": list(ui.EFFORTS)}})
     finally:
+        client.close()
+        srv.close()
+
+
+def test_skill_steer_and_deferred_command_keep_distinct_originals_in_history(tmp_path, isolated_home):
+    from fakes import call
+
+    entered, release = threading.Event(), threading.Event()
+
+    def slow(_):
+        entered.set()
+        assert release.wait(10)
+        return [call("bash", 1, command="echo hi")]
+
+    srv = FakeResponses([slow, [say("first")], [say("done")]])
+    client = _client(tmp_path, srv.url)
+    try:
+        for name in ('audit', 'check'):
+            folder = isolated_home / 'skills' / name
+            folder.mkdir(parents=True)
+            (folder / 'SKILL.md').write_text(f'---\nname: {name}\ndescription: demo\n---\nSteps\n')
+        sid, seen = client.request('/api/sessions', {})[1]['id'], []
+        at = f'/api/sessions/{sid}'
+        client.events(sid, seen)
+        assert client.request(at + '/message', {'text': 'start'})[0] == 200
+        assert entered.wait(10)
+        follow = '/audit /check test'
+        for text, mode in [(follow, 'steer'), ('/plan', 'queue')]:
+            assert client.request(at + '/message', {'text': text, 'mode': mode})[1] == {'result': 'queued'}
+        c = client.hub.controller(sid)
+        assert c.state()['queued'] == [follow, '/plan']
+        release.set()
+        wait_until(lambda: any(e['type'] == 'idle' for e in seen), what='both follow-ups')
+        for events in (seen, server.history(c.dir), server.history_page(c.dir)['history']):
+            users = [e for e in events if e['type'] == 'user']
+            assert [e['text'] for e in users] == ['start', follow, '/plan']
+            assert users[1]['queued'] and users[1]['command'] == {'kinds': {'audit': 'skill', 'check': 'skill'}}
+            assert users[2]['command'] == {'kind': 'builtin', 'name': 'plan'}
+        sent = json.dumps(srv.requests[1]['input'])
+        assert 'Use the `audit` skill' in sent and 'Use the `check` skill' in sent
+        sent_plan = srv.requests[2]['input'][-1]['content'][0]
+        assert sent_plan == {'type': 'input_text', 'text': client.hub.expand(c, '/plan')}
+    finally:
+        release.set()
         client.close()
         srv.close()

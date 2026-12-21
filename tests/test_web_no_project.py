@@ -230,7 +230,8 @@ def test_pinned_conversations_activity_and_sticky_section_headings(tmp_path, chr
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     page = chrome_page
     try:
-        page.set_viewport(1200, 520)
+        # Keep Projects below the fold even with the navigation beside the logo.
+        page.set_viewport(1200, 420)
         page.navigate(server.address(httpd, hub))
         page.wait_for("Boolean(view.overview) && !$('pinned').hidden")
         # once above both lists, with the name of its project, and still first in its project

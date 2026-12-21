@@ -42,8 +42,9 @@ from rich.text import Text
 
 from freehand import (__version__, attachments, brand, cli, connections, conversation_tree, export, hooks, inputs,
                       meter, session, style, tui, usercommands)
+from freehand.commands import trim
 from freehand.extensions import rewind
-from freehand.extensions.context import interactive_context
+from freehand.extensions.context import checkout_note, interactive_context
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
@@ -1324,6 +1325,8 @@ class Interactive:
         self.snap_lock = threading.Lock()                 # one git at a time in the snapshot repository
         self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/diff
         self.asking: str | None = None                    # the question on screen in place of the input, by its title
+        self.status_cmd = hooks.StatusLineCommand(self.status_payload, cwd, on_update=self.refresh,
+                                                   idle=lambda: not self.busy)
         self.open(session_dir)
         self.setup_due = session.credentials_problem(self.agent.cfg) is not None   # the sign-in is offered once
         # `freehand "task"`: sent at once, or waiting in the input while the person signs in first
@@ -1333,6 +1336,7 @@ class Interactive:
 
     def open(self, session_dir: Path) -> None:
         self.dir = session_dir
+        self.trim_dialog = trim.Dialogue()
         self.agent = Agent(session_dir)
         self.agent.log_to_stderr = False
         self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
@@ -1346,6 +1350,7 @@ class Interactive:
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or self.cwd))
         self.snap_warned = False
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
+        self.status_cmd.trigger()
 
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "delivered":
@@ -1479,6 +1484,31 @@ class Interactive:
     def footer_parts(self) -> tuple[str, float | None, str]:
         head, tail = footer_parts(self.agent)
         return head, self.context_level(), tail
+
+    def status_payload(self) -> dict[str, Any]:
+        """What the status-line command gets on stdin: what the session already knows about itself (issue #697)."""
+        agent = self.agent
+        cfg, meta = agent.cfg, agent.meta
+        t0 = meta.get("t0")
+        elapsed = round(max(0.0, time.time() - float(t0)), 1) if isinstance(t0, (int, float)) else None
+        return {
+            "session": self.dir.name,
+            "cwd": str(self.cwd),
+            "model": cfg.get("model"),
+            "provider": cfg.get("provider"),
+            "effort": cfg.get("reasoning_effort"),
+            "last_context_tokens": meta.get("last_context_tokens", 0),
+            "context_window": cfg.get("context_window"),
+            "input_tokens": meta.get("input_tokens", 0),
+            "output_tokens": meta.get("output_tokens", 0),
+            "cost_usd": meta.get("cost_usd", 0.0),
+            "elapsed_s": elapsed,
+            "status": meta.get("status"),
+        }
+
+    def status_line_text(self) -> str | None:
+        """The latest line the user's status-line command printed, shown above the footer."""
+        return self.status_cmd.line()
 
     def interrupt(self) -> None:
         if self.busy:
@@ -1672,6 +1702,7 @@ class Interactive:
                 finally:
                     self.terminal_theme.close()
         finally:
+            self.status_cmd.close()
             if self.log is not None:
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
                 # hold_screen skips; left off, every long line in the shell afterwards is cut at the edge.
@@ -1712,7 +1743,8 @@ class Interactive:
                     continue
                 prefill, self.prefill = self.prefill, ""
                 try:
-                    self.prompt.commands = self.menu_commands()
+                    self.prompt.skills = []
+                    self.prompt.commands = self.menu_commands(self.prompt.skills)
                 except Exception:  # noqa: BLE001  (a command file that cannot be read: the built-ins stay)
                     self.prompt.commands = COMMANDS
                 try:
@@ -1783,6 +1815,10 @@ class Interactive:
             self.shell(stripped)
             return None
         cmd = stripped.split()[0] if stripped and not literal else ""
+        if not literal and (stripped in (trim.CONFIRM, trim.CANCEL)
+                            or (cmd.lower() == "/trim" and trim.builtin(stripped, self.cwd, self.trusted()))):
+            trim.terminal(self, stripped)
+            return None
         if cmd in ALIASES:
             stripped = ALIASES[cmd] + stripped[len(cmd):]
             cmd = ALIASES[cmd]
@@ -1819,6 +1855,9 @@ class Interactive:
             if self.login():
                 self.say("Your message is back in the input: Enter sends it.", "dim")
             return None
+        if model_text is None and not stripped.startswith("/"):    # a skill named in the middle of the message
+            inline = usercommands.expand_inline(self.cwd, text, project=self.trusted(), taken=COMMANDS)
+            model_text = inline if inline != text else None
         model_text, images, labels, problems = self.compose(model_text or text)
         with self.queue_lock:
             if self.busy:
@@ -1885,11 +1924,14 @@ class Interactive:
         """Whether this folder's own instructions, skills and commands are used (decided when the session began)."""
         return self.agent.cfg.get("project_instructions", True) is not False
 
-    def menu_commands(self) -> dict[str, str]:
+    def menu_commands(self, skills: list[str] | None = None) -> dict[str, str]:
         """The `/` menu: Freehand's commands, then the ones that are messages (yours, the project's when it is
         trusted, the skills by name, /init and /review)."""
+        commands = usercommands.available(self.cwd, project=self.trusted(), taken=COMMANDS)
+        if skills is not None:
+            skills.extend("/" + c["name"] for c in commands if c["kind"] == "skill")
         mine = {"/" + c["name"]: c["description"] + (" (skill)" if c["kind"] == "skill" else "")
-                for c in usercommands.available(self.cwd, project=self.trusted(), taken=COMMANDS)}
+                for c in commands}
         return {**COMMANDS, **mine}
 
     def start_turn(self, text: str, images: list[tuple[str, bytes]] | None = None) -> None:
@@ -2024,7 +2066,9 @@ class Interactive:
                 self.agent.save_meta()
 
         try:
-            status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
+            with checkout_note(self.agent, Path(self.agent.cfg.get("workdir") or self.cwd)):
+                status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False,
+                                                    on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
             self.agent.tools_gate = None
             self._said = ""
@@ -2058,6 +2102,7 @@ class Interactive:
         elapsed = time.time() - t0
         hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
                                       "elapsed_s": round(elapsed, 1)}, cwd=self.cwd, blocking=False)
+        self.status_cmd.trigger()
         if status == "context_full":
             self.renderer.close_turn(Text(f"The conversation no longer fits: {summary}. /context opens the transcript so "
                                           "you can cut it down (the model's own edits work the same way), /new starts a "
@@ -2066,6 +2111,9 @@ class Interactive:
             self.renderer.close_turn(Text(f"{status}: {summary}", style="err"))
         else:
             self.renderer.close_turn(Text.assemble(("✓ ", "ok"), (f"Worked for {tui.duration(elapsed)}", "dim")))
+            offer = self.trim_dialog.offer(self.dir, asked)
+            if offer:
+                self.say(offer["text"])
             if not getattr(self, "titling", False) and session.auto_titles():
                 self.titling = True                       # one try per session opened: a failed one is not repeated
                 threading.Thread(target=session.auto_title, args=(self.dir,), name="freehand-title", daemon=True).start()
@@ -2456,6 +2504,7 @@ class Interactive:
                              f"{effort_label(self.agent.cfg.get('reasoning_effort'), offered)} "
                              f"({arg} takes {efforts_text(offered)})", "dim")
             self.say(f"Model: {self.agent.cfg['model']}")
+            self.status_cmd.trigger()
         elif cmd == "/effort":
             offered = session.model_efforts(self.agent.cfg)
             model = self.agent.cfg.get("model")
@@ -2475,6 +2524,7 @@ class Interactive:
             elif arg:
                 self.say(f"{model} takes the effort {efforts_text(offered)}", "err")
             self.say(f"Reasoning effort: {effort_label(self.agent.cfg.get('reasoning_effort'), offered)}")
+            self.status_cmd.trigger()
         elif cmd == "/thinking":
             modes = Renderer.THINKING
             if not arg:
@@ -3157,7 +3207,7 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
         return [m["slug"] for m in result["models"]]
     gw = cfg.get("gateway")
     if gw:                                           # every model the gateway serves, whichever API it takes
-        return [m["slug"] for m in auth.list_models(providers.api_key(str(gw.get("api_key_env") or "")),
+        return [m["slug"] for m in auth.list_models(providers.request_key(str(gw.get("api_key_env") or "")),
                                                     str(gw["api_base"]))]
     if cfg.get("auth") == "google":                  # Vertex AI lists no models for its Chat or Claude routes
         raise connections.DiscoveryGuidance(auth.google_problem() or "Vertex AI does not list its models here; enter "
@@ -3169,7 +3219,7 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
         token = auth.Store().access_token()
         models = session.refresh_models(token, cfg["api_base"], timeout=5)
         return [m["slug"] for m in models if m.get("visibility", "list") == "list" and m.get("slug")]
-    key = None if cfg.get("auth") == "none" else providers.api_key(str(cfg.get("api_key_env") or ""))
+    key = None if cfg.get("auth") == "none" else providers.request_key(str(cfg.get("api_key_env") or ""))
     if provider == "anthropic":
         if not key:
             raise connections.DiscoveryGuidance("No Anthropic API key: `freehand login anthropic` saves one "
@@ -3309,7 +3359,7 @@ JSON_SCHEMA = 1          # of the events `-p --json` prints; raised when an even
 
 
 def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, message: str | None = None,
-                 overrides: dict[str, Any] | None = None, workspace: dict[str, str] | None = None) -> tuple[int, str]:
+                 overrides: dict[str, Any] | None = None) -> tuple[int, str]:
     """Run a session without the interface. A new one works on its task.md; with *message* an earlier one gets that
     as its next message (*overrides*: the model and effort for this run) and ends when the model replies."""
     agent = Agent(session_dir)
@@ -3341,8 +3391,6 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
 
     try:
         if message is None:
-            if workspace is not None:
-                agent.meta["workspace"] = workspace
             rc = agent.run()
             status, summary = str(agent.meta["status"]), agent.meta.get("finish_summary")
         else:
@@ -3357,10 +3405,13 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
                 return 2, ""
             # a slash command that is a message is sent as the text it stands for, as the terminal sends it
             trusted = agent.cfg.get("project_instructions", True) is not False
+            if trim.builtin(message.strip(), workdir, trusted):
+                console.print(Text(trim.INTERACTIVE))
+                return 2, ""
             message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
-            session.turn_context(agent, workdir, fresh=False)
             # leaves the session idle, for the next message
-            status, summary = agent.submit(message, on_cancel=stopped)
+            with checkout_note(agent, workdir):
+                status, summary = agent.submit(message, on_cancel=stopped, interactive=False)
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
     except KeyboardInterrupt:
         if not tidied:

@@ -70,3 +70,15 @@ def review_screenshots(page, name):
             (folder / f"{name}-{variant}.png").write_bytes(base64.b64decode(image["data"]))
     finally:
         page.eval(f"applyTheme({json.dumps(theme)})")
+
+
+def check_checkout_times(page):
+    assert page.eval("""(() => {
+        const dates = [...document.querySelectorAll('.git-content .checkout-time')];
+        return dates.length > 0 && dates.every(date => {
+            const name = date.previousElementSibling?.getBoundingClientRect();
+            const rect = date.getBoundingClientRect();
+            return name && name.width > 0 && rect.width > 0 && Math.abs(rect.left - name.right - 8) < 1
+                && Math.abs(rect.top + rect.height / 2 - name.top - name.height / 2) < 1;
+        });
+    })()""")

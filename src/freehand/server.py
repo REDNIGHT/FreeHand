@@ -37,8 +37,9 @@ from typing import Any
 
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
                       vcs, workbench)
-from freehand import conversation_tree, tree_delete
+from freehand import checkout_lock, conversation_tree, tree_delete
 from freehand.control import IMAGES_MAX, ControlError, Controller
+from freehand.commands import trim
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
                                          turn_previews)
 from freehand.extensions.reopen_checkout import refresh_checkout
@@ -412,7 +413,8 @@ class Hub:
                     continue
                 if needle not in raw.lower():                   # most sessions are passed over without parsing
                     continue
-                said = (e.get("text") or "" for e in export.timeline(d) if e["kind"] in ("user", "assistant"))
+                said = (e.get("display", e).get("text") or "" for e in export.timeline(d)
+                        if e["kind"] in ("user", "assistant"))
                 line = next((ln.strip() for text in said for ln in text.splitlines() if needle in ln.lower()), "")
                 if not line:
                     continue                                    # only in commands or their output
@@ -688,11 +690,12 @@ class Hub:
     def remove(self, sid: str) -> None:
         """Take a session out of the list. Its directory is moved to trash/ under Freehand's home, not deleted."""
         c = self.controller(sid)
-        self.check_removal(c)
-        self.trash(c)
+        with c.lock_for_removal():
+            self.check_removal(c)
+            with c.session_lock():
+                self.trash(c)
 
     def check_removal(self, c: Controller) -> None:
-        c.idle()
         if c.locked_elsewhere():
             raise ApiError(409, "This session is working in another process. Stop it before deleting it.")
         if any(t.owner == c.dir.name and t.process.poll() is None for t in list(self.workbench.terminals.values())):
@@ -748,13 +751,11 @@ class Hub:
         return [{k: cmd[k] for k in ("name", "description", "kind")}
                 for cmd in usercommands.available(c.cwd if c else cwd or auth.home(), project, PAGE_COMMANDS)]
 
-    def expand(self, c: Controller, text: str) -> str:
-        """A message that starts with the name of a command (`/review this`): the text it stands for. Anything else
-        is sent as it was written."""
-        if not text.lstrip().startswith("/"):
-            return text
+    def expand(self, c: Controller, text: str, invocation: dict[str, Any] | None = None) -> str:
         project = c.agent.cfg.get("project_instructions", True) is not False
-        return usercommands.expand(c.cwd, text, project, PAGE_COMMANDS) or text
+        if trim.builtin(text.strip(), c.cwd, project):
+            raise ApiError(400, trim.INTERACTIVE)
+        return usercommands.expand_message(c.cwd, text, project, PAGE_COMMANDS, invocation)
 
     def pictures(self, c: Controller, names: Any) -> list[tuple[str, bytes]]:
         """Images kept with the session, by name, to send again (a message tried again or edited)."""
@@ -790,7 +791,6 @@ class Hub:
                 target = gitflow.new_worktree(cwd, worktree.get("branch"), base)
                 info = {"project": cwd, "branch": worktree["branch"], "base": base}
                 d = session.create(target, interactive=True, worktree=info, web=True, metadata=metadata)
-            self.workbench.checkouts.changed(cwd)
         else:
             d = session.create(cwd, interactive=True, web=True, metadata=metadata)
         if str(cwd) in ((session.load_settings().get("web_projects") or {}).get("hidden") or []):
@@ -942,6 +942,8 @@ class Handler(BaseHTTPRequestHandler):
         elif parts == ["api", "workbench", "bootstrap.js"]:
             values = json.dumps(workbench.workbench_state.read(), ensure_ascii=True).replace("<", "\\u003c")
             self.reply(200, ("window.freehandSavedState=" + values + ";").encode(), "text/javascript; charset=utf-8")
+        elif parts == ["api", "checkout-lock"]:
+            self.json(checkout_lock.api(hub, query))
         elif len(parts) == 3 and parts[:2] == ["api", "workbench"]:
             self.json(hub.workbench.get(parts[2], query))
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "pdf":
@@ -1004,7 +1006,19 @@ class Handler(BaseHTTPRequestHandler):
         elif len(parts) == 3 and parts[:2] == ["api", "sessions"]:
             c = hub.controller(parts[2])
             refresh_checkout(hub.workbench, c)
-            page = history_page(c.dir) if query.get("page") == "recent" else {"history": history(c.dir)}
+            if query.get("history") in ("recent", "sent"):
+                before = query.get("before", "")
+                sent_only = query["history"] == "sent"
+                if (before or sent_only) and not re.fullmatch(r"[0-9]{1,12}:[0-9]{1,20}", before):
+                    raise ApiError(400, "Invalid history cursor.")
+                page = c.history_index.page(c.dir, before, sent_only=sent_only)
+                if page is None:
+                    raise ApiError(409, "Conversation changed. Reopen it to see earlier messages.", "history_changed")
+                if before:
+                    self.json(page)
+                    return
+            else:
+                page = history_page(c.dir) if query.get("page") == "recent" else {"history": history(c.dir)}
             self.json({"state": c.state(), **page,
                        "asset_ticket": hub.issue_ticket(f"/api/sessions/{parts[2]}/"),
                        "asset_ticket_expires_in": TICKET_TTL_S})
@@ -1022,7 +1036,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(history_around(folder, number("around"), number("until"), query.get("after", ""),
                                          query.get("boundary", "")))
             else:
-                self.json(history_page(folder, query.get("before", "")))
+                page = history_page(folder, query.get("before", ""))
+                if query.get("history") == "sent":
+                    # The desktop cursor can land inside a turn. Keep the same boundary for recalled inputs.
+                    sent = [event["text"] for event in page["history"] if event["type"] == "user"]
+                    self.json({"sent": sent, "older": page["before"]})
+                else:
+                    self.json(page)
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "tool-output":
             offset = query.get("offset", "0")
             if not re.fullmatch(r"[0-9]{1,19}", offset):
@@ -1122,8 +1142,6 @@ class Handler(BaseHTTPRequestHandler):
             missed = c.replay_after(after) if after is not None else None
             c.listeners.append(inbox.put)
             hello_seq = c.seq
-        checkouts = self.hub.workbench.checkouts
-        checkouts.watch(c, inbox)
         try:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -1143,10 +1161,6 @@ class Handler(BaseHTTPRequestHandler):
                         event = inbox.get(timeout=PING_S)
                     except queue.Empty:
                         event = None
-                if event and "_checkout" in event:
-                    if not checkouts.matches(c.cwd, event["_checkout"]):
-                        continue
-                    event = {"type": "checkout", "debounce": event["debounce"]}
                 if event:
                     eid = f"id: {event['seq']}\n" if "seq" in event else ""
                     data = f"{eid}data: {json.dumps(event, ensure_ascii=False)}\n\n"
@@ -1157,7 +1171,6 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:
-            checkouts.forget(inbox)
             with c.lock:
                 if inbox.put in c.listeners:
                     c.listeners.remove(inbox.put)
@@ -1189,10 +1202,7 @@ class Handler(BaseHTTPRequestHandler):
             with c.folder_lock:
                 if "expected_cwd" in data and data["expected_cwd"] != str(c.cwd):
                     raise ApiError(409, "The working folder changed. Review the files again before restoring.")
-                result = self._post(parts, data)
-                if parts[3] in ("undo", "revert-files", "put-back", "rewind"):
-                    self.hub.workbench.checkouts.changed(c.cwd)
-                return result
+                return self._post(parts, data)
         return self._post(parts, data)
 
     def _post(self, parts: list[str], data: dict[str, Any]) -> dict[str, Any]:
@@ -1202,6 +1212,11 @@ class Handler(BaseHTTPRequestHandler):
                 return hub.scheduler.api(parts[2], data)
             except ValueError as exc:
                 raise ApiError(409, str(exc)) from None
+        if parts == ["api", "checkout-lock"]:
+            if (self.headers.get("Origin") not in self.own_origin()
+                    or self.headers.get("Sec-Fetch-Site") != "same-origin"):
+                raise ApiError(403, "Change checkout locks in the Freehand UI.")
+            return checkout_lock.api(hub, data, write=True)
         if parts == ["api", "model-icons"]:          # the brand icons of model names, asked for in one batch
             asked = data.get("models") if isinstance(data.get("models"), list) else []
             names = [str(n)[:200] for n in asked[:1000] if n]
@@ -1281,6 +1296,11 @@ class Handler(BaseHTTPRequestHandler):
             if parts[3] == "tree-delete-preview":
                 return tree_delete.preview(hub, parts[2])
             c, action = hub.controller(parts[2]), parts[3]
+            if action == "trim":
+                if (self.headers.get("Origin") not in self.own_origin()
+                        or self.headers.get("Sec-Fetch-Site") != "same-origin"):
+                    raise ApiError(403, "Use /trim in the Freehand UI.")
+                return trim.web(c, data)
             if action == "tree-delete":
                 tree_delete.remove(hub, c, data.get("confirmation"))
                 return {"ok": True}
@@ -1311,12 +1331,16 @@ class Handler(BaseHTTPRequestHandler):
                 mode = data.get("mode", "steer")
                 if mode not in ("steer", "queue"):
                     raise ApiError(400, "Message mode must be steer or queue.")
-                text = hub.expand(c, str(data.get("text") or ""))
+                original = str(data.get("text") or "")
+                invocation: dict[str, Any] = {}
+                text = hub.expand(c, original, invocation)
                 if data.get("references"):
                     project = session.project_path(session.info(c.dir))
                     refs = conversation_tree.references(data["references"], project)
                     text = f"{text}\n\n{refs}" if text else refs
-                return {"result": c.send(text, images[:IMAGES_MAX], mode=mode)}
+                    original = f"{original}\n\n{refs}" if original else refs
+                display = {"text": original.strip(), "command": invocation} if invocation else None
+                return {"result": c.send(text, images[:IMAGES_MAX], mode=mode, display=display)}
             if action == "shell":
                 return c.shell(str(data.get("command") or ""), share=data.get("share") is not False)
             if action == "revert-files":

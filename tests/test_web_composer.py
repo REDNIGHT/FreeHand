@@ -1,4 +1,4 @@
-"""Composer intent is explicit: steer now or wait for a separate turn, with the keys beside the input."""
+"""Composer intent is explicit: steer now or wait for a separate turn, with shortcuts on the send button."""
 from __future__ import annotations
 
 import json
@@ -56,14 +56,28 @@ def test_shift_enter_in_the_middle_of_a_long_list_keeps_the_edit_in_view(page):
     assert abs(page.eval("input.scrollTop") - top) <= 1
 
 
-def test_busy_composer_explains_both_intents_and_the_transport_fallback(page):
-    page.eval("setState({busy:true,steer:true,project:null}); hint()")
-    assert "Enter steers" in page.eval("$('hint').textContent")
-    assert "Enter queues" in page.eval("$('hint').textContent")
-    page.eval("setState({busy:true,steer:false,project:null}); hint()")
-    assert "next step" in page.eval("$('hint').textContent")
-    assert "Enter queues" in page.eval("$('hint').textContent")
+def test_send_tooltip_tracks_shortcuts_without_reserving_a_hint_row(page):
+    mod = page.eval("MOD")
+    assert page.eval("$('send').title") == f"Enter sends · {mod}Enter queues · Shift+Enter new line"
+    assert page.eval("$('send').getAttribute('aria-label')") == "Send"
+    assert page.eval("$('hint').offsetHeight") == 0
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("$('send').title === `Enter 发送 · ${MOD}Enter 排队 · Shift+Enter 换行`")
+    page.eval("freehandLanguage('en')")
+    page.wait_for("$('send').title.startsWith('Enter sends')")
+
+    page.eval("setState({busy:true,steer:true,project:null})")
+    assert page.eval("$('send').title") == "Stop (Esc)"
+    page.eval("input.focus()")
+    page.call("Input.insertText", {"text": "one more thing"})
+    assert page.eval("$('send').title") == f"Enter steers · {mod}Enter queues · Esc stops"
+    page.eval("setState({busy:true,steer:false,project:null})")
+    assert page.eval("$('send').title") == f"Enter sends for the next step · {mod}Enter queues · Esc stops"
+    assert page.eval("$('hint').offsetHeight") == 0
+    page.eval("input.value = ''; setStopping(true)")
+    assert page.eval("$('send').title === 'Stopping…' && $('hint').textContent === 'Stopping…'")
     page.eval("setState(null)")
+    assert page.eval("$('hint').offsetHeight") == 0
 
 
 def test_new_conversation_uses_readme_lettering_and_a_large_logo_in_default_dark(page):
@@ -418,3 +432,53 @@ def test_withdrawal_during_navigation_restores_the_original_conversation_draft(p
         assert not controller.deferred
     finally:
         page.eval("api=originalWithdrawalApi")
+
+
+def test_plan_chip_survives_queue_withdrawal_reload_and_sending_without_arguments(page, queued_session):
+    page.wait_for("view.commands.some(c => c.name === 'plan')")
+    queue_text(page, '/plan\n检查页面')
+    assert page.eval("document.querySelector('#outbox .command-chip').textContent") == '/plan'
+    assert queued_session.state()['queued'] == ['/plan\n检查页面']
+    ui.click(page, '#outbox .link')
+    page.wait_for("!view.waiting.length && Boolean(document.querySelector('#command-marks .command-chip'))")
+    assert page.eval("input.value") == '/plan\n检查页面'
+    page.eval('saveDrafts()')
+    page.navigate(page.eval('location.href'))
+    page.wait_for("Boolean(document.querySelector('#command-marks .command-chip'))")
+    assert page.eval('input.value') == '/plan\n检查页面'
+    queue_text(page, '/plan')
+    assert queued_session.state()['queued'] == ['/plan']
+    assert page.eval("document.querySelector('#outbox .queue-body').textContent") == '/plan'
+    assert page.eval("document.querySelector('#thumbs').hidden")
+
+
+def test_legacy_command_chips_stay_inline_and_only_use_actual_invocations(page):
+    refs = '<conversation_references>[{"id":"abc","title":"Earlier"}]</conversation_references>'
+    text = '/audit /check Keep `/demo` here\n\n/tmp/example.py\n\n' + refs
+    timeline.draw(page, [{'type': 'user', 'n': 0, 'text': text,
+                          'command': {'name': 'audit', 'kind': 'skill', 'inline': ['check']}},
+                         {'type': 'user', 'n': 1, 'text': '/review ordinary text'}])
+    assert page.eval("[...log.querySelectorAll('.you .reference')].map(n=>n.textContent)") == [
+        'Earlier', '/audit', '/check']
+    assert page.eval("[...log.querySelectorAll('.you > .text')].map(n => n.textContent)") == [
+        '/audit /check Keep `/demo` here', '/review ordinary text']
+    assert 'example.py' in page.eval("log.querySelector('.you .sent-files').textContent")
+
+
+def test_inline_menu_skips_code_and_local_actions_and_marks_track_scrolled_text(page):
+    page.wait_for("view.commands.some(c => c.name === 'plan')")
+    page.eval("input.focus(); input.value='正文 /'; suggest()")
+    offered = page.eval('view.popupItems.map(item=>item.key)')
+    assert '/plan' in offered and not {'/new', '/trim', '/model'}.intersection(offered)
+    page.eval(r"input.value='例子 ```\n/plan'; suggest(); grow()")
+    assert page.eval("$('popup').hidden && $('command-marks').hidden")
+    page.eval(r"input.value='/plan\n/plan/x `/plan`\n~~~\n/plan\n~~~\n'+'多行\n'.repeat(30)+'/review';"
+              "grow(); input.scrollTop=input.scrollHeight;")
+    page.wait_for("$('command-marks').scrollTop === input.scrollTop && input.scrollTop > 0")
+    assert page.eval("[...$('command-marks').children].map(n=>n.textContent)") == ['/plan', '/review']
+    assert page.eval("Math.abs($('command-marks').scrollHeight-input.scrollHeight) <= 1")
+    page.eval("freehandWorkbench.open('appearance')")
+    page.wait_for("Boolean(document.querySelector('dialog.settings select[aria-label=Font]'))")
+    page.eval("(() => { const font = document.querySelector('dialog.settings select[aria-label=Font]');"
+              "font.value = 'mono'; font.dispatchEvent(new Event('change')); })()")
+    assert page.eval("getComputedStyle($('command-marks')).fontFamily === getComputedStyle(input).fontFamily")
