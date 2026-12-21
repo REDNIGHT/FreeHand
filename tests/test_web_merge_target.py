@@ -30,6 +30,11 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     assert page.eval("document.querySelector('.merge-sync input').checked")
     assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(b => b.textContent)") == [
         'feature/login ↔ main', 'main → feature/login']
+    assert page.eval("""(() => {
+        const top = document.querySelector('.merge-now').getBoundingClientRect();
+        const bottom = document.querySelector('.merge-from-main').getBoundingClientRect();
+        return top.bottom < bottom.top && top.left === bottom.left && top.right === bottom.right;
+    })()""")
     review_screenshots(page, 'merge-target')
     page.call('Input.insertText', {'text': 'RELE'})
     assert page.eval("document.querySelector('.targets-menu .branch-list').textContent") == 'release'
