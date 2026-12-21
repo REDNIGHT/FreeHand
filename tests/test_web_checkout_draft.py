@@ -1,0 +1,154 @@
+"""Isolated real-browser tests for the new conversation checkout proposal."""
+import json
+
+from browser_ui import click, key, review_screenshots
+from freehand import checkout_lock, merge_target
+from test_gitflow import client as git_client, repo
+from test_web_e2e import chrome_page as browser
+from test_web_workbench import start
+from test_workbench import create, git
+from test_workspace_context import model as responses
+
+client = git_client
+chrome_page = browser
+model = responses
+
+
+def new_page(client, page):
+    start(page, client, create(client))
+    page.eval(f'openFolder({json.dumps(str(client.hub.cwd))})')
+    page.wait_for("!!document.querySelector('.draft-trees button.draft-option')")
+
+
+def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
+    root, page = client.hub.cwd, chrome_page
+    repo(root)
+    git(root, 'branch', '-m', 'trunk')
+    for name in ['layout', 'history', 'search', 'attachments', 'keyboard', 'editor', 'sidebar']:
+        git(root, 'worktree', 'add', '-b', 'feature/' + name, str(tmp_path / name))
+    for name in ['integration', 'release', 'preview']:
+        git(root, 'branch', name)
+    before = git(root, 'worktree', 'list', '--porcelain')
+    page.set_viewport(1480, 900)
+    new_page(client, page)
+    click(page, '.draft-branches [title="feature/layout"]')
+    assert page.eval("document.querySelector('.draft-trees [aria-pressed=true]').title") == str(tmp_path / 'layout')
+    click(page, '.draft-trees [title$="/history"]')
+    assert page.eval("document.querySelector('.draft-branches [aria-pressed=true]').title") == 'feature/history'
+    click(page, '.draft-lock')
+    click(page, '.draft-more')
+    page.call('Input.insertText', {'text': 'Integ'})
+    key(page, 'Enter')
+    assert page.eval("document.querySelector('.draft-summary').title").endswith('feature/history → integration')
+    assert not page.eval("$('checkout-bar').offsetHeight")
+    assert page.eval("$('model').offsetWidth > 0 && $('input').offsetHeight > 0")
+    assert page.eval('''(() => {
+      const r = sel => document.querySelector(sel).getBoundingClientRect();
+      const l=r('.draft-trees'), b=r('.draft-branches'), c=r('#composer'), t=r('.draft-targets');
+      return c.width === 1080 && l.x === c.x && b.right === c.right && b.y === l.y &&
+        Math.abs(l.width/c.width - .45) < .01 && t.y > l.bottom && t.width === c.width &&
+        r('.draft-summary').bottom < innerHeight;
+    })()''')
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("document.querySelector('.draft-targets')?.textContent.includes('主线')")
+    review_screenshots(page, 'new-checkout')
+    for width, height in [(390, 680), (820, 410)]:
+        page.set_viewport(width, height)
+        assert page.eval('''(() => {
+          const panel = $('checkout-draft'), r = sel => document.querySelector(sel).getBoundingClientRect();
+          return panel.scrollWidth <= panel.clientWidth && r('.draft-trees').top === r('.draft-branches').top &&
+            r('#input').top > 0 && r('.draft-summary').bottom <= innerHeight;
+        })()''')
+    page.set_viewport(1480, 900)
+    assert before == git(root, 'worktree', 'list', '--porcelain') and not model.requests
+    page.eval("setInput('First message'); grow()")
+    click(page, '#send')
+    page.wait_for("!!view.session && !$('checkout-bar').querySelector('.branch').hidden && !view.sending", timeout=20)
+    assert page.eval("$('checkout-draft').hidden && !document.querySelector('.draft-summary')")
+    c = client.hub.controller(page.eval('view.session'))
+    assert c.cwd == tmp_path / 'history'
+    assert merge_target.choices(c, c.cwd)['target'] == 'integration'
+    assert checkout_lock.state(c.dir)['locked']
+    page.wait_for('!view.state.busy')
+    assert len(model.requests) == 1 and not page.exceptions
+
+
+def test_switch_failed_send_keeps_draft(client, chrome_page, model):
+    root, page = client.hub.cwd, chrome_page
+    repo(root)
+    git(root, 'branch', 'other')
+    new_page(client, page)
+    click(page, '.draft-branches [title="other"]')
+    click(page, 'dialog .choices button:last-child')
+    assert git(root, 'branch', '--show-current').strip() == 'main'
+    (root / 'untracked').touch()
+    page.eval("setInput('Keep draft'); grow()")
+    click(page, '#send')
+    page.wait_for("!view.sending && !$('notice').hidden")
+    assert 'pending changes' in page.eval("$('notice').innerText")
+    assert page.eval("!view.session && input.value === 'Keep draft' && !$('checkout-draft').hidden")
+    assert not model.requests and git(root, 'branch', '--show-current').strip() == 'main'
+    (root / 'untracked').unlink()
+    click(page, '#send')
+    page.wait_for('!!view.session && !view.sending && !view.state.busy', timeout=20)
+    assert git(root, 'branch', '--show-current').strip() == 'other'
+    assert len(model.requests) == 1 and not page.exceptions
+
+
+def test_pending_new_tree_and_late_project_choices(client, tmp_path, chrome_page, model):
+    root, page = client.hub.cwd, chrome_page
+    repo(root)
+    plain, other = tmp_path / 'plain', tmp_path / 'second'
+    for folder in (plain, other):
+        folder.mkdir()
+        client.hub.list_project(folder, True)
+    repo(other)
+    git(other, 'branch', '-m', 'independent')
+    new_page(client, page)
+    click(page, '.draft-trees .draft-add')
+    page.eval("dialog.querySelector('input').select()")
+    page.call('Input.insertText', {'text': 'feature/new-tree'})
+    key(page, 'Enter')
+    page.wait_for("document.querySelector('.draft-summary').title.includes('feature/new-tree')")
+    assert page.eval("ensureSession().catch(e=>e.message)").startswith('Send a first message')
+    assert not git(root, 'branch', '--list', 'feature/new-tree')
+    page.eval('''window.originalFetch = window.fetch;
+        window.fetch = async (...args) => {
+          const result = await originalFetch(...args);
+          if (String(args[0]).includes('picker=draft') && String(args[0]).includes('second')) {
+            await new Promise(resolve => { (window.delayed ||= []).push(resolve); });
+          }
+          return result;
+        }''')
+    page.eval(f'openFolder({json.dumps(str(other))})')
+    page.wait_for('window.delayed?.length')
+    page.eval(f'openFolder({json.dumps(str(plain))})')
+    assert page.eval('freehandNewSession(true)') == {}
+    page.eval('window.fetch = originalFetch; delayed.forEach(resolve => resolve())')
+    assert page.eval("$('checkout-draft').hidden && !$('model').hidden && $('checkout-bar').offsetHeight === 0")
+    page.eval('openFolder(null)')
+    assert page.eval("view.cwd === null && $('checkout-draft').hidden && !document.querySelector('.draft-summary')")
+    page.eval(f'openFolder({json.dumps(str(root))})')
+    page.wait_for("!!document.querySelector('.draft-branches [title=main]')")
+    assert page.eval('freehandNewSession(true)')['worktree']['action'] == 'use'
+    click(page, '.draft-branches .draft-add')
+    page.eval("dialog.querySelector('input').select()")
+    page.call('Input.insertText', {'text': 'feature/new-tree'})
+    key(page, 'Enter')
+    click(page, 'dialog .choices button')
+    assert not git(root, 'branch', '--list', 'feature/new-tree')
+    page.eval("setInput('Create only now'); grow()")
+    click(page, '#send')
+    page.wait_for('!!view.session && !view.sending && !view.state.busy', timeout=25)
+    folder = client.hub.controller(page.eval('view.session')).cwd
+    assert folder != root and git(folder, 'branch', '--show-current').strip() == 'feature/new-tree'
+    assert len(model.requests) == 1 and not page.exceptions
+
+
+def test_new_repository_and_no_implicit_target(client, chrome_page, model):
+    root, page = client.hub.cwd, chrome_page
+    git(root, 'init', '-b', 'first-branch')
+    new_page(client, page)
+    assert page.eval("document.querySelector('.draft-branches [aria-pressed=true]').title") == 'first-branch'
+    assert page.eval('freehandNewSession(true)')['worktree']['target'] == ''
+    assert not page.exceptions and not model.requests

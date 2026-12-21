@@ -14,8 +14,7 @@ FILE = 'merge-target.json'
 STALE = 'Merge branches changed. Reopen the menu. 分支已变化，请重新打开菜单。'
 
 
-def choices(c, cwd: Path) -> dict:
-    root = git_root(cwd)
+def local_heads(root: Path) -> tuple[dict[str, str], str]:
     refs = read_git(root, 'for-each-ref', '--sort=-committerdate', '--format=%(HEAD)%(objectname)%09%(refname:strip=2)',
                     'refs/heads', names=[])
     heads = {}
@@ -26,6 +25,12 @@ def choices(c, cwd: Path) -> dict:
             heads[name] = oid
             if line.startswith('*'):
                 source = name
+    return heads, source
+
+
+def choices(c, cwd: Path) -> dict:
+    root = git_root(cwd)
+    heads, source = local_heads(root)
     trees = registered_worktrees(root)
     default = trees[0]['branch'] if trees else ''
     target = read_json(c.dir / FILE).get('target', default)

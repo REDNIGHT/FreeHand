@@ -100,6 +100,15 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 - `web/checkout-bar.js` 负责底部双选择器；`web/checkout-lock.js` 将锁置于分支选择器右侧，两个按钮可单独聚焦。
   右栏可查看会话占用和分支锁状态，不影响用户切换或其他对话，保留 F011、F017 的信任与清理检查。
 
+## F030 新对话工作位置
+
+- `web/checkout-draft.js` 复用 F022 的键盘导航、搜索菜单与 F020 图标。候选和操作按新对话页面及项目隔离，
+  `checkout-picker?picker=draft` 只读已列项目，返回检出身份、占用摘要和本地引用，不执行切换或创建。
+- `web/app.js` 只在首发提交待执行操作。`Hub.create` 沿用项目、信任和父会话检查，持工作台锁调用
+  `checkout_draft.bind`，复核 Git 登记和同仓身份或 Hg Share 登记，原地切换须先核对占用和干净状态。
+  复用 `session.create` 绑定保护，保存 F020 锁与 F028 目标，不发送合并请求。旧 `worktree` 创建调用不带 `action`。
+  升级时核对未发送草稿、打开终端、失败重试和已有会话工具栏，不改模型请求或运行时。
+
 ## 内核例外：Responses 工具记录完整性（F001、F014）
 
 按已合入的官方提交 `7baf3e5` 核对，内核差异限于 `runtime/agent.py`、`runtime/providers.py` 和

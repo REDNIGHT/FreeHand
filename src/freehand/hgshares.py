@@ -326,7 +326,7 @@ def _selectable(main: Path, target: Path, records: dict) -> dict:
 
 
 def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bool = False,
-         worktree_task: bool = False) -> Path:
+         worktree_task: bool = False, prepare=None) -> Path:
     root = hg_root(cwd)
     require(root and data.get('vcs') == 'hg', 'Select a Mercurial project.')
     with writing(root) as (main, records):
@@ -335,6 +335,8 @@ def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bo
                 _selectable(main, root, records)
             target = Path(str(data['path']))
             external = target != main and not _selectable(main, target, records)['managed']
+            if prepare:
+                prepare(target)
         else:
             target = create(root, main, records, data, prefer_name=prefer_name)
             external = False

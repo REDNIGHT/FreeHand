@@ -349,25 +349,16 @@
   }
 
   // ---- checkout controls -----------------------------------------------------------------------------------------
-  const { branchChip, drawBranch, branchMenu, mergeTarget } = window.freehandCheckoutBar({
+  const draftBar = window.freehandCheckoutBar({
     tr, button, summary: () => summaryFor === placeKey() ? summary : null, placeKey, forMenu,
-    switchWorktree, chooseWorktree, shareOptions, trustShare, get, post, refresh,
+    switchWorktree, get, post, refresh,
   });
+  const { branchChip, drawBranch, branchMenu, mergeTarget } = draftBar;
   const suggestBranch = () => {
     const words = (input.value || "").toLowerCase().match(/[a-z0-9]+/g) || [];
     const slug = words.slice(0, 5).join("-").slice(0, 40);
     return `freehand/${slug || new Date().toISOString().slice(0, 10)}`;
   };
-  async function chooseWorktree(base) {
-    const key = placeKey();
-    const branch = await askText(tr("New worktree", "新工作树"), tr(`The conversation gets a folder of its own on a new `
-      + `branch from ${base}, so it can work beside others without touching your checkout. Name the branch:`,
-    `会话将获得独立目录，基于 ${base} 新建分支，可与其他会话并行而不影响当前检出。分支名：`), suggestBranch(),
-    { action: tr("Use worktree", "使用工作树") });
-    if (!branch || key !== placeKey()) return;
-    view.nextWorktree = { branch: branch.trim(), base };
-    drawBranch();
-  }
   async function trustShare(tree) {
     if (!tree.needsTrust) return true;
     const note = tr("This lets Freehand load this folder’s AGENTS.md and skills. Only trust code you know.",
@@ -411,7 +402,8 @@
         wrap.append(label, control);
         return wrap;
       };
-      mode.add(new Option(tr("Independent bookmark (default)", "独立书签（默认）"), "bookmark"));
+      mode.add(new Option(create ? tr("Independent bookmark (default)", "独立书签（默认）")
+        : tr("Independent bookmark", "独立书签"), "bookmark"));
       mode.add(new Option(tr("Working folder only", "仅工作目录"), "folder"));
       mode.add(new Option(tr("New named branch", "新建命名分支"), "branch"));
       const nameLabel = el("span"), nameField = field(nameLabel, name), note = el("p");
@@ -423,6 +415,7 @@
           ? tr("The branch enters history on its first commit.", "命名分支在首次提交后写入历史。")
           : tr("Shared history, separate files and bookmarks.", "共享历史，文件和书签各自独立。");
       };
+      if (!create) mode.value = "folder";
       mode.onchange = sync;
       sync();
       const row = el("div", "row"), cancel = button("btn", "", tr("Cancel", "取消"));
@@ -471,7 +464,6 @@
     if (!s?.repo || summaryFor !== placeKey()) return;
     if (s.vcs === "hg") {
       if (s.error) return toast(s.error);
-      if (!view.session) return branchMenu(s, []);
       const bookmarks = s.refs.bookmarks.filter(b => !b.active).map(b => b.bookmark);
       // Mercurial resolves a shared name as a bookmark before a named branch.
       const taken = new Set(s.refs.bookmarks.map(b => b.bookmark));
@@ -481,25 +473,17 @@
       return;
     }
     const others = (s.branches || []).filter((b) => b !== s.branch);
-    if (!view.session) {
-      const before = [
-        [tr(`New worktree from ${s.branch || "HEAD"}…`, `基于 ${s.branch || "HEAD"} 新建工作树…`),
-          () => guard(chooseWorktree)(s.branch || "HEAD")],
-        ...(others.length ? ["-", tr("New worktree from another branch", "基于其他分支新建工作树")] : []),
-      ];
-      branchMenu(s, others, guard(chooseWorktree), { before });
-      return;
-    }
     branchMenu(s, others, guard(branch => key === placeKey() && switchBranch(s, branch)));
   }));
   // what a new conversation is created with: its worktree, then the person's setup scripts in it
-  window.freehandNewSession = () => (view.nextWorktree && view.cwd ? { worktree: view.nextWorktree } : {});
+  window.freehandCheckoutDraft({ tr, button, get, bar: draftBar, suggestBranch, shareOptions, trustShare });
   addEventListener("freehand-session-created", (event) => {
-    if (!event.detail.worktree) return;
-    view.nextWorktree = null;
-    if (event.detail.worktree.path) return;
+    const { worktree, id } = event.detail;
+    if (!["new", "isolate", "share"].includes(worktree?.action)) return;
     const setup = scripts.filter((s) => s.setup);
-    setTimeout(() => guard(async () => { for (const s of setup) await terminal.start(s.command, s.name); })(), 300);
+    setTimeout(() => guard(async () => {
+      for (const s of setup) if (view.session === id) await terminal.start(s.command, s.name);
+    })(), 300);
   });
 
   // ---- the side panel's tabs ----------------------------------------------------------------------------------------
@@ -781,7 +765,6 @@
   addEventListener("freehand-state", () => {
     const key = placeKey(), busy = Boolean(view.state?.busy);
     if (key !== lastKey) {
-      view.nextWorktree = null;
       menuReq++;
       lastKey = key; summary = null; overviewDirty = false; scriptsFor = ""; scripts = [];
       drawAll();

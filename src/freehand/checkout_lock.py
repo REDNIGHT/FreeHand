@@ -54,11 +54,13 @@ def _user(sid: str, locked: bool) -> dict:
     return {'id': sid, 'locked': locked, 'title': title[:100], 'archived': bool(info.get('archived'))}
 
 
-def occupancy(paths: list[str]) -> dict:
+def occupancy(paths: list[str], *, ids_only: bool = False) -> dict:
     """Only called for rows already listed by the workbench, never for arbitrary client paths."""
     from freehand import checkout_guard
     roots = {raw: Path(raw).resolve() for raw in paths}
     result = {raw: {'users': []} for raw in roots}
+    if not session.sessions_dir().is_dir():
+        return result
     for d in session.sessions_dir().iterdir():
         if d.is_symlink() or not d.is_dir():
             continue
@@ -69,11 +71,14 @@ def occupancy(paths: list[str]) -> dict:
         for raw, root in roots.items():
             if checkout_guard.within(path, root):
                 # A peer's pin is just a label here; it must not prevent listing or using this tree.
-                try:
-                    locked = state(d)['locked']
-                except WorkbenchError:
-                    locked = False
-                result[raw]['users'].append(_user(d.name, locked))
+                if ids_only:
+                    result[raw]['users'].append({'id': d.name})
+                else:
+                    try:
+                        locked = state(d)['locked']
+                    except WorkbenchError:
+                        locked = False
+                    result[raw]['users'].append(_user(d.name, locked))
                 # Match the sidebar's session update time without reading the transcript or changing the lock.
                 meta = d / '.state' / 'meta.json'
                 with contextlib.suppress(OSError):

@@ -779,7 +779,11 @@ class Hub:
         if parent is not None:
             conversation_tree.member(parent, str(cwd) if cwd else None)
         metadata = conversation_tree.parent_metadata(parent)
-        if worktree and cwd is not None:              # a branch and folder of its own, then the session in it
+        if isinstance(worktree, dict) and 'action' in worktree:
+            from freehand import checkout_draft
+            with self.workbench.lock:
+                d = checkout_draft.bind(self.workbench, cwd, worktree, metadata)
+        elif worktree and cwd is not None:
             if not isinstance(worktree, dict):
                 raise ApiError(400, "Invalid worktree.")
             if vcs.hg_root(cwd) or worktree.get("vcs") == "hg":
