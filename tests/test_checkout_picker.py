@@ -2,7 +2,7 @@
 import threading
 
 from freehand import checkout_activity, gitflow, hgflow, hgshares, session, workbench
-from freehand.vcs import hg
+from freehand.vcs import HgError, hg
 from test_gitflow import linked
 from test_mercurial import client as hg_client, repo as hg_repo
 from test_workbench import client as git_client, create, get, git
@@ -88,3 +88,15 @@ def test_new_git_repository_and_subdirectory(client):
     sid = client.hub.create(nested).dir.name
     status, data = get(client, 'checkout-picker', sid, cwd=nested, picker='branches')
     assert status == 200 and data['root'] == str(root) and data['cwd'] == str(nested)
+
+
+def test_missing_hg_hides_automatic_choices_but_not_repository_errors(mercurial, repo, monkeypatch):
+    def broken(root):
+        raise HgError('Cannot read the checkout')
+
+    monkeypatch.setattr(hgflow, 'branch_view', broken)
+    code, error = get(mercurial, 'checkout-picker', folder=repo, picker='draft')
+    assert code == 409 and error['error'] == 'Cannot read the checkout'
+    monkeypatch.setenv('PATH', '')
+    assert get(mercurial, 'checkout-picker', folder=repo, picker='draft') == (200, {'repo': False})
+    assert get(mercurial, 'git-summary', folder=repo) == (200, {'repo': False})

@@ -1,6 +1,7 @@
 """Read-only checkout proposals, validated again under the workbench lock at session creation."""
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 from freehand import checkout_activity, gitflow, hgflow, hgshares, merge_target, session, vcs, workbench
@@ -42,6 +43,9 @@ def _shares(root: Path) -> dict:
 def choices(bench, cwd: Path) -> dict:
     root = vcs.hg_root(cwd)
     if root:
+        # Only initial discovery is optional. A submitted checkout still has to pass every Hg check.
+        if shutil.which('hg') is None:
+            return {'repo': False}
         data = _shares(root)
     else:
         try:
