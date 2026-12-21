@@ -42,6 +42,7 @@
 | F028 | Git / Hg 主分支选择、双向手动合并与失败交接 | `feature/merge-target`、`feature/hg-merge-target` | 应用层 | 部分：合并回主工作树 |
 | F029 | [独立浏览器按钮耗时测量（含底栏、对话树和右键）](button-perf.md) | `button-perf` | 仅测试 | 功能 E2E 不统计按钮耗时 |
 | F030 | 新对话双栏选择工作位置与主线，Hg 支持命名分支和可选书签，首发绑定 | `checkout-layout` | 应用层 | 部分：创建独立工作树 |
+| F031 | 新对话为普通项目初始化 Git 或 Hg，可选空提交与初始书签 | `checkout-layout` | 应用层 | 无 |
 
 ## 实现、数据与升级检查
 
@@ -84,6 +85,7 @@
 | F028 | `merge_target.py`、`hg_merge_target.py`、`web/merge-target.js`、F022 | 会话 `merge-target.json` 保存目标与回同步偏好 |
 | F029 | 仓库根 `tests/button_perf.py`、`tests/button_probe.js`、`tests/browser_ui.py` | 临时仓库；核对左右键和终点 |
 | F030 | `checkout_draft.py`、`hg_draft.py`、`web/checkout-draft.*`、`web/hg-draft.js` | F019、F028，浏览器按项目记住主线 |
+| F031 | `project_init.py`、`web/project-init.*`、F030 | 项目 `.git` 或 `.hg`；复核信任、目录身份和已有仓库，保留草稿 |
 
 F007 最近 16 轮各有一个圆点，此前每 16 轮一根竖条（末组可不满），最多 3 根；排队消息不计入轮数。
 
@@ -201,6 +203,10 @@ Hg 主线可选命名分支或带目录身份的书签。工作分支与活动�
 非仓库、无项目或初次读取时缺少对应 Git/Hg 命令，隐藏选择区，在原目录正常对话；已有对话仍用 F022。
 选定工作位置后工具才不可用，仍拒绝首发并保留草稿。升级时核对项目切换、迟到响应、低窗口和 F023 宽度设置。
 
+F031 仅当已选项目及其上级未受版本管理且有可用工具时，输入区左下角提供创建入口。单一工具直接显示名称。
+明确确认后立即初始化，不等首发，不创建会话。Git 初始分支优先读取用户配置；Hg 初始书签须显式创建空提交。
+默认只初始化；即便创建空提交也不添加项目文件。不推送，不安装。成功后刷新 F030，保留输入、模型和附件。
+
 ## 回归测试索引
 
 测试路径相对 `tests/`。在项目根运行 `uv run pytest -q tests/文件名`，涉及浏览器时追加 `--require-browser`。
@@ -243,5 +249,6 @@ Hg 主线可选命名分支或带目录身份的书签。工作分支与活动�
 | F028 | `test_merge_target.py`、`test_web_merge_target.py`、`test_hg_merge_target.py`、`test_web_hg_merge_target.py` |
 | F029 | `test_button_perf.py`；实测另行指定 `button_perf.py --require-browser -s`，不设 CI 耗时门槛 |
 | F030 | `test_checkout_draft.py`、`test_web_checkout_draft.py`、`test_hg_draft.py`、`test_web_hg_draft.py`、F010、F028 |
+| F031 | `test_project_init.py`、`test_web_project_init.py`、F030 |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。

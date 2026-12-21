@@ -738,6 +738,9 @@ class Workbench:
             return self._post(action, data)
 
     def _post(self, action: str, data: dict) -> dict:
+        if action == "project-init":
+            from freehand import project_init
+            return project_init.create(self, data)
         if action in ("connection", "connection-models"):
             from freehand import connections
             if action == "connection-models":
