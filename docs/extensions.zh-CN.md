@@ -31,7 +31,7 @@
   `control_events.py` 负责历史与实时消息的公共格式和异常类型。
   保留 `control.history()` 等旧入口，ACP 和旧调用方不需要更换接口。
 - `extensions/context.py`：交互入口只在首轮追加对话树提示；基础环境使用命令目录，不扩大项目指令的信任范围。
-  续聊不查询检出身份或写入工作区提示。Web、终端与无头执行都使用原生 Git/Hg 命令；不提供回合内切换会话的
+  未锁定时不查询检出身份或写入工作区提示（锁定见 F020）。Web、终端与无头执行使用原生 Git/Hg 命令；不提供回合内切换会话的
   专用 CLI 或通信桥。用户通过工作台切换会话目录；仍兼容旧的多目录快照。F018 的单独任务交接不受影响。
 - `git_executable.py`（F011）：`vcs.py` 和 `workbench.py` 在启动 Git 工作树命令前共用选择逻辑。
   macOS 系统 Git 不支持 NUL 列表时，在独立临时仓库验证常用安装位置；按 PATH 缓存，不改进程环境，
@@ -86,27 +86,18 @@
 Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统一目录而重复实现。新增应用功能不应让
 `runtime/` 反向导入 `extensions/`。不要在全局替换官方类、修改提示词或改变默认工具定义。
 
-## F020 工作位置锁与 F022 输入框底栏
+## F020 AI 分支锁与 F022 输入框底栏
 
-- `checkout_lock.py` 在会话目录单独保存 `checkout-lock.json`，不写配置、Agent 元数据或上下文。
-  `FREEHAND_HOME/checkout-defaults.json` 仅保存新对话偏好。工作树根目录、私有管理目录和共享存储均核对
-  设备与 inode（可用时附创建时间）。`none` 不持锁，`worktree` 仅保留物理身份和会话绑定，`all` 再比较实际分支、
-  Hg 活动书签而不比较提交；路径只能触发拒绝，不能授权。旧有效锁按 `all` 读取，空目标为 `none`。
-  锁只作用于本对话。持锁时禁止从本对话界面切走或清理本对话的工作树；全锁还限制本对话的界面分支操作。
-  其他对话及 Bash 仍可以改变检出状态。偏离时原对话在 Web 发送、重开及界面操作前复核；不改写旧目标或自动切回。
-  恢复前更新版本并复核，失效记录标记待确认。仅分支变化时允许降级，手动解锁也保留版本以拒绝过期操作。
-- 沿用官方会话写入和忙碌检查、F011 和 F017 的信任、目录身份和删除确认。移除共享存储级互斥和跨对话锁否决。
-  只有列出工作树时读取其他对话的锁级别作标签；损坏的其他对话记录不影响当前会话。Web、终端与无头入口复用
-  官方 Agent 和用户前后钩子，不解析命令、不设置批次阻断，不保证 Bash 不会改变或删除工作目录。
-- `GET /api/checkout-lock?session=…` 读取当前会话的实际位置、锁目标、级别和版本。手动变更时同源 UI `POST` 提交
-  `session/action/version`，`set` 指定 `level`；`relock` 明确接受新位置，保留 `lock`、`unlock` 兼容旧操作。
-  不带会话时读写默认 `level`，旧 `auto` 真/假对应 `all`/`none`，不回写旧记录。仅内置 `commands/worktree_task.py`
-  在新建独立任务时向 `session.create` 显式传递 `worktree_task`（含 Hg Share），无偏好时默认 `all`（工作树和分支）。
-  普通对话默认 `none`，普通子对话不复制锁。锁无模型工具或 CLI 写入口。
-- `web/checkout-bar.js` 和同名 CSS 负责表单外双选择器，共用搜索、键盘导航与定位。`web/panels.js` 注入查询、
-  信任和切换流程；工作台仅在分支操作按钮上维护锁相关忙碌状态。`web/checkout-lock.js` 的角标仅表示
-  本对话级别，允许查看受限列表。手动修改成功发送 `freehand-checkout-invalidated`，收到
-  `freehand-checkout-refreshed` 仅只读复核，不反向触发。升级时复查多窗口、仓库替换、中英文键盘和 F021。
+- `checkout_lock.py` 在会话 `checkout-lock.json` 中保存布尔 `locked` 和版本。旧 `all` 视为开启，
+  `none` 和仅工作树 `worktree` 视为关闭。`FREEHAND_HOME/checkout-defaults.json` 保留新对话偏好，
+  未设置时普通对话默认关闭，独立任务默认开启。旧 `auto` 和无级别的旧目标仍可读取，不改写历史。
+- `extensions/context.py` 的 `checkout_note` 在 Web、终端和无头续聊提交前读取本对话开关。关闭时不查询仓库；
+  开启时只取 `vcs.workspace()` 的当前分支，经现有 `notes` 通道要求 AI 即使收到聊天指令也不切换分支。
+  提示限本轮，不包含目录或 Hg 书签；取消时清理未发送提示。不改系统提示词、运行时或工具协议，不拦截命令。
+- `GET /api/checkout-lock?session=…` 返回会话、开关和版本；同源 UI `POST` 提交 `session/locked/version`。
+  不带会话时读写新对话偏好。点击不查仓库、不扫描占用、不刷新版本面板；保留原有会话写入和版本检查。
+- `web/checkout-bar.js` 负责底部双选择器；`web/checkout-lock.js` 将锁置于分支选择器右侧，两个按钮可单独聚焦。
+  右栏可查看会话占用和分支锁状态，不影响用户切换或其他对话，保留 F011、F017 的信任与清理检查。
 
 ## 内核例外：Responses 工具记录完整性（F001、F014）
 

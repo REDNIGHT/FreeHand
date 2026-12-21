@@ -39,4 +39,3 @@
 .branches-menu .branch-list .picker-ref { gap: 8px; }
 .worktrees-menu .tree-path { flex: none; white-space: nowrap; }
 .checkout-menu .sub { overflow-wrap: anywhere; }
-.pop button[data-checkout-action]:disabled { color: var(--faint); cursor: not-allowed; background: none; }

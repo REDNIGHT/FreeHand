@@ -380,7 +380,6 @@
     return true;
   }
   async function switchWorktree(tree, from) {
-    if (window.freehandCheckoutLock?.blocked("move")) return;
     const sid = view.session;
     if (atWork(view.state)) {
       toast(tr("Wait for this turn to finish before switching worktrees.", "请等待本轮任务结束后再切换工作树。"));
@@ -465,7 +464,6 @@
   }
   async function switchBranch(s, branch) {
     if (!branch?.trim() || summaryFor !== placeKey() || s.cwd !== view.state?.cwd) return;
-    if (window.freehandCheckoutLock?.blocked("switch")) return;
     try {
       await postGit(s, { action: "switch", branch: branch.trim() });
       dispatchEvent(new Event("freehand-checkout-invalidated"));

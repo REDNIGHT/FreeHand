@@ -217,11 +217,11 @@ def test_branch_page_reads_without_scripts_and_refreshes_actions_on_demand(proje
           return read(url, ...args);
         };
         freehandWorkbench.open('git', {tab:'Branches'})''')
-    page.wait_for("!!document.querySelector('.git-content > button[data-checkout-action]')")
+    page.wait_for("document.querySelector('.git-content > button:enabled')?.textContent === 'Create & switch branch…'")
     git(root, 'branch', 'second')
     page.eval("document.querySelector('#drawer .refresh').click()")
     page.wait_for("document.querySelectorAll('.checkout-ref').length === 2")
-    page.eval("document.querySelector('.git-content > button[data-checkout-action]').click()")
+    page.eval("document.querySelector('.git-content > button:enabled').click()")
     page.wait_for('dialog.open')
     page.eval("dialog.querySelector('input').value = 'created'; dialog.querySelector('.ink').click()")
     page.wait_for("document.querySelector('.git-content').textContent.includes('● created')")

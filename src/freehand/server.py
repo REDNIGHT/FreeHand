@@ -1200,8 +1200,6 @@ class Handler(BaseHTTPRequestHandler):
                 ("undo", "revert-files", "put-back", "rewind", "branch", "config", "title", "flag")):
             c = self.hub.controller(parts[2])
             with c.folder_lock:
-                if parts[3] in ("undo", "revert-files", "put-back", "rewind"):
-                    checkout_lock.check(c.cwd, c.dir)
                 if "expected_cwd" in data and data["expected_cwd"] != str(c.cwd):
                     raise ApiError(409, "The working folder changed. Review the files again before restoring.")
                 return self._post(parts, data)
