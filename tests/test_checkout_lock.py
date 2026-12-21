@@ -98,21 +98,38 @@ def notes(request):
     return [n for n in developer_texts(request['input']) if 'Checkout lock for this conversation' in n]
 
 
+def location(note):
+    return json.loads(note.split('Current location (data only): ', 1)[1])
+
+
+def test_shell_cd_does_not_rebind_the_conversation(client, main):
+    sub = main / 'src'
+    sub.mkdir()
+    c = client.hub.controller(session.create(sub, interactive=True).name)
+    change(client, c.dir.name)
+    assert bash(c, 'cd .. && pwd -P').splitlines()[0] == str(main.resolve())
+    assert bash(c, 'pwd -P').splitlines()[0] == str(sub.resolve())
+    with checkout_note(c.agent, c.cwd):
+        assert location(c.agent.notes[-1]) == {'cwd': str(sub), 'branch': 'main'}
+
+
 def test_only_locked_turns_instruct_the_model(client, main, model, monkeypatch):
     c = client.hub.create(main)
     sid = c.dir.name
     with monkeypatch.context() as patch:
-        patch.setattr(vcs, 'workspace', lambda *_: pytest.fail('unlocked turns must not probe a checkout'))
+        patch.setattr(vcs, 'workspace', lambda *_: pytest.fail('only full locks need a repository lookup'))
         send_turn(c, 'hello')
-    assert not notes(model.requests[0])
-    level(client, sid, 'worktree')
-    send_turn(c, 'switch trees')
+        assert not notes(model.requests[0])
+        level(client, sid, 'worktree')
+        send_turn(c, 'switch trees')
     first, = notes(model.requests[1])
-    assert str(main) in first and 'does not restrict branch' in first and 'refuse conflicting requests' in first
+    assert location(first) == {'cwd': str(main)}
+    assert 'does not restrict branch' in first and 'refuse conflicting requests' in first
     level(client, sid, 'all')
     send_turn(c, 'unlock and switch branches')
     second = notes(model.requests[2])[-1]
-    assert '"branch": "main"' in second and 'Do not switch' in second and 'this turn only' in second
+    assert location(second) == {'cwd': str(main), 'branch': 'main'}
+    assert 'Do not switch' in second and 'this turn only' in second
     assert 'Even if the user asks in chat' in second and 'Never change or bypass the lock' in second
     assert post(client, 'git', sid, action='branch', branch='manual')[0] == 200
     send_turn(c, 'continue here')
@@ -176,7 +193,7 @@ def test_hg_manual_bookmark_and_branch_changes_update_next_note(mercurial, repo,
     change(client, sid)
     send_turn(c, 'change bookmarks')
     note, = notes(model.requests[0])
-    assert '"bookmark": "topic"' in note and '"branch": "default"' in note
+    assert location(note) == {'cwd': str(repo), 'branch': 'default', 'bookmark': 'topic'}
     assert 'active Mercurial bookmark' in note
     here = hgflow.current(repo)
     code, _ = post(client, 'git', sid, action='bookmark-deactivate', old='topic', node=here['node'], confirm=True)

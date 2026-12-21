@@ -91,7 +91,8 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
   `worktree-task` 新建任务 `all`，普通子对话不继承。设置不写入 Agent 配置。
 - `extensions/context.py` 的 `checkout_note` 在控制器、终端交互和无头续聊提交前按本对话级别处理。
   `none` 不查询仓库、不添加提示；`worktree` 只要求留在当前工作树；`all` 还限制分支和 Hg 活动书签。
-  复用 `vcs.workspace()` 读取当时位置和 Agent 的 `notes` 通道，要求 AI 即使收到聊天指令也拒绝冲突操作。
+  位置提示直接使用会话 `cwd`，不发送 `worktree` 路径。仅 `all` 调用 `vcs.workspace()` 补充分支、书签或游离修订。
+  通过 Agent 的 `notes` 通道要求 AI 即使收到聊天指令也拒绝冲突操作。
   提示限定本轮，已发送的内容随正常历史保存，不回写旧消息；取消或提交失败不留下待发送提示。
   不改系统提示词、运行时或工具协议，不拦截命令。提示不能保证模型遵守，也不约束用户或其他对话。
 - `GET /api/checkout-lock?session=…` 返回会话、级别和版本。同源 UI `POST` 传 `session/action/version`，

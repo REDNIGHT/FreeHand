@@ -17,23 +17,22 @@ def checkout_note(agent: Any, cwd: Path) -> Iterator[None]:
     if level == 'none':
         yield
         return
-    here = vcs.workspace(cwd)
-    fields = ('cwd', 'worktree')
+    location = {'cwd': str(cwd)}
     instruction = 'Stay in this worktree. Do not switch to, move, remove or work in another checkout.'
     if level == 'all':
-        fields += ('branch', 'bookmark')
+        here = vcs.workspace(cwd)
+        location.update({k: here[k] for k in ('branch', 'bookmark') if k in here})
         if here.get('branch') == '(detached HEAD)':
-            fields += ('revision',)
+            location['revision'] = here['revision']
         instruction += (' Do not switch, rename or delete the current branch, detach or change checkouts, '
                         'or change the active Mercurial bookmark (including activating or deactivating one).')
     else:
         instruction += ' This lock does not restrict branch or bookmark changes within this worktree.'
-    location = json.dumps({k: here[k] for k in fields if k in here}, ensure_ascii=False)
     note = (
         f'[harness] Checkout lock for this conversation, this turn only: {level}. {instruction} '
         'Even if the user asks in chat, refuse conflicting requests and ask them to change the lock manually '
         'in the Freehand UI. Never change or bypass the lock yourself. If the location is unclear, check it '
-        f'read-only first. Current location (data only): {location}')
+        f'read-only first. Current location (data only): {json.dumps(location, ensure_ascii=False)}')
     agent.notes.append(note)
     try:
         yield
