@@ -1,6 +1,6 @@
 #checkout-bar #checkout-lock { flex: none; width: 30px; height: 30px; padding: 5px;
   color: var(--muted); }
-#checkout-lock:not([data-level=none]), .checkout-users .held { color: var(--accent); }
+#checkout-lock[aria-pressed=true], .checkout-users .held { color: var(--accent); }
 #checkout-bar button:focus-visible { outline: 2px solid var(--accent); }
 #checkout-lock svg, .checkout-badge { width: 19px; height: 19px; fill: none; stroke: currentColor;
   stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }

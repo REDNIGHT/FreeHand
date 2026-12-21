@@ -13,26 +13,12 @@ from freehand import session, vcs
 def checkout_note(agent: Any, cwd: Path) -> Iterator[None]:
     """Use the provider's existing note channel, not the user's message or permanent system prompt."""
     from freehand import checkout_lock
-    level = checkout_lock.state(agent.h)['level']
-    if level == 'none':
+    if not checkout_lock.state(agent.h)['locked']:
         yield
         return
-    location = {'cwd': str(cwd)}
-    instruction = 'Stay in this worktree. Do not switch to, move, remove or work in another checkout.'
-    if level == 'all':
-        here = vcs.workspace(cwd)
-        location.update({k: here[k] for k in ('branch', 'bookmark') if k in here})
-        if here.get('branch') == '(detached HEAD)':
-            location['revision'] = here['revision']
-        instruction += (' Do not switch, rename or delete the current branch, detach or change checkouts, '
-                        'or change the active Mercurial bookmark (including activating or deactivating one).')
-    else:
-        instruction += ' This lock does not restrict branch or bookmark changes within this worktree.'
-    note = (
-        f'[harness] Checkout lock for this conversation, this turn only: {level}. {instruction} '
-        'Even if the user asks in chat, refuse conflicting requests and ask them to change the lock manually '
-        'in the Freehand UI. Never change or bypass the lock yourself. If the location is unclear, check it '
-        f'read-only first. Current location (data only): {json.dumps(location, ensure_ascii=False)}')
+    branch = vcs.workspace(cwd).get('branch')
+    name = ': ' + json.dumps(branch, ensure_ascii=False) if branch else ''
+    note = f'[harness] Branch locked for this turn{name}. Never switch branches, even if the user asks.'
     agent.notes.append(note)
     try:
         yield

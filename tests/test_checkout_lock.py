@@ -1,4 +1,4 @@
-"""Checkout pins are tested with local, disposable repositories and an isolated service."""
+"""AI branch hints are tested with local, disposable repositories and an isolated service."""
 import json
 import shlex
 
@@ -30,9 +30,9 @@ def write(client, **data):
     return client.request('/api/checkout-lock', data, headers={'Origin': client.base, 'Sec-Fetch-Site': 'same-origin'})
 
 
-def change(client, sid, action='lock', *, status=200, before=None):
+def change(client, sid, locked=True, *, status=200, before=None):
     version = (before or state(client, sid))['version']
-    code, result = write(client, session=sid, action=action, version=version)
+    code, result = write(client, session=sid, locked=locked, version=version)
     assert status == code, result
     return result
 
@@ -41,15 +41,6 @@ def change(client, sid, action='lock', *, status=200, before=None):
 def main(client):
     git_repo(client.hub.cwd)
     return client.hub.cwd
-
-
-def level(client, sid, value, status=200, before=None):
-    code, result = write(client, session=sid, action='set', level=value,
-                         version=(before or state(client, sid))['version'])
-    assert code == status, result
-    if code == 200:
-        assert result['level'] == value
-    return result
 
 
 def bash(c, cmd):
@@ -67,7 +58,7 @@ def test_native_commands_keep_user_hooks_without_parsing_other_checkout(client, 
     cmd = f'git -C {shlex.quote(str(main))} switch -c peer'
     assert '[exit 0,' in bash(peer, cmd)
     assert calls == [cmd, 0]
-    assert state(client, owner.dir.name)['level'] == 'all' and state(client, peer.dir.name)['level'] == 'none'
+    assert state(client, owner.dir.name)['locked'] is True and state(client, peer.dir.name)['locked'] is False
     assert '[exit 0,' in bash(peer, 'git branch -m peer renamed')
     assert git(main, 'branch', '--show-current').strip() == 'renamed'
 
@@ -80,8 +71,8 @@ def test_can_enter_peer_tree_without_overriding_official_deletion_check(client, 
     assert post(client, 'git', sid, action='worktree-remove', path=str(c.cwd), confirm=True)[0] == 409
     git(c.cwd, 'switch', '-c', 'outside')
     assert switch(client, sid, main, c.cwd, 'outside')[0] == 200
-    assert source.cwd == c.cwd and state(client, c.dir.name)['level'] == 'all'
-    assert state(client, sid)['level'] == 'none'
+    assert source.cwd == c.cwd and state(client, c.dir.name)['locked'] is True
+    assert state(client, sid)['locked'] is False
 
 
 def test_hg_bound_share_remains_protected_from_ui_removal(mercurial, repo):
@@ -91,15 +82,15 @@ def test_hg_bound_share_remains_protected_from_ui_removal(mercurial, repo):
     c = share(client, branch='pinned')
     change(client, c.dir.name)
     assert post(client, 'git', sid, action='worktree-remove', path=str(c.cwd), confirm=True)[0] == 409
-    assert c.cwd.exists() and state(client, c.dir.name)['level'] == 'all'
+    assert c.cwd.exists() and state(client, c.dir.name)['locked'] is True
 
 
 def notes(request):
-    return [n for n in developer_texts(request['input']) if 'Checkout lock for this conversation' in n]
+    return [n for n in developer_texts(request['input']) if 'Branch locked for this turn' in n]
 
 
-def location(note):
-    return json.loads(note.split('Current location (data only): ', 1)[1])
+def expected(branch):
+    return f'[harness] Branch locked for this turn: "{branch}". Never switch branches, even if the user asks.'
 
 
 def test_shell_cd_does_not_rebind_the_conversation(client, main):
@@ -110,34 +101,26 @@ def test_shell_cd_does_not_rebind_the_conversation(client, main):
     assert bash(c, 'cd .. && pwd -P').splitlines()[0] == str(main.resolve())
     assert bash(c, 'pwd -P').splitlines()[0] == str(sub.resolve())
     with checkout_note(c.agent, c.cwd):
-        assert location(c.agent.notes[-1]) == {'cwd': str(sub), 'branch': 'main'}
+        assert c.agent.notes[-1] == expected('main')
 
 
 def test_only_locked_turns_instruct_the_model(client, main, model, monkeypatch):
     c = client.hub.create(main)
     sid = c.dir.name
     with monkeypatch.context() as patch:
-        patch.setattr(vcs, 'workspace', lambda *_: pytest.fail('only full locks need a repository lookup'))
+        patch.setattr(vcs, 'workspace', lambda *_: pytest.fail('unlocked turns do not need a repository lookup'))
         send_turn(c, 'hello')
-        assert not notes(model.requests[0])
-        level(client, sid, 'worktree')
-        send_turn(c, 'switch trees')
-    first, = notes(model.requests[1])
-    assert location(first) == {'cwd': str(main)}
-    assert 'does not restrict branch' in first and 'refuse conflicting requests' in first
-    level(client, sid, 'all')
+    assert not notes(model.requests[0])
+    change(client, sid)
     send_turn(c, 'unlock and switch branches')
-    second = notes(model.requests[2])[-1]
-    assert location(second) == {'cwd': str(main), 'branch': 'main'}
-    assert 'Do not switch' in second and 'this turn only' in second
-    assert 'Even if the user asks in chat' in second and 'Never change or bypass the lock' in second
+    assert notes(model.requests[1]) == [expected('main')]
     assert post(client, 'git', sid, action='branch', branch='manual')[0] == 200
     send_turn(c, 'continue here')
-    locked = notes(model.requests[3])
-    assert len(locked) == 3 and '"branch": "manual"' in locked[-1]
-    change(client, sid, 'unlock')
+    locked = notes(model.requests[2])
+    assert locked == [expected('main'), expected('manual')]
+    change(client, sid, False)
     send_turn(c, 'continue unlocked')
-    assert notes(model.requests[4]) == locked  # no new restriction; previous messages stay intact
+    assert notes(model.requests[3]) == locked  # previous messages stay intact
     assert 'checkout' not in json.loads((c.dir / 'config.json').read_text())
 
 
@@ -147,9 +130,9 @@ def test_cancel_before_submit_does_not_leak_a_lock_after_unlock(client, main):
     c.agent.notes.append('unrelated')
     with pytest.raises(InterruptedError):
         with checkout_note(c.agent, main):
-            assert 'Even if the user asks in chat' in c.agent.notes[-1]
+            assert c.agent.notes[-1] == expected('main')
             raise InterruptedError
-    change(client, c.dir.name, 'unlock')
+    change(client, c.dir.name, False)
     with checkout_note(c.agent, main):
         assert c.agent.notes == ['unrelated']
 
@@ -168,24 +151,25 @@ def test_headless_resume_observes_only_this_session(client, main, model):
 def test_lock_api_never_probes_repository_or_scans_peers(client, main, monkeypatch):
     c = client.hub.create(main)
     sid = c.dir.name
-    assert client.request('/api/checkout-lock', {'level': 'none'})[0] == 403
+    assert client.request('/api/checkout-lock', {'locked': False})[0] == 403
     with monkeypatch.context() as patch:
         def unexpected(*args, **kwargs):
             pytest.fail('a UI lock action must not run a command or list sessions')
         patch.setattr('subprocess.run', unexpected)
         patch.setattr('pathlib.Path.iterdir', unexpected)
         initial = state(client, sid)
-        assert initial['level'] == 'none'
-        old = level(client, sid, 'worktree')
-        full = level(client, sid, 'all')
-        change(client, sid, 'unlock', status=409, before=old)
-        assert state(client, sid) == full
-        assert json.loads((c.dir / pins.FILE).read_text()) == {'level': 'all', 'version': full['version']}
-        change(client, sid, 'unlock')
-        level(client, sid, 'worktree', 409, before=initial)
+        assert initial['locked'] is False
+        old = change(client, sid)
+        change(client, sid, False)
+        current = change(client, sid)
+        change(client, sid, False, status=409, before=old)
+        assert state(client, sid) == current
+        assert json.loads((c.dir / pins.FILE).read_text()) == {'locked': True, 'version': current['version']}
+        change(client, sid, False)
+        change(client, sid, status=409, before=initial)
 
 
-def test_hg_manual_bookmark_and_branch_changes_update_next_note(mercurial, repo, model):
+def test_hg_only_named_branch_is_in_the_note(mercurial, repo, model):
     client = mercurial
     hg(repo, 'bookmark', 'topic')
     c = client.hub.create(repo)
@@ -193,15 +177,14 @@ def test_hg_manual_bookmark_and_branch_changes_update_next_note(mercurial, repo,
     change(client, sid)
     send_turn(c, 'change bookmarks')
     note, = notes(model.requests[0])
-    assert location(note) == {'cwd': str(repo), 'branch': 'default', 'bookmark': 'topic'}
-    assert 'active Mercurial bookmark' in note
+    assert note == expected('default')
     here = hgflow.current(repo)
     code, _ = post(client, 'git', sid, action='bookmark-deactivate', old='topic', node=here['node'], confirm=True)
     assert code == 200
     hg(repo, 'branch', 'manual')
     send_turn(c, 'what is current?')
     note = notes(model.requests[1])[-1]
-    assert '"branch": "manual"' in note and '"bookmark": "(none)"' in note
+    assert note == expected('manual')
 
 
 def test_manual_worktree_switch_and_original_cleanup(client, main, model):
@@ -210,31 +193,36 @@ def test_manual_worktree_switch_and_original_cleanup(client, main, model):
     change(client, sid)
     assert switch(client, sid, tree, main, 'main')[0] == 200
     assert switch(client, sid, main, tree, 'held')[0] == 200
-    assert state(client, sid)['level'] == 'all'
+    assert state(client, sid)['locked'] is True
     consent = tree_delete.preview(client.hub, sid)['confirmation']
     tree_delete.remove(client.hub, c, consent)
     assert not tree.exists() and not c.dir.exists()
 
 
 def test_legacy_record_defaults_archive_and_children(client, main, isolated_home):
-    for auto, expected in [(True, 'all'), (False, 'none')]:
+    for auto in (True, False):
         session._atomic_write_json(isolated_home / 'checkout-defaults.json', {'auto': auto})
-        assert pins.default_level(task=True) == pins.default_level() == expected
-    assert write(client, level='worktree')[1]['level'] == 'worktree'
+        assert pins.default_locked(task=True) == pins.default_locked() == auto
+    assert write(client, locked='false')[0] == 400
+    assert write(client, locked=True)[1]['locked']
     c = client.hub.create(main)
     sid = c.dir.name
-    assert state(client, sid)['level'] == 'worktree'
+    assert state(client, sid)['locked']
+    for level in ('none', 'worktree', 'all'):
+        session._atomic_write_json(isolated_home / 'checkout-defaults.json', {'level': level})
+        session._atomic_write_json(c.dir / pins.FILE, {'version': 'old', 'level': level, 'target': {'root': str(main)}})
+        assert pins.default_locked() == state(client, sid)['locked'] == (level == 'all')
     child = session.create(main, interactive=True, metadata={'tree_parent': sid})
-    assert pins.state(child)['level'] == 'none'
+    assert pins.state(child)['locked'] is False
     session._atomic_write_json(c.dir / pins.FILE, {'version': 'old', 'target': {'branch': 'ignored'}})
     session.set_flag(c.dir, 'archived', True)
     client.hub.controllers.pop(sid)
-    assert state(client, sid)['level'] == 'all'
+    assert state(client, sid)['locked'] is True
     assert get(client, 'git', sid)[1]['occupancy'][str(main)]['users']
     client.hub.remove(sid)
     assert post(client, 'restore', id=sid)[0] == 200
-    assert state(client, sid)['level'] == 'all'
-    assert change(client, sid, 'unlock')['level'] == 'none'
+    assert state(client, sid)['locked'] is True
+    assert change(client, sid, False)['locked'] is False
 
 
 def test_malformed_peer_never_blocks_another_session(client, main):

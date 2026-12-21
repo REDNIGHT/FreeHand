@@ -83,24 +83,18 @@
 Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统一目录而重复实现。新增应用功能不应让
 `runtime/` 反向导入 `extensions/`。不要在全局替换官方类、修改提示词或改变默认工具定义。
 
-## F020 工作位置锁与 F022 输入框底栏
+## F020 AI 分支锁与 F022 输入框底栏
 
-- `checkout_lock.py` 在会话的 `checkout-lock.json` 仅保存 `level` 和 `version`。旧记录优先使用级别，
-  没有级别时非空目标按 `all`、空目标按 `none` 读取；不再绑定路径、物理身份或分支。恢复只保留会话级别。
-  `FREEHAND_HOME/checkout-defaults.json` 保存默认级别，兼容旧 `auto`。无偏好时普通对话 `none`，
-  `worktree-task` 新建任务 `all`，普通子对话不继承。设置不写入 Agent 配置。
-- `extensions/context.py` 的 `checkout_note` 在控制器、终端交互和无头续聊提交前按本对话级别处理。
-  `none` 不查询仓库、不添加提示；`worktree` 只要求留在当前工作树；`all` 还限制分支和 Hg 活动书签。
-  位置提示直接使用会话 `cwd`，不发送 `worktree` 路径。仅 `all` 调用 `vcs.workspace()` 补充分支、书签或游离修订。
-  通过 Agent 的 `notes` 通道要求 AI 即使收到聊天指令也拒绝冲突操作。
-  提示限定本轮，已发送的内容随正常历史保存，不回写旧消息；取消或提交失败不留下待发送提示。
-  不改系统提示词、运行时或工具协议，不拦截命令。提示不能保证模型遵守，也不约束用户或其他对话。
-- `GET /api/checkout-lock?session=…` 返回会话、级别和版本。同源 UI `POST` 传 `session/action/version`，
-  `set` 指定 `level`，保留 `lock`、`unlock` 兼容操作。不带会话时读写默认级别。沿用会话写入互斥和版本检查，
-  不等待工作台全局锁，不查询仓库及占用。只在工作树列表显示其他会话的级别；保留 F011、F017 原有保护。
-- `web/checkout-bar.js` 负责底部双选择器，`web/panels.js` 注入查询、信任和切换流程。
-  `web/checkout-lock.js` 点击立即更新角标，直接使用保存响应，失败复原。切换级别不触发仓库面板刷新；
-  收到 `freehand-checkout-refreshed` 只读本对话级别。升级时检查多窗口、手动切换和解锁后下一轮的模型请求。
+- `checkout_lock.py` 在会话 `checkout-lock.json` 中保存布尔 `locked` 和版本。旧 `all` 视为开启，
+  `none` 和仅工作树 `worktree` 视为关闭。`FREEHAND_HOME/checkout-defaults.json` 保留新对话偏好，
+  未设置时普通对话默认关闭，独立任务默认开启。旧 `auto` 和无级别的旧目标仍可读取，不改写历史。
+- `extensions/context.py` 的 `checkout_note` 在 Web、终端和无头续聊提交前读取本对话开关。关闭时不查询仓库；
+  开启时只取 `vcs.workspace()` 的当前分支，经现有 `notes` 通道要求 AI 即使收到聊天指令也不切换分支。
+  提示限本轮，不包含目录或 Hg 书签；取消时清理未发送提示。不改系统提示词、运行时或工具协议，不拦截命令。
+- `GET /api/checkout-lock?session=…` 返回会话、开关和版本；同源 UI `POST` 提交 `session/locked/version`。
+  不带会话时读写新对话偏好。点击不查仓库、不扫描占用、不刷新版本面板；保留原有会话写入和版本检查。
+- `web/checkout-bar.js` 负责底部双选择器；`web/checkout-lock.js` 点击立即切换，仅在分支显示角标。
+  右栏可查看会话占用和分支锁状态，不影响用户切换或其他对话，保留 F011、F017 的信任与清理检查。
 
 ## 内核例外：Responses 工具记录完整性（F001、F014）
 

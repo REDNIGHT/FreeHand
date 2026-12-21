@@ -11,51 +11,47 @@ from freehand.runtime import auth
 from freehand.workbench import WorkbenchError, read_json, require
 
 FILE = 'checkout-lock.json'
-LEVELS = ('none', 'worktree', 'all')
-STALE = 'Lock changed. Refresh and try again. 锁定级别已变化，请刷新后重试。'
-UNKNOWN = 'Cannot read the checkout lock. 无法读取工作位置锁。'
+STALE = 'Lock changed. Refresh and try again. 分支锁已变化，请刷新后重试。'
+UNKNOWN = 'Cannot read the checkout lock. 无法读取分支锁。'
 
 
 def state(folder: Path) -> dict:
     try:
         row = json.loads((folder / FILE).read_text(encoding='utf-8'))
     except FileNotFoundError:
-        return {'session': folder.name, 'level': 'none', 'version': 'initial'}
+        return {'session': folder.name, 'locked': False, 'version': 'initial'}
     except (OSError, ValueError):
         raise WorkbenchError(UNKNOWN, 409) from None
     require(isinstance(row, dict) and isinstance(row.get('version'), str), UNKNOWN, 409)
-    # Older files saved a physical target. Read its level but never reapply an old checkout.
-    level = row.get('level', 'all' if row.get('target') else 'none')
-    require(level in LEVELS, UNKNOWN, 409)
-    return {'session': folder.name, 'level': level, 'version': row['version']}
+    # Only the old full lock covered the branch. Never promote a worktree-only preference.
+    locked = row.get('locked', row.get('level') == 'all' if 'level' in row else bool(row.get('target')))
+    require(isinstance(locked, bool), UNKNOWN, 409)
+    return {'session': folder.name, 'locked': locked, 'version': row['version']}
 
 
-def _save(folder: Path, level: str) -> dict:
-    row = {'level': level, 'version': uuid.uuid4().hex}
+def _save(folder: Path, locked: bool) -> dict:
+    row = {'locked': locked, 'version': uuid.uuid4().hex}
     session._atomic_write_json(folder / FILE, row)
     return {'session': folder.name, **row}
 
 
-def default_level(*, task: bool = False) -> str:
+def default_locked(*, task: bool = False) -> bool:
     prefs = read_json(auth.home() / 'checkout-defaults.json')
-    if prefs.get('level') in LEVELS:
-        return prefs['level']
-    if 'auto' in prefs:
-        return 'all' if prefs['auto'] is True else 'none'
-    return 'all' if task else 'none'
+    if 'level' in prefs:
+        return prefs['level'] == 'all'
+    return prefs.get('locked', prefs.get('auto', task)) is True
 
 
 def initialize(folder: Path, cwd: Path, *, task: bool = False) -> None:
-    level = default_level(task=task)
-    if level != 'none' and any((p / '.git').exists() or (p / '.hg').is_dir() for p in (cwd, *cwd.parents)):
-        _save(folder, level)
+    if default_locked(task=task) and any((p / '.git').exists() or (p / '.hg').is_dir() for p in (cwd, *cwd.parents)):
+        _save(folder, True)
 
 
-def _user(sid: str, level: str = 'none') -> dict:
+def _user(sid: str, locked: bool) -> dict:
     folder = session.sessions_dir() / sid
     info = read_json(folder / 'session.json')
     title = info.get('title') or session.first_user_text(folder) or sid
-    return {'id': sid, 'level': level, 'title': title[:100], 'archived': bool(info.get('archived'))}
+    return {'id': sid, 'locked': locked, 'title': title[:100], 'archived': bool(info.get('archived'))}
 
 
 def occupancy(paths: list[str]) -> dict:
@@ -74,10 +70,10 @@ def occupancy(paths: list[str]) -> dict:
             if checkout_guard.within(path, root):
                 # A peer's pin is just a label here; it must not prevent listing or using this tree.
                 try:
-                    level = state(d)['level']
+                    locked = state(d)['locked']
                 except WorkbenchError:
-                    level = 'none'
-                result[raw]['users'].append(_user(d.name, level))
+                    locked = False
+                result[raw]['users'].append(_user(d.name, locked))
                 # Match the sidebar's session update time without reading the transcript or changing the lock.
                 meta = d / '.state' / 'meta.json'
                 with contextlib.suppress(OSError):
@@ -88,25 +84,22 @@ def occupancy(paths: list[str]) -> dict:
 
 def api(hub, data: dict, *, write: bool = False) -> dict:
     sid = data.get('session')
+    locked = data.get('locked')
+    if write:
+        require(isinstance(locked, bool), 'Choose whether to lock the branch.')
     if not sid:
         if write:
-            level = data.get('level')
-            require(level in LEVELS, 'Choose a default lock level.')
-            session._atomic_write_json(auth.home() / 'checkout-defaults.json', {'level': level})
-        return {'level': default_level(), 'task': default_level(task=True)}
+            session._atomic_write_json(auth.home() / 'checkout-defaults.json', {'locked': locked})
+        return {'locked': default_locked(), 'task': default_locked(task=True)}
     require(isinstance(sid, str), 'Select a conversation.')
     c = hub.controller(sid)
     if not write:
         return state(c.dir)
-    action = data.get('action')
-    require(action in ('set', 'lock', 'unlock'), 'Choose a lock action.')
-    level = {'lock': 'all', 'unlock': 'none'}.get(action, data.get('level'))
-    require(level in LEVELS, 'Choose a lock level.')
     # Do not queue behind unrelated workbench operations, or probe Git/Hg on a UI click.
     with c.folder_lock, c.lock:
         c.idle()
         require(not c.closed and c.dir.is_dir(), STALE, 409)
         with c.session_lock():
             before = state(c.dir)
-            require(before['version'] == data.get('version') and before['level'] != level, STALE, 409)
-            return _save(c.dir, level)
+            require(before['version'] == data.get('version') and before['locked'] != locked, STALE, 409)
+            return _save(c.dir, locked)

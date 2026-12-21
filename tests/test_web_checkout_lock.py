@@ -4,7 +4,7 @@ import pytest
 from browser_ui import click, key, review_screenshots
 from freehand import gitflow, session
 from freehand.vcs import hg
-from test_checkout_lock import level, state
+from test_checkout_lock import change, state
 from test_gitflow import repo as git_repo
 from test_mercurial import client as hg_client, repo as hg_repo
 from test_web_e2e import chrome_page as chrome
@@ -16,14 +16,13 @@ client = git_client
 mercurial = hg_client
 repo = hg_repo
 BUTTON = '#checkout-lock'
-OFF = "!!document.querySelector('#checkout-lock[data-level=none]:enabled:not([hidden])')"
-TREE = "!!document.querySelector('#checkout-lock[data-level=worktree]:enabled')"
-ALL = "!!document.querySelector('#checkout-lock[data-level=all]:enabled')"
+OFF = "!!document.querySelector('#checkout-lock[aria-pressed=false]:enabled:not([hidden])')"
+ON = "!!document.querySelector('#checkout-lock[aria-pressed=true]:enabled')"
 BADGES = "[...document.querySelectorAll('#checkout-bar .checkout-badge')].map(b=>b.closest('button').className)"
 SHAPE = "document.querySelector('#checkout-lock svg path').getAttribute('d')"
 
 
-def test_new_task_locks_worktree_and_branch_by_default(client, chrome_page):
+def test_new_task_locks_only_branch_by_default(client, chrome_page):
     root = client.hub.cwd
     git_repo(root)
     parent = create(client)
@@ -34,11 +33,11 @@ def test_new_task_locks_worktree_and_branch_by_default(client, chrome_page):
                            metadata={'tree_parent': parent, 'title': name},
                            worktree={'project': root, 'branch': name, 'base': base})
     start(chrome_page, client, child.name)
-    chrome_page.wait_for(ALL)
-    chrome_page.wait_for(f"{BADGES}.length === 2")
-    assert chrome_page.eval(BADGES) == ['chip worktree', 'chip branch']
-    assert state(client, parent)['level'] == 'none'
-    review_screenshots(chrome_page, 'new-task-full-lock')
+    chrome_page.wait_for(ON)
+    chrome_page.wait_for(f"{BADGES}.length === 1")
+    assert chrome_page.eval(BADGES) == ['chip branch']
+    assert state(client, parent)['locked'] is False
+    review_screenshots(chrome_page, 'task-branch-lock')
 
 
 def test_checkout_keyboard_immediate_save_settings_and_occupancy(client, chrome_page):
@@ -89,19 +88,16 @@ def test_checkout_keyboard_immediate_save_settings_and_occupancy(client, chrome_
         key(page, 'Tab', modifiers=8)
     assert page.eval("document.activeElement === $('checkout-lock')")
     key(page, 'Enter')
-    page.wait_for("!!document.querySelector('#checkout-lock[data-level=worktree]:disabled')")
-    assert state(client, sid)['level'] == 'none'
+    page.wait_for("!!document.querySelector('#checkout-lock[aria-pressed=true]:disabled')")
+    assert state(client, sid)['locked'] is False
     page.eval('saveLock()')
-    page.wait_for(TREE)
+    page.wait_for(ON)
     shapes.append(page.eval(SHAPE))
-    assert page.eval(BADGES) == ['chip worktree']
-    click(page, BUTTON)
-    page.wait_for(ALL)
-    shapes.append(page.eval(SHAPE))
-    assert len(set(shapes)) == 3 and page.eval(BADGES) == ['chip worktree', 'chip branch']
-    assert state(client, sid)['level'] == 'all'
-    assert page.eval('requests') == ['save', 'save']
+    assert len(set(shapes)) == 2 and page.eval(BADGES) == ['chip branch']
+    assert state(client, sid)['locked'] is True
+    assert page.eval('requests') == ['save']
     assert 'AI' in page.eval("$('checkout-lock').title")
+    review_screenshots(page, 'branch-locked')
     page.eval("freehandPanels.openPanel('git', {worktrees:true})")
     page.wait_for("!!document.querySelector('.git-worktree .checkout-users .held')")
     assert page.eval("document.querySelector('.checkout-users .held').title").endswith(sid)
@@ -112,14 +108,16 @@ def test_checkout_keyboard_immediate_save_settings_and_occupancy(client, chrome_
     page.wait_for(OFF)
     page.eval("freehandWorkbench.open('appearance')")
     page.wait_for("!!document.querySelector('#checkout-auto:enabled')")
-    assert page.eval("document.querySelector('#checkout-auto').selectedOptions[0].text") == (
-        'Unlocked (tasks: fully locked)')
-    page.eval("document.querySelector('#checkout-auto').scrollIntoView({block: 'center'})")
-    review_screenshots(page, 'task-lock-default')
-    page.eval("document.querySelector('#checkout-auto').focus()")
-    page.call('Input.dispatchKeyEvent', {'type': 'char', 'text': 'f'})
-    page.wait_for("document.querySelector('#checkout-auto:enabled')?.value === 'all'")
-    assert client.request('/api/checkout-lock')[1]['level'] == 'all'
+    assert page.eval("$('checkout-auto').getAttribute('role')") == 'switch'
+    assert page.eval("$('checkout-auto').getAttribute('aria-checked')") == 'false'
+    click(page, '#checkout-auto')
+    page.wait_for("!!document.querySelector('#checkout-auto[aria-checked=true]:enabled')")
+    assert client.request('/api/checkout-lock')[1]['locked']
+    assert state(client, create(client))['locked']
+    review_screenshots(page, 'branch-lock-setting')
+    click(page, '#checkout-auto')
+    page.wait_for("!!document.querySelector('#checkout-auto[aria-checked=false]:enabled')")
+    assert not client.request('/api/checkout-lock')[1]['locked']
     assert not page.exceptions
 
 
@@ -137,24 +135,22 @@ def test_hg_lock_is_only_an_instruction_and_can_be_released(mercurial, repo, chr
       };
     """})
     start(page, mercurial, sid)
-    page.wait_for("!!document.querySelector('#checkout-lock[data-level=none]')", 35)
+    page.wait_for("!!document.querySelector('#checkout-lock[aria-pressed=false]')", 35)
     assert page.eval("document.querySelector('#checkout-lock').hidden")
     page.eval('showBranch()')
     page.wait_for(OFF, 35)
     assert page.eval("document.querySelector('#checkout-bar .branch').textContent.includes('active')")
     page.eval("freehandLanguage('zh')")
     click(page, BUTTON)
-    page.wait_for(TREE, 35)
-    click(page, BUTTON)
-    page.wait_for(ALL, 35)
-    assert '解除锁定' in page.eval("document.querySelector('#checkout-lock').getAttribute('aria-label')")
+    page.wait_for(ON, 35)
+    assert '解除 AI 分支锁定' in page.eval("document.querySelector('#checkout-lock').getAttribute('aria-label')")
     page.eval("freehandPanels.openPanel('git', {worktrees:true})")
     page.wait_for("!!document.querySelector('.hg-worktree .checkout-users .held')", 35)
     assert '仅提示 AI' in page.eval("$('checkout-lock').title")
     review_screenshots(page, 'ai-lock-hg')
     click(page, BUTTON)
     page.wait_for(OFF, 35)
-    assert state(mercurial, sid)['level'] == 'none' and not page.exceptions
+    assert state(mercurial, sid)['locked'] is False and not page.exceptions
 
 
 def test_dual_picker_draft_private_locks_and_cancel(client, chrome_page, tmp_path):
@@ -164,16 +160,14 @@ def test_dual_picker_draft_private_locks_and_cancel(client, chrome_page, tmp_pat
     git(main, 'branch', 'local')
     git(main, 'worktree', 'add', '-b', 'feature', str(tree))
     sid, other = create(client), create(client)
-    level(client, other, 'worktree')
+    change(client, other)
     start(page, client, sid)
     page.wait_for(OFF)
     assert not page.eval(BADGES)
     click(page, '#input')
     page.call('Input.insertText', {'text': 'Draft 保留'})
     click(page, BUTTON)
-    page.wait_for(TREE)
-    click(page, BUTTON)
-    page.wait_for(ALL)
+    page.wait_for(ON)
     click(page, '.chip.worktree')
     page.wait_for("!!document.querySelector('.worktrees-menu .other-tree:enabled')")
     page.call('Input.insertText', {'text': 'feature'})
@@ -185,10 +179,10 @@ def test_dual_picker_draft_private_locks_and_cancel(client, chrome_page, tmp_pat
     page.wait_for("!!document.querySelector('#branch-list button[title=local]')")
     click(page, '#branch-list button[title=local]')
     page.wait_for("document.querySelector('.chip.branch').textContent === 'local'")
-    assert state(client, sid)['level'] == 'all'
-    level(client, other, 'all')
+    assert state(client, sid)['locked'] is True
+    change(client, other, False)
     page.eval('freehandCheckoutLock.refresh()')
-    assert page.eval(BADGES) == ['chip worktree', 'chip branch'] and page.eval(ALL)
+    assert page.eval(BADGES) == ['chip branch'] and page.eval(ON)
     click(page, '.chip.branch')
     page.wait_for("!!document.querySelector('#branch-list button:enabled')")
     assert not page.eval("!!document.querySelector('.branch-after')")
@@ -206,8 +200,8 @@ def test_dual_picker_draft_private_locks_and_cancel(client, chrome_page, tmp_pat
         else:
             click(page, 'dialog .ink')
     page.wait_for("document.querySelector('.chip.branch').textContent === 'feature'")
-    page.wait_for(ALL)
-    assert state(client, sid)['level'] == 'all' and page.eval('view.state.cwd') == str(tree)
+    page.wait_for(ON)
+    assert state(client, sid)['locked'] is True and page.eval('view.state.cwd') == str(tree)
     assert page.eval("document.querySelector('.chip.worktree').title").startswith(str(tree))
     click(page, BUTTON)
     page.wait_for(OFF)
@@ -217,7 +211,7 @@ def test_dual_picker_draft_private_locks_and_cancel(client, chrome_page, tmp_pat
     assert not page.exceptions
 
 
-def test_browser_no_repo_and_failed_save_restores_level(client, chrome_page):
+def test_browser_no_repo_and_failed_save_restores_state(client, chrome_page):
     page, main = chrome_page, client.hub.cwd
     sid = create(client)
     start(page, client, sid)
@@ -227,15 +221,13 @@ def test_browser_no_repo_and_failed_save_restores_level(client, chrome_page):
     page.eval('freehandPanels.refresh({pr:false})')
     page.wait_for(OFF)
     click(page, BUTTON)
-    page.wait_for(TREE)
+    page.wait_for(ON)
+    # Another window has toggled twice. An old unlock must not silently clear the new lock.
+    change(client, sid, False)
+    change(client, sid)
     click(page, BUTTON)
-    page.wait_for(ALL)
-    level(client, sid, 'worktree')
-    click(page, BUTTON)
-    page.wait_for(TREE)
-    assert state(client, sid)['level'] == 'worktree'
-    click(page, BUTTON)
-    page.wait_for(ALL)
+    page.wait_for(ON)
+    assert state(client, sid)['locked']
     click(page, BUTTON)
     page.wait_for(OFF)
 
@@ -259,12 +251,12 @@ def test_switch_hg_share_and_bookmark_from_bottom_bar(mercurial, repo, chrome_pa
     assert page.eval("document.querySelector('.chip.worktree').title") == str(target)
     page.wait_for(OFF, 35)
     click(page, BUTTON)
-    page.wait_for(TREE, 35)
+    page.wait_for(ON, 35)
     click(page, '.chip.branch')
     page.wait_for("!!document.querySelector('#branch-list button[title=task-bookmark]')", 35)
     click(page, '#branch-list button[title=task-bookmark]')
     page.wait_for("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'task-bookmark'", 35)
-    assert page.eval('input.value') == 'Keep me' and state(mercurial, sid)['level'] == 'worktree'
+    assert page.eval('input.value') == 'Keep me' and state(mercurial, sid)['locked'] is True
     assert not page.exceptions
 
 
@@ -284,7 +276,7 @@ def test_pending_branch_dialog_keeps_busy_but_ignores_peer_lock(client, chrome_p
     page.wait_for('dialog.open')
     page.eval('freehandCheckoutLock.refresh()')
     assert page.eval(f"document.querySelector('{create_branch}').disabled")
-    level(client, other, 'all')
+    change(client, other)
     page.eval('freehandCheckoutLock.refresh()')
     assert page.eval(f"document.querySelector('{create_branch}').disabled")
     key(page, 'Escape')

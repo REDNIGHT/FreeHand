@@ -31,7 +31,7 @@
 | F017 | 删除遇忙即退；可选清理独立工作树，列出占用对话 | `feature/tree-delete-worktree`、`fix/session-removal-locks` | 应用层 | 无等价实现 |
 | F018 | Markdown 内置命令、任务规划与工作树交接 | `feature/builtin-commands`、`plan-cmd` | 应用层 | 部分：内置提示词和个人命令 |
 | F019 | Git/Hg 工作树最近活动、分支和书签提交时间、可见分页按需刷新 | `refactor/checkout-management` | 应用层 | 部分：回合后摘要与文件变更去重刷新 |
-| F020 | Git/Hg 本对话三级 AI 锁定提示、占用标签与跳转、新对话默认级别 | `checkout-lock`、`checkout-bar` | 适配 | 无等价实现 |
+| F020 | Git/Hg 本对话 AI 分支锁、占用标签与跳转、新对话默认开关 | `checkout-lock`、`checkout-bar` | 适配 | 无等价实现 |
 | F021 | 发送按钮提示显示发送、排队、换行和引导快捷键 | `local-dev` | 应用层 | 部分：输入框下方常驻提示 |
 | F022 | 下方工具栏左端为本对话锁，独立搜索工作树、分支与书签 | `checkout-bar`、`compact-composer`、`fix/checkout-picker` | 应用层 | 部分：合并分支按钮 |
 | F023 | 对话与输入区共用可调最大宽度，默认 1080 px | `feature/history-autoload` | 应用层 | 无等价设置 |
@@ -69,7 +69,7 @@
 | F017 | `tree_delete.py`、`git_worktrees.py`、`checkout_guard.py` | 家目录 `git-worktrees/`、`hg-shares/`；复核身份与占用 |
 | F018 | `commands/`、`usercommands.py`、`cli.py` | 家目录 `worktree-tasks/`；命令展开与覆盖、登记、同项目父子关系与投递去重 |
 | F019 | `checkout_activity.py`、`web/checkout-activity.js`、`workbench.py`、`web/panels.js`、`web/workbench.js` | 只读，不落盘 |
-| F020 | `checkout_lock.py`、`extensions/context.py`、`web/checkout-lock.*` | 会话 `checkout-lock.json`；级别与版本 |
+| F020 | `checkout_lock.py`、`extensions/context.py`、`web/checkout-lock.*` | 会话 `checkout-lock.json`；分支锁开关与版本 |
 | F021 | `web/app.js`、`web/app.css` | 无新增数据；快捷键随发送状态变化，保留停止和其他窗口运行提示 |
 | F022 | `web/checkout-bar.*`、`web/panels.js` | 复用 F011、F020；检查切换、失败、只读列表、键盘和窄屏 |
 | F023 | `web/app.*`、`web/workbench.js` | `freehand.appearance`；检查预设、自适应、自定义、窄屏及阅读位置 |
@@ -134,15 +134,13 @@ F019 右侧分页支持连续移除 Git 工作树和 Hg Share（`fix/repeat-remo
 
 F019 在进入或重开对话、打开选择器或版本分页、手动刷新、界面操作完成及回合结束时核对实际目录。
 不按 Bash 命令逐条刷新，也不为检出列表轮询或推送跨对话通知。外部修改在下次上述操作时显示。
-窗口获焦仅重读 F020 锁级别，不额外读取版本面板。刷新不切换目录，不改变信任或锁级别。
+窗口获焦仅重读 F020 分支锁状态，不额外读取版本面板。刷新不切换目录，不改变信任或分支锁状态。
 
-F020、F022 在输入框外下方分别选择工作树和分支（Hg 含命名分支与活动书签）。左端按钮逐次切换本对话的
-不锁定、锁定工作树、全部锁定。角标只反映本对话。右栏显示工作树使用者及各自级别，可跳转但不构成独占。
-锁只给本对话 AI 提示，不限制用户手动操作或其他对话。仅锁树时 AI 不得换工作树；全锁还不得切换分支或活动书签。
-即使用户在聊天中要求切换，AI 也应拒绝并请用户手动改锁。位置提示只用 `cwd` 表示目录，不重复发送 `worktree` 路径。
-设置 → 外观可选默认级别；未设置时普通对话不锁，`worktree-task` 默认全部锁定，普通子对话不继承父锁。
-点击立即更新图标，保存失败复原。读写锁不调用 Git/Hg，不扫描其他对话。归档、恢复保留级别，不复核物理身份。
-这是给模型的指令，不是强制拦截；不解析 Bash，不保证模型一定遵守。保留原有忙碌、信任、占用和删除安全检查。
+F020、F022 在输入框下方分别选择工作树和分支。左端按钮单击锁定本对话的分支，再点解锁，角标仅显示于分支。
+锁定时每轮仅提示 AI 不得切换当前 Git 分支或 Hg 命名分支，即使用户在聊天中要求也不行。不锁工作树或 Hg 书签。
+用户仍可手动切换，下次发送按当时分支提示。提示不是命令拦截，不能保证模型遵守，不限制其他会话。
+设置 → 外观可开启新对话分支锁。未设置时普通对话默认关闭，独立任务默认开启，普通子对话不继承。
+点击立即更新图标，读写不查询仓库。右栏占用标签可跳转；保留原有忙碌、信任和删除安全检查。
 
 F022 底部菜单通过 `checkout_picker.py`（`perf/checkout-picker`）单独读取，不等待右侧分页、文件状态、
 活动时间、对话占用或 PR 查询。Git 按需读取分支或工作树；Hg 切换目录复用已有登记，分支与书签并行读取。
