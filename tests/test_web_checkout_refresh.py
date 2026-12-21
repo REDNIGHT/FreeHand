@@ -68,7 +68,8 @@ def test_branch_menu_and_history_read_on_open(project, chrome_page):
     git(root, 'commit', '--allow-empty', '-m', 'latest revision')
     page.eval("document.querySelector('.chip.branch').click()")
     page.wait_for("document.querySelector('.branch-before')?.textContent.includes('new-branch')")
-    assert page.eval("document.querySelector('.chip.branch').textContent") == 'new-branch'
+    assert page.eval("document.querySelector('.chip.branch').textContent") == 'main'
+    assert page.eval("!!document.querySelector('.chip.branch .branch-warning')")
     page.eval("closeMenus(); document.querySelector('[data-name=History]').click()")
     page.wait_for("document.querySelector('.commit-row')?.textContent.includes('latest revision')")
     assert page.eval("view.stream === before && input.value === 'draft'")
@@ -122,7 +123,8 @@ def test_out_of_order_tabs_and_failed_read_keep_active_view(project, chrome_page
     page.wait_for("document.querySelector('.git-branch b').textContent === 'renamed'")
     page.eval('finish()')
     assert page.eval("document.querySelector('.wb-tabs .on').dataset.name") == 'Branches'
-    assert page.eval("document.querySelector('.chip.branch').textContent") == 'renamed'
+    assert page.eval("document.querySelector('.chip.branch').textContent") == 'main'
+    assert page.eval("!!document.querySelector('.chip.branch .branch-warning')")
     page.eval('''api = async () => {throw new Error('offline')}; freehandPanels.refresh()''')
     assert page.eval("document.querySelector('.git-content').textContent.includes('● renamed')")
     assert not page.exceptions
@@ -264,7 +266,8 @@ def test_late_branch_read_cannot_replace_a_refresh_tab_or_session(project, chrom
             page.eval(f"document.querySelector('[data-name={next_view}]').click()")
         page.wait_for(f"document.querySelector('.git-branch b')?.textContent === '{next_view}'")
         page.eval('releaseBranch(); pendingBranch.then(() => true)')
-        assert page.eval("document.querySelector('.chip.branch').textContent") == next_view
+        assert page.eval("document.querySelector('.chip.branch').textContent") == 'main'
+        assert page.eval("!!document.querySelector('.chip.branch .branch-warning')")
         assert page.eval("document.querySelector('.git-branch b').textContent") == next_view
         if next_view == 'History':
             assert page.eval("!!document.querySelector('.commit-row')")

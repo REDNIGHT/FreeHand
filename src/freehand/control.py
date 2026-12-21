@@ -20,7 +20,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from freehand import attachments, conversation_tree, export, hooks, inputs, session, ui
+from freehand import attachments, conversation_branch, conversation_tree, export, hooks, inputs, session, ui
 from freehand.commands import trim
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
@@ -208,6 +208,7 @@ class Controller:
             marker = {}
         self.suggestion_turn = (marker.get("turn_id") if isinstance(marker, dict)
                                 and marker.get("outcome") in ("replied", "done") else None)
+        conversation_branch.initialize(self.dir, self.cwd)
         threading.Thread(target=self.watch, name="freehand-watch", daemon=True).start()
 
     # ---- what listeners get --------------------------------------------------------------------------------------- #
@@ -508,6 +509,7 @@ class Controller:
             text = _CommandText(text, display)
         with self.lock:
             self._check_open()
+            conversation_branch.check_send(self)
             if self.busy:
                 parts = [image_part(data) for _, data in images or []]
                 attachments = [{"name": name, "picture": export.store_image(self.dir / ".state" / "queue", data).name}
@@ -589,6 +591,7 @@ class Controller:
         return [e for e in export.timeline(self.dir) if e["kind"] == "user" and not e.get("queued")]
 
     def work(self, text: str, images: list[tuple[str, bytes]]) -> None:
+        branch_problem = None
         try:
             message: str | None = text
             while message:
@@ -605,6 +608,13 @@ class Controller:
                         parts = [image_part(data) for _, data in images]
                         parts = [p for p in parts if p]
                     if message:
+                        # An earlier turn may have changed branches since this follow-up was queued.
+                        try:
+                            conversation_branch.check_send(self)
+                        except ControlError as exc:
+                            self.deferred.insert(0, (message, images))
+                            branch_problem = str(exc)
+                            break
                         entry = self.forget_waiting(message, mode)
                         self.emit({"type": "user", **_shown(message), "images": len(images),
                                    "queue_id": entry.get("id") if entry else None,
@@ -627,7 +637,7 @@ class Controller:
                 self.queued.clear()
                 self.waiting.clear()
                 self.deferred.clear()
-                problem = self.apply_pending()
+                problem = self.apply_pending() or branch_problem
                 state = self.state()
                 # A visible "Stopped" receipt must mean rewind is safe, not that cleanup is still busy.
                 stopped, self._interrupted_event = self._interrupted_event, None
@@ -886,7 +896,9 @@ class Controller:
         project = session.project_path(info)
         if not project:
             raise ControlError("Choose a project conversation first.")
+        original = info.copy()
         info.update(cwd=str(target), project=project)
+        assigned = conversation_branch.current(target)
         if target == Path(project).resolve():
             info.pop("worktree", None)
         else:
@@ -898,6 +910,12 @@ class Controller:
             session._atomic_write_json(config, {**cfg, "workdir": str(target)})
             try:
                 session._atomic_write_json(metadata, info)
+                if assigned is not None:
+                    try:
+                        conversation_branch.save(self.dir, target, assigned)
+                    except OSError:
+                        session._atomic_write_json(metadata, original)
+                        raise
             except OSError:
                 session._atomic_write_json(config, cfg)
                 raise

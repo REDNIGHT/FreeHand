@@ -556,7 +556,7 @@ class Workbench:
                 rows.append({"name": path.parent.name, "text": path.read_text(encoding="utf-8"), "path": str(path)})
             return {"items": rows}
         if action == "checkout-picker":
-            from freehand import checkout_picker
+            from freehand import checkout_picker, conversation_branch
             controller, cwd, project = self.place(data)
             require(not controller or data.get("cwd") == str(cwd), "The working folder changed.", 409)
             if not controller and data.get('picker') == 'draft':
@@ -564,12 +564,16 @@ class Workbench:
                 return checkout_draft.choices(self, cwd)
             if controller and data.get('picker') == 'targets':
                 from freehand import merge_target
-                return merge_target.choices(controller, cwd, menu=data.get('summary') != '1')
-            return checkout_picker.choices(cwd, data.get("picker"), session=bool(controller), project=bool(project))
+                result = merge_target.choices(controller, cwd, menu=data.get('summary') != '1')
+            else:
+                result = checkout_picker.choices(cwd, data.get("picker"), session=bool(controller),
+                                                 project=bool(project))
+            return conversation_branch.describe(controller, cwd, result)
         if action in ("git-summary", "scripts"):
             controller, cwd, project = self.place(data)
             if action == "scripts":
                 return {"items": scripts(project), "project": project}
+            from freehand import conversation_branch
             # Reuse the composer's status read. Only a session can request details of its visible tab.
             tab = data.get("tab", "") if controller else ""
             if tab:
@@ -577,7 +581,8 @@ class Workbench:
             if root := vcs.hg_root(cwd):
                 from freehand import hgflow, hgshares
                 if tab == "Branches":
-                    return {"repo": True, "vcs": "hg", "root": str(root), "cwd": str(cwd), **hgflow.branch_view(root)}
+                    result = {"repo": True, "vcs": "hg", "root": str(root), "cwd": str(cwd), **hgflow.branch_view(root)}
+                    return conversation_branch.describe(controller, cwd, result)
                 result = {**hgflow.summary(root), "cwd": str(cwd)}
                 if result.get("error"):
                     return result
@@ -593,7 +598,7 @@ class Workbench:
                 elif not controller:
                     # A new conversation can have a Share selected before it has a bound directory.
                     result.update(hgshares.locations(root, include_saved=True))
-                return result
+                return conversation_branch.describe(controller, cwd, result)
             from freehand import gitflow
             result = gitflow.summary(cwd, pr=data.get("pr") != "0", tab=tab)
             if controller and result["repo"]:
@@ -601,7 +606,7 @@ class Workbench:
                 if tab == "Worktrees":
                     paths = [w["worktree"] for w in result["trees"]]
                     result["occupancy"] = checkout_activity.occupancy(paths)
-            return result
+            return conversation_branch.describe(controller, cwd, result)
         c, cwd = self.context(data)
         if action == "files":
             base = c.dir if data.get("root") == "session" else cwd
@@ -724,6 +729,10 @@ class Workbench:
         if action in ("state", "endpoint-key", "advanced", "connection", "connection-models", "limits-install"):
             return self._post(action, data)
         with self.lock:
+            if action == "git" and data.get("action") in (
+                    "switch", "branch", "branch-create", "bookmark-activate", "use-current-branch"):
+                from freehand import conversation_branch
+                return conversation_branch.change(self, data)
             return self._post(action, data)
 
     def _post(self, action: str, data: dict) -> dict:

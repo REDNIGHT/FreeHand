@@ -145,14 +145,16 @@ def another_conversation(client):
     return sid
 
 
-def click_checkout(page, sid, folder, branch, vcs):
+def click_checkout(page, sid, folder, branch, vcs, expected=None):
     row = f"document.querySelector('#sessions [data-menu=\"session:{sid}\"]')?.closest('.row')"
     page.wait_for(f'Boolean({row})')
     page.eval(f'{row}.click()')
     page.wait_for(f'view.state?.id === {sid!r} && view.state.cwd === {str(folder)!r}')
     chip = "document.querySelector('.chip.branch')"
     current = f"document.querySelector('.{vcs}-worktree button:disabled')"
-    page.wait_for(f"{chip}?.checkVisibility() && {chip}.textContent.includes('{branch}')")
+    page.wait_for(f"{chip}?.checkVisibility() && {chip}.textContent.includes('{expected or branch}')")
+    if expected:
+        page.wait_for(f"!!{chip}.querySelector('.branch-warning') && {chip}.title.includes('{branch}')")
     page.wait_for(f"{current}?.closest('.card')?.textContent.includes('{branch}')")
     assert page.eval(f'{current}.textContent') in ('Current', '当前')
     assert page.eval("document.querySelector('.wb-tabs .on[data-name=Worktrees]').checkVisibility()")
@@ -171,9 +173,9 @@ def test_reopen_refreshes_composer_and_visible_worktrees(client, chrome_page):
     click_checkout(page, sid, target, 'feature/native', 'git')
     assert page.eval('input.value') == 'keep draft'
     git(target, 'switch', '-c', 'renamed')
-    click_checkout(page, sid, target, 'renamed', 'git')
+    click_checkout(page, sid, target, 'renamed', 'git', 'feature/native')
     click_checkout(page, other, root, 'main', 'git')
-    click_checkout(page, sid, target, 'renamed', 'git')
+    click_checkout(page, sid, target, 'renamed', 'git', 'feature/native')
     assert page.eval('input.value') == 'keep draft'
     assert git(root, 'branch', '--show-current').strip() == 'main'
     assert not page.exceptions
@@ -196,8 +198,8 @@ def test_click_reloads_registered_hg_share_in_both_views(mercurial, repo, tmp_pa
     saved(c, target, '网络')
     click_checkout(page, sid, target, '网络', 'hg')
     hg(target, 'branch', '离线')
-    click_checkout(page, sid, target, '离线', 'hg')
+    click_checkout(page, sid, target, '离线', 'hg', '网络')
     click_checkout(page, other, repo, 'default', 'hg')
-    click_checkout(page, sid, target, '离线', 'hg')
+    click_checkout(page, sid, target, '离线', 'hg', '网络')
     assert hg(repo, 'branch').strip() == 'default'
     assert not page.exceptions

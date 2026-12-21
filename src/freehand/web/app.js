@@ -4955,6 +4955,7 @@ async function send(mode = "steer") {
   } catch (err) {
     view.sentPics = null;
     giveBack();
+    window.freehandPanels?.checkBranch();
     notice(err.message);
     if (/freehand login/.test(err.message)) connect("chatgpt");
   } finally {

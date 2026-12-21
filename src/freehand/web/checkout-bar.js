@@ -39,17 +39,22 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
   async function checkBranch() {
     if (!shown || shown.key !== placeKey() || document.hidden) return;
     const id = ++checkId;
-    const { key, branch, title } = shown;
+    const { key } = shown;
     const cwd = view.state?.cwd;
     let data;
     try {
       data = await get("checkout-picker", { picker: "current", ...(view.session ? { cwd } : {}) });
     } catch { return; } // An unavailable repository is not evidence of a different branch.
     if (id !== checkId || key !== placeKey() || (view.session && data.cwd !== cwd)) return;
-    const mismatch = data.branch !== branch;
+    if (typeof data.branch !== "string") return;
+    if (shown.branch !== (data.assigned_branch ?? shown.branch)) return refresh({ pr: false });
+    showMismatch(data.branch);
+  }
+  function showMismatch(actualBranch) {
+    const { branch, title } = shown;
     const mark = branchChip.querySelector(".checkout-icon");
-    if (mismatch) {
-      const actual = data.branch || tr("Detached HEAD", "游离 HEAD");
+    if (actualBranch !== branch) {
+      const actual = actualBranch || tr("Detached HEAD", "游离 HEAD");
       const warning = document.createElementNS("http://www.w3.org/2000/svg", "svg");
       warning.setAttribute("viewBox", "0 0 20 20");
       warning.setAttribute("aria-hidden", "true");
@@ -58,8 +63,9 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
         + 'a1.7 1.7 0 0 1-1.5-2.6Z" fill="#facc15" stroke="#b78006" stroke-width=".8"/>'
         + '<path d="M10 7v5m0 3v.1" stroke="#382800" stroke-width="2" stroke-linecap="round"/>';
       mark.replaceChildren(warning);
-      branchChip.title = tr(`Branch mismatch. Current: ${actual}\nDisplayed: ${title}`,
-        `分支不一致。实际：${actual}\n底栏显示：${title}`);
+      const expected = branch || tr("Detached HEAD", "游离 HEAD");
+      branchChip.title = tr(`Branch mismatch. Conversation: ${expected}\nCurrent: ${actual}`,
+        `分支不一致。对话指定：${expected}\n实际分支：${actual}`);
     } else {
       if (!mark.querySelector(".branch-warning")) return;
       mark.replaceChildren(icon("gitbranch"));
@@ -82,11 +88,14 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     shown = null;
     treeChip.hidden = branchChip.hidden = !s?.repo || !view.session;
     if (!branchChip.hidden) {
-      const { label, bookmark } = selectedRef(s);
+      const assigned = s.assigned_branch ?? s.branch;
+      const { label, bookmark } = selectedRef({ ...s, branch: assigned });
       chip(treeChip, "folder", baseName(s.root), s.root);
-      chip(branchChip, "gitbranch", label, s.error || `${tr("Branch", "分支")}: ${label}`, bookmark);
+      chip(branchChip, "gitbranch", label, s.error || `${tr("Branch", "分支")}: ${label}`,
+        assigned === s.branch && bookmark);
       if (!s.error && typeof s.branch === "string") {
-        shown = { key: placeKey(), branch: s.branch, title: branchChip.title };
+        shown = { key: placeKey(), branch: assigned, title: branchChip.title };
+        showMismatch(s.branch);
       }
     }
     mergeTarget.render(s);
@@ -201,6 +210,20 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     const { label: branch, bookmark: active } = selectedRef(s);
     const changes = !hg && view.session && s.changes ? ` · ${s.changes} ${tr("changed", "个改动")}` : "";
     const heading = document.createDocumentFragment();
+    const mismatch = s.assigned_branch != null && s.assigned_branch !== s.branch;
+    if (mismatch) {
+      heading.append(el("span", "", tr("Current:", "实际分支：")));
+      if (s.branch) {
+        const key = placeKey();
+        const use = tr(`Use ${s.branch} for this conversation`, `本对话改用 ${s.branch}`);
+        before = [[use, guard(async () => {
+          if (key !== placeKey()) return;
+          await post("git", { action: "use-current-branch", expected_cwd: s.cwd,
+            assigned_branch: s.assigned_branch, branch: s.branch });
+          if (key === placeKey()) await refresh({ pr: false });
+        })], ...(before || [])];
+      }
+    }
     heading.append(refLabel(branch + changes));
     if (active) heading.append(refLabel(active, true));
     const choice = (name, bookmark) => {
@@ -230,5 +253,5 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
   new MutationObserver(() => drawBranch()).observe(document.documentElement, { attributeFilter: ["lang"] });
   const mergeTarget = window.freehandMergeTarget({ tr, button, bar: checkoutBar, chip, picker, refLabel,
     placeKey, forMenu, get, post, refresh });
-  return { branchChip, drawBranch, branchMenu, mergeTarget, picker, listKeys, refLabel };
+  return { branchChip, drawBranch, branchMenu, mergeTarget, picker, listKeys, refLabel, checkBranch };
 };

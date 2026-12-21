@@ -3,17 +3,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from freehand import hgflow, hgshares, vcs, workbench
+from freehand import conversation_branch, hgflow, hgshares, vcs, workbench
 
 
 def choices(cwd: Path, picker: str, *, session: bool, project: bool) -> dict:
     if picker == 'current':
         # A focus check needs neither the list of refs nor a working directory status scan.
-        if root := vcs.hg_root(cwd):
-            branch = vcs.hg(root, 'branch')
-        else:
-            branch = workbench.read_git(cwd, 'branch', '--show-current', names=[])
-        return {'cwd': str(cwd), 'branch': branch.rstrip('\n')}
+        return {'cwd': str(cwd), 'branch': conversation_branch.current(cwd)}
     workbench.require(picker in ('trees', 'branches'), 'Choose a worktree or branch menu.')
     if root := vcs.hg_root(cwd):
         result = {'repo': True, 'vcs': 'hg', 'root': str(root), 'cwd': str(cwd)}

@@ -608,6 +608,9 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
         info = {**metadata, **info}
     with checkout_guard.binding(Path(config["workdir"])):
         d.mkdir(parents=True)
+        if interactive and project:
+            from freehand import conversation_branch
+            conversation_branch.initialize(d, Path(config["workdir"]))
         (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8")
         (d / "config.json").write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8")
         (d / "session.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")

@@ -5,7 +5,7 @@ import json
 from functools import partial
 from pathlib import Path
 
-from freehand import session, vcs
+from freehand import conversation_branch, session, vcs
 from freehand.control_events import ControlError
 from freehand.snapshots import Snapshots
 from freehand.workbench import Workbench, listed_worktrees, read_json, require, same_repository
@@ -49,3 +49,4 @@ def resume_workdir(c, source: Path, target: Path) -> None:
         raise ControlError("Use a new conversation for working folders with different trust decisions.")
     c.snaps.bind_workdir()
     c._use_workdir(target, Snapshots(c.dir, target))
+    conversation_branch.initialize(c.dir, target)

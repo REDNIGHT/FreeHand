@@ -358,7 +358,7 @@
     tr, button, summary: () => summaryFor === placeKey() ? summary : null, placeKey, forMenu,
     switchWorktree, get, post, refresh,
   });
-  const { branchChip, drawBranch, branchMenu, mergeTarget } = draftBar;
+  const { branchChip, drawBranch, branchMenu, mergeTarget, checkBranch } = draftBar;
   const suggestBranch = () => {
     const words = (input.value || "").toLowerCase().match(/[a-z0-9]+/g) || [];
     const slug = words.slice(0, 5).join("-").slice(0, 40);
@@ -782,6 +782,6 @@
   });
   addEventListener("freehand-checkout-invalidated", () => soon());
   window.freehandPanels = { switchWorktree, shareOptions, drawTabs, openPanel, togglePanel, terminal, refresh,
-    gitTab: () => checkout()?.tab, scheduleRefresh: soon, summary: () => summary };
+    checkBranch, gitTab: () => checkout()?.tab, scheduleRefresh: soon, summary: () => summary };
   drawAll();
 })();

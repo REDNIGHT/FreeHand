@@ -33,7 +33,7 @@
 | F019 | Git/Hg 工作树最近活动、分支和书签提交时间、可见分页按需刷新 | `refactor/checkout-management`、`branch-speed` | 应用层 | 部分：回合后摘要与文件变更去重刷新 |
 | F020 | 已移除：AI 分支锁及默认开关 | `checkout-lock` | — | — |
 | F021 | 发送按钮提示显示发送、排队、换行和引导快捷键 | `local-dev` | 应用层 | 部分：输入框下方常驻提示 |
-| F022 | 底栏独立搜索工作树、分支与书签 | `checkout-bar`、`compact-composer`、`fix/checkout-picker` | 应用层 | 部分：合并分支按钮 |
+| F022 | 底栏独立搜索工作树、分支与书签，按对话记住指定分支 | `checkout-bar`、`compact-composer`、`fix/checkout-picker` | 应用层 | 部分：合并分支按钮 |
 | F023 | 对话与输入区共用可调最大宽度，默认 1080 px | `feature/history-autoload` | 应用层 | 无等价设置 |
 | F024 | 紧凑输入区：框外附件与发送，模型及推理强度移到下方 | `compact-composer` | 应用层 | 部分：框内按钮栏、按连接浏览模型 |
 | F025 | 已发送的用户正文卡片（左右亮边）、时间轴落点高亮 | `feature/user-message-emphasis` | 应用层 | 部分：消息底色、跳转前淡入 |
@@ -75,7 +75,7 @@
 | F019 | `checkout_activity.py`、`web/checkout-activity.js`、`workbench.py`、`web/panels.js`、`web/workbench.js` | 只读，不落盘 |
 | F020 | 已移除 | 不再读写旧锁记录或附加模型提示，原有占用标签归 F019 |
 | F021 | `web/app.js`、`web/app.css` | 无新增数据；快捷键随发送状态变化，保留停止和其他窗口运行提示 |
-| F022 | `web/checkout-bar.*`、`web/panels.js` | 复用 F011、F019；检查切换、失败、只读列表、键盘和窄屏 |
+| F022 | `conversation_branch.py`、`web/checkout-bar.*`、`web/panels.js` | 会话 `conversation-branch.json`；复核发送与重开 |
 | F023 | `web/app.*`、`web/workbench.js` | `freehand.appearance`；检查预设、自适应、自定义、窄屏及阅读位置 |
 | F024 | `web/index.html`、`web/composer.css`、`web/app.*` | 无新增数据；检查自动增高、附件、发送与无仓库模型菜单及连接切换 |
 | F025 | `web/user-message.css`、`web/timeline.js`、`web/app.js` | 仅页面状态；明暗主题、附件操作、抵达后高亮及中断清理 |
@@ -150,9 +150,11 @@ F019 在进入或重开对话、打开选择器或版本分页、手动刷新、
 窗口获焦时只轻量核对 F022 当前分支，不刷新版本面板。右栏保留占用会话标签和跳转。
 
 F022 在已有对话输入框下方分别选择工作树和分支。底栏三个菜单间距 12px（窄屏 6px），竖线居中。
-F022 窗口、输入框或分支按钮获焦及悬停分支时，只读核对 Git 当前分支或 Hg 命名分支。与底栏不一致时，
-分支图标变为黄色三角叹号，悬停查看实际和显示分支。切回后一致或刷新后恢复，不更改检出或草稿。
-不比较主分支合并目标、Hg 书签和待创建工作树，不轮询。
+底栏显示本对话指定的 Git 分支或 Hg 命名分支，版本面板显示实际检出。新对话按创建时的工作位置初始化，
+旧对话首次打开时初始化。主动切换工作树、切换或新建并切换分支成功才更新；刷新、重开、外部命令不改指定值。
+窗口、输入框或分支按钮获焦及悬停分支时只读核对，不轮询。不一致时显示黄色三角叹号，悬停查看两个分支名。
+工作台拒绝发送并保留草稿。从菜单切回指定分支，或点「本对话改用…」接受当前实际分支，后者不执行检出。
+不比较主线合并目标、Hg 书签和待创建工作树。不自动切回，不拦截外部命令。
 
 F022 底部菜单通过 `checkout_picker.py`（`perf/checkout-picker`）单独读取，不等待右侧分页、文件状态、
 活动时间、对话占用或 PR 查询。Git 按需读取分支或工作树；Hg 切换目录复用已有登记，分支与书签并行读取。
@@ -227,7 +229,7 @@ Hg 主线可选命名分支或带目录身份的书签。工作分支与活动�
 | F020 | 已移除；旧数据兼容见 `test_workspace_context.py` |
 | F021 | `test_web_composer.py`、`test_web_e2e_more.py` |
 | F022 菜单读取 | `test_checkout_picker.py`、`test_web_checkout_refresh.py` |
-| F022 分支核对 | `test_web_branch_warning.py`、`test_checkout_picker.py` |
+| F022 分支核对 | `test_conversation_branch.py`、`test_web_branch_warning.py`、`test_checkout_picker.py`、F011 重开 |
 | F022 | `test_web_branch_picker.py`、`test_web_mercurial.py`、`test_web_checkout_menus.py`、`test_web_model_worktree.py` |
 | F023 | `test_web_conversation_width.py`、`test_web_reading_position.py`、`test_web_layout.py` |
 | F024 | `test_web_compact_composer.py`、`test_web_attachments.py`、`test_web_suggestions.py`、F021 和 F022 回归 |
