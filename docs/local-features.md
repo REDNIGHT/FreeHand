@@ -41,7 +41,7 @@
 | F027 | `/trim` 限量独立分析、对话二次确认及整轮清理与回滚 | `feature/trim-bounded-analysis` | 应用层 | 无 |
 | F028 | Git 主分支选择、合并状态、立即合并与失败交接 | `feature/merge-target` | 应用层 | 部分：合并回主工作树 |
 | F029 | [独立浏览器按钮耗时测量（含底栏、对话树和右键）](button-perf.md) | `button-perf` | 仅测试 | 功能 E2E 不统计按钮耗时 |
-| F030 | 新对话双栏选择工作位置、分支锁及独立合并目标，首发时绑定 | `checkout-layout` | 应用层 | 部分：创建独立工作树 |
+| F030 | 新对话双栏选择工作位置、分支锁与主线，Hg 支持命名分支和可选书签，首发绑定 | `checkout-layout` | 应用层 | 部分：创建独立工作树 |
 
 ## 实现、数据与升级检查
 
@@ -83,7 +83,7 @@
 | F027 | `commands/trim.*`、`extensions/trim_model.py`、`web/trim.*` | 展示历史和文件引用；隔离模型请求及确认 |
 | F028 | `merge_target.py`、`workbench.py`、`web/merge-target.js`、F022 | 会话 `merge-target.json`；只保存目标分支 |
 | F029 | 仓库根 `tests/button_perf.py`、`tests/button_probe.js`、`tests/browser_ui.py` | 临时仓库；核对左右键和终点 |
-| F030 | `checkout_draft.py`、`web/checkout-draft.*`、F022、F028 | 仅保存已创建对话的检出、锁和目标，浏览器按项目记住主线 |
+| F030 | `checkout_draft.py`、`hg_draft.py`、`web/checkout-draft.*`、`web/hg-draft.js` | F020、F028，浏览器按项目记住主线 |
 
 F007 最近 16 轮各有一个圆点，此前每 16 轮一根竖条（末组可不满），最多 3 根；排队消息不计入轮数。
 
@@ -182,8 +182,10 @@ F028 在已有 Git 对话底栏的分支锁右侧显示第三个菜单，默认�
 
 F030 新对话在输入框下方并列搜索工作树和本地分支，主工作树置顶，其余按关联对话最近更新时间排列。
 选择已检出的分支联动目录；未绑定分支需明确选择独立工作树或在所选目录切换。待选内容仅在当前页面保留。
-主线默认沿用项目上次首发选择或主工作树分支，可不指定，排除工作分支。不检出、不合并。Hg 只用 Share、命名分支和书签，
-创建默认仅工作目录。首发复核身份、信任及分支，原地切换另查忙碌、终端与未提交改动；失败保留草稿，不换目录重试。
+主线默认沿用项目上次首发选择或主工作树分支，可不指定；Git 排除工作分支。选择主线不检出、不合并。
+Hg 主线可选命名分支或带目录身份的书签。工作分支与活动书签分别勾选；再次选择书签或选「不使用书签」可取消，
+首发只停用，不删除或移动原书签。可单独新建命名分支或书签；明确勾选才同时创建。新 Share 默认仅创建工作目录。
+首发复核身份、信任和引用，原地切换另查忙碌、终端与未提交改动；失败保留草稿，不换目录重试。
 非仓库和无项目隐藏选择区；已有对话仍用 F022。升级时核对项目切换、迟到响应、低窗口和 F023 宽度设置。
 
 ## 回归测试索引
@@ -226,6 +228,6 @@ F030 新对话在输入框下方并列搜索工作树和本地分支，主工作
 | F027 | `test_trim.py`、`test_usercommands.py`、`test_history_pages.py`、`test_rewind_preview.py` |
 | F028 | `test_merge_target.py`、`test_web_merge_target.py`、F022、F024 |
 | F029 | `test_button_perf.py`；实测另行指定 `button_perf.py --require-browser -s`，不设 CI 耗时门槛 |
-| F030 | `test_checkout_draft.py`、`test_web_checkout_draft.py`、F010、F020、F022、F024 和 F028 |
+| F030 | `test_checkout_draft.py`、`test_web_checkout_draft.py`、`test_hg_draft.py`、`test_web_hg_draft.py`、F010、F028 |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。

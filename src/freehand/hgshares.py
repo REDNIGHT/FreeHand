@@ -287,6 +287,10 @@ def create(root: Path, main: Path, records: dict, data: dict, *, prefer_name: bo
         hgflow.check_name(root, name)
     elif not prefer_name:
         name = 'freehand'
+    extra = data.get('alsoBookmark')
+    if extra:
+        require(mode == 'branch' and extra != name, 'Choose distinct names for the branch and bookmark.')
+        hgflow.check_name(root, extra)
     base = data.get('base') or '.'
     require(base != '0' * 40, 'Make a first commit before creating a Share. 请先完成首次提交。')
     node, _ = hgflow.revision(root, base)
@@ -307,6 +311,8 @@ def create(root: Path, main: Path, records: dict, data: dict, *, prefer_name: bo
         hgflow.update(checkout, node, timeout=180)
         if mode != 'folder':
             hg(checkout, mode, '--', name)
+        if extra:
+            hg(checkout, 'bookmark', '--', extra)
         require(not os.path.lexists(target), 'That working folder already exists.', 409)
         checkout.rename(target)
     records[str(target)] = {'managed': True, 'identity': identity(target), 'nodes': [node], 'tip': tip}

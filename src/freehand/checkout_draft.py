@@ -110,42 +110,16 @@ def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
     return folder
 
 
-def _hg(bench, cwd: Path, data: dict, metadata: dict) -> Path:
-    root = vcs.hg_root(cwd)
-    require(root and data['action'] in ('use', 'share', 'update'), STALE, 409)
-    path = Path(str(data.get('path')))
-    require(path.is_absolute() and path.resolve() == path and data['identity'] == _identity(path, 'hg'), STALE, 409)
-
-    def prepare(tree):
-        here = hgflow.current(tree)
-        if 'node' in data:
-            require((here['node'], here['branch'], here['bookmark']) ==
-                    (data['node'], data.get('expected'), data.get('bookmark')), STALE, 409)
-        if data['action'] == 'update':
-            bench.idle_folder(tree, terminals=True, tree_action='merge')
-            hgflow.clean(tree)
-            node, bookmark = hgflow.revision(tree, data.get('branch'))
-            require(node == data.get('head') and bool(bookmark) == data.get('isBookmark'), STALE, 409)
-            hgflow.update(tree, bookmark or node)
-
-    if data['action'] == 'share':
-        require(data.get('mode') in ('folder', 'bookmark', 'branch') and path == root, STALE, 409)
-        require(data['mode'] == 'folder' or data.get('branch'), 'Name the branch or bookmark.')
-        prepare(root)
-        options = {k: data.get(k) for k in ('vcs', 'mode', 'branch', 'base')}
-        return hgshares.bind(cwd, options, metadata=metadata)
-    if path == root:
-        prepare(root)
-        return session.create(cwd, interactive=True, web=True, metadata=metadata)
-    return hgshares.bind(cwd, data, metadata=metadata, prepare=prepare)
-
-
 def bind(bench, cwd: Path | None, data: dict, metadata: dict) -> Path:
     require(cwd and str(cwd) == data.get('cwd') and data.get('identity'), STALE, 409)
     require(type(data.get('locked')) is bool, 'Choose a branch lock setting.')
     hg = bool(vcs.hg_root(cwd))
     require(data.get('vcs') == ('hg' if hg else 'git'), STALE, 409)
-    folder = (_hg if hg else _git)(bench, cwd, data, metadata)
+    if hg:
+        from freehand import hg_draft
+        folder = hg_draft.bind(bench, cwd, data, metadata)
+    else:
+        folder = _git(bench, cwd, data, metadata)
     if checkout_lock.state(folder)['locked'] != data['locked']:
         checkout_lock._save(folder, data['locked'])
     return folder

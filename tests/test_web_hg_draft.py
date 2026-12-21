@@ -1,0 +1,146 @@
+"""Exercise typed Mercurial refs and first-send behavior with Chrome and an isolated fake provider."""
+import json
+
+from browser_ui import click, key, review_screenshots
+from freehand import hgflow, hgshares, merge_target, session, workbench
+from freehand.vcs import hg
+from test_mercurial import client as hg_client, repo as hg_repo
+from test_web_e2e import chrome_page as browser
+from test_web_workbench import start
+from test_workbench import create
+from test_workspace_context import model as responses
+
+client = hg_client
+chrome_page = browser
+repo = hg_repo
+model = responses
+
+
+def open_new(page, client):
+    start(page, client, create(client))
+    page.eval(f'openFolder({json.dumps(str(client.hub.cwd))})')
+    page.wait_for("!!document.querySelector('.draft-branches [data-key=none]')", timeout=45)
+
+
+def send(page, client):
+    page.eval("setInput('First message'); grow()")
+    click(page, '#send')
+    page.wait_for('!!view.session && !view.sending && !view.state.busy', timeout=60)
+    assert page.eval("$('checkout-draft').hidden") and not page.exceptions
+    return client.hub.controller(page.eval('view.session'))
+
+
+def selected(page):
+    return page.eval('''[...document.querySelectorAll('.draft-branches [aria-pressed=true]')].map(b=>b.dataset.key)''')
+
+
+def test_optional_bookmarks_and_mainline(client, repo, chrome_page, model):
+    page = chrome_page
+    hg(repo, 'bookmark', 'trunk')
+    hg(repo, 'bookmark', '--inactive')
+    hg(repo, 'branch', 'release')
+    (repo / 'code').write_text('release\n')
+    hg(repo, 'commit', '-m', 'release')
+    hg(repo, 'bookmark', 'publish')
+    hg(repo, 'update', 'default')
+    hg(repo, 'bookmark', 'review')
+    before = hgflow.current(repo)
+    page.set_viewport(1480, 900)
+    open_new(page, client)
+    assert selected(page) == ['branch:default', 'bookmark:review']
+    click(page, '.draft-branches [data-key="bookmark:review"]')
+    assert selected(page) == ['branch:default', 'none']
+    click(page, '.draft-branches [data-key="bookmark:publish"]')
+    click(page, 'dialog .ink')
+    assert selected(page) == ['branch:release', 'bookmark:publish']
+    click(page, '.draft-more')
+    page.call('Input.insertText', {'text': 'TrUnK'})
+    key(page, 'Enter')
+    assert page.eval("document.querySelector('.draft-summary').title").endswith('publish → trunk')
+    assert selected(page) == ['branch:release', 'bookmark:publish']
+    click(page, '.draft-branches [data-key=none]')
+    assert selected(page) == ['branch:default', 'none']
+    assert hgflow.current(repo) == before and not model.requests
+    c = send(page, client)
+    assert c.cwd == repo and hgflow.current(repo)['bookmark'] == ''
+    assert hg(repo, 'log', '-r', 'review', '-T', '{node}') == before['node']
+    saved = workbench.read_json(c.dir / merge_target.FILE)
+    assert saved['hgRef'] == {'kind': 'bookmark', 'name': 'trunk', 'path': str(repo)}
+    assert len(model.requests) == 1
+    page.eval(f'openFolder({json.dumps(str(repo))})')
+    page.wait_for("document.querySelector('.draft-targets [aria-pressed=true]')?.title === 'trunk'", timeout=30)
+    click(page, '.draft-targets [title=None]')
+    assert page.eval('freehandNewSession(true)')['worktree']['target'] == ''
+
+
+def test_create_named_branch_and_optional_bookmark(client, repo, chrome_page, model):
+    page = chrome_page
+    open_new(page, client)
+    click(page, '.draft-branches [title="New named branch"]')
+    assert page.eval("!dialog.querySelector('[type=checkbox]').checked")
+    page.eval("dialog.querySelector('[name=name]').select()")
+    page.call('Input.insertText', {'text': 'experiment'})
+    click(page, 'dialog [type=checkbox]')
+    click(page, 'dialog [name=bookmark]')
+    page.call('Input.insertText', {'text': 'experiment-review'})
+    click(page, 'dialog .ink')
+    assert selected(page) == ['branch:experiment', 'bookmark:experiment-review']
+    assert json.loads(hg(repo, 'bookmarks', '-Tjson')) == [] and hg(repo, 'branch').strip() == 'default'
+    c = send(page, client)
+    here = hgflow.current(c.cwd)
+    assert here['branch'] == 'experiment' and here['new_branch'] and here['bookmark'] == 'experiment-review'
+    assert len(model.requests) == 1
+
+
+def test_share_bookmark_layout(client, repo, chrome_page, model):
+    page = chrome_page
+    hg(repo, 'bookmark', 'review')
+    hg(repo, 'bookmark', 'trunk')
+    for name in ('login', 'search', 'trunk'):
+        hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': name}, prefer_name=True)
+    page.set_viewport(1480, 900)
+    open_new(page, client)
+    click(page, '.draft-more')
+    page.call('Input.insertText', {'text': 'trunk'})
+    assert page.eval("document.querySelectorAll('.branches-menu .branch-list button').length") == 2
+    click(page, '.branches-menu .branch-list button:last-child')
+    chosen = page.eval('freehandNewSession(true)')['worktree']['target']
+    assert chosen['name'] == 'trunk' and chosen['path'].endswith('/trunk')
+    click(page, '.draft-targets [title=default]')
+    click(page, '.draft-trees [title$="/login"]')
+    click(page, '.draft-branches [title="New bookmark"]')
+    page.eval("dialog.querySelector('[name=name]').select()")
+    page.call('Input.insertText', {'text': 'feature/login'})
+    click(page, 'dialog .ink')
+    assert selected(page) == ['branch:default', 'bookmark:feature/login']
+    assert page.eval("document.querySelector('.draft-branches [data-key=none]').checkVisibility()")
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("document.querySelector('.draft-targets strong')?.textContent === '主线分支'")
+    review_screenshots(page, 'hg-draft')
+    for width, height in [(390, 700), (820, 410)]:
+        page.set_viewport(width, height)
+        assert page.eval('''(() => {
+          const panel = $('checkout-draft'), r = sel => document.querySelector(sel).getBoundingClientRect();
+          return panel.scrollWidth <= panel.clientWidth && r('.draft-trees').top === r('.draft-branches').top &&
+            r('#input').top > 0 && r('.draft-summary').bottom <= innerHeight;
+        })()''')
+    page.set_viewport(1480, 900)
+    c = send(page, client)
+    assert c.cwd.name == 'login' and hgflow.current(c.cwd)['bookmark'] == 'feature/login'
+    assert hgflow.current(repo)['bookmark'] == 'trunk'
+    assert workbench.read_json(c.dir / merge_target.FILE)['hg']['path'] == str(repo)
+    assert len(model.requests) == 1
+
+
+def test_native_share_keeps_its_own_ref_scope(client, repo, tmp_path, chrome_page, model):
+    page = chrome_page
+    native = tmp_path / 'native'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(native))
+    session.set_trust(native, True)
+    client.hub.list_project(native, True)
+    start(page, client, create(client))
+    page.eval(f'openFolder({json.dumps(str(native))})')
+    page.wait_for("!!document.querySelector('.draft-branches [data-key=none]')", timeout=45)
+    assert page.eval('freehandNewSession(true)')['worktree']['target']['path'] == str(native)
+    assert send(page, client).cwd == native
+    assert not hgshares.registry(repo).exists() and len(model.requests) == 1
