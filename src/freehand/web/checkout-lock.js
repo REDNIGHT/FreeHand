@@ -135,7 +135,6 @@
     last = view.session;
   });
   addEventListener("focus", refresh);
-  addEventListener("freehand-checkout-refreshed", refresh);
   channel?.addEventListener("message", e => { if (e.data === view.session) refresh(); });
   const observer = new MutationObserver(render);
   observer.observe(document.documentElement, { attributeFilter: ["lang"] });
