@@ -120,6 +120,14 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
         require(isinstance(data.get('syncBack'), bool), 'Choose whether to sync after merging.')
         session._atomic_write_json(c.dir / FILE, {**read_json(c.dir / FILE), 'syncBack': data['syncBack']})
         return {'syncBack': data['syncBack']}
+    if data.get('action') == 'select' and data.get('target') == '':
+        current = choices(c, cwd, menu=False)
+        require(current['branch'] == data.get('branch') and current.get('bookmark') == data.get('bookmark'),
+                STALE, 409)
+        # Missing preferences fall back to the main folder; an explicit empty selection must survive reloads.
+        empty = {'hg': {}} if current.get('vcs') == 'hg' else {'target': ''}
+        session._atomic_write_json(c.dir / FILE, {**read_json(c.dir / FILE), **empty})
+        return choices(c, cwd, menu=False)
     if root := vcs.hg_root(cwd):
         from freehand import hg_merge_target
         return hg_merge_target.operate(bench, c, root, data)

@@ -6,6 +6,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
   bar.append(anchor);
   let seq = 0, key = '', state;
   const name = () => tr('Main branch', '主分支');
+  const none = () => tr('No mainline', '无主线');
   const status = s => s.merged ? tr('Merged', '已合并') : tr('Not merged', '未合并');
   const labelOf = ref => [ref.branch, ref.bookmark].filter(Boolean).join(' · ');
   function draw(s) {
@@ -13,9 +14,9 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     key = placeKey();
     anchor.hidden = !s?.branch;
     if (anchor.hidden) return;
-    const title = s.target ? `${name()}: ${s.target} · ${status(s)}` : name();
+    const title = s.target ? `${name()}: ${s.target} · ${status(s)}` : none();
     const dest = s.destination;
-    chip(anchor, 'gitmerge', s.target || name(), dest ? `${title}\n${dest.path}` : title, dest?.bookmark);
+    chip(anchor, 'gitmerge', s.target || none(), dest ? `${title}\n${dest.path}` : title, dest?.bookmark);
     anchor.dataset.status = s.target ? (s.merged ? 'merged' : 'pending') : '';
     if (s.merged) anchor.querySelector('.checkout-icon').append(icon('check'));
   }
@@ -79,8 +80,16 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     }) : s.branches.filter(b => b !== s.branch).map(b => ({
       title: b, match: b, label: refLabel(b), selected: b === s.target, run: act('select', b),
     }));
+    entries.unshift({ cls: 'no-mainline', title: none(), match: none(), label: none(),
+      selected: !s.target, run: act('select', '') });
+    const footer = el('div', 'merge-footer');
+    const show = () => picker(anchor, name(), entries, { footer, hg: s.vcs === 'hg' });
+    if (!s.target) {
+      footer.hidden = true;
+      return show();
+    }
     const dest = s.destination;
-    let current = s.branch, main = s.target || name();
+    let current = s.branch, main = s.target;
     if (dest && current === main) {
       current = s.bookmark || current;
       main = dest.bookmark || main;
@@ -93,15 +102,11 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     const incoming = button('merge-from-main');
     direction(incoming, main, current);
     incoming.disabled = !s.incoming;
-    if (s.target && !s.incoming) incoming.title += tr(' (already included)', '（当前分支已包含主线）');
+    if (!s.incoming) incoming.title += tr(' (already included)', '（当前分支已包含主线）');
     incoming.addEventListener('click', () => { closeMenus(); act('merge-from-main', s.target, s.destination)(); });
     const action = button('merge-now');
-    action.disabled = !s.target || s.merged;
+    action.disabled = s.merged;
     action.addEventListener('click', () => { closeMenus(); act('merge', s.target, s.destination)(); });
-    const footer = el('div', 'merge-footer');
-    if (!s.target) footer.append(el('div', 'sub', tr('Choose a main branch', '请选择主分支')));
-    if (s.targets && !s.targets.length) footer.append(el('div', 'sub',
-      tr('Check out the target in another registered Share first.', '请先在主目录或其他已登记的 Share 中检出目标。')));
     if (dest) footer.append(el('div', 'sub raw', dest.path));
     if (s.changes) footer.append(el('div', 'sub', tr('Uncommitted changes', '存在未提交修改')));
     if (!action.disabled || !incoming.disabled) footer.append(el('div', 'sub',
@@ -123,14 +128,14 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         throw err;
       } finally {
         sync.disabled = false;
-        action.disabled = !s.target || s.merged;
+        action.disabled = s.merged;
       }
     }));
     option.append(sync, tr('Sync back after merging into main', '合入主线后自动同步回当前分支'));
     const buttons = el('div', 'merge-actions');
     buttons.append(action, incoming);
     footer.append(option, buttons);
-    picker(anchor, name(), entries, { footer, hg: s.vcs === 'hg' });
+    show();
   }));
   return { render, update };
 };

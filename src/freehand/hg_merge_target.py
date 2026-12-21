@@ -142,7 +142,7 @@ def operate(bench, c, root: Path, data: dict) -> dict:
         incoming = data.get('action') == 'merge-from-main'
         require((incoming or data.get('action') == 'merge') and data.get('confirm') is True, 'Confirm the merge.')
         saved = read_json(c.dir / FILE).get('hg')
-        require((saved == ref if saved else dest == main) and data.get('target') == ref['branch']
+        require((saved == ref if saved is not None else dest == main) and data.get('target') == ref['branch']
                 and here['node'] == data.get('sourceId') and other['node'] == data.get('targetId'), STALE, 409)
         outcome = {'merged': False}
         try:

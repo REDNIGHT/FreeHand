@@ -15,7 +15,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
   const mercurial = window.freehandHgDraft({ tr, button, select, suggestBranch,
     current, get, draw, trustShare });
   const mainLabel = () => tr('Mainline', '主线');
-  const none = () => tr('None', '不指定');
+  const none = () => tr('No mainline', '无主线');
   const treeLabel = hg => hg ? 'Hg Share' : tr('Worktrees', '工作树');
   const branchLabel = hg => hg ? tr('Branches & bookmarks', '分支与书签') : tr('Branches', '分支');
 

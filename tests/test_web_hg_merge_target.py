@@ -63,3 +63,24 @@ def test_hg_main_to_current(client, repo, task, chrome_page):
     page.wait_for("!!document.querySelector('.merge-target:enabled')", 40)
     assert (c.cwd / 'code').read_text() == 'from main' and hgflow.current(repo) == main
     assert hgflow.current(c.cwd)['bookmark'] == 'topic' and not sent
+
+
+def test_hg_no_mainline_rejects_old_merge(client, repo, task, chrome_page):
+    c, sent = task
+    targets.edit(c.cwd, 'commit on topic')
+    before = targets.info(client, c)
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("!!document.querySelector('.merge-target[data-status=pending] .ref-bookmark')", 40)
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.targets-menu .no-mainline')", 35)
+    click(page, '.targets-menu .no-mainline')
+    page.wait_for("document.querySelector('.merge-target').textContent === '无主线'", 35)
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.no-mainline .i')", 35)
+    assert not page.eval("document.querySelector('.merge-target .ref-bookmark, .merge-actions, .merge-sync')")
+    assert page.eval("document.querySelector('.chip.branch .ref-bookmark').textContent") == 'topic'
+    review_screenshots(page, 'hg-no-mainline')
+    assert targets.submit(client, c, before)[0] == 409
+    assert (repo / 'code').read_text() == 'initial\n' and not sent

@@ -74,7 +74,7 @@ window.freehandHgDraft = ({ tr, button, select, suggestBranch, current, get, dra
     if (p.target === undefined) {
       await p.root.reading;
       if (!current(p) || p.tree !== tree) return;
-      if (p.target === undefined) throw new Error(tr('Choose a mainline or None.', '请选择主线或不指定。'));
+      if (p.target === undefined) throw new Error(tr('Choose a mainline or “No mainline”.', '请选择主线或「无主线」。'));
     }
     if (p.target && !p.hgTargets.has(p.target)) {
       const source = p.savedSource;
