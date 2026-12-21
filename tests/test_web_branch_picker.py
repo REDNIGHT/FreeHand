@@ -79,6 +79,7 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
     assert page.eval("!!document.querySelector('.checkout-current .ref-branch svg')")
     heading = "document.querySelector('.branches-menu > :first-child .checkout-current')"
     assert page.eval(heading + '.textContent').startswith('feature/000')
+    assert page.eval(heading + ".querySelectorAll(':scope > svg').length") == 1
     assert in_view(page)
     assert page.eval("(() => { const l = document.querySelector('.branch-list'); "
                      "return l.scrollHeight > l.clientHeight; })()")
@@ -95,6 +96,7 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
     assert page.eval("document.querySelectorAll('.branch-list button').length") == 205
     search(page, "no-such-branch")
     assert page.eval(heading + '.textContent').startswith('feature/000')
+    assert page.eval(heading + ".querySelectorAll(':scope > svg').length") == 1
     assert page.eval("document.querySelector('.branch-list').textContent") == "No branches match"
     key(page, "Enter")
     assert page.eval("Boolean(document.querySelector('.branches-menu')) && !dialog.open")

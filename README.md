@@ -105,8 +105,8 @@ while another tests image conversion in `image-formats`. Each checkout has its o
 <img src="docs/assets/rednight/worktrees-en.png" width="480" alt="Git worktrees and Switch actions">
 
 **Check the conversation branch.** The composer remembers the branch you chose for this conversation.
-A yellow triangle means the actual branch differs. Your draft is kept. Before sending, switch back or choose
-**Use … for this conversation** in the branch menu. Reopening the conversation does not change the choice.
+A yellow triangle means the actual branch differs. Your draft is kept. Choose **Switch back** to check out the
+conversation branch, or **Adopt** to use the checked-out branch without changing files.
 
 **Want a separate conversation to implement the plan?** In a trusted main checkout, use
 [`/worktree-task`](docs/usage.md#hand-off-a-task). The built-in command sends a brief to a child conversation in

@@ -50,19 +50,22 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     if (shown.branch !== (data.assigned_branch ?? shown.branch)) return refresh({ pr: false });
     showMismatch(data.branch);
   }
+  function warningIcon() {
+    const warning = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    warning.setAttribute("viewBox", "0 0 20 20");
+    warning.setAttribute("aria-hidden", "true");
+    warning.classList.add("branch-warning");
+    warning.innerHTML = '<path d="M8.5 2.8a1.7 1.7 0 0 1 3 0l7.6 13.1a1.7 1.7 0 0 1-1.5 2.6H2.4'
+      + 'a1.7 1.7 0 0 1-1.5-2.6Z" fill="#facc15" stroke="#b78006" stroke-width=".8"/>'
+      + '<path d="M10 7v5m0 3v.1" stroke="#382800" stroke-width="2" stroke-linecap="round"/>';
+    return warning;
+  }
   function showMismatch(actualBranch) {
     const { branch, title } = shown;
     const mark = branchChip.querySelector(".checkout-icon");
     if (actualBranch !== branch) {
       const actual = actualBranch || tr("Detached HEAD", "游离 HEAD");
-      const warning = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      warning.setAttribute("viewBox", "0 0 20 20");
-      warning.setAttribute("aria-hidden", "true");
-      warning.classList.add("branch-warning");
-      warning.innerHTML = '<path d="M8.5 2.8a1.7 1.7 0 0 1 3 0l7.6 13.1a1.7 1.7 0 0 1-1.5 2.6H2.4'
-        + 'a1.7 1.7 0 0 1-1.5-2.6Z" fill="#facc15" stroke="#b78006" stroke-width=".8"/>'
-        + '<path d="M10 7v5m0 3v.1" stroke="#382800" stroke-width="2" stroke-linecap="round"/>';
-      mark.replaceChildren(warning);
+      mark.replaceChildren(warningIcon());
       const expected = branch || tr("Detached HEAD", "游离 HEAD");
       branchChip.title = tr(`Branch mismatch. Conversation: ${expected}\nCurrent: ${actual}`,
         `分支不一致。对话指定：${expected}\n实际分支：${actual}`);
@@ -149,6 +152,10 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     search.type = "search";
     search.placeholder = trees ? tr("Search worktrees", "搜索工作树")
       : hg ? tr("Search branches or bookmarks", "搜索分支或书签") : tr("Search branches", "搜索分支");
+    if (current.querySelector?.(".branch-comparison")) {
+      search.placeholder = hg ? tr("Search other branches and bookmarks", "搜索其他分支或书签")
+        : tr("Search other branches", "搜索其他分支");
+    }
     search.setAttribute("aria-label", search.placeholder);
     search.setAttribute("aria-controls", `${kind}-list`);
     search.autocomplete = "off";
@@ -205,27 +212,52 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     watchMenu(pop, anchor);
   }
 
+  function branchComparison(s, select) {
+    const key = placeKey();
+    const box = el("div", "branch-comparison");
+    const heading = el("strong");
+    heading.append(warningIcon(), tr("Branch mismatch", "分支不一致"));
+    box.append(heading);
+    const row = (label, name, action, text, hint, run) => {
+      const line = el("div", "branch-pair");
+      line.append(el("span", "", label), refLabel(name || tr("Detached HEAD", "游离 HEAD")));
+      if (name) {
+        const b = button(action, hint, text);
+        b.setAttribute("aria-label", `${text}: ${name}`);
+        b.addEventListener("click", () => {
+          closeMenus();
+          if (key === placeKey()) run();
+        });
+        line.append(b);
+      }
+      box.append(line);
+    };
+    row(tr("Conversation", "对话分支"), s.assigned_branch, "switch-back", tr("Switch back", "切回"),
+      tr("Switch the working directory to this branch", "将工作目录切回对话指定的分支"),
+      () => select(s.assigned_branch));
+    row(tr("Checked out", "实际分支"), s.branch, "adopt-branch", tr("Adopt", "采用"),
+      tr("Change only this conversation’s branch, not the files", "仅更新对话指定分支，不改动文件"),
+      guard(async () => {
+        await post("git", { action: "use-current-branch", expected_cwd: s.cwd,
+          assigned_branch: s.assigned_branch, branch: s.branch });
+        if (key === placeKey()) await refresh({ pr: false });
+      }));
+    return box;
+  }
+
   function branchMenu(s, branches, select, { before, bookmarks = [] } = {}) {
     const hg = s.vcs === "hg";
-    const { label: branch, bookmark: active } = selectedRef(s);
-    const changes = !hg && view.session && s.changes ? ` · ${s.changes} ${tr("changed", "个改动")}` : "";
     const heading = document.createDocumentFragment();
-    const mismatch = s.assigned_branch != null && s.assigned_branch !== s.branch;
-    if (mismatch) {
-      heading.append(el("span", "", tr("Current:", "实际分支：")));
-      if (s.branch) {
-        const key = placeKey();
-        const use = tr(`Use ${s.branch} for this conversation`, `本对话改用 ${s.branch}`);
-        before = [[use, guard(async () => {
-          if (key !== placeKey()) return;
-          await post("git", { action: "use-current-branch", expected_cwd: s.cwd,
-            assigned_branch: s.assigned_branch, branch: s.branch });
-          if (key === placeKey()) await refresh({ pr: false });
-        })], ...(before || [])];
-      }
+    if (s.assigned_branch != null && s.assigned_branch !== s.branch) {
+      heading.append(branchComparison(s, select));
+      branches = branches.filter(name => name !== s.assigned_branch && name !== s.branch);
+    } else {
+      const { label: branch, bookmark: active } = selectedRef(s);
+      const changes = !hg && view.session && s.changes ? ` · ${s.changes} ${tr("changed", "个改动")}` : "";
+      heading.append(refLabel(branch + changes));
+      if (active) heading.append(refLabel(active, true));
+      heading.append(icon("check"));
     }
-    heading.append(refLabel(branch + changes));
-    if (active) heading.append(refLabel(active, true));
     const choice = (name, bookmark) => {
       const label = refLabel(name, bookmark);
       return { title: name, match: name, label, description: label.title,
