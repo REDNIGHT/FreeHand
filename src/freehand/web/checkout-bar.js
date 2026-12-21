@@ -38,7 +38,51 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
       : branch || (hg ? tr("Hg Share", "Hg 共享目录") : tr("Detached HEAD", "游离 HEAD"));
     return { label, bookmark: hg && !s.error && !pending && ref?.bookmark };
   }
+  let shown, checkId = 0, checkTimer;
+  async function checkBranch() {
+    if (!shown || shown.key !== placeKey() || document.hidden) return;
+    const id = ++checkId;
+    const { key, branch, title } = shown;
+    const cwd = view.state?.cwd;
+    let data;
+    try {
+      data = await get("checkout-picker", { picker: "current", ...(view.session ? { cwd } : {}) });
+    } catch { return; } // An unavailable repository is not evidence of a different branch.
+    if (id !== checkId || key !== placeKey() || (view.session && data.cwd !== cwd)) return;
+    const mismatch = data.branch !== branch;
+    const mark = branchChip.querySelector(".checkout-icon");
+    if (mismatch) {
+      const actual = data.branch || tr("Detached HEAD", "游离 HEAD");
+      const warning = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      warning.setAttribute("viewBox", "0 0 20 20");
+      warning.setAttribute("aria-hidden", "true");
+      warning.classList.add("branch-warning");
+      warning.innerHTML = '<path d="M8.5 2.8a1.7 1.7 0 0 1 3 0l7.6 13.1a1.7 1.7 0 0 1-1.5 2.6H2.4'
+        + 'a1.7 1.7 0 0 1-1.5-2.6Z" fill="#facc15" stroke="#b78006" stroke-width=".8"/>'
+        + '<path d="M10 7v5m0 3v.1" stroke="#382800" stroke-width="2" stroke-linecap="round"/>';
+      mark.replaceChildren(warning);
+      branchChip.dataset.title = tr(`Branch mismatch. Current: ${actual}\nDisplayed: ${title}`,
+        `分支不一致。实际：${actual}\n底栏显示：${title}`);
+    } else {
+      if (!mark.querySelector(".branch-warning")) return;
+      mark.replaceChildren(icon("gitbranch"));
+      branchChip.dataset.title = title;
+    }
+    window.freehandCheckoutLock.render();
+  }
+  function scheduleCheck() {
+    clearTimeout(checkTimer);
+    if (shown) checkTimer = setTimeout(checkBranch, 150);
+  }
+  addEventListener("focus", scheduleCheck);
+  $("input").addEventListener("focus", scheduleCheck);
+  branchChip.addEventListener("pointerenter", scheduleCheck);
+  branchChip.addEventListener("focus", scheduleCheck);
+  branchChip.addEventListener("click", () => clearTimeout(checkTimer));
   function drawBranch(s = summary()) {
+    clearTimeout(checkTimer);
+    ++checkId;
+    shown = null;
     const next = view.session ? null : view.nextWorktree;
     treeChip.hidden = branchChip.hidden = !s?.repo || (!view.session && !view.cwd);
     if (!branchChip.hidden) {
@@ -48,6 +92,9 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
       const { label, bookmark } = selectedRef(s);
       chip(treeChip, "folder", name, pending ? name : path);
       chip(branchChip, "gitbranch", label, s.error || `${tr("Branch", "分支")}: ${label}`, bookmark);
+      if (!next && !s.error && typeof s.branch === "string") {
+        shown = { key: placeKey(), branch: s.branch, title: branchChip.dataset.title };
+      }
     }
     mergeTarget.render(s);
     window.freehandCheckoutLock?.render();

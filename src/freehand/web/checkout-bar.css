@@ -15,7 +15,7 @@
 #checkout-bar .chip:hover, #checkout-bar .chip[aria-expanded=true] { color: var(--ink); background: var(--hover); }
 #checkout-bar .checkout-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #checkout-bar .checkout-icon { position: relative; display: flex; flex: none; }
-#checkout-bar .checkout-icon .i { width: 16px; height: 16px; }
+#checkout-bar .checkout-icon :is(.i, .branch-warning) { width: 16px; height: 16px; }
 #checkout-bar .chip > .i { width: 12px; height: 12px; flex: none; }
 @container (max-width: 360px) {
   #checkout-bar .chip { min-width: 41px; gap: 2px; padding-inline: 2px; }
