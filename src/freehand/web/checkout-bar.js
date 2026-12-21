@@ -1,6 +1,6 @@
 // Panels owns the checkout data, trust checks and mutations. The bar only renders and routes user choices.
 window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
-  switchWorktree, chooseWorktree, shareOptions, trustShare }) => {
+  switchWorktree, chooseWorktree, shareOptions, trustShare, get, post, refresh }) => {
   const checkoutBar = el("div");
   checkoutBar.id = "checkout-bar";
   const treeChip = button("chip worktree", ""), branchChip = button("chip branch", "");
@@ -49,6 +49,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
       chip(treeChip, "folder", name, pending ? name : path);
       chip(branchChip, "gitbranch", label, s.error || `${tr("Branch", "分支")}: ${label}`, bookmark);
     }
+    mergeTarget.render(s);
     window.freehandCheckoutLock?.render();
   }
   function treePath(path) {
@@ -57,14 +58,15 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     text.dir = "ltr";
     return text;
   }
-  function picker(anchor, current, choices, { before = [], after = [], hg = false } = {}) {
+  function picker(anchor, current, choices, { before = [], after = [], hg = false, footer } = {}) {
     const trees = anchor === treeChip, kind = trees ? "worktree" : "branch";
     view.menuFrom = anchor;
     anchor.setAttribute("aria-expanded", "true");
     const pop = el("div", `pop checkout-menu ${trees ? "worktrees" : "branches"}-menu`);
     pop.setAttribute("role", "dialog");
+    if (footer) pop.classList.add("targets-menu");
     const refs = hg ? tr("Branches and bookmarks", "分支和书签") : tr("Branches", "分支");
-    pop.setAttribute("aria-label", trees ? tr("Choose a worktree", "选择工作树") : refs);
+    pop.setAttribute("aria-label", footer ? current : trees ? tr("Choose a worktree", "选择工作树") : refs);
     const actions = (rows, cls) => {
       const box = el("div", cls);
       for (const row of rows) {
@@ -95,6 +97,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
         if (!item.match.toLowerCase().includes(q)) continue;
         const b = button(item.cls || "", "", item.label);
         b.title = item.title;
+        if (item.selected) b.append(icon("check"));
         if (item.description) b.setAttribute("aria-label", item.description);
         b.tabIndex = -1;
         b.setAttribute("role", "menuitem");
@@ -129,6 +132,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     heading.append(current);
     top.prepend(heading);
     pop.append(top, search, list);
+    if (footer) pop.append(footer);
     if (after.length) pop.append(actions(after, `${kind}-after`));
     draw();
     document.body.append(pop);
@@ -210,5 +214,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     picker(treeChip, current, entries, { after });
   }));
   new MutationObserver(() => drawBranch()).observe(document.documentElement, { attributeFilter: ["lang"] });
-  return { branchChip, drawBranch, branchMenu };
+  const mergeTarget = window.freehandMergeTarget({ tr, button, bar: checkoutBar, chip, picker, refLabel,
+    placeKey, forMenu, get, post, refresh });
+  return { branchChip, drawBranch, branchMenu, mergeTarget };
 };

@@ -1,5 +1,5 @@
 // Project tools stay together so the conversation has room even when a side panel is open.
-// These are the person's actions: none runs a model or adds a tool to its context.
+// Only the explicit merge action can hand a failure to the conversation.
 (() => {
   const T = window.FreehandTerminal;
   const zh = () => document.documentElement.lang === "zh-CN";
@@ -177,6 +177,7 @@
         drawAll();
       }
     }
+    if (!overview) mergeTarget.update(result);
     if (showing()) {
       if (result.repo && !result.error) panel.update(result);
       else panel.failed(result.error || tr("Not a repository.", "不是版本库。"));
@@ -351,9 +352,9 @@
   }
 
   // ---- checkout controls -----------------------------------------------------------------------------------------
-  const { branchChip, drawBranch, branchMenu } = window.freehandCheckoutBar({
+  const { branchChip, drawBranch, branchMenu, mergeTarget } = window.freehandCheckoutBar({
     tr, button, summary: () => summaryFor === placeKey() ? summary : null, placeKey, forMenu,
-    switchWorktree, chooseWorktree, shareOptions, trustShare,
+    switchWorktree, chooseWorktree, shareOptions, trustShare, get, post, refresh,
   });
   const suggestBranch = () => {
     const words = (input.value || "").toLowerCase().match(/[a-z0-9]+/g) || [];
