@@ -87,7 +87,8 @@
 | F030 | `checkout_draft.py`、`hg_draft.py`、`web/checkout-draft.*`、`web/hg-draft.js` | F019、F028，浏览器按项目记住主线 |
 | F031 | `project_init.py`、`web/project-init.*`、F030 | 项目 `.git` 或 `.hg`；复核信任、目录身份和已有仓库，保留草稿 |
 
-F007 最近 16 轮各有一个圆点，此前每 16 轮一根竖条（末组可不满），最多 3 根；排队消息不计入轮数。
+F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。
+最近 16 轮各有一个圆点，此前每 16 轮一根竖条（末组可不满），最多 3 根；排队消息不计入轮数。
 
 超过 64 轮后，竖条上方只显示历史图标，悬停、聚焦或点击可查看总轮数、最近及更早轮数和范围；不请求历史。
 历史图标为 10px，与首根竖条的留白同圆点间距，点击区域保留 30×24px，样式见 `web/timeline-history.css`。
@@ -216,7 +217,8 @@ F031 仅当已选项目及其上级未受版本管理且有可用工具时，输
 
 | 编号 | 相关测试文件 |
 |---|---|
-| F001、F014 | `test_extension_boundaries.py`、`test_runtime.py`、`test_providers.py`、`test_compaction.py`、`test_rewind_preview.py` |
+| F001、F012、F014 扩展边界 | `test_extension_boundaries.py` |
+| F001、F014 | `test_runtime.py`、`test_providers.py`、`test_compaction.py`、`test_rewind_preview.py` |
 | F002 跨页折叠 | `test_web_paged_turns.py` |
 | F002–F005 | `test_history_pages.py`、`test_session_history.py`、`test_server.py`、`test_acp.py` |
 | F006 | `test_web_svg.py`、`test_web_images.py`、`test_web_streamed_images.py` |
