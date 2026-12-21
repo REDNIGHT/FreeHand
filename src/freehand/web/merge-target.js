@@ -86,16 +86,16 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       main = dest.bookmark || main;
       if (current === main) [current, main] = [baseName(s.root), baseName(dest.path)];
     }
-    function direction(cls, from, to) {
-      const b = button(cls, '', el('span', '', from), ' → ', el('span', '', to));
-      b.title = `${from} → ${to}`;
-      return b;
+    function direction(b, from, to, syncBack = false) {
+      b.replaceChildren(el('span', '', from), syncBack ? ' ↔ ' : ' → ', el('span', '', to));
+      b.title = b.textContent;
     }
-    const incoming = direction('merge-from-main', main, current);
+    const incoming = button('merge-from-main');
+    direction(incoming, main, current);
     incoming.disabled = !s.incoming;
     if (s.target && !s.incoming) incoming.title += tr(' (already included)', '（当前分支已包含主线）');
     incoming.addEventListener('click', () => { closeMenus(); act('merge-from-main', s.target, s.destination)(); });
-    const action = direction('merge-now', current, main);
+    const action = button('merge-now');
     action.disabled = !s.target || s.merged;
     action.addEventListener('click', () => { closeMenus(); act('merge', s.target, s.destination)(); });
     const footer = el('div', 'merge-footer');
@@ -115,13 +115,16 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     const sync = el('input');
     sync.type = 'checkbox';
     sync.checked = s.syncBack !== false;
+    direction(action, current, main, sync.checked);
     sync.addEventListener('change', guard(async () => {
       if (here !== placeKey()) return;
+      direction(action, current, main, sync.checked);
       sync.disabled = action.disabled = true;
       try {
         await post('merge-target', { action: 'sync-preference', expected_cwd: s.cwd, syncBack: sync.checked });
       } catch (err) {
         sync.checked = !sync.checked;
+        direction(action, current, main, sync.checked);
         throw err;
       } finally {
         sync.disabled = false;

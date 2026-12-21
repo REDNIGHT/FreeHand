@@ -29,7 +29,7 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     page.wait_for("!!document.querySelector('.targets-menu .merge-now:enabled')")
     assert page.eval("document.querySelector('.merge-sync input').checked")
     assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(b => b.textContent)") == [
-        'feature/login → main', 'main → feature/login']
+        'feature/login ↔ main', 'main → feature/login']
     review_screenshots(page, 'merge-target')
     page.call('Input.insertText', {'text': 'RELE'})
     assert page.eval("document.querySelector('.targets-menu .branch-list').textContent") == 'release'
@@ -38,8 +38,11 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     assert page.eval("document.querySelector('.chip.branch').textContent") == 'feature/login'
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-now:enabled')")
+    assert page.eval("document.querySelector('.merge-now').title") == 'feature/login ↔ release'
+    review_screenshots(page, 'merge-checked')
     click(page, '.merge-sync')
     page.wait_for("!!document.querySelector('.merge-sync input:enabled:not(:checked)')")
+    assert page.eval("document.querySelector('.merge-now').title") == 'feature/login → release'
     review_screenshots(page, 'merge-unchecked')
     assert page.eval("document.querySelector('.merge-actions button:first-child.merge-now').textContent") == (
         'feature/login → release')
@@ -51,6 +54,11 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     page.wait_for("!!document.querySelector('.merge-now:disabled')")
     assert not page.eval("document.querySelector('.merge-sync input').checked")
     assert wb.git(c.cwd, 'rev-parse', 'HEAD') != wb.git(c.cwd, 'rev-parse', 'release')
+    assert page.eval("document.querySelector('.merge-now').textContent") == 'feature/login → release'
+    click(page, '.merge-sync')
+    page.wait_for("!!document.querySelector('.merge-sync input:enabled:checked')")
+    assert page.eval("document.querySelector('.merge-now').textContent") == 'feature/login ↔ release'
+    assert page.eval("document.querySelector('.merge-from-main').textContent") == 'release → feature/login'
     review_screenshots(page, 'merge-success')
     click(page, '.targets-menu button[title=main]')
     page.wait_for("document.querySelector('.merge-target').textContent === 'main'")
