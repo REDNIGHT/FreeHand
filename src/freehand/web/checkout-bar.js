@@ -25,7 +25,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
       b.append(active);
     }
     b.append(icon("down"));
-    b.dataset.title = b.title = title;
+    b.title = title;
     b.setAttribute("aria-label", title);
   }
   function selectedRef(s) {
@@ -61,14 +61,14 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
         + 'a1.7 1.7 0 0 1-1.5-2.6Z" fill="#facc15" stroke="#b78006" stroke-width=".8"/>'
         + '<path d="M10 7v5m0 3v.1" stroke="#382800" stroke-width="2" stroke-linecap="round"/>';
       mark.replaceChildren(warning);
-      branchChip.dataset.title = tr(`Branch mismatch. Current: ${actual}\nDisplayed: ${title}`,
+      branchChip.title = tr(`Branch mismatch. Current: ${actual}\nDisplayed: ${title}`,
         `分支不一致。实际：${actual}\n底栏显示：${title}`);
     } else {
       if (!mark.querySelector(".branch-warning")) return;
       mark.replaceChildren(icon("gitbranch"));
-      branchChip.dataset.title = title;
+      branchChip.title = title;
     }
-    window.freehandCheckoutLock.render();
+    branchChip.setAttribute("aria-label", branchChip.title);
   }
   function scheduleCheck() {
     clearTimeout(checkTimer);
@@ -93,11 +93,10 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
       chip(treeChip, "folder", name, pending ? name : path);
       chip(branchChip, "gitbranch", label, s.error || `${tr("Branch", "分支")}: ${label}`, bookmark);
       if (!next && !s.error && typeof s.branch === "string") {
-        shown = { key: placeKey(), branch: s.branch, title: branchChip.dataset.title };
+        shown = { key: placeKey(), branch: s.branch, title: branchChip.title };
       }
     }
     mergeTarget.render(s);
-    window.freehandCheckoutLock?.render();
   }
   function treePath(path) {
     const text = el("bdi", "tree-path", path);

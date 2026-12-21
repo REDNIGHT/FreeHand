@@ -222,3 +222,11 @@ dialog.settings .card.conn-sub .model-checklist-row .model-checklist-mark { colo
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .checkout-time { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.checkout-users { display: flex; gap: 4px; margin-top: 4px; }
+.checkout-users .checkout-label { flex: none; white-space: nowrap; color: var(--muted); font-size: 11px;
+  padding-top: 3px; }
+.checkout-tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; max-height: 100px; overflow-y: auto; }
+.checkout-users a { max-width: 100%; min-width: 0; color: var(--muted); font-size: 11px; padding: 2px 6px;
+  border: 1px solid var(--hair); border-radius: 6px; text-decoration: none; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.checkout-users a:hover, .checkout-users a:focus-visible { border-color: currentColor; background: var(--hover); }

@@ -31,9 +31,9 @@
 | F017 | 删除遇忙即退；可选清理独立工作树，列出占用对话 | `feature/tree-delete-worktree`、`fix/session-removal-locks` | 应用层 | 无等价实现 |
 | F018 | Markdown 内置命令、任务规划与工作树交接 | `feature/builtin-commands`、`plan-cmd` | 应用层 | 部分：内置提示词和个人命令 |
 | F019 | Git/Hg 工作树最近活动、分支和书签提交时间、可见分页按需刷新 | `refactor/checkout-management`、`branch-speed` | 应用层 | 部分：回合后摘要与文件变更去重刷新 |
-| F020 | Git/Hg 本对话 AI 分支锁、占用标签与跳转、新对话默认开关 | `checkout-lock`、`checkout-bar` | 适配 | 无等价实现 |
+| F020 | 已移除：AI 分支锁及默认开关 | `checkout-lock` | — | — |
 | F021 | 发送按钮提示显示发送、排队、换行和引导快捷键 | `local-dev` | 应用层 | 部分：输入框下方常驻提示 |
-| F022 | 底栏独立搜索工作树、分支与书签，分支右侧为本对话分支锁 | `checkout-bar`、`compact-composer`、`fix/checkout-picker` | 应用层 | 部分：合并分支按钮 |
+| F022 | 底栏独立搜索工作树、分支与书签 | `checkout-bar`、`compact-composer`、`fix/checkout-picker` | 应用层 | 部分：合并分支按钮 |
 | F023 | 对话与输入区共用可调最大宽度，默认 1080 px | `feature/history-autoload` | 应用层 | 无等价设置 |
 | F024 | 紧凑输入区：框外附件与发送，模型及推理强度移到下方 | `compact-composer` | 应用层 | 部分：框内按钮栏、按连接浏览模型 |
 | F025 | 已发送的用户正文卡片（左右亮边）、时间轴落点高亮 | `feature/user-message-emphasis` | 应用层 | 部分：消息底色、跳转前淡入 |
@@ -72,9 +72,9 @@
 | F018 | `commands/`、`usercommands.py`、`cli.py` | 家目录 `worktree-tasks/`；命令展开与覆盖、登记、同项目父子关系与投递去重 |
 | F019 分支 | `gitflow.py`、`hgflow.py`、`workbench.py`、`web/panels.js`、`web/workbench.js` | 本地只读，独立于公共摘要、底栏菜单和工作树扫描 |
 | F019 | `checkout_activity.py`、`web/checkout-activity.js`、`workbench.py`、`web/panels.js`、`web/workbench.js` | 只读，不落盘 |
-| F020 | `checkout_lock.py`、`extensions/context.py`、`web/checkout-lock.*` | 会话 `checkout-lock.json`；分支锁开关与版本 |
+| F020 | 已移除 | 不再读写旧锁记录或附加模型提示，原有占用标签归 F019 |
 | F021 | `web/app.js`、`web/app.css` | 无新增数据；快捷键随发送状态变化，保留停止和其他窗口运行提示 |
-| F022 | `web/checkout-bar.*`、`web/panels.js` | 复用 F011、F020；检查切换、失败、只读列表、键盘和窄屏 |
+| F022 | `web/checkout-bar.*`、`web/panels.js` | 复用 F011、F019；检查切换、失败、只读列表、键盘和窄屏 |
 | F023 | `web/app.*`、`web/workbench.js` | `freehand.appearance`；检查预设、自适应、自定义、窄屏及阅读位置 |
 | F024 | `web/index.html`、`web/composer.css`、`web/app.*` | 无新增数据；检查自动增高、附件、发送与无仓库模型菜单及连接切换 |
 | F025 | `web/user-message.css`、`web/timeline.js`、`web/app.js` | 仅页面状态；明暗主题、附件操作、抵达后高亮及中断清理 |
@@ -99,7 +99,7 @@ F008 仅跟随最新时自动到底。时间轴定位或上滚后，流式输出
 程序补偿同步更新滚动基线，不触发翻页。检查新内容提示、回到底部或点击“返回最新”恢复跟随，以及旧请求隔离。
 
 F011 现有对话只能由用户在界面手动切换工作树。原生 Git/Hg 命令、`cd`、刷新都不改变绑定；重开只复核已保存的目录。
-不提供模型专用切换命令或回合内换目录机制。保留旧快照的目录隔离、独立任务交接（F018）和可选分支锁提示（F020）。
+不提供模型专用切换命令或回合内换目录机制。保留旧快照的目录隔离和独立任务交接（F018）。
 
 F011 Git 面板删除工作树时，根目录或子目录仍有对话绑定（含归档）或运行中的内置终端均拒绝删除。
 合并回主工作树前复用目录忙碌检查，覆盖目标及其子目录；空闲对话不妨碍合并。不限制原生 Bash 命令。
@@ -144,17 +144,11 @@ F019 右侧分页支持连续移除 Git 工作树和 Hg Share（`fix/repeat-remo
 F019 在进入或重开对话、打开选择器或版本分页、手动刷新、界面操作完成及回合结束时核对实际目录。
 不按 Bash 命令逐条刷新，也不为检出列表轮询或推送跨对话通知。外部修改在下次上述操作时显示。
 已绑定对话的普通摘要不附带工作树候选列表。切换时由可见版本分页一并更新底栏，不再为同一目录重复读取摘要。
-窗口获焦重读 F020 分支锁状态并轻量核对 F022 当前分支，不刷新版本面板，也不改变信任或分支锁状态。
+窗口获焦时只轻量核对 F022 当前分支，不刷新版本面板。右栏保留占用会话标签和跳转。
 
-F020、F022 在输入框下方分别选择工作树和分支。分支右侧的锁单击锁定、再点解锁，与分支选择器分开操作。
-底栏三个菜单间距 12px（窄屏 6px），竖线居中。锁图标靠近当前分支，两者之间不加竖线。
-锁定时每轮仅提示 AI 不得切换当前 Git 分支或 Hg 命名分支，即使用户在聊天中要求也不行。不锁工作树或 Hg 书签。
-用户仍可手动切换，下次发送按当时分支提示。提示不是命令拦截，不能保证模型遵守，不限制其他会话。
-设置 → 外观可开启新对话分支锁。未设置时普通对话默认关闭，独立任务默认开启，普通子对话不继承。
-点击立即更新图标，读写不查询仓库。右栏占用标签可跳转；保留原有忙碌、信任和删除安全检查。
-
+F022 在输入框下方分别选择工作树和分支。底栏三个菜单间距 12px（窄屏 6px），竖线居中。
 F022 窗口、输入框或分支按钮获焦及悬停分支时，只读核对 Git 当前分支或 Hg 命名分支。与底栏不一致时，
-分支图标变为黄色三角叹号，悬停查看实际和显示分支。切回后一致或刷新后恢复，不更改检出、分支锁或草稿。
+分支图标变为黄色三角叹号，悬停查看实际和显示分支。切回后一致或刷新后恢复，不更改检出或草稿。
 不比较主分支合并目标、Hg 书签和待创建工作树，不轮询。
 
 F022 底部菜单通过 `checkout_picker.py`（`perf/checkout-picker`）单独读取，不等待右侧分页、文件状态、
@@ -167,7 +161,7 @@ Git 和 Hg 分支候选项只显示图标与名称。Hg 以书签图标区分活
 
 F024 输入框默认一行，换行、折行和改变可用宽度时重新计算高度，超过窗口高度的 40% 后在框内滚动。
 输入框可见边框与 F023 对话内容等宽，附件和发送按钮位于两侧留白中。
-下方锁按钮、模型按钮分别与输入框左右边框对齐。模型与 F022 各自控制显隐，不依赖仓库状态。
+下方工作树按钮、模型按钮分别与输入框左右边框对齐。模型与 F022 各自控制显隐，不依赖仓库状态。
 模型名和连接来源使用工具栏剩余空间，仅在空间不足时省略，优先保留模型名、推理强度和菜单箭头。
 窄屏工具栏保持单行，优先压缩右侧模型信息，再省略过长的工作树和分支名称，极窄时只显示两者的图标。
 
@@ -177,7 +171,7 @@ F027 和 F018 共用 Markdown 发现与覆盖规则。仅内置 `/trim` 由网�
 AI 可拒绝或提出轮数与两个清理开关，待确认方案只在内存中有效。分析、取消、确认均不添加模型消息。
 收到「确认裁剪」后重新核对文件和引用，变化即作废。`history_trim` 记录保留的前置图片数，完整和分页重放必须一致。
 
-F028 在已有 Git / Hg 对话底栏的分支锁右侧显示第三个菜单，默认目标为主工作树分支，排除来源分支。
+F028 在已有 Git / Hg 对话底栏的分支选择器右侧显示第三个菜单，默认目标为主工作树分支，排除来源分支。
 Git 按对话选择其他本地分支，不切换检出。合并状态只看目标是否包含来源提交，在刷新和打开菜单时复核。
 仅「立即合并」可发起合并。复核来源、目标和提交，变化时拒绝旧请求。Git 目标未检出时借用临时工作树，
 不强制清理。合并失败向发起对话发送一次普通消息，忙时排队；不自动重试、不推送，不直接转发钩子输出。
@@ -216,14 +210,14 @@ Git 只快进，Hg 同命名分支可快进，跨命名分支追加回合并提�
 | F018 | `test_usercommands.py`、`test_tui_fixes.py`、`test_web_server_extras.py`、`test_web_e2e_more.py` |
 | F018 终端 | `test_inputs.py`、`test_interactive.py`、`test_status_line_command.py` |
 | F018 交接 | `test_worktree_task.py`、`test_packaging.py` |
-| F019 分支 | `test_branch_view.py`、`test_web_checkout_refresh.py`、`test_checkout_picker.py`、F009、F020 |
+| F019 分支 | `test_branch_view.py`、`test_web_checkout_refresh.py`、`test_checkout_picker.py`、F009、F022 |
 | F019 移除 | `test_web_worktree_removal.py`、`test_web_vcs_review.py`、`test_web_mercurial.py` |
 | F019 | `test_checkout_views.py`、`test_web_checkout_refresh.py`、`test_web_vcs_review.py`、`test_web_ui.py`、F011、F022 |
-| F020 | `test_checkout_lock.py`、`test_web_checkout_lock.py`、F009–F011 与 F017 回归 |
+| F020 | 已移除；旧数据兼容见 `test_workspace_context.py` |
 | F021 | `test_web_composer.py`、`test_web_e2e_more.py` |
 | F022 菜单读取 | `test_checkout_picker.py`、`test_web_checkout_refresh.py` |
 | F022 分支核对 | `test_web_branch_warning.py`、`test_checkout_picker.py` |
-| F022 | `test_web_branch_picker.py`、`test_web_mercurial.py`、`test_web_checkout_lock.py`、`test_web_model_worktree.py` |
+| F022 | `test_web_branch_picker.py`、`test_web_mercurial.py`、`test_web_checkout_menus.py`、`test_web_model_worktree.py` |
 | F023 | `test_web_conversation_width.py`、`test_web_reading_position.py`、`test_web_layout.py` |
 | F024 | `test_web_compact_composer.py`、`test_web_attachments.py`、`test_web_suggestions.py`、F021 和 F022 回归 |
 | F024 模型菜单 | `test_web_model_picker.py`、`test_web_model_picker_groups.py`、`test_web_ui.py` |

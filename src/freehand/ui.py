@@ -44,7 +44,7 @@ from freehand import (__version__, attachments, brand, cli, connections, convers
                       meter, session, style, tui, usercommands)
 from freehand.commands import trim
 from freehand.extensions import rewind
-from freehand.extensions.context import checkout_note, interactive_context
+from freehand.extensions.context import interactive_context
 from freehand.runtime import auth, providers
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
@@ -2066,9 +2066,7 @@ class Interactive:
                 self.agent.save_meta()
 
         try:
-            with checkout_note(self.agent, Path(self.agent.cfg.get("workdir") or self.cwd)):
-                status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False,
-                                                    on_cancel=stopped)
+            status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
             self.agent.tools_gate = None
             self._said = ""
@@ -3410,8 +3408,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
                 return 2, ""
             message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
             # leaves the session idle, for the next message
-            with checkout_note(agent, workdir):
-                status, summary = agent.submit(message, on_cancel=stopped, interactive=False)
+            status, summary = agent.submit(message, on_cancel=stopped, interactive=False)
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
     except KeyboardInterrupt:
         if not tidied:

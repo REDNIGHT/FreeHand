@@ -23,7 +23,7 @@ Freehand, not a Microsoft release.
 | --- | --- |
 | [01 Conversations](#01-conversations) | Nest related tasks, reorder projects and reference another conversation |
 | [02 History and timeline](#02-history-and-timeline) | Browse the last 64 turns and preview optional cleanup |
-| [03 Worktrees](#03-worktrees) | Switch or lock a checkout and hand off a task |
+| [03 Worktrees](#03-worktrees) | Switch checkouts and hand off a task |
 | [04 Git and Mercurial](#04-git-and-mercurial) | Switch branches or Hg bookmarks and review changes and history |
 | [05 Scheduled tasks](#05-scheduled-tasks) | Resume later, watch for a file event or authorize the next wake-up |
 | [06 SVG previews](#06-svg-previews) | Zoom into local diagrams, inspect source and download the original |
@@ -104,9 +104,8 @@ while another tests image conversion in `image-formats`. Each checkout has its o
 
 <img src="docs/assets/rednight/worktrees-en.png" width="480" alt="Git worktrees and Switch actions">
 
-**Avoid accidental switches.** Search worktrees and branches separately below the composer. Leave the checkout
-unlocked, lock the worktree while allowing branch changes, or lock both. The lock only affects this conversation’s
-UI. It does not reserve the directory or intercept Bash commands.
+**Check the current branch.** Search worktrees and branches separately below the composer. A yellow warning
+triangle means the displayed branch differs from the current branch. Hover over it to see both names.
 
 **Want a separate conversation to implement the plan?** In a trusted main checkout, use
 [`/worktree-task`](docs/usage.md#hand-off-a-task). The built-in command sends a brief to a child conversation in

@@ -26,7 +26,7 @@ def test_external_branch_warning_and_return(request, chrome_page, kind):
         git_repo(root)
     original = 'main' if kind == 'git' else 'default'
     start(page, server, create(server))
-    page.wait_for(f"{CHIP}.textContent === '{original}' && !$('checkout-lock').hidden", 35)
+    page.wait_for(f"{CHIP}.textContent === '{original}'", 35)
     page.eval("freehandLanguage('zh'); input.value = '保留草稿'")
     assert not page.eval(WARNING)
     before = page.eval("$('checkout-bar').offsetWidth")
@@ -56,7 +56,7 @@ def test_detached_warning_is_cleared_by_menu_and_stale_response_ignored(client, 
     page, root = chrome_page, client.hub.cwd
     git_repo(root)
     start(page, client, create(client))
-    page.wait_for(f"{CHIP}.textContent === 'main' && !$('checkout-lock').hidden")
+    page.wait_for(f"{CHIP}.textContent === 'main'")
     git(root, 'switch', '--detach')
     page.eval("dispatchEvent(new Event('focus'))")
     page.wait_for(WARNING)

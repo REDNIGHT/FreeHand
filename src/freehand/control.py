@@ -25,7 +25,7 @@ from freehand.commands import trim
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
 from freehand.extensions import reopen_checkout, rewind
-from freehand.extensions.context import checkout_note, interactive_context
+from freehand.extensions.context import interactive_context
 from freehand.runtime import imagefiles
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
@@ -723,9 +723,7 @@ class Controller:
                 self.agent.save_meta()
 
         try:
-            with checkout_note(self.agent, Path(self.agent.cfg.get("workdir") or self.cwd)):
-                status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False,
-                                                    on_cancel=stopped)
+            status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
             self._said = ""
             pending = self.agent.take_pending()

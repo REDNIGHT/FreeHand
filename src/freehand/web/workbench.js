@@ -907,7 +907,7 @@
         const item = card(title, path, ...controls, ...shortcuts);
         item.classList.add("hg-worktree");
         activity.treeTime(item, date);
-        window.freehandCheckoutLock?.decorate(item, path, data.occupancy);
+        activity.conversations(item, path, data.occupancy);
         item.querySelector(".what").title = `${kind} · ${title}\n${path}`;
         content.append(item);
       }
@@ -1291,7 +1291,7 @@
               button("Open project", () => addProject(path)), remove);
             entry.classList.add("git-worktree");
             activity.treeTime(entry, date);
-            window.freehandCheckoutLock?.decorate(entry, path, data.occupancy);
+            activity.conversations(entry, path, data.occupancy);
             entry.querySelector(".what").title = [branch, w.HEAD, path].filter(Boolean).join("\n");
             content.append(entry);
           }
@@ -3099,7 +3099,6 @@
         el("h3", "", tr("Language", "语言")),
         card(tr("Language", "语言"), tr("Of Freehand's own words; the model answers in yours", "界面语言；模型会用你的语言回答"),
           language));
-      await window.freehandCheckoutLock?.settings(body);
     },
     async shortcuts(body) {
       body.replaceChildren();

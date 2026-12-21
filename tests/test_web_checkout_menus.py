@@ -1,0 +1,125 @@
+"""Checkout menus and worktree conversation links in isolated Chrome."""
+import pytest
+
+from browser_ui import click, key, review_screenshots
+from freehand import session
+from freehand.vcs import hg
+from test_gitflow import repo as git_repo
+from test_mercurial import client as hg_client, repo as hg_repo
+from test_web_e2e import chrome_page as chrome
+from test_web_workbench import start
+from test_workbench import client as git_client, create, git
+
+chrome_page = chrome
+client = git_client
+mercurial = hg_client
+repo = hg_repo
+
+
+def test_dual_picker_draft_and_cancel(client, chrome_page, tmp_path):
+    page, main = chrome_page, client.hub.cwd
+    git_repo(main)
+    tree = tmp_path / ('linked 中文' * 9)
+    git(main, 'branch', 'local')
+    git(main, 'worktree', 'add', '-b', 'feature', str(tree))
+    sid = create(client)
+    start(page, client, sid)
+    page.wait_for("document.querySelector('.chip.branch').textContent === 'main'")
+    assert page.eval("[...$('checkout-bar').children].every(b => b.classList.contains('chip'))")
+    click(page, '#input')
+    page.call('Input.insertText', {'text': 'Draft 保留'})
+    click(page, '.chip.worktree')
+    page.wait_for("!!document.querySelector('.worktrees-menu .other-tree:enabled')")
+    page.call('Input.insertText', {'text': 'feature'})
+    key(page, 'Enter')
+    page.wait_for('dialog.open')
+    key(page, 'Escape')
+    page.wait_for('!dialog.open')
+    click(page, '.chip.branch')
+    page.wait_for("!!document.querySelector('#branch-list button[title=local]')")
+    click(page, '#branch-list button[title=local]')
+    page.wait_for("document.querySelector('.chip.branch').textContent === 'local'")
+    click(page, '.chip.branch')
+    page.wait_for("!!document.querySelector('#branch-list button:enabled')")
+    assert not page.eval("!!document.querySelector('.branch-after')")
+    key(page, 'Escape')
+    review_screenshots(page, 'checkout-menus-git')
+    for cancel in (True, False):
+        click(page, '.chip.worktree')
+        page.wait_for("!!document.querySelector('.worktrees-menu .other-tree')")
+        click(page, '.worktrees-menu .other-tree')
+        page.wait_for('dialog.open')
+        if cancel:
+            key(page, 'Escape')
+            page.wait_for('!dialog.open')
+            assert page.eval('view.state.cwd') == str(main)
+        else:
+            click(page, 'dialog .ink')
+    page.wait_for("document.querySelector('.chip.branch').textContent === 'feature'")
+    assert page.eval('view.state.cwd') == str(tree)
+    assert page.eval("document.querySelector('.chip.worktree').title").startswith(str(tree))
+    assert page.eval("document.querySelector('.chip.worktree .checkout-label').scrollWidth > "
+                     "document.querySelector('.chip.worktree .checkout-label').clientWidth")
+    assert page.eval('input.value') == 'Draft 保留'
+    assert not page.exceptions
+
+
+def test_switch_hg_share_and_bookmark_from_bottom_bar(mercurial, repo, chrome_page):
+    from test_hgshares import share
+    page = chrome_page
+    target = share(mercurial, branch='task-bookmark').cwd
+    hg(target, 'bookmark', 'second')
+    sid = create(mercurial)
+    start(page, mercurial, sid)
+    page.wait_for("document.querySelector('.chip.branch').textContent.includes('default')", 35)
+    page.eval("input.value = 'Keep me'")
+    click(page, '.chip.worktree')
+    page.wait_for("!!document.querySelector('.worktrees-menu .other-tree')", 35)
+    click(page, '.worktrees-menu .other-tree')
+    page.wait_for('dialog.open')
+    click(page, 'dialog .ink')
+    page.wait_for("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'second'", 35)
+    assert page.eval('view.state.cwd') == str(target)
+    assert page.eval("document.querySelector('.chip.worktree').title") == str(target)
+    click(page, '.chip.branch')
+    page.wait_for("!!document.querySelector('#branch-list button[title=task-bookmark]')", 35)
+    click(page, '#branch-list button[title=task-bookmark]')
+    page.wait_for("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'task-bookmark'", 35)
+    assert page.eval('input.value') == 'Keep me'
+    assert not page.exceptions
+
+
+@pytest.mark.parametrize('vcs', ['git', 'hg'])
+def test_worktree_conversation_tags_wrap_and_open(request, chrome_page, vcs):
+    server = request.getfixturevalue('client' if vcs == 'git' else 'mercurial')
+    if vcs == 'git':
+        git_repo(server.hub.cwd)
+    page = chrome_page
+    ids = [create(server) for _ in range(3)]
+    for sid, title in zip(ids, ['Review', 'Login', 'Long title ' * 4]):
+        session.set_title(server.hub.controller(sid).dir, title)
+    page.set_viewport(1440, 840)
+    start(page, server, ids[0])
+    page.eval("document.documentElement.style.setProperty('--drawer-width', '800px')")
+    page.eval("freehandLanguage('zh')")
+    page.eval("freehandPanels.openPanel('git', {worktrees:true})")
+    selector = f'.{vcs}-worktree .checkout-users'
+    page.wait_for(f"document.querySelectorAll('{selector} a').length === 3", timeout=30)
+    assert page.eval(f"""(() => {{
+        const tags = [...document.querySelectorAll('{selector} a')];
+        const labels = document.querySelectorAll('{selector} .checkout-label');
+        if (labels.length !== 1 || labels[0].textContent !== '占用：') return false;
+        if (tags.some(t => t.offsetLeft < labels[0].offsetLeft + labels[0].offsetWidth)) return false;
+        const [a, b] = tags.filter(t => !t.textContent.includes('Long title'));
+        if (![a, b].some(t => t.textContent === 'Login')) return false;
+        return a.offsetTop === b.offsetTop && a.offsetLeft !== b.offsetLeft && tags.every(t =>
+          getComputedStyle(t).borderStyle === 'solid' && t.getBoundingClientRect().width > 0);
+    }})()""")
+    page.eval("document.documentElement.style.setProperty('--drawer-width', '340px')")
+    assert page.eval(f"""(() => {{
+        const list = document.querySelector('{selector} .checkout-tags');
+        return list.scrollWidth <= list.clientWidth && new Set([...list.children].map(t => t.offsetTop)).size > 1;
+    }})()""")
+    click(page, f'{selector} a[href="#{ids[1]}"]')
+    page.wait_for(f"view.session === '{ids[1]}'")
+    assert not page.exceptions
