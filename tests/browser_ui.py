@@ -7,8 +7,8 @@ import os
 from pathlib import Path
 
 
-def click(page, selector):
-    page.actions.append({"click": selector})
+def click(page, selector, *, button="left"):
+    page.actions.append({"click" if button == "left" else "rightClick": selector})
     point = page.eval("""(async () => {
       let node = document.querySelector(SELECTOR);
       if (!node || !node.checkVisibility() || node.disabled) return null;
@@ -34,7 +34,7 @@ def click(page, selector):
     x, y = point
     page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
     for kind in ("mousePressed", "mouseReleased"):
-        page.call("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1})
+        page.call("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": button, "clickCount": 1})
 
 
 def key(page, name, modifiers=0):

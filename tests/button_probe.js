@@ -1,5 +1,5 @@
 // Run inside the page, so neither CDP round trips nor the Python polling interval enter the samples.
-(selector, feedback, complete) => {
+(selector, eventName, feedback, complete) => {
   const q = s => document.querySelector(s);
   const visible = s => {
     const el = q(s);
@@ -20,12 +20,12 @@
     const finish = error => {
       clearTimeout(timer);
       cancelAnimationFrame(frame);
-      window.removeEventListener('click', start, true);
+      window.removeEventListener(eventName, start, true);
       resolve({...result, error});
     };
     function start(event) {
       if (!event.isTrusted || !event.target.closest(selector)) return;
-      window.removeEventListener('click', start, true);
+      window.removeEventListener(eventName, start, true);
       const t0 = event.timeStamp;
       function sample() {
         try {
@@ -42,7 +42,7 @@
       timer = setTimeout(() => finish('未达到完成状态'), 10000);
       frame = requestAnimationFrame(sample);
     }
-    window.addEventListener('click', start, true);
+    window.addEventListener(eventName, start, true);
     timer = setTimeout(() => finish('未收到目标点击'), 10000);
   });
   return true;

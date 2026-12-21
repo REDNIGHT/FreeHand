@@ -40,7 +40,7 @@
 | F026 | 对话区与时间轴固定展示最近 64 轮 | `feature/user-message-emphasis` | 应用层 | 无等价限制 |
 | F027 | `/trim` 限量独立分析、对话二次确认及整轮清理与回滚 | `feature/trim-bounded-analysis` | 应用层 | 无 |
 | F028 | Git 主分支选择、合并状态、立即合并与失败交接 | `feature/merge-target` | 应用层 | 部分：合并回主工作树 |
-| F029 | [独立浏览器按钮耗时测量](button-perf.md) | `button-perf` | 仅测试 | 功能 E2E 不统计按钮耗时 |
+| F029 | [独立浏览器按钮耗时测量（含底栏、对话树和右键）](button-perf.md) | `button-perf` | 仅测试 | 功能 E2E 不统计按钮耗时 |
 
 ## 实现、数据与升级检查
 
@@ -81,7 +81,7 @@
 | F026 | `web/history-window.js`、`web/history-update.js`、`web/app.js` | 仅页面状态；检查翻页止点、外部追加和在途跳转 |
 | F027 | `commands/trim.*`、`extensions/trim_model.py`、`web/trim.*` | 展示历史和文件引用；隔离模型请求及确认 |
 | F028 | `merge_target.py`、`workbench.py`、`web/merge-target.js`、F022 | 会话 `merge-target.json`；只保存目标分支 |
-| F029 | `tests/button_perf.py`、`tests/button_probe.js`（仓库根） | 临时数据和报告；升级后复核点击目标、反馈和完成状态 |
+| F029 | 仓库根 `tests/button_perf.py`、`tests/button_probe.js`、`tests/browser_ui.py` | 临时仓库；核对左右键和终点 |
 
 F007 最近 16 轮各有一个圆点，此前每 16 轮一根竖条（末组可不满），最多 3 根；排队消息不计入轮数。
 

@@ -15,7 +15,8 @@ import pytest
 
 from browser_ui import click, review_screenshots
 from fakes import FakeResponses
-from freehand import session, ui
+from freehand import conversation_tree, session, ui
+from test_gitflow import many_branches
 from test_server import Client
 import test_web_e2e as e2e
 from test_web_e2e_more import _listed
@@ -33,16 +34,18 @@ class Button:
     selector: str
     done: str
     first: str = ''
+    right: bool = False
 
 
 def measure(page, button):
     def check(condition):
         return '({q, visible, ready}) => ' + condition if condition else 'null'
 
-    arm = f'({PROBE})({json.dumps(button.selector)}, {check(button.first)}, {check(button.done)})'
+    event = 'contextmenu' if button.right else 'click'
+    arm = f'({PROBE})({json.dumps(button.selector)}, {event!r}, {check(button.first)}, {check(button.done)})'
     if not page.eval(arm):
         return dict(first=None, done=None, error='点击前终点已满足')
-    click(page, button.selector)
+    click(page, button.selector, button="right" if button.right else "left")
     return page.eval('window.buttonSample')
 
 
@@ -71,8 +74,8 @@ def report(samples):
     return '\n'.join([*lines, '', *failures, ''])
 
 
-def history(cwd, text):
-    folder = session.create(cwd, interactive=True, web=True)
+def history(cwd, text, parent=None):
+    folder = session.create(cwd, interactive=True, web=True, metadata=conversation_tree.parent_metadata(parent))
     _listed(folder, text, 1700000000)
     output = folder / 'log' / 'outputs' / 't001_c1.txt'
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -99,7 +102,7 @@ def ignore_disconnects(server):
 
 
 @contextmanager
-def scenario(root, patch):
+def scenario(root, patch, branches):
     root.mkdir()
     patch.setenv('HOME', str(root))
     patch.setenv('FREEHAND_HOME', str(root / 'home'))
@@ -125,15 +128,18 @@ def scenario(root, patch):
         session.save_setting('web_theme', 'dark')
         cwd = client.hub.cwd
         session.set_trust(cwd, True)
-        git(cwd, 'init', '-b', 'main')
-        git(cwd, 'commit', '--allow-empty', '-m', 'initial')
+        many_branches(cwd, count=branches - 1)  # main plus the requested feature branches
+        linked = root / 'linked'
+        git(cwd, 'worktree', 'add', str(linked), 'main')
+        session.set_trust(linked, True)
         (cwd / 'change.txt').write_text('change')
         other = root / 'other-project'
         other.mkdir()
         session.set_trust(other, True)
         assert client.request('/api/projects', {'path': str(other)})[0] == 200
         try:
-            yield client, history(cwd, 'Source'), history(cwd, 'Target'), create(client), arrived
+            source = history(cwd, 'Source')
+            yield client, source, history(cwd, 'Target', source), create(client), arrived
         finally:
             release.set()
 
@@ -173,6 +179,101 @@ STOP = Button('停止生成', '#send.stop',
 BUTTONS = (NEW, SWITCH, SETTINGS, MODEL, HIDE, SHOW, PROJECT, GIT, TOOL, COPY, TERM, THEME, SEND, STOP)
 
 
+WORKTREES = Button('打开工作树选择', '.chip.worktree',
+                   "ready('.worktrees-menu .other-tree[title$=linked]') && ready('.worktrees-menu input')",
+                   "visible('.worktrees-menu')")
+BRANCHES = Button('打开分支选择', '.chip.branch',
+                  "ready('.branches-menu .branch-list button') && ready('.branches-menu input')",
+                  "visible('.branches-menu')")
+TARGETS = Button('打开合并目标', '.merge-target',
+                 "ready('.targets-menu .branch-list button') && ready('.targets-menu input')",
+                 "visible('.targets-menu')")
+PICK_TARGET = Button('选择合并目标', '.targets-menu button[title="feature/001"]',
+                     "ready('.merge-target') && q('.merge-target').textContent === 'feature/001'",
+                     "!q('.targets-menu')")
+LOCK = Button('开启分支锁', '#checkout-lock[aria-pressed=false]:enabled',
+              "ready('#checkout-lock[aria-pressed=true]')", "visible('#checkout-lock[aria-pressed=true]')")
+UNLOCK = Button('关闭分支锁', '#checkout-lock[aria-pressed=true]:enabled',
+                "ready('#checkout-lock[aria-pressed=false]')", "visible('#checkout-lock[aria-pressed=false]')")
+PICK_MODEL = Button('选择模型', '.model-list button[title=button-model]',
+                    "ready('.model-list button.current[title=button-model]') && modelNow() === 'button-model'")
+EFFORT = Button('切换推理强度', '.efforts button[aria-pressed=false]',
+                "ready('.efforts button.on') && q('.efforts button.on').textContent === window.nextEffort "
+                "&& effortNow() !== window.oldEffort")
+PICKERS = (WORKTREES, BRANCHES, TARGETS)
+COMPOSER = (*PICKERS, PICK_TARGET, LOCK, UNLOCK, EFFORT, PICK_MODEL)
+
+
+# Title selectors are stable across tree redraws, unlike references to previously rendered rows.
+PARENT = '.tree-row[title=Source]'
+CHILD = '.tree-row[title=Target]'
+HEAD = '#tree-groups .proj.here .proj-head'
+OPEN_TREE = Button('切换到对话树', '#tree-view', f"ready('{CHILD} .name')", "visible('#tree-view[aria-pressed=true]')")
+OPEN_LIST = Button('切回对话列表', '#list-view', "ready('#project-list .row.current .name')",
+                   "visible('#list-view[aria-pressed=true]')")
+FOLD_PROJECT = Button('树·收起项目', HEAD,
+                      f"visible('{HEAD}[aria-expanded=false]') && !visible('{PARENT}')")
+EXPAND_PROJECT = Button('树·展开项目', HEAD, f"ready('{PARENT} .name')", f"visible('{HEAD}[aria-expanded=true]')")
+FOLD = Button('树·收起子对话', PARENT + ' .tree-fold',
+              f"visible('{PARENT}[aria-expanded=false]') && !visible('{CHILD}')")
+EXPAND = Button('树·展开子对话', PARENT + ' .tree-fold',
+                f"ready('{CHILD} .name')", f"visible('{PARENT}[aria-expanded=true]')")
+TREE_SWITCH = Button('树·打开子对话', CHILD + ' .name', SWITCH.done, f"visible('{CHILD}.current')")
+DRAFT = "ready('.welcome .where') && ready('#input') && !view.session"
+PLUS = Button('树·新建子对话', PARENT + ' .tree-new', DRAFT + f" && view.newParent === q('{PARENT}').dataset.sid")
+PROJECT_PLUS = Button('树·项目新建对话', HEAD + ' .tools button:last-child', DRAFT + ' && !view.opening',
+                      "visible('.welcome')")
+ADD_PROJECT = Button('树·添加项目', '#tree-add', "ready('#dialog[open] input')", "visible('#dialog[open]')")
+PROJECT_MENU = Button('树·项目更多菜单', HEAD + ' .tools button:first-child',
+                      "ready('.pop button') && q('.pop').textContent.includes('New conversation here')",
+                      "visible('.pop')")
+PROJECT_RIGHT = Button('树·项目右键菜单', HEAD, PROJECT_MENU.done, PROJECT_MENU.first, right=True)
+MORE = Button('树·对话更多菜单', CHILD + ' .x',
+              "ready('.pop button.danger') && q('.pop').textContent.includes('New child conversation')",
+              "visible('.pop')")
+RIGHT = Button('树·对话右键菜单', CHILD, MORE.done, MORE.first, right=True)
+MENU_CHILD = Button('右键·新建子对话', '.pop button:first-of-type',
+                    DRAFT + f" && view.newParent === q('{CHILD}').dataset.sid", "!q('.pop')")
+RENAME = Button('右键·打开重命名', '.pop button:nth-last-of-type(3)',
+                "ready('#dialog[open] input') && q('#dialog input').value === 'Target'", "!q('.pop')")
+DELETE = Button('右键·打开删除确认', '.pop button.danger',
+                "ready('#dialog[open] button.danger') && q('.tree-cleanup') && "
+                "!q('.tree-cleanup').textContent.includes('Checking')", "!q('.pop')")
+UNREAD = Button('右键·标记未读', '.pop button:nth-of-type(2)',
+                f"visible('{CHILD} .checkCircle')", "!q('.pop')")
+ARCHIVE = Button('右键·归档', '.pop button:nth-last-of-type(2)',
+                 f"!q('{CHILD}') && visible('{PARENT}') && ready('#toasts button')", "!q('.pop')")
+MENU_ITEMS = {MENU_CHILD: 'New child conversation', RENAME: 'Rename', DELETE: 'Delete',
+              UNREAD: 'Mark as unread', ARCHIVE: 'Archive'}
+TREE = (OPEN_TREE, OPEN_LIST, FOLD_PROJECT, EXPAND_PROJECT, FOLD, EXPAND, TREE_SWITCH, PLUS,
+        PROJECT_PLUS, ADD_PROJECT, PROJECT_MENU, PROJECT_RIGHT, MORE, RIGHT, *MENU_ITEMS)
+GROUPS = {'all': (*BUTTONS, *COMPOSER, *TREE), 'tree': TREE, 'composer': (MODEL, *COMPOSER), 'pickers': PICKERS}
+
+
+def prepare_tree(page, button):
+    if button == OPEN_TREE:
+        if page.eval('view.tree'):
+            click(page, '#list-view')
+        return
+    if not page.eval('view.tree'):
+        click(page, '#tree-view')
+    page.wait_for(f"document.querySelector('{HEAD}')?.checkVisibility()")
+    for control, expanding in ((HEAD, EXPAND_PROJECT), (PARENT + ' .tree-fold', EXPAND)):
+        page.wait_for(f"document.querySelector('{control}')?.checkVisibility()")
+        expanded = page.eval(f"document.querySelector('{control}').ariaExpanded === 'true'")
+        want_open = button != expanding
+        if expanded != want_open:
+            click(page, control)
+        if button == expanding:
+            return
+    if button in MENU_ITEMS:
+        click(page, CHILD, button='right')
+        assert page.eval(f"document.querySelector('{button.selector}')?.textContent") == MENU_ITEMS[button]
+    elif button in (PLUS, MORE, PROJECT_MENU, PROJECT_PLUS):
+        row = PARENT if button == PLUS else CHILD if button == MORE else HEAD
+        page.eval(f"document.querySelector('{row}').focus()")
+
+
 def settle(page):
     # A new menu may still be at opacity zero or moving under the pointer.
     page.eval("""Promise.all(document.getAnimations().filter(a => a.playState === 'running'
@@ -189,7 +290,21 @@ def prepare(page, button, client, source, target, empty, arrived):
     start(page, client, empty if button == SEND else source)
     page.wait_for('Boolean(view.stream && view.overview?.ready && freehandPanels.summary()?.repo)')
     settle(page)
-    if button == SWITCH:
+    if button in TREE:
+        prepare_tree(page, button)
+    elif button in (LOCK, UNLOCK):
+        page.wait_for("document.querySelector('#checkout-lock:enabled')?.checkVisibility()")
+        if not page.eval(f"!!document.querySelector('{button.selector}')"):
+            click(page, '#checkout-lock')
+    elif button == PICK_TARGET:
+        click(page, TARGETS.selector)
+    elif button in (PICK_MODEL, EFFORT):
+        click(page, MODEL.selector)
+        page.wait_for("!view.modelsLoading && !!document.querySelector('.model-list button[title=button-model]')")
+        if button == EFFORT:
+            page.eval(f"window.nextEffort = document.querySelector('{button.selector}').textContent; "
+                      "window.oldEffort = effortNow()")
+    elif button == SWITCH:
         page.wait_for(f"document.querySelector('{button.selector} [data-menu]')?.dataset.menu === 'session:{target}'")
     elif button == SHOW:
         if page.eval("!$('side').inert"):
@@ -235,15 +350,31 @@ def test_probe(chrome_page):
     assert not row['error'] and row['first'] is None and row['done'] is not None
 
 
+def test_right_click_probe(chrome_page):
+    page = chrome_page
+    page.eval("""document.body.innerHTML = '<button>Row</button><menu hidden>Actions</menu>';
+        document.querySelector('button').oncontextmenu = event => {
+          event.preventDefault();
+          if (event.isTrusted && event.button === 2) document.querySelector('menu').hidden = false;
+        }""")
+    click(page, 'button')
+    row = measure(page, Button('Context menu', 'button', "visible('menu')", right=True))
+    assert not row['error'] and row['first'] == row['done'] and row['done'] >= 0
+
+
 def test_buttons(chrome_page, tmp_path, monkeypatch):
     count = int(os.environ.get('FREEHAND_BUTTON_SAMPLES', '3'))
     if count < 1:
         pytest.fail('FREEHAND_BUTTON_SAMPLES must be positive')
     page = chrome_page
-    samples = {button: [] for button in BUTTONS}
+    group = os.environ.get('FREEHAND_BUTTON_GROUP', 'all')
+    branches = int(os.environ.get('FREEHAND_BUTTON_BRANCHES', '10'))
+    if group not in GROUPS or branches < 3:
+        pytest.fail('Choose all/tree/composer/pickers and at least three local branches')
+    samples = {button: [] for button in GROUPS[group]}
     for i in range(count):
-        with monkeypatch.context() as patch, scenario(tmp_path / str(i), patch) as scene:
-            for button in BUTTONS:
+        with monkeypatch.context() as patch, scenario(tmp_path / str(i), patch, branches) as scene:
+            for button in samples:
                 stage = '准备'
                 try:
                     prepare(page, button, *scene)
@@ -254,10 +385,12 @@ def test_buttons(chrome_page, tmp_path, monkeypatch):
                     error = f'{stage}失败（{button.selector}，{type(exc).__name__}）'
                     row = dict(first=None, done=None, error=error)
                 samples[button].append(row)
-                if button == GIT and i == 0 and not row['error']:
-                    review_screenshots(page, 'button-perf-git')
+                if i == 0 and not row['error'] and button in (GIT, RIGHT, BRANCHES):
+                    review_screenshots(page, {GIT: 'button-perf-git', RIGHT: 'tree-menu', BRANCHES: 'branches'}[button])
             page.call('Page.navigate', {'url': 'about:blank'})
-    text = report(samples)
+    text = report(samples) + f'\n分组：{group}；本地分支：{branches}；工作树：2。\n'
+    if group in ('all', 'composer'):
+        text += '未计时：附件按钮的原生文件选择器，在无头 Chrome 中没有可验证的可见终点。\n'
     path = Path(os.environ.get('FREEHAND_BUTTON_REPORT', tmp_path / 'buttons.md'))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding='utf-8')
