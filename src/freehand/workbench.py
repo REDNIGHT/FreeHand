@@ -559,8 +559,10 @@ class Workbench:
             from freehand import checkout_picker, conversation_branch
             controller, cwd, project = self.place(data)
             require(not controller or data.get("cwd") == str(cwd), "The working folder changed.", 409)
-            if not controller and data.get('picker') == 'draft':
+            if not controller and data.get('picker') in ('draft', 'hg-refs'):
                 from freehand import checkout_draft
+                if data['picker'] == 'hg-refs':
+                    return checkout_draft.hg_refs(cwd, data)
                 return checkout_draft.choices(self, cwd)
             if controller and data.get('picker') == 'targets':
                 from freehand import merge_target

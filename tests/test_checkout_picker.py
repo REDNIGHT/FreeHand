@@ -95,8 +95,35 @@ def test_missing_hg_hides_automatic_choices_but_not_repository_errors(mercurial,
         raise HgError('Cannot read the checkout')
 
     monkeypatch.setattr(hgflow, 'branch_view', broken)
-    code, error = get(mercurial, 'checkout-picker', folder=repo, picker='draft')
+    code, listing = get(mercurial, 'checkout-picker', folder=repo, picker='draft')
+    assert code == 200 and 'refs' not in listing['worktrees'][0]
+    code, error = get(mercurial, 'checkout-picker', folder=repo, picker='hg-refs', root=repo,
+                      path=repo, identity=listing['worktrees'][0]['identity'])
     assert code == 409 and error['error'] == 'Cannot read the checkout'
     monkeypatch.setenv('PATH', '')
     assert get(mercurial, 'checkout-picker', folder=repo, picker='draft') == (200, {'repo': False})
     assert get(mercurial, 'git-summary', folder=repo) == (200, {'repo': False})
+
+
+def test_draft_lists_hg_before_reading_only_the_requested_share(mercurial, repo, monkeypatch):
+    from pathlib import Path
+    for name in ('one', 'two'):
+        hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': name}, prefer_name=True)
+    reads = []
+    original = hgflow.branch_view
+
+    def counted(folder):
+        reads.append(folder)
+        return original(folder)
+
+    monkeypatch.setattr(hgflow, 'branch_view', counted)
+    code, listing = get(mercurial, 'checkout-picker', folder=repo, picker='draft')
+    assert code == 200 and len(listing['worktrees']) == 3
+    assert not reads and all('refs' not in row for row in listing['worktrees'])
+    row = listing['worktrees'][1]
+    args = dict(folder=repo, picker='hg-refs', root=repo, path=row['path'], identity=row['identity'])
+    assert get(mercurial, 'checkout-picker', **(args | {'identity': 'replaced'}))[0] == 409
+    assert get(mercurial, 'checkout-picker', **(args | {'path': repo.parent}))[0] == 409
+    code, result = get(mercurial, 'checkout-picker', **args)
+    assert code == 200 and result['bookmark'] == Path(row['path']).name
+    assert reads == [Path(row['path'])]

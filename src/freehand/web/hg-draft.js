@@ -1,7 +1,88 @@
 // A named branch and an optional active bookmark describe one Hg checkout, not two competing locations.
-window.freehandHgDraft = ({ tr, button, select, suggestBranch }) => {
+window.freehandHgDraft = ({ tr, button, select, suggestBranch, current, get, draw, trustShare }) => {
   const key = (kind, name, path = '') => JSON.stringify([kind, name, path]);
   const title = mark => mark ? tr('New bookmark', '新建书签') : tr('New named branch', '新建命名分支');
+  // The rows belong to one draft page. Reuse both successful reads and requests still in flight.
+  function read(p, tree) {
+    if (tree.refs) return Promise.resolve();
+    if (tree.reading) return tree.reading;
+    tree.failed = '';
+    tree.reading = get('checkout-picker', { picker: 'hg-refs', root: p.data.root,
+      path: tree.path, identity: tree.identity }).then(result => {
+      if (!current(p)) return;
+      Object.assign(tree, result);
+      targets(p);
+    }).catch(err => { tree.failed = err.message; }).finally(() => {
+      tree.reading = null;
+      if (current(p) && (p.tree === tree || p.root === tree)) draw(p);
+    });
+    return tree.reading;
+  }
+
+  function load(p, tree) {
+    if (tree.refs || tree.reading || tree.needsTrust) return;
+    read(p, tree);
+  }
+
+  function placeholder(p) {
+    const { tree, right } = p;
+    right.list.style.setProperty('--rows', 3);
+    const pending = tr('Loading branches and bookmarks…', '正在加载分支和书签…');
+    const trust = tr('Trust this Share to read its references', '信任此 Share 后可读取分支和书签');
+    const message = tree.needsTrust ? trust : tree.failed || pending;
+    const status = el('p', '', message);
+    status.setAttribute('role', 'status');
+    if (tree.failed || tree.needsTrust) {
+      const retry = button('draft-add', '', tree.needsTrust ? tr('Trust…', '信任…') : tr('Retry', '重试'));
+      retry.onclick = guard(async () => {
+        if (tree.needsTrust) {
+          if (!await trustShare(tree) || !current(p) || tree !== p.tree) return;
+          tree.needsTrust = false;
+          tree.selectable = true;
+        }
+        load(p, tree);
+        draw(p);
+      });
+      status.append(retry);
+    }
+    right.list.replaceChildren(status);
+  }
+
+  function folders(p, more) {
+    const unseen = w => !w.refs && !w.reading && w.identity && !w.unregistered && p.data.main;
+    return p.data.worktrees.filter(unseen).map(w => {
+      const label = tr('Load bookmarks', '加载书签') + ` · ${baseName(w.path)}`;
+      return { cls: 'hg-load-marks', title: w.path, match: `${label} ${w.path}`, label,
+        run: guard(async () => {
+          if (!current(p)) return;
+          more.disabled = true;
+          more.textContent = tr('Loading…', '加载中…');
+          await read(p, w);
+          if (!current(p) || !more.isConnected) return;
+          draw(p);
+          if (w.failed) return toast(w.failed);
+          if (!view.menuFrom && !dialog.open) p.bottom.querySelector('.draft-more').click();
+        }) };
+    });
+  }
+
+  async function ready(p, tree) {
+    if (!tree.refs && !tree.failed) await read(p, tree);
+    if (!current(p) || p.tree !== tree) return;
+    if (tree.failed) throw new Error(tree.failed);
+    // A quick switch can finish before the initial checkout supplies the project default.
+    if (p.target === undefined) {
+      await p.root.reading;
+      if (!current(p) || p.tree !== tree) return;
+      if (p.target === undefined) throw new Error(tr('Choose a mainline or None.', '请选择主线或不指定。'));
+    }
+    if (p.target && !p.hgTargets.has(p.target)) {
+      const source = p.savedSource;
+      if (source) await read(p, source);
+      if (!p.hgTargets.has(p.target)) throw new Error(tr('Select the mainline again.', '请重新选择主线。'));
+    }
+  }
+
   function targets(p) {
     const main = p.data.worktrees.find(w => w.main && !w.unregistered && w.refs) || p.root;
     const refs = new Map();
@@ -11,14 +92,30 @@ window.freehandHgDraft = ({ tr, button, select, suggestBranch }) => {
       const label = mark && tree !== main ? `${name} · ${baseName(path)}` : name;
       refs.set(key(kind, name, mark ? path : ''), { label, ref: { kind, name, node, path, identity } });
     };
-    for (const b of main.refs.branches) if (!b.closed) add(main, 'branch', b.branch, b.node);
+    const source = main.refs ? main : p.tree;
+    for (const b of source.refs?.branches || []) if (!b.closed) add(source, 'branch', b.branch, b.node);
     for (const w of p.data.worktrees) {
       if (!w.refs || (w !== p.root && (w.unregistered || !p.data.main))) continue;
       for (const b of w.refs.bookmarks) add(w, 'bookmark', b.bookmark, b.node);
     }
-    p.main = key('branch', main.branch);
+    p.main = main.branch ? key('branch', main.branch) : '';
     p.names = [...refs.keys()];
     p.hgTargets = refs;
+    if (p.target === undefined && p.root.refs) {
+      p.target = refs.has(p.saved) || p.saved === '' ? p.saved : refs.has(p.main) ? p.main : '';
+      // A remembered private bookmark must not trigger a scan of its Share just to show the label.
+      if (p.saved && !refs.has(p.saved)) {
+        let saved;
+        try { saved = JSON.parse(p.saved); } catch { return; }
+        if (saved?.[0] !== 'bookmark' || typeof saved[1] !== 'string') return;
+        const source = p.data.worktrees.find(w => w.path === saved[2] && !w.unregistered && !w.refs);
+        if (source) {
+          p.savedSource = source;
+          p.savedLabel = `${saved[1]} · ${baseName(source.path)}`;
+          p.target = p.saved;
+        }
+      }
+    }
   }
 
   function location({ tree, plan }) {
@@ -154,5 +251,5 @@ window.freehandHgDraft = ({ tr, button, select, suggestBranch }) => {
       setTimeout(() => name.select());
     });
   }
-  return { targets, location, rows, add, title };
+  return { targets, location, rows, add, title, load, placeholder, folders, ready };
 };
