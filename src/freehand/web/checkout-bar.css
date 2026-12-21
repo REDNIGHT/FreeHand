@@ -58,8 +58,11 @@
 .merge-footer .sub { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
 .merge-footer .pending { color: var(--amber); }
 .merge-footer b { flex: none; }
-.pop .merge-footer .merge-now { justify-content: center; background: var(--accent); color: white; }
-.pop .merge-footer .merge-now:disabled { background: var(--fill); color: var(--muted); cursor: default; }
+.merge-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.pop .merge-actions button { justify-content: center; padding-inline: 4px; white-space: normal; text-align: center; }
+.pop .merge-actions .merge-from-main { background: var(--fill); color: var(--accent); }
+.pop .merge-actions .merge-now { background: var(--accent); color: white; }
+.pop .merge-actions button:disabled { background: var(--fill); color: var(--muted); cursor: default; }
 @container (max-width: 420px) {
   #checkout-bar:has(.merge-target:not([hidden])) .chip { min-width: 28px; justify-content: center;
     padding-inline: 2px; }

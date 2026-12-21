@@ -35,9 +35,10 @@ def status(client, c):
     return info
 
 
-def submit(client, c, state, target=None, *, sync=False):
+def submit(client, c, state, target=None, *, sync=False, incoming=False):
+    action = 'merge-from-main' if incoming else 'merge'
     return post(client, 'merge-target', c.dir.name, expected_cwd=str(c.cwd), branch=state['branch'],
-                action='select' if target else 'merge', target=target or state['target'], confirm=not target,
+                action='select' if target else action, target=target or state['target'], confirm=not target,
                 sourceId=state['sourceId'], targetId=state['targetId'], syncBack=sync)
 
 
@@ -160,3 +161,35 @@ def test_sync_failure_preserves_target_merge_and_hands_off_once(client, checkout
     assert code == 200 and result['merged'] and result['synced'] is False
     assert (main / 'a.txt').read_text() == 'feature' and (c.cwd / 'file').read_text() == 'untracked'
     assert len(sent) == 1 and '不要重复合并目标' in sent[0][0]
+
+
+@pytest.mark.parametrize('diverged', [False, True])
+def test_merge_from_main_leaves_main_intact(client, checkout, diverged):
+    c, sent = checkout
+    main = client.hub.cwd
+    if diverged:
+        commit(c.cwd, 'keep feature')
+    old = status(client, c)
+    assert not old['incoming']
+    (main / 'other').write_text('main only')
+    git(main, 'add', 'other')
+    git(main, 'commit', '-m', 'main change')
+    assert submit(client, c, old, incoming=True)[0] == 409
+    state = status(client, c)
+    assert state['incoming'] and state['merged'] is not diverged
+    assert submit(client, c, state, sync=True, incoming=True) == (200, {'merged': True})
+    assert (c.cwd / 'other').read_text() == 'main only' and (main / 'a.txt').read_text() == 'one\n'
+    assert git(c.cwd, 'branch', '--show-current').strip() == 'feature/login' and not sent
+    after = status(client, c)
+    assert not after['incoming'] and after['targetId'] == state['targetId'] and after['merged'] is not diverged
+
+
+def test_merge_from_main_conflict_aborts_in_current_checkout(client, checkout):
+    c, sent = checkout
+    commit(c.cwd, 'keep feature')
+    commit(client.hub.cwd, 'keep main')
+    code, result = submit(client, c, status(client, c), incoming=True)
+    assert code == 200 and not result['merged'] and len(sent) == 1
+    assert '不要修改主线' in sent[0][0] and '"target": "feature/login"' in sent[0][0]
+    assert (c.cwd / 'a.txt').read_text() == 'keep feature' and not git(c.cwd, 'status', '--porcelain')
+    assert (client.hub.cwd / 'a.txt').read_text() == 'keep main'

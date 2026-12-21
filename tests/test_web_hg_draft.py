@@ -2,7 +2,7 @@
 import json
 
 from browser_ui import click, key, review_screenshots
-from freehand import hgflow, hgshares, merge_target, session, workbench
+from freehand import hgflow, hgshares, merge_target, server, session, workbench
 from freehand.vcs import hg
 from test_mercurial import client as hg_client, repo as hg_repo
 from test_web_e2e import chrome_page as browser
@@ -147,3 +147,35 @@ def test_native_share_keeps_its_own_ref_scope(client, repo, tmp_path, chrome_pag
     assert page.eval('freehandNewSession(true)')['worktree']['target']['path'] == str(native)
     assert send(page, client).cwd == native
     assert not hgshares.registry(repo).exists() and len(model.requests) == 1
+
+
+def test_missing_hg_hides_picker_and_allows_first_send(client, repo, chrome_page, model, monkeypatch):
+    page = chrome_page
+    monkeypatch.setenv('PATH', '')
+    page.set_viewport(1380, 825)
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for("!!view.overview && !!window.freehandNewSession && !$('model').hidden")
+    assert page.eval('freehandNewSession(true)') == {}
+    page.eval("freehandLanguage('zh'); setInput('请介绍一下这个项目'); grow()")
+    assert page.eval("$('checkout-draft').hidden && $('notice').hidden && !$('checkout-bar').offsetHeight")
+    review_screenshots(page, 'missing-hg')
+    click(page, '#send')
+    page.wait_for('!!view.session && !view.sending && !view.state.busy && !freehandPanels.summary()?.repo')
+    assert client.hub.controller(page.eval('view.session')).cwd == repo
+    assert page.eval("$('notice').hidden && !$('checkout-bar').offsetHeight && !input.value")
+    assert len(model.requests) == 1 and not page.exceptions
+
+
+def test_hg_disappears_after_share_selection_keeps_draft(client, repo, chrome_page, model, monkeypatch):
+    page = chrome_page
+    hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': 'review'}, prefer_name=True)
+    open_new(page, client)
+    click(page, '.draft-trees [title$="/review"]')
+    before = set(session.sessions_dir().iterdir())
+    monkeypatch.setenv('PATH', '')
+    page.eval("setInput('Keep this draft'); grow()")
+    click(page, '#send')
+    page.wait_for("!view.sending && $('notice').innerText.includes('Mercurial')")
+    assert page.eval("!view.session && input.value === 'Keep this draft' && !$('checkout-draft').hidden")
+    assert set(session.sessions_dir().iterdir()) == before
+    assert not model.requests and not page.exceptions

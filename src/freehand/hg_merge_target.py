@@ -59,6 +59,9 @@ def choices(c, cwd: Path, root: Path, *, menu: bool) -> dict:
                 parent = hg(root, 'log', '-r', f'p2(id("{node}")) and ancestors(id("{base}"))', '-T', '{node}')
                 if parent and hg(root, 'log', '-r', node, '-T', '{desc}') == SYNC_MESSAGE:
                     merged = not hg(root, 'status', '--rev', parent, '--rev', node)
+            if menu:
+                missing = f'id("{base}") - ancestors(id("{node}"))'
+                state['incoming'] = node != base and bool(hg(root, 'log', '-r', missing, '-T', '{node}'))
             state.update(target=ref['branch'], destination=ref, targetId=base, merged=merged)
     return state
 
@@ -76,6 +79,10 @@ def _merge(bench, root: Path, dest: Path, data: dict, main: Path, records: dict,
     require(source['node'] == data.get('sourceId') and target['node'] == data.get('targetId')
             and source['branch'] == data.get('branch') and source['bookmark'] == data.get('bookmark')
             and _ref(dest, target) == data['destination'], STALE, 409)
+    if data['action'] == 'merge-from-main':
+        reason = _integrate(main, records, target, source, root, back=True)
+        outcome['merged'] = not reason
+        return reason
     reason = _integrate(main, records, source, target, dest)
     if reason:
         return reason
@@ -107,7 +114,8 @@ def _integrate(main: Path, records: dict, source: dict, target: dict, dest: Path
     if result['result'] == 'conflict':
         hg(dest, 'merge', '--abort')
         return 'Hg 合并冲突，本次合并已撤销。'
-    hg(dest, 'commit', '-m', SYNC_MESSAGE if back else f"Merge {source['branch']} into {target['branch']}")
+    sync_only = back and result['result'] == 'pending'
+    hg(dest, 'commit', '-m', SYNC_MESSAGE if sync_only else f"Merge {source['branch']} into {target['branch']}")
     record = records.get(str(dest), {})
     if record.get('managed'):
         node = hgflow.current(dest)['node']
@@ -131,7 +139,8 @@ def operate(bench, c, root: Path, data: dict) -> dict:
         if data.get('action') == 'select':
             session._atomic_write_json(c.dir / FILE, {**read_json(c.dir / FILE), 'hg': ref})
             return choices(c, Path(data['expected_cwd']), root, menu=False)
-        require(data.get('action') == 'merge' and data.get('confirm') is True, 'Confirm the merge.')
+        incoming = data.get('action') == 'merge-from-main'
+        require((incoming or data.get('action') == 'merge') and data.get('confirm') is True, 'Confirm the merge.')
         saved = read_json(c.dir / FILE).get('hg')
         require((saved == ref if saved else dest == main) and data.get('target') == ref['branch']
                 and here['node'] == data.get('sourceId') and other['node'] == data.get('targetId'), STALE, 409)
@@ -145,4 +154,7 @@ def operate(bench, c, root: Path, data: dict) -> dict:
     if not reason:
         return outcome
     state = {'root': str(root), 'branch': _ref(root, here), 'target': ref}
-    return {**outcome, 'reason': reason, **handoff(c, state, dest, reason, merged=outcome['merged'])}
+    if incoming:
+        state = {'root': str(dest), 'branch': ref, 'target': _ref(root, here)}
+    delivery = handoff(c, state, root if incoming else dest, reason, merged=outcome['merged'], incoming=incoming)
+    return {**outcome, 'reason': reason, **delivery}
