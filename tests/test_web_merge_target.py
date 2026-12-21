@@ -69,8 +69,33 @@ def test_default_sync_back_updates_source_after_merge(client, checkout, chrome_p
     page.wait_for("!!document.querySelector('.merge-target[data-status=pending]')")
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-sync input:checked')")
+    assert page.eval("!document.querySelector('.merge-from-main').disabled")
+    review_screenshots(page, 'both-directions')
     click(page, '.merge-now')
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
     assert (c.cwd / 'main-only').read_text() == 'new on main'
     assert wb.git(c.cwd, 'rev-parse', 'HEAD') == wb.git(main, 'rev-parse', 'HEAD') and not sent
     assert page.eval("document.querySelector('.chip.branch').textContent") == 'feature/login'
+
+
+def test_main_to_current_independent_of_merge_and_sync_back(client, checkout, chrome_page):
+    c, sent = checkout
+    main = client.hub.cwd
+    commit(main, 'main change')
+    head = wb.git(main, 'rev-parse', 'HEAD')
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    page.eval("freehandLanguage('zh')")
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.merge-from-main:enabled')")
+    assert page.eval("document.querySelector('.merge-now').disabled")
+    assert page.eval("document.querySelector('.merge-sync input').checked")
+    review_screenshots(page, 'incoming')
+    click(page, '.merge-from-main')
+    page.wait_for("!!document.querySelector('.merge-target:enabled')")
+    assert wb.git(main, 'rev-parse', 'HEAD') == wb.git(c.cwd, 'rev-parse', 'HEAD') == head and not sent
+    assert (c.cwd / 'a.txt').read_text() == 'main change'
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.merge-from-main:disabled')")
+    assert page.eval("document.querySelector('.merge-now').disabled")

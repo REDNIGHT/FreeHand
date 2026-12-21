@@ -47,15 +47,18 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       anchor.disabled = true;
       try {
         const result = await post('merge-target', { action, target, expected_cwd: s.cwd, branch: s.branch,
-          syncBack: sync.checked, bookmark: s.bookmark, destination,
-          confirm: action === 'merge', sourceId: s.sourceId, targetId: s.targetId });
+          syncBack: action === 'merge' && sync.checked, bookmark: s.bookmark, destination,
+          confirm: action !== 'select', sourceId: s.sourceId, targetId: s.targetId });
         if (here !== placeKey()) return;
         if (action === 'select') { ++seq; draw(result); return; }
         if (result.synced === false) {
           const message = tr('Merged, but sync back failed. ', '目标已合并，同步回当前分支失败。');
           toast(message + (result.handoff ? tr('Sent to AI.', '已交给 AI 处理') : result.deliveryError));
         } else if (result.synced) toast(tr(`Merged into ${target} and synced back`, `已合并到 ${target} 并同步回当前分支`));
-        else if (result.merged) toast(tr(`Merged into ${target}`, `已合并到 ${target}`));
+        else if (result.merged && action === 'merge-from-main') {
+          const from = destination ? labelOf(destination) : target;
+          toast(tr(`Merged ${from} into current branch`, `已将 ${from} 合入当前分支`));
+        } else if (result.merged) toast(tr(`Merged into ${target}`, `已合并到 ${target}`));
         else if (result.handoff) toast(result.handoff === 'queued'
           ? tr('Merge failed. Queued for AI.', '合并失败，已排队交给 AI 处理')
           : tr('Merge failed. Sent to AI.', '合并失败，已交给 AI 处理'));
@@ -63,7 +66,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         if (result.retained) notice(tr('Worktree retained: ', '已保留工作树：') + result.retained);
       } finally {
         anchor.disabled = false;
-        if (here === placeKey() && action === 'merge') refresh({ pr: false });
+        if (here === placeKey() && action !== 'select') refresh({ pr: false });
       }
     });
     const entries = s.targets ? s.targets.map(ref => {
@@ -76,7 +79,12 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     }) : s.branches.filter(b => b !== s.branch).map(b => ({
       title: b, match: b, label: refLabel(b), selected: b === s.target, run: act('select', b),
     }));
-    const action = button('merge-now', '', icon('gitmerge'), tr('Merge now', '立即合并'));
+    const incoming = button('merge-from-main', '', tr('Main → current', '主线合入当前分支'));
+    incoming.disabled = !s.incoming;
+    incoming.title = s.target && !s.incoming
+      ? tr('Current branch already includes main', '当前分支已包含主线') : '';
+    incoming.addEventListener('click', () => { closeMenus(); act('merge-from-main', s.target, s.destination)(); });
+    const action = button('merge-now', '', tr('Current → main', '当前分支合入主线'));
     action.disabled = !s.target || s.merged;
     action.addEventListener('click', () => { closeMenus(); act('merge', s.target, s.destination)(); });
     const footer = el('div', 'merge-footer');
@@ -91,8 +99,8 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       tr('Check out the target in another registered Share first.', '请先在主目录或其他已登记的 Share 中检出目标。')));
     if (dest) footer.append(el('div', 'sub raw', dest.path));
     if (s.changes) footer.append(el('div', 'sub', tr('Uncommitted changes', '存在未提交修改')));
-    if (!action.disabled) footer.append(el('div', 'sub', tr('On failure, ask AI in this chat to take over.',
-      '合并失败时，自动交给本对话的 AI 处理。')));
+    if (!action.disabled || !incoming.disabled) footer.append(el('div', 'sub',
+      tr('On failure, ask AI in this chat to take over.', '合并失败时，自动交给本对话的 AI 处理。')));
     const option = el('label', 'merge-sync');
     const sync = el('input');
     sync.type = 'checkbox';
@@ -110,8 +118,10 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         action.disabled = !s.target || s.merged;
       }
     }));
-    option.append(sync, tr('Sync back to current branch after merging', '合并后自动同步回当前分支'));
-    footer.append(option, action);
+    option.append(sync, tr('Sync back after merging into main', '合入主线后自动同步回当前分支'));
+    const buttons = el('div', 'merge-actions');
+    buttons.append(incoming, action);
+    footer.append(option, buttons);
     picker(anchor, name(), entries, { footer, hg: s.vcs === 'hg' });
   }));
   return { render, update };
