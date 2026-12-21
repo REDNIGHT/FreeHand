@@ -4261,17 +4261,22 @@ function watchServer(id, stream) {
   setTimeout(check, 1000);
 }
 
-async function createSession() {
-  const extra = window.freehandNewSession?.() || {};      // a worktree of its own, chosen under the message
+async function createSession(firstSend) {
+  const load = sessionLoad, cwd = view.cwd, location = locationBody();
+  const current = () => load === sessionLoad && cwd === view.cwd && !view.session && !pendingSession;
+  const extra = await window.freehandNewSession(firstSend);
+  if (!extra || !current()) return null;
   if (view.newParent) extra.parent = view.newParent;
   const made = (id) => {
+    if (!current()) return null;
     dispatchEvent(new CustomEvent("freehand-session-created", { detail: { id, ...extra } }));
     return id;
   };
   try {
-    return made((await api("/api/sessions", { ...locationBody(), ...extra })).id);
+    return made((await api("/api/sessions", { ...location, ...extra })).id);
   } catch (err) {
     if (err.code !== "needs_trust") throw err;
+    if (!current()) return null;
     // the folder on a line of its own, where it can be read, and what trusting it does and does not mean
     const about = el("div");
     const folder = el("div", "trust-folder");
@@ -4282,17 +4287,19 @@ async function createSession() {
     const trusted = await choose("Do you trust the files in this folder?", about, [
       { value: true, label: "Yes, I trust this folder", detail: "Its AGENTS.md and project skills are loaded" },
       { value: false, label: "No", detail: "Its AGENTS.md and project skills are left out" }]);
-    if (trusted === null) return null;
-    await api("/api/trust", { cwd: view.cwd, trusted });
-    return made((await api("/api/sessions", { ...locationBody(), ...extra })).id);
+    if (trusted === null || !current()) return null;
+    await api("/api/trust", { cwd, trusted });
+    if (!current()) return null;
+    return made((await api("/api/sessions", { ...location, ...extra })).id);
   }
 }
 
-async function ensureSession() {
+async function ensureSession(firstSend = false) {
   if (view.session) return true;
+  const load = sessionLoad;
   if (view.opening) await view.opening.catch(() => {});   // the project just chosen, not the one before it
-  if (view.session) return true;
-  const id = await createSession();
+  if (sessionLoad !== load) return false;
+  const id = await createSession(firstSend);
   if (!id) return false;
   if (!(await openSession(id, true))) return false;
   const chosen = view.next || {};                     // picked on the new-session page: now the session's
@@ -4301,7 +4308,9 @@ async function ensureSession() {
   for (const key of ["model", "reasoning_effort"]) {
     if (chosen[key] && chosen[key] !== view.state[key]
         && (key !== "model" || chosen.models_scope === view.state.models_scope)) {
-      setState((await api(at("config"), { key, value: chosen[key] })).state);
+      const result = await api(at("config"), { key, value: chosen[key] });
+      if (view.session !== id) return false;
+      setState(result.state);
     }
   }
   return true;
@@ -4898,14 +4907,26 @@ async function send(mode = "steer") {
   view.sentAt = Date.now();
   const images = view.images, files = view.files;
   const typed = input.value;
-  const giveBack = () => { input.value = typed; view.images = images; view.files = files; drawThumbs(); grow(); };
+  let destination = draftKey();
+  const giveBack = () => {
+    if (draftKey() !== destination) {
+      drafts[destination] = typed;
+      draftsTouched.add(destination);
+      draftImages[destination] = images;
+      draftFiles[destination] = files;
+      saveDrafts();
+      return;
+    }
+    input.value = typed; view.images = images; view.files = files; drawThumbs(); grow();
+  };
   input.value = "";
   view.images = [];
   view.files = [];
   drawThumbs();
   grow();
   try {
-    if (!(await ensureSession())) { giveBack(); return; }
+    if (!(await ensureSession(true))) { giveBack(); return; }
+    destination = view.session;
     log.querySelector(".welcome")?.remove();
     view.sentPics = images.length ? images.map((i) => i.url) : null;
     const body = { mode, text: withFiles(text, files.filter(f => !f.conversation)),

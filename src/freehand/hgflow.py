@@ -157,7 +157,7 @@ def branch_view(root: Path, *, fields: str = 'branch,closed,current') -> dict:
     with ThreadPoolExecutor(max_workers=3) as pool:
         here = pool.submit(current, root)
         branches = pool.submit(refs, root, 'branches', '--closed', fields=fields)
-        bookmarks = pool.submit(refs, root, 'bookmarks', fields='bookmark')
+        bookmarks = pool.submit(refs, root, 'bookmarks', fields='bookmark,branch')
         return {**here.result(), 'refs': {'branches': branches.result(), 'bookmarks': bookmarks.result()}}
 
 

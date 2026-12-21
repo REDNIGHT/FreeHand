@@ -287,6 +287,10 @@ def create(root: Path, main: Path, records: dict, data: dict, *, prefer_name: bo
         hgflow.check_name(root, name)
     elif not prefer_name:
         name = 'freehand'
+    extra = data.get('alsoBookmark')
+    if extra:
+        require(mode == 'branch' and extra != name, 'Choose distinct names for the branch and bookmark.')
+        hgflow.check_name(root, extra)
     base = data.get('base') or '.'
     require(base != '0' * 40, 'Make a first commit before creating a Share. 请先完成首次提交。')
     node, _ = hgflow.revision(root, base)
@@ -307,6 +311,8 @@ def create(root: Path, main: Path, records: dict, data: dict, *, prefer_name: bo
         hgflow.update(checkout, node, timeout=180)
         if mode != 'folder':
             hg(checkout, mode, '--', name)
+        if extra:
+            hg(checkout, 'bookmark', '--', extra)
         require(not os.path.lexists(target), 'That working folder already exists.', 409)
         checkout.rename(target)
     records[str(target)] = {'managed': True, 'identity': identity(target), 'nodes': [node], 'tip': tip}
@@ -325,7 +331,8 @@ def _selectable(main: Path, target: Path, records: dict) -> dict:
     return {'managed': False}
 
 
-def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bool = False) -> Path:
+def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bool = False,
+         prepare=None) -> Path:
     root = hg_root(cwd)
     require(root and data.get('vcs') == 'hg', 'Select a Mercurial project.')
     with writing(root) as (main, records):
@@ -334,6 +341,8 @@ def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bo
                 _selectable(main, root, records)
             target = Path(str(data['path']))
             external = target != main and not _selectable(main, target, records)['managed']
+            if prepare:
+                prepare(target)
         else:
             target = create(root, main, records, data, prefer_name=prefer_name)
             external = False

@@ -1,0 +1,95 @@
+"""The composer only proposes a checkout. Creation must revalidate it before any writes."""
+import pytest
+
+from freehand import merge_target, session, workbench
+from freehand.vcs import hg
+from test_gitflow import client as git_client, repo as git_repo
+from test_mercurial import client as hg_client, repo as hg_repo
+from test_workbench import create, get, git
+
+client = git_client
+mercurial = hg_client
+repo = hg_repo
+
+
+def proposal(client, index=0, **options):
+    root = client.hub.cwd
+    code, listing = get(client, 'checkout-picker', folder=root, picker='draft')
+    assert code == 200, listing
+    row = listing['worktrees'][index]
+    return dict(cwd=str(root), path=row['path'], expected=row['branch'], identity=row['identity'], node=row['node'],
+                bookmark=row.get('bookmark'), vcs=listing['vcs'], action='use', target='',
+                head=listing.get('heads', {}).get(options.get('branch'))) | options
+
+
+def submit(client, data):
+    return client.request('/api/sessions', {'cwd': client.hub.cwd.as_posix(), 'worktree': data})
+
+
+@pytest.mark.parametrize('action', ['switch', 'create', 'isolate', 'new'])
+def test_git_first_send(client, action):
+    root = client.hub.cwd
+    git_repo(root)
+    git(root, 'branch', 'integration')
+    if action in ('switch', 'isolate'):
+        git(root, 'branch', 'task')
+    before = git(root, 'worktree', 'list')
+    data = proposal(client, action=action, branch='task', target='integration')
+    assert before == git(root, 'worktree', 'list') and git(root, 'branch', '--show-current').strip() == 'main'
+    code, result = submit(client, data)
+    assert code == 200, result
+    c = client.hub.controller(result['id'])
+    assert (c.cwd == root) == (action in ('switch', 'create'))
+    assert git(c.cwd, 'branch', '--show-current').strip() == 'task'
+    assert merge_target.choices(c, c.cwd)['target'] == 'integration'
+    assert not (c.dir / 'checkout-lock.json').exists()
+    assert session.project_path(session.info(c.dir)) == str(root)
+
+
+def test_protect_switch_and_target(client, tmp_path):
+    root = client.hub.cwd
+    git_repo(root)
+    git(root, 'branch', 'topic')
+    data = proposal(client, action='switch', branch='topic')
+    (root / 'extra').touch()
+    assert submit(client, data)[0] == 409
+    (root / 'extra').unlink()
+    assert submit(client, data | {'target': 'missing'})[0] == 409
+    assert submit(client, data | {'action': 'create'})[0] == 409
+    assert submit(client, data | {'cwd': str(tmp_path)})[0] == 409
+    c = client.hub.controller(create(client))
+    with c.session_lock():
+        assert submit(client, data)[0] == 409
+    git(root, 'worktree', 'add', str(tmp_path / 'other'), 'topic')
+    assert submit(client, data)[0] == 409
+    assert git(root, 'branch', '--show-current').strip() == 'main'
+
+
+def test_reused_worktree_refuses_stale_identity_and_wrong_repo(client, tmp_path):
+    root = client.hub.cwd
+    git_repo(root)
+    other = tmp_path / 'linked'
+    git(root, 'worktree', 'add', '-b', 'task', str(other))
+    data = proposal(client, 1)
+    git(other, 'switch', '-c', 'new-task')
+    assert submit(client, data)[0] == 409
+    git(other, 'switch', 'task')
+    other.rename(tmp_path / 'saved')
+    other.mkdir()
+    git_repo(other)
+    assert submit(client, data)[0] == 409
+    assert submit(client, proposal(client, 1))[0] == 409
+    assert not workbench.same_repository(root, other)
+
+
+def test_hg_update_only_on_send(mercurial, repo):
+    hg(repo, 'bookmark', 'review')
+    hg(repo, 'bookmark', 'work')
+    data = proposal(mercurial, action='update', branch='review', isBookmark=True)
+    data['head'] = data['node']
+    assert data['bookmark'] == 'work'
+    (repo / 'extra').touch()
+    assert submit(mercurial, data)[0] == 409
+    (repo / 'extra').unlink()
+    assert submit(mercurial, data)[0] == 200
+    assert proposal(mercurial)['bookmark'] == 'review'

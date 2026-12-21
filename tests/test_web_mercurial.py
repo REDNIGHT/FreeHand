@@ -71,16 +71,16 @@ def test_share_menu_binds_isolated_conversation(client, repo, chrome_page):
     start(page, client, create(client))
     page.eval(f'openFolder({json.dumps(str(repo))})')
     page.wait_for("!view.session && freehandPanels.summary()?.vcs === 'hg'", timeout=30)
-    page.eval("document.querySelector('.chip.worktree').click()")
-    page.wait_for("!!document.querySelector('.worktrees-menu')")
-    page.eval("[...document.querySelectorAll('.pop button')].find(b=>b.textContent.includes('Hg Share')).click()")
+    page.wait_for("!!document.querySelector('.draft-trees .draft-add')", timeout=30)
+    assert page.eval("document.querySelector('.draft-targets').checkVisibility()")
+    page.eval("document.querySelector('.draft-trees .draft-add').click()")
     page.wait_for("!!document.querySelector('dialog[open] .hg-share-form')")
     assert 'Created when the conversation starts' in page.eval('dialog.innerText')
-    page.eval("dialog.querySelector('select').value='folder';dialog.querySelector('select').onchange()")
+    assert page.eval("dialog.querySelector('select').value") == 'folder'
     assert page.eval("dialog.querySelector('[name=name]').disabled")
     page.eval("dialog.querySelector('.ink').click()")
-    page.wait_for("view.nextWorktree?.mode === 'folder'")
-    assert page.eval('ensureSession()')
+    assert page.eval('freehandNewSession(true)')['worktree']['mode'] == 'folder'
+    assert page.eval('ensureSession(true)')
     sid = page.eval('view.session')
     folder = client.hub.controller(sid).cwd
     assert folder != repo and (folder / '.hg/sharedpath').exists()
@@ -285,14 +285,14 @@ def test_new_conversation_selects_sibling_without_registry(client, repo, tmp_pat
     page.wait_for("document.querySelectorAll('.hg-worktree').length === 2", timeout=30)
     page.eval(f'openFolder({json.dumps(str(repo))})')
     page.wait_for("!view.session && freehandPanels.summary()?.vcs === 'hg'", timeout=30)
-    page.eval("document.querySelector('.chip.worktree').click()")
-    page.wait_for("!!document.querySelector('.worktrees-menu')")
-    assert page.eval("document.querySelector('.checkout-current .tree-path').title") == str(repo)
+    page.wait_for("!!document.querySelector('.draft-trees input')", timeout=30)
+    assert page.eval("document.querySelector('.draft-trees [aria-pressed=true]').title") == str(repo)
+    page.eval("document.querySelector('.draft-trees input').focus()")
     page.call('Input.insertText', {'text': 'SIBLING-share'})
-    assert page.eval("[...document.querySelectorAll('.worktree-list button')].map(b => b.title)") == [str(target)]
-    page.eval("document.querySelector('.worktree-list button').click()")
-    page.wait_for('view.nextWorktree?.path?.endsWith("/sibling-share")')
-    assert page.eval('ensureSession()')
+    assert page.eval("[...document.querySelectorAll('.draft-trees .draft-option')].map(b=>b.title)") == [str(target)]
+    page.eval("document.querySelector('.draft-trees .draft-option').click()")
+    assert page.eval('freehandNewSession(true)')['worktree']['path'] == str(target)
+    assert page.eval('ensureSession(true)')
     assert client.hub.controller(page.eval('view.session')).cwd == target
     assert not hgshares.registry(repo).exists()
     assert not page.exceptions

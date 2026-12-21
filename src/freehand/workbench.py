@@ -143,7 +143,7 @@ def read_git(cwd: Path, *args: str, timeout: int = 20, names: list[str] | None =
     return run(cwd, git_command([*GIT, *READ_ONLY, *no_filters(names)], *args), timeout)
 
 
-def registered_worktrees(cwd: Path) -> list[dict[str, str]]:
+def registered_worktrees(cwd: Path, *, details: bool = False) -> list[dict]:
     # NUL framing preserves spaces, quotes and Unicode; truncated output must not grant access.
     listing = git(cwd, *WORKTREE_LIST, timeout=2)
     if not listing.endswith("\0\0"):
@@ -154,6 +154,8 @@ def registered_worktrees(cwd: Path) -> list[dict[str, str]]:
         raw = fields.get("worktree")
         if raw and "bare" not in fields and "prunable" not in fields and Path(raw).is_dir():
             rows.append({"path": raw, "branch": fields.get("branch", "").removeprefix("refs/heads/")})
+            if details:
+                rows[-1].update(node=fields.get('HEAD', ''), locked='locked' in fields)
     return rows
 
 
@@ -557,6 +559,9 @@ class Workbench:
             from freehand import checkout_picker
             controller, cwd, project = self.place(data)
             require(not controller or data.get("cwd") == str(cwd), "The working folder changed.", 409)
+            if not controller and data.get('picker') == 'draft':
+                from freehand import checkout_draft
+                return checkout_draft.choices(self, cwd)
             if controller and data.get('picker') == 'targets':
                 from freehand import merge_target
                 return merge_target.choices(controller, cwd, menu=data.get('summary') != '1')

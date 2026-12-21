@@ -95,6 +95,18 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 - `checkout_activity.py` 和 `web/checkout-activity.js` 在工作树列表显示占用会话、跳转链接和活动时间。
   不参与操作授权；保留 F011、F017 的信任、忙碌与清理检查。
 
+## F030 新对话工作位置
+
+- `web/checkout-draft.js` 复用 F022 的键盘导航、搜索菜单和 F019 的占用统计。候选和操作按新对话页面及项目隔离，
+  `checkout-picker?picker=draft` 只读已列项目，返回检出身份、占用摘要和本地引用，不执行切换或创建。
+- `web/app.js` 只在首发提交待执行操作。`Hub.create` 沿用项目、信任和父会话检查，持工作台锁调用
+  `checkout_draft.bind`，复核 Git 登记和同仓身份或 Hg Share 登记，原地切换须先核对占用和干净状态。
+  复用 `session.create` 绑定保护，保存 F028 目标，不发送合并请求。旧 `worktree` 创建调用不带 `action`。
+  升级时核对未发送草稿、打开终端、失败重试和已有会话工具栏，不改模型请求或运行时。
+- `web/hg-draft.js` 和 `hg_draft.py` 区分命名分支和可选的私有书签；先验证名称、起点和目标，再执行首发操作。
+  `merge-target.json` 的 `hgRef` 保存所选主线的类型、名称与所属目录；不指定时省略。仅当另一可用目录实际检出
+  该引用才填充 `hg` 目标身份，否则保留空对象，避免误用主目录。核对同名书签、停用不删除、失效引用和新 Share。
+
 ## 内核例外：Responses 工具记录完整性（F001、F014）
 
 按已合入的官方提交 `7baf3e5` 核对，内核差异限于 `runtime/agent.py`、`runtime/providers.py` 和

@@ -9,13 +9,15 @@ from pathlib import Path
 from freehand import safepath
 
 
-def occupancy(paths: list[str]) -> dict:
+def occupancy(paths: list[str], *, ids_only: bool = False) -> dict:
     """Only called for rows already listed by the workbench, never for arbitrary client paths."""
     from freehand import checkout_guard, session
     from freehand.workbench import read_json
 
     roots = {raw: Path(raw).resolve() for raw in paths}
     result = {raw: {'users': []} for raw in roots}
+    if not session.sessions_dir().is_dir():
+        return result
     for d in session.sessions_dir().iterdir():
         if d.is_symlink() or not d.is_dir():
             continue
@@ -26,8 +28,10 @@ def occupancy(paths: list[str]) -> dict:
         path = Path(cwd).resolve()
         for raw, root in roots.items():
             if checkout_guard.within(path, root):
-                title = info.get('title') or session.first_user_text(d) or d.name
-                user = {'id': d.name, 'title': title[:100], 'archived': bool(info.get('archived'))}
+                user = {'id': d.name}
+                if not ids_only:  # The new conversation picker never needs to open the transcript for titles.
+                    title = info.get('title') or session.first_user_text(d) or d.name
+                    user.update(title=title[:100], archived=bool(info.get('archived')))
                 result[raw]['users'].append(user)
                 meta = d / '.state' / 'meta.json'
                 with contextlib.suppress(OSError):

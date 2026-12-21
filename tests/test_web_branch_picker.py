@@ -46,6 +46,31 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
     page.eval("freehandPanels.refresh({pr:false})")
     click(page, "#input")
     page.call("Input.insertText", {"text": "Keep this draft"})
+    if not existing:
+        page.wait_for("!!document.querySelector('.draft-branches input')")
+        click(page, '.draft-branches input')
+        names = "[...document.querySelectorAll('.draft-branches .draft-option')].map(b => b.title)"
+        assert page.eval(names) == branches
+        key(page, 'ArrowUp')
+        assert page.eval('document.activeElement.title') == 'main'
+        key(page, 'Home')
+        assert page.eval('document.activeElement.title') == 'feature/000'
+        click(page, '.draft-branches input')
+        before = page.eval("input.getBoundingClientRect().top")
+        page.call('Input.insertText', {'text': ' MaIN '})
+        assert page.eval("input.getBoundingClientRect().top") == before
+        assert page.eval(names) == ['main']
+        page.eval("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', "
+                  "{key:'Enter', keyCode:229, bubbles:true}))")
+        assert not page.eval('dialog.open')
+        key(page, 'Enter')
+        click(page, 'dialog .choices button')
+        assert page.eval('freehandNewSession(true)')['worktree']['action'] == 'isolate'
+        click(page, '.draft-trees .draft-option')
+        assert page.eval('freehandNewSession(true)')['worktree']['action'] == 'use'
+        assert wb.git(cwd, 'branch', '--show-current').strip() == 'feature/000'
+        assert page.eval('input.value') == 'Keep this draft' and not page.exceptions
+        return
     open_picker(page)
     assert page.eval("[...document.querySelectorAll('.branch-list button')].map(b => b.title)") == branches[1:]
     assert page.eval("document.activeElement.matches('.branches-menu input')")
@@ -57,7 +82,7 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
     assert in_view(page)
     assert page.eval("(() => { const l = document.querySelector('.branch-list'); "
                      "return l.scrollHeight > l.clientHeight; })()")
-    review_screenshots(page, "branches-switch" if existing else "branches-worktree")
+    review_screenshots(page, "branches-switch")
     key(page, "ArrowUp")
     assert page.eval("document.activeElement.title") == "main"
     key(page, "Home")
@@ -81,26 +106,9 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
     page.eval("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', "
               "{key:'Enter', keyCode:229, bubbles:true}))")
     assert page.eval("Boolean(document.querySelector('.branches-menu')) && !dialog.open")
-    if existing:
-        click(page, ".branch-list button")
-    else:
-        key(page, "Enter")
-    if existing:
-        page.wait_for("document.querySelector('#checkout-bar .chip.branch').textContent === 'main'")
-        assert wb.git(cwd, "branch", "--show-current").strip() == "main"
-    else:
-        page.wait_for("dialog.open")
-        assert "from main" in page.eval("dialog.textContent")
-        page.eval("dialog.querySelector('input').select()")
-        page.call("Input.insertText", {"text": "freehand/from-main"})
-        key(page, "Enter")
-        page.wait_for("view.nextWorktree?.base === 'main' && !dialog.open")
-        assert page.eval("freehandNewSession()") == {"worktree": {"branch": "freehand/from-main", "base": "main"}}
-        assert wb.git(cwd, "branch", "--show-current").strip() == "feature/000"
-        click(page, ".chip.worktree")
-        page.wait_for("!!document.querySelector('.worktrees-menu')")
-        click(page, ".worktrees-menu button")
-        assert page.eval("freehandNewSession()") == {}
+    click(page, ".branch-list button")
+    page.wait_for("document.querySelector('#checkout-bar .chip.branch').textContent === 'main'")
+    assert wb.git(cwd, "branch", "--show-current").strip() == "main"
     assert page.eval("input.value") == "Keep this draft"
     assert client.hub.controller(sid).agent.meta["model_calls"] == 0
     assert not page.exceptions
@@ -135,7 +143,11 @@ def test_branch_picker_dismissal_search_reset_and_small_viewports(client, chrome
             page.eval("freehandPanels.refresh({pr:false})")
         for width, height in ((390, 600), (640, 360)):
             page.set_viewport(width, height)
-            open_picker(page)
+            if existing:
+                open_picker(page)
+            else:
+                page.wait_for("!!document.querySelector('.draft-more')")
+                click(page, '.draft-more')
             assert in_view(page)
             key(page, "ArrowUp")
             assert page.eval("document.activeElement.title") == "main"
