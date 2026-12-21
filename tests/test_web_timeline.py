@@ -21,6 +21,8 @@ def page(tmp_path, isolated_home, chrome_binary):
         page.navigate(server.address(httpd, hub))
         page.wait_for("Boolean(view.overview) && document.querySelector('#log .welcome') !== null")
         page.call("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-reduced-motion", "value": "reduce"}]})
+        # The draft controls can still change the transcript height after the welcome message appears.
+        page.eval("freehandNewSession(false)")
         yield page
         assert not page.exceptions
     finally:
@@ -629,7 +631,8 @@ def test_new_scroll_wins_over_pending_jump_and_image_restore(page, tmp_path):
 
 
 def test_timeline_glides_to_first_and_local_turns_without_paging(page, tmp_path):
-    page.call('Emulation.setEmulatedMedia', {'features': [{'name': 'prefers-reduced-motion', 'value': 'no-preference'}]})
+    motion = {'name': 'prefers-reduced-motion', 'value': 'no-preference'}
+    page.call('Emulation.setEmulatedMedia', {'features': [motion]})
     paged_chat(page, tmp_path, 30, image=True)
     wheel(page, -400)
     page.wait_for('!view.stuck && fromBottom() >= 399')
@@ -648,6 +651,25 @@ def test_timeline_glides_to_first_and_local_turns_without_paging(page, tmp_path)
         assert page.eval('new Set(steps).size') >= 3
         assert page.eval('!view.stuck && log.querySelectorAll(".you").length === 6')
     assert page.eval("performance.getEntriesByType('resource').filter(r=>r.name.includes('/history?')).length") == 1
+
+
+def test_pointer_interrupts_glide_and_restores_scroll_anchoring(page):
+    motion = {'name': 'prefers-reduced-motion', 'value': 'no-preference'}
+    page.call('Emulation.setEmulatedMedia', {'features': [motion]})
+    draw(page, history(8))
+    start = page.eval('log.scrollTop')
+    assert start > 0
+    # Interrupt within one frame so this also exercises the first pending animation callback on slow hosts.
+    assert page.eval("""(() => {
+      log.style.overflowAnchor = 'auto';
+      document.querySelector('.timeline-mark:first-child').click();
+      if (!log.timelinePage.glide || log.style.overflowAnchor !== 'none') return false;
+      log.dispatchEvent(new PointerEvent('pointerdown'));
+      return !log.timelinePage.glide && log.style.overflowAnchor === 'auto';
+    })()""")
+    next_paint(page)
+    assert page.eval('log.scrollTop') == start
+    assert page.eval("!log.querySelector('.timeline-landing')")
 
 
 def test_history_replay_scrolls_only_once(page):

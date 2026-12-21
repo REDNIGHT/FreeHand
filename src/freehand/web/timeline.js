@@ -1,5 +1,5 @@
 /* The rail is outside the transcript: folding work and streaming output must not move its hit targets. */
-function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn) {
+function conversationTimeline(log, { beforeJump, navigate, summaries, rememberReading, readerMoved }) {
   const make = (tag, cls, text = "") => {
     const node = document.createElement(tag);
     node.className = cls;
@@ -89,17 +89,68 @@ function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn
     const timer = setTimeout(clear, 1200);
     page.clearLanding = clear;
   }
+  // Native smooth scrolling reports the same scroll events as a wheel. Drive the motion here so each
+  // frame can commit its own baseline and any movement beyond it belongs to the reader.
+  function scrollToTurn(node, index) {
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const page = log.timelinePage;
+    const destination = () => index === firstVisibleTurn(page.total) ? 0
+      : log.scrollTop + node.getBoundingClientRect().top - log.getBoundingClientRect().top - 16;
+    const start = log.scrollTop;
+    const distance = Math.abs(destination() - start);
+    const duration = reduced ? 0 : Math.min(420, 160 + distance / 8);
+    const anchoring = log.style.overflowAnchor;
+    log.style.overflowAnchor = "none";
+    const began = performance.now();
+    let frame;
+    const stop = () => {
+      log.style.overflowAnchor = anchoring;
+      cancelAnimationFrame(frame);
+      page.glide = null;
+    };
+    const move = (now) => {
+      if (page !== log.timelinePage || !node.isConnected || readerMoved()) { stop(); return; }
+      const progress = duration && distance > 1 ? Math.max(0, Math.min(1, (now - began) / duration)) : 1;
+      // Images can change the destination while moving. The final frame always uses the current layout.
+      const end = destination();
+      log.scrollTop = end + (start - end) * (1 - progress) ** 3;
+      if (progress < 1) {
+        rememberReading(null);
+        frame = requestAnimationFrame(move);
+      } else {
+        stop();
+        rememberReading({ element: node, top: node.getBoundingClientRect().top });
+        highlight(node);
+        page.observe?.();
+      }
+    };
+    page.glide = stop;
+    rememberReading(null);
+    move(began);
+  }
+
+  function stopTimelineMotion() {
+    log.timelinePage?.glide?.();
+    log.timelinePage?.clearLanding?.();
+  }
+  function interruptTimeline() {
+    if (log.timelinePage?.jump) log.timelinePage.cancel();
+    stopTimelineMotion();
+  }
+  log.addEventListener("pointerdown", interruptTimeline, { passive: true });
+
   async function jump(index) {
     const mine = ++navigation;
     hide();
+    stopTimelineMotion();
+    log.timelinePage?.cancel?.();
     beforeJump();
     const local = turns[index]?.node;
     const node = local || await navigate(index, () => navigation === mine);
     if (mine !== navigation || !node?.isConnected) return;
     node.tabIndex = -1;
     node.focus({ preventScroll: true });
-    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    scrollToTurn(node, index, reduced, () => highlight(node));
+    scrollToTurn(node, index);
   }
   function show(button, start, end, group) {
     hide();
@@ -270,4 +321,5 @@ function conversationTimeline(log, beforeJump, navigate, summaries, scrollToTurn
   log.addEventListener("load", schedule, true);
   log.addEventListener("toggle", schedule, true);
   schedule();
+  return { stopTimelineMotion, interruptTimeline };
 }

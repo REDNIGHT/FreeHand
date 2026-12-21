@@ -71,7 +71,7 @@
 | F015 | `web/index.html`、`web/app.*`、`web/conversation-tree.*`、`web/workbench.js` | 视图偏好；窄栏无项目时仍可切换、添加项目；搜索、活动计数与按键提示 |
 | F016 | 内置 Skill 已移除 | F018 复用投递记录，不恢复自动合并和技能开关 |
 | F017 | `tree_delete.py`、`git_worktrees.py`、`checkout_guard.py` | 家目录 `git-worktrees/`、`hg-shares/`；复核身份与占用 |
-| F018 | `commands/`、`usercommands.py`、`cli.py` | 家目录 `worktree-tasks/`；命令展开与覆盖、登记、同项目父子关系与投递去重 |
+| F018 | `commands/`、`usercommands.py`、`cli.py`、`web/command-chips.*` | 家目录 `worktree-tasks/`；命令展开与覆盖、登记、同项目父子关系与投递去重 |
 | F019 分支 | `gitflow.py`、`hgflow.py`、`workbench.py`、`web/panels.js`、`web/workbench.js` | 本地只读，独立于公共摘要、底栏菜单和工作树扫描 |
 | F019 | `checkout_activity.py`、`web/checkout-activity.js`、`workbench.py`、`web/panels.js`、`web/workbench.js` | 只读，不落盘 |
 | F020 | 已移除 | 不再读写旧锁记录或附加模型提示，原有占用标签归 F019 |
@@ -87,7 +87,8 @@
 | F030 | `checkout_draft.py`、`hg_draft.py`、`web/checkout-draft.*`、`web/hg-draft.js` | F019、F028，浏览器按项目记住主线 |
 | F031 | `project_init.py`、`web/project-init.*`、F030 | 项目 `.git` 或 `.hg`；复核信任、目录身份和已有仓库，保留草稿 |
 
-F007 最近 16 轮各有一个圆点，此前每 16 轮一根竖条（末组可不满），最多 3 根；排队消息不计入轮数。
+F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。
+最近 16 轮各有一个圆点，此前每 16 轮一根竖条（末组可不满），最多 3 根；排队消息不计入轮数。
 
 超过 64 轮后，竖条上方只显示历史图标，悬停、聚焦或点击可查看总轮数、最近及更早轮数和范围；不请求历史。
 历史图标为 10px，与首根竖条的留白同圆点间距，点击区域保留 30×24px，样式见 `web/timeline-history.css`。
@@ -216,6 +217,7 @@ F031 仅当已选项目及其上级未受版本管理且有可用工具时，输
 
 | 编号 | 相关测试文件 |
 |---|---|
+| F001、F012、F014 扩展边界 | `test_extension_boundaries.py` |
 | F001、F014 | `test_runtime.py`、`test_providers.py`、`test_compaction.py`、`test_rewind_preview.py` |
 | F002 跨页折叠 | `test_web_paged_turns.py` |
 | F002–F005 | `test_history_pages.py`、`test_session_history.py`、`test_server.py`、`test_acp.py` |
@@ -232,6 +234,7 @@ F031 仅当已选项目及其上级未受版本管理且有可用工具时，输
 | F016 | `test_usercommands.py`、`test_setup.py`、`test_web_workbench.py` |
 | F017 | `test_tree_delete.py`、`test_web_tree_delete.py`、`test_gitflow.py`、`test_hgshares.py`、`test_server.py` |
 | F018 | `test_usercommands.py`、`test_tui_fixes.py`、`test_web_server_extras.py`、`test_web_e2e_more.py` |
+| F018 行内标签 | `test_web_composer.py`、`test_web_e2e_more.py`、`test_web_server_extras.py` |
 | F018 终端 | `test_inputs.py`、`test_interactive.py`、`test_status_line_command.py` |
 | F018 交接 | `test_worktree_task.py`、`test_packaging.py` |
 | F019 分支 | `test_branch_view.py`、`test_web_checkout_refresh.py`、`test_checkout_picker.py`、F009、F022 |

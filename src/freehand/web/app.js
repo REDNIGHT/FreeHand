@@ -6954,54 +6954,6 @@ async function jumpToTurn(n, chosen) {
   }
 }
 
-// Native smooth scrolling reports the same scroll events as a wheel. Drive the motion here so each
-// frame can commit its own baseline and any movement beyond it belongs to the reader.
-function scrollToTurn(node, index, reduced, onArrival) {
-  const page = log.timelinePage;
-  const destination = () => index === firstVisibleTurn(page.total) ? 0
-    : log.scrollTop + node.getBoundingClientRect().top - log.getBoundingClientRect().top - 16;
-  const start = log.scrollTop;
-  const distance = Math.abs(destination() - start);
-  const duration = reduced ? 0 : Math.min(420, 160 + distance / 8);
-  const anchoring = log.style.overflowAnchor;
-  log.style.overflowAnchor = "none";
-  const began = performance.now();
-  let frame;
-  const stop = () => {
-    log.style.overflowAnchor = anchoring;
-    cancelAnimationFrame(frame);
-    page.glide = null;
-  };
-  const move = (now) => {
-    if (page !== log.timelinePage || !node.isConnected || log.scrollTop !== lastScrollTop) { stop(); return; }
-    const progress = duration && distance > 1 ? Math.max(0, Math.min(1, (now - began) / duration)) : 1;
-    // Images can change the destination while moving. The final frame always uses the current layout.
-    const end = destination();
-    log.scrollTop = end + (start - end) * (1 - progress) ** 3;
-    if (progress < 1) {
-      rememberReading(null);
-      frame = requestAnimationFrame(move);
-    } else {
-      stop();
-      rememberReading({ element: node, top: node.getBoundingClientRect().top });
-      onArrival();
-      page.observe?.();
-    }
-  };
-  page.glide = stop;
-  rememberReading(null);
-  move(began);
-}
-
-function stopTimelineMotion() {
-  log.timelinePage?.glide?.();
-  log.timelinePage?.clearLanding?.();
-}
-function interruptTimeline() {
-  if (log.timelinePage?.jump) log.timelinePage.cancel();
-  stopTimelineMotion();
-}
-log.addEventListener("pointerdown", interruptTimeline, { passive: true });
 log.addEventListener("scroll", followScroll, { passive: true });
 // A timeline jump may land right at the limit, where another wheel gesture produces no scroll event.
 log.addEventListener("wheel", (event) => {
@@ -7019,14 +6971,17 @@ log.addEventListener("wheel", (event) => {
   if (event.deltaY < 0 ? log.scrollTop <= 1 : fromBottom() <= 1) log.timelinePage?.scroll?.(event.deltaY);
 }, { passive: true });
 initPanelResize();
-conversationTimeline(log, () => {
-  stopTimelineMotion();
-  log.timelinePage?.cancel?.();
-  rememberReading(null);
-  view.stuck = false;
-  syncLatest();
-}, guard(jumpToTurn),
-  guard((start, count) => api(at(`timeline?start=${start}&count=${count}`))), scrollToTurn);
+const { stopTimelineMotion, interruptTimeline } = conversationTimeline(log, {
+  beforeJump() {
+    rememberReading(null);
+    view.stuck = false;
+    syncLatest();
+  },
+  navigate: guard(jumpToTurn),
+  summaries: guard((start, count) => api(at(`timeline?start=${start}&count=${count}`))),
+  rememberReading,
+  readerMoved: () => log.scrollTop !== lastScrollTop,
+});
 for (const node of [log, $("drawer-body")]) node.addEventListener("click", (event) => {
   const button = event.target.closest("[data-copy], [data-wrap]");
   if (!button) return;
