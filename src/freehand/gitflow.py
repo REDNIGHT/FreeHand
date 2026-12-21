@@ -80,30 +80,63 @@ def main_worktree(root: Path) -> Path:
     return Path(first[len("worktree "):]).resolve() if first.startswith("worktree ") else root
 
 
+def _tracking_counts(root: Path) -> tuple[int, int] | None:
+    counts = _try(root, "rev-list", "--left-right", "--count", "HEAD...@{upstream}").split()
+    if len(counts) == 2:
+        return int(counts[0]), int(counts[1])
+    return None
+
+
+def branch_view(root: Path) -> dict[str, Any]:
+    # :short can produce heads/name when a tag has the same name. Keep the exact local branch name.
+    fmt = "%(HEAD)%(refname:strip=2)%09%(objectname)%09%(committerdate:unix)%09%(upstream:short)"
+    refs = read_git(root, "for-each-ref", "--sort=-committerdate", "--format=" + fmt, "refs/heads", names=[])
+    commits, dates = {}, {}
+    branch = upstream = ""
+    require(not refs or refs.endswith("\n"), "Incomplete branch list.", 409)
+    for line in refs.split("\n")[:-1]:
+        ref, oid, stamp, tracking = line.split("\t")
+        name = ref[1:]
+        commits[name] = oid
+        if stamp.isdigit():
+            dates[name] = int(stamp)
+        if ref.startswith("*"):
+            branch, upstream = name, tracking
+    if not branch:  # Unborn branches have no ref; a detached HEAD has no branch.
+        branch = read_git(root, "branch", "--show-current", names=[]).strip()
+    # Only the current branch needs local tracking counts. Its configured upstream may have gone away.
+    counts = _tracking_counts(root) if upstream else None
+    if counts is None:
+        upstream = ""
+    ahead, behind = counts or (0, 0)
+    return {"repo": True, "root": str(root), "branch": branch, "branches": list(commits),
+            "branch_dates": dates, "branch_commits": commits, "upstream": upstream, "ahead": ahead, "behind": behind}
+
+
 def summary(cwd: Path, pr: bool = True, *, tab: str = "") -> dict[str, Any]:
     """What the header and the composer show about the repository *cwd* is in, and the one action offered."""
     try:
         root = git_root(cwd)
     except WorkbenchError:
         return {"repo": False}
+    if tab == "Branches":
+        return branch_view(root)
     branch = _try(root, "branch", "--show-current")
     rows = status_rows(root, filters(root))
     files = [r["path"] for r in rows]
     remotes = _try(root, "remote").splitlines()
     upstream = _try(root, "rev-parse", "--abbrev-ref", "@{upstream}")
-    ahead = behind = 0
     if upstream:
-        counts = _try(root, "rev-list", "--left-right", "--count", "HEAD...@{upstream}").split()
-        if len(counts) == 2:
-            ahead, behind = int(counts[0]), int(counts[1])
+        ahead, behind = _tracking_counts(root) or (0, 0)
     else:
+        behind = 0
         ahead = int(_try(root, "rev-list", "--count", "HEAD") or 0) if branch else 0
     remote = upstream.split("/", 1)[0] if upstream else ("origin" if "origin" in remotes else
                                                            (remotes[0] if remotes else ""))
     base = default_branch(root, remote)
     main = main_worktree(root)
     fmt = "%(refname:short)"
-    if tab in ("Branches", "Worktrees"):
+    if tab == "Worktrees":
         fmt += "%09%(objectname)%09%(committerdate:unix)"
     refs = _try(root, "for-each-ref", "--sort=-committerdate", "--format=" + fmt, "refs/heads").splitlines()
     branches, dates = [], {}
@@ -112,7 +145,7 @@ def summary(cwd: Path, pr: bool = True, *, tab: str = "") -> dict[str, Any]:
         branches.append(name)
         oid, _, stamp = extra.partition("\t")
         if stamp.isdigit():
-            dates[oid if tab == "Worktrees" else name] = int(stamp)
+            dates[oid] = int(stamp)
     out = {"repo": True, "root": str(root), "branch": branch, "changes": len(files), "upstream": upstream,
            "changed": files[:20],
            "ahead": ahead, "behind": behind, "remote": remote, "default": base,
@@ -132,8 +165,6 @@ def summary(cwd: Path, pr: bool = True, *, tab: str = "") -> dict[str, Any]:
         from freehand import checkout_activity
         out["trees"] = workbench.listed_worktrees(root)
         checkout_activity.git_trees(root, out["trees"], rows, dates)
-    elif tab == "Branches":
-        out["branch_dates"] = dates
     elif tab == "History":
         out.update(workbench.git_history(root, out["branches"]))
     return out

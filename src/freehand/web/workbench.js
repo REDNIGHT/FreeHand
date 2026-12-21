@@ -584,7 +584,7 @@
           Changes: [data.files, data.merging, data.new_branch],
           History: [data.history, data.log, data.stashes],
           Branches: [data.branch, data.branches, data.branch_dates, data.refs, data.node, data.new_branch,
-            data.merging],
+            data.merging, data.bookmark],
           Remotes: [data.remotes, data.paths],
           Worktrees: [data.trees || data.worktrees, data.occupancy, data.can_create],
         };
@@ -1097,16 +1097,23 @@
         await freehandPanels.refresh();
       };
       const remote = async (action) => {
-        const where = action === "push" && data.push_to ? ` Push goes to ${data.push_to}.` : "";
+        const target = data;
+        const info = action === "push" && !target.remotes
+          ? await request("git-summary", { tab: "Remotes", cwd: target.cwd, pr: "0" }, sid) : target;
+        if (sid !== view.session || data !== target || !active(body)) return;
+        if (info.root !== target.root || info.branch !== target.branch || info.vcs !== target.vcs) {
+          return toast(tr("Checkout changed. Refresh first.", "检出已变更，请先刷新。"));
+        }
+        const where = action === "push" && info.push_to ? ` Push goes to ${info.push_to}.` : "";
         if (await danger(cap(action), "Use this branch's configured remote? Git credentials and hooks are used. "
           + "Pull is fast-forward only; push never force-pushes." + where, cap(action))) {
           let upstream = "";
-          if (action === "push" && !data.upstream) {
-            upstream = await askText("Set upstream", "Remote name for this branch", data.remotes[0] || "origin");
+          if (action === "push" && !info.upstream) {
+            upstream = await askText("Set upstream", "Remote name for this branch", info.remotes[0] || "origin");
             if (!upstream) return;
           }
           await op(action, { confirm: true, upstream,
-            ...(action === "push" && data.push_to && !upstream ? { expect: data.push_to } : {}) });
+            ...(action === "push" && info.push_to && !upstream ? { expect: info.push_to } : {}) });
         }
       };
       const summary = el("span", "git-branch");
@@ -1240,7 +1247,7 @@
                 await op("branch-delete", { branch, confirm: true });
             }), button("Merge…", async () => {
               if (await danger("Merge branch?", `Merge ${branch} into ${data.branch}?`, "Merge"))
-                await op("merge", { branch });
+                await op("merge", { branch: `refs/heads/${branch}` });
             })));
           content.append(branchButton("Create & switch branch…", async () => {
             const branch = await askText("New branch", "Branch name");

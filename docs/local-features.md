@@ -30,7 +30,7 @@
 | F016 | 已移除：内置技能与工作树任务 | `refactor/command-handoff` | 应用层 | 交接改用 F018 命令 |
 | F017 | 删除遇忙即退；可选清理独立工作树，列出占用对话 | `feature/tree-delete-worktree`、`fix/session-removal-locks` | 应用层 | 无等价实现 |
 | F018 | Markdown 内置命令、任务规划与工作树交接 | `feature/builtin-commands`、`plan-cmd` | 应用层 | 部分：内置提示词和个人命令 |
-| F019 | Git/Hg 工作树最近活动、分支和书签提交时间、可见分页按需刷新 | `refactor/checkout-management` | 应用层 | 部分：回合后摘要与文件变更去重刷新 |
+| F019 | Git/Hg 工作树最近活动、分支和书签提交时间、可见分页按需刷新 | `refactor/checkout-management`、`branch-speed` | 应用层 | 部分：回合后摘要与文件变更去重刷新 |
 | F020 | Git/Hg 本对话三级界面锁、左侧统一标注占用、横排带框对话标签与跳转、漂移复核与新对话默认级别 | `checkout-lock`、`checkout-bar` | 适配 | 无等价实现 |
 | F021 | 发送按钮提示显示发送、排队、换行和引导快捷键 | `local-dev` | 应用层 | 部分：输入框下方常驻提示 |
 | F022 | 下方工具栏左端为本对话锁，独立搜索工作树、分支与书签 | `checkout-bar`、`compact-composer`、`fix/checkout-picker` | 应用层 | 部分：合并分支按钮 |
@@ -68,6 +68,7 @@
 | F016 | 内置 Skill 已移除 | F018 复用投递记录，不恢复自动合并和技能开关 |
 | F017 | `tree_delete.py`、`git_worktrees.py`、`checkout_guard.py` | 家目录 `git-worktrees/`、`hg-shares/`；复核身份与占用 |
 | F018 | `commands/`、`usercommands.py`、`cli.py` | 家目录 `worktree-tasks/`；命令展开与覆盖、登记、同项目父子关系与投递去重 |
+| F019 分支 | `gitflow.py`、`hgflow.py`、`workbench.py`、`web/panels.js`、`web/workbench.js` | 本地只读，独立于公共摘要、底栏菜单和工作树扫描 |
 | F019 | `checkout_activity.py`、`web/checkout-activity.js`、`workbench.py`、`web/panels.js`、`web/workbench.js` | 只读，不落盘 |
 | F020 | `checkout_lock.py`、`web/checkout-lock.*` | 会话目录 `checkout-lock.json`；身份与版本复核 |
 | F021 | `web/app.js`、`web/app.css` | 无新增数据；快捷键随发送状态变化，保留停止和其他窗口运行提示 |
@@ -128,6 +129,10 @@ F017 仅在对话树删除确认框提供，默认不清理。完整检查其他
 F019 右侧 Git/Hg 工作树分页当前目录置顶，其余按最近活动倒序，同一时间优先有对话占用的目录。
 最近活动取当前提交、可读取的未提交文件修改时间和占用对话更新时间中的最新值。忽略文件和已删除文件不提供时间。
 工作树、分支和书签的时间紧跟左侧名称，悬停可查来源和本地时间。分支和书签显示所指提交时间，不代表切换或移动时间。Hg 工作树标题不显示修订号。
+
+F019 右侧「分支」只读本地引用。Git 批量读取分支、当前标识、提交和时间；未出生或游离时补查当前名称，
+有上游时只计算当前分支的本地同步计数。Hg 并行读取当前检出、命名分支和书签。不等文件状态、工作树、占用、PR 或项目脚本。
+分页结果更新当前标识，不替换公共摘要；打开顶部工作区菜单时再核对操作，点击面板推送时另查目标。
 
 F019 右侧分页支持连续移除 Git 工作树和 Hg Share（`fix/repeat-remove`）。后台确认成功后按路径更新列表，
 按下工作树行至点击完成期间延后重绘。每次单独勾选删除，拒绝或取消不移除目录，失败可原地重试。
@@ -190,6 +195,7 @@ AI 可拒绝或提出轮数与两个清理开关，待确认方案只在内存�
 | F018 | `test_usercommands.py`、`test_tui_fixes.py`、`test_web_server_extras.py`、`test_web_e2e_more.py` |
 | F018 终端 | `test_inputs.py`、`test_interactive.py`、`test_status_line_command.py` |
 | F018 交接 | `test_worktree_task.py`、`test_packaging.py` |
+| F019 分支 | `test_branch_view.py`、`test_web_checkout_refresh.py`、`test_checkout_picker.py`、F009、F020 |
 | F019 移除 | `test_web_worktree_removal.py`、`test_web_vcs_review.py`、`test_web_mercurial.py` |
 | F019 | `test_checkout_views.py`、`test_web_checkout_refresh.py`、`test_web_vcs_review.py`、`test_web_ui.py`、F011、F022 |
 | F020 | `test_checkout_lock.py`、`test_web_checkout_lock.py`、F009–F011 与 F017 回归 |

@@ -568,6 +568,8 @@ class Workbench:
                 require(data.get("cwd") == str(cwd), "The working folder changed.", 409)
             if root := vcs.hg_root(cwd):
                 from freehand import hgflow, hgshares
+                if tab == "Branches":
+                    return {"repo": True, "vcs": "hg", "root": str(root), "cwd": str(cwd), **hgflow.branch_view(root)}
                 result = {**hgflow.summary(root), "cwd": str(cwd)}
                 if result.get("error"):
                     return result
@@ -577,7 +579,7 @@ class Workbench:
                     result["history"] = hgflow.history(root)
                 elif tab == "Remotes":
                     result.update(hgflow.details(root, {"tab": "remotes"}))
-                if tab == "Branches" or (controller and data.get("picker") == "branches"):
+                if controller and data.get("picker") == "branches":
                     result["refs"] = hgflow.details(root, {"tab": "refs"})
                 details = result if tab == "Worktrees" else None
                 include_saved = controller is None or data.get("picker") == "trees"
@@ -592,7 +594,7 @@ class Workbench:
                 if tab == "Worktrees":
                     paths = [w["worktree"] for w in result["trees"]]
                     result["occupancy"] = checkout_lock.occupancy(paths)
-            if controller and project and result["repo"]:
+            if tab != "Branches" and controller and project and result["repo"]:
                 result["cwd"] = str(cwd)
                 try:
                     result["worktrees"] = [row for row in registered_worktrees(cwd) if row["path"] != result["root"]]

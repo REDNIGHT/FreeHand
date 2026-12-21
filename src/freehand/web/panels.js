@@ -5,7 +5,7 @@
   const zh = () => document.documentElement.lang === "zh-CN";
   const tr = (en, cn) => (zh() && cn ? cn : en);
   let summary = null, summaryFor = "", summaryReq = 0, scripts = [], scriptsFor = "";
-  let scriptsRevision = 0;
+  let scriptsRevision = 0, overviewDirty = false;
 
   // ---- where the controls act: the open conversation, else the project chosen on the new-session page ----------
   const place = () => (view.session ? { session: view.session }
@@ -80,7 +80,14 @@
       () => guard(() => window.freehandWorkbench.editor("."))(), glyph, "", "overview-editor");
   }
   // Everything is in this one list, short as it is; the web preview is a tab of the side panel.
-  workspaceButton.addEventListener("click", () => {
+  workspaceButton.addEventListener("click", async () => {
+    // Branch reads don't know the current push target, changes or PR. Resolve actions only when requested.
+    if (overviewDirty) {
+      closeMenus();
+      const id = ++menuReq, focus = document.activeElement;
+      const overview = () => id === menuReq && focus === document.activeElement && !view.menuFrom;
+      if (!await refresh({ overview, review: false }) || !overview()) return;
+    }
     const project = view.session ? view.state?.project : view.cwd;
     const quick = summary?.quick;
     popMenu(workspaceButton, [
@@ -135,35 +142,49 @@
     }
   }
   let refreshTimer;
-  async function refresh({ pr = true, review = true } = {}) {
-    clearTimeout(refreshTimer);
-    const key = placeKey(), id = ++summaryReq, revision = scriptsRevision;
+  async function refresh({ pr = true, review = true, overview } = {}) {
+    if (!overview) clearTimeout(refreshTimer);
+    const key = placeKey(), id = overview ? summaryReq : ++summaryReq, revision = scriptsRevision;
     if (!key) { summary = null; scripts = []; drawAll(); return; }
-    const panel = checkout(), tab = panel?.tab, cwd = view.state?.cwd;
-    const current = () => id === summaryReq && key === placeKey();
+    const panel = !overview && checkout(), tab = panel?.tab, cwd = view.state?.cwd;
+    const branches = tab === "Branches";
+    const current = () => id === summaryReq && key === placeKey() && (!overview || overview());
     const showing = () => panel && panel === checkout() && tab === panel.tab;
     const params = { pr: pr ? "1" : "0", ...(tab ? { tab, cwd } : {}) };
     let result;
     try {
       const [s, sc] = await Promise.all([get("git-summary", params),
-        scriptsFor === key ? null : get("scripts").catch(() => null)]);
+        branches || scriptsFor === key ? null : get("scripts").catch(() => null)]);
       if (!current() || (view.session && s.cwd && s.cwd !== cwd)) return;
       if (sc && revision === scriptsRevision) { scripts = sc.items || []; scriptsFor = key; }
       result = s;
     } catch (err) {
       if (current() && showing()) panel.failed(err.message);
+      if (current() && overview) toast(err.message);
       return;
     }
-    const { files, history, log, stashes, refs, branch_dates, paths, occupancy, trees: entries, ...head } = result;
-    if (summaryFor !== key || JSON.stringify(summary) !== JSON.stringify(head)) {
-      summary = head; summaryFor = key;
-      drawAll();
+    if (branches) {
+      if (!showing()) return;
+      if (result.repo && !result.error) {
+        overviewDirty = true;
+        summaryFor = key;
+        drawAll(result);
+      }
+    } else {
+      const { files, history, log, stashes, refs, paths, occupancy, trees: entries, ...head } = result;
+      if (overviewDirty || summaryFor !== key || JSON.stringify(summary) !== JSON.stringify(head)) {
+        summary = head; summaryFor = key; overviewDirty = false;
+        drawAll();
+      }
     }
     if (showing()) {
       if (result.repo && !result.error) panel.update(result);
       else panel.failed(result.error || tr("Not a repository.", "不是版本库。"));
     }
-    if (review && !result.error) dispatchEvent(new Event("freehand-checkout-refreshed"));
+    if (review && !result.error) {
+      const { root, branch, bookmark } = result;
+      dispatchEvent(new CustomEvent("freehand-checkout-refreshed", { detail: { root, branch, bookmark } }));
+    }
     return result;
   }
   const soon = (delay = 0) => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => refresh(), delay); };
@@ -189,10 +210,10 @@
       if (current()) toast(err.message);
     }
   }
-  function drawAll() {
-    drawHeader(); drawBranch();
+  function drawAll(data = summary) {
+    drawHeader(); drawBranch(data);
     const tab = document.querySelector('.drawer-tabs [data-panel="git"]');
-    if (tab) tab.textContent = summary?.vcs === "hg" ? "Hg" : "Git";
+    if (tab) tab.textContent = data?.vcs === "hg" ? "Hg" : "Git";
   }
 
   // ---- the Git action ----------------------------------------------------------------------------------------------
@@ -767,7 +788,7 @@
     if (key !== lastKey) {
       view.nextWorktree = null;
       menuReq++;
-      lastKey = key; summary = null; scriptsFor = ""; scripts = [];
+      lastKey = key; summary = null; overviewDirty = false; scriptsFor = ""; scripts = [];
       drawAll(); soon(); terminal.sessionChanged();
     } else if (wasBusy && !busy) soon();
     wasBusy = busy;

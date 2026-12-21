@@ -105,7 +105,7 @@
     for (const row of document.querySelectorAll("[data-pin-path]")) updateRow(row);
     for (const b of document.querySelectorAll("[data-checkout-action]")) restrict(b);
   }
-  let review = "";
+  let review;
   async function refresh() {
     const request = ++seq, place = key();
     if (!current()) { state = null; render(); }
@@ -116,9 +116,9 @@
       state = result;
       render();
       // Another read can supersede the event's request. Compare only after the winning response arrives.
-      if (review === place) {
-        review = "";
-        const s = result.actual, summary = freehandPanels.summary();
+      if (review?.place === place) {
+        const s = result.actual, summary = review.checkout || freehandPanels.summary();
+        review = null;
         if (s && !s.error && (s.root !== summary?.root || s.branch !== summary.branch
             || (s.bookmark || "") !== (summary.bookmark || ""))) {
           // The lock check already read the actual branch; don't send it around the event loop again.
@@ -240,8 +240,8 @@
     last = key(); busy = !!view.state?.busy;
   });
   addEventListener("focus", refresh);
-  addEventListener("freehand-checkout-refreshed", () => {
-    review = key();
+  addEventListener("freehand-checkout-refreshed", event => {
+    review = { place: key(), checkout: event.detail };
     refresh();
   });
   channel?.addEventListener("message", e => { if (e.data === view.session) refresh(); });

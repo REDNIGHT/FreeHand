@@ -196,3 +196,107 @@ def test_late_bottom_menu_read_cannot_reopen_after_next_menu_closed(project, chr
     page.eval('closeMenus(); releaseMenu(); new Promise(done => requestAnimationFrame(() => done(true)))')
     assert page.eval("!document.querySelector('.pop') && !reads.length")
     assert not page.exceptions
+
+
+def test_branch_page_reads_without_scripts_and_refreshes_actions_on_demand(project, chrome_page):
+    page, root = chrome_page, project.hub.cwd
+    git_repo(root)
+    sid = create(project)
+    # Keep scripts uncached so an accidental dependency on them is observable even after startup.
+    page.call('Page.addScriptToEvaluateOnNewDocument', {'source': '''
+        const realFetch = window.fetch;
+        window.fetch = (url, ...args) => String(url).includes('/workbench/scripts?')
+          ? Promise.reject(new Error('scripts unavailable')) : realFetch(url, ...args);
+    '''})
+    start(page, project, sid)
+    page.wait_for('!!freehandPanels.summary()?.quick')
+    page.eval('''window.headBefore = freehandPanels.summary(); window.reads = [];
+        const read = api;
+        api = (url, ...args) => {
+          if (url.includes('/workbench/scripts?') || url.includes('/workbench/git-summary?')) reads.push(url);
+          return read(url, ...args);
+        };
+        freehandWorkbench.open('git', {tab:'Branches'})''')
+    page.wait_for("!!document.querySelector('.git-content > button[data-checkout-action]')")
+    git(root, 'branch', 'second')
+    page.eval("document.querySelector('#drawer .refresh').click()")
+    page.wait_for("document.querySelectorAll('.checkout-ref').length === 2")
+    page.eval("document.querySelector('.git-content > button[data-checkout-action]').click()")
+    page.wait_for('dialog.open')
+    page.eval("dialog.querySelector('input').value = 'created'; dialog.querySelector('.ink').click()")
+    page.wait_for("document.querySelector('.git-content').textContent.includes('● created')")
+    assert git(root, 'branch', '--show-current').strip() == 'created'
+    assert page.eval("document.querySelector('.chip.branch').textContent") == 'created'
+    assert page.eval('reads.length === 3 && reads.every(url => url.includes("tab=Branches"))')
+    assert page.eval('headBefore === freehandPanels.summary()')
+    page.eval("document.querySelector('.workspace-menu').click()")
+    page.wait_for("!!document.querySelector('.workspace-overview')")
+    assert page.eval("freehandPanels.summary().branch === 'created' && !!freehandPanels.summary().quick")
+    assert page.eval("document.querySelector('.wb-tabs .on').dataset.name") == 'Branches'
+    assert not page.exceptions
+
+
+def test_late_branch_read_cannot_replace_a_refresh_tab_or_session(project, chrome_page):
+    page, root = chrome_page, project.hub.cwd
+    git_repo(root)
+    sid, other = create(project), create(project)
+    watch(page, project, sid, 'Branches')
+    page.eval('''window.delayBranch = () => {
+        window.releaseBranch = null;
+        api = async (url, ...args) => {
+          const result = await original(url, ...args);
+          if (url.includes('tab=Branches')) {
+            api = original;
+            await new Promise(resolve => window.releaseBranch = resolve);
+          }
+          return result;
+        };
+        window.pendingBranch = freehandPanels.refresh();
+    }''')
+    for next_view in ('Branches', 'History', 'session'):
+        page.eval('delayBranch()')
+        page.wait_for('!!window.releaseBranch')
+        git(root, 'branch', '-m', next_view)
+        if next_view == 'session':
+            page.eval(f"openSession('{other}')")
+            page.eval("freehandWorkbench.open('git', {tab:'Branches'})")
+        else:
+            page.eval(f"document.querySelector('[data-name={next_view}]').click()")
+        page.wait_for(f"document.querySelector('.git-branch b')?.textContent === '{next_view}'")
+        page.eval('releaseBranch(); pendingBranch.then(() => true)')
+        assert page.eval("document.querySelector('.chip.branch').textContent") == next_view
+        assert page.eval("document.querySelector('.git-branch b').textContent") == next_view
+        if next_view == 'History':
+            assert page.eval("!!document.querySelector('.commit-row')")
+            page.eval("document.querySelector('[data-name=Branches]').click()")
+            page.wait_for("!!document.querySelector('.checkout-ref')")
+    assert page.eval('view.session') == other and not page.exceptions
+
+
+def test_git_branch_actions_disambiguate_tags_and_load_push_target_on_click(project, chrome_page, monkeypatch):
+    from freehand import gitflow
+    page, root = chrome_page, project.hub.cwd
+    git_repo(root)
+    git(root, 'tag', 'topic')
+    git(root, 'switch', '-c', 'topic')
+    git(root, 'commit', '--allow-empty', '-m', 'on branch only')
+    git(root, 'switch', 'main')
+    git(root, 'remote', 'add', 'origin', 'https://example.invalid/test')
+    monkeypatch.setattr(gitflow, 'pull_request', lambda *_: None)
+    watch(page, project, create(project), 'Branches')
+    page.eval('''window.refreshed = false;
+        addEventListener('freehand-checkout-refreshed', () => window.refreshed = true, {once:true});
+        [...document.querySelectorAll('.git-content .wb-row')]
+        .find(row => row.querySelector('code').textContent === 'topic').querySelector('button:last-child').click()''')
+    page.wait_for('dialog.open')
+    page.eval("dialog.querySelector('.danger').click()")
+    page.wait_for('window.refreshed && reads.length === 1')
+    assert git(root, 'log', '-1', '--format=%s').strip() == 'on branch only'
+    assert page.eval("reads[0].includes('tab=Branches')")
+    page.eval("document.querySelector('.git-options').click()")
+    page.eval("[...document.querySelectorAll('.pop button')].find(b => b.innerText === 'Push').click()")
+    page.wait_for('dialog.open')
+    assert 'Push goes to origin/main' in page.eval('dialog.innerText')
+    assert page.eval("reads.length === 2 && reads[1].includes('tab=Remotes') && reads[1].includes('pr=0')")
+    page.eval('dialog.close()')
+    assert not page.exceptions

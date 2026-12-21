@@ -1,7 +1,6 @@
 """Read only the local checkout choices requested by the composer, independently of the visible panel."""
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from freehand import hgflow, hgshares, vcs, workbench
@@ -17,13 +16,7 @@ def choices(cwd: Path, picker: str, *, session: bool, project: bool) -> dict:
             if not session:
                 result.update(hgflow.summary(root))
         else:
-            # Independent local reads. Do not inspect neighbouring Shares while choosing a branch.
-            with ThreadPoolExecutor(max_workers=3) as pool:
-                current = pool.submit(hgflow.current, root)
-                branches = pool.submit(hgflow.refs, root, 'branches', '--closed', fields='branch,closed')
-                bookmarks = pool.submit(hgflow.refs, root, 'bookmarks', fields='bookmark')
-                result.update(current.result())
-                result['refs'] = {'branches': branches.result(), 'bookmarks': bookmarks.result()}
+            result.update(hgflow.branch_view(root, fields='branch,closed'))
         return result
 
     root = workbench.git_root(cwd)

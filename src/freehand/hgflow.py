@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from freehand.vcs import HgError, hg
@@ -149,6 +150,15 @@ def operate(root: Path, data: dict) -> dict:
 def refs(root: Path, *args: str, fields: str) -> list[dict]:
     template = '{dict(' + fields + ',node,rev,active,date)|json}\n'
     return [json.loads(line) for line in hg(root, *args, '-T', template).splitlines()]
+
+
+def branch_view(root: Path, *, fields: str = 'branch,closed,current') -> dict:
+    # These three local reads are independent; neither the panel nor the picker needs other Shares.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        here = pool.submit(current, root)
+        branches = pool.submit(refs, root, 'branches', '--closed', fields=fields)
+        bookmarks = pool.submit(refs, root, 'bookmarks', fields='bookmark')
+        return {**here.result(), 'refs': {'branches': branches.result(), 'bookmarks': bookmarks.result()}}
 
 
 def details(root: Path, data: dict) -> dict:
