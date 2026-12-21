@@ -170,15 +170,9 @@ def start(state: Path, args: argparse.Namespace) -> None:
         raise HandoffError('Task already exists. Not resending.')
     server = daemon.read_state()
     url = urlsplit(server['url']) if server else None
-    local = (url and url.scheme == 'http' and url.hostname == '127.0.0.1' and url.port
-             and url.path in ('', '/') and not url.username)
-    reply = daemon.ping(server) if local else None
-    check(isinstance(reply, dict), 'Open the Freehand desktop app or background service for this instance first.')
-    # The CLI writes the checkout and session metadata that the server will read. Even builds with the
-    # same release number may use different formats. Check before claiming the task or changing the repo.
-    check(reply.get('build') == daemon.build_id(),
-          'Cannot verify a matching Freehand build. Use the CLI from the running desktop app, or restart the '
-          'service after active tasks finish. No task was created.')
+    check(url and url.scheme == 'http' and url.hostname == '127.0.0.1' and url.port
+          and url.path in ('', '/') and not url.username and daemon.ping(server),
+          'Open the Freehand desktop app or background service for this instance first.')
     # Explicit relative revisions and Hg bookmarks belong to the invoking checkout.
     base = revision(root, cwd if args.base else source, kind, name, args.base, bookmark=args.bookmark)
     record = dict(id=task, name=name, title=title, parent=parent, vcs=kind, main=str(root), base=base, phase='creating')
