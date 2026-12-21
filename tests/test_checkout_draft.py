@@ -17,6 +17,11 @@ def proposal(client, index=0, **options):
     code, listing = get(client, 'checkout-picker', folder=root, picker='draft')
     assert code == 200, listing
     row = listing['worktrees'][index]
+    if listing['vcs'] == 'hg':
+        code, refs = get(client, 'checkout-picker', folder=root, picker='hg-refs', root=listing['root'],
+                         path=row['path'], identity=row['identity'])
+        assert code == 200, refs
+        row.update(refs)
     return dict(cwd=str(root), path=row['path'], expected=row['branch'], identity=row['identity'], node=row['node'],
                 bookmark=row.get('bookmark'), vcs=listing['vcs'], action='use', target='',
                 head=listing.get('heads', {}).get(options.get('branch'))) | options

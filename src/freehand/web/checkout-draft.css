@@ -35,7 +35,8 @@
 .draft-grid input:focus { outline: none; border-color: var(--violet); background: var(--bg); }
 .draft-list { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
   height: calc(var(--rows) * 29px); max-height: clamp(58px, calc(55vh - 205px), 203px); }
-.draft-list p { text-align: center; color: var(--muted); }
+.draft-list p { text-align: center; color: var(--muted); overflow-wrap: anywhere; }
+.draft-list [role=status] .draft-add { margin: 4px auto; }
 #checkout-draft .draft-option { width: 100%; height: 29px; gap: 7px; }
 .draft-option bdi { text-align: start; flex: 1; }
 .draft-option small { color: var(--muted); font-size: 11px; }

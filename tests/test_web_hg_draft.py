@@ -102,12 +102,16 @@ def test_share_bookmark_layout(client, repo, chrome_page, model):
     open_new(page, client)
     click(page, '.draft-more')
     page.call('Input.insertText', {'text': 'trunk'})
+    click(page, '.branches-menu .hg-load-marks[title$="/trunk"]')
+    page.wait_for("!!document.querySelector('.branches-menu input')", timeout=30)
+    page.call('Input.insertText', {'text': 'trunk'})
     assert page.eval("document.querySelectorAll('.branches-menu .branch-list button').length") == 2
     click(page, '.branches-menu .branch-list button:last-child')
     chosen = page.eval('freehandNewSession(true)')['worktree']['target']
     assert chosen['name'] == 'trunk' and chosen['path'].endswith('/trunk')
     click(page, '.draft-targets [title=default]')
     click(page, '.draft-trees [title$="/login"]')
+    page.wait_for("!!document.querySelector('.draft-branches [title=login]')", timeout=30)
     click(page, '.draft-branches [title="New bookmark"]')
     page.eval("dialog.querySelector('[name=name]').select()")
     page.call('Input.insertText', {'text': 'feature/login'})
@@ -171,6 +175,7 @@ def test_hg_disappears_after_share_selection_keeps_draft(client, repo, chrome_pa
     hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': 'review'}, prefer_name=True)
     open_new(page, client)
     click(page, '.draft-trees [title$="/review"]')
+    page.wait_for("!!document.querySelector('.draft-branches [title=review]')", timeout=30)
     before = set(session.sessions_dir().iterdir())
     monkeypatch.setenv('PATH', '')
     page.eval("setInput('Keep this draft'); grow()")
@@ -179,3 +184,81 @@ def test_hg_disappears_after_share_selection_keeps_draft(client, repo, chrome_pa
     assert page.eval("!view.session && input.value === 'Keep this draft' && !$('checkout-draft').hidden")
     assert set(session.sessions_dir().iterdir()) == before
     assert not model.requests and not page.exceptions
+
+
+def test_lazy_share_refs_belong_to_one_draft(client, repo, chrome_page, model):
+    page = chrome_page
+    for name in ('first', 'second'):
+        hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': name}, prefer_name=True)
+    start(page, client, create(client))
+    page.set_viewport(1380, 825)
+    page.eval('''window.refReads = []; window.releaseRef = {};
+      const originalFetch = window.fetch;
+      window.fetch = async (...args) => {
+        const url = new URL(args[0], location.href);
+        if (url.searchParams.get('picker') === 'hg-refs') {
+          const name = url.searchParams.get('path').split('/').at(-1);
+          refReads.push(name);
+          if (name !== 'second' && !releaseRef[name]) {
+            await new Promise(resolve => releaseRef[name] = resolve);
+          }
+        }
+        return originalFetch(...args);
+      }; freehandLanguage('zh')''')
+    page.eval(f'openFolder({json.dumps(str(repo))})')
+    page.wait_for("document.querySelectorAll('.draft-trees .draft-option').length === 3 && !!releaseRef.source")
+    assert page.eval('refReads') == ['source']
+    assert page.eval("document.querySelector('.draft-branches').textContent.includes('正在加载')")
+    review_screenshots(page, 'hg-lazy-loading')
+    page.eval('releaseRef.source()')
+    page.wait_for("!!document.querySelector('.draft-branches [data-key=none]')", timeout=30)
+    first, second = '.draft-trees [title$="/first"]', '.draft-trees [title$="/second"]'
+    click(page, first)
+    click(page, first)
+    assert page.eval('refReads') == ['source', 'first']
+    assert not page.eval("document.querySelector('.draft-branches .draft-option')")
+    click(page, second)
+    page.wait_for("!!document.querySelector('.draft-branches [title=second]')", timeout=30)
+    assert selected(page) == ['branch:default', 'bookmark:second']
+    page.eval('releaseRef.first()')
+    page.wait_for("performance.getEntriesByType('resource').filter(e=>e.name.includes('picker=hg-refs')).length >= 3",
+                  timeout=30)
+    assert selected(page) == ['branch:default', 'bookmark:second']
+    click(page, first)
+    page.wait_for("!!document.querySelector('.draft-branches [title=first]')")
+    click(page, second)
+    assert selected(page) == ['branch:default', 'bookmark:second']
+    assert page.eval('refReads') == ['source', 'first', 'second']
+    review_screenshots(page, 'hg-lazy-selected')
+    page.eval(f'openFolder({json.dumps(str(repo))})')
+    page.wait_for("!!document.querySelector('.draft-branches [data-key=none]')", timeout=30)
+    assert page.eval('refReads') == ['source', 'first', 'second', 'source']
+    assert not page.exceptions and not model.requests
+
+
+def test_failed_share_read_retries_without_sending_elsewhere(client, repo, chrome_page, model, monkeypatch):
+    page = chrome_page
+    hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': 'retry'}, prefer_name=True)
+    open_new(page, client)
+    original = hgflow.branch_view
+    reads = []
+
+    def fail_once(folder, **kwargs):
+        if folder.name == 'retry':
+            reads.append(folder)
+            if len(reads) == 1:
+                raise workbench.WorkbenchError('Share temporarily unavailable', 409)
+        return original(folder, **kwargs)
+
+    monkeypatch.setattr(hgflow, 'branch_view', fail_once)
+    click(page, '.draft-trees [title$="/retry"]')
+    page.wait_for("!!document.querySelector('.draft-list [role=status] button')")
+    page.eval("setInput('Keep this draft'); grow()")
+    click(page, '#send')
+    page.wait_for("!view.sending && $('notice').innerText.includes('Share temporarily unavailable')")
+    assert page.eval("!view.session && input.value === 'Keep this draft'")
+    assert len(reads) == 1 and not model.requests
+    click(page, '.draft-list [role=status] button')
+    page.wait_for("!!document.querySelector('.draft-branches [title=retry]')", timeout=30)
+    assert len(reads) == 2 and not page.exceptions
+    assert page.eval('freehandNewSession(true)')['worktree']['path'] == str(reads[0])

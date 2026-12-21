@@ -19,25 +19,20 @@ def _identity(path: Path, vcs_name: str) -> str:
     return ':'.join(f'{s.st_dev}:{s.st_ino}' for s in stats)
 
 
-def _shares(root: Path) -> dict:
-    here = hgflow.branch_view(root)
-    locations = hgshares.locations(root, include_saved=True)
-    main = hgshares.main_root(root)
-    records = workbench.read_json(hgshares.registry(main))
-    for row in locations['worktrees']:
-        path = Path(row['path'])
-        if row.get('unregistered') and not row.get('selectable'):
-            continue  # Discovery does not authorize running Hg in another folder.
-        try:
-            if path == root:
-                row.update(here)
-            else:
-                if path != main:
-                    hgshares._selectable(main, path, records)
-                row.update(hgflow.branch_view(path))
-        except (workbench.WorkbenchError, vcs.HgError, OSError) as exc:
-            row['error'] = str(exc)
-    return {'vcs': 'hg', **locations}
+def hg_refs(cwd: Path, data: dict) -> dict:
+    root = vcs.hg_root(cwd)
+    require(root and str(root) == data.get('root'), STALE, 409)
+    path = Path(str(data.get('path')))
+    if path != root:
+        # Listing a saved location does not authorize executing Hg in an arbitrary neighbour.
+        locations = hgshares.locations(root, include_saved=True)
+        row = next((w for w in locations['worktrees'] if w['path'] == str(path)), None)
+        require(row and (not row.get('unregistered') or row.get('selectable')), STALE, 409)
+        main = hgshares.main_root(root)
+        if path != main:
+            hgshares._selectable(main, path, workbench.read_json(hgshares.registry(main)))
+    require(path.resolve() == path and data.get('identity') and _identity(path, 'hg') == data['identity'], STALE, 409)
+    return hgflow.branch_view(path)
 
 
 def choices(bench, cwd: Path) -> dict:
@@ -46,7 +41,7 @@ def choices(bench, cwd: Path) -> dict:
         # Only initial discovery is optional. A submitted checkout still has to pass every Hg check.
         if shutil.which('hg') is None:
             return {'repo': False}
-        data = _shares(root)
+        data = {'vcs': 'hg', **hgshares.locations(root, include_saved=True)}
     else:
         try:
             root = workbench.git_root(cwd)

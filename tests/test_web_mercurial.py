@@ -71,7 +71,7 @@ def test_share_menu_binds_isolated_conversation(client, repo, chrome_page):
     start(page, client, create(client))
     page.eval(f'openFolder({json.dumps(str(repo))})')
     page.wait_for("!view.session && freehandPanels.summary()?.vcs === 'hg'", timeout=30)
-    page.wait_for("!!document.querySelector('.draft-trees .draft-add')", timeout=30)
+    page.wait_for("!!document.querySelector('.draft-trees .draft-add:enabled')", timeout=30)
     assert page.eval("document.querySelector('.draft-targets').checkVisibility()")
     page.eval("document.querySelector('.draft-trees .draft-add').click()")
     page.wait_for("!!document.querySelector('dialog[open] .hg-share-form')")
