@@ -142,12 +142,12 @@ def create(root: Path, record: dict) -> Path:
     metadata = conversation_tree.parent_metadata(record['parent'])
     if record['vcs'] == 'hg':
         data = dict(vcs='hg', mode='bookmark' if record['bookmark'] else 'folder', branch=name, base=base)
-        return hgshares.bind(root, data, metadata=metadata, prefer_name=True, worktree_task=True)
+        return hgshares.bind(root, data, metadata=metadata, prefer_name=True)
     tree = gitflow.new_worktree(root, name, base, prefer_name=True)
     git_worktrees.verified(root, tree)
     check(git(tree, 'branch', '--show-current').strip() == name and git(tree, 'rev-parse', 'HEAD').strip() == base,
           'The new Git branch or revision changed.')
-    return session.create(tree, interactive=True, web=True, metadata=metadata, worktree_task=True,
+    return session.create(tree, interactive=True, web=True, metadata=metadata,
                           worktree=dict(project=root, branch=name, base=base))
 
 

@@ -5,7 +5,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from freehand import session
+from freehand import session, vcs
 from freehand.control_events import ControlError
 from freehand.workbench import (WorkbenchError, git, git_root, read_git, read_json, registered_worktrees,
                                 require, same_repository)
@@ -28,18 +28,23 @@ def local_heads(root: Path) -> tuple[dict[str, str], str]:
     return heads, source
 
 
-def choices(c, cwd: Path) -> dict:
+def choices(c, cwd: Path, *, menu: bool = True) -> dict:
+    if root := vcs.hg_root(cwd):
+        from freehand import hg_merge_target
+        return hg_merge_target.choices(c, cwd, root, menu=menu)
     root = git_root(cwd)
     heads, source = local_heads(root)
     trees = registered_worktrees(root)
     default = trees[0]['branch'] if trees else ''
-    target = read_json(c.dir / FILE).get('target', default)
+    prefs = read_json(c.dir / FILE)
+    target = prefs.get('target', default)
     if not isinstance(target, str) or target not in heads or target == source:
         target = ''
     merged = None
     if source and target:
         merged = not read_git(root, 'rev-list', '-1', heads[source], '^' + heads[target], names=[]).strip()
     return {'repo': True, 'root': str(root), 'cwd': str(cwd), 'branch': source, 'branches': list(heads),
+            'syncBack': prefs.get('syncBack', True),
             'target': target, 'sourceId': heads.get(source), 'targetId': heads.get(target), 'merged': merged}
 
 
@@ -47,7 +52,7 @@ class MergeBlocked(Exception):
     """Only these controlled diagnostics can become part of a conversation."""
 
 
-def _check_clean(bench, tree: Path, label: str) -> None:
+def _check_clean(bench, tree: Path, label: str) -> Path:
     try:
         bench.idle_folder(tree, tree_action='merge')
     except (ControlError, WorkbenchError):
@@ -55,16 +60,18 @@ def _check_clean(bench, tree: Path, label: str) -> None:
     if git(tree, 'status', '--porcelain=v1', '--untracked-files=no').strip():
         raise MergeBlocked(f'{label}工作树存在未提交的修改。')
 
+    # Never abort an operation that was already in progress before this request.
+    git_dir = Path(git(tree, 'rev-parse', '--absolute-git-dir').strip())
+    if any((git_dir / name).exists() for name in ('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD',
+                                                  'rebase-apply', 'rebase-merge', 'sequencer')):
+        raise MergeBlocked(f'{label}工作树有未完成的 Git 操作。')
+    return git_dir
+
 
 def _merge(bench, root: Path, dest: Path, state: dict) -> None:
     target = state['target']
     require(same_repository(root, dest), STALE, 409)
-    _check_clean(bench, dest, '目标')
-    # Never abort an operation that was already in progress before this request.
-    git_dir = Path(git(dest, 'rev-parse', '--absolute-git-dir').strip())
-    if any((git_dir / name).exists() for name in ('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD',
-                                                  'rebase-apply', 'rebase-merge', 'sequencer')):
-        raise MergeBlocked('目标工作树有未完成的 Git 操作。')
+    git_dir = _check_clean(bench, dest, '目标')
     require(git(dest, 'symbolic-ref', 'HEAD').strip() == f'refs/heads/{target}'
             and git(dest, 'rev-parse', 'HEAD').strip() == state['targetId'], STALE, 409)
     try:
@@ -79,10 +86,21 @@ def _merge(bench, root: Path, dest: Path, state: dict) -> None:
         raise
 
 
-def _handoff(c, state: dict, dest: Path | None, reason: str) -> dict:
+def _sync_back(bench, root: Path, dest: Path, state: dict) -> None:
+    _check_clean(bench, root, '来源')
+    # Pin the result of this merge, not a branch which could have advanced again.
+    head, *parents = git(dest, 'rev-list', '--parents', '-1', 'HEAD').split()
+    require(parents == [state['targetId'], state['sourceId']]
+            and git(root, 'symbolic-ref', 'HEAD').strip() == 'refs/heads/' + state['branch']
+            and git(root, 'rev-parse', 'HEAD').strip() == state['sourceId'], STALE, 409)
+    git(root, 'merge', '--ff-only', '--no-overwrite-ignore', head, timeout=120)
+
+
+def handoff(c, state: dict, dest: Path | None, reason: str, *, merged: bool = False) -> dict:
     details = json.dumps({'source': state['branch'], 'target': state['target'], 'sourceFolder': state['root'],
                           'targetFolder': str(dest) if dest else None}, ensure_ascii=False)
-    text = (f'合并失败，请接手处理并验证合并结果。原因：{reason}\n分支和目录信息：{details}\n'
+    task = '目标已合并，请只处理同步回来源分支失败的问题，不要重复合并目标。' if merged else '合并失败，请接手处理并验证合并结果。'
+    text = (f'{task}原因：{reason}\n分支和目录信息：{details}\n'
             '请先核对分支和工作树，不切换当前分支，不推送。保留双方改动；'
             '如有其他任务占用、未提交修改或无法确定的冲突，请先询问我。')
     try:
@@ -93,11 +111,18 @@ def _handoff(c, state: dict, dest: Path | None, reason: str) -> dict:
 
 def operate(bench, c, cwd: Path, data: dict) -> dict:
     require(data.get('expected_cwd') == str(cwd), STALE, 409)
+    if data.get('action') == 'sync-preference':
+        require(isinstance(data.get('syncBack'), bool), 'Choose whether to sync after merging.')
+        session._atomic_write_json(c.dir / FILE, {**read_json(c.dir / FILE), 'syncBack': data['syncBack']})
+        return {'syncBack': data['syncBack']}
+    if root := vcs.hg_root(cwd):
+        from freehand import hg_merge_target
+        return hg_merge_target.operate(bench, c, root, data)
     state = choices(c, cwd)
     source, target = state['branch'], data.get('target')
     require(source and source == data.get('branch') and target in state['branches'] and target != source, STALE, 409)
     if data.get('action') == 'select':
-        session._atomic_write_json(c.dir / FILE, {'target': target})
+        session._atomic_write_json(c.dir / FILE, {**read_json(c.dir / FILE), 'target': target})
         return choices(c, cwd)
     require(data.get('action') == 'merge' and data.get('confirm') is True, 'Confirm the merge.')
     require(all(state[k] == data.get(k) for k in ('target', 'sourceId', 'targetId')), STALE, 409)
@@ -116,10 +141,14 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
             dest = temporary
         _merge(bench, root, dest, state)
         result['merged'] = True
+        if data.get('syncBack') is True:
+            result['synced'] = False
+            _sync_back(bench, root, dest, state)
+            result['synced'] = True
     except MergeBlocked as exc:
         result['reason'] = str(exc)
     except (WorkbenchError, OSError) as exc:
-        if str(exc) == STALE:
+        if str(exc) == STALE and not result['merged']:
             raise
         # Hooks may print arbitrary text. Keep it out of the model message.
         result['reason'] = 'Git 操作失败，请检查本地仓库状态。'
@@ -133,6 +162,6 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
                 dest = None
             except (OSError, WorkbenchError):
                 result['retained'] = str(temporary)
-    if not result['merged']:
-        result.update(_handoff(c, state, dest, result['reason']))
+    if 'reason' in result:
+        result.update(handoff(c, state, dest, result['reason'], merged=result['merged']))
     return result

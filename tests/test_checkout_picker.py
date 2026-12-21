@@ -1,7 +1,7 @@
 """Fast composer reads do not depend on workbench tab data or a remote."""
 import threading
 
-from freehand import checkout_activity, checkout_lock, gitflow, hgflow, hgshares, session, workbench
+from freehand import checkout_activity, gitflow, hgflow, hgshares, session, workbench
 from freehand.vcs import hg
 from test_gitflow import linked
 from test_mercurial import client as hg_client, repo as hg_repo
@@ -31,9 +31,13 @@ def test_git_menus_only_read_local_choices(client, monkeypatch):
     monkeypatch.setattr(gitflow, 'summary', unexpected)
     monkeypatch.setattr(gitflow, 'pull_request', unexpected)
     monkeypatch.setattr(checkout_activity, 'git_trees', unexpected)
-    monkeypatch.setattr(checkout_lock, 'occupancy', unexpected)
+    monkeypatch.setattr(checkout_activity, 'occupancy', unexpected)
     assert get(client, 'checkout-picker', sid, cwd=target, picker='trees')[0] == 409
     assert get(client, 'checkout-picker', sid, cwd=root, picker='other')[0] == 400
+    assert get(client, 'checkout-picker', sid, cwd=target, picker='current')[0] == 409
+    assert get(client, 'checkout-picker', sid, cwd=root, picker='current') == (
+        200, {'cwd': str(root), 'branch': 'working'})
+    assert len(requests) == 1 and requests[0][-2:] == ['branch', '--show-current']
     for picker in ('trees', 'branches'):
         requests.clear()
         code, data = get(client, 'checkout-picker', sid, cwd=root, picker=picker, tab='Worktrees')

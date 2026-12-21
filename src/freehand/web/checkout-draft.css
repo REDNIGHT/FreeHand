@@ -1,18 +1,14 @@
 /* Keep the same outer width as #composer-row, even with a drawer open. */
 #checkout-draft { container-type: inline-size; margin-top: 6px; color: var(--soft); font-size: 13px;
   --selected: color-mix(in srgb, var(--violet) 11%, transparent); }
-#checkout-draft button, .draft-lock { display: flex; gap: 5px; align-items: center; min-width: 0;
+#checkout-draft button { display: flex; gap: 5px; align-items: center; min-width: 0;
   border-radius: 6px; padding: 4px 7px; font-size: inherit; white-space: nowrap; color: inherit; }
-#checkout-draft button:hover, .draft-lock:hover { background: var(--hover); }
+#checkout-draft button:hover { background: var(--hover); }
 #checkout-draft button[aria-pressed=true] { background: var(--selected); color: var(--violet); }
-#checkout-draft button:focus-visible, .draft-lock:focus-visible { outline: 2px solid var(--violet);
+#checkout-draft button:focus-visible { outline: 2px solid var(--violet);
   outline-offset: -2px; }
 #checkout-draft .i { width: 14px; height: 14px; flex: none; }
 #checkout-draft bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
-#composer-tools .draft-lock { padding-inline: 0 7px; height: 30px; font-size: 12px; color: var(--muted); flex: none; }
-.draft-lock svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-linejoin: round;
-  stroke-linecap: round; stroke-width: 1.8; }
-#composer-tools .draft-lock[aria-pressed=true] { color: var(--violet); }
 .draft-grid { display: grid; grid-template-columns: minmax(0, 45fr) minmax(0, 55fr);
   border-block: 1px solid var(--hair); padding-block: 8px; }
 .draft-trees { border-inline-end: 1px solid var(--hair); padding-inline-end: 12px; }
@@ -67,7 +63,6 @@
 @container (max-width: 330px) {
   #checkout-draft .draft-targets > .i, .draft-more .i { display: none; }
   .draft-targets { font-size: 11px; }
-  #composer-tools .draft-lock { font-size: 0; padding: 0; }
 }
 @media (max-height: 560px) {
   main:has(#checkout-draft:not([hidden])) #log:has(> .welcome) { padding-block: 0; }

@@ -46,7 +46,8 @@ def test_compact_row_grows_scrolls_and_submits_from_outside_the_border(client, c
     controller.mine()
     start(page, client, made['id'])
     page.set_viewport(width, 720)
-    page.wait_for("$('checkout-lock').checkVisibility() && document.querySelector('.chip.branch').textContent "
+    page.wait_for("document.querySelector('.merge-target:not([hidden])') && "
+                  "document.querySelector('.chip.branch').textContent "
                   "=== 'feature/composer'")
     if width == 320:
         for chip, menu in (('.worktree', '.worktrees-menu'), ('.branch', '.branches-menu')):
@@ -86,12 +87,13 @@ def test_compact_row_grows_scrolls_and_submits_from_outside_the_border(client, c
     assert page.eval("""(() => {
       const tools = $('composer-tools');
       tools.querySelectorAll('.checkout-label, .name, .source').forEach(n => n.append('很长的名称'.repeat(20)));
-      const [tree, branch, lock, target, model] = [...tools.querySelectorAll('button')]
+      const [tree, branch, target, model] = [...tools.querySelectorAll('button')]
         .map(n => n.getBoundingClientRect());
+      const gap = tools.clientWidth <= 420 ? 6 : 12;
       return tree.left === $('composer').getBoundingClientRect().left
-        && tree.right < branch.left && branch.right === lock.left
-        && lock.right < target.left && target.right < model.left && lock.top === target.top
-        && lock.top === model.top && model.bottom <= innerHeight
+        && branch.left - tree.right === gap && target.left - branch.right === gap
+        && target.right < model.left && branch.top === target.top && target.top === model.top
+        && model.bottom <= innerHeight
         && model.right === $('composer').getBoundingClientRect().right
         && [...tools.querySelectorAll('button, .effort')].every(n => n.clientWidth && n.scrollWidth <= n.clientWidth)
         && [...tools.querySelectorAll('button > .i')].every(n => n.getBoundingClientRect().right <= innerWidth)
@@ -102,7 +104,7 @@ def test_compact_row_grows_scrolls_and_submits_from_outside_the_border(client, c
     assert page.eval("[...$('checkout-bar').querySelectorAll('.chip')].every(n => n.scrollWidth <= n.clientWidth)")
     page.eval("$('model').hidden = true")
     assert page.eval("$('composer-tools').scrollWidth <= $('composer-tools').clientWidth "
-                     "&& $('checkout-lock').getBoundingClientRect().right <= "
+                     "&& document.querySelector('.merge-target').getBoundingClientRect().right <= "
                      "$('composer').getBoundingClientRect().right")
 
 

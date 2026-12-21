@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from freehand import checkout_lock, gitflow, hgflow, hgshares, merge_target, session, vcs, workbench
+from freehand import checkout_activity, gitflow, hgflow, hgshares, merge_target, session, vcs, workbench
 from freehand.workbench import git, registered_worktrees, require, same_repository
 
 STALE = 'Checkout changed. Refresh and choose again. 工作位置已变化，请刷新后重选。'
@@ -54,7 +54,7 @@ def choices(bench, cwd: Path) -> dict:
         heads, _ = merge_target.local_heads(root)
         data = {'vcs': 'git', 'worktrees': rows, 'heads': heads}
     rows = data['worktrees']
-    users = checkout_lock.occupancy([r['path'] for r in rows], ids_only=True)
+    users = checkout_activity.occupancy([r['path'] for r in rows], ids_only=True)
 
     def busy(sid):
         c = bench.hub.controllers.get(sid)
@@ -67,7 +67,7 @@ def choices(bench, cwd: Path) -> dict:
         row['busy'] = any(busy(u['id']) for u in group['users'])
         row['identity'] = _identity(Path(row['path']), data['vcs'])
     rows.sort(key=lambda w: (not w.get('main'), -w['recent']))
-    return {'repo': True, 'cwd': str(cwd), 'root': str(root), 'locked': checkout_lock.default_locked(), **data}
+    return {'repo': True, 'cwd': str(cwd), 'root': str(root), **data}
 
 
 def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
@@ -112,14 +112,9 @@ def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
 
 def bind(bench, cwd: Path | None, data: dict, metadata: dict) -> Path:
     require(cwd and str(cwd) == data.get('cwd') and data.get('identity'), STALE, 409)
-    require(type(data.get('locked')) is bool, 'Choose a branch lock setting.')
     hg = bool(vcs.hg_root(cwd))
     require(data.get('vcs') == ('hg' if hg else 'git'), STALE, 409)
     if hg:
         from freehand import hg_draft
-        folder = hg_draft.bind(bench, cwd, data, metadata)
-    else:
-        folder = _git(bench, cwd, data, metadata)
-    if checkout_lock.state(folder)['locked'] != data['locked']:
-        checkout_lock._save(folder, data['locked'])
-    return folder
+        return hg_draft.bind(bench, cwd, data, metadata)
+    return _git(bench, cwd, data, metadata)

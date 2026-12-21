@@ -191,17 +191,13 @@ TARGETS = Button('打开合并目标', '.merge-target',
 PICK_TARGET = Button('选择合并目标', '.targets-menu button[title="feature/001"]',
                      "ready('.merge-target') && q('.merge-target').textContent === 'feature/001'",
                      "!q('.targets-menu')")
-LOCK = Button('开启分支锁', '#checkout-lock[aria-pressed=false]:enabled',
-              "ready('#checkout-lock[aria-pressed=true]')", "visible('#checkout-lock[aria-pressed=true]')")
-UNLOCK = Button('关闭分支锁', '#checkout-lock[aria-pressed=true]:enabled',
-                "ready('#checkout-lock[aria-pressed=false]')", "visible('#checkout-lock[aria-pressed=false]')")
 PICK_MODEL = Button('选择模型', '.model-list button[title=button-model]',
                     "ready('.model-list button.current[title=button-model]') && modelNow() === 'button-model'")
 EFFORT = Button('切换推理强度', '.efforts button[aria-pressed=false]',
                 "ready('.efforts button.on') && q('.efforts button.on').textContent === window.nextEffort "
                 "&& effortNow() !== window.oldEffort")
 PICKERS = (WORKTREES, BRANCHES, TARGETS)
-COMPOSER = (*PICKERS, PICK_TARGET, LOCK, UNLOCK, EFFORT, PICK_MODEL)
+COMPOSER = (*PICKERS, PICK_TARGET, EFFORT, PICK_MODEL)
 
 
 # Title selectors are stable across tree redraws, unlike references to previously rendered rows.
@@ -292,10 +288,6 @@ def prepare(page, button, client, source, target, empty, arrived):
     settle(page)
     if button in TREE:
         prepare_tree(page, button)
-    elif button in (LOCK, UNLOCK):
-        page.wait_for("document.querySelector('#checkout-lock:enabled')?.checkVisibility()")
-        if not page.eval(f"!!document.querySelector('{button.selector}')"):
-            click(page, '#checkout-lock')
     elif button == PICK_TARGET:
         click(page, TARGETS.selector)
     elif button in (PICK_MODEL, EFFORT):

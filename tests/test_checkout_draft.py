@@ -1,7 +1,7 @@
 """The composer only proposes a checkout. Creation must revalidate it before any writes."""
 import pytest
 
-from freehand import checkout_lock, merge_target, session, workbench
+from freehand import merge_target, session, workbench
 from freehand.vcs import hg
 from test_gitflow import client as git_client, repo as git_repo
 from test_mercurial import client as hg_client, repo as hg_repo
@@ -18,7 +18,7 @@ def proposal(client, index=0, **options):
     assert code == 200, listing
     row = listing['worktrees'][index]
     return dict(cwd=str(root), path=row['path'], expected=row['branch'], identity=row['identity'], node=row['node'],
-                bookmark=row.get('bookmark'), vcs=listing['vcs'], action='use', locked=True, target='',
+                bookmark=row.get('bookmark'), vcs=listing['vcs'], action='use', target='',
                 head=listing.get('heads', {}).get(options.get('branch'))) | options
 
 
@@ -42,7 +42,7 @@ def test_git_first_send(client, action):
     assert (c.cwd == root) == (action in ('switch', 'create'))
     assert git(c.cwd, 'branch', '--show-current').strip() == 'task'
     assert merge_target.choices(c, c.cwd)['target'] == 'integration'
-    assert checkout_lock.state(c.dir)['locked']
+    assert not (c.dir / 'checkout-lock.json').exists()
     assert session.project_path(session.info(c.dir)) == str(root)
 
 

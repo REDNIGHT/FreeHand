@@ -4,7 +4,6 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
   panel.id = 'checkout-draft';
   panel.hidden = true;
   $('composer-tools').after(panel);
-  const lock = button('draft-lock', '');
   let page;
   const current = p => page === p && !view.session && p.load === sessionLoad && p.cwd === view.cwd;
   const creating = action => ['isolate', 'new', 'share'].includes(action);
@@ -185,9 +184,6 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     p.hint.replaceChildren(icon('folder'), el('bdi', 'raw', where), icon('gitbranch'), el('bdi', 'raw', ref));
     if (mark) p.hint.append(icon('bookmark'), el('bdi', 'raw', mark));
     p.hint.append(el('bdi', 'raw', direction));
-    lock.setAttribute('aria-pressed', String(p.locked));
-    lock.title = tr('Lock the branch for AI in this conversation', '仅锁定本对话的 AI 分支，不限制手动切换');
-    lock.replaceChildren(window.freehandCheckoutLock?.icon(p.locked) || '', tr('Branch lock', '分支锁'));
   }
 
   function show(p) {
@@ -213,7 +209,6 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     p.hint = el('div', 'draft-summary');
     p.hint.setAttribute('role', 'status');
     p.bottom = el('div', 'draft-targets');
-    $('composer-tools').prepend(lock);
     panel.replaceChildren(grid, p.bottom, p.hint);
     panel.hidden = false;
     draw(p);
@@ -228,7 +223,6 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
       if (!current(p) || !data.repo) return;
       p.data = data;
       p.hg = data.vcs === 'hg';
-      p.locked = !view.newParent && data.locked;
       p.root = p.tree = data.worktrees.find(w => w.path === data.root);
       p.plan = { action: 'use' };
       p.names = Object.keys(data.heads || {});
@@ -249,7 +243,6 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
 
   function sync(force = false) {
     if (!force && page && current(page)) return;
-    lock.remove();
     panel.hidden = true;
     panel.replaceChildren();
     page = null;
@@ -257,7 +250,6 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     page = { load: sessionLoad, cwd: view.cwd };
     page.ready = load(page);
   }
-  lock.onclick = () => { page.locked = !page.locked; draw(page); };
   addEventListener('freehand-state', () => sync());
   new MutationObserver(() => {
     if (page?.tree && current(page)) show(page);
@@ -281,7 +273,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     const target = p.hg ? p.hgTargets.get(p.target)?.ref || ''
       : p.target === (plan.branch || tree.branch) ? '' : p.target;
     return { worktree: { ...plan, vcs: data.vcs, cwd: data.cwd, path: tree.path, identity: tree.identity,
-      expected: tree.branch, bookmark: tree.bookmark, node: tree.node, locked: p.locked, target } };
+      expected: tree.branch, bookmark: tree.bookmark, node: tree.node, target } };
   };
   sync();
 };

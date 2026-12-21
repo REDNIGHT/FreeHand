@@ -471,7 +471,7 @@ class Workbench:
         return git(root, "worktree", "remove", "--", str(target))
 
     def get(self, action: str, data: dict) -> dict:
-        from freehand import checkout_lock
+        from freehand import checkout_activity
         if action == "connections":
             from freehand import connections
             return connections.overview()
@@ -564,7 +564,7 @@ class Workbench:
                 return checkout_draft.choices(self, cwd)
             if controller and data.get('picker') == 'targets':
                 from freehand import merge_target
-                return merge_target.choices(controller, cwd)
+                return merge_target.choices(controller, cwd, menu=data.get('summary') != '1')
             return checkout_picker.choices(cwd, data.get("picker"), session=bool(controller), project=bool(project))
         if action in ("git-summary", "scripts"):
             controller, cwd, project = self.place(data)
@@ -589,7 +589,7 @@ class Workbench:
                     result.update(hgflow.details(root, {"tab": "remotes"}))
                 if tab == "Worktrees":
                     result.update(hgshares.locations(root, result))
-                    result["occupancy"] = checkout_lock.occupancy([w["path"] for w in result["worktrees"]])
+                    result["occupancy"] = checkout_activity.occupancy([w["path"] for w in result["worktrees"]])
                 elif not controller:
                     # A new conversation can have a Share selected before it has a bound directory.
                     result.update(hgshares.locations(root, include_saved=True))
@@ -600,7 +600,7 @@ class Workbench:
                 result["cwd"] = str(cwd)
                 if tab == "Worktrees":
                     paths = [w["worktree"] for w in result["trees"]]
-                    result["occupancy"] = checkout_lock.occupancy(paths)
+                    result["occupancy"] = checkout_activity.occupancy(paths)
             return result
         c, cwd = self.context(data)
         if action == "files":
@@ -639,12 +639,12 @@ class Workbench:
             if action == "git":
                 status = hgflow.status(root)
                 locations = hgshares.locations(root, status)
-                users = checkout_lock.occupancy([w["path"] for w in locations["worktrees"]])
+                users = checkout_activity.occupancy([w["path"] for w in locations["worktrees"]])
                 return {**status, "cwd": str(cwd), **locations, "occupancy": users}
             return hgflow.diff(root, data, action == "git-commit")
         if action == "git":
             status = git_status(cwd)
-            users = checkout_lock.occupancy([w["worktree"] for w in status["worktrees"]])
+            users = checkout_activity.occupancy([w["worktree"] for w in status["worktrees"]])
             return {**status, "cwd": str(cwd), "occupancy": users}
         if action == "git-commit":
             revision = data.get("commit", "")
@@ -834,11 +834,11 @@ class Workbench:
             from freehand import merge_target
             return merge_target.operate(self, c, cwd, data)
         if action == "hg-discover":
-            from freehand import checkout_lock, hgshares
+            from freehand import checkout_activity, hgshares
             root = vcs.hg_root(cwd)
             require(root and data.get("expected_cwd") == str(cwd), "Refresh the Mercurial panel.", 409)
             locations = hgshares.locations(root, scan=True)
-            locations["occupancy"] = checkout_lock.occupancy([w["path"] for w in locations["worktrees"]])
+            locations["occupancy"] = checkout_activity.occupancy([w["path"] for w in locations["worktrees"]])
             return locations
         if action == "switch-worktree":
             require(data.get("from") == str(cwd), "The working folder changed. Refresh and try again.", 409)

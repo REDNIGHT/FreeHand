@@ -172,7 +172,8 @@
       }
     } else {
       const { files, history, log, stashes, refs, paths, occupancy, trees: entries, ...head } = result;
-      if (overviewDirty || summaryFor !== key || JSON.stringify(summary) !== JSON.stringify(head)) {
+      if (overviewDirty || summaryFor !== key || branchChip.querySelector(".branch-warning")
+          || JSON.stringify(summary) !== JSON.stringify(head)) {
         summary = head; summaryFor = key; overviewDirty = false;
         drawAll();
       }
@@ -201,7 +202,11 @@
       if (data.error) return toast(data.error);
       if (summaryFor === key && summary?.root === data.root) {
         if (data.branch === summary.branch) data.changes = summary.changes;
-        if (data.branch !== undefined) drawBranch(data);
+        // The menu can update the chip without updating the cached summary. Do not skip the next reconciliation.
+        if (data.branch !== undefined) {
+          if (data.branch !== summary.branch || data.bookmark !== summary.bookmark) overviewDirty = true;
+          drawBranch(data);
+        }
       }
       return data;
     } catch (err) {

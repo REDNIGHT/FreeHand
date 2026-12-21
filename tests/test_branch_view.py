@@ -2,7 +2,7 @@
 import subprocess
 import threading
 
-from freehand import checkout_lock, gitflow, hgshares, workbench
+from freehand import checkout_activity, gitflow, hgshares, workbench
 from freehand.vcs import hg
 from test_gitflow import repo as git_repo
 from test_mercurial import client as hg_client, repo as hg_repo
@@ -17,7 +17,7 @@ def forbid_unrelated(monkeypatch):
     def unexpected(*args, **kwargs):
         raise AssertionError('Unexpected work outside the branch view')
 
-    monkeypatch.setattr(checkout_lock, 'occupancy', unexpected)
+    monkeypatch.setattr(checkout_activity, 'occupancy', unexpected)
     monkeypatch.setattr(hgshares, 'locations', unexpected)
     monkeypatch.setattr(gitflow, 'pull_request', unexpected)
     monkeypatch.setattr(workbench, 'scripts', unexpected)

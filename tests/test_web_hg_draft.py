@@ -128,7 +128,10 @@ def test_share_bookmark_layout(client, repo, chrome_page, model):
     c = send(page, client)
     assert c.cwd.name == 'login' and hgflow.current(c.cwd)['bookmark'] == 'feature/login'
     assert hgflow.current(repo)['bookmark'] == 'trunk'
-    assert workbench.read_json(c.dir / merge_target.FILE)['hg']['path'] == str(repo)
+    state = merge_target.choices(c, c.cwd, menu=False)
+    assert state['destination'] == {'path': str(repo), 'branch': 'default', 'bookmark': 'trunk'}
+    assert state['syncBack']
+    page.wait_for("document.querySelector('.chip.merge-target .ref-bookmark')?.textContent === 'trunk'", timeout=40)
     assert len(model.requests) == 1
 
 

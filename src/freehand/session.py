@@ -578,8 +578,8 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
 
 def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | None = None,
            project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False,
-           metadata: dict[str, Any] | None = None, worktree_task: bool = False) -> Path:
-    from freehand import checkout_guard, checkout_lock
+           metadata: dict[str, Any] | None = None) -> Path:
+    from freehand import checkout_guard
     sid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
     d = sessions_dir() / sid
     if cwd is None:
@@ -606,15 +606,11 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
                                                                  for k in ("branch", "base")})
     if metadata:
         info = {**metadata, **info}
-    working = Path(config["workdir"])
-    auto = interactive and project and (worktree_task or not info.get("tree_parent"))
-    with checkout_guard.binding(working):
+    with checkout_guard.binding(Path(config["workdir"])):
         d.mkdir(parents=True)
         (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8")
         (d / "config.json").write_text(json.dumps(config, indent=1) + "\n", encoding="utf-8")
         (d / "session.json").write_text(json.dumps(info, indent=1) + "\n", encoding="utf-8")
-        if auto:
-            checkout_lock.initialize(d, working, task=worktree_task)
     return d
 
 

@@ -293,7 +293,7 @@ def test_switch_existing_worktree_keeps_conversation_and_draft(client, chrome_pa
     assert str(target) in page.eval("dialog.textContent")
     page.eval(r"""window.switchReads = []; window.originalApi = api;
         api = (url, data) => {
-          if (!data && /^\/api\/(checkout-lock|workbench\/git-summary)/.test(url)) switchReads.push(url);
+          if (!data && url.startsWith("/api/workbench/git-summary")) switchReads.push(url);
           return originalApi(url, data);
         };""")
     click(page, "dialog[open] .ink")

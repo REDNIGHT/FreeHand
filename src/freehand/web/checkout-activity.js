@@ -61,5 +61,23 @@ window.freehandCheckoutActivity = (() => {
     });
     return items.sort((a, b) => b.current - a.current || b.stamp - a.stamp || b.used - a.used);
   }
-  return { ref, treeTime, sorted, refresh: body => body.querySelectorAll(".checkout-time").forEach(show) };
+  function conversations(row, path, occupancy) {
+    const users = occupancy?.[path]?.users;
+    if (!users?.length) return;
+    const info = el("div", "checkout-users"), tags = el("div", "checkout-tags");
+    info.append(el("div", "checkout-label", tr("In use:", "占用：")), tags);
+    for (const user of users) {
+      const jump = el("a", "", user.title);
+      jump.href = `#${encodeURIComponent(user.id)}`;
+      jump.title = `${user.title}\n${user.id}`;
+      jump.addEventListener("click", guard(event => {
+        event.preventDefault();
+        return openSession(user.id);
+      }));
+      tags.append(jump);
+    }
+    row.querySelector(".what").append(info);
+  }
+  const refresh = body => body.querySelectorAll(".checkout-time").forEach(show);
+  return { ref, treeTime, sorted, conversations, refresh };
 })();

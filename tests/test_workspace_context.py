@@ -205,3 +205,65 @@ def test_no_model_switch_command(capsys):
     with pytest.raises(SystemExit) as stopped:
         cli.main(['worktree', 'current'])
     assert stopped.value.code == 2 and 'worktree-task' in capsys.readouterr().err
+
+
+def bash(c, cmd):
+    c.agent.meta['turn'] += 1
+    return c.agent.tool_bash({'command': cmd}, 1)
+
+
+def test_native_commands_keep_user_hooks_without_parsing_other_checkout(project):
+    client, main = project, project.hub.cwd
+    git_repo(main)
+    peer = client.hub.create(main, {'branch': 'sibling'})
+    calls = []
+    peer.agent.pre_bash_hook = lambda cmd: calls.append(cmd)
+    peer.agent.post_bash_hook = lambda cmd, rc, dt: calls.append(rc)
+    cmd = f'git -C {shlex.quote(str(main))} switch -c peer'
+    assert '[exit 0,' in bash(peer, cmd)
+    assert calls == [cmd, 0]
+    assert '[exit 0,' in bash(peer, 'git branch -m peer renamed')
+    assert git(main, 'branch', '--show-current').strip() == 'renamed'
+
+
+def test_can_enter_peer_tree_without_overriding_official_deletion_check(project):
+    client, main = project, project.hub.cwd
+    git_repo(main)
+    c = client.hub.create(main, {'branch': 'held'})
+    sid = create(client)
+    source = client.hub.controller(sid)
+    assert post(client, 'git', sid, action='worktree-remove', path=str(c.cwd), confirm=True)[0] == 409
+    git(c.cwd, 'switch', '-c', 'outside')
+    assert switch(client, sid, main, c.cwd, 'outside')[0] == 200
+    assert source.cwd == c.cwd
+
+
+def test_hg_bound_share_remains_protected_from_ui_removal(client, repo):
+    sid = create(client)
+    c = share(client, branch='pinned')
+    assert post(client, 'git', sid, action='worktree-remove', path=str(c.cwd), confirm=True)[0] == 409
+    assert c.cwd.exists()
+
+
+def test_shell_cd_does_not_rebind_the_conversation(project):
+    main = project.hub.cwd
+    git_repo(main)
+    sub = main / 'src'
+    sub.mkdir()
+    c = project.hub.controller(session.create(sub, interactive=True).name)
+    assert bash(c, 'cd .. && pwd -P').splitlines()[0] == str(main.resolve())
+    assert bash(c, 'pwd -P').splitlines()[0] == str(sub.resolve())
+
+
+def test_legacy_checkout_preferences_do_not_affect_new_or_existing_turns(project, model, isolated_home, monkeypatch):
+    git_repo(project.hub.cwd)
+    session._atomic_write_json(isolated_home / 'checkout-defaults.json', {'locked': True})
+    c = project.hub.create(project.hub.cwd)
+    old = c.dir / 'checkout-lock.json'
+    assert not old.exists()
+    session._atomic_write_json(old, {'locked': True, 'version': 'legacy'})
+    monkeypatch.setattr(vcs, 'workspace', lambda *_: pytest.fail('Unexpected checkout probe'))
+    send_turn(c, 'hello')
+    assert 'Branch locked' not in json.dumps(model.requests[0])
+    assert project.request('/api/checkout-lock?session=' + c.dir.name)[0] == 404
+    assert project.request('/api/checkout-lock', {'session': c.dir.name, 'locked': True})[0] == 404

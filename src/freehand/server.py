@@ -37,7 +37,7 @@ from typing import Any
 
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
                       vcs, workbench)
-from freehand import checkout_lock, conversation_tree, tree_delete
+from freehand import conversation_tree, tree_delete
 from freehand.control import IMAGES_MAX, ControlError, Controller
 from freehand.commands import trim
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
@@ -946,8 +946,6 @@ class Handler(BaseHTTPRequestHandler):
         elif parts == ["api", "workbench", "bootstrap.js"]:
             values = json.dumps(workbench.workbench_state.read(), ensure_ascii=True).replace("<", "\\u003c")
             self.reply(200, ("window.freehandSavedState=" + values + ";").encode(), "text/javascript; charset=utf-8")
-        elif parts == ["api", "checkout-lock"]:
-            self.json(checkout_lock.api(hub, query))
         elif len(parts) == 3 and parts[:2] == ["api", "workbench"]:
             self.json(hub.workbench.get(parts[2], query))
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "pdf":
@@ -1216,11 +1214,6 @@ class Handler(BaseHTTPRequestHandler):
                 return hub.scheduler.api(parts[2], data)
             except ValueError as exc:
                 raise ApiError(409, str(exc)) from None
-        if parts == ["api", "checkout-lock"]:
-            if (self.headers.get("Origin") not in self.own_origin()
-                    or self.headers.get("Sec-Fetch-Site") != "same-origin"):
-                raise ApiError(403, "Change checkout locks in the Freehand UI.")
-            return checkout_lock.api(hub, data, write=True)
         if parts == ["api", "model-icons"]:          # the brand icons of model names, asked for in one batch
             asked = data.get("models") if isinstance(data.get("models"), list) else []
             names = [str(n)[:200] for n in asked[:1000] if n]

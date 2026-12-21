@@ -2,7 +2,7 @@
 import json
 
 from browser_ui import click, key, review_screenshots
-from freehand import checkout_lock, merge_target
+from freehand import merge_target
 from test_gitflow import client as git_client, repo
 from test_web_e2e import chrome_page as browser
 from test_web_workbench import start
@@ -35,7 +35,7 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
     assert page.eval("document.querySelector('.draft-trees [aria-pressed=true]').title") == str(tmp_path / 'layout')
     click(page, '.draft-trees [title$="/history"]')
     assert page.eval("document.querySelector('.draft-branches [aria-pressed=true]').title") == 'feature/history'
-    click(page, '.draft-lock')
+    assert not page.eval("document.querySelector('.draft-lock, #checkout-lock')")
     click(page, '.draft-more')
     page.call('Input.insertText', {'text': 'Integ'})
     key(page, 'Enter')
@@ -67,8 +67,10 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
     assert page.eval("$('checkout-draft').hidden && !document.querySelector('.draft-summary')")
     c = client.hub.controller(page.eval('view.session'))
     assert c.cwd == tmp_path / 'history'
-    assert merge_target.choices(c, c.cwd)['target'] == 'integration'
-    assert checkout_lock.state(c.dir)['locked']
+    state = merge_target.choices(c, c.cwd)
+    assert state['target'] == 'integration' and state['syncBack']
+    page.wait_for("document.querySelector('.chip.merge-target .checkout-label')?.textContent === 'integration'")
+    assert not (c.dir / 'checkout-lock.json').exists()
     page.wait_for('!view.state.busy')
     assert len(model.requests) == 1 and not page.exceptions
 
