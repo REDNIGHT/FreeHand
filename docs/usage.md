@@ -211,6 +211,9 @@ Use `/worktree-task` after discussing a plan. Add any last instructions after th
 prepare a self-contained message and use the current Freehand CLI. The new conversation is a child in the same
 project, with its own checkout and no copied chat history. This is an explicit command, not an auto-discovered skill.
 A personal `commands/worktree-task.md` still takes precedence; move it out of that directory to use the default.
+Use the CLI bundled with the running app, not a separate source checkout. If the service build cannot be verified
+or differs, `start` stops before creating a task. After an update, let active tasks finish before restarting the
+service. `status` still reads existing receipts without requiring a running service.
 
 Run in the parent conversation's checkout or the trusted project's main checkout with this instance's desktop app
 or background service running. Outside a conversation, run from the main checkout to create a top-level conversation.
