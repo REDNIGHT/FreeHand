@@ -141,10 +141,10 @@ def test_create_from_workbench_keeps_snapshot_until_refresh(project, chrome_page
     git_repo(root)
     sid = create(project)
     watch(page, project, sid, 'Worktrees')
-    page.eval("document.querySelector('.git-content > button:last-child').click()")
+    page.eval("document.querySelector('.worktree-tools .worktree-new').click()")
     page.wait_for('dialog.open')
     page.eval("dialog.querySelector('input').value = 'side'; dialog.querySelector('.ink').click()")
-    page.wait_for("!!document.querySelector('.git-content > button:last-child:enabled') && !dialog.open")
+    page.wait_for("!!document.querySelector('.worktree-tools .worktree-new:enabled') && !dialog.open")
     assert page.eval("document.querySelectorAll('.git-worktree').length") == 0
     refresh_worktrees(page)
     assert page.eval("document.querySelectorAll('.git-worktree').length") == 2

@@ -58,11 +58,15 @@ def test_isolated_shares(client, repo):
     assert hgflow.current(repo)['merging']
 
 
-def test_clean_removal(client, repo):
+def test_clean_removal_with_ignored_files(client, repo):
+    (repo / '.hgignore').write_text('syntax: glob\n*.local\n')
+    hg(repo, 'add', '.hgignore')
+    hg(repo, 'commit', '-m', 'ignore')
     sid = create(client)
-    status, result = post(client, 'git', sid, action='worktree-add', mode='folder', base='0')
+    status, result = post(client, 'git', sid, action='worktree-add', mode='folder', base='1')
     assert status == 200, result
     folder = Path(result['share'])
+    (folder / 'notes.local').write_text('keep')
     assert not hgflow.current(folder)['bookmark']
     args = {'action': 'worktree-remove', 'path': str(folder)}
     assert post(client, 'git', sid, **args)[0] != 200
@@ -72,7 +76,7 @@ def test_clean_removal(client, repo):
     (folder / 'other').unlink()
     status, result = post(client, 'git', sid, **args)
     assert status == 200, result
-    assert not folder.exists() and Path(result['retired']).is_dir()
+    assert not folder.exists() and (Path(result['retired']) / 'notes.local').read_text() == 'keep'
     assert (repo / 'code').is_file()
 
 
@@ -96,10 +100,7 @@ def test_external_share_trust_and_forget(client, repo, tmp_path):
     assert client.request('/api/sessions', {'worktree': {'vcs': 'hg', 'path': path}})[0] == 409
 
 
-def test_no_remove_while_active_ignored_dirty_or_unintegrated(client, repo):
-    (repo / '.hgignore').write_text('syntax: glob\n*.local\n')
-    hg(repo, 'add', '.hgignore')
-    hg(repo, 'commit', '-m', 'ignore')
+def test_no_remove_while_active_dirty_or_unintegrated(client, repo):
     sid = create(client)
     c = share(client, mode='folder')
     folder = c.cwd
@@ -112,14 +113,11 @@ def test_no_remove_while_active_ignored_dirty_or_unintegrated(client, repo):
     refused('active conversations')
     client.hub.remove(c.dir.name)
     assert folder.exists()
-    (folder / 'notes.local').write_text('keep')
-    refused('ignored')
-    (folder / 'notes.local').unlink()
     (folder / 'code').write_text('keep')
     refused('pending')
     hg(folder, 'commit', '-m', 'independent')
     refused('unintegrated')
-    hg(folder, 'update', '--check', '-r', '1')
+    hg(folder, 'update', '--check', '-r', '0')
     refused('unintegrated')
     original = folder.rename(folder.with_name('moved'))
     folder.symlink_to(original, target_is_directory=True)

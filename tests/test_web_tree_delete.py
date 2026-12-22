@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 
+from browser_ui import review_screenshots
 from fakes import FakeResponses
 from freehand import gitflow, session
 from test_conversation_tree import saved
@@ -44,6 +45,8 @@ def tree(page, d):
 
 def test_tree_only_cancel_default_and_children_survive(tmp_path, page):
     main, target, d = start(tmp_path)
+    (main / '.git/info/exclude').write_text('*.pyc\n')
+    (target / 'cache.pyc').write_text('cache')
     child = saved(main, 'Child', 22, d.name)
     model = FakeResponses([])
     httpd, _ = e2e.serve(main, model.url, page)
@@ -60,7 +63,12 @@ def test_tree_only_cancel_default_and_children_survive(tmp_path, page):
         assert page.eval(f'!{CHECK}.checked && !{CHECK}.disabled')
         text = page.eval('dialog.innerText')
         assert 'feature/search' in text and str(target) in text and 'moved up one level' in text
-        page.eval(f'{CHECK}.click(); {CANCEL}')
+        assert 'Git-ignored files will be deleted' in text
+        page.eval(f'{CHECK}.click(); freehandLanguage("zh")')
+        page.wait_for("dialog.innerText.includes('Git 忽略的文件会随工作树一起删除。')")
+        review_screenshots(page, 'git-ignored-cleanup')
+        page.eval(CANCEL)
+        page.eval('freehandLanguage("en")')
         assert d.exists() and target.is_dir()
         ask(page, d)
         assert not page.eval(f'{CHECK}.checked')

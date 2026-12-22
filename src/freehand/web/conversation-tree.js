@@ -455,8 +455,11 @@ function initConversationTree() {
           ref.append(el("span", "", hg ? bookmark ? "Hg bookmark" : "Hg branch" : "Git branch"),
             el("strong", "raw", (bookmark ? data.bookmark : data.branch) || "—"));
           panel.append(label, ref, el("code", "", data.path));
-          if (data.confirmation) panel.append(el("p", "",
-            "The branch or bookmark stays. Restoring the conversation won't restore the worktree."));
+          if (data.confirmation) {
+            if (!hg) panel.append(el("p", "", "Git-ignored files will be deleted with the worktree."));
+            panel.append(el("p", "",
+              "The branch or bookmark stays. Restoring the conversation won't restore the worktree."));
+          }
         }
         if (data.reason) {
           panel.append(el("p", "tree-reason", data.reason));
