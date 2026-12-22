@@ -1187,7 +1187,11 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"error": "This request did not come from Freehand's own page.", "code": "forbidden"}, 403)
             return
         try:
-            self.json(self.post([p for p in urllib.parse.urlsplit(self.path).path.split("/") if p], self.body()))
+            parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
+            if parts == ["api", "workbench", "worktree-snapshot"]:
+                from freehand import worktree_snapshot
+                return worktree_snapshot.stream(self, self.body())
+            self.json(self.post(parts, self.body()))
         except ApiError as exc:
             if exc.status in (400, 413):              # perhaps refused before the body was read: as above
                 self.close_connection = True

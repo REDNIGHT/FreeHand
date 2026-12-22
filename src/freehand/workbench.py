@@ -143,7 +143,8 @@ def read_git(cwd: Path, *args: str, timeout: int = 20, names: list[str] | None =
     return run(cwd, git_command([*GIT, *READ_ONLY, *no_filters(names)], *args), timeout)
 
 
-def registered_worktrees(cwd: Path, *, details: bool = False, main_only: bool = False) -> list[dict]:
+def registered_worktrees(cwd: Path, *, details: bool = False, main_only: bool = False,
+                         snapshot: bool = False) -> list[dict]:
     # NUL framing preserves spaces, quotes and Unicode; truncated output must not grant access.
     listing = git(cwd, *WORKTREE_LIST, timeout=2)
     if not listing.endswith("\0\0"):
@@ -153,10 +154,12 @@ def registered_worktrees(cwd: Path, *, details: bool = False, main_only: bool = 
     for block in blocks:
         fields = dict(field.split(" ", 1) if " " in field else (field, "") for field in block.split("\0"))
         raw = fields.get("worktree")
-        if raw and "bare" not in fields and "prunable" not in fields and Path(raw).is_dir():
+        if raw and (snapshot or ("bare" not in fields and "prunable" not in fields and Path(raw).is_dir())):
             rows.append({"path": raw, "branch": fields.get("branch", "").removeprefix("refs/heads/")})
             if details:
                 rows[-1].update(node=fields.get('HEAD', ''), locked='locked' in fields)
+            if snapshot:
+                rows[-1].update({k: True for k in ('bare', 'prunable', 'detached') if k in fields})
     return rows
 
 
@@ -557,6 +560,11 @@ class Workbench:
                     continue
                 rows.append({"name": path.parent.name, "text": path.read_text(encoding="utf-8"), "path": str(path)})
             return {"items": rows}
+        if action == "worktree-snapshot":
+            from freehand import worktree_snapshot
+            controller, cwd, _ = self.place(data)
+            require(not controller or data.get('cwd') == str(cwd), worktree_snapshot.STALE, 409)
+            return worktree_snapshot.read(cwd) if controller else worktree_snapshot.draft(cwd)
         if action == "checkout-picker":
             from freehand import checkout_picker, conversation_branch
             controller, cwd, project = self.place(data)
@@ -723,8 +731,9 @@ class Workbench:
             from freehand import hgshares
             state = hgshares.switch(move, cwd, root, data)
         else:
-            row = next((r for r in registered_worktrees(cwd) if r["path"] == data.get("path")), None)
-            require(row and row["branch"] == data.get("branch"),
+            rows = registered_worktrees(cwd, details=True) if 'snapshot_identity' in data else registered_worktrees(cwd)
+            row = next((r for r in rows if r["path"] == data.get("path")), None)
+            require(row and row["branch"] == data.get("branch") and row.get('node') == data.get('snapshot_node'),
                     "The worktree changed. Refresh and try again.", 409)
             target = Path(row["path"])
             require(target == target.resolve() and same_repository(cwd, target),
@@ -867,6 +876,8 @@ class Workbench:
             from freehand.commands import worktree_switch
             return worktree_switch.queue(self, c, cwd, data)
         if action == "switch-worktree":
+            from freehand import worktree_snapshot
+            worktree_snapshot.verify_selection(cwd, data)
             require(data.get("from") == str(cwd), "The working folder changed. Refresh and try again.", 409)
             return {"state": self._switch(c, cwd, data)}
         if action == "terminal":
@@ -947,6 +958,8 @@ class Workbench:
                 return {"path": str(target), "needs_trust": True, "original_kept": True}
             return {"path": str(target)}
         if action == "git":
+            from freehand import worktree_snapshot
+            worktree_snapshot.verify_selection(cwd, data)
             require(data.get("expected_cwd", str(cwd)) == str(cwd),
                     "The working folder changed. Review the Git operation again.", 409)
             self.idle_folder(cwd)

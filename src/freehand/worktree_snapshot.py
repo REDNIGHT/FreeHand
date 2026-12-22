@@ -1,0 +1,267 @@
+"""One manually refreshed display snapshot per local Git common directory or Hg store."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import threading
+import time
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+from freehand import checkout_activity, hgflow, hgshares, session, vcs, workbench
+from freehand.checkout_draft import _identity
+from freehand.runtime import auth
+from freehand.workbench import require, WorkbenchError
+
+STALE = 'Worktree changed. Refresh and try again. 工作树已变化，请刷新后重试。'
+_VERSION = 1
+_active: dict[Path, Future] = {}
+_lock = threading.Lock()
+
+
+def _project(cwd: Path):
+    # Resolve only the local metadata on a cache hit. Do not list checkouts or run a status command.
+    root = next((p for p in (cwd, *cwd.parents) if (p / '.git').exists() or (p / '.hg').is_dir()), None)
+    if root is None:
+        return None
+    if vcs.hg_root(cwd):
+        kind = 'hg'
+        meta = root / '.hg'
+        pointer = meta / 'sharedpath'
+        if pointer.is_file():
+            target = Path(os.fsdecode(pointer.read_bytes().rstrip(b'\r\n')))
+            meta = (meta / target).resolve()
+            require(meta.name == '.hg' and hgshares._points_to(root, meta.parent), STALE, 409)
+        store = meta / 'store'
+    else:
+        kind = 'git'
+        store = root / '.git'
+        if store.is_file():
+            raw = store.read_text(encoding='utf-8').rstrip('\r\n')
+            require(raw.startswith('gitdir: '), STALE, 409)
+            store = (root / raw[8:]).resolve()
+            common = store / 'commondir'
+            if common.is_file():
+                store = (store / common.read_text(encoding='utf-8').rstrip('\r\n')).resolve()
+    store = store.resolve()
+    st = store.stat()
+    key = hashlib.sha256(os.fsencode(store) + f':{st.st_dev}:{st.st_ino}'.encode()).hexdigest()
+    path = auth.home() / 'cache' / 'worktrees' / kind / (key + '.json')
+    return root, kind, path
+
+
+def _read(path: Path) -> dict:
+    data = workbench.read_json(path)
+    rows = data.get('worktrees')
+    if (data.get('version') != _VERSION or not isinstance(rows, list) or not isinstance(data.get('occupancy'), dict)
+            or not all(isinstance(w, dict) and isinstance(w.get('path'), str) for w in rows)):
+        return {'worktrees': [], 'occupancy': {}}
+    return data
+
+
+def _view(data: dict, cwd: Path, project) -> dict:
+    root, kind, path = project
+    main = data.get('main')
+    return {**data, 'repo': True, 'vcs': kind, 'projectKey': path.stem, 'cwd': str(cwd), 'root': str(root),
+            'worktree': bool(main and main != str(root))}
+
+
+def read(cwd: Path) -> dict:
+    project = _project(cwd)
+    if not project:
+        return {'repo': False}
+    root, kind, path = project
+    data = _read(path)
+    if kind == 'hg' and data.get('main') and data['main'] != str(root):
+        main = Path(data['main'])
+        records = workbench.read_json(hgshares.registry(main))
+        if str(root) in records:
+            hgshares.registered(main, root, records)
+        elif session.trust(root) is not True or session.trust(main) is not True:
+            return _view({'worktrees': [], 'occupancy': {}}, cwd, project)
+    return _view(data, cwd, project)
+
+
+def draft(cwd: Path) -> dict:
+    """The active folder can start a conversation even before the first manual refresh."""
+    from freehand import merge_target, project_init
+    data = read(cwd)
+    if not data['repo']:
+        return {'repo': False, **project_init.offer(cwd)}
+    root = Path(data['root'])
+    if data['vcs'] == 'hg' and not shutil.which('hg'):
+        return {'repo': False}
+    here = {'path': str(root), 'identity': _identity(root, data['vcs']), 'main': data.get('main') == str(root)}
+    if data['vcs'] == 'git':
+        if 'main' not in data:
+            here['main'] = (root / '.git').is_dir()
+        heads, branch = merge_target.local_heads(root)
+        if not branch:
+            branch = workbench.read_git(root, 'branch', '--show-current', names=[]).strip()
+        node = heads.get(branch)
+        if not node:
+            node = ('0' * 40 if branch else workbench.read_git(root, 'rev-parse', 'HEAD', names=[]).strip())
+        here.update(branch=branch, node=node)
+        data['heads'] = heads
+    elif 'can_create' not in data:
+        here['main'] = data['can_create'] = not (root / '.hg/sharedpath').is_file()
+    data['here'] = here
+    return data
+
+
+def verify_selection(cwd: Path, data: dict) -> None:
+    # A stale UI must not act on a different directory recreated under the same name.
+    if 'snapshot_identity' not in data:
+        return
+    kind = 'hg' if vcs.hg_root(cwd) else 'git'
+    target = Path(str(data.get('path', '')))
+    require(target.is_absolute() and target.resolve() == target and data['snapshot_identity']
+            and data['snapshot_identity'] == _identity(target, kind), STALE, 409)
+    if kind == 'git' and data.get('action') == 'worktree-remove':
+        rows = workbench.registered_worktrees(cwd, details=True)
+        row = next((w for w in rows if w['path'] == str(target)), None)
+        require(row and row != rows[0] and row['node'] == data.get('snapshot_node')
+                and row['branch'] == data.get('snapshot_branch') and workbench.same_repository(cwd, target), STALE, 409)
+
+
+def _paths(root: Path, kind: str, discover: bool) -> dict:
+    if kind == 'git':
+        rows = workbench.registered_worktrees(root, details=True, snapshot=True)
+        require(rows and any(w['path'] == str(root) for w in rows), STALE, 409)
+        rows[0]['main'] = True
+        return {'main': rows[0]['path'], 'worktrees': rows}
+    main = hgshares.main_root(root)
+    if root != main:
+        hgshares._selectable(main, root, workbench.read_json(hgshares.registry(main)))
+    data = hgshares.locations(main, include_saved=True, scan=discover, paths_only=True)
+    data.pop('worktree', None)
+    if not any(w['path'] == str(root) for w in data['worktrees']):
+        data['worktrees'].append({'path': str(root), 'unregistered': True, 'selectable': True})
+    return data
+
+
+def _hg_info(main: Path, records: dict, row: dict) -> dict:
+    path = Path(row['path'])
+    if row.get('unregistered') and not row.get('selectable'):
+        return {}
+    if path != main:
+        hgshares._selectable(main, path, records)
+    return hgflow.current(path)
+
+
+def _build(bench, project, discover, hidden):
+    root, kind, path = project
+    saved = _read(path)
+    old = {w['path']: w for w in saved['worktrees']}
+    data = _paths(root, kind, discover)
+    rows = data['worktrees']
+    data.update(version=_VERSION, occupancy={})
+    if kind == 'git':
+        data['hidden'] = [w['path'] for w in rows if w['path'] in hidden]
+    for row in rows:
+        raw = row['path']
+        row['identity'] = _identity(Path(raw), kind)
+        prior = old.get(raw)
+        if not prior or not row['identity'] or prior.get('identity') != row['identity']:
+            continue
+        if raw in saved['occupancy']:
+            data['occupancy'][raw] = saved['occupancy'][raw]
+        if not row.get('unregistered') or row.get('selectable'):
+            for key in ('branch', 'bookmark', 'node', 'rev', 'committed', 'merging', 'new_branch'):
+                if key in prior and key not in row:
+                    row[key] = prior[key]
+    yield 'paths', data
+
+    def running(folder):
+        c = bench.hub.controllers.get(folder.name)
+        return bool(c and c.busy) or workbench.locked(folder)
+
+    data['occupancy'] = checkout_activity.occupancy([w['path'] for w in rows], running=running)
+    yield 'users', data
+    if kind == 'git':
+        commits = [{'HEAD': row['node']} for row in rows]
+        checkout_activity.git_trees(root, commits, {})
+        for row, commit in zip(rows, commits):
+            if commit['committed'] is not None or not row['node'].strip('0'):
+                row['committed'] = commit['committed']
+            else:
+                row['error'] = 'Commit unavailable. 无法读取提交。'
+    else:
+        main = Path(data['main'])
+        records = workbench.read_json(hgshares.registry(main))
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            pending = {pool.submit(_hg_info, main, records, row): row for row in rows}
+            for future in as_completed(pending):
+                row = pending[future]
+                try:
+                    row.update(future.result())
+                except (vcs.HgError, WorkbenchError, OSError):
+                    row['error'] = 'Refresh failed. 更新失败。'
+                yield 'ref', row
+    require(_project(root) == project, STALE, 409)
+    data['refreshed'] = time.time()
+    session._atomic_write_json(path, data)
+    yield 'done', data
+
+
+def refresh(bench, cwd: Path, discover: bool = False, *, hidden=()):
+    project = _project(cwd)
+    require(project, STALE, 409)
+    _, kind, path = project
+    require(not discover or kind == 'hg', STALE, 409)
+    with _lock:
+        owner = path not in _active
+        job = _active.setdefault(path, Future())
+    if not owner:
+        job.result()
+        yield {'stage': 'done', **read(cwd)}
+        return
+    try:
+        for stage, data in _build(bench, project, discover, hidden):
+            if stage == 'ref':
+                yield {'stage': stage, 'row': data, 'projectKey': path.stem}
+            else:
+                yield {'stage': stage, **_view(data, cwd, project)}
+    except BaseException as exc:
+        job.set_exception(exc)
+        raise
+    else:
+        job.set_result(None)
+    finally:
+        with _lock:
+            _active.pop(path)
+
+
+def stream(handler, body: dict) -> None:
+    bench = handler.hub.workbench
+    controller, cwd, _ = bench.place(body)
+    require(not controller or str(cwd) == body.get('cwd'), STALE, 409)
+    if body.get('projectKey'):
+        project = _project(cwd)
+        require(project and project[2].stem == body['projectKey'], STALE, 409)
+    hidden = body.get('hidden', [])
+    require(isinstance(hidden, list) and all(isinstance(v, str) for v in hidden), STALE, 409)
+    handler.send_response(200)
+    handler.send_header('Content-Type', 'application/x-ndjson; charset=utf-8')
+    handler.send_header('Cache-Control', 'no-store')
+    handler.send_header('Connection', 'close')
+    handler.end_headers()
+    handler.close_connection = True
+    connected = True
+
+    def emit(message):
+        nonlocal connected
+        if connected:
+            try:
+                handler.wfile.write((json.dumps(message) + '\n').encode())
+                handler.wfile.flush()
+            except OSError:
+                connected = False  # Closing a menu or window does not cancel the user's explicit refresh.
+
+    try:
+        for message in refresh(bench, cwd, body.get('discover') is True, hidden=set(hidden)):
+            emit(message)
+    except (OSError, ValueError, RuntimeError) as exc:
+        emit({'stage': 'error', 'error': str(exc)})

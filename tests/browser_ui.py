@@ -82,3 +82,17 @@ def check_checkout_times(page):
                 && Math.abs(rect.top + rect.height / 2 - name.top - name.height / 2) < 1;
         });
     })()""")
+
+
+def refresh_worktrees(page, selector='#drawer .refresh'):
+    """Explicitly refresh a visible worktree surface and wait for the full snapshot, not just paths."""
+    page.wait_for(f"document.querySelector({selector!r})?.checkVisibility() && "
+                  "!!document.querySelector('[data-tree-project]')", timeout=35)
+    page.eval(f"window.refreshControl = document.querySelector({selector!r}); refreshControl.click()")
+    page.wait_for("!refreshControl.disabled && !document.querySelector('[data-refreshing]')", timeout=45)
+
+
+def save_worktrees(client, folder=None):
+    """Prepare a previously saved snapshot when testing actions other than refresh."""
+    from freehand.worktree_snapshot import refresh
+    assert list(refresh(client.hub.workbench, folder or client.hub.cwd))[-1]['stage'] == 'done'

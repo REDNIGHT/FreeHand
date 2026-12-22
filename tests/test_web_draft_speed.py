@@ -1,7 +1,7 @@
 """The composer can be used while the sidebar and worktree statistics are still loading."""
 import json
 
-from browser_ui import click, review_screenshots
+from browser_ui import click, review_screenshots, save_worktrees
 from freehand import session, workbench
 from test_gitflow import client as project, repo
 from test_web_e2e import chrome_page as browser
@@ -22,6 +22,7 @@ def test_known_folder_can_send_before_overview_and_activity(client, chrome_page,
     git(folder, 'worktree', 'add', '-b', 'review', str(tmp_path / 'review'))
     client.hub.list_project(folder, True)
     session.set_trust(folder, True)
+    save_worktrees(client, folder)
     start(page, client, create(client))
     page.set_viewport(1380, 825)
     page.wait_for("view.overview.projects.some(p=>p.name==='example')")
@@ -30,12 +31,10 @@ def test_known_folder_can_send_before_overview_and_activity(client, chrome_page,
         const u = new URL(args[0], location.href);
         if (u.pathname === '/api/state' && u.searchParams.get('cwd')?.endsWith('/example') && !window.showSidebar)
           await new Promise(resolve => window.showSidebar = resolve);
-        if (u.searchParams.get('picker') === 'draft-activity' && !window.showUsers)
-          await new Promise(resolve => window.showUsers = resolve);
         return originalFetch(...args);
       }; freehandLanguage('zh')''')
     page.eval(f'void openFolder({json.dumps(str(folder))})')
-    page.wait_for("!!window.showSidebar && !!window.showUsers && !!document.querySelector('.draft-branches')")
+    page.wait_for("!!window.showSidebar && !!document.querySelector('.draft-branches')")
     click(page, '.draft-branches [title=review]')
     page.eval("setInput('请检查当前工作目录'); grow()")
     assert page.eval("document.querySelector('.draft-trees [aria-pressed=true]').title.endsWith('/review')")
@@ -44,8 +43,8 @@ def test_known_folder_can_send_before_overview_and_activity(client, chrome_page,
     page.wait_for('!!view.session && !view.sending && !view.state.busy', timeout=30)
     sid = page.eval('view.session')
     assert client.hub.controller(sid).cwd == tmp_path / 'review'
-    page.eval('showUsers(); showSidebar(); window.fetch = originalFetch')
-    page.wait_for("performance.getEntriesByType('resource').some(r=>r.name.includes('picker=draft-activity'))")
+    page.eval('showSidebar(); window.fetch = originalFetch')
+    assert not page.eval("performance.getEntriesByType('resource').some(r=>r.name.includes('picker=draft-activity'))")
     assert page.eval('view.session') == sid and page.eval("$('checkout-draft').hidden")
     assert len(model.requests) == 1 and not page.exceptions
 
@@ -54,13 +53,17 @@ def test_activity_updates_only_tree_rows(client, chrome_page, tmp_path):
     page, folder = chrome_page, client.hub.cwd
     repo(folder)
     git(folder, 'worktree', 'add', '-b', 'feature', str(tmp_path / 'feature'))
+    save_worktrees(client)
     start(page, client, create(client))
     page.eval('''const originalFetch = window.fetch;
       window.fetch = async (...args) => {
-        if (String(args[0]).includes('picker=draft-activity')) await new Promise(r=>window.showUsers=r);
+        if (String(args[0]).endsWith('/worktree-snapshot') && args[1]?.method === 'POST')
+          await new Promise(r=>window.showUsers=r);
         return originalFetch(...args);
       }; freehandLanguage('zh')''')
     page.eval(f'void openFolder({json.dumps(str(folder))})')
+    page.wait_for("!!document.querySelector('.draft-trees .tree-refresh')")
+    click(page, '.draft-trees .tree-refresh')
     page.wait_for('!!window.showUsers')
     click(page, '.draft-branches [title=feature]')
     click(page, '.draft-branches input')
@@ -108,13 +111,17 @@ def test_occupancy_does_not_replace_a_pressed_tree(client, chrome_page, tmp_path
     page, folder = chrome_page, client.hub.cwd
     repo(folder)
     git(folder, 'worktree', 'add', '-b', 'topic', str(tmp_path / 'topic'))
+    save_worktrees(client)
     start(page, client, create(client))
     page.eval('''const originalFetch = window.fetch;
       window.fetch = async (...args) => {
-        if (String(args[0]).includes('picker=draft-activity')) await new Promise(r=>window.showUsers=r);
+        if (String(args[0]).endsWith('/worktree-snapshot') && args[1]?.method === 'POST')
+          await new Promise(r=>window.showUsers=r);
         return originalFetch(...args);
       }''')
     page.eval(f'void openFolder({json.dumps(str(folder))})')
+    page.wait_for("!!document.querySelector('.draft-trees .tree-refresh')")
+    click(page, '.draft-trees .tree-refresh')
     page.wait_for('!!window.showUsers')
     point = page.eval('''(() => {
       const row = document.querySelector('.draft-trees [title$="/topic"]');
@@ -123,8 +130,9 @@ def test_occupancy_does_not_replace_a_pressed_tree(client, chrome_page, tmp_path
     })()''')
     page.call('Input.dispatchMouseEvent', {'type': 'mousePressed', **point})
     page.eval('showUsers()')
-    page.wait_for("document.querySelector('.draft-trees').textContent.includes('1 chats')")
+    page.wait_for("!document.querySelector('.draft-trees .tree-refresh').disabled")
     page.call('Input.dispatchMouseEvent', {'type': 'mouseReleased', **point})
+    page.wait_for("document.querySelector('.draft-trees').textContent.includes('1 chats')")
     page.wait_for("document.querySelector('.draft-trees [aria-pressed=true]').title.endsWith('/topic')")
     assert not page.exceptions
 

@@ -165,7 +165,7 @@ def test_worktree_users_include_enclosing_directories_and_archived_aliases(tmp_p
     assert rows[str(other)]['users'] == []
 
 
-def test_hg_worktree_counts_are_independent_of_commit_time(mercurial, repo, monkeypatch):
+def test_hg_worktree_listing_never_reads_file_status(mercurial, repo, monkeypatch):
     from test_workbench import post
     sid = create(mercurial)
     code, data = post(mercurial, 'git', sid, action='worktree-add', mode='folder', base='0')
@@ -182,7 +182,7 @@ def test_hg_worktree_counts_are_independent_of_commit_time(mercurial, repo, monk
     code, data = get(mercurial, 'git-summary', sid, cwd=repo, tab='Worktrees')
     assert code == 200 and 'files' not in data
     here, other = data['worktrees']
-    assert here['changes'] == 0 and other['changes'] == 2
+    assert all('changes' not in row for row in (here, other))
     assert here['committed'] == other['committed'] == data['committed']
     assert here['branch'] == data['branch'] == data['assigned_branch'] == 'default' and data['main'] == str(repo)
 

@@ -1,6 +1,7 @@
 """Exercise typed Mercurial refs and first-send behavior with Chrome and an isolated fake provider."""
 import json
 
+from browser_ui import save_worktrees
 from browser_ui import click, key, review_screenshots
 from freehand import hgflow, hgshares, merge_target, server, session, workbench
 from freehand.vcs import hg
@@ -99,6 +100,7 @@ def test_share_bookmark_layout(client, repo, chrome_page, model):
     for name in ('login', 'search', 'trunk'):
         hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': name}, prefer_name=True)
     page.set_viewport(1480, 900)
+    save_worktrees(client)
     open_new(page, client)
     click(page, '.draft-more')
     page.call('Input.insertText', {'text': 'trunk'})
@@ -173,6 +175,7 @@ def test_missing_hg_hides_picker_and_allows_first_send(client, repo, chrome_page
 def test_hg_disappears_after_share_selection_keeps_draft(client, repo, chrome_page, model, monkeypatch):
     page = chrome_page
     hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': 'review'}, prefer_name=True)
+    save_worktrees(client)
     open_new(page, client)
     click(page, '.draft-trees [title$="/review"]')
     page.wait_for("!!document.querySelector('.draft-branches [title=review]')", timeout=30)
@@ -190,6 +193,7 @@ def test_lazy_share_refs_belong_to_one_draft(client, repo, chrome_page, model):
     page = chrome_page
     for name in ('first', 'second'):
         hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': name}, prefer_name=True)
+    save_worktrees(client)
     start(page, client, create(client))
     page.set_viewport(1380, 825)
     page.eval('''window.refReads = []; window.releaseRef = {};
@@ -239,6 +243,7 @@ def test_lazy_share_refs_belong_to_one_draft(client, repo, chrome_page, model):
 def test_failed_share_read_retries_without_sending_elsewhere(client, repo, chrome_page, model, monkeypatch):
     page = chrome_page
     hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': 'retry'}, prefer_name=True)
+    save_worktrees(client)
     open_new(page, client)
     original = hgflow.branch_view
     reads = []
@@ -269,8 +274,10 @@ def test_draft_reads_and_redraws_are_local(client, repo, chrome_page, model, mon
     hg(repo, 'bookmark', 'trunk')
     for name in ('review', 'design'):
         hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': name}, prefer_name=True)
+    save_worktrees(client)
     start(page, client, create(client))
     page.wait_for('!!freehandPanels.summary()?.repo')
+    page.wait_for("!document.querySelector('.chip.merge-target[data-status=pending]')")
     commands = []
     original = hgflow.hg
 

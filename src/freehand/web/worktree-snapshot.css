@@ -1,0 +1,9 @@
+.worktrees-menu .checkout-current { align-items: center; }
+.worktrees-menu .tree-count { margin-inline-start: auto; font-size: 11px; color: var(--muted); flex: none;
+  min-width: 22px; background: var(--fill); padding: 2px 6px; border-radius: 8px; text-align: center; }
+.worktrees-menu .menu-label { flex: 1; align-items: center; }
+.worktrees-menu .checkout-current button.tree-refresh, #checkout-draft .tree-refresh {
+  width: 26px; height: 26px; padding: 4px; flex: none; justify-content: center; color: var(--muted); }
+.worktrees-menu .checkout-current .tree-path { flex: 1; overflow-x: auto; }
+.draft-trees .draft-header { gap: 3px; }
+#checkout-draft .draft-trees .draft-list p { margin: 4px; font-size: 12px; }

@@ -151,12 +151,22 @@
     const key = placeKey(), id = overview ? summaryReq : ++summaryReq, revision = scriptsRevision;
     if (!key) { summary = null; scripts = []; drawAll(); return; }
     const panel = !overview && checkout(), tab = panel?.tab, cwd = view.state?.cwd;
-    const localView = tab === "Branches" || tab === "Worktrees";
+    const localView = tab === "Branches";
     const current = () => id === summaryReq && key === placeKey() && (!overview || overview());
     const showing = () => panel && panel === checkout() && tab === panel.tab;
     const params = { pr: pr ? "1" : "0", ...(tab ? { tab, cwd } : {}) };
     let result;
     try {
+      if (tab === "Worktrees") {
+        const data = await get("worktree-snapshot", { cwd });
+        if (!current() || !showing() || data.cwd !== cwd) return;
+        if (!data.repo) return panel.failed(tr("Not a repository.", "不是版本库。"));
+        panel.snapshot(data);
+        // A saved list must never supply the live branch for sending or merging.
+        if (!summary || summaryFor !== key) void refresh({ pr: false, overview: current });
+        else void checkBranch();
+        return data;
+      }
       if (!localView && scriptsFor !== key && loadingScripts?.key !== key) {
         const request = get("scripts").catch(() => null);
         loadingScripts = { key, request };
@@ -220,10 +230,11 @@
     const focused = document.activeElement, key = placeKey(), cwd = view.state?.cwd;
     const current = () => id === menuReq && key === placeKey() && focused === document.activeElement && !view.menuFrom;
     try {
-      const data = await get("checkout-picker", { picker, ...(view.session ? { cwd } : {}) });
+      const data = picker === "trees" ? await get("worktree-snapshot", { cwd })
+        : await get("checkout-picker", { picker, ...(view.session ? { cwd } : {}) });
       if (!current() || (view.session && data.cwd !== cwd)) return;
       if (data.error) return toast(data.error);
-      reconcileMenu(data);
+      if (picker !== "trees") reconcileMenu(data);
       return data;
     } catch (err) {
       if (current()) toast(err.message);
@@ -402,7 +413,8 @@
       `在 ${tree.path} 继续当前会话？文件不会移动，撤销只影响所选工作树。请先关闭当前会话的终端。`);
     if (!await confirmDialog(title, detail, tr("Switch worktree", "切换工作树")) || view.session !== sid) return;
     try {
-      const { state } = await post("switch-worktree", { from, path: tree.path, branch: tree.branch });
+      const { state } = await post("switch-worktree", { from, path: tree.path, branch: tree.branch,
+        snapshot_identity: tree.identity, snapshot_node: tree.node, snapshot_bookmark: tree.bookmark });
       if (view.session === sid && view.state?.cwd === from) setState(state);
     } catch (err) { soon(); throw err; }
   }

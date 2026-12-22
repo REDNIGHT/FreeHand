@@ -216,7 +216,7 @@ def _scan_neighbours(root: Path, main: Path, listed: set[Path], found: set[Path]
 
 
 def locations(root: Path, details: dict | None = None, *, include_saved: bool = False,
-              scan: bool = False, panel: bool = False) -> dict:
+              scan: bool = False, panel: bool = False, paths_only: bool = False) -> dict:
     main = main_root(root)
     records = read_json(registry(main))
     if scan and root == main and any(r.get('hidden') for r in records.values()) and session.trust(main) is True:
@@ -249,18 +249,15 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
         path, record = entry
         target = Path(path)
         row = {'path': path, 'main': target == main, 'managed': bool(record.get('managed'))}
-        if panel or details or scan:
+        if not paths_only and (panel or details or scan):
             try:
                 if details and target == root:
                     row.update({k: details[k] for k in ('branch', 'bookmark', 'rev', 'node', 'merging', 'new_branch')})
                     row['committed'] = details.get('committed')
-                    row['changes'] = len(details['files'])
                 else:
                     if target not in (root, main):
                         verified(main, target, records)
                     row.update(hgflow.current(target))
-                    # The page needs the count, not file names, mtimes or per-file objects.
-                    row['changes'] = len(hg(target, 'status', '-T', '.'))
             except (HgError, WorkbenchError, OSError) as exc:
                 row['error'] = str(exc)
         return row
@@ -283,7 +280,7 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
                          'selectable': session.trust(root) is True and session.trust(main) is True})
         rows.extend(w for w in found if not registered or w['path'] not in records)
         # Discovery alone does not authorize running Mercurial in a neighbouring checkout.
-        if panel or details or scan:
+        if not paths_only and (panel or details or scan):
             for row in rows:
                 if row.get('unregistered') and row.get('selectable'):
                     try:
@@ -385,6 +382,10 @@ def switch(move, cwd: Path, root: Path, data: dict) -> dict:
                 require(level is not None and level == session.trust(main),
                         'Use a new conversation for working folders with different trust decisions.', 403)
         here = hgflow.current(target)
+        if data.get('snapshot_node'):
+            require((here['node'], here['branch'], here['bookmark']) ==
+                    (data['snapshot_node'], data.get('branch'), data.get('snapshot_bookmark')),
+                    'Share changed. Refresh and try again. 工作树已变化，请刷新后重试。', 409)
         return move(cwd, target, here['bookmark'] or here['branch'])
 
 

@@ -1,5 +1,6 @@
 // A proposal belongs to one new-conversation page, never to a controller or to the project on disk.
 window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOptions, trustShare }) => {
+  const snapshots = window.freehandWorktrees;
   const panel = el('section');
   panel.id = 'checkout-draft';
   panel.hidden = true;
@@ -50,6 +51,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     if (!tags) return tag?.remove();
     const text = tag || el('small');
     text.textContent = tags;
+    if (row.users) text.title = row.users.map(u => u.title).join("\n");
     text.classList.toggle('running', !!row.busy);
     if (!tag) b.querySelector('bdi').after(text);
   }
@@ -82,6 +84,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
 
   function select(p, tree, plan = {}) {
     if (!current(p)) return;
+    p.invalidTree = false;
     p.tree = tree;
     p.plan = { action: 'use', ...plan };
     if (p.hg) mercurial.load(p, tree);
@@ -177,47 +180,65 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     p.bottom.replaceChildren(icon('gitmerge'), el('strong', '', label), ...buttons, more);
   }
 
-  function drawTrees(p, updating = false) {
+  function drawTrees(p) {
     const { tree, data } = p, pending = creating(p.plan.action);
     const main = tr('Main', '主工作树');
     const rows = data.worktrees.map(w => {
-      const count = tr(`${w.count} chats`, `${w.count} 对话`);
-      const status = w.busy ? tr('Running', '运行中') : tr('Idle', '空闲');
+      const users = data.occupancy[w.path]?.users;
+      const busy = users?.some(u => u.running);
+      const count = users && tr(`${users.length} chats`, `${users.length} 对话`);
+      const status = busy ? tr('Running', '运行中') : tr('Idle', '空闲');
       return { key: w.path, name: baseName(w.path), title: w.path, selected: !pending && w === tree,
-        match: [w.path, short(w.path), w.branch, w.bookmark].join(' '), busy: w.busy,
-        tags: [w.main && main, w.count === undefined ? p.activity || '…' : `${count} · ${status}`]
+        match: [w.path, short(w.path), w.branch, w.bookmark].join(' '), busy, users,
+        tags: [w.main && main, users ? `${count} · ${status}` : tr('Not refreshed', '尚未刷新')]
           .filter(Boolean).join(' · '),
         disabled: !w.identity || w.error || (w.unregistered && !w.selectable && !w.needsTrust),
         select: () => select(p, w) };
     });
-    const list = p.left.list;
-    if (updating && (list.matches(':hover, :focus-within') || list.scrollTop)) {
-      // A late count must not replace the target between pointerdown and click.
-      const byPath = new Map(rows.map(row => [row.key, row]));
-      for (const b of list.querySelectorAll('button')) {
-        labelRow(b, byPath.get(b.dataset.key));
-      }
-    } else fill(p.left, rows);
+    fill(p.left, rows);
   }
 
-  async function loadActivity(p) {
-    // Do not compete with the first Hg reference read, or make sending wait for occupancy.
-    if (p.hg) await p.root.reading;
-    if (!current(p)) return;
-    try {
-      const result = await get('checkout-picker', { picker: 'draft-activity' });
-      if (!current(p)) return;
-      const rows = new Map(result.worktrees.map(w => [w.path, w]));
-      for (const w of p.data.worktrees) {
-        const stats = rows.get(w.path);
-        if (stats && stats.identity === w.identity) Object.assign(w, stats);
+  function applySnapshot(p, data) {
+    // Draft-only reference reads and choices never mutate the shared snapshot.
+    const existing = new Map(p.data.worktrees.map(w => [w.path, w]));
+    const visible = data.worktrees.filter(w => !w.bare && !w.prunable &&
+      (w.path === data.root || !data.hidden?.includes(w.path)));
+    const rows = visible.map(w => {
+      const old = existing.get(w.path);
+      if (!old || old.identity !== w.identity) return { ...w };
+      const refs = p.hg && old.refs;
+      const changed = refs && (old.node !== w.node || old.bookmark !== w.bookmark || old.branch !== w.branch);
+      if (changed && (data.stage === 'done' || !data.stage)) {
+        delete old.refs;
+        old.failed = '';
       }
-      p.data.worktrees.sort((a, b) => Number(!!b.main) - Number(!!a.main) || (b.recent || 0) - (a.recent || 0));
-    } catch {
-      if (!current(p)) return;
+      if (refs && data.stage && data.stage !== 'done') return old;
+      delete old.error;
+      return Object.assign(old, w);
+    });
+    if (!rows.some(w => w.path === data.root)) rows.unshift(p.data.here);
+    const recent = w => Math.max(0, ...(data.occupancy[w.path]?.users || []).map(u => u.updated));
+    rows.sort((a, b) => Number(!!b.main) - Number(!!a.main) || recent(b) - recent(a));
+    p.data.worktrees = rows;
+    p.data.occupancy = data.occupancy;
+    p.data.refreshed = data.refreshed;
+    p.data.main = data.main;
+    p.root = rows.find(w => w.path === data.root);
+    if (!p.tree) p.tree = p.root;
+    if (!rows.includes(p.tree)) {
+      p.invalidTree = true;
+      p.tree = p.root;
+      p.plan = { action: 'use' };
     }
-    p.activity = tr('Unknown', '状态未知');
-    drawTrees(p, true);
+    if (p.left) {
+      p.left.header.querySelector('.tree-refresh').title = snapshots.title(data);
+      if (data.stage && data.stage !== 'done') return drawTrees(p);
+      if (p.hg) {
+        mercurial.load(p, p.root);
+        mercurial.load(p, p.tree);
+      } else p.main = rows.find(w => w.main)?.branch;
+      draw(p);
+    }
   }
 
   function drawBranches(p) {
@@ -238,7 +259,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
       for (const col of [p.left, p.right]) {
         const source = hg && col === p.left ? p.root : tree;
         const unborn = hg ? source.rev < 0 : /^0+$/.test(source.node);
-        for (const b of col.header.querySelectorAll('button')) {
+        for (const b of col.header.querySelectorAll('.draft-add')) {
           b.disabled = unborn || (hg && !source.refs);
           b.title = unborn ? firstCommit : b.getAttribute('aria-label');
         }
@@ -272,6 +293,10 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
       const options = await shareOptions(p.root);
       if (options) select(p, p.root, { ...options, action: 'share' });
     });
+    p.left.header.append(snapshots.control(data));
+    snapshots.watch(p.left.box, data, next => {
+      if (current(p)) applySnapshot(p, next);
+    });
     p.right = column(p, false, tr('New branch', '新建分支'), hg ? null : () => addGit(p, false));
     if (hg) {
       for (const mark of [false, true]) {
@@ -297,7 +322,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
       // openFolder first clears the previous session, then installs the new overview.
       if (view.opening) await view.opening;
       if (!current(p)) return;
-      const data = await get('checkout-picker', { picker: 'draft' });
+      const data = await get('worktree-snapshot');
       if (!current(p)) return;
       if (data.init) {
         p.init = data.init;
@@ -306,7 +331,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
       if (!data.repo) return;
       p.data = data;
       p.hg = data.vcs === 'hg';
-      p.root = p.tree = data.worktrees.find(w => w.path === data.root);
+      applySnapshot(p, data);
       p.plan = { action: 'use' };
       p.names = Object.keys(data.heads || {});
       p.main = data.worktrees.find(w => w.main)?.branch;
@@ -317,7 +342,6 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
         mercurial.load(p, p.root);
       } else p.target = saved === '' || p.names.includes(saved) ? saved : p.names.includes(p.main) ? p.main : '';
       show(p);
-      void loadActivity(p);
     } catch (err) {
       if (!current(p) || err.code === 'unlisted_project') return;
       p.error = err;
@@ -355,6 +379,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     if (p.error) throw p.error;
     if (p.creating) throw new Error(tr('Wait for initialization to finish.', '请等待初始化完成。'));
     if (!p.data) return {};
+    if (p.invalidTree) throw new Error(tr('Select a worktree again.', '原工作树已变化，请重新选择。'));
     const { tree, plan, data } = p;
     if (!firstSend && (tree !== p.root || plan.action !== 'use')) {
       throw new Error(tr('Send a first message to use this checkout.', '请先发送首条消息以使用所选工作位置。'));
