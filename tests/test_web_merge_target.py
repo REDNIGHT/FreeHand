@@ -191,3 +191,78 @@ def test_tree_reuses_last_confirmed_merge_per_conversation(client, checkout, chr
     click(page, '.targets-menu .no-mainline')
     page.wait_for(f"!document.querySelector('{mark}')")
     assert not page.exceptions
+
+
+def test_mainline_menu_pending_reopen_filter_and_retry(client, checkout, chrome_page):
+    c, _ = checkout
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    page.eval("freehandLanguage('zh')")
+    # Hold the real response rather than racing the speed of Git or the browser on the test machine.
+    assert page.eval("""(() => {
+      const fetch = window.fetch, chip = document.querySelector('.merge-target');
+      const blocked = new Promise(resolve => window.resumeTargets = resolve);
+      window.targetReads = 0;
+      window.fetch = async (path, ...args) => {
+        if (String(path).includes('picker=targets')) {
+          window.targetReads++;
+          await blocked;
+          if (window.targetReads === 2) throw Error('offline');
+        }
+        return fetch(path, ...args);
+      };
+      for (let i = 0; i < 10; ++i) {
+        chip.click();
+        if (!!document.querySelector('.targets-menu') !== (i % 2 === 0)) return false;
+      }
+      chip.click();
+      return window.targetReads === 1 && !!document.querySelector('.targets-menu[aria-busy=true] input')
+        && !!document.querySelector('.targets-menu button[title=release]') && !document.querySelector('.merge-now');
+    })()""")
+    page.call('Input.insertText', {'text': 'RELE'})
+    review_screenshots(page, 'mainline-loading')
+    page.eval('resumeTargets()')
+    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .merge-now')")
+    assert page.eval("document.activeElement.value === 'RELE' && targetReads === 1")
+    assert page.eval("document.querySelector('.targets-menu .branch-list').textContent") == 'release'
+    page.eval("document.querySelector('.merge-target').click(); document.querySelector('.merge-target').click()")
+    page.wait_for("!!document.querySelector('.targets-retry')")
+    click(page, '.targets-retry')
+    page.wait_for("!!document.querySelector('.targets-menu .merge-now')")
+    assert page.eval('targetReads') == 3 and not page.exceptions
+
+
+def test_late_mainline_response_cannot_replace_selection_or_next_chat(client, checkout, chrome_page):
+    c, _ = checkout
+    other = saved(client.hub.cwd, 'Another checkout', 1)
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    page.eval("""(() => {
+      const read = api;
+      window.releases = [];
+      api = async (url, ...args) => {
+        const data = await read(url, ...args);
+        if (url.includes('picker=targets') && data.branch === 'feature/login') {
+          await new Promise(resolve => releases.push(resolve));
+        }
+        return data;
+      };
+    })()""")
+    click(page, '.merge-target')
+    page.wait_for('releases.length === 1')
+    click(page, '.targets-menu button[title=release]')
+    page.wait_for("document.querySelector('.merge-target').textContent === 'release'")
+    page.eval('releases[0](); new Promise(done => requestAnimationFrame(() => done(true)))')
+    assert page.eval("document.querySelector('.merge-target').textContent === 'release' && !view.menuFrom")
+    click(page, '.merge-target')
+    page.wait_for('releases.length === 2')
+    page.eval(f"openSession('{other.name}')")
+    page.wait_for("document.querySelector('.chip.branch').textContent === 'main'")
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .no-mainline .i')")
+    page.eval('releases[1](); new Promise(done => requestAnimationFrame(() => done(true)))')
+    assert page.eval("!!document.querySelector('.targets-menu .no-mainline .i')")
+    assert not page.eval("!!document.querySelector('.merge-now')")
+    assert not page.exceptions

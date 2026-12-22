@@ -72,11 +72,17 @@ def identity(target: Path) -> list[int]:
     return result
 
 
-def verified(main: Path, target: Path, records: dict) -> dict:
+def registered(main: Path, target: Path, records: dict) -> dict:
     record = records.get(str(target))
     require(record and target.is_dir() and target.resolve() == target and hg_root(target) == target
-            and identity(target) == record['identity'] and main_root(target) == main and target != main,
+            and identity(target) == record['identity'] and target != main,
             'Share missing, replaced or not registered for this project.', 409)
+    return record
+
+
+def verified(main: Path, target: Path, records: dict) -> dict:
+    record = registered(main, target, records)
+    require(main_root(target) == main, 'Share missing, replaced or not registered for this project.', 409)
     return record
 
 

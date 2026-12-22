@@ -45,43 +45,73 @@ def resolve(main: Path, name: str) -> dict:
     return matches[0]
 
 
-def choices(c, cwd: Path, root: Path, *, menu: bool) -> dict:
+def _source(root: Path):
     main = hgshares.main_root(root)
     records = read_json(hgshares.registry(main))
-    _check(main, root, records)
-    here = hgflow.current(root)
+    if root != main:
+        # main_root already read this Share's store. Do not start hg again for the same path.
+        require(not hgshares.registered(main, root, records).get('hidden'), STALE, 409)
+    return main, records, hgflow.current(root)
+
+
+def clear(c, cwd: Path, root: Path, data: dict) -> dict:
+    main, records, here = _source(root)
+    require(here['branch'] == data.get('branch') and here['bookmark'] == data.get('bookmark'), STALE, 409)
+    prefs = {**read_json(c.dir / FILE), 'hg': {}}
+    session._atomic_write_json(c.dir / FILE, prefs)
+    return _state(cwd, root, main, records, here, prefs, None, menu=True)
+
+
+def choices(c, cwd: Path, root: Path, *, menu: bool) -> dict:
+    main, records, here = _source(root)
     prefs = read_json(c.dir / FILE)
     saved = prefs.get('hg')
     selected = saved.get('path') if isinstance(saved, dict) else str(main)
-    state = {'repo': True, 'vcs': 'hg', 'root': str(root), 'cwd': str(cwd), 'branch': here['branch'],
-             'syncBack': prefs.get('syncBack', True),
-             'bookmark': here['bookmark'], 'sourceId': here['node'], 'target': '', 'merged': None, 'targets': []}
-    for path in [str(main), *records]:
-        if path == str(root) or (not menu and path != selected):
-            continue
-        dest = Path(path)
+    other = None
+    if isinstance(selected, str) and selected and selected != str(root):
+        dest = Path(selected)
         try:
             _check(main, dest, records)
             other = hgflow.current(dest)
         except (WorkbenchError, HgError, OSError):
-            continue
-        if other['rev'] < 0 or other['new_branch']:
-            continue
-        ref = _ref(dest, other)
-        state['targets'].append(ref)
-        if path == selected and (not saved or saved == ref) and here['rev'] >= 0:
-            node, base = here['node'], other['node']
-            included = f'id("{node}") and ancestors(id("{base}"))'
-            merged = node == base or bool(hg(root, 'log', '-r', included, '-T', '{node}'))
-            # Across named branches the return merge adds a changeset, but no new source work.
-            if not merged and here['branch'] != other['branch']:
-                parent = hg(root, 'log', '-r', f'p2(id("{node}")) and ancestors(id("{base}"))', '-T', '{node}')
-                if parent and hg(root, 'log', '-r', node, '-T', '{desc}') == SYNC_MESSAGE:
-                    merged = not hg(root, 'status', '--rev', parent, '--rev', node)
-            if menu:
-                missing = f'id("{base}") - ancestors(id("{node}"))'
-                state['incoming'] = node != base and bool(hg(root, 'log', '-r', missing, '-T', '{node}'))
-            state.update(target=ref['branch'], destination=ref, targetId=base, merged=merged)
+            pass
+    return _state(cwd, root, main, records, here, prefs, other, menu=menu)
+
+
+def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: dict, other, *, menu: bool) -> dict:
+    state = {'repo': True, 'vcs': 'hg', 'root': str(root), 'cwd': str(cwd), 'branch': here['branch'],
+             'syncBack': prefs.get('syncBack', True),
+             'bookmark': here['bookmark'], 'sourceId': here['node'], 'target': '', 'merged': None, 'targets': []}
+    # The registry is a list of hints, not authority to merge. Never open unselected working folders here.
+    ref = None
+    if other and other['rev'] >= 0 and not other['new_branch']:
+        saved = prefs.get('hg')
+        ref = _ref(Path(saved['path']) if isinstance(saved, dict) else main, other)
+    if menu:
+        paths = [str(main), *(path for path, row in records.items() if not row.get('hidden'))]
+        state['targets'] = [ref if ref and path == ref['path'] else {'path': path}
+                            for path in paths if path != str(root)]
+    if not ref or here['rev'] < 0 or (prefs.get('hg') and prefs['hg'] != ref):
+        return state
+    node, base = here['node'], other['node']
+    merged = node == base
+    incoming = False
+    if not merged:
+        # One revset answers both directions, including divergent heads (neither is returned).
+        query = f'id("{node}") and ancestors(id("{base}"))'
+        if menu:
+            query = f'({query}) or (id("{base}") and ancestors(id("{node}")))'
+        included = hg(root, 'log', '-r', query, '-T', '{node}\\n').splitlines()
+        merged = node in included
+        incoming = base not in included
+    # Across named branches the return merge adds a changeset, but no new source work.
+    if not merged and here['branch'] != other['branch']:
+        parent = hg(root, 'log', '-r', f'p2(id("{node}")) and ancestors(id("{base}"))', '-T', '{node}')
+        if parent and hg(root, 'log', '-r', node, '-T', '{desc}') == SYNC_MESSAGE:
+            merged = not hg(root, 'status', '--rev', parent, '--rev', node)
+    if menu:
+        state['incoming'] = incoming
+    state.update(target=ref['branch'], destination=ref, targetId=base, merged=merged)
     return state
 
 
@@ -153,11 +183,14 @@ def operate(bench, c, root: Path, data: dict) -> dict:
         _check(main, root, records)
         _check(main, dest, records)
         here, other = hgflow.current(root), hgflow.current(dest)
+        if data.get('action') == 'select' and ref == {'path': str(dest)}:
+            ref = _ref(dest, other)
         require(here['branch'] == data.get('branch') and here['bookmark'] == data.get('bookmark')
                 and ref == _ref(dest, other) and not other['new_branch'] and other['rev'] >= 0, STALE, 409)
         if data.get('action') == 'select':
-            session._atomic_write_json(c.dir / FILE, {**read_json(c.dir / FILE), 'hg': ref})
-            return choices(c, Path(data['expected_cwd']), root, menu=False)
+            prefs = {**read_json(c.dir / FILE), 'hg': ref}
+            session._atomic_write_json(c.dir / FILE, prefs)
+            return _state(Path(data['expected_cwd']), root, main, records, here, prefs, other, menu=True)
         incoming = data.get('action') == 'merge-from-main'
         require((incoming or data.get('action') == 'merge') and data.get('confirm') is True, 'Confirm the merge.')
         saved = read_json(c.dir / FILE).get('hg')
