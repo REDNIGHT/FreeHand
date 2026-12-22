@@ -293,6 +293,8 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
 
 def create(root: Path, main: Path, records: dict, data: dict, *, prefer_name: bool = False,
            directory: str | None = None) -> Path:
+    if directory is not None:
+        require(checkout_guard.valid_directory(directory), 'Choose a single directory name. 请输入单层目录名。')
     if root != main:
         _selectable(main, root, records)
     mode = data.get('mode', 'bookmark')
@@ -485,7 +487,7 @@ def operate(bench: Workbench, root: Path, data: dict) -> dict:
     action = data.get('action')
     with writing(root) as (main, records):
         if action == 'worktree-add':
-            return {'share': str(create(root, main, records, data))}
+            return {'share': str(create(root, main, records, data, directory=data.get('directory')))}
         if action in ('worktree-register', 'worktree-remove', 'worktree-forget', 'worktree-dismiss',
                       'worktree-hide', 'merge-back'):
             require(root == main, 'Manage Shares from the main working folder.')

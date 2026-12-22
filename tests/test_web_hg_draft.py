@@ -316,3 +316,51 @@ def test_draft_reads_and_redraws_are_local(client, repo, chrome_page, model, mon
     click(page, '.draft-targets [title=trunk]')
     assert page.eval("markNode.isConnected && !markNode.innerText.includes('Mainline')")
     assert not model.requests and not page.exceptions
+
+
+def test_share_fields_link_independently_and_create_together(client, repo, chrome_page, model):
+    page = chrome_page
+    hg(repo, 'bookmark', 'feature/login')
+    page.set_viewport(1380, 825)
+    open_new(page, client)
+    page.eval("freehandLanguage('zh')")
+    click(page, '.draft-trees .draft-add')
+    page.wait_for("dialog.open && document.activeElement?.name === 'directory'")
+    assert page.eval("!dialog.querySelector('select') && !dialog.querySelector(':checked')")
+    assert page.eval("[...dialog.querySelectorAll('input[type=text]:disabled')].every(i => i.checkVisibility())")
+    review_screenshots(page, 'share-expanded')
+    page.set_viewport(360, 640)
+    assert page.eval('dialog.scrollWidth <= dialog.clientWidth')
+    click(page, 'dialog .btn:not(.ink)')
+    assert page.eval('freehandNewSession(true)')['worktree']['action'] == 'use'
+    page.set_viewport(1380, 825)
+    click(page, '.draft-trees .draft-add')
+    page.wait_for("dialog.open && document.activeElement?.name === 'directory'")
+    page.call('Input.insertText', {'text': 'ui'})
+    assert page.eval("$('share-branch').value") == 'source-ui'
+    assert page.eval("$('share-bookmark').value") == 'feature/login-ui'
+    click(page, 'dialog [name=with-branch]')
+    assert page.eval("!$('share-branch').disabled && $('share-bookmark').disabled")
+    page.eval("$('share-branch').select()")
+    page.call('Input.insertText', {'text': 'ui-task'})
+    page.eval("$('share-directory').select()")
+    page.call('Input.insertText', {'text': 'source-panel'})
+    assert page.eval("$('share-branch').value") == 'ui-task'
+    assert page.eval("$('share-bookmark').value") == 'feature/login-panel'
+    click(page, 'dialog [name=with-bookmark]')
+    page.eval("$('share-bookmark').select()")
+    page.call('Input.insertText', {'text': 'ui-task'})
+    click(page, 'dialog .ink')
+    assert page.eval("dialog.open && !!dialog.querySelector('[role=alert]').textContent")
+    page.eval("$('share-bookmark').select()")
+    page.call('Input.insertText', {'text': 'review/ui'})
+    page.eval("$('share-directory').select()")
+    page.call('Input.insertText', {'text': 'panel'})
+    assert page.eval("$('share-bookmark').value") == 'review/ui'
+    review_screenshots(page, 'share-both')
+    click(page, 'dialog .ink')
+    assert not hgshares.registry(repo).exists() and not model.requests
+    child = send(page, client)
+    here = hgflow.current(child.cwd)
+    assert child.cwd.name == 'panel' and here['branch'] == 'ui-task' and here['bookmark'] == 'review/ui'
+    assert hgflow.current(repo)['bookmark'] == 'feature/login'

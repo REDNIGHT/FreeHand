@@ -321,7 +321,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
         return;
       }
       if (!hg) return addGit(p, true);
-      const options = await ask(p, shareOptions, p.root);
+      const options = await ask(p, shareOptions, p.root, null, p.data.worktrees);
       if (options) select(p, p.root, { ...options, action: 'share' });
     });
     p.left.header.append(snapshots.control(data));

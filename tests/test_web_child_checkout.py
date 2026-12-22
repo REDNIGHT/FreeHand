@@ -68,7 +68,8 @@ def test_child_share_inherits_revision_not_bookmark(mercurial, repo, model, chro
     (folder / 'code').write_text('parent')
     hg(folder, 'commit', '-m', 'parent')
     assert open_child(page, mercurial, d.name) == ['login-01', '01', 'login-01']
-    assert page.eval("dialog.querySelector('select').value") == 'folder'
+    assert page.eval("!dialog.querySelector('select') && !dialog.querySelector(':checked')")
+    assert page.eval("dialog.querySelector('[name=bookmark]').value") == 'bookmark/login-01'
     review_screenshots(page, 'child-hg')
     key(page, 'Enter')
     page.wait_for('!dialog.open')

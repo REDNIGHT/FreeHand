@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from freehand import conversation_tree, git_worktrees, hgflow, hgshares, session, vcs, workbench
+from freehand import checkout_guard, conversation_tree, git_worktrees, hgflow, hgshares, session, vcs, workbench
 from freehand.checkout_draft import STALE, _identity
 from freehand.workbench import require
 
@@ -59,10 +59,9 @@ def suggestion(cwd: Path, parent: str) -> dict:
 
 
 def validate(cwd: Path, data: dict, parent: str | None) -> None:
-    name = data['directory']
-    require(parent and data['action'] in ('new', 'share') and isinstance(name, str)
-            and re.fullmatch(r'[\w.-][\w .-]{0,99}', name) and not name.endswith((' ', '.'))
-            and name.casefold() not in ('.git', '.hg'),
+    if data['action'] == 'share' and not data.get('parentSource'):
+        return  # The Share creator validates the directory for both drafts and workbench operations.
+    require(parent and data['action'] in ('new', 'share') and checkout_guard.valid_directory(data['directory']),
             'Choose a single directory name. 请输入单层目录名。')
     if data.get('parentSource'):
         here = suggestion(cwd, parent)['source']

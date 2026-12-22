@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import re
 import threading
 import unicodedata
 from pathlib import Path
@@ -31,6 +32,11 @@ def exclusive(lock, path: Path, *, blocking: bool):
             yield
     finally:
         lock.release()
+
+
+def valid_directory(name: object) -> bool:
+    return (isinstance(name, str) and bool(re.fullmatch(r'[\w.-][\w .-]{0,99}', name))
+            and not name.endswith((' ', '.')) and name.casefold() not in ('.git', '.hg'))
 
 
 def within(path: Path, target: Path) -> bool:
