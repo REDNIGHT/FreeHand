@@ -1,7 +1,7 @@
 """Mercurial composer merges use actual working parents, including private same-name bookmarks."""
 import pytest
 
-from freehand import hgflow
+from freehand import hg_merge_target, hgflow
 from freehand.vcs import hg
 from test_hgshares import share
 from test_mercurial import client as hg_client, repo as hg_repo
@@ -71,17 +71,28 @@ def test_named_branch_preserves_both_checkouts(client, repo, task):
     assert (repo / 'code').read_text() == 'feature changes'
 
 
-def test_same_names_bound_to_share_and_invalidated_on_switch(client, repo, task):
+def test_same_names_bound_to_share_and_invalidated_on_switch(client, repo, task, monkeypatch):
     c, sent = task
     other = share(client, branch='stable')
     edit(c.cwd, 'topic changes')
-    before = info(client, c)
+    checked = []
+    check = hg_merge_target._check
+
+    def record(main, root, records):
+        checked.append(root)
+        return check(main, root, records)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(hg_merge_target, '_check', record)
+        before = info(client, c)
+    assert checked == [repo]
     assert len(before['targets']) == 2
     choice = next(t for t in before['targets'] if t['path'] == str(other.cwd))
+    assert choice == {'path': str(other.cwd)}
     assert submit(client, c, before, choice)[0] == 200
     assert submit(client, c, before)[0] == 409
     state = info(client, c)
-    assert state['destination'] == choice
+    assert state['destination'] == dict(choice, branch='default', bookmark='stable')
     assert submit(client, c, state) == (200, {'merged': True})
     assert (other.cwd / 'code').read_text() == 'topic changes' and (repo / 'code').read_text() == 'initial\n'
     hg(other.cwd, 'bookmark', 'moved')

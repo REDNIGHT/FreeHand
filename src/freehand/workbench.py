@@ -143,13 +143,14 @@ def read_git(cwd: Path, *args: str, timeout: int = 20, names: list[str] | None =
     return run(cwd, git_command([*GIT, *READ_ONLY, *no_filters(names)], *args), timeout)
 
 
-def registered_worktrees(cwd: Path, *, details: bool = False) -> list[dict]:
+def registered_worktrees(cwd: Path, *, details: bool = False, main_only: bool = False) -> list[dict]:
     # NUL framing preserves spaces, quotes and Unicode; truncated output must not grant access.
     listing = git(cwd, *WORKTREE_LIST, timeout=2)
     if not listing.endswith("\0\0"):
         return []
     rows = []
-    for block in listing[:-2].split("\0\0"):
+    blocks = [listing.partition("\0\0")[0]] if main_only else listing[:-2].split("\0\0")
+    for block in blocks:
         fields = dict(field.split(" ", 1) if " " in field else (field, "") for field in block.split("\0"))
         raw = fields.get("worktree")
         if raw and "bare" not in fields and "prunable" not in fields and Path(raw).is_dir():

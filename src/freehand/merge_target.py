@@ -34,14 +34,20 @@ def choices(c, cwd: Path, *, menu: bool = True) -> dict:
         return hg_merge_target.choices(c, cwd, root, menu=menu)
     root = git_root(cwd)
     heads, source = local_heads(root)
-    trees = registered_worktrees(root)
-    default = trees[0]['branch'] if trees else ''
-    prefs = read_json(c.dir / FILE)
-    target = prefs.get('target', default)
+    return _git_state(cwd, root, heads, source, read_json(c.dir / FILE), menu=menu)
+
+
+def _git_state(cwd: Path, root: Path, heads: dict, source: str, prefs: dict, *, menu: bool) -> dict:
+    target = prefs.get('target')
+    if 'target' not in prefs:
+        trees = registered_worktrees(root, main_only=True)
+        target = trees[0]['branch'] if trees else ''
     if not isinstance(target, str) or target not in heads or target == source:
         target = ''
     merged = incoming = None
-    if source and target:
+    if source and target and heads[source] == heads[target]:
+        merged, incoming = True, False
+    elif source and target:
         merged = not read_git(root, 'rev-list', '-1', heads[source], '^' + heads[target], names=[]).strip()
         if menu:
             incoming = bool(read_git(root, 'rev-list', '-1', heads[target], '^' + heads[source], names=[]).strip())
@@ -120,23 +126,24 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
         require(isinstance(data.get('syncBack'), bool), 'Choose whether to sync after merging.')
         session._atomic_write_json(c.dir / FILE, {**read_json(c.dir / FILE), 'syncBack': data['syncBack']})
         return {'syncBack': data['syncBack']}
-    if data.get('action') == 'select' and data.get('target') == '':
-        current = choices(c, cwd, menu=False)
-        require(current['branch'] == data.get('branch') and current.get('bookmark') == data.get('bookmark'),
-                STALE, 409)
-        # Missing preferences fall back to the main folder; an explicit empty selection must survive reloads.
-        empty = {'hg': {}} if current.get('vcs') == 'hg' else {'target': ''}
-        session._atomic_write_json(c.dir / FILE, {**read_json(c.dir / FILE), **empty})
-        return choices(c, cwd, menu=False)
     if root := vcs.hg_root(cwd):
         from freehand import hg_merge_target
+        if data.get('action') == 'select' and data.get('target') == '':
+            return hg_merge_target.clear(c, cwd, root, data)
         return hg_merge_target.operate(bench, c, root, data)
-    state = choices(c, cwd)
-    source, target = state['branch'], data.get('target')
-    require(source and source == data.get('branch') and target in state['branches'] and target != source, STALE, 409)
+    target = data.get('target')
     if data.get('action') == 'select':
-        session._atomic_write_json(c.dir / FILE, {**read_json(c.dir / FILE), 'target': target})
-        return choices(c, cwd)
+        root = git_root(cwd)
+        heads, source = local_heads(root)
+        require(source and source == data.get('branch') and isinstance(target, str)
+                and target != source and (target == '' or target in heads), STALE, 409)
+        # An explicit empty selection must survive reloads; missing preferences use the main folder.
+        prefs = {**read_json(c.dir / FILE), 'target': target}
+        session._atomic_write_json(c.dir / FILE, prefs)
+        return _git_state(cwd, root, heads, source, prefs, menu=True)
+    state = choices(c, cwd)
+    source = state['branch']
+    require(source and source == data.get('branch') and target in state['branches'] and target != source, STALE, 409)
     incoming = data.get('action') == 'merge-from-main'
     require((incoming or data.get('action') == 'merge') and data.get('confirm') is True, 'Confirm the merge.')
     require(all(state[k] == data.get(k) for k in ('target', 'sourceId', 'targetId')), STALE, 409)

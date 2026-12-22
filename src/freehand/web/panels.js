@@ -12,14 +12,14 @@
     : view.cwd ? { folder: view.cwd } : null);
   const placeKey = () => view.session ? `s:${view.session}:${view.state?.cwd || ""}`
     : view.cwd ? `f:${view.cwd}` : "";
-  const get = (name, data = {}) => {
+  const get = (name, data = {}, signal) => {
     const where = place();
     if (!where) return Promise.reject(new Error(tr("Choose a project first.", "请先选择项目。")));
     if (where.folder) {
       const project = view.overview?.projects.find(p => p.path === where.folder);
       if (project?.sessions[0]) where.project_session = project.sessions[0].id;
     }
-    return api(`/api/workbench/${name}?${new URLSearchParams({ ...where, ...data })}`);
+    return api(`/api/workbench/${name}?${new URLSearchParams({ ...where, ...data })}`, undefined, signal);
   };
   const post = (name, data = {}) => api(`/api/workbench/${name}`, { ...place(), ...data });
   const button = (cls, title, ...children) => {
@@ -200,6 +200,16 @@
   const soon = (delay = 0) => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => refresh(), delay); };
 
   // Menu reads must neither wait for a visible tab nor invalidate an in-flight panel refresh.
+  function reconcileMenu(data) {
+    if (summaryFor === placeKey() && summary?.root === data.root) {
+      if (data.branch === summary.branch) data.changes = summary.changes;
+      // The menu can update the chip without updating the cached summary. Do not skip the next reconciliation.
+      if (data.branch !== undefined) {
+        if (data.branch !== summary.branch || data.bookmark !== summary.bookmark) overviewDirty = true;
+        drawBranch(data);
+      }
+    }
+  }
   let menuReq = 0;
   async function forMenu(anchor, picker) {
     const id = ++menuReq;
@@ -211,14 +221,7 @@
       const data = await get("checkout-picker", { picker, ...(view.session ? { cwd } : {}) });
       if (!current() || (view.session && data.cwd !== cwd)) return;
       if (data.error) return toast(data.error);
-      if (summaryFor === key && summary?.root === data.root) {
-        if (data.branch === summary.branch) data.changes = summary.changes;
-        // The menu can update the chip without updating the cached summary. Do not skip the next reconciliation.
-        if (data.branch !== undefined) {
-          if (data.branch !== summary.branch || data.bookmark !== summary.bookmark) overviewDirty = true;
-          drawBranch(data);
-        }
-      }
+      reconcileMenu(data);
       return data;
     } catch (err) {
       if (current()) toast(err.message);
@@ -366,7 +369,7 @@
 
   // ---- checkout controls -----------------------------------------------------------------------------------------
   const draftBar = window.freehandCheckoutBar({
-    tr, button, summary: () => summaryFor === placeKey() ? summary : null, placeKey, forMenu,
+    tr, button, summary: () => summaryFor === placeKey() ? summary : null, placeKey, forMenu, reconcileMenu,
     switchWorktree, get, post, refresh,
   });
   const { branchChip, drawBranch, branchMenu, mergeTarget, checkBranch } = draftBar;

@@ -1,5 +1,5 @@
 // Panels owns the checkout data, trust checks and mutations. The bar only renders and routes user choices.
-window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
+window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcileMenu,
   switchWorktree, get, post, refresh }) => {
   const checkoutBar = el("div");
   checkoutBar.id = "checkout-bar";
@@ -163,6 +163,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     list.id = `${kind}-list`;
     list.setAttribute("role", "menu");
     list.setAttribute("aria-label", trees ? tr("Worktrees", "工作树") : refs);
+    let loading = false;
     const draw = () => {
       const q = search.value.trim().toLowerCase();
       list.replaceChildren();
@@ -182,7 +183,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
         : hg ? (q ? tr("No branches or bookmarks match", "没有匹配的分支或书签")
           : tr("No other branches or bookmarks", "没有其他分支或书签"))
         : (q ? tr("No branches match", "没有匹配的分支") : tr("No other branches", "没有其他分支"));
-      if (!list.childElementCount) list.append(el("p", "empty", empty));
+      if (!loading && !list.childElementCount) list.append(el("p", "empty", empty));
     };
     listKeys(pop, search, list);
     const top = actions(before, `${kind}-before`);
@@ -197,8 +198,11 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     const box = anchor.getBoundingClientRect();
     const belowRoom = innerHeight - box.bottom - 16, aboveRoom = box.top - 16;
     const below = belowRoom >= pop.offsetHeight || belowRoom >= aboveRoom;
-    const chrome = pop.offsetHeight - list.offsetHeight;
-    list.style.maxHeight = `${Math.max(0, Math.min(320, (below ? belowRoom : aboveRoom) - chrome))}px`;
+    const fit = () => {
+      const chrome = pop.offsetHeight - list.offsetHeight;
+      list.style.maxHeight = `${Math.max(0, Math.min(320, (below ? belowRoom : aboveRoom) - chrome))}px`;
+    };
+    fit();
     const place = () => {
       const left = Math.min(Math.max(box.right - pop.offsetWidth, 8), innerWidth - pop.offsetWidth - 8);
       pop.style.left = `${left}px`;
@@ -210,6 +214,19 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
     place();
     search.focus({ preventScroll: true });
     watchMenu(pop, anchor);
+    // Keep search text, focus and placement when the mainline list or its footer arrives later.
+    return (rows, pending = false) => {
+      const focused = list.contains(document.activeElement) ? document.activeElement.title : null;
+      choices = rows;
+      loading = pending;
+      pop.setAttribute("aria-busy", String(pending));
+      draw();
+      fit();
+      place();
+      if (focused !== null) {
+        ([...list.children].find(b => b.title === focused) || search).focus({ preventScroll: true });
+      }
+    };
   }
 
   function branchComparison(s, select) {
@@ -284,6 +301,6 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu,
   }));
   new MutationObserver(() => drawBranch()).observe(document.documentElement, { attributeFilter: ["lang"] });
   const mergeTarget = window.freehandMergeTarget({ tr, button, bar: checkoutBar, chip, picker, refLabel,
-    placeKey, forMenu, get, post, refresh });
+    placeKey, reconcileMenu, get, post, refresh });
   return { branchChip, drawBranch, branchMenu, mergeTarget, picker, listKeys, refLabel, checkBranch };
 };
