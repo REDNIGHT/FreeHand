@@ -110,7 +110,7 @@ def test_pending_new_tree_and_late_project_choices(client, tmp_path, chrome_page
     git(other, 'branch', '-m', 'independent')
     new_page(client, page)
     click(page, '.draft-trees .draft-add')
-    page.eval("dialog.querySelector('input').select()")
+    page.eval("$('share-branch').select()")
     page.call('Input.insertText', {'text': 'feature/new-tree'})
     key(page, 'Enter')
     page.wait_for("document.querySelector('.draft-summary').title.includes('feature/new-tree')")
@@ -156,3 +156,30 @@ def test_new_repository_and_no_implicit_target(client, chrome_page, model):
     assert page.eval("document.querySelector('.draft-branches [aria-pressed=true]').title") == 'first-branch'
     assert page.eval('freehandNewSession(true)')['worktree']['target'] == ''
     assert not page.exceptions and not model.requests
+
+
+def test_git_worktree_form_uses_preview_names(client, chrome_page, model):
+    root, page = client.hub.cwd, chrome_page
+    repo(root)
+    new_page(client, page)
+    page.set_viewport(1380, 825)
+    page.eval("freehandLanguage('zh')")
+    click(page, '.draft-trees .draft-add')
+    page.wait_for("document.activeElement?.name === 'directory'")
+    assert not page.eval("dialog.querySelector('.ref-modes')")
+    page.eval("$('share-directory').select()")
+    page.call('Input.insertText', {'text': 'login-01'})
+    assert page.eval("$('share-branch').value") == 'login-01'
+    page.eval("$('share-branch').select()")
+    page.call('Input.insertText', {'text': 'feature/login-01'})
+    assert page.eval("[...dialog.querySelectorAll('.checkout-preview bdi')].map(e=>e.innerText)") == [
+        'login-01', 'feature/login-01']
+    review_screenshots(page, 'git-unified')
+    click(page, 'dialog .ink')
+    assert not git(root, 'branch', '--list', 'feature/login-01') and not model.requests
+    page.eval("setInput('First message'); grow()")
+    click(page, '#send')
+    page.wait_for('!!view.session && !view.sending && !view.state.busy', timeout=30)
+    tree = client.hub.controller(page.eval('view.session')).cwd
+    assert tree.name == 'login-01' and git(tree, 'branch', '--show-current').strip() == 'feature/login-01'
+    assert len(model.requests) == 1 and not page.exceptions

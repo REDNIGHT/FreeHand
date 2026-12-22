@@ -418,72 +418,18 @@
       if (view.session === sid && view.state?.cwd === from) setState(state);
     } catch (err) { soon(); throw err; }
   }
-  function shareOptions(s, create = null) {
-    if (s.rev < 0) {
-      toast(tr("Make a first commit before creating a Share.", "请先完成首次提交，再新建工作树。"));
-      return;
-    }
-    return openDialog((box, done) => {
-      const form = el("form", "hg-share-form"), base = el("input"), mode = el("select"), name = el("input");
-      base.type = name.type = "text";
-      base.name = "base"; name.name = "name";
-      base.placeholder = `${s.branch} · ${s.rev}:${s.node.slice(0, 12)}`;
-      name.value = suggestBranch();
-      name.maxLength = 80;
-      const field = (label, control) => {
-        const wrap = el("label");
-        wrap.append(label, control);
-        return wrap;
-      };
-      mode.add(new Option(create ? tr("Independent bookmark (default)", "独立书签（默认）")
-        : tr("Independent bookmark", "独立书签"), "bookmark"));
-      mode.add(new Option(tr("Working folder only", "仅工作目录"), "folder"));
-      mode.add(new Option(tr("New named branch", "新建命名分支"), "branch"));
-      const nameLabel = el("span"), nameField = field(nameLabel, name), note = el("p");
-      const sync = () => {
-        nameField.hidden = name.disabled = mode.value === "folder";
-        name.required = !name.disabled;
-        nameLabel.textContent = mode.value === "bookmark" ? tr("Bookmark name", "书签名") : tr("Branch name", "分支名");
-        note.textContent = mode.value === "branch"
-          ? tr("The branch enters history on its first commit.", "命名分支在首次提交后写入历史。")
-          : tr("Shared history, separate files and bookmarks.", "共享历史，文件和书签各自独立。");
-      };
-      if (!create) mode.value = "folder";
-      mode.onchange = sync;
-      sync();
-      const row = el("div", "row"), cancel = button("btn", "", tr("Cancel", "取消"));
-      cancel.type = "button";
-      cancel.onclick = () => done(null);
-      const submit = el("button", "btn ink", create ? tr("Create worktree", "创建工作树")
-        : tr("Use for new conversation", "用于新对话"));
-      row.append(cancel, submit);
-      const error = el("p", "wb-error");
-      error.setAttribute("role", "alert");
-      form.append(el("h2", "", tr("New Hg Share", "新建 Hg Share")),
-        field(tr("Start from a branch, bookmark, revision number or hash", "起点：命名分支、书签、修订号或哈希"), base),
-        field(tr("Mode", "创建方式"), mode), nameField, note);
-      if (!create) form.append(el("p", "", tr("Created when the conversation starts.", "新对话开始时才会创建工作树。")));
-      form.append(error, row);
-      form.onsubmit = async (event) => {
-        event.preventDefault();
-        if (submit.disabled) return;
-        const branch = name.disabled ? "" : name.value.trim();
-        if (!name.disabled && !branch) { name.focus(); return; }
-        const options = { vcs: "hg", base: base.value.trim() || s.node, mode: mode.value, branch };
-        if (!create) return done(options);
-        submit.disabled = cancel.disabled = true;
-        error.textContent = "";
-        submit.textContent = tr("Creating…", "创建中…");
-        try { await create(options); done(null); }
-        catch (err) {
-          error.textContent = err.message;
-          submit.disabled = cancel.disabled = false;
-          submit.textContent = tr("Create worktree", "创建工作树");
-        }
-      };
-      box.append(form);
-      setTimeout(() => name.select());
-    });
+  function gitOptions(source, create = null, trees = source.worktrees || [], refs = []) {
+    const prefix = baseName(source.path || source.root).replace(/[^\p{L}\p{N}_.-]+/gu, '-');
+    const names = trees.map(w => baseName(w.path || w.worktree));
+    const suffix = window.freehandCheckoutSuffix(prefix, names, prefix, refs);
+    return window.freehandWorktreeForm({ tr, button, source, create, prefix, ref: prefix, suffix });
+  }
+  function shareOptions(s, create = null, trees = s.worktrees || []) {
+    const prefix = baseName(s.path || s.root).replace(/[^\p{L}\p{N}_.-]+/gu, '-');
+    const ref = s.bookmark || prefix;
+    const names = trees.map(w => baseName(w.path));
+    const suffix = window.freehandCheckoutSuffix(prefix, names, ref, []);
+    return window.freehandWorktreeForm({ tr, button, hg: true, source: s, create, prefix, ref, suffix });
   }
   async function switchBranch(s, branch) {
     if (!branch?.trim() || summaryFor !== placeKey() || s.cwd !== view.state?.cwd) return;
@@ -510,7 +456,7 @@
   }));
   // what a new conversation is created with: its worktree, then the person's setup scripts in it
   const draftSummary = window.freehandCheckoutDraft({ tr, button, get, bar: draftBar, suggestBranch,
-    shareOptions, trustShare });
+    shareOptions, gitOptions, trustShare });
   addEventListener("freehand-session-created", (event) => {
     const { worktree, id } = event.detail;
     if (!["new", "isolate", "share"].includes(worktree?.action)) return;
@@ -818,7 +764,8 @@
     drawHeader();
   });
   addEventListener("freehand-checkout-invalidated", () => soon());
-  window.freehandPanels = { switchWorktree, shareOptions, drawTabs, openPanel, togglePanel, terminal, refresh,
+  window.freehandPanels = { switchWorktree, shareOptions, gitOptions, drawTabs, openPanel, togglePanel,
+    terminal, refresh,
     checkBranch, gitTab: () => checkout()?.tab, scheduleRefresh: soon, summary: () => summary };
   drawAll();
 })();

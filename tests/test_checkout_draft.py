@@ -121,3 +121,15 @@ def test_child_directory_and_stale_parent(client):
     assert send()[0] == 200
     assert send(branch='another-task')[0] == 409
     assert not git(root, 'branch', '--list', 'another-task')
+
+
+def test_git_custom_directories_are_scoped(client):
+    from test_workbench import post
+    root = client.hub.cwd
+    git_repo(root)
+    sid = create(client)
+    for directory in ('../escape', '.git', '/absolute'):
+        data = proposal(client, action='new', branch='topic', directory=directory)
+        assert submit(client, data)[0] == 400
+        assert post(client, 'git', sid, action='worktree-add', branch='topic', directory=directory)[0] == 400
+    assert not git(root, 'branch', '--list', 'topic')

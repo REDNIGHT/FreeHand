@@ -15,6 +15,7 @@ def current(root: Path) -> dict:
                 'stamp=join(p1 % "{date|hgdate}"))|json}')
     w = json.loads(hg(root, 'log', '-r', 'wdir()', '-T', template))
     return {'branch': w['branch'], 'bookmark': w['activebookmark'], 'node': w['p1node'],
+            'parent_branch': w['parent'],
             'committed': int(w['stamp'].split()[0]) if w['p1rev'] >= 0 and w['stamp'] else None,
             'rev': w['p1rev'], 'merging': w['p2rev'] != -1, 'new_branch': w['branch'] != w['parent']}
 

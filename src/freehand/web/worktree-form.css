@@ -1,0 +1,17 @@
+.worktree-form .checkout-field { display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center; gap: 6px; margin-block: 12px; font-size: 13px; }
+.worktree-form .checkout-field label { margin: 0; color: var(--soft); font-weight: 500; }
+.worktree-form .checkout-field input[type=text] { grid-column: 1 / -1; margin: 0; min-width: 0; }
+.worktree-form input[readonly] { background: var(--side); color: var(--muted); text-overflow: ellipsis; }
+.ref-modes { display: flex; padding: 2px; gap: 2px; border-radius: 8px; background: var(--fill); }
+.ref-modes button { border-radius: 6px; font-size: 12px; color: var(--muted); padding: 4px 10px; white-space: nowrap; }
+.ref-modes button:hover { background: var(--hover); }
+.ref-modes button[aria-pressed=true] { color: var(--violet);
+  background: color-mix(in srgb, var(--violet) 13%, var(--bg)); }
+.checkout-preview { display: flex; gap: 12px; border-top: 1px solid var(--hair); padding-top: 12px;
+  margin-top: 12px; font-size: 12px; color: var(--soft); }
+.checkout-preview span { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.checkout-preview bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.checkout-preview .i { width: 14px; height: 14px; color: var(--violet); flex: none; }
+.worktree-form .wb-error { color: var(--red); }
+.worktree-form .wb-error:empty { display: none; }

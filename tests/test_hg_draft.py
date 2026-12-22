@@ -124,3 +124,14 @@ def test_first_binding_reuses_verified_named_branch(client, repo, monkeypatch):
     assert calls == [controller.cwd]
     assert conversation_branch.assigned(controller.dir, controller.cwd) == 'default'
     assert data['bookmark'] == 'review'
+
+
+def test_share_directory_validation_in_draft_and_panel(client, repo):
+    from test_workbench import create, post
+    data = proposal(client, action='share', mode='folder', directory='../bad')
+    assert submit(client, data)[0] == 400
+    sid = create(client)
+    assert post(client, 'git', sid, action='worktree-add', mode='folder', directory='/bad')[0] == 400
+    assert post(client, 'git', sid, action='worktree-add', mode='folder', directory='.hg')[0] == 400
+    assert submit(client, data | {'directory': 'custom'})[0] == 200
+    assert post(client, 'git', sid, action='worktree-add', mode='folder', directory='custom')[0] == 409

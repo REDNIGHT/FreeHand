@@ -236,7 +236,10 @@ F030 关闭弹窗时释放表单与取消、键盘回调。离开新对话、首
 F030 两栏分别搜索，切换主线只更新相关标签和底部提示。Hg 顶部自动摘要复用本页初次检出，命名分支在本页共享，
 目录状态和私有书签仍分别读取。主线候选按新访问目录补充。占用统计只随工作树快照更新。
 Hg 主线可选命名分支或带目录身份的书签。工作分支与活动书签分别勾选；再次选择书签或选「不使用书签」可取消，
-首发只停用，不删除或移动原书签。可单独新建命名分支或书签；明确勾选才同时创建。新 Share 默认仅创建工作目录。
+首发只停用，不删除或移动原书签。新建 Git 工作树与 Hg Share 共用起点、目录、分支和实时结果预览。
+Hg 分支「沿用／新建」、书签「不使用／新建」分别选择。输入框常显，默认只读显示继承的命名分支和无书签。
+切到新建时才使用建议名称；手动修改后解除该项联动，切回默认不提交该名称，同次弹窗再切到新建保留手填值。
+新对话与子对话首发时才创建；右侧工作台确认即创建。同名目录报错，不随机改名。
 首发复核身份、信任和引用，原地切换另查忙碌、终端与未提交改动；失败保留草稿，不换目录重试。
 非仓库、无项目或初次读取时缺少对应 Git/Hg 命令，隐藏选择区，在原目录正常对话；已有对话仍用 F022。
 选定工作位置后工具才不可用，仍拒绝首发并保留草稿。升级时核对项目切换、迟到响应、低窗口和 F023 宽度设置。
@@ -305,6 +308,7 @@ AI 整理只追加候选新任务；核对重复、用户修改优先、子对�
 | F027 | `test_trim.py`、`test_usercommands.py`、`test_history_pages.py`、`test_rewind_preview.py` |
 | F028 | `test_merge_target.py`、`test_web_merge_target.py`、`test_hg_merge_target.py`、`test_web_hg_merge_target.py` |
 | F029 | `test_button_perf.py`；实测另行指定 `button_perf.py --require-browser -s`，不设 CI 耗时门槛 |
+| F010、F030 工作树表单 | `test_web_hg_draft.py`、`test_web_mercurial.py`、`test_web_child_checkout.py`、`test_hg_draft.py` |
 | F030 子对话 | `test_web_child_checkout.py`、`test_checkout_draft.py`、F012 和 F033 |
 | F030 释放 | `test_web_draft_cleanup.py`、`test_web_dialogs.py`、`test_web_daily.py`、F031、F033 |
 | F030 首屏 | `test_project_access.py`、`test_web_draft_speed.py`、`test_web_e2e_more.py`、F012、F019 |

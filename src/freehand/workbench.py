@@ -1043,6 +1043,12 @@ class Workbench:
                 git(root, "check-ref-format", "--branch", ref)
                 require(not ref.startswith("-"), "Invalid branch.")
                 if operation == "worktree-add":
+                    if "directory" in data:
+                        from freehand import gitflow
+                        require(checkout_guard.valid_directory(data["directory"]), "Choose a single directory name.")
+                        target = gitflow.new_worktree(root, ref, directory=data["directory"])
+                        self.hub.list_project(str(target), True)
+                        return {"path": str(target)}
                     parent = auth.home() / "worktrees"
                     parent.mkdir(parents=True, exist_ok=True)
                     target = parent / (re.sub(r"[^A-Za-z0-9_.-]", "-", ref)[:60] + "-" + str(time.time_ns()))

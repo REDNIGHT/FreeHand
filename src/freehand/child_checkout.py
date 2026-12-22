@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from freehand import conversation_tree, git_worktrees, hgflow, hgshares, session, vcs, workbench
+from freehand import checkout_guard, conversation_tree, git_worktrees, hgflow, hgshares, session, vcs, workbench
 from freehand.checkout_draft import STALE, _identity
 from freehand.workbench import require
 
@@ -55,14 +55,15 @@ def suggestion(cwd: Path, parent: str) -> dict:
             stem = slug
     require(node and node.strip('0'), 'Make a first commit in the parent checkout. 请先在父工作目录完成首次提交。')
     source = {'path': str(tree), 'branch': branch, 'node': node, 'identity': _identity(tree, kind)}
-    return {'source': source, 'names': names, 'stem': stem, 'namedBranch': here['branch'] if kind == 'hg' else branch}
+    return {'source': source, 'names': names, 'stem': stem, 'namedBranch': here['branch'] if kind == 'hg' else branch,
+            'parentBranch': here['parent_branch'] if kind == 'hg' else branch}
 
 
 def validate(cwd: Path, data: dict, parent: str | None) -> None:
-    name = data['directory']
-    require(parent and data['action'] in ('new', 'share') and isinstance(name, str)
-            and re.fullmatch(r'[\w.-][\w .-]{0,99}', name) and not name.endswith((' ', '.'))
-            and name.casefold() not in ('.git', '.hg'),
+    if data['action'] == 'share' and not data.get('parentSource'):
+        return  # The Share creator validates the directory for both drafts and workbench operations.
+    require(data['action'] in ('new', 'share') and checkout_guard.valid_directory(data['directory'])
+            and (parent or not data.get('parentSource')),
             'Choose a single directory name. 请输入单层目录名。')
     if data.get('parentSource'):
         here = suggestion(cwd, parent)['source']

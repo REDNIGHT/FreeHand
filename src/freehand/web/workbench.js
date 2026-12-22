@@ -1155,11 +1155,7 @@
       const heading = row(summary, more);
       heading.classList.add("git-heading");
       body.replaceChildren(heading, tabs, content);
-      panel.createWorktree = async () => {
-        const branch = await askText(tr("New worktree", "新建工作树"),
-          tr("New branch name. The folder is managed under Freehand/worktrees.", "新分支名称。目录由 Freehand 管理。"));
-        if (branch) await op("worktree-add", { branch });
-      };
+      panel.createWorktree = () => window.freehandPanels.gitOptions(data, options => op("worktree-add", options));
       let updateFiles;
       const views = {
         Changes() {
