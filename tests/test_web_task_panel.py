@@ -26,9 +26,11 @@ def test_task_panel_manual_only_and_child_confirmation(client, chrome_page, tmp_
         p.eval(f"window.tp={root};window.qp=s=>tp.querySelector(s);window.taskCalls=[];"
                "window.origFetch=window.fetch;window.fetch=(url,init)=>{if(String(url).endsWith('/task-panel'))"
                "taskCalls.push(JSON.parse(init.body).action);return origFetch(url,init)};void 0")
+        assert p.eval("qp('button').textContent") == '选择'
         p.eval(f"qp('input').value={json.dumps(str(tmp_path))};qp('input').dispatchEvent(new Event('input'));"
                "qp('button').click()")
         p.wait_for("!!qp('.tp-refresh')")
+        assert p.eval("Array.from(tp.firstChild.querySelectorAll('button'), b => b.textContent)") == ['选择', '打开']
         assert p.eval('taskCalls') == ['bind']
         p.eval("qp('.tp-refresh').click()")
         p.wait_for("qp('.tp-archive summary')?.textContent.includes('(1)')")
