@@ -10,9 +10,9 @@
 #conversation-tree .tree-children.deep { margin-left: 0; padding-left: 0; border: 0; }
 #sessions #conversation-tree .tree-row { align-items: center; padding: 3px 5px 3px 22px; min-height: 30px; gap: 3px; }
 /* A folded branch may show four descendant states alongside its own merge badge. */
-#sessions #conversation-tree .tree-row:has(.merged):has(.tree-status + .tree-status + .tree-status + .tree-status) {
+#sessions #conversation-tree .tree-row:has(.mergePending):has(.tree-status+.tree-status+.tree-status+.tree-status) {
   gap: 1px;
-  & .tree-status:not(.merged) .i { width: 12px; height: 12px; }
+  & .tree-status:not(.mergePending) .i { width: 12px; height: 12px; }
   & .tree-status.running { margin-inline: 2px; }
   & :is(.tree-new, .x) { width: 18px; }
 }

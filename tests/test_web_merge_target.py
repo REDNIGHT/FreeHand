@@ -178,62 +178,66 @@ def test_no_mainline_persists_without_resetting_sync(client, checkout, chrome_pa
     assert not sent
 
 
-def test_tree_reuses_last_confirmed_merge_per_conversation(client, checkout, chrome_page):
+def test_tree_shows_only_pending_merges_into_main(client, checkout, chrome_page):
     c, _ = checkout
     (c.dir / 'messages.json').write_text('[{"time": 2}]')
     other = saved(client.hub.cwd, 'Other conversation', 1)
-    # The target includes the source but their tips are not equal.
-    wb.git(client.hub.cwd, 'commit', '--allow-empty', '-m', 'later main change')
+    commit(c.cwd, 'new change')
     page = chrome_page
     start(page, client, c.dir.name)
-    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    page.wait_for("!!document.querySelector('.merge-target[data-status=pending]')")
     queries = "performance.getEntriesByType('resource').filter(e => e.name.includes('picker=targets')).length"
     before = page.eval(queries)
     assert before > 0
     page.eval("$('tree-view').click()")
-    mark = f'.tree-row[data-sid="{c.dir.name}"] .tree-status.merged'
+    mark = f'.tree-row[data-sid="{c.dir.name}"] .tree-status.mergePending'
     page.wait_for(f"!!document.querySelector('{mark}')")
-    assert page.eval("document.querySelectorAll('.tree-status.merged').length") == 1
+    assert page.eval("document.querySelectorAll('.tree-status.mergePending').length") == 1
     arrows = f"[...document.querySelectorAll('{mark} svg')].map(a => a.dataset.included)"
     same_icon = (f"document.querySelector('{mark} .mainline-icon').isEqualNode("
                  "document.querySelector('.merge-target .mainline-icon'))")
     assert page.eval(same_icon)
-    assert page.eval(arrows) == ['true', 'false']
+    assert page.eval(arrows) == ['false', 'true']
     assert page.eval(f"[...document.querySelectorAll('{mark} svg')].map(a => "
-                     "Number(getComputedStyle(a).opacity))") == [.2, 1]
+                     "Number(getComputedStyle(a).opacity))") == [1, .2]
     page.eval('loadOverview()')
     assert page.eval(queries) == before
     page.eval(f"openSession('{other.name}')")
     page.wait_for(f"view.session === '{other.name}' && !!document.querySelector('.tree-row.current')")
-    # Before bidirectional icons, the cache only recorded inclusion in main.
+    # The old badge cached the opposite condition and must not light up on reload.
     legacy = saved(client.hub.cwd, 'Previously merged', 3)
-    page.eval(f"keep('freehand.treeMerged', {{...recall('freehand.treeMerged', {{}}), '{legacy.name}': true}})")
+    page.eval(f"keep('freehand.treeMerged', {{'{legacy.name}': {{incoming: true}}}})")
     page.wait_for('freehandStorage.flush()')
     page.call('Page.reload')
     page.wait_for("typeof view !== 'undefined' && "
                   f"view.session === '{other.name}' && !!document.querySelector('{mark}')")
     page.wait_for("!!document.querySelector('.merge-target[data-status=\"\"]:not([hidden])')")
     page.wait_for(queries + ' >= 1')
-    assert not page.eval("!!document.querySelector('.tree-row.current .merged')")
+    assert not page.eval("!!document.querySelector('.tree-row.current .mergePending')")
     assert page.eval(queries) == 1
-    assert page.eval(arrows) == ['true', 'false']
+    assert page.eval(arrows) == ['false', 'true']
     assert page.eval(f"!!document.querySelector('.tree-row[data-sid=\"{legacy.name}\"]')")
     assert page.eval(arrows.replace(c.dir.name, legacy.name)) == []
-    commit(c.cwd, 'new change')
     page.eval(f"openSession('{c.dir.name}')")
     page.wait_for("!!document.querySelector('.merge-target[data-status=pending]')")
-    assert not page.eval(f"!!document.querySelector('{mark}')")
+    wb.git(client.hub.cwd, 'commit', '--allow-empty', '-m', 'both sides ahead')
     click(page, '.merge-target')
+    page.wait_for(f"{arrows}.join() === 'false,false'")
+    assert page.eval(same_icon)
     page.wait_for("!!document.querySelector('.merge-now:enabled')")
     click(page, '.merge-now')
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
     check_arrows(page, 'included', 'included')
     assert not page.eval(f"!!document.querySelector('{mark}')")
-    # Only the reverse direction changes when main advances again.
+    # Incoming changes alone are not work to merge into main.
     wb.git(client.hub.cwd, 'commit', '--allow-empty', '-m', 'main advances')
     click(page, '.merge-target')
-    page.wait_for(f"{arrows}.join() === 'true,false'")
-    assert page.eval(same_icon)
+    page.wait_for("!!document.querySelector('.merge-from-main:enabled')")
+    assert not page.eval(f"!!document.querySelector('{mark}')")
+    click(page, '.merge-target')
+    commit(c.cwd, 'another change')
+    click(page, '.merge-target')
+    page.wait_for(f"!!document.querySelector('{mark}')")
     page.wait_for("!!document.querySelector('.targets-menu .no-mainline')")
     click(page, '.targets-menu .no-mainline')
     page.wait_for(f"!document.querySelector('{mark}')")

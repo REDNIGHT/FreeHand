@@ -43,7 +43,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
   function received(s) {
     draw(s);
     if (view.session && s && !s.error) {
-      view.treeUI.mergeChanged(view.session, Boolean(s.target && s.merged), s.incoming);
+      view.treeUI.mergeChanged(view.session, !!s.target && s.merged === false, s.incoming);
     }
   }
   function render(s) {

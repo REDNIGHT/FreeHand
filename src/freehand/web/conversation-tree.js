@@ -3,7 +3,7 @@ function initConversationTree() {
   const root = $("sessions"), groups = $("tree-groups"), composer = $("composer");
   const views = root.querySelector(".session-views");
   const folded = new Set(recall("freehand.treeFolded", []));
-  const merged = recall("freehand.treeMerged", {});
+  const pendingMerges = recall("freehand.treePendingMerge", {});
   const scroll = [0, 0];
   let nodes = new Map(), lastOpened = null, drag = null, hover, timer, animation, velocity = 0;
   const save = () => keep("freehand.treeFolded", [...folded]);
@@ -42,11 +42,11 @@ function initConversationTree() {
   $("tree-add").append(icon("plus"));
   $("tree-add").onclick = () => $("add-project").click();
 
-  const labels = {pencil: "Unsent draft", merged: "Merged into main", checkCircle: "Finished, unread",
+  const labels = {pencil: "Unsent draft", mergePending: "Pending merge into main", checkCircle: "Finished, unread",
     failed: "Conversation failed", running: "Running"};
   const statusOrder = Object.keys(labels);
   // Sync belongs to this conversation's branch, never to its folded descendants.
-  const kinds = statusOrder.filter(kind => kind !== "merged");
+  const kinds = statusOrder.filter(kind => kind !== "mergePending");
   function states(s) {
     // Folding can redraw the tree after an idle event but before the new overview arrives.
     const busy = s.id === view.session && view.state?.id === s.id ? atWork(view.state) : s.busy;
@@ -54,20 +54,25 @@ function initConversationTree() {
     return {pencil: Number(hasDraft(s.id)), checkCircle: Number(unread && s.status !== "failed"),
       failed: Number(unread && s.status === "failed"), running: Number(busy)};
   }
-  function mergeChanged(id, value, incoming) {
-    if (Boolean(merged[id]) === value && (!value || merged[id].incoming === incoming)) return;
-    if (value) merged[id] = {incoming}; else delete merged[id];
-    keep("freehand.treeMerged", merged);
+  function mergeChanged(id, pending, incoming) {
+    const previous = pendingMerges[id];
+    if (Boolean(previous) === pending && (!pending || previous.incoming === incoming)) return;
+    if (pending) pendingMerges[id] = {incoming}; else delete pendingMerges[id];
+    keep("freehand.treePendingMerge", pendingMerges);
     const node = view.tree && nodes.get(id);
-    if (node) showStatus(node);
+    if (node) {
+      // Main can advance without changing the pending label. Refresh both arrows in that case too.
+      node.row.querySelector(".tree-status.mergePending")?.remove();
+      showStatus(node);
+    }
   }
   function showStatus(node) {
     const {row, own, total, id, count} = node, closed = count && folded.has(id);
     const counts = closed ? total : own;
     let after = row.querySelector(".meta") || row.querySelector(".name");
     for (const kind of statusOrder) {
-      const sync = kind === "merged";
-      const n = sync ? merged[id]?.incoming : counts?.[kind];
+      const sync = kind === "mergePending";
+      const n = sync ? pendingMerges[id] : counts?.[kind];
       let mark = row.querySelector(".tree-status." + kind);
       if (!n) { mark?.remove(); continue; }
       const title = labels[kind] + (closed && !sync ? ` (${n})` : "");
@@ -77,7 +82,7 @@ function initConversationTree() {
         mark.dataset.label = mark.title = title;
         mark.setAttribute("aria-label", title);
         mark.setAttribute("role", "img");
-        mark.append(sync ? mainlineIcon(true, n) : icon(kind));
+        mark.append(sync ? mainlineIcon(false, n.incoming) : icon(kind));
         // Keep the rotation in phase across overview refreshes, like the recent list's working dot.
         if (kind === "running") mark.style.animationDelay = `-${Date.now() % 1000}ms`;
         after.after(mark);

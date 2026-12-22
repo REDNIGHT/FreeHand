@@ -520,13 +520,13 @@ def test_tree_folded_status_counts_and_narrow_layout(tmp_path, page):
         check_line(page, '.tree-row[data-sid="failure"]', 'pencil failed')
         unread = '.tree-row[data-sid="unread"]'
         check_line(page, unread, 'pencil checkCircle')
-        page.eval("view.treeUI.mergeChanged('unread', true, true); drawSessions()")
-        check_line(page, unread, 'pencil merged checkCircle')
+        page.eval("view.treeUI.mergeChanged('unread', true, false); drawSessions()")
+        check_line(page, unread, 'pencil mergePending checkCircle')
         page.eval("delete drafts.unread; view.treeUI.draftChanged('unread')")
-        check_line(page, unread, 'merged checkCircle')
+        check_line(page, unread, 'mergePending checkCircle')
         page.eval("drafts.unread = 'reply'; view.treeUI.draftChanged('unread')")
-        check_line(page, unread, 'pencil merged checkCircle')
-        page.eval("view.treeUI.mergeChanged('unread', true, false)")
+        check_line(page, unread, 'pencil mergePending checkCircle')
+        page.eval("view.treeUI.mergeChanged('unread', false)")
         page.eval(f"document.querySelector('{root}').focus()")
         ui.key(page, 'ArrowLeft')
         assert page.eval('document.activeElement.offsetHeight') == 30
@@ -535,14 +535,14 @@ def test_tree_folded_status_counts_and_narrow_layout(tmp_path, page):
         assert page.eval("const nameEl = document.activeElement.querySelector('.name'); "
                          "nameEl.scrollWidth > nameEl.clientWidth && "
                          "getComputedStyle(nameEl).textOverflow === 'ellipsis'")
-        page.eval("view.treeUI.mergeChanged('child', true, true)")
+        page.eval("view.treeUI.mergeChanged('child', true, false)")
         check_line(page, root, 'meta pencil checkCircle failed running tree-new x')
-        page.eval("view.treeUI.mergeChanged('root', true, true)")
-        check_line(page, root, 'meta pencil merged checkCircle failed running tree-new x')
-        page.eval("delete drafts.root; view.treeUI.draftChanged('root')")
-        check_line(page, root, 'meta pencil merged checkCircle failed running tree-new x')
-        page.eval("drafts.root = 'pending'; view.treeUI.draftChanged('root')")
         page.eval("view.treeUI.mergeChanged('root', true, false)")
+        check_line(page, root, 'meta pencil mergePending checkCircle failed running tree-new x')
+        page.eval("delete drafts.root; view.treeUI.draftChanged('root')")
+        check_line(page, root, 'meta pencil mergePending checkCircle failed running tree-new x')
+        page.eval("drafts.root = 'pending'; view.treeUI.draftChanged('root')")
+        page.eval("view.treeUI.mergeChanged('root', false)")
         assert page.eval(labels) == [
             'Unsent draft (3)', 'Finished, unread (2)', 'Conversation failed (2)', 'Running (2)']
         page.eval("freehandLanguage('zh')")
