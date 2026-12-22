@@ -1187,7 +1187,11 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"error": "This request did not come from Freehand's own page.", "code": "forbidden"}, 403)
             return
         try:
-            self.json(self.post([p for p in urllib.parse.urlsplit(self.path).path.split("/") if p], self.body()))
+            parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
+            if parts == ["api", "workbench", "worktree-snapshot"]:
+                from freehand import worktree_snapshot
+                return worktree_snapshot.stream(self, self.body())
+            self.json(self.post(parts, self.body()))
         except ApiError as exc:
             if exc.status in (400, 413):              # perhaps refused before the body was read: as above
                 self.close_connection = True
@@ -1295,6 +1299,12 @@ class Handler(BaseHTTPRequestHandler):
             if parts[3] == "tree-delete-preview":
                 return tree_delete.preview(hub, parts[2])
             c, action = hub.controller(parts[2]), parts[3]
+            if action == "task-panel":
+                from freehand import task_panel
+                try:
+                    return task_panel.api(hub, c, data)
+                except (ValueError, OSError) as exc:
+                    raise ApiError(409, str(exc)) from None
             if action == "trim":
                 if (self.headers.get("Origin") not in self.own_origin()
                         or self.headers.get("Sec-Fetch-Site") != "same-origin"):

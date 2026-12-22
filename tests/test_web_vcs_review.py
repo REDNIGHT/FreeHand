@@ -2,6 +2,7 @@
 import os
 import time
 
+from browser_ui import refresh_worktrees
 from browser_ui import check_checkout_times
 from test_gitflow import client as git_client, repo as init_git
 from test_web_e2e import chrome_page as page_fixture
@@ -56,6 +57,7 @@ def test_git_worktree_remove_only_deletes_when_checked(client, chrome_page, tmp_
     count = "document.querySelectorAll('.git-worktree').length"
     checkbox = "dialog.querySelector('input[type=checkbox]')"
     page.eval("freehandWorkbench.open('git', {worktrees:true})")
+    refresh_worktrees(page)
     for delete in (False, True):
         page.wait_for(count + ' === 2')
         assert page.eval("document.querySelector('.git-worktree .danger').disabled")
@@ -66,6 +68,9 @@ def test_git_worktree_remove_only_deletes_when_checked(client, chrome_page, tmp_
         if delete:
             page.eval(checkbox + '.click()')
         page.eval("dialog.querySelector('.danger').click()")
+        page.wait_for("!document.querySelector('.git-worktree + .git-worktree .danger:disabled')")
+        assert page.eval(count) == 2
+        refresh_worktrees(page)
         page.wait_for(count + ' === 1')
         if not delete:
             assert (target / 'a.txt').read_text() == 'one\n'
@@ -73,6 +78,8 @@ def test_git_worktree_remove_only_deletes_when_checked(client, chrome_page, tmp_
             page.eval("freehandWorkbench.open('git', {worktrees:true})")
             assert page.eval(count) == 1
             page.eval("document.querySelector('.git-show-hidden').click()")
+            assert page.eval(count) == 1
+            refresh_worktrees(page)
     assert not target.exists() and (root / 'a.txt').is_file()
     assert git(root, 'branch', '--list', 'side').strip() == 'side'
     assert not page.exceptions
@@ -90,6 +97,7 @@ def test_git_worktrees_sort_only_by_commit_after_current(client, chrome_page, tm
     git(root, 'commit', '--allow-empty', '-m', 'older but current')
     start(page, client, create(client))
     page.eval("freehandWorkbench.open('git', {worktrees:true})")
+    refresh_worktrees(page)
     titles = "[...document.querySelectorAll('.git-worktree .what b')].map(b => b.textContent)"
     assert page.eval("""(() => {
       const rows = [{worktree:'missing'}, {worktree:'older', committed:1}, {worktree:'newer', committed:2},
@@ -106,13 +114,13 @@ def test_git_worktrees_sort_only_by_commit_after_current(client, chrome_page, tm
     file.write_text('edited')
     future = time.time() + 120
     os.utime(file, (future, future))
-    page.eval('freehandPanels.refresh()')
+    refresh_worktrees(page)
     assert page.eval(titles) == expected and page.eval(times) == stamps
     assert page.eval("[...document.querySelectorAll('.git-worktree time')].every(t => "
                      "t.title.startsWith('Checked-out commit:') && !t.title.includes('Conversation'))")
     monkeypatch.setenv('GIT_COMMITTER_DATE', '1700000200 +0000')
     git(tmp_path / 'a', 'commit', '-am', 'now newest')
-    page.eval('freehandPanels.refresh()')
+    refresh_worktrees(page)
     assert page.eval(titles) == ['main', 'a', 'b', 'c'] and page.eval(times)[1] == '1700000200'
     check_checkout_times(page)
     page.eval("document.querySelector('[data-name=Branches]').click()")

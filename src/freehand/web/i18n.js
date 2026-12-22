@@ -2,7 +2,7 @@
 (() => {
   const zh = {
     "List": "对话列表", "Tree": "对话树", "Conversation view": "对话视图", "Add a project": "添加项目",
-    "Mark as unread": "标记未读", "Merged into main": "已合并回主线",
+    "Mark as unread": "标记未读", "Pending merge into main": "待合入主线",
     "New child conversation": "新建子对话", "Unsent draft": "未发送的草稿",
     "Expand child conversations": "展开子对话", "Collapse child conversations": "收起子对话",
     "Finished, unread": "已完成，未读", "Conversation failed": "执行失败", "Remove reference": "移除引用",
@@ -29,10 +29,10 @@
     "Wait for the conversation, shell commands and checkpoints to finish.": "请等待对话、终端命令和文件检查点完成。",
     "Close integrated terminals in this worktree first.": "请先关闭此工作树中的内置终端。",
     "The worktree is locked or a repository operation is in progress.": "工作树已锁定，或仓库操作尚未完成。",
-    "Commit or move changes, untracked and ignored files first.": "请先处理未提交改动、未跟踪或被忽略的文件。",
+    "Commit or move pending changes and untracked files first.": "请先处理未提交改动和未跟踪文件。",
     "Switch to a branch before removing this worktree.": "请先切换到分支，再删除工作树。",
     "Not all tracked files can be checked safely.": "无法安全检查所有已跟踪文件。",
-    "The Share contains ignored files.": "此 Share 中有被忽略的文件。",
+    "Git-ignored files will be deleted with the worktree.": "Git 忽略的文件会随工作树一起删除。",
     "The Share has unintegrated commits. Merge them first.": "此 Share 中有尚未合并的提交，请先合并。",
     "Mercurial is busy.": "Mercurial 正忙。",
     "Restore or move the shelves first.": "请先恢复或移走搁置的改动。",

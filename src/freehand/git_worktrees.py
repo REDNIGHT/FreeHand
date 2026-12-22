@@ -12,7 +12,7 @@ from freehand.workbench import read_git, require
 
 NOT_MANAGED = 'Freehand cannot verify ownership of this worktree.'
 BUSY = 'The worktree is locked or a repository operation is in progress.'
-DIRTY = 'Commit or move changes, untracked and ignored files first.'
+DIRTY = 'Commit or move pending changes and untracked files first.'
 
 
 def receipt(target: Path) -> Path:
@@ -61,11 +61,11 @@ def check_clean(target: Path, record: dict) -> str:
     markers = ('locked', 'index.lock', 'HEAD.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD',
                'BISECT_START', 'rebase-apply', 'rebase-merge', 'sequencer')
     require(not any(os.path.lexists(admin / name) for name in markers), BUSY, 409)
-    # Status alone can omit assume-unchanged and skip-worktree files, and git worktree remove discards ignored files.
+    # Status alone can omit assume-unchanged and skip-worktree files.
     files = read_git(target, 'ls-files', '-v', '-z', names=[])
     require(not files or (files.endswith('\0') and len(files) < 1_000_000
                           and all(row.startswith('H ') for row in files[:-1].split('\0'))),
             'Not all tracked files can be checked safely.', 409)
-    require(not read_git(target, 'status', '--porcelain=v1', '-z', '--ignored', '--untracked-files=all',
+    require(not read_git(target, 'status', '--porcelain=v1', '-z', '--untracked-files=all',
                          '--ignore-submodules=none'), DIRTY, 409)
     return read_git(target, 'rev-parse', '--verify', 'HEAD', names=[]).strip()

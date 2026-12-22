@@ -33,9 +33,16 @@ def test_tree_underlines(page, tmp_path):
     page.eval(f"document.querySelector('{first}').click()")
     page.wait_for(f"view.session === '{parent.name}' && !pendingSession")
     assert lines(first) == pytest.approx([.5, 1], abs=.01)
+    assert page.eval("""['::before', '::after'].map(pseudo =>
+        getComputedStyle(document.querySelector('.tree-row.current'), pseudo).opacity)""") == ['0.5', '0.5']
     page.eval(f"for (let i = 0; i < 7; i++) document.querySelector('{second}').click()")
     page.wait_for(f"view.session === '{child.name}' && !pendingSession")
     assert lines(first) == pytest.approx([.5, .125], abs=.01)
+    assert page.eval(f"""(() => {{
+        const row = document.querySelector('{first}'), mid = row.clientWidth / 2;
+        const green = getComputedStyle(row, '::before'), blue = getComputedStyle(row, '::after');
+        return [parseFloat(green.left) + parseFloat(green.width) - mid, parseFloat(blue.left) - mid];
+    }})()""") == pytest.approx([-1, 1], abs=.05)
     page.eval(f"document.querySelector('{second}').click()")
     page.wait_for('!pendingSession')
     assert lines(first)[1] == 0

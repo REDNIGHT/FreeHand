@@ -4,6 +4,7 @@ window.freehandProjectInit = ({ tr, button, current, reload }) => {
   entry.id = 'project-init';
   let close;
   function reset() {
+    entry.onclick = null;
     entry.remove();
     entry.disabled = false;
     close?.(null);
@@ -23,8 +24,9 @@ window.freehandProjectInit = ({ tr, button, current, reload }) => {
   function open(page, label) {
     if (!current(page) || page.creating || view.sending) return;
     const { identity, tools, trust } = page.init;
+    let owner;
     return openDialog((box, done) => {
-      close = done;
+      close = owner = done;
       const form = el('form', 'init-form');
       const path = el('div', 'trust-folder');
       path.append(icon('folder'), el('bdi', 'raw', page.cwd));
@@ -124,7 +126,7 @@ window.freehandProjectInit = ({ tr, button, current, reload }) => {
         }
       };
       box.append(form);
-    });
+    }).finally(() => { if (close === owner) close = null; });
   }
   return { show, reset };
 };

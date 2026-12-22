@@ -3,6 +3,7 @@
 (() => {
   const sections = [["files", "Files", "文件"], ["git", "Git", "Git"], ["terminal", "Terminal", "终端"],
     ["preview", "Web preview", "网页预览"], ["tasks", "Activity", "活动"], ["workspaces", "Workspaces", "工作空间"],
+    ["taskPanel", "Task panel", "任务面板"],
     ["scheduler", "Scheduled tasks", "定时任务"], ["usage", "Usage", "用量"], ["trash", "Trash", "废纸篓"],
     ["skills", "Skills", "技能管理"], ["appearance", "Appearance", "外观"],
     ["health", "About", "关于"], ["compaction", "Context", "上下文"], ["shortcuts", "Shortcuts", "快捷键"]];
@@ -256,8 +257,10 @@
     const sid = view.session;
     const body = el("div", "workbench");
     body.dataset.section = key;
-    const reload = () => body.checkout ? freehandPanels.refresh() : open(key);
-    openDrawer("workbench", label(key), [iconButton("refresh", tr("Refresh", "刷新"), reload, "refresh")], [body]);
+    const reload = () => body.checkout?.tab === "Worktrees" && body.checkout.saved
+      ? window.freehandWorktrees.refresh(body.checkout.saved) : body.checkout ? freehandPanels.refresh() : open(key);
+    const tools = key === "taskPanel" ? [] : [iconButton("refresh", tr("Refresh", "刷新"), reload, "refresh")];
+    openDrawer("workbench", label(key), tools, [body]);
     if (["files", "git", "preview"].includes(key) && !sid) { explainFolder(body); return; }
     body.append(text(tr("Loading…", "加载中…")));
     try {
@@ -541,20 +544,31 @@
       tab,
       select(name) {
         panel.tab = name;
+        if (name !== "Worktrees") {
+          delete body.dataset.treeProject;
+          body.onSnapshot = panel.saved = null;
+          const refresh = $("drawer").querySelector(".refresh");
+          if (refresh) refresh.title = tr("Refresh", "刷新");
+        }
         return freehandPanels.refresh();
       },
       failed(message) {
         if (!draw) body.replaceChildren(text(message, "wb-error"));
         else { panel.tab = previous; toast(message); }
       },
-      removed(data, path) {
-        // A successful removal must not leave a clickable ghost while the next repository scan is pending.
-        if (panel.tab !== "Worktrees" || previous !== "Worktrees") return;
-        const latest = deferred || data;
-        const key = latest.trees ? "trees" : "worktrees";
-        const occupancy = { ...latest.occupancy };
-        delete occupancy[path];
-        panel.update({ ...latest, occupancy, [key]: latest[key].filter(w => (w.worktree ?? w.path) !== path) });
+      snapshot(data) {
+        if (!active(body) || view.session !== sid || view.state?.cwd !== data.cwd || panel.tab !== "Worktrees") return;
+        const snapshots = window.freehandWorktrees;
+        panel.saved = data;
+        body.dataset.snapshotStage = data.stage || "saved";
+        snapshots.watch(body, data, next => panel.snapshot(next));
+        const refresh = $("drawer").querySelector(".refresh");
+        if (refresh) refresh.title = snapshots.title(data);
+        const here = data.worktrees.find(w => w.path === data.root);
+        const page = { ...data, branch: here?.branch, bookmark: here?.bookmark, node: here?.node,
+          rev: here?.rev, merging: here?.merging, new_branch: here?.new_branch };
+        if (data.vcs === "git") page.trees = data.worktrees;
+        panel.update(page);
       },
       update(data) {
         if (!active(body) || view.session !== sid || view.state?.cwd !== data.cwd) return;
@@ -571,7 +585,7 @@
           Branches: [data.branch, data.branches, data.branch_dates, data.refs, data.node, data.new_branch,
             data.merging, data.bookmark],
           Remotes: [data.remotes, data.paths],
-          Worktrees: [data.trees || data.worktrees, data.occupancy, data.can_create, data.scan],
+          Worktrees: [data.trees || data.worktrees, data.occupancy, data.can_create, data.scan, data.hidden],
         };
         const next = JSON.stringify(fields[tab]);
         const scroll = $("drawer-body").scrollTop;
@@ -586,7 +600,7 @@
 
   function hgPanel(body, sid, data, panel) {
     const tabs = el("div", "wb-tabs hg-tabs"), content = el("div", "git-content");
-    const revision = (w) => `${w.rev}:${w.node.slice(0, 12)}`;
+    const revision = (w) => w.node ? `${w.rev}:${w.node.slice(0, 12)}` : "";
     const op = async (action, extra = {}) => {
       const result = await post("git", { action, expected_cwd: data.cwd, ...extra }, sid);
       if (sid !== view.session) return;
@@ -604,15 +618,9 @@
         if (["pending", "diverged", "conflict"].includes(result.result)) panel.tab = "Changes";
       }
       if (result.total) toast(tr(`Synchronized ${result.total} changesets`, `已同步 ${result.total} 个变更集`));
-      if (action === "worktree-remove") panel.removed(data, extra.path);
       if (result.retired) toast(tr("Moved to ", "已移至 ") + result.retired);
-      await freehandPanels.refresh();
-      if (result.share && sid === view.session) {
-        toast(tr("Worktree created: ", "工作树已创建：") + hgWorktreeName(result.share));
-        const rows = document.querySelectorAll(".hg-worktree");
-        const added = [...rows].find(r => r.querySelector(".what span")?.textContent === result.share);
-        added?.scrollIntoView({ block: "nearest" });
-      }
+      if (result.share) toast(tr("Worktree created: ", "工作树已创建：") + hgWorktreeName(result.share));
+      if (!action.startsWith("worktree-")) await freehandPanels.refresh();
     };
     const info = el("span", "git-branch hg-revision");
     const ref = el("b", "", [data.branch, data.bookmark].filter(Boolean).join(" · "));
@@ -825,13 +833,12 @@
         const label = find.textContent;
         find.textContent = tr("Collecting…", "收集中…");
         try {
-          const result = await post("hg-discover", { expected_cwd: data.cwd }, sid);
-          if (sid !== view.session || !content.isConnected) return;
-          if (panel.tab === "Worktrees") panel.update({ ...data, ...result });
+          await window.freehandWorktrees.refresh(panel.saved, true);
         } finally { find.textContent = label; }
       }, "hg-discover");
       const actions = row(find);
-      if (data.can_create) actions.append(button(tr("New Hg Share…", "新建 Hg Share…"),
+      if (!data.worktrees.length) content.append(text(window.freehandWorktrees.empty(), "snapshot-empty"));
+      if (data.can_create && data.node) actions.append(button(tr("New Hg Share…", "新建 Hg Share…"),
         () => window.freehandPanels.shareOptions(data, (options) => op("worktree-add", options))));
       if (data.scan) {
         const { parents, other, skipped, limited } = data.scan;
@@ -853,9 +860,9 @@
         const { path } = w, current = path === data.root;
         const kind = w.main ? tr("Main folder", "主目录") : w.managed ? "Hg Share" : tr("External", "外部目录");
         const refs = [w.branch, w.bookmark].filter(Boolean);
-        const state = w.error || (w.unregistered ? refs : [...refs,
-          w.new_branch ? tr("Pending first commit", "待首次提交") : w.merging ? tr("Merging", "合并中")
-          : tr(`${w.changes} changes`, `${w.changes} 个改动`)]).join(" · ");
+        if (!w.unregistered && w.new_branch) refs.push(tr("Pending first commit", "待首次提交"));
+        else if (!w.unregistered && w.merging) refs.push(tr("Merging", "合并中"));
+        const state = w.error || refs.join(" · ");
         const controls = [], shortcuts = [];
         if (!w.error) {
           if (!w.unregistered || w.selectable || w.needsTrust) {
@@ -898,7 +905,7 @@
             if (!await confirmDialog(title, `${path}\n${note}`, action, { extra: option, danger: w.managed })) return;
             const operation = w.managed ? (check.checked && !check.disabled ? "worktree-remove" : "worktree-hide")
               : w.unregistered ? "worktree-dismiss" : "worktree-forget";
-            await op(operation, { path, confirm: true });
+            await op(operation, { path, confirm: true, snapshot_identity: w.identity });
           }, "hg-remove danger");
           remove.title = action;
           controls.push(remove);
@@ -935,6 +942,7 @@
   }
 
   const panels = {
+    taskPanel: (body, sid) => window.freehandTaskPanel.open(body, sid),
     scheduler: (body, sid) => window.freehandScheduler.open(body, sid),
     async files(body, sid) {
       // The remembered folder is absolute. The same conversation can switch between worktrees.
@@ -1075,7 +1083,7 @@
         if (sid !== view.session) return;
         if (result.output) toast(result.output.slice(-300));
         if (result.path) toast(tr("Worktree created: ", "工作树已创建：") + result.path);
-        if (action === "worktree-remove") panel.removed(data, extra.path);
+        if (action.startsWith("worktree-")) return;
         await freehandPanels.refresh();
       };
       const remote = async (action) => {
@@ -1253,16 +1261,17 @@
           content.replaceChildren(text("Parallel conversations sharing a folder can overlap. A worktree isolates "
             + "files and the Git index while sharing repository history."));
           // The primary checkout comes first even when this conversation is in a linked worktree.
-          const main = data.trees[0]?.worktree;
+          const main = data.main;
+          if (!data.trees.length) content.append(text(window.freehandWorktrees.empty(), "snapshot-empty"));
           const key = "freehand.hiddenGitWorktrees";
-          const hidden = new Set(recall(key, {})[main] || []);
+          const hidden = new Set(data.hidden || []);
           let skipped = false;
           for (const { tree: w, date } of activity.sorted(data.trees, data)) {
-            const path = w.worktree, branch = (w.branch || "").replace(/^refs\/heads\//, "");
+            const path = w.path, branch = w.branch || "";
             const current = path === data.root;
             if (!current && hidden.has(path)) { skipped = true; continue; }
             const change = button(current ? tr("Current", "当前") : tr("Switch", "切换"),
-              () => window.freehandPanels.switchWorktree({ path, branch }, data.cwd));
+              () => window.freehandPanels.switchWorktree(w, data.cwd));
             change.disabled = current || !view.state?.project || "bare" in w || "prunable" in w;
             const remove = button(tr("Remove", "移除"), async () => {
               const check = el("input");
@@ -1278,12 +1287,13 @@
               if (!await confirmDialog(tr("Remove worktree?", "移除工作树？"), `${path}\n${note}`,
                 tr("Remove", "移除"), { extra: option, danger: true }) || !active(body)) return;
               if (check.checked && !check.disabled) {
-                await op("worktree-remove", { path, confirm: true });
+                await op("worktree-remove", { path, confirm: true, snapshot_identity: w.identity,
+                  snapshot_node: w.node, snapshot_branch: branch });
               } else {
                 const saved = recall(key, {});
                 saved[main] = [...new Set([...(saved[main] || []), path])];
                 keep(key, saved);
-                views.Worktrees();
+                toast(tr("Refresh to update the list", "请刷新工作树列表"));
               }
             }, "danger");
             remove.disabled = current;
@@ -1292,14 +1302,14 @@
             entry.classList.add("git-worktree");
             activity.treeTime(entry, date);
             activity.conversations(entry, path, data.occupancy);
-            entry.querySelector(".what").title = [branch, w.HEAD, path].filter(Boolean).join("\n");
+            entry.querySelector(".what").title = [branch, w.node, path].filter(Boolean).join("\n");
             content.append(entry);
           }
           if (skipped) content.append(button(tr("Show hidden worktrees", "恢复显示隐藏的工作树"), () => {
             const saved = recall(key, {});
             delete saved[main];
             keep(key, saved);
-            views.Worktrees();
+            toast(tr("Refresh to update the list", "请刷新工作树列表"));
           }, "git-show-hidden"));
           content.append(button("New isolated worktree…", async () => {
             const branch = await askText("New worktree",
@@ -1314,10 +1324,13 @@
       }
       return (next, name, same, changed) => {
         data = next;
-        current.textContent = data.branch || tr("Detached HEAD", "游离 HEAD");
-        sync.textContent = data.upstream && (data.ahead || data.behind) ? `↑${data.ahead} ↓${data.behind}`
+        current.textContent = data.branch ?? "";
+        if (data.branch === "") current.textContent = tr("Detached HEAD", "游离 HEAD");
+        sync.textContent = name === "Worktrees" ? ""
+          : data.upstream && (data.ahead || data.behind) ? `↑${data.ahead} ↓${data.behind}`
           : data.upstream ? tr("Up to date", "已同步") : tr("No upstream", "未设置上游");
-        summary.title = [data.root, data.upstream || tr("No upstream", "未设置上游")].join("\n");
+        summary.title = name === "Worktrees" ? data.root : [data.root,
+          data.upstream || tr("No upstream", "未设置上游")].join("\n");
         if (!same) for (const b of tabs.children) b.classList.toggle("on", b.dataset.name === name);
         if (same && name === "Changes") updateFiles(changed);
         else if (changed) views[name](same);

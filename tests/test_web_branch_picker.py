@@ -5,6 +5,7 @@ import json
 
 import pytest
 
+from browser_ui import save_worktrees
 from browser_ui import click, key, review_screenshots
 from test_gitflow import many_branches, repo
 import test_web_e2e as e2e
@@ -187,6 +188,7 @@ def test_worktree_search_single_line_paths_and_keyboard(client, chrome_page, tmp
     other = tmp_path / ("长名称 " * 18 + "end")
     wb.git(cwd, "worktree", "add", "-b", "other", str(other))
     sid = wb.create(client)
+    save_worktrees(client)
     start(page, client, sid)
     page.set_viewport(1800, 800)
     page.wait_for("document.querySelector('.chip.worktree')?.checkVisibility()")
@@ -199,7 +201,7 @@ def test_worktree_search_single_line_paths_and_keyboard(client, chrome_page, tmp
     assert page.eval("""(() => {
         const menu = document.querySelector('.worktrees-menu'), list = menu.querySelector('.worktree-list');
         const widest = Math.max(...[...menu.querySelectorAll('.tree-path')].map(p => p.offsetWidth));
-        return widest > 420 && menu.offsetWidth >= widest && menu.offsetWidth < widest + 60
+        return widest > 420 && menu.offsetWidth >= widest && menu.offsetWidth < widest + 100
           && list.scrollWidth <= list.clientWidth && menu.querySelector('.checkout-current').scrollLeft === 0;
     })()""")
     assert in_view(page)
@@ -210,12 +212,13 @@ def test_worktree_search_single_line_paths_and_keyboard(client, chrome_page, tmp
     assert page.eval('document.activeElement.placeholder') == 'Search worktrees'
     assert in_view(page)
     assert page.eval(current + '.title') == str(cwd)
-    assert page.eval(current + '.parentElement.textContent') == str(cwd)
+    assert page.eval(current + '.textContent') == str(cwd)
+    assert page.eval("document.querySelector('.checkout-current .tree-count').textContent") == '1'
     assert page.eval("document.querySelectorAll('.worktree-list button').length") == 2
     assert not page.eval("[...document.querySelectorAll('.worktree-list button')].some(b => b.title === "
                          + json.dumps(str(cwd)) + ")")
     assert 'Manage worktrees' not in page.eval("document.querySelector('.worktrees-menu').textContent")
-    assert page.eval("""[...document.querySelectorAll('.worktrees-menu .tree-path')].every(path => {
+    assert page.eval("""[...document.querySelectorAll('.worktree-list .tree-path')].every(path => {
         const line = parseFloat(getComputedStyle(path).lineHeight) || 21;
         return path.offsetHeight <= line + 1 && path.scrollWidth <= path.clientWidth && path.clientWidth > 0
           && getComputedStyle(path).textOverflow !== 'ellipsis';
@@ -263,6 +266,7 @@ def test_switch_existing_worktree_keeps_conversation_and_draft(client, chrome_pa
     wb.git(cwd, "worktree", "add", "-b", "feature/native", str(target))
     (target / "new-folder-only").write_text("here")
     sid = wb.create(client)
+    save_worktrees(client)
     start(page, client, sid)
     page.eval("freehandPanels.refresh({pr:false})")
     page.eval("freehandWorkbench.open('files')")
@@ -333,6 +337,7 @@ def test_switch_explains_unsupported_git_without_changing_folder(client, chrome_
     repo(cwd)
     wb.git(cwd, 'worktree', 'add', '-b', 'login', str(tmp_path / 'linked'))
     sid = wb.create(client)
+    save_worktrees(client)
     start(page, client, sid)
     page.eval("freehandLanguage('zh')")
     # An older Git can list checkouts for the panel but rejects NUL framing when switching.

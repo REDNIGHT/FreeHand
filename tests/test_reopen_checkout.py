@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import json
 
+from browser_ui import refresh_worktrees
 from freehand import session
 from freehand.vcs import hg
 from test_gitflow import linked, repo as git_repo
@@ -155,6 +156,8 @@ def click_checkout(page, sid, folder, branch, vcs, expected=None):
     page.wait_for(f"{chip}?.checkVisibility() && {chip}.textContent.includes('{expected or branch}')")
     if expected:
         page.wait_for(f"!!{chip}.querySelector('.branch-warning') && {chip}.title.includes('{branch}')")
+    if expected:
+        refresh_worktrees(page)
     page.wait_for(f"{current}?.closest('.card')?.textContent.includes('{branch}')")
     assert page.eval(f'{current}.textContent') in ('Current', '当前')
     assert page.eval("document.querySelector('.wb-tabs .on[data-name=Worktrees]').checkVisibility()")
@@ -167,6 +170,7 @@ def test_reopen_refreshes_composer_and_visible_worktrees(client, chrome_page):
     other = another_conversation(client)
     start(page, client, sid)
     page.eval("freehandPanels.openPanel('git', {worktrees: true})")
+    refresh_worktrees(page)
     page.wait_for("document.querySelectorAll('.git-worktree').length === 2")
     page.eval("input.value = 'keep draft'")
     saved(client.hub.controller(sid), target, 'feature/native')
@@ -194,6 +198,7 @@ def test_click_reloads_registered_hg_share_in_both_views(mercurial, repo, tmp_pa
     page = chrome_page
     start(page, mercurial, sid)
     page.eval("freehandPanels.openPanel('git', {worktrees: true})")
+    refresh_worktrees(page)
     page.wait_for("document.querySelectorAll('.hg-worktree').length === 2")
     saved(c, target, '网络')
     click_checkout(page, sid, target, '网络', 'hg')

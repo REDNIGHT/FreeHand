@@ -21,6 +21,10 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     start(page, client, c.dir.name)
     page.eval("freehandLanguage('zh')")
     page.wait_for("!!document.querySelector('.merge-target[data-status=pending] .ref-bookmark')", 40)
+    page.eval("$('tree-view').click()")
+    page.wait_for("document.querySelector('.tree-row.current .mergePending')?.title === '待合入主线'", 35)
+    assert page.eval("document.querySelector('.tree-row.current .mergePending .mainline-icon').isEqualNode("
+                     "document.querySelector('.merge-target .mainline-icon'))")
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.targets-menu .merge-now:enabled')", 35)
     assert page.eval("document.querySelectorAll('.hg-target').length") == 2
@@ -50,18 +54,22 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-now:disabled')", 35)
     review_screenshots(page, 'hg-merged')
-    page.eval("$('tree-view').click()")
-    page.wait_for("document.querySelector('.tree-row.current .merged')?.title === '已合并回主线'", 35)
+    assert page.eval(arrows) == ['true', 'true']
+    assert not page.eval("!!document.querySelector('.tree-row.current .mergePending')")
 
 
 def test_hg_main_to_current(client, repo, task, chrome_page):
     c, sent = task
+    (c.dir / 'messages.json').write_text('[{"time": 1}]')
     targets.edit(repo, 'from main')
     main = hgflow.current(repo)
     page = chrome_page
     start(page, client, c.dir.name)
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')", 40)
     page.eval("freehandLanguage('zh')")
+    page.eval("$('tree-view').click()")
+    page.wait_for("!!document.querySelector('.tree-row.current')", 35)
+    assert not page.eval("!!document.querySelector('.tree-row.current .mergePending')")
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-from-main:enabled')", 35)
     assert page.eval("document.querySelector('.merge-now').disabled")
@@ -70,6 +78,8 @@ def test_hg_main_to_current(client, repo, task, chrome_page):
     review_screenshots(page, 'hg-incoming')
     click(page, '.merge-from-main')
     page.wait_for("!!document.querySelector('.merge-target:enabled')", 40)
+    page.wait_for("document.querySelectorAll('.merge-target [data-included=true]').length === 2", 40)
+    assert not page.eval("!!document.querySelector('.tree-row.current .mergePending')")
     assert (c.cwd / 'code').read_text() == 'from main' and hgflow.current(repo) == main
     assert hgflow.current(c.cwd)['bookmark'] == 'topic' and not sent
 

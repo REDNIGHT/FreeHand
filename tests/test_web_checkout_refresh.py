@@ -2,6 +2,7 @@
 import shlex
 import time
 
+from browser_ui import refresh_worktrees, save_worktrees
 from fakes import call
 from freehand import session
 from freehand.vcs import hg
@@ -30,12 +31,13 @@ def watch(page, server, sid, tab):
         }''')
 
 
-def test_native_worktree_add_reads_once_after_turn(project, model, chrome_page, tmp_path):
+def test_native_worktree_add_requires_manual_refresh_after_turn(project, model, chrome_page, tmp_path):
     page, root = chrome_page, project.hub.cwd
     git_repo(root)
     sid = create(project)
     c = project.hub.controller(sid)
     watch(page, project, sid, 'Worktrees')
+    refresh_worktrees(page)
     target = tmp_path / 'side'
     model.script[0] = [call('bash', 1, command=f'git worktree add -b side {shlex.quote(str(target))}'),
                        call('bash', 2, command='while [ ! -f release ]; do sleep 0.1; done', timeout_s=30)]
@@ -48,15 +50,19 @@ def test_native_worktree_add_reads_once_after_turn(project, model, chrome_page, 
     finally:
         (root / 'release').touch()
         c.worker.join(25)
-    page.wait_for("!view.state.busy && document.querySelectorAll('.git-worktree').length === 2")
-    assert page.eval('reads.length') == 1
+    page.wait_for("!view.state.busy && document.querySelectorAll('.git-worktree').length === 1")
+    refresh_worktrees(page)
+    assert page.eval("document.querySelectorAll('.git-worktree').length") == 2
+    assert page.eval('reads.length') == 0
     assert page.eval("document.querySelector('.chip.branch').textContent") == 'main'
     assert page.eval("view.stream === before && input.value === 'draft'")
     assert session.trust(target) is None and c.cwd == root
     assert session.info(c.dir)['cwd'] == str(root)
     git(root, 'worktree', 'remove', str(target))
     page.eval("document.querySelector('.chip.worktree').click()")
-    page.wait_for("!!document.querySelector('.worktrees-menu') && !document.querySelector('.other-tree')")
+    page.wait_for("!!document.querySelector('.worktrees-menu .other-tree')")
+    refresh_worktrees(page, '.worktrees-menu .tree-refresh')
+    assert not page.eval("!!document.querySelector('.other-tree')")
     assert not page.exceptions
 
 
@@ -130,7 +136,7 @@ def test_out_of_order_tabs_and_failed_read_keep_active_view(project, chrome_page
     assert not page.exceptions
 
 
-def test_create_from_workbench_keeps_session_and_reads_once(project, chrome_page):
+def test_create_from_workbench_keeps_snapshot_until_refresh(project, chrome_page):
     page, root = chrome_page, project.hub.cwd
     git_repo(root)
     sid = create(project)
@@ -138,8 +144,11 @@ def test_create_from_workbench_keeps_session_and_reads_once(project, chrome_page
     page.eval("document.querySelector('.git-content > button:last-child').click()")
     page.wait_for('dialog.open')
     page.eval("dialog.querySelector('input').value = 'side'; dialog.querySelector('.ink').click()")
-    page.wait_for("document.querySelectorAll('.git-worktree').length === 2")
-    assert page.eval('reads.length') == 1
+    page.wait_for("!!document.querySelector('.git-content > button:last-child:enabled') && !dialog.open")
+    assert page.eval("document.querySelectorAll('.git-worktree').length") == 0
+    refresh_worktrees(page)
+    assert page.eval("document.querySelectorAll('.git-worktree').length") == 2
+    assert page.eval('reads.length') == 0
     assert page.eval('view.session') == sid and page.eval('view.state.cwd') == str(root)
     assert page.eval("view.stream === before && input.value === 'draft'")
     assert page.eval("document.querySelector('.chip.branch').textContent") == 'main'
@@ -149,30 +158,32 @@ def test_create_from_workbench_keeps_session_and_reads_once(project, chrome_page
 def test_bottom_menus_do_not_wait_for_or_replace_worktree_panel_read(project, chrome_page, tmp_path):
     page, root = chrome_page, project.hub.cwd
     git_repo(root)
-    watch(page, project, create(project), 'Worktrees')
     git(root, 'worktree', 'add', '-b', 'new-tree', str(tmp_path / 'other'))
+    save_worktrees(project)
+    watch(page, project, create(project), 'Worktrees')
     page.eval('''(() => {
       const read = api;
       window.menuReads = [];
       const wait = new Promise(done => window.finishPanel = done);
       api = async (url, ...args) => {
-        if (url.startsWith('/api/workbench/git-summary?')) await wait;
+        if (url.includes('/worktree-snapshot?') && !window.panelHeld) { window.panelHeld = true; await wait; }
         if (url.startsWith('/api/workbench/checkout-picker?')) menuReads.push(new URL(url, location).search);
         return read(url, ...args);
       };
       window.panelRead = freehandPanels.refresh();
     })()''')
     try:
+        page.wait_for('window.panelHeld')
         page.eval("document.querySelector('.chip.worktree').click()")
         page.wait_for("!!document.querySelector('.worktrees-menu .other-tree')")
         page.eval("closeMenus(); document.querySelector('.chip.branch').click()")
         page.wait_for('!!document.querySelector(\'.branch-list button[title="new-tree"]\')')
-        assert page.eval('menuReads.length === 2 && menuReads.every(s => !s.includes("tab="))')
-        assert page.eval("document.querySelectorAll('.git-worktree').length") == 1
+        assert page.eval('menuReads.length === 1 && menuReads.every(s => !s.includes("tab="))')
+        assert page.eval("document.querySelectorAll('.git-worktree').length") == 2
     finally:
         page.eval('finishPanel(); panelRead.then(() => true)')
     assert page.eval("document.querySelectorAll('.git-worktree').length") == 2
-    assert page.eval("reads.length === 1 && input.value === 'draft' && view.stream === before")
+    assert page.eval("reads.length === 0 && input.value === 'draft' && view.stream === before")
     assert not page.exceptions
 
 
@@ -183,7 +194,7 @@ def test_late_bottom_menu_read_cannot_reopen_after_next_menu_closed(project, chr
     page.eval("""(() => {
       const read = api;
       api = async (url, ...args) => {
-        if (url.includes('/checkout-picker?') && url.includes('picker=trees')) {
+        if (url.includes('/worktree-snapshot?')) {
           const data = await read(url, ...args);
           await new Promise(done => window.releaseMenu = done);
           return data;

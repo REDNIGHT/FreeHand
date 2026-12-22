@@ -1,6 +1,7 @@
 """Isolated real-browser tests for the new conversation checkout proposal."""
 import json
 
+from browser_ui import save_worktrees
 from browser_ui import click, key, review_screenshots
 from freehand import merge_target
 from test_gitflow import client as git_client, repo
@@ -30,6 +31,7 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
         git(root, 'branch', name)
     before = git(root, 'worktree', 'list', '--porcelain')
     page.set_viewport(1480, 900)
+    save_worktrees(client)
     new_page(client, page)
     click(page, '.draft-branches [title="feature/layout"]')
     assert page.eval("document.querySelector('.draft-trees [aria-pressed=true]').title") == str(tmp_path / 'layout')
@@ -117,7 +119,7 @@ def test_pending_new_tree_and_late_project_choices(client, tmp_path, chrome_page
     page.eval('''window.originalFetch = window.fetch;
         window.fetch = async (...args) => {
           const result = await originalFetch(...args);
-          if (String(args[0]).includes('picker=draft') && String(args[0]).includes('second')) {
+          if (String(args[0]).includes('worktree-snapshot?') && String(args[0]).includes('second')) {
             await new Promise(resolve => { (window.delayed ||= []).push(resolve); });
           }
           return result;

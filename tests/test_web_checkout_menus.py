@@ -1,6 +1,7 @@
 """Checkout menus and worktree conversation links in isolated Chrome."""
 import pytest
 
+from browser_ui import save_worktrees
 from browser_ui import click, key, review_screenshots
 from freehand import session
 from freehand.vcs import hg
@@ -23,6 +24,7 @@ def test_dual_picker_draft_and_cancel(client, chrome_page, tmp_path):
     git(main, 'branch', 'local')
     git(main, 'worktree', 'add', '-b', 'feature', str(tree))
     sid = create(client)
+    save_worktrees(client)
     start(page, client, sid)
     page.wait_for("document.querySelector('.chip.branch').textContent === 'main'")
     assert page.eval("[...$('checkout-bar').children].every(b => b.classList.contains('chip'))")
@@ -70,6 +72,7 @@ def test_switch_hg_share_and_bookmark_from_bottom_bar(mercurial, repo, chrome_pa
     target = share(mercurial, branch='task-bookmark').cwd
     hg(target, 'bookmark', 'second')
     sid = create(mercurial)
+    save_worktrees(mercurial)
     start(page, mercurial, sid)
     page.wait_for("document.querySelector('.chip.branch').textContent.includes('default')", 35)
     page.eval("input.value = 'Keep me'")
@@ -99,6 +102,7 @@ def test_worktree_conversation_tags_wrap_and_open(request, chrome_page, vcs):
     for sid, title in zip(ids, ['Review', 'Login', 'Long title ' * 4]):
         session.set_title(server.hub.controller(sid).dir, title)
     page.set_viewport(1440, 840)
+    save_worktrees(server)
     start(page, server, ids[0])
     page.eval("document.documentElement.style.setProperty('--drawer-width', '800px')")
     page.eval("freehandLanguage('zh')")

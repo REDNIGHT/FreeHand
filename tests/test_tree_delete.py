@@ -254,7 +254,7 @@ def test_checkout_switch_and_stale_consent(client, linked):
     assert refused(client, d, consent, target) == tree_delete.CHANGED
 
 
-@pytest.mark.parametrize('change', ['modified', 'untracked', 'staged', 'ignored', 'hidden', 'locked', 'detached'])
+@pytest.mark.parametrize('change', ['modified', 'untracked', 'staged', 'hidden', 'locked', 'detached'])
 def test_dirty_or_uncertain_git_refuses_both_before_and_after_review(client, linked, change):
     d, target = linked
     consent = review(client, d)['confirmation']
@@ -262,9 +262,6 @@ def test_dirty_or_uncertain_git_refuses_both_before_and_after_review(client, lin
         git(target, 'switch', '--detach')
     elif change == 'locked':
         git(client.hub.cwd, 'worktree', 'lock', str(target))
-    elif change == 'ignored':
-        (client.hub.cwd / '.git/info/exclude').write_text('scratch\n')
-        (target / 'scratch').write_text('keep')
     elif change == 'untracked':
         (target / 'new').write_text('keep')
     else:
@@ -339,9 +336,13 @@ def test_terminal_and_operation_failure_never_fall_back_and_release_session_lock
 
 
 def test_hg_occupied_then_dirty_then_retired_with_bookmark(mercurial, repo):
+    (repo / '.hgignore').write_text('syntax: glob\n*.local\n')
+    hg(repo, 'add', '.hgignore')
+    hg(repo, 'commit', '-m', 'ignore')
     hg(repo, 'bookmark', 'original')
     c = share(mercurial, branch='topic')
     target, d = c.cwd, c.dir
+    (target / 'notes.local').write_text('ignored')
     data = review(mercurial, d)
     assert data['bookmark'] == 'topic' and data['path'] == str(target)
     occupant = share(mercurial, path=str(target))
@@ -356,6 +357,7 @@ def test_hg_occupied_then_dirty_then_retired_with_bookmark(mercurial, repo):
     assert delete(mercurial, d, review(mercurial, d)['confirmation'])[0] == 200
     assert not d.exists() and not target.exists()
     retired, = (auth.home() / 'retired-hg').iterdir()
+    assert (retired / 'notes.local').read_text() == 'ignored'
     assert hgflow.current(retired)['bookmark'] == 'topic' and hgflow.current(repo)['bookmark'] == 'original'
     assert str(target) not in workbench.read_json(hgshares.registry(repo))
 
@@ -427,20 +429,27 @@ def test_subfolder_in_managed_checkout_without_metadata(client, linked):
     assert review(client, sub)['reason'] == tree_delete.UNKNOWN
 
 
-def test_git_ignored_file_written_during_workbench_checks_is_preserved(client, linked, monkeypatch):
+@pytest.mark.parametrize('ignored', [True, False])
+def test_git_rechecks_new_files_against_ignore_rules_before_removal(client, linked, monkeypatch, ignored):
     d, target = linked
-    (client.hub.cwd / '.git/info/exclude').write_text('scratch\n')
+    (client.hub.cwd / '.git/info/exclude').write_text('*.pyc\n')
+    (target / 'first.pyc').write_text('cache')
+    late = target / ('second.pyc' if ignored else 'scratch')
     consent = review(client, d)['confirmation']
     bench = client.hub.workbench
     idle = bench.idle_folder
 
     def late_write(*args, **kwargs):
         idle(*args, **kwargs)
-        (target / 'scratch').write_text('keep')
+        late.write_text('keep')
 
     monkeypatch.setattr(bench, 'idle_folder', late_write)
-    assert refused(client, d, consent, target) == git_worktrees.DIRTY
-    assert (target / 'scratch').read_text() == 'keep'
+    if ignored:
+        assert delete(client, d, consent) == (200, {'ok': True})
+        assert not target.exists() and not d.exists()
+    else:
+        assert refused(client, d, consent, target) == git_worktrees.DIRTY
+        assert late.read_text() == 'keep'
 
 
 def test_failed_git_registration_keeps_creation_but_disables_cleanup(client):

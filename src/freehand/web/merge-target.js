@@ -1,3 +1,12 @@
+function mainlineIcon(merged, incoming) {
+  const mark = el('span', 'mainline-icon');
+  const forward = icon('toMain'), reverse = icon('fromMain');
+  if (merged != null) forward.dataset.included = merged;
+  if (incoming != null) reverse.dataset.included = !incoming;
+  mark.append(forward, reverse);
+  return mark;
+}
+
 // Selecting a target never checks it out in the conversation's working folder.
 window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKey, reconcileMenu,
   get, post, refresh }) => {
@@ -26,17 +35,16 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     key = placeKey();
     anchor.hidden = !s?.branch;
     if (anchor.hidden) return;
-    chip(anchor, 'toMain', s.target || none(), inclusionTitle(s), s.destination?.bookmark);
-    const arrows = anchor.querySelector('.checkout-icon');
-    arrows.append(icon('fromMain'));
-    if (s.target && s.merged != null) arrows.firstChild.dataset.included = s.merged;
-    if (s.target && s.incoming != null) arrows.lastChild.dataset.included = !s.incoming;
+    const arrows = s.target ? mainlineIcon(s.merged, s.incoming) : mainlineIcon();
+    chip(anchor, arrows, s.target || none(), inclusionTitle(s), s.destination?.bookmark);
     anchor.dataset.status = s.target && s.merged != null ? (s.merged ? 'merged' : 'pending') : '';
   }
   // Only confirmed results can replace the last known badge, never loading or error placeholders.
   function received(s) {
     draw(s);
-    if (view.session && s && !s.error) view.treeUI.mergeChanged(view.session, Boolean(s.target && s.merged));
+    if (view.session && s && !s.error) {
+      view.treeUI.mergeChanged(view.session, !!s.target && s.merged === false, s.incoming);
+    }
   }
   function render(s) {
     if (!view.session || !s?.repo || !s.branch) {

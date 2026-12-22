@@ -17,7 +17,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
   }
   function chip(b, glyph, label, title, bookmark) {
     const mark = el("span", "checkout-icon");
-    mark.append(icon(glyph));
+    mark.append(typeof glyph === "string" ? icon(glyph) : glyph);
     b.replaceChildren(mark, el("span", "checkout-label raw", label));
     if (bookmark) {
       const active = refLabel(bookmark, true);
@@ -47,7 +47,9 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     } catch { return; } // An unavailable repository is not evidence of a different branch.
     if (id !== checkId || key !== placeKey() || (view.session && data.cwd !== cwd)) return;
     if (typeof data.branch !== "string") return;
-    if (shown.branch !== (data.assigned_branch ?? shown.branch)) return refresh({ pr: false });
+    if (shown.branch !== (data.assigned_branch ?? shown.branch)) {
+      return refresh({ pr: false, overview: () => key === placeKey() });
+    }
     showMismatch(data.branch);
   }
   function warningIcon() {
@@ -287,17 +289,41 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
   treeChip.addEventListener("click", guard(async () => {
     const key = placeKey(), s = await forMenu(treeChip, "trees");
     if (!s?.repo) return;
-    if (s.error) return toast(s.error);
-    const entries = [];
-    for (const w of s.worktrees || []) {
-      if (w.path === s.root || w.error || (w.unregistered && !w.selectable && !w.needsTrust)) continue;
-      const label = el("span", "menu-label");
-      label.append(treePath(w.path));
-      const match = [w.path, short(w.path), w.branch, w.bookmark].join(" ");
-      entries.push({ label, title: w.path, match, cls: "other-tree",
-        run: guard(() => key === placeKey() && switchWorktree(w, s.cwd)) });
-    }
-    picker(treeChip, treePath(s.root), entries);
+    const snapshots = window.freehandWorktrees;
+    const heading = document.createDocumentFragment(), current = treePath(s.root), reload = snapshots.control(s);
+    let badge = snapshots.count(s, s.root);
+    heading.append(current, badge, reload);
+    const entries = data => {
+      const rows = window.freehandCheckoutActivity.sorted(data.worktrees, data);
+      return rows.flatMap(({ tree: w }) => {
+        if (w.path === data.root || data.hidden?.includes(w.path) || w.bare || w.prunable || w.error || !w.identity
+            || (w.unregistered && !w.selectable && !w.needsTrust)) return [];
+        const label = el("span", "menu-label");
+        label.append(treePath(w.path), snapshots.count(data, w.path));
+        const match = [w.path, short(w.path), w.branch, w.bookmark].join(" ");
+        return [{ label, title: w.path, match, cls: "other-tree",
+          run: guard(() => key === placeKey() && switchWorktree(w, data.cwd)) }];
+      });
+    };
+    const update = picker(treeChip, heading, entries(s));
+    const menu = reload.closest(".worktrees-menu");
+    menu.classList.toggle("no-snapshot", !s.worktrees.length);
+    const updateEmpty = () => {
+      const empty = menu.querySelector(".empty");
+      if (empty && menu.classList.contains("no-snapshot")) empty.textContent = snapshots.empty();
+    };
+    menu.querySelector("input").addEventListener("input", updateEmpty);
+    updateEmpty();
+    snapshots.watch(menu, s, data => {
+      if (key !== placeKey()) return;
+      menu.classList.toggle("no-snapshot", !data.worktrees.length);
+      const next = snapshots.count(data, data.root);
+      badge.replaceWith(next);
+      badge = next;
+      reload.title = snapshots.title(data);
+      update(entries(data));
+      updateEmpty();
+    });
   }));
   new MutationObserver(() => drawBranch()).observe(document.documentElement, { attributeFilter: ["lang"] });
   const mergeTarget = window.freehandMergeTarget({ tr, button, bar: checkoutBar, chip, picker, refLabel,

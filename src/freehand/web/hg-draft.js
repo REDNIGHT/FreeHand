@@ -1,5 +1,5 @@
 // A named branch and an optional active bookmark describe one Hg checkout, not two competing locations.
-window.freehandHgDraft = ({ tr, button, select, suggestBranch, current, get, draw, trustShare }) => {
+window.freehandHgDraft = ({ tr, button, select, suggestBranch, current, get, draw, trustShare, ask }) => {
   const key = (kind, name, path = '') => JSON.stringify([kind, name, path]);
   const title = mark => mark ? tr('New bookmark', '新建书签') : tr('New named branch', '新建命名分支');
   // The rows belong to one draft page. Reuse both successful reads and requests still in flight.
@@ -7,8 +7,9 @@ window.freehandHgDraft = ({ tr, button, select, suggestBranch, current, get, dra
     if (tree.refs) return Promise.resolve();
     if (tree.reading) return tree.reading;
     tree.failed = '';
-    tree.reading = get('checkout-picker', { picker: 'hg-refs', root: p.data.root,
-      path: tree.path, identity: tree.identity, ...(p.branches ? { shared: '1' } : {}) }).then(result => {
+    const query = { picker: 'hg-refs', root: p.data.root, path: tree.path, identity: tree.identity,
+      ...(p.branches ? { shared: '1' } : {}) };
+    tree.reading = get('checkout-picker', query, p.controller.signal).then(result => {
       if (!current(p)) return;
       // Share named refs within this draft only. Current branch and private bookmarks always belong to tree.
       p.branches ??= result.refs.branches;
@@ -39,7 +40,7 @@ window.freehandHgDraft = ({ tr, button, select, suggestBranch, current, get, dra
       const retry = button('draft-add', '', tree.needsTrust ? tr('Trust…', '信任…') : tr('Retry', '重试'));
       retry.onclick = guard(async () => {
         if (tree.needsTrust) {
-          if (!await trustShare(tree) || !current(p) || tree !== p.tree) return;
+          if (!await ask(p, trustShare, tree) || !current(p) || tree !== p.tree) return;
           tree.needsTrust = false;
           tree.selectable = true;
         }
@@ -168,8 +169,8 @@ window.freehandHgDraft = ({ tr, button, select, suggestBranch, current, get, dra
         select: async () => {
           if (selected) return mark && deselect(p);
           if (active) return select(p, tree);
-          if (await confirmDialog(tr('Switch on first send?', '首发时切换？'), `${tree.path} → ${name}`,
-              tr('Choose', '选择'))) {
+          if (await ask(p, confirmDialog, tr('Switch on first send?', '首发时切换？'),
+              `${tree.path} → ${name}`, tr('Choose', '选择'))) {
             select(p, tree, { action: 'update', branch: name, head: row.node, isBookmark: mark,
               workingBranch: row.branch });
           }
@@ -252,7 +253,8 @@ window.freehandHgDraft = ({ tr, button, select, suggestBranch, current, get, dra
         const newBookmark = mark ? value : other;
         if (share) {
           const branch = mark && plan.mode === 'branch' ? plan.branch : newBranch;
-          select(p, tree, { action: 'share', workingBranch, start, mode: branch ? 'branch' : 'bookmark',
+          select(p, tree, { ...plan, workingBranch, start, mode: branch ? 'branch' : 'bookmark',
+            parentSource: base.value === 'share' ? plan.parentSource : undefined,
             branch: branch || newBookmark, alsoBookmark: branch ? newBookmark : '',
             base: start?.node || (base.value === 'share' ? plan.base : tree.node) });
         } else select(p, tree, { action: 'create', newBranch, newBookmark, start, workingBranch });

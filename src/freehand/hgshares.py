@@ -216,7 +216,7 @@ def _scan_neighbours(root: Path, main: Path, listed: set[Path], found: set[Path]
 
 
 def locations(root: Path, details: dict | None = None, *, include_saved: bool = False,
-              scan: bool = False, panel: bool = False) -> dict:
+              scan: bool = False, panel: bool = False, paths_only: bool = False) -> dict:
     main = main_root(root)
     records = read_json(registry(main))
     if scan and root == main and any(r.get('hidden') for r in records.values()) and session.trust(main) is True:
@@ -249,18 +249,15 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
         path, record = entry
         target = Path(path)
         row = {'path': path, 'main': target == main, 'managed': bool(record.get('managed'))}
-        if panel or details or scan:
+        if not paths_only and (panel or details or scan):
             try:
                 if details and target == root:
                     row.update({k: details[k] for k in ('branch', 'bookmark', 'rev', 'node', 'merging', 'new_branch')})
                     row['committed'] = details.get('committed')
-                    row['changes'] = len(details['files'])
                 else:
                     if target not in (root, main):
                         verified(main, target, records)
                     row.update(hgflow.current(target))
-                    # The page needs the count, not file names, mtimes or per-file objects.
-                    row['changes'] = len(hg(target, 'status', '-T', '.'))
             except (HgError, WorkbenchError, OSError) as exc:
                 row['error'] = str(exc)
         return row
@@ -283,7 +280,7 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
                          'selectable': session.trust(root) is True and session.trust(main) is True})
         rows.extend(w for w in found if not registered or w['path'] not in records)
         # Discovery alone does not authorize running Mercurial in a neighbouring checkout.
-        if panel or details or scan:
+        if not paths_only and (panel or details or scan):
             for row in rows:
                 if row.get('unregistered') and row.get('selectable'):
                     try:
@@ -294,7 +291,8 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
     return result
 
 
-def create(root: Path, main: Path, records: dict, data: dict, *, prefer_name: bool = False) -> Path:
+def create(root: Path, main: Path, records: dict, data: dict, *, prefer_name: bool = False,
+           directory: str | None = None) -> Path:
     if root != main:
         _selectable(main, root, records)
     mode = data.get('mode', 'bookmark')
@@ -318,9 +316,11 @@ def create(root: Path, main: Path, records: dict, data: dict, *, prefer_name: bo
     # Publish only a complete checkout. Never clean up an existing or already published working folder.
     with tempfile.TemporaryDirectory(dir=parent) as staging:
         checkout = Path(staging) / 'checkout'
-        leaf = name.replace('/', '-')
+        leaf = directory or name.replace('/', '-')
         target = parent / leaf
-        if not prefer_name or os.path.lexists(target) or str(target) in records:
+        if directory:
+            require(not os.path.lexists(target) and str(target) not in records, 'Share directory exists. 目录已存在。', 409)
+        elif not prefer_name or os.path.lexists(target) or str(target) in records:
             target = parent / (leaf[:48] + '-' + uuid.uuid4().hex[:10])
         # Do not use -B: a Share's bookmarks must never move those of another working copy.
         hg(root, '--config', 'extensions.share=', 'share', '-U', '--', str(main), str(checkout))
@@ -349,7 +349,7 @@ def _selectable(main: Path, target: Path, records: dict) -> dict:
 
 
 def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bool = False,
-         prepare=None) -> Path:
+         prepare=None, directory: str | None = None) -> Path:
     root = hg_root(cwd)
     require(root and data.get('vcs') == 'hg', 'Select a Mercurial project.')
     with writing(root) as (main, records):
@@ -360,7 +360,7 @@ def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bo
             external = target != main and not _selectable(main, target, records)['managed']
             here = prepare(target) if prepare else hgflow.current(target)
         else:
-            target = create(root, main, records, data, prefer_name=prefer_name)
+            target = create(root, main, records, data, prefer_name=prefer_name, directory=directory)
             external = False
             here = hgflow.current(target)
         info = {'project': main, 'branch': here['bookmark'] or here['branch'], 'base': here['node'], 'vcs': 'hg'}
@@ -385,6 +385,10 @@ def switch(move, cwd: Path, root: Path, data: dict) -> dict:
                 require(level is not None and level == session.trust(main),
                         'Use a new conversation for working folders with different trust decisions.', 403)
         here = hgflow.current(target)
+        if data.get('snapshot_node'):
+            require((here['node'], here['branch'], here['bookmark']) ==
+                    (data['snapshot_node'], data.get('branch'), data.get('snapshot_bookmark')),
+                    'Share changed. Refresh and try again. 工作树已变化，请刷新后重试。', 409)
         return move(cwd, target, here['bookmark'] or here['branch'])
 
 
@@ -423,7 +427,6 @@ def check_removal(bench: Workbench, main: Path, target: Path, records: dict, *, 
     idle(bench, target, removing=True, exclude=exclude)
     here = hgflow.clean(target)
     require(not hg(target, 'shelve', '--list', '--quiet'), 'Restore or move the shelves first.', 409)
-    require(not hg(target, 'status', '-ni0'), 'The Share contains ignored files.', 409)
     for directory, dirs, _ in os.walk(target):
         if Path(directory) == target:
             dirs.remove('.hg')
