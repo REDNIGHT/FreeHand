@@ -8,18 +8,30 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
   let seq = 0, key = '', state, pending;
   const name = () => tr('Main branch', '主分支');
   const none = () => tr('No mainline', '无主线');
-  const status = s => s.merged ? tr('Merged', '已合并') : tr('Not merged', '未合并');
+  function inclusionTitle(s) {
+    if (!s.target) return none();
+    const lines = [`${name()}: ${s.target}`];
+    if (s.merged != null) lines.push(s.merged
+      ? tr('→ Main includes the current branch', '→ 主线已包含当前分支')
+      : tr('→ Main does not yet include the current branch', '→ 主线尚未包含当前分支'));
+    if (s.incoming != null) lines.push(s.incoming
+      ? tr('← The current branch does not yet include main', '← 当前分支尚未包含主线')
+      : tr('← The current branch includes main', '← 当前分支已包含主线'));
+    if (s.destination) lines.push(s.destination.path);
+    return lines.join('\n');
+  }
   const labelOf = ref => [ref.branch, ref.bookmark].filter(Boolean).join(' · ');
   function draw(s) {
     state = s;
     key = placeKey();
     anchor.hidden = !s?.branch;
     if (anchor.hidden) return;
-    const title = s.target ? `${name()}: ${s.target} · ${status(s)}` : none();
-    const dest = s.destination;
-    chip(anchor, 'gitmerge', s.target || none(), dest ? `${title}\n${dest.path}` : title, dest?.bookmark);
-    anchor.dataset.status = s.target ? (s.merged ? 'merged' : 'pending') : '';
-    if (s.merged) anchor.querySelector('.checkout-icon').append(icon('check'));
+    chip(anchor, 'toMain', s.target || none(), inclusionTitle(s), s.destination?.bookmark);
+    const arrows = anchor.querySelector('.checkout-icon');
+    arrows.append(icon('fromMain'));
+    if (s.target && s.merged != null) arrows.firstChild.dataset.included = s.merged;
+    if (s.target && s.incoming != null) arrows.lastChild.dataset.included = !s.incoming;
+    anchor.dataset.status = s.target && s.merged != null ? (s.merged ? 'merged' : 'pending') : '';
   }
   // Only confirmed results can replace the last known badge, never loading or error placeholders.
   function received(s) {
