@@ -1,5 +1,5 @@
 """The three visible worktree lists share the same manually refreshed project snapshot."""
-from browser_ui import click, key
+from browser_ui import click, key, refresh_worktrees, save_worktrees
 from freehand import session
 from test_gitflow import client as git_client, linked
 from test_web_e2e import chrome_page as browser
@@ -132,4 +132,56 @@ def test_refresh_survives_menu_close_and_cannot_repaint_another_project(client, 
     assert len(worktree_snapshot.read(root)['worktrees']) == 2
     assert not worktree_snapshot.read(other)['worktrees']
     assert page.eval("document.querySelectorAll('.draft-trees .draft-option').length") == 1
+    assert not page.exceptions
+
+
+def test_worktree_toolbar_search_and_tab_switch(client, chrome_page, tmp_path):
+    root, other, sid = linked(client)
+    peer = session.create(other, interactive=True)
+    session.set_title(peer, '登录检查')
+    for i in range(8):
+        git(root, 'worktree', 'add', '-b', f'topic-{i}', str(tmp_path / f'task-{i}'))
+    save_worktrees(client)
+    page = chrome_page
+    start(page, client, sid)
+    page.eval("freehandWorkbench.open('git', {worktrees:true})")
+    page.wait_for("!!document.querySelector('.worktree-tools input')")
+    assert page.eval("document.querySelectorAll('#drawer .refresh').length === 1 && "
+                     "!document.querySelector('#drawer-tools .refresh')")
+    assert page.eval("[...document.querySelectorAll('.worktree-tools button')].map(b => b.textContent)") == ['New', '']
+    page.eval("""window.filterBox = document.querySelector('.worktree-tools input');
+        window.results = () => [...document.querySelectorAll('.git-worktree:not([hidden]) .what b')]
+          .map(node => node.textContent);
+        window.filterTrees = text => { filterBox.value = text; filterBox.dispatchEvent(new Event('input'));
+          return results(); };
+        window.treeRequests = 0;
+        const original = window.fetch;
+        window.fetch = (...args) => {
+          if (String(args[0]).includes('worktree-snapshot')) treeRequests++;
+          return original(...args);
+        };""")
+    before = page.eval('results()')
+    assert len(before) == 10
+    for query in (' LINKED 中文 ', 'feature/natIVE', '登录'):
+        assert page.eval(f'filterTrees({query!r})') == ['feature/native']
+    assert page.eval("filterTrees('no-matches')") == []
+    assert page.eval("document.querySelector('.worktree-no-match').checkVisibility()")
+    assert page.eval("filterTrees('')") == before
+    assert page.eval("filterTrees('登录')") == ['feature/native']
+    assert page.eval('treeRequests') == 0
+    session.set_title(peer, 'Updated')
+    refresh_worktrees(page)
+    assert page.eval("filterBox.isConnected && filterBox.value === '登录' && !results().length")
+    assert page.eval('treeRequests') == 1
+    assert page.eval("filterTrees('')") == before
+    page.eval("document.querySelector('.workbench').style.width = '280px'")
+    assert page.eval("""(() => {
+        const bar = document.querySelector('.worktree-tools'), list = document.querySelector('.git-content');
+        const top = bar.getBoundingClientRect().top;
+        list.scrollTop = list.scrollHeight;
+        return list.scrollTop > 0 && top === bar.getBoundingClientRect().top && bar.scrollWidth <= bar.clientWidth
+          && !bar.querySelector('.worktree-new span').checkVisibility() && bar.querySelector('.worktree-new').title;
+    })()""")
+    click(page, '.wb-tabs [data-name=Branches]')
+    page.wait_for("!!document.querySelector('#drawer-tools .refresh') && !document.querySelector('.worktree-tools')")
     assert not page.exceptions

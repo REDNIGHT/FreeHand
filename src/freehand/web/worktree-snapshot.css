@@ -7,3 +7,20 @@
 .worktrees-menu .checkout-current .tree-path { flex: 1; overflow-x: auto; }
 .draft-trees .draft-header { gap: 3px; }
 #checkout-draft .draft-trees .draft-list p { margin: 4px; font-size: 12px; }
+
+.workbench:has(> .worktree-tools) { height: 100%; padding-bottom: 0; }
+.workbench:has(> .worktree-tools) > :not(.git-content), .worktree-tools + .git-content > * { flex: none; }
+.worktree-tools + .git-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.worktree-tools { display: flex; align-items: center; gap: 6px; container-type: inline-size; }
+.worktree-tools label { position: relative; flex: 1; min-width: 0; }
+.worktree-tools label .i { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); color: var(--muted); }
+.worktree-tools .wb-filter { padding-inline-start: 29px; }
+.worktree-tools .icon:not(.refresh) { width: auto; gap: 4px; padding-inline: 6px; font-size: 13px;
+  white-space: nowrap; }
+@container (max-width: 350px) {
+  .worktree-tools .icon span { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .worktree-tools .refresh:disabled .i { animation: worktree-spin 1s linear infinite; }
+}
+@keyframes worktree-spin { to { transform: rotate(360deg); } }

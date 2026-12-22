@@ -517,9 +517,46 @@
     patch.scrollTop = scrollTop; patch.scrollLeft = scrollLeft;
   }
 
+  function worktreeToolbar(content, panel, refresh) {
+    const hg = panel.saved.vcs === "hg";
+    const bar = el("div", "worktree-tools");
+    const search = textBox("", "search", tr("Search worktrees", "搜索工作树"));
+    search.className = "wb-filter";
+    search.setAttribute("aria-label", search.placeholder);
+    const field = el("label");
+    field.append(icon("search"), search);
+    bar.append(field);
+    if (hg) {
+      const find = iconButton("inbox", tr("Collect worktrees", "自动收集工作树"),
+        () => window.freehandWorktrees.refresh(panel.saved, true), "hg-discover");
+      find.append(el("span", "", tr("Collect", "收集")));
+      bar.append(find);
+    }
+    const add = iconButton("plus", hg ? tr("New Hg Share…", "新建 Hg Share…") : tr("New worktree", "新建工作树"),
+      panel.createWorktree, "worktree-new");
+    add.append(el("span", "", tr("New", "新建")));
+    bar.append(add, refresh);
+    content.before(bar);
+    const empty = text(tr("No worktrees match", "没有匹配的工作树"), "worktree-no-match");
+    function filter() {
+      const q = search.value.trim().toLowerCase();
+      const rows = content.querySelectorAll(".git-worktree, .hg-worktree");
+      let matches = 0;
+      for (const card of rows) {
+        card.hidden = !!q && ![...card.querySelectorAll(".what b, .what > span, .checkout-users a")]
+          .some(node => node.textContent.toLowerCase().includes(q));
+        if (!card.hidden) matches++;
+      }
+      if (q && rows.length && !matches) content.append(empty); else empty.remove();
+    }
+    search.oninput = filter;
+    return { bar, filter, add };
+  }
+
   // The drawer owns the selected tab. A read updates this instance, never opens another drawer.
   function checkoutPanel(body, sid, tab) {
-    let draw, previous, signature, root, pressed, deferred;
+    let draw, previous, signature, root, pressed, deferred, tools;
+    const refresh = $("drawer-tools").querySelector(".refresh");
     // A refresh between pointerdown and click would replace the next row and swallow the click.
     body.addEventListener("pointerdown", event => {
       if (!event.isPrimary || event.button || !event.target.closest(".git-worktree, .hg-worktree")) return;
@@ -544,12 +581,6 @@
       tab,
       select(name) {
         panel.tab = name;
-        if (name !== "Worktrees") {
-          delete body.dataset.treeProject;
-          body.onSnapshot = panel.saved = null;
-          const refresh = $("drawer").querySelector(".refresh");
-          if (refresh) refresh.title = tr("Refresh", "刷新");
-        }
         return freehandPanels.refresh();
       },
       failed(message) {
@@ -562,8 +593,7 @@
         panel.saved = data;
         body.dataset.snapshotStage = data.stage || "saved";
         snapshots.watch(body, data, next => panel.snapshot(next));
-        const refresh = $("drawer").querySelector(".refresh");
-        if (refresh) refresh.title = snapshots.title(data);
+        refresh.title = snapshots.title(data);
         const here = data.worktrees.find(w => w.path === data.root);
         const page = { ...data, branch: here?.branch, bookmark: here?.bookmark, node: here?.node,
           rev: here?.rev, merging: here?.merging, new_branch: here?.new_branch };
@@ -588,10 +618,25 @@
           Worktrees: [data.trees || data.worktrees, data.occupancy, data.can_create, data.scan, data.hidden],
         };
         const next = JSON.stringify(fields[tab]);
-        const scroll = $("drawer-body").scrollTop;
+        const content = body.querySelector(".git-content");
+        const scroller = tab === "Worktrees" ? content : $("drawer-body");
+        const scroll = scroller.scrollTop;
         draw(data, tab, same, !same || next !== signature);
+        if (tab === "Worktrees") {
+          // Keep the search field outside the rows replaced by each stage of a manual refresh.
+          if (!same) tools = worktreeToolbar(content, panel, refresh);
+          tools.add.disabled = data.vcs === "hg" && !(data.can_create && data.node);
+          tools.filter();
+        } else if (tools) {
+          delete body.dataset.treeProject;
+          body.onSnapshot = panel.saved = null;
+          tools.bar.remove();
+          tools = null;
+          refresh.title = tr("Refresh", "刷新");
+          $("drawer-tools").append(refresh);
+        }
         if (same && next === signature) activity.refresh(body);
-        if (same) $("drawer-body").scrollTop = scroll;
+        if (same) scroller.scrollTop = scroll;
         previous = tab; signature = next;
       },
     };
@@ -828,18 +873,9 @@
         }
       }));
     });
+    panel.createWorktree = () => window.freehandPanels.shareOptions(data, options => op("worktree-add", options));
     tab("Worktrees", tr("Worktrees", "工作树"), () => {
-      const find = button(tr("Collect worktrees", "自动收集工作树"), async () => {
-        const label = find.textContent;
-        find.textContent = tr("Collecting…", "收集中…");
-        try {
-          await window.freehandWorktrees.refresh(panel.saved, true);
-        } finally { find.textContent = label; }
-      }, "hg-discover");
-      const actions = row(find);
       if (!data.worktrees.length) content.append(text(window.freehandWorktrees.empty(), "snapshot-empty"));
-      if (data.can_create && data.node) actions.append(button(tr("New Hg Share…", "新建 Hg Share…"),
-        () => window.freehandPanels.shareOptions(data, (options) => op("worktree-add", options))));
       if (data.scan) {
         const { parents, other, skipped, limited } = data.scan;
         const count = data.worktrees.filter(w => !w.error && w.path !== data.root).length;
@@ -922,7 +958,6 @@
         content.append(text(tr("Switch directly without registering. Confirm trust on first use.",
           "无需登记，直接切换即可。首次使用时需确认信任。")));
       }
-      content.append(actions);
     });
     return (next, name, same, changed) => {
       data = next;
@@ -1120,6 +1155,11 @@
       const heading = row(summary, more);
       heading.classList.add("git-heading");
       body.replaceChildren(heading, tabs, content);
+      panel.createWorktree = async () => {
+        const branch = await askText(tr("New worktree", "新建工作树"),
+          tr("New branch name. The folder is managed under Freehand/worktrees.", "新分支名称。目录由 Freehand 管理。"));
+        if (branch) await op("worktree-add", { branch });
+      };
       let updateFiles;
       const views = {
         Changes() {
@@ -1258,8 +1298,7 @@
           }));
         },
         Worktrees() {
-          content.replaceChildren(text("Parallel conversations sharing a folder can overlap. A worktree isolates "
-            + "files and the Git index while sharing repository history."));
+          content.replaceChildren();
           // The primary checkout comes first even when this conversation is in a linked worktree.
           const main = data.main;
           if (!data.trees.length) content.append(text(window.freehandWorktrees.empty(), "snapshot-empty"));
@@ -1311,11 +1350,6 @@
             keep(key, saved);
             toast(tr("Refresh to update the list", "请刷新工作树列表"));
           }, "git-show-hidden"));
-          content.append(button("New isolated worktree…", async () => {
-            const branch = await askText("New worktree",
-              "New branch name. The folder is managed under Freehand/worktrees.");
-            if (branch) await op("worktree-add", { branch });
-          }));
         },
       };
       for (const name of Object.keys(views)) {
