@@ -28,10 +28,12 @@ def hg_refs(cwd: Path, data: dict) -> dict:
         locations = hgshares.locations(root, include_saved=True)
         row = next((w for w in locations['worktrees'] if w['path'] == str(path)), None)
         require(row and (not row.get('unregistered') or row.get('selectable')), STALE, 409)
-        main = hgshares.main_root(root)
+        main = Path(locations['main']) if locations.get('main') else hgshares.main_root(root)
         if path != main:
             hgshares._selectable(main, path, workbench.read_json(hgshares.registry(main)))
     require(path.resolve() == path and data.get('identity') and _identity(path, 'hg') == data['identity'], STALE, 409)
+    if data.get('shared') == '1':
+        return hgflow.branch_view(path, include_branches=False)
     return hgflow.branch_view(path)
 
 

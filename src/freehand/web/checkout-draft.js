@@ -8,7 +8,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
   const current = p => page === p && !view.session && p.load === sessionLoad && p.cwd === view.cwd;
   const init = window.freehandProjectInit({ tr, button, current, reload() {
     sync(true);
-    window.freehandPanels.refresh({ pr: false });
+    window.freehandPanels.refresh({ pr: false, initial: true });
   } });
   const creating = action => ['isolate', 'new', 'share'].includes(action);
   const targetKey = p => `freehand.${p.hg ? 'hgTarget' : 'mergeTarget'}:${p.cwd}`;
@@ -39,8 +39,19 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     list.setAttribute('aria-label', name);
     bar.listKeys(box, search, list);
     box.append(header, search, list);
-    search.oninput = () => draw(p);
+    search.oninput = () => trees ? drawTrees(p) : drawBranches(p);
     return { box, header, search, list };
+  }
+
+  function labelRow(b, row) {
+    const tags = typeof row.tags === 'function' ? row.tags() : row.tags;
+    b.setAttribute('aria-label', [row.title, tags].filter(Boolean).join(' · '));
+    const tag = b.querySelector('small');
+    if (!tags) return tag?.remove();
+    const text = tag || el('small');
+    text.textContent = tags;
+    text.classList.toggle('running', !!row.busy);
+    if (!tag) b.querySelector('bdi').after(text);
   }
 
   function fill(col, rows) {
@@ -48,17 +59,18 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     col.list.style.setProperty('--rows', Math.max(1, Math.min(7, rows.length)));
     const active = col.list.contains(document.activeElement) && document.activeElement.dataset.key;
     const items = [];
+    col.labels = new Map();
     for (const row of rows) {
       if (!row.match.toLowerCase().includes(q)) continue;
       const b = button('draft-option', row.title);
       b.dataset.key = row.key;
       b.tabIndex = -1;
       b.setAttribute('aria-pressed', String(row.selected));
-      b.setAttribute('aria-label', [row.title, row.tags].filter(Boolean).join(' · '));
       b.disabled = !!row.disabled;
       if (row.glyph) b.append(icon(row.glyph));
       b.append(el('bdi', 'raw', row.name));
-      if (row.tags) b.append(el('small', row.busy ? 'running' : '', row.tags));
+      labelRow(b, row);
+      if (row.targetKey) col.labels.set(row.targetKey, () => labelRow(b, row));
       if (row.selected) b.append(icon('check'));
       b.onclick = guard(row.select);
       items.push(b);
@@ -110,15 +122,16 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     else await gitBranch(p, name, true);
   }
 
-  function gitRows(p, branch, target) {
+  function gitRows(p, branch) {
     const bound = new Map(p.data.worktrees.map(w => [w.branch, w]));
     // Unborn branches and proposed names have no local ref yet.
     const names = branch && !p.names.includes(branch) ? [branch, ...p.names] : p.names;
     return names.map(name => {
       const tree = bound.get(name);
-      const tags = [name === p.tree.branch && tr('Current', '当前'), name === target && mainLabel(),
+      const tags = () => [name === p.tree.branch && tr('Current', '当前'),
+        name !== branch && name === p.target && mainLabel(),
         tree && tr('Bound', '已绑定')].filter(Boolean).join(' · ');
-      return { name, key: name, title: name, match: name, tags, selected: name === branch,
+      return { name, key: name, targetKey: name, title: name, match: name, tags, selected: name === branch,
         disabled: tree && !tree.identity,
         select: () => tree ? select(p, tree) : gitBranch(p, name, !p.names.includes(name)) };
     });
@@ -131,11 +144,17 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     const bookmark = name => p.hgTargets?.get(name)?.ref.kind === 'bookmark' || (name === p.saved && p.savedLabel);
     const change = name => {
       if (!current(p)) return;
+      const previous = p.target;
       p.target = name;
-      draw(p);
+      p.right.labels?.get(previous)?.();
+      p.right.labels?.get(name)?.();
+      draw(p, 'target');
       p.bottom.querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
     };
-    const common = [...new Set([target, p.main, ...p.names])].filter(n => n && n !== branch).slice(0, 3);
+    const common = [...new Set([target, p.main, ...p.names.slice(0, 4)])].filter(n => n && n !== branch).slice(0, 3);
+    const signature = JSON.stringify([branch, target, common]);
+    if (p.bottom.signature === signature) return;
+    p.bottom.signature = signature;
     const buttons = [...common, ''].map(name => {
       const b = button('draft-target', display(name), el('bdi', 'raw', display(name)));
       if (p.hg && name) b.prepend(icon(bookmark(name) ? 'bookmark' : 'gitbranch'));
@@ -176,10 +195,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
       // A late count must not replace the target between pointerdown and click.
       const byPath = new Map(rows.map(row => [row.key, row]));
       for (const b of list.querySelectorAll('button')) {
-        const row = byPath.get(b.dataset.key), tag = b.querySelector('small');
-        tag.textContent = row.tags;
-        tag.classList.toggle('running', row.busy);
-        b.setAttribute('aria-label', `${row.title} · ${row.tags}`);
+        labelRow(b, byPath.get(b.dataset.key));
       }
     } else fill(p.left, rows);
   }
@@ -204,24 +220,31 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     drawTrees(p, true);
   }
 
-  function draw(p) {
+  function drawBranches(p) {
+    if (p.hg && !p.tree.refs) return mercurial.placeholder(p);
+    const rows = p.hg ? mercurial.rows(p, mercurial.location(p)) : gitRows(p, p.plan.branch || p.tree.branch);
+    fill(p.right, rows);
+  }
+
+  function draw(p, change = 'selection') {
     const { tree, plan, data, hg } = p;
     const pending = creating(plan.action);
     const chosen = hg ? mercurial.location(p) : null;
     const branch = hg ? chosen.branch : plan.branch || tree.branch || '';
     const target = !hg && p.target === branch ? '' : p.target;
-    drawTrees(p);
-    const firstCommit = tr('Make a first commit before creating another checkout.', '请先完成首次提交，再新建工作位置。');
-    for (const col of [p.left, p.right]) {
-      const source = hg && col === p.left ? p.root : tree;
-      const unborn = hg ? source.rev < 0 : /^0+$/.test(source.node);
-      for (const b of col.header.querySelectorAll('button')) {
-        b.disabled = unborn || (hg && !source.refs);
-        b.title = unborn ? firstCommit : b.getAttribute('aria-label');
+    if (change === 'selection') drawTrees(p);
+    if (change !== 'target') {
+      const firstCommit = tr('Make a first commit before creating another checkout.', '请先完成首次提交，再新建工作位置。');
+      for (const col of [p.left, p.right]) {
+        const source = hg && col === p.left ? p.root : tree;
+        const unborn = hg ? source.rev < 0 : /^0+$/.test(source.node);
+        for (const b of col.header.querySelectorAll('button')) {
+          b.disabled = unborn || (hg && !source.refs);
+          b.title = unborn ? firstCommit : b.getAttribute('aria-label');
+        }
       }
+      drawBranches(p);
     }
-    if (hg && !tree.refs) mercurial.placeholder(p);
-    else fill(p.right, hg ? mercurial.rows(p, chosen) : gitRows(p, branch, target));
     targets(p, hg ? null : branch, target);
     const path = tree.path === data.root ? data.cwd : tree.path;
     const where = pending ? tr('To create: ', '待新建：') + (hg ? 'Hg Share' : tr('worktree', '工作树'))
@@ -347,4 +370,15 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
       expected: tree.branch, bookmark: tree.bookmark, node: tree.node, target } };
   };
   sync();
+  // Supply the automatic header read only. Explicit refreshes still consult the live repository.
+  return async () => {
+    const p = page;
+    if (!p) return;
+    await p.ready;
+    if (!current(p) || !p.hg) return;
+    await p.root.reading;
+    if (!current(p)) return;
+    const { branch, bookmark, node, rev, merging, new_branch, committed, failed } = p.root;
+    return { ...p.data, branch, bookmark, node, rev, merging, new_branch, committed, error: failed };
+  };
 };

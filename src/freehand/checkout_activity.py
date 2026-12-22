@@ -23,6 +23,8 @@ def occupancy(paths: list[str], *, ids_only: bool = False) -> dict:
     result = {raw: {'users': []} for raw in paths}
     if not session.sessions_dir().is_dir():
         return result
+    # Many conversations use exactly the same working folder. Match its ancestors once per request.
+    matches: dict[str, list[str]] = {}
     for d in session.sessions_dir().iterdir():
         if d.is_symlink() or not d.is_dir():
             continue
@@ -30,22 +32,26 @@ def occupancy(paths: list[str], *, ids_only: bool = False) -> dict:
         cwd = info.get('cwd')
         if not isinstance(cwd, str) or not Path(cwd).is_absolute():
             continue
-        path = Path(cwd).resolve()
-        # Include every enclosing tree. A case-folded match alone doesn't imply the same directory.
-        for parent in (path, *path.parents):
-            for raw, root in roots.get(_key(parent), ()):
-                if checkout_guard.within(path, root):
-                    user = {'id': d.name}
-                    if ids_only:
-                        # Only the new-conversation picker orders folders by recent use, without loading titles.
-                        meta = d / '.state' / 'meta.json'
-                        with contextlib.suppress(OSError):
-                            updated = (meta if meta.is_file() else d / 'session.json').stat().st_mtime
-                            result[raw]['conversation'] = max(updated, result[raw].get('conversation', 0))
-                    else:
-                        title = info.get('title') or session.first_user_text(d) or d.name
-                        user.update(title=title[:100], archived=bool(info.get('archived')))
-                    result[raw]['users'].append(user)
+        if cwd not in matches:
+            path = Path(cwd).resolve()
+            # Include every enclosing tree. A case-folded match alone doesn't imply the same directory.
+            matches[cwd] = [raw for parent in (path, *path.parents) for raw, root in roots.get(_key(parent), ())
+                            if checkout_guard.within(path, root)]
+        if not matches[cwd]:
+            continue
+        user = {'id': d.name}
+        updated = 0
+        if ids_only:
+            meta = d / '.state' / 'meta.json'
+            with contextlib.suppress(OSError):
+                updated = (meta if meta.is_file() else d / 'session.json').stat().st_mtime
+        else:
+            title = info.get('title') or session.first_user_text(d) or d.name
+            user.update(title=title[:100], archived=bool(info.get('archived')))
+        for raw in matches[cwd]:
+            result[raw]['users'].append(user)
+            if updated:
+                result[raw]['conversation'] = max(updated, result[raw].get('conversation', 0))
     return result
 
 
