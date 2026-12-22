@@ -291,7 +291,7 @@ def branch_name(raw: Any) -> str:
 
 
 def new_worktree(project: Path, branch: str, base: str = "", *, prefer_name: bool = False,
-                 existing: bool = False) -> Path:
+                 existing: bool = False, directory: str | None = None) -> Path:
     """A worktree of *project*'s repository on *branch* (from *base*, else from what is checked out), in
     ~/.freehand/worktrees/<repository>/: its own files and index, the same history."""
     root = git_root(project)
@@ -305,16 +305,18 @@ def new_worktree(project: Path, branch: str, base: str = "", *, prefer_name: boo
     if base:
         require(not base.startswith("-"), "Invalid base branch.")
         git(root, "rev-parse", "--verify", "--quiet", base + "^{commit}")
+    prefer_name = prefer_name or bool(directory)
     home = auth.home().resolve() if prefer_name else auth.home()
     parent = home / "worktrees" / (re.sub(r"[^A-Za-z0-9_.-]", "-", root.name) or "repository")
     if prefer_name:
         require(parent.resolve() == parent and not parent.is_relative_to(root), "Choose a separate Freehand home.")
     parent.mkdir(parents=True, exist_ok=True)
     if prefer_name:
-        target = parent / branch.replace("/", "-")
+        target = parent / (directory or branch.replace("/", "-"))
         try:
             target.mkdir()  # Git would otherwise reuse an existing empty directory.
         except FileExistsError:
+            require(not directory, "Directory already exists. 工作树目录已存在。", 409)
             target = Path(tempfile.mkdtemp(prefix=target.name + "-", dir=parent))
     else:
         leaf = re.sub(r"[^A-Za-z0-9_.-]", "-", branch)[:60]

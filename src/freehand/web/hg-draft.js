@@ -253,7 +253,8 @@ window.freehandHgDraft = ({ tr, button, select, suggestBranch, current, get, dra
         const newBookmark = mark ? value : other;
         if (share) {
           const branch = mark && plan.mode === 'branch' ? plan.branch : newBranch;
-          select(p, tree, { action: 'share', workingBranch, start, mode: branch ? 'branch' : 'bookmark',
+          select(p, tree, { ...plan, workingBranch, start, mode: branch ? 'branch' : 'bookmark',
+            parentSource: base.value === 'share' ? plan.parentSource : undefined,
             branch: branch || newBookmark, alsoBookmark: branch ? newBookmark : '',
             base: start?.node || (base.value === 'share' ? plan.base : tree.node) });
         } else select(p, tree, { action: 'create', newBranch, newBookmark, start, workingBranch });

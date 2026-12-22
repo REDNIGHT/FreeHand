@@ -98,3 +98,26 @@ def test_hg_update_only_on_send(mercurial, repo):
     (repo / 'extra').unlink()
     assert submit(mercurial, data)[0] == 200
     assert proposal(mercurial)['bookmark'] == 'review'
+
+
+def test_child_directory_and_stale_parent(client):
+    root = client.hub.cwd
+    git_repo(root)
+    parent = create(client)
+    code, info = get(client, 'checkout-picker', folder=root, picker='child-source', parent=parent)
+    assert code == 200, info
+    data = proposal(client, action='new', branch='new-task', directory='task-01', parentSource=info['source'])
+    assert submit(client, data)[0] == 400
+
+    def send(**params):
+        return client.request('/api/sessions', {'cwd': str(root), 'worktree': data | params, 'parent': parent})
+
+    assert send(directory='../outside')[0] == 400
+    assert send(directory='..')[0] == 400
+    git(root, 'switch', '-c', 'moved')
+    assert send()[0] == 409
+    assert not git(root, 'branch', '--list', 'new-task')
+    git(root, 'switch', 'main')
+    assert send()[0] == 200
+    assert send(branch='another-task')[0] == 409
+    assert not git(root, 'branch', '--list', 'another-task')
