@@ -45,7 +45,7 @@
 | F031 | 新对话为普通项目初始化 Git 或 Hg，可选空提交与初始书签 | `checkout-layout` | 应用层 | 无 |
 | F032 | 对话树按钮双下划线，按结束时间和点击次数独立缩短 | `feature/tree-underlines` | 应用层 | 无 |
 | F033 | Git/Hg 项目工作树快照、三入口手动分段刷新、占用数和对话名单 | `feature/worktree-snapshot` | 应用层 | 无等价实现 |
-| F034 | 对话绑定任务目录、增量整理、手动刷新归档及确认后执行 | `任务面板` | 适配 | 无等价实现 |
+| F034 | 项目相对任务目录、独立任务文件、增量整理、手动刷新归档及确认后执行 | `任务面板` | 适配 | 无等价实现 |
 
 ## 实现、数据与升级检查
 
@@ -92,7 +92,7 @@
 | F031 | `project_init.py`、`web/project-init.*`、F030 | 项目 `.git` 或 `.hg`；复核信任、目录身份和已有仓库，保留草稿 |
 | F032 | `web/conversation-tree.*`、`web/app.js`、`web/workbench.js` | `freehand.treeClicks`、`freehand.appearance`；归零与重选 |
 | F033 | `worktree_snapshot.py`、`web/worktree-snapshot.*`、`server.py` | 家目录 `cache/worktrees/<vcs>/`；仅展示，不授权 |
-| F034 | `task_panel.py`、`extensions/task_turn.py`、`web/task-panel.*` | 会话 `.state/task-panel.json`；绑定目录的任务与归档 |
+| F034 | `task_panel.py`、`extensions/task_turn.py`、`web/task-panel.*` | 家目录 `task-folders/`；当前工作树任务和归档 |
 
 F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
 F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。
@@ -259,8 +259,9 @@ F033 右侧工作树分页的搜索、新建、刷新及 Hg 收集固定在同�
 展开菜单与新对话显示快照中的对话数量，悬停查看名称；收起按钮无数字，右侧只显示可跳转的完整名单。
 失效不自动重查，创建、移除、换对话、搜索、回合结束、重启都不改快照。切换、删除和首发独立实时复核。
 
-F034 右侧任务面板按对话选择已有目录，支持输入路径后按回车。首次打开仅读绑定；
-刷新读取 `tasks.json`，仅将 `completed` 状态归档。
+F034 项目共用相对路径，默认 `.tasks`，按当前 Git 工作树或 Hg Share 解析。切换工作位置清空列表，手动刷新才加载。
+每个任务单独存入 `active/`，刷新时将 `completed` 状态移到 `completed/`。资料随代码纳入版本控制，不自动提交。
+旧版目录须位于当前工作树内，选择后刷新拆分 `tasks.json` 并保留 `.bak`；不读取工作树外的旧绝对路径。
 折叠时仅按文件名计数、查重，归档内容展开才加载。用户确认后在当前对话或新建子对话执行，不自动刷新。
 AI 整理只追加候选新任务；核对重复、用户修改优先、子对话工作位置及回合异常的无损处理。
 
@@ -317,6 +318,6 @@ AI 整理只追加候选新任务；核对重复、用户修改优先、子对�
 | F031 | `test_project_init.py`、`test_web_project_init.py`、F030 |
 | F032 | `test_web_tree_underlines.py`、`test_web_conversation_tree.py` |
 | F033 | `test_worktree_snapshot.py`、`test_web_worktree_snapshot.py`、F019、F022、F030 |
-| F034 | `test_task_panel.py`、`test_web_task_panel.py`、`test_web_workbench.py` |
+| F034 | `test_task_panel.py`、`test_task_panel_hg.py`、`test_web_task_panel.py`、`test_web_workbench.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
