@@ -712,11 +712,12 @@ class Workbench:
                 "Close this conversation’s terminals before switching worktrees.", 409)
         return owned
 
-    def _switch(self, c, cwd: Path, data: dict) -> dict:
+    def _switch(self, c, cwd: Path, data: dict, *, move=None) -> dict:
         owned = self._check_switch(c)
+        move = move or c.switch_worktree
         if root := vcs.hg_root(cwd):
             from freehand import hgshares
-            state = hgshares.switch(c.switch_worktree, cwd, root, data)
+            state = hgshares.switch(move, cwd, root, data)
         else:
             row = next((r for r in registered_worktrees(cwd) if r["path"] == data.get("path")), None)
             require(row and row["branch"] == data.get("branch"),
@@ -724,7 +725,7 @@ class Workbench:
             target = Path(row["path"])
             require(target == target.resolve() and same_repository(cwd, target),
                     "Choose another registered worktree of this repository.", 409)
-            state = c.switch_worktree(cwd, target, row["branch"])
+            state = move(cwd, target, row["branch"])
         self.hub.scheduler.revoke(c.dir.name)
         for term in owned:
             term.close()
@@ -858,6 +859,9 @@ class Workbench:
             locations = hgshares.locations(root, scan=True)
             locations["occupancy"] = checkout_activity.occupancy([w["path"] for w in locations["worktrees"]])
             return locations
+        if action == "worktree-after-turn":
+            from freehand.commands import worktree_switch
+            return worktree_switch.queue(self, c, cwd, data)
         if action == "switch-worktree":
             require(data.get("from") == str(cwd), "The working folder changed. Refresh and try again.", 409)
             return {"state": self._switch(c, cwd, data)}

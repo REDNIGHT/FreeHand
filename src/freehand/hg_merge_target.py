@@ -26,6 +26,25 @@ def _check(main: Path, root: Path, records: dict) -> None:
         require(not records[str(root)].get('hidden'), STALE, 409)
 
 
+def resolve(main: Path, name: str) -> dict:
+    """Match only live merge destinations; identically named Shares require an explicit path."""
+    records = read_json(hgshares.registry(main))
+    matches = []
+    for path in [str(main), *records]:
+        if Path(name).is_absolute() and path != name:
+            continue
+        dest = Path(path)
+        try:
+            _check(main, dest, records)
+            other = hgflow.current(dest)
+        except (WorkbenchError, HgError, OSError):
+            continue
+        if not other['new_branch'] and other['rev'] >= 0 and name in (path, other['branch'], other['bookmark']):
+            matches.append(_ref(dest, other))
+    require(len(matches) == 1, 'Choose a unique Hg branch, active bookmark or registered checkout path.')
+    return matches[0]
+
+
 def choices(c, cwd: Path, root: Path, *, menu: bool) -> dict:
     main = hgshares.main_root(root)
     records = read_json(hgshares.registry(main))

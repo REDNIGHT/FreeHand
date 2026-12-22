@@ -94,7 +94,7 @@ sharing.
 | `/resume` keys | Ctrl-A every folder's sessions, Ctrl-R rename, Ctrl-D delete (to `~/.freehand/trash`) |
 | `/init`, `/review` | ask the model to write an AGENTS.md for this repository, or to review the uncommitted changes |
 | `/plan [goal]` | plan a task together; send `/plan` again to summarize without starting work |
-| `/worktree` | hand off an agreed plan to a separate Git worktree or Mercurial Share (desktop service required) |
+| `/worktree` | start a child or move this conversation after the turn (desktop service required) |
 | `/context` | open the model's editable transcript in `$EDITOR` |
 | `/skills` | the skills this folder's sessions are told about |
 | `/diff` | what the files changed since your last message (`/diff all`: the whole session; `/diff PATH` for one) |
@@ -207,7 +207,7 @@ template, not a skill or persistent mode. It doesn't enforce read-only access, k
 
 ### Hand off a task
 
-Use `/worktree` after discussing a plan. Add any last instructions after the command. It asks the model to
+Use `/worktree` after discussing a plan. Add any last instructions after the command. By default it asks the model to
 prepare a self-contained message and use the current Freehand CLI. The new conversation is a child in the same
 project, with its own checkout and no copied chat history. This is an explicit command, not an auto-discovered skill.
 A personal `commands/worktree.md` still takes precedence; move it out of that directory to use the default.
@@ -228,11 +228,31 @@ By default, the starting revision is the commit checked out in the parent conver
 from the main checkout. Without a parent it is the current commit.
 An explicit `--base` is resolved where you run the command instead.
 Changes made later in the parent and uncommitted files are not copied. Git still creates a separate task branch.
-Unless you set a default lock level in Appearance, new task conversations lock both the worktree and branch
-(including the active Mercurial bookmark) in their UI. This does not block shell commands or other conversations.
-There is no automatic merge, push or cleanup. `freehand worktree status ID`
-reads the delivery receipt and conversation state. `started` confirms delivery, not completion. If the result is
-uncertain, check that conversation rather than sending again: the same project and name cannot be dispatched twice.
+
+The starting revision and the **merge destination** are independent. The command asks the model to infer the
+mainline from your instructions, project conventions, current selection and repository, or ask if unclear.
+`--mainline NAME` selects another local Git branch, or a Mercurial working folder by its current named branch
+or active bookmark. If several Hg folders match, pass the full path of a registered destination instead.
+`--no-mainline` explicitly clears the destination. Omitting both flags leaves the usual main-folder default on a
+child or the existing preference on a reused conversation. Selection never checks out or merges the mainline.
+
+To keep the conversation, say `/worktree use this conversation, no child`. The CLI form for its active web or
+desktop turn is:
+
+```bash
+freehand worktree start history-autoload --no-child --mainline develop
+```
+
+This mode reads no message, does not rename the conversation and starts no further turn. `switch_pending` means
+the conversation **still uses the old folder**. After a successful turn, Freehand rechecks the checkout and rebinds
+the same session. The worktree, branch and mainline buttons refresh together. Check the new location and continue
+with your next message. Interruptions, queued follow-ups or failed checks leave the new checkout for manual review;
+no pending operation is replayed after a restart. Close this conversation's terminals before requesting a switch.
+
+There is no automatic merge, push or cleanup. `freehand worktree status ID` reads the receipt and conversation state.
+`started` confirms delivery to a child, not completion. For the current conversation look for `switched`,
+`switch_cancelled` or `switch_failed`. If the result is uncertain, check the conversation rather than sending again:
+the same project and task name cannot be dispatched twice.
 
 ## MCP servers
 

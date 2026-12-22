@@ -34,7 +34,13 @@ def test_native_branch_change_during_turn(request, vcs, chrome_page):
     responses.script[0] = [call('bash', 1, command=command),
                            call('bash', 2, command=f'echo changed > {filename}')]
     c.send('Create login and work there')
-    page.wait_for("document.querySelector('.chip.branch')?.textContent.includes('login')", timeout=35)
+    if vcs == 'git':
+        # Native commands change the repository, not the conversation's explicitly assigned branch.
+        page.wait_for("!!document.querySelector('.chip.branch .branch-warning')", timeout=35)
+        assert page.eval("document.querySelector('.chip.branch .checkout-label').textContent") == 'main'
+        assert 'login' in page.eval("document.querySelector('.chip.branch').title")
+    else:
+        page.wait_for("document.querySelector('.chip.branch')?.textContent.includes('login')", timeout=35)
     page.wait_for("!view.state.busy && document.querySelector('.git-branch')?.textContent.includes('login')",
                   timeout=30)
     page.wait_for(f"document.querySelector('.git-files')?.textContent.includes('{filename}')", timeout=20)
@@ -45,3 +51,69 @@ def test_native_branch_change_during_turn(request, vcs, chrome_page):
     assert page.eval("document.querySelector('.git-branch').title").startswith(str(source))
     assert command in page.eval('log.textContent')
     assert (source / filename).read_text() == 'changed\n'
+
+
+@pytest.mark.parametrize('vcs', ['git', 'hg'])
+def test_worktree_after_turn_refreshes_all_three_chips(request, vcs, chrome_page, monkeypatch):
+    import json
+    import threading
+    from browser_ui import review_screenshots
+    from freehand import cli, daemon, session
+    from freehand.vcs import hg
+    from test_workbench import git
+
+    page = chrome_page
+    server = request.getfixturevalue('project' if vcs == 'git' else 'client')
+    responses = request.getfixturevalue('model')
+    root = server.hub.cwd
+    if vcs == 'git':
+        git_repo(root)
+        git(root, 'branch', 'integration')
+    else:
+        hg(root, 'bookmark', 'integration')
+    sid = create(server)
+    c = server.hub.controller(sid)
+    monkeypatch.setenv('FREEHAND_SESSION', str(c.dir))
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(daemon, 'read_state', lambda: dict(url=server.base, token=server.hub.token))
+    start(page, server, sid)
+    page.wait_for("!!document.querySelector('.chip.worktree .checkout-label')", timeout=30)
+    page.eval("freehandLanguage('zh')")
+    page.eval("input.value = '保留草稿'")
+    ready, finish = threading.Event(), threading.Event()
+    result = []
+    native = c.agent.tool_bash
+
+    def run(args, k):
+        if args['command'] != 'request-switch':
+            return native(args, k)
+        result.append(cli.main(['worktree', 'start', 'history-autoload', '--no-child', '--mainline', 'integration']))
+        ready.set()
+        finish.wait(30)
+        return 'switch_pending'
+
+    monkeypatch.setattr(c.agent, 'tool_bash', run)
+    responses.script[0] = [call('bash', 1, command='request-switch')]
+    try:
+        c.send('请在本对话创建独立工作树')
+        assert ready.wait(40) and result == [0]
+        assert c.cwd == root and page.eval('view.state.cwd') == str(root)
+    finally:
+        finish.set()
+    page.wait_for("!view.state.busy && view.state.cwd.endsWith('history-autoload')", timeout=45)
+    labels = "[...document.querySelectorAll('#checkout-bar .chip .checkout-label')].map(e => e.textContent)"
+    expected = ['history-autoload', 'history-autoload', 'integration'] if vcs == 'git' else [
+        'history-autoload', 'default', 'default']
+    page.wait_for(f"JSON.stringify({labels}) === JSON.stringify({json.dumps(expected)})", timeout=40)
+    if vcs == 'hg':
+        page.wait_for("document.querySelector('.merge-target .ref-bookmark')?.textContent === 'integration'", 30)
+    assert page.eval('view.session') == sid and page.eval('input.value') == '保留草稿'
+    assert page.eval('view.state.project') == str(root)
+    assert len(list(session.sessions_dir().iterdir())) == 1
+    review_screenshots(page, f'worktree-after-turn-{vcs}')
+    responses.script[len(responses.requests)] = [call('bash', 2, command='echo switched > after.txt')]
+    c.send('检查当前目录')
+    c.worker.join(30)
+    assert not c.busy and not (root / 'after.txt').exists()
+    assert (c.cwd / 'after.txt').read_text() == 'switched\n'
+    assert not page.exceptions

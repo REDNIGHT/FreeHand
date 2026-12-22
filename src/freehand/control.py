@@ -173,6 +173,8 @@ class Controller:
         self.trim_dialog = trim.Dialogue()
         # A restore may wait on a snapshot whose completion needs self.lock.
         self.folder_lock = threading.Lock()
+        self.checkout_turn: object | None = None
+        self.pending_checkout = None
         self.busy = False
         self.stopping = False
         self._interrupted_event: dict[str, Any] | None = None
@@ -592,12 +594,16 @@ class Controller:
 
     def work(self, text: str, images: list[tuple[str, bytes]]) -> None:
         branch_problem = None
+        completed = False
         try:
             message: str | None = text
             while message:
+                with self.lock:
+                    self.checkout_turn = object()
                 if not self.turn(message, images):
                     break
                 with self.lock:
+                    self.checkout_turn = None
                     leftovers = self.agent.take_pending(limit=1)
                     message, parts = leftovers[0] if leftovers else (None, [])
                     mode = "steer"
@@ -620,13 +626,28 @@ class Controller:
                                    "queue_id": entry.get("id") if entry else None,
                                    "pics": [p["image_url"] for p in parts], "n": len(history_index(self.dir).turns)})
                     else:
+                        completed = True
                         break
+                    # A queued follow-up was written against the old checkout. Never carry the switch to its end.
+                    if self.pending_checkout:
+                        branch_problem = self.pending_checkout.finish(self, False)
+                        self.pending_checkout = None
         finally:
             if self.tail:
                 self.tail.set()
             with self.lock:
+                self.checkout_turn = None
+                move, self.pending_checkout = self.pending_checkout, None
+            with ExitStack() as locks:
+                if move:
+                    # Keep the workbench/folder/controller order throughout the idle transition.
+                    locks.enter_context(self.workbench.lock)
+                    locks.enter_context(self.folder_lock)
+                locks.enter_context(self.lock)
                 self.mine()
                 self.busy = False
+                if move:
+                    branch_problem = move.finish(self, completed and not self.stopping and not self.waiting)
                 self.stopping = False
                 if self.deferred:
                     # A failed turn must not silently discard the follow-ups it never started.
@@ -868,25 +889,30 @@ class Controller:
     def switch_worktree(self, source: Path, target: Path, branch: str, *, saved: bool = False) -> dict[str, Any]:
         """Rebind this idle conversation in place, preserving the agent, its transcript and SSE listeners."""
         with self.folder_lock, self.lock:
-            self._check_open()
-            self.idle()
-            if self.elsewhere or self.shell_proc is not None or self.waiting or self.deferred:
-                raise ControlError("Wait for this conversation and its shell commands to finish first.")
-            if self._last_snap is not None and not self._last_snap.is_set():
-                raise ControlError("Wait for the file checkpoint to finish first.")
-            try:
-                with self.session_lock():
-                    if saved:
-                        reopen_checkout.resume_workdir(self, source, target)
-                    else:
-                        self._move_workdir(source, target, branch)
-            except (OSError, ValueError) as exc:
-                raise ControlError("Could not save the new working folder.", detail=str(exc)) from None
-            state = self.state()
-            self.emit({"type": "worktree", "state": state})
-            return state
+            return self._switch_locked(source, target, branch, saved=saved)
 
-    def _move_workdir(self, source: Path, target: Path, branch: str) -> None:
+    def _switch_locked(self, source: Path, target: Path, branch: str, *, saved: bool = False,
+                       selection: dict | None = None) -> dict[str, Any]:
+        """Caller holds folder_lock and lock, including when completing a turn."""
+        self._check_open()
+        self.idle()
+        if self.elsewhere or self.shell_proc is not None or self.waiting or self.deferred:
+            raise ControlError("Wait for this conversation and its shell commands to finish first.")
+        if self._last_snap is not None and not self._last_snap.is_set():
+            raise ControlError("Wait for the file checkpoint to finish first.")
+        try:
+            with self.session_lock():
+                if saved:
+                    reopen_checkout.resume_workdir(self, source, target)
+                else:
+                    self._move_workdir(source, target, branch, selection=selection)
+        except (OSError, ValueError) as exc:
+            raise ControlError("Could not save the new working folder.", detail=str(exc)) from None
+        state = self.state()
+        self.emit({"type": "worktree", "state": state})
+        return state
+
+    def _move_workdir(self, source: Path, target: Path, branch: str, *, selection: dict | None = None) -> None:
         metadata, config = self.dir / "session.json", self.dir / "config.json"
         info = json.loads(metadata.read_text(encoding="utf-8"))
         cfg = json.loads(config.read_text(encoding="utf-8"))
@@ -907,15 +933,26 @@ class Controller:
         self.snaps.bind_workdir()
         from freehand import checkout_guard
         with checkout_guard.binding(target):
+            from freehand import merge_target, workbench
+            prefs = self.dir / merge_target.FILE
+            previous = workbench.read_json(prefs) if selection is not None else None
+            existed = prefs.exists()
             session._atomic_write_json(config, {**cfg, "workdir": str(target)})
             try:
                 session._atomic_write_json(metadata, info)
-                if assigned is not None:
-                    try:
+                try:
+                    if selection is not None:
+                        session._atomic_write_json(prefs, {**previous, **selection})
+                    if assigned is not None:
                         conversation_branch.save(self.dir, target, assigned)
-                    except OSError:
-                        session._atomic_write_json(metadata, original)
-                        raise
+                except OSError:
+                    session._atomic_write_json(metadata, original)
+                    if selection is not None:
+                        if existed:
+                            session._atomic_write_json(prefs, previous)
+                        else:
+                            prefs.unlink(missing_ok=True)
+                    raise
             except OSError:
                 session._atomic_write_json(config, cfg)
                 raise

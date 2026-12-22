@@ -104,7 +104,7 @@ F008 仅跟随最新时自动到底。时间轴定位或上滚后，流式输出
 回复结束时优先保留可见文字位置；原节点被折叠移走时改用仍可见的回复定位。
 程序补偿同步更新滚动基线，不触发翻页。检查新内容提示、回到底部或点击“返回最新”恢复跟随，以及旧请求隔离。
 
-F011 现有对话只能由用户在界面手动切换工作树。原生 Git/Hg 命令、`cd`、刷新都不改变绑定；重开只复核已保存的目录。
+F011 现有对话可在界面手动切换工作树，或通过 F018 显式请求回合结束后切换。原生 Git/Hg 命令、`cd`、刷新都不改变绑定；重开只复核已保存的目录。
 不提供模型专用切换命令或回合内换目录机制。保留旧快照的目录隔离和独立任务交接（F018）。
 
 F011 Git 面板删除工作树时，根目录或子目录仍有对话绑定（含归档）或运行中的内置终端均拒绝删除。
@@ -128,7 +128,9 @@ F016 已移除。F018 将 `/init`、`/review`、`/plan`、`/worktree` 作为内�
 规划、只读调查、时间预算与退出条件都依赖对话中的提示词，不新增持久状态、强制只读、精确定时或自动调度。
 交接默认从父对话当前工作副本的已提交版本创建，`--base` 优先；无父对话时从主目录当前提交创建。Git 仍使用独立分支。
 Hg 交接默认只创建同名 Share，沿用起点的命名分支；显式指定 `--bookmark` 才创建同名独立书签。
-交接只创建独立副本和新对话，原样投递一条开发消息。需当前实例的后台服务；不自动合并、推送或清理。
+默认新建子对话并投递一条消息；`--no-child` 在当前网页或桌面对话本回合成功结束后切换，不派发或自动续行。
+主线由 AI 判断后用 `--mainline` 指定，`--no-mainline` 保存无主线。独立于 `--base`，不自动合并、推送或清理。
+交接需当前实例的后台服务。切换前复核版本、登记、信任、会话与终端占用，成功后底栏三个按钮刷新。
 
 F017 仅在对话树删除确认框提供，默认不清理。完整检查其他会话（含归档、未发消息、子目录），可从名单跳转。
 无创建登记的旧 Git 工作树或外部目录只提示，不按名称推断归属。保留分支；Hg Share 连同本地书签移到 `retired-hg/`。
@@ -240,7 +242,7 @@ F031 仅当已选项目及其上级未受版本管理且有可用工具时，输
 | F018 | `test_usercommands.py`、`test_tui_fixes.py`、`test_web_server_extras.py`、`test_web_e2e_more.py` |
 | F018 行内标签 | `test_web_composer.py`、`test_web_e2e_more.py`、`test_web_server_extras.py` |
 | F018 终端 | `test_inputs.py`、`test_interactive.py`、`test_status_line_command.py` |
-| F018 交接 | `test_worktree.py`、`test_packaging.py` |
+| F018 交接 | `test_worktree.py`、`test_web_model_worktree.py`、`test_workspace_context.py`、`test_packaging.py` |
 | F019 工作树 | `test_checkout_views.py`、`test_web_vcs_review.py`、`test_web_mercurial.py`、`test_web_checkout_menus.py` |
 | F019 分支 | `test_branch_view.py`、`test_web_checkout_refresh.py`、`test_checkout_picker.py`、F009、F022 |
 | F019 移除 | `test_web_worktree_removal.py`、`test_web_vcs_review.py`、`test_web_mercurial.py` |

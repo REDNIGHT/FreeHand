@@ -255,3 +255,184 @@ def test_status_preserves_existing_personal_receipts(run, isolated_home):
     status = run('status', record['id'])
     assert status['phase'] == 'merged' and status['session_status'] == 'missing'
     assert path.read_bytes() == original
+
+
+def test_mainline_does_not_change_child_starting_commit(main, service, run):
+    git(main, 'branch', 'integration')
+    git(main, 'commit', '--allow-empty', '-m', 'newer')
+    before = git(main, 'rev-parse', 'HEAD').strip()
+    run('start', NAME, '--mainline', 'missing', success=False)
+    job = run('start', NAME, '--mainline', 'integration')
+    assert job['base'] == before and job['mainline'] == 'integration'
+    assert workbench.read_json(service[0][0] / 'merge-target.json') == {'target': 'integration'}
+    job = run('start', 'other', '--no-mainline', '--base', 'integration')
+    assert job['base'] != before and job['mainline'] == ''
+    assert workbench.read_json(service[1][0] / 'merge-target.json') == {'target': ''}
+    assert git(main, 'branch', '--show-current').strip() == 'main'
+
+
+def test_hg_child_mainline_by_bookmark_and_ambiguous_branch(repo, service, run, monkeypatch):
+    session.set_trust(repo, True)
+    monkeypatch.chdir(repo)
+    hg(repo, 'bookmark', 'stable')
+    job = run('start', NAME, '--mainline', 'stable')
+    assert job['mainline'] == 'stable' and not job['bookmark']
+    target = workbench.read_json(service[0][0] / 'merge-target.json')['hg']
+    assert target == dict(path=str(repo), branch='default', bookmark='stable')
+    run('start', 'more', '--mainline', 'default', success=False)
+    run('start', 'more', '--mainline', str(repo))
+    assert workbench.read_json(service[1][0] / 'merge-target.json')['hg'] == target
+    run('start', 'no-target', '--no-mainline')
+    assert workbench.read_json(service[2][0] / 'merge-target.json') == {'hg': {}}
+
+
+@pytest.fixture
+def live(monkeypatch, tmp_path):
+    client = Client(tmp_path / 'local')
+    monkeypatch.setattr(daemon, 'read_state', lambda: dict(url=client.base, token=client.hub.token))
+
+    def open_session(root, tree=None):
+        session.set_trust(root, True)
+        folder = session.create(tree or root, interactive=True, web=True,
+                                worktree=dict(project=root, branch='parent') if tree else None)
+        monkeypatch.setenv('FREEHAND_SESSION', str(folder))
+        monkeypatch.chdir(tree or root)
+        return client.hub.controller(folder.name)
+
+    try:
+        yield open_session
+    finally:
+        client.close()
+
+
+def exercise(c, run, *args, after=None, success=True):
+    original, events, job = c.cwd, [], {}
+    c.listeners.append(events.append)
+
+    def turn(text, images):
+        job.update(run('start', NAME, '--no-child', *args, message=''))
+        assert job['phase'] == 'switch_pending' and job['sid'] == c.dir.name
+        assert c.cwd == c.snaps.workdir == original and c.busy
+        assert session.info(c.dir)['cwd'] == str(original)
+        assert not any(e['type'] == 'worktree' for e in events)
+        if after:
+            after(Path(job['tree']))
+        return success
+
+    c.turn = turn
+    c.busy = True
+    c.work('create a checkout', [])
+    assert not c.busy and events[-1]['type'] == 'idle'
+    return run('status', job['id']), events
+
+
+def test_no_child_switch_after_turn_preserves_conversation_and_starting_branch(main, live, run):
+    tree = main.parent / 'parent'
+    git(main, 'worktree', 'add', '-b', 'parent', str(tree))
+    git(tree, 'commit', '--allow-empty', '-m', 'parent commit')
+    c = live(main, tree)
+    session.set_title(c.dir, 'Original')
+    c.save_messages([dict(text='remember', time=1)])
+    session._atomic_write_json(c.dir / 'merge-target.json', {'syncBack': False, 'target': 'old'})
+    job, events = exercise(c, run, '--mainline', 'main')
+    assert job['phase'] == 'switched' and job['base'] == git(tree, 'rev-parse', 'HEAD').strip()
+    assert c.cwd == c.snaps.workdir == Path(job['tree']) and c.agent.cfg['workdir'] == job['tree']
+    assert session.info(c.dir)['title'] == 'Original' and c.messages()[0]['text'] == 'remember'
+    assert list(session.sessions_dir().iterdir()) == [c.dir]
+    assert [e['type'] for e in events][-2:] == ['worktree', 'idle']
+    assert events[-1]['state']['cwd'] == job['tree']
+    assert workbench.read_json(c.dir / 'conversation-branch.json')['branch'] == NAME
+    assert workbench.read_json(c.dir / 'merge-target.json') == {'syncBack': False, 'target': 'main'}
+    assert git(tree, 'branch', '--show-current').strip() == 'parent'
+
+
+def test_hg_switch_retains_named_branch_and_does_not_make_bookmark(repo, live, run):
+    hg(repo, 'bookmark', 'stable')
+    c = live(repo)
+    job, events = exercise(c, run, '--mainline', 'default')
+    assert job['phase'] == 'switched' and c.cwd.name == NAME
+    assert not hgflow.current(c.cwd)['bookmark']
+    assert workbench.read_json(c.dir / 'conversation-branch.json')['branch'] == 'default'
+    assert workbench.read_json(c.dir / 'merge-target.json')['hg']['bookmark'] == 'stable'
+    assert len(list(session.sessions_dir().iterdir())) == 1
+
+
+@pytest.mark.parametrize('action', ['failed', 'stop', 'drift', 'write_error', 'duplicate', 'clear', 'new_choice'])
+def test_switch_checks_turn_and_checkout_and_rolls_back(main, live, run, monkeypatch, action):
+    c = live(main)
+    prefs = c.dir / 'merge-target.json'
+    session._atomic_write_json(prefs, {'target': 'prior', 'syncBack': False})
+
+    def after(tree):
+        if action == 'new_choice':
+            session._atomic_write_json(prefs, {'target': 'main', 'syncBack': False})
+        if action == 'stop':
+            c.stopping = True
+        if action == 'drift':
+            git(tree, 'commit', '--allow-empty', '-m', 'changed')
+        if action == 'duplicate':
+            run('start', 'second', '--no-child', success=False)
+            assert not git(main, 'branch', '--list', 'second')
+        if action == 'write_error':
+            write = session._atomic_write_json
+
+            def fail(path, data):
+                if path.name == 'conversation-branch.json':
+                    raise OSError('cannot save branch')
+                write(path, data)
+            monkeypatch.setattr(session, '_atomic_write_json', fail)
+
+    job, events = exercise(c, run, '--no-mainline', after=after, success=action != 'failed')
+    if action in ('clear', 'duplicate'):
+        assert job['phase'] == 'switched' and workbench.read_json(prefs) == {'target': '', 'syncBack': False}
+    else:
+        assert job['phase'] == ('switch_cancelled' if action in ('stop', 'failed') else 'switch_failed')
+        assert c.cwd == c.snaps.workdir == main and session.info(c.dir)['cwd'] == str(main)
+        assert workbench.read_json(c.dir / 'config.json')['workdir'] == str(main)
+        expected = 'main' if action == 'new_choice' else 'prior'
+        assert workbench.read_json(prefs) == {'target': expected, 'syncBack': False}
+        assert events[-1]['problem'] and c.pending_checkout is None
+
+
+def test_no_child_requires_a_running_web_turn(main, live, run, monkeypatch, isolated_home):
+    c = live(main)
+    run('start', NAME, '--no-child', success=False)
+    monkeypatch.delenv('FREEHAND_SESSION')
+    run('start', NAME, '--no-child', success=False)
+    assert not (isolated_home / 'worktree-tasks').exists()
+    assert not git(main, 'branch', '--list', NAME) and c.cwd == main
+
+
+def test_queued_followup_does_not_inherit_checkout_request(main, live, run):
+    c = live(main)
+    job, seen = {}, []
+
+    def turn(text, images):
+        seen.append((text, c.cwd))
+        if text == 'first':
+            job.update(run('start', NAME, '--no-child'))
+            assert c.send('queued', mode='queue') == 'queued'
+        return True
+
+    c.turn, c.busy = turn, True
+    c.work('first', [])
+    assert seen == [('first', main), ('queued', main)]
+    assert c.cwd == main and c.pending_checkout is None
+    assert run('status', job['id'])['phase'] == 'switch_cancelled'
+
+
+def test_no_child_rejects_terminal_and_invalid_mainline_before_creation(main, live, run, monkeypatch, isolated_home):
+    from types import SimpleNamespace
+    c = live(main)
+    terminal = SimpleNamespace(owner=c.dir.name, process=SimpleNamespace(poll=lambda: None))
+
+    def turn(text, images):
+        run('start', NAME, '--no-child', '--mainline', 'missing', success=False)
+        with monkeypatch.context() as patch:
+            patch.setitem(c.workbench.terminals, 'open', terminal)
+            run('start', NAME, '--no-child', success=False)
+        return True
+
+    c.turn, c.busy = turn, True
+    c.work('first', [])
+    assert not (isolated_home / 'worktree-tasks').exists() and not git(main, 'branch', '--list', NAME)

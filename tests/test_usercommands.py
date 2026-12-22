@@ -73,6 +73,8 @@ def test_personal_handoff_command_is_explicit_and_does_not_advertise_a_skill(tmp
     assert usercommands.expand(tmp_path, "/worktree-task") is None
     body = usercommands.expand(tmp_path, f"/{name} 只做原型")
     assert f"{session.own_command()} worktree start" in body and body.endswith("只做原型")
+    assert all(flag in body for flag in ("--no-child", "--base", "--mainline", "--no-mainline"))
+    assert "默认交给新的子对话" in body and "自行判断合并主线" in body
     assert "$FREEHAND_CLI" not in body and "$ARGUMENTS" not in body and "SKILL.md" not in body
     commands = isolated_home / "commands"
     commands.mkdir(parents=True)

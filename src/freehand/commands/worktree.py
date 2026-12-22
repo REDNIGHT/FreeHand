@@ -1,4 +1,4 @@
-"""Create a managed checkout and deliver one message. No polling, follow-up or integration."""
+"""Create a managed checkout for a child or the current conversation. No polling or integration."""
 from __future__ import annotations
 
 import argparse
@@ -12,8 +12,8 @@ import sys
 import tempfile
 from urllib.parse import urlsplit
 
-from freehand import (conversation_tree, daemon, git_worktrees, gitflow, hgflow, hgshares, session,
-                      workbench)
+from freehand import conversation_tree, daemon, git_worktrees, gitflow, hgflow, hgshares, merge_target, session
+from freehand import workbench
 from freehand.runtime import auth
 from freehand.vcs import hg, hg_root
 from freehand.workbench import git
@@ -29,14 +29,18 @@ def check(ok, message: str) -> None:
 
 
 def register(sub: argparse._SubParsersAction) -> None:
-    parser = sub.add_parser('worktree', help='hand off a message to a new conversation in a separate checkout')
+    parser = sub.add_parser('worktree', help='create a separate checkout for a new or current conversation')
     parser.set_defaults(func=command)
     actions = parser.add_subparsers(dest='operation', required=True)
-    new = actions.add_parser('start', help='send one message from stdin in a trusted project')
+    new = actions.add_parser('start', help='hand off stdin to a child or switch after this turn')
     new.add_argument('name', help='conversation, working folder and Git branch name')
     new.add_argument('--bookmark', action='store_true', help='Hg only: create an independent bookmark with this name')
     new.add_argument('--title', help='override the conversation title')
     new.add_argument('--base', help='starting revision (default: parent checkout commit, otherwise current commit)')
+    new.add_argument('--no-child', action='store_true', help='switch this active web conversation after its turn')
+    targets = new.add_mutually_exclusive_group()
+    targets.add_argument('--mainline', help='local Git branch or active Hg branch, bookmark or checkout path')
+    targets.add_argument('--no-mainline', action='store_const', dest='mainline', const='', help='select no mainline')
     actions.add_parser('status', help='read delivery and conversation status').add_argument('task')
 
 
@@ -58,7 +62,7 @@ def command(args: argparse.Namespace) -> int:
     return 0
 
 
-def origin(cwd: Path) -> tuple[Path, Path, str, str | None]:
+def origin(cwd: Path, current: str | None) -> tuple[Path, Path, str, str | None]:
     """Keep ownership and deduplication on the main repository, but read HEAD from the parent's live checkout."""
     repo = hg_root(cwd)
     here = repo or session.git_root(cwd)
@@ -74,7 +78,6 @@ def origin(cwd: Path) -> tuple[Path, Path, str, str | None]:
         root = Path(rows[0]['path']).resolve()
     check(session.trust(root) is True, 'Start from a trusted project.')
     kind = 'hg' if repo else 'git'
-    current = os.environ.get('FREEHAND_SESSION')
     if not current:
         check(here == root, 'Start from the main checkout outside a conversation.')
         return root, root, kind, None
@@ -137,33 +140,65 @@ def revision(root: Path, source: Path, kind: str, name: str, base: str | None, *
     return git(source, 'rev-parse', '--verify', '--end-of-options', (base or 'HEAD') + '^{commit}').strip()
 
 
+def mainline(root: Path, kind: str, name: str, target: str | None) -> dict | None:
+    if target is None:
+        return None  # The existing merge menu supplies its normal default.
+    if kind == 'hg':
+        from freehand import hg_merge_target
+        try:
+            return {'hg': hg_merge_target.resolve(root, target) if target else {}}
+        except workbench.WorkbenchError as exc:
+            raise HandoffError('Choose a unique Hg branch, active bookmark or registered checkout path.') from exc
+    if target:
+        heads, _ = merge_target.local_heads(root)
+        check(target in heads and target != name, 'Choose another local Git branch as the mainline.')
+    return {'target': target}
+
+
 def create(root: Path, record: dict) -> Path:
     name, base = record['name'], record['base']
     metadata = conversation_tree.parent_metadata(record['parent'])
     if record['vcs'] == 'hg':
         data = dict(vcs='hg', mode='bookmark' if record['bookmark'] else 'folder', branch=name, base=base)
         return hgshares.bind(root, data, metadata=metadata, prefer_name=True)
+    tree = git_checkout(root, name, base)
+    return session.create(tree, interactive=True, web=True, metadata=metadata,
+                          worktree=dict(project=root, branch=name, base=base))
+
+
+def git_checkout(root: Path, name: str, base: str) -> Path:
     tree = gitflow.new_worktree(root, name, base, prefer_name=True)
     git_worktrees.verified(root, tree)
     check(git(tree, 'branch', '--show-current').strip() == name and git(tree, 'rev-parse', 'HEAD').strip() == base,
           'The new Git branch or revision changed.')
-    return session.create(tree, interactive=True, web=True, metadata=metadata,
-                          worktree=dict(project=root, branch=name, base=base))
+    return tree
+
+
+def task_id(root: Path, name: str) -> str:
+    return hashlib.sha256(os.fsencode(root) + b'\0' + name.encode()).hexdigest()[:20]
+
+
+def valid_name(name: str) -> bool:
+    return bool(isinstance(name, str) and re.fullmatch(r'[a-z一-鿿][a-z0-9一-鿿_./-]{0,75}', name)
+                and not name.endswith('/') and '..' not in name)
 
 
 def start(state: Path, args: argparse.Namespace) -> None:
     name = args.name
     title = name if args.title is None else ' '.join(args.title.split())
-    message = sys.stdin.read(32001)
-    check(message.strip() and len(message) <= 32000 and 0 < len(title) <= 100, 'Supply a valid message and title.')
-    check(re.fullmatch(r'[a-z一-鿿][a-z0-9一-鿿_./-]{0,75}', name) and not name.endswith('/') and '..' not in name,
+    check(not args.no_child or args.title is None, '--title only applies to a new conversation.')
+    message = '' if args.no_child else sys.stdin.read(32001)
+    check(args.no_child or (message.strip() and len(message) <= 32000 and 0 < len(title) <= 100),
+          'Supply a valid message and title.')
+    check(valid_name(name),
           'Choose a short task name, for example history-autoload or 历史自动加载.')
     check(args.base is None or args.base.strip(), 'Choose a revision or omit --base.')
     cwd = Path.cwd()
-    root, source, kind, parent = origin(cwd)
+    root, source, kind, parent = origin(cwd, os.environ.get('FREEHAND_SESSION'))
+    check(not args.no_child or parent, '--no-child requires an active web or desktop conversation.')
     check(not state.parent.is_relative_to(root), 'Choose a Freehand home outside the repository.')
     check(not args.bookmark or kind == 'hg', '--bookmark requires a Mercurial repository.')
-    task = hashlib.sha256(os.fsencode(root) + b'\0' + name.encode()).hexdigest()[:20]
+    task = task_id(root, name)
     path = state / (task + '.json')
     if path.exists():
         status(state, task)
@@ -178,6 +213,15 @@ def start(state: Path, args: argparse.Namespace) -> None:
     record = dict(id=task, name=name, title=title, parent=parent, vcs=kind, main=str(root), base=base, phase='creating')
     if kind == 'hg':
         record['bookmark'] = name if args.bookmark else None
+    if args.no_child:
+        from freehand.commands import worktree_switch
+        print('Task ID:', task, file=sys.stderr, flush=True)
+        worktree_switch.request(server, record, source, args.mainline)
+        status(state, task)
+        return
+    selection = mainline(root, kind, name, args.mainline)
+    if selection is not None:
+        record['mainline'] = args.mainline
     claim(path, record)
     print('Task ID:', task, file=sys.stderr, flush=True)
     folder = create(root, record)
@@ -193,6 +237,8 @@ def start(state: Path, args: argparse.Namespace) -> None:
               'New Share bookmark or revision mismatch. Not sending.')
         branch = here['bookmark'] or here['branch']
     check(info['worktree']['branch'] == branch, 'New conversation branch mismatch. Not sending.')
+    if selection is not None:
+        session._atomic_write_json(folder / merge_target.FILE, selection)
     session.set_title(folder, title)
     # A timeout is not proof of non-delivery. Record the session before the only send attempt.
     record.update(tree=str(tree), sid=folder.name, phase='delivery_unconfirmed')
