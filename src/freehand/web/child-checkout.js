@@ -11,7 +11,7 @@ window.freehandCheckoutSuffix = (prefix, names, ref, refs) => {
 };
 
 // Only the new-worktree button on an unsent child asks for a parent checkout.
-window.freehandChildCheckout = ({ tr, button, p, tree, source, names, stem, namedBranch }) => {
+window.freehandChildCheckout = ({ tr, button, p, tree, source, names, stem, namedBranch, parentBranch }) => {
   const hg = p.hg;
   const prefix = stem.replace(/[^\p{L}\p{N}_.-]+/gu, '-');
   const ref = !source.branch || ['main', 'master', 'default', 'local-dev'].includes(source.branch)
@@ -22,7 +22,7 @@ window.freehandChildCheckout = ({ tr, button, p, tree, source, names, stem, name
   const base = p.explicitTree ? tree : source;
   const parentSource = base === source ? source : undefined;
   if (hg) {
-    const here = parentSource ? { ...source, branch: namedBranch,
+    const here = parentSource ? { ...source, branch: namedBranch, parent_branch: parentBranch,
       bookmark: source.branch !== namedBranch ? source.branch : '' } : tree;
     return window.freehandHgShareForm({ tr, button, source: here, prefix, ref, suffix, child: true, parentSource });
   }

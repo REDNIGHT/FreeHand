@@ -55,7 +55,8 @@ def suggestion(cwd: Path, parent: str) -> dict:
             stem = slug
     require(node and node.strip('0'), 'Make a first commit in the parent checkout. 请先在父工作目录完成首次提交。')
     source = {'path': str(tree), 'branch': branch, 'node': node, 'identity': _identity(tree, kind)}
-    return {'source': source, 'names': names, 'stem': stem, 'namedBranch': here['branch'] if kind == 'hg' else branch}
+    return {'source': source, 'names': names, 'stem': stem, 'namedBranch': here['branch'] if kind == 'hg' else branch,
+            'parentBranch': here['parent_branch'] if kind == 'hg' else branch}
 
 
 def validate(cwd: Path, data: dict, parent: str | None) -> None:

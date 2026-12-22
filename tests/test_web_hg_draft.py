@@ -326,11 +326,18 @@ def test_share_fields_link_independently_and_create_together(client, repo, chrom
     page.eval("freehandLanguage('zh')")
     click(page, '.draft-trees .draft-add')
     page.wait_for("dialog.open && document.activeElement?.name === 'directory'")
-    assert page.eval("!dialog.querySelector('select') && !dialog.querySelector(':checked')")
-    assert page.eval("[...dialog.querySelectorAll('input[type=text]:disabled')].every(i => i.checkVisibility())")
-    review_screenshots(page, 'share-expanded')
+    assert page.eval("!dialog.querySelector('select, input[type=checkbox]')")
+    assert page.eval("$('share-branch').hidden && $('share-bookmark').hidden")
+    assert page.eval("[...dialog.querySelectorAll('.share-ref bdi')].map(e=>e.innerText)") == [
+        'default（沿用）', '不使用']
+    review_screenshots(page, 'share-compact')
     page.set_viewport(360, 640)
     assert page.eval('dialog.scrollWidth <= dialog.clientWidth')
+    click(page, 'dialog [name=with-branch]')
+    click(page, 'dialog [name=with-bookmark]')
+    assert page.eval('dialog.scrollWidth <= dialog.clientWidth')
+    assert page.eval("document.activeElement === $('share-bookmark')")
+    review_screenshots(page, 'share-narrow')
     click(page, 'dialog .btn:not(.ink)')
     assert page.eval('freehandNewSession(true)')['worktree']['action'] == 'use'
     page.set_viewport(1380, 825)
@@ -357,6 +364,15 @@ def test_share_fields_link_independently_and_create_together(client, repo, chrom
     page.eval("$('share-directory').select()")
     page.call('Input.insertText', {'text': 'panel'})
     assert page.eval("$('share-bookmark').value") == 'review/ui'
+    click(page, 'dialog [name=with-branch]')
+    assert page.eval("$('share-branch').hidden && !$('share-bookmark').hidden")
+    assert page.eval("dialog.querySelector('.share-ref bdi').innerText") == 'default（沿用）'
+    click(page, 'dialog [name=with-branch]')
+    assert page.eval("!$('share-branch').hidden && $('share-branch').value === 'ui-task'")
+    click(page, 'dialog [name=with-bookmark]')
+    assert page.eval("$('share-bookmark').hidden && !$('share-branch').hidden")
+    click(page, 'dialog [name=with-bookmark]')
+    assert page.eval("!$('share-bookmark').hidden && $('share-bookmark').value === 'review/ui'")
     review_screenshots(page, 'share-both')
     click(page, 'dialog .ink')
     assert not hgshares.registry(repo).exists() and not model.requests
@@ -364,3 +380,21 @@ def test_share_fields_link_independently_and_create_together(client, repo, chrom
     here = hgflow.current(child.cwd)
     assert child.cwd.name == 'panel' and here['branch'] == 'ui-task' and here['bookmark'] == 'review/ui'
     assert hgflow.current(repo)['bookmark'] == 'feature/login'
+
+
+
+def test_share_inherits_committed_branch_not_pending_name(client, repo, chrome_page, model):
+    page = chrome_page
+    hg(repo, 'branch', 'pending')
+    open_new(page, client)
+    click(page, '.draft-trees .draft-add')
+    assert page.eval("dialog.querySelector('.share-ref bdi').textContent") == 'default (inherited)'
+    click(page, 'dialog [name=with-branch]')
+    page.call('Input.insertText', {'text': 'discarded'})
+    click(page, 'dialog [name=with-branch]')
+    click(page, 'dialog .ink')
+    options = page.eval('freehandNewSession(true)')['worktree']
+    assert options['mode'] == 'folder' and options['workingBranch'] == 'default' and not options['branch']
+    child = send(page, client)
+    assert hgflow.current(child.cwd)['branch'] == 'default'
+    assert hgflow.current(repo)['branch'] == 'pending' and len(model.requests) == 1

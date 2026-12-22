@@ -78,7 +78,12 @@ def test_share_menu_binds_isolated_conversation(client, repo, chrome_page):
     page.wait_for("!!document.querySelector('dialog[open] .hg-share-form')")
     assert 'Created when the conversation starts' in page.eval('dialog.innerText')
     assert page.eval("!dialog.querySelector('select') && !dialog.querySelector(':checked')")
-    assert page.eval("dialog.querySelectorAll('input[type=text]:disabled').length") == 2
+    assert page.eval("dialog.querySelectorAll('input[type=text][hidden]:disabled').length") == 2
+    assert page.eval("dialog.querySelector('.share-ref bdi').textContent") == 'default (inherited)'
+    page.eval("$('share-base').value='0'; $('share-base').dispatchEvent(new Event('input'))")
+    assert page.eval("dialog.querySelector('.share-ref bdi').textContent") == 'Inherit from starting revision'
+    page.eval("dialog.querySelector('[name=with-branch]').click(); $('share-branch').value='unused'; "
+              "dialog.querySelector('[name=with-branch]').click()")
     page.eval("dialog.querySelector('.ink').click()")
     assert page.eval('freehandNewSession(true)')['worktree']['mode'] == 'folder'
     assert page.eval('ensureSession(true)')
@@ -89,7 +94,10 @@ def test_share_menu_binds_isolated_conversation(client, repo, chrome_page):
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
     page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)
     refresh_worktrees(page)
-    page.wait_for("document.querySelector('.git-content').textContent.includes('Hg Share')")
+    page.wait_for("!!document.querySelector('.hg-worktree .what[title^=\"Hg Share\"]')")
+    selected = "document.querySelector('.hg-worktree .what[title^=\"Hg Share\"]')"
+    assert page.eval(selected + '.title').endswith('\n' + str(folder))
+    assert page.eval(selected + ".closest('.hg-worktree').querySelector('button:disabled').textContent") == 'Current'
     assert str(repo) in page.eval("document.querySelector('.git-content').textContent")
 
 
