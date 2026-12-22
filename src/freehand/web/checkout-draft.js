@@ -14,11 +14,20 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
   const creating = action => ['isolate', 'new', 'share'].includes(action);
   const targetKey = p => `freehand.${p.hg ? 'hgTarget' : 'mergeTarget'}:${p.cwd}`;
   const mercurial = window.freehandHgDraft({ tr, button, select, suggestBranch,
-    current, get, draw, trustShare });
+    current, get, draw, trustShare, ask });
   const mainLabel = () => tr('Mainline', '主线');
   const none = () => tr('No mainline', '无主线');
   const treeLabel = hg => hg ? 'Hg Share' : tr('Worktrees', '工作树');
   const branchLabel = hg => hg ? tr('Branches & bookmarks', '分支与书签') : tr('Branches', '分支');
+
+  async function ask(p, open, ...args) {
+    const previous = dialogResolve;
+    const result = open(...args);
+    const owner = dialogResolve;
+    if (owner && owner !== previous) p.dismiss = owner;
+    try { return await result; }
+    finally { if (p.dismiss === owner) p.dismiss = null; }
+  }
 
   function column(p, trees, addLabel, add) {
     const box = el('div', trees ? 'draft-trees' : 'draft-branches');
@@ -106,7 +115,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
 
   async function gitBranch(p, name, fresh = false) {
     const tree = p.tree;
-    const action = await choose(name, tr('Where should this conversation work?', '在哪里工作？'), [
+    const action = await ask(p, choose, name, tr('Where should this conversation work?', '在哪里工作？'), [
       { value: fresh ? 'new' : 'isolate', label: tr('Separate worktree (recommended)', '独立工作树（推荐）'),
         detail: tr('Create on first send', '首发时创建，不影响当前目录') },
       { value: fresh ? 'create' : 'switch', label: tr('Switch in this folder', '在所选目录切换分支'),
@@ -116,7 +125,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
   }
 
   async function addGit(p, separate) {
-    const name = await askText(separate ? tr('New worktree', '新建工作树') : tr('New branch', '新建分支'),
+    const name = await ask(p, askText, separate ? tr('New worktree', '新建工作树') : tr('New branch', '新建分支'),
       tr('New branch from ', '新分支起点：') + (p.tree.branch || 'HEAD'), suggestBranch(),
       { action: tr('Choose', '选择') });
     if (!name || !current(p)) return;
@@ -285,16 +294,23 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     p.hint.append(el('bdi', 'raw', direction));
   }
 
+  function detach(p) {
+    if (panel.contains(view.menuFrom)) closeMenus();
+    p?.unwatch?.();
+    panel.replaceChildren();
+  }
+
   function show(p) {
+    detach(p);
     const { data, hg } = p;
     const addTree = hg ? tr('New Share', '新建 Share') : tr('New worktree', '新建工作树');
     p.left = column(p, true, addTree, hg && !data.can_create ? null : async () => {
       if (!hg) return addGit(p, true);
-      const options = await shareOptions(p.root);
+      const options = await ask(p, shareOptions, p.root);
       if (options) select(p, p.root, { ...options, action: 'share' });
     });
     p.left.header.append(snapshots.control(data));
-    snapshots.watch(p.left.box, data, next => {
+    p.unwatch = snapshots.watch(p.left.box, data, next => {
       if (current(p)) applySnapshot(p, next);
     });
     p.right = column(p, false, tr('New branch', '新建分支'), hg ? null : () => addGit(p, false));
@@ -303,7 +319,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
         const label = mark ? mercurial.title(true) : tr('New branch', '新建分支');
         const add = button('draft-add', mercurial.title(mark), '＋', icon(mark ? 'bookmark' : 'gitbranch'),
           el('span', '', label));
-        add.onclick = guard(() => mercurial.add(p, mark));
+        add.onclick = guard(() => ask(p, mercurial.add, p, mark));
         p.right.header.append(add);
       }
     }
@@ -322,7 +338,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
       // openFolder first clears the previous session, then installs the new overview.
       if (view.opening) await view.opening;
       if (!current(p)) return;
-      const data = await get('worktree-snapshot');
+      const data = await get('worktree-snapshot', {}, p.controller.signal);
       if (!current(p)) return;
       if (data.init) {
         p.init = data.init;
@@ -354,12 +370,15 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
 
   function sync(force = false) {
     if (!force && page && current(page)) return;
+    const old = page;
+    page = null;
+    old?.controller.abort();
+    old?.dismiss?.(null);
     init.reset();
     panel.hidden = true;
-    panel.replaceChildren();
-    page = null;
+    detach(old);
     if (view.session || !view.cwd) return;
-    page = { load: sessionLoad, cwd: view.cwd };
+    page = { load: sessionLoad, cwd: view.cwd, controller: new AbortController() };
     page.ready = load(page);
   }
   addEventListener('freehand-state', () => sync());
@@ -384,7 +403,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     if (!firstSend && (tree !== p.root || plan.action !== 'use')) {
       throw new Error(tr('Send a first message to use this checkout.', '请先发送首条消息以使用所选工作位置。'));
     }
-    if (tree.needsTrust && (!await trustShare(tree) || !current(p))) return null;
+    if (tree.needsTrust && (!await ask(p, trustShare, tree) || !current(p))) return null;
     if (p.hg) {
       await mercurial.ready(p, tree);
       if (!current(p) || tree !== p.tree || plan !== p.plan) return null;
@@ -404,6 +423,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     await p.root.reading;
     if (!current(p)) return;
     const { branch, bookmark, node, rev, merging, new_branch, committed, failed } = p.root;
-    return { ...p.data, branch, bookmark, node, rev, merging, new_branch, committed, error: failed };
+    const { repo, vcs, root, cwd } = p.data;
+    return { repo, vcs, root, cwd, branch, bookmark, node, rev, merging, new_branch, committed, error: failed };
   };
 };

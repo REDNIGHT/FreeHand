@@ -227,6 +227,8 @@ F030 新对话在输入框下方并列搜索工作树和本地分支，主工作
 主线默认沿用项目上次首发选择或主工作树分支，可选「无主线」；Git 排除工作分支。选择主线不检出、不合并。
 Hg 先显示工作目录，按选中目录读取分支和书签；主线「更多」可单独加载未访问 Share 的书签。只在当前新对话页面
 复用同目录请求和成功结果，不持久化或跨页面复用。重新新建、切换项目后重读，迟到结果不覆盖当前目录。
+F030 关闭弹窗时释放表单与取消、键盘回调。离开新对话、首发进入会话或重新新建时，解除旧页面的菜单、快照按压监听，
+取消其未完成的只读请求；保留 F033 共享刷新及已提交的写操作。只在 Chrome 回归测试中主动触发垃圾回收。
 F030 两栏分别搜索，切换主线只更新相关标签和底部提示。Hg 顶部自动摘要复用本页初次检出，命名分支在本页共享，
 目录状态和私有书签仍分别读取。主线候选按新访问目录补充。占用统计只随工作树快照更新。
 Hg 主线可选命名分支或带目录身份的书签。工作分支与活动书签分别勾选；再次选择书签或选「不使用书签」可取消，
@@ -296,6 +298,7 @@ AI 整理只追加候选新任务；核对重复、用户修改优先、子对�
 | F027 | `test_trim.py`、`test_usercommands.py`、`test_history_pages.py`、`test_rewind_preview.py` |
 | F028 | `test_merge_target.py`、`test_web_merge_target.py`、`test_hg_merge_target.py`、`test_web_hg_merge_target.py` |
 | F029 | `test_button_perf.py`；实测另行指定 `button_perf.py --require-browser -s`，不设 CI 耗时门槛 |
+| F030 释放 | `test_web_draft_cleanup.py`、`test_web_dialogs.py`、`test_web_daily.py`、F031、F033 |
 | F030 首屏 | `test_project_access.py`、`test_web_draft_speed.py`、`test_web_e2e_more.py`、F012、F019 |
 | F030 | `test_checkout_draft.py`、`test_web_checkout_draft.py`、`test_hg_draft.py`、`test_web_hg_draft.py`、F010、F028 |
 | F031 | `test_project_init.py`、`test_web_project_init.py`、F030 |
