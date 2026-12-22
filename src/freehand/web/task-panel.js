@@ -98,7 +98,7 @@
   async function open(body, sid) {
     if (!sid) {
       body.replaceChildren(panelEmpty("folder", tr("Task panel", "任务面板"),
-        tr("Start a conversation to bind a folder.", "先开始一个对话，再绑定任务目录。")));
+        tr("Start a conversation to choose a folder.", "先开始一个对话，再选择任务目录。")));
       return;
     }
     const live = () => body.isConnected && sid === view.session;
@@ -222,22 +222,27 @@
       if (!live()) return;
       const folder = field(tr("Task folder", "任务目录"), path);
       folder.placeholder = tr("Absolute folder path", "输入任务目录绝对路径");
-      const apply = () => folder.value.trim() && bind(folder.value.trim());
-      const set = button(tr("Bind", "绑定"), apply);
-      set.disabled = true;
-      folder.oninput = () => { set.disabled = !folder.value.trim() || folder.value.trim() === path; };
-      folder.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) set.click(); };
-      const top = row(folder, set);
-      if (desktop?.pickFolder) top.append(button(tr("Choose", "选择"), async () => bind(await desktop.pickFolder())));
+      const choose = button(tr("Choose", "选择"), async () => {
+        const typed = folder.value.trim();
+        const picked = desktop?.pickFolder ? await desktop.pickFolder()
+          : typed && typed !== path ? typed
+          : await askText(tr("Choose task folder", "选择任务目录"), folder.placeholder, path, {action: tr("Choose", "选择")});
+        if (picked?.trim() && picked !== path) await bind(picked.trim());
+      });
+      folder.onkeydown = guard(async e => {
+        const value = folder.value.trim();
+        if (e.key === "Enter" && !e.isComposing && value && value !== path) await bind(value);
+      });
+      const top = row(folder, choose);
       if (path) {
         folder.title = path;
         folder.scrollLeft = folder.scrollWidth;
-        top.append(button(tr("Open", "打开"), () => request("open")), button(tr("Unbind", "解绑"), () => bind("")));
+        top.append(button(tr("Open", "打开"), () => request("open")));
       }
       body.replaceChildren(top);
       if (!path) {
-        body.append(panelEmpty("folder", tr("Bind a task folder", "绑定任务目录"),
-          tr("Choose a folder for this conversation.", "每个对话可绑定一个目录。解绑不会删除文件。")));
+        body.append(panelEmpty("folder", tr("Choose a task folder", "选择任务目录"),
+          tr("Choose a folder for this conversation.", "为当前对话选择一个目录，或输入路径后按回车。")));
         return;
       }
       const toolbar = row(button(tr("Organize with AI", "AI 整理任务"), () => send(null), "tp-send ink"),
