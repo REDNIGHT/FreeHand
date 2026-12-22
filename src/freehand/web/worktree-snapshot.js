@@ -39,6 +39,7 @@ window.freehandWorktrees = (() => {
     if (host.matches('.workbench')) return; // Panel updates already guard a pressed row.
     host.onpointerdown = event => {
       if (!event.isPrimary || event.button || !event.target.closest('.other-tree, .draft-option')) return;
+      host.snapshotPress?.abort();
       const hold = host.snapshotPress = new AbortController();
       const release = e => {
         if (e.pointerId != null && e.pointerId !== event.pointerId) return;
@@ -54,6 +55,12 @@ window.freehandWorktrees = (() => {
         window.addEventListener(type, release, { capture: true, signal: hold.signal });
       }
       window.addEventListener('blur', release, { signal: hold.signal });
+    };
+    return () => {
+      host.snapshotPress?.abort();
+      host.snapshotPress = host.snapshotUpdate = null;
+      host.onpointerdown = host.onSnapshot = null;
+      delete host.dataset.treeProject;
     };
   }
   async function run(source, discover) {

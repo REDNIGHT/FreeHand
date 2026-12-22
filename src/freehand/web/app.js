@@ -587,12 +587,9 @@ function openDialog(build, cls = "") {
   if (dialog.open && dialog.classList.contains("settings") && !cls.includes("settings")) {
     return stackedDialog(build, cls);
   }
-  if (dialog.open) {                                  // never throw InvalidStateError on nested/repeated open
-    const prev = dialogResolve;
-    dialogResolve = null;
-    dialog.close();
-    if (prev) prev(null);
-  }
+  // A native close event may still be queued. Settle the old owner before reusing its element.
+  if (dialogResolve) dialogResolve(null);
+  else if (dialog.open) dialog.close();
   return new Promise((resolve) => {
     dialog.className = cls;
     dialog.onkeydown = null;
@@ -605,9 +602,11 @@ function openDialog(build, cls = "") {
       settled = true;
       cleanOutside();
       dialog.removeEventListener("close", closed);
-      if (dialogResolve === done) dialogResolve = null;
-      document.querySelectorAll("dialog.stacked[open]").forEach(box => box.close());
-      if (dialog.open) dialog.close();
+      if (dialogResolve === done) {
+        dialogResolve = null;
+        document.querySelectorAll("dialog.stacked[open]").forEach(box => box.close());
+        clearDialog(dialog);
+      }
       resolve(value);
       setTimeout(() => {                              // back to the message, unless what was chosen moved it
         if (!dialog.open && (!document.activeElement || document.activeElement === document.body)) input.focus();
@@ -623,6 +622,13 @@ function openDialog(build, cls = "") {
     dialog.showModal();
     dialog.focus();                                   // not its first button: nothing is chosen until the person does
   });
+}
+
+function clearDialog(box) {
+  // The shared dialog outlives the page that built the form and its captured callbacks.
+  box.oncancel = box.onkeydown = null;
+  if (box.open) box.close();
+  box.replaceChildren();
 }
 
 function cancelling(box, done) {
@@ -649,11 +655,13 @@ function stackedDialog(build, cls) {
       if (settled) return;
       settled = true;
       cleanOutside();
-      if (box.open) box.close();
+      box.removeEventListener("close", closed);
+      clearDialog(box);
       box.remove();
       resolve(value);
     };
-    box.addEventListener("close", () => done(null));
+    const closed = () => done(null);
+    box.addEventListener("close", closed);
     build(box, done);
     box.oncancel = cancelling(box, done);
     cleanOutside = dismissOnOutside(box, done);
