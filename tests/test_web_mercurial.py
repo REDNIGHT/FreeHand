@@ -203,8 +203,19 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     assert page.eval("document.querySelector('.hg-worktree + .hg-worktree .what span').innerText") == str(folder)
     title = page.eval("document.querySelector('.hg-worktree + .hg-worktree .what b').innerText")
     assert title == f'default · {bookmark}'
+    page.eval("document.querySelector('.worktree-tools input').focus()")
+    page.call('Input.insertText', {'text': 'REVIEW-'})
+    assert page.eval("document.querySelectorAll('.hg-worktree:not([hidden])').length") == 1
+    assert page.eval("document.querySelector('.hg-worktree:not([hidden]) .what span').textContent") == str(folder)
+    page.eval("document.activeElement.value = ''; document.activeElement.dispatchEvent(new Event('input'))")
     for width in (300, 420, 520):
         page.eval(f"document.querySelector('.workbench').style.width = '{width}px'")
+        assert page.eval("document.querySelector('.hg-discover span').checkVisibility()") == (width > 300)
+        assert page.eval("""(() => {
+            const bar = document.querySelector('.worktree-tools');
+            return bar.scrollWidth <= bar.clientWidth && [...bar.querySelectorAll('button')].every(b =>
+                b.checkVisibility() && b.title && b.offsetTop === bar.querySelector('.refresh').offsetTop);
+        })()""")
         assert page.eval("document.querySelector('.hg-open .i').getBoundingClientRect().width > 0") == (width == 300)
         assert page.eval("document.querySelector('.hg-open span').offsetWidth > 0") == (width > 300)
         assert page.eval("""[...document.querySelectorAll('.hg-worktree .what > *')].every(e =>
@@ -343,8 +354,8 @@ def test_find_shares_refreshes_open_panel_without_registration(client, repo, tmp
     refresh_worktrees(page)
     rows = "[...document.querySelectorAll('.hg-worktree')]"
     assert page.eval(rows + '.length') == 1
-    buttons = "[...document.querySelectorAll('.git-content > :last-child > button')].map(b => b.textContent)"
-    assert page.eval(buttons) == ['Collect worktrees', 'New Hg Share…']
+    buttons = "[...document.querySelectorAll('.worktree-tools button')].map(b => b.getAttribute('aria-label'))"
+    assert page.eval(buttons) == ['Collect worktrees', 'New Hg Share…', 'Refresh']
     refresh_worktrees(page, '.hg-discover')
     page.wait_for("document.querySelector('.hg-scan-result')?.textContent.includes('No other Hg Shares')", timeout=30)
     assert str(tmp_path) in page.eval("document.querySelector('.hg-scan-result').textContent")
@@ -363,7 +374,7 @@ def test_find_shares_refreshes_open_panel_without_registration(client, repo, tmp
     assert page.eval(f'{user}?.textContent') == 'Share conversation'
     assert page.eval(f'{user}.closest(".hg-worktree").querySelector(".what span").textContent') == str(a)
     assert '2' in page.eval("document.querySelector('.hg-scan-result').textContent")
-    assert page.eval(buttons) == ['Collect worktrees', 'New Hg Share…']
+    assert page.eval(buttons) == ['Collect worktrees', 'New Hg Share…', 'Refresh']
     assert not hgshares.registry(repo).exists() and session.trust(b) is None
     hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(tmp_path / 'later'))
     page.eval("freehandWorkbench.open('git')")
