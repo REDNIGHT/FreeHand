@@ -17,7 +17,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
   }
   function chip(b, glyph, label, title, bookmark) {
     const mark = el("span", "checkout-icon");
-    mark.append(icon(glyph));
+    mark.append(typeof glyph === "string" ? icon(glyph) : glyph);
     b.replaceChildren(mark, el("span", "checkout-label raw", label));
     if (bookmark) {
       const active = refLabel(bookmark, true);

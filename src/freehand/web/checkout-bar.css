@@ -61,14 +61,11 @@
 .branches-menu .branch-list .picker-ref { gap: 8px; }
 .worktrees-menu .tree-path { flex: none; white-space: nowrap; }
 .checkout-menu .sub { overflow-wrap: anywhere; }
-#checkout-bar .merge-target .checkout-icon { color: var(--muted); }
-#checkout-bar .merge-target .checkout-icon .i { stroke-width: 2.4; }
-#checkout-bar .merge-target .checkout-icon .i + .i { position: absolute; inset: 0; }
-#checkout-bar .merge-target [data-included=true] { opacity: .2; }
-#checkout-bar .merge-target [data-included=false] { color: var(--ink); }
-.tree-status.merged { color: var(--ok); }
-.tree-status.merged .i + .i { position: absolute; right: -4px; bottom: -2px;
-  width: 10px; height: 10px; stroke-width: 3; }
+.mainline-icon { position: relative; display: inline-flex; color: var(--muted); }
+.mainline-icon .i { stroke-width: 2.4; }
+.mainline-icon .i + .i { position: absolute; inset: 0; }
+.mainline-icon [data-included=true] { opacity: .2; }
+.mainline-icon [data-included=false] { color: var(--ink); }
 .targets-menu .branch-list button > .i { margin-left: auto; color: var(--accent); }
 .targets-menu .merge-footer { border-top: 1px solid var(--hair); }
 .merge-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }

@@ -54,17 +54,19 @@ function initConversationTree() {
   }
   // A child being merged says nothing about its parent. Do not aggregate it with task states.
   function showMerged(row, id) {
-    if (!merged[id]) { row.querySelector(".tree-status.merged")?.remove(); return; }
+    row.querySelector(".tree-status.merged")?.remove();
+    if (!merged[id]) return;
     const mark = el("span", "tree-status merged");
     mark.title = "Merged into main";
     mark.setAttribute("aria-label", mark.title);
     mark.setAttribute("role", "img");
-    mark.append(icon("gitmerge"), icon("check"));
+    // Older entries are just true, so the reverse arrow stays neutral until the next confirmed read.
+    mark.append(mainlineIcon(true, merged[id].incoming));
     row.querySelector(".tree-new, .x").before(mark);
   }
-  function mergeChanged(id, value) {
-    if (Boolean(merged[id]) === value) return;
-    if (value) merged[id] = true; else delete merged[id];
+  function mergeChanged(id, value, incoming) {
+    if (Boolean(merged[id]) === value && (!value || merged[id].incoming === incoming)) return;
+    if (value) merged[id] = {incoming}; else delete merged[id];
     keep("freehand.treeMerged", merged);
     const node = view.tree && nodes.get(id);
     if (node) showMerged(node.row, id);

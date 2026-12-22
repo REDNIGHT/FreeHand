@@ -194,12 +194,20 @@ def test_tree_reuses_last_confirmed_merge_per_conversation(client, checkout, chr
     mark = f'.tree-row[data-sid="{c.dir.name}"] .tree-status.merged'
     page.wait_for(f"!!document.querySelector('{mark}')")
     assert page.eval("document.querySelectorAll('.tree-status.merged').length") == 1
-    assert page.eval(f"document.querySelector('{mark}').innerHTML === "
-                     "icon('gitmerge').outerHTML + icon('check').outerHTML")
+    arrows = f"[...document.querySelectorAll('{mark} svg')].map(a => a.dataset.included)"
+    same_icon = (f"document.querySelector('{mark} .mainline-icon').isEqualNode("
+                 "document.querySelector('.merge-target .mainline-icon'))")
+    assert page.eval(same_icon)
+    assert page.eval(arrows) == ['true', 'false']
+    assert page.eval(f"[...document.querySelectorAll('{mark} svg')].map(a => "
+                     "Number(getComputedStyle(a).opacity))") == [.2, 1]
     page.eval('loadOverview()')
     assert page.eval(queries) == before
     page.eval(f"openSession('{other.name}')")
     page.wait_for(f"view.session === '{other.name}' && !!document.querySelector('.tree-row.current')")
+    # Before bidirectional icons, the cache only recorded inclusion in main.
+    legacy = saved(client.hub.cwd, 'Previously merged', 3)
+    page.eval(f"keep('freehand.treeMerged', {{...recall('freehand.treeMerged', {{}}), '{legacy.name}': true}})")
     page.wait_for('freehandStorage.flush()')
     page.call('Page.reload')
     page.wait_for("typeof view !== 'undefined' && "
@@ -208,6 +216,8 @@ def test_tree_reuses_last_confirmed_merge_per_conversation(client, checkout, chr
     page.wait_for(queries + ' >= 1')
     assert not page.eval("!!document.querySelector('.tree-row.current .merged')")
     assert page.eval(queries) == 1
+    assert page.eval(arrows) == ['true', 'false']
+    assert page.eval(arrows.replace(c.dir.name, legacy.name)) == ['true', None]
     commit(c.cwd, 'new change')
     page.eval(f"openSession('{c.dir.name}')")
     page.wait_for("!!document.querySelector('.merge-target[data-status=pending]')")
@@ -216,7 +226,13 @@ def test_tree_reuses_last_confirmed_merge_per_conversation(client, checkout, chr
     page.wait_for("!!document.querySelector('.merge-now:enabled')")
     click(page, '.merge-now')
     page.wait_for(f"!!document.querySelector('{mark}')")
+    assert page.eval(same_icon)
+    assert page.eval(arrows) == ['true', 'true']
+    # Only the reverse direction changes when main advances again.
+    wb.git(client.hub.cwd, 'commit', '--allow-empty', '-m', 'main advances')
     click(page, '.merge-target')
+    page.wait_for(f"{arrows}.join() === 'true,false'")
+    assert page.eval(same_icon)
     page.wait_for("!!document.querySelector('.targets-menu .no-mainline')")
     click(page, '.targets-menu .no-mainline')
     page.wait_for(f"!document.querySelector('{mark}')")

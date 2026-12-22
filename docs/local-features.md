@@ -66,7 +66,7 @@
 | F011 | `extensions/context.py`、`control.py`、`session.py` | 界面管理绑定与快照；命令不移动会话 |
 | F011 Git | `git_executable.py`、`vcs.py`、`workbench.py` | 仅进程缓存；检测 macOS 系统 Git 和备选 Git 的工作树能力 |
 | F011 重开 | `extensions/reopen_checkout.py`、`web/reopen-checkout.js` | 只读复核绑定；同目录变化见 F019，核对锁与旧快照隔离 |
-| F012 合并 | `web/merge-target.js`、`web/conversation-tree.js`、`web/state.js` | 按会话缓存 F028 底栏已合并标记 |
+| F012 合并 | `web/merge-target.js`、`web/conversation-tree.js`、`web/state.js` | 已合入主线的对话复用 F028 底栏双向箭头与明暗状态 |
 | F012 切换 | `web/session-open.js`、`web/app.js`（`fix/session-open`） | 按下时延后重绘，合并重复请求，失败保留原对话连接 |
 | F012 | `conversation_tree.py`、`extensions/context.py`、`web/conversation-tree.js` | `conversation-tree.json`；项目边界与顺序 |
 | F013 | `scheduler/`、`extensions/scheduled_turn.py`、`server.py`、`web/scheduler.js` | `scheduler.sqlite`；预算、暂停与策略恢复 |
@@ -200,7 +200,7 @@ Git 按对话选择其他本地分支，不切换检出。在刷新和打开菜�
 菜单首项「无主线」按对话记住取消选择，隐藏合并与回同步操作，保留回同步偏好。
 底栏上箭头 → 表示主线是否包含当前分支，下箭头 ← 表示当前分支是否包含主线。已包含的箭头淡至 20% 不透明度，
 待合并的箭头使用正常文字颜色，
-无主线或状态未知时为灰色；悬停显示两向说明。对话树仍只标记已合入主线。菜单不重复显示状态摘要。
+无主线或状态未知时为灰色；悬停显示两向说明。对话树仅在已合入主线时显示相同的双向箭头。菜单不重复显示状态摘要。
 点击立即弹出，复用同一对话和目录的候选及进行中查询，
 后台原位刷新并保留搜索；读取超过 15 秒或失败可重试。仅实时查询完成后显示合并操作，执行前再次校验。
 Hg 未选 Share 只列登记目录，选择时验证身份并读取分支和活动书签；打开菜单不访问无关 Share。
