@@ -158,23 +158,59 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     p.bottom.replaceChildren(icon('gitmerge'), el('strong', '', label), ...buttons, more);
   }
 
-  function draw(p) {
-    const { tree, plan, data, hg } = p;
-    const pending = creating(plan.action);
-    const chosen = hg ? mercurial.location(p) : null;
-    const branch = hg ? chosen.branch : plan.branch || tree.branch || '';
-    const target = !hg && p.target === branch ? '' : p.target;
+  function drawTrees(p, updating = false) {
+    const { tree, data } = p, pending = creating(p.plan.action);
     const main = tr('Main', '主工作树');
     const rows = data.worktrees.map(w => {
       const count = tr(`${w.count} chats`, `${w.count} 对话`);
       const status = w.busy ? tr('Running', '运行中') : tr('Idle', '空闲');
       return { key: w.path, name: baseName(w.path), title: w.path, selected: !pending && w === tree,
         match: [w.path, short(w.path), w.branch, w.bookmark].join(' '), busy: w.busy,
-        tags: [w.main && main, count, status].filter(Boolean).join(' · '),
+        tags: [w.main && main, w.count === undefined ? p.activity || '…' : `${count} · ${status}`]
+          .filter(Boolean).join(' · '),
         disabled: !w.identity || w.error || (w.unregistered && !w.selectable && !w.needsTrust),
         select: () => select(p, w) };
     });
-    fill(p.left, rows);
+    const list = p.left.list;
+    if (updating && (list.matches(':hover, :focus-within') || list.scrollTop)) {
+      // A late count must not replace the target between pointerdown and click.
+      const byPath = new Map(rows.map(row => [row.key, row]));
+      for (const b of list.querySelectorAll('button')) {
+        const row = byPath.get(b.dataset.key), tag = b.querySelector('small');
+        tag.textContent = row.tags;
+        tag.classList.toggle('running', row.busy);
+        b.setAttribute('aria-label', `${row.title} · ${row.tags}`);
+      }
+    } else fill(p.left, rows);
+  }
+
+  async function loadActivity(p) {
+    // Do not compete with the first Hg reference read, or make sending wait for occupancy.
+    if (p.hg) await p.root.reading;
+    if (!current(p)) return;
+    try {
+      const result = await get('checkout-picker', { picker: 'draft-activity' });
+      if (!current(p)) return;
+      const rows = new Map(result.worktrees.map(w => [w.path, w]));
+      for (const w of p.data.worktrees) {
+        const stats = rows.get(w.path);
+        if (stats && stats.identity === w.identity) Object.assign(w, stats);
+      }
+      p.data.worktrees.sort((a, b) => Number(!!b.main) - Number(!!a.main) || (b.recent || 0) - (a.recent || 0));
+    } catch {
+      if (!current(p)) return;
+    }
+    p.activity = tr('Unknown', '状态未知');
+    drawTrees(p, true);
+  }
+
+  function draw(p) {
+    const { tree, plan, data, hg } = p;
+    const pending = creating(plan.action);
+    const chosen = hg ? mercurial.location(p) : null;
+    const branch = hg ? chosen.branch : plan.branch || tree.branch || '';
+    const target = !hg && p.target === branch ? '' : p.target;
+    drawTrees(p);
     const firstCommit = tr('Make a first commit before creating another checkout.', '请先完成首次提交，再新建工作位置。');
     for (const col of [p.left, p.right]) {
       const source = hg && col === p.left ? p.root : tree;
@@ -258,8 +294,9 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
         mercurial.load(p, p.root);
       } else p.target = saved === '' || p.names.includes(saved) ? saved : p.names.includes(p.main) ? p.main : '';
       show(p);
+      void loadActivity(p);
     } catch (err) {
-      if (!current(p)) return;
+      if (!current(p) || err.code === 'unlisted_project') return;
       p.error = err;
       const retry = button('draft-add', '', tr('Retry', '重试'));
       retry.onclick = () => sync(true);

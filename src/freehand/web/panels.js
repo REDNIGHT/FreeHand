@@ -5,7 +5,7 @@
   const zh = () => document.documentElement.lang === "zh-CN";
   const tr = (en, cn) => (zh() && cn ? cn : en);
   let summary = null, summaryFor = "", summaryReq = 0, scripts = [], scriptsFor = "";
-  let scriptsRevision = 0, overviewDirty = false;
+  let scriptsRevision = 0, overviewDirty = false, loadingScripts;
 
   // ---- where the controls act: the open conversation, else the project chosen on the new-session page ----------
   const place = () => (view.session ? { session: view.session }
@@ -15,6 +15,10 @@
   const get = (name, data = {}) => {
     const where = place();
     if (!where) return Promise.reject(new Error(tr("Choose a project first.", "请先选择项目。")));
+    if (where.folder) {
+      const project = view.overview?.projects.find(p => p.path === where.folder);
+      if (project?.sessions[0]) where.project_session = project.sessions[0].id;
+    }
     return api(`/api/workbench/${name}?${new URLSearchParams({ ...where, ...data })}`);
   };
   const post = (name, data = {}) => api(`/api/workbench/${name}`, { ...place(), ...data });
@@ -153,10 +157,17 @@
     const params = { pr: pr ? "1" : "0", ...(tab ? { tab, cwd } : {}) };
     let result;
     try {
-      const [s, sc] = await Promise.all([get("git-summary", params),
-        localView || scriptsFor === key ? null : get("scripts").catch(() => null)]);
+      if (!localView && scriptsFor !== key && loadingScripts?.key !== key) {
+        const request = get("scripts").catch(() => null);
+        loadingScripts = { key, request };
+        request.then(sc => {
+          if (loadingScripts?.request !== request) return;
+          loadingScripts = null;
+          if (sc && key === placeKey() && revision === scriptsRevision) { scripts = sc.items || []; scriptsFor = key; }
+        });
+      }
+      const [s] = await Promise.all([get("git-summary", params), localView ? null : loadingScripts?.request]);
       if (!current() || (view.session && s.cwd && s.cwd !== cwd)) return;
-      if (sc && revision === scriptsRevision) { scripts = sc.items || []; scriptsFor = key; }
       result = s;
     } catch (err) {
       if (current() && showing()) panel.failed(err.message);
@@ -485,9 +496,13 @@
   addEventListener("freehand-session-created", (event) => {
     const { worktree, id } = event.detail;
     if (!["new", "isolate", "share"].includes(worktree?.action)) return;
-    const setup = scripts.filter((s) => s.setup);
+    const key = placeKey();
+    const pending = scriptsFor === key ? Promise.resolve({ items: scripts })
+      : loadingScripts?.key === key ? loadingScripts.request : get("scripts").catch(() => null);
     setTimeout(() => guard(async () => {
-      for (const s of setup) if (view.session === id) await terminal.start(s.command, s.name);
+      for (const s of (await pending)?.items || []) {
+        if (s.setup && view.session === id) await terminal.start(s.command, s.name);
+      }
     })(), 300);
   });
 
@@ -771,7 +786,7 @@
     const key = placeKey(), busy = Boolean(view.state?.busy);
     if (key !== lastKey) {
       menuReq++;
-      lastKey = key; summary = null; overviewDirty = false; scriptsFor = ""; scripts = [];
+      lastKey = key; summary = null; overviewDirty = false; scriptsFor = ""; scripts = []; loadingScripts = null;
       drawAll();
       // Reopening the visible version tab already reads the new directory and the composer together.
       if (!checkout()) soon();

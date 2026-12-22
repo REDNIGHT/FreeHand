@@ -3343,7 +3343,10 @@ async function loadOverview(cwd, current = () => true) {
   if (view.projectsShown) query.set("projects", String(view.projectsShown));
   if (view.unfolded.size) query.set("all", [...view.unfolded].filter((p) => p !== null).join("\n"));
   if (view.unfolded.has(null)) query.set("all_no_project", "1");
-  const data = await api("/api/state" + (String(query) ? `?${query}` : ""));
+  loadOverview.pending = req;
+  const data = await api("/api/state" + (String(query) ? `?${query}` : "")).finally(() => {
+    if (loadOverview.pending === req) loadOverview.pending = 0;
+  });
   if (req !== loadOverview.req || !current()) return data;
   noticeFinished(data);
   if (view.cwd !== data.cwd) loadCommands(data.cwd);
@@ -4125,10 +4128,11 @@ function putInInput(text) {
 // *loading*: the page has just loaded, and the input is empty because nothing has been brought to it yet, not
 // because the draft of the new session was taken out
 const newFromCurrent = () => clearSession(false, view.session);
-function clearSession(loading = false, parent = null) {
+function clearSession(loading = false, parent = null, folder = undefined) {
   cancelSessionOpen();
   window.freehandSuggestions?.leave();
   if (!loading) keepDraft();
+  if (folder !== undefined) view.cwd = folder;
   view.newParent = parent;
   keep("freehand.lastSession", "");
   stopListening();
@@ -4147,7 +4151,8 @@ function clearSession(loading = false, parent = null) {
   toBottom();
   setState(null);
   window.freehandSuggestions?.resume();
-  if (view.overview) drawSessions();
+  if (folder !== undefined && view.tree) view.treeUI.showDraft();
+  else if (view.overview) drawSessions();
   // drawn again under a menu opened meanwhile (a project that has loaded): the menu keeps the focus, and stays open
   if (!document.querySelector(".pop")) $("input").focus();
 }
@@ -7056,6 +7061,19 @@ $("title").addEventListener("click", () => {
 let folderLoad = 0;
 const openFolder = guard(async (folder, parent = null) => {
   const load = ++folderLoad;
+  // Already listed paths can restore their own draft immediately. The service still checks every checkout request.
+  const known = view.overview && (folder === view.cwd || folder === null ||
+    view.overview.projects.some(p => p.path === folder && !p.missing));
+  if (known) {
+    const moved = folder !== view.cwd;
+    view.opening = null;
+    clearSession(false, parent, folder);
+    if (moved) loadCommands(folder);
+    desktop?.rememberFolder?.(folder);
+    const generation = sessionLoad;
+    loadOverview(folder, () => generation === sessionLoad && load === folderLoad).catch(() => {});
+    return;
+  }
   clearSession(false, parent);
   const shown = input.value;
   const loading = view.opening = loadOverview(folder);
@@ -7328,6 +7346,7 @@ view.treeUI = initConversationTree();
   // (and, while one works, in a tab out of sight too: its end is what a notification says)
   let last = Date.now();
   setInterval(() => {
+    if (loadOverview.pending) return;  // A poll must not supersede a slow project switch.
     const working = sessionGroups(view.overview).some((p) => p.sessions.some((s) => s.busy));
     if (document.hidden && !working) return;
     const inList = !view.tree && $("sessions").contains(document.activeElement);

@@ -630,7 +630,7 @@ def project_path(info: dict[str, Any]) -> str | None:
     return info.get("project", info.get("cwd"))
 
 
-def info(d: Path) -> dict[str, Any]:
+def info(d: Path, *, with_title: bool = True) -> dict[str, Any]:
     try:
         data = json.loads((d / "session.json").read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
@@ -655,7 +655,8 @@ def info(d: Path) -> dict[str, Any]:
     except (FileNotFoundError, ValueError, KeyError, TypeError, IndexError):
         data["asked"], data["has_messages"] = 0.0, False
     data["asked"] = data["asked"] or data["updated"]
-    data["title"] = data.get("title") or first_user_text(d)
+    if with_title:
+        data["title"] = data.get("title") or first_user_text(d)
     data["path"] = d
     data["meta"] = meta
     return data
