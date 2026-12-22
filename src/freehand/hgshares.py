@@ -291,7 +291,8 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
     return result
 
 
-def create(root: Path, main: Path, records: dict, data: dict, *, prefer_name: bool = False) -> Path:
+def create(root: Path, main: Path, records: dict, data: dict, *, prefer_name: bool = False,
+           directory: str | None = None) -> Path:
     if root != main:
         _selectable(main, root, records)
     mode = data.get('mode', 'bookmark')
@@ -315,9 +316,11 @@ def create(root: Path, main: Path, records: dict, data: dict, *, prefer_name: bo
     # Publish only a complete checkout. Never clean up an existing or already published working folder.
     with tempfile.TemporaryDirectory(dir=parent) as staging:
         checkout = Path(staging) / 'checkout'
-        leaf = name.replace('/', '-')
+        leaf = directory or name.replace('/', '-')
         target = parent / leaf
-        if not prefer_name or os.path.lexists(target) or str(target) in records:
+        if directory:
+            require(not os.path.lexists(target) and str(target) not in records, 'Share directory exists. 目录已存在。', 409)
+        elif not prefer_name or os.path.lexists(target) or str(target) in records:
             target = parent / (leaf[:48] + '-' + uuid.uuid4().hex[:10])
         # Do not use -B: a Share's bookmarks must never move those of another working copy.
         hg(root, '--config', 'extensions.share=', 'share', '-U', '--', str(main), str(checkout))
@@ -346,7 +349,7 @@ def _selectable(main: Path, target: Path, records: dict) -> dict:
 
 
 def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bool = False,
-         prepare=None) -> Path:
+         prepare=None, directory: str | None = None) -> Path:
     root = hg_root(cwd)
     require(root and data.get('vcs') == 'hg', 'Select a Mercurial project.')
     with writing(root) as (main, records):
@@ -357,7 +360,7 @@ def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bo
             external = target != main and not _selectable(main, target, records)['managed']
             here = prepare(target) if prepare else hgflow.current(target)
         else:
-            target = create(root, main, records, data, prefer_name=prefer_name)
+            target = create(root, main, records, data, prefer_name=prefer_name, directory=directory)
             external = False
             here = hgflow.current(target)
         info = {'project': main, 'branch': here['bookmark'] or here['branch'], 'base': here['node'], 'vcs': 'hg'}

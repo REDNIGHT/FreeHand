@@ -94,6 +94,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
   function select(p, tree, plan = {}) {
     if (!current(p)) return;
     p.invalidTree = false;
+    if (!creating(plan.action) && (tree !== p.tree || !plan.action)) p.explicitTree = true;
     p.tree = tree;
     p.plan = { action: 'use', ...plan };
     if (p.hg) mercurial.load(p, tree);
@@ -277,7 +278,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     }
     targets(p, hg ? null : branch, target);
     const path = tree.path === data.root ? data.cwd : tree.path;
-    const where = pending ? tr('To create: ', '待新建：') + (hg ? 'Hg Share' : tr('worktree', '工作树'))
+    const where = pending ? tr('To create: ', '待新建：') + (plan.directory || (hg ? 'Hg Share' : tr('worktree', '工作树')))
       : (tree.main ? tr('Directly in main worktree · ', '直接在主工作树工作 · ') : '') + path;
     let ref = branch || (hg ? 'Hg Share' : tr('Detached HEAD', '游离 HEAD'));
     if (['switch', 'update'].includes(plan.action)) ref += tr(' (switch on send)', '（首发时切换）');
@@ -305,6 +306,20 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     const { data, hg } = p;
     const addTree = hg ? tr('New Share', '新建 Share') : tr('New worktree', '新建工作树');
     p.left = column(p, true, addTree, hg && !data.can_create ? null : async () => {
+      if (view.newParent) {
+        if (p.naming) return;
+        p.naming = true;
+        try {
+          const info = await get('checkout-picker', { picker: 'child-source', parent: view.newParent },
+            p.controller.signal);
+          if (!current(p) || dialog.open || view.sending) return;
+          const tree = p.explicitTree ? p.tree : p.root;
+          if (!tree.node) return toast(tr('Wait for the checkout to load.', '请等待工作目录加载完成。'));
+          const options = await ask(p, window.freehandChildCheckout, { tr, button, p, tree, ...info });
+          if (options) select(p, hg ? p.root : tree, options);
+        } finally { p.naming = false; }
+        return;
+      }
       if (!hg) return addGit(p, true);
       const options = await ask(p, shareOptions, p.root);
       if (options) select(p, p.root, { ...options, action: 'share' });

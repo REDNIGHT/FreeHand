@@ -130,7 +130,7 @@ def bind(bench, cwd: Path, data: dict, metadata: dict) -> Path:
         if data.get('alsoBookmark'):
             require(data['mode'] == 'branch', STALE, 409)
             options['alsoBookmark'] = data['alsoBookmark']
-        folder = hgshares.bind(cwd, options, metadata=metadata)
+        folder = hgshares.bind(cwd, options, metadata=metadata, directory=data.get('directory'))
     elif path == root:
         here = prepare(root)
         folder = session.create(cwd, interactive=True, web=True, metadata=metadata, hg_branch=here['branch'])

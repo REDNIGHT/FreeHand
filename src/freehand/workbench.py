@@ -569,6 +569,9 @@ class Workbench:
             from freehand import checkout_picker, conversation_branch
             controller, cwd, project = self.place(data)
             require(not controller or data.get("cwd") == str(cwd), "The working folder changed.", 409)
+            if not controller and data.get('picker') == 'child-source':
+                from freehand import child_checkout
+                return child_checkout.suggestion(cwd, data.get('parent'))
             if not controller and data.get('picker') in ('draft', 'hg-refs', 'draft-activity'):
                 from freehand import checkout_draft
                 if data['picker'] == 'hg-refs':

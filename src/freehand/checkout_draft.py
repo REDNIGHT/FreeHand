@@ -91,6 +91,7 @@ def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
             and (tree == root or same_repository(root, tree)), STALE, 409)
     require(session.trust(tree) in (None, session.trust(cwd)), 'Conflicting worktree trust decisions.', 403)
     action = data['action']
+    base = row['node']
     require(action in ('use', 'switch', 'create', 'isolate', 'new'), 'Choose a checkout action.')
     branch = row['branch'] if action == 'use' else gitflow.branch_name(data.get('branch'))
     heads, _ = merge_target.local_heads(root)
@@ -105,8 +106,10 @@ def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
         else:
             require(branch not in heads, 'Branch already exists. 分支已存在。', 409)
         if action in ('isolate', 'new'):
-            base = '' if action == 'isolate' else row['node']
-            tree = gitflow.new_worktree(cwd, branch, base, existing=action == 'isolate')
+            if action == 'new' and data.get('directory') and data.get('parentSource'):
+                base = data['parentSource']['node']
+            tree = gitflow.new_worktree(cwd, branch, base if action == 'new' else '',
+                                        existing=action == 'isolate', directory=data.get('directory'))
             require(same_repository(root, tree), STALE, 409)
         else:
             require(not row['locked'], 'Worktree locked. 工作树已锁定。', 409)
@@ -115,7 +118,7 @@ def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
                     'Commit or move pending changes first. 请先处理未提交改动。', 409)
             git(tree, 'switch', '--no-guess', '--no-overwrite-ignore', *(['-c'] if action == 'create' else []), branch)
         require(git(tree, 'branch', '--show-current').strip() == branch, STALE, 409)
-    info = None if tree == root else {'project': cwd, 'branch': branch, 'base': row['node']}
+    info = None if tree == root else {'project': cwd, 'branch': branch, 'base': base}
     folder = session.create(cwd if tree == root else tree, interactive=True, worktree=info, web=True, metadata=metadata)
     session._atomic_write_json(folder / merge_target.FILE, {'target': target})
     return folder
@@ -123,6 +126,9 @@ def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
 
 def bind(bench, cwd: Path | None, data: dict, metadata: dict) -> Path:
     require(cwd and str(cwd) == data.get('cwd') and data.get('identity'), STALE, 409)
+    if 'directory' in data:
+        from freehand import child_checkout
+        child_checkout.validate(cwd, data, metadata.get('tree_parent'))
     hg = bool(vcs.hg_root(cwd))
     require(data.get('vcs') == ('hg' if hg else 'git'), STALE, 409)
     if hg:
