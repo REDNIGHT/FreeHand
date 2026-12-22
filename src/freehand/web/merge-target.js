@@ -167,12 +167,12 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       main = dest.bookmark || main;
       if (current === main) [current, main] = [baseName(s.root), baseName(dest.path)];
     }
-    function direction(b, from, to, syncBack = false) {
-      b.replaceChildren(el('span', '', from), syncBack ? ' ↔ ' : ' → ', el('span', '', to));
+    function direction(b, arrow) {
+      b.replaceChildren(el('span', '', current), ` ${arrow} `, el('span', '', main));
       b.title = b.textContent;
     }
     const incoming = button('merge-from-main');
-    direction(incoming, main, current);
+    direction(incoming, '←');
     incoming.disabled = !s.incoming;
     if (!s.incoming) incoming.title += tr(' (already included)', '（当前分支已包含主线）');
     incoming.addEventListener('click', () => { closeMenus(); act('merge-from-main', s.target, s.destination)(); });
@@ -187,16 +187,16 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     const sync = el('input');
     sync.type = 'checkbox';
     sync.checked = s.syncBack !== false;
-    direction(action, current, main, sync.checked);
+    direction(action, sync.checked ? '↔' : '→');
     sync.addEventListener('change', guard(async () => {
       if (here !== placeKey()) return;
-      direction(action, current, main, sync.checked);
+      direction(action, sync.checked ? '↔' : '→');
       sync.disabled = action.disabled = true;
       try {
         await post('merge-target', { action: 'sync-preference', expected_cwd: s.cwd, syncBack: sync.checked });
       } catch (err) {
         sync.checked = !sync.checked;
-        direction(action, current, main, sync.checked);
+        direction(action, sync.checked ? '↔' : '→');
         throw err;
       } finally {
         sync.disabled = false;

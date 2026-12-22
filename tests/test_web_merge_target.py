@@ -55,7 +55,7 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     page.wait_for("!!document.querySelector('.targets-menu .merge-now:enabled')")
     assert page.eval("document.querySelector('.merge-sync input').checked")
     assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(b => b.textContent)") == [
-        'feature/login ↔ main', 'main → feature/login']
+        'feature/login ↔ main', 'feature/login ← main']
     assert page.eval("""(() => {
         const top = document.querySelector('.merge-now').getBoundingClientRect();
         const bottom = document.querySelector('.merge-from-main').getBoundingClientRect();
@@ -78,7 +78,7 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     review_screenshots(page, 'merge-unchecked')
     assert page.eval("document.querySelector('.merge-actions button:first-child.merge-now').textContent") == (
         'feature/login → release')
-    assert page.eval("document.querySelector('.merge-from-main').textContent") == 'release → feature/login'
+    assert page.eval("document.querySelector('.merge-from-main').textContent") == 'feature/login ← release'
     click(page, '.merge-now')
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
     assert not sent
@@ -90,7 +90,7 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     click(page, '.merge-sync')
     page.wait_for("!!document.querySelector('.merge-sync input:enabled:checked')")
     assert page.eval("document.querySelector('.merge-now').textContent") == 'feature/login ↔ release'
-    assert page.eval("document.querySelector('.merge-from-main').textContent") == 'release → feature/login'
+    assert page.eval("document.querySelector('.merge-from-main').textContent") == 'feature/login ← release'
     assert page.eval("[...document.querySelectorAll('.merge-footer .sub')].every(n => !n.textContent.includes('→'))")
     review_screenshots(page, 'merge-success')
     click(page, '.targets-menu button[title=main]')
@@ -141,6 +141,7 @@ def test_main_to_current_independent_of_merge_and_sync_back(client, checkout, ch
     assert page.eval("document.querySelector('.merge-now').disabled")
     assert page.eval("document.querySelector('.merge-sync input').checked")
     check_arrows(page, 'included', 'pending')
+    assert page.eval("document.querySelector('.merge-from-main').title") == 'feature/login ← main'
     review_screenshots(page, 'incoming')
     click(page, '.merge-from-main')
     page.wait_for("!!document.querySelector('.merge-target:enabled')")
