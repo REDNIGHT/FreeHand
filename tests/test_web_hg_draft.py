@@ -327,10 +327,13 @@ def test_share_fields_link_independently_and_create_together(client, repo, chrom
     click(page, '.draft-trees .draft-add')
     page.wait_for("dialog.open && document.activeElement?.name === 'directory'")
     assert page.eval("!dialog.querySelector('select, input[type=checkbox]')")
-    assert page.eval("$('share-branch').hidden && $('share-bookmark').hidden")
-    assert page.eval("[...dialog.querySelectorAll('.share-ref bdi')].map(e=>e.innerText)") == [
-        'default（沿用）', '不使用']
-    review_screenshots(page, 'share-compact')
+    assert page.eval("$('share-branch').readOnly && $('share-bookmark').readOnly")
+    assert page.eval("$('share-branch').value === 'default' && $('share-bookmark').value === '无书签'")
+    assert page.eval("[...dialog.querySelectorAll('.ref-modes [aria-pressed=true]')].map(b=>b.innerText)") == [
+        '沿用', '不使用']
+    assert page.eval("[...dialog.querySelectorAll('.checkout-preview bdi')].map(e=>e.innerText)") == [
+        'source-01', 'default', '无书签']
+    review_screenshots(page, 'share-default')
     page.set_viewport(360, 640)
     assert page.eval('dialog.scrollWidth <= dialog.clientWidth')
     click(page, 'dialog [name=with-branch]')
@@ -344,17 +347,16 @@ def test_share_fields_link_independently_and_create_together(client, repo, chrom
     click(page, '.draft-trees .draft-add')
     page.wait_for("dialog.open && document.activeElement?.name === 'directory'")
     page.call('Input.insertText', {'text': 'ui'})
-    assert page.eval("$('share-branch').value") == 'source-ui'
-    assert page.eval("$('share-bookmark').value") == 'feature/login-ui'
     click(page, 'dialog [name=with-branch]')
-    assert page.eval("!$('share-branch').disabled && $('share-bookmark').disabled")
+    assert page.eval("!$('share-branch').readOnly && $('share-bookmark').readOnly")
+    assert page.eval("$('share-branch').value") == 'source-ui'
     page.eval("$('share-branch').select()")
     page.call('Input.insertText', {'text': 'ui-task'})
     page.eval("$('share-directory').select()")
     page.call('Input.insertText', {'text': 'source-panel'})
     assert page.eval("$('share-branch').value") == 'ui-task'
-    assert page.eval("$('share-bookmark').value") == 'feature/login-panel'
     click(page, 'dialog [name=with-bookmark]')
+    assert page.eval("$('share-bookmark').value") == 'feature/login-panel'
     page.eval("$('share-bookmark').select()")
     page.call('Input.insertText', {'text': 'ui-task'})
     click(page, 'dialog .ink')
@@ -364,15 +366,17 @@ def test_share_fields_link_independently_and_create_together(client, repo, chrom
     page.eval("$('share-directory').select()")
     page.call('Input.insertText', {'text': 'panel'})
     assert page.eval("$('share-bookmark').value") == 'review/ui'
+    click(page, 'dialog [name=without-branch]')
+    assert page.eval("$('share-branch').readOnly && !$('share-bookmark').readOnly")
+    assert page.eval("$('share-branch').value") == 'default'
     click(page, 'dialog [name=with-branch]')
-    assert page.eval("$('share-branch').hidden && !$('share-bookmark').hidden")
-    assert page.eval("dialog.querySelector('.share-ref bdi').innerText") == 'default（沿用）'
-    click(page, 'dialog [name=with-branch]')
-    assert page.eval("!$('share-branch').hidden && $('share-branch').value === 'ui-task'")
+    assert page.eval("!$('share-branch').readOnly && $('share-branch').value === 'ui-task'")
+    click(page, 'dialog [name=without-bookmark]')
+    assert page.eval("$('share-bookmark').readOnly && !$('share-branch').readOnly")
     click(page, 'dialog [name=with-bookmark]')
-    assert page.eval("$('share-bookmark').hidden && !$('share-branch').hidden")
-    click(page, 'dialog [name=with-bookmark]')
-    assert page.eval("!$('share-bookmark').hidden && $('share-bookmark').value === 'review/ui'")
+    assert page.eval("!$('share-bookmark').readOnly && $('share-bookmark').value === 'review/ui'")
+    assert page.eval("[...dialog.querySelectorAll('.checkout-preview bdi')].map(e=>e.innerText)") == [
+        'panel', 'ui-task', 'review/ui']
     review_screenshots(page, 'share-both')
     click(page, 'dialog .ink')
     assert not hgshares.registry(repo).exists() and not model.requests
@@ -388,10 +392,10 @@ def test_share_inherits_committed_branch_not_pending_name(client, repo, chrome_p
     hg(repo, 'branch', 'pending')
     open_new(page, client)
     click(page, '.draft-trees .draft-add')
-    assert page.eval("dialog.querySelector('.share-ref bdi').textContent") == 'default (inherited)'
+    assert page.eval("$('share-branch').value") == 'default'
     click(page, 'dialog [name=with-branch]')
     page.call('Input.insertText', {'text': 'discarded'})
-    click(page, 'dialog [name=with-branch]')
+    click(page, 'dialog [name=without-branch]')
     click(page, 'dialog .ink')
     options = page.eval('freehandNewSession(true)')['worktree']
     assert options['mode'] == 'folder' and options['workingBranch'] == 'default' and not options['branch']

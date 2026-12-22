@@ -418,12 +418,18 @@
       if (view.session === sid && view.state?.cwd === from) setState(state);
     } catch (err) { soon(); throw err; }
   }
+  function gitOptions(source, create = null, trees = source.worktrees || [], refs = []) {
+    const prefix = baseName(source.path || source.root).replace(/[^\p{L}\p{N}_.-]+/gu, '-');
+    const names = trees.map(w => baseName(w.path || w.worktree));
+    const suffix = window.freehandCheckoutSuffix(prefix, names, prefix, refs);
+    return window.freehandWorktreeForm({ tr, button, source, create, prefix, ref: prefix, suffix });
+  }
   function shareOptions(s, create = null, trees = s.worktrees || []) {
     const prefix = baseName(s.path || s.root).replace(/[^\p{L}\p{N}_.-]+/gu, '-');
     const ref = s.bookmark || prefix;
     const names = trees.map(w => baseName(w.path));
     const suffix = window.freehandCheckoutSuffix(prefix, names, ref, []);
-    return window.freehandHgShareForm({ tr, button, source: s, create, prefix, ref, suffix });
+    return window.freehandWorktreeForm({ tr, button, hg: true, source: s, create, prefix, ref, suffix });
   }
   async function switchBranch(s, branch) {
     if (!branch?.trim() || summaryFor !== placeKey() || s.cwd !== view.state?.cwd) return;
@@ -450,7 +456,7 @@
   }));
   // what a new conversation is created with: its worktree, then the person's setup scripts in it
   const draftSummary = window.freehandCheckoutDraft({ tr, button, get, bar: draftBar, suggestBranch,
-    shareOptions, trustShare });
+    shareOptions, gitOptions, trustShare });
   addEventListener("freehand-session-created", (event) => {
     const { worktree, id } = event.detail;
     if (!["new", "isolate", "share"].includes(worktree?.action)) return;
@@ -758,7 +764,8 @@
     drawHeader();
   });
   addEventListener("freehand-checkout-invalidated", () => soon());
-  window.freehandPanels = { switchWorktree, shareOptions, drawTabs, openPanel, togglePanel, terminal, refresh,
+  window.freehandPanels = { switchWorktree, shareOptions, gitOptions, drawTabs, openPanel, togglePanel,
+    terminal, refresh,
     checkBranch, gitTab: () => checkout()?.tab, scheduleRefresh: soon, summary: () => summary };
   drawAll();
 })();

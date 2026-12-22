@@ -78,12 +78,12 @@ def test_share_menu_binds_isolated_conversation(client, repo, chrome_page):
     page.wait_for("!!document.querySelector('dialog[open] .hg-share-form')")
     assert 'Created when the conversation starts' in page.eval('dialog.innerText')
     assert page.eval("!dialog.querySelector('select') && !dialog.querySelector(':checked')")
-    assert page.eval("dialog.querySelectorAll('input[type=text][hidden]:disabled').length") == 2
-    assert page.eval("dialog.querySelector('.share-ref bdi').textContent") == 'default (inherited)'
+    assert page.eval("dialog.querySelectorAll('input[type=text][readonly]').length") == 2
+    assert page.eval("$('share-branch').value") == 'default'
     page.eval("$('share-base').value='0'; $('share-base').dispatchEvent(new Event('input'))")
-    assert page.eval("dialog.querySelector('.share-ref bdi').textContent") == 'Inherit from starting revision'
+    assert page.eval("$('share-branch').value") == 'Inherit from starting revision'
     page.eval("dialog.querySelector('[name=with-branch]').click(); $('share-branch').value='unused'; "
-              "dialog.querySelector('[name=with-branch]').click()")
+              "dialog.querySelector('[name=without-branch]').click()")
     page.eval("dialog.querySelector('.ink').click()")
     assert page.eval('freehandNewSession(true)')['worktree']['mode'] == 'folder'
     assert page.eval('ensureSession(true)')

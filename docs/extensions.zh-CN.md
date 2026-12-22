@@ -141,10 +141,9 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 
 ## F030 新对话工作位置
 
-- `web/hg-share-form.js` 供新对话、子对话和右侧工作台共用。分支和书签分别按需展开，沿用 `mode` 和
-  `alsoBookmark`。默认沿用起点提交的分支，不继承活动书签；未知起点不猜测分支。收起时禁用对应输入框，不提交其值。
-  目录名由 `checkout_guard.valid_directory` 校验。新对话仅提交待选参数，工作台明确确认后直接创建。
-
+- `web/worktree-form.js` 和同名 CSS 供 Git 工作树、Hg Share 的新对话、子对话和右侧工作台共用。
+  Hg 保留 `mode` 和 `alsoBookmark`，只读框显示继承分支与无书签，切换为新建时才提交名称；未知起点不猜测分支。
+  Git 显式目录名沿用 `gitflow.new_worktree`，各入口均校验单层目录名。对话首发时创建，工作台确认即创建。
 - `web/child-checkout.js` 只在子对话新建弹窗中预填名称。`child_checkout.py` 通过 `picker=child-source`
   核实父对话所属项目、工作目录绑定和实际检出。非快照首屏请求；首发时复核继承的起点和目录名，不复制未提交文件。
 

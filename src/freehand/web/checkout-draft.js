@@ -1,5 +1,5 @@
 // A proposal belongs to one new-conversation page, never to a controller or to the project on disk.
-window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOptions, trustShare }) => {
+window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOptions, gitOptions, trustShare }) => {
   const snapshots = window.freehandWorktrees;
   const panel = el('section');
   panel.id = 'checkout-draft';
@@ -125,14 +125,13 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     if (action) select(p, tree, { action, branch: name, head: fresh ? undefined : p.data.heads[name] });
   }
 
-  async function addGit(p, separate) {
-    const name = await ask(p, askText, separate ? tr('New worktree', '新建工作树') : tr('New branch', '新建分支'),
+  async function addGit(p) {
+    const name = await ask(p, askText, tr('New branch', '新建分支'),
       tr('New branch from ', '新分支起点：') + (p.tree.branch || 'HEAD'), suggestBranch(),
       { action: tr('Choose', '选择') });
     if (!name || !current(p)) return;
     if (p.names.includes(name)) return toast(tr('Branch already exists', '分支已存在'));
-    if (separate) select(p, p.tree, { action: 'new', branch: name });
-    else await gitBranch(p, name, true);
+    await gitBranch(p, name, true);
   }
 
   function gitRows(p, branch) {
@@ -320,15 +319,17 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
         } finally { p.naming = false; }
         return;
       }
-      if (!hg) return addGit(p, true);
-      const options = await ask(p, shareOptions, p.root, null, p.data.worktrees);
-      if (options) select(p, p.root, { ...options, action: 'share' });
+      const tree = hg ? p.root : p.tree;
+      const options = await ask(p, hg ? shareOptions : gitOptions, tree, null, p.data.worktrees, p.names);
+      if (!options || !current(p)) return;
+      if (!hg && p.names.includes(options.branch)) return toast(tr('Branch already exists', '分支已存在'));
+      select(p, tree, options);
     });
     p.left.header.append(snapshots.control(data));
     p.unwatch = snapshots.watch(p.left.box, data, next => {
       if (current(p)) applySnapshot(p, next);
     });
-    p.right = column(p, false, tr('New branch', '新建分支'), hg ? null : () => addGit(p, false));
+    p.right = column(p, false, tr('New branch', '新建分支'), hg ? null : () => addGit(p));
     if (hg) {
       for (const mark of [false, true]) {
         const label = mark ? mercurial.title(true) : tr('New branch', '新建分支');

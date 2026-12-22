@@ -62,7 +62,8 @@ def suggestion(cwd: Path, parent: str) -> dict:
 def validate(cwd: Path, data: dict, parent: str | None) -> None:
     if data['action'] == 'share' and not data.get('parentSource'):
         return  # The Share creator validates the directory for both drafts and workbench operations.
-    require(parent and data['action'] in ('new', 'share') and checkout_guard.valid_directory(data['directory']),
+    require(data['action'] in ('new', 'share') and checkout_guard.valid_directory(data['directory'])
+            and (parent or not data.get('parentSource')),
             'Choose a single directory name. 请输入单层目录名。')
     if data.get('parentSource'):
         here = suggestion(cwd, parent)['source']
