@@ -55,12 +55,12 @@ function initConversationTree() {
   // A child being merged says nothing about its parent. Do not aggregate it with task states.
   function showMerged(row, id) {
     row.querySelector(".tree-status.merged")?.remove();
-    if (!merged[id]) return;
+    // A legacy boolean cache entry doesn't confirm that main has changes to bring back.
+    if (!merged[id]?.incoming) return;
     const mark = el("span", "tree-status merged");
     mark.title = "Merged into main";
     mark.setAttribute("aria-label", mark.title);
     mark.setAttribute("role", "img");
-    // Older entries are just true, so the reverse arrow stays neutral until the next confirmed read.
     mark.append(mainlineIcon(true, merged[id].incoming));
     row.querySelector(".tree-new, .x").before(mark);
   }

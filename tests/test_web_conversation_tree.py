@@ -527,11 +527,11 @@ def test_tree_folded_status_counts_and_narrow_layout(tmp_path, page):
         assert page.eval("const nameEl = document.activeElement.querySelector('.name'); "
                          "nameEl.scrollWidth > nameEl.clientWidth && "
                          "getComputedStyle(nameEl).textOverflow === 'ellipsis'")
-        page.eval("view.treeUI.mergeChanged('child', true)")
+        page.eval("view.treeUI.mergeChanged('child', true, true)")
         check_line(page, root, 'meta pencil checkCircle failed running tree-new x')
-        page.eval("view.treeUI.mergeChanged('root', true)")
+        page.eval("view.treeUI.mergeChanged('root', true, true)")
         check_line(page, root, 'meta pencil checkCircle failed running merged tree-new x')
-        page.eval("view.treeUI.mergeChanged('root', false)")
+        page.eval("view.treeUI.mergeChanged('root', true, false)")
         assert page.eval(labels) == [
             'Unsent draft (3)', 'Finished, unread (2)', 'Conversation failed (2)', 'Running (2)']
         page.eval("freehandLanguage('zh')")

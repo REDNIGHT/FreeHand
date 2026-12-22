@@ -217,7 +217,8 @@ def test_tree_reuses_last_confirmed_merge_per_conversation(client, checkout, chr
     assert not page.eval("!!document.querySelector('.tree-row.current .merged')")
     assert page.eval(queries) == 1
     assert page.eval(arrows) == ['true', 'false']
-    assert page.eval(arrows.replace(c.dir.name, legacy.name)) == ['true', None]
+    assert page.eval(f"!!document.querySelector('.tree-row[data-sid=\"{legacy.name}\"]')")
+    assert page.eval(arrows.replace(c.dir.name, legacy.name)) == []
     commit(c.cwd, 'new change')
     page.eval(f"openSession('{c.dir.name}')")
     page.wait_for("!!document.querySelector('.merge-target[data-status=pending]')")
@@ -225,9 +226,9 @@ def test_tree_reuses_last_confirmed_merge_per_conversation(client, checkout, chr
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-now:enabled')")
     click(page, '.merge-now')
-    page.wait_for(f"!!document.querySelector('{mark}')")
-    assert page.eval(same_icon)
-    assert page.eval(arrows) == ['true', 'true']
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    check_arrows(page, 'included', 'included')
+    assert not page.eval(f"!!document.querySelector('{mark}')")
     # Only the reverse direction changes when main advances again.
     wb.git(client.hub.cwd, 'commit', '--allow-empty', '-m', 'main advances')
     click(page, '.merge-target')
