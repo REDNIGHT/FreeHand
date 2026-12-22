@@ -64,8 +64,8 @@
 #checkout-bar .merge-target .checkout-icon { color: var(--muted); }
 #checkout-bar .merge-target .checkout-icon .i { stroke-width: 2.4; }
 #checkout-bar .merge-target .checkout-icon .i + .i { position: absolute; inset: 0; }
-#checkout-bar .merge-target [data-included=true] { color: var(--ok); }
-#checkout-bar .merge-target [data-included=false] { color: var(--amber); }
+#checkout-bar .merge-target [data-included=true] { opacity: .2; }
+#checkout-bar .merge-target [data-included=false] { color: var(--ink); }
 .tree-status.merged { color: var(--ok); }
 .tree-status.merged .i + .i { position: absolute; right: -4px; bottom: -2px;
   width: 10px; height: 10px; stroke-width: 3; }

@@ -17,7 +17,8 @@ def check_arrows(page, forward, reverse):
       const target = document.querySelector('.merge-target');
       const arrows = [...target.querySelectorAll('.checkout-icon svg')];
       if (target.title !== target.getAttribute('aria-label')) return [];
-      return arrows.map(a => [a.firstChild.getAttribute('d'), getComputedStyle(a).stroke]);
+      return arrows.map(a => [a.firstChild.getAttribute('d'), getComputedStyle(a).stroke,
+                              Number(getComputedStyle(a).opacity)]);
     })()""") == page.eval(f"""(() => {{
       const color = key => {{
         const probe = document.createElement('span');
@@ -27,7 +28,9 @@ def check_arrows(page, forward, reverse):
         probe.remove();
         return result;
       }};
-      return [[ICONS.toMain, color('{forward}')], [ICONS.fromMain, color('{reverse}')]];
+      const expected = (icon, status) => [icon, color(status === 'pending' ? 'ink' : 'muted'),
+                                          status === 'included' ? .2 : 1];
+      return [expected(ICONS.toMain, '{forward}'), expected(ICONS.fromMain, '{reverse}')];
     }})()""")
 
 
@@ -44,7 +47,7 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
       const rule = getComputedStyle(b, '::before');
       return rule.content !== 'none' && rule.width === '1px';
     }).map(b => b.className)""") == ['chip branch', 'chip merge-target']
-    check_arrows(page, 'amber', 'ok')
+    check_arrows(page, 'pending', 'included')
     assert page.eval("document.querySelector('.merge-target').title.split('\\n').slice(1)") == [
         '→ 主线尚未包含当前分支', '← 当前分支已包含主线']
     review_screenshots(page, 'checkout-dividers')
@@ -113,11 +116,11 @@ def test_default_sync_back_updates_source_after_merge(client, checkout, chrome_p
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-sync input:checked')")
     assert page.eval("!document.querySelector('.merge-from-main').disabled")
-    check_arrows(page, 'amber', 'amber')
+    check_arrows(page, 'pending', 'pending')
     review_screenshots(page, 'both-directions')
     click(page, '.merge-now')
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
-    check_arrows(page, 'ok', 'ok')
+    check_arrows(page, 'included', 'included')
     review_screenshots(page, 'arrows-synced')
     assert (c.cwd / 'main-only').read_text() == 'new on main'
     assert wb.git(c.cwd, 'rev-parse', 'HEAD') == wb.git(main, 'rev-parse', 'HEAD') and not sent
@@ -137,7 +140,7 @@ def test_main_to_current_independent_of_merge_and_sync_back(client, checkout, ch
     page.wait_for("!!document.querySelector('.merge-from-main:enabled')")
     assert page.eval("document.querySelector('.merge-now').disabled")
     assert page.eval("document.querySelector('.merge-sync input').checked")
-    check_arrows(page, 'ok', 'amber')
+    check_arrows(page, 'included', 'pending')
     review_screenshots(page, 'incoming')
     click(page, '.merge-from-main')
     page.wait_for("!!document.querySelector('.merge-target:enabled')")
@@ -165,7 +168,7 @@ def test_no_mainline_persists_without_resetting_sync(client, checkout, chrome_pa
     page.wait_for("!!document.querySelector('.no-mainline .i')")
     assert not page.eval("document.querySelector('.merge-actions, .merge-sync, .merge-target[data-status=merged]')")
     assert page.eval("document.querySelector('.no-mainline').textContent") == '无主线'
-    check_arrows(page, 'muted', 'muted')
+    check_arrows(page, 'unknown', 'unknown')
     review_screenshots(page, 'no-mainline')
     click(page, '.targets-menu button[title=release]')
     page.wait_for("document.querySelector('.merge-target').textContent === 'release'")
