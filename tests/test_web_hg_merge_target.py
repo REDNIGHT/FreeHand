@@ -30,6 +30,8 @@ def test_hg_target_menu(client, repo, task, chrome_page):
         'topic ↔ stable', 'stable → topic']
     arrows = "[...document.querySelectorAll('.merge-target [data-included]')].map(a => a.dataset.included)"
     assert page.eval(arrows) == ['false', 'true']
+    assert page.eval("[...document.querySelectorAll('.merge-target [data-included]')]"
+                     ".map(a => Number(getComputedStyle(a).opacity))") == [1, .2]
     review_screenshots(page, 'hg-target')
     page.call('Input.insertText', {'text': 'release'})
     assert page.eval("document.querySelectorAll('.hg-target').length") == 1
