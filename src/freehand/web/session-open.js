@@ -13,17 +13,17 @@ function reloadCurrentSession(id) {
   else guard(openSession)(id);
 }
 
-function openSession(id, carry = false) {
+function openSession(id, carry = false, onOpen) {
   if (pendingSession?.id === id) return pendingSession.promise;
   clearTimeout(changedTimer);  // Cancel the old file refresh without disconnecting the displayed conversation.
   const request = { id, controller: new AbortController(), reload: pendingSession?.reload };
   cancelSessionOpen();
   pendingSession = request;
-  request.promise = fetchSession(request, carry);
+  request.promise = fetchSession(request, carry, onOpen);
   return request.promise;
 }
 
-async function fetchSession(request, carry) {
+async function fetchSession(request, carry, onOpen) {
   const { id, controller } = request;
   const focusStart = document.activeElement;
   const timer = setTimeout(() => controller.abort(), 30000);
@@ -35,7 +35,7 @@ async function fetchSession(request, carry) {
       throw new Error("This page is from a server that does not issue session tickets; reload it.");
     }
     if (data.state?.id !== id || !Array.isArray(data.history)) throw new Error("The request failed.");
-    return displaySession(id, data, carry, focusStart);
+    return displaySession(id, data, carry, focusStart, onOpen);
   } catch (err) {
     if (pendingSession !== request) return false;
     pendingSession = null;

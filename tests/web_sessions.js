@@ -46,6 +46,7 @@ function browser(render = false) {
     setState(state) { view.state = state; }, syncModels() {},
     setChanges(data) { view.changes = data; },
     setStopping(on) { if (view.state) view.state = { ...view.state, stopping: Boolean(on && view.state.busy) }; },
+    findAgain() {},
     drawHistory(events) { visible = Array.from(events); },
     show(event) { shown.push(event); visible.push(event); if (event.state) view.state = event.state; },
     document: { querySelector() { return null; },
@@ -106,7 +107,7 @@ const cases = {
     vm.runInContext(`
       const rows = ["quiet", "draft", "working1", "fresh", "spaces", "working2", "image", "file", "new"]
         .map((id) => ({ id, updated: 100, busy: id.startsWith("working") }));
-      seen.fresh = 0;
+      seen.fresh = 1;
       const ids = () => orderSessions(rows).map((s) => s.id).join(",");
     `, context);
     const ids = () => vm.runInContext("ids()", context);

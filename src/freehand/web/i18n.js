@@ -558,6 +558,7 @@
     [/^The (.+) API, through your gateway$/, "$1 接口，经由你的网关"], [/^The (.+) API, at (.+)$/, "$1 接口，地址 $2"],
     [/^The (.+) API$/, "$1 接口"], [/^New conversation in (.+)$/, "在 $1 中新建会话"],
     [/^(Unsent draft|Finished, unread|Conversation failed|Running) \((\d+)\)$/, (_, label, n) => `${zh[label]}（${n}）`],
+    [/^Running: (\d+)$/, "运行中：$1"], [/^Needs review: (\d+)$/, "待查看：$1"],
     [/^(\d+) conversations? working$/, "$1 个会话正在运行"],
     [/^(\d+) conversations? finished since you last looked$/, "$1 个会话已完成，尚未查看"],
     // a picker group pick, with the connection's name and the model both captured
