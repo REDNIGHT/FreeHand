@@ -201,7 +201,9 @@ Git 只快进，Hg 同命名分支可快进，跨命名分支追加回合并提�
 无内容差异且第二父提交已在目标中的专用回合并提交不算新工作。回同步失败保留已完成的合并，
 单独提示并交给原对话，不重复合并目标。取消勾选保留原单向流程。
 
-F030 新对话在输入框下方并列搜索工作树和本地分支，主工作树置顶，其余按关联对话最近更新时间排列。
+F030 新对话在输入框下方并列搜索工作树和本地分支，主工作树置顶。已列项目先恢复对应草稿及工作位置，侧栏独立刷新。
+关联对话数、忙碌状态和最近使用时间在后台补充，避免在操作列表时重新排序。统计未返回或失败不影响选择和首发。
+单项目归属校验见 `project_access.py`，复用侧栏会话编号提示但重新核对磁盘记录，不缓存授权或跨项目复用。
 选择已检出的分支联动目录；未绑定分支需明确选择独立工作树或在所选目录切换。待选内容仅在当前页面保留。
 主线默认沿用项目上次首发选择或主工作树分支，可选「无主线」；Git 排除工作分支。选择主线不检出、不合并。
 Hg 先显示工作目录，按选中目录读取分支和书签；主线「更多」可单独加载未访问 Share 的书签。只在当前新对话页面
@@ -260,6 +262,7 @@ F031 仅当已选项目及其上级未受版本管理且有可用工具时，输
 | F027 | `test_trim.py`、`test_usercommands.py`、`test_history_pages.py`、`test_rewind_preview.py` |
 | F028 | `test_merge_target.py`、`test_web_merge_target.py`、`test_hg_merge_target.py`、`test_web_hg_merge_target.py` |
 | F029 | `test_button_perf.py`；实测另行指定 `button_perf.py --require-browser -s`，不设 CI 耗时门槛 |
+| F030 首屏 | `test_project_access.py`、`test_web_draft_speed.py`、`test_web_e2e_more.py`、F012、F019 |
 | F030 | `test_checkout_draft.py`、`test_web_checkout_draft.py`、`test_hg_draft.py`、`test_web_hg_draft.py`、F010、F028 |
 | F031 | `test_project_init.py`、`test_web_project_init.py`、F030 |
 

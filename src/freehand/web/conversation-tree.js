@@ -199,6 +199,17 @@ function initConversationTree() {
   addEventListener("pointercancel", release, true);
   addEventListener("blur", release);
   groups.addEventListener("dragstart", release);
+  function showDraft() {
+    // The pending overview will render fresh rows. Don't rebuild the old tree just to clear one highlight.
+    const node = nodes.get(lastOpened);
+    lastOpened = null;
+    if (node) {
+      node.row.classList.remove("current");
+      node.row.removeAttribute("aria-current");
+      update(node, states(node.s));
+    }
+    for (const box of groups.children) box.classList.toggle("here", box.projectPath === view.cwd);
+  }
   function render() {
     if (pressed !== null) { deferred = true; return; }
     if (!view.session) lastOpened = null;
@@ -234,6 +245,7 @@ function initConversationTree() {
       }
       const open = !folded.has(id);
       const box = el("section", "proj" + (project.path === view.cwd ? " here" : "") + (open ? " open" : ""));
+      box.projectPath = project.path;
       const head = projectHead(project, open, () => toggle(id));
       bindFolding(head, id);
       top.row = head;
@@ -462,6 +474,6 @@ function initConversationTree() {
     const sure = await confirmDialog("Delete this session?", `“${title || id}”`, "Delete", {danger: true, extra});
     return sure ? {confirmation} : null;
   }
-  return {render, switchTo, placeViewSwitch, menu, attach, chip, chips, split, draftChanged, mergeChanged,
+  return {render, showDraft, switchTo, placeViewSwitch, menu, attach, chip, chips, split, draftChanged, mergeChanged,
     confirmDelete};
 }

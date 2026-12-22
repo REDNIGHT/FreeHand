@@ -431,8 +431,9 @@ class Workbench:
         raw = data.get("folder")
         require(isinstance(raw, str) and raw, "Choose a project first.", 409)
         folder = Path(raw).expanduser().resolve()
-        listed = {str(Path(p["path"]).resolve()) for p in self.hub.projects(self.hub.cwd, limit=10**6)}
-        require(str(folder) in listed and folder.is_dir(), "That folder is not a project of the sidebar.", 404)
+        from freehand import project_access
+        if not project_access.listed(self.hub, folder, data.get('project_session')):
+            raise WorkbenchError("That folder is not a project of the sidebar.", 404, code="unlisted_project")
         return None, folder, str(folder)
 
     def idle_folder(self, cwd: Path, terminals: bool = False, *, exclude: str | None = None,
@@ -559,11 +560,13 @@ class Workbench:
             from freehand import checkout_picker, conversation_branch
             controller, cwd, project = self.place(data)
             require(not controller or data.get("cwd") == str(cwd), "The working folder changed.", 409)
-            if not controller and data.get('picker') in ('draft', 'hg-refs'):
+            if not controller and data.get('picker') in ('draft', 'hg-refs', 'draft-activity'):
                 from freehand import checkout_draft
                 if data['picker'] == 'hg-refs':
                     return checkout_draft.hg_refs(cwd, data)
-                return checkout_draft.choices(self, cwd)
+                if data['picker'] == 'draft-activity':
+                    return checkout_draft.activity(self, cwd)
+                return checkout_draft.choices(cwd)
             if controller and data.get('picker') == 'targets':
                 from freehand import merge_target
                 result = merge_target.choices(controller, cwd, menu=data.get('summary') != '1')

@@ -1,0 +1,54 @@
+"""A project request must not need all sidebar titles, histories or worktree users."""
+from freehand import checkout_activity, session
+from test_no_project import record
+from test_workbench import client as project, get, git
+
+client = project
+
+
+def test_known_and_historical_project_scope(client, tmp_path, monkeypatch):
+    root = client.hub.cwd
+    added, past, other = (tmp_path / name for name in ('added', 'past', 'other'))
+    for folder in (added, past, other):
+        folder.mkdir()
+    client.hub.list_project(added, True)
+    empty = session.create(other, interactive=True)
+    old = session.create(past, interactive=True)
+    record(old, 'History')
+    session.set_flag(old, 'archived', True)
+
+    def no_scan(*args, **kwargs):
+        raise AssertionError('No full sidebar scan for a single project')
+
+    monkeypatch.setattr(session, 'all_sessions', no_scan)
+    monkeypatch.setattr(session, 'first_user_text', no_scan)
+    for folder in (root, added, past):
+        assert get(client, 'scripts', folder=folder)[0] == 200
+    assert get(client, 'scripts', folder=past, project_session=old.name)[0] == 200
+    assert get(client, 'scripts', folder=other, project_session=old.name)[0] == 404
+    assert get(client, 'scripts', folder=other, project_session=empty.name)[0] == 404
+    client.hub.list_project(past, False)
+    client.hub.list_project(added, False)
+    assert get(client, 'scripts', folder=past, project_session=old.name)[0] == 404
+    assert get(client, 'scripts', folder=added)[0] == 404
+
+
+def test_occupancy_only_on_demand_for_registered_folders(client, monkeypatch, tmp_path):
+    root = client.hub.cwd
+    git(root, 'init', '-b', 'trunk')
+    session.create(root, interactive=True)
+    calls = []
+    original = checkout_activity.occupancy
+
+    def counted(paths, **kwargs):
+        calls.append(paths)
+        return original(paths, **kwargs)
+
+    monkeypatch.setattr(checkout_activity, 'occupancy', counted)
+    code, data = get(client, 'checkout-picker', folder=root, picker='draft')
+    assert code == 200 and not calls and 'count' not in data['worktrees'][0]
+    code, activity = get(client, 'checkout-picker', folder=root, picker='draft-activity', path=tmp_path)
+    assert code == 200 and calls == [[str(root)]]
+    row = activity['worktrees'][0]
+    assert row['identity'] == data['worktrees'][0]['identity']
+    assert row['count'] == 1 and not row['busy'] and row['recent'] > 0

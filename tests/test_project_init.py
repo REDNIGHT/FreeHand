@@ -64,7 +64,14 @@ def test_initialize_empty_project(client, setup_repo, vcs, empty):
         if empty:
             assert not json.loads(hg(folder, 'manifest', '-Tjson'))
     current = draft(client)
-    assert current['repo'] and current['worktrees'][0]['branch'] == 'trunk' and 'init' not in current
+    assert current['repo'] and 'init' not in current
+    row = current['worktrees'][0]
+    if vcs == 'hg':
+        assert 'branch' not in row
+        code, row = get(client, 'checkout-picker', folder=folder, picker='hg-refs', root=current['root'],
+                        path=row['path'], identity=row['identity'])
+        assert code == 200
+    assert row['branch'] == 'trunk'
     assert post(client, 'project-init', **data)[0] == 409
 
 

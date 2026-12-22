@@ -35,7 +35,7 @@ def hg_refs(cwd: Path, data: dict) -> dict:
     return hgflow.branch_view(path)
 
 
-def choices(bench, cwd: Path) -> dict:
+def choices(cwd: Path) -> dict:
     root = vcs.hg_root(cwd)
     if root:
         # Only initial discovery is optional. A submitted checkout still has to pass every Hg check.
@@ -54,20 +54,29 @@ def choices(bench, cwd: Path) -> dict:
         heads, _ = merge_target.local_heads(root)
         data = {'vcs': 'git', 'worktrees': rows, 'heads': heads}
     rows = data['worktrees']
-    users = checkout_activity.occupancy([r['path'] for r in rows], ids_only=True)
+    for row in rows:
+        row['identity'] = _identity(Path(row['path']), data['vcs'])
+    rows.sort(key=lambda w: not w.get('main'))
+    return {'repo': True, 'cwd': str(cwd), 'root': str(root), **data}
+
+
+def activity(bench, cwd: Path) -> dict:
+    # Never accept client-provided paths for an occupancy lookup.
+    if root := vcs.hg_root(cwd):
+        rows = hgshares.locations(root, include_saved=True)['worktrees']
+        name = 'hg'
+    else:
+        rows = registered_worktrees(workbench.git_root(cwd))
+        name = 'git'
+    users = checkout_activity.occupancy([w['path'] for w in rows], ids_only=True)
 
     def busy(sid):
         c = bench.hub.controllers.get(sid)
         return bool(c and c.busy) or workbench.locked(session.sessions_dir() / sid)
 
-    for row in rows:
-        group = users[row['path']]
-        row['count'] = len(group['users'])
-        row['recent'] = group.get('conversation', 0)
-        row['busy'] = any(busy(u['id']) for u in group['users'])
-        row['identity'] = _identity(Path(row['path']), data['vcs'])
-    rows.sort(key=lambda w: (not w.get('main'), -w['recent']))
-    return {'repo': True, 'cwd': str(cwd), 'root': str(root), **data}
+    return {'worktrees': [{'path': raw, 'identity': _identity(Path(raw), name), 'count': len(group['users']),
+                           'recent': group.get('conversation', 0), 'busy': any(busy(u['id']) for u in group['users'])}
+                          for raw, group in users.items()]}
 
 
 def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
