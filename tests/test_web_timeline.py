@@ -125,6 +125,50 @@ def test_turn_previews_jump_follow_scroll_and_clear(page):
     page.wait_for("document.querySelector('.timeline').hidden && document.querySelector('.timeline-preview').hidden")
 
 
+def draw_long_reply(page):
+    page.call("Emulation.setEmulatedMedia", {
+        "features": [{"name": "prefers-reduced-motion", "value": "no-preference"}]})
+    events = history(3)
+    events[-2]["text"] = "A long reply.\n\n" * 140
+    draw(page, events)
+
+
+@pytest.mark.parametrize("position", ["before", "after"])
+def test_last_turn_jump_finishes_when_an_image_loads_mid_scroll(page, position):
+    draw_long_reply(page)
+    # Start the image request on the way up, independent of the browser's lazy loading threshold.
+    page.eval(f"window.chart = new Image(); log.querySelector('.you[data-n=\"2\"]').{position}(chart)")
+    page.eval("""
+      window.target = log.querySelector('.you[data-n="2"]');
+      window.offset = () => target.getBoundingClientRect().top - log.getBoundingClientRect().top;
+      log.addEventListener('scroll', function loadChart() {
+        if (fromBottom() < 300) return;
+        log.removeEventListener('scroll', loadChart);
+        chart.src = document.createElement('canvas').toDataURL();
+      });
+    """)
+    click(page, '.timeline-mark:last-child')
+    page.wait_for("chart.naturalHeight > 0")
+    page.wait_for("Math.abs(offset() - 16) < 2", timeout=3)
+    assert page.eval("document.activeElement === target && !view.stuck")
+
+
+def test_wheel_interrupts_a_timeline_jump(page):
+    draw_long_reply(page)
+    page.eval("""
+      log.addEventListener('scroll', function interrupt() {
+        if (fromBottom() < 300) return;
+        log.removeEventListener('scroll', interrupt);
+        log.dispatchEvent(new WheelEvent('wheel', {deltaY: 100}));
+        window.interrupted = log.scrollTop;
+      });
+    """)
+    click(page, '.timeline-mark:last-child')
+    page.wait_for("window.interrupted > 0")
+    page.eval("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
+    assert page.eval("log.scrollTop === interrupted && document.activeElement.getBoundingClientRect().top < 0")
+
+
 def test_long_chat_groups_preview_list_keyboard_and_mobile(page):
     draw(page, history(143))
     # The initial composer layout can still move the centered rail under the pointer.
@@ -256,6 +300,36 @@ def test_live_output_does_not_drag_reader_back_to_bottom(page):
               "show({type:'tool_output', delta:'tail\\n'})")
     assert page.eval("view.tool.output.scrollHeight - view.tool.output.clientHeight - view.tool.output.scrollTop") < 2
     assert page.eval("document.querySelector('.turn > .body').clientHeight") <= 320
+
+
+def test_find_uses_original_offsets_when_lowercasing_would_expand_a_letter(page):
+    draw(page, [{"type": "user", "n": 0, "text": "Example"},
+                {"type": "assistant", "text": "Turkish test: İSTANBUL finalmark"}])
+    page.eval("openFind()")
+    for query in ("finalmark", "İSTANBUL"):
+        page.eval(f"$('findtext').value = {json.dumps(query)}; findMatches()")
+        assert page.eval("finder.ranges.map(r => r.toString())") == [query]
+
+
+def test_find_spans_inline_formatting_but_not_separate_lines_or_paragraphs(page):
+    reply = ("Build **release** package. Verify `module` path. Build release package.\n\n"
+             "Build **release**\npackage.\n\nBuild release\n\npackage.\n\n**Check** *the* `a.b()` call.\n\n"
+             "See [release notes](https://github.com/microsoft/FreeHand) today.")
+    draw(page, [{"type": "user", "n": 0, "text": "Instructions"}, {"type": "assistant", "text": reply}])
+    page.eval("openFind()")
+
+    def matches(query):
+        page.eval(f"$('findtext').value = {json.dumps(query)}; findMatches()")
+        return page.eval("finder.ranges.map(r => r.toString())")
+
+    assert matches("build release package") == ["Build release package"] * 2
+    assert page.eval("$('findcount').textContent") == "1 of 2"
+    page.eval("stepMatch(1)")
+    assert page.eval("$('findcount').textContent") == "2 of 2"
+    assert matches("Verify module path") == ["Verify module path"]
+    assert matches("eck the a.b()") == ["eck the a.b()"]
+    assert matches("releasepackage") == []
+    assert matches("See release notes today") == ["See release notes today"]
 
 
 def test_find_reveals_matches_inside_both_scroll_areas(page):
@@ -672,6 +746,24 @@ def test_pointer_interrupts_glide_and_restores_scroll_anchoring(page):
     assert page.eval("!log.querySelector('.timeline-landing')")
 
 
+def test_find_searches_the_conversation_that_replaced_the_one_on_screen(page):
+    def said(*texts):
+        return [{"type": "user", "n": i, "at": 1732500000 + i, "text": text} for i, text in enumerate(texts)]
+
+    def count(expected):
+        page.wait_for(f"document.getElementById('findcount').textContent === '{expected}'", timeout=5)
+
+    draw(page, said("a needle here"))
+    page.eval("openFind(); $('findtext').value = 'needle'; findMatches()")
+    count("1 of 1")
+    draw(page, said("nothing to see"))
+    count("none")
+    draw(page, said("needle one", "needle two"))
+    count("1 of 2")
+    page.eval("clearSession()")
+    count("none")
+
+
 def test_history_replay_scrolls_only_once(page):
     page.call('Performance.enable')
 
@@ -737,3 +829,21 @@ def test_rapid_recall_shares_a_page_request_and_never_replaces_new_typing(page):
         if not edit:
             page.eval('for (let i=0; i<5; i++) backlogStep(false)')
             assert page.eval('input.value') == ''
+
+
+def test_old_search_finishing_after_navigation_keeps_the_new_match_count(page):
+    page.eval(f'openSession("{long_session()}")')
+    page.eval("window.originalApi = api; window.gate = new Promise(resolve => window.release = resolve); "
+              "api = async (...args) => { const data = await originalApi(...args); "
+              "if (args[0].includes('history?before=')) { window.blocked = true; await gate; } return data; }; "
+              "window.originalFind = findEarlier; findEarlier = (...args) => window.pending = originalFind(...args); "
+              "openFind(); $('findtext').value = 'Question 0'; findMatches()")
+    try:
+        page.wait_for("window.blocked === true && Boolean(window.pending)")
+        page.eval("findEarlier = originalFind")
+        page.eval(f'openSession("{long_session(1)}")')
+        page.wait_for("$('findcount').textContent === '1 of 1'")
+    finally:
+        page.eval("api = originalApi; release(); pending")
+    assert page.eval("$('findcount').textContent") == "1 of 1"
+    assert page.eval("finder.ranges.map(r => r.toString())") == ["Question 0"]

@@ -149,15 +149,15 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .nav-action.quiet-nav:not([aria-current]) { color: var(--muted); }
 /* Keep the count out of the row's flow, even at 99+ with the sidebar at its narrowest. */
 #inbox { position: relative; }
-#inbox .badge { position: absolute; bottom: 0; display: inline-flex; align-items: center; gap: 2px; color: var(--ink);
-  font-size: 11px; font-weight: 500; line-height: 12px; font-variant-numeric: tabular-nums; }
-/* Activity while something works: the trace in the logo's colours, flowing along it, and a dot in the same colours
-   before the count, breathing as a recording light does; with only finished conversations waiting to be read, the
-   dot is green and still, as their dots in the sidebar */
+#inbox .activity-counts { position: absolute; bottom: 0; display: flex; justify-content: center; gap: 2px; }
+#inbox .badge:not([hidden]) { display: inline-flex; align-items: center; gap: 1px; color: var(--ink);
+  font-size: 10px; font-weight: 500; line-height: 12px; font-variant-numeric: tabular-nums; }
+#inbox.stack-counts .activity-counts { flex-direction: column; gap: 0; align-items: center; }
+#inbox.stack-counts .badge { line-height: 11px; }
+#inbox.stack-counts .i { position: absolute; top: 1px; }
 #inbox.live .i path { stroke: url(#activity-flow); stroke-width: 1.9; }
-#inbox:is(.live, .unread) .badge::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%;
-  background: var(--ok); }
-#inbox.live .badge::before { background: linear-gradient(135deg, #ff8a2a, #ff4d8d, #7a4dff, #3a78ff);
+#inbox .badge::before { content: ""; flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--ok); }
+#inbox .badge.running::before { background: linear-gradient(135deg, #ff8a2a, #ff4d8d, #7a4dff, #3a78ff);
   animation: activity-breathe 1.6s ease-in-out infinite; }
 @keyframes activity-breathe { 50% { transform: scale(.7); opacity: .55; } }
 /* The sections give no box of their own, so each heading sticks within the whole list: stacked at the top or the

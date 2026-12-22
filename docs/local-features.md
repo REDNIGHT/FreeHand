@@ -1,7 +1,7 @@
 # 本地定制功能清单
 
 本表登记 `local-dev` 已集成的功能，不把设计提案、外部用户 Skill 或仅存在于其他工作树的原型当作已交付功能。
-本次核对基线：官方 `7baf3e5`，合并前本地 `5ef667e`。上游栏仅描述该官方基线，升级后须复查。
+本次核对基线：官方 `d9feaa6`，合并前本地 `a07bf9d`。上游栏仅描述该官方基线，升级后须复查。
 开发规则见 [AGENTS.md](../AGENTS.md)，内核例外和升级流程见 [扩展文档](extensions.zh-CN.md)。
 
 ## 功能与来源
@@ -13,22 +13,22 @@
 |---|---|---|---|---|
 | F001 | Responses 工具调用与结果双向配对、异常备份恢复 | `fix/tool-pair-integrity` | 内核 | 部分：缺失结果修复 |
 | F002 | 最近三轮分页、超长轮次分段与跨页操作折叠 | `feature/session-performance`、`fix/paged-turns` | 应用层 | 部分：整轮分页，最多 32 轮 |
-| F003 | 增量日志位置索引与磁盘复用 | `feature/session-performance`、`feature/history-index` | 应用层 | 部分：按轮索引和尾部缓存 |
+| F003 | 增量日志位置索引与磁盘复用 | `feature/session-performance`、`feature/history-index` | 应用层 | 部分：按轮索引、尾部缓存及全日志计数 |
 | F004 | 分段索引按请求释放，替代两会话常驻缓存 | `feature/history-index` | 应用层 | 无等价实现 |
 | F005 | 工具输出按需分段读取、搜索预览 | `feature/session-performance` | 应用层 | 部分：按页读取输出 |
 | F006 | 本地静态 SVG 预览、源码、背景、复制与下载 | `feature/svg-preview` | 应用层 | 部分：图片查看器 |
-| F007 | 最近 64 轮时间轴、分组、预览、跳转与历史统计 | `feature/conversation-timeline` | 应用层 | 部分：旧轮预览与跳转 |
+| F007 | 最近 64 轮时间轴、分组、预览、跳转与历史统计 | `feature/conversation-timeline` | 应用层 | 部分：旧轮预览与图片加载期间逐帧跳转 |
 | F008 | 双向自动分页与重试、回复折叠和外部追加时保持阅读位置 | `feature/history-autoload`、`fix-reading-position` | 应用层 | 部分：向前翻页、离屏回放和回复结束定位 |
 | F009 | Mercurial 仓库识别、状态、历史与版本操作 | `feature/mercurial` | 应用层 | 部分：Git 面板 |
 | F010 | Hg Share 登记、独立书签、工作目录管理、分支与书签显示，收集时同步占用对话 | `feature/mercurial` | 应用层 | 部分：Git 工作树 |
 | F011 | Git/Hg 界面切换、重开复核及原生 Bash | `feature/session-worktree-switch`、`refactor/reopen-checkout` | 适配 | 部分：新建 Git 工作树 |
 | F011 Git | macOS 系统 Git 缺少工作树列表能力时选择兼容版本 | `fix/mac-worktree-git` | 应用层 | 无等价实现 |
-| F012 | 对话树、父子会话、排序、对话引用、父节点按钮与方向键展开收起、草稿与任务状态并排常显及折叠汇总、失败已读消标和标记未读 | `feature/conversation-tree`、`fix/tree-status-icons` | 适配 | 部分：会话分叉 |
+| F012 | 对话树排序、引用、折叠汇总、草稿和任务状态、手动未读 | `feature/conversation-tree`、`fix/tree-status-icons` | 适配 | 部分：分叉、手动未读和活动分类计数 |
 | F013 | 定时或按事件唤醒已绑定的会话 | `feature/scheduler` | 适配 | 无等价实现 |
 | F014 | 终端与桌面共用安全回退边界 | `refactor/extension-boundaries` | 适配 F001 | 部分：会话回退 |
 | F015 | 侧栏 Freehand 右侧：新建会话、搜索、活动；项目标题行：对话列表、对话树、＋ | `feature/sidebar-icon-row`、`project-view-switch` | 应用层 | 部分：纵向导航 |
 | F016 | 已移除：内置技能与工作树任务 | `refactor/command-handoff` | 应用层 | 交接改用 F018 命令 |
-| F017 | 删除遇忙即退；可选清理独立工作树，列出占用对话 | `feature/tree-delete-worktree`、`fix/session-removal-locks` | 应用层 | 无等价实现 |
+| F017 | 删除遇忙即退；可选清理独立工作树，列出占用对话 | `feature/tree-delete-worktree`、`fix/session-removal-locks` | 应用层 | 部分：跨进程快照与删除互斥 |
 | F018 | Markdown 内置命令、任务规划与工作树交接 | `feature/builtin-commands`、`plan-cmd` | 应用层 | 部分：内置提示词和个人命令 |
 | F019 | Git/Hg 检出与引用提交时间、分页按需刷新 | `refactor/checkout-management`、`branch-speed`、`worktree-speed` | 应用层 | 部分：回合后摘要刷新 |
 | F020 | 已移除：AI 分支锁及默认开关 | `checkout-lock` | — | — |
@@ -88,6 +88,7 @@
 | F030 | `checkout_draft.py`、`hg_draft.py`、`web/checkout-draft.*`、`web/hg-draft.js` | F019、F028，浏览器按项目记住主线 |
 | F031 | `project_init.py`、`web/project-init.*`、F030 | 项目 `.git` 或 `.hg`；复核信任、目录身份和已有仓库，保留草稿 |
 
+F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
 F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。
 最近 16 轮各有一个圆点，此前每 16 轮一根竖条（末组可不满），最多 3 根；排队消息不计入轮数。
 
@@ -95,6 +96,7 @@ F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供
 历史图标为 10px，与首根竖条的留白同圆点间距，点击区域保留 30×24px，样式见 `web/timeline-history.css`。
 
 F026 时间轴、正文、会话内查找共用最近 64 轮边界。首次仍优先加载 3 轮，超长回复按段读取。
+会话内查找可跨行内 Markdown；切换后用原查询重查新会话，忽略旧分页和工具搜索结果。
 新提问到达后，移除越界的整轮展示；不删除日志，不改变导出、全局回退编号和模型上下文。
 
 F002 超长回复按实际页序拼接操作，保留折叠与工具状态。最终结论独立于操作过程，补页或发送下一轮不应隐藏它。
@@ -103,6 +105,12 @@ F002 超长回复按实际页序拼接操作，保留折叠与工具状态。最
 F008 仅跟随最新时自动到底。时间轴定位或上滚后，流式输出、工具折叠、图片加载和同会话外部追加不挪动阅读内容。
 回复结束时优先保留可见文字位置；原节点被折叠移走时改用仍可见的回复定位。
 程序补偿同步更新滚动基线，不触发翻页。检查新内容提示、回到底部或点击“返回最新”恢复跟随，以及旧请求隔离。
+
+F008 打开或重连时，分页历史、尚未写入日志的流式正文与事件序号一起恢复。事件缓冲过期时用新分页快照接续。
+F012 父子会话支持父节点按钮和方向键展开收起，草稿与任务状态并排常显，已读后清除失败标志。
+F012、F015 列表与树共用手动未读状态。活动按会话 ID 去重，分开显示运行和未读；重开或标为已查看后消除未读。
+F018、F024、F030 发送失败或首发中途切换时，原文、图片、文件和对话引用回到所属草稿，排在后续输入之前。
+F014 已撤销或不属于当前目录的快照不可恢复文件；保留仅回退对话的选项。索引在快照锁内更新并原子替换。
 
 F011 现有对话可在界面手动切换工作树，或通过 F018 显式请求回合结束后切换。原生 Git/Hg 命令、`cd`、刷新都不改变绑定；重开只复核已保存的目录。
 不提供模型专用切换命令或回合内换目录机制。保留旧快照的目录隔离和独立任务交接（F018）。
@@ -135,7 +143,7 @@ Hg 交接默认只创建同名 Share，沿用起点的命名分支；显式指�
 F017 仅在对话树删除确认框提供，默认不清理。完整检查其他会话（含归档、未发消息、子目录），可从名单跳转。
 无创建登记的旧 Git 工作树或外部目录只提示，不按名称推断归属。保留分支；Hg Share 连同本地书签移到 `retired-hg/`。
 普通删除与勾选清理在快照尚未写完或资源争用时返回 409，待完成后手动重试，不排队删除。
-通过 `Controller.session_lock()` 保护移除与移入废纸篓的过程；锁冲突时拒绝删除，异常退出后释放锁。
+后台快照保存到回调结束持有共享锁。两种删除独占该锁，并通过 `Controller.session_lock()` 保护移除与移入废纸篓；锁冲突时拒绝删除，异常退出后释放锁。
 恢复废纸篓中的会话不会重建工作树。
 
 F019 右侧工作树分页当前目录置顶，其余只按检出提交时间倒序（Git HEAD 提交者时间、Hg 第一父提交时间）。
@@ -230,10 +238,11 @@ F031 仅当已选项目及其上级未受版本管理且有可用工具时，输
 | 编号 | 相关测试文件 |
 |---|---|
 | F001、F012、F014 扩展边界 | `test_extension_boundaries.py` |
-| F001、F014 | `test_runtime.py`、`test_providers.py`、`test_compaction.py`、`test_rewind_preview.py` |
+| F001、F014 | `test_snapshots.py`、`test_runtime.py`、`test_providers.py`、`test_compaction.py`、`test_rewind_preview.py` |
 | F002 跨页折叠 | `test_web_paged_turns.py` |
-| F002–F005 | `test_history_pages.py`、`test_session_history.py`、`test_server.py`、`test_acp.py` |
+| F002–F005 | `test_asked_count.py`、`test_history_pages.py`、`test_session_history.py`、`test_server.py`、`test_acp.py` |
 | F006 | `test_web_svg.py`、`test_web_images.py`、`test_web_streamed_images.py` |
+| F008 流式恢复 | `test_web_composer.py`、`test_server.py` |
 | F007、F008 | `test_web_timeline.py`、`test_web_reading_position.py`、`test_history_pages.py`、`test_web_feel.py` |
 | F009 | `test_mercurial.py`、`test_hg_management.py`、`test_web_mercurial.py` |
 | F010 | `test_hgshares.py`、`test_web_mercurial.py`、`test_worktree_files.py` |

@@ -38,7 +38,12 @@
         <button id="new" class="new" type="button" aria-current="page" aria-label="New conversation"></button>
         <button id="quick" class="nav-action" type="button" aria-label="Quick switcher"></button>
         <button id="inbox" class="nav-action" type="button" title="Activity: running, failed and unread conversations"
-                aria-label="Activity"></button>
+                aria-label="Activity">
+          <span class="activity-counts">
+            <span class="badge running" role="img" hidden></span>
+            <span class="badge unread" role="img" hidden></span>
+          </span>
+        </button>
       </nav>
       <span class="brand-tools">
         <button id="hide-side" class="icon" type="button" aria-label="Hide the sidebar"></button>

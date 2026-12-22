@@ -20,17 +20,22 @@ from freehand.runtime.agent import image_mime
 MAX_OUTPUT_LINES = 400
 
 
-def journal(d: Path) -> Iterator[dict[str, Any]]:
+def _journal_lines(d: Path) -> Iterator[bytes]:
+    # Only LF separates JSONL records. Unicode line separators can be part of the message being rewound.
     try:
-        lines = (d / "log" / "journal.jsonl").open(encoding="utf-8")
+        stream = (d / "log" / "journal.jsonl").open("rb")
     except FileNotFoundError:
         return
-    with lines:
-        for raw in lines:
-            try:
-                yield json.loads(raw)
-            except ValueError:
-                continue
+    with stream:
+        yield from stream
+
+
+def journal(d: Path) -> Iterator[dict[str, Any]]:
+    for raw in _journal_lines(d):
+        try:
+            yield json.loads(raw.decode("utf-8"))
+        except ValueError:
+            continue
 
 
 def _args(raw: str, known: dict[str, Any] | None = None) -> dict[str, Any]:

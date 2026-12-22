@@ -2500,12 +2500,13 @@ function drawHistory(history, busy = false, page = {}) {
   log.timelinePage?.dispose?.();
   log.timelinePage = { total: page.total };
   replayTail(history, busy && history.length > 0, page);
-  if (!history.length) { log.append(welcome()); toBottom(); return; }
+  if (!history.length) { log.append(welcome()); toBottom(); findAgain(); return; }
   toBottom();
   if (log.timelinePage.before) watchHistory(log.timelinePage);
   log.classList.add("arriving");
   clearTimeout(view.arriving);
   view.arriving = setTimeout(() => log.classList.remove("arriving"), 260);
+  findAgain();
 }
 
 // Toolbars and images have state of their own: keep focus, loaded pixels and pending requests as tokens arrive.
@@ -3149,10 +3150,9 @@ function setState(state, opening) {
 function drawTitle() {
   const st = view.state;
   const rows = sessionGroups(view.overview).flatMap((p) => p.sessions);
-  const looking = (id) => id === view.session && !document.hidden;
   // the open session by its live state: its row is only as fresh as the last overview
   const busy = atWork(st) || rows.some((r) => r.busy && r.id !== view.session);
-  const unseen = rows.some((r) => !r.busy && r.id in seen && r.updated > seen[r.id] + 1 && !looking(r.id));
+  const unseen = rows.some(unreadRow);
   document.title = (busy ? "● " : unseen ? "✓ " : "") + (st && st.title ? `${st.title} · Freehand` : "Freehand");
 }
 
@@ -3416,9 +3416,12 @@ function unmarkSeen(id, at) {
   try { localStorage.setItem("freehand.seen", JSON.stringify(seen)); } catch { /* private mode: in memory only */ }
 }
 
-// what sessionRow is about to show: a session met for the first time, or open in sight, counts as seen
-const unreadRow = (s) => !s.busy && s.id in seen && s.updated > seen[s.id] + 1
-  && !(s.id === view.session && !document.hidden);
+// A manual reminder, unlike a completion in the background, survives redraws of the open session.
+// Opening it again or marking it reviewed replaces this sentinel with a timestamp via markSeen.
+const MANUAL_UNREAD = 0;
+const readingSession = (id) => id === view.session && !document.hidden && seen[id] !== MANUAL_UNREAD;
+const unreadRow = (s) => !s.busy && s.id in seen && !readingSession(s.id)
+  && (seen[s.id] === MANUAL_UNREAD || s.updated > seen[s.id] + 1);
 
 // Something left in a session's input, kept in this browser (the server does not know of it)
 function hasDraft(id) {
@@ -3432,9 +3435,9 @@ function orderSessions(sessions) {
   return [...sessions].sort((a, b) => rank(a) - rank(b) || Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
 }
 
-function sessionRow(s, meta, keepUnread = false) {
-  if (!(s.id in seen) || (s.id === view.session && !document.hidden && !keepUnread)) markSeen(s.id, s.updated);
-  const unread = !s.busy && s.updated > seen[s.id] + 1;
+function sessionRow(s, meta) {
+  if (!(s.id in seen) || readingSession(s.id)) markSeen(s.id, s.updated);
+  const unread = unreadRow(s);
   const drafted = !s.busy && !unread && hasDraft(s.id);
   const row = el("div", "row" + (s.id === view.session ? " current" : "") + (s.busy ? " busy" : "")
     + (s.pinned ? " pinned" : ""));
@@ -3446,7 +3449,7 @@ function sessionRow(s, meta, keepUnread = false) {
     const dot = el("span", "dot " + (s.busy ? "working" : "unread"));
     // the sidebar is drawn again every few seconds: the flow keeps its phase from the clock, so it never jumps
     if (s.busy) dot.style.animationDelay = `-${(Date.now() % 5200) / 1000}s`;
-    dot.title = s.busy ? "working" : "finished since you last looked";
+    dot.title = s.busy ? "working" : "Needs review";
     dot.setAttribute("role", "img");
     dot.setAttribute("aria-label", dot.title);
     row.append(dot);
@@ -3507,10 +3510,10 @@ function sessionRow(s, meta, keepUnread = false) {
   return row;
 }
 
-// When the rows are out of sight, working takes priority over finished but unread, as in Activity.
+// When the rows are out of sight, working takes priority over finished but unread.
 function addFoldedDot(label, sessions) {
   const working = sessions.filter((s) => s.busy).length;
-  const fresh = sessions.filter((s) => !s.busy && s.id in seen && s.updated > seen[s.id] + 1).length;
+  const fresh = sessions.filter(unreadRow).length;
   if (!working && !fresh) return;
   const dot = el("span", "dot " + (working ? "working" : "unread"));
   if (working) dot.style.animationDelay = `-${(Date.now() % 5200) / 1000}s`;
@@ -3755,25 +3758,29 @@ function setupSection(id) {
   head.setAttribute("aria-expanded", String(!view.sectionsFolded.has(id)));
 }
 
-// Activity, in the navigation, counts what may want a look: conversations working, or finished since they were
-// seen. With none it says nothing.
+// Pinned sessions can appear both in their group and at the top of the sidebar.
 function drawActivity() {
-  const ids = new Set();
-  let busy = false;
+  const counted = new Set();
+  let running = 0, unread = 0;
   for (const s of [...sessionGroups(view.overview).flatMap((g) => g.sessions), ...(view.overview?.pinned || [])]) {
-    if (s.busy || (s.id in seen && s.updated > seen[s.id] + 1)) ids.add(s.id);
-    busy ||= Boolean(s.busy);
+    if (counted.has(s.id)) continue;
+    counted.add(s.id);
+    if (s.busy) running++;
+    else if (unreadRow(s)) unread++;
   }
   const link = $("inbox");
-  let badge = link.querySelector(".badge");
-  if (!badge) { badge = el("span", "badge"); link.append(badge); }
-  badge.textContent = ids.size > 99 ? "99+" : String(ids.size || "");
-  badge.hidden = !ids.size;
-  link.classList.toggle("quiet-nav", !ids.size);
-  // something working: the logo's colours flow along the trace and round the count; only finished ones waiting to
-  // be read: green and still, as their dots in the sidebar
-  link.classList.toggle("live", busy);
-  link.classList.toggle("unread", !busy && ids.size > 0);
+  link.classList.toggle("quiet-nav", !running && !unread);
+  link.classList.toggle("live", running > 0);
+  link.classList.toggle("stack-counts", running > 0 && unread > 0 && Math.max(running, unread) > 9);
+  const badge = (kind, label, count) => {
+    const node = link.querySelector(`.badge.${kind}`);
+    node.hidden = !count;
+    node.textContent = count > 99 ? "99+" : String(count || "");
+    node.title = `${label}: ${count}`;
+    node.setAttribute("aria-label", node.title);
+  };
+  badge("running", "Running", running);
+  badge("unread", "Needs review", unread);
 }
 
 // Archived sessions stay out of both lists until restored from their menu.
@@ -3787,11 +3794,18 @@ const showArchived = guard(async (p) => {
 });
 
 function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
+  const markUnread = () => {
+    unmarkSeen(id, MANUAL_UNREAD);
+    drawSessions();
+    dispatchEvent(new Event("freehand-read-change"));
+  };
+  const reminder = ["Mark as unread", markUnread];
   return [
-    ...(view.tree && !flags.archived ? view.treeUI.menu(id) : []),
+    ...(view.tree && !flags.archived ? view.treeUI.menu(id, reminder) : []),
     ["Rename", () => renameSession(id, title)],
     ...(flags.archived || view.tree ? [] : [[flags.pinned ? "Unpin" : "Pin to the top", () => flagSession(id, "pinned",
                                                                                          !flags.pinned)]]),
+    ...(view.tree || flags.archived || atWork(flags) || unreadRow(flags) ? [] : [reminder]),
     [flags.archived ? "Unarchive" : "Archive", () => flagSession(id, "archived", !flags.archived)],
     ...(view.tree && !extra.length ? [] : [[extra.length ? "More actions…" : "Export…", () => popMenu(anchor, [
       ...extra,
@@ -4149,6 +4163,7 @@ function clearSession(loading = false, parent = null, folder = undefined) {
   else if (state || history.state?.childDraft) history.replaceState(state, "");
   log.replaceChildren(welcome());
   toBottom();
+  findAgain();
   setState(null);
   window.freehandSuggestions?.resume();
   if (folder !== undefined && view.tree) view.treeUI.showDraft();
@@ -4157,9 +4172,19 @@ function clearSession(loading = false, parent = null, folder = undefined) {
   if (!document.querySelector(".pop")) $("input").focus();
 }
 
+function drawOpening(data, opening) {
+  setState(null);
+  drawHistory(data.history, atWork(data.state), data);
+  setState(data.state, opening);
+  if (data.said) {                                    // the reply being written: what there is of it is simply there
+    show({ type: "text", delta: data.said });
+    view.text.shown = view.text.raw.length;
+  }
+}
+
 // carry: the session is being made for what is in the input (picking a model, sending): the text and the images
 // stay where they are, instead of the input showing the new session's empty draft
-async function displaySession(id, data, carry, focusStart) {
+async function displaySession(id, data, carry, focusStart, onOpen) {
   window.freehandSuggestions?.leave();
   const load = stopListening();
   const current = () => load === sessionLoad;
@@ -4175,6 +4200,7 @@ async function displaySession(id, data, carry, focusStart) {
       delete draftImages[from];
       delete draftFiles[from];
       view.session = id;
+      onOpen?.(id);                              // The draft has moved even if navigation interrupts the stream.
       keepDraft();
     } else {
       keepDraft();
@@ -4185,9 +4211,7 @@ async function displaySession(id, data, carry, focusStart) {
   markSeen(id);
   keep("freehand.lastSession", id);
   if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
-  setState(null);
-  drawHistory(data.history, atWork(data.state), data);
-  setState(data.state, opening);
+  drawOpening(data, opening);
   window.freehandSuggestions?.resume();
   // Focus the loaded conversation now, not after the stream handshake: the person may navigate while it connects.
   // Keep the tree ready for arrow keys unless opening the conversation hid the sidebar.
@@ -4204,7 +4228,7 @@ async function displaySession(id, data, carry, focusStart) {
   if (!current()) return false;
   refreshChanged();
   await new Promise((resolve) => {                // the stream is listening before anything is sent to the session
-    const stream = new EventSource(authURL(`/api/sessions/${id}/events`));
+    const stream = new EventSource(authURL(`/api/sessions/${id}/events?after=${data.seq}`));
     view.stream = stream;
     const ready = () => {
       if (sessionReady === ready) sessionReady = null;
@@ -4220,16 +4244,14 @@ async function displaySession(id, data, carry, focusStart) {
       }
       const ev = JSON.parse(message.data);
       if (typeof notice === "function" && view.reconnecting) { view.reconnecting = false; notice(""); }
-      if (ev.type === "hello" && greeted) {
-        if (ev.resumed) {                             // server replayed missed events via Last-Event-ID
-          show(ev);
-          ready();
+      if (ev.type === "hello") {
+        if (ev.snapshot) drawOpening({ ...ev.snapshot, state: ev.state });
+        else if (greeted && !ev.resumed) {             // older servers cannot replace an expired snapshot in place
+          reloadCurrentSession(id);
           return;
         }
-        reloadCurrentSession(id);                     // gap exceeded buffer: reload history cleanly
-        return;
+        greeted = true;
       }
-      if (ev.type === "hello") greeted = true;
       show(ev);
       ready();
     };
@@ -4299,14 +4321,14 @@ async function createSession(firstSend) {
   }
 }
 
-async function ensureSession(firstSend = false) {
+async function ensureSession(firstSend = false, onOpen) {
   if (view.session) return true;
   const load = sessionLoad;
   if (view.opening) await view.opening.catch(() => {});   // the project just chosen, not the one before it
   if (sessionLoad !== load) return false;
   const id = await createSession(firstSend);
-  if (!id) return false;
-  if (!(await openSession(id, true))) return false;
+  if (!id || load !== sessionLoad) return false;
+  if (!(await openSession(id, true, onOpen))) return false;
   const chosen = view.next || {};                     // picked on the new-session page: now the session's
   view.next = null;
   keep("next", null);
@@ -4912,17 +4934,24 @@ async function send(mode = "steer") {
   view.sentAt = Date.now();
   const images = view.images, files = view.files;
   const typed = input.value;
-  let destination = draftKey();
+  let key = draftKey();
   const giveBack = () => {
-    if (draftKey() !== destination) {
-      drafts[destination] = typed;
-      draftsTouched.add(destination);
-      draftImages[destination] = images;
-      draftFiles[destination] = files;
-      saveDrafts();
+    if (draftKey() === key) {
+      view.images.unshift(...images);
+      view.files.unshift(...files);
+      if (typed) putInInput(typed);
+      drawThumbs();
       return;
     }
-    input.value = typed; view.images = images; view.files = files; drawThumbs(); grow();
+    // Navigation must not put a failed message into another conversation's composer.
+    if (typed) {
+      drafts[key] = typed + (drafts[key] ? "\n\n" + drafts[key] : "");
+      draftsTouched.add(key);
+    }
+    if (images.length) (draftImages[key] ||= []).unshift(...images);
+    if (files.length) (draftFiles[key] ||= []).unshift(...files);
+    saveDrafts();
+    if (view.overview) drawSessions();
   };
   input.value = "";
   view.images = [];
@@ -4930,8 +4959,7 @@ async function send(mode = "steer") {
   drawThumbs();
   grow();
   try {
-    if (!(await ensureSession(true))) { giveBack(); return; }
-    destination = view.session;
+    if (!(await ensureSession(true, (id) => { key = id; }))) { giveBack(); return; }
     log.querySelector(".welcome")?.remove();
     view.sentPics = images.length ? images.map((i) => i.url) : null;
     const body = { mode, text: withFiles(text, files.filter(f => !f.conversation)),
@@ -7166,6 +7194,7 @@ const finder = { ranges: [], at: -1 };
 async function findEarlier(q, generation, load) {
   const page = log.timelinePage;
   const current = () => load === sessionLoad && finder.generation === generation && !$("findbar").hidden
+    && $("findtext").value === q
     && page === log.timelinePage;
   if (current() && (page?.range || page?.jump)) { page.cancel(); leaveHistoryWindow(); }
   while (current()) {
@@ -7184,24 +7213,55 @@ async function findEarlier(q, generation, load) {
   }
   if (current()) findMatches(true);
 }
-function findMatches(complete = false) {
-  const q = $("findtext").value.toLowerCase();
-  clearTimeout(finder.timer);
-  finder.generation = (finder.generation || 0) + 1;
-  finder.ranges = [];
-  if (q) {
-    const walk = document.createTreeWalker(log, NodeFilter.SHOW_TEXT);
-    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
-      if (node.parentElement.closest(".history-edge")) continue;
-      const text = node.data.toLowerCase();
-      for (let i = text.indexOf(q); i >= 0; i = text.indexOf(q, i + q.length)) {
-        const range = new Range();
-        range.setStart(node, i);
-        range.setEnd(node, i + q.length);
-        finder.ranges.push(range);
+// Search through inline Markdown, but never join separate paragraphs, lines or messages.
+function findTextRanges(query) {
+  const inline = new Set(["STRONG", "EM", "DEL", "CODE", "A", "SPAN"]);
+  const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
+  const nodes = [], ranges = [];
+  let text = "";
+  function flush() {
+    if (!text) return;
+    // Matches are ordered. Walk the original nodes once to map both ends of each highlight.
+    let at = 0, offset = 0;
+    for (let match; (match = pattern.exec(text));) {
+      const end = match.index + match[0].length;
+      const range = new Range();
+      while (offset + nodes[at].length <= match.index) offset += nodes[at++].length;
+      range.setStart(nodes[at], match.index - offset);
+      while (offset + nodes[at].length < end) offset += nodes[at++].length;
+      range.setEnd(nodes[at], end - offset);
+      ranges.push(range);
+    }
+    nodes.length = 0;
+    text = "";
+  }
+  function visit(parent) {
+    for (const node of parent.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        nodes.push(node);
+        text += node.data;
+      } else if (node.classList?.contains("history-edge")) {
+        flush();
+      } else if (node.classList?.contains("web-icon")) {
+        continue;  // A decorative icon before the first letter of a link is not a word boundary.
+      } else if (inline.has(node.tagName)) {
+        visit(node);
+      } else {
+        flush();
+        visit(node);
+        flush();
       }
     }
   }
+  visit(log);
+  flush();
+  return ranges;
+}
+function findMatches(complete = false) {
+  const q = $("findtext").value;
+  clearTimeout(finder.timer);
+  finder.generation = (finder.generation || 0) + 1;
+  finder.ranges = q ? findTextRanges(q) : [];
   finder.at = finder.ranges.length ? Math.min(Math.max(finder.at, 0), finder.ranges.length - 1) : -1;
   showMatch();
   if (q && !complete && log.querySelector(".history-edge, .step[data-detail]")) {
@@ -7248,6 +7308,12 @@ function stepMatch(by) {
   if (!finder.ranges.length) return findMatches();
   finder.at = (finder.at + by + finder.ranges.length) % finder.ranges.length;
   showMatch();
+}
+// The messages were replaced, so the matches point into the old ones.
+function findAgain() {
+  finder.ranges = [];
+  finder.at = 0;
+  if (!$("findbar").hidden) findMatches();
 }
 function openFind() {
   $("findbar").hidden = false;

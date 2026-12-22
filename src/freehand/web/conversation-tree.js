@@ -45,12 +45,10 @@ function initConversationTree() {
   const labels = {pencil: "Unsent draft", checkCircle: "Finished, unread", failed: "Conversation failed",
     running: "Running"};
   const kinds = Object.keys(labels);
-  // Activity uses a zero seen time for unread. Keep it across redraws until openSession marks the row seen.
-  const markedUnread = id => seen[id] === 0;
   function states(s) {
     // Folding can redraw the tree after an idle event but before the new overview arrives.
     const busy = s.id === view.session && view.state?.id === s.id ? atWork(view.state) : s.busy;
-    const unread = !busy && (markedUnread(s.id) || unreadRow(s));
+    const unread = !busy && unreadRow(s);
     return {pencil: Number(hasDraft(s.id)), checkCircle: Number(unread && s.status !== "failed"),
       failed: Number(unread && s.status === "failed"), running: Number(busy)};
   }
@@ -130,16 +128,11 @@ function initConversationTree() {
       if (folded.has(id) !== (e.key === "ArrowLeft")) toggle(id);
     });
   }
-  function menu(id) {
+  function menu(id, reminder) {
     const node = nodes.get(id);
     if (!node) return [];
     const items = node.project.missing ? [] : [["New child conversation", () => newChild(node)]];
-    if (!node.own.running && !node.own.checkCircle && !node.own.failed) {
-      items.push(["Mark as unread", () => {
-        unmarkSeen(id);
-        drawSessions();
-      }]);
-    }
+    if (!node.own.running && !node.own.checkCircle && !node.own.failed) items.push(reminder);
     return items;
   }
   function newChild(node) {
@@ -159,7 +152,7 @@ function initConversationTree() {
   }
   function makeRow(node) {
     const {s, id, project, count} = node, closed = count && folded.has(id);
-    const row = sessionRow({...s, pinned: false}, closed ? String(count) : "", markedUnread(id));
+    const row = sessionRow({...s, pinned: false}, closed ? String(count) : "");
     row.querySelector(".dot, .draft")?.remove();
     row.dataset.sid = id;
     row.classList.add("tree-row");

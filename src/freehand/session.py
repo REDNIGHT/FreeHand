@@ -235,8 +235,13 @@ def _settings_lock() -> Iterator[None]:
 def _atomic_write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
-    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise
 
 
 def write_settings(data: dict[str, Any]) -> None:
@@ -777,20 +782,33 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
 
 
 @contextlib.contextmanager
-def locked(d: Path) -> Iterator[None]:
-    """Keep a session idle until its directory has moved or been removed."""
+def _file_lock(d: Path, name: str, *, shared: bool = False) -> Iterator[None]:
     if fcntl is None:
         yield
         return
-    # A session that never ran has no lock yet. Create it only inside the managed session folder.
-    lock = safepath.check_within(sessions_dir(), d / ".state" / "session.lock")
+    # A session that never ran has no locks yet. Create them only inside the managed session folder.
+    lock = safepath.check_within(sessions_dir(), d / ".state" / name)
     lock.parent.mkdir(exist_ok=True)
     with os.fdopen(os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "r+") as f:
         try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(f, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
         except BlockingIOError:
+            if name == "checkpoint.lock":
+                raise RuntimeError("A file checkpoint or deletion is in progress. Try again shortly.") from None
             raise RuntimeError("the model is working in that session in another Freehand; stop it there "
                                "first") from None
+        yield
+
+
+def checkpointing(d: Path, *, exclusive: bool = False) -> contextlib.AbstractContextManager[None]:
+    # Several text turns can finish before their checkpoints. Don't block the next model call.
+    return _file_lock(d, "checkpoint.lock", shared=not exclusive)
+
+
+@contextlib.contextmanager
+def locked(d: Path) -> Iterator[None]:
+    """Keep the session idle, including checkpoint callbacks still writing after a text reply."""
+    with _file_lock(d, "session.lock"), checkpointing(d, exclusive=True):
         yield
 
 

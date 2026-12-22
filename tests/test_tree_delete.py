@@ -160,6 +160,18 @@ def test_busy_binding_file_lock_rejects_cleanup_but_not_plain_delete(client, lin
     assert not d.exists() and target.exists()
 
 
+@pytest.mark.skipif(session.fcntl is None, reason='File locks require fcntl')
+def test_other_process_checkpoint_prevents_checkout_removal(client, linked):
+    d, target = linked
+    consent = review(client, d)['confirmation']
+    with session.checkpointing(d), ThreadPoolExecutor(1) as pool:
+        code, reply = pool.submit(delete, client, d, consent).result(timeout=2)
+        assert code == 409 and 'checkpoint' in reply['error']
+        assert d.is_dir() and target.is_dir() and not workbench.locked(d)
+    assert delete(client, d, consent) == (200, {'ok': True})
+    assert not d.exists() and not target.exists()
+
+
 def test_hg_removal_rejects_pending_snapshot_and_busy_registry_then_retries(mercurial, repo):
     c = share(mercurial, branch='pending')
     d, target = c.dir, c.cwd

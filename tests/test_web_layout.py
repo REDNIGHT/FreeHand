@@ -56,6 +56,43 @@ def assert_three_header_icons(page):
                      "&& boxes[2].right <= innerWidth && $('title').getBoundingClientRect().right <= boxes[0].left})()")
 
 
+def test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened(client, chrome_page):
+    from test_no_project import record
+
+    page = chrome_page
+    sid, other = wb.create(client, True), wb.create(client, True)
+    for key, title in ((sid, "Review notes"), (other, "Prepare slides")):
+        record(client.hub.controller(key).dir, title, 1)
+    start(page, client, sid)
+    row = f"document.querySelector('[data-menu=\"session:{sid}\"]').closest('.row')"
+    page.eval("$('more').click()")
+    menu_item(page, "Mark as unread")
+    page.eval("loadOverview()")
+    assert page.eval(f"{row}.matches('.current.unread') && Boolean({row}.querySelector('.dot.unread'))")
+    assert page.eval("document.querySelector('#inbox .badge.unread').textContent") == "1"
+    page.eval("$('inbox').click()")
+    page.wait_for("document.querySelector('.act-tabs .on')?.dataset.filter === 'unread' && "
+                  f"document.querySelector('.act-card')?.dataset.id === {sid!r}")
+    page.eval(f"{row}.querySelector('button').click(); freehandLanguage('zh')")
+    assert page.eval("document.querySelector('#inbox .badge.unread').title") == "待查看：1"
+    assert page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)") == [
+        "重命名", "置顶", "归档", "导出…", "删除"]
+    page.eval("closeMenus(); document.querySelector('.act-review').click()")
+    assert page.eval("document.querySelector('.act-tabs .on .count').textContent") == ""
+    assert page.eval("!document.querySelector('.act-card:not(.leaving)')")
+    page.eval("freehandLanguage('en')")
+    assert page.eval(f"!{row}.classList.contains('unread') && $('inbox').classList.contains('quiet-nav')")
+    page.eval(f"document.querySelector('[data-menu=\"session:{other}\"]').closest('.row').click()")
+    page.wait_for(f"view.session === {other!r}")
+    page.eval(f"{row}.querySelector('button').click()")
+    menu_item(page, "Mark as unread")
+    assert page.eval(f"{row}.matches('.unread') && {row} === document.querySelector('#conversation-list .row')")
+    page.eval(f"{row}.click()")
+    page.wait_for(f"view.session === {sid!r} && !{row}.matches('.unread')")
+    assert page.eval("$('inbox').classList.contains('quiet-nav')")
+    assert not page.exceptions
+
+
 def test_menu_triggers_toggle_with_real_pointer_and_keyboard_events(client, chrome_page):
     sid = wb.create(client)
     start(chrome_page, client, sid)
@@ -74,7 +111,7 @@ def test_menu_triggers_toggle_with_real_pointer_and_keyboard_events(client, chro
         assert chrome_page.eval("!document.querySelector('.pop')")
     click_control(chrome_page, "#more")
     assert chrome_page.eval("[...document.querySelectorAll('.pop button')].map(b => b.textContent)") == [
-        "Rename", "Pin to the top", "Archive", "More actions…", "Delete"]
+        "Rename", "Pin to the top", "Mark as unread", "Archive", "More actions…", "Delete"]
     menu_item(chrome_page, "More actions…")
     assert {"Undo those changes", "Go back to an earlier message", "Look inside the model's context",
             "Copy the last reply", "Copy working directory", "Export as Markdown", "Export as a web page"} <= set(
@@ -337,13 +374,24 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
     # At the minimum width even the largest count must fit without covering the activity glyph.
     assert page.eval("""(() => {
       const pinned = view.overview.pinned;
+      const link = $('inbox'), box = link.getBoundingClientRect();
+      const fits = () => {
+        drawActivity();
+        const icon = link.querySelector('svg').getBoundingClientRect();
+        return [...link.querySelectorAll('.badge:not([hidden])')].every(badge => {
+          const count = badge.getBoundingClientRect();
+          return badge.innerText === '99+' && count.width > 0 && count.left >= box.left && count.right <= box.right
+            && count.top >= icon.bottom && count.bottom <= box.bottom;
+        });
+      };
       view.overview.pinned = Array.from({length: 100}, (_, id) => ({id, busy: true}));
-      drawActivity();
+      const single = fits() && link.querySelectorAll('.badge:not([hidden])').length === 1;
+      for (let id = 100; id < 200; id++) { seen[id] = 0; view.overview.pinned.push({id}); }
+      const both = fits() && link.querySelectorAll('.badge:not([hidden])').length === 2;
+      for (let id = 100; id < 200; id++) delete seen[id];
       view.overview.pinned = pinned;
-      const link = $('inbox'), badge = link.querySelector('.badge'), box = link.getBoundingClientRect();
-      const count = badge.getBoundingClientRect(), icon = link.querySelector('svg').getBoundingClientRect();
-      return badge.innerText === '99+' && count.width > 0 && count.left >= box.left && count.right <= box.right
-        && count.top >= icon.bottom && count.bottom <= box.bottom;
+      drawActivity();
+      return single && both;
     })()""")
     click_control(page, "#inbox")
     page.wait_for("Boolean(document.querySelector('.workbench[data-section=tasks]'))")
