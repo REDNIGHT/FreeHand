@@ -41,7 +41,7 @@ def test_tree_underlines(page, tmp_path):
     assert page.eval(f"""(() => {{
         const row = document.querySelector('{first}'), mid = row.clientWidth / 2;
         const green = getComputedStyle(row, '::before'), blue = getComputedStyle(row, '::after');
-        return [parseFloat(green.left) + parseFloat(green.width) - mid, parseFloat(blue.left) - mid];
+        return [parseFloat(blue.left) + parseFloat(blue.width) - mid, parseFloat(green.left) - mid];
     }})()""") == pytest.approx([-1, 1], abs=.05)
     page.eval(f"document.querySelector('{second}').click()")
     page.wait_for('!pendingSession')
