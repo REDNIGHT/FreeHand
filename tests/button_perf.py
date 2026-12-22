@@ -1,12 +1,13 @@
 """Explicit only: uv run pytest -qs tests/button_perf.py --require-browser. See docs/button-perf.md."""
 from __future__ import annotations
 
-from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from contextlib import closing, contextmanager, nullcontext
+from dataclasses import dataclass, replace
 import json
 from math import ceil
 import os
 from pathlib import Path
+import shutil
 from statistics import mean
 import sys
 import threading
@@ -14,8 +15,9 @@ import threading
 import pytest
 
 from browser_ui import click, review_screenshots
+import button_mainline as mainline
 from fakes import FakeResponses
-from freehand import conversation_tree, session, ui
+from freehand import conversation_tree, merge_target, session, ui
 from test_gitflow import many_branches
 from test_server import Client
 import test_web_e2e as e2e
@@ -37,12 +39,17 @@ class Button:
     right: bool = False
 
 
-def measure(page, button):
-    def check(condition):
-        return '({q, visible, ready}) => ' + condition if condition else 'null'
+def check(condition):
+    return '({q, visible, ready}) => ' + condition if condition else 'null'
 
+
+def ready_now(page, button):
+    return page.eval(f'({PROBE})(null, null, null, {check(button.done)})')
+
+
+def measure(page, button, timeout=10000):
     event = 'contextmenu' if button.right else 'click'
-    arm = f'({PROBE})({json.dumps(button.selector)}, {event!r}, {check(button.first)}, {check(button.done)})'
+    arm = f'({PROBE})({json.dumps(button.selector)}, {event!r}, {check(button.first)}, {check(button.done)}, {timeout})'
     if not page.eval(arm):
         return dict(first=None, done=None, error='点击前终点已满足')
     click(page, button.selector, button="right" if button.right else "left")
@@ -57,10 +64,13 @@ def stats(values):
     return f'{len(values)} / {mean(values):.1f} / {p95:.1f} / {values[-1]:.1f}'
 
 
+TIMEOUTS = ('未达到完成状态', '未收到目标点击', '等待超时')
+
+
 def report(samples):
     lines = ['# Freehand 按钮耗时（ms）', '',
              '各列：样本数 / 平均 / P95 / 最大。— 表示未观测到。', '',
-             '| 按钮 | 首次可见反馈 | 完成可用 | 失败/尝试 | 说明 |', '|---|---|---|---|---|']
+             '| 按钮 | 首次可见反馈 | 完成可用 | 失败/尝试 | 超时 | 说明 |', '|---|---|---|---|---|---|']
     failures = []
     for button, rows in samples.items():
         errors = [(i, r['error']) for i, r in enumerate(rows, 1) if r['error']]
@@ -70,7 +80,8 @@ def report(samples):
         same = sum(r['first'] == r['done'] for r in rows if r['done'] is not None)
         missed = sum(r['first'] is None for r in rows if r['done'] is not None)
         note = f'同帧 {same}，未见独立反馈 {missed}' if button.first else '同一终点'
-        lines.append(f'| {button.name} | {first} | {done} | {len(errors)}/{len(rows)} | {note} |')
+        timeouts = sum(error in TIMEOUTS for _, error in errors)
+        lines.append(f'| {button.name} | {first} | {done} | {len(errors)}/{len(rows)} | {timeouts} | {note} |')
     return '\n'.join([*lines, '', *failures, ''])
 
 
@@ -102,7 +113,7 @@ def ignore_disconnects(server):
 
 
 @contextmanager
-def scenario(root, patch, branches):
+def server_scene(root, patch):
     root.mkdir()
     patch.setenv('HOME', str(root))
     patch.setenv('FREEHAND_HOME', str(root / 'home'))
@@ -112,6 +123,9 @@ def scenario(root, patch, branches):
         patch.delenv(key, raising=False)
     patch.setenv('PYTHONPATH', str(Path(__file__).resolve().parents[1] / 'src'))
     patch.setenv('GIT_CONFIG_GLOBAL', os.devnull)
+    patch.setenv('GIT_CONFIG_NOSYSTEM', '1')
+    patch.setenv('HGRCPATH', '')
+    patch.setenv('HGUSER', 'Tester <test@example.org>')
     (root / '.bashrc').write_text("PS1='button-ready> '\n")
     patch.setattr(ui, 'models_now', lambda cfg: ['button-model'])
     arrived, release = threading.Event(), threading.Event()
@@ -128,6 +142,16 @@ def scenario(root, patch, branches):
         session.save_setting('web_theme', 'dark')
         cwd = client.hub.cwd
         session.set_trust(cwd, True)
+        try:
+            yield client, arrived
+        finally:
+            release.set()
+
+
+@contextmanager
+def scenario(root, patch, branches):
+    with server_scene(root, patch) as (client, arrived):
+        cwd = client.hub.cwd
         many_branches(cwd, count=branches - 1)  # main plus the requested feature branches
         linked = root / 'linked'
         git(cwd, 'worktree', 'add', str(linked), 'main')
@@ -137,11 +161,8 @@ def scenario(root, patch, branches):
         other.mkdir()
         session.set_trust(other, True)
         assert client.request('/api/projects', {'path': str(other)})[0] == 200
-        try:
-            source = history(cwd, 'Source')
-            yield client, source, history(cwd, 'Target', source), create(client), arrived
-        finally:
-            release.set()
+        source = history(cwd, 'Source')
+        yield client, source, history(cwd, 'Target', source), create(client), arrived
 
 
 NEW = Button('新建会话', '#new', "ready('.welcome .where') && !view.session && ready('#input')")
@@ -185,12 +206,23 @@ WORKTREES = Button('打开工作树选择', '.chip.worktree',
 BRANCHES = Button('打开分支选择', '.chip.branch',
                   "ready('.branches-menu .branch-list button') && ready('.branches-menu input')",
                   "visible('.branches-menu')")
+SEARCH = '.targets-menu input[type=search]:not([readonly])'
+GIT_CHOICE = '.targets-menu .branch-list button[title="feature/001"]'
+HG_CHOICE = '.targets-menu .branch-list button[title$="/stable"]:has(.hg-target .ref-bookmark)'
 TARGETS = Button('打开合并目标', '.merge-target',
-                 "ready('.targets-menu .branch-list button') && ready('.targets-menu input')",
+                 f"ready('{SEARCH}') && ready('{GIT_CHOICE}') && q('{GIT_CHOICE}').textContent === 'feature/001'",
                  "visible('.targets-menu')")
-PICK_TARGET = Button('选择合并目标', '.targets-menu button[title="feature/001"]',
-                     "ready('.merge-target') && q('.merge-target').textContent === 'feature/001'",
+HG_TARGETS = replace(TARGETS, done=f"ready('{SEARCH}') && ready('{HG_CHOICE}') && "
+                     f"q('{HG_CHOICE} .ref-bookmark').textContent === 'stable'")
+PICK_TARGET = Button('选择合并目标', GIT_CHOICE,
+                     "!q('.targets-menu') && ready('.merge-target') && "
+                     "q('.merge-target').textContent === 'feature/001'",
                      "!q('.targets-menu')")
+HG_PICK = replace(PICK_TARGET, selector=HG_CHOICE,
+                  done="!q('.targets-menu') && ready('.merge-target') && "
+                  "q('.merge-target .ref-bookmark')?.textContent === 'stable' && "
+                  "q('.merge-target').title.includes('/stable ·')")
+CLOSE = Button('关闭', '.merge-target', "!q('.targets-menu') && ready('.merge-target')", "!q('.targets-menu')")
 PICK_MODEL = Button('选择模型', '.model-list button[title=button-model]',
                     "ready('.model-list button.current[title=button-model]') && modelNow() === 'button-model'")
 EFFORT = Button('切换推理强度', '.efforts button[aria-pressed=false]',
@@ -325,6 +357,153 @@ def prepare(page, button, client, source, target, empty, arrived):
     settle(page)
 
 
+def target_page(page, client, sid, pick):
+    start(page, client, sid)
+    label = '.merge-target .ref-bookmark' if pick.selector == HG_CHOICE else '.merge-target'
+    expected = 'stable' if pick.selector == HG_CHOICE else 'feature/001'
+    page.wait_for(f"view.stream && document.querySelector('{label}')?.textContent === '{expected}'", 40)
+    settle(page)
+
+
+def select_target(page, pick):
+    # With one Share there's exactly one valid destination. Force a real label change at every size.
+    click(page, '.targets-menu .no-mainline')
+    page.wait_for("!!document.querySelector('.merge-target:enabled[data-status=\"\"]') && !view.menuFrom", 40)
+    click(page, '.merge-target')
+    page.wait_for(f"!!document.querySelector('{pick.selector}')", 40)
+    click(page, SEARCH)
+    page.call('Input.insertText', {'text': 'stable' if pick.selector == HG_CHOICE else 'feature/001'})
+    page.wait_for("!document.querySelector('.targets-menu .no-mainline') && "
+                  f"!!document.querySelector('{pick.selector}')")
+    settle(page)
+    return measure(page, pick, 40000)
+
+
+def observation_error(exc):
+    if isinstance(exc, TimeoutError) or str(exc).startswith('timed out waiting for:'):
+        return '等待超时'
+    return f'操作失败（{type(exc).__name__}）'
+
+
+def target_round(page, client, sid, buttons, samples, screenshot, trace):
+    opening, _, reopen, pick = buttons
+    error = None
+    for button in buttons:
+        if error:
+            row = dict(first=None, done=None, error='前置操作未完成')
+        else:
+            try:
+                if button == opening:
+                    target_page(page, client, sid, pick)
+                with trace if button == opening else nullcontext():
+                    row = select_target(page, pick) if button == pick else measure(page, button, 40000)
+            except (AssertionError, RuntimeError, OSError) as exc:
+                row = dict(first=None, done=None, error=observation_error(exc))
+        samples[button].append(row)
+        error = row['error']
+        if screenshot and not error and button in (reopen, pick):
+            review_screenshots(page, screenshot + ('-menu' if button == reopen else '-picked'))
+    page.call('Page.navigate', {'url': 'about:blank'})
+
+
+def burst(page, patch, client, sid, opening, pick, response):
+    summary, ok = '未完成连点', False
+    try:
+        target_page(page, client, sid, pick)
+        page.eval(mainline.WATCH)
+        with mainline.delayed_menu(client.hub.workbench, response, patch) as (release, server):
+            for _ in range(10):
+                try:
+                    click(page, opening.selector)
+                except AssertionError:
+                    pass  # The capture listener counts missed clicks even if a disabled chip prevented delivery.
+            release.set()
+            try:
+                page.wait_for('!burst.pending')
+                page.eval('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))')
+                settle(page)
+            finally:
+                opened = page.eval("!!document.querySelector('.targets-menu')")
+                summary, ok = mainline.burst_result(page.eval('burst'), server, opened)
+        # A normal closing click isn't a dead button. In either state try a fresh, unmocked open and selection.
+        if opened:
+            if not ready_now(page, opening):
+                ok = False
+                summary += '，搜索或候选不可用'
+            click(page, opening.selector)
+            page.wait_for("!document.querySelector('.targets-menu')")
+        row = measure(page, opening, 40000)
+        if not row['error']:
+            row = select_target(page, pick)
+        if row['error']:
+            return f"{summary}；恢复失败：{row['error']}", False
+        return f'{summary}；重新打开、搜索和选择成功', ok
+    except (AssertionError, RuntimeError, OSError) as exc:
+        return f'{summary}；{observation_error(exc)}', False
+    finally:
+        page.call('Page.navigate', {'url': 'about:blank'})
+
+
+def measure_mainline(page, tmp_path, patch, count, branches):
+    samples, accesses, bursts, sizes = {}, [], [], []
+    failed = False
+
+    def series(client, sid, paths=()):
+        nonlocal failed
+        bench = client.hub.workbench
+        c = client.hub.controller(sid)
+        if paths:
+            label, opening, pick = f'Hg {len(paths)}', HG_TARGETS, HG_PICK
+            prefs = {'hg': dict(path=str(paths[0]), branch='default', bookmark='stable')}
+        else:
+            label, opening, pick = 'Git', TARGETS, PICK_TARGET
+            prefs = {'target': 'feature/001'}
+        access = mainline.Access(c.cwd, paths)
+        buttons = [replace(b, name=f'{label}·{action}') for action, b in
+                   [('首次打开', opening), ('关闭', CLOSE), ('再次打开', opening), ('选择主线', pick)]]
+        for b in buttons:
+            samples[b] = []
+        for i in range(count):
+            # A failed selection must not change the starting preference for subsequent attempts.
+            session._atomic_write_json(c.dir / merge_target.FILE, prefs)
+            shot = f'mainline-{label.replace(" ", "-")}' if i == 0 else None
+            trace = access.observe(patch, bench) if i == 0 else nullcontext()
+            target_round(page, client, sid, buttons, samples, shot, trace)
+        if paths:
+            sizes.append(buttons)
+            accesses.append(access.describe())
+            failed |= bool(access.unrelated)
+        if not access.response or (paths and access.response.get('destination') != prefs['hg']):
+            bursts.append(f'- {label}：未捕获指定主线的完整响应，无法回放。失败')
+            failed = True
+            return
+        session._atomic_write_json(c.dir / merge_target.FILE, prefs)
+        summary, ok = burst(page, patch, client, sid, opening, pick, access.response)
+        bursts.append(f'- {label}：{summary}')
+        failed |= not ok
+
+    with patch.context() as setup, scenario(tmp_path / 'git', setup, branches) as (client, source, *_):
+        series(client, source)
+    if shutil.which('hg'):
+        with patch.context() as setup, server_scene(tmp_path / 'hg', setup) as (client, _):
+            for paths in mainline.hg_sizes(client):
+                if len(paths) == 1:
+                    source = history(client.hub.cwd, 'Source')
+                series(client, source, paths)
+    else:
+        failed = True
+        accesses.append('- 未运行 Hg 1/10/30：找不到 hg。')
+    notes = [f'Git 本地分支 {branches}。失败含超时和前置失败。',
+             '诊断参考（ms）：首显 ≤100，首次列表 Git ≤300、Hg ≤1000，再开 ≤100。',
+             '', '## 慢响应连点（每档 10 次，放行后延迟 250 ms）', *bursts,
+             '', '## Hg 首轮首次打开的实际访问（验证/current/hg 命令）', *accesses]
+    if sizes:
+        for i, stage in [(0, '首次'), (2, '再次')]:
+            values = [[r['done'] for r in samples[group[i]] if r['done'] is not None] for group in sizes]
+            notes.append(f'- {stage}列表平均增量：{mainline.slopes(values)}')
+    return samples, '\n'.join(notes) + '\n', failed
+
+
 def test_probe(chrome_page):
     # Distinct frames without relying on a particular refresh rate, CDP latency or timer resolution.
     page = chrome_page
@@ -340,6 +519,28 @@ def test_probe(chrome_page):
     page.eval("document.querySelector('p').hidden = true")
     row = measure(page, Button('Example', 'button', "visible('p')", "visible('aside')"))
     assert not row['error'] and row['first'] is None and row['done'] is not None
+
+
+@pytest.mark.parametrize('button', [TARGETS, HG_TARGETS])
+def test_mainline_probe(chrome_page, button):
+    page = chrome_page
+    page.eval("""document.body.innerHTML = `<button class=merge-target>Open</button>
+      <section hidden class=targets-menu><input type=search><div class=branch-list>
+        <button class=no-mainline>No mainline</button><button>Loading</button>
+        <button disabled title="feature/001">feature/001</button>
+        <button disabled title="/repo/stable"><span class=hg-target><span class=ref-bookmark>stable</span></span>
+        </button></div></section>`;
+      document.querySelector('.merge-target').onclick = () => document.querySelector('section').hidden = false""")
+    partial = measure(page, button, timeout=1000)
+    assert not ready_now(page, button)
+    assert partial['first'] is not None and partial['done'] is None and partial['error'] == '未达到完成状态'
+    page.eval("""document.querySelector('section').hidden = true;
+      document.querySelector('.merge-target').onclick = () => {
+        document.querySelector('section').hidden = false;
+        requestAnimationFrame(() => document.querySelectorAll('button').forEach(b => b.disabled = false));
+      }""")
+    row = measure(page, button)
+    assert ready_now(page, button) and not row['error'] and row['first'] < row['done']
 
 
 def test_right_click_probe(chrome_page):
@@ -361,8 +562,29 @@ def test_buttons(chrome_page, tmp_path, monkeypatch):
     page = chrome_page
     group = os.environ.get('FREEHAND_BUTTON_GROUP', 'all')
     branches = int(os.environ.get('FREEHAND_BUTTON_BRANCHES', '10'))
-    if group not in GROUPS or branches < 3:
-        pytest.fail('Choose all/tree/composer/pickers and at least three local branches')
+    if group not in (*GROUPS, 'mainline') or branches < 3:
+        pytest.fail('Choose all/tree/composer/pickers/mainline and at least three local branches')
+    if group == 'mainline':
+        # A bad artifact path is a setup error, not a failed browser interaction.
+        if directory := os.environ.get('FREEHAND_UI_SCREENSHOTS'):
+            Path(directory).mkdir(parents=True, exist_ok=True)
+        samples, notes, failed = measure_mainline(page, tmp_path, monkeypatch, count, branches)
+    else:
+        samples = measure_group(page, tmp_path, monkeypatch, count, branches, group)
+        notes = f'分组：{group}；本地分支：{branches}；工作树：2。\n'
+        if group in ('all', 'composer'):
+            notes += '未计时：附件按钮的原生文件选择器，在无头 Chrome 中没有可验证的可见终点。\n'
+        failed = False
+    text = report(samples) + '\n' + notes
+    path = Path(os.environ.get('FREEHAND_BUTTON_REPORT', tmp_path / 'buttons.md'))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding='utf-8')
+    print(f'\n{text}\n报告：{path}')
+    if failed or any(r['error'] for rows in samples.values() for r in rows):
+        pytest.fail('部分操作或专项检查未通过，见按钮报告', pytrace=False)
+
+
+def measure_group(page, tmp_path, monkeypatch, count, branches, group):
     samples = {button: [] for button in GROUPS[group]}
     for i in range(count):
         with monkeypatch.context() as patch, scenario(tmp_path / str(i), patch, branches) as scene:
@@ -380,12 +602,4 @@ def test_buttons(chrome_page, tmp_path, monkeypatch):
                 if i == 0 and not row['error'] and button in (GIT, RIGHT, BRANCHES):
                     review_screenshots(page, {GIT: 'button-perf-git', RIGHT: 'tree-menu', BRANCHES: 'branches'}[button])
             page.call('Page.navigate', {'url': 'about:blank'})
-    text = report(samples) + f'\n分组：{group}；本地分支：{branches}；工作树：2。\n'
-    if group in ('all', 'composer'):
-        text += '未计时：附件按钮的原生文件选择器，在无头 Chrome 中没有可验证的可见终点。\n'
-    path = Path(os.environ.get('FREEHAND_BUTTON_REPORT', tmp_path / 'buttons.md'))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding='utf-8')
-    print(f'\n{text}\n报告：{path}')
-    if any(r['error'] for rows in samples.values() for r in rows):
-        pytest.fail('部分操作未完成，见按钮报告', pytrace=False)
+    return samples

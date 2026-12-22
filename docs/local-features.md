@@ -40,7 +40,7 @@
 | F026 | 对话区与时间轴固定展示最近 64 轮 | `feature/user-message-emphasis` | 应用层 | 无等价限制 |
 | F027 | `/trim` 限量独立分析、对话二次确认及整轮清理与回滚 | `feature/trim-bounded-analysis` | 应用层 | 无 |
 | F028 | Git / Hg 主分支选择、双向手动合并与失败交接 | `feature/merge-target`、`feature/hg-merge-target` | 应用层 | 部分：合并回主工作树 |
-| F029 | [独立浏览器按钮耗时测量（含底栏、对话树和右键）](button-perf.md) | `button-perf` | 仅测试 | 功能 E2E 不统计按钮耗时 |
+| F029 | [浏览器按钮耗时与 Git/Hg 主线专项](button-perf.md) | `button-perf`、`mainline-perf` | 仅测试 | 功能 E2E 不统计按钮耗时 |
 | F030 | 新对话双栏选择工作位置与主线，Hg 支持命名分支和可选书签，首发绑定 | `checkout-layout` | 应用层 | 部分：创建独立工作树 |
 | F031 | 新对话为普通项目初始化 Git 或 Hg，可选空提交与初始书签 | `checkout-layout` | 应用层 | 无 |
 
@@ -83,7 +83,7 @@
 | F026 | `web/history-window.js`、`web/history-update.js`、`web/app.js` | 仅页面状态；检查翻页止点、外部追加和在途跳转 |
 | F027 | `commands/trim.*`、`extensions/trim_model.py`、`web/trim.*` | 展示历史和文件引用；隔离模型请求及确认 |
 | F028 | `merge_target.py`、`hg_merge_target.py`、`web/merge-target.js`、F022 | 会话 `merge-target.json` 保存目标与回同步偏好 |
-| F029 | 仓库根 `tests/button_perf.py`、`tests/button_probe.js`、`tests/browser_ui.py` | 临时仓库；核对左右键和终点 |
+| F029 | 仓库根 `tests/button_perf.py`、`button_probe.js`、`button_mainline.py`、`browser_ui.py` | 临时仓库；核对命中与就绪、连点和 Share 访问 |
 | F030 | `checkout_draft.py`、`hg_draft.py`、`web/checkout-draft.*`、`web/hg-draft.js` | F019、F028，浏览器按项目记住主线 |
 | F031 | `project_init.py`、`web/project-init.*`、F030 | 项目 `.git` 或 `.hg`；复核信任、目录身份和已有仓库，保留草稿 |
 
@@ -254,7 +254,7 @@ F031 仅当已选项目及其上级未受版本管理且有可用工具时，输
 | F007、F026 | `test_web_history_window.py`、`test_web_timeline_history.py`、`test_web_reading_position.py` |
 | F027 | `test_trim.py`、`test_usercommands.py`、`test_history_pages.py`、`test_rewind_preview.py` |
 | F028 | `test_merge_target.py`、`test_web_merge_target.py`、`test_hg_merge_target.py`、`test_web_hg_merge_target.py` |
-| F029 | `test_button_perf.py`；实测另行指定 `button_perf.py --require-browser -s`，不设 CI 耗时门槛 |
+| F029 | `test_button_perf.py`；实测显式指定 `button_perf.py`，主线用 `FREEHAND_BUTTON_GROUP=mainline`，无 CI 耗时门槛 |
 | F030 | `test_checkout_draft.py`、`test_web_checkout_draft.py`、`test_hg_draft.py`、`test_web_hg_draft.py`、F010、F028 |
 | F031 | `test_project_init.py`、`test_web_project_init.py`、F030 |
 
