@@ -43,6 +43,7 @@
 | F029 | [独立浏览器按钮耗时测量（含底栏、对话树和右键）](button-perf.md) | `button-perf` | 仅测试 | 功能 E2E 不统计按钮耗时 |
 | F030 | 新对话双栏选择工作位置与主线，Hg 支持命名分支和可选书签，首发绑定 | `checkout-layout` | 应用层 | 部分：创建独立工作树 |
 | F031 | 新对话为普通项目初始化 Git 或 Hg，可选空提交与初始书签 | `checkout-layout` | 应用层 | 无 |
+| F032 | 对话树按钮双下划线，按结束时间和点击次数独立缩短 | `feature/tree-underlines` | 应用层 | 无 |
 
 ## 实现、数据与升级检查
 
@@ -87,6 +88,7 @@
 | F029 | 仓库根 `tests/button_perf.py`、`tests/button_probe.js`、`tests/browser_ui.py` | 临时仓库；核对左右键和终点 |
 | F030 | `checkout_draft.py`、`hg_draft.py`、`web/checkout-draft.*`、`web/hg-draft.js` | F019、F028，浏览器按项目记住主线 |
 | F031 | `project_init.py`、`web/project-init.*`、F030 | 项目 `.git` 或 `.hg`；复核信任、目录身份和已有仓库，保留草稿 |
+| F032 | `web/conversation-tree.*`、`web/app.js`、`web/workbench.js` | `freehand.treeClicks`、`freehand.appearance`；归零与重选 |
 
 F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
 F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。
@@ -230,6 +232,9 @@ F031 仅当已选项目及其上级未受版本管理且有可用工具时，输
 明确确认后立即初始化，不等首发，不创建会话。Git 初始分支优先读取用户配置；Hg 初始书签须显式创建空提交。
 默认只初始化；即便创建空提交也不添加项目文件。不推送，不安装。成功后刷新 F030，保留输入、模型和附件。
 
+F032 左侧绿线按空闲会话的更新时间随树刷新，默认 60 分钟后消失。右侧蓝线在树中选中会话时填满，
+默认再点击其他会话 8 次后消失。折叠、菜单、自动重开不计数。两项均可在「设置 → 外观」调整。
+
 ## 回归测试索引
 
 测试路径相对 `tests/`。在项目根运行 `uv run pytest -q tests/文件名`，涉及浏览器时追加 `--require-browser`。
@@ -278,5 +283,6 @@ F031 仅当已选项目及其上级未受版本管理且有可用工具时，输
 | F030 首屏 | `test_project_access.py`、`test_web_draft_speed.py`、`test_web_e2e_more.py`、F012、F019 |
 | F030 | `test_checkout_draft.py`、`test_web_checkout_draft.py`、`test_hg_draft.py`、`test_web_hg_draft.py`、F010、F028 |
 | F031 | `test_project_init.py`、`test_web_project_init.py`、F030 |
+| F032 | `test_web_tree_underlines.py`、`test_web_conversation_tree.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。

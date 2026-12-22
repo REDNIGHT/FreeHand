@@ -150,9 +150,33 @@ function initConversationTree() {
     b.onclick = e => { e.stopPropagation(); action(); };
     return b;
   }
+  function underlineLimits() {
+    const {treeMinutes = 60, treeClicks = 8} = recall("freehand.appearance", {});
+    return {treeMinutes, treeClicks};
+  }
+  function underlines(selected) {
+    if (!view.tree) return;
+    const clicks = recall("freehand.treeClicks", {total: 0, last: {}});
+    if (selected) {
+      clicks.last[selected] = ++clicks.total;
+      keep("freehand.treeClicks", clicks);
+    }
+    const {treeMinutes, treeClicks} = underlineLimits(), now = Date.now() / 1000;
+    for (const {row, id, s, own} of nodes.values()) {
+      // While running, updated can be an intermediate save rather than the end of a turn.
+      if (!selected && !own.running && s.updated) {
+        const age = Math.max(0, now - s.updated) / (treeMinutes * 60);
+        row.style.setProperty("--tree-time", Math.max(0, 1 - age));
+      }
+      if (clicks.last[id]) {
+        const other = clicks.total - clicks.last[id];
+        row.style.setProperty("--tree-click", Math.max(0, 1 - other / treeClicks));
+      }
+    }
+  }
   function makeRow(node) {
     const {s, id, project, count} = node, closed = count && folded.has(id);
-    const row = sessionRow({...s, pinned: false}, closed ? String(count) : "");
+    const row = sessionRow({...s, pinned: false}, closed ? String(count) : "", underlines);
     row.querySelector(".dot, .draft")?.remove();
     row.dataset.sid = id;
     row.classList.add("tree-row");
@@ -265,6 +289,7 @@ function initConversationTree() {
       content.append(box);
     }
     if (!projects.length) content.append(el("div", "none", "No projects yet"));
+    underlines();
     groups.replaceChildren(content);
     if (reveal) reveal.row.scrollIntoView({block: "nearest"});
   }
@@ -468,5 +493,5 @@ function initConversationTree() {
     return sure ? {confirmation} : null;
   }
   return {render, showDraft, switchTo, placeViewSwitch, menu, attach, chip, chips, split, draftChanged, mergeChanged,
-    confirmDelete};
+    confirmDelete, underlineLimits, underlines};
 }

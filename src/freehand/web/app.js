@@ -3435,7 +3435,7 @@ function orderSessions(sessions) {
   return [...sessions].sort((a, b) => rank(a) - rank(b) || Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
 }
 
-function sessionRow(s, meta) {
+function sessionRow(s, meta, onSelect) {
   if (!(s.id in seen) || readingSession(s.id)) markSeen(s.id, s.updated);
   const unread = unreadRow(s);
   const drafted = !s.busy && !unread && hasDraft(s.id);
@@ -3483,6 +3483,7 @@ function sessionRow(s, meta) {
   // the dot already says a conversation is working: the row keeps its time rather than repeating it in words
   row.append(name, el("span", "meta", s.archived ? `archived · ${meta}` : meta), more);
   const open = async () => {
+    onSelect?.(s.id);
     $("app").classList.remove("nav");
     drawSideButtons();
     row.setAttribute("aria-busy", "true");

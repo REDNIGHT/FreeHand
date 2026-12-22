@@ -16,6 +16,10 @@
   & .tree-status.running { margin-inline: 2px; }
   & :is(.tree-new, .x) { width: 18px; }
 }
+.tree-row::before, .tree-row::after { content: ""; position: absolute; bottom: 1px; height: 2px;
+  pointer-events: none; border-radius: 1px; }
+.tree-row::before { left: 0; width: calc((50% - 1px) * var(--tree-time, 0)); background: var(--ok); }
+.tree-row::after { right: 0; width: calc((50% - 1px) * var(--tree-click, 0)); background: var(--accent); }
 .tree-row .tree-fold { position: absolute; left: 0; width: 22px; height: 24px; }
 .tree-fold .i { width: 15px; height: 15px; }
 .tree-fold[aria-expanded=true] .i { transform: rotate(90deg); }

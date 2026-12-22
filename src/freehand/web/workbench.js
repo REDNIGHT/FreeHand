@@ -3080,13 +3080,26 @@
       const themeNow = ["light", "dark"].includes(document.documentElement.dataset.theme)
         ? document.documentElement.dataset.theme : "system";
       const change = (key, v) => { prefs[key] = v; keep("freehand.appearance", prefs); applyAppearance(); };
+      const decay = (key, title, detail, word) => {
+        const box = textBox(view.treeUI.underlineLimits()[key], "number");
+        box.min = "1";
+        box.setAttribute("aria-label", title);
+        box.onchange = () => {
+          if (box.value && box.validity.valid) {
+            change(key, box.valueAsNumber);
+            view.treeUI.underlines();
+          } else box.value = view.treeUI.underlineLimits()[key];
+        };
+        return card(title, detail, unit(box, word));
+      };
       const font = select([["system", tr("System", "系统")], ["serif", tr("Serif", "衬线")],
         ["mono", tr("Monospace", "等宽")]], prefs.font, (v) => change("font", v));
       // a size to pick from a list, as in the system's own settings, not a number to type and check
       const px = Math.min(22, Math.max(12, Number(prefs.size) || 14));
       const sizes = [...new Set([12, 13, 14, 15, 16, 17, 18, 20, 22, px])].sort((a, b) => a - b);
       const fontSize = select(sizes.map((n) => [String(n), `${n} px`]), String(px), (v) => change("size", Number(v)));
-      const language = select([["en", "English"], ["zh", "简体中文"]], prefs.language, (v) => change("language", v));
+      const language = select([["en", "English"], ["zh", "简体中文"]], prefs.language,
+        (v) => { change("language", v); open("appearance"); });
       font.setAttribute("aria-label", "Font"); fontSize.setAttribute("aria-label", "Font size");
       language.setAttribute("aria-label", "Language");
       body.append(el("h3", "", tr("Appearance", "外观")),
@@ -3102,6 +3115,11 @@
           seg([["comfortable", tr("Comfortable", "舒适")], ["compact", tr("Compact", "紧凑")]], prefs.density,
             (v) => { change("density", v); open("appearance"); })),
         ...widthControls(change),
+        el("h3", "", tr("Conversation tree underlines", "对话树下划线")),
+        decay("treeMinutes", tr("Time decay", "时间衰减周期"),
+          tr("Left line: time since the last reply ended", "左线：上次对话结束后多久消失"), tr("min", "分钟")),
+        decay("treeClicks", tr("Click decay", "点击衰减次数"),
+          tr("Right line: clicks on other conversations", "右线：点击其他对话多少次后消失"), tr("clicks", "次")),
         el("h3", "", tr("Text", "文字")),
         card(tr("Font", "字体"), tr("Of conversations and the message box", "用于对话与输入框"), font),
         card(tr("Font size", "字号"), "", fontSize),
