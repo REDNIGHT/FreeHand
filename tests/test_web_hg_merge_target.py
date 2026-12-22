@@ -52,6 +52,8 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     review_screenshots(page, 'hg-merged')
     page.eval("$('tree-view').click()")
     page.wait_for("document.querySelector('.tree-row.current .merged')?.title === '已合并回主线'", 35)
+    assert page.eval("document.querySelector('.tree-row.current .merged .mainline-icon').isEqualNode("
+                     "document.querySelector('.merge-target .mainline-icon'))")
 
 
 def test_hg_main_to_current(client, repo, task, chrome_page):
