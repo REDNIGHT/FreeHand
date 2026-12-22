@@ -42,9 +42,11 @@ function initConversationTree() {
   $("tree-add").append(icon("plus"));
   $("tree-add").onclick = () => $("add-project").click();
 
-  const labels = {pencil: "Unsent draft", checkCircle: "Finished, unread", failed: "Conversation failed",
-    running: "Running"};
-  const kinds = Object.keys(labels);
+  const labels = {pencil: "Unsent draft", merged: "Merged into main", checkCircle: "Finished, unread",
+    failed: "Conversation failed", running: "Running"};
+  const statusOrder = Object.keys(labels);
+  // Sync belongs to this conversation's branch, never to its folded descendants.
+  const kinds = statusOrder.filter(kind => kind !== "merged");
   function states(s) {
     // Folding can redraw the tree after an idle event but before the new overview arrives.
     const busy = s.id === view.session && view.state?.id === s.id ? atWork(view.state) : s.busy;
@@ -52,41 +54,30 @@ function initConversationTree() {
     return {pencil: Number(hasDraft(s.id)), checkCircle: Number(unread && s.status !== "failed"),
       failed: Number(unread && s.status === "failed"), running: Number(busy)};
   }
-  // A child being merged says nothing about its parent. Do not aggregate it with task states.
-  function showMerged(row, id) {
-    row.querySelector(".tree-status.merged")?.remove();
-    // A legacy boolean cache entry doesn't confirm that main has changes to bring back.
-    if (!merged[id]?.incoming) return;
-    const mark = el("span", "tree-status merged");
-    mark.title = "Merged into main";
-    mark.setAttribute("aria-label", mark.title);
-    mark.setAttribute("role", "img");
-    mark.append(mainlineIcon(true, merged[id].incoming));
-    row.querySelector(".tree-new, .x").before(mark);
-  }
   function mergeChanged(id, value, incoming) {
     if (Boolean(merged[id]) === value && (!value || merged[id].incoming === incoming)) return;
     if (value) merged[id] = {incoming}; else delete merged[id];
     keep("freehand.treeMerged", merged);
     const node = view.tree && nodes.get(id);
-    if (node) showMerged(node.row, id);
+    if (node) showStatus(node);
   }
   function showStatus(node) {
     const {row, own, total, id, count} = node, closed = count && folded.has(id);
     const counts = closed ? total : own;
     let after = row.querySelector(".meta") || row.querySelector(".name");
-    for (const kind of kinds) {
-      const n = counts?.[kind];
+    for (const kind of statusOrder) {
+      const sync = kind === "merged";
+      const n = sync ? merged[id]?.incoming : counts?.[kind];
       let mark = row.querySelector(".tree-status." + kind);
       if (!n) { mark?.remove(); continue; }
-      const title = labels[kind] + (closed ? ` (${n})` : "");
+      const title = labels[kind] + (closed && !sync ? ` (${n})` : "");
       if (mark?.dataset.label !== title) {
         mark?.remove();
         mark = el("span", "tree-status " + kind);
         mark.dataset.label = mark.title = title;
         mark.setAttribute("aria-label", title);
         mark.setAttribute("role", "img");
-        mark.append(icon(kind));
+        mark.append(sync ? mainlineIcon(true, n) : icon(kind));
         // Keep the rotation in phase across overview refreshes, like the recent list's working dot.
         if (kind === "running") mark.style.animationDelay = `-${Date.now() % 1000}ms`;
         after.after(mark);
@@ -196,7 +187,6 @@ function initConversationTree() {
     if (!project.missing) {
       row.querySelector(".x").before(button("plus", "New child conversation", "tree-new", () => newChild(node)));
     }
-    if (merged[id]) showMerged(row, id);
     dragSource(row, node);
     dropTarget(row, node);
     return row;

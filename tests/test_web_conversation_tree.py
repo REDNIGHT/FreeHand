@@ -518,7 +518,15 @@ def test_tree_folded_status_counts_and_narrow_layout(tmp_path, page):
         labels = f"[...document.querySelectorAll('{root} .tree-status')].map(el => el.title)"
         check_line(page, root, 'pencil running')
         check_line(page, '.tree-row[data-sid="failure"]', 'pencil failed')
-        check_line(page, '.tree-row[data-sid="unread"]', 'pencil checkCircle')
+        unread = '.tree-row[data-sid="unread"]'
+        check_line(page, unread, 'pencil checkCircle')
+        page.eval("view.treeUI.mergeChanged('unread', true, true); drawSessions()")
+        check_line(page, unread, 'pencil merged checkCircle')
+        page.eval("delete drafts.unread; view.treeUI.draftChanged('unread')")
+        check_line(page, unread, 'merged checkCircle')
+        page.eval("drafts.unread = 'reply'; view.treeUI.draftChanged('unread')")
+        check_line(page, unread, 'pencil merged checkCircle')
+        page.eval("view.treeUI.mergeChanged('unread', true, false)")
         page.eval(f"document.querySelector('{root}').focus()")
         ui.key(page, 'ArrowLeft')
         assert page.eval('document.activeElement.offsetHeight') == 30
@@ -530,7 +538,10 @@ def test_tree_folded_status_counts_and_narrow_layout(tmp_path, page):
         page.eval("view.treeUI.mergeChanged('child', true, true)")
         check_line(page, root, 'meta pencil checkCircle failed running tree-new x')
         page.eval("view.treeUI.mergeChanged('root', true, true)")
-        check_line(page, root, 'meta pencil checkCircle failed running merged tree-new x')
+        check_line(page, root, 'meta pencil merged checkCircle failed running tree-new x')
+        page.eval("delete drafts.root; view.treeUI.draftChanged('root')")
+        check_line(page, root, 'meta pencil merged checkCircle failed running tree-new x')
+        page.eval("drafts.root = 'pending'; view.treeUI.draftChanged('root')")
         page.eval("view.treeUI.mergeChanged('root', true, false)")
         assert page.eval(labels) == [
             'Unsent draft (3)', 'Finished, unread (2)', 'Conversation failed (2)', 'Running (2)']
