@@ -152,13 +152,17 @@ def refs(root: Path, *args: str, fields: str) -> list[dict]:
     return [json.loads(line) for line in hg(root, *args, '-T', template).splitlines()]
 
 
-def branch_view(root: Path, *, fields: str = 'branch,closed,current') -> dict:
-    # These three local reads are independent; neither the panel nor the picker needs other Shares.
+def branch_view(root: Path, *, fields: str = 'branch,closed,current', include_branches: bool = True) -> dict:
+    # Named branches are shared, unlike active bookmarks and working parents.
     with ThreadPoolExecutor(max_workers=3) as pool:
         here = pool.submit(current, root)
-        branches = pool.submit(refs, root, 'branches', '--closed', fields=fields)
+        if include_branches:
+            branches = pool.submit(refs, root, 'branches', '--closed', fields=fields)
         bookmarks = pool.submit(refs, root, 'bookmarks', fields='bookmark,branch')
-        return {**here.result(), 'refs': {'branches': branches.result(), 'bookmarks': bookmarks.result()}}
+        result = {'bookmarks': bookmarks.result()}
+        if include_branches:
+            result['branches'] = branches.result()
+        return {**here.result(), 'refs': result}
 
 
 def details(root: Path, data: dict) -> dict:

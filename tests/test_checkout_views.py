@@ -208,3 +208,26 @@ def test_draft_recency_is_independent_of_worktree_panel(tmp_path, isolated_home,
     session.set_title(d, 'Worktree test')
     panel = checkout_activity.occupancy(paths)[str(folder)]
     assert panel == {'users': [{'id': d.name, 'title': 'Worktree test', 'archived': False}]}
+
+
+def test_occupancy_matches_repeated_folders_once_per_request(tmp_path, isolated_home, monkeypatch):
+    from freehand import checkout_guard
+    root = tmp_path / 'project'
+    folder = root / 'nested'
+    folder.mkdir(parents=True)
+    sessions = [session.create(folder, interactive=True) for _ in range(3)]
+    calls = []
+    within = checkout_guard.within
+
+    def counted(path, target):
+        calls.append(target)
+        return within(path, target)
+
+    monkeypatch.setattr(checkout_guard, 'within', counted)
+    for _ in range(2):
+        calls.clear()
+        groups = checkout_activity.occupancy([str(root), str(folder)], ids_only=True)
+        assert calls == [folder, root]
+        for group in groups.values():
+            assert {u['id'] for u in group['users']} == {d.name for d in sessions}
+            assert group['conversation'] == max((d / 'session.json').stat().st_mtime for d in sessions)

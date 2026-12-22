@@ -8,13 +8,16 @@ window.freehandHgDraft = ({ tr, button, select, suggestBranch, current, get, dra
     if (tree.reading) return tree.reading;
     tree.failed = '';
     tree.reading = get('checkout-picker', { picker: 'hg-refs', root: p.data.root,
-      path: tree.path, identity: tree.identity }).then(result => {
+      path: tree.path, identity: tree.identity, ...(p.branches ? { shared: '1' } : {}) }).then(result => {
       if (!current(p)) return;
+      // Share named refs within this draft only. Current branch and private bookmarks always belong to tree.
+      p.branches ??= result.refs.branches;
+      result.refs.branches = p.branches;
       Object.assign(tree, result);
-      targets(p);
+      targets(p, tree);
     }).catch(err => { tree.failed = err.message; }).finally(() => {
       tree.reading = null;
-      if (current(p) && (p.tree === tree || p.root === tree)) draw(p);
+      if (current(p) && (p.tree === tree || p.root === tree)) draw(p, 'refs');
     });
     return tree.reading;
   }
@@ -55,11 +58,14 @@ window.freehandHgDraft = ({ tr, button, select, suggestBranch, current, get, dra
       return { cls: 'hg-load-marks', title: w.path, match: `${label} ${w.path}`, label,
         run: guard(async () => {
           if (!current(p)) return;
+          const content = [...more.childNodes];
           more.disabled = true;
           more.textContent = tr('Loading…', '加载中…');
           await read(p, w);
           if (!current(p) || !more.isConnected) return;
-          draw(p);
+          more.disabled = false;
+          more.replaceChildren(...content);
+          draw(p, 'target');
           if (w.failed) return toast(w.failed);
           if (!view.menuFrom && !dialog.open) p.bottom.querySelector('.draft-more').click();
         }) };
@@ -83,24 +89,29 @@ window.freehandHgDraft = ({ tr, button, select, suggestBranch, current, get, dra
     }
   }
 
-  function targets(p) {
-    const main = p.data.worktrees.find(w => w.main && !w.unregistered && w.refs) || p.root;
-    const refs = new Map();
-    const add = (tree, kind, name, node) => {
-      const { path, identity } = tree;
-      const mark = kind === 'bookmark';
-      const label = mark && tree !== main ? `${name} · ${baseName(path)}` : name;
-      refs.set(key(kind, name, mark ? path : ''), { label, ref: { kind, name, node, path, identity } });
-    };
-    const source = main.refs ? main : p.tree;
-    for (const b of source.refs?.branches || []) if (!b.closed) add(source, 'branch', b.branch, b.node);
-    for (const w of p.data.worktrees) {
-      if (!w.refs || (w !== p.root && (w.unregistered || !p.data.main))) continue;
-      for (const b of w.refs.bookmarks) add(w, 'bookmark', b.bookmark, b.node);
+  function targets(p, loaded) {
+    if (!loaded) {
+      p.hgTargets = new Map();
+      p.mainTree = p.data.worktrees.find(w => w.main && !w.unregistered) || p.root;
+      p.main = '';
+      return;
     }
-    p.main = main.branch ? key('branch', main.branch) : '';
-    p.names = [...refs.keys()];
-    p.hgTargets = refs;
+    const refs = p.hgTargets;
+    const add = (kind, name, node) => {
+      const { path, identity } = loaded;
+      const mark = kind === 'bookmark';
+      const label = mark && loaded !== p.mainTree ? `${name} · ${baseName(path)}` : name;
+      const id = key(kind, name, mark ? path : '');
+      if (!refs.has(id)) p.names.push(id);
+      refs.set(id, { label, ref: { kind, name, node, path, identity } });
+    };
+    if (loaded === p.mainTree || (loaded === p.root && !p.mainTree.refs)) {
+      for (const b of p.branches) if (!b.closed) add('branch', b.branch, b.node);
+      p.main = key('branch', loaded.branch);
+    }
+    if (loaded === p.root || (!loaded.unregistered && p.data.main)) {
+      for (const b of loaded.refs.bookmarks) add('bookmark', b.bookmark, b.node);
+    }
     if (p.target === undefined && p.root.refs) {
       p.target = refs.has(p.saved) || p.saved === '' ? p.saved : refs.has(p.main) ? p.main : '';
       // A remembered private bookmark must not trigger a scan of its Share just to show the label.
@@ -144,15 +155,15 @@ window.freehandHgDraft = ({ tr, button, select, suggestBranch, current, get, dra
 
   function rows(p, chosen) {
     const { tree, plan } = p, rows = [];
-    const target = p.hgTargets.get(p.target)?.ref;
     const add = (kind, name, row, pending = false) => {
       const mark = kind === 'bookmark';
       const active = !pending && name === tree[kind];
       const selected = name === chosen[kind];
-      const main = target?.kind === kind && name === target.name && (!mark || tree.path === target.path);
-      const tags = [pending && tr('New', '待新建'), active && tr('Current', '当前'),
-        main && tr('Mainline', '主线'), row?.closed && tr('Closed', '已关闭')].filter(Boolean).join(' · ');
-      rows.push({ name, key: `${kind}:${name}`, title: name, match: name, selected, tags,
+      const targetKey = key(kind, name, mark ? tree.path : '');
+      const tags = () => [pending && tr('New', '待新建'), active && tr('Current', '当前'),
+        targetKey === p.target && tr('Mainline', '主线'), row?.closed && tr('Closed', '已关闭')]
+        .filter(Boolean).join(' · ');
+      rows.push({ name, key: `${kind}:${name}`, targetKey, title: name, match: name, selected, tags,
         glyph: mark ? 'bookmark' : 'gitbranch', disabled: row?.closed && !active,
         select: async () => {
           if (selected) return mark && deselect(p);

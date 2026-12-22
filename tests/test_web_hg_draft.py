@@ -262,3 +262,50 @@ def test_failed_share_read_retries_without_sending_elsewhere(client, repo, chrom
     page.wait_for("!!document.querySelector('.draft-branches [title=retry]')", timeout=30)
     assert len(reads) == 2 and not page.exceptions
     assert page.eval('freehandNewSession(true)')['worktree']['path'] == str(reads[0])
+
+
+def test_draft_reads_and_redraws_are_local(client, repo, chrome_page, model, monkeypatch):
+    page = chrome_page
+    hg(repo, 'bookmark', 'trunk')
+    for name in ('review', 'design'):
+        hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': name}, prefer_name=True)
+    start(page, client, create(client))
+    page.wait_for('!!freehandPanels.summary()?.repo')
+    commands = []
+    original = hgflow.hg
+
+    def counted(folder, action, *args, **kwargs):
+        commands.append((folder.name, action))
+        return original(folder, action, *args, **kwargs)
+
+    monkeypatch.setattr(hgflow, 'hg', counted)
+    page.eval(f'void openFolder({json.dumps(str(repo))})')
+    page.wait_for("!!document.querySelector('.draft-branches [title=trunk]') && "
+                  "document.querySelector('.draft-trees small').textContent.includes('chats') && "
+                  "freehandPanels.summary()?.vcs === 'hg'", timeout=35)
+    assert commands.count(('source', 'log')) == 1
+    assert commands.count(('source', 'branches')) == 1
+    assert commands.count(('source', 'bookmarks')) == 1
+    click(page, '.draft-trees [title$="/review"]')
+    page.wait_for("!!document.querySelector('.draft-branches [title=review]')", timeout=30)
+    assert ('review', 'branches') not in commands
+    assert commands.count(('review', 'bookmarks')) == 1 and commands.count(('review', 'log')) == 1
+    assert not page.eval("document.querySelector('.draft-branches [title=trunk]')")
+    assert selected(page) == ['branch:default', 'bookmark:review']
+    assert page.eval("!!document.querySelector('.draft-targets [title=trunk]')")
+    page.eval("window.rightNode = document.querySelector('.draft-branches [title=review]'); "
+              "window.targetNode = document.querySelector('.draft-more')")
+    click(page, '.draft-trees input')
+    page.call('Input.insertText', {'text': 'rev'})
+    assert page.eval('rightNode.isConnected && targetNode.isConnected')
+    page.eval("window.leftNode = document.querySelector('.draft-trees .draft-option')")
+    click(page, '.draft-branches input')
+    page.call('Input.insertText', {'text': 'rev'})
+    assert page.eval('leftNode.isConnected && targetNode.isConnected')
+    page.eval("window.markNode = document.querySelector('.draft-branches [title=review]')")
+    click(page, '.draft-targets [title="review · review"]')
+    assert page.eval("markNode.isConnected && leftNode.isConnected && markNode.innerText.includes('Mainline')")
+    assert page.eval("document.querySelector('.draft-summary').title.endsWith('→ review · review')")
+    click(page, '.draft-targets [title=trunk]')
+    assert page.eval("markNode.isConnected && !markNode.innerText.includes('Mainline')")
+    assert not model.requests and not page.exceptions

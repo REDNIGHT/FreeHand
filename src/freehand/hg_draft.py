@@ -59,14 +59,17 @@ def _names(tree: Path, branch: str, bookmark: str) -> None:
             'A bookmark already uses this name. 已有同名书签。', 409)
 
 
-def _apply(bench, tree: Path, data: dict, here: dict) -> None:
+def _apply(bench, tree: Path, data: dict, here: dict) -> dict:
     action = data['action']
     bench.idle_folder(tree, terminals=True, tree_action='merge')
     if action == 'deactivate':
         require(here['bookmark'] and not here['merging'], STALE, 409)
         hgflow.manage(tree, {'action': 'bookmark-deactivate', 'confirm': True,
                              'old': here['bookmark'], 'node': here['node']})
-        return
+        final = hgflow.current(tree)
+        require(not final['bookmark'] and final['node'] == here['node'] and final['branch'] == here['branch'],
+                STALE, 409)
+        return final
     start = data.get('start')
     branch, bookmark = '', ''
     if action == 'update':
@@ -96,6 +99,7 @@ def _apply(bench, tree: Path, data: dict, here: dict) -> None:
     final = hgflow.current(tree)
     require((final['node'], final['branch'], final['bookmark']) ==
             (base['node'], branch or base['branch'], bookmark), STALE, 409)
+    return final
 
 
 def bind(bench, cwd: Path, data: dict, metadata: dict) -> Path:
@@ -112,7 +116,8 @@ def bind(bench, cwd: Path, data: dict, metadata: dict) -> Path:
             require((here['node'], here['branch'], here['bookmark']) ==
                     (data.get('node'), data.get('expected'), data.get('bookmark')), STALE, 409)
         if action not in ('use', 'share'):
-            _apply(bench, tree, data, here)
+            return _apply(bench, tree, data, here)
+        return here
 
     if action == 'share':
         require(data.get('mode') in ('folder', 'bookmark', 'branch') and path == root, STALE, 409)
@@ -127,8 +132,8 @@ def bind(bench, cwd: Path, data: dict, metadata: dict) -> Path:
             options['alsoBookmark'] = data['alsoBookmark']
         folder = hgshares.bind(cwd, options, metadata=metadata)
     elif path == root:
-        prepare(root)
-        folder = session.create(cwd, interactive=True, web=True, metadata=metadata)
+        here = prepare(root)
+        folder = session.create(cwd, interactive=True, web=True, metadata=metadata, hg_branch=here['branch'])
     else:
         folder = hgshares.bind(cwd, data, metadata=metadata, prepare=prepare)
     session._atomic_write_json(folder / merge_target.FILE, target)

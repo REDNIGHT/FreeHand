@@ -146,7 +146,7 @@
     }
   }
   let refreshTimer;
-  async function refresh({ pr = true, overview } = {}) {
+  async function refresh({ pr = true, overview, initial = false } = {}) {
     if (!overview) clearTimeout(refreshTimer);
     const key = placeKey(), id = overview ? summaryReq : ++summaryReq, revision = scriptsRevision;
     if (!key) { summary = null; scripts = []; drawAll(); return; }
@@ -166,7 +166,9 @@
           if (sc && key === placeKey() && revision === scriptsRevision) { scripts = sc.items || []; scriptsFor = key; }
         });
       }
-      const [s] = await Promise.all([get("git-summary", params), localView ? null : loadingScripts?.request]);
+      const draft = initial && !view.session ? await draftSummary() : null;
+      if (!current()) return;
+      const [s] = await Promise.all([draft || get("git-summary", params), localView ? null : loadingScripts?.request]);
       if (!current() || (view.session && s.cwd && s.cwd !== cwd)) return;
       result = s;
     } catch (err) {
@@ -495,7 +497,8 @@
     branchMenu(s, others, guard(branch => key === placeKey() && switchBranch(s, branch)));
   }));
   // what a new conversation is created with: its worktree, then the person's setup scripts in it
-  window.freehandCheckoutDraft({ tr, button, get, bar: draftBar, suggestBranch, shareOptions, trustShare });
+  const draftSummary = window.freehandCheckoutDraft({ tr, button, get, bar: draftBar, suggestBranch,
+    shareOptions, trustShare });
   addEventListener("freehand-session-created", (event) => {
     const { worktree, id } = event.detail;
     if (!["new", "isolate", "share"].includes(worktree?.action)) return;
@@ -792,7 +795,10 @@
       lastKey = key; summary = null; overviewDirty = false; scriptsFor = ""; scripts = []; loadingScripts = null;
       drawAll();
       // Reopening the visible version tab already reads the new directory and the composer together.
-      if (!checkout()) soon();
+      if (!checkout()) {
+        if (view.session) soon();
+        else void refresh({ initial: true });
+      }
       terminal.sessionChanged();
     } else if (wasBusy && !busy) soon();
     wasBusy = busy;

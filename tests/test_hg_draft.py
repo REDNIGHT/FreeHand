@@ -100,3 +100,27 @@ def test_revalidate_start_and_switch_to_bookmarks_branch(client, repo):
     saved(client, data)
     here = hgflow.current(repo)
     assert here['branch'] == 'stable' and here['bookmark'] == 'new-review'
+
+
+def test_first_binding_reuses_verified_named_branch(client, repo, monkeypatch):
+    from freehand import conversation_branch, hgshares
+    hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': 'review'})
+    data = proposal(client, 1)
+    calls = []
+    read = hgflow.current
+
+    def counted(folder):
+        calls.append(folder)
+        return read(folder)
+
+    def unexpected(*args):
+        raise AssertionError('Do not re-read a branch already verified by the binder')
+
+    monkeypatch.setattr(hgflow, 'current', counted)
+    monkeypatch.setattr(conversation_branch, 'current', unexpected)
+    code, made = submit(client, data)
+    assert code == 200, made
+    controller = client.hub.controller(made['id'])
+    assert calls == [controller.cwd]
+    assert conversation_branch.assigned(controller.dir, controller.cwd) == 'default'
+    assert data['bookmark'] == 'review'

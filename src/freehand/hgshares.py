@@ -358,15 +358,15 @@ def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bo
                 _selectable(main, root, records)
             target = Path(str(data['path']))
             external = target != main and not _selectable(main, target, records)['managed']
-            if prepare:
-                prepare(target)
+            here = prepare(target) if prepare else hgflow.current(target)
         else:
             target = create(root, main, records, data, prefer_name=prefer_name)
             external = False
-        here = hgflow.current(target)
+            here = hgflow.current(target)
         info = {'project': main, 'branch': here['bookmark'] or here['branch'], 'base': here['node'], 'vcs': 'hg'}
         info['external'] = external
-        return session.create(target, interactive=True, worktree=info, web=True, metadata=metadata)
+        return session.create(target, interactive=True, worktree=info, web=True, metadata=metadata,
+                              hg_branch=here['branch'])
 
 
 def switch(move, cwd: Path, root: Path, data: dict) -> dict:
