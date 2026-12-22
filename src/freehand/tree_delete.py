@@ -139,7 +139,7 @@ def _remove_checkout(hub, sid: str, confirmation: str) -> None:
     if here['vcs'] == 'git':
         def verify() -> None:
             # The ordinary workbench checks may scan a long session history. Recheck *after* those reads:
-            # Git's own refusal of dirty checkouts does not protect ignored files or a newly switched branch.
+            # Git itself would still remove a clean checkout switched to a different branch.
             require(_checkout(hub, sid, {}, locked=True) == here, CHANGED, 409)
             identity = git_worktrees.verified(main, target)
             revision = git_worktrees.check_clean(target, identity)

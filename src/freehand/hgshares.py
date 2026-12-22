@@ -427,7 +427,6 @@ def check_removal(bench: Workbench, main: Path, target: Path, records: dict, *, 
     idle(bench, target, removing=True, exclude=exclude)
     here = hgflow.clean(target)
     require(not hg(target, 'shelve', '--list', '--quiet'), 'Restore or move the shelves first.', 409)
-    require(not hg(target, 'status', '-ni0'), 'The Share contains ignored files.', 409)
     for directory, dirs, _ in os.walk(target):
         if Path(directory) == target:
             dirs.remove('.hg')
