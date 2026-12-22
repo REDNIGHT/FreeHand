@@ -526,7 +526,8 @@
 
   // ---- the side panel's tabs ----------------------------------------------------------------------------------------
   const TABS = [["changes", "Changes", "改动"], ["files", "Files", "文件"], ["git", "Git", "Git"],
-    ["preview", "Preview", "预览"], ["scheduler", "Scheduled tasks", "定时任务"]];
+    ["preview", "Preview", "预览"], ["taskPanel", "Task panel", "任务面板"],
+    ["scheduler", "Scheduled tasks", "定时任务"]];
   // in the panel's header, in its title's place: the tab says what the panel shows
   const tabs = el("nav", "drawer-tabs");
   tabs.setAttribute("aria-label", tr("Side panel", "侧边面板"));
@@ -567,7 +568,7 @@
     // what was looked at last, while it still has something to show: a preview only where a site was opened, and
     // changes only in a conversation; else what this conversation changed, if anything, or its files
     const sid = view.session, saved = recall("freehand.panelTab", null);
-    const shows = { scheduler: true, changes: Boolean(sid), files: true, git: Boolean(summary?.repo),
+    const shows = { taskPanel: true, scheduler: true, changes: Boolean(sid), files: true, git: Boolean(summary?.repo),
       preview: Boolean(sid && recall("freehand.previewURLs", {})[sid]) };
     openPanel(saved && shows[saved] ? saved : sid && view.changes?.files?.length ? "changes" : "files");
   }

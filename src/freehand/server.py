@@ -1299,6 +1299,12 @@ class Handler(BaseHTTPRequestHandler):
             if parts[3] == "tree-delete-preview":
                 return tree_delete.preview(hub, parts[2])
             c, action = hub.controller(parts[2]), parts[3]
+            if action == "task-panel":
+                from freehand import task_panel
+                try:
+                    return task_panel.api(hub, c, data)
+                except (ValueError, OSError) as exc:
+                    raise ApiError(409, str(exc)) from None
             if action == "trim":
                 if (self.headers.get("Origin") not in self.own_origin()
                         or self.headers.get("Sec-Fetch-Site") != "same-origin"):

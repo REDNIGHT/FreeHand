@@ -3,6 +3,7 @@
 (() => {
   const sections = [["files", "Files", "文件"], ["git", "Git", "Git"], ["terminal", "Terminal", "终端"],
     ["preview", "Web preview", "网页预览"], ["tasks", "Activity", "活动"], ["workspaces", "Workspaces", "工作空间"],
+    ["taskPanel", "Task panel", "任务面板"],
     ["scheduler", "Scheduled tasks", "定时任务"], ["usage", "Usage", "用量"], ["trash", "Trash", "废纸篓"],
     ["skills", "Skills", "技能管理"], ["appearance", "Appearance", "外观"],
     ["health", "About", "关于"], ["compaction", "Context", "上下文"], ["shortcuts", "Shortcuts", "快捷键"]];
@@ -258,7 +259,8 @@
     body.dataset.section = key;
     const reload = () => body.checkout?.tab === "Worktrees" && body.checkout.saved
       ? window.freehandWorktrees.refresh(body.checkout.saved) : body.checkout ? freehandPanels.refresh() : open(key);
-    openDrawer("workbench", label(key), [iconButton("refresh", tr("Refresh", "刷新"), reload, "refresh")], [body]);
+    const tools = key === "taskPanel" ? [] : [iconButton("refresh", tr("Refresh", "刷新"), reload, "refresh")];
+    openDrawer("workbench", label(key), tools, [body]);
     if (["files", "git", "preview"].includes(key) && !sid) { explainFolder(body); return; }
     body.append(text(tr("Loading…", "加载中…")));
     try {
@@ -940,6 +942,7 @@
   }
 
   const panels = {
+    taskPanel: (body, sid) => window.freehandTaskPanel.open(body, sid),
     scheduler: (body, sid) => window.freehandScheduler.open(body, sid),
     async files(body, sid) {
       // The remembered folder is absolute. The same conversation can switch between worktrees.
