@@ -28,6 +28,8 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     assert page.eval("document.querySelector('.merge-sync input').checked")
     assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(b => b.textContent)") == [
         'topic ↔ stable', 'stable → topic']
+    arrows = "[...document.querySelectorAll('.merge-target [data-included]')].map(a => a.dataset.included)"
+    assert page.eval(arrows) == ['false', 'true']
     review_screenshots(page, 'hg-target')
     page.call('Input.insertText', {'text': 'release'})
     assert page.eval("document.querySelectorAll('.hg-target').length") == 1
@@ -61,6 +63,8 @@ def test_hg_main_to_current(client, repo, task, chrome_page):
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-from-main:enabled')", 35)
     assert page.eval("document.querySelector('.merge-now').disabled")
+    assert page.eval("document.querySelector('.merge-target').title.split('\\n').slice(1, 3)") == [
+        '→ 主线已包含当前分支', '← 当前分支尚未包含主线']
     review_screenshots(page, 'hg-incoming')
     click(page, '.merge-from-main')
     page.wait_for("!!document.querySelector('.merge-target:enabled')", 40)

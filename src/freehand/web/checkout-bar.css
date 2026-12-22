@@ -61,12 +61,14 @@
 .branches-menu .branch-list .picker-ref { gap: 8px; }
 .worktrees-menu .tree-path { flex: none; white-space: nowrap; }
 .checkout-menu .sub { overflow-wrap: anywhere; }
-#checkout-bar .merge-target[data-status=merged] .checkout-icon, .tree-status.merged { color: var(--ok); }
-#checkout-bar .merge-target .checkout-icon .i + .i, .tree-status.merged .i + .i {
-  position: absolute; right: -4px; bottom: -2px;
+#checkout-bar .merge-target .checkout-icon { color: var(--muted); }
+#checkout-bar .merge-target .checkout-icon .i { stroke-width: 2.4; }
+#checkout-bar .merge-target .checkout-icon .i + .i { position: absolute; inset: 0; }
+#checkout-bar .merge-target [data-included=true] { color: var(--ok); }
+#checkout-bar .merge-target [data-included=false] { color: var(--amber); }
+.tree-status.merged { color: var(--ok); }
+.tree-status.merged .i + .i { position: absolute; right: -4px; bottom: -2px;
   width: 10px; height: 10px; stroke-width: 3; }
-#checkout-bar .merge-target[data-status=pending] .checkout-icon::after { content: ''; position: absolute;
-  bottom: 0; right: -1px; width: 6px; height: 6px; border-radius: 50%; background: var(--amber); }
 .targets-menu .branch-list button > .i { margin-left: auto; color: var(--accent); }
 .targets-menu .merge-footer { border-top: 1px solid var(--hair); }
 .merge-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
