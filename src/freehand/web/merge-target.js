@@ -75,7 +75,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       quick.title = tr(`Merge ${main} into ${current}`, `将 ${main} 合入 ${current}`);
       quick.setAttribute('aria-label', quick.title);
       quick.onclick = actionFor(s, key, 'merge-from-main', s.target, s.destination);
-      if (!quick.isConnected) bar.append(quick);
+      if (!quick.isConnected) anchor.before(quick);
     } else quick.remove();
     if (anchor.hidden) return;
     const arrows = s.target ? mainlineIcon(s.merged, s.incoming) : mainlineIcon();
