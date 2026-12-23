@@ -89,6 +89,17 @@ def choices(c, cwd: Path, root: Path, *, menu: bool) -> dict:
     return _state(cwd, root, main, records, here, prefs, other, menu=menu)
 
 
+def _only_return_merges(root: Path, node: str, base: str) -> bool:
+    # A later pull can build on an earlier return merge that main never needed to receive.
+    query = f'only(id("{node}") and merge(), id("{base}"))'
+    rows = hg(root, 'log', '-r', query, '-T', '{node} {p2node}\\n').splitlines()
+    outgoing = dict(row.split() for row in rows)
+    # Every second parent must exist and already belong to main's history.
+    if not outgoing or any(parent == '0' * 40 or parent in outgoing for parent in outgoing.values()):
+        return False
+    return all(not hg(root, 'status', '--rev', parent, '--rev', rev) for rev, parent in outgoing.items())
+
+
 def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: dict, other, *, menu: bool) -> dict:
     state = {'repo': True, 'vcs': 'hg', 'root': str(root), 'cwd': str(cwd), 'branch': here['branch'],
              'syncBack': prefs.get('syncBack', True),
@@ -119,9 +130,7 @@ def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: 
         incoming = base not in included
     # Across named branches the return merge adds a changeset, but no new source work.
     if not merged and here['branch'] != other['branch']:
-        parent = hg(root, 'log', '-r', f'p2(id("{node}")) and ancestors(id("{base}"))', '-T', '{node}')
-        if parent and hg(root, 'log', '-r', node, '-T', '{desc}') == SYNC_MESSAGE:
-            merged = not hg(root, 'status', '--rev', parent, '--rev', node)
+        merged = _only_return_merges(root, node, base)
     if menu or ref['path'] == str(root):
         state['incoming'] = incoming
     state.update(target=ref['branch'], destination=ref, targetId=base, merged=merged)

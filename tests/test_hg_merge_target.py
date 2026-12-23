@@ -71,6 +71,38 @@ def test_named_branch_preserves_both_checkouts(client, repo, task):
     assert (repo / 'code').read_text() == 'feature changes'
 
 
+def test_return_merge_uses_history_and_content_not_commit_message(client, repo, task):
+    c, sent = task
+    hg(c.cwd, 'branch', 'feature')
+    edit(c.cwd, 'feature changes')
+    assert submit(client, c, info(client, c)) == (200, {'merged': True})
+    main = hgflow.current(repo)['node']
+    hg(c.cwd, 'merge', '-r', main)
+    hg(c.cwd, 'commit', '-m', 'Merge default into feature')
+    after = info(client, c)
+    assert after['merged'] and not after['incoming']
+    edit(repo, 'main advances')
+    newer = info(client, c)
+    assert newer['merged'] and newer['incoming']
+    assert submit(client, c, newer, incoming=True) == (200, {'merged': True})
+    again = info(client, c)
+    assert again['merged'] and not again['incoming']
+    edit(c.cwd, 'new work')
+    assert not info(client, c)['merged'] and not sent
+
+
+def test_return_merge_with_extra_content_is_still_pending(client, repo, task):
+    c, sent = task
+    hg(c.cwd, 'branch', 'feature')
+    edit(c.cwd, 'feature changes')
+    assert submit(client, c, info(client, c)) == (200, {'merged': True})
+    hg(c.cwd, 'merge', '-r', hgflow.current(repo)['node'])
+    (c.cwd / 'code').write_text('extra work during merge')
+    hg(c.cwd, 'commit', '-m', hg_merge_target.SYNC_MESSAGE)
+    after = info(client, c)
+    assert not after['merged'] and not after['incoming'] and not sent
+
+
 def test_same_names_bound_to_share_and_invalidated_on_switch(client, repo, task, monkeypatch):
     c, sent = task
     other = share(client, branch='stable')

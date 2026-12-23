@@ -85,6 +85,36 @@ def test_hg_main_to_current(client, repo, task, chrome_page):
     assert hgflow.current(c.cwd)['bookmark'] == 'topic' and not sent
 
 
+def test_hg_named_round_trip_clears_both_arrows(client, repo, chrome_page, monkeypatch):
+    targets.hg(repo, 'branch', 'main')
+    targets.edit(repo, 'base')
+    c = share(client, mode='branch', branch='A')
+    targets.edit(c.cwd, 'work on A')
+    (c.dir / 'messages.json').write_text('[{"time": 1}]')
+    sent = []
+    monkeypatch.setattr(c, 'send', lambda *args, **kw: sent.append(args))
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.eval("freehandLanguage('zh')")
+    page.eval("$('tree-view').click()")
+    page.wait_for("!!document.querySelector('.tree-row.current .mergePending')", 40)
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.merge-now:enabled')", 35)
+    click(page, '.merge-now')
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')", 40)
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.merge-from-main:enabled')", 35)
+    assert page.eval("document.querySelector('.merge-now').disabled")
+    review_screenshots(page, 'hg-before-return')
+    click(page, '.merge-from-main')
+    page.wait_for("document.querySelectorAll('.merge-target [data-included=true]').length === 2", 40)
+    click(page, '.merge-target')
+    page.wait_for("document.querySelectorAll('.merge-actions button:disabled').length === 2", 35)
+    assert not page.eval("!!document.querySelector('.tree-row.current .mergePending')")
+    assert hgflow.current(c.cwd)['branch'] == 'A' and hgflow.current(repo)['branch'] == 'main' and not sent
+    review_screenshots(page, 'hg-after-return')
+
+
 def test_hg_no_mainline_rejects_old_merge(client, repo, task, chrome_page):
     c, sent = task
     targets.edit(c.cwd, 'commit on topic')
