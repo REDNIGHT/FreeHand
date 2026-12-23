@@ -707,7 +707,7 @@ def test_project_dividers_appear_only_between_adjacent_tree_projects(tmp_path, p
             && getComputedStyle(n).borderBottomStyle === 'none')""")
         initial_side = page.eval("getComputedStyle($('side')).backgroundColor")
 
-        for theme, expected_line in [('light', 'rgb(161, 161, 170)'), ('dark', 'rgb(107, 107, 117)')]:
+        for theme, expected_line in [('light', 'rgb(161, 161, 170)'), ('dark', 'rgb(255, 255, 255)')]:
             page.eval(f"applyTheme('{theme}')")
             expected_side = 'rgb(20, 20, 23)' if theme == 'dark' else 'rgb(247, 247, 248)'
             page.wait_for(f"getComputedStyle($('side')).backgroundColor === {expected_side!r}")
@@ -721,8 +721,12 @@ def test_project_dividers_appear_only_between_adjacent_tree_projects(tmp_path, p
             assert second['content'] != 'none' and second['height'] == 1
             assert second['position'] == 'absolute' and second['pointer'] == 'none'
             assert second['color'] == expected_line
-            assert second['left'] == pytest.approx(boxes[1][2], abs=.01)
-            assert second['right'] == pytest.approx(boxes[1][3], abs=.01)
+            side_box = page.eval("""(() => {
+              const s = $('side'), r = s.getBoundingClientRect();
+              return [r.left, r.right - parseFloat(getComputedStyle(s).borderRightWidth)];
+            })()""")
+            assert second['left'] == pytest.approx(side_box[0], abs=.01)
+            assert second['right'] == pytest.approx(side_box[1], abs=.01)
             gap_center = (boxes[0][1] + boxes[1][0]) / 2
             assert (second['top'] + second['bottom']) / 2 == pytest.approx(gap_center, abs=.01)
             assert boxes[0][1] < second['top'] < second['bottom'] < boxes[1][0]
@@ -730,6 +734,8 @@ def test_project_dividers_appear_only_between_adjacent_tree_projects(tmp_path, p
                                    " return [s.backgroundColor, s.borderRightColor]; })()")
             assert contrast(second['color'], side) > contrast(hair, side) * 1.5
             assert contrast(second['color'], side) >= 2
+            # The full-width tree divider must not move project heads or rows inside the sidebar.
+            assert boxes[1][2] == pytest.approx(side_box[0] + 12, abs=.01)
 
         ui.review_screenshots(page, 'tree-project-dividers')
         page.eval("applyTheme('system')")
