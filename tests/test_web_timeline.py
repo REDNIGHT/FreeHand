@@ -811,6 +811,8 @@ def test_up_recalls_unloaded_session_inputs_before_other_sessions_without_render
 
 
 def test_rapid_recall_shares_a_page_request_and_never_replaces_new_typing(page):
+    # Leave an unloaded page for recall rather than letting the initial viewport fill consume it.
+    page.set_viewport(1280, 500)
     sid = long_session(6)
     page.eval(f'openSession("{sid}")')
     page.eval("window.originalFetch = fetch; window.requestCount = 0; "
