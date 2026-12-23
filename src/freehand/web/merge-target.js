@@ -30,9 +30,17 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     return lines.join('\n');
   }
   const labelOf = ref => [ref.branch, ref.bookmark].filter(Boolean).join(' · ');
+  function labelPanel(node) {
+    if (!node) return;
+    const s = key === placeKey() && state;
+    const label = s?.target ? (s.destination ? labelOf(s.destination) : s.target) : none();
+    node.textContent = s?.target ? `${tr('Mainline', '主线分支')} · ${label}` : label;
+    node.title = s?.destination ? `${label} · ${s.destination.path}` : label;
+  }
   function draw(s) {
     state = s;
     key = placeKey();
+    labelPanel($('drawer-body').querySelector('.branch-mainline'));
     anchor.hidden = !s?.branch;
     if (anchor.hidden) return;
     const arrows = s.target ? mainlineIcon(s.merged, s.incoming) : mainlineIcon();
@@ -119,16 +127,12 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       anchor.disabled = true;
       try {
         const result = await post('merge-target', { action, target, expected_cwd: s.cwd, branch: s.branch,
-          syncBack: action === 'merge' && sync.checked, bookmark: s.bookmark, destination,
+          bookmark: s.bookmark, destination,
           confirm: action !== 'select', sourceId: s.sourceId, targetId: s.targetId });
         if (here !== placeKey()) return;
         pending = null;
         if (action === 'select') { ++seq; received(result); return; }
-        if (result.synced === false) {
-          const message = tr('Merged, but sync back failed. ', '目标已合并，同步回当前分支失败。');
-          toast(message + (result.handoff ? tr('Sent to AI.', '已交给 AI 处理') : result.deliveryError));
-        } else if (result.synced) toast(tr(`Merged into ${target} and synced back`, `已合并到 ${target} 并同步回当前分支`));
-        else if (result.merged && action === 'merge-from-main') {
+        if (result.merged && action === 'merge-from-main') {
           const from = destination ? labelOf(destination) : target;
           toast(tr(`Merged ${from} into current branch`, `已将 ${from} 合入当前分支`));
         } else if (result.merged) toast(tr(`Merged into ${target}`, `已合并到 ${target}`));
@@ -150,7 +154,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       label.append(el('span', 'raw', baseName(ref.path)));
       return { title: ref.path, match: `${labelOf(ref)} ${ref.path}`, label,
         selected: ref.path === s.destination?.path, run: act('select', ref.branch, ref) };
-    }) : s.branches.filter(b => b !== s.branch).map(b => ({
+    }) : s.branches.map(b => ({
       title: b, match: b, label: refLabel(b), selected: b === s.target, run: act('select', b),
     }));
     entries.unshift({ cls: 'no-mainline', title: none(), match: none(), label: none(),
@@ -162,7 +166,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     }
     const dest = s.destination;
     let current = s.branch, main = s.target;
-    if (dest && current === main) {
+    if (dest && dest.path !== s.root && current === main) {
       current = s.bookmark || current;
       main = dest.bookmark || main;
       if (current === main) [current, main] = [baseName(s.root), baseName(dest.path)];
@@ -177,37 +181,17 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     if (!s.incoming) incoming.title += tr(' (already included)', '（当前分支已包含主线）');
     incoming.addEventListener('click', () => { closeMenus(); act('merge-from-main', s.target, s.destination)(); });
     const action = button('merge-now');
+    direction(action, '→');
     action.disabled = s.merged;
     action.addEventListener('click', () => { closeMenus(); act('merge', s.target, s.destination)(); });
     if (dest) footer.append(el('div', 'sub raw', dest.path));
     if (s.changes) footer.append(el('div', 'sub', tr('Uncommitted changes', '存在未提交修改')));
     if (!action.disabled || !incoming.disabled) footer.append(el('div', 'sub',
       tr('On failure, ask AI in this chat to take over.', '合并失败时，自动交给本对话的 AI 处理。')));
-    const option = el('label', 'merge-sync');
-    const sync = el('input');
-    sync.type = 'checkbox';
-    sync.checked = s.syncBack !== false;
-    direction(action, sync.checked ? '↔' : '→');
-    sync.addEventListener('change', guard(async () => {
-      if (here !== placeKey()) return;
-      direction(action, sync.checked ? '↔' : '→');
-      sync.disabled = action.disabled = true;
-      try {
-        await post('merge-target', { action: 'sync-preference', expected_cwd: s.cwd, syncBack: sync.checked });
-      } catch (err) {
-        sync.checked = !sync.checked;
-        direction(action, sync.checked ? '↔' : '→');
-        throw err;
-      } finally {
-        sync.disabled = false;
-        action.disabled = s.merged;
-      }
-    }));
-    option.append(sync, tr('Sync back after merging into main', '合入主线后自动同步回当前分支'));
     const buttons = el('div', 'merge-actions');
     buttons.append(action, incoming);
-    footer.append(option, buttons);
+    footer.append(buttons);
     return entries;
   }
-  return { render, update };
+  return { render, update, labelPanel };
 };

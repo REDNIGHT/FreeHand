@@ -9,6 +9,7 @@ from test_web_workbench import start
 client = targets.client
 repo = targets.repo
 task = targets.task
+native_source = targets.native_source
 chrome_page = chrome
 
 
@@ -27,11 +28,11 @@ def test_hg_target_menu(client, repo, task, chrome_page):
                      "document.querySelector('.merge-target .mainline-icon'))")
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.targets-menu .merge-now:enabled')", 35)
-    assert page.eval("document.querySelectorAll('.hg-target').length") == 2
+    assert page.eval("document.querySelectorAll('.hg-target').length") == 3
     assert page.eval("document.querySelector('.targets-menu input').placeholder") == '搜索分支或书签'
-    assert page.eval("document.querySelector('.merge-sync input').checked")
+    assert not page.eval("!!document.querySelector('.merge-footer input[type=checkbox]')")
     assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(b => b.textContent)") == [
-        'topic ↔ stable', 'topic ← stable']
+        'topic → stable', 'topic ← stable']
     arrows = "[...document.querySelectorAll('.merge-target [data-included]')].map(a => a.dataset.included)"
     assert page.eval(arrows) == ['false', 'true']
     assert page.eval("[...document.querySelectorAll('.merge-target [data-included]')]"
@@ -44,7 +45,7 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-now:enabled')", 35)
     assert page.eval("document.querySelector('.merge-actions button:first-child.merge-now').textContent") == (
-        'topic ↔ release')
+        'topic → release')
     assert page.eval("document.querySelector('.merge-from-main').textContent") == 'topic ← release'
     click(page, '.merge-now')
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')", 40)
@@ -103,3 +104,36 @@ def test_hg_no_mainline_rejects_old_merge(client, repo, task, chrome_page):
     review_screenshots(page, 'hg-no-mainline')
     assert targets.submit(client, c, before)[0] == 409
     assert (repo / 'code').read_text() == 'initial\n' and not sent
+
+
+def test_native_share_mainline_menu(client, native_source, chrome_page):
+    c, dest = native_source
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("document.querySelector('.merge-target[data-status=pending]')?.textContent === 'main'", 35)
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.merge-now:enabled')", 35)
+    assert page.eval("document.querySelector('.targets-menu .no-mainline').textContent") == '无主线'
+    assert page.eval("document.querySelector('.hg-target .picker-ref').textContent") == 'main'
+    assert page.eval("document.querySelector('.merge-footer .raw').textContent") == str(dest)
+    assert page.eval("!!document.querySelector('.merge-from-main:enabled')")
+    review_screenshots(page, 'native-source')
+
+
+def test_current_share_as_mainline_in_branches(client, repo, task, chrome_page):
+    page, (c, sent) = chrome_page, task
+    targets.edit(c.cwd, 'divergent')
+    page.set_viewport(1460, 900)
+    start(page, client, c.dir.name)
+    page.eval("freehandLanguage('zh'); freehandWorkbench.open('git', {tab:'Branches'})")
+    page.wait_for("document.querySelector('.branch-mainline')?.textContent === '主线分支 · default · stable'", 40)
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.merge-now:enabled')", 40)
+    click(page, f'.targets-menu button[title="{c.cwd}"]')
+    page.wait_for("document.querySelector('.branch-mainline')?.textContent === '主线分支 · default · topic'", 40)
+    assert page.eval("document.querySelectorAll('.merge-target [data-included=true]').length") == 2
+    click(page, '.merge-target')
+    page.wait_for("document.querySelectorAll('.merge-actions button:disabled').length === 2", 40)
+    review_screenshots(page, 'same-mainline-hg')
+    assert not sent and not page.exceptions

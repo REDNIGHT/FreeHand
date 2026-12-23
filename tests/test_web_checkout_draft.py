@@ -183,3 +183,53 @@ def test_git_worktree_form_uses_preview_names(client, chrome_page, model):
     tree = client.hub.controller(page.eval('view.session')).cwd
     assert tree.name == 'login-01' and git(tree, 'branch', '--show-current').strip() == 'feature/login-01'
     assert len(model.requests) == 1 and not page.exceptions
+
+
+def test_current_can_be_mainline_before_first_send(client, chrome_page, model):
+    page, folder = chrome_page, client.hub.cwd
+    repo(folder)
+    git(folder, 'branch', '-m', 'integration')
+    git(folder, 'branch', 'other')
+    page.set_viewport(1380, 825)
+    new_page(client, page)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("!!document.querySelector('.draft-targets [title=other]')")
+    click(page, '.draft-targets [title=other]')
+    click(page, '.draft-more')
+    click(page, '.branches-menu button[title=integration]')
+    assert page.eval("document.querySelector('.draft-summary').title").endswith('integration → integration')
+    assert page.eval("document.querySelector('.draft-branches [title=integration]').textContent.includes('主线')")
+    review_screenshots(page, 'same-mainline-draft')
+    page.eval("setInput('First message'); grow()")
+    click(page, '#send')
+    page.wait_for("!!view.session && !view.sending && !view.state.busy && "
+                  "document.querySelector('.merge-target')?.textContent === 'integration'", timeout=30)
+    c = client.hub.controller(page.eval('view.session'))
+    state = merge_target.choices(c, c.cwd)
+    assert state['branch'] == state['target'] == 'integration'
+    assert c.cwd == folder and len(model.requests) == 1 and not page.exceptions
+
+
+def test_first_send_uses_live_branch_of_selected_worktree(client, chrome_page, model, tmp_path):
+    from freehand import conversation_branch
+    root, page = client.hub.cwd, chrome_page
+    repo(root)
+    linked = tmp_path / 'review'
+    git(root, 'worktree', 'add', '-b', 'original', str(linked))
+    save_worktrees(client)
+    new_page(client, page)
+    click(page, '.draft-trees [title$="/review"]')
+    assert page.eval('freehandNewSession(true)')['worktree']['expected'] == 'original'
+    git(linked, 'switch', '-c', 'changed-elsewhere')
+    git(linked, 'commit', '--allow-empty', '-m', 'peer commit')
+    page.eval("freehandLanguage('zh'); setInput('检查这个工作目录'); grow(); performance.clearResourceTimings()")
+    click(page, '#send')
+    page.wait_for("!!view.session && !view.sending && !view.state.busy && "
+                  "document.querySelector('.chip.branch')?.textContent === 'changed-elsewhere'", timeout=35)
+    c = client.hub.controller(page.eval('view.session'))
+    assert c.cwd == linked and conversation_branch.assigned(c.dir, linked) == 'changed-elsewhere'
+    assert git(linked, 'branch', '--show-current').strip() == 'changed-elsewhere'
+    assert not page.eval("performance.getEntriesByType('resource').some(e=>e.name.includes('worktree-snapshot'))")
+    assert page.eval("!dialog.open && $('notice').hidden && !input.value")
+    assert len(model.requests) == 1 and not page.exceptions
+    review_screenshots(page, 'git-live-first-send')

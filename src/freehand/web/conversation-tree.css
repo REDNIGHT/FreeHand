@@ -4,6 +4,8 @@
 #conversation-tree .side-head { bottom: auto; }
 #tree-groups .proj-head[draggable=true] { cursor: grab; }
 #tree-groups .proj-head[draggable=true]:active { cursor: grabbing; }
+/* Alternate projects get a slightly lighter band so long trees scan by project. */
+#tree-groups > .proj:nth-child(even) { background: light-dark(#ffffff, #1e1e24); }
 /* Leave room for the count, status icons and both actions even at the deepest indentation. */
 #conversation-tree .tree-children { border-left: 1px solid var(--hair); padding-left: 2px;
   margin-left: clamp(0px, 100% - 185px, 12px); }
@@ -35,7 +37,9 @@
 #sessions #conversation-tree .tree-row .meta:empty { display: none; }
 #sessions #conversation-tree .tree-row .x { position: static; }
 .tree-row .tree-new { width: 24px; height: 24px; display: none; }
-.tree-row:is(:hover, :focus-within) .tree-new { display: inline-flex; }
+.tree-row:hover .tree-new, .tree-row:not(.current):focus-within .tree-new { display: inline-flex; }
+/* Right-click still anchors the menu to this button, but it must not take up title space. */
+#sessions #conversation-tree .tree-row.current:not(:hover) .x { position: absolute; visibility: hidden; }
 .tree-status { display: inline-flex; flex: none; align-items: center; color: var(--muted); }
 .tree-status .i { width: 14px; height: 14px; }
 .tree-status.checkCircle { color: var(--ok); }

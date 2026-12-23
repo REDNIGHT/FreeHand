@@ -204,7 +204,12 @@ def test_list_new_and_project_plus_keep_distinct_parents(tmp_path, page):
         page.eval("$('tree-view').click()")
         page.wait_for("Boolean(document.querySelector('.tree-children .tree-children .tree-row'))")
         assert page.eval("sessionMenu(view.session, '', {}).every(item => !String(item[0]).includes('Pin'))")
-        page.eval("document.querySelector('#tree-groups .proj-head .tools button:last-child').click()")
+        head = '#tree-groups .proj-head'
+        page.eval(f"document.querySelector('{head}').focus()")
+        ui.click(page, head + ' .tools button:last-child')
+        page.wait_for("document.querySelector('.pop')?.textContent.includes('New conversation here')")
+        ui.key(page, 'Escape')
+        ui.click(page, head + ' .tools button:first-child')
         page.wait_for('!view.session && !view.opening')
         e2e.send(page, 'project level')
         page.wait_for("document.querySelectorAll('.tree-row').length === 3")
@@ -330,7 +335,7 @@ def test_child_drafts_keep_their_parent_text_and_references_after_reload(tmp_pat
         assert session.info(session.sessions_dir() / page.eval('view.session'))['tree_parent'] == a.name
         child(b)
         assert page.eval('input.value') == 'draft for B'
-        page.eval("document.querySelector('#tree-groups .proj-head .tools button:last-child').click()")
+        page.eval("document.querySelector('#tree-groups .proj-head .tools button:first-child').click()")
         page.wait_for("!view.opening && input.value === 'root draft'")
         child(a)
         assert page.eval('[input.value, view.files.length]') == ['', 0]
@@ -446,27 +451,28 @@ def test_tree_running_draft_stays_visible_through_actions_and_completion(tmp_pat
         check_line(page, CURRENT, 'running')
         e2e._type(page, 'save for later')
         page.eval("window.currentRow = document.querySelector('.tree-row.current'); currentRow.focus()")
+        check_line(page, CURRENT, 'pencil running')
         ui.key(page, 'Tab')
-        assert page.eval("document.activeElement.matches('.tree-new')")
-        check_line(page, CURRENT, 'pencil running tree-new x')
-        page.eval('input.focus()')
+        assert not page.eval("currentRow.contains(document.activeElement)")
+        page.eval('currentRow.focus()')
         x, y = page.eval('const rect = currentRow.getBoundingClientRect(); [rect.x + 9, rect.y + 10]')
         page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': x, 'y': y})
         page.wait_for("currentRow.matches(':hover')")
         check_line(page, CURRENT, 'pencil running tree-new x')
         assert page.eval('currentRow.offsetHeight === h')
-        ui.click(page, CURRENT + ' .x')
-        page.wait_for("Boolean(document.querySelector('.pop'))")
-        check_line(page, CURRENT, 'pencil running tree-new x')
-        ui.key(page, 'Escape')
+        page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 600, 'y': 300})
+        page.wait_for("!currentRow.matches(':hover')")
+        assert page.eval('document.activeElement === currentRow')
+        check_line(page, CURRENT, 'pencil running')
         page.eval("currentRow.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true}))")
         page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 600, 'y': 300})
         page.wait_for("document.activeElement.matches('.pop') && !currentRow.matches(':hover')")
-        check_line(page, CURRENT, 'pencil running x')
+        assert page.eval("document.querySelector('.pop').offsetTop >= currentRow.getBoundingClientRect().bottom")
+        check_line(page, CURRENT, 'pencil running')
         page.eval("const ring = currentRow.querySelector('.running'); const angle = getComputedStyle(ring).transform")
         page.wait_for('getComputedStyle(ring).transform !== angle')
         page.call('Emulation.setEmulatedMedia', {'features': [{'name': 'prefers-reduced-motion', 'value': 'reduce'}]})
-        check_line(page, CURRENT, 'pencil running x', spinning=False)
+        check_line(page, CURRENT, 'pencil running', spinning=False)
         ui.key(page, 'Escape')
         page.eval("input.focus(); $('list-view').click()")
         page.wait_for("Boolean(document.querySelector('#project-list .row.current .dot.working'))")
@@ -656,5 +662,39 @@ def test_tree_failure_clears_on_open_and_mark_unread_survives_refresh(tmp_path, 
         ui.key(page, 'ArrowLeft')
         check_line(page, root, 'meta pencil checkCircle tree-new x')
         assert not model.requests and not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
+def test_even_tree_projects_get_a_lighter_band_without_touching_list_view(tmp_path, page):
+    folders = [tmp_path / name for name in ('alpha', 'beta', 'gamma', 'delta')]
+    for folder in folders:
+        folder.mkdir()
+    for index, folder in enumerate(folders):
+        saved(folder, f'Project {index + 1}', 4 - index)
+    model = FakeResponses([])
+    httpd, _ = e2e.serve(folders[0], model.url, page)
+    try:
+        page.eval("$('tree-view').click()")
+        page.wait_for("document.querySelectorAll('#tree-groups > .proj').length === 4")
+        for theme, expected in [('light', 'rgb(255, 255, 255)'), ('dark', 'rgb(30, 30, 36)')]:
+            page.eval(f"applyTheme('{theme}')")
+            expected_side = 'rgb(20, 20, 23)' if theme == 'dark' else 'rgb(247, 247, 248)'
+            page.wait_for(f"getComputedStyle($('side')).backgroundColor === {expected_side!r}")
+            colors = page.eval("[...document.querySelectorAll('#tree-groups > .proj')]"
+                               ".map(group => getComputedStyle(group).backgroundColor)")
+            assert colors == ['rgba(0, 0, 0, 0)', expected, 'rgba(0, 0, 0, 0)', expected]
+            assert page.eval("""[...document.querySelectorAll('#tree-groups > .proj:nth-child(even) .tree-row')].every(
+              row => {
+                const r = row.getBoundingClientRect(), g = row.closest('.proj').getBoundingClientRect();
+                return r.left >= g.left && r.right <= g.right && r.top >= g.top && r.bottom <= g.bottom;
+              })""")
+        ui.review_screenshots(page, 'tree-even-project-bands')
+        page.eval("applyTheme('system')")
+        page.eval("$('list-view').click()")
+        page.wait_for("!$('projects').hidden && document.querySelectorAll('#project-list .proj').length === 4")
+        assert page.eval("[...document.querySelectorAll('#project-list .proj')]"
+                         ".every(group => getComputedStyle(group).backgroundColor === 'rgba(0, 0, 0, 0)')")
+        assert not page.exceptions
     finally:
         e2e.stop(httpd, model)

@@ -556,6 +556,7 @@
   // The drawer owns the selected tab. A read updates this instance, never opens another drawer.
   function checkoutPanel(body, sid, tab) {
     let draw, previous, signature, root, pressed, deferred, tools;
+    const removed = [];
     const refresh = $("drawer-tools").querySelector(".refresh");
     // A refresh between pointerdown and click would replace the next row and swallow the click.
     body.addEventListener("pointerdown", event => {
@@ -570,6 +571,7 @@
           pressed = null;
           if (deferred && panel.tab === "Worktrees") panel.update(deferred);
           deferred = null;
+          for (const tree of removed.splice(0)) panel.removeRow(tree);
         });
       };
       for (const type of ["pointerup", "pointercancel"]) {
@@ -586,6 +588,17 @@
       failed(message) {
         if (!draw) body.replaceChildren(text(message, "wb-error"));
         else { panel.tab = previous; toast(message); }
+      },
+      removeRow(tree) {
+        // Don't move the next row under a pressed pointer. A manual refresh may have replaced its DOM node.
+        if (pressed) { removed.push(tree); return; }
+        for (const row of body.querySelectorAll(".git-worktree, .hg-worktree")) {
+          if (row.tree.path === tree.path && row.tree.identity === tree.identity) {
+            row.remove();
+            tools?.filter();
+            break;
+          }
+        }
       },
       snapshot(data) {
         if (!active(body) || view.session !== sid || view.state?.cwd !== data.cwd || panel.tab !== "Worktrees") return;
@@ -942,6 +955,7 @@
             const operation = w.managed ? (check.checked && !check.disabled ? "worktree-remove" : "worktree-hide")
               : w.unregistered ? "worktree-dismiss" : "worktree-forget";
             await op(operation, { path, confirm: true, snapshot_identity: w.identity });
+            panel.removeRow(w);
           }, "hg-remove danger");
           remove.title = action;
           controls.push(remove);
@@ -949,6 +963,7 @@
         const title = state || tr("Branch unavailable", "分支不可用");
         const item = card(title, path, ...controls, ...shortcuts);
         item.classList.add("hg-worktree");
+        item.tree = w;
         activity.treeTime(item, date);
         activity.conversations(item, path, data.occupancy);
         item.querySelector(".what").title = `${kind} · ${title}\n${path}`;
@@ -1328,24 +1343,28 @@
                 const saved = recall(key, {});
                 saved[main] = [...new Set([...(saved[main] || []), path])];
                 keep(key, saved);
-                toast(tr("Refresh to update the list", "请刷新工作树列表"));
+                restore.hidden = false;
               }
+              panel.removeRow(w);
             }, "danger");
             remove.disabled = current;
             const entry = card(branch || tr("Detached HEAD", "游离 HEAD"), path, change,
               button("Open project", () => addProject(path)), remove);
             entry.classList.add("git-worktree");
+            entry.tree = w;
             activity.treeTime(entry, date);
             activity.conversations(entry, path, data.occupancy);
             entry.querySelector(".what").title = [branch, w.node, path].filter(Boolean).join("\n");
             content.append(entry);
           }
-          if (skipped) content.append(button(tr("Show hidden worktrees", "恢复显示隐藏的工作树"), () => {
+          const restore = button(tr("Show hidden worktrees", "恢复显示隐藏的工作树"), () => {
             const saved = recall(key, {});
             delete saved[main];
             keep(key, saved);
             toast(tr("Refresh to update the list", "请刷新工作树列表"));
-          }, "git-show-hidden"));
+          }, "git-show-hidden");
+          restore.hidden = !skipped;
+          content.append(restore);
         },
       };
       for (const name of Object.keys(views)) {

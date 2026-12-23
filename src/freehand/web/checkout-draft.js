@@ -141,7 +141,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     return names.map(name => {
       const tree = bound.get(name);
       const tags = () => [name === p.tree.branch && tr('Current', '当前'),
-        name !== branch && name === p.target && mainLabel(),
+        name === p.target && mainLabel(),
         tree && tr('Bound', '已绑定')].filter(Boolean).join(' · ');
       return { name, key: name, targetKey: name, title: name, match: name, tags, selected: name === branch,
         disabled: tree && !tree.identity,
@@ -163,7 +163,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
       draw(p, 'target');
       p.bottom.querySelector('[aria-pressed=true]')?.focus({ preventScroll: true });
     };
-    const common = [...new Set([target, p.main, ...p.names.slice(0, 4)])].filter(n => n && n !== branch).slice(0, 3);
+    const common = [...new Set([target, p.main, ...p.names.slice(0, 4)])].filter(Boolean).slice(0, 3);
     const signature = JSON.stringify([branch, target, common]);
     if (p.bottom.signature === signature) return;
     p.bottom.signature = signature;
@@ -179,7 +179,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     more.onclick = () => {
       if (toggleMenuClosed(more)) return;
       closeMenus();
-      const choices = p.names.filter(n => n !== branch).map(n => ({
+      const choices = p.names.map(n => ({
         title: display(n), match: display(n), label: bar.refLabel(display(n), bookmark(n)),
         selected: n === target, run: () => change(n),
       }));
@@ -261,7 +261,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     const pending = creating(plan.action);
     const chosen = hg ? mercurial.location(p) : null;
     const branch = hg ? chosen.branch : plan.branch || tree.branch || '';
-    const target = !hg && p.target === branch ? '' : p.target;
+    const target = p.target;
     if (change === 'selection') drawTrees(p);
     if (change !== 'target') {
       const firstCommit = tr('Make a first commit before creating another checkout.', '请先完成首次提交，再新建工作位置。');
@@ -424,8 +424,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
       await mercurial.ready(p, tree);
       if (!current(p) || tree !== p.tree || plan !== p.plan) return null;
     }
-    const target = p.hg ? p.hgTargets.get(p.target)?.ref || ''
-      : p.target === (plan.branch || tree.branch) ? '' : p.target;
+    const target = p.hg ? p.hgTargets.get(p.target)?.ref || '' : p.target;
     return { worktree: { ...plan, vcs: data.vcs, cwd: data.cwd, path: tree.path, identity: tree.identity,
       expected: tree.branch, bookmark: tree.bookmark, node: tree.node, target } };
   };

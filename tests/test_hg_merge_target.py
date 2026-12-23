@@ -1,7 +1,7 @@
 """Mercurial composer merges use actual working parents, including private same-name bookmarks."""
 import pytest
 
-from freehand import hg_merge_target, hgflow
+from freehand import hg_merge_target, hgflow, hgshares, session
 from freehand.vcs import hg
 from test_hgshares import share
 from test_mercurial import client as hg_client, repo as hg_repo
@@ -86,7 +86,7 @@ def test_same_names_bound_to_share_and_invalidated_on_switch(client, repo, task,
         patch.setattr(hg_merge_target, '_check', record)
         before = info(client, c)
     assert checked == [repo]
-    assert len(before['targets']) == 2
+    assert len(before['targets']) == 3
     choice = next(t for t in before['targets'] if t['path'] == str(other.cwd))
     assert choice == {'path': str(other.cwd)}
     assert submit(client, c, before, choice)[0] == 200
@@ -187,3 +187,96 @@ def test_hg_incoming_conflict_protects_main(client, repo, task):
     assert '不要修改主线' in sent[0][0] and f'"targetFolder": "{c.cwd}"' in sent[0][0]
     assert hgflow.current(c.cwd) == before and hgflow.current(repo) == main
     assert (c.cwd / 'code').read_text() == 'feature'
+
+
+@pytest.fixture
+def native_source(client, repo, tmp_path):
+    dest = share(client, mode='branch', branch='main')
+    edit(dest.cwd, 'main changes')
+    folder = tmp_path / '开发 - 功能'
+    hg(repo, '--config', 'extensions.share=', 'share', '-U', str(repo), str(folder))
+    hg(folder, 'update', '-r', '0')
+    session.set_trust(folder, True)
+    hg(folder, 'branch', '开发分支')
+    (folder / 'new').write_text('topic')
+    hg(folder, 'add', 'new')
+    hg(folder, 'commit', '-m', 'topic changes')
+    c = share(client, path=str(folder))
+    ref = {'path': str(dest.cwd), 'branch': 'main', 'bookmark': ''}
+    session._atomic_write_json(c.dir / 'merge-target.json', {'hg': ref})
+    return c, dest.cwd
+
+
+def test_native_source_retains_registered_mainline(client, repo, native_source):
+    c, dest = native_source
+    state = info(client, c)
+    assert state['target'] == 'main' and state['destination']['path'] == str(dest)
+    assert not state['merged'] and state['incoming']
+    assert submit(client, c, state, {'path': str(dest)})[0] == 200
+    for folder in (repo, c.cwd):
+        session.set_trust(folder, False)
+        assert get(client, 'checkout-picker', c.dir.name, cwd=c.cwd, picker='targets')[0] == 409
+        assert submit(client, c, state)[0] == 409
+        session.set_trust(folder, True)
+    assert submit(client, c, state) == (200, {'merged': True})
+    assert (dest / 'new').read_text() == 'topic' and info(client, c)['merged']
+    assert str(c.cwd) not in hgshares.read_json(hgshares.registry(repo))
+
+
+def test_native_source_does_not_bypass_destination_or_registered_identity(client, repo, native_source):
+    c, dest = native_source
+    other = share(client, path=str(dest))
+    assert submit(client, other, info(client, other), {'path': str(c.cwd)})[0] == 409
+    registry = hgshares.registry(repo)
+    records = hgshares.read_json(registry)
+    records[str(c.cwd)] = {'managed': False, 'identity': hgshares.identity(dest)}
+    session._atomic_write_json(registry, records)
+    assert get(client, 'checkout-picker', c.dir.name, cwd=c.cwd, picker='targets')[0] == 409
+
+
+@pytest.mark.parametrize('incoming', [False, True])
+def test_stale_named_mainline_share_is_not_a_second_main(client, repo, monkeypatch, incoming):
+    hg(repo, 'branch', 'main')
+    edit(repo, 'main base')
+    old = share(client, mode='folder')
+    c = share(client, mode='branch', branch='AI')
+    edit(c.cwd, 'AI changes')
+    sent = []
+    monkeypatch.setattr(c, 'send', lambda *args, **kw: sent.append(args))
+    assert submit(client, c, info(client, c), {'path': str(old.cwd)})[0] == 200
+    state = info(client, c)
+    edit(repo, 'main advanced')
+    folders = [repo, old.cwd, c.cwd]
+    before = [hgflow.current(path) for path in folders]
+    for request in (state, info(client, c)):
+        status, error = submit(client, c, request, incoming=incoming)
+        assert status == 409 and '主仓' in str(error), error
+    assert not sent and [hgflow.current(path) for path in folders] == before
+    assert hg(repo, 'heads', 'main', '-T', '{node}') == before[0]['node']
+
+
+def test_main_checkout_behind_named_head_does_not_fork(client, repo, monkeypatch):
+    other = share(client, mode='folder')
+    c = share(client, mode='branch', branch='AI')
+    edit(c.cwd, 'AI changes')
+    edit(other.cwd, 'newer default')
+    monkeypatch.setattr(c, 'send', lambda *args, **kw: pytest.fail('must not hand off stale targets'))
+    before = hgflow.current(repo)
+    status, error = submit(client, c, info(client, c))
+    assert status == 409 and '主仓' in str(error), error
+    assert hgflow.current(repo) == before
+    assert hg(repo, 'heads', 'default', '-T', '{node}') == hgflow.current(other.cwd)['node']
+
+
+def test_choose_current_share_but_never_merge_it_into_itself(client, repo, task):
+    c, sent = task
+    before = info(client, c)
+    choice = next(row for row in before['targets'] if row['path'] == str(c.cwd))
+    code, selected = submit(client, c, before, choice)
+    assert code == 200 and selected['destination'] == choice and selected['target'] == 'default'
+    saved_state = info(client, c)
+    assert all(selected[k] == saved_state[k] for k in ('target', 'sourceId', 'targetId', 'merged', 'incoming'))
+    assert selected['merged'] and not selected['incoming']
+    for incoming in (True, False):
+        assert submit(client, c, selected, incoming=incoming)[0] == 409
+    assert not sent and hgflow.current(c.cwd)['node'] == before['sourceId']

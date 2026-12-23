@@ -45,12 +45,21 @@ def resolve(main: Path, name: str) -> dict:
     return matches[0]
 
 
+def _check_source(main: Path, root: Path, records: dict, *, writing=False) -> None:
+    # Native Shares may be the conversation's source, never an unregistered destination.
+    if root != main and str(root) not in records:
+        require(hgshares.trusted_native(main, root), 'Choose a trusted Share of this repository.', 409)
+    elif writing:
+        _check(main, root, records)
+    elif root != main:
+        # main_root already read this Share's store. Do not start hg again for the same path.
+        require(not hgshares.registered(main, root, records).get('hidden'), STALE, 409)
+
+
 def _source(root: Path):
     main = hgshares.main_root(root)
     records = read_json(hgshares.registry(main))
-    if root != main:
-        # main_root already read this Share's store. Do not start hg again for the same path.
-        require(not hgshares.registered(main, root, records).get('hidden'), STALE, 409)
+    _check_source(main, root, records)
     return main, records, hgflow.current(root)
 
 
@@ -68,7 +77,9 @@ def choices(c, cwd: Path, root: Path, *, menu: bool) -> dict:
     saved = prefs.get('hg')
     selected = saved.get('path') if isinstance(saved, dict) else str(main)
     other = None
-    if isinstance(selected, str) and selected and selected != str(root):
+    if selected == str(root):
+        other = here
+    elif isinstance(selected, str) and selected:
         dest = Path(selected)
         try:
             _check(main, dest, records)
@@ -91,6 +102,8 @@ def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: 
         paths = [str(main), *(path for path, row in records.items() if not row.get('hidden'))]
         state['targets'] = [ref if ref and path == ref['path'] else {'path': path}
                             for path in paths if path != str(root)]
+        if here['rev'] >= 0 and not here['new_branch']:
+            state['targets'].append(_ref(root, here))
     if not ref or here['rev'] < 0 or (prefs.get('hg') and prefs['hg'] != ref):
         return state
     node, base = here['node'], other['node']
@@ -109,10 +122,29 @@ def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: 
         parent = hg(root, 'log', '-r', f'p2(id("{node}")) and ancestors(id("{base}"))', '-T', '{node}')
         if parent and hg(root, 'log', '-r', node, '-T', '{desc}') == SYNC_MESSAGE:
             merged = not hg(root, 'status', '--rev', parent, '--rev', node)
-    if menu:
+    if menu or ref['path'] == str(root):
         state['incoming'] = incoming
     state.update(target=ref['branch'], destination=ref, targetId=base, merged=merged)
     return state
+
+
+def _check_mainline(main: Path, dest: Path, source: dict, target: dict) -> None:
+    # A saved folder can still match both menu IDs after a third checkout advances the mainline.
+    primary = target if dest == main else hgflow.current(main)
+    if target['branch'] != primary['branch']:
+        return
+    if target['bookmark'] and target['bookmark'] != primary['bookmark']:
+        return
+    require(not primary['merging'] and not primary['new_branch'] and target['node'] == primary['node'],
+            '所选主线与主仓当前修订不一致，请核对主仓并重新选择合并目标。', 409)
+    if target['bookmark']:
+        return
+    # Allow fast-forward and integration of the newer head itself, not a fork from an old checkout.
+    base = target['node']
+    newer = (f'(descendants(id("{base}")) and branch(id("{base}"))) '
+             f'- id("{base}") - ancestors(id("{source["node"]}"))')
+    require(not hg(main, 'log', '-r', newer, '-l', '1', '-T', '{node}'),
+            '主仓当前修订落后于同名分支，请先核对主仓并更新主线。', 409)
 
 
 def _merge(bench, root: Path, dest: Path, data: dict, main: Path, records: dict, outcome: dict) -> str:
@@ -178,11 +210,15 @@ def operate(bench, c, root: Path, data: dict) -> dict:
     ref = data.get('destination')
     require(isinstance(ref, dict) and isinstance(ref.get('path'), str), STALE, 409)
     dest = Path(ref['path'])
-    require(dest.is_absolute() and dest != root, STALE, 409)
+    require(dest.is_absolute() and (dest != root or data.get('action') == 'select'), STALE, 409)
     with hgshares.writing(root) as (main, records):
-        _check(main, root, records)
-        _check(main, dest, records)
-        here, other = hgflow.current(root), hgflow.current(dest)
+        _check_source(main, root, records, writing=True)
+        here = hgflow.current(root)
+        if dest == root:
+            other = here
+        else:
+            _check(main, dest, records)
+            other = hgflow.current(dest)
         if data.get('action') == 'select' and ref == {'path': str(dest)}:
             ref = _ref(dest, other)
         require(here['branch'] == data.get('branch') and here['bookmark'] == data.get('bookmark')
@@ -196,6 +232,7 @@ def operate(bench, c, root: Path, data: dict) -> dict:
         saved = read_json(c.dir / FILE).get('hg')
         require((saved == ref if saved is not None else dest == main) and data.get('target') == ref['branch']
                 and here['node'] == data.get('sourceId') and other['node'] == data.get('targetId'), STALE, 409)
+        _check_mainline(main, dest, here, other)
         outcome = {'merged': False}
         try:
             reason = _merge(bench, root, dest, data, main, records, outcome)
