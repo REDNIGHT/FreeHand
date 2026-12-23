@@ -47,7 +47,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     } catch { return; } // An unavailable repository is not evidence of a different branch.
     if (id !== checkId || key !== placeKey() || (view.session && data.cwd !== cwd)) return;
     if (typeof data.branch !== "string") return;
-    if (shown.branch !== (data.assigned_branch ?? shown.branch)) {
+    if (data.branch_error || shown.branch !== (data.assigned_branch ?? shown.branch)) {
       return refresh({ pr: false, overview: () => key === placeKey() });
     }
     showMismatch(data.branch);
@@ -98,7 +98,9 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
       chip(treeChip, "folder", baseName(s.root), s.root);
       chip(branchChip, "gitbranch", label, s.error || `${tr("Branch", "分支")}: ${label}`,
         assigned === s.branch && bookmark);
-      if (!s.error && typeof s.branch === "string") {
+      if (s.branch_error) {
+        chip(branchChip, warningIcon(), tr("Invalid branch settings", "分支配置无效"), s.branch_error);
+      } else if (!s.error && typeof s.branch === "string") {
         shown = { key: placeKey(), branch: assigned, title: branchChip.title };
         showMismatch(s.branch);
       }
@@ -318,7 +320,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     menu.classList.toggle("no-snapshot", !s.worktrees.length);
     const updateEmpty = () => {
       const empty = menu.querySelector(".empty");
-      if (empty && menu.classList.contains("no-snapshot")) empty.textContent = snapshots.empty();
+      if (empty && menu.classList.contains("no-snapshot")) empty.textContent = snapshots.empty(s);
     };
     menu.querySelector("input").addEventListener("input", updateEmpty);
     updateEmpty();

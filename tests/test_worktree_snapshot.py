@@ -40,10 +40,7 @@ def test_shared_snapshot_only_changes_on_manual_refresh(client, isolated_home, m
     assert [u['title'] for u in users] == ['Review']
     assert all(w['committed'] for w in stages[-1]['worktrees'])
     cache, = (isolated_home / 'cache/worktrees/git').glob('*.json')
-    legacy = json.loads(cache.read_bytes())
-    assert legacy['occupancy'][str(other)]['users'] == users
-    legacy['occupancy'][str(other)]['users'].append({'id': archived.name, 'title': 'Archived', 'archived': True})
-    session._atomic_write_json(cache, legacy)
+    assert json.loads(cache.read_bytes())['occupancy'][str(other)]['users'] == users
     previous = cache.read_bytes()
     session.set_title(user, 'Changed')
     git(root, 'worktree', 'add', '-b', 'added', str(other.parent / 'third'))
@@ -135,8 +132,12 @@ def test_new_conversation_without_cache_and_corrupt_file(client, isolated_home):
     assert draft['here']['main'] and not (isolated_home / 'cache/worktrees').exists()
     refresh(client, sid, root)
     cache, = (isolated_home / 'cache/worktrees/git').glob('*.json')
-    cache.write_text('{')
-    assert not snapshots.read(root)['worktrees'] and cache.read_text() == '{'
+    old = dict(json.loads(cache.read_bytes()), version=1)
+    for raw in ('{', json.dumps(old)):
+        cache.write_text(raw)
+        data = snapshots.read(root)
+        assert data['invalidSnapshot'] and not data['worktrees'] and not data['occupancy']
+        assert cache.read_text() == raw
     assert len(refresh(client, sid, root)[-1]['worktrees']) == 2
 
 

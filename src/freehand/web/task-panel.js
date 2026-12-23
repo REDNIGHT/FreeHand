@@ -373,11 +373,7 @@
         folder.disabled = true;
         try {
           const next = await request("bind", {directory, picked});
-          if (live()) {
-            directories = next.directories;
-            delete binding.previous;
-            body.querySelector(".tp-previous")?.remove();
-          }
+          if (live()) directories = next.directories;
         } finally {
           folder.disabled = false;
           sync();
@@ -402,11 +398,6 @@
       top.append(storage, row(el("span", "", tr("Sources", "资料目录")), folder, choose));
       body.replaceChildren(top, row(discover, button(tr("Refresh", "刷新"), refresh, "tp-refresh", "refresh")));
       sync();
-      if (binding.previous) {
-        top.after(el("p", "tp-issue tp-previous", tr(
-          `Old folder ${binding.previous} is a source only. Existing tasks were not moved to .tasks/.`,
-          `原目录 ${binding.previous} 现仅作资料目录，原任务未迁移到 .tasks/。`)));
-      }
       if (data?.message) body.append(el("p", "tp-hint tp-message", data.message));
       if (data) tasks();
       body.append(el("p", "tp-hint", data?.time ? `${tr("Last refresh", "上次刷新")} · ${data.time}`
