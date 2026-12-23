@@ -68,7 +68,7 @@ def test_share_target_is_bound_only_to_an_exact_checkout(client, repo):
     assert hgflow.current(repo)['bookmark'] == 'trunk'
 
 
-def test_first_send_rejects_share_and_branch_creation(client, repo):
+def test_first_send_rejects_obsolete_share_and_branch_requests(client, repo):
     data = proposal(client)
     assert submit(client, {'vcs': 'hg', 'mode': 'folder'})[0] == 400
     assert submit(client, data | {'action': 'share', 'mode': 'folder'})[0] == 409
@@ -151,3 +151,16 @@ def test_use_follows_moving_hg_mainline_without_switching_it(client, repo, kind,
     assert result['hg'] == {'path': str(repo), 'branch': 'default', 'bookmark': 'trunk'}
     assert result['hgRef']['name'] == name and hgflow.current(repo) == before
     assert submit(client, data | {'target': data['target'] | {'identity': 'replaced'}})[0] == 409
+
+
+def test_typed_hg_branch_and_share_on_first_send(client, repo):
+    data = proposal(client, action='branch', branch='trial')
+    assert hgflow.current(repo)['branch'] == 'default'
+    assert submit(client, data)[0] == 200
+    assert hgflow.current(repo)['branch'] == 'trial'
+    data = proposal(client, action='worktree', branch='review', directory='review-files')
+    code, result = submit(client, data)
+    assert code == 200, result
+    tree = client.hub.controller(result['id']).cwd
+    assert tree.name == 'review-files' and hgflow.current(tree)['branch'] == 'review'
+    assert hgflow.current(repo)['branch'] == 'trial'

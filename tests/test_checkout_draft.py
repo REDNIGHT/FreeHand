@@ -99,7 +99,7 @@ def test_hg_update_only_on_send(mercurial, repo):
     assert proposal(mercurial)['bookmark'] == 'review'
 
 
-def test_first_send_rejects_creation_including_child_and_unbound_branch(client):
+def test_first_send_rejects_obsolete_creation_requests(client):
     root = client.hub.cwd
     git_repo(root)
     git(root, 'branch', 'other')
@@ -141,3 +141,29 @@ def test_use_follows_latest_commit_without_touching_busy_or_dirty_checkout(clien
     assert c.cwd == root and conversation_branch.assigned(c.dir, root) == 'main'
     assert (root / 'a.txt').read_text() == 'unfinished'
     assert git(root, 'rev-parse', 'HEAD').strip() != data['node']
+
+
+def test_first_send_typed_branch_and_existing_branch_in_new_folder(client):
+    root = client.hub.cwd
+    git_repo(root)
+    git(root, 'branch', 'review')
+    data = proposal(client, action='branch', branch='feature')
+    assert submit(client, data)[0] == 200
+    assert git(root, 'branch', '--show-current').strip() == 'feature'
+    data = proposal(client, action='worktree', directory='review-files', branch='review')
+    assert submit(client, data | {'directory': '../escape'})[0] == 400
+    code, result = submit(client, data)
+    assert code == 200, result
+    tree = client.hub.controller(result['id']).cwd
+    assert tree.name == 'review-files' and git(tree, 'branch', '--show-current').strip() == 'review'
+    assert git(root, 'branch', '--show-current').strip() == 'feature'
+
+
+def test_child_rechecks_parent_before_creating(client):
+    root = client.hub.cwd
+    git_repo(root)
+    parent = create(client)
+    data = proposal(client, action='worktree', directory='project-01', branch='main-01', fromParent=True)
+    git(root, 'commit', '--allow-empty', '-m', 'changed')
+    code, _ = client.request('/api/sessions', {'cwd': str(root), 'parent': parent, 'worktree': data})
+    assert code == 409 and not git(root, 'branch', '--list', 'main-01')

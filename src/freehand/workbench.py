@@ -564,7 +564,13 @@ class Workbench:
             from freehand import worktree_snapshot
             controller, cwd, _ = self.place(data)
             require(not controller or data.get('cwd') == str(cwd), worktree_snapshot.STALE, 409)
-            return worktree_snapshot.read(cwd) if controller else worktree_snapshot.draft(cwd)
+            if controller:
+                return worktree_snapshot.read(cwd)
+            result = worktree_snapshot.draft(cwd)
+            if data.get('parent') and result['repo']:
+                from freehand import child_checkout
+                result['child'] = child_checkout.suggestion(cwd, data['parent'], result)
+            return result
         if action == "checkout-picker":
             from freehand import checkout_picker, conversation_branch
             controller, cwd, project = self.place(data)

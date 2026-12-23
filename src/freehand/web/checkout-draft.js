@@ -87,6 +87,11 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
   function select(p, tree, plan = {}) {
     if (!current(p)) return;
     p.invalidTree = false;
+    if (!plan.action || tree !== p.tree) {
+      delete p.edits.directory;
+      p.fromParent = false;
+    }
+    delete p.edits.branch;
     p.tree = tree;
     p.plan = { action: 'use', ...plan };
     if (p.hg) mercurial.load(p, tree);
@@ -106,14 +111,6 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     }
   }
 
-  async function gitBranch(p, name) {
-    const tree = p.tree;
-    if (await ask(p, confirmDialog, tr('Switch on first send?', '首发时切换？'),
-        `${tree.path} → ${name}`, tr('Choose', '选择'))) {
-      select(p, tree, { action: 'switch', branch: name, head: p.data.heads[name] });
-    }
-  }
-
   function gitRows(p, branch) {
     const bound = new Map(p.data.worktrees.map(w => [w.branch, w]));
     // Unborn branches have no local ref yet.
@@ -125,7 +122,8 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
         tree && tr('Bound', '已绑定')].filter(Boolean).join(' · ');
       return { name, key: name, targetKey: name, title: name, match: name, tags, selected: name === branch,
         disabled: tree && !tree.identity,
-        select: () => tree ? select(p, tree) : gitBranch(p, name) };
+        select: () => tree ? select(p, tree)
+          : select(p, p.tree, { action: 'switch', branch: name, head: p.data.heads[name] }) };
     });
   }
 
@@ -137,6 +135,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     const change = name => {
       if (!current(p)) return;
       const previous = p.target;
+      delete p.edits.target;
       p.target = name;
       p.right.labels?.get(previous)?.();
       p.right.labels?.get(name)?.();
@@ -236,8 +235,34 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     fill(p.right, rows);
   }
 
+  function fields(p) {
+    const box = el('div', 'draft-summary');
+    p.fields = {};
+    for (const [key, glyph, title] of [
+      ['directory', 'folder', tr('Worktree', '工作树')],
+      ['branch', 'gitbranch', tr('Branch', '分支')],
+      ['target', 'gitmerge', mainLabel()],
+    ]) {
+      const label = el('label');
+      const field = el('input');
+      field.name = key;
+      field.setAttribute('aria-label', title);
+      field.placeholder = key === 'target' ? none() : title;
+      field.autocomplete = 'off';
+      field.spellcheck = false;
+      field.oninput = () => {
+        p.edits[key] = field.value;
+        field.title = field.value;
+      };
+      p.fields[key] = field;
+      label.append(icon(glyph), field);
+      box.append(label);
+    }
+    return box;
+  }
+
   function draw(p, change = 'selection') {
-    const { tree, plan, data, hg } = p;
+    const { tree, plan, hg } = p;
     const chosen = hg ? mercurial.location(p) : null;
     const branch = hg ? chosen.branch : plan.branch || tree.branch || '';
     const target = p.target;
@@ -251,18 +276,17 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       drawBranches(p);
     }
     targets(p, hg ? null : branch, target);
-    const path = tree.path === data.root ? data.cwd : tree.path;
-    const where = (tree.main ? tr('Directly in main worktree · ', '直接在主工作树工作 · ') : '') + path;
-    let ref = branch || (hg ? 'Hg Share' : tr('Detached HEAD', '游离 HEAD'));
-    if (['switch', 'update'].includes(plan.action)) ref += tr(' (switch on send)', '（首发时切换）');
-    if (plan.action === 'deactivate') ref += tr(' (deactivate on send)', '（首发时停用书签）');
-    const mark = chosen?.bookmark && (chosen.bookmark + (plan.newBookmark ? tr(' (new)', '（待新建）') : ''));
     const saved = hg && target && target === p.saved && p.savedLabel;
-    const direction = target === undefined ? '' : `→ ${p.hgTargets?.get(target)?.label || saved || target || none()}`;
-    p.hint.title = [where, ref, mark].filter(Boolean).join(' · ') + ' ' + direction;
-    p.hint.replaceChildren(icon('folder'), el('bdi', 'raw', where), icon('gitbranch'), el('bdi', 'raw', ref));
-    if (mark) p.hint.append(icon('bookmark'), el('bdi', 'raw', mark));
-    p.hint.append(el('bdi', 'raw', direction));
+    const defaults = { directory: baseName(tree.path), branch,
+      target: p.hgTargets?.get(target)?.label || saved || target || '' };
+    for (const [key, field] of Object.entries(p.fields)) {
+      const value = p.edits[key] ?? defaults[key];
+      if (field.value !== value) field.value = value;
+      field.title = key === 'directory' && value === defaults.directory ? tree.path : value;
+    }
+    const mark = chosen?.bookmark && !p.edits.branch && !p.edits.directory ? chosen.bookmark : '';
+    p.hint.title = [p.fields.directory.value, p.fields.branch.value, mark].filter(Boolean).join(' · ')
+      + ` → ${p.fields.target.value || none()}`;
   }
 
   function detach(p) {
@@ -288,8 +312,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     }
     const grid = el('div', 'draft-grid');
     grid.append(p.left.box, p.right.box);
-    p.hint = el('div', 'draft-summary');
-    p.hint.setAttribute('role', 'status');
+    p.hint = fields(p);
     p.bottom = el('div', 'draft-targets');
     panel.replaceChildren(grid, p.bottom, p.hint);
     panel.hidden = false;
@@ -301,7 +324,8 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       // openFolder first clears the previous session, then installs the new overview.
       if (view.opening) await view.opening;
       if (!current(p)) return;
-      const data = await get('worktree-snapshot', {}, p.controller.signal);
+      const query = view.newParent ? { parent: view.newParent } : {};
+      const data = await get('worktree-snapshot', query, p.controller.signal);
       if (!current(p)) return;
       if (data.init) {
         p.init = data.init;
@@ -314,7 +338,14 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       p.plan = { action: 'use' };
       p.names = Object.keys(data.heads || {});
       p.main = data.worktrees.find(w => w.main)?.branch;
-      const saved = recall(targetKey(p), null);
+      let saved = recall(targetKey(p), null);
+      p.edits = {};
+      if (data.child?.source) {
+        const { directory, branch, target } = data.child;
+        p.edits = { directory, branch };
+        p.fromParent = true;
+        saved = p.hg && target ? mercurial.targetKey(target) : target;
+      }
       if (p.hg) {
         p.saved = saved;
         mercurial.targets(p);
@@ -350,7 +381,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     if (page?.init && current(page)) init.show(page);
   }).observe(document.documentElement, { attributeFilter: ['lang'] });
   addEventListener('freehand-session-created', ({ detail: { worktree } }) => {
-    if (worktree && page) keep(targetKey(page), page.target);
+    if (worktree && page) keep(targetKey(page), page.submittedTarget);
   });
   window.freehandNewSession = async firstSend => {
     sync();
@@ -362,16 +393,57 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     if (p.creating) throw new Error(tr('Wait for initialization to finish.', '请等待初始化完成。'));
     if (!p.data) return {};
     if (p.invalidTree) throw new Error(tr('Select a worktree again.', '原工作树已变化，请重新选择。'));
-    const { tree, plan, data } = p;
-    if (!firstSend && (tree !== p.root || plan.action !== 'use')) {
+    const { data, fields, hg } = p;
+    let { tree, plan } = p;
+    const directory = fields.directory.value.trim();
+    if (!directory) throw new Error(tr('Name the worktree.', '请填写工作树名称。'));
+    const changed = directory !== baseName(tree.path);
+    if (!firstSend && (changed || tree !== p.root || plan.action !== 'use' || p.edits.branch !== undefined)) {
       throw new Error(tr('Send a first message to use this checkout.', '请先发送首条消息以使用所选工作位置。'));
     }
-    if (tree.needsTrust && (!await ask(p, trustShare, tree) || !current(p))) return null;
-    if (p.hg) {
-      await mercurial.ready(p, tree);
-      if (!current(p) || tree !== p.tree || plan !== p.plan) return null;
+    let creating = p.fromParent && directory === data.child.directory;
+    if (changed && !creating) {
+      let matches = data.worktrees.filter(w => baseName(w.path) === directory);
+      if (!matches.length) {
+        // The manual snapshot may not include a folder typed by name. Never create over an existing checkout.
+        const live = await get('checkout-picker', { picker: 'draft' }, p.controller.signal);
+        if (!current(p)) return null;
+        matches = live.worktrees.filter(w => baseName(w.path) === directory);
+      }
+      if (matches.length > 1) throw new Error(tr('Select a worktree from the list.', '有同名工作树，请从列表选择。'));
+      creating = !matches.length;
+      if (!creating) tree = matches[0];
     }
-    const target = p.hg ? p.hgTargets.get(p.target)?.ref || '' : p.target;
+    if (tree.needsTrust && (!await ask(p, trustShare, tree) || !current(p))) return null;
+    if (hg) {
+      await mercurial.ready(p, p.tree);
+      if (!current(p) || plan !== p.plan) return null;
+      if (tree !== p.tree) await mercurial.read(p, tree);
+      if (!current(p)) return null;
+      if (tree.failed) throw new Error(tree.failed);
+    }
+    const branch = fields.branch.value.trim();
+    if (changed || p.edits.branch !== undefined) {
+      if (!branch) throw new Error(tr('Name the branch.', '请填写分支名称。'));
+      const head = hg ? p.branches.find(b => !b.closed && b.branch === branch)?.node
+        : p.names.includes(branch) ? data.heads[branch] : undefined;
+      if (creating) {
+        if (p.fromParent) tree = data.child.source;
+        plan = { action: 'worktree', directory, branch, fromParent: p.fromParent,
+          head: hg && tree.branch === branch ? undefined : head };
+      } else if (branch === tree.branch) plan = { action: 'use' };
+      else if (head) plan = { action: hg ? 'update' : 'switch', branch, head };
+      else plan = { action: 'branch', branch };
+    }
+    let key = p.target;
+    if (p.edits.target !== undefined) {
+      const value = fields.target.value.trim();
+      const matches = p.names.filter(n => (p.hgTargets?.get(n)?.label || n) === value);
+      if (value && matches.length !== 1) throw new Error(tr('Choose an existing mainline.', '请选择已有主线。'));
+      key = matches[0] || '';
+    }
+    p.submittedTarget = key;
+    const target = hg ? p.hgTargets.get(key)?.ref || '' : key;
     return { worktree: { ...plan, vcs: data.vcs, cwd: data.cwd, path: tree.path, identity: tree.identity,
       expected: tree.branch, bookmark: tree.bookmark, node: tree.node, target } };
   };
