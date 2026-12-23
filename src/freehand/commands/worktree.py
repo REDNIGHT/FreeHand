@@ -97,7 +97,7 @@ def register(sub: argparse._SubParsersAction) -> None:
     models.add_argument('--model', help='candidate on the initiating connection (see freehand models --json)')
     models.add_argument('--manual-model', help='explicit user-specified ID on this connection, not verified')
     new.add_argument('--effort', help='reasoning level supported by the chosen model')
-    new.add_argument('--no-child', action='store_true', help='switch this active web conversation after its turn')
+    new.add_argument('-s', '--no-child', action='store_true', help='switch this conversation after its turn')
     targets = new.add_mutually_exclusive_group()
     targets.add_argument('--mainline', help='local Git branch or active Hg branch, bookmark or checkout path')
     targets.add_argument('--no-mainline', action='store_const', dest='mainline', const='', help='select no mainline')

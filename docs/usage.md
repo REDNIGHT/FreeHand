@@ -254,11 +254,10 @@ or active bookmark. If several Hg folders match, pass the full path of a registe
 `--no-mainline` explicitly clears the destination. Omitting both flags leaves the usual main-folder default on a
 child or the existing preference on a reused conversation. Selection never checks out or merges the mainline.
 
-To keep the conversation, say `/worktree use this conversation, no child`. The CLI form for its active web or
-desktop turn is:
+Use `/worktree -s` to stay in this conversation. In an active web or desktop turn, `-s` is short for `--no-child`:
 
 ```bash
-freehand worktree start history-autoload --no-child --mainline develop
+freehand worktree start history-autoload -s --mainline develop
 ```
 
 This mode reads no message, does not rename the conversation and starts no further turn. `switch_pending` means

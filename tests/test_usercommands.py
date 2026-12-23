@@ -78,7 +78,10 @@ def test_personal_handoff_command_is_explicit_and_does_not_advertise_a_skill(tmp
     assert f"{session.own_command()} models --json" in body and "任务难度" in body and "不跨连接" in body
     assert "--model" in body and "--effort" in body and "不自动合并或推送" in body
     assert "沿用当前配置时无需查询" in body and "--manual-model" in body
-    reuse, = [line for line in body.splitlines() if "worktree start" in line and "--no-child" in line]
+    reuse, = [line for line in body.splitlines() if "worktree start" in line and " -s`" in line]
+    short = usercommands.expand(tmp_path, "/worktree -s")
+    assert "`/worktree -s`" in short and short.endswith("\n-s")
+    assert usercommands.expand_message(tmp_path, "/worktree -s 历史加载", True, (), None) == short + " 历史加载"
     assert "--model" not in reuse and "--effort" not in reuse
     assert "优先采用我明确指定的名称" in body and "项目命名习惯" in body and "默认同名" in body
     assert "创建子对话时用 `--title`" in body and "复用当前对话时保留原标题" in body

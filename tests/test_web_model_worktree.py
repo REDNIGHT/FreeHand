@@ -87,7 +87,7 @@ def test_worktree_after_turn_refreshes_all_three_chips(request, vcs, chrome_page
     def run(args, k):
         if args['command'] != 'request-switch':
             return native(args, k)
-        result.append(cli.main(['worktree', 'start', 'history-autoload', '--no-child', '--mainline', 'integration']))
+        result.append(cli.main(['worktree', 'start', 'history-autoload', '-s', '--mainline', 'integration']))
         ready.set()
         finish.wait(30)
         return 'switch_pending'

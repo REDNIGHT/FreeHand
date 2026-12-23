@@ -21,7 +21,8 @@ $FREEHAND_CLI worktree start 任务名 --mainline 目标 <<'MESSAGE'
 MESSAGE
 ```
 
-仅在我要求留在当前对话时，改用 `$FREEHAND_CLI worktree start 任务名 --mainline 目标 --no-child`。
+`/worktree -s`（等同 `--no-child`）或明确要求留在当前对话时，不创建子对话，不选模型，不发送消息。
+用 `$FREEHAND_CLI worktree start 任务名 --mainline 目标 -s`，未指定任务名时根据讨论内容起名。
 `switch_pending` 是待切换，告知我后结束本回合，不在旧目录继续开发。
 结果不明时用 `$FREEHAND_CLI worktree status 任务ID` 核对，不重复发送。
 
