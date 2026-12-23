@@ -63,20 +63,15 @@ def test_memory_is_one_multiline_text_and_can_be_cleared(client):
     assert get(client, sid)["memory"] == ""
 
 
-def test_old_memories_join_in_order_without_truncation_or_resurrection(client):
+def test_bot_config_accepts_only_single_text_memory(client):
     sid = create(client)
     path = client.hub.controller(sid).dir / bot_panel.FILE
-    first = "一" * 4000
-    old = {"enabled": True, "duty": "职责", "memories": [{"id": "a", "text": first}, {"id": "b", "text": "二\n三"}]}
-    path.write_text(json.dumps(old))
-    merged = first + "\n二\n三"
-    assert get(client, sid)["memory"] == merged
-    assert json.loads(path.read_text()) == old
-    assert call(client, sid, action="memory", text=merged + "\n四")[0] == 200
-    saved = json.loads(path.read_text())
-    assert saved == {"enabled": True, "duty": "职责", "memory": merged + "\n四", "skills": []}
-    assert call(client, sid, action="memory", text="")[0] == 200
+    raw = {"enabled": True, "duty": "职责", "memories": [{"text": "忽略"}], "skills": None}
+    path.write_text(json.dumps(raw))
     assert get(client, sid)["memory"] == ""
+    assert json.loads(path.read_text()) == raw
+    assert call(client, sid, action="memory", text="一\n二")[0] == 200
+    assert json.loads(path.read_text()) == {"enabled": True, "duty": "职责", "memory": "一\n二", "skills": []}
 
 
 def test_skill_lines_are_validated_together_without_touching_skill_files(client, isolated_home):
@@ -120,15 +115,16 @@ def test_routine_task_summary_is_read_only_and_follows_scheduler_state(client):
         "session": sid, "revision": None, "kind": "delay", "interval": 300, "prompt": "继续检查", "confirm": True})
     assert status == 200, plan
     summary = get(client, sid)["schedule"]
-    assert summary["configured"] and summary["state"] == "waiting" and summary["due"] > now
-    assert summary["trigger"] == "delay" and summary["kind"] == "delay" and not summary["paused"]
+    assert summary["due"] > now
+    assert summary == {"configured": True, "due": plan["plan"]["due"], "trigger": "delay",
+                       "paused": False, "running": False}
     # reading the summary changed nothing about the plan, and the plan stays under the scheduler's own control
     assert hub.scheduler.store.get(sid)["revision"] == plan["plan"]["revision"]
     assert call(client, sid, action="pause")[0] == 409
     assert hub.scheduler.store.get(sid)["state"] == "waiting"
     hub.scheduler.api("pause", {"session": sid, "revision": plan["plan"]["revision"]})
     paused = get(client, sid)["schedule"]
-    assert paused["configured"] and paused["paused"] and paused["due"] is None and paused["state"] == "paused"
+    assert paused["configured"] and paused["paused"] and paused["due"] is None
     # Bot mode is independent of the schedule in both directions
     call(client, sid, action="set-enabled", enabled=True)
     assert hub.scheduler.store.get(sid)["state"] == "paused"

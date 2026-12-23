@@ -2,37 +2,34 @@
 "use strict";
 (() => {
   const tr = (en, zh) => document.documentElement.lang === "zh-CN" ? (zh || en) : en;
-  const request = (sid, body) => api(`/api/sessions/${sid}/bot`, body);
-  let active = null;
+  const path = sid => `/api/sessions/${sid}/bot`;
   const pending = new Map();
 
-  // An editor can disappear while its debounce or request is still pending. Keep the last edit with its session.
-  async function save(id) {
-    const edit = pending.get(id);
+  // Keep edits, not elements: the drawer may have been replaced by the time a request finishes.
+  async function save(edit) {
     if (!edit) return;
     clearTimeout(edit.timer);
-    if (edit.saving) {
-      await edit.saving;
-      if (pending.get(id) === edit && edit.text !== edit.sent) return save(id);
-      return;
-    }
+    while (edit.saving) await edit.saving;
+    if (!edit.dirty) return;  // A failed write waits for the next edit, not an unrelated page event.
+    edit.dirty = false;
     const { sid, key, text } = edit;
-    edit.sent = text;
     const body = JSON.stringify({ action: key, text });
-    edit.saving = fetch(`/api/sessions/${sid}/bot`, {
+    edit.saving = fetch(path(sid), {
       method: "POST", headers: { ...window.freehandAuthHeaders(), "Content-Type": "application/json" },
       body, keepalive: new Blob([body]).size < 50000,
     }).then(readResponse).then(() => {
-      if (edit.text === text) pending.delete(id);
-      edit.error.textContent = "";
-    }).catch((e) => {
-      edit.error.textContent = tr("Not saved: ", "未保存：") + e.message;
+      if (!edit.dirty) pending.delete(`${sid}:${key}`);
+      edit.error = "";
+    }).catch(e => {
+      edit.error = tr("Not saved: ", "未保存：") + e.message;
     }).finally(() => { edit.saving = null; });
     await edit.saving;
+    const warning = document.querySelector(`[data-module="${key}"].bot-editor .bot-error`);
+    if (warning && view.session === sid) warning.textContent = edit.error;
   }
 
   function flush(sid) {
-    return Promise.all([...pending.keys()].filter(id => !sid || pending.get(id).sid === sid).map(save));
+    return Promise.all([...pending.values()].filter(edit => !sid || edit.sid === sid).map(save));
   }
   addEventListener("pagehide", () => flush());
   document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
@@ -54,25 +51,24 @@
           "先开始一条对话，再在这里为它开启 Bot 模式。")));
       return;
     }
-    const live = () => body.isConnected && view.session === sid && view.drawer === "workbench";
+    const live = () => body.isConnected && view.session === sid;
     const error = el("div", "bot-error");
     error.setAttribute("role", "alert");
-    let data = null, seq = 0;
-    const current = { sid, body };
-    active = current;
-    const mine = () => active === current && live();
+    let data;
 
-    async function act(payload) {
-      const token = ++seq;
+    async function refresh(toggle) {
+      if (toggle) toggle.disabled = true;
       try {
         await flush(sid);
-        const next = await request(sid, payload);
-        if (token !== seq || !mine()) return;
-        data = next;
-        error.textContent = "";
-        draw();
+        const action = toggle ? { action: "set-enabled", enabled: !data.enabled } : { action: "get" };
+        data = await api(path(sid), action);
+        if (live()) draw();
       } catch (e) {
-        if (token === seq && mine()) error.textContent = e.message;
+        if (!live()) return;
+        if (toggle) {
+          toggle.disabled = false;
+          error.textContent = e.message;
+        } else body.replaceChildren(panelEmpty("skill", "Bot", e.message));
       }
     }
 
@@ -86,24 +82,24 @@
       area.id = title.htmlFor;
       area.rows = rows;
       area.placeholder = placeholder;
-      area.setAttribute("aria-label", label);
       const draft = pending.get(id);
       const skills = key === "skills";
       area.value = draft?.text ?? (skills ? data.skills.map(name => `/${name}`).join("\n") : data[key]);
-      const warning = draft?.error || el("span", "bot-error");
+      const warning = el("span", "bot-error", draft?.error || "");
       warning.setAttribute("role", "alert");
       box.append(title, area, warning);
-      if (skills) skillMenu(box, area);
+      const menu = skills && skillMenu(box, area);
       area.addEventListener("input", () => {
-        const edit = pending.get(id) || { sid, key, error: warning };
+        const edit = pending.get(id) || { sid, key };
         clearTimeout(edit.timer);
         edit.text = area.value;
+        edit.dirty = true;
         pending.set(id, edit);
         // A slash prefix is a search, not a failed save. Blur still validates unfinished lines.
-        if (skills && !box.querySelector(".menu").hidden) return;
-        edit.timer = setTimeout(() => save(id), 350);
+        if (menu && !menu.hidden) return;
+        edit.timer = setTimeout(save, 350, edit);
       });
-      area.addEventListener("blur", () => save(id));
+      area.addEventListener("blur", () => save(pending.get(id)));
       return box;
     }
 
@@ -138,8 +134,7 @@
         if (area.selectionStart !== area.selectionEnd) return;
         const caret = area.selectionStart, text = area.value;
         const start = text.slice(0, caret).lastIndexOf("\n") + 1;
-        const next = text.indexOf("\n", caret);
-        const end = next < 0 ? text.length : next;
+        const end = (text + "\n").indexOf("\n", caret);
         const word = text.slice(start, caret).trimStart().toLowerCase();
         if (!/^\/[\w-]*$/.test(word)) return;
         if (caret === end && data.offered.some(s => `/${s.name}` === word)) return;
@@ -156,7 +151,7 @@
           item.append(el("span", "k", value), el("span", "d", description));
           item.addEventListener("mousedown", e => e.preventDefault());
           item.addEventListener("click", () => {
-            area.setRangeText(`${value}\n`, start, next < 0 ? end : end + 1, "end");
+            area.setRangeText(`${value}\n`, start, Math.min(end + 1, text.length), "end");
             area.dispatchEvent(new Event("input", { bubbles: true }));
           });
           menu.append(item);
@@ -180,6 +175,7 @@
         }
         event.preventDefault();
       });
+      return menu;
     }
 
     function scheduleModule() {
@@ -197,17 +193,13 @@
       }
       row.title = tr("Open this conversation's Scheduled tasks", "打开当前对话的定时任务");
       row.setAttribute("aria-label", `${tr("Routine task", "例行任务")} · ${statusText(s)}`);
-      row.addEventListener("click", () => {
-        if (!mine()) return;
-        const panels = window.freehandPanels;
-        if (panels) panels.openPanel("scheduler");
-      });
+      row.addEventListener("click", () => window.freehandPanels.openPanel("scheduler"));
       return row;
     }
 
     function draw() {
-      if (!mine()) return;
-      const enabled = Boolean(data.enabled);
+      error.textContent = "";
+      const { enabled } = data;
       const title = data.title || view.state?.title || tr("New conversation", "新建会话");
       const head = el("div", "bot-head");
       const name = el("strong", "bot-name", title);
@@ -220,7 +212,7 @@
       const track = el("span", "bot-switch-track");
       track.append(el("span", "bot-switch-knob"));
       toggle.append(el("span", "bot-switch-label", tr("Bot mode", "Bot 模式")), track);
-      toggle.addEventListener("click", () => act({ action: "set-enabled", enabled: !enabled }));
+      toggle.addEventListener("click", () => refresh(toggle));
       head.append(name, toggle);
       const nodes = [error, head];
       if (!enabled) {
@@ -239,28 +231,14 @@
       body.replaceChildren(...nodes);
     }
 
-    body.replaceChildren(error);
-    body.append(el("p", "bot-hint", tr("Loading…", "加载中…")));
-    try {
-      const token = ++seq;
-      await flush(sid);
-      const first = await request(sid, { action: "get" });
-      if (token !== seq || !mine()) return;
-      data = first;
-      draw();
-    } catch (e) {
-      if (mine()) body.replaceChildren(panelEmpty("skill", tr("Bot", "Bot"), e.message));
-    }
+    body.replaceChildren(el("p", "bot-hint", tr("Loading…", "加载中…")));
+    await refresh();
   }
 
-  // The title shown beside the switch is the conversation's own: keep it in step with a rename in this or another tab.
   addEventListener("freehand-state", () => {
-    if (!active || active.sid !== view.session || !active.body.isConnected) return;
-    const name = active.body.querySelector(".bot-name");
+    const name = document.querySelector(".bot-panel .bot-name");
     if (!name) return;
-    const title = view.state?.title || name.textContent;
-    name.textContent = title;
-    name.title = title;
+    name.textContent = name.title = view.state?.title || name.textContent;
   });
 
   window.freehandBotPanel = { open };
