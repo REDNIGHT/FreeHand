@@ -8,6 +8,7 @@ from prompt_toolkit.output import DummyOutput
 import pytest
 from rich.console import Console
 
+from browser_ui import review_screenshots
 from fake_providers import FakeChat
 from fakes import FakeResponses, call, say
 from freehand import cli, control, export, server, session, ui, usercommands
@@ -59,10 +60,6 @@ CLEAN = trim.Selection(2, True, True)
 ANSWER = {'reason': REPLY, 'remove': 2, 'images': True, 'outputs': True}
 
 
-def legacy_prompt(arg):
-    return f'{trim.REQUEST}\n裁剪意图：{arg}'
-
-
 @pytest.fixture()
 def chat(tmp_path, isolated_home, monkeypatch):
     monkeypatch.setattr(trim_model, 'analyze', lambda *args: ANSWER.copy())
@@ -102,7 +99,6 @@ def test_markdown_discovery_and_personal_override(tmp_path, isolated_home):
     (commands / 'trim.md').write_text('personal $ARGUMENTS')
     assert usercommands.expand(tmp_path, '/trim 2') == 'personal 2'
     assert not trim.builtin('/trim 2', tmp_path, True)
-    assert not trim.Dialogue().offer(tmp_path, 'personal 2')
 
 
 @pytest.mark.parametrize('arg', ['', '2', '7d', '早期已完成的任务', '确认裁剪', '--force'])
@@ -121,55 +117,7 @@ def test_assistant_words_cannot_create_or_approve_a_proposal(chat):
     assert 'plan' in offer and '预计释放' in offer['text']
     assert '不可撤销' in offer['text'] and '取消裁剪' in offer['text']
     assert len(control.history_index(chat.dir).turns) == 5
-    assert not (chat.dir / trim.PROPOSAL).exists()
-
-
-def test_legacy_proposal_is_per_request_and_consumed_only_once(chat):
-    d = chat.dir
-    asked = legacy_prompt('3')
-    record(d, 'user', text=asked, ts=1)
-    trim.propose(d, CLEAN)
-    record(d, 'user', text=asked, ts=2)
-    assert not chat.trim_dialog.offer(d, asked)
-    assert not (d / trim.PROPOSAL).exists()
-    trim.propose(d, CLEAN)
-    trim.propose(d, trim.Selection(1, True, False))
-    offer = chat.trim_dialog.offer(d, asked)
-    assert '最早 1 轮' in offer['text'] and '图片副本 1 个、工具输出 0 个' in offer['text']
-    assert not chat.trim_dialog.offer(d, asked)
-    assert 'done' not in send(chat, trim.CONFIRM, offer['plan'])
-    trim.propose(d, CLEAN)
-    with pytest.raises(trim.Refused):
-        trim.propose(d, trim.Selection(4, False, True))
-    assert not chat.trim_dialog.offer(d, asked)
-
-
-def test_legacy_proposal_cannot_be_transferred_to_another_chat(chat, tmp_path):
-    d = chat.dir
-    other = history(tmp_path)
-    asked = legacy_prompt('3')
-    for folder in (d, other):
-        record(folder, 'user', text=asked, ts=1)
-    trim.propose(d, CLEAN)
-    duplicate = other / trim.PROPOSAL
-    duplicate.parent.mkdir(parents=True, exist_ok=True)
-    duplicate.write_bytes((d / trim.PROPOSAL).read_bytes())
-    assert not trim.Dialogue().offer(other, asked)
-    assert 'plan' in chat.trim_dialog.offer(d, asked)
-
-
-@pytest.mark.parametrize('key,value', [('remove', True), ('remove', 3), ('images', 'yes'), ('outputs', 0)])
-def test_untrusted_legacy_proposal_rechecked_before_preview(chat, key, value):
-    d = chat.dir
-    asked = legacy_prompt('3')
-    record(d, 'user', text=asked)
-    trim.propose(d, CLEAN)
-    path = d / trim.PROPOSAL
-    data = json.loads(path.read_text())
-    data[key] = value
-    path.write_text(json.dumps(data))
-    assert 'plan' not in chat.trim_dialog.offer(d, asked)
-    assert chat.trim_dialog.pending is None
+    assert not (chat.dir / '.state/trim-proposal.json').exists()
 
 
 def test_scope_and_reconfirmation(chat):
@@ -300,34 +248,14 @@ def test_large_history_uses_bounded_analysis_and_hard_limits(tmp_path, isolated_
     assert 'private tool output' not in str(data)
 
 
-def test_cli_can_only_inspect_or_propose_for_current_trim_request(tmp_path, isolated_home, monkeypatch, capsys):
-    d = history(tmp_path)
-    monkeypatch.delenv('FREEHAND_SESSION', raising=False)
-    assert cli.main(['trim', 'inspect']) == 1
-    monkeypatch.setenv('FREEHAND_SESSION', str(tmp_path))
-    assert cli.main(['trim', 'inspect']) == 1
-    monkeypatch.setenv('FREEHAND_SESSION', str(d))
-    assert cli.main(['trim', 'inspect']) == 1
-    record(d, 'user', text=legacy_prompt('7d'))
-    before = content(d)
-    assert cli.main(['trim', 'inspect']) == 0
-    data = json.loads(capsys.readouterr().out)
-    assert data['max_remove'] == 3 and data['turns'] == 5 and data['intent'] == '7d'
-    with pytest.raises(SystemExit):
-        cli.main(['trim', 'confirm'])
-    assert content(d) == before
-    args = ['trim', 'propose', '--images', 'keep', '--outputs', 'clean']
-    with pytest.raises(SystemExit):
-        cli.main(args + ['--remove', '2', '--confirm'])
-    assert cli.main(args + ['--remove', '4']) == 1
-    assert cli.main(args + ['--remove', '0']) == 1
-    assert content(d) == before
-    assert cli.main(args + ['--remove', '2']) == 0
-    assert json.loads(capsys.readouterr().out)['status'] == 'proposed'
-    after = content(d)
-    selection = json.loads(after.pop(Path(trim.PROPOSAL)))
-    assert not selection['images'] and selection['outputs'] and selection['remove'] == 2
-    assert before == after
+@pytest.mark.parametrize('args', [['inspect'], ['propose', '--remove', '2', '--images', 'keep', '--outputs', 'clean']])
+def test_trim_is_not_a_cli_subcommand(chat, monkeypatch, args):
+    monkeypatch.setenv('FREEHAND_SESSION', str(chat.dir))
+    before = content(chat.dir)
+    with pytest.raises(SystemExit) as error:
+        cli.main(['trim', *args])
+    assert error.value.code == 2
+    assert content(chat.dir) == before
 
 
 def test_cross_session_reference_created_after_preview_invalidates_plan(chat, tmp_path):
@@ -420,6 +348,7 @@ def test_browser_confirmation_is_inline_and_refreshes_timeline(tmp_path, isolate
         assert len(control.history_index(d).turns) == 5
         assert len(model.requests) == 1
         assert_isolated_request(model.requests[0], '2')
+        review_screenshots(page, 'trim-preview')
         page.eval("setInput('取消裁剪'); void send()")
         page.wait_for("log.innerText.includes('已取消裁剪') && !view.sending")
         page.eval("setInput('/trim'); void send()")

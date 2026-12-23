@@ -2205,7 +2205,6 @@ function showEvent(ev) {
       }
       if (!view.replaying) syncOutbox();
       settle(foldTurn);
-      if (!view.replaying && ev.trim_offer) showTrimOffer(ev.trim_offer);
       view.workDescription = "";
       const text = good ? "" : ev.summary || ENDINGS[ev.status] || "The turn failed.";
       if (text) {
