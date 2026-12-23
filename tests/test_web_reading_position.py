@@ -229,6 +229,8 @@ def test_wheel_takes_over_while_answer_is_still_flowing(page, tmp_path):
 
 
 def test_downward_wheel_at_rounded_timeline_limit_resumes_following(page):
+    # The final reply must fit in the viewport for a jump to hit the bottom clamp.
+    page.set_viewport(1280, 1200)
     timeline.draw(page, timeline.history(3))
     click(page, '.timeline-mark:last-child')
     page.wait_for("document.activeElement.dataset.n === '2' && !view.stuck && fromBottom() < 2")

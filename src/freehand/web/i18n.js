@@ -204,6 +204,8 @@
     "Copied": "已复制",
     "Retry loading earlier messages": "重试加载更早消息", "Retry loading later messages": "重试加载后续消息",
     "Copy image": "复制图片", "Download image": "下载图片", "Save image as…": "图片另存为…",
+    "Could not save the reading position.": "无法保存阅读位置。",
+    "Could not read the saved reading position.": "无法读取已保存的阅读位置。",
     "Image copied": "图片已复制", "Could not save this image.": "无法保存此图片。",
     "Copy reply": "复制回复",
     "Show it whole": "完整显示", "Image preview": "图片预览", "Preview image": "预览图片",

@@ -134,7 +134,7 @@ function conversationTimeline(log, { beforeJump, navigate, summaries, rememberRe
     log.timelinePage?.clearLanding?.();
   }
   function interruptTimeline() {
-    if (log.timelinePage?.jump) log.timelinePage.cancel();
+    if (log.timelinePage?.jump || log.timelinePage?.restoring) log.timelinePage.cancel?.();
     stopTimelineMotion();
   }
   log.addEventListener("pointerdown", interruptTimeline, { passive: true });

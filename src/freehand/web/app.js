@@ -744,6 +744,8 @@ const toBottom = () => {
 function followScroll() {
   const delta = log.scrollTop - lastScrollTop;
   if (!delta) return;
+  // The opening composer can shrink, clamping the initial bottom offset while older messages load.
+  if (log.timelinePage?.restoring && delta < 0 && fromBottom() < 2) { rememberReading(null); return; }
   interruptTimeline();
   if (delta < 0 && fromBottom() > 0) view.stuck = false;
   else if (fromBottom() < 2) { view.stuck = true; view.unseenContent = false; }
@@ -1961,6 +1963,7 @@ function showEvent(ev) {
       const mine = add(userNode(ev));
       mine.dataset.at = view.clock;
       if (!view.replaying) {                          // just sent: it settles into place; history is simply there
+        mine.liveEcho = true;                       // the event clock is not the eventual journal timestamp
         const page = log.timelinePage;
         if (!ev.queued && page && ev.n >= page.total) {
           const reading = ev.n >= HISTORY_LIMIT ? readingPosition() : null;
@@ -2303,7 +2306,7 @@ function watchHistory(page) {
   let observer, frame, motion = 0, margin = 0, fills = 0;
   const check = () => {
     frame = 0;
-    if (page.jump || page.glide || !log.clientHeight || page !== log.timelinePage) return;
+    if (page.jump || page.glide || page.restoring || !log.clientHeight || page !== log.timelinePage) return;
     const delta = motion;
     motion = 0;
     const gap = page.range?.gap;
@@ -2349,6 +2352,7 @@ function watchHistory(page) {
   const resize = new ResizeObserver(page.observe);
   resize.observe(log);
   page.cancel = () => {
+    page.restoring = false;
     motion = fills = 0;
     page.jump?.abort();
     page.jump = null;
@@ -4031,6 +4035,7 @@ let sessionLoad = 0;
 let sessionReady = null;
 
 function stopListening() {
+  window.readingBookmark?.save();
   stopTimelineMotion();
   log.timelinePage?.dispose?.();
   log.timelinePage = null;
@@ -4222,6 +4227,7 @@ async function displaySession(id, data, carry, focusStart, onOpen) {
   keep("freehand.lastSession", id);
   if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
   drawOpening(data, opening);
+  window.readingBookmark?.restore(data);
   window.freehandSuggestions?.resume();
   // Focus the loaded conversation now, not after the stream handshake: the person may navigate while it connects.
   // Keep the tree ready for arrow keys unless opening the conversation hid the sidebar.
@@ -4255,8 +4261,12 @@ async function displaySession(id, data, carry, focusStart, onOpen) {
       const ev = JSON.parse(message.data);
       if (typeof notice === "function" && view.reconnecting) { view.reconnecting = false; notice(""); }
       if (ev.type === "hello") {
-        if (ev.snapshot) drawOpening({ ...ev.snapshot, state: ev.state });
-        else if (greeted && !ev.resumed) {             // older servers cannot replace an expired snapshot in place
+        if (ev.snapshot) {
+          window.readingBookmark?.save();
+          const reading = log.timelinePage?.bookmark;
+          drawOpening({ ...ev.snapshot, state: ev.state });
+          window.readingBookmark?.restore({ reading });
+        } else if (greeted && !ev.resumed) {          // older servers cannot replace an expired snapshot in place
           reloadCurrentSession(id);
           return;
         }
