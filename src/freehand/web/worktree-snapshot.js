@@ -101,18 +101,22 @@ window.freehandWorktrees = (() => {
     jobs.set(key, job);
     return job;
   }
-  function control(data) {
-    const b = el('button', 'icon tree-refresh');
-    b.type = 'button';
-    b.title = title(data);
-    b.disabled = jobs.has(data.projectKey);
-    b.setAttribute('aria-label', tr('Refresh worktrees', '刷新工作树'));
-    b.append(icon('refresh'));
-    b.onclick = guard(async () => {
-      b.disabled = true;
-      try { await refresh(data); } finally { b.disabled = false; }
-    });
-    return b;
+  function controls(host, data) {
+    function action(cls, label, glyph, discover) {
+      const b = el('button', 'icon ' + cls);
+      b.type = 'button';
+      b.title = label;
+      b.setAttribute('aria-label', label);
+      b.disabled = jobs.has(data.projectKey);
+      b.append(icon(glyph));
+      b.onclick = guard(() => refresh(data, discover));
+      host.append(b);
+      return b;
+    }
+    const collect = data.vcs === 'hg' && action('hg-discover', tr('Collect worktrees', '自动收集工作树'), 'inbox', true);
+    const reload = action('tree-refresh', tr('Refresh worktrees', '刷新工作树'), 'refresh', false);
+    reload.title = title(data);
+    return { collect, reload };
   }
   if (channel) channel.onmessage = guard(async event => {
     const host = [...document.querySelectorAll('[data-tree-project]')].find(b => b.dataset.treeProject === event.data);
@@ -121,5 +125,5 @@ window.freehandWorktrees = (() => {
     const data = await api('/api/workbench/worktree-snapshot?' + new URLSearchParams(where));
     if (data.projectKey === event.data && !jobs.has(event.data)) notify(data);
   });
-  return { watch, refresh, control, empty, count, title };
+  return { watch, controls, empty, count, title };
 })();

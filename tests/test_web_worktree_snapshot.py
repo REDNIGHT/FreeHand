@@ -42,6 +42,7 @@ def test_manual_worktree_menu_panel_and_draft(client, chrome_page, tmp_path):
     page.eval(f'openFolder({str(root)!r})')
     page.wait_for("document.querySelectorAll('.draft-trees .draft-option').length === 3")
     assert page.eval("document.querySelector('.draft-trees [title*=linked] small').title") == 'Updated'
+    assert not page.eval("!!document.querySelector('.draft-trees .hg-discover')")
     session.set_title(user, 'Again')
     click(page, '.draft-trees .tree-refresh')
     page.wait_for("document.querySelector('.draft-trees [title*=linked] small')?.title === 'Again'")
