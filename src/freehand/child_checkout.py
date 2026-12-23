@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from freehand import conversation_tree, hgflow, hgshares, merge_target, session, vcs, workbench
+from freehand import conversation_tree, hgflow, hgshares, vcs, workbench
 from freehand.checkout_draft import STALE, _identity
 from freehand.workbench import require
 
@@ -19,7 +19,6 @@ def parent_tree(cwd: Path, parent: str) -> Path:
 def suggestion(cwd: Path, parent: str, data: dict) -> dict:
     tree = parent_tree(cwd, parent)
     root = Path(data['root'])
-    prefs = workbench.read_json(session.sessions_dir() / parent / merge_target.FILE)
     if data['vcs'] == 'hg':
         main = hgshares.main_root(root)
         records = workbench.read_json(hgshares.registry(main))
@@ -30,31 +29,14 @@ def suggestion(cwd: Path, parent: str, data: dict) -> dict:
         here = hgflow.current(tree)
         names = {Path(path).name for path in records} | {main.name}
         branches = {b['branch'] for b in hgflow.refs(tree, 'branches', '--closed', fields='branch')}
-        ref = prefs.get('hgRef')
-        if not ref:
-            saved = prefs.get('hg')
-            if saved is None:
-                saved = dict(here if tree == main else hgflow.current(main), path=str(main))
-            if saved:
-                kind = 'bookmark' if saved['bookmark'] else 'branch'
-                ref = {'kind': kind, 'name': saved[kind], 'path': saved['path']}
-        if ref and ref['kind'] == 'bookmark' and ref['path'] != str(root):
-            dest = Path(ref['path'])
-            if dest != main:
-                hgshares.verified(main, dest, records)
-            marks = hgflow.refs(dest, 'bookmarks', fields='bookmark')
-            mark = next((r for r in marks if r['bookmark'] == ref['name']), None)
-            ref = dict(ref, identity=_identity(dest, 'hg'), node=mark['node']) if mark else None
-        target = ref or ''
+        target = here['branch'] if not here['new_branch'] else ''
     else:
         rows = workbench.registered_worktrees(root, details=True)
         here = next((w for w in rows if w['path'] == str(tree)), None)
         require(here and (tree == root or workbench.same_repository(root, tree)), STALE, 409)
         names = {Path(w['path']).name for w in rows}
         branches = data['heads']
-        target = prefs.get('target', rows[0]['branch'])
-        if target not in branches:
-            target = ''
+        target = here['branch'] if here['branch'] in branches else ''
     if not here['node'].strip('0'):
         return {}
     stem = here['branch'] or tree.name

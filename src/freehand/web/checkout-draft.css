@@ -49,7 +49,12 @@
 .draft-summary label:focus-within { border-color: var(--violet); color: var(--violet); background: var(--bg); }
 .draft-summary input { width: 100%; min-width: 0; padding: 0; border: 0; outline: none; font: inherit;
   background: transparent; color: var(--ink); text-overflow: ellipsis; }
+.draft-summary small { flex: none; font-size: 11px; font-weight: 500; color: var(--red); }
+.draft-summary small:empty { display: none; }
+.draft-summary [data-state=new] small { color: var(--ok); }
+.draft-summary label:has([aria-invalid=true]) { border-color: var(--red); }
 @container (max-width: 620px) {
+  .draft-summary label { gap: 3px; padding-inline: 4px; }
   .draft-list { height: calc(var(--rows) * 42px); }
   .draft-trees { padding-inline-end: 6px; }
   .draft-branches { padding-inline-start: 6px; }
