@@ -77,7 +77,9 @@ def choices(c, cwd: Path, root: Path, *, menu: bool) -> dict:
     saved = prefs.get('hg')
     selected = saved.get('path') if isinstance(saved, dict) else str(main)
     other = None
-    if isinstance(selected, str) and selected and selected != str(root):
+    if selected == str(root):
+        other = here
+    elif isinstance(selected, str) and selected:
         dest = Path(selected)
         try:
             _check(main, dest, records)
@@ -100,6 +102,8 @@ def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: 
         paths = [str(main), *(path for path, row in records.items() if not row.get('hidden'))]
         state['targets'] = [ref if ref and path == ref['path'] else {'path': path}
                             for path in paths if path != str(root)]
+        if here['rev'] >= 0 and not here['new_branch']:
+            state['targets'].append(_ref(root, here))
     if not ref or here['rev'] < 0 or (prefs.get('hg') and prefs['hg'] != ref):
         return state
     node, base = here['node'], other['node']
@@ -118,7 +122,7 @@ def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: 
         parent = hg(root, 'log', '-r', f'p2(id("{node}")) and ancestors(id("{base}"))', '-T', '{node}')
         if parent and hg(root, 'log', '-r', node, '-T', '{desc}') == SYNC_MESSAGE:
             merged = not hg(root, 'status', '--rev', parent, '--rev', node)
-    if menu:
+    if menu or ref['path'] == str(root):
         state['incoming'] = incoming
     state.update(target=ref['branch'], destination=ref, targetId=base, merged=merged)
     return state
@@ -206,11 +210,15 @@ def operate(bench, c, root: Path, data: dict) -> dict:
     ref = data.get('destination')
     require(isinstance(ref, dict) and isinstance(ref.get('path'), str), STALE, 409)
     dest = Path(ref['path'])
-    require(dest.is_absolute() and dest != root, STALE, 409)
+    require(dest.is_absolute() and (dest != root or data.get('action') == 'select'), STALE, 409)
     with hgshares.writing(root) as (main, records):
         _check_source(main, root, records, writing=True)
-        _check(main, dest, records)
-        here, other = hgflow.current(root), hgflow.current(dest)
+        here = hgflow.current(root)
+        if dest == root:
+            other = here
+        else:
+            _check(main, dest, records)
+            other = hgflow.current(dest)
         if data.get('action') == 'select' and ref == {'path': str(dest)}:
             ref = _ref(dest, other)
         require(here['branch'] == data.get('branch') and here['bookmark'] == data.get('bookmark')

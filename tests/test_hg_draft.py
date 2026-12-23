@@ -135,3 +135,11 @@ def test_share_directory_validation_in_draft_and_panel(client, repo):
     assert post(client, 'git', sid, action='worktree-add', mode='folder', directory='.hg')[0] == 400
     assert submit(client, data | {'directory': 'custom'})[0] == 200
     assert post(client, 'git', sid, action='worktree-add', mode='folder', directory='custom')[0] == 409
+
+
+def test_draft_current_branch_as_mainline(client, repo):
+    hg(repo, 'bookmark', 'trunk')
+    data = proposal(client)
+    data['target'] = target(data, 'branch', 'default')
+    result = saved(client, data)
+    assert result['hg'] == {'path': str(repo), 'branch': 'default', 'bookmark': 'trunk'}

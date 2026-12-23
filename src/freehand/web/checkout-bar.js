@@ -199,7 +199,8 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     document.body.append(pop);
     const box = anchor.getBoundingClientRect();
     const belowRoom = innerHeight - box.bottom - 16, aboveRoom = box.top - 16;
-    const below = belowRoom >= pop.offsetHeight || belowRoom >= aboveRoom;
+    // A mainline menu opens empty. Reserve room for both the list and the async merge actions.
+    const below = belowRoom >= aboveRoom || (!footer && belowRoom >= pop.offsetHeight);
     const fit = () => {
       const chrome = pop.offsetHeight - list.offsetHeight;
       list.style.maxHeight = `${Math.max(0, Math.min(320, (below ? belowRoom : aboveRoom) - chrome))}px`;

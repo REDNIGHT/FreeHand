@@ -203,8 +203,15 @@
     }
     if (!overview) mergeTarget.update(result);
     if (showing()) {
-      if (result.repo && !result.error) panel.update(result);
-      else panel.failed(result.error || tr("Not a repository.", "不是版本库。"));
+      if (result.repo && !result.error) {
+        panel.update(result);
+        if (localView) {
+          const content = $('drawer-body').querySelector('.git-content');
+          const line = content.querySelector('.branch-mainline') || el('div', 'branch-mainline raw');
+          mergeTarget.labelPanel(line);
+          if (!line.isConnected) content.prepend(line);
+        }
+      } else panel.failed(result.error || tr("Not a repository.", "不是版本库。"));
     }
     if (!overview && !result.error) dispatchEvent(new Event("freehand-checkout-refreshed"));
     return result;

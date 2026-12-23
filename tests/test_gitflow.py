@@ -268,7 +268,7 @@ def test_remove_worktree_ignores_similar_sibling_name(client):
 
 
 @pytest.mark.parametrize("location", ["root", "subfolder", "session-lock"])
-def test_merge_back_waits_for_main_then_allows_idle_conversation(client, location):
+def test_merge_back_allows_busy_clean_main(client, location):
     main, target, sid = linked(client)
     session.set_trust(target, True)
     source = client.hub.create(target)
@@ -289,15 +289,14 @@ def test_merge_back_waits_for_main_then_allows_idle_conversation(client, locatio
         if not session.fcntl:
             pytest.skip("session locking requires flock")
         with owner.session_lock():
-            assert merge()[0] == 409
+            assert merge()[0] == 200
     else:
         owner.busy = True
         try:
-            assert merge()[0] == 409
+            assert merge()[0] == 200
         finally:
             owner.busy = False
-    assert git(main, "rev-parse", "HEAD") == before and (main / "a.txt").read_text() == "one\n"
-    assert merge()[0] == 200
+    assert git(main, "rev-parse", "HEAD") != before
     assert (main / "a.txt").read_text() == "from linked\n"
 
 

@@ -312,8 +312,30 @@ def test_late_mainline_response_cannot_replace_selection_or_next_chat(client, ch
     page.eval(f"openSession('{other.name}')")
     page.wait_for("document.querySelector('.chip.branch').textContent === 'main'")
     click(page, '.merge-target')
-    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .no-mainline .i')")
+    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] [title=main] > .i')")
     page.eval('releases[1](); new Promise(done => requestAnimationFrame(() => done(true)))')
-    assert page.eval("!!document.querySelector('.targets-menu .no-mainline .i')")
-    assert not page.eval("!!document.querySelector('.merge-now')")
+    assert page.eval("!!document.querySelector('.targets-menu [title=main] > .i')")
+    assert page.eval("document.querySelectorAll('.merge-actions button:disabled').length === 2")
     assert not page.exceptions
+
+
+def test_select_current_mainline_updates_branches_and_disables_both_actions(client, checkout, chrome_page):
+    page, (c, sent) = chrome_page, checkout
+    commit(c.cwd, 'pending')
+    page.set_viewport(1460, 900)
+    start(page, client, c.dir.name)
+    page.eval("freehandLanguage('zh'); freehandWorkbench.open('git', {tab:'Branches'})")
+    page.wait_for("document.querySelector('.branch-mainline')?.textContent === '主线分支 · main'")
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.merge-now:enabled')")
+    click(page, '.targets-menu button[title="feature/login"]')
+    page.wait_for("document.querySelector('.branch-mainline')?.textContent === '主线分支 · feature/login'")
+    check_arrows(page, 'included', 'included')
+    click(page, '.merge-target')
+    page.wait_for("document.querySelectorAll('.merge-actions button:disabled').length === 2")
+    assert page.eval("document.querySelector('.merge-target').disabled === false")
+    assert page.eval("document.querySelector('.merge-now').textContent") == 'feature/login → feature/login'
+    review_screenshots(page, 'same-mainline-git')
+    click(page, '.no-mainline')
+    page.wait_for("document.querySelector('.branch-mainline')?.textContent === '无主线'")
+    assert not sent and not page.exceptions

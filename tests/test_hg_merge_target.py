@@ -86,7 +86,7 @@ def test_same_names_bound_to_share_and_invalidated_on_switch(client, repo, task,
         patch.setattr(hg_merge_target, '_check', record)
         before = info(client, c)
     assert checked == [repo]
-    assert len(before['targets']) == 2
+    assert len(before['targets']) == 3
     choice = next(t for t in before['targets'] if t['path'] == str(other.cwd))
     assert choice == {'path': str(other.cwd)}
     assert submit(client, c, before, choice)[0] == 200
@@ -266,3 +266,17 @@ def test_main_checkout_behind_named_head_does_not_fork(client, repo, monkeypatch
     assert status == 409 and '主仓' in str(error), error
     assert hgflow.current(repo) == before
     assert hg(repo, 'heads', 'default', '-T', '{node}') == hgflow.current(other.cwd)['node']
+
+
+def test_choose_current_share_but_never_merge_it_into_itself(client, repo, task):
+    c, sent = task
+    before = info(client, c)
+    choice = next(row for row in before['targets'] if row['path'] == str(c.cwd))
+    code, selected = submit(client, c, before, choice)
+    assert code == 200 and selected['destination'] == choice and selected['target'] == 'default'
+    saved_state = info(client, c)
+    assert all(selected[k] == saved_state[k] for k in ('target', 'sourceId', 'targetId', 'merged', 'incoming'))
+    assert selected['merged'] and not selected['incoming']
+    for incoming in (True, False):
+        assert submit(client, c, selected, incoming=incoming)[0] == 409
+    assert not sent and hgflow.current(c.cwd)['node'] == before['sourceId']

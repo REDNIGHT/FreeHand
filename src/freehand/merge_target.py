@@ -42,7 +42,7 @@ def _git_state(cwd: Path, root: Path, heads: dict, source: str, prefs: dict, *, 
     if 'target' not in prefs:
         trees = registered_worktrees(root, main_only=True)
         target = trees[0]['branch'] if trees else ''
-    if not isinstance(target, str) or target not in heads or target == source:
+    if not isinstance(target, str) or target not in heads:
         target = ''
     merged = incoming = None
     if source and target and heads[source] == heads[target]:
@@ -60,11 +60,15 @@ class MergeBlocked(Exception):
     """Only these controlled diagnostics can become part of a conversation."""
 
 
-def _check_clean(bench, tree: Path, label: str) -> Path:
+def _check_current(bench, tree: Path, label: str) -> Path:
     try:
         bench.idle_folder(tree, tree_action='merge')
     except (ControlError, WorkbenchError):
         raise MergeBlocked(f'{label}工作树正被占用。') from None
+    return _check_clean(tree, label)
+
+
+def _check_clean(tree: Path, label: str) -> Path:
     if git(tree, 'status', '--porcelain=v1', '--untracked-files=no').strip():
         raise MergeBlocked(f'{label}工作树存在未提交的修改。')
 
@@ -79,7 +83,8 @@ def _check_clean(bench, tree: Path, label: str) -> Path:
 def _merge(bench, root: Path, dest: Path, state: dict, *, incoming=False) -> None:
     target = state['target']
     require(dest == root if incoming else same_repository(root, dest), STALE, 409)
-    git_dir = _check_clean(bench, dest, '目标')
+    # Only the initiating checkout needs to be idle. An incoming merge writes to that checkout.
+    git_dir = _check_current(bench, dest, '目标') if incoming else _check_clean(dest, '目标')
     require(git(dest, 'symbolic-ref', 'HEAD').strip() == f'refs/heads/{target}'
             and git(dest, 'rev-parse', 'HEAD').strip() == state['targetId'], STALE, 409)
     try:
@@ -96,7 +101,7 @@ def _merge(bench, root: Path, dest: Path, state: dict, *, incoming=False) -> Non
 
 
 def _sync_back(bench, root: Path, dest: Path, state: dict) -> None:
-    _check_clean(bench, root, '来源')
+    _check_current(bench, root, '来源')
     # Pin the result of this merge, not a branch which could have advanced again.
     head, *parents = git(dest, 'rev-list', '--parents', '-1', 'HEAD').split()
     require(parents == [state['targetId'], state['sourceId']]
@@ -136,7 +141,7 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
         root = git_root(cwd)
         heads, source = local_heads(root)
         require(source and source == data.get('branch') and isinstance(target, str)
-                and target != source and (target == '' or target in heads), STALE, 409)
+                and (target == '' or target in heads), STALE, 409)
         # An explicit empty selection must survive reloads; missing preferences use the main folder.
         prefs = {**read_json(c.dir / FILE), 'target': target}
         session._atomic_write_json(c.dir / FILE, prefs)
@@ -161,7 +166,7 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
             dest = root
             _merge(bench, root, dest, state, incoming=True)
             return {'merged': True}
-        _check_clean(bench, root, '来源')
+        _check_current(bench, root, '来源')
         if dest is None:
             # Git owns removal. Never recursively erase a checkout left dirty by a hook or failed abort.
             temporary = Path(tempfile.mkdtemp(prefix='freehand-merge-')).resolve()

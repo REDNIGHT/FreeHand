@@ -183,3 +183,28 @@ def test_git_worktree_form_uses_preview_names(client, chrome_page, model):
     tree = client.hub.controller(page.eval('view.session')).cwd
     assert tree.name == 'login-01' and git(tree, 'branch', '--show-current').strip() == 'feature/login-01'
     assert len(model.requests) == 1 and not page.exceptions
+
+
+def test_current_can_be_mainline_before_first_send(client, chrome_page, model):
+    page, folder = chrome_page, client.hub.cwd
+    repo(folder)
+    git(folder, 'branch', '-m', 'integration')
+    git(folder, 'branch', 'other')
+    page.set_viewport(1380, 825)
+    new_page(client, page)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("!!document.querySelector('.draft-targets [title=other]')")
+    click(page, '.draft-targets [title=other]')
+    click(page, '.draft-more')
+    click(page, '.branches-menu button[title=integration]')
+    assert page.eval("document.querySelector('.draft-summary').title").endswith('integration → integration')
+    assert page.eval("document.querySelector('.draft-branches [title=integration]').textContent.includes('主线')")
+    review_screenshots(page, 'same-mainline-draft')
+    page.eval("setInput('First message'); grow()")
+    click(page, '#send')
+    page.wait_for("!!view.session && !view.sending && !view.state.busy && "
+                  "document.querySelector('.merge-target')?.textContent === 'integration'", timeout=30)
+    c = client.hub.controller(page.eval('view.session'))
+    state = merge_target.choices(c, c.cwd)
+    assert state['branch'] == state['target'] == 'integration'
+    assert c.cwd == folder and len(model.requests) == 1 and not page.exceptions
