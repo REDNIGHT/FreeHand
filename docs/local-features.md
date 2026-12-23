@@ -48,6 +48,7 @@
 | F034 | 任务面板：固定任务数据、多个平级资料目录、对话创建、手动刷新归档及确认后执行 | `任务面板`、`任务面板优化` | 适配 | 无等价实现 |
 | F035 | 对话树偶数项目分组显示略亮底色 | `project-divider` | 应用层 | 无等价实现 |
 | F036 | 按会话自动保存阅读位置，切换或重开后恢复 | `feature/user-message-emphasis` | 应用层 | 部分：会话内锚点 |
+| F037 | 对话级 Bot 模式：开关、职责、记忆与技能文本框自动保存与例行任务只读入口 | `bot-panel` | 应用层 | 无等价实现 |
 
 ## 实现、数据与升级检查
 
@@ -97,6 +98,7 @@
 | F034 | `task_panel.py`、`extensions/task_turn.py`、`web/task-panel.*` | 家目录 `task-folders/`；当前工作树任务和归档 |
 | F035 | `web/conversation-tree.css` | 仅树视图 `.proj:nth-child(even)`；明暗主题与列表视图 |
 | F036 | `reading_bookmark.py`、`server.py`、`web/reading-bookmark.js` | 会话目录 `reading-position.json`；只存数字坐标 |
+| F037 | `bot_panel.py`、`web/bot-panel.*`、`web/panels.js`、`web/workbench.js` | 会话 `bot.json`；按会话 ID 识别，不发送消息、不改调度 |
 
 F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
 F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。
@@ -353,5 +355,18 @@ F036 仅在离开时未跟随最新的会话恢复阅读点。按轮次、正文
 | F034 | `test_task_panel.py`、`test_task_panel_hg.py`、`test_web_task_panel.py`、`test_web_workbench.py` |
 | F035 | `test_web_conversation_tree.py` |
 | F036 | `test_reading_bookmark.py`、`test_web_reading_bookmark.py`、`test_web_sessions.py`、F008 |
+| F037 | `test_bot_panel.py`、`test_web_bot_panel.py`、`test_web_workbench.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
+
+F037 Bot 是现有对话的一种模式，不是单独的助手或聊天窗口。右侧面板的「Bot」分页始终可见，打开不等于启用；
+新旧对话缺少配置时均为关闭。开启或关闭只保存本对话的开关，关闭保留配置、历史、草稿和工作位置，恢复时照旧可用。
+名称、模型、项目、工作位置和运行状态均取原对话，改名后分页同步显示；同名对话按会话 ID 隔离，互不影响。
+开关和编辑本身不发消息、不调用模型、不改变工作树或定时任务，普通对话照常使用定时任务。
+
+工作职责、记忆和技能各为一个常显多行文本框，可直接编辑或清空，自动保存到当前对话。旧记忆按原顺序换行合并。
+技能按 `/name` 每行一个，输入 `/` 可按前缀筛选本对话可用技能，支持点击或键盘补全，删除整行即可移除。
+原固定技能沿用同一份配置，不修改或删除技能本体。三框均不写入聊天草稿，也不自动发给模型。
+例行任务只显示当前对话的定时任务状态（含未设置、已暂停、
+下次唤醒或下次检测时间等摘要），整行点击跳到原「定时任务」分页，未设置时也跳转；Bot 内不提供创建、编辑、
+暂停、唤醒或删除，也不新建调度逻辑，Bot 开关不影响原计划。不做自动学习、隐藏注入或后台执行。

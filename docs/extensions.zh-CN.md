@@ -150,6 +150,21 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
   外部进程在检查与写入之间抢写。面板不自行暂存、提交、合并或推送。升级时核对 `turn_end`、
   `_reply_start`、助手日志格式、`tree_parent` 和 `session.own_command()`。
 
+## F037 对话 Bot 模式
+
+- `bot_panel.py` 按会话目录保存 `bot.json`（仅 `enabled`、`duty`、`memory`、`skills`），缺省即关闭；文件缺失或损坏时
+  视为普通对话。`server.py` 的 `/api/sessions/<id>/bot` 只调用该模块，读写均在会话控制器锁内原子替换，
+  不发送消息、不调用模型、不改模型上下文、系统提示词或工具，也不修改定时任务数据。
+- `duty`、`memory` 分别保存原始多行文本。无 `memory` 时将旧 `memories` 数组按序换行拼接，下一次写入时转存。
+- 技能列表复用 `usercommands.available` 的 `skill` 项（同一套发现与项目信任规则），只保存技能名；技能被删除或
+  项目不再受信任时保留旧记录但不显示，重新可用后恢复。
+- 例行任务摘要通过 `hub.scheduler.store.get` 只读读取本对话计划，界面只显示状态与到期时间；跳转复用
+  `freehandPanels.openPanel("scheduler")`，不调用调度器的写操作。升级时复核计划字段（`state`、`due`、`trigger`、
+  `runs`）和工作树/信任校验是否变化。
+- `web/bot-panel.js` 经 `workbench.js` 的 `bot` 分页注册，`panels.js` 仅在分页列表和 `shows` 中加入 `bot`。
+  职责、记忆、技能分字段自动保存，按会话绑定，失焦时立即保存；写入不重绘编辑框，失败时保留输入并提示。
+  技能框在当前行补全 `/name`，不改聊天输入框。服务端校验所有非空行后按顺序去重，原子替换可用技能列表。
+
 ## F033 项目工作树快照
 
 - `worktree_snapshot.py` 以实例、版本管理类型和共享存储目录身份分组，一仓库一份 JSON；无过期时间或常驻缓存。
