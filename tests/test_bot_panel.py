@@ -47,22 +47,36 @@ def test_defaults_are_ordinary_and_switch_memory_are_per_session(client):
     assert names == sorted([one, two]) and len(session.all_sessions()) == 0
 
 
-def test_memories_can_be_added_viewed_edited_deleted(client):
+def test_memory_is_one_multiline_text_and_can_be_cleared(client):
     sid = create(client)
-    assert call(client, sid, action="memory-add", text="  first  ")[1]["memories"][0]["text"] == "first"
-    assert call(client, sid, action="memory-add", text="second")[0] == 200
-    items = get(client, sid)["memories"]
-    assert [m["text"] for m in items] == ["first", "second"]
-    assert call(client, sid, action="memory-edit", id=items[0]["id"], text="edited")[0] == 200
-    assert [m["text"] for m in get(client, sid)["memories"]] == ["edited", "second"]
-    assert call(client, sid, action="memory-delete", id=items[1]["id"])[0] == 200
-    assert [m["text"] for m in get(client, sid)["memories"]] == ["edited"]
-    assert call(client, sid, action="memory-edit", id=items[1]["id"], text="gone")[0] == 409
-    assert call(client, sid, action="memory-add", text="   ")[0] == 409
-    assert call(client, sid, action="memory-add", text="x" * 5000)[0] == 409
+    assert get(client, sid)["memory"] == ""
+    text = "  first\n\n  second  \n"
+    assert call(client, sid, action="memory", text=text)[0] == 200
+    assert get(client, sid)["memory"] == text
+    assert call(client, sid, action="memory", text=None)[0] == 409
+    assert call(client, sid, action="memory", text="x" * (bot_panel.MEMORY_MAX + 1))[0] == 409
+    assert call(client, sid, action="duty", text="x" * 4001)[0] == 409
     assert call(client, sid, action="set-enabled", enabled="yes")[0] == 409
     assert call(client, sid, action="unknown")[0] == 409
-    assert [m["text"] for m in get(client, sid)["memories"]] == ["edited"]
+    assert get(client, sid)["memory"] == text
+    assert call(client, sid, action="memory", text="")[0] == 200
+    assert get(client, sid)["memory"] == ""
+
+
+def test_old_memories_join_in_order_without_truncation_or_resurrection(client):
+    sid = create(client)
+    path = client.hub.controller(sid).dir / bot_panel.FILE
+    first = "一" * 4000
+    old = {"enabled": True, "duty": "职责", "memories": [{"id": "a", "text": first}, {"id": "b", "text": "二\n三"}]}
+    path.write_text(json.dumps(old))
+    merged = first + "\n二\n三"
+    assert get(client, sid)["memory"] == merged
+    assert json.loads(path.read_text()) == old
+    assert call(client, sid, action="memory", text=merged + "\n四")[0] == 200
+    saved = json.loads(path.read_text())
+    assert saved == {"enabled": True, "duty": "职责", "memory": merged + "\n四", "skills": []}
+    assert call(client, sid, action="memory", text="")[0] == 200
+    assert get(client, sid)["memory"] == ""
 
 
 def test_skills_are_pinned_from_those_offered_without_touching_them(client, isolated_home):

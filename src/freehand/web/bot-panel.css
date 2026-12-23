@@ -29,24 +29,21 @@
 .bot-module-name { font-weight: 600; color: var(--ink); }
 .bot-module-meta { color: var(--muted); font-size: 12px; margin-left: auto; }
 .bot-module > :not(summary) { padding: 0 12px 10px; }
-.bot-duty-text { margin: 0; white-space: pre-wrap; color: var(--soft); }
-.bot-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.bot-actions .btn, .bot-add .btn { flex: none; font-size: 12.5px; padding: 5px 9px; }
+.bot-editor { display: grid; gap: 6px; min-width: 0; }
 .bot-panel .bot-input { width: 100%; min-width: 0; box-sizing: border-box; border: 1px solid var(--hair);
-  border-radius: 7px; background: var(--bg); color: var(--ink); font: inherit; padding: 6px 8px; }
-.bot-panel textarea.bot-input { resize: vertical; margin-top: 4px; }
-.bot-memories, .bot-skills { display: grid; gap: 8px; }
-.bot-memory, .bot-skill { border-top: 1px solid var(--hair); padding-top: 8px; }
-.bot-memory:first-child, .bot-skill:first-child { border-top: 0; padding-top: 0; }
-.bot-memory-text { margin: 0; white-space: pre-wrap; color: var(--soft); }
-.bot-add { display: flex; gap: 6px; margin-top: 8px; }
-.bot-add .bot-input { flex: 1; }
+  border-radius: 9px; background: var(--raised); color: var(--ink); font: inherit; padding: 9px 11px;
+  line-height: 1.6; resize: vertical; min-height: 64px; }
+.bot-panel .bot-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.bot-actions { display: flex; flex-wrap: wrap; gap: 6px; flex: none; }
+.bot-actions .btn { flex: none; font-size: 12.5px; padding: 5px 9px; }
+.bot-skills { display: grid; gap: 8px; }
+.bot-skill { border-top: 1px solid var(--hair); padding-top: 8px; }
+.bot-skill:first-child { border-top: 0; padding-top: 0; }
 .bot-skill { display: flex; align-items: center; gap: 8px; }
 .bot-skill-info { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .bot-skill-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bot-skill-desc { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; }
-.bot-skill .bot-actions { margin-top: 0; flex: none; }
 .bot-skill.pinned .bot-skill-name::before { content: "★ "; color: var(--amber); }
 .bot-schedule { display: block; width: 100%; text-align: left; border: 0; padding: 0; color: inherit;
   font: inherit; cursor: pointer; }

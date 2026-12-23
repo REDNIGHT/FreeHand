@@ -1,13 +1,16 @@
 """The Bot tab in a real browser: a mode of the open conversation, its four modules and the jump to Scheduled tasks."""
 import json
 
-from freehand import server, session
+from freehand import bot_panel, server, session
+from repl_driver import wait_until
 import test_web_workbench as web
 
 client = web.client
 chrome_page = web.chrome_page
 PANEL = "document.querySelector('.workbench[data-section=bot]')"
 SWITCH = f"{PANEL}?.querySelector('.bot-switch')"
+DUTY = "[data-module=duty] textarea"
+MEMORY = "[data-module=memory] textarea"
 
 
 def bot_tab(page):
@@ -52,41 +55,24 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     assert p.eval(f"{PANEL}.querySelectorAll('.bot-module').length") == 0
     assert "未开启 Bot 模式" in p.eval(f"{PANEL}.querySelector('.bot-entry').textContent")
     assert client.request(f"/api/sessions/{one}/bot", {"action": "get"})[1]["enabled"] is False
-    # switching on shows the four modules, in order, with their original names; it sends nothing
+    # Switching on shows the four modules in order and sends nothing.
     p.eval(f"{SWITCH}.click()")
     p.wait_for(f"{SWITCH}.getAttribute('aria-checked') === 'true'")
-    assert module_names(p) == ["工作职责", "记忆管理", "技能管理", "例行任务"]
+    assert module_names(p) == ["工作职责", "记忆", "技能管理", "例行任务"]
     assert p.eval("input.value") == "已经写好的草稿"
     assert c1.agent.meta["model_calls"] == 0 and not c1.busy
-    # duties: edit and save as text; adding reads clearly as a draft edit, never a send
-    assert p.eval(f"{PANEL}.querySelector('.bot-entry').textContent").count("不会自动发给模型") == 1
-    click_btn(p, "[data-module=duty]", "编辑")
-    p.wait_for(f"!!{PANEL}.querySelector('[data-module=duty] textarea')")
-    type_into(p, "[data-module=duty] textarea", "负责审查本项目的代码改动")
-    click_btn(p, "[data-module=duty]", "保存")
-    p.wait_for(f"{PANEL}.querySelector('.bot-duty-text')?.textContent === '负责审查本项目的代码改动'")
-    click_btn(p, "[data-module=duty]", "加入草稿")
-    assert p.eval("input.value") == "负责审查本项目的代码改动\n\n已经写好的草稿"
-    p.wait_for("document.querySelector('#toasts')?.textContent.includes('已加入草稿，尚未发送')")
+    assert p.eval(f"{PANEL}.querySelectorAll('textarea').length") == 2
+    assert not p.eval(f"!!{PANEL}.querySelector('.bot-entry,.bot-editor button,.bot-editor summary')")
+    duty = "负责审查本项目的代码改动"
+    memory = "第一条记忆\n第二条记忆"
+    p.eval(f"{PANEL}.querySelector('{DUTY}').focus()")
+    type_into(p, DUTY, "初稿")
+    type_into(p, DUTY, duty)
+    wait_until(lambda: bot_panel.load(c1.dir)["duty"] == duty)
+    assert p.eval(f"document.activeElement === {PANEL}.querySelector('{DUTY}')")
+    type_into(p, MEMORY, memory)
+    assert p.eval("input.value") == "已经写好的草稿"
     assert c1.agent.meta["model_calls"] == 0
-    # memories: add, view, edit, delete; inserting a memory keeps the existing draft
-    p.eval("setInput('原始草稿'); keepDraft()")
-    p.eval(f"{PANEL}.querySelector('[data-module=memory] summary').click()")
-    for n, text in enumerate(("第一条记忆", "第二条记忆"), 1):
-        type_into(p, "[data-module=memory] .bot-add input", text)
-        p.eval(f"{PANEL}.querySelector('[data-module=memory] .bot-add .btn').click()")
-        p.wait_for(f"{PANEL}.querySelectorAll('[data-module=memory] .bot-memory').length === {n}")
-    click_btn(p, ".bot-memory", "加入草稿")
-    assert p.eval("input.value") == "第一条记忆\n\n原始草稿"
-    click_btn(p, ".bot-memory", "编辑")
-    p.wait_for(f"!!{PANEL}.querySelector('.bot-memory textarea')")
-    type_into(p, ".bot-memory textarea", "改过的记忆")
-    click_btn(p, ".bot-memory", "保存")
-    p.wait_for(f"{PANEL}.querySelector('.bot-memory-text')?.textContent === '改过的记忆'")
-    click_btn(p, ".bot-memory", "删除")
-    p.wait_for(f"{PANEL}.querySelectorAll('.bot-memory').length === 1")
-    assert p.eval(f"{PANEL}.querySelector('.bot-memory-text').textContent") == "第二条记忆"
-    assert p.eval("input.value") == "第一条记忆\n\n原始草稿"
     # skills: pin, insert the slash invocation at the caret, unpin; the skill file is untouched
     p.eval(f"{PANEL}.querySelector('[data-module=skill] summary').click()")
     p.wait_for(f"!!{PANEL}.querySelector('.bot-skill[data-skill=review]')")
@@ -95,7 +81,8 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     p.wait_for(f"{pin}?.textContent === '取消固定'")
     p.eval("(() => { input.focus(); input.setSelectionRange(0, 0); })()")
     click_btn(p, ".bot-skill[data-skill=review]", "加入草稿")
-    assert p.eval("input.value") == "/review 第一条记忆\n\n原始草稿"
+    assert p.eval("input.value") == "/review 已经写好的草稿"
+    assert bot_panel.load(c1.dir)["memory"] == memory
     assert p.eval("view.commands.some(c => c.name === 'review' && c.kind === 'skill')")
     assert (skill_dir / "SKILL.md").read_text() == body
     p.eval(f"{PANEL}.querySelector('.bot-skill[data-skill=review] .btn[aria-pressed=true]').click()")
@@ -114,16 +101,18 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     assert module_names(p) == []
     p.eval(f"{SWITCH}.click()")
     p.wait_for(f"{SWITCH}.getAttribute('aria-checked') === 'true'")
-    assert p.eval(f"{PANEL}.querySelector('[data-module=duty]').textContent.includes('尚未填写工作职责。')")
-    assert p.eval(f"{PANEL}.querySelector('[data-module=memory] .bot-module-meta').textContent") == "0 条"
+    assert p.eval(f"{PANEL}.querySelector('{DUTY}').value") == ""
+    assert p.eval(f"{PANEL}.querySelector('{MEMORY}').value") == ""
+    type_into(p, MEMORY, "只属于第二条对话")
     assert p.eval(f"{PANEL}.querySelector('[data-module=skill] .bot-module-meta').textContent") == "0 项"
     # back to the first: its own switch, data and draft; a rename reaches the name beside the switch
     p.eval(f"void openSession({json.dumps(one)})")
     p.wait_for(f"view.session === {json.dumps(one)}")
     bot_tab(p)
     p.wait_for(f"{SWITCH}?.getAttribute('aria-checked') === 'true'")
-    p.wait_for(f"{PANEL}.querySelector('.bot-duty-text')?.textContent === '负责审查本项目的代码改动'")
-    assert p.eval("input.value") == "/review 第一条记忆\n\n原始草稿"
+    assert p.eval(f"{PANEL}.querySelector('{DUTY}').value") == duty
+    assert p.eval(f"{PANEL}.querySelector('{MEMORY}').value") == memory
+    assert p.eval("input.value") == "/review 已经写好的草稿"
     p.eval("setState({...view.state, title: '代码审查（改）'})")
     p.wait_for(f"{PANEL}.querySelector('.bot-name').textContent === '代码审查（改）'")
     # turning Bot off keeps configuration, draft and conversation; turning it on shows them again
@@ -133,11 +122,15 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     p.eval("setInput('关闭后的新草稿'); keepDraft()")
     p.eval(f"{SWITCH}.click()")
     p.wait_for(f"{SWITCH}.getAttribute('aria-checked') === 'true'")
-    p.wait_for(f"{PANEL}.querySelector('.bot-duty-text')?.textContent === '负责审查本项目的代码改动'")
+    assert p.eval(f"{PANEL}.querySelector('{DUTY}').value") == duty
+    assert p.eval(f"{PANEL}.querySelector('{MEMORY}').value") == memory
     assert p.eval("input.value") == "关闭后的新草稿"
     assert p.eval("view.session") == one
     assert sorted(x.name for x in session.sessions_dir().iterdir()) == sorted([one, two])
+    wait_until(lambda: bot_panel.load(c2.dir)["memory"] == "只属于第二条对话")
     # a page reload reads the state back from the conversation's own folder, not from page memory
+    memory += "\n刷新前补充的一行"
+    type_into(p, MEMORY, memory)
     p.eval("window.__beforeReload = 1; location.reload()")
     p.wait_for("typeof view !== 'undefined' && !window.__beforeReload", timeout=20)
     p.eval("window.freehandLanguage('zh')")
@@ -145,13 +138,40 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     p.wait_for(f"view.session === {json.dumps(one)} && Boolean(view.overview)")
     bot_tab(p)
     p.wait_for(f"{SWITCH}?.getAttribute('aria-checked') === 'true'")
-    p.wait_for(f"{PANEL}.querySelector('.bot-duty-text')?.textContent === '负责审查本项目的代码改动'")
-    assert p.eval(f"{PANEL}.querySelector('[data-module=memory] .bot-module-meta').textContent") == "1 条"
+    assert p.eval(f"{PANEL}.querySelector('{DUTY}').value") == duty
+    assert p.eval(f"{PANEL}.querySelector('{MEMORY}').value") == memory
+
     p.eval(f"void openSession({json.dumps(two)})")
     p.wait_for(f"view.session === {json.dumps(two)}")
     bot_tab(p)
     p.wait_for(f"{SWITCH}?.getAttribute('aria-checked') === 'true'")
+    assert p.eval(f"{PANEL}.querySelector('{MEMORY}').value") == "只属于第二条对话"
     assert c1.agent.meta["model_calls"] == 0 and c2.agent.meta["model_calls"] == 0
+    assert not p.exceptions
+
+
+def test_bot_autosave_failure_keeps_text_until_corrected(client, chrome_page):
+    p = chrome_page
+    sid = web.create(client)
+    folder = client.hub.controller(sid).dir
+    client.request(f"/api/sessions/{sid}/bot", {"action": "set-enabled", "enabled": True})
+    web.start(p, client, sid)
+    p.eval("window.freehandLanguage('zh')")
+    bot_tab(p)
+    warning = f"{PANEL}.querySelector('[data-module=duty] .bot-error')"
+    too_long = "a" * (bot_panel.TEXT_MAX + 1)
+    type_into(p, DUTY, too_long)
+    p.wait_for(f"{warning}.textContent.includes('未保存')")
+    bot_tab(p)
+    assert p.eval(f"{PANEL}.querySelector('{DUTY}').value") == too_long
+    assert bot_panel.load(folder)["duty"] == ""
+    type_into(p, DUTY, "修正后的职责")
+    p.wait_for(f"!{warning}.textContent")
+    assert bot_panel.load(folder)["duty"] == "修正后的职责"
+    type_into(p, DUTY, "")
+    p.eval(f"{SWITCH}.click()")
+    p.wait_for(f"{SWITCH}.getAttribute('aria-checked') === 'false'")
+    assert bot_panel.load(folder)["duty"] == ""
     assert not p.exceptions
 
 

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import re
 import threading
-import uuid
 from pathlib import Path
 
 from freehand import session
@@ -15,14 +14,15 @@ from freehand.workbench import read_json
 
 FILE = 'bot.json'
 TEXT_MAX = 4000
-MEMORY_MAX = 200
+# Leave room for all 200 legacy entries and the newlines between them.
+MEMORY_MAX = 200 * (TEXT_MAX + 1)
 SKILL_MAX = 100
 NAME = re.compile(r'[a-z0-9][a-z0-9_-]{0,39}')
 _lock = threading.Lock()
 
 
 def blank() -> dict:
-    return {'enabled': False, 'duty': '', 'memories': [], 'skills': []}
+    return {'enabled': False, 'duty': '', 'memory': '', 'skills': []}
 
 
 def load(folder: Path) -> dict:
@@ -33,18 +33,20 @@ def load(folder: Path) -> dict:
         data['enabled'] = raw['enabled']
     if isinstance(raw.get('duty'), str):
         data['duty'] = raw['duty']
-    data['memories'] = [{'id': m['id'], 'text': m['text']} for m in raw.get('memories', [])
-                        if isinstance(m, dict) and isinstance(m.get('id'), str) and isinstance(m.get('text'), str)]
+    if isinstance(raw.get('memory'), str):
+        data['memory'] = raw['memory']
+    elif isinstance(raw.get('memories'), list):
+        data['memory'] = '\n'.join(m['text'] for m in raw['memories']
+                                  if isinstance(m, dict) and isinstance(m.get('text'), str))
     data['skills'] = [s for s in raw.get('skills', []) if isinstance(s, str) and NAME.fullmatch(s)]
     return data
 
 
-def _text(value, label):
+def _text(value, label, limit):
     if not isinstance(value, str):
         raise ValueError(f'{label} must be text.')
-    value = value.strip()
-    if len(value) > TEXT_MAX:
-        raise ValueError(f'{label} is longer than {TEXT_MAX} characters.')
+    if len(value) > limit:
+        raise ValueError(f'{label} is longer than {limit} characters.')
     return value
 
 
@@ -54,13 +56,6 @@ def _edit(folder: Path, change) -> dict:
         change(data)
         session._atomic_write_json(folder / FILE, data)
         return data
-
-
-def _find(data: dict, key) -> dict:
-    item = next((m for m in data['memories'] if m['id'] == key), None)
-    if item is None:
-        raise ValueError('That memory is no longer there. Refresh.')
-    return item
 
 
 def operate(c, data: dict, hub=None) -> dict:
@@ -75,26 +70,11 @@ def operate(c, data: dict, hub=None) -> dict:
                 raise ValueError('Choose whether Bot mode is on.')
             enabled = data['enabled']
             _edit(c.dir, lambda d: d.update(enabled=enabled))
-        elif action == 'duty':
-            text = _text(data.get('text', ''), 'Duties')
-            _edit(c.dir, lambda d: d.update(duty=text))
-        elif action == 'memory-add':
-            text = _text(data.get('text'), 'Memory')
-            if not text:
-                raise ValueError('Write what to remember.')
-            def add(d):
-                if len(d['memories']) >= MEMORY_MAX:
-                    raise ValueError(f'At most {MEMORY_MAX} memories per conversation.')
-                d['memories'].append({'id': uuid.uuid4().hex, 'text': text})
-            _edit(c.dir, add)
-        elif action == 'memory-edit':
-            key, text = data.get('id'), _text(data.get('text'), 'Memory')
-            if not text:
-                raise ValueError('Write what to remember.')
-            _edit(c.dir, lambda d: _find(d, key).update(text=text))
-        elif action == 'memory-delete':
-            key = data.get('id')
-            _edit(c.dir, lambda d: d['memories'].remove(_find(d, key)))
+        elif action in ('duty', 'memory'):
+            label, limit = ('Duties', TEXT_MAX) if action == 'duty' else ('Memory', MEMORY_MAX)
+            text = _text(data.get('text'), label, limit)
+            _edit(c.dir, lambda d: d.update({action: text}))
+            return {'saved': True}  # Autosave doesn't need to rediscover skills or read the schedule.
         elif action == 'skill-pin':
             name = str(data.get('name') or '').lower()
             if not NAME.fullmatch(name):
@@ -145,7 +125,7 @@ def payload(c, hub=None) -> dict:
     offered = _skills(c)
     known = {s['name'] for s in offered}
     return {'session': info.get('id') or c.dir.name, 'title': info.get('title') or '',
-            'enabled': data['enabled'], 'duty': data['duty'], 'memories': data['memories'],
+            'enabled': data['enabled'], 'duty': data['duty'], 'memory': data['memory'],
             # A pinned skill no longer offered (deleted, or the project is not trusted) is kept but not shown as pinned.
             'skills': [s for s in data['skills'] if s in known],
             'offered': offered,
