@@ -6,6 +6,8 @@
   const status = (s) => ({
     queued: tr("Waiting for an idle conversation", "等待对话空闲"), start: tr("Starting", "启动中"),
     running: tr("Running", "运行中"), success: tr("Completed", "已完成"), failed: tr("Failed", "失败"),
+    authorize: tr("Edit and approve sandbox access", "请编辑计划并确认隔离执行权限"),
+    hooks: tr("Interactive hooks configured", "已配置交互式 Shell 钩子，不能在后台运行"),
     timeout: tr("Timed out", "超时"), unknown: tr("Outcome unknown", "结果不明"),
     interrupted: tr("Interrupted", "已中断"), budget: tr("Daily budget reached", "达到每日预算"),
     denied: tr("Access denied", "权限受限"), skip: tr("Skipped", "已跳过"), busy: tr("Busy · skipped", "对话忙碌，已跳过"),
@@ -156,6 +158,7 @@
         el("div", "wake-date", date(plan.due)));
       if (plan.reason) card.append(el("div", "raw", tr("AI decision: ", "AI 判断：") + plan.reason));
       card.append(hint(tr("Wake message", "唤醒消息")), el("div", "raw", s.prompt));
+      if (!s.sandbox) card.append(el("div", "wake-error", status("authorize")));
       body.append(card);
       if (s.kind === "event") {
         const code = el("details", "wake-code");
@@ -182,7 +185,7 @@
         s.access === "write" ? tr("File edits", "可修改文件") : tr("Read only", "只读"),
         `${tr("Calls today", "今日调用")} ${plan.used}/${plan.budget}`].join(" · ")));
       const actions = row();
-      if (!running) actions.append(button(tr("Wake now", "立即唤醒"), () => load("run"), "ink"));
+      if (!running && s.sandbox) actions.append(button(tr("Wake now", "立即唤醒"), () => load("run"), "ink"));
       if (plan.due || (running && plan.state !== "paused")) {
         actions.append(button(tr("Pause", "暂停"), () => load("pause")));
       }
@@ -276,8 +279,9 @@
       form.append(details);
       const write = field("write", tr("Allow project file edits", "允许修改工作目录中的文件"),
         "checkbox", !plan || s.access === "write");
-      form.append(hint(tr("Unattended. Limited file commands only. No shell, push, merge or publish. 30 calls/day UTC.",
-        "无人值守执行。仅受限文件命令，不允许 Shell、推送、合并或发布。每日 30 次模型调用（UTC）。")));
+      form.append(hint(tr("Enables unattended Bash in an offline macOS sandbox. Git compares with the wake snapshot. "
+        + "Only approved text edits return to the project. No push, merge or release.",
+        "启用后可无人值守运行隔离 Bash。离线副本中的 Git 对比本轮初始快照。仅按授权写回文本，不能推送、合并或发布。")));
       const save = el("button", "btn ink", tr("Save and enable", "保存并启用"));
       save.type = "submit";
       form.append(row(button(tr("Cancel", "取消"), () => load()), save));
@@ -313,7 +317,7 @@
         await load("save", { kind: kind.value, prompt: prompt.value, auto: auto.checked, skip: skip.checked,
           interval: kind.value === "event" ? seconds.valueAsNumber : 60 * interval.valueAsNumber,
           at: +instant / 1000, source: code.disabled ? undefined : code.value, access: write.checked ? "write" : "read",
-          agreement: auto.checked ? protocol.value : "", confirm: true });
+          agreement: auto.checked ? protocol.value : "", confirm: true, sandbox: true });
         save.disabled = false;
       };
       error.textContent = "";

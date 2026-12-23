@@ -8,6 +8,8 @@ import time
 import uuid
 from pathlib import Path
 
+from freehand import session
+
 from .decision import decision
 
 CONCURRENCY = 2
@@ -54,6 +56,14 @@ class Store:
         self.home = home.resolve()
         self.path = self.home / 'scheduler.sqlite'
         self.clock = clock
+        config = session.load_settings().get('scheduler', {})
+        self.budget, self.timeout = BUDGET, TIMEOUT
+        if isinstance(config, dict):
+            calls, timeout = config.get('daily_calls'), config.get('timeout_s')
+            if type(calls) is int and 0 < calls <= 2**31 - 1:
+                self.budget = calls
+            if type(timeout) is int and 0 < timeout <= 86400:
+                self.timeout = timeout
         self.waiting = False
 
     def now(self):
@@ -81,7 +91,7 @@ class Store:
             runs = db.execute('SELECT * FROM attempts WHERE sid=? ORDER BY id DESC LIMIT 15', (sid,))
             used = db.execute('SELECT calls FROM debits WHERE sid=? AND day=?', (sid, self.now() // 86400)).fetchone()
             return {**plan, 'spec': json.loads(plan['spec']), 'runs': [dict(r) for r in runs],
-                    'used': used[0] if used else 0, 'budget': BUDGET}
+                    'used': used[0] if used else 0, 'budget': self.budget}
 
     def summary(self, sid):
         if not self.path.exists():
@@ -192,7 +202,7 @@ class Store:
                 spec, rid = json.loads(row['spec']), row['id']
                 used = db.execute('SELECT calls FROM debits WHERE sid=? AND day=?',
                                   (row['sid'], now // 86400)).fetchone()
-                if used and used[0] >= BUDGET:
+                if used and used[0] >= self.budget:
                     self.end(db, rid, 'budget')
                 elif not 0 <= now - row['queued'] <= 600:
                     self.end(db, rid, 'busy')
@@ -233,7 +243,7 @@ class Store:
                 return False
             updated = db.execute('''INSERT INTO debits VALUES (?,?,1) ON CONFLICT(sid,day)
                                     DO UPDATE SET calls=calls+1 WHERE calls<?''',
-                                 (row['sid'], self.now() // 86400, BUDGET))
+                                 (row['sid'], self.now() // 86400, self.budget))
             if updated.rowcount:
                 db.execute('UPDATE attempts SET calls=calls+1 WHERE id=?', (rid,))
                 return True

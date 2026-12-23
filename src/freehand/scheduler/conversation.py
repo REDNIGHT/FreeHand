@@ -10,7 +10,6 @@ from freehand.extensions.scheduled_turn import RequestMeter, turn_policy
 
 from .binding import check_instructions, check_project, directory
 from .commands import command_path
-from .storage import require
 
 
 def final_reply(journal, offset):
@@ -75,7 +74,8 @@ def continue_session(store, rid, spec, expired, on_open):
     check_instructions(cwd)
     folder = directory(spec['session'])
     # Interactive hooks execute arbitrary commands outside the tool boundary. Don't silently bypass policy hooks.
-    require(not any(hooks.configured(event) for event in hooks.EVENTS), '无人值守执行不支持交互式 Shell 钩子')
+    if any(hooks.configured(event) for event in hooks.EVENTS):
+        return 'hooks', ''
     with command_path(store.home, spec) as environment:
         # Opening a controller can repair the transcript. Guard that separately; send() owns its normal turn lock.
         state = folder / '.state'

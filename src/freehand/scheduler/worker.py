@@ -6,7 +6,6 @@ import threading
 
 from . import conversation, probe
 from .binding import check_project, directory
-from .storage import TIMEOUT
 
 
 def run(store, rid, spec, kind):
@@ -24,13 +23,16 @@ def run(store, rid, spec, kind):
         finally:
             os._exit(1)
 
-    soft = threading.Timer(TIMEOUT, timeout)
-    hard = threading.Timer(TIMEOUT + 5, force_stop)
+    soft = threading.Timer(store.timeout, timeout)
+    hard = threading.Timer(store.timeout + 5, force_stop)
     soft.daemon = hard.daemon = True
     soft.start()
     hard.start()
     status, reply = 'failed', ''
     try:
+        if spec.get('sandbox') is not True:
+            status = 'authorize'
+            return
         if kind == 'event':
             root = check_project(spec)
             try:
@@ -41,7 +43,6 @@ def run(store, rid, spec, kind):
             finally:
                 store.checking(rid, None)
             if status != 'triggered':
-                store.finish(rid, status)
                 return
         if store.stopped(rid):
             status = 'stopped'
@@ -53,4 +54,4 @@ def run(store, rid, spec, kind):
     finally:
         soft.cancel()
         hard.cancel()
-    store.finish(rid, 'timeout' if expired.is_set() else status, reply)
+        store.finish(rid, 'timeout' if expired.is_set() else status, reply)

@@ -246,7 +246,8 @@ def test_bot_routine_task_shows_real_state_jumps_and_reflects_changes(client, ch
     web.start(p, client, sid)
     p.eval("window.freehandLanguage('zh')")
     status, saved = client.request("/api/scheduler/save", {
-        "session": sid, "revision": None, "kind": "delay", "interval": 600, "prompt": "继续检查", "confirm": True})
+        "session": sid, "revision": None, "kind": "delay", "interval": 600,
+        "sandbox": True, "prompt": "继续检查", "confirm": True})
     assert status == 200, saved
     bot_tab(p)
     p.wait_for(f"{SWITCH}?.getAttribute('aria-checked') === 'false'")

@@ -1207,9 +1207,11 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page):
         page.eval("freehandPanels.openPanel('scheduler')")
         wait('创建定时任务')
         click('创建定时任务')
+        wait('无人值守运行隔离 Bash')
         assert page.eval(f'{fields}.skip.checked && {fields}.auto.checked && {fields}.write.checked')
         page.eval(f"{fields}.prompt.value = '生成日报';{fields}.skip.click()")
         wait('等待空闲')
+        review_screenshots(page, 'scheduler-form')
         details = f"{fields}.agreement.closest('details')"
         assert page.eval(f'!{details}.open && {details}.firstElementChild.tagName === \'SUMMARY\'')
         page.eval(f"{details}.querySelector('summary').click()")
@@ -1254,6 +1256,7 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page):
         click('立即唤醒')
         wait('已安排下次唤醒')
         wait('等待审核')
+        review_screenshots(page, 'scheduler-wake')
         page.wait_for("$('log').textContent.includes('日报完成')")
         assert len(fake.requests) == 2 and page.eval('view.session') == sid
         assert 'after_minutes' in str(fake.requests[-1])

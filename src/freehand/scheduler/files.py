@@ -1,11 +1,9 @@
-"""Scheduled commands have no shell. Interpret a small file-only subset, with no subprocess fallback."""
+"""Only regular project files cross the sandbox boundary. Never follow links in either direction."""
 from __future__ import annotations
 
 import contextlib
 import hashlib
 import os
-import re
-import shlex
 import stat
 import uuid
 from pathlib import Path
@@ -13,7 +11,12 @@ from pathlib import Path
 from freehand import workbench
 
 LIMIT = 512 * 1024
-DENIED = 'Scheduled tasks only support pwd, ls, cat, head, tail, wc -l, grep and (write mode) echo or cat to a file.'
+
+
+def visible(name):
+    return not (name.startswith('.') or ':' in name or any(ord(c) < 32 for c in name)
+                or name.casefold() in ('auth.json', 'credentials', 'id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa')
+                or name.casefold().endswith(('.pem', '.key', '.p12', '.pfx', '.env', '.keychain-db')))
 
 
 class Files:
@@ -23,11 +26,9 @@ class Files:
         self.seen = {}
 
     @contextlib.contextmanager
-    def parent(self, raw, writing=False):
+    def parent(self, raw):
         path = (self.root / raw).relative_to(self.root)
-        if (not path.parts or any(p.startswith('.') or ':' in p for p in path.parts)
-                or path.name.lower() in ('auth.json', 'credentials', 'id_rsa', 'id_ed25519')
-                or path.suffix.lower() in ('.pem', '.key')):
+        if not path.parts or not all(map(visible, path.parts)):
             raise PermissionError
         # Keep the workbench boundary, then pin each directory: a link swapped in after validation cannot redirect I/O.
         workbench.inside(self.root, str(path), exists=False)
@@ -51,25 +52,85 @@ class Files:
         with os.fdopen(source, 'rb') as stream:
             if not os.path.samestat(info, os.fstat(source)):
                 raise PermissionError
-            return stream.read(LIMIT + 1), info.st_mode & 0o777
+            data = stream.read(LIMIT + 1)
+            if len(data) > LIMIT:
+                raise PermissionError
+            return data, info.st_mode & 0o777
 
-    def read(self, raw):
-        with self.parent(raw) as (fd, name, path):
-            data, _ = self.regular(fd, name)
-            self.seen[path] = hashlib.sha256(data).digest()
-            return data.decode()
+    def snapshot(self, destination=None):
+        # The shell cannot access the source or the manifest. Never copy repository metadata or personal skills.
+        total = 0
+        result = {}
+        for folder, dirs, names, fd in os.fwalk(self.root, follow_symlinks=False):
+            base = Path(folder).relative_to(self.root)
+            skills = base.parts[:1] in (('.agents',), ('.freehand',))
+            if not base.parts:
+                dirs[:] = [d for d in dirs if visible(d) or d in ('.agents', '.freehand')]
+            elif skills and len(base.parts) == 1:
+                dirs[:] = [d for d in dirs if d == 'skills']
+                continue
+            else:
+                dirs[:] = [d for d in dirs if visible(d)]
+            if destination:
+                (destination / base).mkdir(parents=True, exist_ok=True)
+            for name in names:
+                if not visible(name):
+                    continue
+                try:
+                    data, mode = self.regular(fd, name)
+                except PermissionError:
+                    if destination:
+                        continue
+                    raise
+                total += len(data)
+                if total > 128 * 1024 * 1024 or len(result) >= 20000:
+                    raise PermissionError('Project exceeds snapshot limit')
+                path = base / name
+                result[path] = hashlib.sha256(data).digest()
+                if destination:
+                    (destination / path).write_bytes(data)
+                    (destination / path).chmod(0o700 if mode & 0o111 else 0o600)
+        return result
 
-    def write(self, raw, text, append):
+    def apply(self, copy, before):
+        after = copy.snapshot()
+        if before.keys() - after.keys():
+            raise PermissionError('Deleting project files is not authorized')
+        changes = {}
+        for path, digest in after.items():
+            if before.get(path) == digest:
+                continue
+            with copy.parent(path) as (fd, name, _):
+                data, _ = self.regular(fd, name)
+            if b'\x00' in data or hashlib.sha256(data).digest() != digest:
+                raise PermissionError
+            changes[path] = data.decode()
+            with self.parent(path) as (fd, name, _):
+                try:
+                    current, _ = self.regular(fd, name)
+                except FileNotFoundError:
+                    current = None
+                if current is not None:
+                    if b'\x00' in current:
+                        raise PermissionError('Not a text file')
+                    current.decode()
+                value = hashlib.sha256(current).digest() if current is not None else None
+                if value != before.get(path) or value != self.seen.get(path):
+                    raise PermissionError('File changed')
+        for path, text in changes.items():
+            self.write(path, text)
+
+    def write(self, raw, text):
         if not self.writable:
             raise PermissionError('Read-only task')
-        with self.parent(raw, writing=True) as (fd, name, path):
+        with self.parent(raw) as (fd, name, path):
             try:
                 prior, mode = self.regular(fd, name)
             except FileNotFoundError:
                 prior, mode = None, 0o600
-            if prior is not None and self.seen.get(path) != hashlib.sha256(prior).digest():
+            if self.seen.get(path) != (hashlib.sha256(prior).digest() if prior is not None else None):
                 raise PermissionError('Read the current file first')
-            data = (prior if append and prior else b'') + text.encode()
+            data = text.encode()
             if len(data) > LIMIT:
                 raise PermissionError
             temp = '.schedule-' + uuid.uuid4().hex
@@ -90,41 +151,3 @@ class Files:
                 with contextlib.suppress(FileNotFoundError):
                     os.unlink(temp, dir_fd=fd)
         return ''
-
-    def execute(self, command):
-        heredoc = re.fullmatch(r"cat\s*(>>?)\s*([^\s<>]+)\s*<<\s*'?([a-zA-Z_]+)'?\n(.*\n)\3\s*", command, re.S)
-        if heredoc:
-            return self.write(heredoc[2], heredoc[4], heredoc[1] == '>>')
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        lexer.commenters = ''
-        args = list(lexer)
-        if args == ['pwd']:
-            return str(self.root)
-        if args and args[0] == 'ls':
-            names = [p for p in args[1:] if not re.fullmatch('-[lah]+', p)]
-            if not names or names == ['.']:
-                entries = os.listdir(self.root)
-            elif len(names) == 1:
-                with self.parent(names[0]) as (fd, name, _):
-                    child = os.open(name, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
-                    try:
-                        entries = os.listdir(child)
-                    finally:
-                        os.close(child)
-            else:
-                raise PermissionError
-            return '\n'.join(sorted(n for n in entries if not n.startswith('.')))
-        if len(args) >= 3 and args[0] == 'echo' and args[-2] in ('>', '>>'):
-            return self.write(args[-1], ' '.join(args[1:-2]) + '\n', args[-2] == '>>')
-        if len(args) == 2 and args[0] == 'cat':
-            return self.read(args[1])
-        if len(args) in (2, 4) and args[0] in ('head', 'tail'):
-            count = int(args[2]) if len(args) == 4 and args[1] == '-n' else 10
-            lines = self.read(args[-1]).splitlines()
-            return '\n'.join(lines[:count] if args[0] == 'head' else lines[-count:])
-        if len(args) == 3 and args[:2] == ['wc', '-l']:
-            return str(self.read(args[-1]).count('\n'))
-        if len(args) == 3 and args[0] == 'grep':
-            return '\n'.join(line for line in self.read(args[2]).splitlines() if args[1] in line)
-        raise PermissionError(DENIED)

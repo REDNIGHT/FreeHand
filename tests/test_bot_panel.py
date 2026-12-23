@@ -118,7 +118,8 @@ def test_routine_task_summary_is_read_only_and_follows_scheduler_state(client):
     now = int(time.time())
     # A conversation started with the fake server has no trust issue: the project fixture is trusted.
     status, plan = client.request("/api/scheduler/save", {
-        "session": sid, "revision": None, "kind": "delay", "interval": 300, "prompt": "继续检查", "confirm": True})
+        "session": sid, "revision": None, "kind": "delay", "interval": 300,
+        "sandbox": True, "prompt": "继续检查", "confirm": True})
     assert status == 200, plan
     summary = get(client, sid)["schedule"]
     assert summary["due"] > now
@@ -140,7 +141,8 @@ def test_a_normal_conversation_still_uses_its_own_scheduled_tasks(client, monkey
     sid = create(client)
     assert get(client, sid)["enabled"] is False
     status, result = client.request("/api/scheduler/save", {
-        "session": sid, "revision": None, "kind": "delay", "interval": 300, "prompt": "普通对话也能用", "confirm": True})
+        "session": sid, "revision": None, "kind": "delay", "interval": 300,
+        "sandbox": True, "prompt": "普通对话也能用", "confirm": True})
     assert status == 200 and result["plan"]["sid"] == sid
     store = client.hub.scheduler.store
 

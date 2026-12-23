@@ -63,7 +63,8 @@ def check_project(spec):
 
 def validate(sid, data):
     require(data.get('confirm') is True, '请确认启用无人值守执行')
-    spec = binding(sid)
+    require(data.get('sandbox') is True, '请确认启用隔离 Bash')
+    spec = dict(binding(sid), sandbox=True)
     kind = data.get('kind')
     require(kind in ('once', 'delay', 'event'), '触发方式无效')
     prompt = data.get('prompt')

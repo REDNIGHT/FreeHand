@@ -2,6 +2,7 @@ import json
 import os
 import plistlib
 import shutil
+import socket
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -30,28 +31,27 @@ def project(tmp_path, isolated_home):
     return root
 
 
-def test_permissions(project, tmp_path):
+def test_snapshot_and_conflict(project, tmp_path):
     (tmp_path / 'outside').write_text('outside')
     (project / 'link').symlink_to(tmp_path)
     os.link(tmp_path / 'outside', project / 'alias')
     (project / 'file').write_text('before')
-    read, write = Files(project, False), Files(project, True)
-    for command in ['git push', 'hg merge', 'cat ../outside', 'cat link/outside', 'cat alias', 'cat .git/config',
-                    'echo x > link/outside', 'echo x > .git/hooks/post-checkout', 'bash -c whoami', 'rm file']:
-        with pytest.raises((ValueError, OSError)):
-            write.execute(command)
-    assert read.execute('cat file') == 'before'
-    with pytest.raises(PermissionError):
-        read.execute('echo data > file')
-    with pytest.raises(PermissionError):
-        write.execute('echo data > file')
-    write.execute('cat file')
+    for name in ('.env', 'auth.json', 'credentials', 'test.key', 'id_rsa'):
+        (project / name).touch()
+    (tmp_path / 'copy').mkdir()
+    source, copy = Files(project, True), Files(tmp_path / 'copy', False)
+    before = source.snapshot(copy.root)
+    assert list(before) == [Path('file')]
+    source.seen = before.copy()
+    (copy.root / 'file').write_text('AI')
     (project / 'file').write_text('user')
     with pytest.raises(PermissionError):
-        write.execute('echo data > file')
-    assert read.execute('cat file') == 'user'
-    write.execute("cat > note <<'END'\nhello\nEND")
-    assert read.execute('cat note') == 'hello\n'
+        source.apply(copy, before)
+    assert (project / 'file').read_text() == 'user'
+    (project / 'file').unlink()
+    (project / 'file').symlink_to(tmp_path / 'outside')
+    with pytest.raises((PermissionError, ValueError, OSError)):
+        source.apply(copy, before)
     assert (tmp_path / 'outside').read_text() == 'outside'
 
 
@@ -95,7 +95,8 @@ def pump(project):
 
 
 def save(pump, **values):
-    data = {'session': pump.sid, 'prompt': '继续检查', 'kind': 'delay', 'interval': 300, 'confirm': True}
+    data = {'session': pump.sid, 'prompt': '继续检查', 'kind': 'delay', 'interval': 300,
+            'confirm': True, 'sandbox': True}
     return pump.api('save', {**data, **values})['plan']
 
 
@@ -149,7 +150,8 @@ def test_summary_reads_committed_plan_without_claiming_writer(tmp_path):
 def test_only_existing_conversation_and_matching_revision(pump, project):
     assert not pump.store.get(pump.sid)
     for spec in [{'session': None}, {'session': '../other'}, {'session': 'missing'}, {'confirm': False},
-                 {'kind': 'cron'}, {'kind': 'once', 'at': pump.now}, {'interval': 2}, {'skip': 'false'}]:
+                 {'sandbox': False}, {'kind': 'cron'}, {'kind': 'once', 'at': pump.now},
+                 {'interval': 2}, {'skip': 'false'}]:
         with pytest.raises(ValueError):
             save(pump, **spec)
     job = save(pump, model='another', project='elsewhere')
@@ -279,6 +281,7 @@ def test_mock_wake_process_and_model_owned_next_wake(project, isolated_home):
         fake.close()
 
 
+@pytest.mark.skipif(sys.platform != 'darwin', reason='macOS sandbox')
 @pytest.mark.parametrize('access,expected', [('read', 'denied'), ('write', 'success')])
 def test_no_autonomy_without_authorization_and_file_access(project, access, expected):
     fake = FakeResponses([[call('bash', 1, command='echo ok > note', description='写文件')],
@@ -353,7 +356,7 @@ def test_inherit_existing_worktree(project, isolated_home, vcs, monkeypatch):
     else:
         run('commit', '-m', 'initial', '-u', 'test')
         d = hgshares.bind(project, {'vcs': 'hg', 'branch': 'new'})
-    spec = validate(d.name, {'kind': 'delay', 'confirm': True, 'interval': 100, 'prompt': 'check'})
+    spec = validate(d.name, {'kind': 'delay', 'confirm': True, 'sandbox': True, 'interval': 100, 'prompt': 'check'})
     root = check_project(spec)
     assert root == Path(session.info(d)['cwd']) and root.is_relative_to(isolated_home / 'worktrees')
     (root / 'original').write_text('changed')
@@ -374,7 +377,7 @@ def test_timeout_cancels_only_owned_turn(pump, monkeypatch):
         assert cancelled.wait(3)
         raise TimeoutError
 
-    monkeypatch.setattr(worker, 'TIMEOUT', 0.1)
+    monkeypatch.setattr(pump.store, 'timeout', 0.1)
     monkeypatch.setattr(conversation, 'continue_session', wait)
     worker.run(pump.store, rid, *pump.store.begin(rid))
     assert cancelled.is_set() and pump.store.get(pump.sid)['runs'][0]['status'] == 'timeout'
@@ -498,6 +501,7 @@ def test_delete_session_revokes_unstarted_claim(pump, project):
         change(pump, 'run')
 
 
+@pytest.mark.skipif(sys.platform != 'darwin', reason='macOS sandbox')
 def test_native_conversation_budget_and_isolation(pump, project, monkeypatch):
     from freehand.control import Controller
 
@@ -517,7 +521,9 @@ def test_native_conversation_budget_and_isolation(pump, project, monkeypatch):
         pump.d = session.create(project, interactive=True)
         pump.sid = pump.d.name
         config = (pump.d / 'config.json').read_bytes()
-        monkeypatch.setattr(storage, 'BUDGET', 1)
+        session.save_setting('scheduler', {'daily_calls': 1, 'timeout_s': 90})
+        pump.store = Store(pump.store.home, lambda: pump.now)
+        assert pump.store.timeout == 90
         save(pump, auto=True)
         rid = manual(pump)
         worker.run(pump.store, rid, *pump.store.begin(rid))
@@ -541,19 +547,92 @@ def test_native_conversation_budget_and_isolation(pump, project, monkeypatch):
         fake.close()
 
 
-def test_command_helper_never_evaluates_shell_text(project, isolated_home):
+def command(project, policy, command):
+    return subprocess.run(['bash', '-lc', command], cwd=project, env=policy['set'],
+                          start_new_session=True, capture_output=True, timeout=20)
+
+
+@pytest.mark.skipif(sys.platform != 'darwin', reason='macOS sandbox')
+def test_native_sandbox_readonly_and_skill(project, isolated_home, monkeypatch):
     from freehand.scheduler.commands import command_path
-    target = project / 'should not exist'
+    monkeypatch.setenv('PRIVATE_MARKER', 'private')
+    target = project / 'note'
+    target.write_text('before')
+    skill = project / '.agents' / 'skills' / 'review'
+    skill.mkdir(parents=True)
+    (skill / 'SKILL.md').write_text('check notes')
+    (project / 'test_read.py').write_text('import unittest\nclass T(unittest.TestCase):\n def test_run(self): pass')
     with command_path(isolated_home, {'access': 'read', 'project': str(project)}) as policy:
-        for command in ('/usr/bin/touch "should not exist"', 'echo ok > "should not exist"',
-                        'cat $(/usr/bin/touch "should not exist")', 'cat ../outside'):
-            child = subprocess.run(['bash', '-lc', command], cwd=project, env=policy['set'], capture_output=True)
-            assert child.returncode != 0 and b'Denied' in child.stdout
-        assert not target.exists()
+        test = command(project, policy, 'set -e; cat .agents/skills/review/SKILL.md | tr a-z A-Z; '
+                       'python3 -m unittest discover; test -z "$PRIVATE_MARKER$FREEHAND_SESSION"')
+        assert test.returncode == 0 and b'CHECK NOTES' in test.stdout and b'Ran 1 test' in test.stdout
+        background = command(project, policy, 'sleep 10 & echo $!')
+        assert background.returncode == 0
+        for _ in range(50):
+            try:
+                os.kill(int(background.stdout), 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.02)
+        else:
+            pytest.fail('Job still running after Bash exited')
+        with socket.socket() as listener:
+            listener.bind(('127.0.0.1', 0))
+            listener.listen()
+            connect = f'python3 -c "import socket; socket.create_connection({listener.getsockname()!r}, 1)"'
+            denied = command(project, policy, connect)
+            assert denied.returncode == 77 and b'Operation not permitted' in denied.stdout
+        for cmd in ['echo wrong > note', f'cat "{target}"', 'echo changed > "$GIT_DIR/HEAD"']:
+            child = command(project, policy, cmd)
+            assert child.returncode == 77, child.stdout
+        assert target.read_text() == 'before'
         shim = Path(os.environ['PATH']) / 'bash'
         shim.unlink()
         assert not shutil.which('bash') and not shutil.which('sh')
     assert not shim.parent.exists()
+
+
+@pytest.mark.skipif(sys.platform != 'darwin', reason='macOS sandbox')
+def test_native_text_edits_git_queries_and_concurrent_changes(project, isolated_home):
+    from freehand.scheduler.commands import command_path
+    target = project / 'note'
+    target.write_text('before')
+    (project / 'binary').write_bytes(b'\0')
+    with command_path(isolated_home, {'access': 'write', 'project': str(project)}) as policy:
+        assert command(project, policy, 'echo no > binary').returncode == 77
+        assert (project / 'binary').read_bytes() == b'\0'
+        assert command(project, policy, 'echo changed | tr a-z A-Z > note').returncode == 0
+        assert target.read_text() == 'CHANGED\n'
+        query = command(project, policy, 'git diff; git status --short')
+        assert b'+CHANGED' in query.stdout and b'M note' in query.stdout
+        assert not (project / '.git').exists()
+        assert command(project, policy, 'echo no > note; false').returncode == 1
+        assert command(project, policy, 'rm note').returncode == 77
+        assert target.read_text() == 'CHANGED\n'
+        target.write_text('edited elsewhere')
+        assert command(project, policy, 'echo new > note').returncode == 77
+        assert target.read_text() == 'edited elsewhere'
+
+
+def test_no_unsandboxed_fallback(project, monkeypatch):
+    from freehand.scheduler import commands
+    monkeypatch.chdir(project)
+    monkeypatch.setenv('WAKE_LEDGER', str(project.parent / 'ledger'))
+    monkeypatch.setenv('WAKE_ROOT', str(project))
+    monkeypatch.setenv('WAKE_ACCESS', 'write')
+    monkeypatch.setenv('WAKE_COMMAND', 'touch escaped')
+    monkeypatch.setattr(sys, 'platform', 'linux')
+    assert commands.execute() == 77 and not (project / 'escaped').exists()
+
+
+def test_unapproved_plan_pauses_before_sending(pump):
+    save(pump)
+    rid = manual(pump)
+    spec, kind = pump.store.begin(rid)
+    del spec['sandbox']
+    worker.run(pump.store, rid, spec, kind)
+    plan = pump.store.get(pump.sid)
+    assert not plan['used'] and plan['runs'][0]['status'] == 'authorize' and plan['state'] == 'paused'
 
 
 def test_reject_configured_shell_hooks_before_open(pump, monkeypatch):
@@ -566,6 +645,7 @@ def test_reject_configured_shell_hooks_before_open(pump, monkeypatch):
     worker.run(pump.store, rid, *pump.store.begin(rid))
     plan = pump.store.get(pump.sid)
     assert not ran and not plan['used'] and plan['state'] == 'paused'
+    assert plan['runs'][0]['status'] == 'hooks'
     assert not (pump.d / 'messages.json').exists()
 
 
@@ -602,6 +682,7 @@ def test_native_send_racing_another_window_requeues(pump, monkeypatch):
     assert not (pump.d / 'messages.json').exists()
 
 
+@pytest.mark.skipif(sys.platform != 'darwin', reason='macOS sandbox')
 def test_empty_reply_does_not_replay_after_a_write(project):
     fake = FakeResponses([[call('bash', 1, command='echo data > note', description='写入')], [], [say('unexpected')]])
     try:
@@ -711,6 +792,7 @@ def test_read_queries_do_not_contend_for_write_lock(pump):
         assert store.stopped(99) and not store.notices()
 
 
+@pytest.mark.skipif(sys.platform != 'darwin', reason='macOS sandbox')
 def test_corrected_command_failure_accepts_next_decision(project):
     fake = FakeResponses([[call('bash', 1, command='cat missing', description='检查')],
                           [call('bash', 2, command='cat input', description='更正')], [say(result(after_minutes=1))]])
