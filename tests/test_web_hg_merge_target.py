@@ -17,7 +17,8 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     page = chrome_page
     c, sent = task
     (c.dir / 'messages.json').write_text('[{"time": 1}]')
-    other = share(client, branch='release')
+    share(client, branch='private-release')
+    targets.hg(repo, 'bookmark', '-i', 'release')
     targets.edit(c.cwd, 'changes')
     start(page, client, c.dir.name)
     page.eval("freehandLanguage('zh')")
@@ -28,7 +29,9 @@ def test_hg_target_menu(client, repo, task, chrome_page):
                      "document.querySelector('.merge-target .mainline-icon'))")
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.targets-menu .merge-now:enabled')", 35)
-    assert page.eval("document.querySelectorAll('.hg-target').length") == 3
+    assert page.eval("[...document.querySelectorAll('.hg-target')].map(b => b.textContent)") == [
+        'default', 'release', 'stable']
+    assert page.eval("document.querySelectorAll('.targets-menu .branch-list button > .i').length") == 1
     assert page.eval("document.querySelector('.targets-menu input').placeholder") == '搜索分支或书签'
     assert not page.eval("!!document.querySelector('.merge-footer input[type=checkbox]')")
     assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(b => b.textContent)") == [
@@ -50,7 +53,9 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     click(page, '.merge-now')
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')", 40)
     assert page.eval("document.querySelector('.chip.branch .ref-bookmark').textContent") == 'topic'
-    assert (other.cwd / 'code').read_text() == 'changes' and hgflow.current(other.cwd)['bookmark'] == 'release'
+    assert page.eval("document.querySelector('.merge-success').textContent") == '合并成功：topic → release'
+    assert hgflow.current(repo)['bookmark'] == 'stable'
+    assert targets.hg(repo, 'log', '-r', 'release', '-T', '{node}') == hgflow.current(c.cwd)['node']
     assert (repo / 'code').read_text() == 'initial\n' and not sent
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-now:disabled')", 35)
@@ -83,6 +88,7 @@ def test_hg_main_to_current(client, repo, task, chrome_page):
     assert not page.eval("!!document.querySelector('.tree-row.current .mergePending')")
     assert (c.cwd / 'code').read_text() == 'from main' and hgflow.current(repo) == main
     assert hgflow.current(c.cwd)['bookmark'] == 'topic' and not sent
+    assert page.eval("document.querySelector('.merge-success').textContent") == '合并成功：stable → topic'
 
 
 def test_hg_named_round_trip_clears_both_arrows(client, repo, chrome_page, monkeypatch):
@@ -151,17 +157,20 @@ def test_native_share_mainline_menu(client, native_source, chrome_page):
     review_screenshots(page, 'native-source')
 
 
-def test_current_share_as_mainline_in_branches(client, repo, task, chrome_page):
+def test_latest_branch_head_as_mainline_in_branches(client, repo, task, chrome_page):
     page, (c, sent) = chrome_page, task
     targets.edit(c.cwd, 'divergent')
     page.set_viewport(1460, 900)
     start(page, client, c.dir.name)
     page.eval("freehandLanguage('zh'); freehandWorkbench.open('git', {tab:'Branches'})")
     page.wait_for("document.querySelector('.branch-mainline')?.textContent === '主线分支 · default · stable'", 40)
-    click(page, '.merge-target')
-    page.wait_for("!!document.querySelector('.merge-now:enabled')", 40)
-    click(page, f'.targets-menu button[title="{c.cwd}"]')
-    page.wait_for("document.querySelector('.branch-mainline')?.textContent === '主线分支 · default · topic'", 40)
+    click(page, '.branch-mainline')
+    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .hg-target')", 40)
+    assert not page.eval("!!document.querySelector('.merge-actions')")
+    review_screenshots(page, 'branch-mainline-hg')
+    click(page, '.targets-menu button[title=default]')
+    page.wait_for("document.querySelector('.branch-mainline')?.textContent === '主线分支 · default'", 40)
+    assert page.eval("document.querySelector('.merge-target .ref-bookmark') === null")
     assert page.eval("document.querySelectorAll('.merge-target [data-included=true]').length") == 2
     click(page, '.merge-target')
     page.wait_for("document.querySelectorAll('.merge-actions button:disabled').length === 2", 40)

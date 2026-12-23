@@ -68,6 +68,8 @@
 .mainline-icon [data-included=false] { color: var(--ink); }
 .targets-menu .branch-list button > .i { margin-left: auto; color: var(--accent); }
 .targets-menu .merge-footer { border-top: 1px solid var(--hair); }
+.merge-success { justify-content: center; color: var(--muted); overflow-wrap: anywhere; }
+.merge-success code { font-family: var(--mono); }
 .merge-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .pop .merge-actions button { justify-content: center; padding-inline: 4px; gap: 4px; white-space: nowrap; }
 .merge-actions button span { overflow: hidden; text-overflow: ellipsis; }
@@ -80,5 +82,5 @@
   #checkout-bar:has(.merge-target:not([hidden])) .chip > :not(.checkout-icon) { display: none; }
 }
 .targets-menu .hg-target { min-width: 0; display: flex; align-items: center; gap: 8px; }
-.targets-menu .hg-target > .raw:last-child { color: var(--muted); font-size: 12px; white-space: nowrap;
+.targets-menu .hg-target > .raw:not(.picker-ref) { color: var(--muted); font-size: 12px; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; }

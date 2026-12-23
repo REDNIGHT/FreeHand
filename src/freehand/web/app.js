@@ -2134,6 +2134,10 @@ function showEvent(ev) {
       endGroup();
       if (ev.summary.trim()) add(sayNode(ev.summary, "say finish"));
       break;
+    case "merge_success":
+      if (!view.replaying) log.querySelector(".welcome")?.remove();
+      add(mergeSuccessNote(ev.merge));
+      break;
     case "changes":
       closeBlocks();
       endGroup();

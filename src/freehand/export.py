@@ -173,6 +173,8 @@ def _timeline(d: Path, pictures: bool = False, *, source: Iterable[dict[str, Any
             yield {"kind": "interrupt", "ts": ev.get("ts")}
         elif kind == "reasoning":
             yield {"kind": "reasoning", "text": str(ev.get("text", "")), "ts": ev.get("ts")}
+        elif kind == "merge_success":
+            yield {"kind": kind, "merge": ev["merge"], "ts": ev["ts"]}
         elif kind == "changes":                      # the files a turn changed, as the web interface recorded them
             yield {"kind": "changes", "files": ev.get("files") or [], "commit": ev.get("commit"), "to": ev.get("to")}
         elif kind == "rewind":

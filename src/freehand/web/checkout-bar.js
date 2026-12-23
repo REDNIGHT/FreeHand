@@ -293,7 +293,14 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     const snapshots = window.freehandWorktrees;
     const heading = document.createDocumentFragment(), current = treePath(s.root), reload = snapshots.control(s);
     let badge = snapshots.count(s, s.root);
-    heading.append(current, badge, reload);
+    heading.append(current, badge);
+    if (s.vcs === "hg") {
+      const collect = button("icon hg-discover", tr("Collect worktrees", "自动收集工作树"), icon("inbox"));
+      collect.disabled = reload.disabled;
+      collect.onclick = guard(() => snapshots.refresh(s, true));
+      heading.append(collect);
+    }
+    heading.append(reload);
     const entries = data => {
       const rows = window.freehandCheckoutActivity.sorted(data.worktrees, data);
       return rows.flatMap(({ tree: w }) => {

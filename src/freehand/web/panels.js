@@ -205,11 +205,8 @@
     if (showing()) {
       if (result.repo && !result.error) {
         panel.update(result);
-        if (localView) {
-          const content = $('drawer-body').querySelector('.git-content');
-          const line = content.querySelector('.branch-mainline') || el('div', 'branch-mainline raw');
-          mergeTarget.labelPanel(line);
-          if (!line.isConnected) content.prepend(line);
+        if (localView && !mergeTarget.panelButton.isConnected) {
+          $('drawer-body').querySelector('.git-content').prepend(mergeTarget.panelButton);
         }
       } else panel.failed(result.error || tr("Not a repository.", "不是版本库。"));
     }

@@ -128,9 +128,10 @@ def test_packaged_handoff_uses_the_bundled_cli(frozen_cli, tmp_path):
     body = usercommands.expand(tmp_path, "/worktree")
     prefix = session.own_command() + " worktree"
     assert prefix + " start" in body and prefix + " status" in body
+    assert session.own_command() + " models --json" in body
     done = subprocess.run([*shlex.split(prefix), "start", "--help"], cwd=tmp_path,
                           capture_output=True, text=True, timeout=30)
-    assert done.returncode == 0 and "--base" in done.stdout, done.stderr
+    assert done.returncode == 0 and all(k in done.stdout for k in ("--base", "--model", "--effort")), done.stderr
 
 
 def test_update_uses_the_installer(tmp_path):

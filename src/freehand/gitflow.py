@@ -290,19 +290,32 @@ def branch_name(raw: Any) -> str:
     return name
 
 
+def check_new_branch(root: Path, name: str) -> None:
+    try:
+        git(root, "check-ref-format", "--branch", name)
+    except WorkbenchError:
+        raise WorkbenchError("Invalid branch name.") from None
+    require(name not in _try(root, "for-each-ref", "--format=%(refname:strip=2)", "refs/heads").splitlines(),
+            f"A branch named {name} already exists. Choose another name.", 409)
+
+
 def new_worktree(project: Path, branch: str, base: str = "", *, prefer_name: bool = False,
                  directory: str | None = None) -> Path:
     """A worktree of *project*'s repository on *branch* (from *base*, else from what is checked out), in
     ~/.freehand/worktrees/<repository>/: its own files and index, the same history."""
     root = git_root(project)
     branch = branch_name(branch)
-    git(root, "check-ref-format", "--branch", branch)
-    require(branch not in _try(root, "for-each-ref", "--format=%(refname:strip=2)", "refs/heads").splitlines(),
-            f"A branch named {branch} already exists. Choose another name.", 409)
+    check_new_branch(root, branch)
     if base:
         require(not base.startswith("-"), "Invalid base branch.")
         git(root, "rev-parse", "--verify", "--quiet", base + "^{commit}")
     prefer_name = prefer_name or bool(directory)
+    return add_worktree(root, branch, base, prefer_name=prefer_name, directory=directory)
+
+
+def add_worktree(root: Path, branch: str, base: str, *, prefer_name: bool,
+                 directory: str | None = None) -> Path:
+    """Publish a checkout for an already validated branch and revision. Git -b still refuses a raced creation."""
     home = auth.home().resolve() if prefer_name else auth.home()
     parent = home / "worktrees" / (re.sub(r"[^A-Za-z0-9_.-]", "-", root.name) or "repository")
     if prefer_name:

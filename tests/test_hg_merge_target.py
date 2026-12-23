@@ -1,7 +1,8 @@
-"""Mercurial composer merges use actual working parents, including private same-name bookmarks."""
+"""Mercurial composer merges follow live references and preserve private Share bindings."""
 import pytest
 
 from freehand import hg_merge_target, hgflow, hgshares, session
+from freehand.extensions.history import history
 from freehand.vcs import hg
 from test_hgshares import share
 from test_mercurial import client as hg_client, repo as hg_repo
@@ -46,7 +47,10 @@ def task(client, repo, monkeypatch):
 
 def test_same_branch_private_bookmarks_and_stale_request(client, repo, task):
     c, sent = task
-    assert info(client, c)['merged']
+    initial = info(client, c)
+    assert initial['merged']
+    assert submit(client, c, initial) == (200, {'merged': True})
+    assert not history(c.dir)
     edit(c.cwd, 'topic changes')
     source = hgflow.current(c.cwd)
     before = info(client, c)
@@ -117,9 +121,9 @@ def test_same_names_bound_to_share_and_invalidated_on_switch(client, repo, task,
         patch.setattr(hg_merge_target, '_check', record)
         before = info(client, c)
     assert checked == [repo]
-    assert len(before['targets']) == 3
-    choice = next(t for t in before['targets'] if t['path'] == str(other.cwd))
-    assert choice == {'path': str(other.cwd)}
+    assert [row['bookmark'] for row in before['targets']] == ['', 'stable']
+    assert all(row['path'] == str(repo) for row in before['targets'])
+    choice = {'path': str(other.cwd)}
     assert submit(client, c, before, choice)[0] == 200
     assert submit(client, c, before)[0] == 409
     main = hgflow.current(repo)
@@ -273,6 +277,7 @@ def test_native_source_does_not_bypass_destination_or_registered_identity(client
 
 @pytest.mark.parametrize('first', [0, 1])
 def test_either_private_task_can_fast_forward_main_first(client, repo, monkeypatch, first):
+    hg(repo, 'bookmark', 'trunk')
     tasks = [share(client, branch=name) for name in ('one', 'two')]
     edit(tasks[0].cwd, 'first task')
     edit(tasks[1].cwd, 'second task')
@@ -281,25 +286,43 @@ def test_either_private_task_can_fast_forward_main_first(client, repo, monkeypat
     monkeypatch.setattr(c, 'send', lambda *args, **kw: pytest.fail('unexpected handoff'))
     assert submit(client, c, info(client, c)) == (200, {'merged': True})
     main = hgflow.current(repo)
-    assert main['node'] == before[first]['node'] and not main['bookmark']
+    assert main['node'] == before[first]['node'] and main['bookmark'] == 'trunk'
     assert [hgflow.current(c.cwd) for c in tasks] == before
     assert set(hg(repo, 'heads', 'default', '-T', '{node} ').split()) == {t['node'] for t in before}
 
 
-def test_cross_branch_merge_includes_one_of_two_named_heads(client, repo, monkeypatch):
-    c = share(client, mode='folder')
-    other = share(client, branch='parallel')
-    edit(c.cwd, 'new default')
-    hg(c.cwd, 'branch', 'feature')
+def test_branch_follows_highest_open_rev_for_both_directions(client, repo, monkeypatch):
+    hg(repo, 'branch', 'main')
+    edit(repo, 'main base')
+    c = share(client, mode='branch', branch='feature')
     edit(c.cwd, 'feature changes')
-    edit(other.cwd, 'parallel changes')
-    parallel = hgflow.current(other.cwd)
     monkeypatch.setattr(c, 'send', lambda *args, **kw: pytest.fail('unexpected handoff'))
-    assert submit(client, c, info(client, c)) == (200, {'merged': True})
-    main = hgflow.current(repo)
-    assert main['branch'] == 'default' and (repo / 'code').read_text() == 'feature changes'
-    assert hgflow.current(other.cwd) == parallel
-    assert set(hg(repo, 'heads', 'default', '-T', '{node} ').split()) == {main['node'], parallel['node']}
+    other = share(client, mode='folder')
+    edit(repo, 'old head')
+    before = info(client, c)
+    choice = next(r for r in before['targets'] if r['branch'] == 'main')
+    code, stale = submit(client, c, before, choice)
+    assert code == 200 and stale['targetId'] == hgflow.current(repo)['node']
+    (other.cwd / 'parallel').write_text('new head')
+    hg(other.cwd, 'add', 'parallel')
+    hg(other.cwd, 'commit', '-d', '1 0', '-m', 'new head with older date')
+    main, latest, source = [hgflow.current(tree) for tree in (repo, other.cwd, c.cwd)]
+    assert latest['rev'] > main['rev'] and latest['committed'] < main['committed']
+    assert submit(client, c, stale)[0] == 409
+    assert submit(client, c, stale, incoming=True)[0] == 409
+    state = info(client, c)
+    assert state['targetId'] == latest['node'] and state['targets'].count(choice) == 1
+    assert hg_merge_target.choices(c, c.cwd, c.cwd, menu=False)['targetId'] == latest['node']
+    assert submit(client, c, state) == (200, {'merged': True})
+    merged = info(client, c)
+    parents = hg(repo, 'parents', '-r', merged['targetId'], '-T', '{node} ').split()
+    assert parents == [latest['node'], source['node']]
+    assert set(hg(repo, 'heads', 'main', '-T', '{node} ').split()) == {main['node'], merged['targetId']}
+    assert submit(client, c, merged, incoming=True) == (200, {'merged': True})
+    assert (c.cwd / 'parallel').read_text() == 'new head' and (c.cwd / 'code').read_text() == 'feature changes'
+    assert hgflow.current(repo) == main and hgflow.current(other.cwd) == latest
+    after = info(client, c)
+    assert after['merged'] and not after['incoming']
 
 
 def test_unbookmarked_target_ahead_of_main_can_merge(client, repo, monkeypatch):
@@ -357,20 +380,22 @@ def test_incoming_uses_selected_share_even_after_main_advances(client, repo, mon
 def test_main_checkout_behind_named_head_does_not_fork(client, repo, monkeypatch):
     other = share(client, mode='folder')
     c = share(client, mode='branch', branch='AI')
-    edit(c.cwd, 'AI changes')
+    (c.cwd / 'new').write_text('AI changes')
+    hg(c.cwd, 'commit', '-A', '-m', 'feature')
     edit(other.cwd, 'newer default')
-    monkeypatch.setattr(c, 'send', lambda *args, **kw: pytest.fail('must not hand off stale targets'))
+    monkeypatch.setattr(c, 'send', lambda *args, **kw: pytest.fail('unexpected handoff'))
     before = hgflow.current(repo)
-    status, error = submit(client, c, info(client, c))
-    assert status == 409 and '主仓' in str(error), error
+    state = info(client, c)
+    assert state['targetId'] == hgflow.current(other.cwd)['node']
+    assert submit(client, c, state) == (200, {'merged': True})
     assert hgflow.current(repo) == before
-    assert hg(repo, 'heads', 'default', '-T', '{node}') == hgflow.current(other.cwd)['node']
+    assert hg(repo, 'heads', 'default', '-T', '{node}') == info(client, c)['targetId']
 
 
 def test_choose_current_share_but_never_merge_it_into_itself(client, repo, task):
     c, sent = task
     before = info(client, c)
-    choice = next(row for row in before['targets'] if row['path'] == str(c.cwd))
+    choice = {'path': str(c.cwd), 'branch': 'default', 'bookmark': 'topic'}
     code, selected = submit(client, c, before, choice)
     assert code == 200 and selected['destination'] == choice and selected['target'] == 'default'
     saved_state = info(client, c)
@@ -379,3 +404,24 @@ def test_choose_current_share_but_never_merge_it_into_itself(client, repo, task)
     for incoming in (True, False):
         assert submit(client, c, selected, incoming=incoming)[0] == 409
     assert not sent and hgflow.current(c.cwd)['node'] == before['sourceId']
+
+
+def test_unchecked_branch_survives_main_switch_and_clear(client, repo, task):
+    c, sent = task
+    hg(repo, 'bookmark', '--inactive')
+    hg(repo, 'branch', 'release')
+    edit(repo, 'release changes')
+    release = hgflow.current(repo)
+    before = info(client, c)
+    choice = next(r for r in before['targets'] if r['branch'] == 'release')
+    assert submit(client, c, before, choice)[0] == 200
+    hg(repo, 'update', 'stable')
+    active = hgflow.current(repo)
+    state = info(client, c)
+    assert state['target'] == 'release' and state['targetId'] == release['node']
+    assert submit(client, c, state, incoming=True) == (200, {'merged': True})
+    assert hgflow.current(repo) == active and hgflow.current(c.cwd)['bookmark'] == 'topic'
+    assert (c.cwd / 'code').read_text() == 'release changes'
+    assert post(client, 'merge-target', c.dir.name, action='select', expected_cwd=str(c.cwd), target='',
+                branch=state['branch'], bookmark=state['bookmark'])[0] == 200
+    assert not info(client, c)['target'] and not sent

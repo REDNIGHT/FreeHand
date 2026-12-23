@@ -7,11 +7,41 @@ function mainlineIcon(merged, incoming) {
   return mark;
 }
 
+function mergeLabels(s) {
+  let current = s.branch, main = s.target;
+  if (s.destination && current === main) {
+    current = s.bookmark || current;
+    main = s.destination.bookmark || main;
+    if (current === main) {
+      const zh = document.documentElement.lang === 'zh-CN';
+      current += zh ? '（当前）' : ' (current)';
+      main += zh ? '（主线）' : ' (mainline)';
+    }
+  }
+  return [current, main];
+}
+
+function mergeSuccessNote(merge) {
+  const [current, main] = mergeLabels(merge);
+  const [from, to] = merge.incoming ? [main, current] : [current, main];
+  const title = document.documentElement.lang === 'zh-CN' ? '合并成功：' : 'Merge successful: ';
+  const note = el('div', 'receipt ok merge-success');
+  const text = el('span', '', title);
+  text.append(el('code', '', from), ' → ', el('code', '', to));
+  note.append(text);
+  return note;
+}
+
 // Selecting a target never checks it out in the conversation's working folder.
 window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKey, reconcileMenu,
   get, post, refresh }) => {
   const anchor = button('chip merge-target', '');
-  anchor.setAttribute('aria-haspopup', 'dialog');
+  const panelLabel = el('span');
+  const panelButton = button('branch-mainline raw', '', panelLabel, icon('down'));
+  for (const node of [anchor, panelButton]) {
+    node.setAttribute('aria-haspopup', 'dialog');
+    node.addEventListener('click', guard(openMenu));
+  }
   anchor.hidden = true;
   bar.append(anchor);
   let seq = 0, key = '', state, pending;
@@ -30,18 +60,14 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     return lines.join('\n');
   }
   const labelOf = ref => [ref.branch, ref.bookmark].filter(Boolean).join(' · ');
-  function labelPanel(node) {
-    if (!node) return;
-    const s = key === placeKey() && state;
-    const label = s?.target ? (s.destination ? labelOf(s.destination) : s.target) : none();
-    node.textContent = s?.target ? `${tr('Mainline', '主线分支')} · ${label}` : label;
-    node.title = s?.destination ? `${label} · ${s.destination.path}` : label;
-  }
   function draw(s) {
     state = s;
     key = placeKey();
-    labelPanel($('drawer-body').querySelector('.branch-mainline'));
     anchor.hidden = !s?.branch;
+    panelButton.disabled = anchor.hidden || anchor.disabled;
+    const label = s?.target ? (s.destination ? labelOf(s.destination) : s.target) : none();
+    panelLabel.textContent = s?.target ? `${tr('Mainline', '主线分支')} · ${label}` : label;
+    panelButton.title = s?.destination ? `${label} · ${s.destination.path}` : label;
     if (anchor.hidden) return;
     const arrows = s.target ? mainlineIcon(s.merged, s.incoming) : mainlineIcon();
     chip(anchor, arrows, s.target || none(), inclusionTitle(s), s.destination?.bookmark);
@@ -89,11 +115,11 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       if (id === seq && here === placeKey()) render(s);
     }
   }
-  anchor.addEventListener('click', guard(async () => {
-    if (toggleMenuClosed(anchor)) return;
+  async function openMenu({ currentTarget: trigger }) {
+    if (toggleMenuClosed(trigger)) return;
     closeMenus();
     const here = placeKey(), footer = el('div', 'merge-footer');
-    const redraw = picker(anchor, name(), [], { footer, hg: state?.vcs === 'hg' });
+    const redraw = picker(trigger, name(), [], { footer, hg: state?.vcs === 'hg' });
     const current = () => here === placeKey() && footer.isConnected && !anchor.hidden;
     async function load() {
       const cached = key === here && state?.cwd ? entriesFor(state, here) : [];
@@ -115,16 +141,17 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       reconcileMenu(s);
       received(s);
       footer.replaceChildren();
-      redraw(entriesFor(s, here, footer));
+      footer.hidden = trigger !== anchor || !s.target;
+      redraw(entriesFor(s, here, footer.hidden ? null : footer));
     }
     await load();
-  }));
+  }
   function entriesFor(s, here, footer) {
     const act = (action, target, destination) => guard(async () => {
       if (here !== placeKey() || anchor.disabled) return;
       pending = null;
       ++seq;
-      anchor.disabled = true;
+      anchor.disabled = panelButton.disabled = true;
       try {
         const result = await post('merge-target', { action, target, expected_cwd: s.cwd, branch: s.branch,
           bookmark: s.bookmark, destination,
@@ -143,34 +170,28 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         if (result.retained) notice(tr('Worktree retained: ', '已保留工作树：') + result.retained);
       } finally {
         anchor.disabled = false;
+        panelButton.disabled = anchor.hidden;
         if (here === placeKey() && action !== 'select') refresh({ pr: false });
       }
     });
     const entries = s.targets ? s.targets.map(ref => {
       const label = el('span', 'hg-target');
-      if (ref.branch) label.append(refLabel(ref.branch));
-      else label.append(icon('folder'));
-      if (ref.bookmark) label.append(refLabel(ref.bookmark, true));
-      label.append(el('span', 'raw', baseName(ref.path)));
-      return { title: ref.path, match: `${labelOf(ref)} ${ref.path}`, label,
-        selected: ref.path === s.destination?.path, run: act('select', ref.branch, ref) };
+      const name = ref.bookmark || ref.branch;
+      label.append(refLabel(name, !!ref.bookmark));
+      const bound = ref.path !== s.mainRoot;
+      if (bound) label.append(el('span', 'raw', baseName(ref.path)));
+      const selected = ref.path === s.destination?.path && ref.branch === s.target &&
+        ref.bookmark === s.destination.bookmark;
+      return { title: bound ? ref.path : name, match: name, label, selected,
+        run: act('select', ref.branch, ref) };
     }) : s.branches.map(b => ({
       title: b, match: b, label: refLabel(b), selected: b === s.target, run: act('select', b),
     }));
     entries.unshift({ cls: 'no-mainline', title: none(), match: none(), label: none(),
       selected: !s.target, run: act('select', '') });
     if (!footer) return entries;
-    if (!s.target) {
-      footer.hidden = true;
-      return entries;
-    }
     const dest = s.destination;
-    let current = s.branch, main = s.target;
-    if (dest && dest.path !== s.root && current === main) {
-      current = s.bookmark || current;
-      main = dest.bookmark || main;
-      if (current === main) [current, main] = [baseName(s.root), baseName(dest.path)];
-    }
+    const [current, main] = mergeLabels(s);
     function direction(b, arrow) {
       b.replaceChildren(el('span', '', current), ` ${arrow} `, el('span', '', main));
       b.title = b.textContent;
@@ -184,7 +205,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     direction(action, '→');
     action.disabled = s.merged;
     action.addEventListener('click', () => { closeMenus(); act('merge', s.target, s.destination)(); });
-    if (dest) footer.append(el('div', 'sub raw', dest.path));
+    if (dest && dest.path !== s.mainRoot) footer.append(el('div', 'sub raw', dest.path));
     if (s.changes) footer.append(el('div', 'sub', tr('Uncommitted changes', '存在未提交修改')));
     if (!action.disabled || !incoming.disabled) footer.append(el('div', 'sub',
       tr('On failure, ask AI in this chat to take over.', '合并失败时，自动交给本对话的 AI 处理。')));
@@ -193,5 +214,5 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     footer.append(buttons);
     return entries;
   }
-  return { render, update, labelPanel };
+  return { render, update, panelButton };
 };
