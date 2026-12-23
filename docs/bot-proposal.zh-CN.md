@@ -75,6 +75,8 @@
 - 最终需求优先于上文的交互建议：保持「工作职责」「记忆管理」「技能管理」「例行任务」四个模块原名与顺序，
   不设「工作准则」；例行任务只做只读摘要和跳转，未设置时也跳到原「定时任务」分页，Bot 内不提供创建入口。
 - 配置保存在会话目录的 `bot.json`，按会话 ID 隔离；技能固定复用原技能发现与 `/name` 输入方式，不改技能本体。
+- 「引用到输入框」统一显示为「加入草稿」：开启 Bot 时先说明这些内容不会自动发给模型，「加入草稿」只把文字或
+  `/技能名` 放进当前输入框，不替换已有草稿、附件和引用，并提示「已加入草稿，尚未发送」；是否发送由用户决定。
 - 代码：`src/freehand/bot_panel.py`、`src/freehand/web/bot-panel.js`、`src/freehand/web/bot-panel.css`；
   测试：`tests/test_bot_panel.py`、`tests/test_web_bot_panel.py`。详见 [本地功能清单](local-features.md) F035 与
   [扩展文档](extensions.zh-CN.md) F035。

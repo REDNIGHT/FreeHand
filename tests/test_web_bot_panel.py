@@ -58,14 +58,16 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     assert module_names(p) == ["工作职责", "记忆管理", "技能管理", "例行任务"]
     assert p.eval("input.value") == "已经写好的草稿"
     assert c1.agent.meta["model_calls"] == 0 and not c1.busy
-    # duties: edit and save as text; inserting adds to the draft without replacing or sending it
-    p.eval(f"{PANEL}.querySelector('[data-module=duty] .btn').click()")
+    # duties: edit and save as text; adding reads clearly as a draft edit, never a send
+    assert p.eval(f"{PANEL}.querySelector('.bot-entry').textContent").count("不会自动发给模型") == 1
+    click_btn(p, "[data-module=duty]", "编辑")
     p.wait_for(f"!!{PANEL}.querySelector('[data-module=duty] textarea')")
     type_into(p, "[data-module=duty] textarea", "负责审查本项目的代码改动")
     click_btn(p, "[data-module=duty]", "保存")
     p.wait_for(f"{PANEL}.querySelector('.bot-duty-text')?.textContent === '负责审查本项目的代码改动'")
-    click_btn(p, "[data-module=duty]", "插入输入框")
+    click_btn(p, "[data-module=duty]", "加入草稿")
     assert p.eval("input.value") == "负责审查本项目的代码改动\n\n已经写好的草稿"
+    p.wait_for("document.querySelector('#toasts')?.textContent.includes('已加入草稿，尚未发送')")
     assert c1.agent.meta["model_calls"] == 0
     # memories: add, view, edit, delete; inserting a memory keeps the existing draft
     p.eval("setInput('原始草稿'); keepDraft()")
@@ -74,7 +76,7 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
         type_into(p, "[data-module=memory] .bot-add input", text)
         p.eval(f"{PANEL}.querySelector('[data-module=memory] .bot-add .btn').click()")
         p.wait_for(f"{PANEL}.querySelectorAll('[data-module=memory] .bot-memory').length === {n}")
-    click_btn(p, ".bot-memory", "插入输入框")
+    click_btn(p, ".bot-memory", "加入草稿")
     assert p.eval("input.value") == "第一条记忆\n\n原始草稿"
     click_btn(p, ".bot-memory", "编辑")
     p.wait_for(f"!!{PANEL}.querySelector('.bot-memory textarea')")
@@ -92,7 +94,7 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     pin = f"{PANEL}.querySelector('.bot-skill[data-skill=review] .btn[aria-pressed=true]')"
     p.wait_for(f"{pin}?.textContent === '取消固定'")
     p.eval("(() => { input.focus(); input.setSelectionRange(0, 0); })()")
-    click_btn(p, ".bot-skill[data-skill=review]", "插入")
+    click_btn(p, ".bot-skill[data-skill=review]", "加入草稿")
     assert p.eval("input.value") == "/review 第一条记忆\n\n原始草稿"
     assert p.eval("view.commands.some(c => c.name === 'review' && c.kind === 'skill')")
     assert (skill_dir / "SKILL.md").read_text() == body

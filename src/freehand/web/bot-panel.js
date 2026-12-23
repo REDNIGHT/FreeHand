@@ -1,6 +1,6 @@
 // Bot mode of the open conversation: a switch and four small modules. Nothing here sends a message or calls a model;
-// duties, memories and skills reach the composer only when the person inserts them, and the routine task row only
-// opens the conversation's own Scheduled tasks tab for reading.
+// duties, memories and skills reach the message box only when the person adds them to the draft, and the routine task
+// row only opens the conversation's own Scheduled tasks tab for reading.
 "use strict";
 (() => {
   const tr = (en, zh) => document.documentElement.lang === "zh-CN" ? (zh || en) : en;
@@ -79,15 +79,18 @@
       return [box, meta];
     }
 
-    function insert(text) {
+    const added = () => toast(tr("Added to the draft. Nothing was sent.", "已加入草稿，尚未发送。"));
+
+    function addDraftText(text) {
       if (!text) return;
       putInInput(text);
       keepDraft();
       input.focus();
+      added();
     }
 
     // A slash command belongs where the caret is: it composes with whatever is already typed instead of replacing it.
-    function insertAtCaret(snippet) {
+    function addDraftCommand(snippet) {
       const value = input.value;
       const start = input.selectionStart ?? value.length, end = input.selectionEnd ?? start;
       const before = value.slice(0, start), after = value.slice(end);
@@ -97,6 +100,7 @@
       grow();
       keepDraft();
       input.focus();
+      added();
     }
 
     function dutyModule() {
@@ -125,9 +129,10 @@
           data.duty || tr("No duties written yet.", "尚未填写工作职责。")));
         const actions = el("div", "bot-actions");
         const edit = button(tr("Edit", "编辑"), () => { editingDuty = true; dutyDraft = data.duty; draw(); });
-        const use = button(tr("Insert into input", "插入输入框"), () => insert(data.duty));
+        const use = button(tr("Add to draft", "加入草稿"), () => addDraftText(data.duty));
         use.disabled = !data.duty;
-        actions.append(edit, use);
+        use.title = tr("Put this in the message box; it is not sent", "只把这段文字放进输入框，不会发送");
+        actions.append(use, edit);
         box.append(actions);
       }
       return box;
@@ -159,7 +164,11 @@
         item.append(el("p", "bot-memory-text", m.text));
         const actions = el("div", "bot-actions");
         actions.append(
-          button(tr("Insert into input", "插入输入框"), () => insert(m.text)),
+          (() => {
+            const use = button(tr("Add to draft", "加入草稿"), () => addDraftText(m.text));
+            use.title = tr("Put this in the message box; it is not sent", "只把这条放进输入框，不会发送");
+            return use;
+          })(),
           button(tr("Edit", "编辑"), () => { editingMemory = m.id; memoryDraft = m.text; draw(); }),
           button(tr("Delete", "删除"), () => act({ action: "memory-delete", id: m.id }), "danger"));
         item.append(actions);
@@ -221,8 +230,9 @@
         const pin = button(on ? tr("Unpin", "取消固定") : tr("Pin", "固定"),
           () => act({ action: on ? "skill-unpin" : "skill-pin", name: s.name }));
         pin.setAttribute("aria-pressed", String(on));
-        const use = button(tr("Insert", "插入"), () => insertAtCaret(`/${s.name}`));
-        use.title = tr(`Insert /${s.name} into the input`, `在输入框中插入 /${s.name}`);
+        const use = button(tr("Add to draft", "加入草稿"), () => addDraftCommand(`/${s.name}`));
+        use.title = tr(`Add /${s.name} to the message box at the cursor; it is not sent`,
+          `在输入框光标处加入 /${s.name}，不会发送`);
         actions.append(use, pin);
         row.append(info, actions);
         list.append(row);
@@ -283,7 +293,11 @@
         body.replaceChildren(...nodes);
         return;
       }
-      nodes.push(dutyModule(), memoryModule(), skillModule(), scheduleModule());
+      nodes.push(el("p", "bot-entry", tr(
+        "These stay with this conversation and are never sent to the model by themselves. Use Add to draft to put "
+        + "one in the message box, then edit or send it yourself.",
+        "这些内容只保存在本条对话里，不会自动发给模型。点「加入草稿」只会把它放进输入框，是否发送由你决定。")),
+      dutyModule(), memoryModule(), skillModule(), scheduleModule());
       body.replaceChildren(...nodes);
     }
 
