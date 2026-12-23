@@ -1,7 +1,7 @@
 """Mercurial composer merges use actual working parents, including private same-name bookmarks."""
 import pytest
 
-from freehand import hg_merge_target, hgflow
+from freehand import hg_merge_target, hgflow, hgshares, session
 from freehand.vcs import hg
 from test_hgshares import share
 from test_mercurial import client as hg_client, repo as hg_repo
@@ -187,3 +187,48 @@ def test_hg_incoming_conflict_protects_main(client, repo, task):
     assert '不要修改主线' in sent[0][0] and f'"targetFolder": "{c.cwd}"' in sent[0][0]
     assert hgflow.current(c.cwd) == before and hgflow.current(repo) == main
     assert (c.cwd / 'code').read_text() == 'feature'
+
+
+@pytest.fixture
+def native_source(client, repo, tmp_path):
+    dest = share(client, mode='branch', branch='main')
+    edit(dest.cwd, 'main changes')
+    folder = tmp_path / '开发 - 功能'
+    hg(repo, '--config', 'extensions.share=', 'share', '-U', str(repo), str(folder))
+    hg(folder, 'update', '-r', '0')
+    session.set_trust(folder, True)
+    hg(folder, 'branch', '开发分支')
+    (folder / 'new').write_text('topic')
+    hg(folder, 'add', 'new')
+    hg(folder, 'commit', '-m', 'topic changes')
+    c = share(client, path=str(folder))
+    ref = {'path': str(dest.cwd), 'branch': 'main', 'bookmark': ''}
+    session._atomic_write_json(c.dir / 'merge-target.json', {'hg': ref})
+    return c, dest.cwd
+
+
+def test_native_source_retains_registered_mainline(client, repo, native_source):
+    c, dest = native_source
+    state = info(client, c)
+    assert state['target'] == 'main' and state['destination']['path'] == str(dest)
+    assert not state['merged'] and state['incoming']
+    assert submit(client, c, state, {'path': str(dest)})[0] == 200
+    for folder in (repo, c.cwd):
+        session.set_trust(folder, False)
+        assert get(client, 'checkout-picker', c.dir.name, cwd=c.cwd, picker='targets')[0] == 409
+        assert submit(client, c, state)[0] == 409
+        session.set_trust(folder, True)
+    assert submit(client, c, state) == (200, {'merged': True})
+    assert (dest / 'new').read_text() == 'topic' and info(client, c)['merged']
+    assert str(c.cwd) not in hgshares.read_json(hgshares.registry(repo))
+
+
+def test_native_source_does_not_bypass_destination_or_registered_identity(client, repo, native_source):
+    c, dest = native_source
+    other = share(client, path=str(dest))
+    assert submit(client, other, info(client, other), {'path': str(c.cwd)})[0] == 409
+    registry = hgshares.registry(repo)
+    records = hgshares.read_json(registry)
+    records[str(c.cwd)] = {'managed': False, 'identity': hgshares.identity(dest)}
+    session._atomic_write_json(registry, records)
+    assert get(client, 'checkout-picker', c.dir.name, cwd=c.cwd, picker='targets')[0] == 409

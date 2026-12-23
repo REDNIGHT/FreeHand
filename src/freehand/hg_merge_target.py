@@ -45,12 +45,21 @@ def resolve(main: Path, name: str) -> dict:
     return matches[0]
 
 
+def _check_source(main: Path, root: Path, records: dict, *, writing=False) -> None:
+    # Native Shares may be the conversation's source, never an unregistered destination.
+    if root != main and str(root) not in records:
+        require(hgshares.trusted_native(main, root), 'Choose a trusted Share of this repository.', 409)
+    elif writing:
+        _check(main, root, records)
+    elif root != main:
+        # main_root already read this Share's store. Do not start hg again for the same path.
+        require(not hgshares.registered(main, root, records).get('hidden'), STALE, 409)
+
+
 def _source(root: Path):
     main = hgshares.main_root(root)
     records = read_json(hgshares.registry(main))
-    if root != main:
-        # main_root already read this Share's store. Do not start hg again for the same path.
-        require(not hgshares.registered(main, root, records).get('hidden'), STALE, 409)
+    _check_source(main, root, records)
     return main, records, hgflow.current(root)
 
 
@@ -180,7 +189,7 @@ def operate(bench, c, root: Path, data: dict) -> dict:
     dest = Path(ref['path'])
     require(dest.is_absolute() and dest != root, STALE, 409)
     with hgshares.writing(root) as (main, records):
-        _check(main, root, records)
+        _check_source(main, root, records, writing=True)
         _check(main, dest, records)
         here, other = hgflow.current(root), hgflow.current(dest)
         if data.get('action') == 'select' and ref == {'path': str(dest)}:

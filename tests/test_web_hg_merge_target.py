@@ -9,6 +9,7 @@ from test_web_workbench import start
 client = targets.client
 repo = targets.repo
 task = targets.task
+native_source = targets.native_source
 chrome_page = chrome
 
 
@@ -103,3 +104,18 @@ def test_hg_no_mainline_rejects_old_merge(client, repo, task, chrome_page):
     review_screenshots(page, 'hg-no-mainline')
     assert targets.submit(client, c, before)[0] == 409
     assert (repo / 'code').read_text() == 'initial\n' and not sent
+
+
+def test_native_share_mainline_menu(client, native_source, chrome_page):
+    c, dest = native_source
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("document.querySelector('.merge-target[data-status=pending]')?.textContent === 'main'", 35)
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.merge-now:enabled')", 35)
+    assert page.eval("document.querySelector('.targets-menu .no-mainline').textContent") == '无主线'
+    assert page.eval("document.querySelector('.hg-target .picker-ref').textContent") == 'main'
+    assert page.eval("document.querySelector('.merge-footer .raw').textContent") == str(dest)
+    assert page.eval("!!document.querySelector('.merge-from-main:enabled')")
+    review_screenshots(page, 'native-source')
