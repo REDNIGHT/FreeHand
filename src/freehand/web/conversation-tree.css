@@ -37,9 +37,9 @@
 #sessions #conversation-tree .tree-row .meta:empty { display: none; }
 #sessions #conversation-tree .tree-row .x { position: static; }
 .tree-row .tree-new { width: 24px; height: 24px; display: none; }
-.tree-row:not(.current):is(:hover, :focus-within) .tree-new { display: inline-flex; }
+.tree-row:hover .tree-new, .tree-row:not(.current):focus-within .tree-new { display: inline-flex; }
 /* Right-click still anchors the menu to this button, but it must not take up title space. */
-#sessions #conversation-tree .tree-row.current .x { position: absolute; visibility: hidden; }
+#sessions #conversation-tree .tree-row.current:not(:hover) .x { position: absolute; visibility: hidden; }
 .tree-status { display: inline-flex; flex: none; align-items: center; color: var(--muted); }
 .tree-status .i { width: 14px; height: 14px; }
 .tree-status.checkCircle { color: var(--ok); }
