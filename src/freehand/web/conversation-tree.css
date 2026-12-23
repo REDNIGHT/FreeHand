@@ -4,10 +4,6 @@
 #conversation-tree .side-head { bottom: auto; }
 #tree-groups .proj-head[draggable=true] { cursor: grab; }
 #tree-groups .proj-head[draggable=true]:active { cursor: grabbing; }
-/* Separate adjacent projects in the tree only; centered in the gap and reaching the sidebar edges. */
-#tree-groups > .proj + .proj { position: relative; }
-#tree-groups > .proj + .proj::before { content: ""; position: absolute; inset-inline: -12px; top: -3px; height: 1px;
-  background: light-dark(#a1a1aa, #ffffff); pointer-events: none; transform: translateY(-50%); }
 /* Leave room for the count, status icons and both actions even at the deepest indentation. */
 #conversation-tree .tree-children { border-left: 1px solid var(--hair); padding-left: 2px;
   margin-left: clamp(0px, 100% - 185px, 12px); }

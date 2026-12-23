@@ -3,10 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
-import re
 import threading
-
-import pytest
 
 import browser_ui as ui
 from fakes import FakeResponses, say
@@ -659,119 +656,5 @@ def test_tree_failure_clears_on_open_and_mark_unread_survives_refresh(tmp_path, 
         ui.key(page, 'ArrowLeft')
         check_line(page, root, 'meta pencil checkCircle tree-new x')
         assert not model.requests and not page.exceptions
-    finally:
-        e2e.stop(httpd, model)
-
-
-def contrast(rgb_a, rgb_b):
-    def luminance(rgb):
-        channels = [int(value) / 255 for value in re.findall(r'\d+', rgb)[:3]]
-        linear = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in channels]
-        return .2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2]
-
-    high, low = sorted((luminance(rgb_a), luminance(rgb_b)), reverse=True)
-    return (high + .05) / (low + .05)
-
-
-def project_dividers(page):
-    return page.eval("""[...document.querySelectorAll('#tree-groups > .proj')].map(group => {
-      const rule = getComputedStyle(group, '::before'), rect = group.getBoundingClientRect();
-      const matrix = /matrix\\(1, 0, 0, 1, 0, (-?[\\d.]+)\\)/.exec(rule.transform);
-      const shift = matrix ? parseFloat(matrix[1]) : 0;
-      const top = rect.top + parseFloat(rule.top) + shift;
-      return {content: rule.content, color: rule.backgroundColor, height: parseFloat(rule.height),
-        top, bottom: top + parseFloat(rule.height), left: rect.left + parseFloat(rule.left),
-        right: rect.right - parseFloat(rule.right), pointer: rule.pointerEvents,
-        position: rule.position, after: getComputedStyle(group, '::after').content};
-    })""")
-
-
-def test_project_dividers_appear_only_between_adjacent_tree_projects(tmp_path, page):
-    alpha, beta = tmp_path / 'alpha', tmp_path / 'beta'
-    alpha.mkdir()
-    beta.mkdir()
-    root = saved(alpha, 'Alpha root', 3)
-    child = saved(alpha, 'Alpha child', 2, root.name)
-    saved(beta, 'Beta root', 1)
-    model = FakeResponses([])
-    httpd, _ = e2e.serve(alpha, model.url, page)
-    try:
-        page.eval("$('tree-view').click()")
-        page.wait_for("document.querySelectorAll('#tree-groups > .proj').length === 2"
-                      " && document.querySelectorAll('.tree-row').length === 3")
-        assert page.eval("[...document.querySelectorAll('#tree-groups > .proj > .proj-head .name')]"
-                         ".map(n => n.textContent)") == ['alpha', 'beta']
-        assert page.eval(f"Boolean(document.querySelector('.tree-row[data-sid=\"{child.name}\"]'))")
-        assert page.eval("""[...document.querySelectorAll('#tree-groups .tree-children')].every(
-          n => getComputedStyle(n).borderTopStyle === 'none'
-            && getComputedStyle(n).borderBottomStyle === 'none')""")
-        initial_side = page.eval("getComputedStyle($('side')).backgroundColor")
-
-        for theme, expected_line in [('light', 'rgb(161, 161, 170)'), ('dark', 'rgb(255, 255, 255)')]:
-            page.eval(f"applyTheme('{theme}')")
-            expected_side = 'rgb(20, 20, 23)' if theme == 'dark' else 'rgb(247, 247, 248)'
-            page.wait_for(f"getComputedStyle($('side')).backgroundColor === {expected_side!r}")
-            boxes = page.eval("""[...document.querySelectorAll('#tree-groups > .proj')].map(g => {
-              const r = g.getBoundingClientRect();
-              return [r.top, r.bottom, r.left, r.right];
-            })""")
-            first, second = project_dividers(page)
-            assert first['content'] == 'none' and first['after'] == 'none'
-            assert second['after'] == 'none'
-            assert second['content'] != 'none' and second['height'] == 1
-            assert second['position'] == 'absolute' and second['pointer'] == 'none'
-            assert second['color'] == expected_line
-            side_box = page.eval("""(() => {
-              const s = $('side'), r = s.getBoundingClientRect();
-              return [r.left, r.right - parseFloat(getComputedStyle(s).borderRightWidth)];
-            })()""")
-            assert second['left'] == pytest.approx(side_box[0], abs=.01)
-            assert second['right'] == pytest.approx(side_box[1], abs=.01)
-            gap_center = (boxes[0][1] + boxes[1][0]) / 2
-            assert (second['top'] + second['bottom']) / 2 == pytest.approx(gap_center, abs=.01)
-            assert boxes[0][1] < second['top'] < second['bottom'] < boxes[1][0]
-            side, hair = page.eval("(() => { const s = getComputedStyle($('side'));"
-                                   " return [s.backgroundColor, s.borderRightColor]; })()")
-            assert contrast(second['color'], side) > contrast(hair, side) * 1.5
-            assert contrast(second['color'], side) >= 2
-            # The full-width tree divider must not move project heads or rows inside the sidebar.
-            assert boxes[1][2] == pytest.approx(side_box[0] + 12, abs=.01)
-
-        ui.review_screenshots(page, 'tree-project-dividers')
-        page.eval("applyTheme('system')")
-        page.wait_for(f"getComputedStyle($('side')).backgroundColor === {initial_side!r}")
-
-        for selector in ['#tree-groups > .proj:nth-child(1) .proj-head',
-                         '#tree-groups > .proj:nth-child(2) .proj-head']:
-            ui.click(page, selector)
-            page.wait_for(f"document.querySelector('{selector}').getAttribute('aria-expanded') === 'false'")
-            groups = project_dividers(page)
-            assert groups[0]['content'] == 'none' and groups[1]['content'] != 'none'
-            assert groups[0]['after'] == 'none' and groups[1]['after'] == 'none'
-            ui.click(page, selector)
-            page.wait_for(f"document.querySelector('{selector}').getAttribute('aria-expanded') === 'true'")
-
-        page.eval("$('list-view').click()")
-        page.wait_for("!$('projects').hidden && document.querySelectorAll('#project-list .proj').length === 2")
-        assert page.eval("""[...document.querySelectorAll('#project-list .proj')].every(group =>
-          getComputedStyle(group, '::before').content === 'none'
-            && getComputedStyle(group, '::after').content === 'none')""")
-        assert not page.exceptions
-    finally:
-        e2e.stop(httpd, model)
-
-
-def test_single_project_tree_leaves_no_project_divider(tmp_path, page):
-    alpha = tmp_path / 'alpha'
-    alpha.mkdir()
-    saved(alpha, 'Only project', 1)
-    model = FakeResponses([])
-    httpd, _ = e2e.serve(alpha, model.url, page)
-    try:
-        page.eval("$('tree-view').click()")
-        page.wait_for("document.querySelectorAll('#tree-groups > .proj').length === 1")
-        groups = project_dividers(page)
-        assert groups[0]['content'] == 'none' and groups[0]['after'] == 'none'
-        assert not page.exceptions
     finally:
         e2e.stop(httpd, model)
