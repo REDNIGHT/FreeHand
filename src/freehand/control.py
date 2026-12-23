@@ -24,7 +24,7 @@ from freehand import attachments, conversation_branch, conversation_tree, export
 from freehand.commands import trim
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
-from freehand.extensions import reopen_checkout, rewind
+from freehand.extensions import auto_merge, reopen_checkout, rewind
 from freehand.extensions.context import interactive_context
 from freehand.runtime import imagefiles
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
@@ -777,8 +777,9 @@ class Controller:
         trusted = self.agent.cfg.get("project_instructions", True) is not False
         if not self.fresh and self.mcp_refresh is not None:
             text = self.mcp_refresh + "\n\n" + text
-        text = interactive_context(self.agent, self.cwd, fresh=self.fresh, project=trusted,
-                                   mcp_names=self.mcp_names) + text
+        prefix = interactive_context(self.agent, self.cwd, fresh=self.fresh, project=trusted,
+                                     mcp_names=self.mcp_names)
+        text = auto_merge.turn_context(self, prefix) + text
         if isinstance(asked, _CommandText):
             text = _CommandText(text, asked.display)
         self.fresh = False

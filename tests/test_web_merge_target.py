@@ -54,7 +54,8 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     review_screenshots(page, 'checkout-dividers')
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.targets-menu .merge-now:enabled')")
-    assert not page.eval("!!document.querySelector('.merge-footer input[type=checkbox]')")
+    assert page.eval("document.querySelectorAll('.merge-footer input[type=checkbox]').length") == 1
+    assert page.eval("document.querySelector('.ai-merge-option input').checked") is False
     assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(b => b.textContent)") == [
         'feature/login → main', 'feature/login ← main']
     assert page.eval("""(() => {
@@ -81,7 +82,8 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     assert not sent
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-now:disabled')")
-    assert not page.eval("!!document.querySelector('.merge-footer input[type=checkbox]')")
+    assert page.eval("document.querySelectorAll('.merge-footer input[type=checkbox]').length") == 1
+    assert page.eval("document.querySelector('.ai-merge-option input').checked") is False
     assert wb.git(c.cwd, 'rev-parse', 'HEAD') != wb.git(c.cwd, 'rev-parse', 'release')
     assert page.eval("document.querySelector('.merge-now').textContent") == 'feature/login → release'
     assert page.eval("document.querySelector('.merge-from-main').textContent") == 'feature/login ← release'
@@ -183,7 +185,8 @@ def test_main_to_current_leaves_main_unchanged(client, checkout, chrome_page):
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-from-main:enabled')")
     assert page.eval("document.querySelector('.merge-now').disabled")
-    assert not page.eval("!!document.querySelector('.merge-footer input[type=checkbox]')")
+    assert page.eval("document.querySelectorAll('.merge-footer input[type=checkbox]').length") == 1
+    assert page.eval("document.querySelector('.ai-merge-option input').checked") is False
     check_arrows(page, 'included', 'pending')
     assert page.eval("document.querySelector('.merge-from-main').title") == 'feature/login ← main'
     review_screenshots(page, 'incoming')
@@ -405,3 +408,26 @@ def test_select_current_mainline_updates_branches_and_disables_both_actions(clie
     assert wb.git(c.cwd, 'branch', '--show-current').strip() == 'feature/login'
     assert targets.status(client, c)['target'] == target
     assert not sent and not page.exceptions
+
+
+def test_ai_merge_toggle_is_saved_without_merging(client, checkout, chrome_page):
+    c, sent = checkout
+    commit(c.cwd, 'feature')
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("!!document.querySelector('.merge-target[data-status=pending]')")
+    click(page, '.merge-target')
+    ready = "!!document.querySelector('.ai-merge-option input:enabled')"
+    page.wait_for(ready)
+    click(page, '.ai-merge-option')
+    page.wait_for(ready + " && document.querySelector('.merge-target').title.includes('AI 自动合并已开启')")
+    review_screenshots(page, 'ai-merge-enabled')
+    click(page, '.merge-target')
+    click(page, '.merge-target')
+    page.wait_for(ready)
+    assert page.eval("document.querySelector('.ai-merge-option input').checked")
+    click(page, '.ai-merge-option input')
+    page.wait_for(ready + " && !document.querySelector('.merge-target').title.includes('AI 自动合并已开启')")
+    assert not targets.status(client, c)['aiMerge']
+    assert (client.hub.cwd / 'a.txt').read_text() == 'one\n' and not sent

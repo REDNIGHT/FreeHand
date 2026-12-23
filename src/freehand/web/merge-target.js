@@ -1,3 +1,22 @@
+function aiMergeOption(tr, enabled, disabled, save) {
+  const label = el('label', 'ai-merge-option');
+  label.title = tr('AI syncs before work and again before delivery, tests the result, merges and syncs back.',
+    'AI 开发前和交付前同步主线，在当前分支解决冲突，验证通过后合入主线并回同步。');
+  const input = el('input');
+  input.type = 'checkbox';
+  input.checked = enabled;
+  input.disabled = disabled;
+  input.onchange = guard(async () => {
+    input.disabled = true;
+    const value = input.checked;
+    try { await save(value); }
+    catch (err) { input.checked = !value; throw err; }
+    finally { input.disabled = false; }
+  });
+  label.append(input, tr('AI auto-merge', 'AI 自动合并'));
+  return label;
+}
+
 function mainlineIcon(merged, incoming) {
   const mark = el('span', 'mainline-icon');
   const forward = icon('toMain'), reverse = icon('fromMain');
@@ -60,6 +79,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       ? tr('← The current branch does not yet include main', '← 当前分支尚未包含主线')
       : tr('← The current branch includes main', '← 当前分支已包含主线'));
     if (s.destination) lines.push(s.destination.path);
+    if (s.aiMerge) lines.push(tr('AI auto-merge enabled', 'AI 自动合并已开启'));
     return lines.join('\n');
   }
   const labelOf = ref => [ref.branch, ref.bookmark].filter(Boolean).join(' · ');
@@ -81,6 +101,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     if (anchor.hidden) return;
     const arrows = s.target ? mainlineIcon(s.merged, s.incoming) : mainlineIcon();
     chip(anchor, arrows, s.target || none(), inclusionTitle(s), s.destination?.bookmark);
+    if (s.target && s.aiMerge) anchor.lastChild.before(icon('star'));
     anchor.dataset.status = s.target && s.merged != null ? (s.merged ? 'merged' : 'pending') : '';
   }
   // Only confirmed results can replace the last known badge, never loading or error placeholders.
@@ -224,6 +245,22 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     if (s.changes) footer.append(el('div', 'sub', tr('Uncommitted changes', '存在未提交修改')));
     if (!action.disabled || !incoming.disabled) footer.append(el('div', 'sub',
       tr('On failure, ask AI in this chat to take over.', '合并失败时，自动交给本对话的 AI 处理。')));
+    const same = s.branch === s.target && (!dest || (dest.path === s.root && s.bookmark === dest.bookmark));
+    footer.append(aiMergeOption(tr, s.aiMerge, same && !s.aiMerge, async enabled => {
+      if (here !== placeKey() || anchor.disabled) throw new Error(tr('Reopen the menu.', '请重新打开菜单。'));
+      anchor.disabled = panelButton.disabled = true;
+      try {
+        await post('merge-target', { action: 'ai-merge', aiMerge: enabled, expected_cwd: s.cwd,
+          branch: s.branch, bookmark: s.bookmark, target: s.target, destination: dest });
+        if (here !== placeKey()) return;
+        pending = null;
+        ++seq;
+        draw({ ...s, aiMerge: enabled });
+      } finally {
+        anchor.disabled = false;
+        panelButton.disabled = anchor.hidden;
+      }
+    }));
     const buttons = el('div', 'merge-actions');
     buttons.append(action, incoming);
     footer.append(buttons);

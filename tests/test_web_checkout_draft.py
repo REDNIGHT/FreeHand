@@ -53,6 +53,8 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
     })()''')
     page.eval("freehandLanguage('zh')")
     page.wait_for("document.querySelector('.draft-targets')?.textContent.includes('主线')")
+    click(page, '.draft-summary .ai-merge-option')
+    assert page.eval("document.querySelector('.ai-merge-option input').checked")
     review_screenshots(page, 'new-checkout')
     for width, height in [(390, 680), (820, 410)]:
         page.set_viewport(width, height)
@@ -70,7 +72,7 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
     c = client.hub.controller(page.eval('view.session'))
     assert c.cwd == tmp_path / 'history'
     state = merge_target.choices(c, c.cwd)
-    assert state['target'] == 'integration' and state['syncBack']
+    assert state['target'] == 'integration' and state['syncBack'] and state['aiMerge']
     page.wait_for("document.querySelector('.chip.merge-target .checkout-label')?.textContent === 'integration'")
     assert not (c.dir / 'checkout-lock.json').exists()
     page.wait_for('!view.state.busy')

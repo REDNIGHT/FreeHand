@@ -96,6 +96,8 @@ def bind(bench, cwd: Path, data: dict, metadata: dict) -> Path:
 
     def prepare(tree):
         here = hgflow.current(tree)
+        if action == 'use' and data.get('aiMerge') is True:
+            require((here['branch'], here['bookmark']) == (data.get('expected'), data.get('bookmark')), STALE, 409)
         if action != 'use':
             require((here['node'], here['branch'], here['bookmark']) ==
                     (data.get('node'), data.get('expected'), data.get('bookmark')), STALE, 409)
@@ -104,6 +106,8 @@ def bind(bench, cwd: Path, data: dict, metadata: dict) -> Path:
         if (ref and ref['path'] == str(tree) and not here['new_branch']
                 and ref['name'] == here[ref['kind']]):
             target['hg'] = {'path': str(tree), 'branch': here['branch'], 'bookmark': here['bookmark']}
+        if ref and data.get('aiMerge') is True:
+            target.update(aiMerge=True, aiSource=[str(tree), here['branch'], here['bookmark']])
         return here
 
     if path == root:
