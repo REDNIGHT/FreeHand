@@ -1,0 +1,69 @@
+/* The Bot tab of the side panel (bot-panel.js): one switch on the open conversation and four compact modules. */
+.bot-panel { display: flex; flex-direction: column; gap: 10px; min-width: 0; font-size: 13px; line-height: 1.5;
+  overflow-wrap: anywhere; }
+.bot-panel [hidden] { display: none; }
+.bot-error { color: var(--red); }
+.bot-error:empty { display: none; }
+.bot-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.bot-name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  min-width: 0; }
+.bot-switch { display: inline-flex; align-items: center; gap: 8px; flex: none; border: 0; background: none;
+  padding: 0; color: var(--soft); font: inherit; cursor: pointer; }
+.bot-switch-label { font-size: 12.5px; }
+.bot-switch-track { position: relative; width: 34px; height: 20px; border-radius: 999px; background: var(--fill-strong);
+  transition: background .15s; flex: none; }
+.bot-switch-knob { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--bg); box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform .15s; }
+.bot-switch[aria-checked="true"] .bot-switch-track { background: var(--accent); }
+.bot-switch[aria-checked="true"] .bot-switch-knob { transform: translateX(14px); }
+.bot-switch:focus-visible { outline-offset: 4px; border-radius: 8px; }
+.bot-entry, .bot-hint { color: var(--muted); font-size: 12.5px; }
+.bot-entry { margin: 4px 0 0; padding: 12px; border-radius: 10px; background: var(--fill); }
+.bot-module { border: 1px solid var(--hair); border-radius: 10px; background: var(--raised); min-width: 0; }
+.bot-module > summary, .bot-schedule-line { display: flex; align-items: center; gap: 8px; padding: 9px 12px; }
+.bot-module > summary { cursor: pointer; list-style: none; }
+.bot-module > summary::-webkit-details-marker { display: none; }
+.bot-module > summary > svg, .bot-schedule-line > svg { width: 14px; height: 14px; color: var(--muted); flex: none;
+  transition: transform .15s; }
+.bot-module[open] > summary > svg { transform: rotate(90deg); }
+.bot-module-name { font-weight: 600; color: var(--ink); }
+.bot-module-meta { color: var(--muted); font-size: 12px; margin-left: auto; }
+.bot-module > :not(summary) { padding: 0 12px 10px; }
+.bot-duty-text { margin: 0; white-space: pre-wrap; color: var(--soft); }
+.bot-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.bot-actions .btn, .bot-add .btn { flex: none; font-size: 12.5px; padding: 5px 9px; }
+.bot-panel .bot-input { width: 100%; min-width: 0; box-sizing: border-box; border: 1px solid var(--hair);
+  border-radius: 7px; background: var(--bg); color: var(--ink); font: inherit; padding: 6px 8px; }
+.bot-panel textarea.bot-input { resize: vertical; margin-top: 4px; }
+.bot-memories, .bot-skills { display: grid; gap: 8px; }
+.bot-memory, .bot-skill { border-top: 1px solid var(--hair); padding-top: 8px; }
+.bot-memory:first-child, .bot-skill:first-child { border-top: 0; padding-top: 0; }
+.bot-memory-text { margin: 0; white-space: pre-wrap; color: var(--soft); }
+.bot-add { display: flex; gap: 6px; margin-top: 8px; }
+.bot-add .bot-input { flex: 1; }
+.bot-skill { display: flex; align-items: center; gap: 8px; }
+.bot-skill-info { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.bot-skill-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-skill-desc { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; }
+.bot-skill .bot-actions { margin-top: 0; flex: none; }
+.bot-skill.pinned .bot-skill-name::before { content: "★ "; color: var(--amber); }
+.bot-schedule { display: block; width: 100%; text-align: left; border: 0; padding: 0; color: inherit;
+  font: inherit; cursor: pointer; }
+.bot-schedule:hover { background: var(--hover); }
+.bot-schedule-detail { display: block; padding: 0 12px 9px 34px; color: var(--muted); font-size: 12px;
+  font-variant-numeric: tabular-nums; }
+
+/* Seven tabs share a narrow drawer: tighten the button padding, then let the tabs wrap on a second line before any
+   tab (the new Bot tab included) is pushed out of view. Wide drawers never wrap: they have the room in one line. */
+@media (max-width: 1320px) {
+  .drawer-tabs { flex-wrap: wrap; }
+  .drawer-tabs button { padding-left: 6px; padding-right: 6px; }
+}
+@media (max-width: 1000px) {
+  .drawer-tabs button { padding-left: 4px; padding-right: 4px; }
+}
+@media (max-width: 840px) {
+  .drawer-tabs button { padding-left: 3px; padding-right: 3px; font-size: 12px; }
+  .drawer-tabs { padding: 2px 1px; }
+}

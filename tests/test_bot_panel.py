@@ -1,0 +1,121 @@
+"""The Bot tab: a mode of one existing conversation, kept beside it and never a separate assistant."""
+from __future__ import annotations
+
+import json
+import time
+
+from freehand import bot_panel, session
+import test_workbench as wb
+from test_workbench import create
+
+client = wb.client
+
+
+def call(client, sid, **body):
+    return client.request(f"/api/sessions/{sid}/bot", body)
+
+
+def get(client, sid):
+    status, data = call(client, sid, action="get")
+    assert status == 200, data
+    return data
+
+
+def test_defaults_are_ordinary_and_switch_memory_are_per_session(client):
+    one, two = create(client), create(client)
+    assert get(client, one)["enabled"] is False and get(client, two)["enabled"] is False
+    session.set_title(client.hub.controller(one).dir, "代码审查")
+    session.set_title(client.hub.controller(two).dir, "代码审查")     # same name, different conversation
+    assert call(client, one, action="set-enabled", enabled=True)[0] == 200
+    assert get(client, one)["enabled"] is True and get(client, two)["enabled"] is False
+    assert get(client, one)["title"] == get(client, two)["title"] == "代码审查"
+    # editing Bot data never sends a message or calls a model
+    assert call(client, one, action="duty", text="负责审查改动")[0] == 200
+    assert call(client, two, action="duty", text="另一条职责")[0] == 200
+    assert get(client, one)["duty"] == "负责审查改动" and get(client, two)["duty"] == "另一条职责"
+    for sid in (one, two):
+        c = client.hub.controller(sid)
+        assert c.agent.meta["model_calls"] == 0 and not c.busy
+    # switching off keeps the configuration for when it is turned on again
+    assert call(client, one, action="set-enabled", enabled=False)[0] == 200
+    again = get(client, one)
+    assert again["enabled"] is False and again["duty"] == "负责审查改动"
+    # a fresh server (as after a restart) reads the same state from the conversation's own folder
+    assert json.loads((client.hub.controller(one).dir / bot_panel.FILE).read_text())["duty"] == "负责审查改动"
+    # only this session's file exists; no separate Bot archive, conversation copy or model message was made
+    names = sorted(p.name for p in session.sessions_dir().iterdir())
+    assert names == sorted([one, two]) and len(session.all_sessions()) == 0
+
+
+def test_memories_can_be_added_viewed_edited_deleted(client):
+    sid = create(client)
+    assert call(client, sid, action="memory-add", text="  first  ")[1]["memories"][0]["text"] == "first"
+    assert call(client, sid, action="memory-add", text="second")[0] == 200
+    items = get(client, sid)["memories"]
+    assert [m["text"] for m in items] == ["first", "second"]
+    assert call(client, sid, action="memory-edit", id=items[0]["id"], text="edited")[0] == 200
+    assert [m["text"] for m in get(client, sid)["memories"]] == ["edited", "second"]
+    assert call(client, sid, action="memory-delete", id=items[1]["id"])[0] == 200
+    assert [m["text"] for m in get(client, sid)["memories"]] == ["edited"]
+    assert call(client, sid, action="memory-edit", id=items[1]["id"], text="gone")[0] == 409
+    assert call(client, sid, action="memory-add", text="   ")[0] == 409
+    assert call(client, sid, action="memory-add", text="x" * 5000)[0] == 409
+    assert call(client, sid, action="set-enabled", enabled="yes")[0] == 409
+    assert call(client, sid, action="unknown")[0] == 409
+    assert [m["text"] for m in get(client, sid)["memories"]] == ["edited"]
+
+
+def test_skills_are_pinned_from_those_offered_without_touching_them(client, isolated_home):
+    base = isolated_home / "skills" / "review"
+    base.mkdir(parents=True)
+    skill = "---\nname: review\ndescription: Review a change\n---\nBody\n"
+    (base / "SKILL.md").write_text(skill)
+    sid = create(client)
+    data = get(client, sid)
+    assert data["offered"] == [{"name": "review", "description": "Review a change"}]
+    assert data["skills"] == []
+    assert call(client, sid, action="skill-pin", name="review")[0] == 200
+    assert get(client, sid)["skills"] == ["review"]
+    assert call(client, sid, action="skill-pin", name="review")[0] == 200           # pinning twice is harmless
+    assert get(client, sid)["skills"] == ["review"]
+    assert call(client, sid, action="skill-pin", name="missing")[0] == 409
+    assert call(client, sid, action="skill-pin", name="../review")[0] == 409
+    assert (base / "SKILL.md").read_text() == skill
+    assert call(client, sid, action="skill-unpin", name="review")[0] == 200
+    assert get(client, sid)["skills"] == [] and (base / "SKILL.md").read_text() == skill
+
+
+def test_routine_task_summary_is_read_only_and_follows_scheduler_state(client):
+    sid = create(client)
+    empty = get(client, sid)["schedule"]
+    assert empty == {"configured": False}
+    hub = client.hub
+    now = int(time.time())
+    # A conversation started with the fake server has no trust issue: the project fixture is trusted.
+    status, plan = client.request("/api/scheduler/save", {
+        "session": sid, "revision": None, "kind": "delay", "interval": 300, "prompt": "继续检查", "confirm": True})
+    assert status == 200, plan
+    summary = get(client, sid)["schedule"]
+    assert summary["configured"] and summary["state"] == "waiting" and summary["due"] > now
+    assert summary["trigger"] == "delay" and summary["kind"] == "delay" and not summary["paused"]
+    # reading the summary changed nothing about the plan, and the plan stays under the scheduler's own control
+    assert hub.scheduler.store.get(sid)["revision"] == plan["plan"]["revision"]
+    assert call(client, sid, action="pause")[0] == 409
+    assert hub.scheduler.store.get(sid)["state"] == "waiting"
+    hub.scheduler.api("pause", {"session": sid, "revision": plan["plan"]["revision"]})
+    paused = get(client, sid)["schedule"]
+    assert paused["configured"] and paused["paused"] and paused["due"] is None and paused["state"] == "paused"
+    # Bot mode is independent of the schedule in both directions
+    call(client, sid, action="set-enabled", enabled=True)
+    assert hub.scheduler.store.get(sid)["state"] == "paused"
+    call(client, sid, action="set-enabled", enabled=False)
+    assert hub.scheduler.store.get(sid)["state"] == "paused"
+
+
+def test_a_normal_conversation_still_uses_its_own_scheduled_tasks(client):
+    sid = create(client)
+    assert get(client, sid)["enabled"] is False
+    status, result = client.request("/api/scheduler/save", {
+        "session": sid, "revision": None, "kind": "delay", "interval": 300, "prompt": "普通对话也能用", "confirm": True})
+    assert status == 200 and result["plan"]["sid"] == sid
+    assert get(client, sid)["schedule"]["configured"] is True
