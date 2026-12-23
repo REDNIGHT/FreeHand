@@ -176,9 +176,10 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       const busy = users?.some(u => u.running);
       const count = users && tr(`${users.length} chats`, `${users.length} 对话`);
       const status = busy ? tr('Running', '运行中') : tr('Idle', '空闲');
+      const missing = data.invalidSnapshot ? snapshots.empty(data) : tr('Not refreshed', '尚未刷新');
       return { key: w.path, name: baseName(w.path), title: w.path, selected: w === tree,
         match: [w.path, short(w.path), w.branch, w.bookmark].join(' '), busy, users,
-        tags: [w.main && main, users ? `${count} · ${status}` : tr('Not refreshed', '尚未刷新')]
+        tags: [w.main && main, users ? `${count} · ${status}` : missing]
           .filter(Boolean).join(' · '),
         disabled: !w.identity || w.error || (w.unregistered && !w.selectable && !w.needsTrust),
         select: () => select(p, w) };
@@ -209,6 +210,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     rows.sort((a, b) => Number(!!b.main) - Number(!!a.main) || recent(b) - recent(a));
     p.data.worktrees = rows;
     p.data.occupancy = data.occupancy;
+    p.data.invalidSnapshot = data.invalidSnapshot;
     p.data.refreshed = data.refreshed;
     p.data.main = data.main;
     p.root = rows.find(w => w.path === data.root);

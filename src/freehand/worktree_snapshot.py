@@ -16,7 +16,7 @@ from freehand.runtime import auth
 from freehand.workbench import require, WorkbenchError
 
 STALE = 'Worktree changed. Refresh and try again. 工作树已变化，请刷新后重试。'
-_VERSION = 1
+_VERSION = 2
 _active: dict[Path, Future] = {}
 _lock = threading.Lock()
 
@@ -57,11 +57,7 @@ def _read(path: Path) -> dict:
     rows = data.get('worktrees')
     if (data.get('version') != _VERSION or not isinstance(rows, list) or not isinstance(data.get('occupancy'), dict)
             or not all(isinstance(w, dict) and isinstance(w.get('path'), str) for w in rows)):
-        return {'worktrees': [], 'occupancy': {}}
-    # Older snapshots included archived conversations. Filter without rescanning sessions on a cache hit.
-    for group in data['occupancy'].values():
-        if isinstance(group, dict) and isinstance(group.get('users'), list):
-            group['users'] = [user for user in group['users'] if isinstance(user, dict) and not user.get('archived')]
+        return {'worktrees': [], 'occupancy': {}, 'invalidSnapshot': path.exists()}
     return data
 
 

@@ -49,4 +49,4 @@ def resume_workdir(c, source: Path, target: Path) -> None:
         raise ControlError("Use a new conversation for working folders with different trust decisions.")
     c.snaps.bind_workdir()
     c._use_workdir(target, Snapshots(c.dir, target))
-    conversation_branch.initialize(c.dir, target)
+    conversation_branch.initialize(c.dir, target, moved_from=source)

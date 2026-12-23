@@ -1,5 +1,5 @@
 """The three visible worktree lists share the same manually refreshed project snapshot."""
-from browser_ui import click, key, refresh_worktrees, save_worktrees
+from browser_ui import click, key, refresh_worktrees, review_screenshots, save_worktrees
 from freehand import session
 from test_gitflow import client as git_client, linked
 from test_web_e2e import chrome_page as browser
@@ -46,6 +46,29 @@ def test_manual_worktree_menu_panel_and_draft(client, chrome_page, tmp_path):
     click(page, '.draft-trees .tree-refresh')
     page.wait_for("document.querySelector('.draft-trees [title*=linked] small')?.title === 'Again'")
     assert not page.exceptions
+
+
+def test_invalid_snapshot_offers_manual_refresh_at_each_entry(client, chrome_page, isolated_home):
+    root, _, sid = linked(client)
+    save_worktrees(client, root)
+    cache, = (isolated_home / 'cache/worktrees/git').glob('*.json')
+    cache.write_text('{')
+    page = chrome_page
+    start(page, client, sid)
+    page.wait_for("document.querySelector('.chip.worktree')?.checkVisibility()")
+    page.eval('window.freehandLanguage("zh")')
+    page.eval("freehandWorkbench.open('git', {worktrees:true})")
+    page.wait_for("document.querySelector('.snapshot-empty')?.textContent.includes('无法读取')")
+    click(page, '.chip.worktree')
+    page.wait_for("document.querySelector('.worktrees-menu .empty')?.textContent.includes('无法读取')")
+    review_screenshots(page, 'snapshot')
+    key(page, 'Escape')
+    page.eval(f'openFolder({str(root)!r})')
+    page.wait_for("document.querySelector('.draft-trees')?.textContent.includes('无法读取')")
+    assert cache.read_text() == '{'
+    click(page, '.draft-trees .tree-refresh')
+    page.wait_for("document.querySelectorAll('.draft-trees .draft-option').length === 2")
+    page.wait_for("!document.querySelector('.draft-trees').textContent.includes('无法读取')")
 
 
 def test_path_then_users_then_commits_and_failed_refresh_restores_snapshot(client, chrome_page, monkeypatch):
