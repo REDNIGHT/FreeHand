@@ -326,8 +326,13 @@ def test_select_current_mainline_updates_branches_and_disables_both_actions(clie
     start(page, client, c.dir.name)
     page.eval("freehandLanguage('zh'); freehandWorkbench.open('git', {tab:'Branches'})")
     page.wait_for("document.querySelector('.branch-mainline')?.textContent === '主线分支 · main'")
-    click(page, '.merge-target')
-    page.wait_for("!!document.querySelector('.merge-now:enabled')")
+    click(page, '.branch-mainline')
+    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] [title=main] > .i')")
+    assert page.eval("view.menuFrom === document.querySelector('.branch-mainline')")
+    assert not page.eval("!!document.querySelector('.merge-actions')")
+    review_screenshots(page, 'branch-mainline-git')
+    page.call('Input.insertText', {'text': 'LOGIN'})
+    assert page.eval("document.querySelector('.targets-menu .branch-list').textContent") == 'feature/login'
     click(page, '.targets-menu button[title="feature/login"]')
     page.wait_for("document.querySelector('.branch-mainline')?.textContent === '主线分支 · feature/login'")
     check_arrows(page, 'included', 'included')
@@ -338,4 +343,19 @@ def test_select_current_mainline_updates_branches_and_disables_both_actions(clie
     review_screenshots(page, 'same-mainline-git')
     click(page, '.no-mainline')
     page.wait_for("document.querySelector('.branch-mainline')?.textContent === '无主线'")
+    target = 'preview/desktop-release-with-a-long-branch-name'
+    wb.git(c.cwd, 'branch', target, 'release')
+    page.eval("document.documentElement.style.setProperty('--drawer-width', '340px')")
+    click(page, '.branch-mainline')
+    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .no-mainline > .i')")
+    click(page, f'.targets-menu button[title="{target}"]')
+    page.wait_for(f"document.querySelector('.merge-target[data-status=pending]')?.textContent === '{target}'")
+    assert page.eval("document.querySelector('.branch-mainline').title") == target
+    assert page.eval("""(() => {
+        const row = document.querySelector('.branch-mainline'), text = row.querySelector('span');
+        return text.scrollWidth > text.clientWidth && row.scrollWidth === row.clientWidth;
+    })()""")
+    review_screenshots(page, 'branch-mainline-narrow')
+    assert wb.git(c.cwd, 'branch', '--show-current').strip() == 'feature/login'
+    assert targets.status(client, c)['target'] == target
     assert not sent and not page.exceptions
