@@ -1,10 +1,10 @@
 """The single adapter between the scheduler and the native conversation controller."""
 from __future__ import annotations
 
-import fcntl
+import contextlib
 import json
 
-from freehand import hooks
+from freehand import hooks, session
 from freehand.control import ControlError, Controller
 from freehand.extensions.scheduled_turn import RequestMeter, turn_policy
 
@@ -48,7 +48,7 @@ def send(controller, message, meter: RequestMeter, expired):
     controller.listeners.append(observe)
     journal = controller.dir / 'log' / 'journal.jsonl'
     with controller.lock:
-        if controller.busy or controller.locked_elsewhere():
+        if controller.busy:
             return 'busy', ''
         if expired.is_set():
             return 'timeout', ''
@@ -78,12 +78,10 @@ def continue_session(store, rid, spec, expired, on_open):
         return 'hooks', ''
     with command_path(store.home, spec) as environment:
         # Opening a controller can repair the transcript. Guard that separately; send() owns its normal turn lock.
-        state = folder / '.state'
-        state.mkdir(exist_ok=True)
-        with (state / 'session.lock').open('a') as lock:
+        with contextlib.ExitStack() as opening:
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
+                opening.enter_context(session.locked(folder))
+            except RuntimeError:
                 return 'busy', ''
             controller = Controller(folder, cwd)
         try:

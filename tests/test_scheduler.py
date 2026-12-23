@@ -111,7 +111,7 @@ def idle(_):
 
 def manual(pump):
     change(pump, 'run')
-    rid, = pump.store.dispatch(idle, idle)
+    rid, = pump.store.dispatch(idle)
     return rid
 
 
@@ -169,19 +169,19 @@ def test_concurrent_restart_sleep_and_budget(pump, isolated_home):
     save(pump)
     pump.now += 300 * 5000
     with ThreadPoolExecutor(5) as pool:
-        claims = list(pool.map(lambda _: Store(isolated_home, lambda: pump.now).dispatch(idle, idle), range(12)))
+        claims = list(pool.map(lambda _: Store(isolated_home, lambda: pump.now).dispatch(idle), range(12)))
     assert sum(claims, []) == [1]
     assert pump.store.begin(1) and not pump.store.begin(1)
     with ThreadPoolExecutor(4) as pool:
         assert sum(pool.map(lambda _: pump.store.charge(1), range(33))) == storage.BUDGET
-    assert not pump.store.dispatch(idle, idle)
+    assert not pump.store.dispatch(idle)
     job = pump.store.get(pump.sid)
     assert job['runs'][0]['status'] == 'interrupted' and job['state'] == 'paused' and not job['due']
     assert len(pump.store.notices()) == 1 and not pump.store.notices()
     change(pump, 'delete')
     assert save(pump)['used'] == storage.BUDGET
     change(pump, 'run')
-    assert not pump.store.dispatch(idle, idle)
+    assert not pump.store.dispatch(idle)
     assert pump.store.get(pump.sid)['runs'][0]['status'] == 'budget'
     pump.now += 86400
     assert not pump.store.get(pump.sid)['used']
@@ -204,7 +204,7 @@ def test_no_double_start_or_follow_up_after_pause(pump):
     assert not store.get(pump.sid)['due'] and store.get(pump.sid)['state'] == 'paused'
     rid = manual(pump)
     pump.now += 100
-    assert not store.begin(rid) and not store.dispatch(idle, idle)
+    assert not store.begin(rid) and not store.dispatch(idle)
     assert store.get(pump.sid)['runs'][0]['status'] == 'interrupted'
 
 
@@ -219,7 +219,7 @@ def test_concurrency_and_project_overlap(pump, tmp_path):
         save(pump, session=sid)
         ids.append(sid)
     pump.now += 300
-    assert len(pump.store.dispatch(idle, idle)) == 2
+    assert len(pump.store.dispatch(idle)) == 2
     assert sorted(pump.store.get(s)['runs'][0]['status'] for s in ids) == ['busy', 'queued', 'start', 'start']
 
 
@@ -228,17 +228,16 @@ def test_busy_policy_no_message_or_interrupt(pump, kind, skip):
     save(pump, kind=kind, at=pump.now+300, skip=skip)
     pump.now += 300
     with Agent(pump.d)._session_lock():
-        pump.tick()
-        assert not pump.children
+        assert not pump.store.dispatch(pump.busy)
         plan = pump.store.get(pump.sid)
         assert plan['runs'][0]['status'] == ('busy' if skip else 'queued')
         assert plan['due'] == (pump.now + 300 if skip and kind == 'delay' else None)
         if not skip:
-            rid, = pump.store.dispatch(idle, idle)  # a terminal won the race between claim and session lock
+            rid, = pump.store.dispatch(idle)  # a terminal won the race between claim and session lock
             worker.run(pump.store, rid, *pump.store.begin(rid))
             assert pump.store.get(pump.sid)['runs'][0]['status'] == 'queued'
         assert not (pump.d / 'messages.json').exists()
-    assert pump.store.dispatch(pump.alive, pump.busy) == ([] if skip else [rid])
+    assert pump.store.dispatch(pump.busy) == ([] if skip else [rid])
 
 
 def test_wait_timeout_releases_idle_server(pump, project):
@@ -246,15 +245,88 @@ def test_wait_timeout_releases_idle_server(pump, project):
     hub = Hub(project)
     hub.scheduler = pump
     save(pump, skip=False, access='write')
-    pump.tick()
+    pump.store.dispatch(pump.busy)
     assert not hub.busy()
     with Agent(session.create(project, interactive=True))._session_lock():
         pump.now += 300
-        pump.tick()
+        pump.store.dispatch(pump.busy)
         assert hub.busy() and hub.idle_for() == 0
         pump.now += 601
-        pump.tick()
+        pump.store.dispatch(pump.busy)
         assert not hub.busy() and pump.store.get(pump.sid)['runs'][0]['status'] == 'busy'
+
+
+def test_web_takes_over_after_login_dispatcher_exits(pump, monkeypatch):
+    login = scheduler.Scheduler()
+    login.store.clock = pump.store.clock
+    entered, release = threading.Event(), threading.Event()
+    checked = threading.Event()
+
+    def hold():
+        entered.set()
+        release.wait(10)
+        return None
+
+    def busy(_):
+        checked.set()
+        return True
+
+    save(pump)
+    monkeypatch.setattr(login.store, 'next_due', hold)
+    monkeypatch.setattr(pump, 'busy', busy)
+    pump.now += 300
+    with ThreadPoolExecutor(1) as pool:
+        login_wake = pool.submit(login.loop, wake=True)
+        try:
+            assert entered.wait(5)
+            pump.start()
+            assert not checked.wait(0.2)
+            release.set()
+            login_wake.result(timeout=5)
+            assert checked.wait(6)
+        finally:
+            release.set()
+            pump.close()
+    assert [run['status'] for run in pump.store.get(pump.sid)['runs']] == ['busy']
+
+
+def test_web_and_login_wake_handoff_during_turn(project, isolated_home):
+    entered, release = threading.Event(), threading.Event()
+
+    def hold(_):
+        entered.set()
+        assert release.wait(15)
+        return [say('done')]
+
+    fake = FakeResponses([hold, [say('again')]])
+    web = scheduler.Scheduler()
+    try:
+        session.save_setting('api_base', fake.url)
+        web.sid = session.create(project, interactive=True).name
+        save(web)
+        change(web, 'run')
+        web.start()
+        assert entered.wait(10)
+        scheduler.main('wake')
+        web.close()
+        # The worker outlives the Web dispatcher. A login wake must not report it as interrupted.
+        scheduler.main('wake')
+        assert web.store.get(web.sid)['runs'][0]['status'] == 'running'
+        assert len(fake.requests) == 1
+        release.set()
+        child, = web.children.values()
+        assert child.wait(timeout=10) == 0
+        change(web, 'run')
+        scheduler.main('wake')
+        assert [r['status'] for r in web.store.get(web.sid)['runs']] == ['success', 'success']
+        assert len(fake.requests) == 2
+        assert not list(isolated_home.glob('schedule-*.lock'))
+    finally:
+        release.set()
+        web.close()
+        for child in web.children.values():
+            child.wait(timeout=10)
+        fake.close()
 
 
 def test_mock_wake_process_and_model_owned_next_wake(project, isolated_home):
@@ -415,13 +487,13 @@ def test_event_polling_does_not_spend_until_triggered(pump, project, monkeypatch
     monkeypatch.setattr(conversation, 'continue_session', execute)
     pump.now += 60
     with Agent(pump.d)._session_lock():
-        pump.tick()
+        pump.store.dispatch(pump.busy)
     assert pump.store.get(pump.sid)['runs'][0]['status'] == 'busy'
     for condition in (False, True):
         if condition:
             (project / 'done').touch()
         pump.now += 60
-        rid, = pump.store.dispatch(idle, idle)
+        rid, = pump.store.dispatch(idle)
         spec, kind = pump.store.begin(rid)
         worker.run(pump.store, rid, spec, kind)
         job = pump.store.get(pump.sid)
@@ -431,7 +503,7 @@ def test_event_polling_does_not_spend_until_triggered(pump, project, monkeypatch
     (pump.d / 'scheduler/check.py').write_text('print("TRIGGER")')
     assert pump.api('get', {'session': pump.sid})['plan']['changed']
     pump.now += 60
-    rid, = pump.store.dispatch(idle, idle)
+    rid, = pump.store.dispatch(idle)
     worker.run(pump.store, rid, *pump.store.begin(rid))
     job = pump.store.get(pump.sid)
     assert job['runs'][0]['status'] == 'check_error' and job['state'] == 'paused' and turns == [pump.d]
@@ -456,7 +528,7 @@ def test_script_running_pid_stop_and_timeout(pump, project, monkeypatch):
     script = 'import time; time.sleep(15)'
     save(pump, kind='event', source=script, interval=60)
     pump.now += 60
-    rid, = pump.store.dispatch(idle, idle)
+    rid, = pump.store.dispatch(idle)
     with ThreadPoolExecutor(1) as pool:
         future = pool.submit(worker.run, pump.store, rid, *pump.store.begin(rid))
         for _ in range(80):
@@ -479,10 +551,10 @@ def test_keep_ai_interval_when_busy_then_stop_on_invalid(pump):
     pump.store.finish(rid, 'success', result(after_minutes=15))
     pump.now += 900
     with Agent(pump.d)._session_lock():
-        pump.tick()
+        pump.store.dispatch(pump.busy)
     assert pump.store.get(pump.sid)['due'] == pump.now + 900
     pump.now += 900
-    rid, = pump.store.dispatch(idle, idle)
+    rid, = pump.store.dispatch(idle)
     pump.store.begin(rid)
     pump.store.finish(rid, 'success', 'missing decision')
     plan = pump.store.get(pump.sid)
@@ -752,15 +824,15 @@ def test_manual_busy_keeps_ai_deadline_and_reason_across_restart(pump, skip):
     before = store.get(pump.sid)
     change(pump, 'run')
     restarted = Store(store.home, store.clock)
-    assert not restarted.dispatch(idle, lambda spec: True)
+    assert not restarted.dispatch(lambda spec: True)
     if not skip:
         pump.now += 601
-        assert not restarted.dispatch(idle, idle)
+        assert not restarted.dispatch(idle)
     after = restarted.get(pump.sid)
     assert after['runs'][0]['status'] == 'busy'
     assert all(before[k] == after[k] for k in ('due', 'trigger', 'reason', 'state'))
     pump.now = before['due']
-    assert len(restarted.dispatch(idle, idle)) == 1
+    assert len(restarted.dispatch(idle)) == 1
 
 
 def test_deadline_during_manual_attempt_cannot_duplicate(pump):
@@ -768,7 +840,7 @@ def test_deadline_during_manual_attempt_cannot_duplicate(pump):
     rid = manual(pump)
     assert pump.store.begin(rid)
     pump.now += 301
-    assert pump.store.dispatch(lambda sid: True, idle) == []
+    assert pump.store.dispatch(idle, {rid}) == []
     pump.store.finish(rid, 'unknown')
     assert not pump.store.get(pump.sid)['due']
 
@@ -779,7 +851,7 @@ def test_two_readers_share_project_even_with_another_locked_session(pump, projec
     save(pump, session=sid)
     pump.now += 301
     with Agent(session.create(project, interactive=True))._session_lock():
-        assert len(pump.store.dispatch(pump.alive, pump.busy)) == 2
+        assert len(pump.store.dispatch(pump.busy)) == 2
 
 
 def test_read_queries_do_not_contend_for_write_lock(pump):

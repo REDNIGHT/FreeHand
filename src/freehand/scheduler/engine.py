@@ -1,13 +1,11 @@
-"""The Web server and an optional login agent pump the same queue. Each turn owns its own process."""
+"""One dispatcher per data directory. Web stays available; a login wake only drains pending work."""
 from __future__ import annotations
 
-import contextlib
 import os
 import sqlite3
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 
 from freehand import session, workbench
@@ -18,18 +16,6 @@ from .launchd import command
 from .storage import Store, overlaps
 
 
-@contextlib.contextmanager
-def lease(home, job):
-    import fcntl
-    with (home / ('schedule-' + job + '.lock')).open('a') as stream:
-        try:
-            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            yield False
-        else:
-            yield True
-
-
 class Scheduler:
     def __init__(self, hub=None):
         self.hub = hub
@@ -38,7 +24,6 @@ class Scheduler:
         self.changed = threading.Event()
         self.children = {}
         self.endpoint = Endpoint(self)
-        self.waiting = False
         self.thread = None
         self.error = ''
 
@@ -52,25 +37,47 @@ class Scheduler:
         if self.thread:
             self.thread.join(timeout=2)
 
-    def loop(self):
+    def loop(self, *, wake=False):
+        import fcntl
+        while not self.stop.is_set():
+            self.changed.clear()
+            if not self.store.path.is_file():
+                if wake:
+                    return
+                self.changed.wait(30)
+                continue
+            try:
+                with (self.store.home / 'scheduler.lock').open('a') as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    return self.serve(lock.fileno(), wake)
+            except BlockingIOError:
+                if wake:
+                    return
+            except OSError:
+                if wake:
+                    raise
+                self.error = '无法打开调度锁，请检查数据目录'
+            self.changed.wait(3)
+
+    def serve(self, fd, wake):
         while not self.stop.is_set():
             self.changed.clear()
             delay = 3
             try:
                 due = self.store.next_due()
-                if self.children or self.waiting or (due is not None and due <= self.store.now()):
-                    self.tick()
+                if self.active or (due is not None and due <= self.store.now()):
+                    self.tick(fd)
                 else:
                     # Local edits signal changed; the cap covers edits from another process and clock jumps.
                     delay = min(30, max(1, due - self.store.now())) if due is not None else 30
                 self.error = ''
             except (OSError, ValueError, sqlite3.Error):
+                if wake:
+                    raise
                 self.error = '定时调度失败，请检查数据目录、时区与磁盘空间'
+            if wake and not self.active:
+                return
             self.changed.wait(delay)
-
-    def alive(self, job):
-        with lease(self.store.home, job) as acquired:
-            return not acquired
 
     def busy(self, spec):
         sid = spec['session']
@@ -92,31 +99,25 @@ class Scheduler:
                 return True
         return False
 
-    def tick(self):
-        if not self.store.path.is_file():
-            self.waiting = False
-            return
-        # A worker losing the session lock may have requeued its claim. Recover only expired starts and lost leases.
-        for rid, child in list(self.children.items()):
-            if child.poll() is not None:
-                del self.children[rid]
-        for rid in self.store.dispatch(self.alive, self.busy):
+    def tick(self, fd):
+        self.children = {rid: p for rid, p in self.children.items() if p.poll() is None}
+        for rid in self.store.dispatch(self.busy, self.children):
             env = pylaunch.child_env()
             env['FREEHAND_HOME'] = str(self.store.home)
             if not getattr(sys, 'frozen', False):
                 env['PYTHONPATH'] = os.pathsep.join(filter(None, [str(Path(__file__).resolve().parents[2]),
                                                                   env.get('PYTHONPATH')]))
             try:
-                self.children[rid] = subprocess.Popen(command(str(rid)), cwd=self.store.home, env=env,
-                                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                                      stderr=subprocess.DEVNULL, start_new_session=True)
+                # On dispatcher exit, the same flock survives until its last worker exits. No per-session leases.
+                self.children[rid] = subprocess.Popen(
+                    command(str(rid)), cwd=self.store.home, env=env, pass_fds=(fd,), start_new_session=True,
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             except OSError:
                 self.store.finish(rid, 'failed')
-        self.waiting = self.store.waiting
 
     @property
     def active(self):
-        return self.waiting or bool(self.children)
+        return self.store.waiting or bool(self.children)
 
     def revoke(self, sid):
         self.store.revoke(sid)
@@ -129,21 +130,12 @@ def main(action):
     if action == 'files':
         from .commands import execute
         return execute()
-    scheduler = Scheduler()
-    store = scheduler.store
     if action == 'wake':
-        while store.path.is_file():
-            scheduler.tick()
-            if not scheduler.waiting and not scheduler.children:
-                break
-            time.sleep(3)
-        return 0
-    rid = int(action)
-    with store.transaction(write=False) as db:
-        row = db.execute("SELECT sid FROM attempts WHERE id=? AND status='start'", (rid,)).fetchone()
-    if row:
-        with lease(store.home, row['sid']) as acquired:
-            if acquired and (entry := store.begin(rid)):
-                from .worker import run
-                run(store, rid, *entry)
+        Scheduler().loop(wake=True)
+    else:
+        store = Store(auth.home())
+        rid = int(action)
+        if entry := store.begin(rid):
+            from .worker import run
+            run(store, rid, *entry)
     return 0

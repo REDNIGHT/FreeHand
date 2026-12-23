@@ -1,4 +1,4 @@
-"""One revocable wake plan per conversation. Web and launchd claim the same durable queue."""
+"""One revocable wake plan per conversation. Consume a deadline and record its attempt in one transaction."""
 from __future__ import annotations
 
 import contextlib
@@ -178,7 +178,7 @@ class Store:
         db.execute("INSERT INTO attempts(sid,revision,kind,queued,status) VALUES(?,?,?,?,'queued')",
                    (plan['sid'], token, kind, self.now()))
 
-    def dispatch(self, alive, busy):
+    def dispatch(self, busy, workers=()):
         now, picked = self.now(), []
         with self.transaction() as db:
             # Consume the one pending deadline, not a backlog of missed polls.
@@ -191,7 +191,10 @@ class Store:
             for row in rows:
                 if row['status'] == 'queued':
                     continue
-                stale = not 0 <= now - row['started'] <= GRACE if row['status'] == 'start' else not alive(row['sid'])
+                if row['status'] == 'start':
+                    stale = not 0 <= now - row['started'] <= GRACE
+                else:
+                    stale = row['id'] not in workers
                 if stale:
                     self.end(db, row['id'], 'interrupted')
                 else:
