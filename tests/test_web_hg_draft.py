@@ -402,3 +402,30 @@ def test_share_inherits_committed_branch_not_pending_name(client, repo, chrome_p
     child = send(page, client)
     assert hgflow.current(child.cwd)['branch'] == 'default'
     assert hgflow.current(repo)['branch'] == 'pending' and len(model.requests) == 1
+
+
+def test_first_send_follows_current_share_and_bookmark(client, repo, chrome_page, model):
+    from pathlib import Path
+    from freehand import conversation_branch
+    page = chrome_page
+    hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': 'original'}, prefer_name=True)
+    save_worktrees(client)
+    open_new(page, client)
+    click(page, '.draft-trees [title$="/original"]')
+    page.wait_for("!!document.querySelector('.draft-branches [title=original]')", timeout=30)
+    before = page.eval('freehandNewSession(true)')['worktree']
+    assert before['action'] == 'use' and before['bookmark'] == 'original'
+    share = Path(before['path'])
+    hg(share, 'bookmark', 'active-now')
+    hg(share, 'branch', 'release')
+    (share / 'code').write_text('another conversation changed this')
+    hg(share, 'commit', '-m', 'advance')
+    live = hgflow.current(share)
+    page.eval("freehandLanguage('zh'); performance.clearResourceTimings()")
+    c = send(page, client)
+    page.wait_for("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'active-now'", timeout=30)
+    assert c.cwd == share and conversation_branch.assigned(c.dir, share) == 'release'
+    assert hgflow.current(share) == live and session.info(c.dir)['worktree']['base'] == live['node']
+    assert not page.eval("performance.getEntriesByType('resource').some(e=>e.name.includes('worktree-snapshot'))")
+    assert len(model.requests) == 1 and not page.exceptions
+    review_screenshots(page, 'hg-live-first-send')

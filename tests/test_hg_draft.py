@@ -143,3 +143,20 @@ def test_draft_current_branch_as_mainline(client, repo):
     data['target'] = target(data, 'branch', 'default')
     result = saved(client, data)
     assert result['hg'] == {'path': str(repo), 'branch': 'default', 'bookmark': 'trunk'}
+
+
+@pytest.mark.parametrize('kind,name', [('branch', 'default'), ('bookmark', 'trunk')])
+def test_use_follows_moving_hg_mainline_without_switching_it(client, repo, kind, name):
+    from freehand import hgshares
+    hg(repo, 'bookmark', 'trunk')
+    hgshares.bind(repo, {'vcs': 'hg', 'mode': 'folder'})
+    main = proposal(client)
+    data = proposal(client, 1, target=target(main, kind, name))
+    (repo / 'code').write_text('new mainline commit')
+    hg(repo, 'commit', '-m', 'advance mainline')
+    before = hgflow.current(repo)
+    assert before['node'] != main['node']
+    result = saved(client, data)
+    assert result['hg'] == {'path': str(repo), 'branch': 'default', 'bookmark': 'trunk'}
+    assert result['hgRef']['name'] == name and hgflow.current(repo) == before
+    assert submit(client, data | {'target': data['target'] | {'identity': 'replaced'}})[0] == 409
