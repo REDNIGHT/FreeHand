@@ -1305,6 +1305,12 @@ class Handler(BaseHTTPRequestHandler):
                     return task_panel.api(hub, c, data)
                 except (ValueError, OSError) as exc:
                     raise ApiError(409, str(exc)) from None
+            if action == "bot":
+                from freehand import bot_panel
+                try:
+                    return bot_panel.operate(c, data, hub)
+                except (ValueError, OSError) as exc:
+                    raise ApiError(409, str(exc)) from None
             if action == "trim":
                 if (self.headers.get("Origin") not in self.own_origin()
                         or self.headers.get("Sec-Fetch-Site") != "same-origin"):

@@ -1,0 +1,251 @@
+"""The Bot tab in a real browser: a mode of the open conversation, its four modules and the jump to Scheduled tasks."""
+import json
+
+from freehand import bot_panel, server, session
+from repl_driver import wait_until
+import test_web_workbench as web
+
+client = web.client
+chrome_page = web.chrome_page
+PANEL = "document.querySelector('.workbench[data-section=bot]')"
+SWITCH = f"{PANEL}?.querySelector('.bot-switch')"
+DUTY = "[data-module=duty] textarea"
+MEMORY = "[data-module=memory] textarea"
+
+
+def bot_tab(page):
+    page.eval("freehandPanels.openPanel('files')")
+    page.wait_for("!!document.querySelector('.drawer-tabs [data-panel=bot]')")
+    page.eval("document.querySelector('.drawer-tabs [data-panel=bot]').click()")
+    page.wait_for(f"!!{SWITCH}")
+
+
+def module_names(page):
+    return page.eval(f"[...{PANEL}.querySelectorAll('.bot-module-name')].map(n => n.textContent)")
+
+
+def click_btn(page, scope, label):
+    page.eval(f"[...{PANEL}.querySelectorAll({json.dumps(scope + ' .btn')})]"
+              f".find(b => b.textContent === {json.dumps(label)}).click()")
+
+
+def type_into(page, selector, text):
+    page.eval(f"(() => {{ const a = {PANEL}.querySelector({json.dumps(selector)}); a.value = {json.dumps(text)};"
+              "a.dispatchEvent(new Event('input')); })()")
+
+
+def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, chrome_page, isolated_home):
+    p = chrome_page
+    skill_dir = isolated_home / "skills" / "review"
+    skill_dir.mkdir(parents=True)
+    body = "---\nname: review\ndescription: 审查一次改动\n---\nSteps\n"
+    (skill_dir / "SKILL.md").write_text(body)
+    one, two = web.create(client), web.create(client)
+    c1, c2 = client.hub.controller(one), client.hub.controller(two)
+    session.set_title(c1.dir, "代码审查")
+    session.set_title(c2.dir, "代码审查")
+    web.start(p, client, one)
+    p.eval("window.freehandLanguage('zh')")
+    p.eval("$('input').focus(); setInput('已经写好的草稿'); keepDraft()")
+    bot_tab(p)
+    assert p.eval("document.querySelector('.drawer-tabs [data-panel=bot]').textContent") == "Bot"
+    p.wait_for(f"{SWITCH}?.getAttribute('aria-checked') === 'false'")
+    assert p.eval(f"{PANEL}.querySelector('.bot-name').textContent") == "代码审查"
+    # opening the tab does not turn Bot on: only the short entry is shown
+    assert p.eval(f"{PANEL}.querySelectorAll('.bot-module').length") == 0
+    assert "未开启 Bot 模式" in p.eval(f"{PANEL}.querySelector('.bot-entry').textContent")
+    assert client.request(f"/api/sessions/{one}/bot", {"action": "get"})[1]["enabled"] is False
+    # Switching on shows the four modules in order and sends nothing.
+    p.eval(f"{SWITCH}.click()")
+    p.wait_for(f"{SWITCH}.getAttribute('aria-checked') === 'true'")
+    assert module_names(p) == ["工作职责", "记忆", "技能管理", "例行任务"]
+    assert p.eval("input.value") == "已经写好的草稿"
+    assert c1.agent.meta["model_calls"] == 0 and not c1.busy
+    assert p.eval(f"{PANEL}.querySelectorAll('textarea').length") == 2
+    assert not p.eval(f"!!{PANEL}.querySelector('.bot-entry,.bot-editor button,.bot-editor summary')")
+    duty = "负责审查本项目的代码改动"
+    memory = "第一条记忆\n第二条记忆"
+    p.eval(f"{PANEL}.querySelector('{DUTY}').focus()")
+    type_into(p, DUTY, "初稿")
+    type_into(p, DUTY, duty)
+    wait_until(lambda: bot_panel.load(c1.dir)["duty"] == duty)
+    assert p.eval(f"document.activeElement === {PANEL}.querySelector('{DUTY}')")
+    type_into(p, MEMORY, memory)
+    assert p.eval("input.value") == "已经写好的草稿"
+    assert c1.agent.meta["model_calls"] == 0
+    # skills: pin, insert the slash invocation at the caret, unpin; the skill file is untouched
+    p.eval(f"{PANEL}.querySelector('[data-module=skill] summary').click()")
+    p.wait_for(f"!!{PANEL}.querySelector('.bot-skill[data-skill=review]')")
+    p.eval(f"{PANEL}.querySelector('.bot-skill[data-skill=review] .btn[aria-pressed=false]').click()")
+    pin = f"{PANEL}.querySelector('.bot-skill[data-skill=review] .btn[aria-pressed=true]')"
+    p.wait_for(f"{pin}?.textContent === '取消固定'")
+    p.eval("(() => { input.focus(); input.setSelectionRange(0, 0); })()")
+    click_btn(p, ".bot-skill[data-skill=review]", "加入草稿")
+    assert p.eval("input.value") == "/review 已经写好的草稿"
+    assert bot_panel.load(c1.dir)["memory"] == memory
+    assert p.eval("view.commands.some(c => c.name === 'review' && c.kind === 'skill')")
+    assert (skill_dir / "SKILL.md").read_text() == body
+    p.eval(f"{PANEL}.querySelector('.bot-skill[data-skill=review] .btn[aria-pressed=true]').click()")
+    p.wait_for(f"{PANEL}.querySelector('.bot-skill[data-skill=review] .btn[aria-pressed=false]')?.textContent === '固定'")
+    # routine task: not set yet, and the row still jumps to this conversation's own Scheduled tasks tab
+    p.wait_for(f"{PANEL}.querySelector('.bot-schedule .bot-module-meta')?.textContent === '未设置'")
+    p.eval(f"{PANEL}.querySelector('.bot-schedule').click()")
+    p.wait_for("!!document.querySelector('.wake-panel')")
+    assert p.eval("document.querySelector('.drawer-tabs .on').dataset.panel") == "scheduler"
+    assert p.eval("document.querySelector('.drawer-tabs [data-panel=bot]') !== null")
+    # the same-named conversation keeps its own switch and none of this conversation's data
+    p.eval(f"void openSession({json.dumps(two)})")
+    p.wait_for(f"view.session === {json.dumps(two)}")
+    bot_tab(p)
+    p.wait_for(f"{SWITCH}?.getAttribute('aria-checked') === 'false'")
+    assert module_names(p) == []
+    p.eval(f"{SWITCH}.click()")
+    p.wait_for(f"{SWITCH}.getAttribute('aria-checked') === 'true'")
+    assert p.eval(f"{PANEL}.querySelector('{DUTY}').value") == ""
+    assert p.eval(f"{PANEL}.querySelector('{MEMORY}').value") == ""
+    type_into(p, MEMORY, "只属于第二条对话")
+    assert p.eval(f"{PANEL}.querySelector('[data-module=skill] .bot-module-meta').textContent") == "0 项"
+    # back to the first: its own switch, data and draft; a rename reaches the name beside the switch
+    p.eval(f"void openSession({json.dumps(one)})")
+    p.wait_for(f"view.session === {json.dumps(one)}")
+    bot_tab(p)
+    p.wait_for(f"{SWITCH}?.getAttribute('aria-checked') === 'true'")
+    assert p.eval(f"{PANEL}.querySelector('{DUTY}').value") == duty
+    assert p.eval(f"{PANEL}.querySelector('{MEMORY}').value") == memory
+    assert p.eval("input.value") == "/review 已经写好的草稿"
+    p.eval("setState({...view.state, title: '代码审查（改）'})")
+    p.wait_for(f"{PANEL}.querySelector('.bot-name').textContent === '代码审查（改）'")
+    # turning Bot off keeps configuration, draft and conversation; turning it on shows them again
+    p.eval(f"{SWITCH}.click()")
+    p.wait_for(f"{SWITCH}.getAttribute('aria-checked') === 'false'")
+    assert module_names(p) == []
+    p.eval("setInput('关闭后的新草稿'); keepDraft()")
+    p.eval(f"{SWITCH}.click()")
+    p.wait_for(f"{SWITCH}.getAttribute('aria-checked') === 'true'")
+    assert p.eval(f"{PANEL}.querySelector('{DUTY}').value") == duty
+    assert p.eval(f"{PANEL}.querySelector('{MEMORY}').value") == memory
+    assert p.eval("input.value") == "关闭后的新草稿"
+    assert p.eval("view.session") == one
+    assert sorted(x.name for x in session.sessions_dir().iterdir()) == sorted([one, two])
+    wait_until(lambda: bot_panel.load(c2.dir)["memory"] == "只属于第二条对话")
+    # a page reload reads the state back from the conversation's own folder, not from page memory
+    memory += "\n刷新前补充的一行"
+    type_into(p, MEMORY, memory)
+    p.eval("window.__beforeReload = 1; location.reload()")
+    p.wait_for("typeof view !== 'undefined' && !window.__beforeReload", timeout=20)
+    p.eval("window.freehandLanguage('zh')")
+    p.eval(f"void openSession({json.dumps(one)})")
+    p.wait_for(f"view.session === {json.dumps(one)} && Boolean(view.overview)")
+    bot_tab(p)
+    p.wait_for(f"{SWITCH}?.getAttribute('aria-checked') === 'true'")
+    assert p.eval(f"{PANEL}.querySelector('{DUTY}').value") == duty
+    assert p.eval(f"{PANEL}.querySelector('{MEMORY}').value") == memory
+
+    p.eval(f"void openSession({json.dumps(two)})")
+    p.wait_for(f"view.session === {json.dumps(two)}")
+    bot_tab(p)
+    p.wait_for(f"{SWITCH}?.getAttribute('aria-checked') === 'true'")
+    assert p.eval(f"{PANEL}.querySelector('{MEMORY}').value") == "只属于第二条对话"
+    assert c1.agent.meta["model_calls"] == 0 and c2.agent.meta["model_calls"] == 0
+    assert not p.exceptions
+
+
+def test_bot_autosave_failure_keeps_text_until_corrected(client, chrome_page):
+    p = chrome_page
+    sid = web.create(client)
+    folder = client.hub.controller(sid).dir
+    client.request(f"/api/sessions/{sid}/bot", {"action": "set-enabled", "enabled": True})
+    web.start(p, client, sid)
+    p.eval("window.freehandLanguage('zh')")
+    bot_tab(p)
+    warning = f"{PANEL}.querySelector('[data-module=duty] .bot-error')"
+    too_long = "a" * (bot_panel.TEXT_MAX + 1)
+    type_into(p, DUTY, too_long)
+    p.wait_for(f"{warning}.textContent.includes('未保存')")
+    bot_tab(p)
+    assert p.eval(f"{PANEL}.querySelector('{DUTY}').value") == too_long
+    assert bot_panel.load(folder)["duty"] == ""
+    type_into(p, DUTY, "修正后的职责")
+    p.wait_for(f"!{warning}.textContent")
+    assert bot_panel.load(folder)["duty"] == "修正后的职责"
+    type_into(p, DUTY, "")
+    p.eval(f"{SWITCH}.click()")
+    p.wait_for(f"{SWITCH}.getAttribute('aria-checked') === 'false'")
+    assert bot_panel.load(folder)["duty"] == ""
+    assert not p.exceptions
+
+
+def test_bot_routine_task_shows_real_state_jumps_and_reflects_changes(client, chrome_page):
+    p = chrome_page
+    sid = web.create(client)
+    web.start(p, client, sid)
+    p.eval("window.freehandLanguage('zh')")
+    status, saved = client.request("/api/scheduler/save", {
+        "session": sid, "revision": None, "kind": "delay", "interval": 600, "prompt": "继续检查", "confirm": True})
+    assert status == 200, saved
+    bot_tab(p)
+    p.wait_for(f"{SWITCH}?.getAttribute('aria-checked') === 'false'")
+    p.eval(f"{SWITCH}.click()")
+    p.wait_for(f"{SWITCH}.getAttribute('aria-checked') === 'true'")
+    p.wait_for(f"{PANEL}.querySelector('.bot-schedule .bot-module-meta')?.textContent === '等待唤醒'")
+    assert "下次唤醒" in p.eval(f"{PANEL}.querySelector('.bot-schedule-detail').textContent")
+    p.eval(f"{PANEL}.querySelector('.bot-schedule').click()")
+    p.wait_for("!!document.querySelector('.wake-panel') && !!document.querySelector('.wake-card')")
+    assert "等待唤醒" in p.eval("document.querySelector('.wake-card').textContent")
+    # paused in the original Scheduled tasks tab: returning to Bot shows the latest state
+    p.eval("[...document.querySelector('.wake-panel').querySelectorAll('button')]"
+           ".find(b => b.textContent === '暂停').click()")
+    p.wait_for("document.querySelector('.wake-card')?.textContent.includes('已暂停')")
+    p.eval("document.querySelector('.drawer-tabs [data-panel=bot]').click()")
+    p.wait_for(f"{SWITCH}?.getAttribute('aria-checked') === 'true'")
+    p.wait_for(f"{PANEL}.querySelector('.bot-schedule .bot-module-meta')?.textContent === '已暂停'")
+    assert p.eval(f"!{PANEL}.querySelector('.bot-schedule-detail')")
+    # Bot offers no management: one row, which is the jump to the original tab
+    assert p.eval(f"[...{PANEL}.querySelectorAll('.bot-schedule button')].length") == 0
+    assert p.eval(f"{PANEL}.querySelector('.bot-schedule').tagName") == "BUTTON"
+    # toggling Bot off does not change or pause the plan, and the plain conversation keeps its own schedule
+    revision = client.hub.scheduler.store.get(sid)["revision"]
+    p.eval(f"{SWITCH}.click()")
+    p.wait_for(f"{SWITCH}.getAttribute('aria-checked') === 'false'")
+    assert client.hub.scheduler.store.get(sid)["revision"] == revision
+    assert client.hub.scheduler.store.get(sid)["state"] == "paused"
+    p.eval("document.querySelector('.drawer-tabs [data-panel=scheduler]').click()")
+    p.wait_for("document.querySelector('.wake-card')?.textContent.includes('已暂停')")
+    # a new plan from the original tab, without Bot, is visible to Bot after switching on again
+    p.eval("[...document.querySelector('.wake-panel').querySelectorAll('button')]"
+           ".find(b => b.textContent === '编辑').click()")
+    p.wait_for("!!document.querySelector('.wake-form')")
+    p.eval("document.querySelector('.wake-form').requestSubmit()")
+    p.wait_for("document.querySelector('.wake-card')?.textContent.includes('等待唤醒')")
+    p.eval("document.querySelector('.drawer-tabs [data-panel=bot]').click()")
+    p.wait_for(f"{SWITCH}?.getAttribute('aria-checked') === 'false'")
+    p.eval(f"{SWITCH}.click()")
+    p.wait_for(f"{SWITCH}.getAttribute('aria-checked') === 'true'")
+    p.wait_for(f"{PANEL}.querySelector('.bot-schedule .bot-module-meta')?.textContent === '等待唤醒'")
+    assert not p.exceptions
+
+
+def test_bot_tab_before_a_conversation_only_explains_and_creates_nothing(client, chrome_page):
+    p = chrome_page
+    p.navigate(server.address(client.httpd, client.hub))
+    p.wait_for("Boolean(view.overview && view.overview.version)")
+    p.eval("window.freehandLanguage('zh'); freehandWorkbench.open('bot')")
+    p.wait_for(f"!!{PANEL}?.querySelector('.panel-empty')")
+    assert "尚未开始对话" in p.eval(f"{PANEL}.querySelector('.panel-empty').textContent")
+    assert p.eval("view.session") is None and not client.hub.controllers
+    assert not p.exceptions
+
+
+def test_bot_tab_stays_visible_when_the_drawer_is_narrow(client, chrome_page):
+    p = chrome_page
+    sid = web.create(client)
+    web.start(p, client, sid)
+    bot_tab(p)
+    for width in (1360, 1100, 900, 760):
+        p.set_viewport(width, 800)
+        p.wait_for("(() => { const b = document.querySelector('.drawer-tabs [data-panel=bot]');"
+                   " const r = b.getBoundingClientRect();"
+                   " const t = document.querySelector('.drawer-tabs').getBoundingClientRect();"
+                   " return r.width > 0 && b.checkVisibility() && r.left >= t.left - 0.5"
+                   " && r.right <= t.right + 0.5 && r.bottom <= t.bottom + 0.5; })()")
+    assert not p.exceptions
