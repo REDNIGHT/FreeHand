@@ -8,7 +8,7 @@ from repl_driver import wait_until
 from freehand.vcs import hg
 from test_hgshares import share
 from test_mercurial import client as hg_client, repo as hg_repo
-from test_task_panel import endpoint
+from test_task_panel import endpoint, seed
 from test_workbench import create, post
 
 repo = hg_repo
@@ -20,22 +20,23 @@ def test_hg_tasks_follow_share(client, repo):
     req = endpoint(client, sid)
     main = req('bind', directory='docs/tasks', **req('binding'))
     req('refresh', **main)
-    data = req('new', item={'title': 'Original'}, **main)
+    data = seed(item={'title': 'Original'}, **main)
     key, version = data['task']['id'], data['version']
-    hg(repo, 'add', 'docs')
+    hg(repo, 'add', '.tasks')
     hg(repo, 'commit', '-m', 'task')
     other = share(client)
     checkout = endpoint(client, other.dir.name)('binding')
-    assert checkout == {'cwd': str(other.cwd), 'path': 'docs/tasks'}
+    assert checkout == {'cwd': str(other.cwd), 'directories': ['docs/tasks']}
     assert post(client, 'switch-worktree', sid, **{'from': str(repo), 'path': str(other.cwd)})[0] == 200
     assert req('binding') == checkout
     req('edit', 409, version=version, item={'title': 'stale'}, id=key, **main)
     req('edit', version=version, item={'title': 'In share'}, id=key, **checkout)
     (other.cwd / 'code').write_text('changed')
+    hg(other.cwd, 'addremove', '.tasks')
     hg(other.cwd, 'commit', '-m', 'code and task')
-    assert task_panel.Board(other.cwd / 'docs/tasks').active[key]['title'] == 'In share'
+    assert task_panel.Board(other.cwd / '.tasks').active[key]['title'] == 'In share'
     assert req('refresh', **checkout)['tasks'][0]['title'] == 'In share'
-    assert task_panel.Board(repo / 'docs/tasks').active[key]['title'] == 'Original'
+    assert task_panel.Board(repo / '.tasks').active[key]['title'] == 'Original'
 
 
 def test_hg_precommit_update_and_turn_end(client, repo):
@@ -47,9 +48,9 @@ def test_hg_precommit_update_and_turn_end(client, repo):
         sid = create(client)
         req = endpoint(client, sid)
         main = req('bind', directory='docs/tasks', **req('binding'))
-        data = req('new', item={'title': 'Ship Hg', 'user_note': 'keep hg'}, **main)
+        data = seed(item={'title': 'Ship Hg', 'user_note': 'keep hg'}, **main)
         key, version = data['task']['id'], data['version']
-        hg(repo, 'add', 'docs')
+        hg(repo, 'add', '.tasks')
         hg(repo, 'commit', '-m', 'initial tasks')
         command = (f'{session.own_command()} task update {key} --json {shlex.quote(json.dumps(final))} '
                    '&& printf code > hgcode.txt && hg add hgcode.txt && hg commit -m work')
@@ -57,7 +58,7 @@ def test_hg_precommit_update_and_turn_end(client, repo):
         wait_until(lambda: not client.hub.controller(sid).busy, what='hg precommit turn')
     finally:
         fake.close()
-    head = json.loads(hg(repo, 'cat', '-r', 'tip', f'docs/tasks/active/{key}.json'))
+    head = json.loads(hg(repo, 'cat', '-r', 'tip', f".tasks/active/{data['filename']}"))
     assert head['status'] == 'pending_review' and head['progress'] == 75 and head['user_note'] == 'keep hg'
     assert hg(repo, 'status').strip() == ''
     after = req('refresh', **main)

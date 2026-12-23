@@ -32,7 +32,7 @@
   };
   function busy() {
     for (const b of document.querySelectorAll(".tp-send")) {
-      b.disabled = atWork(view.state) || b.hasAttribute("data-pending");
+      b.disabled = atWork(view.state) || b.hasAttribute("data-pending") || b.hasAttribute("data-empty");
     }
   }
   addEventListener("freehand-state", busy);
@@ -83,20 +83,32 @@
   const percent = t => t.progress == null ? "—" : t.progress + "%";
   const score = n => n ? `${n}/5` : "—";
   const ratings = t => `${tr("Value", "价值")} ${score(t.value)}　${tr("Difficulty", "难度")} ${score(t.difficulty)}`;
+  const stamp = value => Date.parse(value) || 0;
+  const fullTime = value => stamp(value) ? new Date(value).toLocaleString() : "—";
+  const modified = t => t.updated_at || t.created_at;
+  function drawTime(node, t, field) {
+    const value = field === "completed" ? t.completed_at || modified(t)
+      : field === "created" ? t.created_at : modified(t);
+    const d = new Date(value), pad = n => String(n).padStart(2, "0");
+    node.textContent = stamp(value)
+      ? `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}` : "—";
+    node.title = `${tr("Created", "创建时间")}: ${fullTime(t.created_at)}\n`
+      + `${tr("Updated", "修改时间")}: ${fullTime(t.updated_at)}`;
+    if (t.completed_at) node.title += `\n${tr("Completed", "完成时间")}: ${fullTime(t.completed_at)}`;
+  }
   function details(t) {
     const dl = el("dl", "tp-details");
     const fields = {description: tr("Description", "任务描述"), expected_benefit: tr("Benefit", "预期收益"),
       acceptance: tr("Acceptance", "验收标准"), plan: tr("Plan", "实施方案"), completed: tr("Done", "已完成内容"),
       remaining: tr("Remaining", "剩余工作"), next_step: tr("Next", "下一步"), dependencies: tr("Depends on", "依赖任务"),
       blocker: tr("Blocker", "阻塞原因"), references: tr("References", "关联资料"), user_note: tr("Your note", "用户备注"),
-      completed_at: tr("Completed", "完成时间"), updated_at: tr("Updated", "更新时间")};
+      created_at: tr("Created", "创建时间"), updated_at: tr("Updated", "修改时间"), completed_at: tr("Completed", "完成时间")};
     for (const [key, label] of Object.entries(fields)) {
       const value = t[key];
-      if (!value?.length) continue;
-      const text = ["updated_at", "completed_at"].includes(key) ? new Date(value).toLocaleString() : value;
+      if (!value?.length && !["created_at", "updated_at"].includes(key)) continue;
+      const text = key.endsWith("_at") ? fullTime(value) : value;
       dl.append(el("dt", "", label), el("dd", "", Array.isArray(text) ? text.join("\n") : text));
     }
-    if (!dl.childElementCount) dl.append(tr("No details", "暂无详细资料"));
     return dl;
   }
 
@@ -109,7 +121,7 @@
   async function confirmLeave(body) {
     if (!dirty(body)) return true;
     return confirmDialog(tr("Discard unsaved edits?", "放弃未保存的编辑？"),
-      tr("Unsaved task edits or a new task will be lost.", "尚未保存的任务编辑或新建内容将丢失。"),
+      tr("Unsaved task edits will be lost.", "尚未保存的任务编辑将丢失。"),
       tr("Discard", "放弃"), {danger: true});
   }
   async function leave(action) {
@@ -132,7 +144,7 @@
   async function open(body, sid) {
     if (!sid) {
       body.replaceChildren(panelEmpty("folder", tr("Task panel", "任务面板"),
-        tr("Start a conversation to choose a folder.", "先开始一个对话，再选择任务目录。")));
+        tr("Start a conversation to use tasks.", "先开始一个对话，再使用任务面板。")));
       return;
     }
     const cwd = view.state.cwd;
@@ -141,13 +153,14 @@
     const instance = body.taskView = Symbol();
     const live = () => body.isConnected && body.taskView === instance &&
       sid === view.session && cwd === view.state?.cwd;
-    let path = "", data, filter = "", sort = "priority", query = "";
-    const request = (action, extra = {}) => api(`/api/sessions/${sid}/task-panel`, {action, cwd, path, ...extra});
+    let directories = [], data, filter = "", sort = "priority", query = "";
+    const request = (action, extra = {}) => api(`/api/sessions/${sid}/task-panel`,
+      {action, cwd, directories, ...extra});
     const binding = await request("binding");
     if (!live()) return;
     if (binding.cwd !== cwd) throw new Error(tr("Reopen this conversation.", "工作树已变化，请重新打开对话。"));
-    path = binding.path;
-    if (cache?.sid === sid && cache.cwd === cwd && cache.path === path) data = cache.data;
+    directories = binding.directories;
+    if (cache?.sid === sid && cache.cwd === cwd) data = cache.data;
     else cache = null;
     const cards = new Map();
     const refs = {};
@@ -176,9 +189,10 @@
     }
     function compare(a, b) {
       if (sort === "value") return (b.value || 0) - (a.value || 0) || (a.difficulty || 6) - (b.difficulty || 6);
-      if (sort === "time") return (b.updated_at || "").localeCompare(a.updated_at || "");
+      if (sort === "created") return stamp(b.created_at) - stamp(a.created_at);
+      if (sort === "time") return stamp(modified(b)) - stamp(modified(a));
       return (a.priority || "Z").localeCompare(b.priority || "Z")
-        || (a.created_at || "").localeCompare(b.created_at || "");
+        || stamp(a.created_at) - stamp(b.created_at);
     }
     async function save(action, extra, source) {
       const current = data;
@@ -189,6 +203,7 @@
       if (index < 0) data.tasks.push(t);
       else data.tasks[index] = t;
       data.versions[t.id] = next.version;
+      data.filenames[t.id] = next.filename;
       if (action === "reopen") {
         data.count = next.count;
         data.validArchived = Math.max(0, data.validArchived - 1);
@@ -208,7 +223,7 @@
       toast(t.status === "completed" ? tr("Refresh to archive.", "已标记完成，刷新列表后归档。")
         : tr("Task saved", "任务已保存"));
     }
-    function card(t, version, archived = false) {
+    function card(t, version, archiveName = null) {
       const node = el("article", "tp-card");
       node.dataset.status = t.status;
       node.dataset.task = t.id;
@@ -216,15 +231,20 @@
       const more = el("details"), heading = el("summary"), progress = el("progress");
       progress.max = 100;
       progress.value = t.progress ?? 0;
-      heading.append(el("span", "tp-id", t.id), el("strong", "", t.title), icon("chev"));
+      const title = el("strong", "", t.title);
+      title.title = t.title;
+      const time = el("time", "tp-time");
+      drawTime(time, t, archiveName ? "completed" : sort);
+      heading.append(title, time, icon("chev"));
       more.append(heading, details(t));
       const status = el("span", "tp-state", statuses()[t.status]);
       node.append(more, row(status, progress, el("span", "tp-number", percent(t))));
       if (t.summary) node.append(el("p", "tp-summary", t.summary));
       const actions = row(el("span", "tp-score", `${t.priority || "—"}　${ratings(t)}`));
-      const edit = item => save("edit", {id: t.id, version, item});
-      if (archived) {
-        actions.append(button(tr("Reopen", "重新打开"), () => save("reopen", {id: t.id, version}, node)));
+      const target = {id: t.id, version, filename: archiveName || data.filenames[t.id]};
+      const edit = item => save("edit", {...target, item});
+      if (archiveName) {
+        actions.append(button(tr("Reopen", "重新打开"), () => save("reopen", target, node)));
       } else {
         actions.append(button(tr("Edit", "编辑"), () => {
           if (!node.querySelector("form")) node.append(editor(t, edit, () => {
@@ -240,7 +260,7 @@
           actions.append(button(label, () => send(t, version, label), "tp-send tp-run", "play"));
           if (t.status === "pending_review") {
             actions.append(button(tr("Accept", "验收"), async () => {
-              if (await confirmDialog(tr("Accept task", "验收任务"), `${t.id}  ${t.title}\n`
+              if (await confirmDialog(tr("Accept task", "验收任务"), `${t.title}\n`
                 + tr("Mark completed without sending a message?", "标记为已完成，不发送消息？"),
                 tr("Confirm accept", "确认验收")) && live() && node.isConnected) await edit({status: "completed"});
             }, "tp-accept", "check"));
@@ -251,7 +271,7 @@
       return node;
     }
     async function send(task, version, action) {
-      const current = data, folder = path;
+      const current = data, folders = directories;
       const child = field("", "", null, "checkbox");
       if (task) {
         const text = tr("Run in a new child conversation", "创建子对话执行此任务");
@@ -259,16 +279,19 @@
         const label = el("label", "tp-child");
         label.append(child, text);
         const extra = el("div", "tp-confirm");
-        extra.append(el("p", "", `${statuses()[task.status]} · ${percent(task)}　${ratings(task)}`), label,
+        extra.append(el("p", "", `${tr("Checkout", "当前工作树")} · ${baseName(cwd)}`),
+          el("p", "", `${statuses()[task.status]} · ${percent(task)}　${ratings(task)}`), label,
           el("p", "", tr("Uses this conversation by default.", "默认在当前对话中执行。")));
-        if (!await confirmDialog(action, `${task.id}  ${task.title}`, tr("Confirm run", "确认执行"), {extra})) return;
+        if (!await confirmDialog(action, task.title, tr("Confirm run", "确认执行"), {extra})) return;
         if (child.checked && !await confirmLeave(body)) return;
       }
-      if (!live() || current !== data || folder !== path) return;
-      const sent = await request(task ? "execute" : "discover", {id: task?.id, version, child: child.checked});
-      if (!live() || folder !== path) return;
+      if (!live() || current !== data || folders !== directories) return;
+      const sent = task ? await request("execute", {id: task.id, version, child: child.checked,
+        filename: data.filenames[task.id]}) : await request("discover");
+      if (!live() || folders !== directories) return;
       if (sent.session !== sid) await openSession(sent.session);
-      toast(tr("Refresh manually after the reply.", "已发送，回复结束后请手动刷新任务列表。"));
+      const skipped = sent.missing?.length ? `${tr("Skipped", "已跳过")} ${sent.missing.join("; ")} · ` : "";
+      toast(skipped + tr("Refresh manually after the reply.", "已发送，回复结束后请手动刷新任务列表。"));
     }
     function archiveView() {
       const box = el("details", "tp-archive"), list = el("div", "tp-list");
@@ -284,7 +307,7 @@
         data.count = found.count;
         data.validArchived = found.tasks.length;
         syncSummary();
-        const rows = found.tasks.map(t => card(t, found.versions[t.id], true));
+        const rows = found.tasks.map(t => card(t, found.versions[t.id], found.filenames[t.id]));
         const issues = (found.issues || []).map(issueRow);
         list.replaceChildren(...issues, ...rows);
         if (!rows.length && !issues.length) {
@@ -302,6 +325,7 @@
       const rows = data.tasks.filter(t => matches(t) || cards.get(t.id)?.querySelector("form"));
       refs.list.replaceChildren(...rows.sort(compare).map(t => {
         if (!cards.has(t.id)) cards.set(t.id, card(t, data.versions[t.id]));
+        else drawTime(cards.get(t.id).querySelector(".tp-time"), t, sort);
         return cards.get(t.id);
       }));
       syncSummary();
@@ -317,7 +341,7 @@
       refs.state = field(tr("Status", "状态"), filter, {"": tr("All active", "活动区状态"),
         ...Object.fromEntries(Object.entries(statuses()).filter(([k]) => k !== "completed"))});
       refs.order = field(tr("Sort", "排序"), sort, {priority: tr("Priority", "优先级"),
-        value: tr("Value / ease", "高价值低难度"), time: tr("Recent", "最近更新")});
+        created: tr("Created", "创建时间"), time: tr("Recent", "最近更新"), value: tr("Value / ease", "高价值低难度")});
       refs.list = el("div", "tp-list");
       refs.hint = el("p", "tp-hint");
       refs.empty = el("p", "tp-hint", tr("No matching active tasks", "暂无符合条件的活动任务"));
@@ -329,61 +353,79 @@
     function draw() {
       if (!live()) return;
       cards.clear();
-      const folder = field(tr("Task folder", "任务目录"), path);
-      folder.placeholder = tr("Relative to this checkout", "相对当前工作树的路径");
+      const location = el("span", "tp-location", ".tasks/");
+      location.title = `${tr("Checkout", "当前工作树")} · ${baseName(cwd)}\n${cwd}/.tasks/`;
+      const storage = row(el("span", "", tr("Task data", "任务数据")), location,
+        button(tr("Open", "打开"), () => request("open")));
+      const folder = field(tr("Sources", "资料目录"), directories.join(";"));
+      folder.placeholder = tr("Relative paths separated by ;", "相对路径，分号分隔");
+      const discover = button(tr("Organize with AI", "AI 整理任务"), () => send(), "tp-send ink");
+      const sync = () => {
+        folder.value = directories.join(";");
+        folder.title = directories.join("\n") || folder.placeholder;
+        discover.toggleAttribute("data-empty", !directories.length);
+        discover.title = directories.length ? tr("Only add new tasks", "仅发现新增任务，不改已有任务")
+          : tr("Choose a source folder first", "请先选择资料目录");
+        busy();
+      };
+      const bind = async (directory, picked) => {
+        if (!live() || folder.disabled) return;
+        folder.disabled = true;
+        try {
+          const next = await request("bind", {directory, picked});
+          if (live()) {
+            directories = next.directories;
+            delete binding.previous;
+            body.querySelector(".tp-previous")?.remove();
+          }
+        } finally {
+          folder.disabled = false;
+          sync();
+        }
+      };
       const choose = button(tr("Choose", "选择"), async () => {
         const typed = folder.value.trim();
-        const picked = desktop?.pickFolder ? await desktop.pickFolder()
-          : typed && typed !== path ? typed
-          : await askText(tr("Choose task folder", "选择任务目录"), folder.placeholder, path, {action: tr("Choose", "选择")});
-        if (picked?.trim() && picked !== path) await bind(picked.trim());
+        if (desktop?.pickFolder) {
+          const picked = await desktop.pickFolder();
+          if (picked) await bind(typed, picked);
+        } else if (typed !== directories.join(";")) await bind(typed);
+        else {
+          const picked = await askText(tr("Add source folder", "追加资料目录"), folder.placeholder, "",
+            {action: tr("Add", "追加")});
+          if (picked?.trim()) await bind(`${typed};${picked}`);
+        }
       });
       folder.onkeydown = guard(async e => {
-        const value = folder.value.trim();
-        if (e.key === "Enter" && !e.isComposing && value && value !== path) await bind(value);
+        if (e.key === "Enter" && !e.isComposing) await bind(folder.value);
       });
-      const top = row(folder, choose, button(tr("Open", "打开"), () => request("open")));
-      folder.title = `${cwd}/${path}`;
-      const checkout = el("p", "tp-hint", `${tr("Checkout", "当前工作树")} · ${baseName(cwd)}`);
-      checkout.title = cwd;
-      body.replaceChildren(top, checkout);
-      const toolbar = row(button(tr("Organize with AI", "AI 整理任务"), () => send(), "tp-send ink"),
-        button(tr("Refresh", "刷新列表"), refresh, "tp-refresh", "refresh"));
-      if (data) {
-        toolbar.append(button(tr("New", "新建"), () => {
-          if (body.querySelector(":scope > form.tp-edit")) return;
-          const newForm = editor({status: "todo", progress: 0}, item => save("new", {item}, newForm));
-          toolbar.after(newForm);
-        }, "", "plus"));
+      const top = el("div", "tp-folders");
+      top.append(storage, row(el("span", "", tr("Sources", "资料目录")), folder, choose));
+      body.replaceChildren(top, row(discover, button(tr("Refresh", "刷新"), refresh, "tp-refresh", "refresh")));
+      sync();
+      if (binding.previous) {
+        top.after(el("p", "tp-issue tp-previous", tr(
+          `Old folder ${binding.previous} is a source only. Existing tasks were not moved to .tasks/.`,
+          `原目录 ${binding.previous} 现仅作资料目录，原任务未迁移到 .tasks/。`)));
       }
-      body.append(toolbar);
       if (data?.message) body.append(el("p", "tp-hint tp-message", data.message));
       if (data) tasks();
       body.append(el("p", "tp-hint", data?.time ? `${tr("Last refresh", "上次刷新")} · ${data.time}`
         : tr("Refresh to load tasks. No automatic updates.", "点击刷新列表加载任务，不会自动刷新。")));
       busy();
     }
-    async function reload(action, extra) {
+    async function refresh() {
       if (!await confirmLeave(body) || !live()) return;
       body.inert = true;
       try {
-        const next = await request(action, extra);
+        const next = await request("refresh");
         if (!live()) return;
-        if (action === "bind") {
-          path = next.path;
-          cache = data = null;
-          filter = query = "";
-        } else {
-          data = {...next, time: new Date().toLocaleTimeString()};
-          cache = {sid, cwd, path, data};
-        }
+        data = {...next, time: new Date().toLocaleTimeString()};
+        cache = {sid, cwd, data};
         draw();
       } finally {
         if (live()) body.inert = false;
       }
     }
-    const refresh = () => reload("refresh");
-    const bind = directory => reload("bind", {directory});
     draw();
   }
   window.freehandTaskPanel = {open, leave};

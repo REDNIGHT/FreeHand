@@ -29,15 +29,16 @@ def test_task_panel_manual_only_and_child_confirmation(client, chrome_page, tmp_
     try:
         session.save_setting('api_base', fake.url)
         sid = web.create(client)
-        board = task_panel.Board(client.hub.cwd / 'plan')
+        board = task_panel.Board(client.hub.cwd / '.tasks')
         board.add([{'title': 'First'}, {'title': 'Done', 'status': 'completed'}])
         key = board.items[0]['id']
         open_task_panel(p, sid, client)
-        assert p.eval("qp('button').textContent") == '选择'
-        assert p.eval("qp('input').value") == '.tasks'
-        p.eval("qp('input').value='plan';qp('input').dispatchEvent(new Event('input'));qp('button').click()")
-        p.wait_for("!!qp('.tp-refresh') && qp('input').title.endsWith('/plan')")
-        assert p.eval("Array.from(tp.firstChild.querySelectorAll('button'), b => b.textContent)") == ['选择', '打开']
+        assert p.eval("qp('.tp-location').textContent") == '.tasks/'
+        assert p.eval("qp('input').value") == '' and p.eval("qp('.tp-send').disabled")
+        (client.hub.cwd / 'plan').mkdir()
+        p.eval("qp('input').value='plan';qp('.tp-folders .tp-row:last-child button').click()")
+        p.wait_for("!qp('.tp-send').disabled && qp('input').title==='plan'")
+        assert '新建' not in p.eval("tp.textContent")
         assert p.eval("taskBodies.map(b => b.action)") == ['bind']
         p.eval("qp('.tp-refresh').click()")
         p.wait_for("qp('.tp-archive summary')?.textContent.includes('(1)')")
@@ -59,12 +60,14 @@ def test_task_panel_manual_only_and_child_confirmation(client, chrome_page, tmp_
         p.eval(f"qp('[data-task={key}] .tp-run').click()")
         p.wait_for("$('dialog').open && !!document.querySelector('.tp-child input')")
         assert not p.eval("document.querySelector('.tp-child input').checked")
+        assert key not in p.eval("$('dialog').textContent")
         p.eval("document.querySelector('.tp-child input').click(); $('dialog').querySelector('.row button').click()")
         p.wait_for(f"!$('dialog').open && !qp('[data-task={key}] .tp-run').disabled")
         assert len(session.all_sessions()) == 1 and not any(b['action'] == 'execute' for b in p.eval('taskBodies'))
         p.eval(f"qp('[data-task={key}] .tp-run').click()")
         p.wait_for("$('dialog').open")
         assert not p.eval("document.querySelector('.tp-child input').checked")
+        assert key not in p.eval("$('dialog').textContent")
         p.eval("document.querySelector('.tp-child input').click(); $('dialog').querySelector('.ink').click()")
         p.wait_for(f"view.session && view.session !== '{sid}' && !view.state.busy "
                    "&& $('log').textContent.includes('60')")
@@ -103,7 +106,7 @@ def test_git_versioned_tasks_switch_clears_list_until_refresh(client, chrome_pag
                              **{'from': str(source)})
     assert code == 200, response
     p.eval(f"setState({json.dumps(response['state'])})")
-    p.wait_for("document.querySelector('.tp-hint')?.textContent.includes('feature')")
+    p.wait_for("document.querySelector('.tp-location')?.title.includes('feature')")
     assert not p.eval("!!document.querySelector('[data-section=taskPanel] .tp-card')")
     p.eval("window.fetch=origFetch;document.querySelector('[data-section=taskPanel] .tp-refresh').click()")
     p.wait_for("document.querySelector('.tp-card strong')?.textContent === 'Feature task'")
@@ -158,28 +161,36 @@ def test_unsaved_edit_survives_filter_and_requires_confirmation(client, chrome_p
     assert not p.exceptions
 
 
-def test_new_task_form_survives_refresh_prompt(client, chrome_page, tmp_path):
+def test_sources_preserve_edit_and_creation_time_sort(client, chrome_page):
     p = chrome_page
     sid = web.create(client)
-    board = task_panel.Board(client.hub.cwd / '.tasks')
-    board.add([{'title': 'Existing'}])
+    root = client.hub.cwd / '.tasks'
+    board = task_panel.Board(root)
+    first, second = board.add([{'title': 'Earlier', 'priority': 'P0'}, {'title': 'Later', 'priority': 'P1'}])
+    for item, created, updated in ((first, '2025', '2027'), (second, '2026', '2026')):
+        item.update(created_at=created + '-01-23T10:30:00Z', updated_at=updated + '-02-23T10:30:00Z')
+        (root / 'active' / board.names[item['id']]).write_text(json.dumps(item))
     open_task_panel(p, sid, client)
     p.eval("qp('.tp-refresh').click()")
-    p.wait_for("tp.querySelectorAll('.tp-card').length===1")
-    p.eval("Array.from(tp.querySelectorAll('button')).find(b => b.textContent.includes('新建')).click()")
-    p.wait_for("!!tp.querySelector(':scope > form.tp-edit')")
-    p.eval("tp.querySelector(':scope > form.tp-edit input').value='Draft new';"
-           "tp.querySelector(':scope > form.tp-edit input').dispatchEvent(new Event('input'))")
-    p.eval("qp('input[type=search]').value='zzz'; qp('input[type=search]').dispatchEvent(new Event('input'))")
-    assert p.eval("tp.querySelector(':scope > form.tp-edit input').value") == 'Draft new'
-    p.eval("qp('.tp-refresh').click()")
-    p.wait_for("$('dialog').open")
-    p.eval("$('dialog').querySelectorAll('.row button')[0].click()")
-    p.wait_for("!$('dialog').open")
-    assert p.eval("tp.querySelector(':scope > form.tp-edit input').value") == 'Draft new'
-    p.eval("qp('input[type=search]').value=''; qp('input[type=search]').dispatchEvent(new Event('input'))")
-    p.eval("tp.querySelector(':scope > form.tp-edit').requestSubmit()")
-    p.wait_for("[...tp.querySelectorAll('.tp-card strong')].some(x => x.textContent==='Draft new')")
+    p.wait_for("!!qp('.tp-time')")
+    assert first['id'] not in p.eval('tp.textContent') and '新建' not in p.eval('tp.textContent')
+    assert p.eval("qp('.tp-time').textContent.startsWith('02-')")
+    assert '2025' in p.eval("qp('.tp-time').title") and '2027' in p.eval("qp('.tp-time').title")
+    assert p.eval("[...qp('select[aria-label=排序]').options].map(o=>o.text)") == ['优先级', '创建时间', '最近更新', '高价值低难度']
+    p.eval("qp('.tp-card button').click();qp('form input').value='draft';"
+           "qp('input').value=' docs;待办；docs; ';qp('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))")
+    p.wait_for("qp('input').value==='docs;待办' && !qp('input').disabled")
+    p.eval("window.sortBy=v=>{const s=qp('select[aria-label=排序]');s.value=v;s.dispatchEvent(new Event('change'))};"
+           "sortBy('created')")
+    assert p.eval("qp('.tp-card strong').textContent") == 'Later'
+    assert p.eval("qp('.tp-time').textContent.startsWith('01-')")
+    p.eval("sortBy('time')")
+    assert p.eval("qp('.tp-card strong').textContent") == 'Earlier'
+    assert p.eval("qp('form input').value") == 'draft'
+    p.eval("qp('input').value='';qp('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))")
+    p.wait_for("qp('.tp-send').disabled && !qp('input').disabled")
+    assert p.eval("taskBodies.map(b=>b.action)") == ['refresh', 'bind', 'bind']
+    assert p.eval("qp('form input').value") == 'draft'
     assert not p.exceptions
 
 
