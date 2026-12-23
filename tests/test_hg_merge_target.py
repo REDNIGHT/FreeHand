@@ -2,6 +2,7 @@
 import pytest
 
 from freehand import hg_merge_target, hgflow, hgshares, session
+from freehand.extensions.history import history
 from freehand.vcs import hg
 from test_hgshares import share
 from test_mercurial import client as hg_client, repo as hg_repo
@@ -46,7 +47,10 @@ def task(client, repo, monkeypatch):
 
 def test_same_branch_private_bookmarks_and_stale_request(client, repo, task):
     c, sent = task
-    assert info(client, c)['merged']
+    initial = info(client, c)
+    assert initial['merged']
+    assert submit(client, c, initial) == (200, {'merged': True})
+    assert not history(c.dir)
     edit(c.cwd, 'topic changes')
     source = hgflow.current(c.cwd)
     before = info(client, c)

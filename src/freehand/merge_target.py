@@ -125,6 +125,16 @@ def handoff(c, state: dict, dest: Path | None, reason: str, *, merged=False, inc
         return {'deliveryError': str(exc)}
 
 
+def record_merge(c, data: dict, *, destination: dict | None = None) -> None:
+    merge = {'branch': data['branch'], 'target': data['target'], 'incoming': data['action'] == 'merge-from-main'}
+    if destination:
+        merge.update(bookmark=data['bookmark'], destination={'bookmark': destination['bookmark']})
+    with c.lock:
+        c.agent.journal('merge_success', merge=merge)
+        c.mine()
+        c.emit({'type': 'merge_success', 'merge': merge})
+
+
 def operate(bench, c, cwd: Path, data: dict) -> dict:
     require(data.get('expected_cwd') == str(cwd), STALE, 409)
     if data.get('action') == 'sync-preference':
@@ -164,17 +174,16 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
             state = {'branch': target, 'target': source, 'root': str(dest) if dest else None,
                      'sourceId': state['targetId'], 'targetId': state['sourceId']}
             dest = root
-            _merge(bench, root, dest, state, incoming=True)
-            return {'merged': True}
-        _check_current(bench, root, '来源')
-        if dest is None:
-            # Git owns removal. Never recursively erase a checkout left dirty by a hook or failed abort.
-            temporary = Path(tempfile.mkdtemp(prefix='freehand-merge-')).resolve()
-            git(root, 'worktree', 'add', '--', str(temporary), target, timeout=120)
-            dest = temporary
-        _merge(bench, root, dest, state)
+        else:
+            _check_current(bench, root, '来源')
+            if dest is None:
+                # Git owns removal. Never recursively erase a checkout left dirty by a hook or failed abort.
+                temporary = Path(tempfile.mkdtemp(prefix='freehand-merge-')).resolve()
+                git(root, 'worktree', 'add', '--', str(temporary), target, timeout=120)
+                dest = temporary
+        _merge(bench, root, dest, state, incoming=incoming)
         result['merged'] = True
-        if data.get('syncBack') is True:
+        if not incoming and data.get('syncBack') is True:
             result['synced'] = False
             _sync_back(bench, root, dest, state)
             result['synced'] = True
@@ -197,4 +206,6 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
                 result['retained'] = str(temporary)
     if 'reason' in result:
         result.update(handoff(c, state, dest, result['reason'], merged=result['merged'], incoming=incoming))
+    else:
+        record_merge(c, data)
     return result

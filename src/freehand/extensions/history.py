@@ -64,6 +64,8 @@ def display_events(entries: Iterator[dict[str, Any]], lazy: bool, asked: int) ->
             out.append({"type": "turn_end", "status": "stopped_refusal", "summary": ""})
         elif k == "turn_end":
             out.append({"type": "turn_end", "status": e["status"], "summary": e["summary"], "at": e.get("ts")})
+        elif k == "merge_success":
+            out.append({"type": k, "merge": e["merge"], "at": e["ts"]})
         elif k == "changes":
             out.append({"type": "changes", "files": e["files"], "commit": e.get("commit"), "to": e.get("to")})
         elif k in ("bash", "switch_worktree", "apply_patch", "view_image"):

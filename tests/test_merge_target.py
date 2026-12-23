@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from freehand.control_events import ControlError
+from freehand.extensions.history import history
 from test_gitflow import repo
 import test_workbench as wb
 from test_workbench import git, post
@@ -52,6 +53,8 @@ def test_manual_merge_into_checked_out_or_temporary_branch(client, checkout, tar
     c, sent = checkout
     initial = status(client, c)
     assert initial['target'] == 'main' and initial['merged']
+    assert submit(client, c, initial) == (200, {'merged': True})
+    assert not history(c.dir)
     if target == 'release':
         assert submit(client, c, initial, target)[0] == 200
     commit(c.cwd, 'update')
@@ -60,6 +63,8 @@ def test_manual_merge_into_checked_out_or_temporary_branch(client, checkout, tar
     trees = git(c.cwd, 'worktree', 'list', '--porcelain').count('worktree ')
     assert submit(client, c, before) == (200, {'merged': True})
     assert status(client, c)['merged'] and not sent
+    assert [e['type'] for e in history(c.dir)] == ['merge_success']
+    assert not c.agent.items and c.asked_count() == 0
     assert git(c.cwd, 'worktree', 'list', '--porcelain').count('worktree ') == trees
     assert git(c.cwd, 'branch', '--show-current').strip() == 'feature/login'
     assert git(c.cwd, 'show', f'{target}:a.txt') == 'update'

@@ -7,6 +7,31 @@ function mainlineIcon(merged, incoming) {
   return mark;
 }
 
+function mergeLabels(s) {
+  let current = s.branch, main = s.target;
+  if (s.destination && current === main) {
+    current = s.bookmark || current;
+    main = s.destination.bookmark || main;
+    if (current === main) {
+      const zh = document.documentElement.lang === 'zh-CN';
+      current += zh ? '（当前）' : ' (current)';
+      main += zh ? '（主线）' : ' (mainline)';
+    }
+  }
+  return [current, main];
+}
+
+function mergeSuccessNote(merge) {
+  const [current, main] = mergeLabels(merge);
+  const [from, to] = merge.incoming ? [main, current] : [current, main];
+  const title = document.documentElement.lang === 'zh-CN' ? '合并成功：' : 'Merge successful: ';
+  const note = el('div', 'receipt ok merge-success');
+  const text = el('span', '', title);
+  text.append(el('code', '', from), ' → ', el('code', '', to));
+  note.append(text);
+  return note;
+}
+
 // Selecting a target never checks it out in the conversation's working folder.
 window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKey, reconcileMenu,
   get, post, refresh }) => {
@@ -166,15 +191,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       selected: !s.target, run: act('select', '') });
     if (!footer) return entries;
     const dest = s.destination;
-    let current = s.branch, main = s.target;
-    if (dest && current === main) {
-      current = s.bookmark || current;
-      main = dest.bookmark || main;
-      if (current === main) {
-        current += tr(' (current)', '（当前）');
-        main += tr(' (mainline)', '（主线）');
-      }
-    }
+    const [current, main] = mergeLabels(s);
     function direction(b, arrow) {
       b.replaceChildren(el('span', '', current), ` ${arrow} `, el('span', '', main));
       b.title = b.textContent;

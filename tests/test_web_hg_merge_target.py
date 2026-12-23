@@ -53,6 +53,7 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     click(page, '.merge-now')
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')", 40)
     assert page.eval("document.querySelector('.chip.branch .ref-bookmark').textContent") == 'topic'
+    assert page.eval("document.querySelector('.merge-success').textContent") == '合并成功：topic → release'
     assert hgflow.current(repo)['bookmark'] == 'stable'
     assert targets.hg(repo, 'log', '-r', 'release', '-T', '{node}') == hgflow.current(c.cwd)['node']
     assert (repo / 'code').read_text() == 'initial\n' and not sent
@@ -87,6 +88,7 @@ def test_hg_main_to_current(client, repo, task, chrome_page):
     assert not page.eval("!!document.querySelector('.tree-row.current .mergePending')")
     assert (c.cwd / 'code').read_text() == 'from main' and hgflow.current(repo) == main
     assert hgflow.current(c.cwd)['bookmark'] == 'topic' and not sent
+    assert page.eval("document.querySelector('.merge-success').textContent") == '合并成功：stable → topic'
 
 
 def test_hg_named_round_trip_clears_both_arrows(client, repo, chrome_page, monkeypatch):
