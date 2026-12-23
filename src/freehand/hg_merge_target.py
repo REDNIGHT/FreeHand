@@ -124,6 +124,25 @@ def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: 
     return state
 
 
+def _check_mainline(main: Path, dest: Path, source: dict, target: dict) -> None:
+    # A saved folder can still match both menu IDs after a third checkout advances the mainline.
+    primary = target if dest == main else hgflow.current(main)
+    if target['branch'] != primary['branch']:
+        return
+    if target['bookmark'] and target['bookmark'] != primary['bookmark']:
+        return
+    require(not primary['merging'] and not primary['new_branch'] and target['node'] == primary['node'],
+            '所选主线与主仓当前修订不一致，请核对主仓并重新选择合并目标。', 409)
+    if target['bookmark']:
+        return
+    # Allow fast-forward and integration of the newer head itself, not a fork from an old checkout.
+    base = target['node']
+    newer = (f'(descendants(id("{base}")) and branch(id("{base}"))) '
+             f'- id("{base}") - ancestors(id("{source["node"]}"))')
+    require(not hg(main, 'log', '-r', newer, '-l', '1', '-T', '{node}'),
+            '主仓当前修订落后于同名分支，请先核对主仓并更新主线。', 409)
+
+
 def _merge(bench, root: Path, dest: Path, data: dict, main: Path, records: dict, outcome: dict) -> str:
     try:
         hgshares.idle(bench, root)
@@ -205,6 +224,7 @@ def operate(bench, c, root: Path, data: dict) -> dict:
         saved = read_json(c.dir / FILE).get('hg')
         require((saved == ref if saved is not None else dest == main) and data.get('target') == ref['branch']
                 and here['node'] == data.get('sourceId') and other['node'] == data.get('targetId'), STALE, 409)
+        _check_mainline(main, dest, here, other)
         outcome = {'merged': False}
         try:
             reason = _merge(bench, root, dest, data, main, records, outcome)

@@ -232,3 +232,37 @@ def test_native_source_does_not_bypass_destination_or_registered_identity(client
     records[str(c.cwd)] = {'managed': False, 'identity': hgshares.identity(dest)}
     session._atomic_write_json(registry, records)
     assert get(client, 'checkout-picker', c.dir.name, cwd=c.cwd, picker='targets')[0] == 409
+
+
+@pytest.mark.parametrize('incoming', [False, True])
+def test_stale_named_mainline_share_is_not_a_second_main(client, repo, monkeypatch, incoming):
+    hg(repo, 'branch', 'main')
+    edit(repo, 'main base')
+    old = share(client, mode='folder')
+    c = share(client, mode='branch', branch='AI')
+    edit(c.cwd, 'AI changes')
+    sent = []
+    monkeypatch.setattr(c, 'send', lambda *args, **kw: sent.append(args))
+    assert submit(client, c, info(client, c), {'path': str(old.cwd)})[0] == 200
+    state = info(client, c)
+    edit(repo, 'main advanced')
+    folders = [repo, old.cwd, c.cwd]
+    before = [hgflow.current(path) for path in folders]
+    for request in (state, info(client, c)):
+        status, error = submit(client, c, request, incoming=incoming)
+        assert status == 409 and '主仓' in str(error), error
+    assert not sent and [hgflow.current(path) for path in folders] == before
+    assert hg(repo, 'heads', 'main', '-T', '{node}') == before[0]['node']
+
+
+def test_main_checkout_behind_named_head_does_not_fork(client, repo, monkeypatch):
+    other = share(client, mode='folder')
+    c = share(client, mode='branch', branch='AI')
+    edit(c.cwd, 'AI changes')
+    edit(other.cwd, 'newer default')
+    monkeypatch.setattr(c, 'send', lambda *args, **kw: pytest.fail('must not hand off stale targets'))
+    before = hgflow.current(repo)
+    status, error = submit(client, c, info(client, c))
+    assert status == 409 and '主仓' in str(error), error
+    assert hgflow.current(repo) == before
+    assert hg(repo, 'heads', 'default', '-T', '{node}') == hgflow.current(other.cwd)['node']
