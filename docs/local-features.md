@@ -46,7 +46,7 @@
 | F032 | 对话树按钮双下划线，按结束时间和点击次数独立缩短 | `feature/tree-underlines` | 应用层 | 无 |
 | F033 | Git/Hg 项目工作树快照、三入口手动分段刷新、占用数和对话名单 | `feature/worktree-snapshot` | 应用层 | 无等价实现 |
 | F034 | 项目相对任务目录、独立任务文件、增量整理、手动刷新归档及确认后执行 | `任务面板` | 适配 | 无等价实现 |
-| F035 | 对话树相邻项目分组间显示清晰横向分隔线 | `project-divider` | 应用层 | 无等价实现 |
+| F035 | 对话树偶数项目分组显示略亮底色 | `project-divider` | 应用层 | 无等价实现 |
 | F036 | 按会话自动保存阅读位置，切换或重开后恢复 | `feature/user-message-emphasis` | 应用层 | 部分：会话内锚点 |
 
 ## 实现、数据与升级检查
@@ -95,7 +95,7 @@
 | F032 | `web/conversation-tree.*`、`web/app.js`、`web/workbench.js` | `freehand.treeClicks`、`freehand.appearance`；归零与重选 |
 | F033 | `worktree_snapshot.py`、`web/worktree-snapshot.*`、`server.py` | 家目录 `cache/worktrees/<vcs>/`；仅展示，不授权 |
 | F034 | `task_panel.py`、`extensions/task_turn.py`、`web/task-panel.*` | 家目录 `task-folders/`；当前工作树任务和归档 |
-| F035 | `web/conversation-tree.css` | 仅树视图相邻 `.proj` 之间；明暗主题、折叠与单项目 |
+| F035 | `web/conversation-tree.css` | 仅树视图 `.proj:nth-child(even)`；明暗主题与列表视图 |
 | F036 | `reading_bookmark.py`、`server.py`、`web/reading-bookmark.js` | 会话目录 `reading-position.json`；只存数字坐标 |
 
 F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
@@ -271,7 +271,7 @@ F034 项目共用相对路径，默认 `.tasks`，按当前 Git 工作树或 Hg 
 折叠时仅按文件名计数、查重，归档内容展开才加载。用户确认后在当前对话或新建子对话执行，不自动刷新。
 AI 整理只追加候选新任务；核对重复、用户修改优先、子对话工作位置及回合异常的无损处理。
 
-F035 对话树中相邻项目分组之间显示一条横向分隔线，居中于两组原有的 6px 间距，使用 `var(--faint)` 颜色，明暗主题下均比 `--hair` 普通弱分隔线更醒目。分隔线以绝对定位绘制，不占布局、不拦截指针，仅作用于 `#tree-groups > .proj + .proj`；首个项目前、最后一个项目后、组内会话行及父子节点之间不加线。项目折叠或展开后分隔线随分组移动且不重复绘制；列表视图及其他界面不变。
+F035 对话树中按项目顺序为偶数位置的 `.proj` 分组增加略亮底色：浅色主题 `#ffffff`，深色主题 `#1e1e24`。仅作用于 `#tree-groups > .proj:nth-child(even)`，不改变边距、行高、点击区域、折叠、层级和滚动，列表视图与其他界面不受影响。
 
 F036 仅在离开时未跟随最新的会话恢复阅读点。按轮次、正文块和字符偏移定位；跨页按需读取，超出 F026 范围时停在最早可见轮。
 滚动、切换或重新选择时间轴可中断恢复。保存不涉及模型上下文、日志和消息正文，回到底部后清除书签。
