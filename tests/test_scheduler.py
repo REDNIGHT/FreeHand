@@ -114,15 +114,15 @@ def manual(pump):
     return rid
 
 
-def result(action='wake', **options):
-    raw = json.dumps(dict(action=action, reason='等待审核', **options), ensure_ascii=False)
+def result(action='wake', reason='等待审核', **options):
+    raw = json.dumps(dict(action=action, reason=reason, **options), ensure_ascii=False)
     return f'检查完成。\n<schedule>{raw}</schedule>'
 
 
 @pytest.mark.parametrize('reply,expected', [
     (result(after_minutes=5), ('delay', 400)), (result(at='1970-01-01T08:15:00+08:00'), ('wake', 900)),
     (result('wait_event'), ('wait_event', 160)), (result('pause'), ('pause', None)),
-    (result('complete'), ('complete', None)), (result(after_minutes=4), ('invalid', None)),
+    (result('complete'), ('complete', None)), (result(after_minutes=0), ('invalid', None)),
     (result(at='2026-08-10T09:00'), ('invalid', None)), (result(after_minutes=True), ('invalid', None)),
     (result(after_minutes=600000), ('invalid', None)), (result('complete', source='no'), ('invalid', None)),
     (result('pause') + result('complete'), ('invalid', None)), ('no plan', ('invalid', None)),
@@ -195,7 +195,7 @@ def test_no_double_start_or_follow_up_after_pause(pump):
 
 def test_concurrency_and_project_overlap(pump, tmp_path):
     ids = [pump.sid]
-    save(pump)
+    save(pump, access='write')
     for i in range(3):
         root = tmp_path / str(i)
         root.mkdir()
@@ -230,7 +230,7 @@ def test_wait_timeout_releases_idle_server(pump, project):
     from freehand.server import Hub
     hub = Hub(project)
     hub.scheduler = pump
-    save(pump, skip=False)
+    save(pump, skip=False, access='write')
     pump.tick()
     assert not hub.busy()
     with Agent(session.create(project, interactive=True))._session_lock():
@@ -622,6 +622,7 @@ def test_switch_away_and_back_does_not_restore_wake(pump, project, monkeypatch):
     for cmd in (['init', '-b', 'main'], ['-c', 'user.name=test', '-c', 'user.email=test@example.com',
                                       'commit', '--allow-empty', '-m', 'test']):
         subprocess.run(['git', *cmd], cwd=project, check=True, capture_output=True)
+    session.set_trust(project, True)
     other = gitflow.new_worktree(project, 'other')
     hub = Hub(project)
     c = hub.controller(pump.sid)
@@ -635,3 +636,83 @@ def test_switch_away_and_back_does_not_restore_wake(pump, project, monkeypatch):
             assert plan['state'] == 'paused' and not plan['due']
     finally:
         c.closed = True
+
+
+@pytest.mark.parametrize('template', ['{}', '```json\n{}\n```', '结论：\n```\n{}\n```'])
+def test_final_wake_uses_json_not_reason_syntax(template):
+    reply = template.format(result(after_minutes=1, reason='覆盖率 < 90% > 80%', note='复查').split('。\n')[1])
+    assert decision(reply, 10, None) == ('delay', 70, '覆盖率 < 90% > 80%')
+    assert decision('<schedule>```json\n{"action":"pause"}\n```</schedule>', 10, None) == ('pause', None, '')
+    for invalid in [result(after_minutes=2, at='2027-01-01T00:00Z'), result('wake', access='write'),
+                    '<schedule>{"action":"pause","action":"complete"}</schedule>', result(reason='\ud800')]:
+        assert decision(invalid, 10, None)[0] == 'invalid'
+
+
+@pytest.mark.parametrize('skip', [True, False])
+def test_manual_busy_keeps_ai_deadline_and_reason_across_restart(pump, skip):
+    save(pump, auto=True, skip=skip)
+    store = pump.store
+    rid = manual(pump)
+    store.begin(rid)
+    store.finish(rid, 'success', result(after_minutes=30))
+    before = store.get(pump.sid)
+    change(pump, 'run')
+    restarted = Store(store.home, store.clock)
+    assert not restarted.dispatch(idle, lambda spec: True)
+    if not skip:
+        pump.now += 601
+        assert not restarted.dispatch(idle, idle)
+    after = restarted.get(pump.sid)
+    assert after['runs'][0]['status'] == 'busy'
+    assert all(before[k] == after[k] for k in ('due', 'trigger', 'reason', 'state'))
+    pump.now = before['due']
+    assert len(restarted.dispatch(idle, idle)) == 1
+
+
+def test_deadline_during_manual_attempt_cannot_duplicate(pump):
+    save(pump)
+    rid = manual(pump)
+    assert pump.store.begin(rid)
+    pump.now += 301
+    assert pump.store.dispatch(lambda sid: True, idle) == []
+    pump.store.finish(rid, 'unknown')
+    assert not pump.store.get(pump.sid)['due']
+
+
+def test_two_readers_share_project_even_with_another_locked_session(pump, project):
+    save(pump)
+    sid = session.create(project, interactive=True).name
+    save(pump, session=sid)
+    pump.now += 301
+    with Agent(session.create(project, interactive=True))._session_lock():
+        assert len(pump.store.dispatch(pump.alive, pump.busy)) == 2
+
+
+def test_read_queries_do_not_contend_for_write_lock(pump):
+    plan = save(pump)
+    store = pump.store
+    with store.transaction():
+        assert store.next_due() == plan['due']
+        assert store.get(pump.sid)['spec'] == plan['spec']
+        assert store.markers() == {pump.sid: plan['due']}
+        assert store.stopped(99) and not store.notices()
+
+
+def test_corrected_command_failure_accepts_next_decision(project):
+    fake = FakeResponses([[call('bash', 1, command='cat missing', description='检查')],
+                          [call('bash', 2, command='cat input', description='更正')], [say(result(after_minutes=1))]])
+    try:
+        (project / 'input').write_text('recovered')
+        session.save_setting('api_base', fake.url)
+        service = scheduler.Scheduler()
+        service.sid = session.create(project, interactive=True).name
+        save(service, auto=True)
+        scheduler.main(manual(service))
+        plan = service.store.get(service.sid)
+        assert plan['used'] == len(fake.requests) == 3
+        journal = service.store.home / 'sessions' / service.sid / 'log/journal.jsonl'
+        rows = [json.loads(line) for line in journal.read_text().splitlines()]
+        assert [r['exit_code'] for r in rows if r['kind'] == 'tool_result'] == [1, 0]
+        assert plan['runs'][0]['status'] == 'wake' and plan['due'] == plan['runs'][0]['finished'] + 60
+    finally:
+        fake.close()

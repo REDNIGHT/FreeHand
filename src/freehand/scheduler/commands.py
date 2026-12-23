@@ -45,9 +45,12 @@ def execute():
         ledger.write_text(json.dumps({str(k): v.hex() for k, v in files.seen.items()}))
         print(output[:30000])
         return 0
+    except (FileNotFoundError, NotADirectoryError, IsADirectoryError) as error:
+        print(error.strerror)
+        return 1
     except (KeyError, ValueError, OSError):
         print('Denied. ' + DENIED + ' Read existing files before replacing them.')
-        return 1
+        return 77
 
 
 @contextlib.contextmanager

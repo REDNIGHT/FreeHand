@@ -41,6 +41,10 @@ def overlaps(left: Path, right: Path) -> bool:
     return left.is_relative_to(right) or right.is_relative_to(left)
 
 
+def conflict(left, right):
+    return 'write' in (left['access'], right['access']) and overlaps(Path(left['project']), Path(right['project']))
+
+
 def revision():
     return uuid.uuid4().hex
 
@@ -56,7 +60,7 @@ class Store:
         return int(self.clock())
 
     @contextlib.contextmanager
-    def transaction(self):
+    def transaction(self, *, write=True):
         with contextlib.closing(sqlite3.connect(self.path, timeout=8)) as db:
             db.row_factory = sqlite3.Row
             db.execute('PRAGMA foreign_keys=ON')
@@ -64,13 +68,13 @@ class Store:
                 # The previous prototype's independent jobs have no authority to wake a conversation.
                 db.executescript(SCHEMA + 'PRAGMA user_version=2;')
             with db:
-                db.execute('BEGIN IMMEDIATE')
+                db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
                 yield db
 
     def get(self, sid):
         if not self.path.exists():
             return None
-        with self.transaction() as db:
+        with self.transaction(write=False) as db:
             plan = db.execute('SELECT * FROM plans WHERE sid=?', (sid,)).fetchone()
             if not plan:
                 return None
@@ -82,12 +86,23 @@ class Store:
     def markers(self):
         if not self.path.exists():
             return {}
-        with self.transaction() as db:
+        with self.transaction(write=False) as db:
             return {row['sid']: row['due'] for row in db.execute('SELECT sid,due FROM plans WHERE due IS NOT NULL')}
+
+    def next_due(self):
+        if not self.path.is_file():
+            return None
+        with self.transaction(write=False) as db:
+            if db.execute('SELECT 1 FROM attempts WHERE finished IS NULL LIMIT 1').fetchone():
+                return self.now()
+            return db.execute('SELECT min(due) FROM plans').fetchone()[0]
 
     def notices(self):
         if not self.path.exists():
             return []
+        with self.transaction(write=False) as db:
+            if not db.execute('SELECT 1 FROM attempts WHERE finished IS NOT NULL AND NOT notified').fetchone():
+                return []
         with self.transaction() as db:
             rows = db.execute('''SELECT id,sid,status FROM attempts WHERE finished IS NOT NULL AND NOT notified
                                  ORDER BY id LIMIT 10''').fetchall()
@@ -136,7 +151,9 @@ class Store:
 
     def enqueue(self, db, plan, kind):
         token = revision()
-        db.execute("UPDATE plans SET revision=?,due=NULL,state='active',reason='' WHERE sid=?", (token, plan['sid']))
+        # Manual claims reserve the conversation, not its deadline. A busy rejection can still use that deadline.
+        due = plan['due'] if kind == 'manual' else None
+        db.execute("UPDATE plans SET revision=?,due=?,state='active' WHERE sid=?", (token, due, plan['sid']))
         db.execute("INSERT INTO attempts(sid,revision,kind,queued,status) VALUES(?,?,?,?,'queued')",
                    (plan['sid'], token, kind, self.now()))
 
@@ -144,7 +161,8 @@ class Store:
         now, picked = self.now(), []
         with self.transaction() as db:
             # Consume the one pending deadline, not a backlog of missed polls.
-            for plan in db.execute('SELECT * FROM plans WHERE due<=? ORDER BY due', (now,)).fetchall():
+            for plan in db.execute("SELECT * FROM plans WHERE state='waiting' AND due<=? ORDER BY due",
+                                   (now,)).fetchall():
                 self.enqueue(db, plan, plan['trigger'])
             rows = db.execute('''SELECT a.*,p.spec FROM attempts a JOIN plans p USING(sid)
                                  WHERE finished IS NULL ORDER BY a.id''').fetchall()
@@ -156,24 +174,23 @@ class Store:
                 if stale:
                     self.end(db, row['id'], 'interrupted')
                 else:
-                    taken.append(Path(json.loads(row['spec'])['project']))
+                    taken.append(json.loads(row['spec']))
             for row in rows:
                 if row['status'] != 'queued':
                     continue
                 spec, rid = json.loads(row['spec']), row['id']
-                project = Path(spec['project'])
                 used = db.execute('SELECT calls FROM debits WHERE sid=? AND day=?',
                                   (row['sid'], now // 86400)).fetchone()
                 if used and used[0] >= BUDGET:
                     self.end(db, rid, 'budget')
                 elif not 0 <= now - row['queued'] <= 600:
                     self.end(db, rid, 'busy')
-                elif any(overlaps(p, project) for p in taken) or busy(spec):
+                elif any(conflict(spec, other) for other in taken) or busy(spec):
                     if spec['skip']:
                         self.end(db, rid, 'busy')
                 elif len(taken) < CONCURRENCY:
                     db.execute("UPDATE attempts SET status='start',started=? WHERE id=?", (now, rid))
-                    taken.append(project)
+                    taken.append(spec)
                     picked.append(rid)
             self.waiting = bool(db.execute("SELECT 1 FROM attempts WHERE status='queued'").fetchone())
         return picked
@@ -194,7 +211,7 @@ class Store:
                 db.execute('UPDATE plans SET checks=checks+1 WHERE sid=(SELECT sid FROM attempts WHERE id=?)', (rid,))
 
     def stopped(self, rid):
-        with self.transaction() as db:
+        with self.transaction(write=False) as db:
             return not db.execute('SELECT 1 FROM attempts WHERE id=? AND NOT stop AND finished IS NULL',
                                   (rid,)).fetchone()
 
@@ -212,7 +229,8 @@ class Store:
             return False
 
     def end(self, db, rid, status, reply=''):
-        row = db.execute('''SELECT a.*,p.spec,p.revision AS current FROM attempts a JOIN plans p USING(sid)
+        row = db.execute('''SELECT a.*,p.spec,p.revision AS current,p.due,p.trigger,p.reason AS previous
+                            FROM attempts a JOIN plans p USING(sid)
                             WHERE id=? AND finished IS NULL''', (rid,)).fetchone()
         if not row:
             return
@@ -222,7 +240,9 @@ class Store:
             if status == 'busy' and not spec['skip'] and 0 <= now - row['queued'] < 600:
                 db.execute("UPDATE attempts SET status='queued',started=NULL WHERE id=?", (rid,))
                 return
-            if status == 'busy' and trigger == 'delay':
+            if status == 'busy' and trigger == 'manual' and row['due'] is not None:
+                due, trigger, reason = row['due'], row['trigger'], row['previous']
+            elif status == 'busy' and trigger == 'delay':
                 due = now + spec.get('next_interval', spec.get('interval'))
             elif status in ('busy', 'waiting') and trigger == 'event':
                 due = now + spec['interval']

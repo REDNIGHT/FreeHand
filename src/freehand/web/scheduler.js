@@ -41,8 +41,8 @@
     return tr("At the end, give one scheduling decision with a short reason. Example:",
       "请在最终回复末尾给出一个调度决定，附简短原因。格式示例：")
       + '\n<schedule>{"action":"wake","after_minutes":30,"reason":"' + tr("Check again", "稍后复查")
-      + '"}</schedule>\n' + tr("wake: after_minutes ≥ 5 or at (ISO with timezone), up to 366 days.",
-        "wake：after_minutes 至少 5 分钟，或用 at 指定带时区的 ISO 时间，最远 366 天。")
+      + '"}</schedule>\n' + tr("wake: after_minutes ≥ 1 or at (ISO with timezone), up to 366 days.",
+        "wake：after_minutes 至少 1 分钟，或用 at 指定带时区的 ISO 时间，最远 366 天。")
       + tr(" Otherwise use complete (done), pause (ask me)", "也可用 complete（结束）、pause（等我决定）")
       + (event ? tr(", wait_event (same check)", "、wait_event（继续检测同一事件）") : "")
       + tr(" with only action and reason.", "，这些决定只包含 action 和 reason。");
@@ -90,6 +90,7 @@
     const error = el("div", "wake-error");
     error.setAttribute("role", "alert");
     let plan, editing = false, previous, seq = 0, testing = false, pending = 0;
+    let timer;
     async function load(action = "get", data = {}) {
       const token = ++seq;
       pending++;
@@ -116,7 +117,10 @@
           error.textContent = e.message;
           if (!body.contains(error)) body.replaceChildren(error);
         }
-      } finally { pending--; }
+      } finally {
+        pending--;
+        if (active() && !pending) scheduleRefresh();
+      }
     }
     function background(mode, expanded) {
       if (!mode) return;
@@ -262,6 +266,9 @@
       const protocol = field("agreement", tr("Added to your wake message", "追加至唤醒消息的续行约定"), "textarea",
         s.agreement || agreement(kind.value === "event"));
       protocol.rows = 5;
+      const details = el("details", "wake-protocol");
+      details.append(el("summary", "", tr("Review scheduling instructions", "查看或编辑续行约定")), protocol.parentElement);
+      form.append(details);
       const write = field("write", tr("Allow project file edits", "允许修改工作目录中的文件"),
         "checkbox", !plan || s.access === "write");
       form.append(hint(tr("Unattended. Limited file commands only. No shell, push, merge or publish. 30 calls/day UTC.",
@@ -276,6 +283,7 @@
           f.parentElement.hidden = f.disabled = !show;
           f.required = show;
         }
+        details.hidden = !auto.checked;
         tools.hidden = help.hidden = !event;
         behavior.textContent = !skip.checked ? tr("Wait for up to 10 minutes.", "等待空闲，最多 10 分钟。")
           : kind.value === "once" ? tr("Skip once, then pause.", "跳过后暂停，不补发。")
@@ -308,16 +316,25 @@
       prompt.focus();
     }
     await load();
-    const timer = setInterval(async () => {
-      if (!active()) { clearInterval(timer); return; }
-      if (editing || testing || pending) return;
+    async function refresh() {
+      if (!active()) return;
+      if (editing || testing || pending || document.hidden) {
+        timer = setTimeout(refresh, 3000);
+        return;
+      }
       const live = body.querySelector("[data-since]");
       if (live) {
         const seconds = Math.max(0, Math.floor(Date.now() / 1000 - live.dataset.since));
         live.textContent = `PID ${plan.runs[0].pid} · ${seconds} s`;
       }
       await load();
-    }, 1500);
+    }
+    function scheduleRefresh() {
+      const running = plan?.runs.some((run) => !run.finished);
+      const soon = plan?.due && plan.due * 1000 < Date.now() + 10000;
+      clearTimeout(timer);
+      timer = setTimeout(refresh, running || soon ? 1500 : 10000);
+    }
   }
   window.freehandScheduler = { open, mark };
   setInterval(notices, 10000);

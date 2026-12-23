@@ -1210,6 +1210,13 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page):
         assert page.eval(f'{fields}.skip.checked && {fields}.auto.checked && {fields}.write.checked')
         page.eval(f"{fields}.prompt.value = '生成日报';{fields}.skip.click()")
         wait('等待空闲')
+        details = f"{fields}.agreement.closest('details')"
+        assert page.eval(f'!{details}.open && {details}.firstElementChild.tagName === \'SUMMARY\'')
+        page.eval(f"{details}.querySelector('summary').click()")
+        assert page.eval(f"{fields}.agreement.value.includes('至少 1 分钟') && {fields}.agreement.offsetHeight > 0")
+        page.eval(f"{fields}.auto.click()")
+        assert page.eval(f'{details}.hidden && {fields}.agreement.disabled')
+        page.eval(f"{fields}.auto.click()")
         if sys.platform == 'darwin':
             page.eval(f"{fields}.kind.value = 'event'; {fields}.kind.onchange()")
             click('测试运行')

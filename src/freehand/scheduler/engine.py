@@ -55,12 +55,18 @@ class Scheduler:
     def loop(self):
         while not self.stop.is_set():
             self.changed.clear()
+            delay = 3
             try:
-                self.tick()
+                due = self.store.next_due()
+                if self.children or self.waiting or (due is not None and due <= self.store.now()):
+                    self.tick()
+                else:
+                    # Local edits signal changed; the cap covers edits from another process and clock jumps.
+                    delay = min(30, max(1, due - self.store.now())) if due is not None else 30
                 self.error = ''
             except (OSError, ValueError, sqlite3.Error):
                 self.error = '定时调度失败，请检查数据目录、时区与磁盘空间'
-            self.changed.wait(3)
+            self.changed.wait(delay)
 
     def alive(self, job):
         with lease(self.store.home, job) as acquired:
@@ -69,12 +75,15 @@ class Scheduler:
     def busy(self, spec):
         sid = spec['session']
         project = Path(spec['project'])
+        writing = spec['access'] == 'write'
         if self.hub:
             for c in list(self.hub.controllers.values()):
                 if (c.busy or c.shell_proc is not None or c.waiting or c.deferred) and (
-                        c.dir.name == sid or overlaps(project, c.cwd)):
+                        c.dir.name == sid or writing and overlaps(project, c.cwd)):
                     return True
         # A launch agent has no Hub. Only read metadata for locked sessions, including CLI sessions.
+        if not writing:
+            return workbench.locked(session.sessions_dir() / sid)
         for folder in session.sessions_dir().glob('*'):
             if folder.is_symlink() or not workbench.locked(folder):
                 continue
@@ -130,7 +139,7 @@ def main(action):
             time.sleep(3)
         return 0
     rid = int(action)
-    with store.transaction() as db:
+    with store.transaction(write=False) as db:
         row = db.execute("SELECT sid FROM attempts WHERE id=? AND status='start'", (rid,)).fetchone()
     if row:
         with lease(store.home, row['sid']) as acquired:

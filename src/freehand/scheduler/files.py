@@ -30,7 +30,7 @@ class Files:
                 or path.suffix.lower() in ('.pem', '.key')):
             raise PermissionError
         # Keep the workbench boundary, then pin each directory: a link swapped in after validation cannot redirect I/O.
-        workbench.inside(self.root, str(path), exists=not writing)
+        workbench.inside(self.root, str(path), exists=False)
         flags = os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW
         fd = os.open(self.root, flags)
         try:

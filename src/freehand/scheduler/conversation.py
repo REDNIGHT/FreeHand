@@ -37,7 +37,11 @@ def send(controller, message, meter: RequestMeter, expired):
         if event['type'] == 'turn_end':
             outcome.update(event)
         elif event['type'] == 'tool_end' and not event.get('ok'):
-            outcome['denied'] = True
+            status = event.get('status', '')
+            if status.startswith('exit 77 ·'):
+                meter.failure = 'denied'
+            elif status.startswith('killed'):
+                meter.failure = 'timeout'
         elif event['type'] == 'retry':
             meter.failure = 'unknown'
             controller.interrupt()
@@ -61,8 +65,6 @@ def send(controller, message, meter: RequestMeter, expired):
         return meter.failure, ''
     if outcome.get('not_sent'):
         return 'busy', ''
-    if outcome.get('denied'):
-        return 'denied', ''
     if outcome.get('status') not in ('replied', 'done'):
         return 'failed', ''
     return 'success', final_reply(journal, offset)
