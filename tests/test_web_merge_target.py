@@ -94,6 +94,8 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     click(page, '.merge-now')
     page.wait_for("!!document.querySelector('.merge-target:enabled[data-status=pending]')")
     assert len(sent) == 1 and page.eval("$('input').value") == '保留这份草稿'
+    assert page.eval("[...document.querySelectorAll('.merge-success')].map(n => n.textContent)") == [
+        '合并成功：feature/login → release']
 
 
 def test_merge_ignores_saved_sync_back_until_explicit_reverse_merge(client, checkout, chrome_page):
@@ -104,6 +106,10 @@ def test_merge_ignores_saved_sync_back_until_explicit_reverse_merge(client, chec
     wb.git(main, 'commit', '-m', 'main change')
     commit(c.cwd, 'feature')
     source = wb.git(c.cwd, 'rev-parse', 'HEAD')
+    c.agent.journal('user', text='请完成登录功能。')
+    c.agent.journal('assistant', text='已完成登录功能，测试通过。')
+    c.agent.journal('turn_end', status='replied')
+    c.mine()
     (c.dir / 'merge-target.json').write_text('{"target":"main","syncBack":true}')
     page = chrome_page
     start(page, client, c.dir.name)
@@ -112,6 +118,8 @@ def test_merge_ignores_saved_sync_back_until_explicit_reverse_merge(client, chec
     page.wait_for("!!document.querySelector('.merge-actions')")
     assert page.eval("!document.querySelector('.merge-from-main').disabled")
     check_arrows(page, 'pending', 'pending')
+    page.eval("keep('freehand.appearance', {...recall('freehand.appearance', {}), language:'zh'})")
+    page.eval("freehandLanguage('zh')")
     review_screenshots(page, 'both-directions')
     click(page, '.merge-now')
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
@@ -122,10 +130,20 @@ def test_merge_ignores_saved_sync_back_until_explicit_reverse_merge(client, chec
     click(page, '.merge-from-main')
     page.wait_for("document.querySelectorAll('.merge-target [data-included=true]').length === 2")
     check_arrows(page, 'included', 'included')
+    notes = "[...document.querySelectorAll('.merge-success')].map(n => n.textContent)"
+    expected = ['合并成功：feature/login → main', '合并成功：main → feature/login']
+    page.wait_for(f"{notes}.length === 2")
+    assert page.eval(notes) == expected
     review_screenshots(page, 'arrows-synced')
     assert (c.cwd / 'main-only').read_text() == 'new on main'
     assert wb.git(c.cwd, 'rev-parse', 'HEAD') == wb.git(main, 'rev-parse', 'HEAD') and not sent
     assert page.eval("document.querySelector('.chip.branch').textContent") == 'feature/login'
+    page.wait_for('freehandStorage.flush()')
+    page.call('Page.reload')
+    page.wait_for("performance.getEntriesByType('navigation')[0].type === 'reload'")
+    page.wait_for(f"{notes}.length === 2")
+    assert page.eval(notes) == expected
+    review_screenshots(page, 'merge-chat')
 
 
 def test_main_to_current_leaves_main_unchanged(client, checkout, chrome_page):
@@ -148,6 +166,8 @@ def test_main_to_current_leaves_main_unchanged(client, checkout, chrome_page):
     page.wait_for("!!document.querySelector('.merge-target:enabled')")
     assert wb.git(main, 'rev-parse', 'HEAD') == wb.git(c.cwd, 'rev-parse', 'HEAD') == head and not sent
     assert (c.cwd / 'a.txt').read_text() == 'main change'
+    page.wait_for("!$('toasts').childElementCount")
+    assert page.eval("document.querySelector('.merge-success').textContent") == '合并成功：main → feature/login'
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-from-main:disabled')")
     assert page.eval("document.querySelector('.merge-now').disabled")

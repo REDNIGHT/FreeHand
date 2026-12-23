@@ -7,7 +7,7 @@ from pathlib import Path
 
 from freehand import hgflow, hgshares, session
 from freehand.control_events import ControlError
-from freehand.merge_target import FILE, STALE, handoff
+from freehand.merge_target import FILE, STALE, handoff, record_merge
 from freehand.vcs import HgError, hg, hg_root
 from freehand.workbench import WorkbenchError, read_json, require
 
@@ -208,7 +208,7 @@ def _check_bound_share(main: Path, source: dict, target: dict) -> None:
             '所选主线落后，合并会新增同名分支头，请先核对主仓和合并目标。', 409)
 
 
-def _merge_in_temporary_share(main: Path, dest: Path, source: dict, target: dict, checkout: dict) -> str:
+def _merge_in_temporary_share(main: Path, dest: Path, source: dict, target: dict, checkout: dict) -> str | None:
     # The shared store receives the commit; unrelated working files and active bookmarks stay put.
     with tempfile.TemporaryDirectory(prefix='freehand-mainline-') as folder:
         scratch = Path(folder).resolve() / 'checkout'
@@ -227,7 +227,8 @@ def _merge_in_temporary_share(main: Path, dest: Path, source: dict, target: dict
         return reason
 
 
-def _merge(bench, root: Path, dest: Path, data: dict, main: Path, records: dict, outcome: dict, target: dict) -> str:
+def _merge(bench, root: Path, dest: Path, data: dict, main: Path, records: dict,
+           outcome: dict, target: dict) -> str | None:
     try:
         hgshares.idle(bench, root)
         if dest != root:
@@ -259,7 +260,7 @@ def _merge(bench, root: Path, dest: Path, data: dict, main: Path, records: dict,
         return reason
     outcome['merged'] = True
     if incoming or not exact or data.get('syncBack') is not True:
-        return ''
+        return reason
     outcome['synced'] = False
     merged = hgflow.current(dest)
     require(_ref(dest, merged) == _ref(dest, target) and not merged['merging'], STALE, 409)
@@ -268,16 +269,18 @@ def _merge(bench, root: Path, dest: Path, data: dict, main: Path, records: dict,
                 == [target['node'], source['node']], STALE, 409)
         hgshares.idle(bench, root)
         require(hgflow.clean(root) == source, STALE, 409)
-        reason = _integrate(main, records, merged, source, root, back=True)
-        if reason:
-            return reason
+        sync_error = _integrate(main, records, merged, source, root, back=True)
+        if sync_error:
+            return sync_error
     outcome['synced'] = True
-    return ''
+    return reason
 
 
-def _integrate(main: Path, records: dict, source: dict, target: dict, dest: Path, *, back=False) -> str:
+def _integrate(main: Path, records: dict, source: dict, target: dict, dest: Path, *, back=False) -> str | None:
     result = hgflow.integrate(dest, source['node'], target['node'], target=target)
-    if result['result'] in ('integrated', 'fast-forward'):
+    if result['result'] == 'integrated':
+        return None  # Already included: no new merge to show in the conversation.
+    if result['result'] == 'fast-forward':
         return ''
     # Only commit or abort the merge created by this click, never an unrelated pending operation.
     parents = hg(dest, 'parents', '-T', '{node} ').split()
@@ -332,6 +335,8 @@ def operate(bench, c, root: Path, data: dict) -> dict:
                 raise
             reason = 'Hg 操作失败，请检查合并状态，保留原有分支和活动书签。'
     if not reason:
+        if reason is not None:
+            record_merge(c, data, destination=ref)
         return outcome
     state = {'root': str(root), 'branch': _ref(root, here), 'target': ref}
     if incoming:
