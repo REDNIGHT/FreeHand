@@ -188,7 +188,7 @@ def test_hg_share_uses_bookmark_only_on_request(repo, service, run, monkeypatch,
 
 
 def test_failed_preflight_does_not_create_checkout_or_claim(main, service, run, monkeypatch, tmp_path, isolated_home):
-    for name in ['../escape', 'main', 'feature/']:
+    for name in ['../escape', 'main', 'feature/', '.git', '.hg', 'a/../b', 'one//two', 'bad name']:
         run('start', name, success=False)
     run('start', NAME, '--bookmark', success=False)
     run('start', NAME, '--base', 'missing', success=False)
@@ -231,12 +231,15 @@ def test_unconfirmed_delivery_is_never_retried(main, service, run, monkeypatch, 
     assert run('status', record.stem)['sid'] and service == ['attempt']
 
 
-def test_concurrent_claim_publishes_exactly_one_complete_record(tmp_path):
+@pytest.mark.parametrize('retry', [False, True])
+def test_concurrent_claim_publishes_exactly_one_complete_record(tmp_path, retry):
     path = tmp_path / 'claims' / 'test.json'
+    if retry:
+        session._atomic_write_json(path, {'id': path.stem, 'phase': 'creation_failed'})
 
     def claim(i):
         try:
-            handoff.claim(path, {'sender': i})
+            handoff.claim(path, {'sender': i, 'id': path.stem, 'phase': 'creating'})
             return i
         except handoff.HandoffError:
             assert 'sender' in json.loads(path.read_text())
@@ -439,3 +442,121 @@ def test_no_child_rejects_terminal_and_invalid_mainline_before_creation(main, li
     c.turn, c.busy = turn, True
     c.work('first', [])
     assert not (isolated_home / 'worktree-tasks').exists() and not git(main, 'branch', '--list', NAME)
+
+
+def test_creation_failure_before_delivery_can_retry_without_new_name(main, service, run, monkeypatch):
+    def fail(*args, **kwargs):
+        raise OSError('checkout creation failed')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(handoff.gitflow, 'add_worktree', fail)
+        failed = run('start', 'Feature/JIRA-123', success=False)
+    assert failed['phase'] == 'creation_failed' and not service
+    assert run('status', failed['id'])['phase'] == 'creation_failed'
+    job = run('start', 'Feature/JIRA-123')
+    tree = Path(job['tree'])
+    assert tree.name == 'Feature-JIRA-123' and git(tree, 'branch', '--show-current').strip() == 'Feature/JIRA-123'
+    assert len(service) == 1
+
+
+def test_existing_unsent_resources_reported_and_cleaned_name_reusable(main, service, run, monkeypatch):
+    name = '2026-Release'
+    def fail_title(*args):
+        raise OSError('title was not written')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(session, 'set_title', fail_title)
+        failed = run('start', name, success=False)
+    assert failed['phase'] == 'creation_failed' and Path(failed['tree']).exists()
+    assert run('start', name, success=False)['sid'] == failed['sid'] and not service
+    for job in [failed, None]:
+        if job is None:
+            job = run('start', name)
+            assert job['phase'] == 'started'
+        session.trash(session.sessions_dir() / job['sid'])
+        git(main, 'worktree', 'remove', job['tree'])
+        git(main, 'branch', '-d', name)
+    assert run('start', name)['phase'] == 'started' and len(service) == 2
+
+
+def test_hg_same_name_from_different_parents_is_not_a_duplicate(repo, service, run, monkeypatch):
+    monkeypatch.chdir(repo)
+    session.set_trust(repo, True)
+    jobs = []
+    for _ in range(2):
+        parent = session.create(repo, interactive=True)
+        monkeypatch.setenv('FREEHAND_SESSION', str(parent))
+        job = run('start', 'Issue 123')
+        jobs.append(job)
+        assert run('start', 'Issue 123', success=False)['sid'] == job['sid']
+    assert len(service) == 2 and jobs[0]['id'] != jobs[1]['id'] and jobs[0]['tree'] != jobs[1]['tree']
+
+
+def test_switch_allows_source_advance_and_preserves_latest_sync_preference(main, live, run):
+    c = live(main)
+    previous = git(main, 'rev-parse', 'HEAD').strip()
+    file = c.dir / 'merge-target.json'
+    session._atomic_write_json(file, {'target': 'main', 'syncBack': True})
+
+    def advance(tree):
+        git(main, 'commit', '--allow-empty', '-m', 'advance main')
+        session._atomic_write_json(file, {'target': 'main', 'syncBack': False})
+
+    job, _ = exercise(c, run, '--no-mainline', after=advance)
+    assert job['phase'] == 'switched' and git(c.cwd, 'rev-parse', 'HEAD').strip() == previous
+    assert git(main, 'rev-parse', 'HEAD').strip() != previous
+    assert workbench.read_json(file) == {'target': '', 'syncBack': False}
+
+
+def test_source_branch_change_refused_then_retry_after_cleanup(main, live, run):
+    c = live(main)
+    job, events = exercise(c, run, after=lambda tree: git(main, 'switch', '-c', 'other'))
+    assert job['phase'] == 'switch_failed' and c.cwd == main and 'Source checkout' in events[-1]['problem']
+    git(main, 'switch', 'main')
+    git(main, 'worktree', 'remove', job['tree'])
+    git(main, 'branch', '-d', NAME)
+    retried, _ = exercise(c, run)
+    assert retried['phase'] == 'switched'
+
+
+def test_hg_source_can_advance_without_moving_destination(repo, live, run):
+    c = live(repo)
+    previous = hgflow.current(repo)['node']
+
+    def advance(tree):
+        (repo / 'code').write_text('next')
+        hg(repo, 'commit', '-m', 'advance')
+
+    job, _ = exercise(c, run, after=advance)
+    assert job['phase'] == 'switched' and hgflow.current(c.cwd)['node'] == previous != hgflow.current(repo)['node']
+
+
+def test_switch_from_parent_subfolder_resolves_explicit_head_there(main, live, run, monkeypatch):
+    tree = main.parent / 'parent'
+    git(main, 'worktree', 'add', '-b', 'parent', str(tree))
+    git(tree, 'commit', '--allow-empty', '-m', 'parent commit')
+    c = live(main, tree)
+    (tree / 'subfolder').mkdir()
+    monkeypatch.chdir(tree / 'subfolder')
+    job, _ = exercise(c, run, '--base', 'HEAD')
+    assert job['base'] == git(tree, 'rev-parse', 'HEAD').strip() != git(main, 'rev-parse', 'HEAD').strip()
+
+
+def test_switch_source_rewind_does_not_move_conversation(main, live, run):
+    git(main, 'commit', '--allow-empty', '-m', 'temporary')
+    c = live(main)
+    job, _ = exercise(c, run, after=lambda tree: git(main, 'reset', '--soft', 'HEAD~1'))
+    assert job['phase'] == 'switch_failed' and c.cwd == main
+
+
+def test_switch_mainline_error_is_actionable(main, live, capsys):
+    c = live(main)
+
+    def turn(text, images):
+        assert cli.main(['worktree', 'start', NAME, '--no-child', '--mainline', 'missing']) == 1
+        assert 'local Git branch' in capsys.readouterr().err
+        return True
+
+    c.turn, c.busy = turn, True
+    c.work('first', [])
+    assert c.cwd == main and not c.pending_checkout

@@ -87,7 +87,7 @@ def test_worktree_after_turn_refreshes_all_three_chips(request, vcs, chrome_page
     def run(args, k):
         if args['command'] != 'request-switch':
             return native(args, k)
-        result.append(cli.main(['worktree', 'start', 'history-autoload', '--no-child', '--mainline', 'integration']))
+        result.append(cli.main(['worktree', 'start', 'history-autoload', '-s', '--mainline', 'integration']))
         ready.set()
         finish.wait(30)
         return 'switch_pending'
@@ -117,3 +117,41 @@ def test_worktree_after_turn_refreshes_all_three_chips(request, vcs, chrome_page
     assert not c.busy and not (root / 'after.txt').exists()
     assert (c.cwd / 'after.txt').read_text() == 'switched\n'
     assert not page.exceptions
+
+
+def test_child_model_and_effort_are_used_from_the_first_request(project, model, chrome_page, monkeypatch, capsys):
+    import io
+    import json
+    import sys
+    from browser_ui import review_screenshots
+    from freehand import cli, connections, daemon, session
+
+    root = project.hub.cwd
+    git_repo(root)
+    monkeypatch.chdir(root)
+    monkeypatch.setattr(daemon, 'read_state', lambda: dict(url=project.base, token=project.hub.token))
+    session.save_setting('model', 'standard')
+    session.save_setting('reasoning_effort', 'medium')
+    data = connections.materialize(session.read_settings())
+    profile = data['connections'][data['active_connection']]
+    profile['models'] = ['standard', 'fast-code']
+    session.write_settings(data)
+    parent = project.hub.controller(create(project))
+    monkeypatch.setenv('FREEHAND_SESSION', str(parent.dir))
+    monkeypatch.setattr(sys, 'stdin', io.StringIO('Check the menu label.'))
+    assert cli.main(['models', '--json']) == 0
+    assert 'fast-code' in {m['model'] for m in json.loads(capsys.readouterr().out)['models']}
+    assert not model.requests
+    assert cli.main(['worktree', 'start', 'menu-label', '--model', 'fast-code', '--effort', 'low']) == 0
+    job = json.loads(capsys.readouterr().out)
+    child = project.hub.controller(job['sid'])
+    child.worker.join(20)
+    assert not child.busy and len(model.requests) == 1
+    assert model.requests[0]['model'] == 'fast-code' and model.requests[0]['reasoning']['effort'] == 'low'
+    start(chrome_page, project, job['sid'])
+    chrome_page.wait_for("modelNow() === 'fast-code' && effortNow() === 'low' && "
+                         "!!document.querySelector('#model .effort')")
+    assert 'fast-code' in chrome_page.eval("$('model').title")
+    assert parent.state()['model'] == 'standard' and parent.state()['reasoning_effort'] == 'medium'
+    assert session.read_settings()['model'] == 'standard'
+    review_screenshots(chrome_page, 'child-model-effort')
