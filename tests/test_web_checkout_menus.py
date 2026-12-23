@@ -32,6 +32,7 @@ def test_dual_picker_draft_and_cancel(client, chrome_page, tmp_path):
     page.call('Input.insertText', {'text': 'Draft 保留'})
     click(page, '.chip.worktree')
     page.wait_for("!!document.querySelector('.worktrees-menu .other-tree:enabled')")
+    assert not page.eval("!!document.querySelector('.worktrees-menu .hg-discover')")
     page.call('Input.insertText', {'text': 'feature'})
     key(page, 'Enter')
     page.wait_for('dialog.open')
@@ -63,6 +64,25 @@ def test_dual_picker_draft_and_cancel(client, chrome_page, tmp_path):
     assert page.eval("document.querySelector('.chip.worktree .checkout-label').scrollWidth > "
                      "document.querySelector('.chip.worktree .checkout-label').clientWidth")
     assert page.eval('input.value') == 'Draft 保留'
+    assert not page.exceptions
+
+
+def test_collect_hg_share_from_worktree_menu(mercurial, repo, chrome_page, tmp_path):
+    target = tmp_path / 'external'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(target))
+    page = chrome_page
+    start(page, mercurial, create(mercurial))
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("document.querySelector('.chip.worktree')?.checkVisibility()", 35)
+    click(page, '.chip.worktree')
+    page.wait_for("!!document.querySelector('.worktrees-menu .hg-discover + .tree-refresh')")
+    page.call('Input.insertText', {'text': 'external'})
+    click(page, '.worktrees-menu .hg-discover')
+    page.wait_for("!!document.querySelector('.worktrees-menu .other-tree') && "
+                  "!!document.querySelector('.worktrees-menu .hg-discover:enabled')", 35)
+    assert page.eval("document.querySelector('.worktrees-menu .other-tree').title") == str(target)
+    assert page.eval("document.querySelector('.worktrees-menu input').value") == 'external'
+    review_screenshots(page, 'checkout-menus-hg-collect')
     assert not page.exceptions
 
 
