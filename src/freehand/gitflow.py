@@ -291,17 +291,14 @@ def branch_name(raw: Any) -> str:
 
 
 def new_worktree(project: Path, branch: str, base: str = "", *, prefer_name: bool = False,
-                 existing: bool = False, directory: str | None = None) -> Path:
+                 directory: str | None = None) -> Path:
     """A worktree of *project*'s repository on *branch* (from *base*, else from what is checked out), in
     ~/.freehand/worktrees/<repository>/: its own files and index, the same history."""
     root = git_root(project)
     branch = branch_name(branch)
     git(root, "check-ref-format", "--branch", branch)
-    if existing:
-        git(root, "show-ref", "--verify", "refs/heads/" + branch)
-    else:
-        require(branch not in _try(root, "for-each-ref", "--format=%(refname:strip=2)", "refs/heads").splitlines(),
-                f"A branch named {branch} already exists. Choose another name.", 409)
+    require(branch not in _try(root, "for-each-ref", "--format=%(refname:strip=2)", "refs/heads").splitlines(),
+            f"A branch named {branch} already exists. Choose another name.", 409)
     if base:
         require(not base.startswith("-"), "Invalid base branch.")
         git(root, "rev-parse", "--verify", "--quiet", base + "^{commit}")
@@ -321,10 +318,7 @@ def new_worktree(project: Path, branch: str, base: str = "", *, prefer_name: boo
     else:
         leaf = re.sub(r"[^A-Za-z0-9_.-]", "-", branch)[:60]
         target = parent / (leaf + "-" + format(time.time_ns() % 16**6, "06x"))
-    if existing:
-        git(root, "worktree", "add", "--", str(target), branch, timeout=120)
-    else:
-        git(root, "worktree", "add", "-b", branch, str(target), *([base] if base else []), timeout=120)
+    git(root, "worktree", "add", "-b", branch, str(target), *([base] if base else []), timeout=120)
     git_worktrees.register(target)
     return target.resolve()
 

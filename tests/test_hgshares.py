@@ -1,7 +1,9 @@
 """Hg Share isolation, integration and ownership checks. No remote endpoints."""
 from pathlib import Path
 
-from freehand import hgflow, session
+import pytest
+
+from freehand import hgflow, session, workbench
 from freehand.snapshots import Snapshots
 from freehand.vcs import hg
 from test_mercurial import client as hg_client, repo as hg_repo
@@ -12,9 +14,9 @@ client = hg_client
 
 
 def share(client, **options):
-    status, response = client.request('/api/sessions', {'worktree': {'vcs': 'hg', **options}})
-    assert status == 200, response
-    c = client.hub.controller(response['id'])
+    from freehand import hgshares
+    folder = hgshares.bind(client.hub.cwd, {'vcs': 'hg', **options})
+    c = client.hub.controller(folder.name)
     assert session.project_path(session.info(c.dir)) == str(client.hub.cwd)
     return c
 
@@ -97,7 +99,9 @@ def test_external_share_trust_and_forget(client, repo, tmp_path):
     assert post(client, 'git', sid, action='worktree-forget', path=path, confirm=True)[0] == 200
     assert len(get(client, 'git-summary', folder=str(repo))[1]['worktrees']) == 1
     assert (other / 'code').exists()
-    assert client.request('/api/sessions', {'worktree': {'vcs': 'hg', 'path': path}})[0] == 409
+    with pytest.raises(workbench.WorkbenchError) as err:
+        share(client, path=path)
+    assert err.value.status == 409
 
 
 def test_no_remove_while_active_dirty_or_unintegrated(client, repo):
@@ -238,7 +242,9 @@ def test_select_native_siblings_only_listed_after_search(client, repo, tmp_path)
     assert [w['path'] for w in summary['worktrees']] == list(map(str, (repo, a, b)))
     assert summary['worktrees'][1]['selectable'] and summary['worktrees'][2]['needsTrust']
     assert share(client, path=str(a)).cwd == a
-    assert client.request('/api/sessions', {'worktree': {'vcs': 'hg', 'path': str(b)}})[0] == 409
+    with pytest.raises(workbench.WorkbenchError) as err:
+        share(client, path=str(b))
+    assert err.value.status == 409
 
     def move(src, dst):
         return post(client, 'switch-worktree', sid, **{'from': str(src), 'path': str(dst)})[0]

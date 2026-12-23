@@ -6,7 +6,7 @@ import pytest
 
 from fakes import FakeResponses, call, developer_texts, say
 from freehand import cli, session, ui, vcs
-from test_gitflow import client as git_client, linked, repo as git_repo, switch
+from test_gitflow import client as git_client, linked, repo as git_repo, switch, worktree_controller
 from test_hgshares import share
 from test_mercurial import client as hg_client, repo as hg_repo
 from test_workbench import create, git, post
@@ -216,7 +216,7 @@ def bash(c, cmd):
 def test_native_commands_keep_user_hooks_without_parsing_other_checkout(project):
     client, main = project, project.hub.cwd
     git_repo(main)
-    peer = client.hub.create(main, {'branch': 'sibling'})
+    peer = worktree_controller(client, 'sibling')
     calls = []
     peer.agent.pre_bash_hook = lambda cmd: calls.append(cmd)
     peer.agent.post_bash_hook = lambda cmd, rc, dt: calls.append(rc)
@@ -230,7 +230,7 @@ def test_native_commands_keep_user_hooks_without_parsing_other_checkout(project)
 def test_can_enter_peer_tree_without_overriding_official_deletion_check(project):
     client, main = project, project.hub.cwd
     git_repo(main)
-    c = client.hub.create(main, {'branch': 'held'})
+    c = worktree_controller(client, 'held')
     sid = create(client)
     source = client.hub.controller(sid)
     assert post(client, 'git', sid, action='worktree-remove', path=str(c.cwd), confirm=True)[0] == 409

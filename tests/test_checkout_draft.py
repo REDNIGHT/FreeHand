@@ -1,6 +1,4 @@
 """The composer only proposes a checkout. Creation must revalidate it before any writes."""
-import pytest
-
 from freehand import conversation_branch, merge_target, session, workbench
 from freehand.vcs import hg
 from test_gitflow import client as git_client, repo as git_repo
@@ -31,20 +29,18 @@ def submit(client, data):
     return client.request('/api/sessions', {'cwd': client.hub.cwd.as_posix(), 'worktree': data})
 
 
-@pytest.mark.parametrize('action', ['switch', 'create', 'isolate', 'new'])
-def test_git_first_send(client, action):
+def test_git_first_send(client):
     root = client.hub.cwd
     git_repo(root)
     git(root, 'branch', 'integration')
-    if action in ('switch', 'isolate'):
-        git(root, 'branch', 'task')
+    git(root, 'branch', 'task')
     before = git(root, 'worktree', 'list')
-    data = proposal(client, action=action, branch='task', target='integration')
+    data = proposal(client, action='switch', branch='task', target='integration')
     assert before == git(root, 'worktree', 'list') and git(root, 'branch', '--show-current').strip() == 'main'
     code, result = submit(client, data)
     assert code == 200, result
     c = client.hub.controller(result['id'])
-    assert (c.cwd == root) == (action in ('switch', 'create'))
+    assert c.cwd == root
     assert git(c.cwd, 'branch', '--show-current').strip() == 'task'
     assert merge_target.choices(c, c.cwd)['target'] == 'integration'
     assert not (c.dir / 'checkout-lock.json').exists()
@@ -60,7 +56,6 @@ def test_protect_switch_and_target(client, tmp_path):
     assert submit(client, data)[0] == 409
     (root / 'extra').unlink()
     assert submit(client, data | {'target': 'missing'})[0] == 409
-    assert submit(client, data | {'action': 'create'})[0] == 409
     assert submit(client, data | {'cwd': str(tmp_path)})[0] == 409
     c = client.hub.controller(create(client))
     with c.session_lock():
@@ -104,27 +99,22 @@ def test_hg_update_only_on_send(mercurial, repo):
     assert proposal(mercurial)['bookmark'] == 'review'
 
 
-def test_child_directory_and_stale_parent(client):
+def test_first_send_rejects_creation_including_child_and_unbound_branch(client):
     root = client.hub.cwd
     git_repo(root)
+    git(root, 'branch', 'other')
     parent = create(client)
-    code, info = get(client, 'checkout-picker', folder=root, picker='child-source', parent=parent)
-    assert code == 200, info
-    data = proposal(client, action='new', branch='new-task', directory='task-01', parentSource=info['source'])
-    assert submit(client, data)[0] == 400
-
-    def send(**params):
-        return client.request('/api/sessions', {'cwd': str(root), 'worktree': data | params, 'parent': parent})
-
-    assert send(directory='../outside')[0] == 400
-    assert send(directory='..')[0] == 400
-    git(root, 'switch', '-c', 'moved')
-    assert send()[0] == 409
-    assert not git(root, 'branch', '--list', 'new-task')
-    git(root, 'switch', 'main')
-    assert send()[0] == 200
-    assert send(branch='another-task')[0] == 409
-    assert not git(root, 'branch', '--list', 'another-task')
+    before = git(root, 'worktree', 'list')
+    assert submit(client, {'branch': 'task'})[0] == 400
+    for action in ('new', 'create', 'isolate'):
+        branch = 'other' if action == 'isolate' else 'task'
+        data = proposal(client, action=action, branch=branch)
+        assert submit(client, data)[0] == 400
+        if action == 'new':
+            data['directory'] = 'task-01'
+            assert client.request('/api/sessions', {'cwd': str(root), 'worktree': data, 'parent': parent})[0] == 400
+    assert git(root, 'worktree', 'list') == before
+    assert not git(root, 'branch', '--list', 'task')
 
 
 def test_git_custom_directories_are_scoped(client):
@@ -133,8 +123,6 @@ def test_git_custom_directories_are_scoped(client):
     git_repo(root)
     sid = create(client)
     for directory in ('../escape', '.git', '/absolute'):
-        data = proposal(client, action='new', branch='topic', directory=directory)
-        assert submit(client, data)[0] == 400
         assert post(client, 'git', sid, action='worktree-add', branch='topic', directory=directory)[0] == 400
     assert not git(root, 'branch', '--list', 'topic')
 
@@ -153,5 +141,3 @@ def test_use_follows_latest_commit_without_touching_busy_or_dirty_checkout(clien
     assert c.cwd == root and conversation_branch.assigned(c.dir, root) == 'main'
     assert (root / 'a.txt').read_text() == 'unfinished'
     assert git(root, 'rev-parse', 'HEAD').strip() != data['node']
-    assert submit(client, data | {'action': 'new', 'branch': 'side'})[0] == 409
-    assert not git(root, 'branch', '--list', 'side')

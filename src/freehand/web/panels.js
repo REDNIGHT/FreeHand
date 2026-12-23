@@ -348,19 +348,15 @@
           command.spellcheck = false; name.spellcheck = false;
           name.addEventListener("input", () => { item.name = name.value; });
           command.addEventListener("input", () => { item.command = command.value; });
-          const setup = el("label", "setup");
-          const box2 = el("input"); box2.type = "checkbox"; box2.checked = item.setup;
-          box2.addEventListener("change", () => { item.setup = box2.checked; });
-          setup.append(box2, tr("Run in new worktrees", "新工作树中自动运行"));
           const remove = button("icon", tr("Remove", "移除"), icon("close"));
           remove.addEventListener("click", () => { items.splice(i, 1); draw(); });
-          row.append(name, command, setup, remove);
+          row.append(name, command, remove);
           return row;
         }));
       };
       const add = el("button", "btn", tr("Add a script", "添加脚本"));
       add.type = "button";
-      add.addEventListener("click", () => { items.push({ name: "", command: "", setup: false }); draw();
+      add.addEventListener("click", () => { items.push({ name: "", command: "" }); draw();
         list.lastElementChild?.querySelector("input")?.focus(); });
       const row = el("div", "row");
       const cancel = el("button", "quiet", tr("Cancel", "取消")); cancel.type = "button";
@@ -372,7 +368,7 @@
         + "project. Run starts one in a terminal of the conversation's folder; nothing is sent to the model. They are "
         + "kept in your Freehand settings, not in the repository.", "此项目中常用的命令。点击“运行”会在会话目录的终端中启动，"
         + "不会发送给模型。保存在你的 Freehand 设置中，而不是仓库里。")), list, add, row);
-      if (!items.length) items.push({ name: "", command: "", setup: false });
+      if (!items.length) items.push({ name: "", command: "" });
       draw();
     }, "wide scripts");
     if (!saved) return;
@@ -393,11 +389,6 @@
     switchWorktree, get, post, refresh,
   });
   const { branchChip, drawBranch, branchMenu, mergeTarget, checkBranch } = draftBar;
-  const suggestBranch = () => {
-    const words = (input.value || "").toLowerCase().match(/[a-z0-9]+/g) || [];
-    const slug = words.slice(0, 5).join("-").slice(0, 40);
-    return `freehand/${slug || new Date().toISOString().slice(0, 10)}`;
-  };
   async function trustShare(tree) {
     if (!tree.needsTrust) return true;
     const note = tr("This lets Freehand load this folder’s AGENTS.md and skills. Only trust code you know.",
@@ -425,18 +416,11 @@
       if (view.session === sid && view.state?.cwd === from) setState(state);
     } catch (err) { soon(); throw err; }
   }
-  function gitOptions(source, create = null, trees = source.worktrees || [], refs = []) {
-    const prefix = baseName(source.path || source.root).replace(/[^\p{L}\p{N}_.-]+/gu, '-');
-    const names = trees.map(w => baseName(w.path || w.worktree));
-    const suffix = window.freehandCheckoutSuffix(prefix, names, prefix, refs);
-    return window.freehandWorktreeForm({ tr, button, source, create, prefix, ref: prefix, suffix });
+  function gitOptions(source, create) {
+    return window.freehandWorktreeForm({ tr, button, source, create });
   }
-  function shareOptions(s, create = null, trees = s.worktrees || []) {
-    const prefix = baseName(s.path || s.root).replace(/[^\p{L}\p{N}_.-]+/gu, '-');
-    const ref = s.bookmark || prefix;
-    const names = trees.map(w => baseName(w.path));
-    const suffix = window.freehandCheckoutSuffix(prefix, names, ref, []);
-    return window.freehandWorktreeForm({ tr, button, hg: true, source: s, create, prefix, ref, suffix });
+  function shareOptions(source, create) {
+    return window.freehandWorktreeForm({ tr, button, source, create, hg: true });
   }
   async function switchBranch(s, branch) {
     if (!branch?.trim() || summaryFor !== placeKey() || s.cwd !== view.state?.cwd) return;
@@ -461,21 +445,7 @@
     const others = (s.branches || []).filter((b) => b !== s.branch);
     branchMenu(s, others, guard(branch => key === placeKey() && switchBranch(s, branch)));
   }));
-  // what a new conversation is created with: its worktree, then the person's setup scripts in it
-  const draftSummary = window.freehandCheckoutDraft({ tr, button, get, bar: draftBar, suggestBranch,
-    shareOptions, gitOptions, trustShare });
-  addEventListener("freehand-session-created", (event) => {
-    const { worktree, id } = event.detail;
-    if (!["new", "isolate", "share"].includes(worktree?.action)) return;
-    const key = placeKey();
-    const pending = scriptsFor === key ? Promise.resolve({ items: scripts })
-      : loadingScripts?.key === key ? loadingScripts.request : get("scripts").catch(() => null);
-    setTimeout(() => guard(async () => {
-      for (const s of (await pending)?.items || []) {
-        if (s.setup && view.session === id) await terminal.start(s.command, s.name);
-      }
-    })(), 300);
-  });
+  const draftSummary = window.freehandCheckoutDraft({ tr, button, get, bar: draftBar, trustShare });
 
   // ---- the side panel's tabs ----------------------------------------------------------------------------------------
   const TABS = [["changes", "Changes", "改动"], ["files", "Files", "文件"], ["git", "Git", "Git"],

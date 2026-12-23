@@ -83,7 +83,9 @@ def test_switch_failed_send_keeps_draft(client, chrome_page, model):
     git(root, 'branch', 'other')
     new_page(client, page)
     click(page, '.draft-branches [title="other"]')
-    click(page, 'dialog .choices button:last-child')
+    assert page.eval("dialog.querySelector('h2').textContent") == 'Switch on first send?'
+    assert not page.eval("dialog.querySelector('.choices')")
+    click(page, 'dialog .ink')
     assert git(root, 'branch', '--show-current').strip() == 'main'
     (root / 'untracked').touch()
     page.eval("setInput('Keep draft'); grow()")
@@ -99,7 +101,7 @@ def test_switch_failed_send_keeps_draft(client, chrome_page, model):
     assert len(model.requests) == 1 and not page.exceptions
 
 
-def test_pending_new_tree_and_late_project_choices(client, tmp_path, chrome_page, model):
+def test_pending_switch_and_late_project_choices(client, tmp_path, chrome_page, model):
     root, page = client.hub.cwd, chrome_page
     repo(root)
     plain, other = tmp_path / 'plain', tmp_path / 'second'
@@ -108,14 +110,13 @@ def test_pending_new_tree_and_late_project_choices(client, tmp_path, chrome_page
         client.hub.list_project(folder, True)
     repo(other)
     git(other, 'branch', '-m', 'independent')
+    git(root, 'branch', 'other')
     new_page(client, page)
-    click(page, '.draft-trees .draft-add')
-    page.eval("$('share-branch').select()")
-    page.call('Input.insertText', {'text': 'feature/new-tree'})
-    key(page, 'Enter')
-    page.wait_for("document.querySelector('.draft-summary').title.includes('feature/new-tree')")
+    assert not page.eval("document.querySelector('.draft-header button:not(.tree-refresh)')")
+    click(page, '.draft-branches [title=other]')
+    click(page, 'dialog .ink')
     assert page.eval("ensureSession().catch(e=>e.message)").startswith('Send a first message')
-    assert not git(root, 'branch', '--list', 'feature/new-tree')
+    assert git(root, 'branch', '--show-current').strip() == 'main'
     page.eval('''window.originalFetch = window.fetch;
         window.fetch = async (...args) => {
           const result = await originalFetch(...args);
@@ -135,18 +136,7 @@ def test_pending_new_tree_and_late_project_choices(client, tmp_path, chrome_page
     page.eval(f'openFolder({json.dumps(str(root))})')
     page.wait_for("!!document.querySelector('.draft-branches [title=main]')")
     assert page.eval('freehandNewSession(true)')['worktree']['action'] == 'use'
-    click(page, '.draft-branches .draft-add')
-    page.eval("dialog.querySelector('input').select()")
-    page.call('Input.insertText', {'text': 'feature/new-tree'})
-    key(page, 'Enter')
-    click(page, 'dialog .choices button')
-    assert not git(root, 'branch', '--list', 'feature/new-tree')
-    page.eval("setInput('Create only now'); grow()")
-    click(page, '#send')
-    page.wait_for('!!view.session && !view.sending && !view.state.busy', timeout=25)
-    folder = client.hub.controller(page.eval('view.session')).cwd
-    assert folder != root and git(folder, 'branch', '--show-current').strip() == 'feature/new-tree'
-    assert len(model.requests) == 1 and not page.exceptions
+    assert not model.requests and not page.exceptions
 
 
 def test_new_repository_and_no_implicit_target(client, chrome_page, model):
@@ -156,33 +146,6 @@ def test_new_repository_and_no_implicit_target(client, chrome_page, model):
     assert page.eval("document.querySelector('.draft-branches [aria-pressed=true]').title") == 'first-branch'
     assert page.eval('freehandNewSession(true)')['worktree']['target'] == ''
     assert not page.exceptions and not model.requests
-
-
-def test_git_worktree_form_uses_preview_names(client, chrome_page, model):
-    root, page = client.hub.cwd, chrome_page
-    repo(root)
-    new_page(client, page)
-    page.set_viewport(1380, 825)
-    page.eval("freehandLanguage('zh')")
-    click(page, '.draft-trees .draft-add')
-    page.wait_for("document.activeElement?.name === 'directory'")
-    assert not page.eval("dialog.querySelector('.ref-modes')")
-    page.eval("$('share-directory').select()")
-    page.call('Input.insertText', {'text': 'login-01'})
-    assert page.eval("$('share-branch').value") == 'login-01'
-    page.eval("$('share-branch').select()")
-    page.call('Input.insertText', {'text': 'feature/login-01'})
-    assert page.eval("[...dialog.querySelectorAll('.checkout-preview bdi')].map(e=>e.innerText)") == [
-        'login-01', 'feature/login-01']
-    review_screenshots(page, 'git-unified')
-    click(page, 'dialog .ink')
-    assert not git(root, 'branch', '--list', 'feature/login-01') and not model.requests
-    page.eval("setInput('First message'); grow()")
-    click(page, '#send')
-    page.wait_for('!!view.session && !view.sending && !view.state.busy', timeout=30)
-    tree = client.hub.controller(page.eval('view.session')).cwd
-    assert tree.name == 'login-01' and git(tree, 'branch', '--show-current').strip() == 'feature/login-01'
-    assert len(model.requests) == 1 and not page.exceptions
 
 
 def test_current_can_be_mainline_before_first_send(client, chrome_page, model):

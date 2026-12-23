@@ -22,7 +22,7 @@ def _ref(tree: Path, ref: dict, *, follow: bool = False) -> dict:
     return row
 
 
-def _target(root: Path, source: Path | None, ref, *, follow: bool) -> dict:
+def _target(root: Path, source: Path, ref, *, follow: bool) -> dict:
     # An explicit empty destination suppresses the main-folder fallback in the Hg merge menu.
     result = {'hg': {}}
     if ref == '':
@@ -49,16 +49,6 @@ def _target(root: Path, source: Path | None, ref, *, follow: bool) -> dict:
     return result
 
 
-def _names(tree: Path, branch: str, bookmark: str) -> None:
-    require((branch or bookmark) and branch != bookmark, 'Choose distinct names. 请为分支和书签指定不同名称。')
-    for name in (branch, bookmark):
-        if name:
-            hgflow.check_name(tree, name)
-    marks = hgflow.refs(tree, 'bookmarks', fields='bookmark')
-    require(not any(r['bookmark'] in (branch, bookmark) for r in marks),
-            'A bookmark already uses this name. 已有同名书签。', 409)
-
-
 def _apply(bench, tree: Path, data: dict, here: dict) -> dict:
     action = data['action']
     bench.idle_folder(tree, terminals=True, tree_action='merge')
@@ -70,72 +60,53 @@ def _apply(bench, tree: Path, data: dict, here: dict) -> dict:
         require(not final['bookmark'] and final['node'] == here['node'] and final['branch'] == here['branch'],
                 STALE, 409)
         return final
-    start = data.get('start')
-    branch, bookmark = '', ''
     if action == 'update':
         start = {'kind': 'bookmark' if data.get('isBookmark') else 'branch',
                  'name': data.get('branch'), 'node': data.get('head')}
-        if data.get('isBookmark'):
-            bookmark = data.get('branch')
+        bookmark = start['name'] if data.get('isBookmark') else ''
     else:
-        branch, bookmark = data.get('newBranch', ''), data.get('newBookmark', '')
-        require(isinstance(branch, str) and isinstance(bookmark, str), STALE, 409)
-        _names(tree, branch, bookmark)
-    require(start is None or isinstance(start, dict), STALE, 409)
+        start = data.get('start')
+        require(start is None or isinstance(start, dict), STALE, 409)
+        bookmark = data.get('newBookmark')
+        hgflow.check_name(tree, bookmark)
+        marks = hgflow.refs(tree, 'bookmarks', fields='bookmark')
+        require(not any(r['bookmark'] == bookmark for r in marks),
+                'A bookmark already uses this name. 已有同名书签。', 409)
     base = _ref(tree, start) if start is not None else here
     require(hgflow.clean(tree)['node'] == here['node'], STALE, 409)
     if action == 'update':
         hgflow.update(tree, bookmark or base['node'])
     else:
-        # Validate both proposed names before changing the parent, branch or active bookmark.
         if base['node'] != here['node']:
             hgflow.update(tree, base['node'])
-        elif here['bookmark'] and not bookmark:
-            hg(tree, 'bookmark', '--inactive')
-        if branch:
-            hg(tree, 'branch', '--', branch)
-        if bookmark:
-            hg(tree, 'bookmark', '--', bookmark)
+        hg(tree, 'bookmark', '--', bookmark)
     final = hgflow.current(tree)
     require((final['node'], final['branch'], final['bookmark']) ==
-            (base['node'], branch or base['branch'], bookmark), STALE, 409)
+            (base['node'], base['branch'], bookmark), STALE, 409)
     return final
 
 
 def bind(bench, cwd: Path, data: dict, metadata: dict) -> Path:
     root = hg_root(cwd)
     action = data['action']
-    require(root and action in ('use', 'share', 'update', 'deactivate', 'create'), STALE, 409)
+    require(root and action in ('use', 'update', 'deactivate', 'bookmark'), STALE, 409)
     path = Path(str(data.get('path')))
     require(path.is_absolute() and path.resolve() == path and data['identity'] == _identity(path, 'hg'), STALE, 409)
-    target = _target(root, None if action == 'share' else path, data.get('target', ''), follow=action == 'use')
+    target = _target(root, path, data.get('target', ''), follow=action == 'use')
 
     def prepare(tree):
         here = hgflow.current(tree)
         if action != 'use':
             require((here['node'], here['branch'], here['bookmark']) ==
                     (data.get('node'), data.get('expected'), data.get('bookmark')), STALE, 409)
-            if action != 'share':
-                here = _apply(bench, tree, data, here)
+            here = _apply(bench, tree, data, here)
         ref = target.get('hgRef')
-        if (action != 'share' and ref and ref['path'] == str(tree) and not here['new_branch']
+        if (ref and ref['path'] == str(tree) and not here['new_branch']
                 and ref['name'] == here[ref['kind']]):
             target['hg'] = {'path': str(tree), 'branch': here['branch'], 'bookmark': here['bookmark']}
         return here
 
-    if action == 'share':
-        require(data.get('mode') in ('folder', 'bookmark', 'branch') and path == root, STALE, 409)
-        require(data['mode'] == 'folder' or data.get('branch'), 'Name the branch or bookmark.')
-        prepare(root)
-        if data.get('start') is not None:
-            require(isinstance(data['start'], dict) and _ref(root, data['start'])['node'] == data.get('base'),
-                    STALE, 409)
-        options = {k: data.get(k) for k in ('vcs', 'mode', 'branch', 'base')}
-        if data.get('alsoBookmark'):
-            require(data['mode'] == 'branch', STALE, 409)
-            options['alsoBookmark'] = data['alsoBookmark']
-        folder = hgshares.bind(cwd, options, metadata=metadata, directory=data.get('directory'))
-    elif path == root:
+    if path == root:
         here = prepare(root)
         folder = session.create(cwd, interactive=True, web=True, metadata=metadata, hg_branch=here['branch'])
     else:

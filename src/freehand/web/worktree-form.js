@@ -1,9 +1,18 @@
-// A draft records choices only. The workbench creates the checkout on confirmation.
-window.freehandWorktreeForm = ({ tr, button, source, create, prefix, ref, suffix, parentSource, child, hg }) => {
+window.freehandWorktreeForm = ({ tr, button, source, create, hg }) => {
   if (hg && source.rev < 0) {
     toast(tr('Make a first commit before creating a Share.', '请先完成首次提交，再新建工作树。'));
     return;
   }
+  const prefix = baseName(source.path || source.root).replace(/[^\p{L}\p{N}_.-]+/gu, '-');
+  const ref = hg && source.bookmark || prefix;
+  let next = 1;
+  for (const w of source.worktrees || []) {
+    const name = baseName(w.path || w.worktree);
+    if (!name.startsWith(prefix + '-')) continue;
+    const n = name.slice(prefix.length + 1);
+    if (/^\d+$/.test(n) && Number.isSafeInteger(+n)) next = Math.max(next, +n + 1);
+  }
+  const suffix = String(next).padStart(2, '0');
   return openDialog((box, done) => {
     const form = el('form', 'worktree-form' + (hg ? ' hg-share-form' : ''));
     const error = el('p', 'wb-error'), preview = el('div', 'checkout-preview');
@@ -18,7 +27,7 @@ window.freehandWorktreeForm = ({ tr, button, source, create, prefix, ref, suffix
     };
     form.append(el('h2', '', hg ? tr('New Hg Share', '新建 Hg Share') : tr('New worktree', '新建工作树')));
     let base;
-    if (hg && !child) {
+    if (hg) {
       base = field('base', tr('Start from a branch, bookmark, revision number or hash', '起点：命名分支、书签、修订号或哈希'));
       base.placeholder = `${source.branch} · ${source.rev}:${source.node.slice(0, 12)}`;
     } else {
@@ -104,10 +113,9 @@ window.freehandWorktreeForm = ({ tr, button, source, create, prefix, ref, suffix
     refresh();
     const row = el('div', 'row'), cancel = button('btn', '', tr('Cancel', '取消'));
     cancel.onclick = () => done(null);
-    const submit = el('button', 'btn ink', create ? tr('Create worktree', '创建工作树') : tr('Choose', '确定'));
+    const submit = el('button', 'btn ink', tr('Create worktree', '创建工作树'));
     error.setAttribute('role', 'alert');
     row.append(cancel, submit);
-    if (!create) form.append(el('p', '', tr('Created when the conversation starts.', '首次发送时创建，仅继承已提交的内容。')));
     form.append(preview, error, row);
     form.onsubmit = async event => {
       event.preventDefault();
@@ -124,8 +132,6 @@ window.freehandWorktreeForm = ({ tr, button, source, create, prefix, ref, suffix
       const options = { directory: dir.value.trim(), branch: name || mark };
       if (hg) Object.assign(options, { vcs: 'hg', base: base?.value.trim() || source.node,
         mode: name ? 'branch' : mark ? 'bookmark' : 'folder', alsoBookmark: name ? mark : '' });
-      if (!create) return done({ ...options, action: hg ? 'share' : 'new', parentSource,
-        workingBranch: hg ? inherited() : undefined });
       submit.disabled = cancel.disabled = true;
       error.textContent = '';
       submit.textContent = tr('Creating…', '创建中…');

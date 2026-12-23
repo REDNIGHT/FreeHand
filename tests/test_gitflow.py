@@ -116,19 +116,24 @@ def test_commit_and_push_from_the_header_and_the_pr_page_without_gh(client, tmp_
     assert "feature" in git(tmp_path / "remote.git", "branch")
 
 
-def test_a_conversation_in_a_new_worktree_is_listed_under_its_project_and_merges_back(client, monkeypatch):
+def worktree_controller(client, branch):
+    root = client.hub.cwd
+    work = gitflow.new_worktree(root, branch)
+    folder = session.create(work, interactive=True, web=True, worktree={"project": root, "branch": branch})
+    return client.hub.controller(folder.name)
+
+
+def test_a_conversation_in_a_worktree_is_listed_under_its_project_and_merges_back(client, monkeypatch):
     cwd = client.hub.cwd
     repo(cwd)
-    status, data = client.request("/api/sessions", {"cwd": str(cwd), "worktree": {"branch": "fh/task"}})
-    assert status == 200, data
-    sid = data["id"]
+    sid = worktree_controller(client, "fh/task").dir.name
     info = session.info(session.sessions_dir() / sid)
     work = Path(info["cwd"])
     assert info["project"] == str(cwd) and info["worktree"]["branch"] == "fh/task" and work != cwd
     assert git(work, "branch", "--show-current").strip() == "fh/task"
     assert client.hub.controller(sid).agent.cfg.get("project_instructions") is True     # the project is trusted
-    status, again = client.request("/api/sessions", {"cwd": str(cwd), "worktree": {"branch": "fh/task"}})
-    assert status == 409 and "already exists" in again["error"]
+    with pytest.raises(ValueError, match="already exists"):
+        gitflow.new_worktree(cwd, "fh/task")
     (work / "a.txt").write_text("from the worktree\n")
     s = get(client, "git-summary", sid)[1]
     assert s["worktree"] and s["main"] == str(cwd.resolve())
@@ -153,7 +158,7 @@ def test_project_scripts_are_the_persons_and_run_in_a_terminal(client):
     cwd = client.hub.cwd
     status, saved = post(client, "scripts", None, folder=str(cwd),
                          items=[{"name": "Say hi", "command": "printf 'hi-%s\\n' there", "setup": True}])
-    assert status == 200 and saved["items"][0]["setup"] is True
+    assert status == 200 and "setup" not in saved["items"][0]
     assert post(client, "scripts", None, folder="/")[0] == 404                  # only a project of the sidebar
     assert post(client, "scripts", None, folder=str(cwd), items=[{"name": "x", "command": "a\nb"}])[0] == 400
     sid = create(client)

@@ -66,30 +66,22 @@ def test_native_hg_conflict_has_no_review_controls(client, repo, chrome_page):
     assert not page.exceptions
 
 
-def test_share_menu_binds_isolated_conversation(client, repo, chrome_page):
+def test_share_menu_binds_existing_conversation_folder(client, repo, chrome_page):
     import json
+    from browser_ui import click, save_worktrees
+    from test_hgshares import share
     page = chrome_page
+    existing = share(client, mode='folder').cwd
+    save_worktrees(client)
     start(page, client, create(client))
     page.eval(f'openFolder({json.dumps(str(repo))})')
     page.wait_for("!view.session && freehandPanels.summary()?.vcs === 'hg'", timeout=30)
-    page.wait_for("!!document.querySelector('.draft-trees .draft-add:enabled')", timeout=30)
     assert page.eval("document.querySelector('.draft-targets').checkVisibility()")
-    page.eval("document.querySelector('.draft-trees .draft-add').click()")
-    page.wait_for("!!document.querySelector('dialog[open] .hg-share-form')")
-    assert 'Created when the conversation starts' in page.eval('dialog.innerText')
-    assert page.eval("!dialog.querySelector('select') && !dialog.querySelector(':checked')")
-    assert page.eval("dialog.querySelectorAll('input[type=text][readonly]').length") == 2
-    assert page.eval("$('share-branch').value") == 'default'
-    page.eval("$('share-base').value='0'; $('share-base').dispatchEvent(new Event('input'))")
-    assert page.eval("$('share-branch').value") == 'Inherit from starting revision'
-    page.eval("dialog.querySelector('[name=with-branch]').click(); $('share-branch').value='unused'; "
-              "dialog.querySelector('[name=without-branch]').click()")
-    page.eval("dialog.querySelector('.ink').click()")
-    assert page.eval('freehandNewSession(true)')['worktree']['mode'] == 'folder'
+    click(page, '.draft-trees .draft-option:last-child')
     assert page.eval('ensureSession(true)')
     sid = page.eval('view.session')
     folder = client.hub.controller(sid).cwd
-    assert folder != repo and (folder / '.hg/sharedpath').exists()
+    assert folder == existing and (folder / '.hg/sharedpath').exists()
     page.eval("freehandWorkbench.open('git')")
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
     page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)

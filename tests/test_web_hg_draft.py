@@ -1,7 +1,8 @@
 """Exercise typed Mercurial refs and first-send behavior with Chrome and an isolated fake provider."""
 import json
+from pathlib import Path
 
-from browser_ui import save_worktrees
+from browser_ui import refresh_worktrees, save_worktrees
 from browser_ui import click, key, review_screenshots
 from freehand import hgflow, hgshares, merge_target, server, session, workbench
 from freehand.vcs import hg
@@ -74,25 +75,6 @@ def test_optional_bookmarks_and_mainline(client, repo, chrome_page, model):
     assert page.eval('freehandNewSession(true)')['worktree']['target'] == ''
 
 
-def test_create_named_branch_and_optional_bookmark(client, repo, chrome_page, model):
-    page = chrome_page
-    open_new(page, client)
-    click(page, '.draft-branches [title="New named branch"]')
-    assert page.eval("!dialog.querySelector('[type=checkbox]').checked")
-    page.eval("dialog.querySelector('[name=name]').select()")
-    page.call('Input.insertText', {'text': 'experiment'})
-    click(page, 'dialog [type=checkbox]')
-    click(page, 'dialog [name=bookmark]')
-    page.call('Input.insertText', {'text': 'experiment-review'})
-    click(page, 'dialog .ink')
-    assert selected(page) == ['branch:experiment', 'bookmark:experiment-review']
-    assert json.loads(hg(repo, 'bookmarks', '-Tjson')) == [] and hg(repo, 'branch').strip() == 'default'
-    c = send(page, client)
-    here = hgflow.current(c.cwd)
-    assert here['branch'] == 'experiment' and here['new_branch'] and here['bookmark'] == 'experiment-review'
-    assert len(model.requests) == 1
-
-
 def test_share_bookmark_layout(client, repo, chrome_page, model):
     page = chrome_page
     hg(repo, 'bookmark', 'review')
@@ -102,6 +84,8 @@ def test_share_bookmark_layout(client, repo, chrome_page, model):
     page.set_viewport(1480, 900)
     save_worktrees(client)
     open_new(page, client)
+    assert not page.eval("document.querySelector('.draft-trees .draft-add')")
+    assert page.eval("[...document.querySelectorAll('.draft-branches .draft-add')].map(b=>b.title)") == ['New bookmark']
     click(page, '.draft-more')
     page.call('Input.insertText', {'text': 'trunk'})
     click(page, '.branches-menu .hg-load-marks[title$="/trunk"]')
@@ -318,13 +302,14 @@ def test_draft_reads_and_redraws_are_local(client, repo, chrome_page, model, mon
     assert not model.requests and not page.exceptions
 
 
-def test_share_fields_link_independently_and_create_together(client, repo, chrome_page, model):
+def test_panel_share_fields_link_independently_and_create_together(client, repo, chrome_page):
     page = chrome_page
     hg(repo, 'bookmark', 'feature/login')
     page.set_viewport(1380, 825)
-    open_new(page, client)
-    page.eval("freehandLanguage('zh')")
-    click(page, '.draft-trees .draft-add')
+    start(page, client, create(client))
+    page.eval("freehandLanguage('zh'); freehandWorkbench.open('git', {worktrees:true})")
+    refresh_worktrees(page)
+    click(page, '.worktree-tools .worktree-new')
     page.wait_for("dialog.open && document.activeElement?.name === 'directory'")
     assert page.eval("!dialog.querySelector('select, input[type=checkbox]')")
     assert page.eval("$('share-branch').readOnly && $('share-bookmark').readOnly")
@@ -342,9 +327,8 @@ def test_share_fields_link_independently_and_create_together(client, repo, chrom
     assert page.eval("document.activeElement === $('share-bookmark')")
     review_screenshots(page, 'share-narrow')
     click(page, 'dialog .btn:not(.ink)')
-    assert page.eval('freehandNewSession(true)')['worktree']['action'] == 'use'
     page.set_viewport(1380, 825)
-    click(page, '.draft-trees .draft-add')
+    click(page, '.worktree-tools .worktree-new')
     page.wait_for("dialog.open && document.activeElement?.name === 'directory'")
     page.call('Input.insertText', {'text': 'ui'})
     click(page, 'dialog [name=with-branch]')
@@ -379,33 +363,14 @@ def test_share_fields_link_independently_and_create_together(client, repo, chrom
         'panel', 'ui-task', 'review/ui']
     review_screenshots(page, 'share-both')
     click(page, 'dialog .ink')
-    assert not hgshares.registry(repo).exists() and not model.requests
-    child = send(page, client)
-    here = hgflow.current(child.cwd)
-    assert child.cwd.name == 'panel' and here['branch'] == 'ui-task' and here['bookmark'] == 'review/ui'
+    page.wait_for('!dialog.open', timeout=30)
+    tree = next(Path(path) for path in workbench.read_json(hgshares.registry(repo)) if Path(path).name == 'panel')
+    here = hgflow.current(tree)
+    assert here['branch'] == 'ui-task' and here['bookmark'] == 'review/ui'
     assert hgflow.current(repo)['bookmark'] == 'feature/login'
 
 
-
-def test_share_inherits_committed_branch_not_pending_name(client, repo, chrome_page, model):
-    page = chrome_page
-    hg(repo, 'branch', 'pending')
-    open_new(page, client)
-    click(page, '.draft-trees .draft-add')
-    assert page.eval("$('share-branch').value") == 'default'
-    click(page, 'dialog [name=with-branch]')
-    page.call('Input.insertText', {'text': 'discarded'})
-    click(page, 'dialog [name=without-branch]')
-    click(page, 'dialog .ink')
-    options = page.eval('freehandNewSession(true)')['worktree']
-    assert options['mode'] == 'folder' and options['workingBranch'] == 'default' and not options['branch']
-    child = send(page, client)
-    assert hgflow.current(child.cwd)['branch'] == 'default'
-    assert hgflow.current(repo)['branch'] == 'pending' and len(model.requests) == 1
-
-
 def test_first_send_follows_current_share_and_bookmark(client, repo, chrome_page, model):
-    from pathlib import Path
     from freehand import conversation_branch
     page = chrome_page
     hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': 'original'}, prefer_name=True)

@@ -62,7 +62,7 @@ def test_create_project_in_place(client, setup_repo, chrome_page, model, tool):
     assert page.eval("!view.session && !$('project-init') && input.value === '请帮我整理项目结构'")
     assert not model.requests and not client.hub.controllers and not page.exceptions
     assert (folder / 'notes.txt').read_text() == 'existing project file'
-    assert page.eval("document.querySelector('.draft-trees .draft-add').disabled") == (tool == 'git')
+    assert not page.eval("document.querySelector('.draft-trees .draft-add')")
     if tool == 'hg':
         assert hgflow.current(folder)['bookmark'] == 'preview'
     else:

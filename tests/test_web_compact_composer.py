@@ -2,7 +2,7 @@
 import pytest
 
 from browser_ui import click, key, review_screenshots
-from test_gitflow import repo
+from test_gitflow import repo, worktree_controller
 import test_web_e2e as e2e
 import test_workbench as wb
 from test_web_workbench import start
@@ -37,14 +37,12 @@ def check_row(page, lines):
 def test_compact_row_grows_scrolls_and_submits_from_outside_the_border(client, chrome_page, width):
     page, root = chrome_page, client.hub.cwd
     repo(root)
-    status, made = client.request('/api/sessions', {'cwd': str(root), 'worktree': {'branch': 'feature/composer'}})
-    assert status == 200, made
-    controller = client.hub.controller(made['id'])
+    controller = worktree_controller(client, 'feature/composer')
     assert controller.cwd != root and wb.git(controller.cwd, 'branch', '--show-current').strip() == 'feature/composer'
     controller.agent.journal('user', text='检查对话输入区')
     controller.agent.journal('assistant', text='已切换到独立工作树。')
     controller.mine()
-    start(page, client, made['id'])
+    start(page, client, controller.dir.name)
     page.set_viewport(width, 720)
     page.wait_for("document.querySelector('.merge-target:not([hidden])') && "
                   "document.querySelector('.chip.branch').textContent "

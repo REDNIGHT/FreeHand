@@ -354,7 +354,7 @@ def _selectable(main: Path, target: Path, records: dict) -> dict:
 
 
 def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bool = False,
-         prepare=None, directory: str | None = None) -> Path:
+         prepare=None) -> Path:
     root = hg_root(cwd)
     require(root and data.get('vcs') == 'hg', 'Select a Mercurial project.')
     with writing(root) as (main, records):
@@ -365,7 +365,7 @@ def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bo
             external = target != main and not _selectable(main, target, records)['managed']
             here = prepare(target) if prepare else hgflow.current(target)
         else:
-            target = create(root, main, records, data, prefer_name=prefer_name, directory=directory)
+            target = create(root, main, records, data, prefer_name=prefer_name)
             external = False
             here = hgflow.current(target)
         info = {'project': main, 'branch': here['bookmark'] or here['branch'], 'base': here['node'], 'vcs': 'hg'}
