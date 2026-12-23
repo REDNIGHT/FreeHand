@@ -115,8 +115,9 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 ## F022 输入框底栏
 
 - `conversation_branch.py` 在会话的 `conversation-branch.json` 保存目录与指定分支，独立于 `merge-target.json`。
-  `session.create` 初始化，旧会话首次打开按实际位置补记，不修改旧配置或历史。`Controller.switch_worktree` 成功后
-  绑定新目录的分支，工作台主动切换后更新。`use-current-branch` 复核目录和分支后仅采用实际分支，不执行检出。
+  `session.create` 初始化，缺失时按实际位置补记；无效记录通过 `branch_error` 提示，不阻止阅读。
+  `Controller.switch_worktree` 成功后绑定新目录的分支，工作台主动切换后更新。
+  `use-current-branch` 复核目录和分支后仅采用实际分支，不执行检出。
   `Controller.send` 在排队或开始任务前校验，待另起一轮的消息执行前再次核对。仅作用于控制器，不修改模型上下文。
 - `web/checkout-bar.js` 负责底部工作树与分支选择器。底栏使用 `assigned_branch`，真实 `branch` 仍供版本面板和合并使用。
   `checkout-picker` 的 `current` 查询不请求摘要或引用列表。显示不一致时在原图标位置提示，切换会话或重绘后丢弃迟到结果。

@@ -2,6 +2,7 @@
 import pytest
 
 from browser_ui import click, key, review_screenshots
+from freehand import conversation_branch
 from freehand.vcs import hg
 from test_gitflow import repo as git_repo
 from test_mercurial import client as hg_client, repo as source
@@ -30,6 +31,9 @@ def test_external_branch_warning_and_return(request, chrome_page, kind):
     start(page, server, create(server))
     page.wait_for(f"{CHIP}.textContent === '{original}'", 35)
     page.eval("freehandLanguage('zh'); input.value = '保留草稿'")
+    # The mainline label also changes the bar width when its separate request completes.
+    page.wait_for("performance.getEntriesByType('resource').some(r => r.name.includes('picker=targets'))")
+    page.eval("document.fonts.ready.then(() => true)")
     assert not page.eval(WARNING)
     before = page.eval("$('checkout-bar').offsetWidth")
     if kind == 'git':
@@ -59,6 +63,18 @@ def test_external_branch_warning_and_return(request, chrome_page, kind):
     page.wait_for('!' + WARNING)
     assert 'feature/current' not in page.eval(f"{CHIP}.title")
     assert page.eval('input.value') == '保留草稿' and not page.exceptions
+
+
+def test_damaged_assignment_is_visible_without_replacing_it(client, chrome_page):
+    git_repo(client.hub.cwd)
+    sid = create(client)
+    path = client.hub.controller(sid).dir / conversation_branch.FILE
+    path.write_text('{')
+    start(chrome_page, client, sid)
+    chrome_page.wait_for(WARNING)
+    assert conversation_branch.FILE in chrome_page.eval(f"{CHIP}.title")
+    review_screenshots(chrome_page, 'branch-config')
+    assert path.read_text() == '{'
 
 
 def test_detached_warning_survives_menu_and_stale_response_ignored(client, chrome_page):
