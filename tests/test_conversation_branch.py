@@ -43,7 +43,7 @@ def test_independent_conversations_reopen_and_send(client, model):
     assert len(model.requests) == 1
 
 
-def test_legacy_first_open_and_explicit_adoption(client):
+def test_missing_assignment_and_explicit_adoption(client):
     root = client.hub.cwd
     git_repo(root)
     folder = session.create(root, interactive=True)
@@ -61,6 +61,35 @@ def test_legacy_first_open_and_explicit_adoption(client):
     assert post(client, 'git', sid, **choice, assigned_branch='first', branch='renamed')[0] == 200
     assert branches(client, sid) == ('renamed', 'renamed')
     assert (root / 'a.txt').read_text() == 'keep'
+
+
+@pytest.mark.parametrize('raw', ['{', '[]', '{}', '{"cwd":"elsewhere","branch":"other"}'])
+def test_invalid_assignment_survives_reopen_summary_and_switches(client, raw):
+    root, tree, sid = linked(client)
+    path = client.hub.controllers.pop(sid).dir / conversation_branch.FILE
+    path.write_text(raw)
+    c = client.hub.controller(sid)
+    code, data = get(client, 'git-summary', sid, pr=0)
+    assert code == 200 and conversation_branch.FILE in data['branch_error']
+    assert 'assigned_branch' not in data and c.cwd == root
+    assert post(client, 'git', sid, action='branch', branch='other')[0] == 409
+    assert git(root, 'branch', '--show-current').strip() == 'main'
+    assert switch(client, sid, root, tree)[0] == 409
+    assert c.cwd == root and path.read_text() == raw
+
+
+def test_verified_move_does_not_replace_a_peers_target_assignment(tmp_path):
+    source, target = tmp_path / 'source', tmp_path / 'target'
+    target.mkdir()
+    git_repo(target)
+    conversation_branch.save(tmp_path, target, 'chosen')
+    conversation_branch.initialize(tmp_path, target, moved_from=source)
+    assert conversation_branch.assigned(tmp_path, target) == 'chosen'
+
+
+def test_detached_assignment_is_not_missing(tmp_path):
+    conversation_branch.save(tmp_path, tmp_path, '')
+    assert conversation_branch.assigned(tmp_path, tmp_path) == ''
 
 
 def test_worktree_selection_replaces_assignment_only_after_success(client):

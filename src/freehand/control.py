@@ -977,6 +977,7 @@ class Controller:
             raise ControlError("Choose a project conversation first.")
         original = info.copy()
         info.update(cwd=str(target), project=project)
+        conversation_branch.assigned(self.dir, source)
         assigned = conversation_branch.current(target)
         if target == Path(project).resolve():
             info.pop("worktree", None)

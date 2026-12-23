@@ -3,7 +3,9 @@ window.freehandWorktrees = (() => {
   const tr = (en, zh) => document.documentElement.lang === 'zh-CN' ? zh : en;
   const jobs = new Map();
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('freehand-worktrees') : null;
-  const empty = () => tr('No saved worktrees. Click refresh.', '暂无工作树缓存，点击刷新。');
+  const empty = data => data.invalidSnapshot
+    ? tr('Unreadable worktree snapshot. Click refresh.', '无法读取工作树快照，请点击刷新。')
+    : tr('No saved worktrees. Click refresh.', '暂无工作树缓存，点击刷新。');
   function title(data) {
     const label = tr('Refresh worktrees', '刷新工作树');
     return data.refreshed ? label + '\n' + tr('Last refresh: ', '上次刷新：')

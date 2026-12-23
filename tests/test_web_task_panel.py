@@ -2,6 +2,7 @@
 
 import json
 
+from browser_ui import review_screenshots
 from fakes import FakeResponses, say
 from freehand import session, task_panel
 import test_web_workbench as web
@@ -205,10 +206,10 @@ def test_status_actions_completion_rate_and_archive_order(client, chrome_page, t
                {'title': 'Review', 'status': 'pending_review'}])
     by_title = {t['title']: t['id'] for t in board.items}
     (root / 'completed').mkdir(exist_ok=True)
-    (root / 'completed' / 'T-000000000101.json').write_text(json.dumps(
+    (root / 'completed' / 'Old done-00000000.json').write_text(json.dumps(
         {'id': 'T-000000000101', 'title': 'Old done', 'status': 'completed',
          'completed_at': '2025-01-01T00:00:00+00:00', 'updated_at': '2025-01-01T00:00:00+00:00'}))
-    (root / 'completed' / 'T-000000000102.json').write_text(json.dumps(
+    (root / 'completed' / 'New done-00000000.json').write_text(json.dumps(
         {'id': 'T-000000000102', 'title': 'New done', 'status': 'completed',
          'completed_at': '2026-01-01T00:00:00+00:00', 'updated_at': '2026-01-01T00:00:00+00:00'}))
     open_task_panel(p, sid, client)
@@ -260,7 +261,7 @@ def test_corrupt_task_file_shown_and_other_tasks_still_work(client, chrome_page,
     board = task_panel.Board(root)
     good = board.add([{'title': 'Fine'}])[0]
     board.archive.mkdir()
-    invalid = board.archive / 'T-000000000777.json'
+    invalid = board.archive / 'Invalid-00000007.json'
     invalid.write_text('{bad archive')
     broken = root / 'active' / 'T-000000000999.json'
     broken.write_text('<<<<<<< HEAD\n{broken\n=======\n{}\n>>>>>>> x\n')
@@ -268,6 +269,7 @@ def test_corrupt_task_file_shown_and_other_tasks_still_work(client, chrome_page,
     p.eval("qp('.tp-refresh').click()")
     p.wait_for("!!tp.querySelector('.tp-card')")
     assert 'T-000000000999' in p.eval("tp.querySelector('.tp-issue')?.textContent")
+    review_screenshots(p, 'task-panel')
     assert broken.read_text().startswith('<<<<<<<')
     p.eval(f"qp('.tp-card[data-task={good['id']}] .btn').click()")
     p.wait_for("!!tp.querySelector('form.tp-edit')")
@@ -280,6 +282,7 @@ def test_corrupt_task_file_shown_and_other_tasks_still_work(client, chrome_page,
     assert invalid.name in p.eval("qp('.tp-archive .tp-issue').textContent")
     assert p.eval("qp('strong').textContent") == '完成率 0 / 1'
     assert invalid.read_text() == '{bad archive'
+    review_screenshots(p, 'task-panel')
     assert broken.read_text().startswith('<<<<<<<')
     assert not p.exceptions
 

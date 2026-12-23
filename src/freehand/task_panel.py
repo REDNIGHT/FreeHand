@@ -23,9 +23,8 @@ EXECUTION_STATUSES = ('in_progress', 'pending_review', 'pending_confirmation', '
 PROGRESS = {'status', 'progress', 'summary', 'completed', 'remaining', 'next_step', 'blocker'}
 EDIT = {'title', 'description', 'status', 'progress', 'priority', 'value', 'difficulty', 'user_note', 'summary'}
 DETAILS = {'references', 'acceptance', 'dependencies', 'expected_benefit', 'plan'}
-_ID = re.compile(r'T-(?:[0-9]{4,}|[0-9a-f]{12})')
+_ID = re.compile(r'T-[0-9a-f]{12}')
 _NAMED = re.compile(r'(.+)-([0-9a-f]{8})\.json')
-_ARCHIVE = re.compile(rf'({_ID.pattern})(?:\.[0-9a-f]{{24}})?\.json')
 _CONFLICT = re.compile(r'^(?:<{7}|>{7})(?: |$)|^={7}$', re.M)
 _lock = threading.Lock()
 
@@ -94,7 +93,7 @@ def ensure_root(root):
 
 
 def short_id(key):
-    return key[2:10].zfill(8)
+    return key[2:10]
 
 
 def task_name(item):
@@ -108,7 +107,7 @@ def task_name(item):
 
 def matches_id(name, key):
     named = _NAMED.fullmatch(name)
-    return name == f'{key}.json' or bool(named and named[2] == short_id(key))
+    return bool(named and named[2] == short_id(key))
 
 
 def load_task(path, key=None, *, archived=False):
@@ -122,9 +121,8 @@ def load_task(path, key=None, *, archived=False):
         item = json.loads(raw)
         validate(item)
         actual = item.get('id')
-        legacy = archived and _ARCHIVE.fullmatch(path.name)
         require(isinstance(actual, str) and _ID.fullmatch(actual) and (not key or actual == key)
-                and (matches_id(path.name, actual) or legacy and legacy[1] == actual), '任务编号与文件名不符')
+                and matches_id(path.name, actual), '任务编号与文件名不符')
         require(not archived or item['status'] == 'completed', '归档任务不是已完成状态')
         if item['status'] == 'completed':
             archive_time(item)
@@ -140,9 +138,6 @@ def active_path(root, key, filename=None):
     directory = root / 'active'
     if filename is None:
         # Command-line callers without a list snapshot may only have the id. Never read unrelated JSON.
-        legacy = directory / f'{key}.json'
-        if legacy.exists():
-            return legacy
         choices = list(directory.glob(f'*-{short_id(key)}.json'))
         require(len(choices) == 1, '任务文件已变更或存在重名，请刷新后重试')
         return choices[0]
@@ -163,19 +158,12 @@ def archive_entries(root, issues):
     # Named archives expose only a prefix. Never use it as the task's identity.
     entries = {}
     for path in sorted((root / 'completed').glob('*.json')):
-        match = _ARCHIVE.fullmatch(path.name)
-        if not match and not _NAMED.fullmatch(path.name):
-            issues.append({'file': f'completed/{path.name}', 'reason': '归档文件名无效'})
-            continue
-        key = match[1] if match else path.name
-        if key in entries:
-            issues.append({'file': f'completed/{path.name}', 'reason': f'{key} 归档编号重复，请手动核对'})
-            entries[key] = None
+        if not _NAMED.fullmatch(path.name):
+            issues.append({'file': f'completed/{path.name}', 'reason': '归档文件名无效，须为任务名称-8位短编号.json'})
         elif path.is_symlink() or not path.is_file():
             issues.append({'file': f'completed/{path.name}', 'reason': '不是普通文件或为符号链接'})
-            entries[key] = None
         else:
-            entries[key] = path
+            entries[path.name] = path
     return entries
 
 
@@ -200,7 +188,7 @@ def collect(paths, issues, *, archived=False):
 
 
 def snapshot(rows, files, issues, names):
-    return {'tasks': rows, 'count': sum(bool(p) for p in files.values()), 'issues': issues,
+    return {'tasks': rows, 'count': len(files), 'issues': issues,
             'filenames': names, 'versions': {t['id']: digest(t) for t in rows}}
 
 
@@ -271,22 +259,22 @@ def reopen_task(root, key, expected, filename=None):
     require(isinstance(key, str) and _ID.fullmatch(key), '缺少或无效的任务编号')
     files = archive_entries(root, [])
     if filename is None:
-        candidates = [p for p in files.values() if p and matches_id(p.name, key)]
-        path = files.get(key) or (candidates[0] if len(candidates) == 1 else None)
+        candidates = [p for p in files.values() if matches_id(p.name, key)]
+        path = candidates[0] if len(candidates) == 1 else None
     else:
-        path = next((p for p in files.values() if p and p.name == filename), None)
+        path = files.get(filename) if isinstance(filename, str) else None
     require(path, '归档缺失或重复，请重新展开')
     item = load_task(path, key, archived=True)
     require(digest(item) == expected, '归档已变化，未覆盖，请重新展开')
     item.pop('completed_at', None)
     item['status'] = 'todo'
-    name = path.name if matches_id(path.name, key) else f'{key}.json'
+    name = path.name
     for other in (root / 'active').glob('*.json'):
         if other.name != name and matches_id(other.name, key):
             require(load_task(other)['id'] != key, '同编号任务已存在，未覆盖')
     create_task(root, item, name)
     path.unlink()
-    return item, name, sum(bool(p) for p in files.values()) - 1
+    return item, name, len(files) - 1
 
 
 class ImportWriteError(ValueError):
@@ -317,7 +305,7 @@ class Board:
         for key, item in list(self.active.items()):
             source = self.directory / self.names[key]
             try:
-                require(key not in self.files and source.name not in self.files, '归档已存在，已保留原文件')
+                require(source.name not in self.files, '归档已存在，已保留原文件')
                 if item['status'] != 'completed':
                     continue
                 other = named.get(short_id(key))
@@ -328,7 +316,7 @@ class Board:
                 dest = self.archive / source.name
                 require(load_task(source, key) == item, '任务已变更，未归档')
                 os.link(source, dest)
-                self.files[dest.name if _NAMED.fullmatch(dest.name) else key] = dest
+                self.files[dest.name] = dest
                 source.unlink()
                 del self.names[key]
                 del self.active[key]
@@ -337,7 +325,7 @@ class Board:
 
     def snapshot(self):
         duplicates = [k for k, name in self.names.items()
-                      if k in self.suspects or self.files.get(k) or self.files.get(name)]
+                      if k in self.suspects or name in self.files]
         return {**snapshot(self.items, self.files, self.issues, self.names), 'duplicates': duplicates}
 
     def add(self, rows, *, discover=False):
@@ -347,10 +335,8 @@ class Board:
         candidates = {title_hint(row['title']) for row in rows
                       if isinstance(row, dict) and isinstance(row.get('title'), str)}
         for path in self.files.values() if candidates else ():
-            if not path:
-                continue
             named = _NAMED.fullmatch(path.name)
-            if named and not _ARCHIVE.fullmatch(path.name) and not named[1].endswith('…'):
+            if not named[1].endswith('…'):
                 if title_hint(named[1]) not in candidates:
                     continue
             with contextlib.suppress(ValueError):
@@ -375,7 +361,7 @@ class Board:
                 continue
             titles.add(title)
             key = 'T-' + uuid.uuid4().hex[:12]
-            require(key not in self.active and key not in self.files and key not in pending, '任务编号冲突，请重试')
+            require(key not in self.active and key not in pending, '任务编号冲突，请重试')
             pending[key] = dict(item, id=key, created_at=now(), updated_at=now())
         for saved, (key, item) in enumerate(pending.items()):
             try:
@@ -424,15 +410,9 @@ def settings_file(c):
 
 def location(c):
     sources = read(settings_file(c), [])
-    legacy = isinstance(sources, str) and sources not in ('', '.tasks')
-    if isinstance(sources, str):
-        # A previous custom storage path becomes a reference only. Never move its files on opening the panel.
-        sources = [sources] if legacy else []
-    require(isinstance(sources, list) and all(isinstance(s, str) for s in sources), '项目资料目录配置无效')
-    config = {'directories': sources, 'cwd': str(c.cwd)}
-    if legacy:
-        config['previous'] = sources[0]
-    return config
+    require(isinstance(sources, list) and all(isinstance(s, str) for s in sources),
+            '项目资料目录配置无效，应为路径列表，未修改原配置')
+    return {'directories': sources, 'cwd': str(c.cwd)}
 
 
 def folder(c, raw, *, picker=False):

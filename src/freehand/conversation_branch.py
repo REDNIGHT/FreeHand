@@ -1,9 +1,11 @@
 """A conversation's chosen branch is not the repository's live checkout or a merge destination."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from freehand import session, vcs
+from freehand.control_events import ControlError
 from freehand.workbench import WorkbenchError, read_git, read_json, require
 
 FILE = 'conversation-branch.json'
@@ -19,28 +21,41 @@ def current(cwd: Path) -> str | None:
 
 
 def assigned(folder: Path, cwd: Path) -> str | None:
-    saved = read_json(folder / FILE)
-    return saved.get('branch') if saved.get('cwd') == str(cwd) else None
+    path = folder / FILE
+    try:
+        saved = json.loads(path.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        if not path.is_symlink():
+            return None
+        saved = None
+    except (OSError, ValueError):
+        saved = None
+    if not isinstance(saved, dict) or saved.get('cwd') != str(cwd) or not isinstance(saved.get('branch'), str):
+        raise ControlError(f'Cannot read {FILE} for this folder. 对话分支配置无效或目录不符，未覆盖。')
+    return saved['branch']
 
 
 def save(folder: Path, cwd: Path, branch: str) -> None:
     session._atomic_write_json(folder / FILE, {'cwd': str(cwd), 'branch': branch})
 
 
-def initialize(folder: Path, cwd: Path) -> None:
-    # Legacy conversations have no assignment. Reopening one must not rewrite its config or history.
-    if assigned(folder, cwd) is not None:
-        return
+def initialize(folder: Path, cwd: Path, *, moved_from: Path | None = None) -> None:
+    # Only a verified move can replace the original folder's assignment. A peer may have saved the new one already.
     try:
+        previous = assigned(folder, moved_from or cwd)
+        if previous is not None and moved_from is None:
+            return
         branch = current(cwd)
-    except (WorkbenchError, vcs.HgError, OSError):
-        return  # A missing VCS executable should not prevent opening the conversation.
+    except (ControlError, WorkbenchError, vcs.HgError, OSError):
+        return  # Opening history remains possible; describe reports an invalid assignment.
     if branch is not None:
         save(folder, cwd, branch)
 
 
 def describe(c, cwd: Path, data: dict) -> dict:
-    if c and isinstance(data.get('branch'), str) and not data.get('error'):
+    if not c or not isinstance(data.get('branch'), str) or data.get('error'):
+        return data
+    try:
         name = assigned(c.dir, cwd)
         if name is None:
             # A repository may have been initialized after this conversation was opened.
@@ -52,11 +67,12 @@ def describe(c, cwd: Path, data: dict) -> dict:
                     name = data['branch']
                     save(c.dir, cwd, name)
         data['assigned_branch'] = name
+    except ControlError as exc:
+        data['branch_error'] = str(exc)
     return data
 
 
 def check_send(c) -> None:
-    from freehand.control_events import ControlError
     cwd = Path(c.agent.cfg.get('workdir') or c.cwd)
     saved = read_json(c.dir / FILE)
     if not saved:
@@ -83,9 +99,10 @@ def change(bench, data: dict) -> dict:
         c.idle()
         require(c.cwd == cwd and read_json(c.dir / 'session.json').get('cwd') == str(cwd),
                 'The working folder changed. Reopen this conversation.', 409)
+        previous = assigned(c.dir, cwd)
         adopt = data['action'] == 'use-current-branch'
         if adopt:
-            require(data.get('expected_cwd') == str(cwd) and data.get('assigned_branch') == assigned(c.dir, cwd),
+            require(data.get('expected_cwd') == str(cwd) and data.get('assigned_branch') == previous,
                     'The conversation changed. Refresh first. 对话已变化，请刷新。', 409)
             result = {'ok': True}
         else:
