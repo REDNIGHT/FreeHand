@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import time
 
 from freehand import bot_panel, session
@@ -21,6 +22,12 @@ def get(client, sid):
     return data
 
 
+def enabled(client):
+    sid = create(client)
+    assert call(client, sid, action="set-enabled", enabled=True)[0] == 200
+    return sid
+
+
 def test_defaults_are_ordinary_and_switch_memory_are_per_session(client):
     one, two = create(client), create(client)
     assert get(client, one)["enabled"] is False and get(client, two)["enabled"] is False
@@ -32,14 +39,14 @@ def test_defaults_are_ordinary_and_switch_memory_are_per_session(client):
     # editing Bot data never sends a message or calls a model
     assert call(client, one, action="duty", text="负责审查改动")[0] == 200
     assert call(client, two, action="duty", text="另一条职责")[0] == 200
-    assert get(client, one)["duty"] == "负责审查改动" and get(client, two)["duty"] == "另一条职责"
+    assert get(client, one)["duty"] == "负责审查改动"
+    assert bot_panel.load(client.hub.controller(two).dir)["duty"] == "另一条职责"
     for sid in (one, two):
         c = client.hub.controller(sid)
         assert c.agent.meta["model_calls"] == 0 and not c.busy
     # switching off keeps the configuration for when it is turned on again
     assert call(client, one, action="set-enabled", enabled=False)[0] == 200
-    again = get(client, one)
-    assert again["enabled"] is False and again["duty"] == "负责审查改动"
+    assert get(client, one) == {"enabled": False, "title": "代码审查"}
     # a fresh server (as after a restart) reads the same state from the conversation's own folder
     assert json.loads((client.hub.controller(one).dir / bot_panel.FILE).read_text())["duty"] == "负责审查改动"
     # only this session's file exists; no separate Bot archive, conversation copy or model message was made
@@ -48,7 +55,7 @@ def test_defaults_are_ordinary_and_switch_memory_are_per_session(client):
 
 
 def test_memory_is_one_multiline_text_and_can_be_cleared(client):
-    sid = create(client)
+    sid = enabled(client)
     assert get(client, sid)["memory"] == ""
     text = "  first\n\n  second  \n"
     assert call(client, sid, action="memory", text=text)[0] == 200
@@ -79,7 +86,7 @@ def test_skill_lines_are_validated_together_without_touching_skill_files(client,
     base.mkdir(parents=True)
     skill = "---\nname: review\ndescription: Review a change\n---\nBody\n"
     (base / "SKILL.md").write_text(skill)
-    sid = create(client)
+    sid = enabled(client)
     data = get(client, sid)
     assert data["offered"] == [{"name": "review", "description": "Review a change"}]
     assert data["skills"] == []
@@ -95,7 +102,7 @@ def test_skill_lines_are_validated_together_without_touching_skill_files(client,
 def test_skills_preserve_temporarily_unavailable_names(client, isolated_home):
     sid = create(client)
     folder = client.hub.controller(sid).dir
-    (folder / bot_panel.FILE).write_text(json.dumps({"skills": ["old"]}))
+    (folder / bot_panel.FILE).write_text(json.dumps({"enabled": True, "skills": ["old"]}))
     assert get(client, sid)["skills"] == []
     assert call(client, sid, action="skills", text="")[0] == 200
     base = isolated_home / "skills" / "old"
@@ -105,9 +112,8 @@ def test_skills_preserve_temporarily_unavailable_names(client, isolated_home):
 
 
 def test_routine_task_summary_is_read_only_and_follows_scheduler_state(client):
-    sid = create(client)
-    empty = get(client, sid)["schedule"]
-    assert empty == {"configured": False}
+    sid = enabled(client)
+    assert get(client, sid)["schedule"] is None
     hub = client.hub
     now = int(time.time())
     # A conversation started with the fake server has no trust issue: the project fixture is trusted.
@@ -116,26 +122,45 @@ def test_routine_task_summary_is_read_only_and_follows_scheduler_state(client):
     assert status == 200, plan
     summary = get(client, sid)["schedule"]
     assert summary["due"] > now
-    assert summary == {"configured": True, "due": plan["plan"]["due"], "trigger": "delay",
-                       "paused": False, "running": False}
+    assert summary == {"state": "waiting", "due": plan["plan"]["due"], "trigger": "delay", "active": None}
     # reading the summary changed nothing about the plan, and the plan stays under the scheduler's own control
     assert hub.scheduler.store.get(sid)["revision"] == plan["plan"]["revision"]
     assert call(client, sid, action="pause")[0] == 409
     assert hub.scheduler.store.get(sid)["state"] == "waiting"
     hub.scheduler.api("pause", {"session": sid, "revision": plan["plan"]["revision"]})
     paused = get(client, sid)["schedule"]
-    assert paused["configured"] and paused["paused"] and paused["due"] is None
+    assert paused["state"] == "paused" and paused["due"] is None
     # Bot mode is independent of the schedule in both directions
-    call(client, sid, action="set-enabled", enabled=True)
-    assert hub.scheduler.store.get(sid)["state"] == "paused"
-    call(client, sid, action="set-enabled", enabled=False)
-    assert hub.scheduler.store.get(sid)["state"] == "paused"
+    for on in (False, True):
+        assert call(client, sid, action="set-enabled", enabled=on)[0] == 200
+        assert hub.scheduler.store.get(sid)["state"] == "paused"
 
 
-def test_a_normal_conversation_still_uses_its_own_scheduled_tasks(client):
+def test_a_normal_conversation_still_uses_its_own_scheduled_tasks(client, monkeypatch):
     sid = create(client)
     assert get(client, sid)["enabled"] is False
     status, result = client.request("/api/scheduler/save", {
         "session": sid, "revision": None, "kind": "delay", "interval": 300, "prompt": "普通对话也能用", "confirm": True})
     assert status == 200 and result["plan"]["sid"] == sid
-    assert get(client, sid)["schedule"]["configured"] is True
+    store = client.hub.scheduler.store
+
+    def unexpected_lookup(_):
+        raise AssertionError("Disabled Bot must not load optional modules")
+
+    assert call(client, sid, action="set-enabled", enabled=True)[0] == 200
+    monkeypatch.setattr(store, "summary", unexpected_lookup)
+    monkeypatch.setattr(bot_panel, "_skills", unexpected_lookup)
+    assert call(client, sid, action="set-enabled", enabled=False)[0] == 200
+    assert "schedule" not in get(client, sid)
+
+
+def test_schedule_error_does_not_break_bot_settings(client, monkeypatch):
+    def unavailable(sid):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(client.hub.scheduler.store, "summary", unavailable)
+    sid = enabled(client)
+    assert call(client, sid, action="duty", text="审查")[0] == 200
+    data = get(client, sid)
+    assert data["enabled"] and data["duty"] == "审查" and data["schedule"] == {"unavailable": True}
+    assert call(client, sid, action="set-enabled", enabled=False)[0] == 200

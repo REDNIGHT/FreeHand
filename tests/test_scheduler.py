@@ -133,6 +133,19 @@ def test_decisions(reply, expected):
     assert decision(result('wait_event'), 100, None)[0] == 'invalid'
 
 
+def test_summary_reads_committed_plan_without_claiming_writer(tmp_path):
+    store = Store(tmp_path)
+    assert store.summary('test') is None and not store.path.exists()
+    store.change('test', 'save', None, {'kind': 'event', 'interval': 120})
+    plan = store.get('test')
+    with store.transaction() as writer:
+        store.pause(writer, 'test')
+        assert store.summary('test') == {'state': 'waiting', 'trigger': 'event', 'due': plan['due'], 'active': None}
+    assert store.summary('test')['state'] == 'paused'
+    store.change('test', 'run', store.get('test')['revision'])
+    assert store.summary('test')['active'] == 'queued'
+
+
 def test_only_existing_conversation_and_matching_revision(pump, project):
     assert not pump.store.get(pump.sid)
     for spec in [{'session': None}, {'session': '../other'}, {'session': 'missing'}, {'confirm': False},

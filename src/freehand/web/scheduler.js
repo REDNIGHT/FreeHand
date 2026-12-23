@@ -16,6 +16,12 @@
     pause: tr("Needs input", "等待用户决定"), complete: tr("Goal reached", "目标已完成"),
     invalid: tr("Missing or invalid decision", "未给出有效唤醒决定"),
   })[s] || "—";
+  function planStatus(plan, active) {
+    if (plan.state === "paused") return tr("Paused", "已暂停");
+    if (active) return status(active);
+    if (!plan.due) return tr("Completed", "已完成");
+    return plan.trigger === "event" ? tr("Waiting for event", "等待事件触发") : tr("Waiting", "等待唤醒");
+  }
   const date = (stamp) => stamp ? new Date(stamp * 1000).toLocaleString(document.documentElement.lang) : "—";
   const heading = (value) => el("strong", "", value);
   const hint = (value) => el("div", "wake-hint", value);
@@ -143,8 +149,7 @@
     function show(wasOpen) {
       const s = plan.spec, latest = plan.runs[0], running = latest && !latest.finished;
       const event = plan.trigger === "event";
-      const label = plan.state === "paused" ? tr("Paused", "已暂停") : running ? status(latest.status)
-        : plan.due ? event ? tr("Waiting for event", "等待事件触发") : tr("Waiting", "等待唤醒") : tr("Completed", "已完成");
+      const label = planStatus(plan, running && latest.status);
       const card = el("section", "wake-card");
       card.append(heading(label));
       if (plan.due) card.append(hint(event ? tr("Next check", "下次检测") : tr("Next wake", "下次唤醒")),
@@ -336,7 +341,7 @@
       timer = setTimeout(refresh, running || soon ? 1500 : 10000);
     }
   }
-  window.freehandScheduler = { open, mark };
+  window.freehandScheduler = { open, mark, planStatus };
   setInterval(notices, 10000);
   setTimeout(notices, 1500);
 })();

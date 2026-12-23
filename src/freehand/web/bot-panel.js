@@ -34,13 +34,6 @@
   addEventListener("pagehide", () => flush());
   document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
 
-  const statusText = (s) => {
-    if (!s.configured) return tr("Not set", "未设置");
-    if (s.paused) return tr("Paused", "已暂停");
-    if (s.running) return tr("Running", "运行中");
-    if (s.due) return s.trigger === "event" ? tr("Waiting for event", "等待事件触发") : tr("Waiting", "等待唤醒");
-    return tr("Completed", "已完成");
-  };
   const date = (stamp) => stamp ? new Date(stamp * 1000).toLocaleString(document.documentElement.lang) : "—";
 
   async function open(body, sid) {
@@ -179,20 +172,22 @@
     }
 
     function scheduleModule() {
-      const s = data.schedule || { configured: false };
+      const s = data.schedule;
+      const label = !s ? tr("Not set", "未设置") : s.unavailable ? tr("Unavailable", "暂不可用")
+        : window.freehandScheduler.planStatus(s, s.active);
       const row = el("button", "bot-module bot-schedule");
       row.type = "button";
       row.dataset.module = "schedule";
       const line = el("span", "bot-schedule-line");
       line.append(el("span", "bot-module-name", tr("Routine task", "例行任务")),
-        el("span", "bot-module-meta", statusText(s)), icon("chev"));
+        el("span", "bot-module-meta", label), icon("chev"));
       row.append(line);
-      if (s.configured && s.due) {
+      if (s?.due) {
         row.append(el("span", "bot-schedule-detail",
           `${s.trigger === "event" ? tr("Next check", "下次检测") : tr("Next wake", "下次唤醒")} · ${date(s.due)}`));
       }
       row.title = tr("Open this conversation's Scheduled tasks", "打开当前对话的定时任务");
-      row.setAttribute("aria-label", `${tr("Routine task", "例行任务")} · ${statusText(s)}`);
+      row.setAttribute("aria-label", `${tr("Routine task", "例行任务")} · ${label}`);
       row.addEventListener("click", () => window.freehandPanels.openPanel("scheduler"));
       return row;
     }

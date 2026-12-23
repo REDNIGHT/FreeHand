@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sqlite3
 
 from freehand import session, usercommands
 from freehand.workbench import read_json
@@ -72,17 +73,17 @@ def operate(c, data: dict, hub) -> dict:
             session._atomic_write_json(c.dir / FILE, config)
         if action in ('duty', 'memory', 'skills'):
             return {'saved': True}
+        title = session.info(c.dir).get('title') or ''
+        if not config['enabled']:
+            return {'enabled': False, 'title': title}
         offered = _skills(c)
         known = {s['name'] for s in offered}
-        return {**config, 'title': session.info(c.dir).get('title') or '', 'offered': offered,
-                'skills': [s for s in config['skills'] if s in known], 'schedule': schedule(c, hub)}
+        config['skills'] = [s for s in config['skills'] if s in known]
+        sid = c.dir.name
 
-
-def schedule(c, hub) -> dict:
-    plan = hub.scheduler.store.get(c.dir.name) if hub.scheduler else None
-    if not plan:
-        return {'configured': False}
-    latest = plan['runs'][0] if plan.get('runs') else None
-    return {'configured': True, 'due': plan.get('due'), 'paused': plan.get('state') == 'paused',
-            'trigger': plan.get('trigger') or plan.get('spec', {}).get('kind') or '',
-            'running': bool(latest and not latest.get('finished'))}
+    # The optional shortcut must not turn a successful settings write into a failed request.
+    try:
+        schedule = hub.scheduler.store.summary(sid) if hub.scheduler else None
+    except (sqlite3.Error, OSError):
+        schedule = {'unavailable': True}
+    return {**config, 'title': title, 'offered': offered, 'schedule': schedule}

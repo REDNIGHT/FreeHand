@@ -6890,7 +6890,7 @@ for (const kind of ["mouseenter", "focus"]) {
   $("service").addEventListener(kind, () => drawService(serviceLimits.name || "", true));
 }
 $("model").addEventListener("click", () => pickModelAndEffort());
-$("drawer-close").addEventListener("click", closeDrawer);
+$("drawer-close").addEventListener("click", () => window.freehandTaskPanel.leave(closeDrawer));
 $("latest").addEventListener("click", () => {
   stopTimelineMotion();
   log.timelinePage?.cancel?.();
@@ -7178,7 +7178,7 @@ document.addEventListener("keydown", (event) => {
     if (document.querySelector(".pop")) leaveMenu();
     else if (!$("findbar").hidden) closeFind();
     else if (app.classList.contains("nav") && sideOver()) { app.classList.remove("nav"); drawSideButtons(); }
-    else if (view.drawer) closeDrawer();
+    else if (view.drawer) window.freehandTaskPanel.leave(closeDrawer);
     else if (view.shelling) api(at("interrupt"), {}).catch(() => {});
     else if (view.state && view.state.busy) stop();
   } else if (dialog.open) {

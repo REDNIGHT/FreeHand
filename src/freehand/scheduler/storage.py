@@ -83,6 +83,17 @@ class Store:
             return {**plan, 'spec': json.loads(plan['spec']), 'runs': [dict(r) for r in runs],
                     'used': used[0] if used else 0, 'budget': BUDGET}
 
+    def summary(self, sid):
+        if not self.path.exists():
+            return None
+        # A single SELECT sees a consistent snapshot without claiming the scheduler's writer lock.
+        with contextlib.closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True, timeout=0)) as db:
+            db.row_factory = sqlite3.Row
+            row = db.execute('''SELECT p.state, p.due, p.trigger, a.status AS active
+                                FROM plans p LEFT JOIN attempts a ON a.sid=p.sid AND a.finished IS NULL
+                                WHERE p.sid=?''', (sid,)).fetchone()
+            return dict(row) if row else None
+
     def markers(self):
         if not self.path.exists():
             return {}
