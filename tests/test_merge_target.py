@@ -90,6 +90,25 @@ def test_conflict_rolls_back_and_sends_one_message(client, checkout):
     assert all(s in sent[0][0] for s in ('feature/login', 'main', str(c.cwd), '已撤销'))
 
 
+def test_clean_busy_destination_merges_without_handoff(client, checkout, monkeypatch):
+    c, sent = checkout
+    main = client.hub.cwd
+    owner = client.hub.controller(wb.create(client))
+    monkeypatch.setattr(owner, 'busy', True)
+    commit(c.cwd, 'from feature')
+    assert submit(client, c, status(client, c)) == (200, {'merged': True})
+    assert (main / 'a.txt').read_text() == 'from feature' and not sent
+    assert owner.busy
+
+    commit(c.cwd, 'second change')
+    (main / 'a.txt').write_text('keep local changes')
+    before = git(main, 'rev-parse', 'HEAD')
+    code, result = submit(client, c, status(client, c))
+    assert code == 200 and not result['merged'] and '未提交' in result['reason']
+    assert git(main, 'rev-parse', 'HEAD') == before and (main / 'a.txt').read_text() == 'keep local changes'
+    assert len(sent) == 1
+
+
 def test_busy_conversation_queues_and_delivery_failure_is_reported(client, checkout, monkeypatch):
     c, sent = checkout
     commit(c.cwd, 'feature')

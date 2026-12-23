@@ -1006,7 +1006,7 @@ class Workbench:
                                                 expect=data.get("expect")),
                             "commit": out}
                 if operation == "merge-back":
-                    return gitflow.merge_back(root, self)
+                    return gitflow.merge_back(root)
                 return {"output": out}
             elif operation == "commit":
                 message = data.get("message")
