@@ -15,6 +15,15 @@ chrome_page = browser
 model = responses
 
 
+def fields(page):
+    return page.eval("[...document.querySelectorAll('.draft-summary input')].map(e=>e.value)")
+
+
+def edit(page, name, value):
+    page.eval(f"document.querySelector('.draft-summary [name={name}]').select()")
+    page.call('Input.insertText', {'text': value})
+
+
 def new_page(client, page):
     start(page, client, create(client))
     page.eval(f'openFolder({json.dumps(str(client.hub.cwd))})')
@@ -41,7 +50,7 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
     click(page, '.draft-more')
     page.call('Input.insertText', {'text': 'Integ'})
     key(page, 'Enter')
-    assert page.eval("document.querySelector('.draft-summary').title").endswith('feature/history → integration')
+    assert fields(page) == ['history', 'feature/history', 'integration']
     assert not page.eval("$('checkout-bar').offsetHeight")
     assert page.eval("$('model').offsetWidth > 0 && $('input').offsetHeight > 0")
     assert page.eval('''(() => {
@@ -83,9 +92,8 @@ def test_switch_failed_send_keeps_draft(client, chrome_page, model):
     git(root, 'branch', 'other')
     new_page(client, page)
     click(page, '.draft-branches [title="other"]')
-    assert page.eval("dialog.querySelector('h2').textContent") == 'Switch on first send?'
-    assert not page.eval("dialog.querySelector('.choices')")
-    click(page, 'dialog .ink')
+    assert not page.eval('dialog.open')
+    assert fields(page) == [root.name, 'other', 'main']
     assert git(root, 'branch', '--show-current').strip() == 'main'
     (root / 'untracked').touch()
     page.eval("setInput('Keep draft'); grow()")
@@ -114,7 +122,6 @@ def test_pending_switch_and_late_project_choices(client, tmp_path, chrome_page, 
     new_page(client, page)
     assert not page.eval("document.querySelector('.draft-header button:not(.tree-refresh)')")
     click(page, '.draft-branches [title=other]')
-    click(page, 'dialog .ink')
     assert page.eval("ensureSession().catch(e=>e.message)").startswith('Send a first message')
     assert git(root, 'branch', '--show-current').strip() == 'main'
     page.eval('''window.originalFetch = window.fetch;
@@ -160,7 +167,7 @@ def test_current_can_be_mainline_before_first_send(client, chrome_page, model):
     click(page, '.draft-targets [title=other]')
     click(page, '.draft-more')
     click(page, '.branches-menu button[title=integration]')
-    assert page.eval("document.querySelector('.draft-summary').title").endswith('integration → integration')
+    assert fields(page) == [folder.name, 'integration', 'integration']
     assert page.eval("document.querySelector('.draft-branches [title=integration]').textContent.includes('主线')")
     review_screenshots(page, 'same-mainline-draft')
     page.eval("setInput('First message'); grow()")
@@ -196,3 +203,53 @@ def test_first_send_uses_live_branch_of_selected_worktree(client, chrome_page, m
     assert page.eval("!dialog.open && $('notice').hidden && !input.value")
     assert len(model.requests) == 1 and not page.exceptions
     review_screenshots(page, 'git-live-first-send')
+
+
+def test_manual_worktree_branch_and_mainline(client, chrome_page, model):
+    from test_web_hg_draft import send
+    root, page = client.hub.cwd, chrome_page
+    repo(root)
+    git(root, 'branch', 'release')
+    new_page(client, page)
+    edit(page, 'directory', 'login')
+    edit(page, 'branch', 'feature/login')
+    click(page, '.draft-targets [title="No mainline"]')
+    assert fields(page) == ['login', 'feature/login', '']
+    edit(page, 'target', 'release')
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("document.querySelector('.draft-targets strong').textContent === '主线'")
+    assert fields(page) == ['login', 'feature/login', 'release']
+    assert not git(root, 'branch', '--list', 'feature/login')
+    review_screenshots(page, 'manual-checkout-inputs')
+    c = send(page, client)
+    assert c.cwd.name == 'login' and git(c.cwd, 'branch', '--show-current').strip() == 'feature/login'
+    assert merge_target.choices(c, c.cwd)['target'] == 'release'
+    assert git(root, 'branch', '--show-current').strip() == 'main'
+
+
+def test_occupied_branch_preserves_fields_and_message(client, chrome_page, model):
+    root, page = client.hub.cwd, chrome_page
+    repo(root)
+    new_page(client, page)
+    edit(page, 'directory', 'other')
+    page.eval("setInput('Keep this'); grow()")
+    click(page, '#send')
+    page.wait_for("!view.sending && !$('notice').hidden")
+    assert 'already checked out' in page.eval("$('notice').innerText")
+    assert fields(page) == ['other', 'main', 'main']
+    assert not model.requests and page.eval("!view.session && input.value === 'Keep this'")
+    assert git(root, 'worktree', 'list').count('[main]') == 1
+
+
+def test_typed_existing_tree_without_snapshot(client, chrome_page, model, tmp_path):
+    from test_web_hg_draft import send
+    root, page = client.hub.cwd, chrome_page
+    repo(root)
+    tree = tmp_path / 'existing'
+    git(root, 'worktree', 'add', '-b', 'review', str(tree))
+    before = git(root, 'worktree', 'list')
+    new_page(client, page)
+    edit(page, 'directory', 'existing')
+    edit(page, 'branch', 'review')
+    assert send(page, client).cwd == tree
+    assert git(root, 'worktree', 'list') == before

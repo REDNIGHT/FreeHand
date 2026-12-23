@@ -53,7 +53,6 @@ def test_optional_bookmarks_and_mainline(client, repo, chrome_page, model):
     click(page, '.draft-branches [data-key="bookmark:review"]')
     assert selected(page) == ['branch:default', 'none']
     click(page, '.draft-branches [data-key="bookmark:publish"]')
-    click(page, 'dialog .ink')
     assert selected(page) == ['branch:release', 'bookmark:publish']
     click(page, '.draft-more')
     page.call('Input.insertText', {'text': 'TrUnK'})
@@ -261,7 +260,8 @@ def test_draft_reads_and_redraws_are_local(client, repo, chrome_page, model, mon
     save_worktrees(client)
     start(page, client, create(client))
     page.wait_for('!!freehandPanels.summary()?.repo')
-    page.wait_for("!document.querySelector('.chip.merge-target[data-status=pending]')")
+    # Don't count the previous conversation's asynchronous mainline lookup as a draft read.
+    page.wait_for("!!document.querySelector('.chip.merge-target[data-status=merged]')", timeout=30)
     commands = []
     original = hgflow.hg
 
@@ -296,7 +296,7 @@ def test_draft_reads_and_redraws_are_local(client, repo, chrome_page, model, mon
     page.eval("window.markNode = document.querySelector('.draft-branches [title=review]')")
     click(page, '.draft-targets [title="review · review"]')
     assert page.eval("markNode.isConnected && leftNode.isConnected && markNode.innerText.includes('Mainline')")
-    assert page.eval("document.querySelector('.draft-summary').title.endsWith('→ review · review')")
+    assert page.eval("document.querySelector('.draft-summary [name=target]').value") == 'review · review'
     click(page, '.draft-targets [title=trunk]')
     assert page.eval("markNode.isConnected && !markNode.innerText.includes('Mainline')")
     assert not model.requests and not page.exceptions
@@ -394,3 +394,36 @@ def test_first_send_follows_current_share_and_bookmark(client, repo, chrome_page
     assert not page.eval("performance.getEntriesByType('resource').some(e=>e.name.includes('worktree-snapshot'))")
     assert len(model.requests) == 1 and not page.exceptions
     review_screenshots(page, 'hg-live-first-send')
+
+
+def test_hg_child_fills_share_branch_and_parent_mainline(client, repo, chrome_page, model):
+    from test_web_checkout_draft import fields
+    page = chrome_page
+    hg(repo, 'bookmark', 'trunk')
+    folder = hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': 'login'}, prefer_name=True)
+    parent = client.hub.controller(folder.name)
+    (parent.cwd / 'code').write_text('parent change')
+    hg(parent.cwd, 'commit', '-m', 'parent')
+    start(page, client, folder.name)
+    page.eval('newFromCurrent()')
+    page.wait_for("!!document.querySelector('.draft-branches [data-key=none]')", timeout=45)
+    assert fields(page) == ['login-01', 'default-01', 'trunk']
+    assert not (parent.cwd.parent / 'login-01').exists()
+    child = send(page, client)
+    assert child.cwd.name == 'login-01' and (child.cwd / 'code').read_text() == 'parent change'
+    assert hgflow.current(child.cwd)['branch'] == 'default-01' and hgflow.current(parent.cwd)['bookmark'] == 'login'
+    assert workbench.read_json(child.dir / merge_target.FILE)['hgRef']['name'] == 'trunk'
+
+
+def test_hg_child_inherits_private_mainline_without_snapshot(client, repo, chrome_page, model):
+    from test_web_checkout_draft import fields
+    d = hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': 'review'}, prefer_name=True)
+    parent = client.hub.controller(d.name)
+    ref = {'path': str(parent.cwd), 'kind': 'bookmark', 'name': 'review'}
+    session._atomic_write_json(d / merge_target.FILE, {'hgRef': ref})
+    start(chrome_page, client, d.name)
+    chrome_page.eval('newFromCurrent()')
+    chrome_page.wait_for("!!document.querySelector('.draft-branches [data-key=none]')", timeout=45)
+    assert fields(chrome_page) == ['review-01', 'default-01', 'review · review']
+    child = send(chrome_page, client)
+    assert workbench.read_json(child.dir / merge_target.FILE)['hgRef'] == ref

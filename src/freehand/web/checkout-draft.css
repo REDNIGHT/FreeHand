@@ -26,8 +26,6 @@
   #checkout-draft .draft-option[data-key=none]:hover { box-shadow: inset 0 0 0 30px var(--hover); }
   #checkout-draft .draft-option[data-key=none][aria-pressed=true] { box-shadow: inset 0 0 0 30px var(--selected); }
 }
-#checkout-draft .draft-summary bdi { flex-shrink: 1; }
-#checkout-draft .draft-summary bdi:first-of-type { flex-shrink: 3; }
 .hg-draft-form p.raw { overflow-wrap: anywhere; }
 .draft-grid input { display: block; width: 100%; border: 1px solid transparent; border-radius: 7px;
   background: var(--fill); color: var(--ink); font: inherit; padding: 5px 8px; margin-block: 4px 6px; height: 29px; }
@@ -45,7 +43,12 @@
 #checkout-draft .draft-target { gap: 3px; max-width: 23%; }
 .draft-target[aria-pressed=true]::before { content: '✓'; }
 #checkout-draft .draft-more { margin-inline-start: auto; color: var(--muted); }
-.draft-summary { padding: 8px 0 2px; color: var(--muted); font-size: 12px; }
+.draft-summary { padding: 8px 0 2px; color: var(--muted); }
+.draft-summary label { display: flex; flex: 1; align-items: center; min-width: 0; gap: 6px;
+  padding: 5px 8px; border: 1px solid var(--hair); border-radius: 7px; background: var(--fill); }
+.draft-summary label:focus-within { border-color: var(--violet); color: var(--violet); background: var(--bg); }
+.draft-summary input { width: 100%; min-width: 0; padding: 0; border: 0; outline: none; font: inherit;
+  background: transparent; color: var(--ink); text-overflow: ellipsis; }
 @container (max-width: 620px) {
   .draft-list { height: calc(var(--rows) * 42px); }
   .draft-trees { padding-inline-end: 6px; }
