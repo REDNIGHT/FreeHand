@@ -1,4 +1,4 @@
-"""One task folder per conversation. Only a manual refresh moves completed records out of the active file."""
+"""Project-relative tasks, versioned alongside the code in each checkout."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import unicodedata
+import uuid
 
 from freehand import checkout_guard, safepath, session
 
@@ -19,7 +20,8 @@ STATUSES = ('todo', 'in_progress', 'pending_confirmation', 'blocked', 'pending_r
 PROGRESS = {'status', 'progress', 'summary', 'completed', 'remaining', 'next_step', 'blocker'}
 EDIT = {'title', 'description', 'status', 'progress', 'priority', 'value', 'difficulty', 'user_note', 'summary'}
 DETAILS = {'references', 'acceptance', 'dependencies', 'expected_benefit', 'plan'}
-_ARCHIVE = re.compile(r'(T-\d{4,})\.([0-9a-f]{24})\.json')
+_ID = re.compile(r'T-(?:[0-9]{4,}|[0-9a-f]{12})')
+_ARCHIVE = re.compile(rf'({_ID.pattern})\.([0-9a-f]{{24}})\.json')
 _lock = threading.Lock()
 
 
@@ -63,29 +65,28 @@ def validate(item):
 
 
 def now():
-    return datetime.now(timezone.utc).isoformat(timespec='seconds')
+    return datetime.now(timezone.utc).isoformat()
 
 
 class Board:
     def __init__(self, root):
         self.root = root
-        require(root.is_dir() and root.resolve() == root, '任务目录已移动，请重新绑定')
-        self.path = root / 'tasks.json'
+        require(root.resolve() == root and (not root.exists() or root.is_dir()), '任务目录不可用')
+        self.directory = root / 'active'
         self.archive = root / 'completed'
-        safepath.check_within(root, self.archive / 'entry')
-        self.doc = read(self.path, {'version': 1, 'tasks': []})
-        require(isinstance(self.doc, dict) and self.doc.get('version') == 1
-                and isinstance(self.doc.get('tasks'), list), 'tasks.json 不是版本 1 的任务列表，未修改文件')
-        self.items = self.doc['tasks']
         self.active = {}
-        for item in self.items:
-            validate(item)
-            key = item.get('id')
-            require(re.fullmatch(r'T-\d{4,}', str(key)) and key not in self.active, '任务编号无效或重复')
-            self.active[key] = item
-        # A filename carries just enough for deduplication; no archive payloads on a collapsed list.
         self.files = {}
+        if root.exists():
+            safepath.check_within(root, self.directory / 'entry')
+            safepath.check_within(root, self.archive / 'entry')
+        if self.directory.exists():
+            for path in sorted(self.directory.glob('T-*.json')):
+                item = read(path)
+                validate(item)
+                require(_ID.fullmatch(path.stem) and item.get('id') == path.stem, f'{path.name} 与任务编号不符')
+                self.active[path.stem] = item
         self.titles = {title_key(t['title']) for t in self.items}
+        # The title digest lets discovery skip archived names without reading any archived task.
         if self.archive.exists():
             for path in self.archive.iterdir():
                 match = _ARCHIVE.fullmatch(path.name)
@@ -95,15 +96,43 @@ class Board:
                     self.files[key] = path
                     self.titles.add(title)
 
-    def save(self):
-        session._atomic_write_json(self.path, self.doc)
+    @property
+    def items(self):
+        return list(self.active.values())
+
+    def save(self, item):
+        key = item['id']
+        session._atomic_write_json(self.directory / f'{key}.json', item)
+        self.active[key] = item
+
+    def migrate(self):
+        # Only a manual refresh may split a v1 list. Identical files allow retry after interruption.
+        path = self.root / 'tasks.json'
+        if not path.exists():
+            return
+        doc = read(path)
+        require(isinstance(doc, dict) and doc.get('version') == 1 and isinstance(doc.get('tasks'), list),
+                'tasks.json 不是版本 1 的任务列表，未修改文件')
+        backup = self.root / 'tasks.json.bak'
+        require(not backup.exists() and not backup.is_symlink(), '请先移开已有的 tasks.json.bak')
+        keys = set()
+        for item in doc['tasks']:
+            validate(item)
+            key = item.get('id')
+            require(_ID.fullmatch(str(key)) and key not in keys, '任务编号无效或重复')
+            require(key not in self.active or self.active[key] == item, f'{key} 已存在不同内容，未迁移')
+            keys.add(key)
+        for item in doc['tasks']:
+            if item['id'] not in self.active:
+                self.save(item)
+        path.rename(backup)
 
     def snapshot(self):
-        return {'tasks': self.items, 'count': len(self.files), 'revision': digest(self.doc)}
+        return {'tasks': self.items, 'count': len(self.files), 'revision': digest(self.active)}
 
     def add(self, rows, *, discover=False):
         require(isinstance(rows, list), '需要任务数组')
-        number = max((int(k[2:]) for k in self.active.keys() | self.files.keys()), default=0)
+        pending = {}
         for row in rows:
             require(isinstance(row, dict), '任务格式无效')
             if discover and 'id' in row:
@@ -116,11 +145,11 @@ class Board:
                 require(discover, '同名任务已存在（含已完成）')
                 continue
             self.titles.add(title)
-            number += 1
-            key = f'T-{number:04d}'
-            self.active[key] = dict(item, id=key, created_at=now(), updated_at=now())
-            self.items.append(self.active[key])
-        self.save()
+            key = 'T-' + uuid.uuid4().hex[:12]
+            require(key not in self.active and key not in self.files and key not in pending, '任务编号冲突，请重试')
+            pending[key] = dict(item, id=key, created_at=now(), updated_at=now())
+        for item in pending.values():
+            self.save(item)
 
     def update(self, key, patch, *, execution=False):
         item = self.active[key]
@@ -131,9 +160,9 @@ class Board:
                     '执行结果应为进行中、待验收、待确认或已阻塞')
         if 'title' in patch and title_key(str(patch['title'])) != title_key(item['title']):
             require(title_key(str(patch['title'])) not in self.titles, '同名任务已存在')
-        item.update(patch, updated_at=now())
+        item = dict(item, **patch, updated_at=now())
         validate(item)
-        self.save()
+        self.save(item)
 
     def archived(self, key):
         item = read(self.files[key])
@@ -142,23 +171,21 @@ class Board:
         return item
 
     def refresh(self):
-        keep = []
+        self.migrate()
         for item in self.items:
-            key = item['id']
             if item['status'] != 'completed':
-                keep.append(item)
                 continue
+            key = item['id']
+            source = self.directory / f'{key}.json'
             if key in self.files:
-                # A failed active-file replacement may leave an identical copy; never overwrite a conflict.
                 require(self.archived(key) == item, f'{key} 归档内容冲突，已保留原文件')
+                source.unlink()
             else:
+                self.archive.mkdir(exist_ok=True)
                 path = self.archive / f"{key}.{title_key(item['title'])}.json"
-                session._atomic_write_json(path, item)
+                source.rename(path)
                 self.files[key] = path
-        if len(keep) != len(self.items):
-            self.active = {item['id']: item for item in keep}
-            self.items[:] = keep
-            self.save()
+            del self.active[key]
 
     def reopen(self, key, expected):
         require(key in self.files, '任务已移出归档，请刷新')
@@ -168,9 +195,7 @@ class Board:
         if key in self.active:
             require(self.active[key] == restored, '同编号任务已存在')
         else:
-            self.active[key] = restored
-            self.items.append(restored)
-            self.save()
+            self.save(restored)
         self.files.pop(key).unlink()
 
 
@@ -182,35 +207,51 @@ def state_file(c):
     return safepath.check_within(c.dir, c.dir / '.state' / 'task-panel.json')
 
 
-def binding(c):
-    data = read(state_file(c), {})
-    require(isinstance(data, dict) and isinstance(data.get('path', ''), str), '任务绑定无效')
-    return data
+def settings_file(c):
+    project = session.project_path(session.info(c.dir)) or str(c.cwd)
+    return session.sessions_dir().parent / 'task-folders' / f'{digest(project)}.json'
 
 
-def bind(c, path):
-    session._atomic_write_json(state_file(c), {'path': path})
-    return {'path': path}
+def location(c):
+    relative = read(settings_file(c), '.tasks')
+    require(isinstance(relative, str) and not Path(relative).is_absolute(), '项目任务路径无效')
+    return {'path': relative, 'cwd': str(c.cwd)}
+
+
+def folder(c, raw):
+    require(isinstance(raw, str) and raw.strip(), '请输入工作树内的相对路径')
+    base = c.cwd.resolve(strict=True)
+    path = Path(raw)
+    if path.is_absolute():  # Native folder pickers return an absolute path.
+        require(path.is_relative_to(base), '请选择当前工作树内的目录')
+        path = path.relative_to(base)
+    require(path.parts and not path.anchor and not any(part.lower() in ('..', '.git', '.hg') for part in path.parts),
+            '请选择当前工作树内的普通子目录')
+    root = safepath.check_within(base, base / path / 'entry').parent
+    return root
+
+
+def current_root(c):
+    return folder(c, location(c)['path'])
 
 
 def api(hub, c, data):
     from freehand.extensions import task_turn
 
     action = data.get('action')
-    with locked():
-        config = binding(c)
-        path = config.get('path', '')
+    with c.folder_lock, locked():
+        config = location(c)
         if action == 'binding':
-            return {'path': path}
-        require(path == data.get('path'), '任务目录已更改，请重新打开面板')
+            return config
+        require(all(data.get(k) == v for k, v in config.items()), '工作树或任务目录已更改，请重新打开面板')
         if action == 'bind':
-            raw = data.get('directory')
-            require(isinstance(raw, str) and (not raw or Path(raw).expanduser().is_absolute()), '请输入绝对目录路径')
-            return bind(c, str(hub.folder(raw)) if raw else '')
-        require(path, '请先绑定任务目录')
-        root = Path(path)
+            target = folder(c, data.get('directory'))
+            relative = target.relative_to(c.cwd.resolve()).as_posix()
+            session._atomic_write_json(settings_file(c), relative)
+            return location(c)
+        root = folder(c, config['path'])
         if action == 'open':
-            require(root.is_dir() and root.resolve() == root, '请重新选择任务目录')
+            root.mkdir(parents=True, exist_ok=True)
             if sys.platform == 'win32':
                 os.startfile(str(root))
             else:
@@ -220,12 +261,15 @@ def api(hub, c, data):
         key = data.get('id')
         if action == 'refresh':
             board.refresh()
-            return {**board.snapshot(), 'message': config.get('message', '')}
+            last = read(state_file(c), {})
+            note = last.get('message', '') if last.get('root') == str(root) else ''
+            return {**board.snapshot(), 'message': note}
+        require(not (root / 'tasks.json').exists(), '请先手动刷新，迁移旧版任务列表')
         if action == 'completed':
             rows = [board.archived(k) for k in sorted(board.files, reverse=True)]
             return {'tasks': rows, 'versions': {t['id']: digest(t) for t in rows}}
         if action != 'discover':
-            require(data.get('revision') == digest(board.doc), '任务已变化，请刷新后重试')
+            require(data.get('revision') == digest(board.active), '任务已变化，请刷新后重试')
         if action in ('edit', 'reopen', 'execute'):
             require(isinstance(key, str), '缺少任务编号')
         if action == 'new':

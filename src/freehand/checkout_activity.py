@@ -29,6 +29,8 @@ def occupancy(paths: list[str], *, ids_only: bool = False, running=None) -> dict
         if d.is_symlink() or not d.is_dir():
             continue
         info = read_json(d / 'session.json')
+        if info.get('archived'):
+            continue
         cwd = info.get('cwd')
         if not isinstance(cwd, str) or not Path(cwd).is_absolute():
             continue
@@ -49,7 +51,7 @@ def occupancy(paths: list[str], *, ids_only: bool = False, running=None) -> dict
             user.update(updated=updated, running=running(d))
         if not ids_only:
             title = info.get('title') or (session.first_user_text(d) if running is None else '') or d.name
-            user.update(title=title[:100], archived=bool(info.get('archived')))
+            user.update(title=title[:100], archived=False)
         for raw in matches[cwd]:
             result[raw]['users'].append(user)
             if ids_only and updated:

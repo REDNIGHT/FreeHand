@@ -9,7 +9,7 @@ from freehand.vcs import hg, hg_root
 from freehand.workbench import require
 
 
-def _ref(tree: Path, ref: dict) -> dict:
+def _ref(tree: Path, ref: dict, *, follow: bool = False) -> dict:
     # A branch and a private bookmark may have the same name. Never pass a name as a revset.
     kind = ref.get('kind')
     require(kind in ('branch', 'bookmark'), STALE, 409)
@@ -18,11 +18,11 @@ def _ref(tree: Path, ref: dict) -> dict:
     else:
         rows = hgflow.refs(tree, 'branches', fields='branch')
     row = next((r for r in rows if r[kind] == ref.get('name')), None)
-    require(row and row['node'] == ref.get('node'), STALE, 409)
+    require(row and (follow or row['node'] == ref.get('node')), STALE, 409)
     return row
 
 
-def _target(root: Path, source: Path | None, ref) -> dict:
+def _target(root: Path, source: Path | None, ref, *, follow: bool) -> dict:
     # An explicit empty destination suppresses the main-folder fallback in the Hg merge menu.
     result = {'hg': {}}
     if ref == '':
@@ -38,7 +38,7 @@ def _target(root: Path, source: Path | None, ref) -> dict:
             hgshares.verified(main, dest, records)
             require(not records[str(dest)].get('hidden'), STALE, 409)
     require(dest.resolve() == dest and ref.get('identity') == _identity(dest, 'hg'), STALE, 409)
-    row = _ref(dest, ref)
+    row = _ref(dest, ref, follow=follow)
     result['hgRef'] = {key: ref[key] for key in ('kind', 'name', 'path')}
     # A logical target is not permission to switch any folder. Only an exact active match is mergeable.
     if dest != source and (dest == main or str(dest) in records):
@@ -108,15 +108,19 @@ def bind(bench, cwd: Path, data: dict, metadata: dict) -> Path:
     require(root and action in ('use', 'share', 'update', 'deactivate', 'create'), STALE, 409)
     path = Path(str(data.get('path')))
     require(path.is_absolute() and path.resolve() == path and data['identity'] == _identity(path, 'hg'), STALE, 409)
-    target = _target(root, None if action == 'share' else path, data.get('target', ''))
+    target = _target(root, None if action == 'share' else path, data.get('target', ''), follow=action == 'use')
 
     def prepare(tree):
         here = hgflow.current(tree)
-        if 'node' in data or action != 'use':
+        if action != 'use':
             require((here['node'], here['branch'], here['bookmark']) ==
                     (data.get('node'), data.get('expected'), data.get('bookmark')), STALE, 409)
-        if action not in ('use', 'share'):
-            return _apply(bench, tree, data, here)
+            if action != 'share':
+                here = _apply(bench, tree, data, here)
+        ref = target.get('hgRef')
+        if (action != 'share' and ref and ref['path'] == str(tree) and not here['new_branch']
+                and ref['name'] == here[ref['kind']]):
+            target['hg'] = {'path': str(tree), 'branch': here['branch'], 'bookmark': here['bookmark']}
         return here
 
     if action == 'share':

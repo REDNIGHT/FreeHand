@@ -30,14 +30,20 @@ def test_shared_snapshot_only_changes_on_manual_refresh(client, isolated_home, m
     assert get(client, 'worktree-snapshot', sid, cwd=other)[0] == 409
     user = session.create(other, interactive=True)
     session.set_title(user, 'Review')
-    session.set_flag(user, 'archived', True)
+    archived = session.create(other, interactive=True)
+    session.set_title(archived, 'Archived')
+    session.set_flag(archived, 'archived', True)
     stages = refresh(client, sid, root)
     assert [s['stage'] for s in stages] == ['paths', 'users', 'done']
     assert len(stages[0]['worktrees']) == 2 and not stages[0]['occupancy']
     users = stages[1]['occupancy'][str(other)]['users']
-    assert len(users) == 1 and users[0]['title'] == 'Review' and users[0]['archived']
+    assert [u['title'] for u in users] == ['Review']
     assert all(w['committed'] for w in stages[-1]['worktrees'])
     cache, = (isolated_home / 'cache/worktrees/git').glob('*.json')
+    legacy = json.loads(cache.read_bytes())
+    assert legacy['occupancy'][str(other)]['users'] == users
+    legacy['occupancy'][str(other)]['users'].append({'id': archived.name, 'title': 'Archived', 'archived': True})
+    session._atomic_write_json(cache, legacy)
     previous = cache.read_bytes()
     session.set_title(user, 'Changed')
     git(root, 'worktree', 'add', '-b', 'added', str(other.parent / 'third'))
@@ -57,9 +63,12 @@ def test_shared_snapshot_only_changes_on_manual_refresh(client, isolated_home, m
             assert cached['occupancy'][str(other)]['users'] == users
         assert snapshots.draft(root)['worktrees'] == cached['worktrees']
     assert cache.read_bytes() == previous
-    updated = refresh(client, sid, root)[-1]
+    session.set_flag(archived, 'archived', False)
+    stages = refresh(client, sid, root)
+    assert stages[0]['occupancy'][str(other)]['users'] == users
+    updated = stages[-1]
     assert len(updated['worktrees']) == 3
-    assert updated['occupancy'][str(other)]['users'][0]['title'] == 'Changed'
+    assert {u['title'] for u in updated['occupancy'][str(other)]['users']} == {'Changed', 'Archived'}
     assert [w['branch'] for w in updated['worktrees'] if w['path'] == str(other)] == ['moved']
 
 

@@ -1,7 +1,7 @@
 """The composer only proposes a checkout. Creation must revalidate it before any writes."""
 import pytest
 
-from freehand import merge_target, session, workbench
+from freehand import conversation_branch, merge_target, session, workbench
 from freehand.vcs import hg
 from test_gitflow import client as git_client, repo as git_repo
 from test_mercurial import client as hg_client, repo as hg_repo
@@ -77,7 +77,11 @@ def test_reused_worktree_refuses_stale_identity_and_wrong_repo(client, tmp_path)
     git(root, 'worktree', 'add', '-b', 'task', str(other))
     data = proposal(client, 1)
     git(other, 'switch', '-c', 'new-task')
-    assert submit(client, data)[0] == 409
+    code, made = submit(client, data)
+    assert code == 200, made
+    c = client.hub.controller(made['id'])
+    assert c.cwd == other and conversation_branch.assigned(c.dir, other) == 'new-task'
+    assert session.info(c.dir)['worktree']['branch'] == 'new-task'
     git(other, 'switch', 'task')
     other.rename(tmp_path / 'saved')
     other.mkdir()
@@ -121,3 +125,33 @@ def test_child_directory_and_stale_parent(client):
     assert send()[0] == 200
     assert send(branch='another-task')[0] == 409
     assert not git(root, 'branch', '--list', 'another-task')
+
+
+def test_git_custom_directories_are_scoped(client):
+    from test_workbench import post
+    root = client.hub.cwd
+    git_repo(root)
+    sid = create(client)
+    for directory in ('../escape', '.git', '/absolute'):
+        data = proposal(client, action='new', branch='topic', directory=directory)
+        assert submit(client, data)[0] == 400
+        assert post(client, 'git', sid, action='worktree-add', branch='topic', directory=directory)[0] == 400
+    assert not git(root, 'branch', '--list', 'topic')
+
+
+def test_use_follows_latest_commit_without_touching_busy_or_dirty_checkout(client):
+    root = client.hub.cwd
+    git_repo(root)
+    data = proposal(client, target='main')
+    git(root, 'commit', '--allow-empty', '-m', 'Peer change')
+    (root / 'a.txt').write_text('unfinished')
+    peer = client.hub.controller(create(client))
+    with peer.session_lock():
+        code, made = submit(client, data)
+    assert code == 200, made
+    c = client.hub.controller(made['id'])
+    assert c.cwd == root and conversation_branch.assigned(c.dir, root) == 'main'
+    assert (root / 'a.txt').read_text() == 'unfinished'
+    assert git(root, 'rev-parse', 'HEAD').strip() != data['node']
+    assert submit(client, data | {'action': 'new', 'branch': 'side'})[0] == 409
+    assert not git(root, 'branch', '--list', 'side')

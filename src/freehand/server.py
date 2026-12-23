@@ -36,7 +36,7 @@ from typing import Any
 
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
                       vcs, workbench)
-from freehand import conversation_tree, tree_delete
+from freehand import conversation_tree, reading_bookmark, tree_delete
 from freehand.control import IMAGES_MAX, ControlError, Controller
 from freehand.commands import trim
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
@@ -1013,6 +1013,8 @@ class Handler(BaseHTTPRequestHandler):
             if before:
                 self.json(page)
                 return
+            if query.get("page") == "recent":
+                page.update(reading_bookmark.load(c.dir))
             self.json({"state": c.state(), **page,
                        "asset_ticket": hub.issue_ticket(f"/api/sessions/{parts[2]}/"),
                        "asset_ticket_expires_in": TICKET_TTL_S})
@@ -1299,6 +1301,8 @@ class Handler(BaseHTTPRequestHandler):
             if parts[3] == "tree-delete-preview":
                 return tree_delete.preview(hub, parts[2])
             c, action = hub.controller(parts[2]), parts[3]
+            if action == "reading-position":
+                return reading_bookmark.save(c.dir, data)
             if action == "task-panel":
                 from freehand import task_panel
                 try:

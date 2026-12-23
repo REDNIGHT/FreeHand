@@ -2109,9 +2109,6 @@ class Interactive:
             self.renderer.close_turn(Text(f"{status}: {summary}", style="err"))
         else:
             self.renderer.close_turn(Text.assemble(("✓ ", "ok"), (f"Worked for {tui.duration(elapsed)}", "dim")))
-            offer = self.trim_dialog.offer(self.dir, asked)
-            if offer:
-                self.say(offer["text"])
             if not getattr(self, "titling", False) and session.auto_titles():
                 self.titling = True                       # one try per session opened: a failed one is not repeated
                 threading.Thread(target=session.auto_title, args=(self.dir,), name="freehand-title", daemon=True).start()

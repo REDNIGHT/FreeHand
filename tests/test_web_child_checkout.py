@@ -67,9 +67,15 @@ def test_child_share_inherits_revision_not_bookmark(mercurial, repo, model, chro
     folder = mercurial.hub.controller(d.name).cwd
     (folder / 'code').write_text('parent')
     hg(folder, 'commit', '-m', 'parent')
-    assert open_child(page, mercurial, d.name) == ['login-01', '01', 'login-01']
-    assert page.eval("dialog.querySelector('select').value") == 'folder'
+    assert open_child(page, mercurial, d.name) == ['login-01', '01', 'default']
+    assert page.eval("!dialog.querySelector('select, input[type=checkbox]')")
+    assert page.eval("$('share-branch').readOnly && $('share-bookmark').readOnly")
+    assert page.eval("$('share-branch').value === 'default' && $('share-bookmark').value === '无书签'")
     review_screenshots(page, 'child-hg')
+    click(page, 'dialog [name=with-bookmark]')
+    assert page.eval("$('share-bookmark').value") == 'bookmark/login-01'
+    click(page, 'dialog [name=without-bookmark]')
+    page.eval("$('share-directory').focus()")
     key(page, 'Enter')
     page.wait_for('!dialog.open')
     assert 'default' in page.eval("document.querySelector('.draft-summary').title")

@@ -95,17 +95,30 @@
   }
 
   const cache = new Map();
+  addEventListener("freehand-state", () => {
+    const body = document.querySelector('[data-section="taskPanel"]');
+    if (!body || !view.session || !view.state?.cwd || body.dataset.cwd === view.state.cwd) return;
+    cache.delete(view.session);
+    body.replaceChildren();
+    guard(open)(body, view.session);
+  });
   async function open(body, sid) {
     if (!sid) {
       body.replaceChildren(panelEmpty("folder", tr("Task panel", "任务面板"),
-        tr("Start a conversation to bind a folder.", "先开始一个对话，再绑定任务目录。")));
+        tr("Start a conversation to choose a folder.", "先开始一个对话，再选择任务目录。")));
       return;
     }
-    const live = () => body.isConnected && sid === view.session;
+    const cwd = view.state.cwd;
+    body.dataset.cwd = cwd;
+    const live = () => body.isConnected && sid === view.session && cwd === view.state?.cwd;
     let path = "", data, query = "", filter = "", sort = "priority";
-    const request = (action, extra) => api(`/api/sessions/${sid}/task-panel`, {action, path, ...extra});
-    path = (await request("binding")).path;
-    if (cache.get(sid)?.path === path) data = cache.get(sid).data;
+    const request = (action, extra) => api(`/api/sessions/${sid}/task-panel`, {action, cwd, path, ...extra});
+    const location = await request("binding");
+    if (!live()) return;
+    if (location.cwd !== cwd) throw new Error(tr("Reopen this conversation.", "工作树已变化，请重新打开对话。"));
+    path = location.path;
+    const saved = cache.get(sid);
+    if (saved?.path === path && saved.cwd === cwd) data = saved.data;
     const save = async (action, extra = {}) => {
       if (!live()) return;
       const current = path;
@@ -113,7 +126,7 @@
       if (current !== path || !live()) return;
       next.time = action === "refresh" ? new Date().toLocaleTimeString() : data?.time;
       data = next;
-      cache.set(sid, {path, data});
+      cache.set(sid, {cwd, path, data});
       draw();
     };
     const bind = async directory => {
@@ -147,6 +160,7 @@
     function card(t, versions) {
       const node = el("article", "tp-card");
       node.dataset.status = t.status;
+      node.dataset.task = t.id;
       const more = el("details"), heading = el("summary"), progress = el("progress");
       progress.max = 100;
       progress.value = t.progress ?? 0;
@@ -209,7 +223,8 @@
         rows.sort((a, b) => sort === "value" ? (b.value || 0) - (a.value || 0)
           || (a.difficulty || 6) - (b.difficulty || 6) : sort === "time"
             ? (b.updated_at || "").localeCompare(a.updated_at || "")
-            : (a.priority || "Z").localeCompare(b.priority || "Z"));
+            : (a.priority || "Z").localeCompare(b.priority || "Z")
+              || (a.created_at || "").localeCompare(b.created_at || ""));
         list.replaceChildren(...rows.map(t => card(t)));
         if (!rows.length) list.append(el("p", "tp-hint", tr("No matching tasks", "暂无符合条件的任务")));
         busy();
@@ -221,25 +236,23 @@
     function draw() {
       if (!live()) return;
       const folder = field(tr("Task folder", "任务目录"), path);
-      folder.placeholder = tr("Absolute folder path", "输入任务目录绝对路径");
-      const apply = () => folder.value.trim() && bind(folder.value.trim());
-      const set = button(tr("Bind", "绑定"), apply);
-      set.disabled = true;
-      folder.oninput = () => { set.disabled = !folder.value.trim() || folder.value.trim() === path; };
-      folder.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) set.click(); };
-      const top = row(folder, set);
-      if (desktop?.pickFolder) top.append(button(tr("Choose", "选择"), async () => bind(await desktop.pickFolder())));
-      if (path) {
-        folder.title = path;
-        folder.scrollLeft = folder.scrollWidth;
-        top.append(button(tr("Open", "打开"), () => request("open")), button(tr("Unbind", "解绑"), () => bind("")));
-      }
-      body.replaceChildren(top);
-      if (!path) {
-        body.append(panelEmpty("folder", tr("Bind a task folder", "绑定任务目录"),
-          tr("Choose a folder for this conversation.", "每个对话可绑定一个目录。解绑不会删除文件。")));
-        return;
-      }
+      folder.placeholder = tr("Relative to this checkout", "相对当前工作树的路径");
+      const choose = button(tr("Choose", "选择"), async () => {
+        const typed = folder.value.trim();
+        const picked = desktop?.pickFolder ? await desktop.pickFolder()
+          : typed && typed !== path ? typed
+          : await askText(tr("Choose task folder", "选择任务目录"), folder.placeholder, path, {action: tr("Choose", "选择")});
+        if (picked?.trim() && picked !== path) await bind(picked.trim());
+      });
+      folder.onkeydown = guard(async e => {
+        const value = folder.value.trim();
+        if (e.key === "Enter" && !e.isComposing && value && value !== path) await bind(value);
+      });
+      const top = row(folder, choose, button(tr("Open", "打开"), () => request("open")));
+      folder.title = `${cwd}/${path}`;
+      const checkout = el("p", "tp-hint", `${tr("Checkout", "当前工作树")} · ${baseName(cwd)}`);
+      checkout.title = cwd;
+      body.replaceChildren(top, checkout);
       const toolbar = row(button(tr("Organize with AI", "AI 整理任务"), () => send(null), "tp-send ink"),
         button(tr("Refresh", "刷新列表"), () => save("refresh"), "tp-refresh", "refresh"));
       if (data) {

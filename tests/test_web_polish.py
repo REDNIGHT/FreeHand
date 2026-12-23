@@ -401,13 +401,16 @@ def test_a_projects_buttons_sit_at_the_right_of_its_line_not_beside_its_name(pag
       drawSessions();
       document.querySelector('#project-list .proj-head').focus();   // as a pointer over it does, it shows them
     })()""")
-    head, name, tools = page.eval("""(() => {
+    head, name, tools, plus, more = page.eval("""(() => {
       const h = document.querySelector('#project-list .proj-head');
-      return [h, h.querySelector('.name'), h.querySelector('.tools')].map(n => {
+      const tools = h.querySelector('.tools');
+      return [h, h.querySelector('.name'), tools, tools.querySelector('button:not([data-menu])'),
+              tools.querySelector('button[data-menu]')].map(n => {
         const r = n.getBoundingClientRect(); return [r.left, r.right]; });
     })()""")
     assert tools[0] > name[1] + 40
     assert head[1] - tools[1] < 8
+    assert plus[0] < plus[1] <= more[0] < more[1]
 
 
 def test_a_session_with_a_draft_shows_a_pen_and_comes_first_among_the_ones_without_a_dot(page):

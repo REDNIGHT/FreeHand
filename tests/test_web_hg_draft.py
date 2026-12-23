@@ -316,3 +316,116 @@ def test_draft_reads_and_redraws_are_local(client, repo, chrome_page, model, mon
     click(page, '.draft-targets [title=trunk]')
     assert page.eval("markNode.isConnected && !markNode.innerText.includes('Mainline')")
     assert not model.requests and not page.exceptions
+
+
+def test_share_fields_link_independently_and_create_together(client, repo, chrome_page, model):
+    page = chrome_page
+    hg(repo, 'bookmark', 'feature/login')
+    page.set_viewport(1380, 825)
+    open_new(page, client)
+    page.eval("freehandLanguage('zh')")
+    click(page, '.draft-trees .draft-add')
+    page.wait_for("dialog.open && document.activeElement?.name === 'directory'")
+    assert page.eval("!dialog.querySelector('select, input[type=checkbox]')")
+    assert page.eval("$('share-branch').readOnly && $('share-bookmark').readOnly")
+    assert page.eval("$('share-branch').value === 'default' && $('share-bookmark').value === '无书签'")
+    assert page.eval("[...dialog.querySelectorAll('.ref-modes [aria-pressed=true]')].map(b=>b.innerText)") == [
+        '沿用', '不使用']
+    assert page.eval("[...dialog.querySelectorAll('.checkout-preview bdi')].map(e=>e.innerText)") == [
+        'source-01', 'default', '无书签']
+    review_screenshots(page, 'share-default')
+    page.set_viewport(360, 640)
+    assert page.eval('dialog.scrollWidth <= dialog.clientWidth')
+    click(page, 'dialog [name=with-branch]')
+    click(page, 'dialog [name=with-bookmark]')
+    assert page.eval('dialog.scrollWidth <= dialog.clientWidth')
+    assert page.eval("document.activeElement === $('share-bookmark')")
+    review_screenshots(page, 'share-narrow')
+    click(page, 'dialog .btn:not(.ink)')
+    assert page.eval('freehandNewSession(true)')['worktree']['action'] == 'use'
+    page.set_viewport(1380, 825)
+    click(page, '.draft-trees .draft-add')
+    page.wait_for("dialog.open && document.activeElement?.name === 'directory'")
+    page.call('Input.insertText', {'text': 'ui'})
+    click(page, 'dialog [name=with-branch]')
+    assert page.eval("!$('share-branch').readOnly && $('share-bookmark').readOnly")
+    assert page.eval("$('share-branch').value") == 'source-ui'
+    page.eval("$('share-branch').select()")
+    page.call('Input.insertText', {'text': 'ui-task'})
+    page.eval("$('share-directory').select()")
+    page.call('Input.insertText', {'text': 'source-panel'})
+    assert page.eval("$('share-branch').value") == 'ui-task'
+    click(page, 'dialog [name=with-bookmark]')
+    assert page.eval("$('share-bookmark').value") == 'feature/login-panel'
+    page.eval("$('share-bookmark').select()")
+    page.call('Input.insertText', {'text': 'ui-task'})
+    click(page, 'dialog .ink')
+    assert page.eval("dialog.open && !!dialog.querySelector('[role=alert]').textContent")
+    page.eval("$('share-bookmark').select()")
+    page.call('Input.insertText', {'text': 'review/ui'})
+    page.eval("$('share-directory').select()")
+    page.call('Input.insertText', {'text': 'panel'})
+    assert page.eval("$('share-bookmark').value") == 'review/ui'
+    click(page, 'dialog [name=without-branch]')
+    assert page.eval("$('share-branch').readOnly && !$('share-bookmark').readOnly")
+    assert page.eval("$('share-branch').value") == 'default'
+    click(page, 'dialog [name=with-branch]')
+    assert page.eval("!$('share-branch').readOnly && $('share-branch').value === 'ui-task'")
+    click(page, 'dialog [name=without-bookmark]')
+    assert page.eval("$('share-bookmark').readOnly && !$('share-branch').readOnly")
+    click(page, 'dialog [name=with-bookmark]')
+    assert page.eval("!$('share-bookmark').readOnly && $('share-bookmark').value === 'review/ui'")
+    assert page.eval("[...dialog.querySelectorAll('.checkout-preview bdi')].map(e=>e.innerText)") == [
+        'panel', 'ui-task', 'review/ui']
+    review_screenshots(page, 'share-both')
+    click(page, 'dialog .ink')
+    assert not hgshares.registry(repo).exists() and not model.requests
+    child = send(page, client)
+    here = hgflow.current(child.cwd)
+    assert child.cwd.name == 'panel' and here['branch'] == 'ui-task' and here['bookmark'] == 'review/ui'
+    assert hgflow.current(repo)['bookmark'] == 'feature/login'
+
+
+
+def test_share_inherits_committed_branch_not_pending_name(client, repo, chrome_page, model):
+    page = chrome_page
+    hg(repo, 'branch', 'pending')
+    open_new(page, client)
+    click(page, '.draft-trees .draft-add')
+    assert page.eval("$('share-branch').value") == 'default'
+    click(page, 'dialog [name=with-branch]')
+    page.call('Input.insertText', {'text': 'discarded'})
+    click(page, 'dialog [name=without-branch]')
+    click(page, 'dialog .ink')
+    options = page.eval('freehandNewSession(true)')['worktree']
+    assert options['mode'] == 'folder' and options['workingBranch'] == 'default' and not options['branch']
+    child = send(page, client)
+    assert hgflow.current(child.cwd)['branch'] == 'default'
+    assert hgflow.current(repo)['branch'] == 'pending' and len(model.requests) == 1
+
+
+def test_first_send_follows_current_share_and_bookmark(client, repo, chrome_page, model):
+    from pathlib import Path
+    from freehand import conversation_branch
+    page = chrome_page
+    hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': 'original'}, prefer_name=True)
+    save_worktrees(client)
+    open_new(page, client)
+    click(page, '.draft-trees [title$="/original"]')
+    page.wait_for("!!document.querySelector('.draft-branches [title=original]')", timeout=30)
+    before = page.eval('freehandNewSession(true)')['worktree']
+    assert before['action'] == 'use' and before['bookmark'] == 'original'
+    share = Path(before['path'])
+    hg(share, 'bookmark', 'active-now')
+    hg(share, 'branch', 'release')
+    (share / 'code').write_text('another conversation changed this')
+    hg(share, 'commit', '-m', 'advance')
+    live = hgflow.current(share)
+    page.eval("freehandLanguage('zh'); performance.clearResourceTimings()")
+    c = send(page, client)
+    page.wait_for("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'active-now'", timeout=30)
+    assert c.cwd == share and conversation_branch.assigned(c.dir, share) == 'release'
+    assert hgflow.current(share) == live and session.info(c.dir)['worktree']['base'] == live['node']
+    assert not page.eval("performance.getEntriesByType('resource').some(e=>e.name.includes('worktree-snapshot'))")
+    assert len(model.requests) == 1 and not page.exceptions
+    review_screenshots(page, 'hg-live-first-send')

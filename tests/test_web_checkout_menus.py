@@ -101,6 +101,9 @@ def test_worktree_conversation_tags_wrap_and_open(request, chrome_page, vcs):
     ids = [create(server) for _ in range(3)]
     for sid, title in zip(ids, ['Review', 'Login', 'Long title ' * 4]):
         session.set_title(server.hub.controller(sid).dir, title)
+    archived = session.create(server.hub.cwd, interactive=True)
+    session.set_title(archived, 'Archived review')
+    session.set_flag(archived, 'archived', True)
     page.set_viewport(1440, 840)
     save_worktrees(server)
     start(page, server, ids[0])
@@ -108,7 +111,10 @@ def test_worktree_conversation_tags_wrap_and_open(request, chrome_page, vcs):
     page.eval("freehandLanguage('zh')")
     page.eval("freehandPanels.openPanel('git', {worktrees:true})")
     selector = f'.{vcs}-worktree .checkout-users'
-    page.wait_for(f"document.querySelectorAll('{selector} a').length === 3", timeout=30)
+    page.wait_for(f"!!document.querySelector('{selector} a')", timeout=30)
+    assert page.eval(f"document.querySelectorAll('{selector} a').length") == 3
+    assert 'Archived review' not in page.eval(f"document.querySelector('{selector}').textContent")
+    review_screenshots(page, f'active-conversations-{vcs}')
     assert page.eval(f"""(() => {{
         const tags = [...document.querySelectorAll('{selector} a')];
         const labels = document.querySelectorAll('{selector} .checkout-label');

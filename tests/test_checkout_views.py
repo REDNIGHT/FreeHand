@@ -150,18 +150,23 @@ def test_git_worktree_unborn_and_unique_detached_head(client, tmp_path, monkeypa
     assert main['committed'] != side['committed'] == 1700000000
 
 
-def test_worktree_users_include_enclosing_directories_and_archived_aliases(tmp_path):
+def test_worktree_users_include_enclosing_directories_but_skip_archived_aliases(tmp_path):
     root, nested, other = tmp_path / 'project', tmp_path / 'project' / 'nested', tmp_path / 'project-copy'
     sub = nested / 'src'
     sub.mkdir(parents=True)
     alias = tmp_path / 'alias'
     alias.symlink_to(sub, target_is_directory=True)
     d = session.create(alias, interactive=True)
+    paths = [str(root), str(nested), str(other)]
     session.set_flag(d, 'archived', True)
-    rows = checkout_activity.occupancy([str(root), str(nested), str(other)])
+    empty = {path: {'users': []} for path in paths}
+    assert checkout_activity.occupancy(paths) == empty
+    assert checkout_activity.occupancy(paths, ids_only=True) == empty
+    session.set_flag(d, 'archived', False)
+    rows = checkout_activity.occupancy(paths)
     for path in (root, nested):
         user, = rows[str(path)]['users']
-        assert user['id'] == d.name and user['archived']
+        assert user['id'] == d.name and not user['archived']
     assert rows[str(other)]['users'] == []
 
 

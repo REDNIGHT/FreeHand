@@ -20,11 +20,17 @@ def test_tree_underlines(page, tmp_path):
     second = f'.tree-row[data-sid="{child.name}"]'
 
     def lines(selector):
-        return page.eval(f'''(() => {{
+        start, blue, green, width, time_line, click_line = page.eval(f'''(() => {{
           const row = document.querySelector('{selector}');
-          return ['::before', '::after'].map(pseudo =>
-            parseFloat(getComputedStyle(row, pseudo).width) / (row.clientWidth / 2 - 1));
+          const start = row.querySelector('.name').getBoundingClientRect().left - row.getBoundingClientRect().left;
+          const green = getComputedStyle(row, '::before'), blue = getComputedStyle(row, '::after');
+          return [start, parseFloat(blue.left), parseFloat(green.left), row.clientWidth,
+                  parseFloat(green.width), parseFloat(blue.width)];
         }})()''')
+        assert blue == pytest.approx(start, abs=.05)
+        assert green == pytest.approx(start + click_line + (2 if click_line else 0), abs=.05)
+        half = (width - start - 2) / 2
+        return [time_line / half, click_line / half]
 
     page.eval("$('tree-view').click()")
     page.wait_for(f"!!document.querySelector('{second}')")
@@ -38,11 +44,6 @@ def test_tree_underlines(page, tmp_path):
     page.eval(f"for (let i = 0; i < 7; i++) document.querySelector('{second}').click()")
     page.wait_for(f"view.session === '{child.name}' && !pendingSession")
     assert lines(first) == pytest.approx([.5, .125], abs=.01)
-    assert page.eval(f"""(() => {{
-        const row = document.querySelector('{first}'), mid = row.clientWidth / 2;
-        const green = getComputedStyle(row, '::before'), blue = getComputedStyle(row, '::after');
-        return [parseFloat(green.left) + parseFloat(green.width) - mid, parseFloat(blue.left) - mid];
-    }})()""") == pytest.approx([-1, 1], abs=.05)
     page.eval(f"document.querySelector('{second}').click()")
     page.wait_for('!pendingSession')
     assert lines(first)[1] == 0

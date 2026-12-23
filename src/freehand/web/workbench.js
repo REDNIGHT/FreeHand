@@ -519,9 +519,47 @@
     patch.scrollTop = scrollTop; patch.scrollLeft = scrollLeft;
   }
 
+  function worktreeToolbar(content, panel, refresh) {
+    const hg = panel.saved.vcs === "hg";
+    const bar = el("div", "worktree-tools");
+    const search = textBox("", "search", tr("Search worktrees", "搜索工作树"));
+    search.className = "wb-filter";
+    search.setAttribute("aria-label", search.placeholder);
+    const field = el("label");
+    field.append(icon("search"), search);
+    bar.append(field);
+    if (hg) {
+      const find = iconButton("inbox", tr("Collect worktrees", "自动收集工作树"),
+        () => window.freehandWorktrees.refresh(panel.saved, true), "hg-discover");
+      find.append(el("span", "", tr("Collect", "收集")));
+      bar.append(find);
+    }
+    const add = iconButton("plus", hg ? tr("New Hg Share…", "新建 Hg Share…") : tr("New worktree", "新建工作树"),
+      panel.createWorktree, "worktree-new");
+    add.append(el("span", "", tr("New", "新建")));
+    bar.append(add, refresh);
+    content.before(bar);
+    const empty = text(tr("No worktrees match", "没有匹配的工作树"), "worktree-no-match");
+    function filter() {
+      const q = search.value.trim().toLowerCase();
+      const rows = content.querySelectorAll(".git-worktree, .hg-worktree");
+      let matches = 0;
+      for (const card of rows) {
+        card.hidden = !!q && ![...card.querySelectorAll(".what b, .what > span, .checkout-users a")]
+          .some(node => node.textContent.toLowerCase().includes(q));
+        if (!card.hidden) matches++;
+      }
+      if (q && rows.length && !matches) content.append(empty); else empty.remove();
+    }
+    search.oninput = filter;
+    return { bar, filter, add };
+  }
+
   // The drawer owns the selected tab. A read updates this instance, never opens another drawer.
   function checkoutPanel(body, sid, tab) {
-    let draw, previous, signature, root, pressed, deferred;
+    let draw, previous, signature, root, pressed, deferred, tools;
+    const removed = [];
+    const refresh = $("drawer-tools").querySelector(".refresh");
     // A refresh between pointerdown and click would replace the next row and swallow the click.
     body.addEventListener("pointerdown", event => {
       if (!event.isPrimary || event.button || !event.target.closest(".git-worktree, .hg-worktree")) return;
@@ -535,6 +573,7 @@
           pressed = null;
           if (deferred && panel.tab === "Worktrees") panel.update(deferred);
           deferred = null;
+          for (const tree of removed.splice(0)) panel.removeRow(tree);
         });
       };
       for (const type of ["pointerup", "pointercancel"]) {
@@ -546,17 +585,22 @@
       tab,
       select(name) {
         panel.tab = name;
-        if (name !== "Worktrees") {
-          delete body.dataset.treeProject;
-          body.onSnapshot = panel.saved = null;
-          const refresh = $("drawer").querySelector(".refresh");
-          if (refresh) refresh.title = tr("Refresh", "刷新");
-        }
         return freehandPanels.refresh();
       },
       failed(message) {
         if (!draw) body.replaceChildren(text(message, "wb-error"));
         else { panel.tab = previous; toast(message); }
+      },
+      removeRow(tree) {
+        // Don't move the next row under a pressed pointer. A manual refresh may have replaced its DOM node.
+        if (pressed) { removed.push(tree); return; }
+        for (const row of body.querySelectorAll(".git-worktree, .hg-worktree")) {
+          if (row.tree.path === tree.path && row.tree.identity === tree.identity) {
+            row.remove();
+            tools?.filter();
+            break;
+          }
+        }
       },
       snapshot(data) {
         if (!active(body) || view.session !== sid || view.state?.cwd !== data.cwd || panel.tab !== "Worktrees") return;
@@ -564,8 +608,7 @@
         panel.saved = data;
         body.dataset.snapshotStage = data.stage || "saved";
         snapshots.watch(body, data, next => panel.snapshot(next));
-        const refresh = $("drawer").querySelector(".refresh");
-        if (refresh) refresh.title = snapshots.title(data);
+        refresh.title = snapshots.title(data);
         const here = data.worktrees.find(w => w.path === data.root);
         const page = { ...data, branch: here?.branch, bookmark: here?.bookmark, node: here?.node,
           rev: here?.rev, merging: here?.merging, new_branch: here?.new_branch };
@@ -590,10 +633,25 @@
           Worktrees: [data.trees || data.worktrees, data.occupancy, data.can_create, data.scan, data.hidden],
         };
         const next = JSON.stringify(fields[tab]);
-        const scroll = $("drawer-body").scrollTop;
+        const content = body.querySelector(".git-content");
+        const scroller = tab === "Worktrees" ? content : $("drawer-body");
+        const scroll = scroller.scrollTop;
         draw(data, tab, same, !same || next !== signature);
+        if (tab === "Worktrees") {
+          // Keep the search field outside the rows replaced by each stage of a manual refresh.
+          if (!same) tools = worktreeToolbar(content, panel, refresh);
+          tools.add.disabled = data.vcs === "hg" && !(data.can_create && data.node);
+          tools.filter();
+        } else if (tools) {
+          delete body.dataset.treeProject;
+          body.onSnapshot = panel.saved = null;
+          tools.bar.remove();
+          tools = null;
+          refresh.title = tr("Refresh", "刷新");
+          $("drawer-tools").append(refresh);
+        }
         if (same && next === signature) activity.refresh(body);
-        if (same) $("drawer-body").scrollTop = scroll;
+        if (same) scroller.scrollTop = scroll;
         previous = tab; signature = next;
       },
     };
@@ -830,18 +888,9 @@
         }
       }));
     });
+    panel.createWorktree = () => window.freehandPanels.shareOptions(data, options => op("worktree-add", options));
     tab("Worktrees", tr("Worktrees", "工作树"), () => {
-      const find = button(tr("Collect worktrees", "自动收集工作树"), async () => {
-        const label = find.textContent;
-        find.textContent = tr("Collecting…", "收集中…");
-        try {
-          await window.freehandWorktrees.refresh(panel.saved, true);
-        } finally { find.textContent = label; }
-      }, "hg-discover");
-      const actions = row(find);
       if (!data.worktrees.length) content.append(text(window.freehandWorktrees.empty(), "snapshot-empty"));
-      if (data.can_create && data.node) actions.append(button(tr("New Hg Share…", "新建 Hg Share…"),
-        () => window.freehandPanels.shareOptions(data, (options) => op("worktree-add", options))));
       if (data.scan) {
         const { parents, other, skipped, limited } = data.scan;
         const count = data.worktrees.filter(w => !w.error && w.path !== data.root).length;
@@ -908,6 +957,7 @@
             const operation = w.managed ? (check.checked && !check.disabled ? "worktree-remove" : "worktree-hide")
               : w.unregistered ? "worktree-dismiss" : "worktree-forget";
             await op(operation, { path, confirm: true, snapshot_identity: w.identity });
+            panel.removeRow(w);
           }, "hg-remove danger");
           remove.title = action;
           controls.push(remove);
@@ -915,6 +965,7 @@
         const title = state || tr("Branch unavailable", "分支不可用");
         const item = card(title, path, ...controls, ...shortcuts);
         item.classList.add("hg-worktree");
+        item.tree = w;
         activity.treeTime(item, date);
         activity.conversations(item, path, data.occupancy);
         item.querySelector(".what").title = `${kind} · ${title}\n${path}`;
@@ -924,7 +975,6 @@
         content.append(text(tr("Switch directly without registering. Confirm trust on first use.",
           "无需登记，直接切换即可。首次使用时需确认信任。")));
       }
-      content.append(actions);
     });
     return (next, name, same, changed) => {
       data = next;
@@ -1123,6 +1173,7 @@
       const heading = row(summary, more);
       heading.classList.add("git-heading");
       body.replaceChildren(heading, tabs, content);
+      panel.createWorktree = () => window.freehandPanels.gitOptions(data, options => op("worktree-add", options));
       let updateFiles;
       const views = {
         Changes() {
@@ -1261,8 +1312,7 @@
           }));
         },
         Worktrees() {
-          content.replaceChildren(text("Parallel conversations sharing a folder can overlap. A worktree isolates "
-            + "files and the Git index while sharing repository history."));
+          content.replaceChildren();
           // The primary checkout comes first even when this conversation is in a linked worktree.
           const main = data.main;
           if (!data.trees.length) content.append(text(window.freehandWorktrees.empty(), "snapshot-empty"));
@@ -1296,29 +1346,28 @@
                 const saved = recall(key, {});
                 saved[main] = [...new Set([...(saved[main] || []), path])];
                 keep(key, saved);
-                toast(tr("Refresh to update the list", "请刷新工作树列表"));
+                restore.hidden = false;
               }
+              panel.removeRow(w);
             }, "danger");
             remove.disabled = current;
             const entry = card(branch || tr("Detached HEAD", "游离 HEAD"), path, change,
               button("Open project", () => addProject(path)), remove);
             entry.classList.add("git-worktree");
+            entry.tree = w;
             activity.treeTime(entry, date);
             activity.conversations(entry, path, data.occupancy);
             entry.querySelector(".what").title = [branch, w.node, path].filter(Boolean).join("\n");
             content.append(entry);
           }
-          if (skipped) content.append(button(tr("Show hidden worktrees", "恢复显示隐藏的工作树"), () => {
+          const restore = button(tr("Show hidden worktrees", "恢复显示隐藏的工作树"), () => {
             const saved = recall(key, {});
             delete saved[main];
             keep(key, saved);
             toast(tr("Refresh to update the list", "请刷新工作树列表"));
-          }, "git-show-hidden"));
-          content.append(button("New isolated worktree…", async () => {
-            const branch = await askText("New worktree",
-              "New branch name. The folder is managed under Freehand/worktrees.");
-            if (branch) await op("worktree-add", { branch });
-          }));
+          }, "git-show-hidden");
+          restore.hidden = !skipped;
+          content.append(restore);
         },
       };
       for (const name of Object.keys(views)) {
@@ -3133,9 +3182,9 @@
         ...widthControls(change),
         el("h3", "", tr("Conversation tree underlines", "对话树下划线")),
         decay("treeMinutes", tr("Time decay", "时间衰减周期"),
-          tr("Left line: time since the last reply ended", "左线：上次对话结束后多久消失"), tr("min", "分钟")),
+          tr("Right line: time since the last reply ended", "右线：上次对话结束后多久消失"), tr("min", "分钟")),
         decay("treeClicks", tr("Click decay", "点击衰减次数"),
-          tr("Right line: clicks on other conversations", "右线：点击其他对话多少次后消失"), tr("clicks", "次")),
+          tr("Left line: clicks on other conversations", "左线：点击其他对话多少次后消失"), tr("clicks", "次")),
         el("h3", "", tr("Text", "文字")),
         card(tr("Font", "字体"), tr("Of conversations and the message box", "用于对话与输入框"), font),
         card(tr("Font size", "字号"), "", fontSize),

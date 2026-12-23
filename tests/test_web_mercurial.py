@@ -77,8 +77,13 @@ def test_share_menu_binds_isolated_conversation(client, repo, chrome_page):
     page.eval("document.querySelector('.draft-trees .draft-add').click()")
     page.wait_for("!!document.querySelector('dialog[open] .hg-share-form')")
     assert 'Created when the conversation starts' in page.eval('dialog.innerText')
-    assert page.eval("dialog.querySelector('select').value") == 'folder'
-    assert page.eval("dialog.querySelector('[name=name]').disabled")
+    assert page.eval("!dialog.querySelector('select') && !dialog.querySelector(':checked')")
+    assert page.eval("dialog.querySelectorAll('input[type=text][readonly]').length") == 2
+    assert page.eval("$('share-branch').value") == 'default'
+    page.eval("$('share-base').value='0'; $('share-base').dispatchEvent(new Event('input'))")
+    assert page.eval("$('share-branch').value") == 'Inherit from starting revision'
+    page.eval("dialog.querySelector('[name=with-branch]').click(); $('share-branch').value='unused'; "
+              "dialog.querySelector('[name=without-branch]').click()")
     page.eval("dialog.querySelector('.ink').click()")
     assert page.eval('freehandNewSession(true)')['worktree']['mode'] == 'folder'
     assert page.eval('ensureSession(true)')
@@ -89,7 +94,10 @@ def test_share_menu_binds_isolated_conversation(client, repo, chrome_page):
     page.eval("document.querySelector('[data-name=Worktrees]').click()")
     page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)
     refresh_worktrees(page)
-    page.wait_for("document.querySelector('.git-content').textContent.includes('Hg Share')")
+    page.wait_for("!!document.querySelector('.hg-worktree .what[title^=\"Hg Share\"]')")
+    selected = "document.querySelector('.hg-worktree .what[title^=\"Hg Share\"]')"
+    assert page.eval(selected + '.title').endswith('\n' + str(folder))
+    assert page.eval(selected + ".closest('.hg-worktree').querySelector('button:disabled').textContent") == 'Current'
     assert str(repo) in page.eval("document.querySelector('.git-content').textContent")
 
 
@@ -203,8 +211,19 @@ def test_manage_and_switch_share(client, repo, chrome_page):
     assert page.eval("document.querySelector('.hg-worktree + .hg-worktree .what span').innerText") == str(folder)
     title = page.eval("document.querySelector('.hg-worktree + .hg-worktree .what b').innerText")
     assert title == f'default · {bookmark}'
+    page.eval("document.querySelector('.worktree-tools input').focus()")
+    page.call('Input.insertText', {'text': 'REVIEW-'})
+    assert page.eval("document.querySelectorAll('.hg-worktree:not([hidden])').length") == 1
+    assert page.eval("document.querySelector('.hg-worktree:not([hidden]) .what span').textContent") == str(folder)
+    page.eval("document.activeElement.value = ''; document.activeElement.dispatchEvent(new Event('input'))")
     for width in (300, 420, 520):
         page.eval(f"document.querySelector('.workbench').style.width = '{width}px'")
+        assert page.eval("document.querySelector('.hg-discover span').checkVisibility()") == (width > 300)
+        assert page.eval("""(() => {
+            const bar = document.querySelector('.worktree-tools');
+            return bar.scrollWidth <= bar.clientWidth && [...bar.querySelectorAll('button')].every(b =>
+                b.checkVisibility() && b.title && b.offsetTop === bar.querySelector('.refresh').offsetTop);
+        })()""")
         assert page.eval("document.querySelector('.hg-open .i').getBoundingClientRect().width > 0") == (width == 300)
         assert page.eval("document.querySelector('.hg-open span').offsetWidth > 0") == (width > 300)
         assert page.eval("""[...document.querySelectorAll('.hg-worktree .what > *')].every(e =>
@@ -343,8 +362,8 @@ def test_find_shares_refreshes_open_panel_without_registration(client, repo, tmp
     refresh_worktrees(page)
     rows = "[...document.querySelectorAll('.hg-worktree')]"
     assert page.eval(rows + '.length') == 1
-    buttons = "[...document.querySelectorAll('.git-content > :last-child > button')].map(b => b.textContent)"
-    assert page.eval(buttons) == ['Collect worktrees', 'New Hg Share…']
+    buttons = "[...document.querySelectorAll('.worktree-tools button')].map(b => b.getAttribute('aria-label'))"
+    assert page.eval(buttons) == ['Collect worktrees', 'New Hg Share…', 'Refresh']
     refresh_worktrees(page, '.hg-discover')
     page.wait_for("document.querySelector('.hg-scan-result')?.textContent.includes('No other Hg Shares')", timeout=30)
     assert str(tmp_path) in page.eval("document.querySelector('.hg-scan-result').textContent")
@@ -363,7 +382,7 @@ def test_find_shares_refreshes_open_panel_without_registration(client, repo, tmp
     assert page.eval(f'{user}?.textContent') == 'Share conversation'
     assert page.eval(f'{user}.closest(".hg-worktree").querySelector(".what span").textContent') == str(a)
     assert '2' in page.eval("document.querySelector('.hg-scan-result').textContent")
-    assert page.eval(buttons) == ['Collect worktrees', 'New Hg Share…']
+    assert page.eval(buttons) == ['Collect worktrees', 'New Hg Share…', 'Refresh']
     assert not hgshares.registry(repo).exists() and session.trust(b) is None
     hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(tmp_path / 'later'))
     page.eval("freehandWorkbench.open('git')")
@@ -395,8 +414,6 @@ def test_remove_discovered_share_from_list(client, repo, tmp_path, chrome_page):
     assert str(target) in page.eval('dialog.textContent') and 'Keep all files' in page.eval('dialog.textContent')
     assert page.eval("dialog.querySelector('input[type=checkbox]').disabled")
     page.eval("dialog.querySelector('.ink').click()")
-    page.wait_for("!document.querySelector('.hg-remove').disabled", timeout=30)
-    refresh_worktrees(page)
     page.wait_for(count + ' === 1', timeout=30)
     assert session.trust(target) is None and (target / 'code').is_file()
     refresh_worktrees(page, '.hg-discover')
@@ -428,8 +445,6 @@ def test_remove_managed_worktree_requires_explicit_delete(client, repo, chrome_p
         if delete:
             page.eval(checkbox + '.click()')
         page.eval("dialog.querySelector('.danger').click()")
-        page.wait_for("!document.querySelector('.hg-remove').disabled", timeout=30)
-        refresh_worktrees(page)
         page.wait_for(count + ' === 1', timeout=30)
         if not delete:
             assert (folder / 'code').is_file()
@@ -478,12 +493,13 @@ def test_create_hg_share_in_panel_and_retry_name(client, repo, chrome_page):
     page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)
     refresh_worktrees(page)
     page.eval("document.querySelector('.hg-discover + button').click()")
-    assert page.eval("dialog.querySelector('select').value") == 'bookmark'
+    assert page.eval("!dialog.querySelector('select') && !dialog.querySelector(':checked')")
+    page.eval("dialog.querySelector('[name=with-bookmark]').click()")
     assert page.eval("dialog.querySelector('[name=base]').placeholder").startswith('default · 0:')
-    page.eval("dialog.querySelector('[name=name]').value = 'default'; dialog.querySelector('.ink').click()")
+    page.eval("dialog.querySelector('[name=bookmark]').value = 'default'; dialog.querySelector('.ink').click()")
     page.wait_for("dialog.open && dialog.querySelector('[role=alert]')?.innerText.includes('already exists')")
     assert page.eval("document.querySelectorAll('.hg-worktree').length") == 1
-    page.eval("dialog.querySelector('[name=name]').value = 'feature/login'; dialog.querySelector('.ink').click()")
+    page.eval("dialog.querySelector('[name=bookmark]').value = 'feature/login'; dialog.querySelector('.ink').click()")
     page.wait_for('!dialog.open', timeout=30)
     refresh_worktrees(page)
     page.wait_for("document.querySelectorAll('.hg-worktree').length === 2", timeout=30)
@@ -548,9 +564,9 @@ def test_create_named_worktree_from_external_share(client, repo, tmp_path, chrom
     page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)
     refresh_worktrees(page)
     page.eval("document.querySelector('.hg-discover + button').click()")
-    page.eval("dialog.querySelector('select').value='branch';dialog.querySelector('select').onchange()")
+    page.eval("dialog.querySelector('[name=with-branch]').click()")
     page.eval("dialog.querySelector('[name=base]').value='default'")
-    page.eval("dialog.querySelector('[name=name]').value='feature/ui';dialog.querySelector('.ink').click()")
+    page.eval("dialog.querySelector('[name=branch]').value='feature/ui';dialog.querySelector('.ink').click()")
     page.wait_for('!dialog.open', timeout=30)
     refresh_worktrees(page)
     page.wait_for("document.querySelectorAll('.hg-worktree').length === 3", timeout=30)

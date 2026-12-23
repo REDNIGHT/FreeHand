@@ -109,6 +109,10 @@ def _points_to(target: Path, main: Path) -> bool:
     return _same_metadata(Path(os.path.normpath(path)), main / '.hg')
 
 
+def trusted_native(main: Path, target: Path) -> bool:
+    return session.trust(main) is True and session.trust(target) is True and _points_to(target, main)
+
+
 def _external_shares(root: Path, main: Path, listed: set[Path], scan: dict | None) -> list[dict]:
     settings = session.load_settings()
     projects = settings.get('projects')
@@ -231,8 +235,7 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
     registered = root == main or str(root) in records
     if root != main and registered:
         verified(main, root, records)
-    trusted_external = (not registered and session.trust(root) is True and session.trust(main) is True
-                        and _points_to(root, main))
+    trusted_external = not registered and trusted_native(main, root)
     result = {'worktree': root != main, 'worktrees': [], 'can_create': registered or trusted_external}
     rows = result['worktrees']
     if registered:
@@ -293,6 +296,8 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
 
 def create(root: Path, main: Path, records: dict, data: dict, *, prefer_name: bool = False,
            directory: str | None = None) -> Path:
+    if directory is not None:
+        require(checkout_guard.valid_directory(directory), 'Choose a single directory name. 请输入单层目录名。')
     if root != main:
         _selectable(main, root, records)
     mode = data.get('mode', 'bookmark')
@@ -342,8 +347,8 @@ def _selectable(main: Path, target: Path, records: dict) -> dict:
     # Never fall back to discovery for a replaced, previously registered working directory.
     if str(target) in records:
         return verified(main, target, records)
-    require(target.is_absolute() and target.resolve() == target and session.trust(main) is True
-            and session.trust(target) is True and _points_to(target, main) and main_root(target) == main,
+    require(target.is_absolute() and target.resolve() == target and trusted_native(main, target)
+            and main_root(target) == main,
             'Choose a trusted Share of this repository.', 409)
     return {'managed': False}
 
@@ -484,7 +489,7 @@ def operate(bench: Workbench, root: Path, data: dict) -> dict:
     action = data.get('action')
     with writing(root) as (main, records):
         if action == 'worktree-add':
-            return {'share': str(create(root, main, records, data))}
+            return {'share': str(create(root, main, records, data, directory=data.get('directory')))}
         if action in ('worktree-register', 'worktree-remove', 'worktree-forget', 'worktree-dismiss',
                       'worktree-hide', 'merge-back'):
             require(root == main, 'Manage Shares from the main working folder.')

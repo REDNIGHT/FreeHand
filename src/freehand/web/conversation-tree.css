@@ -4,11 +4,18 @@
 #conversation-tree .side-head { bottom: auto; }
 #tree-groups .proj-head[draggable=true] { cursor: grab; }
 #tree-groups .proj-head[draggable=true]:active { cursor: grabbing; }
+/* Alternate projects get a slightly lighter band so long trees scan by project. */
+#tree-groups > .proj:nth-child(even) { background: light-dark(#ffffff, #1e1e24); }
 /* Leave room for the count, status icons and both actions even at the deepest indentation. */
 #conversation-tree .tree-children { border-left: 1px solid var(--hair); padding-left: 2px;
   margin-left: clamp(0px, 100% - 185px, 12px); }
 #conversation-tree .tree-children.deep { margin-left: 0; padding-left: 0; border: 0; }
-#sessions #conversation-tree .tree-row { align-items: center; padding: 3px 5px 3px 22px; min-height: 30px; gap: 3px; }
+#sessions #conversation-tree .tree-row {
+  --title-start: 22px;
+  --line-half: calc((100% - var(--title-start) - 2px) / 2);
+  --click-width: calc(var(--line-half) * var(--tree-click, 0));
+  align-items: center; padding: 3px 5px 3px var(--title-start); min-height: 30px; gap: 3px;
+}
 /* A folded branch may show four descendant states alongside its own merge badge. */
 #sessions #conversation-tree .tree-row:has(.mergePending):has(.tree-status+.tree-status+.tree-status+.tree-status) {
   gap: 1px;
@@ -18,8 +25,11 @@
 }
 .tree-row::before, .tree-row::after { content: ""; position: absolute; bottom: 1px; height: 2px;
   pointer-events: none; border-radius: 1px; opacity: .5; }
-.tree-row::before { right: calc(50% + 1px); width: calc((50% - 1px) * var(--tree-time, 0)); background: var(--ok); }
-.tree-row::after { left: calc(50% + 1px); width: calc((50% - 1px) * var(--tree-click, 0)); background: var(--accent); }
+.tree-row::after { left: var(--title-start); width: var(--click-width); background: var(--accent); }
+.tree-row::before {
+  left: calc(var(--title-start) + var(--click-width) + 2px * sign(var(--tree-click, 0)));
+  width: calc(var(--line-half) * var(--tree-time, 0)); background: var(--ok);
+}
 .tree-row .tree-fold { position: absolute; left: 0; width: 22px; height: 24px; }
 .tree-fold .i { width: 15px; height: 15px; }
 .tree-fold[aria-expanded=true] .i { transform: rotate(90deg); }
@@ -27,7 +37,9 @@
 #sessions #conversation-tree .tree-row .meta:empty { display: none; }
 #sessions #conversation-tree .tree-row .x { position: static; }
 .tree-row .tree-new { width: 24px; height: 24px; display: none; }
-.tree-row:is(:hover, :focus-within) .tree-new { display: inline-flex; }
+.tree-row:hover .tree-new, .tree-row:not(.current):focus-within .tree-new { display: inline-flex; }
+/* Right-click still anchors the menu to this button, but it must not take up title space. */
+#sessions #conversation-tree .tree-row.current:not(:hover) .x { position: absolute; visibility: hidden; }
 .tree-status { display: inline-flex; flex: none; align-items: center; color: var(--muted); }
 .tree-status .i { width: 14px; height: 14px; }
 .tree-status.checkCircle { color: var(--ok); }
