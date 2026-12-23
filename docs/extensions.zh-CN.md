@@ -153,14 +153,15 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 ## F037 对话 Bot 模式
 
 - `bot_panel.py` 按会话目录保存 `bot.json`（仅 `enabled`、`duty`、`memory`、`skills`），缺省即关闭；文件缺失或损坏时
-  视为普通对话。`server.py` 的 `/api/sessions/<id>/bot` 只调用该模块，读写均在会话控制器锁内原子替换，
+  视为普通对话。`server.py` 的 `/api/sessions/<id>/bot` 只调用该模块，配置在会话控制器锁内读取和原子写入，
   不发送消息、不调用模型、不改模型上下文、系统提示词或工具，也不修改定时任务数据。
 - `duty`、`memory` 分别保存原始多行文本。缺少字段时显示空文本。
 - 技能列表复用 `usercommands.available` 的 `skill` 项（同一套发现与项目信任规则），只保存技能名；技能被删除或
   项目不再受信任时保留旧记录但不显示，重新可用后恢复。
-- 例行任务摘要通过 `hub.scheduler.store.get` 只读读取本对话计划，界面只显示状态与到期时间；跳转复用
-  `freehandPanels.openPanel("scheduler")`，不调用调度器的写操作。升级时复核计划字段（`state`、`due`、`trigger`、
-  `runs`）和工作树/信任校验是否变化。
+- Bot 关闭时不扫描技能或查询计划。开启时在会话锁外调用 `Store.summary`，用 SQLite `mode=ro` 单次查询
+  `state`、`due`、`trigger` 和未结束的执行状态 `active`，依赖每个会话至多一条未结束记录的约束。
+  不走写事务、初始化或迁移流程。数据库不可读时仅例行任务显示「暂不可用」，不影响开关和字段保存。
+  `web/scheduler.js` 的 `planStatus` 统一两处状态文案，点击仍通过 `freehandPanels.openPanel("scheduler")` 跳转。
 - `web/bot-panel.js` 经 `workbench.js` 的 `bot` 分页注册，`panels.js` 仅在分页列表和 `shows` 中加入 `bot`。
   职责、记忆、技能分字段自动保存，按会话绑定，失焦时立即保存；写入不重绘编辑框。
   保存失败时在当前页面保留输入并提示，用户再次编辑后才重试，避免重开面板时覆盖其他窗口的修改。

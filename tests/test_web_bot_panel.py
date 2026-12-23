@@ -1,5 +1,6 @@
 """The Bot tab in a real browser: a mode of the open conversation, its four modules and the jump to Scheduled tasks."""
 import json
+import sqlite3
 
 from freehand import bot_panel, server, session
 from repl_driver import wait_until
@@ -286,6 +287,32 @@ def test_bot_routine_task_shows_real_state_jumps_and_reflects_changes(client, ch
     p.eval(f"{SWITCH}.click()")
     p.wait_for(f"{SWITCH}.getAttribute('aria-checked') === 'true'")
     p.wait_for(f"{PANEL}.querySelector('.bot-schedule .bot-module-meta')?.textContent === '等待唤醒'")
+    assert not p.exceptions
+
+
+def test_bot_schedule_unavailable_is_local_and_queue_is_not_running(client, chrome_page, monkeypatch):
+    p = chrome_page
+    sid = web.create(client)
+    web.start(p, client, sid)
+    p.eval("window.freehandLanguage('zh')")
+    bot_tab(p)
+    store = client.hub.scheduler.store
+    label = f"{PANEL}.querySelector('.bot-schedule .bot-module-meta')?.textContent"
+
+    def unavailable(sid):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(store, "summary", unavailable)
+    p.eval(f"{SWITCH}.click()")
+    p.wait_for(f"{label} === '暂不可用'")
+    assert p.eval(f"{SWITCH}.getAttribute('aria-checked')") == "true"
+    type_into(p, DUTY, "继续审查")
+    wait_until(lambda: bot_panel.load(client.hub.controller(sid).dir)["duty"] == "继续审查")
+    p.eval(f"{PANEL}.querySelector('.bot-schedule').click()")
+    p.wait_for("!!document.querySelector('.wake-panel')")
+    monkeypatch.setattr(store, "summary", lambda sid: {"state": "active", "active": "queued", "due": None})
+    bot_tab(p)
+    p.wait_for(f"{label} === '等待对话空闲'")
     assert not p.exceptions
 
 
