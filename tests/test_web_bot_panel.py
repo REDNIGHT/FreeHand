@@ -11,6 +11,7 @@ PANEL = "document.querySelector('.workbench[data-section=bot]')"
 SWITCH = f"{PANEL}?.querySelector('.bot-switch')"
 DUTY = "[data-module=duty] textarea"
 MEMORY = "[data-module=memory] textarea"
+SKILLS = "#bot-skills"
 
 
 def bot_tab(page):
@@ -22,11 +23,6 @@ def bot_tab(page):
 
 def module_names(page):
     return page.eval(f"[...{PANEL}.querySelectorAll('.bot-module-name')].map(n => n.textContent)")
-
-
-def click_btn(page, scope, label):
-    page.eval(f"[...{PANEL}.querySelectorAll({json.dumps(scope + ' .btn')})]"
-              f".find(b => b.textContent === {json.dumps(label)}).click()")
 
 
 def type_into(page, selector, text):
@@ -58,10 +54,10 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     # Switching on shows the four modules in order and sends nothing.
     p.eval(f"{SWITCH}.click()")
     p.wait_for(f"{SWITCH}.getAttribute('aria-checked') === 'true'")
-    assert module_names(p) == ["工作职责", "记忆", "技能管理", "例行任务"]
+    assert module_names(p) == ["工作职责", "记忆", "技能", "例行任务"]
     assert p.eval("input.value") == "已经写好的草稿"
     assert c1.agent.meta["model_calls"] == 0 and not c1.busy
-    assert p.eval(f"{PANEL}.querySelectorAll('textarea').length") == 2
+    assert p.eval(f"{PANEL}.querySelectorAll('textarea').length") == 3
     assert not p.eval(f"!!{PANEL}.querySelector('.bot-entry,.bot-editor button,.bot-editor summary')")
     duty = "负责审查本项目的代码改动"
     memory = "第一条记忆\n第二条记忆"
@@ -73,20 +69,12 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     type_into(p, MEMORY, memory)
     assert p.eval("input.value") == "已经写好的草稿"
     assert c1.agent.meta["model_calls"] == 0
-    # skills: pin, insert the slash invocation at the caret, unpin; the skill file is untouched
-    p.eval(f"{PANEL}.querySelector('[data-module=skill] summary').click()")
-    p.wait_for(f"!!{PANEL}.querySelector('.bot-skill[data-skill=review]')")
-    p.eval(f"{PANEL}.querySelector('.bot-skill[data-skill=review] .btn[aria-pressed=false]').click()")
-    pin = f"{PANEL}.querySelector('.bot-skill[data-skill=review] .btn[aria-pressed=true]')"
-    p.wait_for(f"{pin}?.textContent === '取消固定'")
-    p.eval("(() => { input.focus(); input.setSelectionRange(0, 0); })()")
-    click_btn(p, ".bot-skill[data-skill=review]", "加入草稿")
-    assert p.eval("input.value") == "/review 已经写好的草稿"
+    type_into(p, SKILLS, "/re")
+    p.eval("document.querySelector('.bot-suggestions button').click()")
+    wait_until(lambda: bot_panel.load(c1.dir)["skills"] == ["review"])
+    assert p.eval("input.value") == "已经写好的草稿"
     assert bot_panel.load(c1.dir)["memory"] == memory
-    assert p.eval("view.commands.some(c => c.name === 'review' && c.kind === 'skill')")
     assert (skill_dir / "SKILL.md").read_text() == body
-    p.eval(f"{PANEL}.querySelector('.bot-skill[data-skill=review] .btn[aria-pressed=true]').click()")
-    p.wait_for(f"{PANEL}.querySelector('.bot-skill[data-skill=review] .btn[aria-pressed=false]')?.textContent === '固定'")
     # routine task: not set yet, and the row still jumps to this conversation's own Scheduled tasks tab
     p.wait_for(f"{PANEL}.querySelector('.bot-schedule .bot-module-meta')?.textContent === '未设置'")
     p.eval(f"{PANEL}.querySelector('.bot-schedule').click()")
@@ -104,7 +92,7 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     assert p.eval(f"{PANEL}.querySelector('{DUTY}').value") == ""
     assert p.eval(f"{PANEL}.querySelector('{MEMORY}').value") == ""
     type_into(p, MEMORY, "只属于第二条对话")
-    assert p.eval(f"{PANEL}.querySelector('[data-module=skill] .bot-module-meta').textContent") == "0 项"
+    assert p.eval("$('bot-skills').value") == ""
     # back to the first: its own switch, data and draft; a rename reaches the name beside the switch
     p.eval(f"void openSession({json.dumps(one)})")
     p.wait_for(f"view.session === {json.dumps(one)}")
@@ -112,7 +100,8 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     p.wait_for(f"{SWITCH}?.getAttribute('aria-checked') === 'true'")
     assert p.eval(f"{PANEL}.querySelector('{DUTY}').value") == duty
     assert p.eval(f"{PANEL}.querySelector('{MEMORY}').value") == memory
-    assert p.eval("input.value") == "/review 已经写好的草稿"
+    assert p.eval("$('bot-skills').value") == "/review"
+    assert p.eval("input.value") == "已经写好的草稿"
     p.eval("setState({...view.state, title: '代码审查（改）'})")
     p.wait_for(f"{PANEL}.querySelector('.bot-name').textContent === '代码审查（改）'")
     # turning Bot off keeps configuration, draft and conversation; turning it on shows them again
@@ -147,6 +136,51 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     p.wait_for(f"{SWITCH}?.getAttribute('aria-checked') === 'true'")
     assert p.eval(f"{PANEL}.querySelector('{MEMORY}').value") == "只属于第二条对话"
     assert c1.agent.meta["model_calls"] == 0 and c2.agent.meta["model_calls"] == 0
+    assert not p.exceptions
+
+
+def test_skill_completion_and_removal_only_change_this_conversation(client, chrome_page, isolated_home):
+    for name in ("docs", "review", "test"):
+        base = isolated_home / "skills" / name
+        base.mkdir(parents=True)
+        (base / "SKILL.md").write_text(f"---\nname: {name}\ndescription: A skill\n---\nBody\n")
+    p = chrome_page
+    sid = web.create(client)
+    c = client.hub.controller(sid)
+    (c.dir / bot_panel.FILE).write_text(json.dumps({"enabled": True, "skills": ["docs"]}))
+    web.start(p, client, sid)
+    bot_tab(p)
+    assert p.eval("$('bot-skills').value") == "/docs"
+    p.eval("$('bot-skills').focus()")
+
+    def key(name):
+        p.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": name})
+        p.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": name})
+
+    options = "[...document.querySelectorAll('.bot-suggestions:not([hidden]) .k')].map(n => n.textContent)"
+    type_into(p, SKILLS, "/docs\n/")
+    assert p.eval(options) == ["/review", "/test"]
+    key("Escape")
+    assert p.eval(options) == [] and p.eval("document.activeElement === $('bot-skills')")
+    type_into(p, SKILLS, "/docs\n/")
+    key("ArrowDown")
+    key("Enter")
+    assert p.eval("$('bot-skills').value") == "/docs\n/test\n"
+    wait_until(lambda: bot_panel.load(c.dir)["skills"] == ["docs", "test"])
+    type_into(p, SKILLS, "/docs\n/re\n/test")
+    p.eval("$('bot-skills').setSelectionRange(9, 9); $('bot-skills').dispatchEvent(new Event('input'))")
+    assert p.eval(options) == ["/review"]
+    key("Tab")
+    assert p.eval("$('bot-skills').value") == "/docs\n/review\n/test"
+    wait_until(lambda: bot_panel.load(c.dir)["skills"] == ["docs", "review", "test"])
+    type_into(p, SKILLS, "/review\n/test")
+    wait_until(lambda: bot_panel.load(c.dir)["skills"] == ["review", "test"])
+    type_into(p, SKILLS, "/missing")
+    p.wait_for("!!document.querySelector('[data-module=skills] .bot-error').textContent")
+    assert bot_panel.load(c.dir)["skills"] == ["review", "test"]
+    type_into(p, SKILLS, "")
+    wait_until(lambda: not bot_panel.load(c.dir)["skills"])
+    assert not p.eval("input.value") and c.agent.meta["model_calls"] == 0
     assert not p.exceptions
 
 
