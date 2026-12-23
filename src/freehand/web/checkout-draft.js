@@ -1,5 +1,5 @@
 // A proposal belongs to one new-conversation page, never to a controller or to the project on disk.
-window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOptions, gitOptions, trustShare }) => {
+window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
   const snapshots = window.freehandWorktrees;
   const panel = el('section');
   panel.id = 'checkout-draft';
@@ -11,10 +11,8 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     sync(true);
     window.freehandPanels.refresh({ pr: false, initial: true });
   } });
-  const creating = action => ['isolate', 'new', 'share'].includes(action);
   const targetKey = p => `freehand.${p.hg ? 'hgTarget' : 'mergeTarget'}:${p.cwd}`;
-  const mercurial = window.freehandHgDraft({ tr, button, select, suggestBranch,
-    current, get, draw, trustShare, ask });
+  const mercurial = window.freehandHgDraft({ tr, button, select, current, get, draw, trustShare, ask });
   const mainLabel = () => tr('Mainline', '主线');
   const none = () => tr('No mainline', '无主线');
   const treeLabel = hg => hg ? 'Hg Share' : tr('Worktrees', '工作树');
@@ -29,16 +27,11 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     finally { if (p.dismiss === owner) p.dismiss = null; }
   }
 
-  function column(p, trees, addLabel, add) {
+  function column(p, trees) {
     const box = el('div', trees ? 'draft-trees' : 'draft-branches');
     const header = el('div', 'draft-header');
     const name = trees ? treeLabel(p.hg) : branchLabel(p.hg);
     header.append(el('strong', '', name));
-    if (add) {
-      const plus = button('draft-add', addLabel, '＋', el('span', '', addLabel));
-      plus.onclick = guard(add);
-      header.append(plus);
-    }
     const search = el('input');
     search.type = 'search';
     search.placeholder = tr(`Search ${name.toLowerCase()}`, `搜索${name}`);
@@ -94,7 +87,6 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
   function select(p, tree, plan = {}) {
     if (!current(p)) return;
     p.invalidTree = false;
-    if (!creating(plan.action) && (tree !== p.tree || !plan.action)) p.explicitTree = true;
     p.tree = tree;
     p.plan = { action: 'use', ...plan };
     if (p.hg) mercurial.load(p, tree);
@@ -109,34 +101,22 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
     draw(p);
     for (const col of [p.left, p.right]) {
       const selected = col.list.querySelectorAll('[aria-pressed=true]');
-      const active = plan.isBookmark || plan.newBookmark || plan.mode === 'bookmark' || plan.action === 'deactivate';
+      const active = plan.isBookmark || plan.newBookmark || plan.action === 'deactivate';
       selected[active ? selected.length - 1 : 0]?.scrollIntoView({ block: 'nearest' });
     }
   }
 
-  async function gitBranch(p, name, fresh = false) {
+  async function gitBranch(p, name) {
     const tree = p.tree;
-    const action = await ask(p, choose, name, tr('Where should this conversation work?', '在哪里工作？'), [
-      { value: fresh ? 'new' : 'isolate', label: tr('Separate worktree (recommended)', '独立工作树（推荐）'),
-        detail: tr('Create on first send', '首发时创建，不影响当前目录') },
-      { value: fresh ? 'create' : 'switch', label: tr('Switch in this folder', '在所选目录切换分支'),
-        detail: tree.path },
-    ]);
-    if (action) select(p, tree, { action, branch: name, head: fresh ? undefined : p.data.heads[name] });
-  }
-
-  async function addGit(p) {
-    const name = await ask(p, askText, tr('New branch', '新建分支'),
-      tr('New branch from ', '新分支起点：') + (p.tree.branch || 'HEAD'), suggestBranch(),
-      { action: tr('Choose', '选择') });
-    if (!name || !current(p)) return;
-    if (p.names.includes(name)) return toast(tr('Branch already exists', '分支已存在'));
-    await gitBranch(p, name, true);
+    if (await ask(p, confirmDialog, tr('Switch on first send?', '首发时切换？'),
+        `${tree.path} → ${name}`, tr('Choose', '选择'))) {
+      select(p, tree, { action: 'switch', branch: name, head: p.data.heads[name] });
+    }
   }
 
   function gitRows(p, branch) {
     const bound = new Map(p.data.worktrees.map(w => [w.branch, w]));
-    // Unborn branches and proposed names have no local ref yet.
+    // Unborn branches have no local ref yet.
     const names = branch && !p.names.includes(branch) ? [branch, ...p.names] : p.names;
     return names.map(name => {
       const tree = bound.get(name);
@@ -145,7 +125,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
         tree && tr('Bound', '已绑定')].filter(Boolean).join(' · ');
       return { name, key: name, targetKey: name, title: name, match: name, tags, selected: name === branch,
         disabled: tree && !tree.identity,
-        select: () => tree ? select(p, tree) : gitBranch(p, name, !p.names.includes(name)) };
+        select: () => tree ? select(p, tree) : gitBranch(p, name) };
     });
   }
 
@@ -190,14 +170,14 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
   }
 
   function drawTrees(p) {
-    const { tree, data } = p, pending = creating(p.plan.action);
+    const { tree, data } = p;
     const main = tr('Main', '主工作树');
     const rows = data.worktrees.map(w => {
       const users = data.occupancy[w.path]?.users;
       const busy = users?.some(u => u.running);
       const count = users && tr(`${users.length} chats`, `${users.length} 对话`);
       const status = busy ? tr('Running', '运行中') : tr('Idle', '空闲');
-      return { key: w.path, name: baseName(w.path), title: w.path, selected: !pending && w === tree,
+      return { key: w.path, name: baseName(w.path), title: w.path, selected: w === tree,
         match: [w.path, short(w.path), w.branch, w.bookmark].join(' '), busy, users,
         tags: [w.main && main, users ? `${count} · ${status}` : tr('Not refreshed', '尚未刷新')]
           .filter(Boolean).join(' · '),
@@ -258,34 +238,25 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
 
   function draw(p, change = 'selection') {
     const { tree, plan, data, hg } = p;
-    const pending = creating(plan.action);
     const chosen = hg ? mercurial.location(p) : null;
     const branch = hg ? chosen.branch : plan.branch || tree.branch || '';
     const target = p.target;
     if (change === 'selection') drawTrees(p);
     if (change !== 'target') {
-      const firstCommit = tr('Make a first commit before creating another checkout.', '请先完成首次提交，再新建工作位置。');
-      for (const col of [p.left, p.right]) {
-        const source = hg && col === p.left ? p.root : tree;
-        const unborn = hg ? source.rev < 0 : /^0+$/.test(source.node);
-        for (const b of col.header.querySelectorAll('.draft-add')) {
-          b.disabled = unborn || (hg && !source.refs);
-          b.title = unborn ? firstCommit : b.getAttribute('aria-label');
-        }
+      if (hg) {
+        p.addBookmark.disabled = tree.rev < 0 || !tree.refs;
+        p.addBookmark.title = tree.rev < 0
+          ? tr('Make a first commit before creating a bookmark.', '请先完成首次提交，再新建书签。') : mercurial.title();
       }
       drawBranches(p);
     }
     targets(p, hg ? null : branch, target);
     const path = tree.path === data.root ? data.cwd : tree.path;
-    const where = pending ? tr('To create: ', '待新建：') + (plan.directory || (hg ? 'Hg Share' : tr('worktree', '工作树')))
-      : (tree.main ? tr('Directly in main worktree · ', '直接在主工作树工作 · ') : '') + path;
+    const where = (tree.main ? tr('Directly in main worktree · ', '直接在主工作树工作 · ') : '') + path;
     let ref = branch || (hg ? 'Hg Share' : tr('Detached HEAD', '游离 HEAD'));
     if (['switch', 'update'].includes(plan.action)) ref += tr(' (switch on send)', '（首发时切换）');
     if (plan.action === 'deactivate') ref += tr(' (deactivate on send)', '（首发时停用书签）');
-    const fresh = tr(' (new)', '（待新建）');
-    if (hg ? plan.newBranch || plan.mode === 'branch' : ['new', 'create'].includes(plan.action)) ref += fresh;
-    const mark = chosen?.bookmark && (chosen.bookmark +
-      (plan.newBookmark || plan.mode === 'bookmark' || plan.alsoBookmark ? fresh : ''));
+    const mark = chosen?.bookmark && (chosen.bookmark + (plan.newBookmark ? tr(' (new)', '（待新建）') : ''));
     const saved = hg && target && target === p.saved && p.savedLabel;
     const direction = target === undefined ? '' : `→ ${p.hgTargets?.get(target)?.label || saved || target || none()}`;
     p.hint.title = [where, ref, mark].filter(Boolean).join(' · ') + ' ' + direction;
@@ -303,41 +274,17 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, suggestBranch, shareOpti
   function show(p) {
     detach(p);
     const { data, hg } = p;
-    const addTree = hg ? tr('New Share', '新建 Share') : tr('New worktree', '新建工作树');
-    p.left = column(p, true, addTree, hg && !data.can_create ? null : async () => {
-      if (view.newParent) {
-        if (p.naming) return;
-        p.naming = true;
-        try {
-          const info = await get('checkout-picker', { picker: 'child-source', parent: view.newParent },
-            p.controller.signal);
-          if (!current(p) || dialog.open || view.sending) return;
-          const tree = p.explicitTree ? p.tree : p.root;
-          if (!tree.node) return toast(tr('Wait for the checkout to load.', '请等待工作目录加载完成。'));
-          const options = await ask(p, window.freehandChildCheckout, { tr, button, p, tree, ...info });
-          if (options) select(p, hg ? p.root : tree, options);
-        } finally { p.naming = false; }
-        return;
-      }
-      const tree = hg ? p.root : p.tree;
-      const options = await ask(p, hg ? shareOptions : gitOptions, tree, null, p.data.worktrees, p.names);
-      if (!options || !current(p)) return;
-      if (!hg && p.names.includes(options.branch)) return toast(tr('Branch already exists', '分支已存在'));
-      select(p, tree, options);
-    });
+    p.left = column(p, true);
     p.left.header.append(snapshots.control(data));
     p.unwatch = snapshots.watch(p.left.box, data, next => {
       if (current(p)) applySnapshot(p, next);
     });
-    p.right = column(p, false, tr('New branch', '新建分支'), hg ? null : () => addGit(p));
+    p.right = column(p, false);
     if (hg) {
-      for (const mark of [false, true]) {
-        const label = mark ? mercurial.title(true) : tr('New branch', '新建分支');
-        const add = button('draft-add', mercurial.title(mark), '＋', icon(mark ? 'bookmark' : 'gitbranch'),
-          el('span', '', label));
-        add.onclick = guard(() => ask(p, mercurial.add, p, mark));
-        p.right.header.append(add);
-      }
+      const label = mercurial.title();
+      p.addBookmark = button('draft-add', label, '＋', icon('bookmark'), el('span', '', label));
+      p.addBookmark.onclick = guard(() => ask(p, mercurial.add, p));
+      p.right.header.append(p.addBookmark);
     }
     const grid = el('div', 'draft-grid');
     grid.append(p.left.box, p.right.box);

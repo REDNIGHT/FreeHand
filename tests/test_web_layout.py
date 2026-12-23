@@ -505,6 +505,7 @@ def test_workspace_menu_retains_git_editor_scripts_and_panels(client, chrome_pag
     menu_item(chrome_page, "Project scripts…")
     menu_item(chrome_page, "Add script…")
     chrome_page.wait_for("Boolean(document.querySelector('dialog.scripts .script-row'))")
+    assert not chrome_page.eval("document.querySelector('.script-row input[type=checkbox]')")
     chrome_page.eval("(() => {const inputs = document.querySelectorAll('.script-row input'); "
                      "inputs[0].value='Quick check'; inputs[1].value='printf layout-script-ok'; "
                      "inputs[0].dispatchEvent(new Event('input')); inputs[1].dispatchEvent(new Event('input')); "
@@ -552,7 +553,7 @@ def test_start_page_keeps_project_and_composer_together_without_suggestions(clie
 
 def test_long_workspace_menu_and_script_editor_fit_small_windows(client, chrome_page):
     sid = wb.create(client)
-    items = [{"name": f"Project check {i}", "command": "true", "setup": False} for i in range(30)]
+    items = [{"name": f"Project check {i}", "command": "true"} for i in range(30)]
     assert client.request("/api/workbench/scripts", {"session": sid, "items": items})[0] == 200
     start(chrome_page, client, sid)
     chrome_page.eval("freehandPanels.refresh({pr:false})")

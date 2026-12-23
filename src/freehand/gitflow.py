@@ -300,24 +300,20 @@ def check_new_branch(root: Path, name: str) -> None:
 
 
 def new_worktree(project: Path, branch: str, base: str = "", *, prefer_name: bool = False,
-                 existing: bool = False, directory: str | None = None) -> Path:
+                 directory: str | None = None) -> Path:
     """A worktree of *project*'s repository on *branch* (from *base*, else from what is checked out), in
     ~/.freehand/worktrees/<repository>/: its own files and index, the same history."""
     root = git_root(project)
     branch = branch_name(branch)
-    if existing:
-        git(root, "check-ref-format", "--branch", branch)
-        git(root, "show-ref", "--verify", "refs/heads/" + branch)
-    else:
-        check_new_branch(root, branch)
+    check_new_branch(root, branch)
     if base:
         require(not base.startswith("-"), "Invalid base branch.")
         git(root, "rev-parse", "--verify", "--quiet", base + "^{commit}")
     prefer_name = prefer_name or bool(directory)
-    return add_worktree(root, branch, base, prefer_name=prefer_name, existing=existing, directory=directory)
+    return add_worktree(root, branch, base, prefer_name=prefer_name, directory=directory)
 
 
-def add_worktree(root: Path, branch: str, base: str, *, prefer_name: bool, existing: bool = False,
+def add_worktree(root: Path, branch: str, base: str, *, prefer_name: bool,
                  directory: str | None = None) -> Path:
     """Publish a checkout for an already validated branch and revision. Git -b still refuses a raced creation."""
     home = auth.home().resolve() if prefer_name else auth.home()
@@ -335,10 +331,7 @@ def add_worktree(root: Path, branch: str, base: str, *, prefer_name: bool, exist
     else:
         leaf = re.sub(r"[^A-Za-z0-9_.-]", "-", branch)[:60]
         target = parent / (leaf + "-" + format(time.time_ns() % 16**6, "06x"))
-    if existing:
-        git(root, "worktree", "add", "--", str(target), branch, timeout=120)
-    else:
-        git(root, "worktree", "add", "-b", branch, str(target), *([base] if base else []), timeout=120)
+    git(root, "worktree", "add", "-b", branch, str(target), *([base] if base else []), timeout=120)
     git_worktrees.register(target)
     return target.resolve()
 

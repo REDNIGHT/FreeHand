@@ -11,7 +11,7 @@ from freehand.control_events import ControlError
 from freehand.runtime import auth
 from freehand.vcs import hg
 from test_conversation_tree import saved, rows
-from test_gitflow import client as git_client, repo as git_repo, switch
+from test_gitflow import client as git_client, repo as git_repo, switch, worktree_controller
 from test_hgshares import client as hg_client, repo as hg_repo, share
 from test_workbench import git
 
@@ -59,7 +59,7 @@ def test_removal_refuses_unfinished_checkpoint_then_retries(client, with_checkou
     started, release = threading.Event(), threading.Event()
     try:
         session.save_setting('api_base', srv.url)
-        c = client.hub.create(client.hub.cwd, {'branch': 'pending'})
+        c = worktree_controller(client, 'pending')
         d, target = c.dir, c.cwd
         consent = review(client, d)['confirmation'] if with_checkout else None
         other = client.hub.create(client.hub.cwd)

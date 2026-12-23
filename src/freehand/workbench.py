@@ -318,7 +318,7 @@ def save_scripts(project: str, items: Any) -> list[dict]:
         name, command = str(item.get("name") or "").strip(), str(item.get("command") or "").strip()
         require(name and command and len(name) <= 60 and len(command) <= 4000 and "\n" not in command,
                 "Each script needs a name (up to 60 characters) and one command line.")
-        clean.append({"name": name, "command": command, "setup": bool(item.get("setup"))})
+        clean.append({"name": name, "command": command})
     saved = session.load_settings().get("project_scripts")
     saved = dict(saved) if isinstance(saved, dict) else {}
     if clean:
@@ -569,9 +569,6 @@ class Workbench:
             from freehand import checkout_picker, conversation_branch
             controller, cwd, project = self.place(data)
             require(not controller or data.get("cwd") == str(cwd), "The working folder changed.", 409)
-            if not controller and data.get('picker') == 'child-source':
-                from freehand import child_checkout
-                return child_checkout.suggestion(cwd, data.get('parent'))
             if not controller and data.get('picker') in ('draft', 'hg-refs', 'draft-activity'):
                 from freehand import checkout_draft
                 if data['picker'] == 'hg-refs':

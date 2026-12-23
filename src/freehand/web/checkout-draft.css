@@ -29,7 +29,6 @@
 #checkout-draft .draft-summary bdi { flex-shrink: 1; }
 #checkout-draft .draft-summary bdi:first-of-type { flex-shrink: 3; }
 .hg-draft-form p.raw { overflow-wrap: anywhere; }
-.hg-draft-form input[type=checkbox] { margin-inline: 0 6px; }
 .draft-grid input { display: block; width: 100%; border: 1px solid transparent; border-radius: 7px;
   background: var(--fill); color: var(--ink); font: inherit; padding: 5px 8px; margin-block: 4px 6px; height: 29px; }
 .draft-grid input:focus { outline: none; border-color: var(--violet); background: var(--bg); }

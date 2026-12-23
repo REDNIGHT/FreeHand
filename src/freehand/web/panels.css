@@ -61,19 +61,16 @@
 /* project scripts */
 dialog.scripts .script-list { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; padding: 2px;
   max-height: min(340px, 40dvh); overflow-y: auto; }
-dialog.scripts .script-row { display: grid; grid-template-columns: 150px 1fr auto 28px; gap: 8px; align-items: center; }
+dialog.scripts .script-row { display: grid; grid-template-columns: 150px 1fr 28px; gap: 8px; align-items: center; }
 dialog.scripts .script-row input:not([type]) { border: 1px solid var(--hair); border-radius: 6px; padding: 6px 8px;
             background: var(--bg); color: var(--ink); min-width: 0; font: inherit; }
 dialog.scripts .script-row input:not([type]) + input { font-family: var(--mono); font-size: 12.5px; }
-dialog.scripts .setup { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted);
-            white-space: nowrap; }
 dialog.scripts { padding: 18px 20px; overflow-y: auto; }
 dialog.scripts .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 @media (max-width: 600px) {
   dialog.scripts .script-row { grid-template-columns: minmax(0, 1fr) 28px;
     border-bottom: 1px solid var(--hair); padding-bottom: 12px; }
   dialog.scripts .script-row > input:nth-child(2) { grid-column: 1 / -1; }
-  dialog.scripts .script-row > .setup { grid-column: 1; }
   dialog.scripts .script-row > .icon { grid-column: 2; grid-row: 1; }
 }
 

@@ -2,7 +2,7 @@
 import json
 
 from browser_ui import click, review_screenshots, save_worktrees
-from freehand import session, workbench
+from freehand import session
 from test_gitflow import client as project, repo
 from test_web_e2e import chrome_page as browser
 from test_web_workbench import start
@@ -74,37 +74,6 @@ def test_activity_updates_only_tree_rows(client, chrome_page, tmp_path):
     assert page.eval("document.querySelector('.draft-trees [aria-pressed=true]').title.endsWith('/feature')")
     review_screenshots(page, 'draft-after-activity')
     assert not page.exceptions
-
-
-def test_first_send_preserves_pending_setup_scripts(client, chrome_page, model):
-    page, folder = chrome_page, client.hub.cwd
-    repo(folder)
-    git(folder, 'branch', 'new-location')
-    workbench.save_scripts(str(folder), [{'name': 'Setup', 'command': 'echo setup', 'setup': True}])
-    start(page, client, create(client))
-    page.eval('''const originalFetch = window.fetch;
-      window.fetch = async (...args) => {
-        const u = new URL(args[0], location.href);
-        if (u.pathname.endsWith('/scripts') && u.searchParams.has('folder')) {
-          await new Promise(resolve => window.finishScripts = resolve);
-        }
-        return originalFetch(...args);
-      }; window.calls = [];
-      freehandPanels.terminal.start = (command, label) => calls.push([command, label, view.session]);''')
-    page.eval(f'void openFolder({json.dumps(str(folder))})')
-    page.wait_for("!!window.finishScripts && !!document.querySelector('.draft-branches [title=new-location]')")
-    click(page, '.draft-branches [title=new-location]')
-    click(page, 'dialog .choices button')
-    page.eval("setInput('New worktree'); grow()")
-    click(page, '#send')
-    page.wait_for('!!view.session && !view.sending && !view.state.busy', timeout=30)
-    assert page.eval('calls.length') == 0
-    sid = page.eval('view.session')
-    assert client.hub.controller(sid).cwd != folder
-    page.eval('finishScripts()')
-    page.wait_for('calls.length === 1')
-    assert page.eval('calls') == [['echo setup', 'Setup', sid]]
-    assert len(model.requests) == 1 and not page.exceptions
 
 
 def test_occupancy_does_not_replace_a_pressed_tree(client, chrome_page, tmp_path):

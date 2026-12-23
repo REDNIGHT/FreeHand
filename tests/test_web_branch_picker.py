@@ -65,8 +65,8 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
                   "{key:'Enter', keyCode:229, bubbles:true}))")
         assert not page.eval('dialog.open')
         key(page, 'Enter')
-        click(page, 'dialog .choices button')
-        assert page.eval('freehandNewSession(true)')['worktree']['action'] == 'isolate'
+        click(page, 'dialog .ink')
+        assert page.eval('freehandNewSession(true)')['worktree']['action'] == 'switch'
         click(page, '.draft-trees .draft-option')
         assert page.eval('freehandNewSession(true)')['worktree']['action'] == 'use'
         assert wb.git(cwd, 'branch', '--show-current').strip() == 'feature/000'

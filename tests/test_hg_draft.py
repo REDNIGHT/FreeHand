@@ -1,7 +1,7 @@
 """First-turn Mercurial proposals use the chosen checkout and never merge or move a bookmark implicitly."""
 import pytest
 
-from freehand import hgflow, merge_target, workbench
+from freehand import hgflow, hgshares, merge_target, workbench
 from freehand.vcs import hg
 from test_checkout_draft import proposal, submit
 from test_mercurial import client as hg_client, repo as hg_repo
@@ -35,21 +35,19 @@ def test_deactivate_keeps_bookmark_and_target(client, repo):
     assert submit(client, data)[0] == 409
 
 
-@pytest.mark.parametrize('branch,mark', [('task', ''), ('task', 'review'), ('', 'review')])
-def test_new_refs_are_independent(client, repo, branch, mark):
+def test_new_bookmark_preserves_branch(client, repo):
     hg(repo, 'bookmark', 'original')
-    data = proposal(client, action='create', newBranch=branch, newBookmark=mark)
+    data = proposal(client, action='bookmark', newBookmark='review')
     assert saved(client, data) == {'hg': {}}
     here = hgflow.current(repo)
-    assert here['branch'] == (branch or 'default')
-    assert here['bookmark'] == mark
-    assert here['node'] == data['node'] and here['new_branch'] == bool(branch)
+    assert here['branch'] == 'default' and here['bookmark'] == 'review'
+    assert here['node'] == data['node'] and not here['new_branch']
     assert hg(repo, 'log', '-r', 'original', '-T', '{node}') == here['node']
 
 
 def test_validate_before_changing_repo(client, repo):
     hg(repo, 'bookmark', 'busy')
-    data = proposal(client, action='create', newBranch='task', newBookmark='busy')
+    data = proposal(client, action='bookmark', newBookmark='busy')
     assert submit(client, data)[0] == 409
     stale = target(data, 'branch', 'default') | {'node': '0' * 40}
     assert submit(client, data | {'newBookmark': 'unused', 'target': stale})[0] == 409
@@ -60,32 +58,28 @@ def test_validate_before_changing_repo(client, repo):
 
 def test_share_target_is_bound_only_to_an_exact_checkout(client, repo):
     hg(repo, 'bookmark', 'trunk')
-    data = proposal(client, action='share', mode='folder')
-    data['target'] = target(data, 'branch', 'default')
+    hgshares.bind(repo, {'vcs': 'hg', 'mode': 'folder'})
+    data = proposal(client, 1, target=target(proposal(client), 'branch', 'default'))
     result = saved(client, data)
     assert result['hg'] == {'path': str(repo), 'branch': 'default', 'bookmark': 'trunk'}
     assert hgflow.current(repo)['bookmark'] == 'trunk'
-    other = proposal(client, 1, action='create', newBookmark='private', target=data['target'])
+    other = proposal(client, 1, action='bookmark', newBookmark='private', target=data['target'])
     assert saved(client, other)['hg'] == result['hg']
     assert hgflow.current(repo)['bookmark'] == 'trunk'
 
 
-def test_share_branch_and_bookmark_never_modify_source(client, repo):
-    hg(repo, 'bookmark', 'original')
-    data = proposal(client, action='share', mode='branch', branch='trial', alsoBookmark='trial-review')
-    code, made = submit(client, data)
-    assert code == 200, made
-    checkout = client.hub.controller(made['id']).cwd
-    assert checkout != repo
-    here = hgflow.current(checkout)
-    assert here['branch'] == 'trial' and here['bookmark'] == 'trial-review'
-    assert hgflow.current(repo)['bookmark'] == 'original'
-    assert 'trial' not in hg(repo, 'branches', '-T', '{branch}\n').splitlines()
+def test_first_send_rejects_share_and_branch_creation(client, repo):
+    data = proposal(client)
+    assert submit(client, {'vcs': 'hg', 'mode': 'folder'})[0] == 400
+    assert submit(client, data | {'action': 'share', 'mode': 'folder'})[0] == 409
+    assert submit(client, data | {'action': 'create', 'newBranch': 'trial'})[0] == 409
+    assert hgflow.current(repo)['branch'] == 'default'
+    assert not hgshares.registry(repo).exists()
 
 
 def test_revalidate_start_and_switch_to_bookmarks_branch(client, repo):
     hg(repo, 'bookmark', 'test-base')
-    data = proposal(client, action='create', newBookmark='new-review')
+    data = proposal(client, action='bookmark', newBookmark='new-review')
     data['start'] = {'kind': 'bookmark', 'name': 'test-base', 'node': data['node']}
     hg(repo, 'branch', 'stable')
     (repo / 'code').write_text('second\n')
@@ -103,7 +97,7 @@ def test_revalidate_start_and_switch_to_bookmarks_branch(client, repo):
 
 
 def test_first_binding_reuses_verified_named_branch(client, repo, monkeypatch):
-    from freehand import conversation_branch, hgshares
+    from freehand import conversation_branch
     hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': 'review'})
     data = proposal(client, 1)
     calls = []
@@ -126,14 +120,12 @@ def test_first_binding_reuses_verified_named_branch(client, repo, monkeypatch):
     assert data['bookmark'] == 'review'
 
 
-def test_share_directory_validation_in_draft_and_panel(client, repo):
+def test_share_directory_validation_in_panel(client, repo):
     from test_workbench import create, post
-    data = proposal(client, action='share', mode='folder', directory='../bad')
-    assert submit(client, data)[0] == 400
     sid = create(client)
     assert post(client, 'git', sid, action='worktree-add', mode='folder', directory='/bad')[0] == 400
     assert post(client, 'git', sid, action='worktree-add', mode='folder', directory='.hg')[0] == 400
-    assert submit(client, data | {'directory': 'custom'})[0] == 200
+    assert post(client, 'git', sid, action='worktree-add', mode='folder', directory='custom')[0] == 200
     assert post(client, 'git', sid, action='worktree-add', mode='folder', directory='custom')[0] == 409
 
 
@@ -147,7 +139,6 @@ def test_draft_current_branch_as_mainline(client, repo):
 
 @pytest.mark.parametrize('kind,name', [('branch', 'default'), ('bookmark', 'trunk')])
 def test_use_follows_moving_hg_mainline_without_switching_it(client, repo, kind, name):
-    from freehand import hgshares
     hg(repo, 'bookmark', 'trunk')
     hgshares.bind(repo, {'vcs': 'hg', 'mode': 'folder'})
     main = proposal(client)

@@ -5,7 +5,7 @@ import pytest
 
 from freehand.control_events import ControlError
 from freehand.extensions.history import history
-from test_gitflow import repo
+from test_gitflow import repo, worktree_controller
 import test_workbench as wb
 from test_workbench import git, post
 
@@ -17,9 +17,7 @@ def checkout(client, monkeypatch):
     main = client.hub.cwd
     repo(main)
     git(main, 'branch', 'release')
-    status, made = client.request('/api/sessions', {'cwd': str(main), 'worktree': {'branch': 'feature/login'}})
-    assert status == 200, made
-    c = client.hub.controller(made['id'])
+    c = worktree_controller(client, 'feature/login')
     sent = []
 
     def send(text, *, mode):
