@@ -69,12 +69,12 @@ def test_git_worktree_remove_only_deletes_when_checked(client, chrome_page, tmp_
             page.eval(checkbox + '.click()')
         page.eval("dialog.querySelector('.danger').click()")
         page.wait_for("!document.querySelector('.git-worktree + .git-worktree .danger:disabled')")
-        assert page.eval(count) == 2
-        refresh_worktrees(page)
         page.wait_for(count + ' === 1')
         if not delete:
             assert (target / 'a.txt').read_text() == 'one\n'
             assert str(target) in git(root, 'worktree', 'list', '--porcelain')
+            assert page.eval("document.querySelector('.git-show-hidden').checkVisibility()")
+            refresh_worktrees(page)
             page.eval("freehandWorkbench.open('git', {worktrees:true})")
             assert page.eval(count) == 1
             page.eval("document.querySelector('.git-show-hidden').click()")

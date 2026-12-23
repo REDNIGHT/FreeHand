@@ -414,8 +414,6 @@ def test_remove_discovered_share_from_list(client, repo, tmp_path, chrome_page):
     assert str(target) in page.eval('dialog.textContent') and 'Keep all files' in page.eval('dialog.textContent')
     assert page.eval("dialog.querySelector('input[type=checkbox]').disabled")
     page.eval("dialog.querySelector('.ink').click()")
-    page.wait_for("!document.querySelector('.hg-remove').disabled", timeout=30)
-    refresh_worktrees(page)
     page.wait_for(count + ' === 1', timeout=30)
     assert session.trust(target) is None and (target / 'code').is_file()
     refresh_worktrees(page, '.hg-discover')
@@ -447,8 +445,6 @@ def test_remove_managed_worktree_requires_explicit_delete(client, repo, chrome_p
         if delete:
             page.eval(checkbox + '.click()')
         page.eval("dialog.querySelector('.danger').click()")
-        page.wait_for("!document.querySelector('.hg-remove').disabled", timeout=30)
-        refresh_worktrees(page)
         page.wait_for(count + ' === 1', timeout=30)
         if not delete:
             assert (folder / 'code').is_file()
