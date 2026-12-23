@@ -1,5 +1,7 @@
 """Per-handoff model choices: local profile data and the existing fake delivery service only."""
+import io
 import json
+import sys
 
 import pytest
 
@@ -146,7 +148,7 @@ def test_gateway_effort_lookup_uses_destination_route(main, config, service, run
 def test_no_child_refuses_selection_and_preserves_session(main, config, monkeypatch, run, isolated_home):
     parent = sender(main, monkeypatch)
     before = (parent / 'config.json').read_bytes()
-    for option in (['--model', 'large'], ['--effort', 'low']):
+    for option in (['--model', 'large'], ['--manual-model', 'custom'], ['--effort', 'low']):
         run('start', 'reuse', '--no-child', *option, success=False)
     assert (parent / 'config.json').read_bytes() == before and not (isolated_home / 'worktrees').exists()
 
@@ -160,3 +162,24 @@ def test_no_saved_candidates_never_promotes_catalog_or_model_options(main, confi
     assert info['current']['effort'] is None
     assert [row['model'] for row in info['models']] == ['fixed']
     assert info['models'][0]['efforts'] == []
+
+
+def test_user_can_name_an_unlisted_model_without_browsing_or_changing_connection(
+        main, config, service, run, monkeypatch, capsys):
+    sender(main, monkeypatch)
+    run('start', 'custom', '--model', 'custom-code', success=False)
+    run('start', 'custom', '--manual-model', '  ', success=False)
+    monkeypatch.setattr(sys, 'stdin', io.StringIO(handoff.MESSAGE))
+    assert cli.main(['worktree', 'start', 'custom', '--manual-model', 'custom-code']) == 0
+    out, err = capsys.readouterr()
+    assert 'unverified' in err and json.loads(out)['model'] == 'custom-code'
+    child = workbench.read_json(service[0][0] / 'config.json')
+    assert child['connection_id'] == 'first' and child['api_base'] == 'https://local.example/v1'
+    assert session.read_settings()['active_connection'] == 'second'
+
+
+def test_keep_current_model_does_not_list_candidates(main, config, service, run, monkeypatch):
+    sender(main, monkeypatch)
+    monkeypatch.setattr(connections, 'saved_models', lambda *_: pytest.fail('unexpected model list'))
+    job = run('start', 'keep')
+    assert (job['model'], job['effort']) == ('small', 'medium')

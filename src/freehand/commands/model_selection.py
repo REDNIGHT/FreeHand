@@ -63,10 +63,14 @@ def describe(cwd: Path) -> dict:
                         'effort': current_effort}, 'models': rows}
 
 
-def select(cwd: Path, model: str | None, effort: str | None) -> tuple[dict, dict]:
+def select(cwd: Path, model: str | None, effort: str | None, *, manual: str | None = None) -> tuple[dict, dict]:
     cfg = current(cwd)
     chosen = cfg.get('model') if model is None else model
-    if not chosen or chosen not in candidates(cfg):
+    if manual is not None:
+        if not manual or connections.clean_models([manual]) != [manual]:
+            raise SelectionError('Supply a valid model ID.')
+        chosen = manual
+    elif not chosen or (model is not None and model != cfg.get('model') and model not in candidates(cfg)):
         raise SelectionError('Model not available on this connection. Check freehand models --json.')
     route = session.gateway_route(chosen, cfg['gateway']) if cfg.get('gateway') else cfg
     offered = session.model_efforts(route, chosen)

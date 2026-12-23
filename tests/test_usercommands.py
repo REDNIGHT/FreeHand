@@ -77,6 +77,7 @@ def test_personal_handoff_command_is_explicit_and_does_not_advertise_a_skill(tmp
     assert "默认交给新的子对话" in body and "自行判断合并主线" in body
     assert f"{session.own_command()} models --json" in body and "任务难度" in body and "不跨连接" in body
     assert "--model" in body and "--effort" in body and "不自动合并或推送" in body
+    assert "沿用当前配置时无需查询" in body and "--manual-model" in body
     reuse, = [line for line in body.splitlines() if "worktree start" in line and "--no-child" in line]
     assert "--model" not in reuse and "--effort" not in reuse
     assert "优先采用我明确指定的名称" in body and "项目命名习惯" in body and "默认同名" in body

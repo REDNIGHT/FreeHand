@@ -222,9 +222,9 @@ Implement history autoloading, preserve scroll position, test it and commit loca
 MESSAGE
 ```
 
-**Model and reasoning effort.** When you ask for a new conversation with `/worktree`, the initiating model uses
-`freehand models --json` to choose from its own connection. Your instructions take precedence. Otherwise it weighs
-difficulty, uncertainty, context, verification, speed and cost. There is no separate model call to rate the task.
+**Model and reasoning effort.** If you ask to keep the current settings, no model list is needed. Otherwise the
+initiating model can use `freehand models --json` to choose from its own connection. Your instructions take
+precedence. It weighs difficulty, uncertainty, context, verification, speed and cost without an extra model call.
 The local list contains the current model and any saved models for the same connection, not every model in the
 metadata catalog. Without a saved list, the current model is the only candidate. The command never fetches the
 remote model list. Catalog prices, when present, are estimates per million tokens, not your account's rates.
@@ -234,11 +234,14 @@ Calling the CLI directly does not assess difficulty. Use `freehand worktree star
 with the same message on stdin to specify both. Omit `--model` to keep the initiating model; omit `--effort` to
 keep its current effort or take the selected model's configured default. Outside a conversation the current default
 connection applies. Invalid choices stop before checkout creation. The receipt reports `model` and `effort` (`null`
-when not adjustable). Neither flag applies to `--no-child`. The parent and global defaults are not changed.
+when not adjustable). To explicitly request a model outside the saved list, use `--manual-model ID` instead of
+`--model`. Its availability is unverified. It still uses the same connection and checks known effort levels.
+Model options do not apply to `--no-child`. The parent and global defaults are not changed.
 
 The task name is used for the conversation, Git branch and folder when available. Mercurial creates a Share on the
 starting revision's named branch, with no new bookmark. Pass `--bookmark` to create an independent bookmark named
-after the task. Use `--title` to override the title or `--base REV` to pick a starting revision.
+after the task. Names like `Feature/JIRA-123` and `2026-release` are fine. Slashes become hyphens in the folder.
+Use `--title` to override the title or `--base REV` to pick a starting revision.
 By default, the starting revision is the commit checked out in the parent conversation, even when the command runs
 from the main checkout. Without a parent it is the current commit.
 An explicit `--base` is resolved where you run the command instead.
@@ -266,8 +269,14 @@ no pending operation is replayed after a restart. Close this conversation's term
 
 There is no automatic merge, push or cleanup. `freehand worktree status ID` reads the receipt and conversation state.
 `started` confirms delivery to a child, not completion. For the current conversation look for `switched`,
-`switch_cancelled` or `switch_failed`. If the result is uncertain, check the conversation rather than sending again:
-the same project and task name cannot be dispatched twice.
+`switch_cancelled` or `switch_failed`. Forward commits on the original branch and changes to the sync-back preference
+alone do not cancel the switch. Changing branches, the destination checkout or the selected mainline still can.
+
+Duplicate checks are scoped to the project, initiating conversation, task name and mode. `creation_failed` means no
+message was sent. Retry with the same name if nothing was created. If a checkout or child remains, inspect it first;
+cleanup is never automatic. Once those resources are removed, you can reuse the name if the VCS allows it.
+`delivery_unconfirmed` means the service might have received the message. Inspect the reported conversation rather
+than resending it. A switch request is not replayed automatically.
 
 ## MCP servers
 

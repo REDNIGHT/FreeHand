@@ -9,24 +9,79 @@ import os
 from pathlib import Path
 import re
 import sys
-import tempfile
+import threading
 from urllib.parse import urlsplit
 
 from freehand import conversation_tree, daemon, git_worktrees, gitflow, hgflow, hgshares, merge_target, session
-from freehand import workbench
+from freehand import checkout_guard, workbench
 from freehand.commands import model_selection
 from freehand.runtime import auth
 from freehand.vcs import hg, hg_root
 from freehand.workbench import git
 
 
-class HandoffError(ValueError):
-    pass
+_claim_lock = threading.Lock()
+
+
+class HandoffError(workbench.WorkbenchError):
+    """Only messages written for the user; never expose subprocess or hook diagnostics."""
+    def __init__(self, message: str):
+        super().__init__(message, 409, code='handoff')
 
 
 def check(ok, message: str) -> None:
     if not ok:
         raise HandoffError(message)
+
+
+def request_id(root: Path, name: str, sender: str | None, *, switch: bool) -> str:
+    key = b'\0'.join((os.fsencode(root), name.encode(), (sender or '').encode(), b'switch' if switch else b'child'))
+    return hashlib.sha256(key).hexdigest()[:20]
+
+
+def read_receipt(path: Path) -> dict:
+    check(path.is_file() and not path.is_symlink(), 'No such handoff.')
+    data = json.loads(path.read_text(encoding='utf-8'))
+    check(data['id'] == path.stem, 'Handoff ID mismatch.')
+    if 'sid' in data:
+        check(re.fullmatch(r'[A-Za-z0-9_-]+', data['sid']), 'Invalid conversation ID.')
+    return data
+
+
+def report(data: dict) -> None:
+    data = data.copy()
+    if 'sid' in data:
+        folder = session.sessions_dir() / data['sid']
+        check(not folder.is_symlink(), 'Invalid conversation directory.')
+        info = session.info(folder)
+        data.update(session_status=info.get('meta', {}).get('status', 'not_started' if info else 'missing'),
+                    running=workbench.locked(folder), has_messages=bool(info.get('has_messages')))
+    print(json.dumps(data, ensure_ascii=False), flush=True)
+
+
+def check_duplicate(path: Path, *, show: bool = True) -> None:
+    if not os.path.lexists(path):
+        return
+    data = read_receipt(path)
+    # Unknown delivery is never retried. A switch's source conversation is not a resource it created.
+    if data['phase'] in ('started', 'creation_failed', 'switch_cancelled', 'switch_failed', 'switched'):
+        tree = data.get('tree')
+        child = data.get('sid') if data.get('child') is not False else None
+        if not (tree and os.path.lexists(tree)) and not (child and os.path.lexists(session.sessions_dir() / child)):
+            return
+    if show:
+        report(data)
+    if data['phase'] == 'delivery_unconfirmed':
+        raise HandoffError('Delivery unconfirmed. Check the existing conversation. Not resending.')
+    raise HandoffError('Handoff already recorded. Check its conversation or checkout. Not resending.')
+
+
+def claim(path: Path, record: dict) -> None:
+    # Lock only the read/replace, never the VCS operation or the network call.
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with checkout_guard.exclusive(_claim_lock, path.parent / '.claims.lock', blocking=True):
+        check_duplicate(path, show=False)
+        session._atomic_write_json(path, record)
 
 
 def register(sub: argparse._SubParsersAction) -> None:
@@ -38,7 +93,9 @@ def register(sub: argparse._SubParsersAction) -> None:
     new.add_argument('--bookmark', action='store_true', help='Hg only: create an independent bookmark with this name')
     new.add_argument('--title', help='override the conversation title')
     new.add_argument('--base', help='starting revision (default: parent checkout commit, otherwise current commit)')
-    new.add_argument('--model', help='model on the initiating connection (see freehand models --json)')
+    models = new.add_mutually_exclusive_group()
+    models.add_argument('--model', help='candidate on the initiating connection (see freehand models --json)')
+    models.add_argument('--manual-model', help='explicit user-specified ID on this connection, not verified')
     new.add_argument('--effort', help='reasoning level supported by the chosen model')
     new.add_argument('--no-child', action='store_true', help='switch this active web conversation after its turn')
     targets = new.add_mutually_exclusive_group()
@@ -54,7 +111,8 @@ def command(args: argparse.Namespace) -> int:
         if args.operation == 'start':
             start(state, args)
         else:
-            status(state, args.task)
+            check(re.fullmatch('[0-9a-f]{20}', args.task), 'Invalid handoff ID.')
+            report(read_receipt(state / (args.task + '.json')))
     except (HandoffError, model_selection.SelectionError) as exc:
         print(exc, file=sys.stderr)
         return 1
@@ -103,44 +161,23 @@ def origin(cwd: Path, current: str | None) -> tuple[Path, Path, str, str | None]
     return root, source, kind, folder.name
 
 
-def claim(path: Path, record: dict) -> None:
-    # Publish a complete receipt without replacing a concurrent sender's claim.
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, mode='w', encoding='utf-8') as file:
-        json.dump(record, file, ensure_ascii=False)
-        file.flush()
+def revision(source: Path, kind: str, base: str | None) -> str:
+    try:
+        if kind == 'hg':
+            return hgflow.revision(source, base or '.')[0]
+        return git(source, 'rev-parse', '--verify', '--end-of-options', (base or 'HEAD') + '^{commit}').strip()
+    except ValueError:
+        raise HandoffError('Cannot resolve the starting commit. Check --base and repository history.') from None
+
+
+def check_ref(root: Path, kind: str, name: str, bookmark: bool) -> None:
+    if kind == 'git':
         try:
-            os.link(file.name, path)
-        except FileExistsError:
-            raise HandoffError(f'Task {path.stem} already exists. Not resending.') from None
-
-
-def status(state: Path, task: str) -> None:
-    check(re.fullmatch('[0-9a-f]{20}', task), 'Invalid task ID.')
-    path = state / (task + '.json')
-    check(path.is_file() and not path.is_symlink(), 'No such task.')
-    record = json.loads(path.read_text(encoding='utf-8'))
-    check(record['id'] == task, 'Task ID mismatch.')
-    if 'sid' in record:
-        sid = record['sid']
-        check(re.fullmatch(r'[A-Za-z0-9_-]+', sid), 'Invalid conversation ID.')
-        folder = session.sessions_dir() / sid
-        check(not folder.is_symlink(), 'Invalid conversation directory.')
-        info = session.info(folder)
-        record.update(session_status=info.get('meta', {}).get('status', 'not_started' if info else 'missing'),
-                      running=workbench.locked(folder), has_messages=bool(info.get('has_messages')))
-    print(json.dumps(record, ensure_ascii=False), flush=True)
-
-
-def revision(root: Path, source: Path, kind: str, name: str, base: str | None, *, bookmark: bool) -> str:
-    if kind == 'hg':
-        if bookmark:
-            hgflow.check_name(root, name)
-            check(name not in hg(root, 'bookmarks', '-T', '{bookmark}\\n').splitlines(), 'Bookmark already exists.')
-        return hgflow.revision(source, base or '.')[0]
-    git(root, 'check-ref-format', '--branch', name)
-    check(not git(root, 'branch', '--list', name), 'Branch already exists.')
-    return git(source, 'rev-parse', '--verify', '--end-of-options', (base or 'HEAD') + '^{commit}').strip()
+            gitflow.check_new_branch(root, name)
+        except workbench.WorkbenchError as exc:
+            raise HandoffError('Branch already exists.' if exc.status == 409 else 'Invalid Git branch name.') from None
+    elif bookmark:
+        check(name not in hg(root, 'bookmarks', '-T', '{bookmark}\\n').splitlines(), 'Bookmark already exists.')
 
 
 def mainline(root: Path, kind: str, name: str, target: str | None) -> dict | None:
@@ -166,96 +203,81 @@ def create(root: Path, record: dict, connection: dict, overrides: dict) -> Path:
         return hgshares.bind(root, data, metadata=metadata, prefer_name=True, connection=connection,
                              overrides=overrides)
     tree = git_checkout(root, name, base)
+    record['tree'] = str(tree)
     return session.create(tree, interactive=True, web=True, metadata=metadata,
                           connection=connection, overrides=overrides,
                           worktree=dict(project=root, branch=name, base=base))
 
 
 def git_checkout(root: Path, name: str, base: str) -> Path:
-    tree = gitflow.new_worktree(root, name, base, prefer_name=True)
+    tree = gitflow.add_worktree(root, name, base, prefer_name=True)
     git_worktrees.verified(root, tree)
-    check(git(tree, 'branch', '--show-current').strip() == name and git(tree, 'rev-parse', 'HEAD').strip() == base,
-          'The new Git branch or revision changed.')
     return tree
 
 
-def task_id(root: Path, name: str) -> str:
-    return hashlib.sha256(os.fsencode(root) + b'\0' + name.encode()).hexdigest()[:20]
-
-
 def valid_name(name: str) -> bool:
-    return bool(isinstance(name, str) and re.fullmatch(r'[a-z一-鿿][a-z0-9一-鿿_./-]{0,75}', name)
-                and not name.endswith('/') and '..' not in name)
+    # The task name also becomes a single directory component. Git/Hg validate their own reference names.
+    return (isinstance(name, str) and all(part not in ('', '.', '..') for part in name.split('/'))
+            and checkout_guard.valid_directory(name.replace('/', '-')))
 
 
 def start(state: Path, args: argparse.Namespace) -> None:
     name = args.name
     title = name if args.title is None else ' '.join(args.title.split())
     check(not args.no_child or args.title is None, '--title only applies to a new conversation.')
-    check(not args.no_child or (args.model is None and args.effort is None),
-          '--model and --effort only apply to a new conversation.')
+    check(not args.no_child or all(v is None for v in (args.model, args.manual_model, args.effort)),
+          'Model and effort options only apply to a new conversation.')
     message = '' if args.no_child else sys.stdin.read(32001)
     check(args.no_child or (message.strip() and len(message) <= 32000 and 0 < len(title) <= 100),
           'Supply a valid message and title.')
-    check(valid_name(name),
-          'Choose a short task name, for example history-autoload or 历史自动加载.')
+    check(valid_name(name), 'Choose a valid checkout name, for example JIRA-123 or feature/history.')
     check(args.base is None or args.base.strip(), 'Choose a revision or omit --base.')
     cwd = Path.cwd()
     root, source, kind, parent = origin(cwd, os.environ.get('FREEHAND_SESSION'))
     check(not args.no_child or parent, '--no-child requires an active web or desktop conversation.')
     check(not state.parent.is_relative_to(root), 'Choose a Freehand home outside the repository.')
     check(not args.bookmark or kind == 'hg', '--bookmark requires a Mercurial repository.')
-    task = task_id(root, name)
+    task = request_id(root, name, parent, switch=args.no_child)
     path = state / (task + '.json')
-    if path.exists():
-        status(state, task)
-        raise HandoffError('Task already exists. Not resending.')
+    check_duplicate(path)
     server = daemon.read_state()
     url = urlsplit(server['url']) if server else None
     check(url and url.scheme == 'http' and url.hostname == '127.0.0.1' and url.port
           and url.path in ('', '/') and not url.username and daemon.ping(server),
           'Open the Freehand desktop app or background service for this instance first.')
-    # Explicit relative revisions and Hg bookmarks belong to the invoking checkout.
-    base = revision(root, cwd if args.base else source, kind, name, args.base, bookmark=args.bookmark)
-    record = dict(id=task, name=name, title=title, parent=parent, vcs=kind, main=str(root), base=base, phase='creating')
-    if kind == 'hg':
-        record['bookmark'] = name if args.bookmark else None
     if args.no_child:
         from freehand.commands import worktree_switch
         print('Task ID:', task, file=sys.stderr, flush=True)
-        worktree_switch.request(server, record, source, args.mainline)
-        status(state, task)
+        worktree_switch.request(server, parent, source, task, args)
+        report(read_receipt(path))
         return
-    connection, overrides = model_selection.select(cwd, args.model, args.effort)
+    # Explicit relative revisions and Hg bookmarks belong to the invoking checkout.
+    base = revision(cwd if args.base else source, kind, args.base)
+    record = dict(id=task, name=name, title=title, parent=parent, vcs=kind, main=str(root), base=base, phase='creating')
+    if kind == 'hg':
+        record['bookmark'] = name if args.bookmark else None
+    check_ref(root, kind, name, args.bookmark)
+    connection, overrides = model_selection.select(cwd, args.model, args.effort, manual=args.manual_model)
+    if args.manual_model is not None:
+        print('Manual model: availability on this connection is unverified.', file=sys.stderr)
     selection = mainline(root, kind, name, args.mainline)
     if selection is not None:
         record['mainline'] = args.mainline
     claim(path, record)
     print('Task ID:', task, file=sys.stderr, flush=True)
-    folder = create(root, record, connection, overrides)
-    config = workbench.read_json(folder / 'config.json')
-    check(config.get('connection_id') == connection['connection_id'] and config.get('model') == overrides['model'],
-          'New conversation model or connection mismatch. Not sending.')
-    effort = config['reasoning_effort'] if session.model_efforts(config) else None
-    check(args.effort is None or args.effort == effort, 'Reasoning effort changed. Not sending.')
-    record.update(model=config['model'], effort=effort)
-    info = session.info(folder)
-    tree = Path(info['cwd'])
-    check(info.get('tree_parent') == parent and info['project'] == str(root) and tree != root
-          and tree.is_relative_to(state.parent / 'worktrees') and tree.is_dir() and tree.resolve() == tree
-          and info['worktree']['base'] == base, 'New conversation or checkout mismatch. Not sending.')
-    branch = name
-    if kind == 'hg':
-        here = hgflow.current(tree)
-        check((here['bookmark'] or None) == record['bookmark'] and here['node'] == base,
-              'New Share bookmark or revision mismatch. Not sending.')
-        branch = here['bookmark'] or here['branch']
-    check(info['worktree']['branch'] == branch, 'New conversation branch mismatch. Not sending.')
-    if selection is not None:
-        session._atomic_write_json(folder / merge_target.FILE, selection)
-    session.set_title(folder, title)
+    try:
+        folder = create(root, record, connection, overrides)
+        record['sid'] = folder.name
+        prepare(folder, record, connection, overrides, args.effort, selection)
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, KeyboardInterrupt) as exc:
+        record['phase'] = 'creation_failed'
+        session._atomic_write_json(path, record)
+        report(record)
+        if isinstance(exc, (HandoffError, KeyboardInterrupt)):
+            raise
+        raise HandoffError('Creation failed before delivery. Check the checkout and branch. No message sent.') from None
     # A timeout is not proof of non-delivery. Record the session before the only send attempt.
-    record.update(tree=str(tree), sid=folder.name, phase='delivery_unconfirmed')
+    record['phase'] = 'delivery_unconfirmed'
     session._atomic_write_json(path, record)
     try:
         response = daemon._call(server, f'/api/sessions/{folder.name}/message', {'text': message}, timeout=30)
@@ -263,5 +285,37 @@ def start(state: Path, args: argparse.Namespace) -> None:
         response = None
     check(isinstance(response, dict) and response.get('result') == 'started',
           f'Start unconfirmed. Check conversation {folder.name} or worktree status {task}. Do not resend.')
-    session._atomic_write_json(path, dict(record, phase='started'))
-    status(state, task)
+    record['phase'] = 'started'
+    session._atomic_write_json(path, record)
+    report(record)
+
+
+def prepare(folder: Path, record: dict, connection: dict, overrides: dict, requested: str | None,
+            selection: dict | None) -> None:
+    name, root, base = record['name'], Path(record['main']), record['base']
+    info = session.info(folder)
+    tree = Path(info['cwd'])
+    record.setdefault('tree', str(tree))
+    config = workbench.read_json(folder / 'config.json')
+    check(config.get('connection_id') == connection['connection_id'] and config.get('model') == overrides['model'],
+          'New conversation model or connection mismatch. Not sending.')
+    effort = config['reasoning_effort'] if session.model_efforts(config) else None
+    check(requested is None or requested == effort, 'Reasoning effort changed. Not sending.')
+    record.update(model=config['model'], effort=effort)
+    check(info.get('tree_parent') == record['parent'] and info['project'] == str(root) and tree != root
+          and tree.is_relative_to(auth.home().resolve() / 'worktrees') and tree.is_dir() and tree.resolve() == tree
+          and info['cwd'] == record['tree'] and info['worktree']['base'] == base,
+          'New conversation or checkout mismatch. Not sending.')
+    branch = name
+    if record['vcs'] == 'git':
+        check(git(tree, 'branch', '--show-current').strip() == name and git(tree, 'rev-parse', 'HEAD').strip() == base,
+              'The new Git branch or revision changed.')
+    else:
+        here = hgflow.current(tree)
+        check((here['bookmark'] or None) == record['bookmark'] and here['node'] == base,
+              'New Share bookmark or revision mismatch. Not sending.')
+        branch = here['bookmark'] or here['branch']
+    check(info['worktree']['branch'] == branch, 'New conversation branch mismatch. Not sending.')
+    if selection is not None:
+        session._atomic_write_json(folder / merge_target.FILE, selection)
+    session.set_title(folder, record['title'])
