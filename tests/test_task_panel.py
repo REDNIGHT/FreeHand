@@ -534,3 +534,66 @@ def test_normal_conversation_creates_task_via_cli(client):
         assert req('refresh', **args)['tasks'] == [task]
     finally:
         fake.close()
+
+
+@pytest.mark.parametrize('same_id', [True, False])
+def test_renamed_archive_candidate_is_not_overwritten_or_read_on_refresh(tmp_path, monkeypatch, same_id):
+    first = {'id': 'T-a83f21bc0001', 'title': 'Old name', 'status': 'completed'}
+    changed = dict(first, title='New name', id=first['id'] if same_id else 'T-a83f21bc0002')
+    archive = tmp_path / 'completed' / panel.task_name(first)
+    archive.parent.mkdir()
+    archive.write_text(json.dumps(first))
+    panel.create_task(tmp_path, changed)
+    active = tmp_path / 'active' / panel.task_name(changed)
+    read = Path.read_text
+
+    def active_only(path, *args, **kwargs):
+        assert path.parent != archive.parent
+        return read(path, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, 'read_text', active_only)
+        board = panel.Board(tmp_path)
+        board.refresh()
+        report = board.snapshot()
+    assert report['count'] == 1 and report['tasks'] == [changed]
+    assert report['issues'][0]['file'] == f'active/{active.name}'
+    assert '短编号' in report['issues'][0]['reason'] and archive.name in report['issues'][0]['reason']
+    assert json.loads(active.read_text()) == changed and json.loads(archive.read_text()) == first
+    assert panel.list_archived(tmp_path)['tasks'] == [first]
+
+
+def test_discovery_reports_partial_publication_and_retry_skips_saved_tasks(client, monkeypatch):
+    rows = [{'title': name} for name in ('First', 'Second', 'Third')]
+    reply = json.dumps({'tasks': rows})
+    fake = FakeResponses([[say(reply)], [say(reply)]])
+    try:
+        session.save_setting('api_base', fake.url)
+        sid = wb.create(client)
+        req = endpoint(client, sid)
+        (client.hub.cwd / 'docs').mkdir()
+        args = req('bind', directory='docs', **req('binding'))
+        controller = client.hub.controller(sid)
+        original = panel.create_task
+
+        def fail_second(root, task):
+            if task['title'] == 'Second':
+                raise OSError('disk full')
+            original(root, task)
+
+        with monkeypatch.context() as m:
+            m.setattr(panel, 'create_task', fail_second)
+            req('discover', **args)
+            wait_until(lambda: not controller.busy, what='interrupted import')
+        result = req('refresh', **args)
+        assert [task['title'] for task in result['tasks']] == ['First']
+        note = result['message']
+        assert '未导入 AI 结果' not in note
+        assert all(part in note for part in ('新增 1 项', '失败 1 项', '未处理 1 项', 'Second', 'disk full'))
+        req('discover', **args)
+        wait_until(lambda: not controller.busy, what='retry import')
+        retried = req('refresh', **args)
+        assert '新增 2 项' in retried['message'] and result['tasks'][0] in retried['tasks']
+        assert sorted(task['title'] for task in retried['tasks']) == ['First', 'Second', 'Third']
+    finally:
+        fake.close()

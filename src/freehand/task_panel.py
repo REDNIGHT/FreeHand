@@ -40,7 +40,7 @@ def digest(value):
 
 
 def title_key(title):
-    return digest(''.join(unicodedata.normalize('NFKC', title).casefold().split()))[:24]
+    return ''.join(unicodedata.normalize('NFKC', title).casefold().split())
 
 
 def title_hint(title):
@@ -153,9 +153,10 @@ def active_path(root, key, filename=None):
 
 def load_active(root, key, expected, filename=None):
     ensure_root(root)
-    item = load_task(active_path(root, key, filename), key)
+    path = active_path(root, key, filename)
+    item = load_task(path, key)
     require(digest(item) == expected, '任务与其他修改冲突，未覆盖现有内容，请保留输入并刷新后重试')
-    return item
+    return path, item
 
 
 def archive_entries(root, issues):
@@ -239,8 +240,7 @@ def update_task(root, key, patch, *, expected, execution=False, filename=None):
         validate(patch, execution=True)
     else:
         require(isinstance(patch, dict) and patch and patch.keys() <= EDIT, '修改字段无效')
-    source = active_path(root, key, filename)
-    item = load_active(root, key, expected, source.name)
+    source, item = load_active(root, key, expected, filename)
     updated = dict(item, **patch, updated_at=now())
     validate(updated)
     if 'title' in patch and title_key(updated['title']) != title_key(item['title']):
@@ -289,6 +289,10 @@ def reopen_task(root, key, expected, filename=None):
     return item, name, sum(bool(p) for p in files.values()) - 1
 
 
+class ImportWriteError(ValueError):
+    """An individual publication failed; earlier files in this batch are already visible."""
+
+
 class Board:
     def __init__(self, root):
         self.root = root
@@ -298,6 +302,7 @@ class Board:
         self.issues = []
         self.active, self.names = collect(sorted(self.directory.glob('*.json')), self.issues)
         self.files = archive_entries(root, self.issues)
+        self.suspects = set()
 
     @property
     def items(self):
@@ -307,12 +312,18 @@ class Board:
         return {title_key(t['title']) for t in self.items}
 
     def refresh(self):
+        # A rename in a different checkout can leave two titles for one id. Do not open archives to decide.
+        named = {m[2]: name for name in self.files if (m := _NAMED.fullmatch(name))}
         for key, item in list(self.active.items()):
             source = self.directory / self.names[key]
             try:
                 require(key not in self.files and source.name not in self.files, '归档已存在，已保留原文件')
                 if item['status'] != 'completed':
                     continue
+                other = named.get(short_id(key))
+                if other:
+                    self.suspects.add(key)
+                    raise ValueError(f'与 completed/{other} 短编号相同，未归档，请核对两份文件的完整编号')
                 self.archive.mkdir(exist_ok=True)
                 dest = self.archive / source.name
                 require(load_task(source, key) == item, '任务已变更，未归档')
@@ -325,7 +336,8 @@ class Board:
                 self.issues.append({'file': f'active/{source.name}', 'reason': str(exc)})
 
     def snapshot(self):
-        duplicates = [k for k, name in self.names.items() if self.files.get(k) or self.files.get(name)]
+        duplicates = [k for k, name in self.names.items()
+                      if k in self.suspects or self.files.get(k) or self.files.get(name)]
         return {**snapshot(self.items, self.files, self.issues, self.names), 'duplicates': duplicates}
 
     def add(self, rows, *, discover=False):
@@ -365,10 +377,17 @@ class Board:
             key = 'T-' + uuid.uuid4().hex[:12]
             require(key not in self.active and key not in self.files and key not in pending, '任务编号冲突，请重试')
             pending[key] = dict(item, id=key, created_at=now(), updated_at=now())
-        for item in pending.values():
-            create_task(self.root, item)
-            self.names[item['id']] = task_name(item)
-        self.active.update(pending)
+        for saved, (key, item) in enumerate(pending.items()):
+            try:
+                create_task(self.root, item)
+            except (ValueError, OSError) as exc:
+                if not discover:
+                    raise
+                remaining = len(pending) - saved - 1
+                raise ImportWriteError(f'上次整理新增 {saved} 项，写入失败 1 项，未处理 {remaining} 项。'
+                                       f'失败任务「{item["title"]}」：{exc}') from exc
+            self.active[key] = item
+            self.names[key] = task_name(item)
         return list(pending.values())
 
 
@@ -433,19 +452,19 @@ def current_root(c):
     return folder(c, '.tasks')
 
 
-def source_directories(c, text, *, picker=False):
+def source_directory(c, raw, *, picker=False):
+    relative = folder(c, raw, picker=picker).relative_to(c.cwd.resolve())
+    require(relative.parts[0].casefold() != '.tasks', '任务数据目录不能作为资料目录')
+    return relative.as_posix()
+
+
+def source_directories(c, text, picked=None):
     require(isinstance(text, str), '资料目录配置无效')
-    if picker:
-        require(not re.search('[;；]', text), '资料目录名不能含分号')
-    paths = []
-    for part in re.split('[;；]', text):
-        if not part.strip():
-            continue
-        relative = folder(c, part.strip(), picker=picker).relative_to(c.cwd.resolve())
-        require(relative.parts[0].casefold() != '.tasks', '任务数据目录不能作为资料目录')
-        if relative.as_posix() not in paths:
-            paths.append(relative.as_posix())
-    return paths
+    paths = [source_directory(c, part.strip()) for part in re.split('[;；]', text) if part.strip()]
+    if picked:
+        require(isinstance(picked, str) and not re.search('[;；]', picked), '资料目录名不能含分号')
+        paths.append(source_directory(c, picked, picker=True))
+    return list(dict.fromkeys(paths))
 
 
 def update_execution_cli(c, key, patch):
@@ -509,11 +528,7 @@ def api(hub, c, data):
             sources = location(c)['directories']
             require(data.get('directories') == sources, '资料目录已更改，请重新打开面板')
             if action == 'bind':
-                sources = source_directories(c, data.get('directory'))
-                if data.get('picked'):
-                    for path in source_directories(c, data['picked'], picker=True):
-                        if path not in sources:
-                            sources.append(path)
+                sources = source_directories(c, data.get('directory'), data.get('picked'))
                 session._atomic_write_json(settings_file(c), sources)
                 return location(c)
             require(action != 'discover' or sources, '请先选择资料目录')
@@ -542,21 +557,19 @@ def api(hub, c, data):
             item, name, count = reopen_task(root, key, data.get('version'), filename)
             return {'task': item, 'version': digest(item), 'filename': name, 'count': count}
         if action == 'execute':
-            ensure_root(root)
-            filename = active_path(root, key, filename).name
-            item = load_active(root, key, data.get('version'), filename)
+            task_path, item = load_active(root, key, data.get('version'), filename)
             require(item['status'] not in ('completed', 'cancelled'), '请先恢复任务')
         elif action == 'discover':
-            item = None
+            task_path = item = None
         else:
             raise ValueError('未知任务操作')
         available, missing = [], []
         for path in sources:
             try:
-                valid = source_directories(c, path) == [path] and (c.cwd / path).is_dir()
+                valid = source_directory(c, path) == path and (c.cwd / path).is_dir()
             except (ValueError, OSError):
                 valid = False
             (available if valid else missing).append(path)
         require(item or available, '没有可用的资料目录：' + '；'.join(missing))
-    result = task_turn.start(hub, c, root, item, bool(item and data.get('child') is True), filename, available)
+    result = task_turn.start(hub, c, root, item, bool(item and data.get('child') is True), task_path, available)
     return {**result, 'missing': missing}
