@@ -485,9 +485,11 @@
   tabs.before(back);
   function openPanel(key, options) {
     if (!TABS.some(([tab]) => tab === key) || (key === "changes" && !view.session)) key = "files";
-    keep("freehand.panelTab", key);
-    if (key === "changes") return guard(showChanges)();
-    return window.freehandWorkbench.open(key, options);
+    return window.freehandTaskPanel.leave(() => {
+      keep("freehand.panelTab", key);
+      if (key === "changes") return guard(showChanges)();
+      return window.freehandWorkbench.open(key, options);
+    });
   }
   function drawTabs(kind) {
     const focused = tabs.contains(document.activeElement) ? document.activeElement.dataset.panel : null;
@@ -510,7 +512,7 @@
     drawHeader();
   }
   function togglePanel() {
-    if (!$("drawer").hidden) { closeDrawer(); return; }
+    if (!$("drawer").hidden) { window.freehandTaskPanel.leave(closeDrawer); return; }
     // what was looked at last, while it still has something to show: a preview only where a site was opened, and
     // changes only in a conversation; else what this conversation changed, if anything, or its files
     const sid = view.session, saved = recall("freehand.panelTab", null);

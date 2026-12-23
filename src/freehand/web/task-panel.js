@@ -37,7 +37,11 @@
   }
   addEventListener("freehand-state", busy);
 
-  function editor(task, save) {
+  const snapshot = form => JSON.stringify([...form.querySelectorAll("input,select,textarea")]
+    .map(n => [n.getAttribute("aria-label"), n.value]));
+  const isDirty = form => form.tpInitial !== undefined && snapshot(form) !== form.tpInitial;
+
+  function editor(task, save, onCancel = null) {
     const form = el("form", "tp-edit"), inputs = {};
     const add = (name, label, options, type) => {
       const line = el("label", "", label);
@@ -67,10 +71,12 @@
         patch[key] = ["value", "difficulty", "progress"].includes(key) ? (v ? Number(v) : null)
           : key === "priority" ? v || null : v;
       }
-      submit.disabled = true;
-      try { await save(patch); } finally { submit.disabled = false; }
+      form.inert = true;
+      try { await save(patch); } finally { form.inert = false; }
     });
-    form.append(row(button(tr("Cancel", "取消"), () => form.remove()), submit));
+    form.cancel = () => { onCancel?.(); form.remove(); };
+    form.append(row(button(tr("Cancel", "取消"), () => form.cancel()), submit));
+    form.tpInitial = snapshot(form);
     return form;
   }
 
@@ -83,25 +89,46 @@
       acceptance: tr("Acceptance", "验收标准"), plan: tr("Plan", "实施方案"), completed: tr("Done", "已完成内容"),
       remaining: tr("Remaining", "剩余工作"), next_step: tr("Next", "下一步"), dependencies: tr("Depends on", "依赖任务"),
       blocker: tr("Blocker", "阻塞原因"), references: tr("References", "关联资料"), user_note: tr("Your note", "用户备注"),
-      updated_at: tr("Updated", "更新时间")};
+      completed_at: tr("Completed", "完成时间"), updated_at: tr("Updated", "更新时间")};
     for (const [key, label] of Object.entries(fields)) {
       const value = t[key];
       if (!value?.length) continue;
-      const text = key === "updated_at" ? new Date(value).toLocaleString() : value;
+      const text = ["updated_at", "completed_at"].includes(key) ? new Date(value).toLocaleString() : value;
       dl.append(el("dt", "", label), el("dd", "", Array.isArray(text) ? text.join("\n") : text));
     }
     if (!dl.childElementCount) dl.append(tr("No details", "暂无详细资料"));
     return dl;
   }
 
-  const cache = new Map();
+  // Only the last panel survives a tab change. Never keep a DOM tree or a per-session history.
+  let cache;
+  const taskBody = () => document.querySelector('[data-section="taskPanel"]');
+  function dirty(body) {
+    return [...(body?.querySelectorAll("form.tp-edit") || [])].some(isDirty);
+  }
+  async function confirmLeave(body) {
+    if (!dirty(body)) return true;
+    return confirmDialog(tr("Discard unsaved edits?", "放弃未保存的编辑？"),
+      tr("Unsaved task edits or a new task will be lost.", "尚未保存的任务编辑或新建内容将丢失。"),
+      tr("Discard", "放弃"), {danger: true});
+  }
+  async function leave(action) {
+    const body = taskBody();
+    if (dirty(body)) {
+      if (!await confirmLeave(body) || !body.isConnected) return;
+      body.querySelectorAll("form.tp-edit").forEach(form => form.remove());
+    }
+    return action();
+  }
+
   addEventListener("freehand-state", () => {
-    const body = document.querySelector('[data-section="taskPanel"]');
-    if (!body || !view.session || !view.state?.cwd || body.dataset.cwd === view.state.cwd) return;
-    cache.delete(view.session);
+    const body = taskBody(), cwd = view.state?.cwd;
+    if (cache && (cache.sid !== view.session || cache.cwd !== cwd)) cache = null;
+    if (!body || !view.session || !cwd || body.dataset.cwd === cwd) return;
     body.replaceChildren();
     guard(open)(body, view.session);
   });
+
   async function open(body, sid) {
     if (!sid) {
       body.replaceChildren(panelEmpty("folder", tr("Task panel", "任务面板"),
@@ -109,58 +136,83 @@
       return;
     }
     const cwd = view.state.cwd;
+    body.inert = false;
     body.dataset.cwd = cwd;
-    const live = () => body.isConnected && sid === view.session && cwd === view.state?.cwd;
-    let path = "", data, query = "", filter = "", sort = "priority";
-    const request = (action, extra) => api(`/api/sessions/${sid}/task-panel`, {action, cwd, path, ...extra});
-    const location = await request("binding");
+    const instance = body.taskView = Symbol();
+    const live = () => body.isConnected && body.taskView === instance &&
+      sid === view.session && cwd === view.state?.cwd;
+    let path = "", data, filter = "", sort = "priority", query = "";
+    const request = (action, extra = {}) => api(`/api/sessions/${sid}/task-panel`, {action, cwd, path, ...extra});
+    const binding = await request("binding");
     if (!live()) return;
-    if (location.cwd !== cwd) throw new Error(tr("Reopen this conversation.", "工作树已变化，请重新打开对话。"));
-    path = location.path;
-    const saved = cache.get(sid);
-    if (saved?.path === path && saved.cwd === cwd) data = saved.data;
-    const save = async (action, extra = {}) => {
-      if (!live()) return;
-      const current = path;
-      const next = await request(action, {revision: data?.revision, ...extra});
-      if (current !== path || !live()) return;
-      next.time = action === "refresh" ? new Date().toLocaleTimeString() : data?.time;
-      data = next;
-      cache.set(sid, {cwd, path, data});
-      draw();
-    };
-    const bind = async directory => {
-      if (directory == null || !live()) return;
-      path = (await request("bind", {directory})).path;
-      cache.delete(sid);
-      data = null;
-      filter = query = "";
-      draw();
-    };
-    const send = async task => {
-      const child = field("", "", null, "checkbox");
-      const revision = data?.revision, folder = path;
-      if (task) {
-        const label = el("label", "tp-child");
-        const text = tr("Run in a new child conversation", "创建子对话执行此任务");
-        child.setAttribute("aria-label", text);
-        label.append(child, text);
-        const extra = el("div", "tp-confirm");
-        extra.append(el("p", "", `${statuses()[task.status]} · ${percent(task)}　${ratings(task)}`), label,
-          el("p", "", tr("Uses this conversation by default.", "默认在当前对话中执行。")));
-        if (!await confirmDialog(tr("Run task", "执行任务"), `${task.id}  ${task.title}`,
-          tr("Confirm run", "确认执行"), {extra})) return;
+    if (binding.cwd !== cwd) throw new Error(tr("Reopen this conversation.", "工作树已变化，请重新打开对话。"));
+    path = binding.path;
+    if (cache?.sid === sid && cache.cwd === cwd && cache.path === path) data = cache.data;
+    else cache = null;
+    const cards = new Map();
+    const refs = {};
+    function syncSummary() {
+      const pending = data.tasks.filter(t => t.status === "completed" && !data.duplicates.includes(t.id)).length;
+      const archived = data.validArchived ?? data.count;
+      const valid = archived + data.tasks.filter(t => t.status !== "cancelled"
+        && !data.duplicates.includes(t.id)).length;
+      const done = archived + pending;
+      const ratio = valid ? Math.round(done * 100 / valid) : 0;
+      refs.rateLabel.textContent = `${tr("Completion rate", "完成率")} ${valid ? `${done} / ${valid}` : "—"}`;
+      refs.rateLine.value = ratio;
+      refs.rateText.textContent = valid ? `${ratio}%` : "—";
+      refs.archiveSummary.textContent = `${tr("Completed archive", "已完成归档")} (${data.count})`;
+      refs.hint.hidden = !pending;
+      refs.hint.textContent = tr(`${pending} completed. Refresh to archive.`, `有 ${pending} 项已完成，刷新列表后归档。`);
+      refs.empty.hidden = !!refs.list.querySelector(".tp-card");
+      busy();
+    }
+    function issueRow(issue) {
+      return el("p", "tp-hint tp-issue", `${tr("Needs attention", "需处理")} · ${issue.file}：${issue.reason}`);
+    }
+    function matches(t) {
+      return t.status !== "completed" && (!filter || t.status === filter) &&
+        [t.id, t.title, t.description, t.summary, t.user_note].join(" ").toLowerCase().includes(query.toLowerCase());
+    }
+    function compare(a, b) {
+      if (sort === "value") return (b.value || 0) - (a.value || 0) || (a.difficulty || 6) - (b.difficulty || 6);
+      if (sort === "time") return (b.updated_at || "").localeCompare(a.updated_at || "");
+      return (a.priority || "Z").localeCompare(b.priority || "Z")
+        || (a.created_at || "").localeCompare(b.created_at || "");
+    }
+    async function save(action, extra, source) {
+      const current = data;
+      const next = await request(action, extra);
+      if (!live() || current !== data) return;
+      const t = next.task, prior = cards.get(t.id);
+      const index = data.tasks.findIndex(row => row.id === t.id);
+      if (index < 0) data.tasks.push(t);
+      else data.tasks[index] = t;
+      data.versions[t.id] = next.version;
+      if (action === "reopen") {
+        data.count = next.count;
+        data.validArchived = Math.max(0, data.validArchived - 1);
       }
-      if (!live() || folder !== path || data?.revision !== revision) return;
-      const sent = await request(task ? "execute" : "discover", {revision, id: task?.id, child: child.checked});
-      if (!live()) return;
-      if (sent.session !== sid) await openSession(sent.session);
-      toast(tr("Refresh manually after the reply.", "已发送，回复结束后请手动刷新任务列表。"));
-    };
-    function card(t, versions) {
+      const expanded = prior?.querySelector("details")?.open;
+      source?.remove();
+      prior?.remove();
+      cards.delete(t.id);
+      if (matches(t)) {
+        const node = card(t, next.version);
+        cards.set(t.id, node);
+        if (expanded) node.querySelector("details").open = true;
+        const after = [...refs.list.children].find(n => compare(t, n.task) < 0);
+        refs.list.insertBefore(node, after || null);
+      }
+      syncSummary();
+      toast(t.status === "completed" ? tr("Refresh to archive.", "已标记完成，刷新列表后归档。")
+        : tr("Task saved", "任务已保存"));
+    }
+    function card(t, version, archived = false) {
       const node = el("article", "tp-card");
       node.dataset.status = t.status;
       node.dataset.task = t.id;
+      node.task = t;
       const more = el("details"), heading = el("summary"), progress = el("progress");
       progress.max = 100;
       progress.value = t.progress ?? 0;
@@ -170,71 +222,113 @@
       node.append(more, row(status, progress, el("span", "tp-number", percent(t))));
       if (t.summary) node.append(el("p", "tp-summary", t.summary));
       const actions = row(el("span", "tp-score", `${t.priority || "—"}　${ratings(t)}`));
-      if (versions) {
-        actions.append(button(tr("Reopen", "重新打开"), () => save("reopen", {id: t.id, version: versions[t.id]})));
+      const edit = item => save("edit", {id: t.id, version, item});
+      if (archived) {
+        actions.append(button(tr("Reopen", "重新打开"), () => save("reopen", {id: t.id, version}, node)));
       } else {
         actions.append(button(tr("Edit", "编辑"), () => {
-          if (node.querySelector("form")) return;
-          node.append(editor(t, item => save("edit", {id: t.id, item})));
+          if (!node.querySelector("form")) node.append(editor(t, edit, () => {
+            if (!matches(t)) { node.remove(); syncSummary(); }
+          }));
         }));
-        if (t.status !== "completed") {
-          const run = t.status === "todo" ? tr("Run", "执行") : tr("Continue", "继续");
-          actions.append(button(run, () => send(t), "tp-send tp-run", "play"));
+        if (t.status === "cancelled") {
+          actions.append(button(tr("Restore", "恢复"), () => edit({status: "todo"})));
+        } else {
+          const label = {todo: tr("Run", "执行"), blocked: tr("Handle blocker", "处理阻塞"),
+            pending_confirmation: tr("Handle", "处理"), pending_review: tr("Continue development", "继续开发")
+          }[t.status] || tr("Continue", "继续");
+          actions.append(button(label, () => send(t, version, label), "tp-send tp-run", "play"));
+          if (t.status === "pending_review") {
+            actions.append(button(tr("Accept", "验收"), async () => {
+              if (await confirmDialog(tr("Accept task", "验收任务"), `${t.id}  ${t.title}\n`
+                + tr("Mark completed without sending a message?", "标记为已完成，不发送消息？"),
+                tr("Confirm accept", "确认验收")) && live() && node.isConnected) await edit({status: "completed"});
+            }, "tp-accept", "check"));
+          }
         }
       }
       node.append(actions);
       return node;
     }
-    function archive() {
+    async function send(task, version, action) {
+      const current = data, folder = path;
+      const child = field("", "", null, "checkbox");
+      if (task) {
+        const text = tr("Run in a new child conversation", "创建子对话执行此任务");
+        child.setAttribute("aria-label", text);
+        const label = el("label", "tp-child");
+        label.append(child, text);
+        const extra = el("div", "tp-confirm");
+        extra.append(el("p", "", `${statuses()[task.status]} · ${percent(task)}　${ratings(task)}`), label,
+          el("p", "", tr("Uses this conversation by default.", "默认在当前对话中执行。")));
+        if (!await confirmDialog(action, `${task.id}  ${task.title}`, tr("Confirm run", "确认执行"), {extra})) return;
+        if (child.checked && !await confirmLeave(body)) return;
+      }
+      if (!live() || current !== data || folder !== path) return;
+      const sent = await request(task ? "execute" : "discover", {id: task?.id, version, child: child.checked});
+      if (!live() || folder !== path) return;
+      if (sent.session !== sid) await openSession(sent.session);
+      toast(tr("Refresh manually after the reply.", "已发送，回复结束后请手动刷新任务列表。"));
+    }
+    function archiveView() {
       const box = el("details", "tp-archive"), list = el("div", "tp-list");
-      box.append(el("summary", "", `${statuses().completed} (${data.count})`), list);
+      refs.archiveSummary = el("summary", "", `${statuses().completed} (${data.count})`);
+      box.append(refs.archiveSummary, list);
       let load = 0;
       box.ontoggle = guard(async () => {
         const ticket = ++load;
         list.replaceChildren();
         if (!box.open || !data.count) return;
         const found = await request("completed");
-        if (ticket !== load || !box.open || !box.isConnected) return;
-        list.replaceChildren(...found.tasks.map(t => card(t, found.versions)));
+        if (ticket !== load || !box.open || !box.isConnected || !live()) return;
+        data.count = found.count;
+        data.validArchived = found.tasks.length;
+        syncSummary();
+        const rows = found.tasks.map(t => card(t, found.versions[t.id], true));
+        const issues = (found.issues || []).map(issueRow);
+        list.replaceChildren(...issues, ...rows);
+        if (!rows.length && !issues.length) {
+          list.append(el("p", "tp-hint", tr("No archived tasks can be loaded", "暂无可加载的归档任务")));
+        }
       });
       return box;
     }
+    function show() {
+      if (!data || !refs.list) return;
+      query = refs.search?.value ?? query;
+      filter = refs.state?.value ?? filter;
+      sort = refs.order?.value ?? sort;
+      // Reuse whole cards so the editor's callbacks still address the visible card after sorting or filtering.
+      const rows = data.tasks.filter(t => matches(t) || cards.get(t.id)?.querySelector("form"));
+      refs.list.replaceChildren(...rows.sort(compare).map(t => {
+        if (!cards.has(t.id)) cards.set(t.id, card(t, data.versions[t.id]));
+        return cards.get(t.id);
+      }));
+      syncSummary();
+    }
     function tasks() {
-      const count = data.count + data.tasks.length;
-      const done = data.count + data.tasks.filter(t => t.status === "completed").length;
-      const ratio = count ? Math.round(done * 100 / count) : 0;
-      const line = el("progress");
-      line.max = 100;
-      line.value = ratio;
-      const label = `${tr("Completed", "已完成")} ${done} / ${count}`;
-      body.append(row(el("strong", "", label), line, `${ratio}%`));
-      const search = field(tr("Search tasks", "搜索任务"), query, null, "search");
-      search.placeholder = search.getAttribute("aria-label");
-      const state = field(tr("Status", "状态"), filter, {"": tr("All active", "全部状态"), ...statuses()});
-      const order = field(tr("Sort", "排序"), sort, {priority: tr("Priority", "优先级"),
+      refs.rateLine = el("progress");
+      refs.rateLine.max = 100;
+      refs.rateLabel = el("strong");
+      refs.rateText = el("span");
+      body.append(row(refs.rateLabel, refs.rateLine, refs.rateText));
+      refs.search = field(tr("Search tasks", "搜索任务"), query, null, "search");
+      refs.search.placeholder = refs.search.getAttribute("aria-label");
+      refs.state = field(tr("Status", "状态"), filter, {"": tr("All active", "活动区状态"),
+        ...Object.fromEntries(Object.entries(statuses()).filter(([k]) => k !== "completed"))});
+      refs.order = field(tr("Sort", "排序"), sort, {priority: tr("Priority", "优先级"),
         value: tr("Value / ease", "高价值低难度"), time: tr("Recent", "最近更新")});
-      const list = el("div", "tp-list");
-      const show = () => {
-        query = search.value;
-        filter = state.value;
-        sort = order.value;
-        const rows = data.tasks.filter(t => (!filter || t.status === filter) &&
-          [t.id, t.title, t.description, t.summary, t.user_note].join(" ").toLowerCase().includes(query.toLowerCase()));
-        rows.sort((a, b) => sort === "value" ? (b.value || 0) - (a.value || 0)
-          || (a.difficulty || 6) - (b.difficulty || 6) : sort === "time"
-            ? (b.updated_at || "").localeCompare(a.updated_at || "")
-            : (a.priority || "Z").localeCompare(b.priority || "Z")
-              || (a.created_at || "").localeCompare(b.created_at || ""));
-        list.replaceChildren(...rows.map(t => card(t)));
-        if (!rows.length) list.append(el("p", "tp-hint", tr("No matching tasks", "暂无符合条件的任务")));
-        busy();
-      };
-      search.oninput = state.onchange = order.onchange = show;
-      body.append(row(search, state, order), list, archive());
+      refs.list = el("div", "tp-list");
+      refs.hint = el("p", "tp-hint");
+      refs.empty = el("p", "tp-hint", tr("No matching active tasks", "暂无符合条件的活动任务"));
+      refs.search.oninput = refs.state.onchange = refs.order.onchange = show;
+      body.append(row(refs.search, refs.state, refs.order), refs.hint, ...data.issues.map(issueRow),
+        refs.list, refs.empty, archiveView());
       show();
     }
     function draw() {
       if (!live()) return;
+      cards.clear();
       const folder = field(tr("Task folder", "任务目录"), path);
       folder.placeholder = tr("Relative to this checkout", "相对当前工作树的路径");
       const choose = button(tr("Choose", "选择"), async () => {
@@ -253,23 +347,44 @@
       const checkout = el("p", "tp-hint", `${tr("Checkout", "当前工作树")} · ${baseName(cwd)}`);
       checkout.title = cwd;
       body.replaceChildren(top, checkout);
-      const toolbar = row(button(tr("Organize with AI", "AI 整理任务"), () => send(null), "tp-send ink"),
-        button(tr("Refresh", "刷新列表"), () => save("refresh"), "tp-refresh", "refresh"));
+      const toolbar = row(button(tr("Organize with AI", "AI 整理任务"), () => send(), "tp-send ink"),
+        button(tr("Refresh", "刷新列表"), refresh, "tp-refresh", "refresh"));
       if (data) {
         toolbar.append(button(tr("New", "新建"), () => {
-          if (!body.querySelector(":scope > form")) {
-            toolbar.after(editor({status: "todo", progress: 0}, item => save("new", {item})));
-          }
+          if (body.querySelector(":scope > form.tp-edit")) return;
+          const newForm = editor({status: "todo", progress: 0}, item => save("new", {item}, newForm));
+          toolbar.after(newForm);
         }, "", "plus"));
       }
       body.append(toolbar);
-      if (data?.message) body.append(el("p", "tp-hint", data.message));
+      if (data?.message) body.append(el("p", "tp-hint tp-message", data.message));
       if (data) tasks();
       body.append(el("p", "tp-hint", data?.time ? `${tr("Last refresh", "上次刷新")} · ${data.time}`
         : tr("Refresh to load tasks. No automatic updates.", "点击刷新列表加载任务，不会自动刷新。")));
       busy();
     }
+    async function reload(action, extra) {
+      if (!await confirmLeave(body) || !live()) return;
+      body.inert = true;
+      try {
+        const next = await request(action, extra);
+        if (!live()) return;
+        if (action === "bind") {
+          path = next.path;
+          cache = data = null;
+          filter = query = "";
+        } else {
+          data = {...next, time: new Date().toLocaleTimeString()};
+          cache = {sid, cwd, path, data};
+        }
+        draw();
+      } finally {
+        if (live()) body.inert = false;
+      }
+    }
+    const refresh = () => reload("refresh");
+    const bind = directory => reload("bind", {directory});
     draw();
   }
-  window.freehandTaskPanel = {open};
+  window.freehandTaskPanel = {open, leave};
 })();
