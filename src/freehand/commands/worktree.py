@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from freehand import conversation_tree, daemon, git_worktrees, gitflow, hgflow, hgshares, merge_target, session
 from freehand import workbench
+from freehand.commands import model_selection
 from freehand.runtime import auth
 from freehand.vcs import hg, hg_root
 from freehand.workbench import git
@@ -37,6 +38,8 @@ def register(sub: argparse._SubParsersAction) -> None:
     new.add_argument('--bookmark', action='store_true', help='Hg only: create an independent bookmark with this name')
     new.add_argument('--title', help='override the conversation title')
     new.add_argument('--base', help='starting revision (default: parent checkout commit, otherwise current commit)')
+    new.add_argument('--model', help='model on the initiating connection (see freehand models --json)')
+    new.add_argument('--effort', help='reasoning level supported by the chosen model')
     new.add_argument('--no-child', action='store_true', help='switch this active web conversation after its turn')
     targets = new.add_mutually_exclusive_group()
     targets.add_argument('--mainline', help='local Git branch or active Hg branch, bookmark or checkout path')
@@ -52,7 +55,7 @@ def command(args: argparse.Namespace) -> int:
             start(state, args)
         else:
             status(state, args.task)
-    except HandoffError as exc:
+    except (HandoffError, model_selection.SelectionError) as exc:
         print(exc, file=sys.stderr)
         return 1
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -155,14 +158,16 @@ def mainline(root: Path, kind: str, name: str, target: str | None) -> dict | Non
     return {'target': target}
 
 
-def create(root: Path, record: dict) -> Path:
+def create(root: Path, record: dict, connection: dict, overrides: dict) -> Path:
     name, base = record['name'], record['base']
     metadata = conversation_tree.parent_metadata(record['parent'])
     if record['vcs'] == 'hg':
         data = dict(vcs='hg', mode='bookmark' if record['bookmark'] else 'folder', branch=name, base=base)
-        return hgshares.bind(root, data, metadata=metadata, prefer_name=True)
+        return hgshares.bind(root, data, metadata=metadata, prefer_name=True, connection=connection,
+                             overrides=overrides)
     tree = git_checkout(root, name, base)
     return session.create(tree, interactive=True, web=True, metadata=metadata,
+                          connection=connection, overrides=overrides,
                           worktree=dict(project=root, branch=name, base=base))
 
 
@@ -187,6 +192,8 @@ def start(state: Path, args: argparse.Namespace) -> None:
     name = args.name
     title = name if args.title is None else ' '.join(args.title.split())
     check(not args.no_child or args.title is None, '--title only applies to a new conversation.')
+    check(not args.no_child or (args.model is None and args.effort is None),
+          '--model and --effort only apply to a new conversation.')
     message = '' if args.no_child else sys.stdin.read(32001)
     check(args.no_child or (message.strip() and len(message) <= 32000 and 0 < len(title) <= 100),
           'Supply a valid message and title.')
@@ -219,12 +226,19 @@ def start(state: Path, args: argparse.Namespace) -> None:
         worktree_switch.request(server, record, source, args.mainline)
         status(state, task)
         return
+    connection, overrides = model_selection.select(cwd, args.model, args.effort)
     selection = mainline(root, kind, name, args.mainline)
     if selection is not None:
         record['mainline'] = args.mainline
     claim(path, record)
     print('Task ID:', task, file=sys.stderr, flush=True)
-    folder = create(root, record)
+    folder = create(root, record, connection, overrides)
+    config = workbench.read_json(folder / 'config.json')
+    check(config.get('connection_id') == connection['connection_id'] and config.get('model') == overrides['model'],
+          'New conversation model or connection mismatch. Not sending.')
+    effort = config['reasoning_effort'] if session.model_efforts(config) else None
+    check(args.effort is None or args.effort == effort, 'Reasoning effort changed. Not sending.')
+    record.update(model=config['model'], effort=effort)
     info = session.info(folder)
     tree = Path(info['cwd'])
     check(info.get('tree_parent') == parent and info['project'] == str(root) and tree != root

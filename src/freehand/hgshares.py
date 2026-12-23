@@ -354,7 +354,8 @@ def _selectable(main: Path, target: Path, records: dict) -> dict:
 
 
 def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bool = False,
-         prepare=None, directory: str | None = None) -> Path:
+         prepare=None, directory: str | None = None, connection: dict | None = None,
+         overrides: dict | None = None) -> Path:
     root = hg_root(cwd)
     require(root and data.get('vcs') == 'hg', 'Select a Mercurial project.')
     with writing(root) as (main, records):
@@ -371,7 +372,7 @@ def bind(cwd: Path, data: dict, *, metadata: dict | None = None, prefer_name: bo
         info = {'project': main, 'branch': here['bookmark'] or here['branch'], 'base': here['node'], 'vcs': 'hg'}
         info['external'] = external
         return session.create(target, interactive=True, worktree=info, web=True, metadata=metadata,
-                              hg_branch=here['branch'])
+                              hg_branch=here['branch'], connection=connection, overrides=overrides)
 
 
 def switch(move, cwd: Path, root: Path, data: dict) -> dict:

@@ -17,6 +17,7 @@ freehand check            # a few small live requests that confirm the sign-in w
 freehand --provider anthropic        # Claude through the Anthropic API (ANTHROPIC_API_KEY)
 freehand --provider openai-chat --api-base https://openrouter.ai/api/v1 --model <id> --api-key-env OPENROUTER_API_KEY
 freehand models           # the models you can use (--provider for another provider's, --sync to refresh catalog)
+freehand models --json    # local candidates and reasoning levels for this connection, without discovery
 freehand skills           # the skills a session here is told about
 freehand acp              # ACP v1 over stdio for editors and other clients (see acp.md)
 freehand web              # the same sessions in a browser window (see below)
@@ -220,6 +221,20 @@ freehand worktree start history-autoload <<'MESSAGE'
 Implement history autoloading, preserve scroll position, test it and commit locally. Do not merge or push.
 MESSAGE
 ```
+
+**Model and reasoning effort.** When you ask for a new conversation with `/worktree`, the initiating model uses
+`freehand models --json` to choose from its own connection. Your instructions take precedence. Otherwise it weighs
+difficulty, uncertainty, context, verification, speed and cost. There is no separate model call to rate the task.
+The local list contains the current model and any saved models for the same connection, not every model in the
+metadata catalog. Without a saved list, the current model is the only candidate. The command never fetches the
+remote model list. Catalog prices, when present, are estimates per million tokens, not your account's rates.
+`efforts_known: false` indicates fallback picker levels; an empty `efforts` list means to omit `--effort`.
+
+Calling the CLI directly does not assess difficulty. Use `freehand worktree start NAME --model ID --effort LEVEL`
+with the same message on stdin to specify both. Omit `--model` to keep the initiating model; omit `--effort` to
+keep its current effort or take the selected model's configured default. Outside a conversation the current default
+connection applies. Invalid choices stop before checkout creation. The receipt reports `model` and `effort` (`null`
+when not adjustable). Neither flag applies to `--no-child`. The parent and global defaults are not changed.
 
 The task name is used for the conversation, Git branch and folder when available. Mercurial creates a Share on the
 starting revision's named branch, with no new bookmark. Pass `--bookmark` to create an independent bookmark named

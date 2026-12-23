@@ -367,6 +367,21 @@ def cmd_status(args: argparse.Namespace) -> int:
 def cmd_models(args: argparse.Namespace) -> int:
     """The models of the provider new sessions use (or --provider), with whatever credential a session would."""
     from freehand import connections, session
+    if getattr(args, "local_json", False):
+        from freehand.commands import model_selection
+        if args.sync or args.provider or args.catalog_url:
+            print("models --json only reads the current connection. Omit --sync, --provider and --catalog-url.",
+                  file=sys.stderr)
+            return 2
+        try:
+            print(json.dumps(model_selection.describe(Path.cwd()), ensure_ascii=False))
+        except model_selection.SelectionError as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        except (OSError, ValueError, TypeError, KeyError):
+            print("Cannot read the local model choices for this connection.", file=sys.stderr)
+            return 1
+        return 0
     if getattr(args, "sync", False):
         try:
             count = session.sync_catalog(url=args.catalog_url or None)
@@ -1289,6 +1304,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--sync", action="store_true",
                    help="refresh models.json context windows and pricing from the model catalog (models.dev)")
     p.add_argument("--catalog-url", help="override the catalog JSON URL for --sync")
+    p.add_argument("--json", dest="local_json", action="store_true",
+                   help="read local model and reasoning choices for this conversation's connection without discovery")
     p.set_defaults(func=cmd_models)
     p = sub.add_parser("sessions", help="list, export or delete sessions")
     p.add_argument("action", nargs="?", choices=["list", "export", "rm"], default="list")
