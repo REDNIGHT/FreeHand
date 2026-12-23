@@ -890,7 +890,7 @@
     });
     panel.createWorktree = () => window.freehandPanels.shareOptions(data, options => op("worktree-add", options));
     tab("Worktrees", tr("Worktrees", "工作树"), () => {
-      if (!data.worktrees.length) content.append(text(window.freehandWorktrees.empty(), "snapshot-empty"));
+      if (!data.worktrees.length) content.append(text(window.freehandWorktrees.empty(data), "snapshot-empty"));
       if (data.scan) {
         const { parents, other, skipped, limited } = data.scan;
         const count = data.worktrees.filter(w => !w.error && w.path !== data.root).length;
@@ -1315,7 +1315,7 @@
           content.replaceChildren();
           // The primary checkout comes first even when this conversation is in a linked worktree.
           const main = data.main;
-          if (!data.trees.length) content.append(text(window.freehandWorktrees.empty(), "snapshot-empty"));
+          if (!data.trees.length) content.append(text(window.freehandWorktrees.empty(data), "snapshot-empty"));
           const key = "freehand.hiddenGitWorktrees";
           const hidden = new Set(data.hidden || []);
           let skipped = false;

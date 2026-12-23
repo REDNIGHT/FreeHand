@@ -318,7 +318,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     menu.classList.toggle("no-snapshot", !s.worktrees.length);
     const updateEmpty = () => {
       const empty = menu.querySelector(".empty");
-      if (empty && menu.classList.contains("no-snapshot")) empty.textContent = snapshots.empty();
+      if (empty && menu.classList.contains("no-snapshot")) empty.textContent = snapshots.empty(s);
     };
     menu.querySelector("input").addEventListener("input", updateEmpty);
     updateEmpty();
