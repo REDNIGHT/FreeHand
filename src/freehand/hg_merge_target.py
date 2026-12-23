@@ -89,6 +89,17 @@ def choices(c, cwd: Path, root: Path, *, menu: bool) -> dict:
     return _state(cwd, root, main, records, here, prefs, other, menu=menu)
 
 
+def _only_return_merges(root: Path, node: str, base: str) -> bool:
+    # A later pull can build on an earlier return merge that main never needed to receive.
+    query = f'only(id("{node}") and merge(), id("{base}"))'
+    rows = hg(root, 'log', '-r', query, '-T', '{node} {p2node}\\n').splitlines()
+    outgoing = dict(row.split() for row in rows)
+    # Every second parent must exist and already belong to main's history.
+    if not outgoing or any(parent == '0' * 40 or parent in outgoing for parent in outgoing.values()):
+        return False
+    return all(not hg(root, 'status', '--rev', parent, '--rev', rev) for rev, parent in outgoing.items())
+
+
 def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: dict, other, *, menu: bool) -> dict:
     state = {'repo': True, 'vcs': 'hg', 'root': str(root), 'cwd': str(cwd), 'branch': here['branch'],
              'syncBack': prefs.get('syncBack', True),
@@ -119,9 +130,7 @@ def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: 
         incoming = base not in included
     # Across named branches the return merge adds a changeset, but no new source work.
     if not merged and here['branch'] != other['branch']:
-        parent = hg(root, 'log', '-r', f'p2(id("{node}")) and ancestors(id("{base}"))', '-T', '{node}')
-        if parent and hg(root, 'log', '-r', node, '-T', '{desc}') == SYNC_MESSAGE:
-            merged = not hg(root, 'status', '--rev', parent, '--rev', node)
+        merged = _only_return_merges(root, node, base)
     if menu or ref['path'] == str(root):
         state['incoming'] = incoming
     state.update(target=ref['branch'], destination=ref, targetId=base, merged=merged)
@@ -129,22 +138,29 @@ def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: 
 
 
 def _check_mainline(main: Path, dest: Path, source: dict, target: dict) -> None:
-    # A saved folder can still match both menu IDs after a third checkout advances the mainline.
-    primary = target if dest == main else hgflow.current(main)
-    if target['branch'] != primary['branch']:
-        return
-    if target['bookmark'] and target['bookmark'] != primary['bookmark']:
-        return
-    require(not primary['merging'] and not primary['new_branch'] and target['node'] == primary['node'],
-            '所选主线与主仓当前修订不一致，请核对主仓并重新选择合并目标。', 409)
+    # Even identically named active bookmarks are private to their working folders.
     if target['bookmark']:
         return
-    # Allow fast-forward and integration of the newer head itself, not a fork from an old checkout.
-    base = target['node']
-    newer = (f'(descendants(id("{base}")) and branch(id("{base}"))) '
-             f'- id("{base}") - ancestors(id("{source["node"]}"))')
-    require(not hg(main, 'log', '-r', newer, '-l', '1', '-T', '{node}'),
-            '主仓当前修订落后于同名分支，请先核对主仓并更新主线。', 409)
+    base, node = f'id("{target["node"]}")', f'id("{source["node"]}")'
+    if dest != main:
+        primary = hgflow.current(main)
+        if primary['bookmark'] or primary['branch'] != target['branch']:
+            return
+        require(not primary['merging'] and not primary['new_branch'],
+                '主仓有未完成的合并或分支变更，请先核对主仓。', 409)
+        # An independent Share ahead of or divergent from the main checkout is not a stale copy.
+        if primary['node'] != target['node']:
+            behind = f'{base} and ancestors(id("{primary["node"]}"))'
+            if not hg(main, 'log', '-r', behind, '-T', '{node}'):
+                return
+    # No-op and same-branch fast-forward create no changeset. A merge only adds a branch
+    # head if neither parent includes an existing head of the destination branch.
+    safe = f'({node} and ancestors({base}))'
+    if source['branch'] == target['branch']:
+        safe += f' or ({base} and ancestors({node}))'
+    safe += f' or (head() and branch({base}) and ({base} or ancestors({node})))'
+    require(hg(dest, 'log', '-r', safe, '-l', '1', '-T', '{node}'),
+            '所选主线落后，合并会新增同名分支头，请先核对主仓和合并目标。', 409)
 
 
 def _merge(bench, root: Path, dest: Path, data: dict, main: Path, records: dict, outcome: dict) -> str:
@@ -232,7 +248,10 @@ def operate(bench, c, root: Path, data: dict) -> dict:
         saved = read_json(c.dir / FILE).get('hg')
         require((saved == ref if saved is not None else dest == main) and data.get('target') == ref['branch']
                 and here['node'] == data.get('sourceId') and other['node'] == data.get('targetId'), STALE, 409)
-        _check_mainline(main, dest, here, other)
+        if dest == main:
+            require(not other['merging'], '主仓有未完成的合并，请先核对主仓。', 409)
+        if not incoming:
+            _check_mainline(main, dest, here, other)
         outcome = {'merged': False}
         try:
             reason = _merge(bench, root, dest, data, main, records, outcome)
