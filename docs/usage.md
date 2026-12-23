@@ -186,16 +186,14 @@ compaction archives and original project files intact. This is not a context res
 
 Send `/plan` to plan what you've been discussing, or add a goal, e.g. `/plan Add CSV export. Budget: 30 minutes.`
 Ordinary discussion alone does not enter planning. Refine the plan in ordinary messages.
-The prompt asks the model to investigate as needed without editing files or
-assigning work, suggest defaults and ask only for decisions it needs from you. The plan covers scope, acceptance
-checks, steps and whether to involve other conversations. If you don't set a time budget, the model suggests one
-separately from its estimate of how long the work will take. If the estimate exceeds the budget, the model
-should suggest adjustments.
+The model can investigate without editing files or assigning work. It suggests defaults and asks only for decisions
+it needs from you. A simple plan can be a few sentences. The model estimates how long the work will take and
+suggests a time budget if you haven't set one. If the estimate exceeds the budget, it proposes adjustments.
 
 - Send `/plan` again to summarize the latest agreement and end planning **without** authorizing work.
-- Say “go ahead” to have the model coordinate execution here, or send `/worktree` to hand off the agreed plan.
-  The handoff should include the goal, steps, time budget, constraints, stop conditions and acceptance checks.
-- Questions and hypotheticals don't authorize work. Cancel to end planning without proceeding.
+- Explicitly ask the model to start work here, or use `/worktree` as described below. The model should pass on
+  the agreed plan, including the time budget and stop conditions, when handing off work.
+- Cancel to end planning without proceeding.
 
 By default the model should stop and report when the goal is met and checks pass, the budget runs out (list unfinished
 work and wait for an extension), or you need to decide something (offer options and a recommendation). You can add

@@ -54,10 +54,8 @@ def test_builtin_plan_is_an_explicit_message_with_optional_requirements(tmp_path
     plan, = [c for c in usercommands.available(tmp_path, project=False) if c["name"] == "plan"]
     assert plan["kind"] == "builtin" and "规划" in plan["description"]
     body = usercommands.expand(tmp_path, "/plan", project=False)
-    assert "/plan" in body and "只读" in body and "`/worktree`" in body
-    assert "此前已用 `/plan`" in body and "尚未结束" in body
-    assert "执行预算" in body and "预计完成耗时" in body
-    assert "目标、步骤、时间预算、约束、退出条件和验收要求" in body
+    assert "/plan" in body and "/worktree" in body
+    assert all(term in body for term in ("只读", "汇总", "预算", "耗时", "退出条件"))
     assert "description:" not in body and "$ARGUMENTS" not in body
     requirements = "为导出增加 CSV 格式，限时 30 分钟。\n保留现有格式。"
     assert usercommands.expand(tmp_path, f"/plan {requirements}") == f"{body}\n\n{requirements}"
