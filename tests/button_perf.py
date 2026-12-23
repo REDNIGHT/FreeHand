@@ -217,10 +217,10 @@ EXPAND = Button('树·展开子对话', PARENT + ' .tree-fold',
 TREE_SWITCH = Button('树·打开子对话', CHILD + ' .name', SWITCH.done, f"visible('{CHILD}.current')")
 DRAFT = "ready('.welcome .where') && ready('#input') && !view.session"
 PLUS = Button('树·新建子对话', PARENT + ' .tree-new', DRAFT + f" && view.newParent === q('{PARENT}').dataset.sid")
-PROJECT_PLUS = Button('树·项目新建对话', HEAD + ' .tools button:last-child', DRAFT + ' && !view.opening',
+PROJECT_PLUS = Button('树·项目新建对话', HEAD + ' .tools button:not([data-menu])', DRAFT + ' && !view.opening',
                       "visible('.welcome')")
 ADD_PROJECT = Button('树·添加项目', '#tree-add', "ready('#dialog[open] input')", "visible('#dialog[open]')")
-PROJECT_MENU = Button('树·项目更多菜单', HEAD + ' .tools button:first-child',
+PROJECT_MENU = Button('树·项目更多菜单', HEAD + ' .tools button[data-menu]',
                       "ready('.pop button') && q('.pop').textContent.includes('New conversation here')",
                       "visible('.pop')")
 PROJECT_RIGHT = Button('树·项目右键菜单', HEAD, PROJECT_MENU.done, PROJECT_MENU.first, right=True)

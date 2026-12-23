@@ -204,7 +204,12 @@ def test_list_new_and_project_plus_keep_distinct_parents(tmp_path, page):
         page.eval("$('tree-view').click()")
         page.wait_for("Boolean(document.querySelector('.tree-children .tree-children .tree-row'))")
         assert page.eval("sessionMenu(view.session, '', {}).every(item => !String(item[0]).includes('Pin'))")
-        page.eval("document.querySelector('#tree-groups .proj-head .tools button:last-child').click()")
+        head = '#tree-groups .proj-head'
+        page.eval(f"document.querySelector('{head}').focus()")
+        ui.click(page, head + ' .tools button:last-child')
+        page.wait_for("document.querySelector('.pop')?.textContent.includes('New conversation here')")
+        ui.key(page, 'Escape')
+        ui.click(page, head + ' .tools button:first-child')
         page.wait_for('!view.session && !view.opening')
         e2e.send(page, 'project level')
         page.wait_for("document.querySelectorAll('.tree-row').length === 3")
@@ -330,7 +335,7 @@ def test_child_drafts_keep_their_parent_text_and_references_after_reload(tmp_pat
         assert session.info(session.sessions_dir() / page.eval('view.session'))['tree_parent'] == a.name
         child(b)
         assert page.eval('input.value') == 'draft for B'
-        page.eval("document.querySelector('#tree-groups .proj-head .tools button:last-child').click()")
+        page.eval("document.querySelector('#tree-groups .proj-head .tools button:first-child').click()")
         page.wait_for("!view.opening && input.value === 'root draft'")
         child(a)
         assert page.eval('[input.value, view.files.length]') == ['', 0]

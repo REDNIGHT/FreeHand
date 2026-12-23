@@ -3558,15 +3558,16 @@ function projectHead(p, open, toggle = null) {
     button.append(icon(name));
     button.addEventListener("click", (event) => { event.stopPropagation(); action(button); });
     tools.append(button);
+    return button;
   };
-  tool("more", "Project menu", (button) => popMenu(button, [
+  if (!p.missing) tool("plus", `New conversation in ${p.name}`, () => openFolder(p.path));
+  const more = tool("more", "Project menu", (button) => popMenu(button, [
     ...(p.missing ? [] : [["New conversation here", () => openFolder(p.path)]]),
     ...(p.path ? [["Copy its path", () => copy(p.path, "path copied")]] : []),
     ...(p.archived ? [[`Archived sessions (${p.archived})…`, () => showArchived(p)]] : []),
     ...(p.path ? ["-", ["Remove from the sidebar", () => removeProject(p)]] : []),
   ]));
-  tools.querySelector("button").dataset.menu = `project:${p.path}`;
-  if (!p.missing) tool("plus", `New conversation in ${p.name}`, () => openFolder(p.path));
+  more.dataset.menu = `project:${p.path}`;
   // a closed folder for a folded project, an open one for a project whose conversations show
   const mark = icon(open ? "folderOpen" : "folder");
   mark.classList.add("fold-mark");
@@ -3582,7 +3583,7 @@ function projectHead(p, open, toggle = null) {
   head.addEventListener("contextmenu", (event) => {
     event.preventDefault();
     closeMenus();
-    tools.querySelector("button").click();
+    more.click();
   });
   head.addEventListener("keydown", (event) => {
     if ((event.key === "Enter" || event.key === " ") && event.target === head) { event.preventDefault(); fold(); }
