@@ -9,6 +9,9 @@
 #checkout-bar:has(+ #model:not([hidden])) { max-width: 56%; }
 #checkout-bar .chip { min-width: 54px; max-width: 56%; border: 0; background: none; padding: 4px 7px;
   color: var(--muted); height: 30px; }
+#checkout-bar .chip.quick-merge { flex: none; min-width: 28px; justify-content: center; padding: 0;
+  margin-inline-start: calc(4px - var(--menu-gap)); color: var(--accent); background: var(--fill); }
+#checkout-bar .chip.quick-merge:hover { background: var(--press); }
 #checkout-bar :is(.branch, .merge-target) { position: relative; }
 #checkout-bar :is(.branch, .merge-target)::before { content: ""; position: absolute;
   inset-inline-start: calc(var(--menu-gap) / -2);

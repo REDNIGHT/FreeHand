@@ -81,6 +81,7 @@ def test_hg_main_to_current(client, repo, task, chrome_page):
     assert page.eval("document.querySelector('.merge-now').disabled")
     assert page.eval("document.querySelector('.merge-target').title.split('\\n').slice(1, 3)") == [
         '→ 主线已包含当前分支', '← 当前分支尚未包含主线']
+    assert page.eval("document.querySelector('.quick-merge:not([hidden])').title") == '将 stable 合入 topic'
     review_screenshots(page, 'hg-incoming')
     click(page, '.merge-from-main')
     page.wait_for("!!document.querySelector('.merge-target:enabled')", 40)
@@ -89,6 +90,7 @@ def test_hg_main_to_current(client, repo, task, chrome_page):
     assert (c.cwd / 'code').read_text() == 'from main' and hgflow.current(repo) == main
     assert hgflow.current(c.cwd)['bookmark'] == 'topic' and not sent
     assert page.eval("document.querySelector('.merge-success').textContent") == '合并成功：stable → topic'
+    assert page.eval("!document.querySelector('.quick-merge')")
 
 
 def test_hg_named_round_trip_clears_both_arrows(client, repo, chrome_page, monkeypatch):

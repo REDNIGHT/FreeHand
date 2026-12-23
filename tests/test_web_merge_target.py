@@ -48,6 +48,7 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
       return rule.content !== 'none' && rule.width === '1px';
     }).map(b => b.className)""") == ['chip branch', 'chip merge-target']
     check_arrows(page, 'pending', 'included')
+    assert page.eval("!document.querySelector('.quick-merge')")
     assert page.eval("document.querySelector('.merge-target').title.split('\\n').slice(1)") == [
         '→ 主线尚未包含当前分支', '← 当前分支已包含主线']
     review_screenshots(page, 'checkout-dividers')
@@ -146,6 +147,29 @@ def test_merge_ignores_saved_sync_back_until_explicit_reverse_merge(client, chec
     review_screenshots(page, 'merge-chat')
 
 
+def test_quick_merge_only_when_main_has_incoming_commits(client, checkout, chrome_page):
+    c, sent = checkout
+    main = client.hub.cwd
+    commit(main, 'main change')
+    head = wb.git(main, 'rev-parse', 'HEAD')
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.eval("freehandLanguage('zh')")
+    quick = '.merge-target + .quick-merge'
+    page.wait_for(f"document.querySelector('{quick}:not([hidden])')?.title === '将 main 合入 feature/login'")
+    review_screenshots(page, 'quick-merge')
+    page.set_viewport(320, 720)
+    assert page.eval("$('composer-tools').scrollWidth <= $('composer-tools').clientWidth")
+    click(page, quick)
+    page.wait_for(f"!document.querySelector('{quick}')")
+    assert page.eval("document.querySelector('.merge-success').textContent") == '合并成功：main → feature/login'
+    assert wb.git(main, 'rev-parse', 'HEAD') == wb.git(c.cwd, 'rev-parse', 'HEAD') == head and not sent
+    page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 10, 'y': 10})
+    page.set_viewport(1280, 773)
+    page.wait_for("!$('toasts').childElementCount")
+    review_screenshots(page, 'quick-merged')
+
+
 def test_main_to_current_leaves_main_unchanged(client, checkout, chrome_page):
     c, sent = checkout
     main = client.hub.cwd
@@ -184,6 +208,7 @@ def test_no_mainline_persists_until_reselected(client, checkout, chrome_page):
     click(page, '.targets-menu .branch-list button:first-child.no-mainline')
     page.wait_for("document.querySelector('.merge-target').textContent === '无主线'")
     assert targets.status(client, c)['target'] == ''
+    assert page.eval("!document.querySelector('.quick-merge')")
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.no-mainline .i')")
     assert not page.eval("document.querySelector('.merge-actions, .merge-sync, .merge-target[data-status=merged]')")

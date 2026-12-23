@@ -37,6 +37,9 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
   get, post, refresh }) => {
   const anchor = button('chip merge-target', '');
   anchor.setAttribute('aria-haspopup', 'dialog');
+  const mark = el('span', 'checkout-icon');
+  mark.append(icon('gitmerge'));
+  const quick = button('chip quick-merge', '', mark);
   anchor.hidden = true;
   bar.append(anchor);
   let seq = 0, key = '', state, pending;
@@ -67,6 +70,13 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     key = placeKey();
     labelPanel($('drawer-body').querySelector('.branch-mainline'));
     anchor.hidden = !s?.branch;
+    if (s?.target && s.incoming) {
+      const [current, main] = mergeLabels(s);
+      quick.title = tr(`Merge ${main} into ${current}`, `将 ${main} 合入 ${current}`);
+      quick.setAttribute('aria-label', quick.title);
+      quick.onclick = actionFor(s, key, 'merge-from-main', s.target, s.destination);
+      if (!quick.isConnected) bar.append(quick);
+    } else quick.remove();
     if (anchor.hidden) return;
     const arrows = s.target ? mainlineIcon(s.merged, s.incoming) : mainlineIcon();
     chip(anchor, arrows, s.target || none(), inclusionTitle(s), s.destination?.bookmark);
@@ -144,12 +154,13 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     }
     await load();
   }));
-  function entriesFor(s, here, footer) {
-    const act = (action, target, destination) => guard(async () => {
+  function actionFor(s, here, action, target, destination) {
+    return guard(async () => {
       if (here !== placeKey() || anchor.disabled) return;
+      if (action !== 'select') closeMenus();
       pending = null;
       ++seq;
-      anchor.disabled = true;
+      anchor.disabled = quick.disabled = true;
       try {
         const result = await post('merge-target', { action, target, expected_cwd: s.cwd, branch: s.branch,
           bookmark: s.bookmark, destination,
@@ -158,6 +169,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         pending = null;
         if (action === 'select') { ++seq; received(result); return; }
         if (result.merged && action === 'merge-from-main') {
+          if (state === s) draw({ ...s, incoming: false });
           const from = destination ? labelOf(destination) : target;
           toast(tr(`Merged ${from} into current branch`, `已将 ${from} 合入当前分支`));
         } else if (result.merged) toast(tr(`Merged into ${target}`, `已合并到 ${target}`));
@@ -167,10 +179,13 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         else toast(tr('Merge failed. AI handoff failed: ', '合并失败，未能交给 AI：') + result.deliveryError);
         if (result.retained) notice(tr('Worktree retained: ', '已保留工作树：') + result.retained);
       } finally {
-        anchor.disabled = false;
+        anchor.disabled = quick.disabled = false;
         if (here === placeKey() && action !== 'select') refresh({ pr: false });
       }
     });
+  }
+  function entriesFor(s, here, footer) {
+    const act = (action, target, destination) => actionFor(s, here, action, target, destination);
     const entries = s.targets ? s.targets.map(ref => {
       const label = el('span', 'hg-target');
       const name = ref.bookmark || ref.branch;
@@ -201,11 +216,11 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     direction(incoming, '←');
     incoming.disabled = !s.incoming;
     if (!s.incoming) incoming.title += tr(' (already included)', '（当前分支已包含主线）');
-    incoming.addEventListener('click', () => { closeMenus(); act('merge-from-main', s.target, s.destination)(); });
+    incoming.addEventListener('click', act('merge-from-main', s.target, s.destination));
     const action = button('merge-now');
     direction(action, '→');
     action.disabled = s.merged;
-    action.addEventListener('click', () => { closeMenus(); act('merge', s.target, s.destination)(); });
+    action.addEventListener('click', act('merge', s.target, s.destination));
     if (dest && dest.path !== s.mainRoot) footer.append(el('div', 'sub raw', dest.path));
     if (s.changes) footer.append(el('div', 'sub', tr('Uncommitted changes', '存在未提交修改')));
     if (!action.disabled || !incoming.disabled) footer.append(el('div', 'sub',
