@@ -184,7 +184,7 @@ def test_skill_completion_and_removal_only_change_this_conversation(client, chro
     assert not p.exceptions
 
 
-def test_bot_autosave_failure_keeps_text_until_corrected(client, chrome_page):
+def test_bot_autosave_failure_keeps_text_until_corrected(client, chrome_page, monkeypatch):
     p = chrome_page
     sid = web.create(client)
     folder = client.hub.controller(sid).dir
@@ -196,9 +196,13 @@ def test_bot_autosave_failure_keeps_text_until_corrected(client, chrome_page):
     too_long = "a" * (bot_panel.TEXT_MAX + 1)
     type_into(p, DUTY, too_long)
     p.wait_for(f"{warning}.textContent.includes('未保存')")
+    # Even if the service would now accept the failed edit, reopening must not overwrite another window's save.
+    monkeypatch.setattr(bot_panel, "TEXT_MAX", len(too_long))
+    client.request(f"/api/sessions/{sid}/bot", {"action": "duty", "text": "其他窗口已保存"})
     bot_tab(p)
     assert p.eval(f"{PANEL}.querySelector('{DUTY}').value") == too_long
-    assert bot_panel.load(folder)["duty"] == ""
+    assert p.eval(f"{warning}.textContent.includes('未保存')")
+    assert bot_panel.load(folder)["duty"] == "其他窗口已保存"
     type_into(p, DUTY, "修正后的职责")
     p.wait_for(f"!{warning}.textContent")
     assert bot_panel.load(folder)["duty"] == "修正后的职责"
@@ -206,6 +210,32 @@ def test_bot_autosave_failure_keeps_text_until_corrected(client, chrome_page):
     p.eval(f"{SWITCH}.click()")
     p.wait_for(f"{SWITCH}.getAttribute('aria-checked') === 'false'")
     assert bot_panel.load(folder)["duty"] == ""
+    assert not p.exceptions
+
+
+def test_bot_autosave_flushes_latest_edit_after_inflight_write(client, chrome_page):
+    p = chrome_page
+    sid = web.create(client)
+    folder = client.hub.controller(sid).dir
+    client.request(f"/api/sessions/{sid}/bot", {"action": "set-enabled", "enabled": True})
+    web.start(p, client, sid)
+    bot_tab(p)
+    p.eval("""(() => {
+        const fetch = window.fetch;
+        window.fetch = (url, init) => {
+            if (String(url).endsWith('/bot') && JSON.parse(init.body).action === 'memory') {
+                window.fetch = fetch;
+                return new Promise(resolve => { window.resumeSave = () => resolve(fetch(url, init)); });
+            }
+            return fetch(url, init);
+        };
+    })()""")
+    type_into(p, MEMORY, "first")
+    p.wait_for("!!window.resumeSave")
+    type_into(p, MEMORY, "last")
+    p.eval(f"{SWITCH}.click(); window.resumeSave()")
+    p.wait_for(f"{SWITCH}.getAttribute('aria-checked') === 'false'")
+    assert bot_panel.load(folder)["memory"] == "last"
     assert not p.exceptions
 
 
