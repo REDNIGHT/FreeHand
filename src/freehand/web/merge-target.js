@@ -38,7 +38,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
   const anchor = button('chip merge-target', '');
   anchor.setAttribute('aria-haspopup', 'dialog');
   const mark = el('span', 'checkout-icon');
-  mark.append(icon('gitmerge'));
+  mark.append(icon('gitmerge'), icon('fromMain'));
   const quick = button('chip quick-merge', '', mark);
   anchor.hidden = true;
   bar.append(anchor);
