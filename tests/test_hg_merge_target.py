@@ -86,7 +86,7 @@ def test_same_names_bound_to_share_and_invalidated_on_switch(client, repo, task,
         patch.setattr(hg_merge_target, '_check', record)
         before = info(client, c)
     assert checked == [repo]
-    assert len(before['targets']) == 2
+    assert len(before['targets']) == 3
     choice = next(t for t in before['targets'] if t['path'] == str(other.cwd))
     assert choice == {'path': str(other.cwd)}
     assert submit(client, c, before, choice)[0] == 200
@@ -232,3 +232,17 @@ def test_native_source_does_not_bypass_destination_or_registered_identity(client
     records[str(c.cwd)] = {'managed': False, 'identity': hgshares.identity(dest)}
     session._atomic_write_json(registry, records)
     assert get(client, 'checkout-picker', c.dir.name, cwd=c.cwd, picker='targets')[0] == 409
+
+
+def test_choose_current_share_but_never_merge_it_into_itself(client, repo, task):
+    c, sent = task
+    before = info(client, c)
+    choice = next(row for row in before['targets'] if row['path'] == str(c.cwd))
+    code, selected = submit(client, c, before, choice)
+    assert code == 200 and selected['destination'] == choice and selected['target'] == 'default'
+    saved_state = info(client, c)
+    assert all(selected[k] == saved_state[k] for k in ('target', 'sourceId', 'targetId', 'merged', 'incoming'))
+    assert selected['merged'] and not selected['incoming']
+    for incoming in (True, False):
+        assert submit(client, c, selected, incoming=incoming)[0] == 409
+    assert not sent and hgflow.current(c.cwd)['node'] == before['sourceId']

@@ -30,9 +30,17 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     return lines.join('\n');
   }
   const labelOf = ref => [ref.branch, ref.bookmark].filter(Boolean).join(' · ');
+  function labelPanel(node) {
+    if (!node) return;
+    const s = key === placeKey() && state;
+    const label = s?.target ? (s.destination ? labelOf(s.destination) : s.target) : none();
+    node.textContent = s?.target ? `${tr('Mainline', '主线分支')} · ${label}` : label;
+    node.title = s?.destination ? `${label} · ${s.destination.path}` : label;
+  }
   function draw(s) {
     state = s;
     key = placeKey();
+    labelPanel($('drawer-body').querySelector('.branch-mainline'));
     anchor.hidden = !s?.branch;
     if (anchor.hidden) return;
     const arrows = s.target ? mainlineIcon(s.merged, s.incoming) : mainlineIcon();
@@ -146,7 +154,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       label.append(el('span', 'raw', baseName(ref.path)));
       return { title: ref.path, match: `${labelOf(ref)} ${ref.path}`, label,
         selected: ref.path === s.destination?.path, run: act('select', ref.branch, ref) };
-    }) : s.branches.filter(b => b !== s.branch).map(b => ({
+    }) : s.branches.map(b => ({
       title: b, match: b, label: refLabel(b), selected: b === s.target, run: act('select', b),
     }));
     entries.unshift({ cls: 'no-mainline', title: none(), match: none(), label: none(),
@@ -158,7 +166,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     }
     const dest = s.destination;
     let current = s.branch, main = s.target;
-    if (dest && current === main) {
+    if (dest && dest.path !== s.root && current === main) {
       current = s.bookmark || current;
       main = dest.bookmark || main;
       if (current === main) [current, main] = [baseName(s.root), baseName(dest.path)];
@@ -185,5 +193,5 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     footer.append(buttons);
     return entries;
   }
-  return { render, update };
+  return { render, update, labelPanel };
 };

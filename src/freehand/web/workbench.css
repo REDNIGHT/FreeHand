@@ -14,6 +14,8 @@
 .git-heading { justify-content: space-between; }
 .git-options { border-color: transparent; font-size: 12px; color: var(--muted); }
 .git-content { display: flex; flex-direction: column; gap: 12px; }
+.branch-mainline { color: var(--soft); font-size: 13px; padding-block: 4px 8px; border-bottom: 1px solid var(--hair);
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; flex: none; }
 .git-content > .btn { align-self: flex-end; }
 .git-selection[hidden] { display: none; }
 .git-files > .lede { padding: 16px; }

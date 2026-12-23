@@ -116,7 +116,11 @@ def bind(bench, cwd: Path, data: dict, metadata: dict) -> Path:
             require((here['node'], here['branch'], here['bookmark']) ==
                     (data.get('node'), data.get('expected'), data.get('bookmark')), STALE, 409)
         if action not in ('use', 'share'):
-            return _apply(bench, tree, data, here)
+            here = _apply(bench, tree, data, here)
+        ref = target.get('hgRef')
+        if (action != 'share' and ref and ref['path'] == str(tree) and not here['new_branch']
+                and ref['name'] == here[ref['kind']]):
+            target['hg'] = {'path': str(tree), 'branch': here['branch'], 'bookmark': here['bookmark']}
         return here
 
     if action == 'share':

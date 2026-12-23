@@ -96,7 +96,7 @@ def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
     branch = row['branch'] if action == 'use' else gitflow.branch_name(data.get('branch'))
     heads, _ = merge_target.local_heads(root)
     target = data.get('target')
-    require(target == '' or (isinstance(target, str) and target in heads and target != branch),
+    require(target == '' or (isinstance(target, str) and target in heads),
             merge_target.STALE, 409)
     if action != 'use':
         require(not any(r['branch'] == branch for r in rows), 'Branch already checked out. 分支已绑定工作树。', 409)

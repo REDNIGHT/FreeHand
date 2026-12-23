@@ -42,7 +42,7 @@ def _git_state(cwd: Path, root: Path, heads: dict, source: str, prefs: dict, *, 
     if 'target' not in prefs:
         trees = registered_worktrees(root, main_only=True)
         target = trees[0]['branch'] if trees else ''
-    if not isinstance(target, str) or target not in heads or target == source:
+    if not isinstance(target, str) or target not in heads:
         target = ''
     merged = incoming = None
     if source and target and heads[source] == heads[target]:
@@ -136,7 +136,7 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
         root = git_root(cwd)
         heads, source = local_heads(root)
         require(source and source == data.get('branch') and isinstance(target, str)
-                and target != source and (target == '' or target in heads), STALE, 409)
+                and (target == '' or target in heads), STALE, 409)
         # An explicit empty selection must survive reloads; missing preferences use the main folder.
         prefs = {**read_json(c.dir / FILE), 'target': target}
         session._atomic_write_json(c.dir / FILE, prefs)

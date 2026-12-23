@@ -74,7 +74,7 @@ def test_stale_merge_rejected_without_starting_ai(client, checkout):
     before = status(client, c)
     commit(client.hub.cwd, 'main')
     assert submit(client, c, before)[0] == 409
-    assert submit(client, c, before, 'feature/login')[0] == 409
+    assert submit(client, c, before, 'missing')[0] == 409
     assert not sent
 
 
@@ -193,3 +193,16 @@ def test_merge_from_main_conflict_aborts_in_current_checkout(client, checkout):
     assert '不要修改主线' in sent[0][0] and '"target": "feature/login"' in sent[0][0]
     assert (c.cwd / 'a.txt').read_text() == 'keep feature' and not git(c.cwd, 'status', '--porcelain')
     assert (client.hub.cwd / 'a.txt').read_text() == 'keep main'
+
+
+def test_select_current_as_mainline_never_merges(client, checkout):
+    c, sent = checkout
+    before = status(client, c)
+    code, selected = submit(client, c, before, before['branch'])
+    assert code == 200 and selected['target'] == selected['branch'] == 'feature/login'
+    saved_state = status(client, c)
+    assert all(selected[k] == saved_state[k] for k in ('target', 'sourceId', 'targetId', 'merged', 'incoming'))
+    assert selected['merged'] and not selected['incoming']
+    for incoming in (True, False):
+        assert submit(client, c, selected, incoming=incoming)[0] == 409
+    assert not sent and git(c.cwd, 'rev-parse', 'HEAD').strip() == before['sourceId']
