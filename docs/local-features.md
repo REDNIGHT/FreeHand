@@ -46,6 +46,7 @@
 | F032 | 对话树按钮双下划线，按结束时间和点击次数独立缩短 | `feature/tree-underlines` | 应用层 | 无 |
 | F033 | Git/Hg 项目工作树快照、三入口手动分段刷新、占用数和对话名单 | `feature/worktree-snapshot` | 应用层 | 无等价实现 |
 | F034 | 项目相对任务目录、独立任务文件、增量整理、手动刷新归档及确认后执行 | `任务面板` | 适配 | 无等价实现 |
+| F035 | 对话树相邻项目分组间显示清晰横向分隔线 | `project-divider` | 应用层 | 无等价实现 |
 
 ## 实现、数据与升级检查
 
@@ -93,6 +94,7 @@
 | F032 | `web/conversation-tree.*`、`web/app.js`、`web/workbench.js` | `freehand.treeClicks`、`freehand.appearance`；归零与重选 |
 | F033 | `worktree_snapshot.py`、`web/worktree-snapshot.*`、`server.py` | 家目录 `cache/worktrees/<vcs>/`；仅展示，不授权 |
 | F034 | `task_panel.py`、`extensions/task_turn.py`、`web/task-panel.*` | 家目录 `task-folders/`；当前工作树任务和归档 |
+| F035 | `web/conversation-tree.css` | 仅树视图相邻 `.proj` 之间；明暗主题、折叠与单项目 |
 
 F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
 F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。
@@ -262,6 +264,8 @@ F034 项目共用相对路径，默认 `.tasks`，按当前 Git 工作树或 Hg 
 折叠时仅按文件名计数、查重，归档内容展开才加载。用户确认后在当前对话或新建子对话执行，不自动刷新。
 AI 整理只追加候选新任务；核对重复、用户修改优先、子对话工作位置及回合异常的无损处理。
 
+F035 对话树中相邻项目分组之间显示一条横向分隔线，居中于两组原有的 6px 间距，使用 `var(--faint)` 颜色，明暗主题下均比 `--hair` 普通弱分隔线更醒目。分隔线以绝对定位绘制，不占布局、不拦截指针，仅作用于 `#tree-groups > .proj + .proj`；首个项目前、最后一个项目后、组内会话行及父子节点之间不加线。项目折叠或展开后分隔线随分组移动且不重复绘制；列表视图及其他界面不变。
+
 ## 回归测试索引
 
 测试路径相对 `tests/`。在项目根运行 `uv run pytest -q tests/文件名`，涉及浏览器时追加 `--require-browser`。
@@ -316,5 +320,6 @@ AI 整理只追加候选新任务；核对重复、用户修改优先、子对�
 | F032 | `test_web_tree_underlines.py`、`test_web_conversation_tree.py` |
 | F033 | `test_worktree_snapshot.py`、`test_web_worktree_snapshot.py`、F019、F022、F030 |
 | F034 | `test_task_panel.py`、`test_task_panel_hg.py`、`test_web_task_panel.py`、`test_web_workbench.py` |
+| F035 | `test_web_conversation_tree.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
