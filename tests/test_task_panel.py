@@ -48,30 +48,34 @@ def test_refresh_and_lazy_archive(tmp_path, monkeypatch):
     assert panel.Board(tmp_path).active[key] == dict(item, status='todo')
 
 
-def test_legacy_archive_kept_and_duplicate_target_untouched(tmp_path):
-    key = 'T-000000000001'
-    other = 'T-000000000002'
-    legacy_dir = tmp_path / 'completed'
-    legacy_dir.mkdir()
-    legacy = legacy_dir / f'{key}.000000000000000000000000.json'
-    item = {'id': key, 'title': 'Done', 'status': 'completed', 'updated_at': '2026-01-01T00:00:00+00:00'}
-    legacy.write_text(json.dumps(item))
-    (tmp_path / 'active').mkdir()
-    same = {'id': key, 'title': 'Done', 'status': 'completed'}
-    (tmp_path / 'active' / f'{key}.json').write_text(json.dumps(same))
+def test_unsupported_filenames_are_reported_and_never_migrated(tmp_path):
+    item = {'id': 'T-abcdef012345', 'title': 'Done', 'status': 'completed'}
+    old = ['active/T-abcdef012345.json', 'completed/T-abcdef012345.000000000000000000000000.json']
+    raw = json.dumps(item)
+    for name in old:
+        path = tmp_path / name
+        path.parent.mkdir()
+        path.write_text(raw)
     board = panel.Board(tmp_path)
-    assert board.files[key] == legacy and board.snapshot()['count'] == 1
     board.refresh()
-    # A same-name canonical target that already exists is never overwritten.
-    assert (tmp_path / 'active' / f'{key}.json').exists()
-    assert any(i['file'] == f'active/{key}.json' for i in board.issues)
-    assert legacy.exists()
-    # A different archive file for the same task remains isolated; the legacy archive still loads.
-    extra = legacy_dir / f'{other}.json'
-    extra.write_text('{broken')
-    listed = panel.list_archived(tmp_path)
-    assert [t['id'] for t in listed['tasks']] == [key]
-    assert listed['issues'] and listed['issues'][0]['file'] == f'completed/{other}.json'
+    assert not board.items and not board.files
+    assert {i['file'] for i in board.issues} == set(old)
+    assert not panel.list_archived(tmp_path)['tasks']
+    with pytest.raises(ValueError):
+        panel.update_task(tmp_path, item['id'], {'status': 'todo'}, expected=panel.digest(item))
+    assert all((tmp_path / name).read_text() == raw for name in old)
+
+
+def test_duplicate_archive_target_is_untouched(tmp_path):
+    item = panel.Board(tmp_path).add([{'title': 'Done', 'status': 'completed'}])[0]
+    name = panel.task_name(item)
+    (tmp_path / 'completed').mkdir()
+    target = tmp_path / 'completed' / name
+    target.write_text('keep')
+    board = panel.Board(tmp_path)
+    board.refresh()
+    assert board.snapshot()['duplicates'] == [item['id']]
+    assert (tmp_path / 'active' / name).exists() and target.read_text() == 'keep'
 
 
 def test_invalid_or_unrelated_sources_untouched(tmp_path):
@@ -83,7 +87,7 @@ def test_invalid_or_unrelated_sources_untouched(tmp_path):
     good = {'id': 'T-000000000001', 'title': 'Good', 'status': 'todo'}
     mismatch = {'id': 'T-deadbeef0000', 'title': 'Wrong id', 'status': 'todo'}
     broken = {'title': 'no id'}
-    (active / 'T-000000000001.json').write_text(json.dumps(good))
+    (active / panel.task_name(good)).write_text(json.dumps(good))
     (active / 'T-000000000002.json').write_text(json.dumps(mismatch))
     (active / 'T-000000000003.json').write_text('{oops')
     (active / 'T-000000000004.json').write_text('<<<<<<< HEAD\n{"id":"T-000000000004"}\n=======\n{}\n>>>>>>> other\n')
@@ -116,7 +120,7 @@ def test_invalid_or_unrelated_sources_untouched(tmp_path):
         panel.Board(root)
 
 
-def test_archive_sort_and_legacy_file_kept(tmp_path):
+def test_archive_sort(tmp_path):
     root = tmp_path / 'tasks'
     (root / 'completed').mkdir(parents=True)
     rows = [
@@ -126,15 +130,10 @@ def test_archive_sort_and_legacy_file_kept(tmp_path):
     ]
     for key, stamp in rows:
         data = {'id': key, 'title': f'Task {key}', 'status': 'completed', 'updated_at': stamp}
-        (root / 'completed' / f'{key}.json').write_text(json.dumps(data))
-    (root / 'completed' / 'T-000000000004.1234567890abcdef12345678.json').write_text(json.dumps(
-        {'id': 'T-000000000004', 'title': 'Legacy', 'status': 'completed',
-         'completed_at': '2026-04-01T00:00:00+00:00', 'updated_at': '2026-04-01T00:00:00+00:00'}))
+        (root / 'completed' / panel.task_name(data)).write_text(json.dumps(data))
     listed = panel.list_archived(root)
-    assert [t['id'] for t in listed['tasks']] == ['T-000000000004', 'T-000000000002', 'T-000000000003',
-                                                 'T-000000000001']
-    assert listed['count'] == 4
-    assert (root / 'completed' / 'T-000000000004.1234567890abcdef12345678.json').exists()
+    assert [t['id'] for t in listed['tasks']] == ['T-000000000002', 'T-000000000003', 'T-000000000001']
+    assert listed['count'] == 3
 
 
 def test_completed_at_is_recorded_on_completion(tmp_path):
@@ -474,11 +473,11 @@ def test_named_files_keep_identity_and_archive_without_overwrite(client):
     assert json.loads(target.read_text())['id'] == key
 
 
-def test_legacy_active_file_and_long_titles(tmp_path):
+def test_active_file_and_long_titles(tmp_path):
     active = tmp_path / 'active'
     active.mkdir()
-    old = {'title': 'Existing', 'id': 'T-0001', 'status': 'todo'}
-    path = active / 'T-0001.json'
+    old = {'title': 'Existing', 'id': 'T-00000001abcd', 'status': 'todo'}
+    path = active / panel.task_name(old)
     path.write_text(json.dumps(old))
     updated, name = panel.update_task(tmp_path, old['id'], {'progress': 5}, expected=panel.digest(old))
     assert path.is_file() and name == path.name
@@ -496,8 +495,10 @@ def test_sources_cannot_redirect_storage_or_expose_internal_folders(client, tmp_
     old = client.hub.cwd / 'prior'
     old.mkdir()
     (old / 'requirements.md').write_text('keep')
+    assert '路径列表' in str(req('binding', 409))
+    assert panel.read(config) == 'prior'
+    config.unlink()
     args = req('binding')
-    assert args['previous'] == 'prior' and args['directories'] == ['prior']
     assert not req('refresh', **args)['tasks']
     for invalid in ('.TASKS', 'docs;.tasks/active', 'docs;../outside', 'docs/.git', '.hg'):
         req('bind', 409, directory=invalid, **args)
