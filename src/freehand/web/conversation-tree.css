@@ -4,6 +4,8 @@
 #conversation-tree .side-head { bottom: auto; }
 #tree-groups .proj-head[draggable=true] { cursor: grab; }
 #tree-groups .proj-head[draggable=true]:active { cursor: grabbing; }
+/* Alternate projects get a slightly lighter band so long trees scan by project. */
+#tree-groups > .proj:nth-child(even) { background: light-dark(#ffffff, #1e1e24); }
 /* Leave room for the count, status icons and both actions even at the deepest indentation. */
 #conversation-tree .tree-children { border-left: 1px solid var(--hair); padding-left: 2px;
   margin-left: clamp(0px, 100% - 185px, 12px); }

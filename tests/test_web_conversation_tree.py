@@ -658,3 +658,37 @@ def test_tree_failure_clears_on_open_and_mark_unread_survives_refresh(tmp_path, 
         assert not model.requests and not page.exceptions
     finally:
         e2e.stop(httpd, model)
+
+
+def test_even_tree_projects_get_a_lighter_band_without_touching_list_view(tmp_path, page):
+    folders = [tmp_path / name for name in ('alpha', 'beta', 'gamma', 'delta')]
+    for folder in folders:
+        folder.mkdir()
+    for index, folder in enumerate(folders):
+        saved(folder, f'Project {index + 1}', 4 - index)
+    model = FakeResponses([])
+    httpd, _ = e2e.serve(folders[0], model.url, page)
+    try:
+        page.eval("$('tree-view').click()")
+        page.wait_for("document.querySelectorAll('#tree-groups > .proj').length === 4")
+        for theme, expected in [('light', 'rgb(255, 255, 255)'), ('dark', 'rgb(30, 30, 36)')]:
+            page.eval(f"applyTheme('{theme}')")
+            expected_side = 'rgb(20, 20, 23)' if theme == 'dark' else 'rgb(247, 247, 248)'
+            page.wait_for(f"getComputedStyle($('side')).backgroundColor === {expected_side!r}")
+            colors = page.eval("[...document.querySelectorAll('#tree-groups > .proj')]"
+                               ".map(group => getComputedStyle(group).backgroundColor)")
+            assert colors == ['rgba(0, 0, 0, 0)', expected, 'rgba(0, 0, 0, 0)', expected]
+            assert page.eval("""[...document.querySelectorAll('#tree-groups > .proj:nth-child(even) .tree-row')].every(
+              row => {
+                const r = row.getBoundingClientRect(), g = row.closest('.proj').getBoundingClientRect();
+                return r.left >= g.left && r.right <= g.right && r.top >= g.top && r.bottom <= g.bottom;
+              })""")
+        ui.review_screenshots(page, 'tree-even-project-bands')
+        page.eval("applyTheme('system')")
+        page.eval("$('list-view').click()")
+        page.wait_for("!$('projects').hidden && document.querySelectorAll('#project-list .proj').length === 4")
+        assert page.eval("[...document.querySelectorAll('#project-list .proj')]"
+                         ".every(group => getComputedStyle(group).backgroundColor === 'rgba(0, 0, 0, 0)')")
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
