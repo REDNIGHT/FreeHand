@@ -1,10 +1,9 @@
-// Text edits stay in this conversation's settings. Only a skill can be added to the message draft.
+// Text edits stay in this conversation's settings. They never change the message draft.
 "use strict";
 (() => {
   const tr = (en, zh) => document.documentElement.lang === "zh-CN" ? (zh || en) : en;
   const request = (sid, body) => api(`/api/sessions/${sid}/bot`, body);
   let active = null;
-  const skillsOpen = new Set();
   const pending = new Map();
 
   // An editor can disappear while its debounce or request is still pending. Keep the last edit with its session.
@@ -37,13 +36,6 @@
   }
   addEventListener("pagehide", () => flush());
   document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
-
-  const button = (label, fn, cls = "") => {
-    const b = el("button", `btn ${cls}`.trim(), label);
-    b.type = "button";
-    b.addEventListener("click", fn);
-    return b;
-  };
 
   const statusText = (s) => {
     if (!s.configured) return tr("Not set", "未设置");
@@ -78,8 +70,7 @@
         if (token !== seq || !mine()) return;
         data = next;
         error.textContent = "";
-        if (payload.action.startsWith("skill-")) body.querySelector("[data-module=skill]").replaceWith(skillModule());
-        else draw();
+        draw();
       } catch (e) {
         if (token === seq && mine()) error.textContent = e.message;
       }
@@ -87,78 +78,108 @@
 
     function editor(key, label, placeholder, rows) {
       const id = `${sid}:${key}`;
-      const box = el("label", "bot-editor");
+      const box = el("div", "bot-editor");
       box.dataset.module = key;
+      const title = el("label", "bot-module-name", label);
+      title.htmlFor = `bot-${key}`;
       const area = el("textarea", "bot-input");
+      area.id = title.htmlFor;
       area.rows = rows;
       area.placeholder = placeholder;
       area.setAttribute("aria-label", label);
       const draft = pending.get(id);
-      area.value = draft?.text ?? data[key];
+      const skills = key === "skills";
+      area.value = draft?.text ?? (skills ? data.skills.map(name => `/${name}`).join("\n") : data[key]);
       const warning = draft?.error || el("span", "bot-error");
       warning.setAttribute("role", "alert");
+      box.append(title, area, warning);
+      if (skills) skillMenu(box, area);
       area.addEventListener("input", () => {
         const edit = pending.get(id) || { sid, key, error: warning };
         clearTimeout(edit.timer);
         edit.text = area.value;
         pending.set(id, edit);
+        // A slash prefix is a search, not a failed save. Blur still validates unfinished lines.
+        if (skills && !box.querySelector(".menu").hidden) return;
         edit.timer = setTimeout(() => save(id), 350);
       });
       area.addEventListener("blur", () => save(id));
-      box.append(el("span", "bot-module-name", label), area, warning);
       return box;
     }
 
-    // A slash command belongs where the caret is: it composes with whatever is already typed instead of replacing it.
-    function addDraftCommand(snippet) {
-      const value = input.value;
-      const start = input.selectionStart ?? value.length, end = input.selectionEnd ?? start;
-      const before = value.slice(0, start), after = value.slice(end);
-      const gap = (c) => Boolean(c) && !/\s/.test(c);
-      const piece = (gap(before.at(-1)) ? " " : "") + snippet + (after ? (gap(after[0]) ? " " : "") : " ");
-      setInput(before + piece + after, before.length + piece.length);
-      grow();
-      keepDraft();
-      input.focus();
-      toast(tr("Added to the draft. Nothing was sent.", "已加入草稿，尚未发送。"));
-    }
-
-    function skillModule() {
-      const pinned = new Set(data.skills);
-      const box = el("details", "bot-module");
-      box.dataset.module = "skill";
-      box.open = skillsOpen.has(sid);
-      box.addEventListener("toggle", () => box.open ? skillsOpen.add(sid) : skillsOpen.delete(sid));
-      const summary = el("summary", "");
-      const count = tr(`${pinned.size} ${pinned.size === 1 ? "skill" : "skills"}`, `${pinned.size} 项`);
-      summary.append(el("span", "bot-module-name", tr("Skills", "技能管理")),
-        el("span", "bot-module-meta", count), icon("chev"));
-      box.append(summary);
-      const list = el("div", "bot-skills");
-      if (!data.offered.length) list.append(el("p", "bot-hint", tr("No skills are available here.", "当前没有可用技能。")));
-      for (const s of data.offered) {
-        const on = pinned.has(s.name);
-        const row = el("div", `bot-skill${on ? " pinned" : ""}`);
-        row.dataset.skill = s.name;
-        const info = el("div", "bot-skill-info");
-        const name = el("span", "bot-skill-name", s.name);
-        name.title = s.description || s.name;
-        info.append(name, el("span", "bot-skill-desc", s.description || ""));
-        const actions = el("div", "bot-actions");
-        const pin = button(on ? tr("Unpin", "取消固定") : tr("Pin", "固定"),
-          () => act({ action: on ? "skill-unpin" : "skill-pin", name: s.name }));
-        pin.setAttribute("aria-pressed", String(on));
-        const use = button(tr("Add to draft", "加入草稿"), () => addDraftCommand(`/${s.name}`));
-        use.title = tr(`Add /${s.name} to the message box at the cursor; it is not sent`,
-          `在输入框光标处加入 /${s.name}，不会发送`);
-        actions.append(use, pin);
-        row.append(info, actions);
-        list.append(row);
+    function skillMenu(box, area) {
+      const menu = el("div", "menu bot-suggestions");
+      menu.id = "bot-skill-options";
+      menu.setAttribute("role", "listbox");
+      area.setAttribute("aria-controls", menu.id);
+      area.setAttribute("aria-autocomplete", "list");
+      area.spellcheck = false;
+      box.append(menu);
+      let selected = 0;
+      const close = () => {
+        menu.hidden = true;
+        area.removeAttribute("aria-activedescendant");
+      };
+      close();
+      function highlight(index) {
+        const n = menu.children.length;
+        selected = (index + n) % n;
+        for (const item of menu.children) {
+          const on = item === menu.children[selected];
+          item.classList.toggle("on", on);
+          item.setAttribute("aria-selected", String(on));
+        }
+        const item = menu.children[selected];
+        area.setAttribute("aria-activedescendant", item.id);
+        item.scrollIntoView({ block: "nearest" });
       }
-      box.append(list,
-        el("p", "bot-hint", tr("Pinned skills stay with this conversation; the skill itself is unchanged.",
-          "固定只影响这条对话的列表，不修改或删除技能本体。")));
-      return box;
+      function suggest() {
+        close();
+        if (area.selectionStart !== area.selectionEnd) return;
+        const caret = area.selectionStart, text = area.value;
+        const start = text.slice(0, caret).lastIndexOf("\n") + 1;
+        const next = text.indexOf("\n", caret);
+        const end = next < 0 ? text.length : next;
+        const word = text.slice(start, caret).trimStart().toLowerCase();
+        if (!/^\/[\w-]*$/.test(word)) return;
+        if (caret === end && data.offered.some(s => `/${s.name}` === word)) return;
+        const used = new Set(text.toLowerCase().split("\n").map(line => line.trim()));
+        menu.replaceChildren();
+        for (const { name, description } of data.offered) {
+          const value = `/${name}`;
+          if (!value.startsWith(word) || used.has(value)) continue;
+          const item = el("button", "");
+          item.type = "button";
+          item.tabIndex = -1;
+          item.id = `bot-option-${name}`;
+          item.setAttribute("role", "option");
+          item.append(el("span", "k", value), el("span", "d", description));
+          item.addEventListener("mousedown", e => e.preventDefault());
+          item.addEventListener("click", () => {
+            area.setRangeText(`${value}\n`, start, next < 0 ? end : end + 1, "end");
+            area.dispatchEvent(new Event("input", { bubbles: true }));
+          });
+          menu.append(item);
+        }
+        if (!menu.childElementCount) return;
+        menu.hidden = false;
+        highlight(0);
+      }
+      area.addEventListener("input", suggest);
+      area.addEventListener("click", suggest);
+      area.addEventListener("blur", close);
+      area.addEventListener("keydown", event => {
+        if (menu.hidden || composing(event)) return;
+        const key = event.key;
+        if (key === "ArrowDown" || key === "ArrowUp") highlight(selected + (key === "ArrowDown" ? 1 : -1));
+        else if (key === "Tab" || (key === "Enter" && !event.shiftKey)) menu.children[selected].click();
+        else if (key === "Escape") close();
+        else {
+          if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(key)) close();
+          return;
+        }
+        event.preventDefault();
+      });
     }
 
     function scheduleModule() {
@@ -204,7 +225,7 @@
       const nodes = [error, head];
       if (!enabled) {
         nodes.push(el("p", "bot-entry", tr(
-          "Bot mode is off for this conversation. Turn it on to keep duties, memories, pinned skills and a "
+          "Bot mode is off for this conversation. Turn it on to keep duties, memories, skills and a "
           + "routine task shortcut here.",
           "当前对话未开启 Bot 模式。开启后在这里管理本条对话的工作职责、记忆、技能和例行任务入口。")));
         body.replaceChildren(...nodes);
@@ -213,7 +234,8 @@
       nodes.push(
         editor("duty", tr("Duties", "工作职责"), tr("Responsibilities", "这条对话负责什么？"), 4),
         editor("memory", tr("Memory", "记忆"), tr("Notes and preferences", "记录偏好和注意事项"), 6),
-        skillModule(), scheduleModule());
+        editor("skills", tr("Skills", "技能"), tr("Type / to select a skill, one per line", "输入 / 选择技能，每行一个"), 4),
+        scheduleModule());
       body.replaceChildren(...nodes);
     }
 

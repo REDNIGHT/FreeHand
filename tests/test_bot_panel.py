@@ -79,7 +79,7 @@ def test_old_memories_join_in_order_without_truncation_or_resurrection(client):
     assert get(client, sid)["memory"] == ""
 
 
-def test_skills_are_pinned_from_those_offered_without_touching_them(client, isolated_home):
+def test_skill_lines_are_validated_together_without_touching_skill_files(client, isolated_home):
     base = isolated_home / "skills" / "review"
     base.mkdir(parents=True)
     skill = "---\nname: review\ndescription: Review a change\n---\nBody\n"
@@ -88,15 +88,25 @@ def test_skills_are_pinned_from_those_offered_without_touching_them(client, isol
     data = get(client, sid)
     assert data["offered"] == [{"name": "review", "description": "Review a change"}]
     assert data["skills"] == []
-    assert call(client, sid, action="skill-pin", name="review")[0] == 200
+    assert call(client, sid, action="skills", text=" /review \n\n/review")[0] == 200
     assert get(client, sid)["skills"] == ["review"]
-    assert call(client, sid, action="skill-pin", name="review")[0] == 200           # pinning twice is harmless
+    for invalid in ("/missing", "/review\n/../review", "/review /review", "review", None):
+        assert call(client, sid, action="skills", text=invalid)[0] == 409
     assert get(client, sid)["skills"] == ["review"]
-    assert call(client, sid, action="skill-pin", name="missing")[0] == 409
-    assert call(client, sid, action="skill-pin", name="../review")[0] == 409
-    assert (base / "SKILL.md").read_text() == skill
-    assert call(client, sid, action="skill-unpin", name="review")[0] == 200
+    assert call(client, sid, action="skills", text="")[0] == 200
     assert get(client, sid)["skills"] == [] and (base / "SKILL.md").read_text() == skill
+
+
+def test_skills_preserve_temporarily_unavailable_names(client, isolated_home):
+    sid = create(client)
+    folder = client.hub.controller(sid).dir
+    (folder / bot_panel.FILE).write_text(json.dumps({"skills": ["old"]}))
+    assert get(client, sid)["skills"] == []
+    assert call(client, sid, action="skills", text="")[0] == 200
+    base = isolated_home / "skills" / "old"
+    base.mkdir(parents=True)
+    (base / "SKILL.md").write_text("---\nname: old\ndescription: A skill\n---\nBody\n")
+    assert get(client, sid)["skills"] == ["old"]
 
 
 def test_routine_task_summary_is_read_only_and_follows_scheduler_state(client):

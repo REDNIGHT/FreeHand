@@ -75,22 +75,23 @@ def operate(c, data: dict, hub=None) -> dict:
             text = _text(data.get('text'), label, limit)
             _edit(c.dir, lambda d: d.update({action: text}))
             return {'saved': True}  # Autosave doesn't need to rediscover skills or read the schedule.
-        elif action == 'skill-pin':
-            name = str(data.get('name') or '').lower()
-            if not NAME.fullmatch(name):
-                raise ValueError('Unknown skill.')
-            offered = {s['name'].lower() for s in _skills(c)}
-            if name not in offered:
-                raise ValueError('That skill is not offered in this conversation.')
-            def pin(d):
-                if name not in d['skills']:
-                    if len(d['skills']) >= SKILL_MAX:
-                        raise ValueError(f'At most {SKILL_MAX} pinned skills per conversation.')
-                    d['skills'].append(name)
-            _edit(c.dir, pin)
-        elif action == 'skill-unpin':
-            name = str(data.get('name') or '').lower()
-            _edit(c.dir, lambda d: d['skills'].remove(name) if name in d['skills'] else None)
+        elif action == 'skills':
+            text = _text(data.get('text'), 'Skills', SKILL_MAX * 50)
+            offered = {s['name'] for s in _skills(c)}
+            lines = [line.strip().lower() for line in text.splitlines() if line.strip()]
+            if any(not line.startswith('/') or line[1:] not in offered for line in lines):
+                raise ValueError('Enter one available /skill per line.')
+            names = list(dict.fromkeys(line[1:] for line in lines))
+
+            def replace(d):
+                # A removed or temporarily untrusted skill wasn't in the editor, so it wasn't deleted by the user.
+                hidden = [name for name in d['skills'] if name not in offered]
+                if len(names) + len(hidden) > SKILL_MAX:
+                    raise ValueError(f'At most {SKILL_MAX} skills per conversation.')
+                d['skills'] = names + hidden
+
+            _edit(c.dir, replace)
+            return {'saved': True}
         else:
             raise ValueError('Unknown Bot action.')
     return payload(c, hub)
@@ -126,7 +127,7 @@ def payload(c, hub=None) -> dict:
     known = {s['name'] for s in offered}
     return {'session': info.get('id') or c.dir.name, 'title': info.get('title') or '',
             'enabled': data['enabled'], 'duty': data['duty'], 'memory': data['memory'],
-            # A pinned skill no longer offered (deleted, or the project is not trusted) is kept but not shown as pinned.
+            # Unavailable skills stay on disk but are not editable.
             'skills': [s for s in data['skills'] if s in known],
             'offered': offered,
             **({'schedule': schedule(c, hub)} if hub is not None else {})}
