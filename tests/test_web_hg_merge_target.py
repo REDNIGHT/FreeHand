@@ -30,9 +30,9 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     page.wait_for("!!document.querySelector('.targets-menu .merge-now:enabled')", 35)
     assert page.eval("document.querySelectorAll('.hg-target').length") == 2
     assert page.eval("document.querySelector('.targets-menu input').placeholder") == '搜索分支或书签'
-    assert page.eval("document.querySelector('.merge-sync input').checked")
+    assert not page.eval("!!document.querySelector('.merge-footer input[type=checkbox]')")
     assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(b => b.textContent)") == [
-        'topic ↔ stable', 'stable → topic']
+        'topic → stable', 'topic ← stable']
     arrows = "[...document.querySelectorAll('.merge-target [data-included]')].map(a => a.dataset.included)"
     assert page.eval(arrows) == ['false', 'true']
     assert page.eval("[...document.querySelectorAll('.merge-target [data-included]')]"
@@ -45,8 +45,8 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-now:enabled')", 35)
     assert page.eval("document.querySelector('.merge-actions button:first-child.merge-now').textContent") == (
-        'topic ↔ release')
-    assert page.eval("document.querySelector('.merge-from-main').textContent") == 'release → topic'
+        'topic → release')
+    assert page.eval("document.querySelector('.merge-from-main').textContent") == 'topic ← release'
     click(page, '.merge-now')
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')", 40)
     assert page.eval("document.querySelector('.chip.branch .ref-bookmark').textContent") == 'topic'
