@@ -85,7 +85,7 @@ def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
     root = workbench.git_root(cwd)
     rows = registered_worktrees(root, details=True)
     row = next((r for r in rows if r['path'] == data.get('path')), None)
-    require(row and row['branch'] == data.get('expected') and row['node'] == data.get('node'), STALE, 409)
+    require(row, STALE, 409)
     tree = Path(row['path'])
     require(tree == tree.resolve() and data['identity'] == _identity(tree, 'git')
             and (tree == root or same_repository(root, tree)), STALE, 409)
@@ -99,6 +99,8 @@ def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
     require(target == '' or (isinstance(target, str) and target in heads),
             merge_target.STALE, 409)
     if action != 'use':
+        # Only a checkout operation depends on the starting revision. Plain use follows the directory.
+        require(row['branch'] == data.get('expected') and row['node'] == data.get('node'), STALE, 409)
         require(not any(r['branch'] == branch for r in rows), 'Branch already checked out. 分支已绑定工作树。', 409)
         git(root, 'check-ref-format', '--branch', branch)
         if action in ('switch', 'isolate'):
