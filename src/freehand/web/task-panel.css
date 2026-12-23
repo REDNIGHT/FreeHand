@@ -43,6 +43,7 @@
 .tp-edit { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .tp-edit label { display: grid; gap: 4px; color: var(--soft); font-size: 12px; }
 .tp-edit label:has(textarea), .tp-edit label:first-child, .tp-edit .tp-row { grid-column: 1 / -1; }
+.tp-edit label:has(input[type=datetime-local]) { grid-column: 1 / -1; }
 .tp-edit .tp-row { justify-content: flex-end; }
 .tp-child { display: flex; align-items: center; gap: 7px; margin: 18px 0 4px; cursor: pointer; }
 .tp-confirm p { color: var(--muted); font-size: 13px; }
@@ -51,3 +52,7 @@
   .tp-row:first-child > input, .tp-score { flex-basis: 100%; }
   .tp-card { padding: 10px; }
 }
+.tp-issue { color: var(--amber); }
+.tp-message { color: var(--accent); }
+.tp-card > .tp-row:has(.btn) { flex-wrap: wrap; }
+.tp-card:has(.tp-edit) > .tp-row .btn { display: none; }

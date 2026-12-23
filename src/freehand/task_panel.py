@@ -1,6 +1,7 @@
 """Project-relative tasks, versioned alongside the code in each checkout."""
 from __future__ import annotations
 
+import contextlib
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -10,6 +11,7 @@ import re
 import subprocess
 import sys
 import threading
+from types import SimpleNamespace
 import unicodedata
 import uuid
 
@@ -17,11 +19,13 @@ from freehand import checkout_guard, safepath, session
 
 STATUSES = ('todo', 'in_progress', 'pending_confirmation', 'blocked', 'pending_review', 'completed',
             'paused', 'cancelled')
+EXECUTION_STATUSES = ('in_progress', 'pending_review', 'pending_confirmation', 'blocked')
 PROGRESS = {'status', 'progress', 'summary', 'completed', 'remaining', 'next_step', 'blocker'}
 EDIT = {'title', 'description', 'status', 'progress', 'priority', 'value', 'difficulty', 'user_note', 'summary'}
 DETAILS = {'references', 'acceptance', 'dependencies', 'expected_benefit', 'plan'}
 _ID = re.compile(r'T-(?:[0-9]{4,}|[0-9a-f]{12})')
-_ARCHIVE = re.compile(rf'({_ID.pattern})\.([0-9a-f]{{24}})\.json')
+_ARCHIVE = re.compile(rf'({_ID.pattern})(?:\.[0-9a-f]{{24}})?\.json')
+_CONFLICT = re.compile(r'^(?:<{7}|>{7})(?: |$)|^={7}$', re.M)
 _lock = threading.Lock()
 
 
@@ -38,6 +42,10 @@ def title_key(title):
     return digest(''.join(unicodedata.normalize('NFKC', title).casefold().split()))[:24]
 
 
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
 def read(path, default=None):
     require(not path.is_symlink(), f'不支持符号链接：{path.name}')
     if not path.exists():
@@ -49,9 +57,14 @@ def read(path, default=None):
         raise ValueError(f'{path.name} 格式错误：{exc}') from None
 
 
-def validate(item):
-    require(isinstance(item, dict) and isinstance(item.get('title'), str) and item['title'].strip(), '任务名称不能为空')
-    require(item.get('status') in STATUSES, '任务状态无效')
+def validate(item, *, execution=False):
+    if execution:
+        require(isinstance(item, dict) and item.keys() <= PROGRESS, '修改字段无效')
+        require(item.get('status') in EXECUTION_STATUSES, '执行结果应为进行中、待验收、待确认或已阻塞')
+    else:
+        require(isinstance(item, dict) and isinstance(item.get('title'), str) and item['title'].strip(),
+                '任务名称不能为空')
+        require(item.get('status') in STATUSES, '任务状态无效')
     require(item.get('priority') in (None, 'P0', 'P1', 'P2', 'P3'), '任务优先级无效')
     for key in ('progress', 'value', 'difficulty'):
         value = item.get(key)
@@ -59,144 +72,227 @@ def validate(item):
         require(value is None or type(value) is int and low <= value <= high, f'{key} 应介于 {low} 和 {high} 之间')
     for key in ('references', 'acceptance', 'completed', 'remaining', 'dependencies'):
         values = item.get(key, [])
-        require(isinstance(values, list) and all(isinstance(s, str) for s in values), f'{key} 应是文本数组')
+        require(isinstance(values, list) and all(isinstance(s, str) for s in values),
+                f'{key} 应是文本数组')
     for key in ('description', 'user_note', 'summary', 'blocker', 'next_step', 'plan', 'expected_benefit'):
         require(isinstance(item.get(key, ''), str), f'{key} 应为文本')
+    for key in ('created_at', 'updated_at', 'completed_at'):
+        require(item.get(key) is None or isinstance(item[key], str), f'{key} 应为文本')
 
 
-def now():
-    return datetime.now(timezone.utc).isoformat()
+def ensure_root(root):
+    require(root.resolve() == root and (not root.exists() or root.is_dir()), '任务目录不可用')
+    if root.exists():
+        safepath.check_within(root, root / 'active' / 'entry')
+        safepath.check_within(root, root / 'completed' / 'entry')
+
+
+def load_task(path, key, *, archived=False):
+    try:
+        require(not path.is_symlink(), '不支持符号链接')
+        require(path.exists(), '文件不存在，请刷新后重试')
+        require(path.is_file(), '不是普通文件')
+        raw = path.read_text(encoding='utf-8')
+        if _CONFLICT.search(raw):
+            raise ValueError('包含合并冲突标记，请先解决冲突')
+        item = json.loads(raw)
+        validate(item)
+        require(item.get('id') == key, f'任务编号与文件名不符（应为 {key}）')
+        require(not archived or item['status'] == 'completed', '归档任务不是已完成状态')
+        if item['status'] == 'completed':
+            archive_time(item)
+        # Reject non-finite numbers and unpaired surrogates even in user-defined fields before returning a list.
+        json.dumps(item, allow_nan=False, ensure_ascii=False).encode()
+        return item
+    except (OSError, ValueError, RecursionError) as exc:
+        raise ValueError(f'{path.parent.name}/{path.name}：{exc}') from None
+
+
+def active_path(root, key):
+    require(isinstance(key, str) and _ID.fullmatch(key), '缺少或无效的任务编号')
+    return root / 'active' / f'{key}.json'
+
+
+def load_active(root, key, expected):
+    ensure_root(root)
+    item = load_task(active_path(root, key), key)
+    require(digest(item) == expected, f'{key} 与其他修改冲突，未覆盖现有内容，请保留输入并刷新后重试')
+    return item
+
+
+def archive_entries(root, issues):
+    # Count and reserve ids by filename, including independent archives with a title suffix.
+    entries = {}
+    for path in sorted((root / 'completed').glob('T-*.json')):
+        match = _ARCHIVE.fullmatch(path.name)
+        if not match:
+            issues.append({'file': f'completed/{path.name}', 'reason': '归档文件名无效'})
+            continue
+        key = match[1]
+        if key in entries:
+            issues.append({'file': f'completed/{path.name}', 'reason': f'{key} 归档编号重复，请手动核对'})
+            entries[key] = None
+        elif path.is_symlink() or not path.is_file():
+            issues.append({'file': f'completed/{path.name}', 'reason': '不是普通文件或为符号链接'})
+            entries[key] = None
+        else:
+            entries[key] = path
+    return entries
+
+
+def collect(paths, issues, *, archived=False):
+    items = {}
+    for key, path in paths.items():
+        if not path:
+            continue
+        try:
+            require(_ID.fullmatch(key), '任务编号无效')
+            items[key] = load_task(path, key, archived=archived)
+        except ValueError as exc:
+            label = f'{path.parent.name}/{path.name}'
+            issues.append({'file': label, 'reason': str(exc).removeprefix(label + '：')})
+    return items
+
+
+def snapshot(rows, files, issues):
+    return {'tasks': rows, 'count': sum(bool(p) for p in files.values()), 'issues': issues,
+            'versions': {t['id']: digest(t) for t in rows}}
+
+
+def archive_time(item):
+    stamp = item.get('completed_at') or item.get('updated_at') or item.get('created_at')
+    if not stamp:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    value = datetime.fromisoformat(stamp.replace('Z', '+00:00'))
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+def list_archived(root):
+    ensure_root(root)
+    issues = []
+    files = archive_entries(root, issues)
+    items = collect(files, issues, archived=True)
+    rows = sorted(items.values(), key=archive_time, reverse=True)
+    return snapshot(rows, files, issues)
+
+
+def create_task(root, item):
+    # Publishing with a hard link, unlike replace/rename, cannot clobber a newly arrived file.
+    target = active_path(root, item['id'])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f'.{uuid.uuid4().hex}.tmp')
+    try:
+        tmp.write_text(json.dumps(item, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
+        os.link(tmp, target)
+    except FileExistsError:
+        raise ValueError(f'active/{target.name} 已存在，未覆盖') from None
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def update_task(root, key, patch, *, expected, execution=False):
+    if execution:
+        validate(patch, execution=True)
+    else:
+        require(isinstance(patch, dict) and patch and patch.keys() <= EDIT, '修改字段无效')
+    item = load_active(root, key, expected)
+    updated = dict(item, **patch, updated_at=now())
+    validate(updated)
+    if 'title' in patch and title_key(updated['title']) != title_key(item['title']):
+        board = Board(root)
+        require(board.active.get(key) == item, f'{key} 已变化，未覆盖')
+        require(title_key(updated['title']) not in board.titles(), '同名任务已存在')
+    if updated['status'] == 'completed':
+        updated['completed_at'] = item.get('completed_at') or updated['updated_at']
+    else:
+        updated.pop('completed_at', None)
+    session._atomic_write_json(active_path(root, key), updated)
+    return updated
+
+
+def reopen_task(root, key, expected):
+    ensure_root(root)
+    require(isinstance(key, str) and _ID.fullmatch(key), '缺少或无效的任务编号')
+    files = archive_entries(root, [])
+    path = files.get(key)
+    require(path, f'{key} 归档缺失或重复，请重新展开')
+    item = load_task(path, key, archived=True)
+    require(digest(item) == expected, f'{key} 归档已变化，未覆盖，请重新展开')
+    item.pop('completed_at', None)
+    item['status'] = 'todo'
+    create_task(root, item)
+    path.unlink()
+    return item, sum(bool(p) for p in files.values()) - 1
 
 
 class Board:
     def __init__(self, root):
         self.root = root
-        require(root.resolve() == root and (not root.exists() or root.is_dir()), '任务目录不可用')
+        ensure_root(root)
         self.directory = root / 'active'
         self.archive = root / 'completed'
-        self.active = {}
-        self.files = {}
-        if root.exists():
-            safepath.check_within(root, self.directory / 'entry')
-            safepath.check_within(root, self.archive / 'entry')
-        if self.directory.exists():
-            for path in sorted(self.directory.glob('T-*.json')):
-                item = read(path)
-                validate(item)
-                require(_ID.fullmatch(path.stem) and item.get('id') == path.stem, f'{path.name} 与任务编号不符')
-                self.active[path.stem] = item
-        self.titles = {title_key(t['title']) for t in self.items}
-        # The title digest lets discovery skip archived names without reading any archived task.
-        if self.archive.exists():
-            for path in self.archive.iterdir():
-                match = _ARCHIVE.fullmatch(path.name)
-                if match:
-                    key, title = match.groups()
-                    require(key not in self.files and not path.is_symlink() and path.is_file(), '归档文件重复或无效')
-                    self.files[key] = path
-                    self.titles.add(title)
+        self.issues = []
+        paths = {path.stem: path for path in sorted(self.directory.glob('T-*.json'))}
+        self.active = collect(paths, self.issues)
+        self.files = archive_entries(root, self.issues)
 
     @property
     def items(self):
         return list(self.active.values())
 
-    def save(self, item):
-        key = item['id']
-        session._atomic_write_json(self.directory / f'{key}.json', item)
-        self.active[key] = item
+    def titles(self):
+        return {title_key(t['title']) for t in self.items}
 
-    def migrate(self):
-        # Only a manual refresh may split a v1 list. Identical files allow retry after interruption.
-        path = self.root / 'tasks.json'
-        if not path.exists():
-            return
-        doc = read(path)
-        require(isinstance(doc, dict) and doc.get('version') == 1 and isinstance(doc.get('tasks'), list),
-                'tasks.json 不是版本 1 的任务列表，未修改文件')
-        backup = self.root / 'tasks.json.bak'
-        require(not backup.exists() and not backup.is_symlink(), '请先移开已有的 tasks.json.bak')
-        keys = set()
-        for item in doc['tasks']:
-            validate(item)
-            key = item.get('id')
-            require(_ID.fullmatch(str(key)) and key not in keys, '任务编号无效或重复')
-            require(key not in self.active or self.active[key] == item, f'{key} 已存在不同内容，未迁移')
-            keys.add(key)
-        for item in doc['tasks']:
-            if item['id'] not in self.active:
-                self.save(item)
-        path.rename(backup)
+    def refresh(self):
+        for key, item in list(self.active.items()):
+            source = active_path(self.root, key)
+            try:
+                require(key not in self.files, f'{key} 已存在于 completed，已保留原文件')
+                if item['status'] != 'completed':
+                    continue
+                self.archive.mkdir(exist_ok=True)
+                dest = self.archive / source.name
+                require(load_task(source, key) == item, '任务已变更，未归档')
+                os.link(source, dest)
+                self.files[key] = dest
+                source.unlink()
+                del self.active[key]
+            except (ValueError, OSError) as exc:
+                self.issues.append({'file': f'active/{source.name}', 'reason': str(exc)})
 
     def snapshot(self):
-        return {'tasks': self.items, 'count': len(self.files), 'revision': digest(self.active)}
+        duplicates = [key for key in self.active if self.files.get(key)]
+        return {**snapshot(self.items, self.files, self.issues), 'duplicates': duplicates}
 
     def add(self, rows, *, discover=False):
         require(isinstance(rows, list), '需要任务数组')
+        titles = self.titles()
+        if discover and rows:
+            # Only explicit AI import needs archived titles. Never keep the archived bodies in the board.
+            for key, path in self.files.items():
+                if path:
+                    with contextlib.suppress(ValueError):
+                        titles.add(title_key(load_task(path, key, archived=True)['title']))
         pending = {}
+        fields = (EDIT | PROGRESS | DETAILS) - {'user_note'} if discover else EDIT
         for row in rows:
             require(isinstance(row, dict), '任务格式无效')
             if discover and 'id' in row:
                 continue  # An AI suggestion can never address an existing task.
-            fields = (EDIT | PROGRESS | DETAILS) - {'user_note'} if discover else EDIT
             item = {'status': 'todo', **{k: row[k] for k in row.keys() & fields}}
             validate(item)
             title = title_key(item['title'])
-            if title in self.titles:
-                require(discover, '同名任务已存在（含已完成）')
+            if title in titles:
+                require(discover, '同名活动任务已存在')
                 continue
-            self.titles.add(title)
+            titles.add(title)
             key = 'T-' + uuid.uuid4().hex[:12]
             require(key not in self.active and key not in self.files and key not in pending, '任务编号冲突，请重试')
             pending[key] = dict(item, id=key, created_at=now(), updated_at=now())
         for item in pending.values():
-            self.save(item)
-
-    def update(self, key, patch, *, execution=False):
-        item = self.active[key]
-        fields = PROGRESS if execution else EDIT
-        require(isinstance(patch, dict) and patch and patch.keys() <= fields, '修改字段无效')
-        if execution:
-            require(patch.get('status') in ('in_progress', 'pending_review', 'pending_confirmation', 'blocked'),
-                    '执行结果应为进行中、待验收、待确认或已阻塞')
-        if 'title' in patch and title_key(str(patch['title'])) != title_key(item['title']):
-            require(title_key(str(patch['title'])) not in self.titles, '同名任务已存在')
-        item = dict(item, **patch, updated_at=now())
-        validate(item)
-        self.save(item)
-
-    def archived(self, key):
-        item = read(self.files[key])
-        validate(item)
-        require(item.get('id') == key and item['status'] == 'completed', '归档任务与编号不符')
-        return item
-
-    def refresh(self):
-        self.migrate()
-        for item in self.items:
-            if item['status'] != 'completed':
-                continue
-            key = item['id']
-            source = self.directory / f'{key}.json'
-            if key in self.files:
-                require(self.archived(key) == item, f'{key} 归档内容冲突，已保留原文件')
-                source.unlink()
-            else:
-                self.archive.mkdir(exist_ok=True)
-                path = self.archive / f"{key}.{title_key(item['title'])}.json"
-                source.rename(path)
-                self.files[key] = path
-            del self.active[key]
-
-    def reopen(self, key, expected):
-        require(key in self.files, '任务已移出归档，请刷新')
-        item = self.archived(key)
-        require(digest(item) == expected, '归档已变化，请重新展开')
-        restored = dict(item, status='todo')
-        if key in self.active:
-            require(self.active[key] == restored, '同编号任务已存在')
-        else:
-            self.save(restored)
-        self.files.pop(key).unlink()
+            create_task(self.root, item)
+        self.active.update(pending)
+        return list(pending.values())
 
 
 def locked():
@@ -205,6 +301,24 @@ def locked():
 
 def state_file(c):
     return safepath.check_within(c.dir, c.dir / '.state' / 'task-panel.json')
+
+
+def turn_state_file(c_dir):
+    return safepath.check_within(c_dir, c_dir / '.state' / 'task-panel-turn.json')
+
+
+def read_turn_state(c_dir):
+    state = read(turn_state_file(c_dir), None)
+    return state if isinstance(state, dict) else None
+
+
+def write_turn_state(c_dir, state):
+    session._atomic_write_json(turn_state_file(c_dir), state)
+
+
+def clear_turn_state(c_dir):
+    with contextlib.suppress(OSError):
+        turn_state_file(c_dir).unlink(missing_ok=True)
 
 
 def settings_file(c):
@@ -235,6 +349,46 @@ def current_root(c):
     return folder(c, location(c)['path'])
 
 
+def update_execution_cli(c, key, patch):
+    with locked():
+        root = current_root(c)
+        state = read_turn_state(c.dir) or {}
+        require(state.get('root') == str(root) and state.get('id') == key,
+                '当前对话没有在执行该任务，未更新任务文件')
+        item = update_task(root, key, patch, expected=state.get('version'), execution=True)
+        write_turn_state(c.dir, {**state, 'version': digest(item), 'written': True})
+        return item
+
+
+def register(sub):
+    parser = sub.add_parser('task', help="update a task's execution progress for the current conversation")
+    parser.set_defaults(func=command)
+    actions = parser.add_subparsers(dest='operation', required=True)
+    update = actions.add_parser('update', help='validate and save execution fields of the active task')
+    update.add_argument('id', metavar='ID')
+    update.add_argument('--json', dest='payload', required=True,
+                        help='JSON object with execution fields; "-" reads standard input')
+
+
+def command(args):
+    try:
+        raw = sys.stdin.read() if args.payload == '-' else args.payload
+        try:
+            patch = json.loads(raw)
+        except ValueError as exc:
+            raise ValueError(f'--json 格式错误：{exc}') from None
+        current = os.environ.get('FREEHAND_SESSION')
+        info = session.info(Path(current), with_title=False) if current else {}
+        require(info.get('cwd'), '没有当前对话，未更新任务文件')
+        c = SimpleNamespace(dir=Path(current), cwd=Path(info['cwd']))
+        item = update_execution_cli(c, args.id, patch)
+        print(f"已更新 {item['id']} 的执行信息")
+    except (ValueError, OSError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return 0
+
+
 def api(hub, c, data):
     from freehand.extensions import task_turn
 
@@ -243,7 +397,8 @@ def api(hub, c, data):
         config = location(c)
         if action == 'binding':
             return config
-        require(all(data.get(k) == v for k, v in config.items()), '工作树或任务目录已更改，请重新打开面板')
+        require(all(data.get(k) == v for k, v in config.items()),
+                '工作树或任务目录已更改，请重新打开面板')
         if action == 'bind':
             target = folder(c, data.get('directory'))
             relative = target.relative_to(c.cwd.resolve()).as_posix()
@@ -257,36 +412,29 @@ def api(hub, c, data):
             else:
                 subprocess.Popen(['/usr/bin/open' if sys.platform == 'darwin' else 'xdg-open', str(root)])
             return {}
-        board = Board(root)
         key = data.get('id')
         if action == 'refresh':
+            board = Board(root)
             board.refresh()
             last = read(state_file(c), {})
             note = last.get('message', '') if last.get('root') == str(root) else ''
             return {**board.snapshot(), 'message': note}
-        require(not (root / 'tasks.json').exists(), '请先手动刷新，迁移旧版任务列表')
         if action == 'completed':
-            rows = [board.archived(k) for k in sorted(board.files, reverse=True)]
-            return {'tasks': rows, 'versions': {t['id']: digest(t) for t in rows}}
-        if action != 'discover':
-            require(data.get('revision') == digest(board.active), '任务已变化，请刷新后重试')
-        if action in ('edit', 'reopen', 'execute'):
-            require(isinstance(key, str), '缺少任务编号')
+            return list_archived(root)
         if action == 'new':
-            board.add([data.get('item')])
-        elif action == 'reopen':
-            board.reopen(key, data.get('version'))
-        elif action == 'edit':
-            require(key in board.active, '任务不存在')
-            board.update(key, data.get('item'))
-        elif action in ('discover', 'execute'):
-            if action == 'execute':
-                require(key in board.active and board.active[key]['status'] != 'completed', '请先重新打开任务')
-            else:
-                key = None
-            item = board.active.get(key)
+            item = Board(root).add([data.get('item')])[0]
+            return {'task': item, 'version': digest(item)}
+        if action == 'edit':
+            item = update_task(root, key, data.get('item'), expected=data.get('version'))
+            return {'task': item, 'version': digest(item)}
+        if action == 'reopen':
+            item, count = reopen_task(root, key, data.get('version'))
+            return {'task': item, 'version': digest(item), 'count': count}
+        if action == 'execute':
+            item = load_active(root, key, data.get('version'))
+            require(item['status'] not in ('completed', 'cancelled'), '请先恢复任务')
+        elif action == 'discover':
+            item = None
         else:
             raise ValueError('未知任务操作')
-        if action not in ('discover', 'execute'):
-            return board.snapshot()
     return task_turn.start(hub, c, root, item, bool(item and data.get('child') is True))

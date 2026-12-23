@@ -1,4 +1,4 @@
-"""The task tab loads files only on demand; running a task needs an explicit destination confirmation."""
+"""The task tab loads files only on demand; task actions keep unsaved input and run only after confirmation."""
 
 import json
 
@@ -11,6 +11,17 @@ client = web.client
 chrome_page = web.chrome_page
 
 
+def open_task_panel(p, sid, client):
+    web.start(p, client, sid)
+    p.eval('window.freehandLanguage("zh")')
+    p.eval('document.querySelector("[data-panel=taskPanel]").click()')
+    p.wait_for("!!document.querySelector('[data-section=taskPanel] .tp-refresh')")
+    p.eval("window.tp=document.querySelector('[data-section=taskPanel]');window.qp=s=>tp.querySelector(s);"
+           "window.taskBodies=[];window.origFetch=window.fetch;window.fetch=(url,init)=>{"
+           "if(String(url).endsWith('/task-panel'))taskBodies.push(JSON.parse(init.body));"
+           "return origFetch(url,init)};void 0")
+
+
 def test_task_panel_manual_only_and_child_confirmation(client, chrome_page, tmp_path):
     p = chrome_page
     fake = FakeResponses([[say('{"tasks":[{"title":"New item"}]}')],
@@ -21,43 +32,36 @@ def test_task_panel_manual_only_and_child_confirmation(client, chrome_page, tmp_
         board = task_panel.Board(client.hub.cwd / 'plan')
         board.add([{'title': 'First'}, {'title': 'Done', 'status': 'completed'}])
         key = board.items[0]['id']
-        web.start(p, client, sid)
-        p.eval('window.freehandLanguage("zh"); freehandPanels.openPanel("files")')
-        p.eval('document.querySelector("[data-panel=taskPanel]").click()')
-        root = "document.querySelector('[data-section=taskPanel]')"
-        p.wait_for(f"!!{root}?.querySelector('input')")
-        p.eval(f"window.tp={root};window.qp=s=>tp.querySelector(s);window.taskCalls=[];"
-               "window.origFetch=window.fetch;window.fetch=(url,init)=>{if(String(url).endsWith('/task-panel'))"
-               "taskCalls.push(JSON.parse(init.body).action);return origFetch(url,init)};void 0")
+        open_task_panel(p, sid, client)
         assert p.eval("qp('button').textContent") == '选择'
         assert p.eval("qp('input').value") == '.tasks'
-        p.eval("qp('input').value='plan';qp('input').dispatchEvent(new Event('input'));"
-               "qp('button').click()")
-        p.wait_for("!!qp('.tp-refresh') && taskCalls.length && qp('input').title.endsWith('/plan')")
+        p.eval("qp('input').value='plan';qp('input').dispatchEvent(new Event('input'));qp('button').click()")
+        p.wait_for("!!qp('.tp-refresh') && qp('input').title.endsWith('/plan')")
         assert p.eval("Array.from(tp.firstChild.querySelectorAll('button'), b => b.textContent)") == ['选择', '打开']
-        assert p.eval('taskCalls') == ['bind']
+        assert p.eval("taskBodies.map(b => b.action)") == ['bind']
         p.eval("qp('.tp-refresh').click()")
         p.wait_for("qp('.tp-archive summary')?.textContent.includes('(1)')")
-        assert p.eval('taskCalls') == ['bind', 'refresh']
+        assert p.eval("taskBodies.map(b => b.action)") == ['bind', 'refresh']
         p.eval("qp('.tp-archive summary').click()")
         p.wait_for("!!qp('.tp-archive .tp-card')")
         p.eval("qp('.tp-archive summary').click()")
         p.wait_for("!qp('.tp-archive .tp-card')")
         p.eval("qp('.tp-card .btn').click(); qp('textarea:last-of-type').value='description';"
-               "qp('.tp-edit select').value='paused';qp('form').requestSubmit()")
+               "qp('.tp-edit select').value='paused';qp('form.tp-edit').requestSubmit()")
         p.wait_for("qp('.tp-state')?.textContent==='已暂停'")
         p.eval("qp('.tp-send').click()")
         p.wait_for("!view.state.busy && $('log').textContent.includes('New item')")
         assert p.eval("tp.querySelectorAll('.tp-card').length") == 1
         p.eval("qp('.tp-refresh').click()")
         p.wait_for("tp.querySelectorAll('.tp-card').length===2")
-        assert p.eval('taskCalls') == ['bind', 'refresh', 'completed', 'edit', 'discover', 'refresh']
+        assert [b['action'] for b in p.eval('taskBodies')] == ['bind', 'refresh', 'completed', 'edit', 'discover',
+                                                               'refresh']
         p.eval(f"qp('[data-task={key}] .tp-run').click()")
         p.wait_for("$('dialog').open && !!document.querySelector('.tp-child input')")
         assert not p.eval("document.querySelector('.tp-child input').checked")
         p.eval("document.querySelector('.tp-child input').click(); $('dialog').querySelector('.row button').click()")
         p.wait_for(f"!$('dialog').open && !qp('[data-task={key}] .tp-run').disabled")
-        assert len(session.all_sessions()) == 1 and 'execute' not in p.eval('taskCalls')
+        assert len(session.all_sessions()) == 1 and not any(b['action'] == 'execute' for b in p.eval('taskBodies'))
         p.eval(f"qp('[data-task={key}] .tp-run').click()")
         p.wait_for("$('dialog').open")
         assert not p.eval("document.querySelector('.tp-child input').checked")
@@ -81,23 +85,239 @@ def test_git_versioned_tasks_switch_clears_list_until_refresh(client, chrome_pag
     wb.git(source, 'add', '.tasks')
     wb.git(source, 'commit', '-m', 'initial')
     wb.git(source, 'worktree', 'add', '-b', 'feature', str(target))
-    task_panel.Board(target / '.tasks').update(key, {'title': 'Feature task'})
+    task_panel.update_task(target / '.tasks', key, {'title': 'Feature task'},
+                           expected=task_panel.digest(board.items[0]))
     (target / 'code').write_text('v2')
     wb.git(target, 'add', '.')
     wb.git(target, 'commit', '-m', 'code and task')
     sid = web.create(client)
-    web.start(p, client, sid)
-    p.eval("freehandPanels.openPanel('taskPanel')")
-    p.wait_for("!!document.querySelector('.tp-refresh')")
+    open_task_panel(p, sid, client)
     p.eval("document.querySelector('.tp-refresh').click()")
     p.wait_for("document.querySelector('.tp-card strong')?.textContent === 'Shared task'")
+    # A response already on the wire cannot repaint the panel after switching checkout.
+    p.eval("window.fetch=async (...args)=>{const r=await origFetch(...args);"
+           "if(String(args[0]).endsWith('/task-panel') && JSON.parse(args[1].body).action==='refresh')"
+           "await new Promise(resolve=>window.releaseRefresh=resolve);return r};qp('.tp-refresh').click()")
+    p.wait_for("!!window.releaseRefresh")
     code, response = wb.post(client, 'switch-worktree', sid, branch='feature', path=str(target),
                              **{'from': str(source)})
     assert code == 200, response
     p.eval(f"setState({json.dumps(response['state'])})")
     p.wait_for("document.querySelector('.tp-hint')?.textContent.includes('feature')")
-    assert not p.eval("!!document.querySelector('.tp-card')")
-    p.eval("document.querySelector('.tp-refresh').click()")
+    assert not p.eval("!!document.querySelector('[data-section=taskPanel] .tp-card')")
+    p.eval("window.fetch=origFetch;document.querySelector('[data-section=taskPanel] .tp-refresh').click()")
     p.wait_for("document.querySelector('.tp-card strong')?.textContent === 'Feature task'")
+    p.eval("releaseRefresh();void 0")
+    p.wait_for("!document.querySelector('[data-section=taskPanel]').inert")
+    assert p.eval("document.querySelector('.tp-card strong').textContent") == 'Feature task'
     assert task_panel.Board(source / '.tasks').active[key]['title'] == 'Shared task'
     assert not p.exceptions
+
+
+def test_unsaved_edit_survives_filter_and_requires_confirmation(client, chrome_page, tmp_path):
+    p = chrome_page
+    sid = web.create(client)
+    board = task_panel.Board(client.hub.cwd / '.tasks')
+    first = board.add([{'title': 'Alpha'}, {'title': 'Beta', 'status': 'pending_review'}])[0]
+    open_task_panel(p, sid, client)
+    p.eval("qp('.tp-refresh').click()")
+    p.wait_for("tp.querySelectorAll('.tp-card').length===2")
+    p.eval(f"qp('.tp-card[data-task={first['id']}] .btn').click()")
+    p.wait_for("!!tp.querySelector('[data-task] form.tp-edit')")
+    p.eval("tp.querySelector('form.tp-edit input').value='Unsaved title';"
+           "tp.querySelector('form.tp-edit input').dispatchEvent(new Event('input'))")
+    # Search and sort repaint the list while the open editor keeps its unsaved text.
+    p.eval("qp('input[type=search]').value='Beta'; qp('input[type=search]').dispatchEvent(new Event('input'))")
+    assert p.eval("tp.querySelector('form.tp-edit input')?.value") == 'Unsaved title'
+    p.eval("qp('input[type=search]').value=''; qp('input[type=search]').dispatchEvent(new Event('input'))")
+    # Refresh asks before discarding; cancelling keeps the edit and does not send refresh.
+    before = p.eval("taskBodies.filter(b => b.action === 'refresh').length")
+    p.eval("qp('.tp-refresh').click()")
+    p.wait_for("$('dialog').open")
+    assert '未保存' in p.eval("$('dialog').textContent")
+    p.eval("$('dialog').querySelectorAll('.row button')[0].click()")
+    p.wait_for("!$('dialog').open")
+    assert p.eval("tp.querySelector('form.tp-edit input')?.value") == 'Unsaved title'
+    assert p.eval("taskBodies.filter(b => b.action === 'refresh').length") == before
+    # Switching panel tab asks too and stays on the task panel when cancelled.
+    p.eval("document.querySelector('.drawer-tabs [data-panel=files]').click()")
+    p.wait_for("$('dialog').open")
+    p.eval("$('dialog').querySelectorAll('.row button')[0].click()")
+    p.wait_for("!$('dialog').open")
+    assert p.eval("tp.querySelector('form.tp-edit input')?.value") == 'Unsaved title'
+    # Closing the drawer asks too.
+    p.eval("$('drawer-close').click()")
+    p.wait_for("$('dialog').open")
+    p.eval("$('dialog').querySelectorAll('.row button')[0].click()")
+    p.wait_for("!$('dialog').open")
+    assert p.eval("tp.querySelector('form.tp-edit input')?.value") == 'Unsaved title'
+    # Cancel button of the editor closes without saving, no prompt needed.
+    p.eval("tp.querySelector('form.tp-edit .tp-row .btn').click()")
+    p.wait_for("!tp.querySelector('form.tp-edit')")
+    assert task_panel.Board(board.root).active[first['id']]['title'] == 'Alpha'
+    assert not p.exceptions
+
+
+def test_new_task_form_survives_refresh_prompt(client, chrome_page, tmp_path):
+    p = chrome_page
+    sid = web.create(client)
+    board = task_panel.Board(client.hub.cwd / '.tasks')
+    board.add([{'title': 'Existing'}])
+    open_task_panel(p, sid, client)
+    p.eval("qp('.tp-refresh').click()")
+    p.wait_for("tp.querySelectorAll('.tp-card').length===1")
+    p.eval("Array.from(tp.querySelectorAll('button')).find(b => b.textContent.includes('新建')).click()")
+    p.wait_for("!!tp.querySelector(':scope > form.tp-edit')")
+    p.eval("tp.querySelector(':scope > form.tp-edit input').value='Draft new';"
+           "tp.querySelector(':scope > form.tp-edit input').dispatchEvent(new Event('input'))")
+    p.eval("qp('input[type=search]').value='zzz'; qp('input[type=search]').dispatchEvent(new Event('input'))")
+    assert p.eval("tp.querySelector(':scope > form.tp-edit input').value") == 'Draft new'
+    p.eval("qp('.tp-refresh').click()")
+    p.wait_for("$('dialog').open")
+    p.eval("$('dialog').querySelectorAll('.row button')[0].click()")
+    p.wait_for("!$('dialog').open")
+    assert p.eval("tp.querySelector(':scope > form.tp-edit input').value") == 'Draft new'
+    p.eval("qp('input[type=search]').value=''; qp('input[type=search]').dispatchEvent(new Event('input'))")
+    p.eval("tp.querySelector(':scope > form.tp-edit').requestSubmit()")
+    p.wait_for("[...tp.querySelectorAll('.tp-card strong')].some(x => x.textContent==='Draft new')")
+    assert not p.exceptions
+
+
+def test_status_actions_completion_rate_and_archive_order(client, chrome_page, tmp_path):
+    p = chrome_page
+    sid = web.create(client)
+    root = client.hub.cwd / '.tasks'
+    board = task_panel.Board(root)
+    board.add([{'title': 'Cancel me', 'status': 'cancelled'},
+               {'title': 'Blocked', 'status': 'blocked'},
+               {'title': 'Need input', 'status': 'pending_confirmation'},
+               {'title': 'Review', 'status': 'pending_review'}])
+    by_title = {t['title']: t['id'] for t in board.items}
+    (root / 'completed').mkdir(exist_ok=True)
+    (root / 'completed' / 'T-000000000101.json').write_text(json.dumps(
+        {'id': 'T-000000000101', 'title': 'Old done', 'status': 'completed',
+         'completed_at': '2025-01-01T00:00:00+00:00', 'updated_at': '2025-01-01T00:00:00+00:00'}))
+    (root / 'completed' / 'T-000000000102.json').write_text(json.dumps(
+        {'id': 'T-000000000102', 'title': 'New done', 'status': 'completed',
+         'completed_at': '2026-01-01T00:00:00+00:00', 'updated_at': '2026-01-01T00:00:00+00:00'}))
+    open_task_panel(p, sid, client)
+    p.eval("qp('.tp-refresh').click()")
+    p.wait_for("tp.querySelectorAll('.tp-list:not(.tp-archive .tp-list) > .tp-card').length===4")
+    # Completion rate counts archived done plus active non-cancelled tasks: 2 of 5.
+    assert p.eval("qp('strong').textContent") == '完成率 2 / 5'
+    labels = p.eval("""Object.fromEntries([...tp.querySelectorAll('.tp-card')].map(c => [
+        c.querySelector('strong').textContent, [...c.querySelectorAll('.btn')].map(b => b.textContent)]))""")
+    assert '恢复' in labels['Cancel me']
+    assert '处理阻塞' in labels['Blocked']
+    assert '处理' in labels['Need input']
+    assert '继续开发' in labels['Review'] and '验收' in labels['Review']
+    # The active status filter does not offer completed.
+    assert 'completed' not in p.eval("[...qp('select[aria-label=状态]').options].map(o => o.value)")
+    # Restore cancelled -> todo, no message sent.
+    p.eval("Array.from(qp('.tp-card[data-status=cancelled]').querySelectorAll('.btn'))"
+           ".find(b => b.textContent==='恢复').click()")
+    p.wait_for("!!qp('.tp-card[data-status=todo]')")
+    assert p.eval("view.state.busy") is False
+    assert not any(b['action'] in ('execute', 'discover') for b in p.eval('taskBodies'))
+    # Accept pending_review -> completed status change only, no message sent.
+    p.eval("qp('.tp-card[data-status=pending_review] .tp-accept').click()")
+    p.wait_for("$('dialog').open")
+    p.eval("$('dialog').querySelector('.ink').click()")
+    p.wait_for("!qp('.tp-card[data-status=pending_review]')")
+    assert task_panel.Board(root).active[by_title['Review']]['status'] == 'completed'
+    assert not any(b['action'] == 'execute' for b in p.eval('taskBodies'))
+    # The hint explains completed active tasks are in the archive.
+    assert '归档' in p.eval("tp.textContent")
+    # Expand archive: loaded lazily and ordered by completed time desc.
+    p.eval("qp('.tp-archive > summary').click()")
+    p.wait_for("tp.querySelectorAll('.tp-archive .tp-card').length===2")
+    titles = p.eval("[...tp.querySelectorAll('.tp-archive .tp-card strong')].map(x => x.textContent)")
+    assert titles.index('New done') < titles.index('Old done')
+    # Reopen from archive restores without sending a message.
+    p.eval("Array.from(tp.querySelectorAll('.tp-archive .tp-card')).find(c => c.querySelector('strong').textContent"
+           "==='Old done').querySelector('.btn').click()")
+    p.wait_for("!!Array.from(tp.querySelectorAll('.tp-list:not(.tp-archive .tp-list) > .tp-card')).find("
+               "c => c.querySelector('strong').textContent==='Old done')")
+    assert task_panel.Board(root).active['T-000000000101']['status'] == 'todo'
+    assert not p.exceptions
+
+
+def test_corrupt_task_file_shown_and_other_tasks_still_work(client, chrome_page, tmp_path):
+    p = chrome_page
+    sid = web.create(client)
+    root = client.hub.cwd / '.tasks'
+    board = task_panel.Board(root)
+    good = board.add([{'title': 'Fine'}])[0]
+    board.archive.mkdir()
+    invalid = board.archive / 'T-000000000777.json'
+    invalid.write_text('{bad archive')
+    broken = root / 'active' / 'T-000000000999.json'
+    broken.write_text('<<<<<<< HEAD\n{broken\n=======\n{}\n>>>>>>> x\n')
+    open_task_panel(p, sid, client)
+    p.eval("qp('.tp-refresh').click()")
+    p.wait_for("!!tp.querySelector('.tp-card')")
+    assert 'T-000000000999' in p.eval("tp.querySelector('.tp-issue')?.textContent")
+    assert broken.read_text().startswith('<<<<<<<')
+    p.eval(f"qp('.tp-card[data-task={good['id']}] .btn').click()")
+    p.wait_for("!!tp.querySelector('form.tp-edit')")
+    p.eval("tp.querySelector('form.tp-edit input').value='Fixed';qp('form.tp-edit').requestSubmit()")
+    p.wait_for("qp('.tp-card strong')?.textContent==='Fixed'")
+    assert task_panel.Board(root).active[good['id']]['title'] == 'Fixed'
+    assert p.eval("qp('strong').textContent") == '完成率 1 / 2'
+    p.eval("qp('.tp-archive summary').click()")
+    p.wait_for("!!qp('.tp-archive .tp-issue')")
+    assert invalid.name in p.eval("qp('.tp-archive .tp-issue').textContent")
+    assert p.eval("qp('strong').textContent") == '完成率 0 / 1'
+    assert invalid.read_text() == '{bad archive'
+    assert broken.read_text().startswith('<<<<<<<')
+    assert not p.exceptions
+
+
+def test_filtered_edit_save_keeps_other_editor_and_stale_input(client, chrome_page):
+    p = chrome_page
+    sid = web.create(client)
+    root = client.hub.cwd / '.tasks'
+    first, second = task_panel.Board(root).add([{'title': 'A'}, {'title': 'B'}])
+    open_task_panel(p, sid, client)
+    p.eval("qp('.tp-refresh').click()")
+    p.wait_for("tp.querySelectorAll('.tp-card').length===2")
+    p.eval(f"window.a=qp('[data-task={first['id']}]');window.b=qp('[data-task={second['id']}]');"
+           "for(const c of [a,b]){c.querySelector('.btn').click();"
+           "c.querySelector('form input').value+=' draft'};"
+           "qp('select[aria-label=排序]').value='time';qp('select[aria-label=排序]').dispatchEvent(new Event('change'));"
+           "qp('select[aria-label=状态]').value='blocked';qp('select[aria-label=状态]').dispatchEvent(new Event('change'));"
+           "a.querySelector('form select').value='blocked';a.querySelector('form').requestSubmit()")
+    p.wait_for("qp('.tp-card[data-status=blocked] strong')?.textContent==='A draft'")
+    assert p.eval("b.isConnected && b.querySelector('form input').value") == 'B draft'
+    task_panel.update_task(root, second['id'], {'title': 'Manual'}, expected=task_panel.digest(second))
+    p.eval("b.querySelector('form').requestSubmit()")
+    p.wait_for("document.body.textContent.includes('冲突') && !b.querySelector('form').inert")
+    assert p.eval("b.querySelector('form input').value") == 'B draft'
+    assert task_panel.Board(root).active[second['id']]['title'] == 'Manual'
+    assert not p.exceptions
+
+
+def test_cancelled_only_and_default_run(client, chrome_page):
+    p = chrome_page
+    fake = FakeResponses([[say('{"status":"pending_review","progress":100}')]])
+    try:
+        session.save_setting('api_base', fake.url)
+        sid = web.create(client)
+        board = task_panel.Board(client.hub.cwd / '.tasks')
+        item = board.add([{'title': 'Resume', 'status': 'cancelled'}])[0]
+        open_task_panel(p, sid, client)
+        p.eval("qp('.tp-refresh').click()")
+        p.wait_for("!!qp('.tp-card')")
+        assert p.eval("qp('strong').textContent") == '完成率 —'
+        assert not p.eval("qp('.tp-run')")
+        p.eval("qp('.tp-card .btn:last-child').click()")
+        p.wait_for("!!qp('.tp-run')")
+        p.eval("qp('.tp-run').click()")
+        p.wait_for("$('dialog').open")
+        p.eval("$('dialog').querySelector('.ink').click()")
+        p.wait_for("!view.state.busy && $('log').textContent.includes('pending_review')")
+        assert p.eval('view.session') == sid and len(session.all_sessions()) == 1
+        assert task_panel.Board(board.root).active[item['id']]['progress'] == 100
+        assert not p.exceptions
+    finally:
+        fake.close()
