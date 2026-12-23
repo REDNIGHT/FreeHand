@@ -258,8 +258,7 @@
     const sid = view.session;
     const body = el("div", "workbench");
     body.dataset.section = key;
-    const reload = () => body.checkout?.tab === "Worktrees" && body.checkout.saved
-      ? window.freehandWorktrees.refresh(body.checkout.saved) : body.checkout ? freehandPanels.refresh() : open(key);
+    const reload = () => body.checkout ? freehandPanels.refresh() : open(key);
     const tools = key === "taskPanel" || key === "bot" ? []
       : [iconButton("refresh", tr("Refresh", "刷新"), reload, "refresh")];
     openDrawer("workbench", label(key), tools, [body]);
@@ -519,8 +518,8 @@
     patch.scrollTop = scrollTop; patch.scrollLeft = scrollLeft;
   }
 
-  function worktreeToolbar(content, panel, refresh) {
-    const hg = panel.saved.vcs === "hg";
+  function worktreeToolbar(content, panel, data) {
+    const hg = data.vcs === "hg";
     const bar = el("div", "worktree-tools");
     const search = textBox("", "search", tr("Search worktrees", "搜索工作树"));
     search.className = "wb-filter";
@@ -528,16 +527,14 @@
     const field = el("label");
     field.append(icon("search"), search);
     bar.append(field);
-    if (hg) {
-      const find = iconButton("inbox", tr("Collect worktrees", "自动收集工作树"),
-        () => window.freehandWorktrees.refresh(panel.saved, true), "hg-discover");
-      find.append(el("span", "", tr("Collect", "收集")));
-      bar.append(find);
-    }
+    const { collect, reload } = window.freehandWorktrees.controls(bar, data);
+    if (collect) collect.append(el("span", "", tr("Collect", "收集")));
+    reload.classList.add("refresh");
+    reload.setAttribute("aria-label", tr("Refresh", "刷新"));
     const add = iconButton("plus", hg ? tr("New Hg Share…", "新建 Hg Share…") : tr("New worktree", "新建工作树"),
       panel.createWorktree, "worktree-new");
     add.append(el("span", "", tr("New", "新建")));
-    bar.append(add, refresh);
+    reload.before(add);
     content.before(bar);
     const empty = text(tr("No worktrees match", "没有匹配的工作树"), "worktree-no-match");
     function filter() {
@@ -552,7 +549,7 @@
       if (q && rows.length && !matches) content.append(empty); else empty.remove();
     }
     search.oninput = filter;
-    return { bar, filter, add };
+    return { bar, filter, add, reload };
   }
 
   // The drawer owns the selected tab. A read updates this instance, never opens another drawer.
@@ -605,10 +602,8 @@
       snapshot(data) {
         if (!active(body) || view.session !== sid || view.state?.cwd !== data.cwd || panel.tab !== "Worktrees") return;
         const snapshots = window.freehandWorktrees;
-        panel.saved = data;
         body.dataset.snapshotStage = data.stage || "saved";
         snapshots.watch(body, data, next => panel.snapshot(next));
-        refresh.title = snapshots.title(data);
         const here = data.worktrees.find(w => w.path === data.root);
         const page = { ...data, branch: here?.branch, bookmark: here?.bookmark, node: here?.node,
           rev: here?.rev, merging: here?.merging, new_branch: here?.new_branch };
@@ -639,15 +634,17 @@
         draw(data, tab, same, !same || next !== signature);
         if (tab === "Worktrees") {
           // Keep the search field outside the rows replaced by each stage of a manual refresh.
-          if (!same) tools = worktreeToolbar(content, panel, refresh);
+          if (!same) {
+            refresh.remove();
+            tools = worktreeToolbar(content, panel, data);
+          } else tools.reload.title = window.freehandWorktrees.title(data);
           tools.add.disabled = data.vcs === "hg" && !(data.can_create && data.node);
           tools.filter();
         } else if (tools) {
           delete body.dataset.treeProject;
-          body.onSnapshot = panel.saved = null;
+          body.onSnapshot = null;
           tools.bar.remove();
           tools = null;
-          refresh.title = tr("Refresh", "刷新");
           $("drawer-tools").append(refresh);
         }
         if (same && next === signature) activity.refresh(body);

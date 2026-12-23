@@ -124,6 +124,24 @@ def test_share_bookmark_layout(client, repo, chrome_page, model):
     assert len(model.requests) == 1
 
 
+def test_collect_external_share_from_draft(client, repo, tmp_path, chrome_page):
+    target = tmp_path / 'studio-docs'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(target))
+    page = chrome_page
+    open_new(page, client)
+    page.eval("freehandLanguage('zh')")
+    assert page.eval("!!document.querySelector('.draft-trees .hg-discover + .tree-refresh')")
+    refresh_worktrees(page, '.draft-trees .tree-refresh')
+    assert page.eval("document.querySelectorAll('.draft-trees .draft-option').length") == 1
+    click(page, '.draft-trees .hg-discover')
+    page.wait_for("document.querySelectorAll('.draft-trees .draft-option').length === 2 && "
+                  "!document.querySelector('.draft-trees button:disabled.icon')", timeout=35)
+    assert page.eval("document.querySelector('.draft-trees [aria-pressed=true]').title") == str(repo)
+    assert page.eval("document.querySelector('.draft-trees [aria-pressed=false]').title") == str(target)
+    review_screenshots(page, 'hg-draft-collect')
+    assert not page.exceptions
+
+
 def test_native_share_keeps_its_own_ref_scope(client, repo, tmp_path, chrome_page, model):
     page = chrome_page
     native = tmp_path / 'native'

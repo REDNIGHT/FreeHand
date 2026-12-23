@@ -301,7 +301,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     detach(p);
     const { data, hg } = p;
     p.left = column(p, true);
-    p.left.header.append(snapshots.control(data));
+    snapshots.controls(p.left.header, data);
     p.unwatch = snapshots.watch(p.left.box, data, next => {
       if (current(p)) applySnapshot(p, next);
     });
