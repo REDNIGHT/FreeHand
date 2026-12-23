@@ -14,7 +14,7 @@
 #checkout-bar .chip.quick-merge:hover { background: var(--press); }
 #checkout-bar .quick-merge .checkout-icon .i { width: 20px; height: 20px; }
 .quick-merge .i:first-child { opacity: .45; }
-.quick-merge .i + .i { position: absolute; inset: 0; stroke-width: 2.5; }
+.quick-merge .i + .i { position: absolute; inset: 0; stroke-width: 3.5; }
 .quick-merge .i + .i path { transform: translateY(-5px); }
 #checkout-bar :is(.branch, .merge-target) { position: relative; }
 #checkout-bar :is(.branch, .merge-target)::before { content: ""; position: absolute;
