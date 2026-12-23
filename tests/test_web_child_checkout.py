@@ -2,7 +2,7 @@
 from browser_ui import click, review_screenshots, save_worktrees
 from freehand import merge_target, session
 from test_gitflow import client as git_client, repo as git_repo
-from test_web_checkout_draft import fields
+from test_web_checkout_draft import edit, fields
 from test_web_e2e import chrome_page as browser
 from test_web_hg_draft import send
 from test_web_workbench import start
@@ -51,14 +51,23 @@ def test_child_uses_paired_names_mainline_and_parent_commit(client, tmp_path, mo
     page.set_viewport(1480, 900)
     page.eval("freehandLanguage('zh'); newFromCurrent()")
     page.wait_for("!!document.querySelector('.draft-summary input')")
-    assert fields(page) == ['login-03', 'feature/login-03', 'local-dev']
+    assert fields(page) == ['login-03', 'feature/login-03', 'feature/login']
+    assert not page.eval("document.querySelector('.draft-grid [aria-pressed=true]')")
+    assert page.eval("[...document.querySelectorAll('.draft-summary small')].map(b=>b.textContent)") == ['新建', '新建', '']
     assert git(root, 'worktree', 'list') == before and not model.requests
     review_screenshots(page, 'child-checkout-inputs')
+    edit(page, 'directory', 'login-ui')
+    assert fields(page) == ['login-ui', 'feature/login-ui', 'feature/login']
+    edit(page, 'branch', 'custom/example')
+    edit(page, 'directory', 'component')
+    assert fields(page) == ['component', 'custom/example', 'feature/login']
+    edit(page, 'directory', 'login-03')
+    edit(page, 'branch', 'feature/login-03')
     child = send(page, client)
     assert child.cwd.name == 'login-03' and session.info(child.dir)['tree_parent'] == parent
     assert git(child.cwd, 'branch', '--show-current').strip() == 'feature/login-03'
     assert git(child.cwd, 'rev-parse', 'HEAD') == git(folder, 'rev-parse', 'HEAD')
-    assert merge_target.choices(child, child.cwd)['target'] == 'local-dev'
+    assert merge_target.choices(child, child.cwd)['target'] == 'feature/login'
 
 
 def test_child_does_not_adopt_newly_occupied_suggestion(client, tmp_path, model, chrome_page):

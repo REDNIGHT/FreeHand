@@ -232,6 +232,10 @@ def test_occupied_branch_preserves_fields_and_message(client, chrome_page, model
     repo(root)
     new_page(client, page)
     edit(page, 'directory', 'other')
+    assert fields(page) == ['other', 'other', 'main']
+    edit(page, 'branch', 'main')
+    assert page.eval("document.querySelector('.draft-summary [name=branch]').ariaInvalid") == 'true'
+    assert page.eval("document.querySelector('.draft-summary [name=branch] + small').textContent") == 'Conflict'
     page.eval("setInput('Keep this'); grow()")
     click(page, '#send')
     page.wait_for("!view.sending && !$('notice').hidden")
@@ -253,3 +257,46 @@ def test_typed_existing_tree_without_snapshot(client, chrome_page, model, tmp_pa
     edit(page, 'branch', 'review')
     assert send(page, client).cwd == tree
     assert git(root, 'worktree', 'list') == before
+
+
+def test_typed_names_update_rows_and_status_without_writes(client, tmp_path, chrome_page, model):
+    root, page = client.hub.cwd, chrome_page
+    repo(root)
+    git(root, 'branch', 'release')
+    git(root, 'worktree', 'add', '-b', 'feature/login', str(tmp_path / 'login'))
+    before = git(root, 'worktree', 'list')
+    save_worktrees(client)
+    new_page(client, page)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("document.querySelector('.draft-targets strong').textContent === '主线'")
+    click(page, '.draft-trees input')
+    page.call('Input.insertText', {'text': 'project'})
+    click(page, '.draft-branches input')
+    page.call('Input.insertText', {'text': 'login'})
+    edit(page, 'directory', 'login')
+    assert fields(page) == ['login', 'feature/login', 'main']
+    assert page.eval("document.querySelector('.draft-branches input').value") == 'login'
+    assert page.eval("document.querySelector('.draft-trees [aria-pressed=true]').title").endswith('/login')
+    edit(page, 'branch', 'release')
+    assert page.eval("document.querySelector('.draft-branches [aria-pressed=true]').title") == 'release'
+    edit(page, 'target', 'feature/login')
+    assert page.eval("document.querySelector('.draft-targets [aria-pressed=true]').title") == 'feature/login'
+    edit(page, 'branch', 'broken..name')
+    edit(page, 'directory', '../bad')
+    edit(page, 'target', 'missing')
+    assert not page.eval("document.querySelector('#checkout-draft [aria-pressed=true]')")
+    assert page.eval("document.querySelectorAll('.draft-summary [aria-invalid=true]').length") == 3
+    edit(page, 'directory', 'login-ui')
+    edit(page, 'branch', 'main')
+    assert page.eval("[...document.querySelectorAll('.draft-summary small')].map(b=>b.textContent)") == [
+        '新建', '冲突', '无效']
+    review_screenshots(page, 'checkout-input-status')
+    page.set_viewport(390, 680)
+    assert page.eval('''[...document.querySelectorAll('.draft-summary label')].every(el =>
+        el.scrollWidth <= el.clientWidth && el.querySelector('input').clientWidth > 0)''')
+    page.set_viewport(1280, 800)
+    click(page, '.draft-trees [title$="/login"]')
+    click(page, '.draft-targets [title=main]')
+    assert fields(page) == ['login', 'feature/login', 'main']
+    assert not page.eval("document.querySelector('.draft-summary small:not(:empty)')")
+    assert not model.requests and git(root, 'worktree', 'list') == before and not page.exceptions

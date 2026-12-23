@@ -1,7 +1,7 @@
 // A named branch and an optional active bookmark describe one Hg checkout, not two competing locations.
 window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, ask }) => {
   const key = (kind, name, path = '') => JSON.stringify([kind, name, path]);
-  const targetKey = ref => key(ref.kind, ref.name, ref.kind === 'bookmark' ? ref.path : '');
+  const branchKey = name => key('branch', name);
   const title = () => tr('New bookmark', '新建书签');
   // The rows belong to one draft page. Reuse both successful reads and requests still in flight.
   function read(p, tree) {
@@ -94,12 +94,6 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
   function targets(p, loaded) {
     if (!loaded) {
       p.hgTargets = new Map();
-      const ref = p.data.child?.target;
-      if (ref?.identity) {
-        const label = `${ref.name} · ${baseName(ref.path)}`;
-        p.hgTargets.set(p.saved, { label, ref });
-        p.names.push(p.saved);
-      }
       p.mainTree = p.data.worktrees.find(w => w.main && !w.unregistered) || p.root;
       p.main = '';
       return;
@@ -236,5 +230,5 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
       setTimeout(() => name.select());
     });
   }
-  return { targets, targetKey, location, rows, add, title, load, read, placeholder, folders, ready };
+  return { targets, branchKey, location, rows, add, title, load, read, placeholder, folders, ready };
 };
