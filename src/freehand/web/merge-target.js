@@ -148,12 +148,14 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     });
     const entries = s.targets ? s.targets.map(ref => {
       const label = el('span', 'hg-target');
-      if (ref.branch) label.append(refLabel(ref.branch));
-      else label.append(icon('folder'));
-      if (ref.bookmark) label.append(refLabel(ref.bookmark, true));
-      label.append(el('span', 'raw', baseName(ref.path)));
-      return { title: ref.path, match: `${labelOf(ref)} ${ref.path}`, label,
-        selected: ref.path === s.destination?.path, run: act('select', ref.branch, ref) };
+      const name = ref.bookmark || ref.branch;
+      label.append(refLabel(name, !!ref.bookmark));
+      const bound = ref.path !== s.mainRoot;
+      if (bound) label.append(el('span', 'raw', baseName(ref.path)));
+      const selected = ref.path === s.destination?.path && ref.branch === s.target &&
+        ref.bookmark === s.destination.bookmark;
+      return { title: bound ? ref.path : name, match: name, label, selected,
+        run: act('select', ref.branch, ref) };
     }) : s.branches.map(b => ({
       title: b, match: b, label: refLabel(b), selected: b === s.target, run: act('select', b),
     }));
@@ -166,10 +168,13 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     }
     const dest = s.destination;
     let current = s.branch, main = s.target;
-    if (dest && dest.path !== s.root && current === main) {
+    if (dest && current === main) {
       current = s.bookmark || current;
       main = dest.bookmark || main;
-      if (current === main) [current, main] = [baseName(s.root), baseName(dest.path)];
+      if (current === main) {
+        current += tr(' (current)', '（当前）');
+        main += tr(' (mainline)', '（主线）');
+      }
     }
     function direction(b, arrow) {
       b.replaceChildren(el('span', '', current), ` ${arrow} `, el('span', '', main));
@@ -184,7 +189,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     direction(action, '→');
     action.disabled = s.merged;
     action.addEventListener('click', () => { closeMenus(); act('merge', s.target, s.destination)(); });
-    if (dest) footer.append(el('div', 'sub raw', dest.path));
+    if (dest && dest.path !== s.mainRoot) footer.append(el('div', 'sub raw', dest.path));
     if (s.changes) footer.append(el('div', 'sub', tr('Uncommitted changes', '存在未提交修改')));
     if (!action.disabled || !incoming.disabled) footer.append(el('div', 'sub',
       tr('On failure, ask AI in this chat to take over.', '合并失败时，自动交给本对话的 AI 处理。')));

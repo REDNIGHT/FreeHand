@@ -80,5 +80,5 @@
   #checkout-bar:has(.merge-target:not([hidden])) .chip > :not(.checkout-icon) { display: none; }
 }
 .targets-menu .hg-target { min-width: 0; display: flex; align-items: center; gap: 8px; }
-.targets-menu .hg-target > .raw:last-child { color: var(--muted); font-size: 12px; white-space: nowrap;
+.targets-menu .hg-target > .raw:not(.picker-ref) { color: var(--muted); font-size: 12px; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; }

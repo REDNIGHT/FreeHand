@@ -995,7 +995,10 @@ class Controller:
                 session._atomic_write_json(metadata, info)
                 try:
                     if selection is not None:
-                        session._atomic_write_json(prefs, {**previous, **selection})
+                        updated = {**previous, **selection}
+                        if 'hg' in selection and 'hgRef' not in selection:
+                            updated.pop('hgRef', None)
+                        session._atomic_write_json(prefs, updated)
                     if assigned is not None:
                         conversation_branch.save(self.dir, target, assigned)
                 except OSError:

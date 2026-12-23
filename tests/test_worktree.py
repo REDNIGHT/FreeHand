@@ -349,11 +349,14 @@ def test_no_child_switch_after_turn_preserves_conversation_and_starting_branch(m
 def test_hg_switch_retains_named_branch_and_does_not_make_bookmark(repo, live, run):
     hg(repo, 'bookmark', 'stable')
     c = live(repo)
+    old = {'kind': 'bookmark', 'name': 'old', 'path': str(repo)}
+    session._atomic_write_json(c.dir / 'merge-target.json', {'hgRef': old, 'hg': {}})
     job, events = exercise(c, run, '--mainline', 'default')
     assert job['phase'] == 'switched' and c.cwd.name == NAME
     assert not hgflow.current(c.cwd)['bookmark']
     assert workbench.read_json(c.dir / 'conversation-branch.json')['branch'] == 'default'
-    assert workbench.read_json(c.dir / 'merge-target.json')['hg']['bookmark'] == 'stable'
+    saved = workbench.read_json(c.dir / 'merge-target.json')
+    assert saved['hg']['bookmark'] == 'stable' and 'hgRef' not in saved
     assert len(list(session.sessions_dir().iterdir())) == 1
 
 
