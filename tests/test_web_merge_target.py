@@ -157,12 +157,7 @@ def test_quick_merge_only_when_main_has_incoming_commits(client, checkout, chrom
     page.eval("freehandLanguage('zh')")
     quick = '.merge-target + .quick-merge'
     page.wait_for(f"document.querySelector('{quick}:not([hidden])')?.title === '将 main 合入 feature/login'")
-    assert page.eval("[...document.querySelectorAll('.quick-merge svg path')].map(p => p.getAttribute('d'))") == (
-        page.eval("[ICONS.gitmerge, ICONS.fromMain]"))
-    assert page.eval("""(() => {
-      const [merge, arrow] = [...document.querySelectorAll('.quick-merge path')].map(p => p.getBoundingClientRect());
-      return Math.abs(arrow.top + arrow.height / 2 - merge.top - merge.height / 2) < 1;
-    })()""")
+    assert page.eval("document.querySelector('.quick-merge svg path').getAttribute('d') === ICONS.mergeLeft")
     review_screenshots(page, 'quick-merge')
     page.set_viewport(320, 720)
     assert page.eval("$('composer-tools').scrollWidth <= $('composer-tools').clientWidth")
