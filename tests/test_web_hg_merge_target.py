@@ -158,10 +158,13 @@ def test_current_share_as_mainline_in_branches(client, repo, task, chrome_page):
     start(page, client, c.dir.name)
     page.eval("freehandLanguage('zh'); freehandWorkbench.open('git', {tab:'Branches'})")
     page.wait_for("document.querySelector('.branch-mainline')?.textContent === '主线分支 · default · stable'", 40)
-    click(page, '.merge-target')
-    page.wait_for("!!document.querySelector('.merge-now:enabled')", 40)
+    click(page, '.branch-mainline')
+    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .hg-target')", 40)
+    assert not page.eval("!!document.querySelector('.merge-actions')")
+    review_screenshots(page, 'branch-mainline-hg')
     click(page, f'.targets-menu button[title="{c.cwd}"]')
     page.wait_for("document.querySelector('.branch-mainline')?.textContent === '主线分支 · default · topic'", 40)
+    assert page.eval("document.querySelector('.merge-target .ref-bookmark').textContent") == 'topic'
     assert page.eval("document.querySelectorAll('.merge-target [data-included=true]').length") == 2
     click(page, '.merge-target')
     page.wait_for("document.querySelectorAll('.merge-actions button:disabled').length === 2", 40)

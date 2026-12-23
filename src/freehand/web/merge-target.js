@@ -11,7 +11,12 @@ function mainlineIcon(merged, incoming) {
 window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKey, reconcileMenu,
   get, post, refresh }) => {
   const anchor = button('chip merge-target', '');
-  anchor.setAttribute('aria-haspopup', 'dialog');
+  const panelLabel = el('span');
+  const panelButton = button('branch-mainline raw', '', panelLabel, icon('down'));
+  for (const node of [anchor, panelButton]) {
+    node.setAttribute('aria-haspopup', 'dialog');
+    node.addEventListener('click', guard(openMenu));
+  }
   anchor.hidden = true;
   bar.append(anchor);
   let seq = 0, key = '', state, pending;
@@ -30,18 +35,14 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     return lines.join('\n');
   }
   const labelOf = ref => [ref.branch, ref.bookmark].filter(Boolean).join(' · ');
-  function labelPanel(node) {
-    if (!node) return;
-    const s = key === placeKey() && state;
-    const label = s?.target ? (s.destination ? labelOf(s.destination) : s.target) : none();
-    node.textContent = s?.target ? `${tr('Mainline', '主线分支')} · ${label}` : label;
-    node.title = s?.destination ? `${label} · ${s.destination.path}` : label;
-  }
   function draw(s) {
     state = s;
     key = placeKey();
-    labelPanel($('drawer-body').querySelector('.branch-mainline'));
     anchor.hidden = !s?.branch;
+    panelButton.disabled = anchor.hidden || anchor.disabled;
+    const label = s?.target ? (s.destination ? labelOf(s.destination) : s.target) : none();
+    panelLabel.textContent = s?.target ? `${tr('Mainline', '主线分支')} · ${label}` : label;
+    panelButton.title = s?.destination ? `${label} · ${s.destination.path}` : label;
     if (anchor.hidden) return;
     const arrows = s.target ? mainlineIcon(s.merged, s.incoming) : mainlineIcon();
     chip(anchor, arrows, s.target || none(), inclusionTitle(s), s.destination?.bookmark);
@@ -89,11 +90,11 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       if (id === seq && here === placeKey()) render(s);
     }
   }
-  anchor.addEventListener('click', guard(async () => {
-    if (toggleMenuClosed(anchor)) return;
+  async function openMenu({ currentTarget: trigger }) {
+    if (toggleMenuClosed(trigger)) return;
     closeMenus();
     const here = placeKey(), footer = el('div', 'merge-footer');
-    const redraw = picker(anchor, name(), [], { footer, hg: state?.vcs === 'hg' });
+    const redraw = picker(trigger, name(), [], { footer, hg: state?.vcs === 'hg' });
     const current = () => here === placeKey() && footer.isConnected && !anchor.hidden;
     async function load() {
       const cached = key === here && state?.cwd ? entriesFor(state, here) : [];
@@ -115,16 +116,17 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       reconcileMenu(s);
       received(s);
       footer.replaceChildren();
-      redraw(entriesFor(s, here, footer));
+      footer.hidden = trigger !== anchor || !s.target;
+      redraw(entriesFor(s, here, footer.hidden ? null : footer));
     }
     await load();
-  }));
+  }
   function entriesFor(s, here, footer) {
     const act = (action, target, destination) => guard(async () => {
       if (here !== placeKey() || anchor.disabled) return;
       pending = null;
       ++seq;
-      anchor.disabled = true;
+      anchor.disabled = panelButton.disabled = true;
       try {
         const result = await post('merge-target', { action, target, expected_cwd: s.cwd, branch: s.branch,
           bookmark: s.bookmark, destination,
@@ -143,6 +145,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         if (result.retained) notice(tr('Worktree retained: ', '已保留工作树：') + result.retained);
       } finally {
         anchor.disabled = false;
+        panelButton.disabled = anchor.hidden;
         if (here === placeKey() && action !== 'select') refresh({ pr: false });
       }
     });
@@ -160,10 +163,6 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     entries.unshift({ cls: 'no-mainline', title: none(), match: none(), label: none(),
       selected: !s.target, run: act('select', '') });
     if (!footer) return entries;
-    if (!s.target) {
-      footer.hidden = true;
-      return entries;
-    }
     const dest = s.destination;
     let current = s.branch, main = s.target;
     if (dest && dest.path !== s.root && current === main) {
@@ -193,5 +192,5 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     footer.append(buttons);
     return entries;
   }
-  return { render, update, labelPanel };
+  return { render, update, panelButton };
 };
