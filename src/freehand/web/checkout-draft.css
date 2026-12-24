@@ -40,7 +40,7 @@
 #checkout-draft .draft-target { gap: 3px; max-width: 23%; }
 .draft-target[aria-pressed=true]::before { content: '✓'; }
 #checkout-draft .draft-more { margin-inline-start: auto; color: var(--muted); }
-.draft-summary { padding: 2px 0 8px; color: var(--muted); }
+.draft-summary { border-top: 1px solid var(--hair); padding-block: 8px; color: var(--muted); }
 .draft-summary label { display: flex; flex: 1; align-items: center; min-width: 0; gap: 6px;
   padding: 5px 8px; border: 1px solid var(--hair); border-radius: 7px; background: var(--fill); }
 .draft-summary label:focus-within { border-color: var(--violet); color: var(--violet); background: var(--bg); }
