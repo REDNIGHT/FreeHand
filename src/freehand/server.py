@@ -38,7 +38,7 @@ from freehand import (__version__, attachments, connections, export, mcp, modeli
                       vcs, workbench)
 from freehand import conversation_tree, reading_bookmark, tree_delete
 from freehand.control import IMAGES_MAX, ControlError, Controller
-from freehand.commands import trim
+from freehand.commands import trim, wait
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
                                          turn_previews)
 from freehand.extensions.reopen_checkout import refresh_checkout
@@ -249,6 +249,7 @@ class Hub:
         self.token = secrets.token_urlsafe(24)
         self.tickets: dict[str, tuple[str, float]] = {}
         self.controllers: dict[str, Controller] = {}
+        self.waits = wait.Waits(self.controllers)
         self.lock = threading.Lock()
         self._signin_lock = threading.Lock()
         self.signin: dict[str, Any] = {}             # the ChatGPT sign-in under way, if any: its address, how it ended
@@ -327,7 +328,7 @@ class Hub:
         found = session.all_sessions()
         known = {s["id"] for s in found}
         with self.lock:                     # a first message being set up (snapshot, files) is not on disk yet
-            starting = [c for c in self.controllers.values() if c.busy and c.dir.name not in known]
+            starting = [c for c in self.controllers.values() if (c.busy or c.wait_message) and c.dir.name not in known]
         for c in starting:
             s = session.info(c.dir)
             if s:
@@ -378,6 +379,7 @@ class Hub:
         return {"id": s["id"], "title": s.get("title") or "", "updated": s["updated"], "asked": s["asked"],
                 "project": Path(folder).name if folder else "No project",
                 "branch": (s.get("worktree") or {}).get("branch") or "",
+                "waiting": bool(c and c.wait_message),
                 "calls": s.get("turns", 0), "busy": bool(c and (c.busy or c.elsewhere)),
                 "pinned": bool(s.get("pinned")), "archived": bool(s.get("archived"))}
 
@@ -740,8 +742,11 @@ class Hub:
         where the session (or, before there is one, the folder) is trusted, as for its skills."""
         project = (c.agent.cfg.get("project_instructions", True) is not False if c
                    else cwd is not None and session.trust(cwd) is True)
-        return [{k: cmd[k] for k in ("name", "description", "kind")}
-                for cmd in usercommands.available(c.cwd if c else cwd or auth.home(), project, PAGE_COMMANDS)]
+        commands = usercommands.available(c.cwd if c else cwd or auth.home(), project, PAGE_COMMANDS)
+        # Conversation references exist only in the web composer, not the terminal's Markdown commands.
+        if not any(cmd["name"] == "wait" for cmd in commands):
+            commands.append(wait.COMMAND)
+        return [{k: cmd[k] for k in ("name", "description", "kind")} for cmd in commands]
 
     def expand(self, c: Controller, text: str, invocation: dict[str, Any] | None = None) -> str:
         project = c.agent.cfg.get("project_instructions", True) is not False
@@ -1342,13 +1347,24 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(400, "Message mode must be steer or queue.")
                 original = str(data.get("text") or "")
                 invocation: dict[str, Any] = {}
-                text = hub.expand(c, original, invocation)
+                waiting = re.match(r"^/wait(?:\s|$)", original, re.I) and wait.COMMAND in hub.commands(c.cwd, c)
+                body = original[5:].strip() if waiting else original
+                if waiting and not body:
+                    raise ControlError("请在 /wait 后填写要执行的内容。")
+                text = hub.expand(c, body, invocation)
+                if waiting:
+                    kinds = invocation.get("kinds", {})
+                    if "name" in invocation:
+                        kinds[invocation["name"]] = invocation["kind"]
+                    invocation = {"kinds": {"wait": "builtin", **kinds}}
                 if data.get("references"):
                     project = session.project_path(session.info(c.dir))
                     refs = conversation_tree.references(data["references"], project)
                     text = f"{text}\n\n{refs}" if text else refs
                     original = f"{original}\n\n{refs}" if original else refs
                 display = {"text": original.strip(), "command": invocation} if invocation else None
+                if waiting:
+                    return {"result": hub.waits.submit(c, data.get("references"), text, images[:IMAGES_MAX], display)}
                 return {"result": c.send(text, images[:IMAGES_MAX], mode=mode, display=display)}
             if action == "shell":
                 return c.shell(str(data.get("command") or ""), share=data.get("share") is not False)
@@ -1417,6 +1433,7 @@ def make_server(cwd: Path, port: int = 0) -> tuple[ThreadingHTTPServer, Hub]:
     close = httpd.server_close
 
     def close_workbench() -> None:
+        hub.waits.stop.set()
         hub.scheduler.close()
         for controller in list(hub.controllers.values()):
             controller.closed = True
