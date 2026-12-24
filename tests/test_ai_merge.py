@@ -86,24 +86,25 @@ def test_hg_context_keeps_both_bookmarks(client, repo, model, task):
     assert not sent
 
 
-def test_draft_rechecks_git_source_before_authorizing(project):
+def test_git_draft_cannot_authorize_auto_merge(project):
     root = project.hub.cwd
     git_targets.repo(root)
     git(root, 'branch', 'integration')
     data = proposal(project, target='integration', aiMerge=True)
-    git(root, 'switch', '-c', 'other')
-    assert submit(project, data)[0] == 409
-    assert submit(project, data | {'aiMerge': False})[0] == 200
+    code, made = submit(project, data)
+    assert code == 200, made
+    assert not git_targets.status(project, project.hub.controller(made['id']))['aiMerge']
 
 
-def test_draft_rechecks_hg_bookmark_before_authorizing(client, repo):
+def test_hg_draft_cannot_authorize_auto_merge(client, repo):
     hg(repo, 'bookmark', 'stable')
     ref = target(proposal(client), 'bookmark', 'stable')
     hg(repo, 'bookmark', 'feature')
     data = proposal(client, target=ref, aiMerge=True)
-    hg(repo, 'bookmark', 'other')
-    assert submit(client, data)[0] == 409
-    assert submit(client, data | {'aiMerge': False})[0] == 200
+    code, made = submit(client, data)
+    assert code == 200, made
+    c = client.hub.controller(made['id'])
+    assert not merge_target.choices(c, c.cwd, menu=False)['aiMerge']
 
 
 def test_lookup_failure_skips_authorization_and_off_does_not_probe(project, model, monkeypatch):
@@ -139,11 +140,11 @@ def test_prompt_reused_for_tool_followup_but_not_saved(project, model):
     assert c.agent.prompt == base
 
 
-def test_first_send_authorizes_new_hg_share_not_its_parent(client, repo):
+def test_first_send_cannot_authorize_auto_merge_for_new_hg_share(client, repo):
     data = proposal(client, action='worktree', directory='review-files', branch='review', aiMerge=True)
     code, made = submit(client, data | {'target': target(data, 'branch', 'default')})
     assert code == 200, made
     c = client.hub.controller(made['id'])
     state = merge_target.choices(c, c.cwd, menu=False)
-    assert c.cwd != repo and state['aiMerge'] and state['branch'] == 'review'
+    assert c.cwd != repo and not state['aiMerge'] and state['branch'] == 'review'
     assert state['destination']['path'] == str(repo)

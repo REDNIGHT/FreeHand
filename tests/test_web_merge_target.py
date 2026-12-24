@@ -1,5 +1,6 @@
 """Target selection does not switch the source branch or consume the draft."""
 from browser_ui import click, review_screenshots
+from freehand import conversation_branch
 import test_web_e2e as e2e
 import test_workbench as wb
 import test_merge_target as targets
@@ -118,7 +119,7 @@ def test_merge_integrates_main_and_records_one_success_on_original_branch(client
     c.agent.journal('assistant', text='已完成登录功能，测试通过。')
     c.agent.journal('turn_end', status='replied')
     c.mine()
-    (c.dir / 'merge-target.json').write_text('{"target":"main","syncBack":true}')
+    conversation_branch.save_merge(c.dir, {'target': 'main', 'syncBack': True})
     page = chrome_page
     start(page, client, c.dir.name)
     page.wait_for("!!document.querySelector('.merge-target[data-status=pending]')")
@@ -428,9 +429,8 @@ def test_select_current_mainline_updates_branches_and_disables_both_actions(clie
 
 
 def test_first_paint_shows_saved_labels_before_checkout_and_without_lists(client, checkout, chrome_page):
-    from freehand import merge_target, session
     c, _ = checkout
-    session._atomic_write_json(c.dir / merge_target.FILE, {'target': 'release'})
+    conversation_branch.save_merge(c.dir, {'target': 'release'})
     page = chrome_page
     page.call('Page.addScriptToEvaluateOnNewDocument', {'source': r"""
       const realFetch = window.fetch;

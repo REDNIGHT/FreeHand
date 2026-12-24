@@ -1,7 +1,7 @@
 """First-turn Mercurial proposals use the chosen checkout and never merge or move a bookmark implicitly."""
 import pytest
 
-from freehand import hgflow, hgshares, merge_target, workbench
+from freehand import conversation_branch, hgflow, hgshares
 from freehand.vcs import hg
 from test_checkout_draft import proposal, submit
 from test_mercurial import client as hg_client, repo as hg_repo
@@ -14,7 +14,7 @@ def saved(client, data):
     code, made = submit(client, data)
     assert code == 200, made
     c = client.hub.controller(made['id'])
-    return workbench.read_json(c.dir / merge_target.FILE)
+    return conversation_branch.merge_prefs(c.dir)
 
 
 def target(data, kind, name):

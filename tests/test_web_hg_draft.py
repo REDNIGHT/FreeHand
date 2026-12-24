@@ -4,7 +4,7 @@ from pathlib import Path
 
 from browser_ui import refresh_worktrees, save_worktrees
 from browser_ui import click, key, review_screenshots
-from freehand import hgflow, hgshares, merge_target, server, session, workbench
+from freehand import conversation_branch, hgflow, hgshares, merge_target, server, session, workbench
 from freehand.vcs import hg
 from test_mercurial import client as hg_client, repo as hg_repo
 from test_web_e2e import chrome_page as browser
@@ -67,7 +67,7 @@ def test_optional_bookmarks_and_mainline(client, repo, chrome_page, model):
     c = send(page, client)
     assert c.cwd == repo and hgflow.current(repo)['bookmark'] == ''
     assert hg(repo, 'log', '-r', 'review', '-T', '{node}') == before['node']
-    saved = workbench.read_json(c.dir / merge_target.FILE)
+    saved = conversation_branch.merge_prefs(c.dir)
     assert saved['hgRef'] == {'kind': 'bookmark', 'name': 'trunk', 'path': str(repo)}
     assert len(model.requests) == 1
     page.eval(f'openFolder({json.dumps(str(repo))})')
@@ -107,8 +107,8 @@ def test_share_bookmark_layout(client, repo, chrome_page, model):
     assert page.eval("document.querySelector('.draft-bookmark').checkVisibility()")
     page.eval("freehandLanguage('zh')")
     page.wait_for("document.querySelector('.draft-targets strong')?.textContent === '主线分支'")
-    click(page, '.draft-summary .ai-merge-option')
-    assert page.eval("document.querySelector('.ai-merge-option input').checked")
+    assert not page.eval("document.querySelector('#checkout-draft .ai-merge-option')")
+    assert 'aiMerge' not in page.eval('freehandNewSession(true)')['worktree']
     review_screenshots(page, 'hg-draft')
     for width, height in [(390, 700), (820, 410)]:
         page.set_viewport(width, height)
@@ -124,8 +124,7 @@ def test_share_bookmark_layout(client, repo, chrome_page, model):
     assert hgflow.current(repo)['bookmark'] == 'trunk'
     state = merge_target.choices(c, c.cwd, menu=False)
     assert state['destination'] == {'path': str(repo), 'branch': 'default', 'bookmark': ''}
-    assert state['syncBack'] and state['aiMerge']
-    assert '<ai_merge>' in model.requests[0]['instructions']
+    assert state['syncBack'] and not state['aiMerge']
     assert '<ai_merge>' not in json.dumps(model.requests[0]['input'])
     page.wait_for("document.querySelector('.chip.merge-target')?.textContent === 'default'", timeout=40)
     assert len(model.requests) == 1
@@ -432,7 +431,7 @@ def test_hg_child_uses_parent_branch_instead_of_main_bookmark(client, repo, chro
     child = send(page, client)
     assert child.cwd.name == 'login-01' and (child.cwd / 'code').read_text() == 'parent change'
     assert hgflow.current(child.cwd)['branch'] == 'default-01' and hgflow.current(parent.cwd)['bookmark'] == 'login'
-    assert workbench.read_json(child.dir / merge_target.FILE)['hgRef']['name'] == 'default'
+    assert conversation_branch.merge_prefs(child.dir)['hgRef']['name'] == 'default'
 
 
 def test_hg_child_overrides_private_mainline_without_snapshot(client, repo, chrome_page, model):
@@ -440,11 +439,11 @@ def test_hg_child_overrides_private_mainline_without_snapshot(client, repo, chro
     d = hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': 'review'}, prefer_name=True)
     parent = client.hub.controller(d.name)
     ref = {'path': str(parent.cwd), 'kind': 'bookmark', 'name': 'review'}
-    session._atomic_write_json(d / merge_target.FILE, {'hgRef': ref})
+    conversation_branch.save_merge(d, {'hgRef': ref})
     start(chrome_page, client, d.name)
     chrome_page.eval('newFromCurrent()')
     chrome_page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=45)
     assert fields(chrome_page) == ['review-01', 'default-01', 'default']
     assert not chrome_page.eval("document.querySelector('.draft-trees .draft-option[aria-pressed=true]')")
     child = send(chrome_page, client)
-    assert workbench.read_json(child.dir / merge_target.FILE)['hgRef']['name'] == 'default'
+    assert conversation_branch.merge_prefs(child.dir)['hgRef']['name'] == 'default'

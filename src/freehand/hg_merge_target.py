@@ -7,9 +7,9 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from freehand import hgflow, hgshares, session
+from freehand import conversation_branch, hgflow, hgshares, session
 from freehand.control_events import ControlError
-from freehand.merge_target import FILE, STALE, ai_enabled, handoff, record_merge
+from freehand.merge_target import STALE, ai_enabled, handoff, record_merge
 from freehand.vcs import HgError, hg, hg_root
 from freehand.workbench import WorkbenchError, read_json, require
 
@@ -135,7 +135,7 @@ def _lookup(main: Path, root: Path, records: dict, here: dict, prefs: dict, *, m
 
 
 def _save(c, cwd, root, main, records, here, ref=None):
-    prefs = read_json(c.dir / FILE)
+    prefs = conversation_branch.merge_prefs(c.dir)
     if not ref or (prefs.get('hg') != ref and prefs.get('hgRef') != _logical(Path(ref['path']), ref)):
         prefs.pop('aiMerge', None)
         prefs.pop('aiSource', None)
@@ -149,7 +149,7 @@ def _save(c, cwd, root, main, records, here, ref=None):
     state = _state(cwd, root, main, records, here, prefs, menu=True)
     if ref:
         require(state.get('destination') == ref, STALE, 409)
-    session._atomic_write_json(c.dir / FILE, prefs)
+    conversation_branch.save_merge(c.dir, prefs)
     return state
 
 
@@ -161,7 +161,7 @@ def clear(c, cwd: Path, root: Path, data: dict) -> dict:
 
 def choices(c, cwd: Path, root: Path, *, menu: bool) -> dict:
     main, records, here = _source(root)
-    return _state(cwd, root, main, records, here, read_json(c.dir / FILE), menu=menu)
+    return _state(cwd, root, main, records, here, conversation_branch.merge_prefs(c.dir), menu=menu)
 
 
 def _only_return_merges(root: Path, node: str, base: str) -> bool:
@@ -347,7 +347,7 @@ def operate(bench, c, root: Path, data: dict) -> dict:
             return _save(c, Path(data['expected_cwd']), root, main, records, here, ref)
         incoming = data.get('action') == 'merge-from-main'
         require((incoming or data.get('action') == 'merge') and data.get('confirm') is True, 'Confirm the merge.')
-        prefs = read_json(c.dir / FILE)
+        prefs = conversation_branch.merge_prefs(c.dir)
         state = _state(root, root, main, records, here, prefs, menu=False)
         require(state.get('destination') == ref and data.get('target') == ref['branch']
                 and state['targetId'] == data.get('targetId') and here['node'] == data.get('sourceId'), STALE, 409)

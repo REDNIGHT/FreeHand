@@ -113,10 +113,24 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     quick.disabled = anchor.disabled || !quick.onclick;
     anchor.dataset.status = s.target && s.merged != null ? (s.merged ? 'merged' : 'pending') : '';
   }
+  // Cache labels only: a preview must never enable a merge or supply a revision.
+  const hgLabels = 'freehand.hgMainlines';
+  function preview(s) {
+    if (s.vcs !== 'hg' || s.target === '' || (s.target && !s.targetBookmark)) return s;
+    const last = recall(hgLabels, {})[view.session];
+    if (!last || last.cwd !== view.state.cwd || (s.targetBookmark && last.bookmark !== s.targetBookmark)) return s;
+    return { ...s, target: last.target, targetBookmark: last.bookmark };
+  }
   // Only confirmed results can replace the last known badge, never loading or error placeholders.
   function received(s) {
     draw(s);
     if (view.session && s && !s.error) {
+      if (s.vcs === 'hg') {
+        const labels = recall(hgLabels, {});
+        if (s.target) labels[view.session] = { cwd: s.cwd, target: s.target, bookmark: s.destination.bookmark };
+        else delete labels[view.session];
+        keep(hgLabels, labels);
+      }
       view.treeUI.mergeChanged(view.session, !!s.target && s.merged === false, s.incoming);
     }
   }
@@ -127,7 +141,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     } else if (key !== placeKey() || state?.branch !== s.branch || state?.bookmark !== s.bookmark) {
       ++seq;
       pending = null;
-      draw(s.preview ? s : { branch: s.branch, bookmark: s.bookmark, vcs: s.vcs });
+      draw(s.preview ? preview(s) : { branch: s.branch, bookmark: s.bookmark, vcs: s.vcs });
     } else draw(state);
   }
   // Menu opens share the full list; the badge only needs the two live revisions.

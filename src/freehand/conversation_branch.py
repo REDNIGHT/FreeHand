@@ -1,4 +1,4 @@
-"""A conversation's chosen branch is not the repository's live checkout or a merge destination."""
+"""Store the conversation’s chosen branch and merge preferences together, separate from the live checkout."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,7 @@ from freehand import session, vcs
 from freehand.control_events import ControlError
 from freehand.workbench import WorkbenchError, read_git, read_json, require
 
-FILE = 'conversation-branch.json'
+FILE = 'checkout.json'
 
 
 def current(cwd: Path) -> str | None:
@@ -20,23 +20,50 @@ def current(cwd: Path) -> str | None:
     return read_git(cwd, 'branch', '--show-current', names=[]).rstrip('\n')
 
 
-def assigned(folder: Path, cwd: Path) -> str | None:
+def read(folder: Path, cwd: Path | None = None) -> dict:
     path = folder / FILE
     try:
         saved = json.loads(path.read_text(encoding='utf-8'))
     except FileNotFoundError:
         if not path.is_symlink():
-            return None
+            for old in ('conversation-branch.json', 'merge-target.json'):
+                if (folder / old).exists():
+                    raise ControlError(f'Cannot use {old}. 旧版工作树配置未迁移，请先核对并转换为 {FILE}。')
+            return {}
         saved = None
     except (OSError, ValueError):
         saved = None
-    if not isinstance(saved, dict) or saved.get('cwd') != str(cwd) or not isinstance(saved.get('branch'), str):
+    if (not isinstance(saved, dict) or not isinstance(saved.get('cwd'), str)
+            or not isinstance(saved.get('branch'), str) or not isinstance(saved.get('merge', {}), dict)
+            or cwd is not None and saved['cwd'] != str(cwd)):
         raise ControlError(f'Cannot read {FILE} for this folder. 对话分支配置无效或目录不符，未覆盖。')
-    return saved['branch']
+    return saved
 
 
-def save(folder: Path, cwd: Path, branch: str) -> None:
-    session._atomic_write_json(folder / FILE, {'cwd': str(cwd), 'branch': branch})
+def assigned(folder: Path, cwd: Path) -> str | None:
+    return read(folder, cwd).get('branch')
+
+
+def merge_prefs(folder: Path) -> dict:
+    return read(folder).get('merge', {})
+
+
+def save_merge(folder: Path, prefs: dict) -> None:
+    saved = read(folder)
+    if not saved:
+        raise ControlError(f'Missing {FILE}. 请先确认对话分支。')
+    session._atomic_write_json(folder / FILE, {**saved, 'merge': prefs})
+
+
+def save(folder: Path, cwd: Path, branch: str, *, moved_from: Path | None = None,
+         selection: dict | None = None) -> None:
+    saved = read(folder, moved_from or cwd)
+    if selection is not None:
+        prefs = saved.setdefault('merge', {})
+        prefs.update(selection)
+        if 'hg' in selection and 'hgRef' not in selection:
+            prefs.pop('hgRef', None)
+    session._atomic_write_json(folder / FILE, {**saved, 'cwd': str(cwd), 'branch': branch})
 
 
 def initialize(folder: Path, cwd: Path, *, moved_from: Path | None = None) -> None:
@@ -49,17 +76,16 @@ def initialize(folder: Path, cwd: Path, *, moved_from: Path | None = None) -> No
     except (ControlError, WorkbenchError, vcs.HgError, OSError):
         return  # Opening history remains possible; describe reports an invalid assignment.
     if branch is not None:
-        save(folder, cwd, branch)
+        save(folder, cwd, branch, moved_from=moved_from)
 
 
 def preview(folder: Path, cwd: Path) -> dict | None:
     """Labels only, never evidence of a live checkout or permission to merge."""
-    from freehand import merge_target
     try:
-        branch = assigned(folder, cwd)
+        saved = read(folder, cwd)
     except ControlError:
         return None
-    if branch is None:
+    if not saved:
         return None
     root = vcs.hg_root(cwd)
     kind = 'hg' if root else 'git'
@@ -67,21 +93,21 @@ def preview(folder: Path, cwd: Path) -> dict | None:
         root = next((p for p in (cwd, *cwd.parents) if (p / '.git').exists()), None)
     if not root:
         return None
-    labels = {'root': str(root), 'repo': True, 'vcs': kind, 'branch': branch, 'preview': True}
-    prefs = read_json(folder / merge_target.FILE)
+    labels = {'root': str(root), 'repo': True, 'vcs': kind, 'branch': saved['branch'], 'preview': True}
+    prefs = saved.get('merge', {})
     if kind == 'git':
         target = prefs.get('target')
     else:
-        ref, saved = prefs.get('hgRef'), prefs.get('hg')
-        target = saved.get('branch', '') if isinstance(saved, dict) else None
+        ref, dest = prefs.get('hgRef'), prefs.get('hg')
+        target = dest.get('branch', '') if isinstance(dest, dict) else None
         if isinstance(ref, dict):
             target = ref.get('name')
             if ref.get('kind') == 'bookmark':
                 if isinstance(target, str):
                     labels['targetBookmark'] = target
-                target = saved.get('branch') if isinstance(saved, dict) and saved.get('bookmark') == target else None
-        elif isinstance(saved, dict) and isinstance(saved.get('bookmark'), str):
-            labels['targetBookmark'] = saved['bookmark']
+                target = dest.get('branch') if isinstance(dest, dict) and dest.get('bookmark') == target else None
+        elif isinstance(dest, dict) and isinstance(dest.get('bookmark'), str):
+            labels['targetBookmark'] = dest['bookmark']
     if isinstance(target, str):
         labels['target'] = target
     return labels
@@ -109,7 +135,7 @@ def describe(c, cwd: Path, data: dict) -> dict:
 
 def check_send(c) -> None:
     cwd = Path(c.agent.cfg.get('workdir') or c.cwd)
-    saved = read_json(c.dir / FILE)
+    saved = read(c.dir)
     if not saved:
         return
     if (saved.get('cwd') != str(cwd) or cwd != c.cwd

@@ -598,7 +598,17 @@ class Workbench:
                 return checkout_draft.choices(cwd)
             if controller and data.get('picker') == 'targets':
                 from freehand import merge_target
-                result = merge_target.choices(controller, cwd, menu=data.get('summary') != '1')
+                from freehand.control_events import ControlError
+                summary = data.get('summary') == '1'
+                try:
+                    result = merge_target.choices(controller, cwd, menu=not summary)
+                except ControlError as exc:
+                    if not summary:
+                        raise
+                    # The composer needs the configuration warning even when no mainline can be read.
+                    root = vcs.hg_root(cwd)
+                    return {'repo': True, 'cwd': str(cwd), 'root': str(root or git_root(cwd)),
+                            'vcs': 'hg' if root else 'git', 'branch_error': str(exc)}
             else:
                 result = checkout_picker.choices(cwd, data.get("picker"), session=bool(controller),
                                                  project=bool(project))

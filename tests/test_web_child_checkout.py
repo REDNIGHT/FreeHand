@@ -1,6 +1,6 @@
 """New child conversations can select an existing checkout without creating one."""
 from browser_ui import click, review_screenshots, save_worktrees
-from freehand import merge_target, session
+from freehand import conversation_branch, merge_target, session
 from test_gitflow import client as git_client, repo as git_repo
 from test_web_checkout_draft import edit, fields
 from test_web_e2e import chrome_page as browser
@@ -43,7 +43,7 @@ def test_child_uses_paired_names_mainline_and_parent_commit(client, tmp_path, mo
     git(root, 'branch', 'feature/login-02')
     git(root, 'branch', 'local-dev')
     assert switch(client, parent, root, folder, 'feature/login')[0] == 200
-    session._atomic_write_json(client.hub.controller(parent).dir / merge_target.FILE, {'target': 'local-dev'})
+    conversation_branch.save_merge(client.hub.controller(parent).dir, {'target': 'local-dev'})
     git(folder, 'commit', '--allow-empty', '-m', 'parent')
     before = git(root, 'worktree', 'list')
     save_worktrees(client)

@@ -47,9 +47,10 @@ def _environment(c) -> dict | None:
 
 
 def prompt_suffix(c, *, first: bool) -> str:
-    prefs = workbench.read_json(c.dir / merge_target.FILE)
-    if not (c.dir / merge_target.FILE).exists() and not (first and (c.dir / conversation_branch.FILE).is_file()):
+    saved = conversation_branch.read(c.dir)
+    if not saved or not first and 'merge' not in saved:
         return ''
+    prefs = saved.get('merge', {})
     note = OFF
     if prefs.get('aiMerge') is True:
         try:

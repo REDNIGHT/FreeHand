@@ -8,7 +8,7 @@ from functools import partial
 from pathlib import Path
 from urllib.error import HTTPError
 
-from freehand import checkout_draft, conversation_branch, daemon, git_worktrees, hgflow, hgshares, merge_target, session
+from freehand import checkout_draft, conversation_branch, daemon, git_worktrees, hgflow, hgshares, session
 from freehand.vcs import hg
 from freehand.commands import worktree
 from freehand.commands.worktree import HandoffError, check
@@ -88,7 +88,7 @@ def queue(bench, c, cwd: Path, data: dict) -> dict:
     target = data.get('mainline')
     require(target is None or isinstance(target, str), 'Invalid mainline.')
     selection = worktree.mainline(root, kind, name, target)
-    previous = read_json(c.dir / merge_target.FILE)
+    previous = conversation_branch.merge_prefs(c.dir)
     identity = checkout_draft._identity(source, kind)
     require(identity, STALE, 409)
     original = position(source, kind)
@@ -150,7 +150,7 @@ class Pending:
         check(position(tree, kind) == (self.branch, job.get('bookmark') or '', job['base']),
               'New checkout revision or branch changed. 新副本版本或分支已变化。')
         if self.selection is not None:
-            current = read_json(c.dir / merge_target.FILE)
+            current = conversation_branch.merge_prefs(c.dir)
             keys = ('hg', 'hgRef') if kind == 'hg' else ('target',)
             check(all(current.get(k) == self.previous.get(k) for k in keys),
                   'Mainline selection changed. 主线选择已变化。')

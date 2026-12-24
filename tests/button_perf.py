@@ -17,7 +17,7 @@ import pytest
 from browser_ui import click, review_screenshots, save_worktrees
 import button_mainline as mainline
 from fakes import FakeResponses
-from freehand import conversation_tree, merge_target, session, ui
+from freehand import conversation_branch, conversation_tree, session, ui
 from test_gitflow import many_branches
 from test_server import Client
 import test_web_e2e as e2e
@@ -468,7 +468,7 @@ def measure_mainline(page, tmp_path, patch, count, branches):
             samples[b] = []
         for i in range(count):
             # A failed selection must not change the starting preference for subsequent attempts.
-            session._atomic_write_json(c.dir / merge_target.FILE, prefs)
+            conversation_branch.save_merge(c.dir, prefs)
             shot = f'mainline-{label.replace(" ", "-")}' if i == 0 else None
             trace = access.observe(patch, bench) if i == 0 else nullcontext()
             target_round(page, client, sid, buttons, samples, shot, trace)
@@ -480,7 +480,7 @@ def measure_mainline(page, tmp_path, patch, count, branches):
             bursts.append(f'- {label}：未捕获指定主线的完整响应，无法回放。失败')
             failed = True
             return
-        session._atomic_write_json(c.dir / merge_target.FILE, prefs)
+        conversation_branch.save_merge(c.dir, prefs)
         summary, ok = burst(page, patch, client, sid, opening, pick, access.response)
         bursts.append(f'- {label}：{summary}')
         failed |= not ok

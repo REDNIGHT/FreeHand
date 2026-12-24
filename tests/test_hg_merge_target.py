@@ -1,7 +1,10 @@
 """Mercurial composer merges follow live references and preserve private Share bindings."""
+import json
+
 import pytest
 
-from freehand import hg_merge_target, hgflow, hgshares, session
+from fakes import developer_texts
+from freehand import conversation_branch, hg_merge_target, hgflow, hgshares, session
 from freehand.extensions.history import history
 from freehand.vcs import hg
 from test_hgshares import share
@@ -56,6 +59,10 @@ def test_same_branch_private_bookmarks_and_stale_request(client, repo, task):
     before = info(client, c)
     assert not before['merged'] and before['destination']['bookmark'] == 'stable'
     assert submit(client, c, before) == (200, {'merged': True})
+    note, = developer_texts(c.agent.items)
+    event = json.loads(note.split('：', 1)[1])
+    assert event['from'] == event['current'] == {'branch': 'default', 'bookmark': 'topic'}
+    assert event['to'] == {'branch': 'default', 'bookmark': 'stable'}
     assert hgflow.current(c.cwd) == source and hgflow.current(repo)['bookmark'] == 'stable'
     assert hgflow.current(repo)['node'] == source['node'] and info(client, c)['merged']
     assert submit(client, c, before)[0] == 409 and not sent
@@ -252,7 +259,7 @@ def native_source(client, repo, tmp_path):
     hg(folder, 'commit', '-m', 'topic changes')
     c = share(client, path=str(folder))
     ref = {'path': str(dest.cwd), 'branch': 'main', 'bookmark': ''}
-    session._atomic_write_json(c.dir / 'merge-target.json', {'hg': ref})
+    conversation_branch.save_merge(c.dir, {'hg': ref})
     return c, dest.cwd
 
 
@@ -442,7 +449,7 @@ def test_summary_follows_exact_bookmark_without_enumerating_refs(client, repo, t
     name = 'stable.测试+1'
     hg(repo, 'bookmark', '-i', name)
     ref = {'kind': 'bookmark', 'path': str(repo), 'name': name}
-    session._atomic_write_json(c.dir / merge_target.FILE, {'hgRef': ref, 'hg': {}})
+    conversation_branch.save_merge(c.dir, {'hgRef': ref, 'hg': {}})
     monkeypatch.setattr(hg_merge_target, '_refs', lambda *_: pytest.fail('unexpected list'))
     assert c.opening_state()['checkoutPreview']['targetBookmark'] == name
     edit(c.cwd, 'new')
