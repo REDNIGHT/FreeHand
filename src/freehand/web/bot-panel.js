@@ -101,8 +101,8 @@
     function memoryEditor(box, title, area, warning) {
       const header = el("div", "bot-memory-row");
       const organize = el("button", "quiet bot-organize", tr("Organize with AI", "AI 整理"));
-      organize.title = tr("Use one model request to review duties, memory and recent conversation text.",
-        "用当前模型整理已有记忆，参考职责和近期对话文本。单独请求一次，采用后才会保存。");
+      organize.title = tr("Ask this conversation to organize memory. The request and reply stay in chat.",
+        "在当前对话中整理记忆，请求和回复会留在聊天记录中。采用后才会保存。");
       header.append(title, organize);
       box.prepend(header);
       const footer = el("div", "bot-memory-row");
@@ -126,7 +126,7 @@
       }
       organize.onclick = async () => {
         organize.disabled = area.readOnly = true;
-        organize.textContent = tr("Organizing…", "整理中…");
+        organize.textContent = tr("Organizing in chat…", "对话整理中…");
         try {
           await Promise.all([save(pending.get(`${sid}:memory`)), save(pending.get(`${sid}:duty`))]);
           if (!live() || !box.isConnected || pending.has(`${sid}:memory`) || pending.has(`${sid}:duty`)) return;

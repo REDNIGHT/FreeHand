@@ -152,11 +152,15 @@ def test_memory_preview_cancel_edit_apply_and_failure(client, chrome_page, model
     web.start(p, client, sid)
     p.eval("window.freehandLanguage('zh')")
     bot_tab(p)
-    model.script[:] = [[say('{"memory":"简明回复"}')], [say('{"memory":"第二次建议"}')], [say('invalid')]]
+    model.script[:] = [[say('已合并重复内容。\n```memory\n简明回复\n```')],
+                       [say('```memory\n第二次建议\n```')], [say('invalid')]]
+    p.eval("setInput('保留聊天草稿'); keepDraft()")
     type_into(p, MEMORY, "原始记忆")
     organize = "document.querySelector('.bot-organize').click()"
     p.eval(organize)
     p.wait_for("$('bot-memory').value === '简明回复'")
+    p.wait_for("$('log').textContent.includes('已合并重复内容') && !view.state.busy")
+    assert p.eval("$('log').textContent.includes('整理 Bot 记忆') && input.value === '保留聊天草稿'")
     assert p.eval("document.querySelector('.bot-memory-row .bot-hint').textContent") == "预览 · 4 → 4 / 2000"
     p.eval("$('bot-memory').focus()")
     type_into(p, MEMORY, "预览中编辑")
@@ -173,7 +177,7 @@ def test_memory_preview_cancel_edit_apply_and_failure(client, chrome_page, model
     p.wait_for("!document.querySelector('.bot-organize').hidden")
     assert bot_panel.load(folder)["memory"] == "确认后的记忆"
     p.eval(organize)
-    p.wait_for("document.querySelector('[data-module=memory] .bot-error').textContent.includes('整理失败')")
+    p.wait_for("document.querySelector('[data-module=memory] .bot-error').textContent.includes('未找到有效的记忆建议')")
     assert p.eval("$('bot-memory').value") == bot_panel.load(folder)["memory"] == "确认后的记忆"
     assert len(model.requests) == 3 and not p.exceptions
 
