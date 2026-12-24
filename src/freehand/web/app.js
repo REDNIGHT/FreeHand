@@ -26,6 +26,7 @@ const ICONS = {
   globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3.5 9h17M3.5 15h17M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9"
     + "c-2.4-2.5-3.6-5.5-3.6-9S9.6 5.5 12 3z",
   trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
+  pencilOff: "M8.5 12.5 5.5 15.5 4 20l4.5-1 3-3M15.5 12l3-3a2.1 2.1 0 0 0-3-3l-3 3M14 7l3 3M3 3l18 18",
   pencil: "M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20zM14 7l3 3",
   copy: "M9 9h10v10H9zM5 15V5h10",
   download: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
@@ -3291,18 +3292,22 @@ function modelName(name, text) {
 }
 
 function drawReadOnly() {
-  const box = $("read-only");
-  $("read-only-label").hidden = !view.state;
-  box.checked = Boolean(view.state?.read_only);
-  box.disabled = ["prep", "queued"].includes(view.state?.waterfall_stage) || atWork(view.state)
-    || view.sending || view.savingReadOnly || Boolean(view.session && !view.state);
+  const button = $("read-only"), enabled = Boolean(view.state?.read_only);
+  button.hidden = !view.state;
+  if (button.getAttribute("aria-pressed") !== String(enabled)) {
+    button.setAttribute("aria-pressed", String(enabled));
+    button.replaceChildren(icon(enabled ? "pencilOff" : "pencil"));
+    button.title = enabled ? "Read-only mode: on" : "Read-only mode: off";
+  }
+  button.disabled = ["prep", "queued"].includes(view.state?.waterfall_stage) || atWork(view.state)
+    || view.sending || view.savingReadOnly;
 }
 
-$("read-only").addEventListener("change", async (event) => {
-  const id = view.session, value = event.target.checked;
+$("read-only").addEventListener("click", async (event) => {
+  const id = view.session, value = !view.state?.read_only;
   if (!id) return;
   view.savingReadOnly = true;
-  event.target.disabled = true;
+  event.currentTarget.disabled = true;
   drawSendButton();
   try {
     const result = await api(at("config"), { key: "read_only", value });
