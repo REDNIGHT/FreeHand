@@ -40,8 +40,8 @@
 #sessions #conversation-tree .tree-row .meta { display: block; visibility: visible; }
 #sessions #conversation-tree .tree-row .meta:empty { display: none; }
 #sessions #conversation-tree .tree-row .x { position: static; }
-.tree-row .tree-new { width: 24px; height: 24px; display: none; }
-.tree-row:hover .tree-new, .tree-row:not(.current):focus-within .tree-new { display: inline-flex; }
+.tree-row :is(.tree-new, .tree-new-empty) { width: 24px; height: 24px; display: none; }
+.tree-row:is(:hover, :not(.current):focus-within) :is(.tree-new, .tree-new-empty) { display: inline-flex; }
 /* Right-click still anchors the menu to this button, but it must not take up title space. */
 #sessions #conversation-tree .tree-row.current:not(:hover) .x { position: absolute; visibility: hidden; }
 .tree-status { display: inline-flex; flex: none; align-items: center; color: var(--muted); }

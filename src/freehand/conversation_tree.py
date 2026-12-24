@@ -237,20 +237,26 @@ class Tree:
         if not self.nodes.keys() <= seen:
             raise TreeError('Invalid conversation tree.')
 
+    def require_empty(self, sid: str, project: str | None) -> None:
+        if not isinstance(sid, str) or sid not in self.empty_nodes or self.empty_nodes[sid]['project'] != project:
+            raise TreeError('Choose an empty node in this project.')
+
     def edit_empty(self, change: dict) -> None:
         project, action = change.get('project'), change.get('action')
         if project not in self.projects:
             raise TreeError('Choose a project.')
         if action == 'create':
+            parent = change.get('parent', '')
+            if parent != '':
+                self.require_empty(parent, project)
             sid = self.created_id = 'empty-' + uuid.uuid4().hex
             self.empty_nodes[sid] = {'project': project, 'title': ''}
             self.nodes[sid] = {'id': sid, **self.empty_nodes[sid]}
-            self.children.setdefault('', []).append(sid)
-            self.parents[sid] = ''
+            self.children.setdefault(parent, []).append(sid)
+            self.parents[sid] = parent
         else:
             sid = change.get('id')
-            if not isinstance(sid, str) or sid not in self.empty_nodes or self.nodes[sid]['project'] != project:
-                raise TreeError('Choose an empty node in this project.')
+            self.require_empty(sid, project)
             if action == 'delete':
                 self._remove({sid})
                 del self.empty_nodes[sid], self.nodes[sid]

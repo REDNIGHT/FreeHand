@@ -733,7 +733,7 @@ def test_empty_node_create_rename_fold_and_delete_keeps_conversation(tmp_path, p
         page.call('Page.reload')
         page.wait_for("document.querySelector('.tree-empty')?.getAttribute('aria-expanded') === 'false'")
         assert page.eval("document.querySelector('.tree-empty').title") == '功能开发流程'
-        assert page.eval("!document.querySelector('.tree-empty .tree-status, .tree-empty .tree-new')")
+        assert page.eval("!document.querySelector('.tree-empty .tree-status')")
         ui.click(page, '.tree-empty .tree-fold')
         ui.click(page, '.tree-empty .name', button='right')
         menu = "[...document.querySelectorAll('.pop button')].map(b => b.textContent)"
@@ -746,5 +746,48 @@ def test_empty_node_create_rename_fold_and_delete_keeps_conversation(tmp_path, p
         page.wait_for("Boolean(document.querySelector('#project-list .row'))")
         assert not page.eval("Boolean(document.querySelector('.tree-add-empty'))")
         assert len(session.all_sessions()) == 1 and not model.requests and not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
+def test_empty_node_adds_nested_nodes_and_child_draft_in_project(tmp_path, page):
+    from test_gitflow import repo
+
+    page.set_viewport(1440, 820)
+    project = tmp_path / 'FreeHand'
+    project.mkdir()
+    repo(project)
+    model = FakeResponses([[say('child saved')]])
+    httpd, hub = e2e.serve(project, model.url, page)
+    try:
+        page.eval("$('tree-view').click()")
+        page.wait_for("Boolean(document.querySelector('.tree-add-empty'))")
+        page.eval("document.querySelector('.tree-add-empty').click()")
+        page.wait_for("document.querySelector('.tree-empty')?.checkVisibility()")
+        root = '.proj > .tree-children > .tree-empty'
+        nested = root + ' + .tree-children > .tree-empty'
+        ui.click(page, root + ' .name')
+        assert page.eval("document.querySelector('.tree-empty .tree-new-empty + .tree-new + .x')?.checkVisibility()")
+        ui.click(page, root + ' .tree-new-empty')
+        page.wait_for(f"document.querySelector('{nested}')?.checkVisibility()")
+        parent = page.eval(f"document.querySelector('{nested}').dataset.sid")
+        ui.click(page, root + ' .tree-fold')
+        page.wait_for(f"document.querySelector('{root} .tree-new-empty')?.checkVisibility()")
+        ui.click(page, root + ' .tree-new-empty')
+        page.wait_for(f"document.querySelectorAll('{nested}').length === 2")
+        assert not session.all_sessions()
+        ui.click(page, nested + ' .name')
+        ui.click(page, nested + ' .tree-new')
+        e2e._type(page, 'child draft')
+        page.call('Page.reload')
+        page.wait_for("typeof view !== 'undefined' && input.value === 'child draft'")
+        assert page.eval('view.newParent') == parent
+        page.wait_for("!!document.querySelector('.draft-trees button.draft-option')")
+        ui.click(page, '#send')
+        page.wait_for("view.session && !view.busy && document.body.textContent.includes('child saved')")
+        page.wait_for(f"document.querySelector('{nested} + .tree-children > .tree-row.current')?.checkVisibility()")
+        info = session.info(session.sessions_dir() / page.eval('view.session'))
+        assert info['tree_parent'] == parent and info['cwd'] == str(project)
+        assert len(model.requests) == 1 and not page.exceptions
     finally:
         e2e.stop(httpd, model)

@@ -774,7 +774,11 @@ class Hub:
             raise ApiError(409, "Do you trust the files in this folder?", "needs_trust",
                            project=session.project_key(cwd))
         if parent is not None:
-            conversation_tree.member(parent, str(cwd) if cwd else None)
+            project = str(cwd) if cwd else None
+            if isinstance(parent, str) and parent.startswith('empty-'):
+                conversation_tree.layout().require_empty(parent, project)
+            else:
+                conversation_tree.member(parent, project)
         metadata = conversation_tree.parent_metadata(parent)
         if worktree is not None:
             if not isinstance(worktree, dict) or 'action' not in worktree:

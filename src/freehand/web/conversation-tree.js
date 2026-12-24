@@ -180,13 +180,14 @@ function initConversationTree() {
       }
     }
   }
-  async function editEmpty(project, action, id, title) {
+  async function editEmpty(project, action, fields = {}) {
+    let {id} = fields;
     try {
-      const result = await api("/api/tree/node", {project: project.path, action, id, title,
+      const result = await api("/api/tree/node", {project: project.path, action, ...fields,
         revision: view.overview.tree_revision});
       if (action === "create") {
         id = result.created_id;
-        folded.delete(projectKey(project));
+        folded.delete(fields.parent || projectKey(project));
       }
       if (action === "delete") {
         folded.delete(id);
@@ -205,11 +206,11 @@ function initConversationTree() {
     name.prepend(icon("diamond"));
     const rename = guard(async () => {
       const title = await askText("Rename node", "", name.textContent);
-      if (title) await editEmpty(project, "rename", id, title);
+      if (title) await editEmpty(project, "rename", {id, title});
     });
     const remove = guard(async () => {
       if (await confirmDialog("Delete this node?", "Its children will move up one level.", "Delete", {danger: true})) {
-        await editEmpty(project, "delete", id);
+        await editEmpty(project, "delete", {id});
       }
     });
     const more = button("more", "Node menu", "x", () => popMenu(more, [["Rename", rename], ["Delete", remove]]));
@@ -242,8 +243,13 @@ function initConversationTree() {
       fold.setAttribute("aria-expanded", String(!closed));
       row.prepend(fold);
     }
-    if (!s.empty && !project.missing) {
-      row.querySelector(".x").before(button("plus", "New child conversation", "tree-new", () => newChild(node)));
+    if (!project.missing) {
+      const more = row.querySelector(".x");
+      if (s.empty) {
+        more.before(button("diamond", "New child empty node", "tree-new-empty",
+          guard(() => editEmpty(project, "create", {parent: id}))));
+      }
+      more.before(button("plus", "New child conversation", "tree-new", () => newChild(node)));
     }
     dragSource(row, node);
     dropTarget(row, node);

@@ -263,6 +263,9 @@ def test_empty_nodes_share_layout_but_not_sessions_or_references(tmp_path):
     outer = tree.layout(node=create).created_id
     with pytest.raises(tree.TreeError, match='changed'):
         tree.layout(node=create)
+    for invalid in [dict(parent=outer, project=other), dict(parent='empty-missing')]:
+        with pytest.raises(tree.TreeError, match='empty node'):
+            tree.layout(node=dict(create, revision=tree.layout().revision, **invalid))
     inner = tree.layout(node=dict(create, revision=tree.layout().revision)).created_id
     assert not session.all_sessions()
     with pytest.raises(tree.TreeError):

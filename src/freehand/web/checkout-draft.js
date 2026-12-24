@@ -365,7 +365,9 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       // openFolder first clears the previous session, then installs the new overview.
       if (view.opening) await view.opening;
       if (!current(p)) return;
-      const query = view.newParent ? { parent: view.newParent } : {};
+      // A layout-only parent has no checkout to inherit.
+      const parent = view.newParent;
+      const query = parent && !parent.startsWith('empty-') ? { parent } : {};
       const data = await get('worktree-snapshot', query, p.controller.signal);
       if (!current(p)) return;
       if (data.init) {
