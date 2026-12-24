@@ -48,7 +48,7 @@
 | F034 | 任务面板：固定任务数据、多个平级资料目录、对话创建、手动刷新归档及确认后执行 | `任务面板`、`任务面板优化` | 适配 | 无等价实现 |
 | F035 | 对话树偶数项目分组显示略亮底色 | `project-divider` | 应用层 | 无等价实现 |
 | F036 | 按会话自动保存阅读位置，切换或重开后恢复 | `feature/user-message-emphasis` | 应用层 | 部分：会话内锚点 |
-| F037 | 对话级 Bot 模式：职责、记忆和技能索引按轮提供给模型，例行任务只读 | `bot-panel`、`bot` | 适配 | 无等价实现 |
+| F037 | 对话级 Bot：职责、记忆、技能索引、手动 AI 整理记忆与例行任务只读入口 | `bot-panel`、`bot` | 适配 | 无等价实现 |
 | F038 | `/wait` 等待引用对话空闲后发送 | `local-dev-wait` | 应用层 | 无 |
 
 ## 实现、数据与升级检查
@@ -100,6 +100,7 @@
 | F035 | `web/conversation-tree.css` | 仅树视图 `.proj:nth-child(even)`；明暗主题与列表视图 |
 | F036 | `reading_bookmark.py`、`server.py`、`web/reading-bookmark.js` | 会话目录 `reading-position.json`；只存数字坐标 |
 | F037 | `bot_panel.py`、`web/bot-panel.*`、`scheduler/storage.py`、`web/scheduler.js` | 会话 `bot.json`；开关独立，计划只读 |
+| F037 | `extensions/bot_memory.py`、`extensions/trim_model.py` | 独立分析，采用前不写记忆 |
 | F028、F037 | `control.py`、`extensions/turn_prompt.py`、`auto_merge.py`、`bot_context.py` | 临时组合，不写入历史 |
 | F038 | `commands/wait.py`、`server.py`、`control.py`、`web/app.js`、`web/conversation-tree.js` | 内存等待，复用排队附件和撤回 |
 
@@ -398,6 +399,7 @@ F036 仅在离开时未跟随最新的会话恢复阅读点。按轮次、正文
 | F034 | `test_task_panel.py`、`test_task_panel_hg.py`、`test_web_task_panel.py`、`test_web_workbench.py` |
 | F035 | `test_web_conversation_tree.py` |
 | F036 | `test_reading_bookmark.py`、`test_web_reading_bookmark.py`、`test_web_sessions.py`、F008 |
+| F037 | `test_bot_memory.py`、`test_trim.py` |
 | F028、F037 | `test_ai_merge.py`、`test_bot_context.py`、`test_extension_boundaries.py` |
 | F037 | `test_bot_panel.py`、`test_web_bot_panel.py`、`test_scheduler.py`、`test_web_e2e.py`、`test_web_workbench.py` |
 | F038 | `test_wait.py`、`test_web_wait.py` |
@@ -413,7 +415,9 @@ F037 Bot 是现有对话的一种模式，不是单独的助手或聊天窗口�
 技能按 `/name` 每行一个，输入 `/` 可按前缀筛选本对话可用技能，支持点击或键盘补全，删除整行即可移除。
 原固定技能沿用同一份配置，不修改或删除技能本体。三框均不写入聊天草稿。
 开启时，控制器每轮临时附加已保存的职责、记忆和允许模型使用的所选技能索引（名称、描述、路径）。
-记忆限 16,000 个字符，超限提示并保留原文，整段不发送。改动及关闭从下一轮生效，同轮工具续请求复用。
+记忆限 2,000 个字符，超限提示并保留原文，整段不发送。改动及关闭从下一轮生效，同轮工具续请求复用。
+记忆框右上角「AI 整理」仅在点击时单独请求当前模型，参考职责、已有记忆和近期问答。
+预览可编辑，不参与自动保存；取消恢复原文，采用前复核原记忆和开关。不自动收集记忆。
 关闭时不扫描技能、不查计划。开启后例行任务只读当前对话的计划摘要，不申请写事务，状态文案复用定时任务分页。
 排队和启动中不显示为运行中；数据库不可读时只在该行提示「暂不可用」。整行始终跳到原「定时任务」分页，
 Bot 内不提供管理操作。不做自动学习、隐藏注入或后台执行。

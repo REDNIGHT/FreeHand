@@ -24,6 +24,10 @@
 .bot-schedule-line > svg { width: 14px; height: 14px; color: var(--muted); flex: none; }
 .bot-module-name { font-weight: 600; color: var(--ink); }
 .bot-module-meta { color: var(--muted); font-size: 12px; margin-left: auto; }
+.bot-memory-row { display: flex; align-items: center; gap: 6px; }
+.bot-memory-row > :first-child { flex: 1; }
+.bot-memory-row button { font-size: 12px; padding: 3px 8px; white-space: nowrap; }
+.bot-memory-row .bot-organize { color: var(--accent); }
 .bot-editor { display: grid; gap: 6px; min-width: 0; }
 .bot-panel .bot-input { width: 100%; min-width: 0; box-sizing: border-box; border: 1px solid var(--hair);
   border-radius: 9px; background: var(--raised); color: var(--ink); font: inherit; padding: 9px 11px;

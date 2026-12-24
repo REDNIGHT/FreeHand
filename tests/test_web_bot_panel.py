@@ -2,10 +2,13 @@
 import json
 import sqlite3
 
+from fakes import say
 from freehand import bot_panel, server, session
+from test_workspace_context import model as responses
 from repl_driver import wait_until
 import test_web_workbench as web
 
+model = responses
 client = web.client
 chrome_page = web.chrome_page
 PANEL = "document.querySelector('.workbench[data-section=bot]')"
@@ -60,7 +63,7 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     assert p.eval("input.value") == "已经写好的草稿"
     assert c1.agent.meta["model_calls"] == 0 and not c1.busy
     assert p.eval(f"{PANEL}.querySelectorAll('textarea').length") == 3
-    assert not p.eval(f"!!{PANEL}.querySelector('.bot-entry,.bot-editor button,.bot-editor summary')")
+    assert not p.eval(f"!!{PANEL}.querySelector('.bot-entry,.bot-editor summary')")
     duty = "负责审查本项目的代码改动"
     memory = "第一条记忆\n第二条记忆"
     p.eval(f"{PANEL}.querySelector('{DUTY}').focus()")
@@ -139,6 +142,40 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     assert p.eval(f"{PANEL}.querySelector('{MEMORY}').value") == "只属于第二条对话"
     assert c1.agent.meta["model_calls"] == 0 and c2.agent.meta["model_calls"] == 0
     assert not p.exceptions
+
+
+def test_memory_preview_cancel_edit_apply_and_failure(client, chrome_page, model):
+    p = chrome_page
+    sid = web.create(client)
+    folder = client.hub.controller(sid).dir
+    client.request(f"/api/sessions/{sid}/bot", {"action": "set-enabled", "enabled": True})
+    web.start(p, client, sid)
+    p.eval("window.freehandLanguage('zh')")
+    bot_tab(p)
+    model.script[:] = [[say('{"memory":"简明回复"}')], [say('{"memory":"第二次建议"}')], [say('invalid')]]
+    type_into(p, MEMORY, "原始记忆")
+    organize = "document.querySelector('.bot-organize').click()"
+    p.eval(organize)
+    p.wait_for("$('bot-memory').value === '简明回复'")
+    assert p.eval("document.querySelector('.bot-memory-row .bot-hint').textContent") == "预览 · 4 → 4 / 2000"
+    p.eval("$('bot-memory').focus()")
+    type_into(p, MEMORY, "预览中编辑")
+    p.eval("$('bot-memory').blur(); window.dispatchEvent(new Event('pagehide'))")
+    p.eval("document.querySelector('.bot-cancel').click()")
+    assert p.eval("$('bot-memory').value") == "原始记忆"
+    p.eval(organize)
+    p.wait_for("$('bot-memory').value === '第二次建议'")
+    assert bot_panel.load(folder)["memory"] == "原始记忆"
+    type_into(p, MEMORY, "改" * 2001)
+    assert p.eval("document.querySelector('.bot-apply').disabled")
+    type_into(p, MEMORY, "确认后的记忆")
+    p.eval("document.querySelector('.bot-apply').click()")
+    p.wait_for("!document.querySelector('.bot-organize').hidden")
+    assert bot_panel.load(folder)["memory"] == "确认后的记忆"
+    p.eval(organize)
+    p.wait_for("document.querySelector('[data-module=memory] .bot-error').textContent.includes('整理失败')")
+    assert p.eval("$('bot-memory').value") == bot_panel.load(folder)["memory"] == "确认后的记忆"
+    assert len(model.requests) == 3 and not p.exceptions
 
 
 def test_bot_memory_limit_is_visible_without_changing_storage(client, chrome_page, monkeypatch):
