@@ -375,22 +375,21 @@ window.freehandWaterfall = (() => {
       track.append(area);
       return area;
     });
-    const toggle = button('wf-toggle', `${tr('Archive', '归档')} ${archived.length}`);
+    const action = expanded ? tr('Collapse archive', '收起归档') : tr('Expand archive', '展开归档');
+    const toggle = button('wf-toggle', `${action} ${archived.length}`);
     toggle.innerHTML = glyph('archive');
     toggle.setAttribute('aria-expanded', String(expanded));
     toggle.onclick = () => { expanded = !expanded; paint(); };
     drop(toggle, 'archive');
     if (expanded) {
       const tray = el('div', 'wf-tray'), list = el('div', 'wf-archives');
-      const close = button('wf-collapse', '', tr('Collapse', '收起'));
-      close.onclick = toggle.onclick;
       for (const row of archived) {
         const b = button('wf-old raw', name(row), name(row));
         b.onclick = () => open(row.id);
         drag(b, row);
         list.append(b);
       }
-      tray.append(close, list);
+      tray.append(list);
       track.append(tray);
     }
     track.append(toggle, bottom);

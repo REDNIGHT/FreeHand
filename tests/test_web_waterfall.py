@@ -67,10 +67,14 @@ def test_board_and_details(board, chrome_page):
     })()""")
     review_screenshots(page, 'waterfall-details')
     click(page, '.wf-toggle')
-    assert page.eval("document.querySelectorAll('.wf-old').length") == 3
+    assert page.eval("document.querySelectorAll('.wf-tray button').length") == 3
+    assert page.eval("document.querySelector('.wf-toggle').title") == '收起归档 3'
+    assert page.eval("getComputedStyle(document.querySelector('.wf-toggle')).boxShadow !== 'none'")
     assert page.eval("document.querySelectorAll('.wf-lane')[1].ariaPressed") == 'true'
     review_screenshots(page, 'waterfall-archive')
-    click(page, '.wf-collapse')
+    click(page, '.wf-toggle[aria-expanded=true]')
+    assert page.eval("!document.querySelector('.wf-tray') && "
+                     "document.querySelector('.wf-toggle[aria-expanded=false]').title === '展开归档 3'")
     click(page, '.wf-link.queued')
     page.wait_for("$('input').disabled && $('attach').disabled && $('send').disabled")
     assert page.eval("$('hint').innerText") == '已排队，等待本流执行'
@@ -117,7 +121,7 @@ def test_drag_order_and_restore_archive(board, chrome_page):
     page.wait_for("!!document.querySelector('.wf-old') && !document.querySelector('.wf-dot')")
     assert drag(page, '.wf-old', '[data-stage=prep] .wf-cell')
     page.wait_for("!document.querySelector('.wf-old')")
-    click(page, '.wf-collapse')
+    click(page, '.wf-toggle[aria-expanded=true]')
     assert page.eval("document.querySelectorAll('.wf-dot.prep').length") == 2
     assert not board.fake.requests
 
