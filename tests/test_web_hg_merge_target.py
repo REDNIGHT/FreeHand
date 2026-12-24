@@ -260,3 +260,47 @@ def test_latest_branch_head_as_mainline_in_branches(client, repo, task, chrome_p
     page.wait_for("document.querySelectorAll('.merge-actions button:disabled').length === 2", 40)
     review_screenshots(page, 'same-mainline-hg')
     assert not sent and not page.exceptions
+
+
+def test_hg_manual_ref_refresh_keeps_search_and_private_bookmarks(client, repo, task, chrome_page):
+    page, (c, sent) = chrome_page, task
+    targets.hg(repo, 'bookmark', '-i', 'release')
+    targets.hg(c.cwd, 'bookmark', '-i', 'review')
+    start(page, client, c.dir.name)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged] .ref-bookmark')", 35)
+    for chip, old, new, folder, name in (
+        ('.chip.branch', 'review', 'review-next', c.cwd, 'hg-branch-snapshot'),
+        ('.merge-target', 'release', 'release-next', repo, 'hg-mainline-snapshot'),
+    ):
+        click(page, chip)
+        page.wait_for(f"!!document.querySelector('.branch-list [title={old}]')", 35)
+        click(page, chip)
+        targets.hg(folder, 'bookmark', '-i', new)
+        click(page, chip)
+        page.wait_for("!!document.querySelector('.ref-refresh:enabled')", 35)
+        assert '上次刷新' in page.eval("document.querySelector('.ref-refresh').title")
+        assert not page.eval(f"document.querySelector('.branch-list [title={new}]')")
+        assert page.eval("!!document.querySelector('.ref-refresh svg path')")
+        page.call('Input.insertText', {'text': old})
+        if folder == repo:
+            page.eval("""(() => {
+              const fetch = window.fetch;
+              window.fetch = async (url, ...args) => {
+                if (String(url).includes('summary=1')) await new Promise(done => window.resumeStatus = done);
+                return fetch(url, ...args);
+              };
+            })()""")
+        click(page, '.ref-refresh')
+        page.wait_for(f"!!document.querySelector('.branch-list [title={new}]')", 35)
+        assert page.eval('document.activeElement.value') == old
+        assert page.eval(f"!!document.querySelector('.branch-list [title={old}]')")
+        page.eval("document.activeElement.value = ''; document.activeElement.dispatchEvent(new Event('input'))")
+        if folder == repo:
+            assert not page.eval("document.querySelector('.branch-list [title=review-next]')")
+            assert page.eval("!!window.resumeStatus && !!document.querySelector('.ref-refresh:disabled')")
+            page.eval('resumeStatus()')
+            page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] [title=release-next]')", 35)
+        review_screenshots(page, name)
+        click(page, chip)
+    assert not sent and not page.exceptions

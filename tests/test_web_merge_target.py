@@ -419,6 +419,11 @@ def test_select_current_mainline_updates_branches_and_disables_both_actions(clie
     page.eval("document.documentElement.style.setProperty('--drawer-width', '340px')")
     click(page, '.branch-mainline')
     page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .no-mainline > .i')")
+    assert not page.eval(f"document.querySelector('.targets-menu button[title=\"{target}\"]')")
+    page.call('Input.insertText', {'text': 'preview'})
+    click(page, '.targets-menu .ref-refresh')
+    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .branch-list button')")
+    assert page.eval("document.querySelector('.targets-menu input').value") == 'preview'
     click(page, f'.targets-menu button[title="{target}"]')
     page.wait_for(f"document.querySelector('.merge-target[data-status=pending]')?.textContent === '{target}'")
     assert page.eval("document.querySelector('.branch-mainline').title") == target
@@ -513,3 +518,35 @@ def test_ai_merge_toggle_is_saved_without_merging(client, checkout, chrome_page)
     page.wait_for(ready + " && !document.querySelector('.merge-target').title.includes('AI 自动合并已开启')")
     assert not targets.status(client, c)['aiMerge']
     assert (client.hub.cwd / 'a.txt').read_text() == 'one\n' and not sent
+
+
+def test_manual_refresh_preserves_filter_and_rows_on_failure(client, checkout, chrome_page):
+    c, sent = checkout
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] [title=release]')")
+    wb.git(c.cwd, 'branch', 'release-next')
+    page.call('Input.insertText', {'text': 'release'})
+    page.eval("""(() => {
+      const fetch = window.fetch;
+      window.fetch = (url, ...args) => {
+        if (!String(url).includes('refresh=1')) return fetch(url, ...args);
+        window.fetch = fetch;
+        return new Promise((resolve, reject) => window.failRefresh = () => reject(Error('offline')));
+      };
+    })()""")
+    click(page, '.ref-refresh')
+    page.wait_for("!!window.failRefresh && !!document.querySelector('.ref-refresh:disabled')")
+    assert page.eval("document.querySelector('.branch-list').textContent") == 'release'
+    page.eval('failRefresh()')
+    page.wait_for("!!document.querySelector('.targets-retry')")
+    assert page.eval("document.querySelector('.branch-list').textContent") == 'release'
+    click(page, '.targets-retry')
+    page.wait_for("!!document.querySelector('.branch-list [title=release-next]')")
+    assert page.eval("document.querySelector('.targets-menu input').value") == 'release'
+    click(page, '.merge-target')
+    click(page, '.chip.branch')
+    page.wait_for("!!document.querySelector('.branch-list [title=release-next]')")
+    assert not sent and not page.exceptions

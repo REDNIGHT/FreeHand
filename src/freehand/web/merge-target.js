@@ -55,7 +55,7 @@ function mergeSuccessNote(merge) {
 
 // Selecting a target never checks it out in the conversation's working folder.
 window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKey, reconcileMenu,
-  get, post, refresh }) => {
+  get, post, refresh, refRefresh }) => {
   const anchor = button('chip merge-target', '');
   const mark = el('span', 'checkout-icon');
   const quick = button('chip quick-merge', '', mark);
@@ -145,19 +145,20 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     } else draw(state);
   }
   // The Hg badge already has both revisions. Only ask for public choices, never re-read private Shares.
-  function read() {
+  function read(force) {
     const here = placeKey(), cwd = view.state.cwd;
-    if (pending?.here === here) return pending.promise;
+    if (!force && pending?.here === here) return pending.promise;
     const signal = AbortSignal.timeout(15000);
     const badge = summaryRead?.here === here && summaryRead.promise;
-    const refsOnly = state?.vcs === 'hg' && (state.mainRoot || badge);
-    const params = { picker: 'targets', cwd };
+    const refsOnly = state?.vcs === 'hg';
+    const params = { picker: 'targets', cwd, snapshot: '1' };
+    if (force) params.refresh = '1';
     if (refsOnly) {
       params.candidates = '1';
       if (state.mainRoot) params.mainRoot = state.mainRoot;
     }
     const promise = get('checkout-picker', params, signal).then(async data => {
-      if (refsOnly && !state?.mainRoot && badge) await badge;
+      if (refsOnly && !state?.mainRoot && here === placeKey()) await (badge || update(state));
       if (data.error || data.cwd !== cwd || !(refsOnly ? data.refs : data.branch)) {
         throw new Error(data.error || 'Unavailable');
       }
@@ -178,6 +179,11 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     finally { if (summaryRead?.id === id) summaryRead = null; }
     if (id !== seq || here !== placeKey() || data.cwd !== cwd || data.error) return;
     if (apply && !apply(data)) return;
+    // Summary responses do not enumerate candidates. Keep the list while its independent refresh runs.
+    if (data.mainRoot && data.mainRoot === state?.mainRoot && data.root === state.root) {
+      data.targets = state.targets;
+      data.refreshed = state.refreshed;
+    }
     received(data);
     showSummary?.();
     return data;
@@ -186,7 +192,9 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     if (toggleMenuClosed(trigger)) return;
     closeMenus();
     const here = placeKey(), footer = el('div', 'merge-footer');
-    const redraw = picker(trigger, name(), [], { footer, hg: state?.vcs === 'hg' });
+    const reload = refRefresh(tr('Refresh mainline branches', '刷新主线分支'), () => load(true));
+    reload.stamp(state);
+    const redraw = picker(trigger, name(), [], { footer, reload, hg: state?.vcs === 'hg' });
     const current = () => here === placeKey() && footer.isConnected && !anchor.hidden;
     const paint = (loading = false, retry = null) => {
       if (!current()) return;
@@ -203,34 +211,42 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       footer.hidden = !footer.childElementCount;
       redraw(rows, loading);
     };
-    async function load() {
+    async function load(force = false) {
+      reload.disabled = true;
       const repaint = () => paint(true);
       showSummary = repaint;
       repaint();
       try {
-        const data = await read();
+        const check = force && state.mainRoot ? update(state) : null;
+        const data = await read(force);
         if (!current()) return;
         if (data.refs) {
           if (data.mainRoot !== state.mainRoot || data.root !== state.root) throw new Error('Checkout changed');
           const dest = state.destination;
-          if (dest?.path === state.mainRoot && !data.refs.some(ref => ref.branch === dest.branch &&
-              ref.bookmark === dest.bookmark && ref.node === state.targetId)) {
-            // A public ref moved outside Freehand while the menu was closed.
-            if (!await update(state) || !current() || state.mainRoot !== data.mainRoot) throw new Error('Stale');
-          }
+          const moved = data.fresh && dest?.path === state.mainRoot && !data.refs.some(ref =>
+            ref.branch === dest.branch && ref.bookmark === dest.bookmark && ref.node === state.targetId);
+          state.refreshed = data.refreshed;
           state.targets = data.refs.map(({ path, branch, bookmark }) => ({ path, branch, bookmark }));
+          if (check || moved) {
+            paint(true);
+            if (!await (check || update(state)) || !current() || state.mainRoot !== data.mainRoot) {
+              throw new Error('Stale');
+            }
+          }
         } else if (!anchor.disabled) {
           ++seq;
           reconcileMenu(data);
           received(data);
         }
+        reload.stamp(data);
         paint();
       } catch {
         if (!current()) return;
         const retry = button('targets-retry', '', tr('Load failed. Retry', '加载分支失败，点击重试'));
-        retry.addEventListener('click', load);
+        retry.addEventListener('click', () => load(force));
         paint(false, retry);
       } finally {
+        reload.disabled = false;
         if (showSummary === repaint) showSummary = null;
       }
     }
@@ -249,7 +265,12 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
           confirm: action !== 'select', sourceId: s.sourceId, targetId: s.targetId });
         if (here !== placeKey()) return;
         pending = null;
-        if (action === 'select') { ++seq; received(result); return; }
+        if (action === 'select') {
+          // The selection was validated against live refs, not the menu's manual snapshot.
+          ++seq;
+          received({ ...result, branches: state.branches, targets: state.targets, refreshed: state.refreshed });
+          return;
+        }
         if (result.merged && action === 'merge-from-main') {
           if (state === s) draw({ ...s, incoming: false });
           const from = destination ? labelOf(destination) : target;

@@ -51,6 +51,19 @@ def choices(c, cwd: Path, *, menu: bool = True) -> dict:
     return _git_state(cwd, root, heads, source, target, prefs, menu=menu)
 
 
+def menu_snapshot(c, cwd: Path, refresh: bool) -> dict:
+    from freehand import branch_snapshot
+    root = git_root(cwd)
+    prefs = conversation_branch.merge_prefs(c.dir)
+    candidates, source = branch_snapshot.git(root, refresh)
+    if source is None:
+        source = read_git(root, 'branch', '--show-current', names=[]).strip()
+    target = _target(root, prefs)
+    heads = local_heads(root, source, target)[0] if source and target else {}
+    state = _git_state(cwd, root, heads, source, target, prefs, menu=True)
+    return {**state, **candidates}
+
+
 def _target(root: Path, prefs: dict) -> str:
     target = prefs.get('target')
     if 'target' not in prefs:

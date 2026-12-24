@@ -49,8 +49,14 @@
   white-space: nowrap; }
 .picker-ref { display: inline-flex; align-items: center; min-width: 0; gap: 5px; overflow: hidden; }
 .picker-ref .ref-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.branches-menu .checkout-current { gap: 12px; }
-.branches-menu .checkout-current > .i { margin-inline-start: auto; color: var(--ok); flex: none; }
+.branches-menu .checkout-current { gap: 12px; align-items: center; }
+.branches-menu .ref-heading { display: contents; }
+.pop.checkout-menu .checkout-current .ref-refresh { width: 26px; height: 26px; padding: 4px; flex: none;
+  margin-inline-start: auto; justify-content: center; color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .ref-refresh:disabled .i { animation: worktree-spin 1s linear infinite; }
+}
+.branches-menu .ref-heading > .i { color: var(--ok); flex: none; }
 .branch-comparison { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; width: 100%;
   align-items: center; gap: 6px 10px; padding-bottom: 9px; border-bottom: 1px solid var(--hair); }
 .branch-comparison strong { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px;

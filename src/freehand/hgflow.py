@@ -41,23 +41,27 @@ def status(root: Path) -> dict:
             'history': history(root)}
 
 
-def revision(root: Path, ref: str) -> tuple[str, str]:
+def revision(root: Path, ref: str, *, candidate=None) -> tuple[str, str]:
     """Return the full changeset and, only for an explicitly selected bookmark, its name."""
     require(isinstance(ref, str) and ref and len(ref) <= 255, 'Choose a revision.')
-    if ref == '.':
+    stale = 'Branch or bookmark changed. Refresh branches. 分支或书签已变化，请刷新分支。'
+    if not candidate and ref == '.':
         node = current(root)['node']
         require(node != '0' * 40, 'Make a first commit before creating a Share.')
         return node, ''
-    if re.fullmatch(r'[a-fA-F0-9]{40}', ref):
+    if not candidate and re.fullmatch(r'[a-fA-F0-9]{40}', ref):
         node = hg(root, 'log', '-r', f'id("{ref}")', '-T', '{node}')
         require(node and node != '0' * 40, 'Unknown changeset.')
         return node, ''
     for row in json.loads(hg(root, 'bookmarks', '-Tjson')):
         if ref == row['bookmark']:
+            require(candidate != 'branch', stale, 409)
             return row['node'], ref
+    require(candidate != 'bookmark', stale, 409)
     for row in json.loads(hg(root, 'branches', '-Tjson')):
         if ref == row['branch']:
             return row['node'], ''
+    require(not candidate, stale, 409)
     require(re.fullmatch(r'[0-9]+|[a-fA-F0-9]{6,39}', ref), 'Unknown branch, bookmark or revision.')
     spec = f'rev({int(ref)})' if ref.isdigit() and len(ref) <= 10 else f'id("{ref}")'
     node = hg(root, 'log', '-r', spec, '-T', '{node}')
@@ -141,7 +145,7 @@ def operate(root: Path, data: dict) -> dict:
         out = hg(root, 'commit', '--message', message)
     elif action == 'switch':
         clean(root)
-        node, bookmark = revision(root, data.get('branch'))
+        node, bookmark = revision(root, data.get('branch'), candidate=data.get('candidate'))
         out = update(root, bookmark or node)
     else:
         return manage(root, data)

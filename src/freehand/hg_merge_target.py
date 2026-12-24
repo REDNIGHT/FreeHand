@@ -96,7 +96,7 @@ def _menu_rows(main: Path) -> list[dict]:
         return [r for rows in pool.map(lambda kind: _refs(main, kind), ('branch', 'bookmark')) for r in rows]
 
 
-def candidates(cwd: Path, expected_main: str = "") -> dict:
+def candidates(cwd: Path, expected_main: str = "", *, refresh=False) -> dict:
     # The chip already resolved the selected (possibly private) target. Only list public choices here.
     root = hg_root(cwd)
     require(root is not None, STALE, 409)
@@ -107,7 +107,12 @@ def candidates(cwd: Path, expected_main: str = "") -> dict:
     records = read_json(hgshares.registry(main))
     _check_source(main, root, records)
     _check(main, main, records)
-    return {'cwd': str(cwd), 'root': str(root), 'mainRoot': str(main), 'refs': _menu_rows(main)}
+    from freehand import branch_snapshot
+    snapshot = branch_snapshot.hg(main, refresh)
+    refs = [dict(path=str(main), branch=r['branch'], bookmark=r['bookmark'], node=r['node'])
+            for rows in snapshot['refs'].values() for r in rows]
+    return {'cwd': str(cwd), 'root': str(root), 'mainRoot': str(main), 'refs': refs,
+            'refreshed': snapshot['refreshed'], 'fresh': snapshot['fresh']}
 
 
 def _lookup(main: Path, root: Path, records: dict, here: dict, prefs: dict, *, menu: bool):

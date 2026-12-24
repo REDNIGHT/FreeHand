@@ -68,7 +68,7 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
     assert page.eval("!!document.querySelector('.checkout-current .ref-branch svg')")
     heading = "document.querySelector('.branches-menu > :first-child .checkout-current')"
     assert page.eval(heading + '.textContent').startswith('feature/000')
-    assert page.eval(heading + ".querySelectorAll(':scope > svg').length") == 1
+    assert page.eval(heading + ".querySelectorAll('.ref-heading > svg').length") == 1
     assert in_view(page)
     assert page.eval("(() => { const l = document.querySelector('.branch-list'); "
                      "return l.scrollHeight > l.clientHeight; })()")
@@ -85,7 +85,7 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
     assert page.eval("document.querySelectorAll('.branch-list button').length") == 205
     search(page, "no-such-branch")
     assert page.eval(heading + '.textContent').startswith('feature/000')
-    assert page.eval(heading + ".querySelectorAll(':scope > svg').length") == 1
+    assert page.eval(heading + ".querySelectorAll('.ref-heading > svg').length") == 1
     assert page.eval("document.querySelector('.branch-list').textContent") == "No branches match"
     key(page, "Enter")
     assert page.eval("Boolean(document.querySelector('.branches-menu')) && !dialog.open")
@@ -123,6 +123,8 @@ def test_branch_picker_dismissal_search_reset_and_small_viewports(client, chrome
     click(page, "#input")
     assert page.eval("!document.querySelector('.pop') && document.activeElement === input")
     open_picker(page)
+    key(page, "Tab", 8)
+    assert page.eval("document.activeElement.matches('.ref-refresh')")
     key(page, "Tab", 8)
     assert page.eval("!document.querySelector('.pop')")
     open_picker(page)
@@ -162,7 +164,7 @@ def test_only_current_branch_shows_localized_search_without_extra_actions(client
     key(page, "ArrowDown")
     key(page, "Enter")
     assert page.eval("Boolean(document.querySelector('.branches-menu')) && !dialog.open")
-    assert not page.eval("document.querySelector('.branches-menu button, .branch-path')")
+    assert not page.eval("document.querySelector('.branches-menu button:not(.ref-refresh), .branch-path')")
     assert str(client.hub.cwd) not in page.eval("document.querySelector('.branches-menu').textContent")
     assert not page.exceptions
 
