@@ -21,6 +21,7 @@ def test_first_message_toggle_and_session_switch(client, chrome_page, model):
     page.eval(f'openFolder({json.dumps(str(client.hub.cwd))})')
     page.wait_for("!view.session && !$('model').hidden && !$('read-only').disabled")
     assert not page.eval("$('read-only').checked")
+    assert page.eval("$('read-only-label').getBoundingClientRect().left < $('model').getBoundingClientRect().left")
     click(page, '#read-only-label')
     assert page.eval("$('read-only').checked && !view.session")
     click(page, '#input')

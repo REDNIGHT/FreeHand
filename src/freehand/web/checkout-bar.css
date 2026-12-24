@@ -6,7 +6,7 @@
 }
 #checkout-bar:not(:has(> button:not([hidden]))) { display: none; }
 /* Shrink the model first, but leave it room for the effort and menu arrow. */
-#checkout-bar:has(+ #model:not([hidden])) { max-width: 56%; }
+#checkout-bar:has(~ #model:not([hidden])) { max-width: 56%; }
 #checkout-bar .chip { min-width: 54px; max-width: 56%; border: 0; background: none; padding: 4px 7px;
   color: var(--muted); height: 30px; }
 #checkout-bar .chip.quick-merge { flex: none; min-width: 28px; justify-content: center; padding: 0;
@@ -28,8 +28,8 @@
   #checkout-bar .chip { min-width: 41px; gap: 2px; padding-inline: 2px; }
 }
 @container (max-width: 240px) {
-  #checkout-bar:has(+ #model:not([hidden])) .chip { min-width: 28px; justify-content: center; }
-  #checkout-bar:has(+ #model:not([hidden])) .chip > :not(.checkout-icon, .merge-target > .i) { display: none; }
+  #checkout-bar:has(~ #model:not([hidden])) .chip { min-width: 28px; justify-content: center; }
+  #checkout-bar:has(~ #model:not([hidden])) .chip > :not(.checkout-icon, .merge-target > .i) { display: none; }
 }
 /* Keep checkout search and actions in reach while the full result list scrolls. */
 .pop.checkout-menu { width: min(380px, calc(100vw - 16px)); display: flex; flex-direction: column; gap: 4px;
