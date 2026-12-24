@@ -4,7 +4,7 @@ import json
 import pytest
 
 from fakes import developer_texts
-from freehand import hg_merge_target, hgflow, hgshares, session
+from freehand import conversation_branch, hg_merge_target, hgflow, hgshares, session
 from freehand.extensions.history import history
 from freehand.vcs import hg
 from test_hgshares import share
@@ -259,7 +259,7 @@ def native_source(client, repo, tmp_path):
     hg(folder, 'commit', '-m', 'topic changes')
     c = share(client, path=str(folder))
     ref = {'path': str(dest.cwd), 'branch': 'main', 'bookmark': ''}
-    session._atomic_write_json(c.dir / 'merge-target.json', {'hg': ref})
+    conversation_branch.save_merge(c.dir, {'hg': ref})
     return c, dest.cwd
 
 
@@ -449,7 +449,7 @@ def test_summary_follows_exact_bookmark_without_enumerating_refs(client, repo, t
     name = 'stable.测试+1'
     hg(repo, 'bookmark', '-i', name)
     ref = {'kind': 'bookmark', 'path': str(repo), 'name': name}
-    session._atomic_write_json(c.dir / merge_target.FILE, {'hgRef': ref, 'hg': {}})
+    conversation_branch.save_merge(c.dir, {'hgRef': ref, 'hg': {}})
     monkeypatch.setattr(hg_merge_target, '_refs', lambda *_: pytest.fail('unexpected list'))
     assert c.opening_state()['checkoutPreview']['targetBookmark'] == name
     edit(c.cwd, 'new')

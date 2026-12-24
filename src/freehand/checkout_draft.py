@@ -4,7 +4,8 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from freehand import checkout_activity, checkout_guard, gitflow, hgflow, hgshares, merge_target, session, vcs, workbench
+from freehand import checkout_activity, checkout_guard, conversation_branch, gitflow, hgflow, hgshares
+from freehand import merge_target, session, vcs, workbench
 from freehand.workbench import git, registered_worktrees, require, same_repository
 
 STALE = 'Checkout changed. Refresh and choose again. 工作位置已变化，请刷新后重选。'
@@ -117,7 +118,7 @@ def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
         require(git(tree, 'branch', '--show-current').strip() == branch, STALE, 409)
     info = None if tree == root else {'project': cwd, 'branch': branch, 'base': row['node']}
     folder = session.create(cwd if tree == root else tree, interactive=True, worktree=info, web=True, metadata=metadata)
-    session._atomic_write_json(folder / merge_target.FILE, {'target': target})
+    conversation_branch.save_merge(folder, {'target': target})
     return folder
 
 

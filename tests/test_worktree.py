@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from freehand import cli, control, daemon, git_worktrees, hgflow, hgshares, session, workbench
+from freehand import cli, control, conversation_branch, daemon, git_worktrees, hgflow, hgshares, session, workbench
 from freehand.commands import worktree as handoff
 from freehand.vcs import hg
 from test_gitflow import repo as init_git
@@ -267,10 +267,10 @@ def test_mainline_does_not_change_child_starting_commit(main, service, run):
     run('start', NAME, '--mainline', 'missing', success=False)
     job = run('start', NAME, '--mainline', 'integration')
     assert job['base'] == before and job['mainline'] == 'integration'
-    assert workbench.read_json(service[0][0] / 'merge-target.json') == {'target': 'integration'}
+    assert conversation_branch.merge_prefs(service[0][0]) == {'target': 'integration'}
     job = run('start', 'other', '--no-mainline', '--base', 'integration')
     assert job['base'] != before and job['mainline'] == ''
-    assert workbench.read_json(service[1][0] / 'merge-target.json') == {'target': ''}
+    assert conversation_branch.merge_prefs(service[1][0]) == {'target': ''}
     assert git(main, 'branch', '--show-current').strip() == 'main'
 
 
@@ -280,13 +280,13 @@ def test_hg_child_mainline_by_bookmark_and_ambiguous_branch(repo, service, run, 
     hg(repo, 'bookmark', 'stable')
     job = run('start', NAME, '--mainline', 'stable')
     assert job['mainline'] == 'stable' and not job['bookmark']
-    target = workbench.read_json(service[0][0] / 'merge-target.json')['hg']
+    target = conversation_branch.merge_prefs(service[0][0])['hg']
     assert target == dict(path=str(repo), branch='default', bookmark='stable')
     run('start', 'more', '--mainline', 'default', success=False)
     run('start', 'more', '--mainline', str(repo))
-    assert workbench.read_json(service[1][0] / 'merge-target.json')['hg'] == target
+    assert conversation_branch.merge_prefs(service[1][0])['hg'] == target
     run('start', 'no-target', '--no-mainline')
-    assert workbench.read_json(service[2][0] / 'merge-target.json') == {'hg': {}}
+    assert conversation_branch.merge_prefs(service[2][0]) == {'hg': {}}
 
 
 @pytest.fixture
@@ -336,7 +336,7 @@ def test_no_child_switch_after_turn_preserves_conversation_and_starting_branch(m
     c = live(main, tree)
     session.set_title(c.dir, 'Original')
     c.save_messages([dict(text='remember', time=1)])
-    session._atomic_write_json(c.dir / 'merge-target.json', {'syncBack': False, 'target': 'old'})
+    conversation_branch.save_merge(c.dir, {'syncBack': False, 'target': 'old'})
     job, events = exercise(c, run, '--mainline', 'main')
     assert job['phase'] == 'switched' and job['base'] == git(tree, 'rev-parse', 'HEAD').strip()
     assert c.cwd == c.snaps.workdir == Path(job['tree']) and c.agent.cfg['workdir'] == job['tree']
@@ -344,8 +344,8 @@ def test_no_child_switch_after_turn_preserves_conversation_and_starting_branch(m
     assert list(session.sessions_dir().iterdir()) == [c.dir]
     assert [e['type'] for e in events][-2:] == ['worktree', 'idle']
     assert events[-1]['state']['cwd'] == job['tree']
-    assert workbench.read_json(c.dir / 'conversation-branch.json')['branch'] == NAME
-    assert workbench.read_json(c.dir / 'merge-target.json') == {'syncBack': False, 'target': 'main'}
+    assert workbench.read_json(c.dir / conversation_branch.FILE)['branch'] == NAME
+    assert conversation_branch.merge_prefs(c.dir) == {'syncBack': False, 'target': 'main'}
     assert git(tree, 'branch', '--show-current').strip() == 'parent'
 
 
@@ -353,12 +353,12 @@ def test_hg_switch_retains_named_branch_and_does_not_make_bookmark(repo, live, r
     hg(repo, 'bookmark', 'stable')
     c = live(repo)
     old = {'kind': 'bookmark', 'name': 'old', 'path': str(repo)}
-    session._atomic_write_json(c.dir / 'merge-target.json', {'hgRef': old, 'hg': {}})
+    conversation_branch.save_merge(c.dir, {'hgRef': old, 'hg': {}})
     job, events = exercise(c, run, '--mainline', 'default')
     assert job['phase'] == 'switched' and c.cwd.name == NAME
     assert not hgflow.current(c.cwd)['bookmark']
-    assert workbench.read_json(c.dir / 'conversation-branch.json')['branch'] == 'default'
-    saved = workbench.read_json(c.dir / 'merge-target.json')
+    assert workbench.read_json(c.dir / conversation_branch.FILE)['branch'] == 'default'
+    saved = conversation_branch.merge_prefs(c.dir)
     assert saved['hg']['bookmark'] == 'stable' and 'hgRef' not in saved
     assert len(list(session.sessions_dir().iterdir())) == 1
 
@@ -366,12 +366,11 @@ def test_hg_switch_retains_named_branch_and_does_not_make_bookmark(repo, live, r
 @pytest.mark.parametrize('action', ['failed', 'stop', 'drift', 'write_error', 'duplicate', 'clear', 'new_choice'])
 def test_switch_checks_turn_and_checkout_and_rolls_back(main, live, run, monkeypatch, action):
     c = live(main)
-    prefs = c.dir / 'merge-target.json'
-    session._atomic_write_json(prefs, {'target': 'prior', 'syncBack': False})
+    conversation_branch.save_merge(c.dir, {'target': 'prior', 'syncBack': False})
 
     def after(tree):
         if action == 'new_choice':
-            session._atomic_write_json(prefs, {'target': 'main', 'syncBack': False})
+            conversation_branch.save_merge(c.dir, {'target': 'main', 'syncBack': False})
         if action == 'stop':
             c.stopping = True
         if action == 'drift':
@@ -383,20 +382,21 @@ def test_switch_checks_turn_and_checkout_and_rolls_back(main, live, run, monkeyp
             write = session._atomic_write_json
 
             def fail(path, data):
-                if path.name == 'conversation-branch.json':
+                if path.name == conversation_branch.FILE:
                     raise OSError('cannot save branch')
                 write(path, data)
             monkeypatch.setattr(session, '_atomic_write_json', fail)
 
     job, events = exercise(c, run, '--no-mainline', after=after, success=action != 'failed')
     if action in ('clear', 'duplicate'):
-        assert job['phase'] == 'switched' and workbench.read_json(prefs) == {'target': '', 'syncBack': False}
+        assert job['phase'] == 'switched'
+        assert conversation_branch.merge_prefs(c.dir) == {'target': '', 'syncBack': False}
     else:
         assert job['phase'] == ('switch_cancelled' if action in ('stop', 'failed') else 'switch_failed')
         assert c.cwd == c.snaps.workdir == main and session.info(c.dir)['cwd'] == str(main)
         assert workbench.read_json(c.dir / 'config.json')['workdir'] == str(main)
         expected = 'main' if action == 'new_choice' else 'prior'
-        assert workbench.read_json(prefs) == {'target': expected, 'syncBack': False}
+        assert conversation_branch.merge_prefs(c.dir) == {'target': expected, 'syncBack': False}
         assert events[-1]['problem'] and c.pending_checkout is None
 
 
@@ -495,17 +495,16 @@ def test_hg_same_name_from_different_parents_is_not_a_duplicate(repo, service, r
 def test_switch_allows_source_advance_and_preserves_latest_sync_preference(main, live, run):
     c = live(main)
     previous = git(main, 'rev-parse', 'HEAD').strip()
-    file = c.dir / 'merge-target.json'
-    session._atomic_write_json(file, {'target': 'main', 'syncBack': True})
+    conversation_branch.save_merge(c.dir, {'target': 'main', 'syncBack': True})
 
     def advance(tree):
         git(main, 'commit', '--allow-empty', '-m', 'advance main')
-        session._atomic_write_json(file, {'target': 'main', 'syncBack': False})
+        conversation_branch.save_merge(c.dir, {'target': 'main', 'syncBack': False})
 
     job, _ = exercise(c, run, '--no-mainline', after=advance)
     assert job['phase'] == 'switched' and git(c.cwd, 'rev-parse', 'HEAD').strip() == previous
     assert git(main, 'rev-parse', 'HEAD').strip() != previous
-    assert workbench.read_json(file) == {'target': '', 'syncBack': False}
+    assert conversation_branch.merge_prefs(c.dir) == {'target': '', 'syncBack': False}
 
 
 def test_source_branch_change_refused_then_retry_after_cleanup(main, live, run):

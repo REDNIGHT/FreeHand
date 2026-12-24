@@ -12,7 +12,8 @@ import sys
 import threading
 from urllib.parse import urlsplit
 
-from freehand import conversation_tree, daemon, git_worktrees, gitflow, hgflow, hgshares, merge_target, session
+from freehand import conversation_branch, conversation_tree, daemon, git_worktrees, gitflow, hgflow, hgshares
+from freehand import merge_target, session
 from freehand import checkout_guard, workbench
 from freehand.commands import model_selection
 from freehand.runtime import auth
@@ -317,5 +318,5 @@ def prepare(folder: Path, record: dict, connection: dict, overrides: dict, reque
         branch = here['bookmark'] or here['branch']
     check(info['worktree']['branch'] == branch, 'New conversation branch mismatch. Not sending.')
     if selection is not None:
-        session._atomic_write_json(folder / merge_target.FILE, selection)
+        conversation_branch.save_merge(folder, selection)
     session.set_title(folder, record['title'])

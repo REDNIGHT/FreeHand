@@ -319,7 +319,7 @@ def test_select_current_as_mainline_never_merges(client, checkout):
 
 
 def test_summary_limits_refs_and_keeps_both_directions(client, checkout, monkeypatch):
-    from freehand import merge_target, session
+    from freehand import conversation_branch, merge_target
     c, _ = checkout
     commit(c.cwd, 'topic')
     commit(client.hub.cwd, 'main')
@@ -338,13 +338,13 @@ def test_summary_limits_refs_and_keeps_both_directions(client, checkout, monkeyp
     refs = [args[-2:] for args in calls if args[0] == 'for-each-ref']
     assert refs == [('refs/heads/feature/login', 'refs/heads/main')]
     calls.clear()
-    session._atomic_write_json(c.dir / merge_target.FILE, {'target': ''})
+    conversation_branch.save_merge(c.dir, {'target': ''})
     assert merge_target.choices(c, c.cwd, menu=False)['target'] == ''
     assert calls == [('branch', '--show-current')]
 
 
 def test_mainline_summary_only_returns_incoming_count(client, checkout):
-    from freehand import merge_target, session
+    from freehand import conversation_branch, merge_target
     c, _ = checkout
     initial = status(client, c)
     assert (initial['ahead'], initial['behind']) == (0, 0)
@@ -357,5 +357,5 @@ def test_mainline_summary_only_returns_incoming_count(client, checkout):
     summary = merge_target.choices(c, c.cwd, menu=False)
     assert 'ahead' not in summary and summary['behind'] == 1
     assert not summary['merged'] and summary['incoming']
-    session._atomic_write_json(c.dir / merge_target.FILE, {'target': ''})
+    conversation_branch.save_merge(c.dir, {'target': ''})
     assert 'ahead' not in status(client, c)

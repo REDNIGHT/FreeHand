@@ -996,30 +996,16 @@ class Controller:
         self.snaps.bind_workdir()
         from freehand import checkout_guard
         with checkout_guard.binding(target):
-            from freehand import merge_target, workbench
-            prefs = self.dir / merge_target.FILE
-            previous = workbench.read_json(prefs) if selection is not None else None
-            existed = prefs.exists()
             session._atomic_write_json(config, {**cfg, "workdir": str(target)})
             try:
                 session._atomic_write_json(metadata, info)
                 try:
-                    if selection is not None:
-                        updated = {**previous, **selection}
-                        if 'hg' in selection and 'hgRef' not in selection:
-                            updated.pop('hgRef', None)
-                        session._atomic_write_json(prefs, updated)
                     if assigned is not None:
-                        conversation_branch.save(self.dir, target, assigned)
-                except OSError:
+                        conversation_branch.save(self.dir, target, assigned, moved_from=source, selection=selection)
+                except (ControlError, OSError):
                     session._atomic_write_json(metadata, original)
-                    if selection is not None:
-                        if existed:
-                            session._atomic_write_json(prefs, previous)
-                        else:
-                            prefs.unlink(missing_ok=True)
                     raise
-            except OSError:
+            except (ControlError, OSError):
                 session._atomic_write_json(config, cfg)
                 raise
         self._use_workdir(target, snaps)

@@ -1,4 +1,6 @@
 """The live checkout is not a substitute for the user's conversation-specific choice."""
+import json
+
 import pytest
 
 from freehand import conversation_branch, session
@@ -76,6 +78,38 @@ def test_invalid_assignment_survives_reopen_summary_and_switches(client, raw):
     assert git(root, 'branch', '--show-current').strip() == 'main'
     assert switch(client, sid, root, tree)[0] == 409
     assert c.cwd == root and path.read_text() == raw
+
+
+def test_branch_and_mainline_share_one_checkout_file(client):
+    root = client.hub.cwd
+    git_repo(root)
+    sid = create(client)
+    folder = client.hub.controller(sid).dir
+    assert post(client, 'merge-target', sid, action='select', expected_cwd=str(root),
+                branch='main', target='main')[0] == 200
+    assert post(client, 'git', sid, action='branch', branch='topic')[0] == 200
+    assert json.loads((folder / 'checkout.json').read_text()) == {
+        'cwd': str(root), 'branch': 'topic', 'merge': {'target': 'main'}}
+    assert not (folder / 'conversation-branch.json').exists() and not (folder / 'merge-target.json').exists()
+    client.hub.controllers.pop(sid)
+    preview = client.hub.controller(sid).opening_state()['checkoutPreview']
+    assert (preview['branch'], preview['target']) == ('topic', 'main')
+
+
+@pytest.mark.parametrize('old', ['conversation-branch.json', 'merge-target.json'])
+def test_old_checkout_files_are_reported_and_left_intact(client, old):
+    root = client.hub.cwd
+    git_repo(root)
+    sid = create(client)
+    folder = client.hub.controllers.pop(sid).dir
+    path = folder / 'checkout.json'
+    path.unlink()
+    (folder / old).write_text('{}')
+    code, data = get(client, 'checkout-picker', sid, cwd=root, picker='targets', summary=1)
+    assert code == 200 and old in data['branch_error'] and 'checkout.json' in data['branch_error']
+    assert post(client, 'merge-target', sid, action='select', expected_cwd=str(root),
+                branch='main', target='main')[0] == 409
+    assert (folder / old).read_text() == '{}' and not path.exists()
 
 
 def test_verified_move_does_not_replace_a_peers_target_assignment(tmp_path):

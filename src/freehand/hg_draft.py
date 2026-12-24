@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from freehand import hgflow, hgshares, merge_target, session, workbench
+from freehand import conversation_branch, hgflow, hgshares, session, workbench
 from freehand.checkout_draft import STALE, _identity
 from freehand.vcs import hg, hg_root
 from freehand.workbench import require
@@ -118,5 +118,5 @@ def bind(bench, cwd: Path, data: dict, metadata: dict) -> Path:
         folder = session.create(cwd, interactive=True, web=True, metadata=metadata, hg_branch=here['branch'])
     else:
         folder = hgshares.bind(cwd, data, metadata=metadata, prepare=prepare)
-    session._atomic_write_json(folder / merge_target.FILE, target)
+    conversation_branch.save_merge(folder, target)
     return folder
