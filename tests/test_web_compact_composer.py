@@ -57,6 +57,7 @@ def test_compact_row_grows_scrolls_and_submits_from_outside_the_border(client, c
     page.eval("freehandLanguage('zh')")
     click(page, '#input')
     single = check_row(page, 1)
+    assert page.eval("getComputedStyle($('read-only-label'), '::before').width === '1px'")
     page.call('Input.insertText', {'text': '检查输入框的布局'})
     assert check_row(page, 1) == single
     review_screenshots(page, f'composer-single-{width}')
@@ -123,6 +124,7 @@ def test_no_repo_keeps_model_menu_and_reflows_wrapped_text(client, chrome_page, 
     assert page.eval('input.clientHeight >= input.scrollHeight && input.clientHeight > 2 * '
                      'parseFloat(getComputedStyle(input).lineHeight)')
     assert not page.eval("$('checkout-bar').offsetHeight")
+    assert page.eval("getComputedStyle($('read-only-label'), '::before').content === 'none'")
     assert page.eval("$('model').getBoundingClientRect().top >= $('composer').getBoundingClientRect().bottom")
     click(page, '#model')
     page.wait_for("document.activeElement.matches('.pop.models input[type=search]')")

@@ -15,9 +15,10 @@
 #checkout-bar .chip.quick-merge:enabled:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 #checkout-bar .quick-merge:enabled .mainline-icon .i + .i { color: var(--accent); }
 #checkout-bar .chip.merge-target { padding-inline-start: 2px; min-width: 32px; }
-#checkout-bar :is(.branch, .quick-merge) { position: relative; }
-#checkout-bar :is(.branch, .quick-merge)::before { content: ""; position: absolute;
-  inset-inline-start: calc(var(--menu-gap) / -2);
+#checkout-bar :is(.branch, .quick-merge), #read-only-label { position: relative; }
+#checkout-bar :is(.branch, .quick-merge)::before,
+#checkout-bar:has(.merge-target:not([hidden])) + #read-only-label::before { content: ""; position: absolute;
+  inset-inline-start: calc(var(--menu-gap, 8px) / -2);
   top: 8px; bottom: 8px; width: 1px; background: var(--hair); pointer-events: none; }
 #checkout-bar .chip:hover, #checkout-bar .chip[aria-expanded=true] { color: var(--ink); background: var(--hover); }
 #checkout-bar .checkout-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
