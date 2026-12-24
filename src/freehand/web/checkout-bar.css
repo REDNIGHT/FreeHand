@@ -74,8 +74,8 @@
 .mainline-icon [data-included=false] { color: var(--ink); }
 .targets-menu .branch-list button > .i { margin-left: auto; color: var(--accent); }
 .targets-menu .merge-footer { border-top: 1px solid var(--hair); }
-.merge-counts { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px;
-  padding: 8px 10px 4px; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--ink); }
+#checkout-bar .quick-merge .mainline-gap { align-self: center; margin-inline: 3px 4px; color: var(--accent);
+  font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; }
 .merge-success { justify-content: center; color: var(--muted); overflow-wrap: anywhere; }
 .merge-success code { font-family: var(--mono); }
 .ai-merge-option { display: inline-flex; align-items: center; gap: 6px; flex: none; cursor: pointer;
@@ -90,6 +90,12 @@
 }
 .merge-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .pop .merge-actions button { justify-content: center; padding-inline: 4px; gap: 4px; white-space: nowrap; }
+/* Mirror the badge width so the branch labels remain centered even with multi-digit counts. */
+.pop .merge-actions button[data-count]::before, .pop .merge-actions button[data-count]::after {
+  content: attr(data-count); flex: none; padding: 1px 6px; border-radius: 10px; font-size: 12px; line-height: 16px;
+  font-variant-numeric: tabular-nums; background: color-mix(in srgb, currentColor 16%, transparent); }
+.pop .merge-actions button[data-count]::before { visibility: hidden; margin-inline-end: auto; }
+.pop .merge-actions button[data-count]::after { margin-inline-start: auto; }
 .merge-actions button span { overflow: hidden; text-overflow: ellipsis; }
 .pop .merge-actions .merge-from-main { background: var(--fill); color: var(--accent); }
 .pop .merge-actions .merge-now { background: var(--accent); color: white; }

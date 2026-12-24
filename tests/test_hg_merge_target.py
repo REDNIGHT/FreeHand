@@ -464,5 +464,5 @@ def test_hg_menu_counts_commits_not_local_revision_gap(client, repo, task):
     state = info(client, c)
     assert (state['ahead'], state['behind']) == (2, 1)
     summary = hg_merge_target.choices(c, c.cwd, c.cwd, menu=False)
-    assert 'ahead' not in summary and 'behind' not in summary
+    assert 'ahead' not in summary and summary['behind'] == 1
     assert not summary['merged'] and summary['incoming']
