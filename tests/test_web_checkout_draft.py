@@ -74,7 +74,9 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
       const l=r('.draft-trees'), c=r('#composer'), t=r('.draft-targets');
       return c.width === 1080 && l.x === c.x && l.right === c.right &&
         t.y >= l.bottom && t.width === c.width &&
-        getComputedStyle(document.querySelector('.draft-summary')).borderTopWidth === '1px' &&
+        getComputedStyle(document.querySelector('.draft-summary')).borderTopWidth === '0px' &&
+        Math.abs(r('.draft-summary label').top - r('#composer-tools').bottom -
+          parseFloat(getComputedStyle($('checkout-draft')).lineHeight)) < 1 &&
         r('.draft-summary').bottom <= l.top && t.bottom < innerHeight;
     })()''')
     page.eval("freehandLanguage('zh')")
