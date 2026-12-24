@@ -1,15 +1,20 @@
-"""Local branch targets and explicit merge handoff; no provider calls."""
+"""Local branch targets, merge notes and explicit handoff with an offline provider."""
 from __future__ import annotations
+
+import json
 
 import pytest
 
+from fakes import developer_texts
 from freehand.control_events import ControlError
 from freehand.extensions.history import history
 from test_gitflow import repo, worktree_controller
 import test_workbench as wb
 from test_workbench import git, post
+from test_workspace_context import model as responses
 
 client = wb.client
+model = responses
 
 
 @pytest.fixture()
@@ -62,7 +67,8 @@ def test_manual_merge_into_checked_out_or_temporary_branch(client, checkout, tar
     assert submit(client, c, before) == (200, {'merged': True})
     assert status(client, c)['merged'] and not sent
     assert [e['type'] for e in history(c.dir)] == ['merge_success']
-    assert not c.agent.items and c.asked_count() == 0
+    assert len(c.agent.items) == 1 and c.asked_count() == 0
+    assert '手动合并成功' in developer_texts(c.agent.items)[0]
     assert git(c.cwd, 'worktree', 'list', '--porcelain').count('worktree ') == trees
     assert git(c.cwd, 'branch', '--show-current').strip() == 'feature/login'
     assert git(c.cwd, 'rev-parse', target).strip() == before['sourceId']
@@ -70,6 +76,46 @@ def test_manual_merge_into_checked_out_or_temporary_branch(client, checkout, tar
     assert (client.hub.cwd / 'a.txt').read_text() == ('update' if target == 'main' else 'one\n')
     commit(c.cwd, 'again')
     assert not status(client, c)['merged']
+
+
+@pytest.mark.parametrize('incoming', [False, True])
+def test_merge_note_survives_reopen_without_starting_or_repeating_a_turn(client, model, checkout, incoming):
+    c, sent = checkout
+    assert c.turn('before merge', [])
+    c._wait_snapshot()
+    commit(client.hub.cwd if incoming else c.cwd, 'change')
+    assert submit(client, c, status(client, c), incoming=incoming) == (200, {'merged': True})
+    assert submit(client, c, status(client, c), incoming=incoming) == (200, {'merged': True})
+    assert len(model.requests) == 1 and not sent and c.asked_count() == 1
+    saved = json.loads((c.dir / 'transcript.json').read_text())['items']
+    note = developer_texts(saved)[-1]
+    assert '手动合并成功' in note
+    event = json.loads(note.split('：', 1)[1])
+    current, main = {'branch': 'feature/login'}, {'branch': 'main'}
+    assert event == {'from': main if incoming else current, 'to': current if incoming else main, 'current': current}
+    c.closed = True
+    client.hub.controllers.pop(c.dir.name)
+    resumed = client.hub.controller(c.dir.name)
+    for message in ('continue', 'another question'):
+        assert resumed.turn(message, [])
+        resumed._wait_snapshot()
+        assert developer_texts(model.requests[-1]['input']).count(note) == 1
+    assert len(model.requests) == 3 and resumed.asked_count() == 3
+    assert [e['type'] for e in history(c.dir)].count('merge_success') == 1
+
+
+def test_history_busy_after_merge_does_not_request_another_merge(client, checkout, monkeypatch):
+    c, sent = checkout
+    commit(c.cwd, 'change')
+
+    def busy():
+        raise ControlError('another window')
+
+    monkeypatch.setattr(c, 'session_lock', busy)
+    code, error = submit(client, c, status(client, c))
+    assert code == 409 and '合并已成功' in str(error)
+    assert status(client, c)['merged'] and not sent and not c.agent.items
+    assert [e['type'] for e in history(c.dir)] == ['merge_success']
 
 
 def test_stale_merge_rejected_without_starting_ai(client, checkout):
@@ -95,7 +141,7 @@ def test_conflict_rolls_back_and_sends_one_message(client, checkout):
                                          '验证通过后再合回主线', '--ff-only', '留在原分支'))
     assert git(c.cwd, 'branch', '--show-current').strip() == 'feature/login'
     assert not git(c.cwd, 'status', '--porcelain') and (c.cwd / 'a.txt').read_text() == 'feature'
-    assert not history(c.dir)
+    assert not history(c.dir) and not c.agent.items
 
 
 def test_clean_busy_destination_merges_without_handoff(client, checkout, monkeypatch):

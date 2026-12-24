@@ -1,6 +1,9 @@
 """Mercurial composer merges follow live references and preserve private Share bindings."""
+import json
+
 import pytest
 
+from fakes import developer_texts
 from freehand import hg_merge_target, hgflow, hgshares, session
 from freehand.extensions.history import history
 from freehand.vcs import hg
@@ -56,6 +59,10 @@ def test_same_branch_private_bookmarks_and_stale_request(client, repo, task):
     before = info(client, c)
     assert not before['merged'] and before['destination']['bookmark'] == 'stable'
     assert submit(client, c, before) == (200, {'merged': True})
+    note, = developer_texts(c.agent.items)
+    event = json.loads(note.split('：', 1)[1])
+    assert event['from'] == event['current'] == {'branch': 'default', 'bookmark': 'topic'}
+    assert event['to'] == {'branch': 'default', 'bookmark': 'stable'}
     assert hgflow.current(c.cwd) == source and hgflow.current(repo)['bookmark'] == 'stable'
     assert hgflow.current(repo)['node'] == source['node'] and info(client, c)['merged']
     assert submit(client, c, before)[0] == 409 and not sent
