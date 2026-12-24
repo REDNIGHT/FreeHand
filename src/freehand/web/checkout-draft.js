@@ -48,7 +48,6 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
   function select(p, tree, plan = {}) {
     if (!current(p)) return;
     p.invalidTree = false;
-    p.aiMerge = false;
     p.manualBranch = false;
     if (!plan.action || tree !== p.tree) {
       delete p.edits.directory;
@@ -73,7 +72,6 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
   }
 
   function setTarget(p, name) {
-    if (p.target !== name) p.aiMerge = false;
     p.target = name;
     draw(p, 'target');
   }
@@ -163,7 +161,6 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       if (!old || old.identity !== w.identity) return { ...w };
       const refs = p.hg && old.refs;
       const switched = old.bookmark !== w.bookmark || old.branch !== w.branch;
-      if (old === p.tree && switched) p.aiMerge = false;
       const changed = refs && (old.node !== w.node || switched);
       if (changed && (data.stage === 'done' || !data.stage)) {
         delete old.refs;
@@ -206,7 +203,6 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
   }
 
   function edit(p, key, raw) {
-    p.aiMerge = false;
     p.edits[key] = raw;
     const value = raw.trim();
     if (key === 'target') return setTarget(p, typedTarget(p, value));
@@ -318,15 +314,6 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     }
     showStatus(p);
     const mark = hg && p.plan.action !== 'deactivate' && p.bookmark.textContent;
-    p.hint.querySelector('.ai-merge-option')?.remove();
-    if (target) {
-      const ref = p.hgTargets?.get(target)?.ref;
-      const selected = p.fields.branch.value.trim();
-      const same = hg ? ref?.path === tree.path && (ref.kind === 'bookmark' ? ref.name === mark
-        : ref.name === selected) : target === selected;
-      if (same) p.aiMerge = false;
-      p.hint.append(aiMergeOption(tr, !!p.aiMerge, same, value => { p.aiMerge = value; }));
-    }
     p.hint.title = [p.fields.directory.value, p.fields.branch.value, mark].filter(Boolean).join(' · ')
       + ` → ${p.fields.target.value || none()}`;
   }
@@ -481,7 +468,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     p.submittedTarget = key;
     const target = hg ? p.hgTargets.get(key)?.ref || '' : key;
     return { worktree: { ...plan, vcs: data.vcs, cwd: data.cwd, path: tree.path, identity: tree.identity,
-      expected: tree.branch, bookmark: tree.bookmark, node: tree.node, target, aiMerge: !!p.aiMerge } };
+      expected: tree.branch, bookmark: tree.bookmark, node: tree.node, target } };
   };
   sync();
   // Supply the automatic header read only. Explicit refreshes still consult the live repository.
