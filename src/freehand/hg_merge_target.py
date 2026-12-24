@@ -187,25 +187,18 @@ def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: 
     ref = _ref(Path(other['path']), other)
     state['aiMerge'] = ref != _ref(root, here) and ai_enabled(prefs, root, here['branch'], here['bookmark'])
     node, base = here['node'], other['node']
-    merged = node == base
-    incoming = False
+    ahead = behind = 0
+    if node != base:
+        # For the bottom bar, only test containment in the outgoing direction.
+        left, right = f'id("{node}")', f'id("{base}")'
+        outgoing = f'only({left}, {right})' if menu else f'{left} - ancestors({right})'
+        template = (f"{{revset('{outgoing}')|count}} "
+                    f"{{revset('only({right}, {left})')|count}}")
+        ahead, behind = map(int, hg(root, 'log', '-r', left, '-T', template).split())
     if menu:
-        ahead = behind = 0
-        if not merged:
-            # Count in Hg, not by transferring a row per changeset. Both endpoints are verified node IDs.
-            left, right = f'id("{node}")', f'id("{base}")'
-            template = (f"{{revset('only({left}, {right})')|count}} "
-                        f"{{revset('only({right}, {left})')|count}}")
-            ahead, behind = map(int, hg(root, 'log', '-r', left, '-T', template).split())
-        state.update(ahead=ahead, behind=behind)
-        merged, incoming = ahead == 0, behind > 0
-    elif not merged:
-        # One revset answers both directions, including divergent heads (neither is returned).
-        query = f'id("{node}") and ancestors(id("{base}"))'
-        query = f'({query}) or (id("{base}") and ancestors(id("{node}")))'
-        included = hg(root, 'log', '-r', query, '-T', '{node}\\n').splitlines()
-        merged = node in included
-        incoming = base not in included
+        state['ahead'] = ahead
+    state['behind'] = behind
+    merged, incoming = ahead == 0, behind > 0
     # Across named branches the return merge adds a changeset, but no new source work.
     if not merged and here['branch'] != other['branch']:
         merged = _only_return_merges(root, node, base)

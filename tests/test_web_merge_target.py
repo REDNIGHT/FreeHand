@@ -66,8 +66,8 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
         return top.bottom < bottom.top && top.left === bottom.left && top.right === bottom.right;
     })()""")
     assert page.eval("[...document.querySelectorAll('.merge-footer .sub')].every(n => !n.textContent.includes('→'))")
-    assert page.eval("[...document.querySelectorAll('.merge-counts span')].map(e => e.textContent)") == [
-        '当前分支独有 1 个提交', '主线独有 0 个提交']
+    assert not page.eval("document.querySelector('.mainline-gap, .merge-from-main[data-count]')")
+    assert page.eval("document.querySelector('.merge-now').dataset.count") == '1'
     review_screenshots(page, 'merge-target')
     page.call('Input.insertText', {'text': 'RELE'})
     assert page.eval("document.querySelector('.targets-menu .branch-list').textContent") == 'release'
@@ -76,7 +76,7 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     assert page.eval("document.querySelector('.chip.branch').textContent") == 'feature/login'
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-now:enabled')")
-    assert page.eval("document.querySelector('.merge-now').title") == 'feature/login → release'
+    assert page.eval("document.querySelector('.merge-now').title") == 'feature/login → release（1 个提交）'
     review_screenshots(page, 'merge-release')
     assert page.eval("document.querySelector('.merge-actions button:first-child.merge-now').textContent") == (
         'feature/login → release')
@@ -112,6 +112,7 @@ def test_merge_integrates_main_and_records_one_success_on_original_branch(client
     wb.git(main, 'add', 'main-only')
     wb.git(main, 'commit', '-m', 'main change')
     commit(c.cwd, 'feature')
+    commit(c.cwd, 'feature again')
     source = wb.git(c.cwd, 'rev-parse', 'HEAD')
     c.agent.journal('user', text='请完成登录功能。')
     c.agent.journal('assistant', text='已完成登录功能，测试通过。')
@@ -128,8 +129,9 @@ def test_merge_integrates_main_and_records_one_success_on_original_branch(client
     check_arrows(page, 'pending', 'pending')
     page.eval("keep('freehand.appearance', {...recall('freehand.appearance', {}), language:'zh'})")
     page.eval("freehandLanguage('zh')")
-    assert page.eval("[...document.querySelectorAll('.merge-counts span')].map(e => e.textContent)") == [
-        '当前分支独有 1 个提交', '主线独有 1 个提交']
+    assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(b => b.dataset.count)") == ['2', '1']
+    assert page.eval("[...document.querySelectorAll('.mainline-gap')].map(e => e.textContent)") == ['1']
+    assert page.eval("getComputedStyle(document.querySelector('.merge-now'), '::after').content") == '"2"'
     review_screenshots(page, 'both-directions')
     click(page, '.merge-now')
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
@@ -160,10 +162,12 @@ def test_quick_merge_only_when_main_has_incoming_commits(client, checkout, chrom
     page = chrome_page
     start(page, client, c.dir.name)
     page.eval("freehandLanguage('zh')")
-    page.wait_for("document.querySelector('.quick-merge:enabled')?.title === '将 main 合入 feature/login'")
+    page.wait_for("!!document.querySelector('.quick-merge:enabled .mainline-gap')")
+    assert page.eval("document.querySelector('.quick-merge').title") == '将 main 合入 feature/login（落后主线 1 个提交）'
     assert page.eval("!!document.querySelector('.branch + .quick-merge + .merge-target')")
     check_arrows(page, 'included', 'pending')
     assert page.eval("document.querySelectorAll('#checkout-bar .mainline-icon').length === 1")
+    assert page.eval("document.querySelector('.mainline-gap').textContent") == '1'
     review_screenshots(page, 'quick-merge')
     page.set_viewport(320, 720)
     assert page.eval("$('composer-tools').scrollWidth <= $('composer-tools').clientWidth")
@@ -177,6 +181,7 @@ def test_quick_merge_only_when_main_has_incoming_commits(client, checkout, chrom
     page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 10, 'y': 10})
     page.set_viewport(1280, 773)
     page.wait_for("!$('toasts').childElementCount")
+    assert not page.eval("!!document.querySelector('.mainline-gap')")
     review_screenshots(page, 'quick-merged')
 
 
@@ -195,7 +200,7 @@ def test_main_to_current_leaves_main_unchanged(client, checkout, chrome_page):
     assert page.eval("document.querySelectorAll('.merge-footer input[type=checkbox]').length") == 1
     assert page.eval("document.querySelector('.ai-merge-option input').checked") is False
     check_arrows(page, 'included', 'pending')
-    assert page.eval("document.querySelector('.merge-from-main').title") == 'feature/login ← main'
+    assert page.eval("document.querySelector('.merge-from-main').title") == 'feature/login ← main（1 个提交）'
     review_screenshots(page, 'incoming')
     click(page, '.merge-from-main')
     page.wait_for("!!document.querySelector('.merge-target:enabled')")
@@ -222,7 +227,7 @@ def test_no_mainline_persists_until_reselected(client, checkout, chrome_page):
     assert page.eval("document.querySelector('.quick-merge').disabled")
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.no-mainline .i')")
-    assert not page.eval("document.querySelector('.merge-actions, .merge-counts, .merge-sync, "
+    assert not page.eval("document.querySelector('.merge-actions, .mainline-gap, .merge-sync, "
                          ".merge-target[data-status=merged]')")
     assert page.eval("document.querySelector('.no-mainline').textContent") == '无主线'
     check_arrows(page, 'unknown', 'unknown')
@@ -328,7 +333,7 @@ def test_mainline_menu_pending_reopen_filter_and_retry(client, checkout, chrome_
       return window.targetReads === 1 && !!document.querySelector('.targets-menu[aria-busy=true] input')
         && !document.querySelector('.targets-menu button[title=release]') && !document.querySelector('.merge-now');
     })()""")
-    assert not page.eval("!!document.querySelector('.merge-counts')")
+    assert not page.eval("!!document.querySelector('.merge-actions [data-count]')")
     page.call('Input.insertText', {'text': 'RELE'})
     review_screenshots(page, 'mainline-loading')
     page.eval('resumeTargets()')

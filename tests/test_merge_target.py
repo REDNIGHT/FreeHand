@@ -297,7 +297,7 @@ def test_summary_limits_refs_and_keeps_both_directions(client, checkout, monkeyp
     assert calls == [('branch', '--show-current')]
 
 
-def test_mainline_history_counts_only_in_menu(client, checkout):
+def test_mainline_summary_only_returns_incoming_count(client, checkout):
     from freehand import merge_target, session
     c, _ = checkout
     initial = status(client, c)
@@ -309,7 +309,7 @@ def test_mainline_history_counts_only_in_menu(client, checkout):
     both = status(client, c)
     assert (both['ahead'], both['behind']) == (2, 1)
     summary = merge_target.choices(c, c.cwd, menu=False)
-    assert 'ahead' not in summary and 'behind' not in summary
+    assert 'ahead' not in summary and summary['behind'] == 1
     assert not summary['merged'] and summary['incoming']
     session._atomic_write_json(c.dir / merge_target.FILE, {'target': ''})
     assert 'ahead' not in status(client, c)

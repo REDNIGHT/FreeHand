@@ -41,6 +41,7 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     assert page.eval(arrows) == ['false', 'true']
     assert page.eval("[...document.querySelectorAll('.quick-merge [data-included]')]"
                      ".map(a => Number(getComputedStyle(a).opacity))") == [1, .2]
+    assert page.eval("document.querySelector('.merge-now').dataset.count") == '1'
     review_screenshots(page, 'hg-target')
     page.call('Input.insertText', {'text': 'release'})
     assert page.eval("document.querySelectorAll('.hg-target').length") == 1
@@ -60,7 +61,7 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     assert (repo / 'code').read_text() == 'initial\n' and not sent
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-now:disabled')", 35)
-    assert page.eval("document.querySelector('.merge-counts').textContent") == '双方已同步'
+    assert not page.eval("!!document.querySelector('.mainline-gap, .merge-actions [data-count]')")
     review_screenshots(page, 'hg-merged')
     assert page.eval(arrows) == ['true', 'true']
     assert not page.eval("!!document.querySelector('.tree-row.current .mergePending')")
@@ -83,7 +84,7 @@ def test_hg_main_to_current(client, repo, task, chrome_page):
     assert page.eval("document.querySelector('.merge-now').disabled")
     assert page.eval("document.querySelector('.merge-target').title.split('\\n').slice(1, 3)") == [
         '→ 主线已包含当前分支', '← 当前分支尚未包含主线']
-    assert page.eval("document.querySelector('.quick-merge:enabled').title") == '将 stable 合入 topic'
+    assert page.eval("document.querySelector('.quick-merge:enabled').title") == '将 stable 合入 topic（落后主线 1 个提交）'
     review_screenshots(page, 'hg-incoming')
     click(page, '.merge-from-main')
     page.wait_for("!!document.querySelector('.merge-target:enabled')", 40)
@@ -123,8 +124,7 @@ def test_hg_named_round_trip_clears_both_arrows(client, repo, chrome_page, monke
     page.wait_for("document.querySelectorAll('.merge-actions button:disabled').length === 2", 35)
     assert not page.eval("!!document.querySelector('.tree-row.current .mergePending')")
     assert hgflow.current(c.cwd)['branch'] == 'A' and hgflow.current(repo)['branch'] == 'main' and not sent
-    assert page.eval("[...document.querySelectorAll('.merge-counts span')].map(e => e.textContent)") == [
-        '当前分支独有 1 个提交', '主线独有 0 个提交']
+    assert not page.eval("!!document.querySelector('.mainline-gap, .merge-actions [data-count]')")
     assert page.eval("document.querySelector('.merge-footer').textContent.includes('无需再合入主线')")
     review_screenshots(page, 'hg-after-return')
 
