@@ -4,6 +4,7 @@
     "Waterfall": "瀑布流",
     "List": "对话列表", "Tree": "对话树", "Conversation view": "对话视图", "Add a project": "添加项目",
     "Mark as unread": "标记未读", "Pending merge into main": "待合入主线",
+    "New child empty node": "新建子空节点",
     "New empty node": "新建空节点", "Empty node": "空节点", "Node menu": "节点菜单", "Rename node": "重命名节点",
     "Delete this node?": "删除此节点？", "Its children will move up one level.": "子节点和子对话将保留，并上移一级。",
     "Choose an empty node in this project.": "请选择此项目中的空节点。",
