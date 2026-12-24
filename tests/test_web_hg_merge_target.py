@@ -26,20 +26,22 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     page.eval("$('tree-view').click()")
     page.wait_for("document.querySelector('.tree-row.current .mergePending')?.title === '待合入主线'", 35)
     assert page.eval("document.querySelector('.tree-row.current .mergePending .mainline-icon').isEqualNode("
-                     "document.querySelector('.merge-target .mainline-icon'))")
+                     "document.querySelector('.quick-merge .mainline-icon'))")
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.targets-menu .merge-now:enabled')", 35)
     assert page.eval("[...document.querySelectorAll('.hg-target')].map(b => b.textContent)") == [
         'default', 'release', 'stable']
     assert page.eval("document.querySelectorAll('.targets-menu .branch-list button > .i').length") == 1
     assert page.eval("document.querySelector('.targets-menu input').placeholder") == '搜索分支或书签'
-    assert not page.eval("!!document.querySelector('.merge-footer input[type=checkbox]')")
+    assert page.eval("document.querySelectorAll('.merge-footer input[type=checkbox]').length") == 1
+    assert page.eval("document.querySelector('.ai-merge-option input').checked") is False
     assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(b => b.textContent)") == [
         'topic → stable', 'topic ← stable']
-    arrows = "[...document.querySelectorAll('.merge-target [data-included]')].map(a => a.dataset.included)"
+    arrows = "[...document.querySelectorAll('.quick-merge [data-included]')].map(a => a.dataset.included)"
     assert page.eval(arrows) == ['false', 'true']
-    assert page.eval("[...document.querySelectorAll('.merge-target [data-included]')]"
+    assert page.eval("[...document.querySelectorAll('.quick-merge [data-included]')]"
                      ".map(a => Number(getComputedStyle(a).opacity))") == [1, .2]
+    assert page.eval("document.querySelector('.merge-now').dataset.count") == '1'
     review_screenshots(page, 'hg-target')
     page.call('Input.insertText', {'text': 'release'})
     assert page.eval("document.querySelectorAll('.hg-target').length") == 1
@@ -59,6 +61,7 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     assert (repo / 'code').read_text() == 'initial\n' and not sent
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-now:disabled')", 35)
+    assert not page.eval("!!document.querySelector('.mainline-gap, .merge-actions [data-count]')")
     review_screenshots(page, 'hg-merged')
     assert page.eval(arrows) == ['true', 'true']
     assert not page.eval("!!document.querySelector('.tree-row.current .mergePending')")
@@ -81,16 +84,16 @@ def test_hg_main_to_current(client, repo, task, chrome_page):
     assert page.eval("document.querySelector('.merge-now').disabled")
     assert page.eval("document.querySelector('.merge-target').title.split('\\n').slice(1, 3)") == [
         '→ 主线已包含当前分支', '← 当前分支尚未包含主线']
-    assert page.eval("document.querySelector('.quick-merge:not([hidden])').title") == '将 stable 合入 topic'
+    assert page.eval("document.querySelector('.quick-merge:enabled').title") == '将 stable 合入 topic（落后主线 1 个提交）'
     review_screenshots(page, 'hg-incoming')
     click(page, '.merge-from-main')
     page.wait_for("!!document.querySelector('.merge-target:enabled')", 40)
-    page.wait_for("document.querySelectorAll('.merge-target [data-included=true]').length === 2", 40)
+    page.wait_for("document.querySelectorAll('.quick-merge [data-included=true]').length === 2", 40)
     assert not page.eval("!!document.querySelector('.tree-row.current .mergePending')")
     assert (c.cwd / 'code').read_text() == 'from main' and hgflow.current(repo) == main
     assert hgflow.current(c.cwd)['bookmark'] == 'topic' and not sent
     assert page.eval("document.querySelector('.merge-success').textContent") == '合并成功：stable → topic'
-    assert page.eval("!document.querySelector('.quick-merge')")
+    assert page.eval("document.querySelector('.quick-merge').disabled")
 
 
 def test_hg_named_round_trip_clears_both_arrows(client, repo, chrome_page, monkeypatch):
@@ -115,11 +118,14 @@ def test_hg_named_round_trip_clears_both_arrows(client, repo, chrome_page, monke
     assert page.eval("document.querySelector('.merge-now').disabled")
     review_screenshots(page, 'hg-before-return')
     click(page, '.merge-from-main')
-    page.wait_for("document.querySelectorAll('.merge-target [data-included=true]').length === 2", 40)
+    page.wait_for("document.querySelectorAll('.quick-merge [data-included=true]').length === 2", 40)
+    page.wait_for("!$('toasts').childElementCount")
     click(page, '.merge-target')
     page.wait_for("document.querySelectorAll('.merge-actions button:disabled').length === 2", 35)
     assert not page.eval("!!document.querySelector('.tree-row.current .mergePending')")
     assert hgflow.current(c.cwd)['branch'] == 'A' and hgflow.current(repo)['branch'] == 'main' and not sent
+    assert not page.eval("!!document.querySelector('.mainline-gap, .merge-actions [data-count]')")
+    assert page.eval("document.querySelector('.merge-footer').textContent.includes('无需再合入主线')")
     review_screenshots(page, 'hg-after-return')
 
 
@@ -173,7 +179,7 @@ def test_latest_branch_head_as_mainline_in_branches(client, repo, task, chrome_p
     click(page, '.targets-menu button[title=default]')
     page.wait_for("document.querySelector('.branch-mainline')?.textContent === '主线分支 · default'", 40)
     assert page.eval("document.querySelector('.merge-target .ref-bookmark') === null")
-    assert page.eval("document.querySelectorAll('.merge-target [data-included=true]').length") == 2
+    assert page.eval("document.querySelectorAll('.quick-merge [data-included=true]').length") == 2
     click(page, '.merge-target')
     page.wait_for("document.querySelectorAll('.merge-actions button:disabled').length === 2", 40)
     review_screenshots(page, 'same-mainline-hg')

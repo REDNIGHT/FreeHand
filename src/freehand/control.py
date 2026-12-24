@@ -24,7 +24,7 @@ from freehand import attachments, conversation_branch, conversation_tree, export
 from freehand.commands import trim
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
-from freehand.extensions import reopen_checkout, rewind
+from freehand.extensions import auto_merge, read_only, reopen_checkout, rewind
 from freehand.extensions.context import interactive_context
 from freehand.runtime import imagefiles
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
@@ -147,6 +147,11 @@ def _shown(text: str) -> dict[str, Any]:
 
 
 class _WebAgent(Agent):
+    def load_prompt(self) -> None:
+        super().load_prompt()
+        if self.cfg.get("read_only"):
+            self.prompt += read_only.PROMPT
+
     def journal(self, kind: str, **fields: Any) -> None:
         # Keep the model transcript and the journal's text intact for rewind and branch matching.
         text = fields.get("text")
@@ -300,6 +305,11 @@ class Controller:
                 return None
             return [ev for ev in self.buffer if ev["seq"] > last_seq]
 
+    def opening_state(self) -> dict[str, Any]:
+        state = self.state()
+        state['checkoutPreview'] = conversation_branch.preview(self.dir, Path(state['cwd']))
+        return state
+
     def state(self) -> dict[str, Any]:
         """What an interface shows around the conversation: the model, the context, the cost."""
         cfg, m = self.agent.cfg, self.agent.meta
@@ -313,6 +323,7 @@ class Controller:
                 "elsewhere": bool(self.elsewhere and not self.busy),
                 "pinned": bool(info.get("pinned")), "archived": bool(info.get("archived")),
                 "image_max_bytes": attachments.budget(cfg),
+                "read_only": cfg.get("read_only") is True,
                 "model": cfg.get("model"), "reasoning_effort": cfg.get("reasoning_effort"),
                 "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
                 "compaction": cfg.get("compaction"), "progress_updates": cfg.get("progress_updates") is True,
@@ -777,8 +788,9 @@ class Controller:
         trusted = self.agent.cfg.get("project_instructions", True) is not False
         if not self.fresh and self.mcp_refresh is not None:
             text = self.mcp_refresh + "\n\n" + text
-        text = interactive_context(self.agent, self.cwd, fresh=self.fresh, project=trusted,
-                                   mcp_names=self.mcp_names) + text
+        prefix = interactive_context(self.agent, self.cwd, fresh=self.fresh, project=trusted,
+                                     mcp_names=self.mcp_names)
+        text = prefix + text
         if isinstance(asked, _CommandText):
             text = _CommandText(text, asked.display)
         self.fresh = False
@@ -802,7 +814,9 @@ class Controller:
                 self.agent.save_transcript()
                 self.agent.save_meta()
 
+        base_prompt = self.agent.prompt
         try:
+            self.agent.prompt = base_prompt + auto_merge.prompt_suffix(self, first=bool(prefix))
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
             self._said = ""
@@ -839,6 +853,7 @@ class Controller:
             self.emit({"type": "turn_end", "status": "error", "summary": repr(exc)})
             return False
         finally:
+            self.agent.prompt = base_prompt
             self.agent.tools_gate = None
         if self.agent.meta["tool_calls"] > tools_before:
             ready.wait()
@@ -1322,16 +1337,21 @@ class Controller:
         return {"items": rows, "tokens": tokens, "window": self.agent.cfg.get("context_window"),
                 "path": str(self.dir / "transcript.json")}
 
+    def _save_config(self, changes: dict[str, Any]) -> None:
+        cfg = json.loads((self.dir / "config.json").read_text(encoding="utf-8"))
+        cfg.update(changes)
+        session._atomic_write_json(self.dir / "config.json", cfg)
+        self.agent.cfg.update(changes)
+
     def configure(self, key: str, value: Any) -> None:
-        """The model or the reasoning effort of this session (and, like /model, of new ones). Chosen while the model
-        works, it is set when the turn is over: a turn does not change model halfway."""
+        """Read-only mode is session-local and idle-only. Other settings can wait until the turn ends."""
         if key == "reasoning_effort":
             model = self.pending.get("model") or self.agent.cfg.get("model")
             offered = session.model_efforts(self.agent.cfg, model)
             if value not in offered:
                 raise ControlError(f"{model} takes the effort {ui.efforts_text(offered)}." if offered
                                    else f"The reasoning effort of {model} cannot be set.")
-        if key in ("progress_updates", "next_question"):
+        if key in ("progress_updates", "next_question", "read_only"):
             if type(value) is not bool:
                 raise ControlError(f"{key} must be true or false.")
         elif key == "compaction":
@@ -1343,6 +1363,14 @@ class Controller:
         elif key not in ("model", "reasoning_effort") or not isinstance(value, str) or not value:
             raise ControlError(f"{key} cannot be set here.")
         with self.lock:
+            if key == "read_only":
+                self.idle()
+                if self.elsewhere or self.locked_elsewhere():
+                    raise ControlError("The model is working on this session elsewhere.")
+                self._save_config({key: value})
+                self.agent.load_prompt()
+                self.emit({"type": "read_only", "value": value})
+                return
             if self.busy:
                 self.pending[key] = value
                 return
@@ -1358,10 +1386,7 @@ class Controller:
                     raise ControlError(str(exc)) from None
                 changes.update(route)
             changes.update(session.model_changes(self.agent.cfg, value))
-        cfg = json.loads((self.dir / "config.json").read_text(encoding="utf-8"))
-        cfg.update(changes)
-        session._atomic_write_json(self.dir / "config.json", cfg)
-        self.agent.cfg.update(changes)
+        self._save_config(changes)
         if key == "progress_updates":
             self.agent.load_prompt()
         self.mine()                                  # a switch of API is journaled

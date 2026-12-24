@@ -9,14 +9,14 @@
 #checkout-bar:has(+ #model:not([hidden])) { max-width: 56%; }
 #checkout-bar .chip { min-width: 54px; max-width: 56%; border: 0; background: none; padding: 4px 7px;
   color: var(--muted); height: 30px; }
-#checkout-bar .chip.quick-merge { flex: none; min-width: 28px; height: 28px; justify-content: center; padding: 0;
-  margin-inline-end: calc(4px - var(--menu-gap)); color: var(--accent);
-  background: color-mix(in srgb, currentColor 10%, transparent); }
-#checkout-bar .chip.quick-merge:hover { color: var(--accent);
-  background: color-mix(in srgb, currentColor 18%, transparent); }
-#checkout-bar .quick-merge .checkout-icon .i { width: 20px; height: 20px; stroke-width: 2.2; }
-#checkout-bar :is(.branch, .branch + .chip) { position: relative; }
-#checkout-bar :is(.branch, .branch + .chip)::before { content: ""; position: absolute;
+#checkout-bar .chip.quick-merge { flex: none; min-width: 28px; justify-content: center; padding: 0;
+  margin-inline-end: calc(-1 * var(--menu-gap)); }
+#checkout-bar .chip.quick-merge:disabled { opacity: 1; background: none; }
+#checkout-bar .chip.quick-merge:enabled:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+#checkout-bar .quick-merge:enabled .mainline-icon .i + .i { color: var(--accent); }
+#checkout-bar .chip.merge-target { padding-inline-start: 2px; min-width: 32px; }
+#checkout-bar :is(.branch, .quick-merge) { position: relative; }
+#checkout-bar :is(.branch, .quick-merge)::before { content: ""; position: absolute;
   inset-inline-start: calc(var(--menu-gap) / -2);
   top: 8px; bottom: 8px; width: 1px; background: var(--hair); pointer-events: none; }
 #checkout-bar .chip:hover, #checkout-bar .chip[aria-expanded=true] { color: var(--ink); background: var(--hover); }
@@ -29,7 +29,7 @@
 }
 @container (max-width: 240px) {
   #checkout-bar:has(+ #model:not([hidden])) .chip { min-width: 28px; justify-content: center; }
-  #checkout-bar:has(+ #model:not([hidden])) .chip > :not(.checkout-icon) { display: none; }
+  #checkout-bar:has(+ #model:not([hidden])) .chip > :not(.checkout-icon, .merge-target > .i) { display: none; }
 }
 /* Keep checkout search and actions in reach while the full result list scrolls. */
 .pop.checkout-menu { width: min(380px, calc(100vw - 16px)); display: flex; flex-direction: column; gap: 4px;
@@ -74,10 +74,28 @@
 .mainline-icon [data-included=false] { color: var(--ink); }
 .targets-menu .branch-list button > .i { margin-left: auto; color: var(--accent); }
 .targets-menu .merge-footer { border-top: 1px solid var(--hair); }
+#checkout-bar .quick-merge .mainline-gap { align-self: center; margin-inline: 3px 4px; color: var(--accent);
+  font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; }
 .merge-success { justify-content: center; color: var(--muted); overflow-wrap: anywhere; }
 .merge-success code { font-family: var(--mono); }
+.ai-merge-option { display: inline-flex; align-items: center; gap: 6px; flex: none; cursor: pointer;
+  color: var(--ink); font-size: 13px; white-space: nowrap; }
+.ai-merge-option:has(:disabled) { cursor: default; color: var(--muted); }
+.ai-merge-option input[type=checkbox] { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
+.merge-footer .ai-merge-option { padding: 6px 10px; }
+.ai-merge-option span { margin-inline-start: -3px; }
+.draft-summary .ai-merge-option { flex: none; }
+@container (max-width: 620px) {
+  .draft-summary .ai-merge-option span { display: none; }
+}
 .merge-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .pop .merge-actions button { justify-content: center; padding-inline: 4px; gap: 4px; white-space: nowrap; }
+/* Mirror the badge width so the branch labels remain centered even with multi-digit counts. */
+.pop .merge-actions button[data-count]::before, .pop .merge-actions button[data-count]::after {
+  content: attr(data-count); flex: none; padding: 1px 6px; border-radius: 10px; font-size: 12px; line-height: 16px;
+  font-variant-numeric: tabular-nums; background: color-mix(in srgb, currentColor 16%, transparent); }
+.pop .merge-actions button[data-count]::before { visibility: hidden; margin-inline-end: auto; }
+.pop .merge-actions button[data-count]::after { margin-inline-start: auto; }
 .merge-actions button span { overflow: hidden; text-overflow: ellipsis; }
 .pop .merge-actions .merge-from-main { background: var(--fill); color: var(--accent); }
 .pop .merge-actions .merge-now { background: var(--accent); color: white; }
@@ -85,7 +103,7 @@
 @container (max-width: 420px) {
   #checkout-bar:has(.merge-target:not([hidden])) .chip { min-width: 28px; justify-content: center;
     padding-inline: 2px; }
-  #checkout-bar:has(.merge-target:not([hidden])) .chip > :not(.checkout-icon) { display: none; }
+  #checkout-bar:has(.merge-target:not([hidden])) .chip > :not(.checkout-icon, .merge-target > .i) { display: none; }
 }
 .targets-menu .hg-target { min-width: 0; display: flex; align-items: center; gap: 8px; }
 .targets-menu .hg-target > .raw:not(.picker-ref) { color: var(--muted); font-size: 12px; white-space: nowrap;

@@ -4,41 +4,47 @@ function initConversationTree() {
   const views = root.querySelector(".session-views");
   const folded = new Set(recall("freehand.treeFolded", []));
   const pendingMerges = recall("freehand.treePendingMerge", {});
-  const scroll = [0, 0];
+  const scroll = {list: 0, tree: 0, waterfall: 0};
   let nodes = new Map(), lastOpened = null, drag = null, hover, timer, animation, velocity = 0;
   const save = () => keep("freehand.treeFolded", [...folded]);
   const projectKey = p => `project:${p.path || ""}`;
+  const panels = {list: $("projects"), tree: $("conversation-tree"), waterfall: $("waterfall")};
   function placeViewSwitch(active) {
-    const add = $(view.tree ? "tree-add" : "add-project");
-    if (views.nextElementSibling === add) return;
-    add.before(views);
+    const tools = panels[view.sidebar].querySelector(".side-tools");
+    if (views.parentNode === tools) return;
+    tools.prepend(views);
     // Hiding the previous heading drops focus, even when the button itself is reused.
     if (views.contains(active)) active.focus({preventScroll: true});
   }
   const updateButtons = () => {
-    $("list-view").setAttribute("aria-pressed", String(!view.tree));
-    $("tree-view").setAttribute("aria-pressed", String(view.tree));
+    for (const name of Object.keys(panels)) {
+      $(name + "-view").setAttribute("aria-pressed", String(view.sidebar === name));
+    }
   };
-  view.tree = recall("freehand.treeView", false) === true;
+  view.sidebar = recall("freehand.treeView", false) ? "tree" : "list";
+  if (recall("freehand.waterfall", false)) view.sidebar = "waterfall";
   updateButtons();
-  const switchTo = guard(async tree => {
-    if (tree === view.tree) return;
-    scroll[Number(view.tree)] = root.scrollTop;
-    view.tree = tree;
-    if (tree) {
+  const switchTo = guard(async name => {
+    if (name === view.sidebar) return;
+    scroll[view.sidebar] = root.scrollTop;
+    view.sidebar = name;
+    if (name !== "list") {
       lastOpened = null;
       find.parentNode.hidden = true;
       find.value = view.filter = "";
     }
-    keep("freehand.treeView", tree);
+    keep("freehand.waterfall", name === "waterfall");
+    if (name !== "waterfall") keep("freehand.treeView", view.tree);
     updateButtons();
-    await loadOverview();
-    if (tree === view.tree) root.scrollTop = scroll[Number(tree)];
+    if (name === "waterfall") drawSessions();
+    else await loadOverview();
+    if (name === view.sidebar) root.scrollTop = scroll[name];
   });
-  $("list-view").prepend(icon("menu"));
-  $("tree-view").prepend(icon("tree"));
-  $("list-view").onclick = () => switchTo(false);
-  $("tree-view").onclick = () => switchTo(true);
+  for (const name of Object.keys(panels)) {
+    const button = $(name + "-view");
+    button.prepend(icon(name === "list" ? "menu" : name));
+    button.onclick = () => switchTo(name);
+  }
   $("tree-add").append(icon("plus"));
   $("tree-add").onclick = () => $("add-project").click();
 
@@ -67,6 +73,7 @@ function initConversationTree() {
     }
   }
   function showStatus(node) {
+    if (node.s?.empty) return;
     const {row, own, total, id, count} = node, closed = count && folded.has(id);
     const counts = closed ? total : own;
     let after = row.querySelector(".meta") || row.querySelector(".name");
@@ -161,6 +168,7 @@ function initConversationTree() {
     }
     const {treeMinutes, treeClicks} = underlineLimits(), now = Date.now() / 1000;
     for (const {row, id, s, own} of nodes.values()) {
+      if (s.empty) continue;
       // While running, updated can be an intermediate save rather than the end of a turn.
       if (!selected && !own.running && s.updated) {
         const age = Math.max(0, now - s.updated) / (treeMinutes * 60);
@@ -172,9 +180,48 @@ function initConversationTree() {
       }
     }
   }
+  async function editEmpty(project, action, id, title) {
+    try {
+      const result = await api("/api/tree/node", {project: project.path, action, id, title,
+        revision: view.overview.tree_revision});
+      if (action === "create") {
+        id = result.created_id;
+        folded.delete(projectKey(project));
+      }
+      if (action === "delete") folded.delete(id);
+      save();
+    } finally { await loadOverview(); }
+    if (view.tree) nodes.get(id)?.row.focus();
+  }
+  function emptyRow({s, id, project}, meta) {
+    const row = el("div", "row tree-empty");
+    const name = el("span", s.title ? "name raw" : "name", s.title || "Empty node");
+    row.tabIndex = 0;
+    row.setAttribute("role", "button");
+    row.title = s.title || "Empty node";
+    name.prepend(icon("diamond"));
+    const rename = guard(async () => {
+      const title = await askText("Rename node", "", name.textContent);
+      if (title) await editEmpty(project, "rename", id, title);
+    });
+    const remove = guard(async () => {
+      if (await confirmDialog("Delete this node?", "Its children will move up one level.", "Delete", {danger: true})) {
+        await editEmpty(project, "delete", id);
+      }
+    });
+    const more = button("more", "Node menu", "x", () => popMenu(more, [["Rename", rename], ["Delete", remove]]));
+    more.dataset.menu = `node:${id}`;
+    row.append(name, el("span", "meta", meta), more);
+    row.onclick = () => row.focus();
+    bindRowKeys(row, row.onclick);
+    name.ondblclick = rename;
+    row.oncontextmenu = e => { e.preventDefault(); closeMenus(); more.click(); };
+    return row;
+  }
   function makeRow(node) {
     const {s, id, project, count} = node, closed = count && folded.has(id);
-    const row = sessionRow({...s, pinned: false}, closed ? String(count) : "", underlines);
+    const meta = closed ? String(count) : "";
+    const row = s.empty ? emptyRow(node, meta) : sessionRow({...s, pinned: false}, meta, underlines);
     row.querySelector(".dot, .draft")?.remove();
     row.dataset.sid = id;
     row.classList.add("tree-row");
@@ -189,7 +236,7 @@ function initConversationTree() {
       fold.setAttribute("aria-expanded", String(!closed));
       row.prepend(fold);
     }
-    if (!project.missing) {
+    if (!s.empty && !project.missing) {
       row.querySelector(".x").before(button("plus", "New child conversation", "tree-new", () => newChild(node)));
     }
     dragSource(row, node);
@@ -238,10 +285,12 @@ function initConversationTree() {
       const top = {id, project, count: 0, depth: 0, total: Object.fromEntries(kinds.map(k => [k, 0]))};
       const ordered = [];
       // The server sends parents before their children, including children promoted past archived rows.
-      for (const s of project.sessions) {
+      const entries = [...project.sessions];
+      for (const item of project.empty_nodes || []) entries.splice(item.index, 0, {...item, empty: true});
+      for (const s of entries) {
         const parent = nodes.get(s.parent) || top;
-        if (!(s.id in seen)) markSeen(s.id, s.updated);
-        const own = states(s);
+        if (!s.empty && !(s.id in seen)) markSeen(s.id, s.updated);
+        const own = s.empty ? Object.fromEntries(kinds.map(k => [k, 0])) : states(s);
         const n = {id: s.id, s, project, parent, count: 0, own, total: {...own}, depth: parent.depth + 1};
         nodes.set(n.id, n);
         ordered.push(n);
@@ -261,6 +310,10 @@ function initConversationTree() {
       const box = el("section", "proj" + (project.path === view.cwd ? " here" : "") + (open ? " open" : ""));
       box.projectPath = project.path;
       const head = projectHead(project, open, () => toggle(id));
+      if (project.path && !project.missing) {
+        head.querySelector(".tools").prepend(button("diamond", "New empty node", "tree-add-empty",
+          guard(() => editEmpty(project, "create"))));
+      }
       bindFolding(head, id);
       top.row = head;
       if (!open && top.count) showStatus(top);
@@ -296,8 +349,9 @@ function initConversationTree() {
     row.ondragstart = e => {
       drag = {node, revision: view.overview.tree_revision};
       view.treeDragging = true;
-      e.dataTransfer.effectAllowed = node.s ? "copyMove" : "move";
-      if (node.s) e.dataTransfer.setData("application/x-freehand-conversation", node.id);
+      e.dataTransfer.effectAllowed = node.s && !node.s.empty ? "copyMove" : "move";
+      if (node.s?.empty) e.dataTransfer.setData("application/x-freehand-empty", node.id);
+      else if (node.s) e.dataTransfer.setData("application/x-freehand-conversation", node.id);
       else e.dataTransfer.setData("application/x-freehand-project", "project");
     };
     row.ondragend = endDrag;
@@ -376,7 +430,7 @@ function initConversationTree() {
     if (!view.files.some(file => file.conversation === ref.conversation)) view.files.push(ref);
   }
   composer.addEventListener("dragover", e => {
-    if (!drag?.node.s) return;
+    if (!drag?.node.s || drag.node.s.empty) return;
     e.preventDefault();
     const ok = view.cwd === drag.node.project.path;
     e.dataTransfer.dropEffect = ok ? "copy" : "none";
@@ -386,7 +440,7 @@ function initConversationTree() {
     if (drag && !composer.contains(e.relatedTarget)) composer.classList.remove("drop");
   });
   composer.addEventListener("drop", e => {
-    if (!drag?.node.s) return;
+    if (!drag?.node.s || drag.node.s.empty) return;
     e.preventDefault();
     const {node} = drag;
     endDrag();

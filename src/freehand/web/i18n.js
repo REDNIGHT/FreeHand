@@ -1,8 +1,12 @@
 // UI chrome only. Messages, code, paths, terminal output and model/provider diagnostics are never translated.
 (() => {
   const zh = {
+    "Waterfall": "瀑布流",
     "List": "对话列表", "Tree": "对话树", "Conversation view": "对话视图", "Add a project": "添加项目",
     "Mark as unread": "标记未读", "Pending merge into main": "待合入主线",
+    "New empty node": "新建空节点", "Empty node": "空节点", "Node menu": "节点菜单", "Rename node": "重命名节点",
+    "Delete this node?": "删除此节点？", "Its children will move up one level.": "子节点和子对话将保留，并上移一级。",
+    "Choose an empty node in this project.": "请选择此项目中的空节点。",
     "New child conversation": "新建子对话", "Unsent draft": "未发送的草稿",
     "Expand child conversations": "展开子对话", "Collapse child conversations": "收起子对话",
     "Finished, unread": "已完成，未读", "Conversation failed": "执行失败", "Remove reference": "移除引用",
@@ -245,6 +249,9 @@
     "Back to latest ↓": "回到最新 ↓",
     "What should the model do?": "希望模型做些什么？",
     "Message to the model": "发给模型的消息",
+    "Read-only mode": "只读模式",
+    "Ask the AI not to write files and block common write commands. Not a sandbox.":
+      "要求 AI 只读分析，拦截常见写入命令。不是沙箱，不能保证阻止所有写入。",
     "Model and reasoning effort": "模型与推理强度",
     "Attach images or files": "附加图片或文件",
     "Session menu": "会话菜单",

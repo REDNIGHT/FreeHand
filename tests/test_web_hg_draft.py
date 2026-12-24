@@ -21,7 +21,7 @@ model = responses
 def open_new(page, client):
     start(page, client, create(client))
     page.eval(f'openFolder({json.dumps(str(client.hub.cwd))})')
-    page.wait_for("!!document.querySelector('.draft-branches [data-key=none]')", timeout=45)
+    page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=45)
 
 
 def send(page, client):
@@ -33,7 +33,8 @@ def send(page, client):
 
 
 def selected(page):
-    return page.eval('''[...document.querySelectorAll('.draft-branches [aria-pressed=true]')].map(b=>b.dataset.key)''')
+    return page.eval("[document.querySelector('.draft-summary [name=branch]').value, "
+                     "document.querySelector('.draft-bookmark[aria-pressed=true]')?.textContent || '']")
 
 
 def test_optional_bookmarks_and_mainline(client, repo, chrome_page, model):
@@ -49,18 +50,19 @@ def test_optional_bookmarks_and_mainline(client, repo, chrome_page, model):
     before = hgflow.current(repo)
     page.set_viewport(1480, 900)
     open_new(page, client)
-    assert selected(page) == ['branch:default', 'bookmark:review']
-    click(page, '.draft-branches [data-key="bookmark:review"]')
-    assert selected(page) == ['branch:default', 'none']
-    click(page, '.draft-branches [data-key="bookmark:publish"]')
-    assert selected(page) == ['branch:release', 'bookmark:publish']
+    from test_web_checkout_draft import edit
+    assert selected(page) == ['default', 'review']
+    edit(page, 'branch', 'release')
+    assert page.eval("document.querySelector('.draft-summary [name=branch]').ariaInvalid") == 'true'
+    assert 'already exists' in page.eval('freehandNewSession(true).catch(e=>e.message)')
+    click(page, '.draft-trees .draft-option')
     click(page, '.draft-more')
     page.call('Input.insertText', {'text': 'TrUnK'})
     key(page, 'Enter')
-    assert page.eval("document.querySelector('.draft-summary').title").endswith('publish → trunk')
-    assert selected(page) == ['branch:release', 'bookmark:publish']
-    click(page, '.draft-branches [data-key=none]')
-    assert selected(page) == ['branch:default', 'none']
+    assert page.eval("document.querySelector('.draft-summary').title").endswith('review → trunk')
+    assert selected(page) == ['default', 'review']
+    click(page, '.draft-bookmark')
+    assert selected(page) == ['default', '']
     assert hgflow.current(repo) == before and not model.requests
     c = send(page, client)
     assert c.cwd == repo and hgflow.current(repo)['bookmark'] == ''
@@ -83,8 +85,8 @@ def test_share_bookmark_layout(client, repo, chrome_page, model):
     page.set_viewport(1480, 900)
     save_worktrees(client)
     open_new(page, client)
-    assert not page.eval("document.querySelector('.draft-trees .draft-add')")
-    assert page.eval("[...document.querySelectorAll('.draft-branches .draft-add')].map(b=>b.title)") == ['New bookmark']
+    assert not page.eval("document.querySelector('.draft-branches')")
+    assert page.eval("[...document.querySelectorAll('.draft-header .draft-add')].map(b=>b.title)") == ['New bookmark']
     click(page, '.draft-more')
     page.call('Input.insertText', {'text': 'trunk'})
     click(page, '.branches-menu .hg-load-marks[title$="/trunk"]')
@@ -96,22 +98,25 @@ def test_share_bookmark_layout(client, repo, chrome_page, model):
     assert chosen['name'] == 'trunk' and chosen['path'].endswith('/trunk')
     click(page, '.draft-targets [title=default]')
     click(page, '.draft-trees [title$="/login"]')
-    page.wait_for("!!document.querySelector('.draft-branches [title=login]')", timeout=30)
-    click(page, '.draft-branches [title="New bookmark"]')
+    page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=30)
+    click(page, '.draft-header [title="New bookmark"]')
     page.eval("dialog.querySelector('[name=name]').select()")
     page.call('Input.insertText', {'text': 'feature/login'})
     click(page, 'dialog .ink')
-    assert selected(page) == ['branch:default', 'bookmark:feature/login']
-    assert page.eval("document.querySelector('.draft-branches [data-key=none]').checkVisibility()")
+    assert selected(page) == ['default', 'feature/login']
+    assert page.eval("document.querySelector('.draft-bookmark').checkVisibility()")
     page.eval("freehandLanguage('zh')")
     page.wait_for("document.querySelector('.draft-targets strong')?.textContent === '主线分支'")
+    click(page, '.draft-summary .ai-merge-option')
+    assert page.eval("document.querySelector('.ai-merge-option input').checked")
     review_screenshots(page, 'hg-draft')
     for width, height in [(390, 700), (820, 410)]:
         page.set_viewport(width, height)
         assert page.eval('''(() => {
           const panel = $('checkout-draft'), r = sel => document.querySelector(sel).getBoundingClientRect();
-          return panel.scrollWidth <= panel.clientWidth && r('.draft-trees').top === r('.draft-branches').top &&
-            r('#input').top > 0 && r('.draft-summary').bottom <= innerHeight;
+          return panel.scrollWidth <= panel.clientWidth && r('.draft-trees').width === panel.clientWidth &&
+            r('.draft-summary').bottom <= r('.draft-trees').top &&
+            r('#input').top > 0 && r('.draft-targets').bottom <= innerHeight;
         })()''')
     page.set_viewport(1480, 900)
     c = send(page, client)
@@ -119,7 +124,9 @@ def test_share_bookmark_layout(client, repo, chrome_page, model):
     assert hgflow.current(repo)['bookmark'] == 'trunk'
     state = merge_target.choices(c, c.cwd, menu=False)
     assert state['destination'] == {'path': str(repo), 'branch': 'default', 'bookmark': ''}
-    assert state['syncBack']
+    assert state['syncBack'] and state['aiMerge']
+    assert '<ai_merge>' in model.requests[0]['instructions']
+    assert '<ai_merge>' not in json.dumps(model.requests[0]['input'])
     page.wait_for("document.querySelector('.chip.merge-target')?.textContent === 'default'", timeout=40)
     assert len(model.requests) == 1
 
@@ -136,8 +143,8 @@ def test_collect_external_share_from_draft(client, repo, tmp_path, chrome_page):
     click(page, '.draft-trees .hg-discover')
     page.wait_for("document.querySelectorAll('.draft-trees .draft-option').length === 2 && "
                   "!document.querySelector('.draft-trees button:disabled.icon')", timeout=35)
-    assert page.eval("document.querySelector('.draft-trees [aria-pressed=true]').title") == str(repo)
-    assert page.eval("document.querySelector('.draft-trees [aria-pressed=false]').title") == str(target)
+    assert page.eval("document.querySelector('.draft-option[aria-pressed=true]').title") == str(repo)
+    assert page.eval("document.querySelector('.draft-option[aria-pressed=false]').title") == str(target)
     review_screenshots(page, 'hg-draft-collect')
     assert not page.exceptions
 
@@ -150,7 +157,7 @@ def test_native_share_keeps_its_own_ref_scope(client, repo, tmp_path, chrome_pag
     client.hub.list_project(native, True)
     start(page, client, create(client))
     page.eval(f'openFolder({json.dumps(str(native))})')
-    page.wait_for("!!document.querySelector('.draft-branches [data-key=none]')", timeout=45)
+    page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=45)
     assert page.eval('freehandNewSession(true)')['worktree']['target']['path'] == str(native)
     assert send(page, client).cwd == native
     assert not hgshares.registry(repo).exists() and len(model.requests) == 1
@@ -179,7 +186,7 @@ def test_hg_disappears_after_share_selection_keeps_draft(client, repo, chrome_pa
     save_worktrees(client)
     open_new(page, client)
     click(page, '.draft-trees [title$="/review"]')
-    page.wait_for("!!document.querySelector('.draft-branches [title=review]')", timeout=30)
+    page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=30)
     before = set(session.sessions_dir().iterdir())
     monkeypatch.setenv('PATH', '')
     page.eval("setInput('Keep this draft'); grow()")
@@ -213,30 +220,30 @@ def test_lazy_share_refs_belong_to_one_draft(client, repo, chrome_page, model):
     page.eval(f'openFolder({json.dumps(str(repo))})')
     page.wait_for("document.querySelectorAll('.draft-trees .draft-option').length === 3 && !!releaseRef.source")
     assert page.eval('refReads') == ['source']
-    assert page.eval("document.querySelector('.draft-branches').textContent.includes('正在加载')")
+    assert page.eval("document.querySelector('.draft-message').textContent.includes('正在加载')")
     review_screenshots(page, 'hg-lazy-loading')
     page.eval('releaseRef.source()')
-    page.wait_for("!!document.querySelector('.draft-branches [data-key=none]')", timeout=30)
+    page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=30)
     first, second = '.draft-trees [title$="/first"]', '.draft-trees [title$="/second"]'
     click(page, first)
     click(page, first)
     assert page.eval('refReads') == ['source', 'first']
-    assert not page.eval("document.querySelector('.draft-branches .draft-option')")
+    assert page.eval("document.querySelector('.draft-header .draft-add').disabled")
     click(page, second)
-    page.wait_for("!!document.querySelector('.draft-branches [title=second]')", timeout=30)
-    assert selected(page) == ['branch:default', 'bookmark:second']
+    page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=30)
+    assert selected(page) == ['default', 'second']
     page.eval('releaseRef.first()')
     page.wait_for("performance.getEntriesByType('resource').filter(e=>e.name.includes('picker=hg-refs')).length >= 3",
                   timeout=30)
-    assert selected(page) == ['branch:default', 'bookmark:second']
+    assert selected(page) == ['default', 'second']
     click(page, first)
-    page.wait_for("!!document.querySelector('.draft-branches [title=first]')")
+    page.wait_for("!!document.querySelector('.draft-message:empty')")
     click(page, second)
-    assert selected(page) == ['branch:default', 'bookmark:second']
+    assert selected(page) == ['default', 'second']
     assert page.eval('refReads') == ['source', 'first', 'second']
     review_screenshots(page, 'hg-lazy-selected')
     page.eval(f'openFolder({json.dumps(str(repo))})')
-    page.wait_for("!!document.querySelector('.draft-branches [data-key=none]')", timeout=30)
+    page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=30)
     assert page.eval('refReads') == ['source', 'first', 'second', 'source']
     assert not page.exceptions and not model.requests
 
@@ -258,14 +265,14 @@ def test_failed_share_read_retries_without_sending_elsewhere(client, repo, chrom
 
     monkeypatch.setattr(hgflow, 'branch_view', fail_once)
     click(page, '.draft-trees [title$="/retry"]')
-    page.wait_for("!!document.querySelector('.draft-list [role=status] button')")
+    page.wait_for("!!document.querySelector('.draft-message [role=status] button')")
     page.eval("setInput('Keep this draft'); grow()")
     click(page, '#send')
     page.wait_for("!view.sending && $('notice').innerText.includes('Share temporarily unavailable')")
     assert page.eval("!view.session && input.value === 'Keep this draft'")
     assert len(reads) == 1 and not model.requests
-    click(page, '.draft-list [role=status] button')
-    page.wait_for("!!document.querySelector('.draft-branches [title=retry]')", timeout=30)
+    click(page, '.draft-message [role=status] button')
+    page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=30)
     assert len(reads) == 2 and not page.exceptions
     assert page.eval('freehandNewSession(true)')['worktree']['path'] == str(reads[0])
 
@@ -289,34 +296,29 @@ def test_draft_reads_and_redraws_are_local(client, repo, chrome_page, model, mon
 
     monkeypatch.setattr(hgflow, 'hg', counted)
     page.eval(f'void openFolder({json.dumps(str(repo))})')
-    page.wait_for("!!document.querySelector('.draft-branches [title=trunk]') && "
+    page.wait_for("!!document.querySelector('.draft-message:empty') && "
                   "document.querySelector('.draft-trees small').textContent.includes('chats') && "
                   "freehandPanels.summary()?.vcs === 'hg'", timeout=35)
     assert commands.count(('source', 'log')) == 1
     assert commands.count(('source', 'branches')) == 1
     assert commands.count(('source', 'bookmarks')) == 1
     click(page, '.draft-trees [title$="/review"]')
-    page.wait_for("!!document.querySelector('.draft-branches [title=review]')", timeout=30)
+    page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=30)
     assert ('review', 'branches') not in commands
     assert commands.count(('review', 'bookmarks')) == 1 and commands.count(('review', 'log')) == 1
-    assert not page.eval("document.querySelector('.draft-branches [title=trunk]')")
-    assert selected(page) == ['branch:default', 'bookmark:review']
+    assert page.eval("document.querySelector('.draft-bookmark').textContent") == 'review'
+    assert selected(page) == ['default', 'review']
     assert page.eval("!!document.querySelector('.draft-targets [title=trunk]')")
-    page.eval("window.rightNode = document.querySelector('.draft-branches [title=review]'); "
+    page.eval("window.markNode = document.querySelector('.draft-bookmark'); "
               "window.targetNode = document.querySelector('.draft-more')")
     click(page, '.draft-trees input')
     page.call('Input.insertText', {'text': 'rev'})
-    assert page.eval('rightNode.isConnected && targetNode.isConnected')
+    assert page.eval('markNode.isConnected && targetNode.isConnected')
     page.eval("window.leftNode = document.querySelector('.draft-trees .draft-option')")
-    click(page, '.draft-branches input')
-    page.call('Input.insertText', {'text': 'rev'})
-    assert page.eval('leftNode.isConnected && targetNode.isConnected')
-    page.eval("window.markNode = document.querySelector('.draft-branches [title=review]')")
     click(page, '.draft-targets [title="review · review"]')
-    assert page.eval("markNode.isConnected && leftNode.isConnected && markNode.innerText.includes('Mainline')")
     assert page.eval("document.querySelector('.draft-summary [name=target]').value") == 'review · review'
     click(page, '.draft-targets [title=trunk]')
-    assert page.eval("markNode.isConnected && !markNode.innerText.includes('Mainline')")
+    assert page.eval('markNode.isConnected && leftNode.isConnected')
     assert not model.requests and not page.exceptions
 
 
@@ -395,7 +397,7 @@ def test_first_send_follows_current_share_and_bookmark(client, repo, chrome_page
     save_worktrees(client)
     open_new(page, client)
     click(page, '.draft-trees [title$="/original"]')
-    page.wait_for("!!document.querySelector('.draft-branches [title=original]')", timeout=30)
+    page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=30)
     before = page.eval('freehandNewSession(true)')['worktree']
     assert before['action'] == 'use' and before['bookmark'] == 'original'
     share = Path(before['path'])
@@ -424,7 +426,7 @@ def test_hg_child_uses_parent_branch_instead_of_main_bookmark(client, repo, chro
     hg(parent.cwd, 'commit', '-m', 'parent')
     start(page, client, folder.name)
     page.eval('newFromCurrent()')
-    page.wait_for("!!document.querySelector('.draft-branches [data-key=none]')", timeout=45)
+    page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=45)
     assert fields(page) == ['login-01', 'default-01', 'default']
     assert not (parent.cwd.parent / 'login-01').exists()
     child = send(page, client)
@@ -441,8 +443,8 @@ def test_hg_child_overrides_private_mainline_without_snapshot(client, repo, chro
     session._atomic_write_json(d / merge_target.FILE, {'hgRef': ref})
     start(chrome_page, client, d.name)
     chrome_page.eval('newFromCurrent()')
-    chrome_page.wait_for("!!document.querySelector('.draft-branches [data-key=none]')", timeout=45)
+    chrome_page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=45)
     assert fields(chrome_page) == ['review-01', 'default-01', 'default']
-    assert not chrome_page.eval("document.querySelector('.draft-grid [aria-pressed=true]')")
+    assert not chrome_page.eval("document.querySelector('.draft-trees .draft-option[aria-pressed=true]')")
     child = send(chrome_page, client)
     assert workbench.read_json(child.dir / merge_target.FILE)['hgRef']['name'] == 'default'

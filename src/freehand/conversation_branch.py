@@ -52,6 +52,41 @@ def initialize(folder: Path, cwd: Path, *, moved_from: Path | None = None) -> No
         save(folder, cwd, branch)
 
 
+def preview(folder: Path, cwd: Path) -> dict | None:
+    """Labels only, never evidence of a live checkout or permission to merge."""
+    from freehand import merge_target
+    try:
+        branch = assigned(folder, cwd)
+    except ControlError:
+        return None
+    if branch is None:
+        return None
+    root = vcs.hg_root(cwd)
+    kind = 'hg' if root else 'git'
+    if not root:
+        root = next((p for p in (cwd, *cwd.parents) if (p / '.git').exists()), None)
+    if not root:
+        return None
+    labels = {'root': str(root), 'repo': True, 'vcs': kind, 'branch': branch, 'preview': True}
+    prefs = read_json(folder / merge_target.FILE)
+    if kind == 'git':
+        target = prefs.get('target')
+    else:
+        ref, saved = prefs.get('hgRef'), prefs.get('hg')
+        target = saved.get('branch', '') if isinstance(saved, dict) else None
+        if isinstance(ref, dict):
+            target = ref.get('name')
+            if ref.get('kind') == 'bookmark':
+                if isinstance(target, str):
+                    labels['targetBookmark'] = target
+                target = saved.get('branch') if isinstance(saved, dict) and saved.get('bookmark') == target else None
+        elif isinstance(saved, dict) and isinstance(saved.get('bookmark'), str):
+            labels['targetBookmark'] = saved['bookmark']
+    if isinstance(target, str):
+        labels['target'] = target
+    return labels
+
+
 def describe(c, cwd: Path, data: dict) -> dict:
     if not c or not isinstance(data.get('branch'), str) or data.get('error'):
         return data

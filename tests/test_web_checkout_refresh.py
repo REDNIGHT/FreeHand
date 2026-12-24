@@ -225,7 +225,7 @@ def test_branch_page_reads_without_scripts_and_refreshes_actions_on_demand(proje
           ? Promise.reject(new Error('scripts unavailable')) : realFetch(url, ...args);
     '''})
     start(page, project, sid)
-    page.wait_for('!!freehandPanels.summary()?.quick')
+    page.wait_for('freehandPanels.summary()?.branch === "main" && !freehandPanels.summary().preview')
     page.eval('''window.headBefore = freehandPanels.summary(); window.reads = [];
         const read = api;
         api = (url, ...args) => {

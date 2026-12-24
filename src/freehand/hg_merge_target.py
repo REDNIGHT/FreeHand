@@ -1,13 +1,15 @@
 """Follow Hg mainline references without switching either working folder."""
 from __future__ import annotations
 
+import json
+import re
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from freehand import hgflow, hgshares, session
 from freehand.control_events import ControlError
-from freehand.merge_target import FILE, STALE, handoff, record_merge
+from freehand.merge_target import FILE, STALE, ai_enabled, handoff, record_merge
 from freehand.vcs import HgError, hg, hg_root
 from freehand.workbench import WorkbenchError, read_json, require
 
@@ -77,6 +79,18 @@ def _refs(path: Path, kind: str) -> list[dict]:
     return [dict(path=str(path), branch=r['branch'], bookmark=r.get('bookmark', ''), node=r['node']) for r in rows]
 
 
+def _one(path: Path, logical: dict) -> dict | None:
+    # Anchored patterns also return an empty set for deleted names, rather than an Hg abort.
+    name = logical['name']
+    pattern = json.dumps('re:^' + re.escape(name) + '$', ensure_ascii=False)
+    bookmark = logical['kind'] == 'bookmark'
+    query = f'bookmark({pattern})' if bookmark else f'max(head() and branch({pattern}) and not closed())'
+    row = hg(path, 'log', '-r', query, '-T', '{dict(branch,node)|json}')
+    if row:
+        return dict(json.loads(row), path=str(path), bookmark=name if bookmark else '')
+    return None
+
+
 def _lookup(main: Path, root: Path, records: dict, here: dict, prefs: dict, *, menu: bool):
     _check(main, main, records)
     saved, logical = prefs.get('hg'), prefs.get('hgRef')
@@ -86,16 +100,20 @@ def _lookup(main: Path, root: Path, records: dict, here: dict, prefs: dict, *, m
     elif not logical and saved and saved.get('path') == str(main):
         logical = _logical(main, saved)
     default = saved is None and not logical
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        primary = pool.submit(hgflow.current, main) if default and root != main else None
-        jobs = [pool.submit(_refs, main, kind) for kind in ('branch', 'bookmark')
-                if menu or default or (logical and logical['path'] == str(main) and logical['kind'] == kind)]
-        if default:
-            active = primary.result() if primary else here
-            if not active['new_branch'] and active['rev'] >= 0:
-                logical = _logical(main, active)
-        rows = [row for job in jobs for row in job.result()]
+    rows = []
+    if menu:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [pool.submit(_refs, main, kind) for kind in ('branch', 'bookmark')]
+            active = hgflow.current(main) if default and root != main else here
+            rows = [row for job in jobs for row in job.result()]
+    elif default:
+        active = here if root == main else hgflow.current(main)
+    if default:
+        if not active['new_branch'] and active['rev'] >= 0:
+            logical = _logical(main, active)
     other = next((r for r in rows if _logical(main, r) == logical), None)
+    if not menu and logical and logical['path'] == str(main):
+        other = _one(main, logical)
     # Only an explicitly bound Share may contribute a private target. Never scan the registry.
     selected = logical or saved
     if selected and selected['path'] != str(main):
@@ -104,7 +122,7 @@ def _lookup(main: Path, root: Path, records: dict, here: dict, prefs: dict, *, m
             if dest != root:
                 _check(main, dest, records)
             if logical:
-                other = next((r for r in _refs(dest, 'bookmark') if _logical(dest, r) == logical), None)
+                other = _one(dest, logical)
             else:
                 checkout = here if dest == root else hgflow.current(dest)
                 if not checkout['new_branch'] and checkout['rev'] >= 0 and _ref(dest, checkout) == saved:
@@ -118,6 +136,9 @@ def _lookup(main: Path, root: Path, records: dict, here: dict, prefs: dict, *, m
 
 def _save(c, cwd, root, main, records, here, ref=None):
     prefs = read_json(c.dir / FILE)
+    if not ref or (prefs.get('hg') != ref and prefs.get('hgRef') != _logical(Path(ref['path']), ref)):
+        prefs.pop('aiMerge', None)
+        prefs.pop('aiSource', None)
     prefs.pop('hgRef', None)
     prefs['hg'] = {}
     if ref:
@@ -156,6 +177,7 @@ def _only_return_merges(root: Path, node: str, base: str) -> bool:
 
 def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: dict, *, menu: bool) -> dict:
     state = {'repo': True, 'vcs': 'hg', 'root': str(root), 'cwd': str(cwd), 'branch': here['branch'],
+             'aiMerge': False,
              'syncBack': prefs.get('syncBack', True),
              'bookmark': here['bookmark'], 'sourceId': here['node'], 'target': '', 'merged': None, 'targets': []}
     other, state['targets'] = _lookup(main, root, records, here, prefs, menu=menu)
@@ -163,22 +185,24 @@ def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: 
     if not other or here['rev'] < 0:
         return state
     ref = _ref(Path(other['path']), other)
+    state['aiMerge'] = ref != _ref(root, here) and ai_enabled(prefs, root, here['branch'], here['bookmark'])
     node, base = here['node'], other['node']
-    merged = node == base
-    incoming = False
-    if not merged:
-        # One revset answers both directions, including divergent heads (neither is returned).
-        query = f'id("{node}") and ancestors(id("{base}"))'
-        if menu:
-            query = f'({query}) or (id("{base}") and ancestors(id("{node}")))'
-        included = hg(root, 'log', '-r', query, '-T', '{node}\\n').splitlines()
-        merged = node in included
-        incoming = base not in included
+    ahead = behind = 0
+    if node != base:
+        # For the bottom bar, only test containment in the outgoing direction.
+        left, right = f'id("{node}")', f'id("{base}")'
+        outgoing = f'only({left}, {right})' if menu else f'{left} - ancestors({right})'
+        template = (f"{{revset('{outgoing}')|count}} "
+                    f"{{revset('only({right}, {left})')|count}}")
+        ahead, behind = map(int, hg(root, 'log', '-r', left, '-T', template).split())
+    if menu:
+        state['ahead'] = ahead
+    state['behind'] = behind
+    merged, incoming = ahead == 0, behind > 0
     # Across named branches the return merge adds a changeset, but no new source work.
     if not merged and here['branch'] != other['branch']:
         merged = _only_return_merges(root, node, base)
-    if menu or node == base:
-        state['incoming'] = incoming
+    state['incoming'] = incoming
     state.update(target=ref['branch'], destination=ref, targetId=base, merged=merged)
     return state
 
@@ -228,7 +252,7 @@ def _merge_in_temporary_share(main: Path, dest: Path, source: dict, target: dict
 
 
 def _merge(bench, root: Path, dest: Path, data: dict, main: Path, records: dict,
-           outcome: dict, target: dict) -> str | None:
+           target: dict, diverged: bool) -> str | None:
     try:
         hgshares.idle(bench, root)
         if dest != root:
@@ -249,31 +273,34 @@ def _merge(bench, root: Path, dest: Path, data: dict, main: Path, records: dict,
         # A private bookmark may be inactive, but never move an active one behind its checkout's back.
         require(not target['bookmark'] or checkout['bookmark'] != target['bookmark'], STALE, 409)
         require(dest == main or target['bookmark'], STALE, 409)
-    incoming = data['action'] == 'merge-from-main'
-    if incoming:
-        reason = _integrate(main, records, target, source, root, back=True)
-    elif not exact:
-        reason = _merge_in_temporary_share(main, dest, source, target, checkout)
-    else:
-        reason = _integrate(main, records, source, target, dest)
-    if reason:
-        return reason
-    outcome['merged'] = True
-    if incoming or not exact or data.get('syncBack') is not True:
-        return reason
-    outcome['synced'] = False
-    merged = hgflow.current(dest)
-    require(_ref(dest, merged) == _ref(dest, target) and not merged['merging'], STALE, 409)
-    if merged['node'] != source['node']:
-        require(hg(dest, 'parents', '-T', '{node} ', '-r', merged['node']).split()
-                == [target['node'], source['node']], STALE, 409)
+    if data['action'] == 'merge-from-main':
+        return _integrate(main, records, target, source, root, back=True)
+    if diverged:
+        reason = _integrate(main, records, target, source, root)
+        if reason:
+            return reason
         hgshares.idle(bench, root)
-        require(hgflow.clean(root) == source, STALE, 409)
-        sync_error = _integrate(main, records, merged, source, root, back=True)
-        if sync_error:
-            return sync_error
-    outcome['synced'] = True
-    return reason
+        integrated = hgflow.clean(root)
+        require(_ref(root, integrated) == _ref(root, source)
+                and hg(root, 'parents', '-r', integrated['node'], '-T', '{node} ').split()
+                == [source['node'], target['node']], STALE, 409)
+        source = integrated
+        if dest == root:
+            checkout = source
+        else:
+            hgshares.idle(bench, dest)
+            require(hgflow.clean(dest) == checkout, STALE, 409)
+        if target['bookmark']:
+            require(target in _refs(dest, 'bookmark'), STALE, 409)
+        elif dest == main:
+            # A same-branch merge already advanced the shared named head, but not its checkout.
+            head = source['node'] if source['branch'] == target['branch'] else target['node']
+            require(dict(target, node=head) in _refs(dest, 'branch'), STALE, 409)
+            if not exact and head == source['node']:
+                return ''
+    if not exact:
+        return _merge_in_temporary_share(main, dest, source, target, checkout)
+    return _integrate(main, records, source, target, dest)
 
 
 def _integrate(main: Path, records: dict, source: dict, target: dict, dest: Path, *, back=False) -> str | None:
@@ -321,25 +348,27 @@ def operate(bench, c, root: Path, data: dict) -> dict:
         incoming = data.get('action') == 'merge-from-main'
         require((incoming or data.get('action') == 'merge') and data.get('confirm') is True, 'Confirm the merge.')
         prefs = read_json(c.dir / FILE)
-        other, _ = _lookup(main, root, records, here, prefs, menu=False)
-        require(other and _ref(Path(other['path']), other) == ref and data.get('target') == other['branch']
-                and other['node'] == data.get('targetId') and here['node'] == data.get('sourceId'), STALE, 409)
+        state = _state(root, root, main, records, here, prefs, menu=False)
+        require(state.get('destination') == ref and data.get('target') == ref['branch']
+                and state['targetId'] == data.get('targetId') and here['node'] == data.get('sourceId'), STALE, 409)
+        other = dict(ref, node=state['targetId'])
         require(dest != root or here['node'] != other['node'], STALE, 409)
+        if (incoming and not state['incoming']) or (not incoming and state['merged']):
+            return {'merged': True}
         if not incoming and dest != main and dest != root:
             _check_bound_share(main, here, other)
-        outcome = {'merged': False}
         try:
-            reason = _merge(bench, root, dest, data, main, records, outcome, other)
+            reason = _merge(bench, root, dest, data, main, records, other, state['incoming'])
         except (HgError, OSError, WorkbenchError, ControlError) as exc:
-            if str(exc) == STALE and not outcome['merged']:
+            if str(exc) == STALE:
                 raise
             reason = 'Hg 操作失败，请检查合并状态，保留原有分支和活动书签。'
     if not reason:
         if reason is not None:
             record_merge(c, data, destination=ref)
-        return outcome
+        return {'merged': True}
     state = {'root': str(root), 'branch': _ref(root, here), 'target': ref}
     if incoming:
         state = {'root': str(dest), 'branch': ref, 'target': _ref(root, here)}
-    delivery = handoff(c, state, root if incoming else dest, reason, merged=outcome['merged'], incoming=incoming)
-    return {**outcome, 'reason': reason, **delivery}
+    delivery = handoff(c, state, root if incoming else dest, reason, incoming=incoming)
+    return {'merged': False, 'reason': reason, **delivery}

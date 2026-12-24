@@ -13,6 +13,7 @@ const ICONS = {
   menu: "M4 7h16M4 12h16M4 17h16", more: "M5 12h.01M12 12h.01M19 12h.01", send: "M12 19V5M5 12l7-7 7 7",
   moreVertical: "M12 5h.01M12 12h.01M12 19h.01", overview: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5",
   stop: "M8.5 8.5h7v7h-7z", close: "M6 6l12 12M18 6L6 18", check: "M5 12.5l4.5 4.5L19 7.5",
+  diamond: "M12 7 17 12 12 17 7 12Z",
   plus: "M12 5v14M5 12h14", search: "M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM20 20l-4.4-4.4",
   chev: "M9 6l6 6-6 6", down: "M7 10l5 5 5-5", up: "M7 14l5-5 5 5", back: "M15 6l-6 6 6 6",
   external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
@@ -40,8 +41,6 @@ const ICONS = {
   play: "M8 5.5v13l10.5-6.5z", panel: "M4 5h16v14H4zM14.5 5v14", code: "M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5",
   bookmark: "M6 3h12v18l-6-4-6 4z",
   toMain: "M3 7h18m-4.5-4.5L21 7l-4.5 4.5", fromMain: "M21 17H3m4.5 4.5L3 17l4.5-4.5",
-  mergeLeft: "M7.5 7l-5 5 5 5M2.5 12H9C14 12 12 5.5 17 5.5M9 12C14 12 12 18.5 17 18.5"
-    + "M17 5.5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M17 18.5a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
   gitmerge: "M6 7v10M4 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M4 19a2 2 0 1 0 4 0 2 2 0 1 0-4 0"
     + "M16 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M18 7c0 7-12 3-12 10",
   gitbranch: "M6.5 3.5v10.5M6.5 20.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM17.5 8.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"
@@ -57,6 +56,8 @@ const ICONS = {
   wrap: "M4 6h16M4 12h12.5a3 3 0 0 1 0 6H13M15 16l-2 2 2 2M4 18h5",
   running: "M21 12a9 9 0 1 1-9-9",
   failed: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M9 15l6-6",
+  waterfall: "M4.5 4V11M19.5 8V16M12 6.8V14M8.5 10.5L12 14L15.5 10.5"
+    + "M12 1.8a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5zM12 17.2a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z",
   tree: "M5 4v14h5M5 7h5M10 4h10v6H10zM10 15h10v6H10z",
   checkCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12.5l2.5 2.5 4.5-5",
 };
@@ -96,6 +97,7 @@ const activityGlyph = () => {
 const desktop = window.freehandDesktop || null;
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 let view = {
+  get tree() { return this.sidebar === "tree"; },
   cwd: undefined, overview: null, session: null, state: null, stream: null, text: null, tool: null,
   group: null, working: null, pendingRender: false, paced: new Set(), waiting: [], images: [], turnStart: 0,
   label: "", workDescription: "", filter: "",
@@ -1995,6 +1997,9 @@ function showEvent(ev) {
       notice("Queued messages were not sent; they are back in the input.");
       break;
     }
+    case "read_only":
+      if (view.state) { view.state.read_only = ev.value; drawReadOnly(); }
+      break;
     case "queue_changed":
       if (!view.replaying) setState(ev.state);
       break;
@@ -3111,7 +3116,7 @@ function drawSendButton() {
                         || pendingAttachments().length);
   const stop = busy && !typed;
   const send = $("send");
-  send.disabled = (stop && stopping) || Boolean(pendingAttachments().length);
+  send.disabled = view.savingReadOnly || (stop && stopping) || Boolean(pendingAttachments().length);
   send.classList.toggle("stopping", stop && stopping);
   send.classList.toggle("empty", !busy && !typed);
   if (send.classList.contains("stop") !== stop || !send.firstChild) {
@@ -3330,7 +3335,32 @@ async function drawService(name, fresh = false) {
   } catch { /* the name stays; a ring that cannot be read is not drawn */ } finally { serviceLimits.asking = false; }
 }
 
+function drawReadOnly() {
+  const box = $("read-only");
+  box.checked = Boolean((view.state || view.next)?.read_only);
+  box.disabled = atWork(view.state) || view.sending || view.savingReadOnly || Boolean(view.session && !view.state);
+}
+
+$("read-only").addEventListener("change", async (event) => {
+  const id = view.session, value = event.target.checked;
+  if (!id) { chooseNext("read_only", value); return; }
+  view.savingReadOnly = true;
+  event.target.disabled = true;
+  drawSendButton();
+  try {
+    const result = await api(at("config"), { key: "read_only", value });
+    if (view.session === id && view.state) view.state.read_only = result.state.read_only;
+  } catch (err) {
+    if (view.session === id) notice(err.message);
+  } finally {
+    view.savingReadOnly = false;
+    drawReadOnly();
+    drawSendButton();
+  }
+});
+
 function drawModel() {
+  drawReadOnly();
   const from = view.state || (view.overview && view.overview.ready ? view.overview : {});
   const chip = $("model");
   // what was chosen while the model works shows as what the next message gets
@@ -3518,6 +3548,11 @@ function sessionRow(s, meta, onSelect) {
     popMenu(more, sessionMenu(s.id, s.title, s, more));
   });
   row.title = s.title || "";                          // the whole name, where the row cuts it
+  bindRowKeys(row, open);
+  return row;
+}
+
+function bindRowKeys(row, open) {
   row.addEventListener("keydown", (event) => {
     if (event.target !== row) return;
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
@@ -3528,7 +3563,6 @@ function sessionRow(s, meta, onSelect) {
       if (next) next.focus(); else if (event.key === "ArrowUp" && !find.parentNode.hidden) find.focus();
     }
   });
-  return row;
 }
 
 // When the rows are out of sight, working takes priority over finished but unread.
@@ -3650,14 +3684,15 @@ function drawSessionLists() {
   list.replaceChildren();
   results.replaceChildren();
   $("conversation-tree").hidden = !view.tree;
-  if (view.tree) {
+  $("waterfall").hidden = view.sidebar !== "waterfall";
+  if (!view.tree) $("tree-groups").replaceChildren();
+  if (view.sidebar !== "list") {
     for (const id of [...SECTIONS, "session-search"]) $(id).hidden = true;
-    view.treeUI.render();
+    if (view.tree) view.treeUI.render();
     drawActivity();
     drawTitle();
     return;
   }
-  $("tree-groups").replaceChildren();
   const q = view.filter.trim().toLowerCase();
   // conversations outside a project are listed once there are some: an empty heading is not worth its room
   const loose = view.overview?.no_project;
@@ -4366,7 +4401,7 @@ async function ensureSession(firstSend = false, onOpen) {
   const chosen = view.next || {};                     // picked on the new-session page: now the session's
   view.next = null;
   keep("next", null);
-  for (const key of ["model", "reasoning_effort"]) {
+  for (const key of ["read_only", "model", "reasoning_effort"]) {
     if (chosen[key] && chosen[key] !== view.state[key]
         && (key !== "model" || chosen.models_scope === view.state.models_scope)) {
       const result = await api(at("config"), { key, value: chosen[key] });
@@ -4906,8 +4941,7 @@ function syncWaiting(state) {
 }
 
 async function send(mode = "steer") {
-  if (view.projectView) return;
-  if (view.sending) return;                           // prevent duplicate turns on rapid double-Enter
+  if (view.projectView || view.sending || view.savingReadOnly) return;
   if (pendingAttachments().length) { toast("Wait for the attached files to finish reading"); return; }
   if (attachmentReads.some((r) => r.key === draftKey() && r.error)) {
     notice("Some attachments could not be added. Remove or reattach the failed files before sending.");
@@ -4966,6 +5000,7 @@ async function send(mode = "steer") {
     }
   }
   view.sending = true;
+  drawReadOnly();
   view.sentAt = Date.now();
   const images = view.images, files = view.files;
   const typed = input.value;
@@ -5028,6 +5063,7 @@ async function send(mode = "steer") {
     if (/freehand login/.test(err.message)) connect("chatgpt");
   } finally {
     view.sending = false;
+    drawReadOnly();
   }
 }
 
@@ -6872,7 +6908,9 @@ function toggleSide() {
     if (!hide) setTimeout(() => $("side").classList.remove("entering"), 320);
   }
   drawSideButtons();
-  if (sideOver() && app.classList.contains("nav")) $(view.tree ? "tree-view" : "quick").focus();
+  if (sideOver() && app.classList.contains("nav")) {
+    $(view.sidebar === "list" ? "quick" : `${view.sidebar}-view`).focus();
+  }
 }
 function drawSideButtons() {
   const docked = !sideOver();
@@ -6920,7 +6958,7 @@ $("latest").addEventListener("click", () => {
 const find = $("find");
 function search(on) {
   find.parentNode.hidden = !on;
-  if (on && view.tree) view.treeUI.switchTo(false);
+  if (on) view.treeUI.switchTo("list");
   if (on) { $("app").classList.add("nav"); drawSideButtons(); find.focus(); find.select(); return; }
   find.value = view.filter = "";
   drawSessions();
@@ -7451,7 +7489,7 @@ view.treeUI = initConversationTree();
     if (loadOverview.pending) return;  // A poll must not supersede a slow project switch.
     const working = sessionGroups(view.overview).some((p) => p.sessions.some((s) => s.busy));
     if (document.hidden && !working) return;
-    const inList = !view.tree && $("sessions").contains(document.activeElement);
+    const inList = view.sidebar === "list" && $("sessions").contains(document.activeElement);
     if (!document.hidden && (inList || document.querySelector(".pop"))) return;
     if (!working && Date.now() - last < 20000) return;
     last = Date.now();

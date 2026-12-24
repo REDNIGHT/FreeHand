@@ -16,9 +16,12 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     return label;
   }
   function chip(b, glyph, label, title, bookmark) {
-    const mark = el("span", "checkout-icon");
-    mark.append(typeof glyph === "string" ? icon(glyph) : glyph);
-    b.replaceChildren(mark, el("span", "checkout-label raw", label));
+    b.replaceChildren(el("span", "checkout-label raw", label));
+    if (glyph) {
+      const mark = el("span", "checkout-icon");
+      mark.append(typeof glyph === "string" ? icon(glyph) : glyph);
+      b.prepend(mark);
+    }
     if (bookmark) {
       const active = refLabel(bookmark, true);
       title += ` · ${active.title}`;
@@ -100,7 +103,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
         assigned === s.branch && bookmark);
       if (s.branch_error) {
         chip(branchChip, warningIcon(), tr("Invalid branch settings", "分支配置无效"), s.branch_error);
-      } else if (!s.error && typeof s.branch === "string") {
+      } else if (!s.preview && !s.error && typeof s.branch === "string") {
         shown = { key: placeKey(), branch: assigned, title: branchChip.title };
         showMismatch(s.branch);
       }

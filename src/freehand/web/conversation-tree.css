@@ -1,7 +1,9 @@
 .session-views { display: flex; flex: none; margin-right: 4px; background: var(--fill); border-radius: 7px; }
 .session-views .i { width: 14px; height: 14px; }
 .session-views [aria-pressed=true] { color: var(--ink); background: var(--raised); box-shadow: 0 1px 3px #0001; }
-#conversation-tree .side-head { bottom: auto; }
+#conversation-tree .side-head, #waterfall .side-head { bottom: auto; }
+/* Keep the switch in place without the add-project button. */
+#waterfall .side-tools { padding-right: 24px; }
 #tree-groups .proj-head[draggable=true] { cursor: grab; }
 #tree-groups .proj-head[draggable=true]:active { cursor: grabbing; }
 /* Alternate projects get a slightly lighter band so long trees scan by project. */
@@ -30,6 +32,8 @@
   left: calc(var(--title-start) + var(--click-width) + 2px * sign(var(--tree-click, 0)));
   width: calc(var(--line-half) * var(--tree-time, 0)); background: var(--ok);
 }
+#sessions .tree-empty:focus { background: var(--press); }
+#sessions .tree-empty .name .i { color: var(--soft); width: 14px; height: 14px; vertical-align: -2px; }
 .tree-row .tree-fold { position: absolute; left: 0; width: 22px; height: 24px; }
 .tree-fold .i { width: 15px; height: 15px; }
 .tree-fold[aria-expanded=true] .i { transform: rotate(90deg); }

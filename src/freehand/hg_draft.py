@@ -60,43 +60,27 @@ def _apply(bench, tree: Path, data: dict, here: dict) -> dict:
         require(not final['bookmark'] and final['node'] == here['node'] and final['branch'] == here['branch'],
                 STALE, 409)
         return final
-    if action in ('branch', 'bookmark'):
-        name = data.get('branch' if action == 'branch' else 'newBookmark')
-        hgflow.check_name(tree, name)
-        marks = hgflow.refs(tree, 'bookmarks', fields='bookmark')
-        require(not any(r['bookmark'] == name for r in marks), 'Name already in use. 名称已被使用。', 409)
+    name = data.get('branch' if action == 'branch' else 'newBookmark')
+    hgflow.check_name(tree, name)
+    marks = hgflow.refs(tree, 'bookmarks', fields='bookmark')
+    require(not any(r['bookmark'] == name for r in marks), 'Name already in use. 名称已被使用。', 409)
+    require(hgflow.clean(tree)['node'] == here['node'], STALE, 409)
     if action == 'branch':
-        require(hgflow.clean(tree)['node'] == here['node'], STALE, 409)
         if here['bookmark']:
             hg(tree, 'bookmark', '--inactive')
         hg(tree, 'branch', '--', name)
         return hgflow.current(tree)
-    if action == 'update':
-        start = {'kind': 'bookmark' if data.get('isBookmark') else 'branch',
-                 'name': data.get('branch'), 'node': data.get('head')}
-        bookmark = start['name'] if data.get('isBookmark') else ''
-    else:
-        start = data.get('start')
-        require(start is None or isinstance(start, dict), STALE, 409)
-        bookmark = data['newBookmark']
-    base = _ref(tree, start) if start is not None else here
-    require(hgflow.clean(tree)['node'] == here['node'], STALE, 409)
-    if action == 'update':
-        hgflow.update(tree, bookmark or base['node'])
-    else:
-        if base['node'] != here['node']:
-            hgflow.update(tree, base['node'])
-        hg(tree, 'bookmark', '--', bookmark)
+    require('start' not in data, STALE, 409)
+    hg(tree, 'bookmark', '--', name)
     final = hgflow.current(tree)
-    require((final['node'], final['branch'], final['bookmark']) ==
-            (base['node'], base['branch'], bookmark), STALE, 409)
+    require((final['node'], final['branch'], final['bookmark']) == (here['node'], here['branch'], name), STALE, 409)
     return final
 
 
 def bind(bench, cwd: Path, data: dict, metadata: dict) -> Path:
     root = hg_root(cwd)
     action = data['action']
-    require(root and action in ('use', 'update', 'deactivate', 'bookmark', 'branch', 'worktree'), STALE, 409)
+    require(root and action in ('use', 'deactivate', 'bookmark', 'branch', 'worktree'), STALE, 409)
     path = Path(str(data.get('path')))
     require(path.is_absolute() and path.resolve() == path and data['identity'] == _identity(path, 'hg'), STALE, 409)
     creating = action == 'worktree'
@@ -104,6 +88,8 @@ def bind(bench, cwd: Path, data: dict, metadata: dict) -> Path:
 
     def prepare(tree):
         here = hgflow.current(tree)
+        if action == 'use' and data.get('aiMerge') is True:
+            require((here['branch'], here['bookmark']) == (data.get('expected'), data.get('bookmark')), STALE, 409)
         if action != 'use':
             require((here['node'], here['branch'], here['bookmark']) ==
                     (data.get('node'), data.get('expected'), data.get('bookmark')), STALE, 409)
@@ -114,6 +100,8 @@ def bind(bench, cwd: Path, data: dict, metadata: dict) -> Path:
         if (ref and ref['path'] == str(tree) and not here['new_branch']
                 and ref['name'] == here[ref['kind']]):
             target['hg'] = {'path': str(tree), 'branch': here['branch'], 'bookmark': here['bookmark']}
+        if ref and data.get('aiMerge') is True:
+            target.update(aiMerge=True, aiSource=[str(tree), here['branch'], here['bookmark']])
         return here
 
     if creating:
@@ -127,15 +115,11 @@ def bind(bench, cwd: Path, data: dict, metadata: dict) -> Path:
         here = prepare(path)
         branch = data.get('branch')
         require(isinstance(branch, str) and branch, 'Name the branch. 请填写分支名。')
-        base = here['node']
-        mode = 'branch'
-        if data.get('head'):
-            base = _ref(path, {'kind': 'branch', 'name': branch, 'node': data['head']})['node']
-            mode = 'folder'
-        elif branch == here['parent_branch']:
-            mode = 'folder'
-        options = dict(vcs='hg', mode=mode, branch=branch, base=base)
+        options = dict(vcs='hg', mode='branch', branch=branch, base=here['node'])
         folder = hgshares.bind(cwd, options, metadata=metadata, directory=name)
+        if target.get('hgRef') and data.get('aiMerge') is True:
+            # The new named Share has its own directory and no active bookmark from the parent.
+            target.update(aiMerge=True, aiSource=[session.info(folder, with_title=False)['cwd'], branch, ''])
     elif path == root:
         here = prepare(root)
         folder = session.create(cwd, interactive=True, web=True, metadata=metadata, hg_branch=here['branch'])

@@ -91,7 +91,7 @@ def test_blank_project_and_new_draft(client, chrome_page):
     click(page, '.init-form .ink')
     page.wait_for("!!document.querySelector('[data-panel=projectTrees]')")
     assert (client.hub.cwd / '.git').is_dir()
-    page.eval(f"document.querySelector('{head} .tools button').click()")
+    page.eval(f"document.querySelector('{head} .tree-add-empty + button').click()")
     page.wait_for("!view.projectView && input.value === 'draft' && $('dock').checkVisibility()")
     assert not list(session.sessions_dir().glob('*/session.json'))
     assert not page.exceptions

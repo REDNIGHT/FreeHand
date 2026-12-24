@@ -21,7 +21,8 @@ def check_row(page, lines):
         gaps: [box.left - plus.right, send.left - box.right],
         bottom: [box.bottom - plus.bottom, box.bottom - send.bottom],
         fits: plus.left >= 0 && send.right <= innerWidth && box.bottom <= innerHeight,
-        modelBelow: r('model').top >= box.bottom && r('model').right === box.right
+        modelBelow: r('model').top >= box.bottom && r('read-only-label').right === box.right
+          && (r('model').right < r('read-only-label').left || r('model').bottom <= r('read-only-label').top)
           && r('model').bottom <= innerHeight};
     })()""")
     assert layout['border'] and layout['inside'] and layout['fits'] and layout['modelBelow'], layout
@@ -85,14 +86,15 @@ def test_compact_row_grows_scrolls_and_submits_from_outside_the_border(client, c
     assert page.eval("""(() => {
       const tools = $('composer-tools');
       tools.querySelectorAll('.checkout-label, .name, .source').forEach(n => n.append('很长的名称'.repeat(20)));
-      const [tree, branch, target, model] = [...tools.querySelectorAll('button')]
+      const [tree, branch, arrows, target, model] = [...tools.querySelectorAll('button')]
         .map(n => n.getBoundingClientRect());
       const gap = tools.clientWidth <= 420 ? 6 : 12;
       return tree.left === $('composer').getBoundingClientRect().left
-        && branch.left - tree.right === gap && target.left - branch.right === gap
+        && branch.left - tree.right === gap && arrows.left - branch.right === gap
+        && target.left === arrows.right
         && target.right < model.left && branch.top === target.top && target.top === model.top
         && model.bottom <= innerHeight
-        && model.right === $('composer').getBoundingClientRect().right
+        && model.right <= $('composer').getBoundingClientRect().right
         && [...tools.querySelectorAll('button, .effort')].every(n => n.clientWidth && n.scrollWidth <= n.clientWidth)
         && [...tools.querySelectorAll('button > .i')].every(n => n.getBoundingClientRect().right <= innerWidth)
         && tools.scrollWidth <= tools.clientWidth && document.documentElement.scrollWidth <= innerWidth;
@@ -163,7 +165,7 @@ def test_model_uses_available_toolbar_space_before_truncating(client, chrome_pag
           const bar = $('composer-tools'), chip = $('model');
           const fits = n => n.clientWidth > 0 && n.scrollWidth <= n.clientWidth;
           return {full: [...chip.querySelectorAll('.name, .source')].every(fits),
-            aligned: chip.getBoundingClientRect().right === $('composer').getBoundingClientRect().right,
+            aligned: $('read-only-label').getBoundingClientRect().right === $('composer').getBoundingClientRect().right,
             separate: $('checkout-bar').getBoundingClientRect().right < chip.getBoundingClientRect().left,
             fits: fits(bar) && fits(chip) && fits(chip.querySelector('.effort'))};
         })()""")
