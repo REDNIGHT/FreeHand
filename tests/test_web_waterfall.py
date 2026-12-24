@@ -45,6 +45,13 @@ def test_board_and_details(board, chrome_page):
     assert page.eval("document.querySelectorAll('.wf-lane').length") == 3
     assert page.eval("""(() => {
         const center = el => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
+        const archive = document.querySelector('.wf-toggle svg');
+        if (archive.getBoundingClientRect().bottom > document.querySelector('.wf-control').getBoundingClientRect().top)
+            return false;
+        for (const label of document.querySelectorAll('.wf-label')) {
+            const rect = label.getBoundingClientRect();
+            if (rect.height <= rect.width || center(label) !== center(archive)) return false;
+        }
         const buttons = document.querySelectorAll('.wf-plus');
         return [...document.querySelectorAll('.wf-area')].every(area =>
             [...area.querySelectorAll('.wf-cell')].every((cell, i) =>
@@ -97,7 +104,7 @@ def test_drag_order_and_restore_archive(board, chrome_page):
     page.wait_for("!!document.querySelector('.wf-dot.queued')")
     assert drag(page, second, '.wf-toggle')
     page.wait_for("!document.querySelector('.wf-dot.queued') && "
-                  "document.querySelector('.wf-toggle').innerText.endsWith('1')")
+                  "document.querySelector('.wf-toggle').title.endsWith('1')")
     click(page, '.wf-toggle')
     page.wait_for("!!document.querySelector('.wf-old') && !document.querySelector('.wf-dot')")
     assert drag(page, '.wf-old', '[data-stage=prep] .wf-cell')

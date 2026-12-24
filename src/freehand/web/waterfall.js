@@ -295,7 +295,7 @@ window.freehandWaterfall = (() => {
     scroll.set(path, state);
     const wide = f => selected.id === f.id || f.rows.some(r => r.id === selected.id);
     const widths = lanes.map(f => wide(f) ? '120px' : '39px');
-    track.style.setProperty('--wf-cols', `39px ${widths.join(' ')} 32px`);
+    track.style.setProperty('--wf-cols', `var(--wf-label-width) ${widths.join(' ')} 32px`);
     track.classList.toggle('wf-summary', expanded);
     top.append(el('span'));
     bottom.append(el('span'));
@@ -375,7 +375,8 @@ window.freehandWaterfall = (() => {
       track.append(area);
       return area;
     });
-    const toggle = button('wf-toggle', '', `${tr('Archive', '归档')}  ${archived.length}`);
+    const toggle = button('wf-toggle', `${tr('Archive', '归档')} ${archived.length}`);
+    toggle.innerHTML = glyph('archive');
     toggle.setAttribute('aria-expanded', String(expanded));
     toggle.onclick = () => { expanded = !expanded; paint(); };
     drop(toggle, 'archive');
@@ -392,16 +393,16 @@ window.freehandWaterfall = (() => {
       tray.append(close, list);
       track.append(tray);
     }
-    track.append(bottom);
+    track.append(toggle, bottom);
     const viewport = el('div', 'wf-viewport');
     viewport.append(track);
     viewport.onscroll = () => { state.left = viewport.scrollLeft; };
     if (!lanes.length && !expanded) {
       const empty = button('wf-empty', '', icon('plus'), tr('Add first flow', '添加第一条流'));
       empty.onclick = guard(add);
-      viewport.replaceChildren(empty);
+      track.replaceChildren(empty, toggle);
     }
-    board.replaceChildren(viewport, toggle);
+    board.replaceChildren(viewport);
     viewport.scrollLeft = state.left || 0;
     for (const area of areas) area.scrollTop = state[area.dataset.stage] || 0;
     if (!expanded) requestAnimationFrame(() => connect(areas[3]));
