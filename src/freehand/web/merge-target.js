@@ -100,6 +100,10 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     if (s.target && s.incoming) {
       const [current, main] = mergeLabels(s);
       quick.title = tr(`Merge ${main} into ${current}`, `将 ${main} 合入 ${current}`);
+      if (s.behind > 0) {
+        mark.append(el('span', 'mainline-gap', String(s.behind)));
+        quick.title += tr(` (${s.behind} behind)`, `（落后主线 ${s.behind} 个提交）`);
+      }
       quick.onclick = actionFor(s, key, 'merge-from-main', s.target, s.destination);
     } else {
       quick.title = anchor.title;
@@ -233,32 +237,27 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     if (!footer) return entries;
     const dest = s.destination;
     const [current, main] = mergeLabels(s);
-    function direction(b, arrow) {
+    function direction(b, arrow, count) {
       b.replaceChildren(el('span', '', current), ` ${arrow} `, el('span', '', main));
       b.title = b.textContent;
+      if (count > 0) {
+        b.dataset.count = count;
+        b.title += tr(` (${count} ${count === 1 ? 'commit' : 'commits'})`, `（${count} 个提交）`);
+        b.setAttribute('aria-label', b.title);
+      }
     }
     const incoming = button('merge-from-main');
-    direction(incoming, '←');
+    direction(incoming, '←', s.incoming && s.behind);
     incoming.disabled = !s.incoming;
     if (!s.incoming) incoming.title += tr(' (already included)', '（当前分支已包含主线）');
     incoming.addEventListener('click', act('merge-from-main', s.target, s.destination));
     const action = button('merge-now');
-    direction(action, '→');
+    direction(action, '→', !s.merged && s.ahead);
     action.disabled = s.merged;
     action.addEventListener('click', act('merge', s.target, s.destination));
     if (dest && dest.path !== s.mainRoot) footer.append(el('div', 'sub raw', dest.path));
-    const { ahead, behind } = s;
-    if (Number.isInteger(ahead) && Number.isInteger(behind)) {
-      const counts = el('div', 'merge-counts');
-      if (!ahead && !behind) counts.textContent = tr('In sync', '双方已同步');
-      else {
-        counts.append(el('span', '', tr(`Current only: ${ahead}`, `当前分支独有 ${ahead} 个提交`)),
-          el('span', '', tr(`Mainline only: ${behind}`, `主线独有 ${behind} 个提交`)));
-      }
-      footer.append(counts);
-      if (s.merged && ahead) footer.append(el('div', 'sub', tr(
-        'History includes return merges. No merge into main needed.', '含纯回合并提交，无需再合入主线。')));
-    }
+    if (s.merged && s.ahead > 0) footer.append(el('div', 'sub', tr(
+      'History includes return merges. No merge into main needed.', '含纯回合并提交，无需再合入主线。')));
     if (s.changes) footer.append(el('div', 'sub', tr('Uncommitted changes', '存在未提交修改')));
     if (!action.disabled || !incoming.disabled) footer.append(el('div', 'sub',
       tr('On failure, ask AI in this chat to take over.', '合并失败时，自动交给本对话的 AI 处理。')));
