@@ -5,12 +5,12 @@ window.freehandWaterfall = (() => {
   const board = $('wf-board'), projects = $('wf-projects'), url = '/api/waterfall/flows';
   const stages = ['prep', 'queued', 'running', 'done'];
   const label = stage => ({prep: tr('Prep', '准备'), queued: tr('Queue', '排队'), running: tr('Run', '执行中'),
-    done: tr('Done', '结束'), stopped: tr('Stopped', '已停止')})[stage];
+    done: tr('Done', '结束'), stopped: tr('Stopped', '已停止'), archive: tr('Archive', '归档')})[stage];
   const group = stage => stage === 'stopped' ? 'running' : stage;
-  const rows = (flow, stage) => flow.rows.filter(r => group(r.stage) === stage);
+  const rows = (flow, stage) => stage === 'archive' ? flow.archived : flow.rows.filter(r => group(r.stage) === stage);
   const name = r => r.title || tr('New conversation', '新对话');
   const query = path => `?path=${encodeURIComponent(path)}`;
-  let selected = recall('freehand.waterfallSelected', {}), path, lanes = [], archived = [], expanded = false;
+  let selected = recall('freehand.waterfallSelected', {}), path, lanes = [], expanded = false;
   let stream, request = 0, dragging, detail, projectList;
   const scroll = new Map();
   const refresh = button('icon', tr('Refresh flows', '刷新流'), icon('refresh'));
@@ -47,15 +47,14 @@ window.freehandWaterfall = (() => {
     if (path !== project) {
       path = project;
       expanded = false;
-      lanes = archived = [];
+      lanes = [];
       board.replaceChildren(el('p', 'empty', tr('Loading…', '加载中…')));
       for (const b of projects.children) b.setAttribute('aria-pressed', String(b.title === path));
     }
     if (!project) return;
-    const [data, archive] = await Promise.all([api(url + query(path)), api('/api/archived' + query(path))]);
+    const data = await api(url + query(path));
     if (ticket !== request) return;
     lanes = data.flows;
-    archived = archive.hits;
     paint();
     if (lanes.some(f => f.active)) {
       stream = new AbortController();
@@ -204,9 +203,9 @@ window.freehandWaterfall = (() => {
   function drop(box, stage, flow) {
     if (stage === 'running') return;
     const destination = e => {
-      if (!dragging || (expanded && (!dragging.row.archived || stage !== 'prep'))) return;
+      if (!dragging || (expanded && (dragging.row.stage !== 'archive' || stage !== 'prep'))) return;
       const {row, flow: from} = dragging;
-      if (stage !== 'archive' && from && from !== flow) return;
+      if (stage !== 'archive' && from !== flow) return;
       const target = e.target.closest('.wf-dot');
       const anchor = stage === row.stage && target?.dataset.id;
       if (anchor === row.id) return;
@@ -230,7 +229,7 @@ window.freehandWaterfall = (() => {
       if (!dest) return;
       const {row, anchor, after} = dest;
       if (stage === 'archive') return archive(row.id, true);
-      if (row.archived) {
+      if (row.stage === 'archive') {
         await act('move', {flow, id: row.id, stage});
         return archive(row.id, false);
       }
@@ -238,13 +237,13 @@ window.freehandWaterfall = (() => {
     });
   }
   function circle(f, row, wide) {
-    const title = name(row), b = button(`wf-dot ${f ? row.stage : 'wf-old'}`, title, el('span', 'raw', Array.from(title)[0]));
+    const title = name(row), b = button(`wf-dot ${row.stage}`, title, el('span', 'raw', Array.from(title)[0]));
     b.dataset.id = row.id;
     if (wide) b.append(el('bdi', 'raw', title));
     b.setAttribute('aria-pressed', String(selected.id === row.id));
     b.onclick = () => open(row.id);
-    if (f) menu(b, () => conversationMenu(f, row));
-    if (row.stage !== 'running') drag(b, row, f?.id);
+    menu(b, () => conversationMenu(f, row));
+    if (row.stage !== 'running') drag(b, row, f.id);
     return b;
   }
   const summary = c => `${c.node.slice(0, 7)}  ${c.message.split('\n')[0]}`;
@@ -293,7 +292,8 @@ window.freehandWaterfall = (() => {
     const track = el('div', 'wf-track'), top = el('div', 'wf-grid wf-top'), bottom = el('div', 'wf-grid wf-bottom');
     const state = scroll.get(path) || {};
     scroll.set(path, state);
-    const wide = f => selected.id === f.id || f.rows.some(r => r.id === selected.id);
+    const wide = f => selected.id === f.id || f.rows.some(r => r.id === selected.id) ||
+      (expanded && f.archived.some(r => r.id === selected.id));
     const widths = lanes.map(f => wide(f) ? '120px' : '39px');
     track.style.setProperty('--wf-cols', `var(--wf-label-width) ${widths.join(' ')} 32px`);
     track.classList.toggle('wf-summary', expanded);
@@ -331,7 +331,7 @@ window.freehandWaterfall = (() => {
     addFlow.onclick = guard(add);
     bottom.append(addFlow);
     track.append(top);
-    const areas = stages.map((stage, index) => {
+    const areas = (expanded ? [...stages, 'archive'] : stages).map((stage, index) => {
       const area = el('div', 'wf-area wf-grid');
       area.dataset.stage = stage;
       if (!expanded) area.style.flexGrow = [30, 12, 18, 40][index];
@@ -339,7 +339,7 @@ window.freehandWaterfall = (() => {
       for (const f of lanes) {
         const cell = el('div', 'wf-cell'), items = rows(f, stage);
         cell.dataset.flow = f.id;
-        if (expanded) {
+        if (expanded && stage !== 'archive') {
           const count = button('wf-count', label(stage), String(items.length));
           count.disabled = !items.length;
           const choices = () => items.map(r => [tr('Open', '打开') + ' · ' + name(r), () => open(r.id)]);
@@ -376,25 +376,20 @@ window.freehandWaterfall = (() => {
       return area;
     });
     const action = expanded ? tr('Collapse archive', '收起归档') : tr('Expand archive', '展开归档');
-    const toggle = button('wf-toggle', `${action} ${archived.length}`);
+    const count = lanes.reduce((total, f) => total + f.archived.length, 0);
+    const toggle = button('wf-toggle', `${action} ${count}`);
     toggle.innerHTML = glyph('archive');
     toggle.setAttribute('aria-expanded', String(expanded));
     toggle.onclick = () => { expanded = !expanded; paint(); };
     drop(toggle, 'archive');
-    if (expanded) {
-      const tray = el('div', 'wf-tray'), list = el('div', 'wf-archives');
-      for (const row of archived) list.append(circle(null, row, true));
-      tray.append(list);
-      track.append(tray);
-    }
     track.append(toggle, bottom);
     const viewport = el('div', 'wf-viewport');
     viewport.append(track);
     viewport.onscroll = () => { state.left = viewport.scrollLeft; };
-    if (!lanes.length && !expanded) {
+    if (!lanes.length) {
       const empty = button('wf-empty', '', icon('plus'), tr('Add first flow', '添加第一条流'));
       empty.onclick = guard(add);
-      track.replaceChildren(empty, toggle);
+      track.replaceChildren(empty);
     }
     board.replaceChildren(viewport);
     viewport.scrollLeft = state.left || 0;

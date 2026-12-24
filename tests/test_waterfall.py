@@ -247,3 +247,15 @@ def test_restore_ordinary_archive_to_its_checkout(board):
     board.client.hub.flag(sid, 'archived', False)
     assert board.state()['rows'][0]['stage'] == 'prep' and board.config(sid)['read_only']
     assert conversation_tree.layout().parents[sid] == board.flow
+
+
+def test_archive_hidden_without_matching_flow(board):
+    other = board.post('add', directory='other', branch='other', **board.source)['id']
+    sid = board.post('create', flow=other)['id']
+    board.client.hub.flag(sid, 'archived', True)
+    main, side = board.flows()
+    assert not main['archived'] and [row['id'] for row in side['archived']] == [sid]
+    board.post('delete', flow=other)
+    assert not board.state()['archived']
+    code, archived = board.client.request('/api/archived?' + urlencode({'path': board.path}))
+    assert code == 200 and [row['id'] for row in archived['hits']] == [sid]

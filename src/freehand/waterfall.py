@@ -132,8 +132,13 @@ class Waterfall:
     def snapshot(self, path, *, commits=True):
         with self.lock:
             tree = conversation_tree.layout()
-            flows = [dict(id=fid, title=n['title'], **n['flow'], active=fid in self.active, rows=self.rows(tree, fid))
+            flows = [dict(id=fid, title=n['title'], **n['flow'], active=fid in self.active,
+                          rows=self.rows(tree, fid), archived=[])
                      for fid, n in tree.empty_nodes.items() if n['project'] == path and 'flow' in n]
+        archives = {f['worktree']: f['archived'] for f in flows}
+        for info in tree.nodes.values():
+            if info.get('archived') and session.project_path(info) == path and info.get('cwd') in archives:
+                archives[info['cwd']].append(dict(id=info['id'], title=info.get('title') or '', stage='archive'))
         flows.sort(key=lambda f: (f['worktree'] != path, f['created']))
         if commits:
             for flow in flows:

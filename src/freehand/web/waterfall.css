@@ -59,7 +59,7 @@
 .wf-control { color: var(--accent); }
 .wf-control.held { color: var(--red); font-weight: 600; }
 .wf-control:disabled { color: var(--faint); cursor: default; }
-.wf-project, .wf-ref, .wf-old bdi, .wf-lane bdi, .wf-log bdi, .wf-run { white-space: nowrap; overflow: hidden;
+.wf-project, .wf-ref, .wf-lane bdi, .wf-log bdi, .wf-run { white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
 .wf-lane bdi { display: block; direction: rtl; text-align: center; line-height: 17px; }
 .wf-lane bdi + bdi { opacity: .77; font-size: 10px; }
@@ -71,10 +71,7 @@
 .wf-summary { min-height: 450px; }
 .wf-count { padding: 4px; color: var(--soft); }
 .wf-count:disabled { color: var(--faint); }
-.wf-tray { flex: 100 1 0; min-height: 0; border-top: 1px solid var(--hair); position: sticky; left: 0;
-  width: min(100%, 236px); padding-top: 5px; }
-.wf-archives { display: flex; gap: 4px; overflow-x: auto; }
-.wf-old { flex: none; max-width: 112px; }
+.wf-area[data-stage=archive] { flex-grow: 1; }
 .wf-info .wf-stages { padding: 8px 0; border-block: 1px solid var(--hair); margin-bottom: 20px; }
 .wf-line { display: grid; grid-template-columns: 66px 1fr; align-items: baseline; padding: 6px 0; font-size: 13px; }
 .wf-line > span { color: var(--muted); }

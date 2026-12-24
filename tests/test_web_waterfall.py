@@ -32,8 +32,8 @@ def test_board_and_details(board, chrome_page):
         session.set_title(board.client.hub.controller(sid).dir, title)
         if stage != 'prep':
             board.post('move', flow=flow, stage=stage, id=sid)
-    for title in ('旧版迁移', '登录重写', '文档整理'):
-        sid = board.create()
+    for flow, title in [(board.flow, '旧版迁移'), (search, '搜索框样式'), (search, '关键词高亮'), (docs, '文档整理')]:
+        sid = board.post('create', flow=flow)['id']
         session.set_title(board.client.hub.controller(sid).dir, title)
         board.client.hub.flag(sid, 'archived', True)
     sid = show(board, page)
@@ -69,24 +69,25 @@ def test_board_and_details(board, chrome_page):
     original = page.eval(heights)
     review_screenshots(page, 'waterfall-details')
     click(page, '.wf-toggle')
-    assert page.eval(heights) == [44] * 4
+    *counts, archive = page.eval(heights)
+    assert counts == [44] * 4 and archive > 44
     assert page.eval("""[...document.querySelectorAll('.wf-cell')].every(cell => {
         const line = getComputedStyle(cell, '::before');
-        return line.display !== 'none' && line.width === '1px' && parseFloat(line.height) === cell.clientHeight;
+        return line.display !== 'none' && line.width === '1px' &&
+            Math.round(parseFloat(line.height)) === cell.clientHeight;
     })""")
-    assert page.eval("document.querySelectorAll('.wf-tray button').length") == 3
-    assert page.eval("""[...document.querySelectorAll('.wf-tray button')].every(b => {
-        const dot = b.querySelector('span');
-        return b.classList.contains('wf-dot') && dot.offsetWidth === 22 && dot.offsetHeight === 22 &&
-            dot.textContent === b.title[0] && b.querySelector('bdi').textContent === b.title;
-    })""")
-    assert page.eval("document.querySelector('.wf-toggle').title") == '收起归档 3'
+    assert page.eval("""[...document.querySelectorAll('[data-stage=archive] .wf-cell')].map(cell =>
+        [...cell.querySelectorAll('.wf-dot')].map(b => b.querySelector('span').textContent).sort())""") == [
+        ['旧'], ['关', '搜'], ['文']]
+    assert page.eval("""[...document.querySelectorAll('.wf-dot.archive bdi')].map(b => b.textContent).sort()""") == [
+        '关键词高亮', '搜索框样式']
+    assert page.eval("document.querySelector('.wf-toggle').title") == '收起归档 4'
     assert page.eval("getComputedStyle(document.querySelector('.wf-toggle')).boxShadow !== 'none'")
     assert page.eval("document.querySelectorAll('.wf-lane')[1].ariaPressed") == 'true'
     review_screenshots(page, 'waterfall-archive')
     click(page, '.wf-toggle[aria-expanded=true]')
-    assert page.eval("!document.querySelector('.wf-tray') && "
-                     "document.querySelector('.wf-toggle[aria-expanded=false]').title === '展开归档 3'")
+    assert page.eval("!document.querySelector('[data-stage=archive]') && "
+                     "document.querySelector('.wf-toggle[aria-expanded=false]').title === '展开归档 4'")
     assert page.eval(heights) == original
     click(page, '.wf-link.queued')
     page.wait_for("$('input').disabled && $('attach').disabled && $('send').disabled")
@@ -120,6 +121,7 @@ def test_drag_order_and_restore_archive(board, chrome_page):
 
     page = chrome_page
     a, b = board.create(), board.create()
+    other = board.post('add', directory='other', branch='other', **board.source)['id']
     show(board, page)
     first, second = (f'.wf-dot[data-id="{sid}"]' for sid in (a, b))
     assert drag(page, second, first, .1)
@@ -131,9 +133,10 @@ def test_drag_order_and_restore_archive(board, chrome_page):
     page.wait_for("!document.querySelector('.wf-dot.queued') && "
                   "document.querySelector('.wf-toggle').title.endsWith('1')")
     click(page, '.wf-toggle')
-    page.wait_for("!!document.querySelector('.wf-old') && !document.querySelector('.wf-area .wf-dot')")
-    assert drag(page, '.wf-old', '[data-stage=prep] .wf-cell')
-    page.wait_for("!document.querySelector('.wf-old')")
+    page.wait_for("!!document.querySelector('.wf-dot.archive') && !document.querySelector('.wf-dot.prep')")
+    assert not drag(page, second, f'[data-stage=prep] [data-flow="{other}"]')
+    assert drag(page, second, '[data-stage=prep] .wf-cell')
+    page.wait_for("!document.querySelector('.wf-dot.archive')")
     click(page, '.wf-toggle[aria-expanded=true]')
     assert page.eval("document.querySelectorAll('.wf-dot.prep').length") == 2
     assert not board.fake.requests
