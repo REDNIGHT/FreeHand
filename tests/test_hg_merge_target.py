@@ -471,5 +471,21 @@ def test_hg_menu_counts_commits_not_local_revision_gap(client, repo, task):
     state = info(client, c)
     assert (state['ahead'], state['behind']) == (2, 1)
     summary = hg_merge_target.choices(c, c.cwd, c.cwd, menu=False)
-    assert 'ahead' not in summary and summary['behind'] == 1
+    assert (summary['ahead'], summary['behind']) == (2, 1)
     assert not summary['merged'] and summary['incoming']
+
+
+def test_candidates_only_read_main_refs(client, repo, task, monkeypatch):
+    c, _ = task
+    hg(repo, 'bookmark', '-i', 'release')
+    monkeypatch.setattr(hgflow, 'current', lambda *_: pytest.fail('must not reread checkouts'))
+    monkeypatch.setattr(hg_merge_target, '_lookup', lambda *_: pytest.fail('must not resolve private targets'))
+    params = dict(cwd=c.cwd, picker='targets', candidates='1')
+    status, data = get(client, 'checkout-picker', c.dir.name, mainRoot=str(c.cwd.parent), **params)
+    assert status == 200 and data['mainRoot'] == str(repo)
+    monkeypatch.setattr(hgshares, 'hg', lambda *_: pytest.fail('must not run hg root for a matching pointer'))
+    status, data = get(client, 'checkout-picker', c.dir.name, mainRoot=str(repo), **params)
+    assert status == 200 and data['mainRoot'] == str(repo)
+    assert [r['bookmark'] or r['branch'] for r in data['refs']] == ['default', 'release', 'stable']
+    assert all(r['path'] == str(repo) and r['node'] for r in data['refs'])
+    assert 'sourceId' not in data and 'destination' not in data

@@ -67,7 +67,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
   }
   anchor.hidden = quick.hidden = true;
   bar.append(quick, anchor);
-  let seq = 0, key = '', state, pending;
+  let seq = 0, key = '', state, pending, summaryRead, showSummary;
   const name = () => tr('Main branch', '主分支');
   const none = () => tr('No mainline', '无主线');
   const fallback = s => s?.target === '' ? none() : tr('Mainline', '主线');
@@ -144,13 +144,23 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       draw(s.preview ? preview(s) : { branch: s.branch, bookmark: s.bookmark, vcs: s.vcs });
     } else draw(state);
   }
-  // Menu opens share the full list; the badge only needs the two live revisions.
+  // The Hg badge already has both revisions. Only ask for public choices, never re-read private Shares.
   function read() {
     const here = placeKey(), cwd = view.state.cwd;
     if (pending?.here === here) return pending.promise;
     const signal = AbortSignal.timeout(15000);
-    const promise = get('checkout-picker', { picker: 'targets', cwd }, signal).then(data => {
-      if (data.error || data.cwd !== cwd || !data.branch) throw new Error(data.error || 'Unavailable');
+    const badge = summaryRead?.here === here && summaryRead.promise;
+    const refsOnly = state?.vcs === 'hg' && (state.mainRoot || badge);
+    const params = { picker: 'targets', cwd };
+    if (refsOnly) {
+      params.candidates = '1';
+      if (state.mainRoot) params.mainRoot = state.mainRoot;
+    }
+    const promise = get('checkout-picker', params, signal).then(async data => {
+      if (refsOnly && !state?.mainRoot && badge) await badge;
+      if (data.error || data.cwd !== cwd || !(refsOnly ? data.refs : data.branch)) {
+        throw new Error(data.error || 'Unavailable');
+      }
       return data;
     }).finally(() => { if (pending?.promise === promise) pending = null; });
     pending = { here, promise };
@@ -161,11 +171,15 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     if (!view.session || (!apply && (!s?.repo || !s.branch))) return render(null);
     let data;
     try {
-      data = await get('checkout-picker', { picker: 'targets', cwd, summary: '1' }, AbortSignal.timeout(15000));
+      const promise = get('checkout-picker', { picker: 'targets', cwd, summary: '1' }, AbortSignal.timeout(15000));
+      summaryRead = { here, id, promise };
+      data = await promise;
     } catch { return; } // Keep known labels when the live checkout is unavailable.
+    finally { if (summaryRead?.id === id) summaryRead = null; }
     if (id !== seq || here !== placeKey() || data.cwd !== cwd || data.error) return;
     if (apply && !apply(data)) return;
     received(data);
+    showSummary?.();
     return data;
   }
   async function openMenu({ currentTarget: trigger }) {
@@ -174,28 +188,51 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     const here = placeKey(), footer = el('div', 'merge-footer');
     const redraw = picker(trigger, name(), [], { footer, hg: state?.vcs === 'hg' });
     const current = () => here === placeKey() && footer.isConnected && !anchor.hidden;
+    const paint = (loading = false, retry = null) => {
+      if (!current()) return;
+      const s = state;
+      footer.replaceChildren();
+      if (retry) footer.append(retry);
+      else if (loading) {
+        const hint = s.vcs === 'hg' ? tr('Loading branches and bookmarks…', '正在加载其他分支和书签…')
+          : tr('Loading branches…', '正在加载其他分支…');
+        footer.append(el('div', 'sub', hint));
+      }
+      const actions = trigger === anchor && (s.target || s.targetBookmark);
+      const rows = entriesFor(s, here, actions ? footer : null);
+      footer.hidden = !footer.childElementCount;
+      redraw(rows, loading);
+    };
     async function load() {
-      const cached = key === here && state?.cwd ? entriesFor(state, here) : [];
-      footer.replaceChildren(el('div', 'sub', tr('Loading branches…', '正在加载分支…')));
-      redraw(cached, true);
-      let s;
+      const repaint = () => paint(true);
+      showSummary = repaint;
+      repaint();
       try {
-        s = await read();
+        const data = await read();
+        if (!current()) return;
+        if (data.refs) {
+          if (data.mainRoot !== state.mainRoot || data.root !== state.root) throw new Error('Checkout changed');
+          const dest = state.destination;
+          if (dest?.path === state.mainRoot && !data.refs.some(ref => ref.branch === dest.branch &&
+              ref.bookmark === dest.bookmark && ref.node === state.targetId)) {
+            // A public ref moved outside Freehand while the menu was closed.
+            if (!await update(state) || !current() || state.mainRoot !== data.mainRoot) throw new Error('Stale');
+          }
+          state.targets = data.refs.map(({ path, branch, bookmark }) => ({ path, branch, bookmark }));
+        } else if (!anchor.disabled) {
+          ++seq;
+          reconcileMenu(data);
+          received(data);
+        }
+        paint();
       } catch {
         if (!current()) return;
         const retry = button('targets-retry', '', tr('Load failed. Retry', '加载分支失败，点击重试'));
         retry.addEventListener('click', load);
-        footer.replaceChildren(retry);
-        redraw(cached);
-        return;
+        paint(false, retry);
+      } finally {
+        if (showSummary === repaint) showSummary = null;
       }
-      if (!current()) return;
-      ++seq;
-      reconcileMenu(s);
-      received(s);
-      footer.replaceChildren();
-      footer.hidden = trigger !== anchor || !s.target;
-      redraw(entriesFor(s, here, footer.hidden ? null : footer));
     }
     await load();
   }
@@ -233,24 +270,37 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
   }
   function entriesFor(s, here, footer) {
     const act = (action, target, destination) => actionFor(s, here, action, target, destination);
-    const entries = s.targets ? s.targets.map(ref => {
-      const label = el('span', 'hg-target');
+    const live = !!s.cwd && !s.preview;
+    const entries = [];
+    const hg = s.vcs === 'hg';
+    const selected = s.destination || { branch: s.target, bookmark: s.targetBookmark };
+    function add(ref, checked) {
       const name = ref.bookmark || ref.branch;
-      label.append(refLabel(name, !!ref.bookmark));
-      const bound = ref.path !== s.mainRoot;
-      if (bound) label.append(el('span', 'raw', baseName(ref.path)));
-      const selected = ref.path === s.destination?.path && ref.branch === s.target &&
-        ref.bookmark === s.destination.bookmark;
-      return { title: bound ? ref.path : name, match: name, label, selected,
-        run: act('select', ref.branch, ref) };
-    }) : s.branches.map(b => ({
-      title: b, match: b, label: refLabel(b), selected: b === s.target, run: act('select', b),
-    }));
-    entries.unshift({ cls: 'no-mainline', title: none(), match: none(), label: none(),
-      selected: !s.target, run: act('select', '') });
+      const bound = ref.path && ref.path !== s.mainRoot;
+      let label = refLabel(name, !!ref.bookmark);
+      if (hg) {
+        const row = el('span', 'hg-target');
+        row.append(label);
+        if (bound) row.append(el('span', 'raw', baseName(ref.path)));
+        label = row;
+      }
+      entries.push({ title: bound ? ref.path : name, match: name, label, selected: checked,
+        run: checked ? () => {} : act('select', ref.branch, hg ? ref : undefined) });
+    }
+    if (selected.branch || selected.bookmark) add(selected, true);
+    if (live) {
+      entries.push({ cls: 'no-mainline', title: none(), match: none(), label: none(),
+        selected: !s.target, run: act('select', '') });
+      for (const ref of s.targets || []) {
+        if (ref.path !== selected.path || ref.branch !== selected.branch || ref.bookmark !== selected.bookmark) {
+          add(ref, false);
+        }
+      }
+      for (const branch of s.branches || []) if (branch !== s.target) add({ branch }, false);
+    }
     if (!footer) return entries;
     const dest = s.destination;
-    const [current, main] = mergeLabels(s);
+    const [current, main] = live ? mergeLabels(s) : [s.branch, s.targetBookmark || s.target];
     function direction(b, arrow, count) {
       b.replaceChildren(el('span', '', current), ` ${arrow} `, el('span', '', main));
       b.title = b.textContent;
@@ -263,11 +313,11 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     const incoming = button('merge-from-main');
     direction(incoming, '←', s.incoming && s.behind);
     incoming.disabled = !s.incoming;
-    if (!s.incoming) incoming.title += tr(' (already included)', '（当前分支已包含主线）');
+    if (live && !s.incoming) incoming.title += tr(' (already included)', '（当前分支已包含主线）');
     incoming.addEventListener('click', act('merge-from-main', s.target, s.destination));
     const action = button('merge-now');
     direction(action, '→', !s.merged && s.ahead);
-    action.disabled = s.merged;
+    action.disabled = s.merged !== false;
     action.addEventListener('click', act('merge', s.target, s.destination));
     if (dest && dest.path !== s.mainRoot) footer.append(el('div', 'sub raw', dest.path));
     if (s.merged && s.ahead > 0) footer.append(el('div', 'sub', tr(
@@ -276,7 +326,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     if (!action.disabled || !incoming.disabled) footer.append(el('div', 'sub',
       tr('On failure, ask AI in this chat to take over.', '合并失败时，自动交给本对话的 AI 处理。')));
     const same = s.branch === s.target && (!dest || (dest.path === s.root && s.bookmark === dest.bookmark));
-    footer.append(aiMergeOption(tr, s.aiMerge, same, async enabled => {
+    footer.append(aiMergeOption(tr, s.aiMerge, !live || same, async enabled => {
       if (here !== placeKey() || anchor.disabled) throw new Error(tr('Reopen the menu.', '请重新打开菜单。'));
       anchor.disabled = panelButton.disabled = quick.disabled = true;
       try {
@@ -285,7 +335,9 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         if (here !== placeKey()) return;
         pending = null;
         ++seq;
-        received({ ...s, aiMerge: enabled });
+        received({ ...state, aiMerge: enabled });
+        const option = footer.querySelector('.ai-merge-option input');
+        if (option) option.checked = enabled;
       } finally {
         anchor.disabled = false;
         quick.disabled = !quick.onclick;

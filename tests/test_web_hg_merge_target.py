@@ -30,7 +30,7 @@ def test_hg_mainline_labels_before_live_summary(client, repo, task, chrome_page,
     page.call('Page.addScriptToEvaluateOnNewDocument', {'source': """
       const raw = window.fetch;
       window.fetch = async (url, ...args) => {
-        if (String(url).includes('picker=targets')) await new Promise(resolve => window.resumeHg = resolve);
+        if (String(url).includes('summary=1')) await new Promise(resolve => window.resumeHg = resolve);
         return raw(url, ...args);
       };
     """})
@@ -43,12 +43,31 @@ def test_hg_mainline_labels_before_live_summary(client, repo, task, chrome_page,
     assert not page.eval("document.querySelector('.quick-merge [data-included], .mainline-gap, .merge-actions')")
     if not explicit:
         review_screenshots(page, 'hg-mainline-preview')
+        click(page, '.merge-target')
+        assert page.eval("document.querySelector('.targets-menu .ref-bookmark').textContent") == 'stable'
+        assert page.eval("document.querySelectorAll('.merge-actions button:disabled').length") == 2
+        assert page.eval("document.querySelector('.ai-merge-option input').disabled")
     page.eval('resumeHg()')
     page.wait_for("document.querySelector('.quick-merge:enabled .mainline-gap')?.textContent === '1'", 35)
     expected = 'stable' if explicit else 'new-main'
     assert page.eval("document.querySelector('.merge-target .ref-bookmark').textContent") == expected
     if not explicit:
+        page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .merge-from-main:enabled')", 35)
+        assert page.eval("document.querySelector('.targets-menu .branch-list button:first-child').title") == expected
         review_screenshots(page, 'hg-mainline-refreshed')
+    assert not sent and not page.exceptions
+
+
+def test_open_refreshes_moved_main_bookmark(client, repo, task, chrome_page):
+    c, sent = task
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged] .ref-bookmark')", 35)
+    targets.edit(repo, 'advance stable outside Freehand')
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .merge-from-main:enabled')", 35)
+    assert page.eval("document.querySelector('.merge-from-main').dataset.count") == '1'
+    assert page.eval("document.querySelector('.mainline-gap').textContent") == '1'
     assert not sent and not page.exceptions
 
 
@@ -66,10 +85,28 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     page.wait_for("document.querySelector('.tree-row.current .mergePending')?.title === '待合入主线'", 35)
     assert page.eval("document.querySelector('.tree-row.current .mergePending .mainline-icon').isEqualNode("
                      "document.querySelector('.quick-merge .mainline-icon'))")
+    page.eval("""(() => {
+      const raw = window.fetch;
+      window.fetch = async (url, ...args) => {
+        if (String(url).includes('candidates=1')) await new Promise(resolve => window.resumeChoices = resolve);
+        return raw(url, ...args);
+      };
+      window.restoreFetch = () => { window.fetch = raw; resumeChoices(); };
+    })()""")
     click(page, '.merge-target')
-    page.wait_for("!!document.querySelector('.targets-menu .merge-now:enabled')", 35)
+    page.wait_for('!!window.resumeChoices')
+    assert page.eval("!!document.querySelector('.targets-menu[aria-busy=true] .merge-now:enabled')")
+    assert page.eval("document.querySelector('.targets-menu .branch-list button:first-child').title") == 'stable'
+    assert page.eval("document.querySelector('.ai-merge-option input:enabled').checked") is False
+    assert page.eval("document.querySelector('.merge-now').dataset.count") == '1'
+    review_screenshots(page, 'hg-mainline-first')
+    page.call('Input.insertText', {'text': 'release'})
+    page.eval('restoreFetch()')
+    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] button[title=release]')", 35)
+    assert page.eval("document.activeElement.value === 'release'")
+    page.eval("document.activeElement.value = ''; document.activeElement.dispatchEvent(new Event('input'))")
     assert page.eval("[...document.querySelectorAll('.hg-target')].map(b => b.textContent)") == [
-        'default', 'release', 'stable']
+        'stable', 'default', 'release']
     assert page.eval("document.querySelectorAll('.targets-menu .branch-list button > .i').length") == 1
     assert page.eval("document.querySelector('.targets-menu input').placeholder") == '搜索分支或书签'
     assert page.eval("document.querySelectorAll('.merge-footer input[type=checkbox]').length") == 1
