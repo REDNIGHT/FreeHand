@@ -74,7 +74,7 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
       const l=r('.draft-trees'), c=r('#composer'), t=r('.draft-targets');
       return c.width === 1080 && l.x === c.x && l.right === c.right &&
         t.y >= l.bottom && t.width === c.width &&
-        r('.draft-summary').bottom < innerHeight;
+        r('.draft-summary').bottom <= l.top && t.bottom < innerHeight;
     })()''')
     page.eval("freehandLanguage('zh')")
     page.wait_for("document.querySelector('.draft-targets')?.textContent.includes('主线')")
@@ -88,7 +88,8 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
           return panel.scrollWidth <= panel.clientWidth && path.scrollWidth > path.clientWidth &&
             style.direction === 'rtl' && style.textOverflow === 'ellipsis' &&
             Math.abs(r('.draft-path bdi').right - r('.draft-path').right) < 1 &&
-            r('#input').top > 0 && r('.draft-summary').bottom <= innerHeight;
+            r('.draft-summary').bottom <= r('.draft-trees').top &&
+            r('#input').top > 0 && r('.draft-targets').bottom <= innerHeight;
         })()''')
         if width == 390:
             review_screenshots(page, 'checkout-narrow')

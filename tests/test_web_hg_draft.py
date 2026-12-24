@@ -113,7 +113,8 @@ def test_share_bookmark_layout(client, repo, chrome_page, model):
         assert page.eval('''(() => {
           const panel = $('checkout-draft'), r = sel => document.querySelector(sel).getBoundingClientRect();
           return panel.scrollWidth <= panel.clientWidth && r('.draft-trees').width === panel.clientWidth &&
-            r('#input').top > 0 && r('.draft-summary').bottom <= innerHeight;
+            r('.draft-summary').bottom <= r('.draft-trees').top &&
+            r('#input').top > 0 && r('.draft-targets').bottom <= innerHeight;
         })()''')
     page.set_viewport(1480, 900)
     c = send(page, client)

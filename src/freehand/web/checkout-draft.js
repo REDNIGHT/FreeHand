@@ -341,7 +341,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     }
     p.hint = fields(p);
     p.bottom = el('div', 'draft-targets');
-    panel.replaceChildren(p.trees.box, p.bottom, p.hint);
+    panel.replaceChildren(p.hint, p.trees.box, p.bottom);
     panel.hidden = false;
     draw(p);
   }
