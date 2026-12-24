@@ -70,6 +70,10 @@ def test_board_and_details(board, chrome_page):
     review_screenshots(page, 'waterfall-details')
     click(page, '.wf-toggle')
     assert page.eval(heights) == [44] * 4
+    assert page.eval("""[...document.querySelectorAll('.wf-cell')].every(cell => {
+        const line = getComputedStyle(cell, '::before');
+        return line.display !== 'none' && line.width === '1px' && parseFloat(line.height) === cell.clientHeight;
+    })""")
     assert page.eval("document.querySelectorAll('.wf-tray button').length") == 3
     assert page.eval("""[...document.querySelectorAll('.wf-tray button')].every(b => {
         const dot = b.querySelector('span');
