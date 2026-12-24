@@ -701,6 +701,7 @@ def test_even_tree_projects_get_a_lighter_band_without_touching_list_view(tmp_pa
 
 
 def test_empty_node_create_rename_fold_and_delete_keeps_conversation(tmp_path, page):
+    page.set_viewport(1440, 820)
     project = tmp_path / 'FreeHand'
     project.mkdir()
     child = saved(project, '需求分析', 1)
@@ -752,6 +753,7 @@ def test_empty_node_create_rename_fold_and_delete_keeps_conversation(tmp_path, p
 def test_empty_node_adds_nested_nodes_and_child_draft_in_project(tmp_path, page):
     from test_gitflow import repo
 
+    page.set_viewport(1440, 820)
     project = tmp_path / 'FreeHand'
     project.mkdir()
     repo(project)
@@ -770,6 +772,7 @@ def test_empty_node_adds_nested_nodes_and_child_draft_in_project(tmp_path, page)
         page.wait_for(f"document.querySelector('{nested}')?.checkVisibility()")
         parent = page.eval(f"document.querySelector('{nested}').dataset.sid")
         ui.click(page, root + ' .tree-fold')
+        page.wait_for(f"document.querySelector('{root} .tree-new-empty')?.checkVisibility()")
         ui.click(page, root + ' .tree-new-empty')
         page.wait_for(f"document.querySelectorAll('{nested}').length === 2")
         assert not session.all_sessions()
@@ -779,6 +782,7 @@ def test_empty_node_adds_nested_nodes_and_child_draft_in_project(tmp_path, page)
         page.call('Page.reload')
         page.wait_for("typeof view !== 'undefined' && input.value === 'child draft'")
         assert page.eval('view.newParent') == parent
+        page.wait_for("!!document.querySelector('.draft-trees button.draft-option')")
         ui.click(page, '#send')
         page.wait_for("view.session && !view.busy && document.body.textContent.includes('child saved')")
         page.wait_for(f"document.querySelector('{nested} + .tree-children > .tree-row.current')?.checkVisibility()")

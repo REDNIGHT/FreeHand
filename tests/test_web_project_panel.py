@@ -1,5 +1,5 @@
 """The tree's project selection never borrows a conversation for a project action."""
-from browser_ui import click, refresh_worktrees, review_screenshots
+from browser_ui import click, key, refresh_worktrees, review_screenshots
 from freehand import server, session
 from freehand.vcs import hg
 from test_conversation_tree import saved
@@ -78,6 +78,43 @@ def test_select_project_and_return_to_conversation(client, chrome_page):
     click(page, '.panel-toggle')
     page.wait_for("!!document.querySelector('[data-panel=bot]')")
     assert not page.exceptions
+
+
+def test_select_empty_nodes_without_project_or_conversation_tabs(client, chrome_page):
+    page = chrome_page
+    sid = saved(client.hub.cwd, '需求分析', 1).name
+    start(page, client, sid)
+    page.eval("setInput('unfinished'); keepDraft()")
+    select(page)
+    for count in (1, 2):
+        click(page, '.tree-add-empty')
+        page.wait_for(f"document.querySelectorAll('.tree-empty').length === {count}")
+    first, second = page.eval("[...document.querySelectorAll('.tree-empty')].map(n => n.dataset.sid)")
+    click(page, f'.tree-empty[data-sid="{first}"] .name')
+    page.wait_for("view.drawer === 'emptyNode'")
+    assert page.eval("!view.session && !$('log').children.length && !$('dock').checkVisibility()")
+    assert page.eval("!$('drawer').hidden && !$('drawer-body').childNodes.length && !$('drawer-title').textContent")
+    assert page.eval("!document.querySelector('.drawer-tabs button, #drawer-tools button')")
+    assert page.eval("document.querySelector('.tree-empty.current').dataset.sid") == first
+    review_screenshots(page, 'empty-node')
+    click(page, '#drawer-close')
+    click(page, '#log')
+    page.wait_for("view.drawer === 'emptyNode'")
+    click(page, '#drawer-close')
+    click(page, '.tree-empty.current')
+    page.wait_for("view.drawer === 'emptyNode'")
+    page.eval(f"document.querySelector('.tree-empty[data-sid={second}]').focus()")
+    key(page, 'Enter')
+    page.eval('loadOverview()')
+    assert page.eval("[...document.querySelectorAll('.tree-row.current')].map(n => n.dataset.sid)") == [second]
+    click(page, head + ' .name')
+    page.wait_for("!!document.querySelector('.project-info') && !document.querySelector('.tree-empty.current')")
+    click(page, '.tree-empty')
+    click(page, f'.tree-row[data-sid="{sid}"]')
+    page.wait_for("!!view.session && !view.projectView && input.value === 'unfinished' && $('dock').checkVisibility()")
+    click(page, '.panel-toggle')
+    page.wait_for("!!document.querySelector('[data-panel=bot]')")
+    assert len(session.all_sessions()) == 1 and not page.exceptions
 
 
 def test_blank_project_and_new_draft(client, chrome_page):

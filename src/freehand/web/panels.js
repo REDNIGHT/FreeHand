@@ -44,6 +44,7 @@
     const panelOpen = !$("drawer").hidden;
     panelToggle.disabled = false;
     panelToggle.title = `${panelOpen ? tr("Hide the side panel", "隐藏侧边面板")
+      : view.projectView?.nodeId ? tr("Show the side panel", "显示侧边面板")
       : view.projectView ? tr("Show project settings", "显示项目设置")
       : tr("Show the side panel: changes, files, Git, preview", "显示侧边面板：改动、文件、Git、预览")} (${MOD}${ALT}B)`;
     panelToggle.setAttribute("aria-label", panelToggle.title);

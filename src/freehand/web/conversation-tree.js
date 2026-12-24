@@ -189,7 +189,10 @@ function initConversationTree() {
         id = result.created_id;
         folded.delete(fields.parent || projectKey(project));
       }
-      if (action === "delete") folded.delete(id);
+      if (action === "delete") {
+        folded.delete(id);
+        if (view.projectView?.nodeId === id) clearSession();
+      }
       save();
     } finally { await loadOverview(); }
     if (view.tree) nodes.get(id)?.row.focus();
@@ -213,7 +216,10 @@ function initConversationTree() {
     const more = button("more", "Node menu", "x", () => popMenu(more, [["Rename", rename], ["Delete", remove]]));
     more.dataset.menu = `node:${id}`;
     row.append(name, el("span", "meta", meta), more);
-    row.onclick = () => row.focus();
+    row.onclick = () => {
+      row.focus({preventScroll: true});
+      return freehandProject.select(project, id);
+    };
     bindRowKeys(row, row.onclick);
     name.ondblclick = rename;
     row.oncontextmenu = e => { e.preventDefault(); closeMenus(); more.click(); };
@@ -266,6 +272,12 @@ function initConversationTree() {
   addEventListener("pointercancel", release, true);
   addEventListener("blur", release);
   groups.addEventListener("dragstart", release);
+  function markEmptySelection() {
+    const row = nodes.get(view.projectView?.nodeId)?.row;
+    if (!row) return;
+    row.classList.add("current");
+    row.setAttribute("aria-current", "page");
+  }
   function showDraft() {
     // The pending overview will render fresh rows. Don't rebuild the old tree just to clear one highlight.
     const node = nodes.get(lastOpened);
@@ -275,6 +287,10 @@ function initConversationTree() {
       node.row.removeAttribute("aria-current");
       update(node, states(node.s));
     }
+    const previous = groups.querySelector(".tree-empty.current");
+    previous?.classList.remove("current");
+    previous?.removeAttribute("aria-current");
+    markEmptySelection();
     for (const box of groups.children) box.classList.toggle("here", box.projectPath === view.cwd);
   }
   function render() {
@@ -346,6 +362,7 @@ function initConversationTree() {
     }
     if (!projects.length) content.append(el("div", "none", "No projects yet"));
     underlines();
+    markEmptySelection();
     groups.replaceChildren(content);
     if (reveal) reveal.row.scrollIntoView({block: "nearest"});
   }
