@@ -114,7 +114,7 @@ def test_project_drag_persists_through_activity_without_changing_list_order(tmp_
         assert not page.eval('view.files.length')
         assert not drag(page, last, '.tree-row')
         assert not drag(page, first, first)
-        page.eval(f"document.querySelector('{last}').click()")
+        ui.click(page, last + ' .fold-mark')
         assert drag(page, last, first, .2)
         page.wait_for(f"document.querySelector('{first}').getAttribute('aria-expanded') === 'false'")
         assert page.eval(order) == regular[::-1]

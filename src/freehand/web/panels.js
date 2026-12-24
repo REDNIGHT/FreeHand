@@ -11,7 +11,7 @@
   const place = () => (view.session ? { session: view.session }
     : view.cwd ? { folder: view.cwd } : null);
   const placeKey = () => view.session ? `s:${view.session}:${view.state?.cwd || ""}`
-    : view.cwd ? `f:${view.cwd}` : "";
+    : view.projectView ? `p:${view.cwd}` : view.cwd ? `f:${view.cwd}` : "";
   const get = (name, data = {}, signal) => {
     const where = place();
     if (!where) return Promise.reject(new Error(tr("Choose a project first.", "请先选择项目。")));
@@ -44,6 +44,7 @@
     const panelOpen = !$("drawer").hidden;
     panelToggle.disabled = false;
     panelToggle.title = `${panelOpen ? tr("Hide the side panel", "隐藏侧边面板")
+      : view.projectView ? tr("Show project settings", "显示项目设置")
       : tr("Show the side panel: changes, files, Git, preview", "显示侧边面板：改动、文件、Git、预览")} (${MOD}${ALT}B)`;
     panelToggle.setAttribute("aria-label", panelToggle.title);
     panelToggle.setAttribute("aria-pressed", String(panelOpen));
@@ -148,6 +149,7 @@
   let refreshTimer;
   async function refresh({ pr = true, overview, initial = false } = {}) {
     if (!overview) clearTimeout(refreshTimer);
+    if (view.projectView) return;
     const key = placeKey(), id = overview ? summaryReq : ++summaryReq, revision = scriptsRevision;
     if (!key) { summary = null; scripts = []; drawAll(); return; }
     const panel = !overview && checkout(), tab = panel?.tab, cwd = view.state?.cwd;
@@ -333,8 +335,9 @@
   }
 
   // ---- project scripts ----------------------------------------------------------------------------------------------
-  async function editScripts() {
-    let items = scripts.map((s) => ({ ...s }));
+  async function editScripts(source = scripts) {
+    const key = placeKey();
+    let items = source.map((s) => ({ ...s }));
     const saved = await openDialog((box, done) => {
       const list = el("div", "script-list");
       const draw = () => {
@@ -368,12 +371,15 @@
       if (!items.length) items.push({ name: "", command: "" });
       draw();
     }, "wide scripts");
-    if (!saved) return;
-    scripts = (await post("scripts", { items: saved })).items;
+    if (!saved || key !== placeKey()) return;
+    const result = await post("scripts", { items: saved });
+    if (key !== placeKey()) return;
+    scripts = result.items;
     scriptsRevision++;
     scriptsFor = placeKey();
     drawHeader();
     toast(tr("Scripts saved", "脚本已保存"));
+    return scripts;
   }
   async function runScript(item) {
     if (!view.session && !(await ensureSession())) return;
@@ -458,6 +464,7 @@
   back.addEventListener("click", () => openPanel("files"));
   tabs.before(back);
   function openPanel(key, options) {
+    if (view.projectView) return window.freehandProject.open(key);
     if (!TABS.some(([tab]) => tab === key) || (key === "changes" && !view.session)) key = "files";
     return window.freehandTaskPanel.leave(() => {
       keep("freehand.panelTab", key);
@@ -469,12 +476,13 @@
     const focused = tabs.contains(document.activeElement) ? document.activeElement.dataset.panel : null;
     // a document open from the list is not the list: the panel goes back to it instead
     const active = kind === "workbench" ? window.freehandWorkbench?.selected() : kind === "files" ? null : kind;
-    tabs.hidden = !TABS.some(([key]) => key === active);
+    const available = view.projectView ? window.freehandProject.tabs() : TABS;
+    tabs.hidden = !available.some(([key]) => key === active);
     back.hidden = kind !== "files";
     $("drawer").classList.toggle("tabbed", !tabs.hidden);
     if (active === "tasks") $("inbox").setAttribute("aria-current", "page");
     else $("inbox").removeAttribute("aria-current");
-    tabs.replaceChildren(...TABS.map(([key, en, cn]) => {
+    tabs.replaceChildren(...available.map(([key, en, cn]) => {
       const title = key === "git" && summary?.vcs === "hg" ? "Hg" : tr(en, cn);
       const b = button(key === active ? "on" : "", "", title);
       b.dataset.panel = key;
@@ -487,6 +495,7 @@
   }
   function togglePanel() {
     if (!$("drawer").hidden) { window.freehandTaskPanel.leave(closeDrawer); return; }
+    if (view.projectView) return window.freehandProject.open();
     // what was looked at last, while it still has something to show: a preview only where a site was opened, and
     // changes only in a conversation; else what this conversation changed, if anything, or its files
     const sid = view.session, saved = recall("freehand.panelTab", null);
@@ -645,6 +654,7 @@
       if (!list.length) hideDock();
     }
     function show() {
+      if (view.projectView) return;
       dock.hidden = false;
       layout();
       if (loading?.version === revision) return loading.promise;
@@ -742,7 +752,7 @@
   });
   addEventListener("freehand-checkout-invalidated", () => soon());
   window.freehandPanels = { switchWorktree, shareOptions, gitOptions, drawTabs, openPanel, togglePanel,
-    terminal, refresh,
+    terminal, refresh, editScripts, get, button,
     checkBranch, gitTab: () => checkout()?.tab, scheduleRefresh: soon, summary: () => summary };
   drawAll();
 })();

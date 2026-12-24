@@ -50,15 +50,17 @@ window.freehandCheckoutActivity = (() => {
       const stamp = tree.committed;
       const date = valid(stamp) ? time(stamp,
         `${tr("Checked-out commit", "当前版本提交")}: ${formatters().full.format(stamp * 1000)}`) : null;
-      return { tree, date, stamp: date ? stamp : -Infinity, current: path === data.root };
+      const current = path === (data.projectView ? data.main : data.root);
+      return { tree, date, stamp: date ? stamp : -Infinity, current };
     });
     return items.sort((a, b) => b.current - a.current || (a.stamp === b.stamp ? 0 : b.stamp - a.stamp));
   }
-  function conversations(row, path, occupancy) {
+  function conversations(row, path, occupancy, count = false) {
     const users = occupancy?.[path]?.users;
     if (!users?.length) return;
     const info = el("div", "checkout-users"), tags = el("div", "checkout-tags");
-    info.append(el("div", "checkout-label", tr("In use:", "占用：")), tags);
+    const label = count ? tr(`In use (${users.length}):`, `占用（${users.length}）：`) : tr("In use:", "占用：");
+    info.append(el("div", "checkout-label", label), tags);
     for (const user of users) {
       const jump = el("a", "", user.title);
       jump.href = `#${encodeURIComponent(user.id)}`;

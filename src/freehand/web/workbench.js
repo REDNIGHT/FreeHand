@@ -245,6 +245,9 @@
     }
   }
   async function open(key = selected, options = {}) {
+    if (view.projectView && ["files", "git", "preview", "taskPanel", "scheduler", "bot"].includes(key)) {
+      return window.freehandProject.open(key);
+    }
     if (key === "terminal") { window.freehandPanels?.terminal.show(); return; }
     if (settingsTab[key]) {
       if (settingsHost?.isConnected && settingsHost.closest("dialog")?.open && settingsKey === key) {
@@ -553,7 +556,9 @@
   }
 
   // The drawer owns the selected tab. A read updates this instance, never opens another drawer.
-  function checkoutPanel(body, sid, tab) {
+  function checkoutPanel(body, sid, tab, snapshot) {
+    const current = data => active(body) && view.session === sid
+      && (sid ? view.state?.cwd : view.projectView?.path) === data.cwd;
     let draw, previous, signature, root, pressed, deferred, tools;
     const removed = [];
     const refresh = $("drawer-tools").querySelector(".refresh");
@@ -600,18 +605,19 @@
         }
       },
       snapshot(data) {
-        if (!active(body) || view.session !== sid || view.state?.cwd !== data.cwd || panel.tab !== "Worktrees") return;
+        if (!current(data) || panel.tab !== "Worktrees") return;
         const snapshots = window.freehandWorktrees;
         body.dataset.snapshotStage = data.stage || "saved";
         snapshots.watch(body, data, next => panel.snapshot(next));
         const here = data.worktrees.find(w => w.path === data.root);
         const page = { ...data, branch: here?.branch, bookmark: here?.bookmark, node: here?.node,
           rev: here?.rev, merging: here?.merging, new_branch: here?.new_branch };
+        if (!sid) page.projectView = true;
         if (data.vcs === "git") page.trees = data.worktrees;
         panel.update(page);
       },
       update(data) {
-        if (!active(body) || view.session !== sid || view.state?.cwd !== data.cwd) return;
+        if (!current(data)) return;
         if (pressed && panel.tab === "Worktrees") { deferred = data; return; }
         deferred = null;
         const tab = panel.tab, same = previous === tab && root === data.root;
@@ -652,14 +658,20 @@
         previous = tab; signature = next;
       },
     };
+    if (snapshot) return panel.snapshot(snapshot);
     return freehandPanels.refresh();
+  }
+
+  function worktreeAction(sid, data, action, extra) {
+    const folder = sid ? {} : { folder: data.cwd };
+    return post("git", { action, expected_cwd: data.cwd, ...folder, ...extra }, sid);
   }
 
   function hgPanel(body, sid, data, panel) {
     const tabs = el("div", "wb-tabs hg-tabs"), content = el("div", "git-content");
     const revision = (w) => w.node ? `${w.rev}:${w.node.slice(0, 12)}` : "";
     const op = async (action, extra = {}) => {
-      const result = await post("git", { action, expected_cwd: data.cwd, ...extra }, sid);
+      const result = await worktreeAction(sid, data, action, extra);
       if (sid !== view.session) return;
       if (action === "branch-create" || action === "bookmark-create") toast(tr("Switched to ", "已切换到 ") + extra.name);
       else if (result.output) toast(result.output.slice(-300));
@@ -684,7 +696,7 @@
     ref.title = ref.textContent;
     info.append(icon("gitbranch"), ref, el("span", "git-sync", revision(data)));
     info.title = data.root;
-    body.replaceChildren(info, tabs, content);
+    if (sid) body.replaceChildren(info, tabs, content); else body.replaceChildren(content);
     const patch = el("div", "git-patch diff");
     let selected, version = 0;
     const show = async (params) => {
@@ -913,7 +925,7 @@
         const state = w.error || refs.join(" · ");
         const controls = [], shortcuts = [];
         if (!w.error) {
-          if (!w.unregistered || w.selectable || w.needsTrust) {
+          if (sid && (!w.unregistered || w.selectable || w.needsTrust)) {
             const move = button(current ? tr("Current", "当前") : tr("Switch", "切换"),
               () => window.freehandPanels.switchWorktree(w, data.cwd));
             move.disabled = current;
@@ -964,11 +976,11 @@
         item.classList.add("hg-worktree");
         item.tree = w;
         activity.treeTime(item, date);
-        activity.conversations(item, path, data.occupancy);
+        activity.conversations(item, path, data.occupancy, !sid);
         item.querySelector(".what").title = `${kind} · ${title}\n${path}`;
         content.append(item);
       }
-      if (data.worktrees.some((w) => w.needsTrust)) {
+      if (sid && data.worktrees.some((w) => w.needsTrust)) {
         content.append(text(tr("Switch directly without registering. Confirm trust on first use.",
           "无需登记，直接切换即可。首次使用时需确认信任。")));
       }
@@ -1129,7 +1141,7 @@
     gitPanel(body, sid, data, panel) {
       const content = el("div", "git-content"), tabs = el("div", "wb-tabs");
       const op = async (action, extra = {}) => {
-        const result = await post("git", { action, expected_cwd: data.cwd, ...extra }, sid);
+        const result = await worktreeAction(sid, data, action, extra);
         if (sid !== view.session) return;
         if (result.output) toast(result.output.slice(-300));
         if (result.path) toast(tr("Worktree created: ", "工作树已创建：") + result.path);
@@ -1169,7 +1181,7 @@
       more.setAttribute("aria-haspopup", "menu");
       const heading = row(summary, more);
       heading.classList.add("git-heading");
-      body.replaceChildren(heading, tabs, content);
+      if (sid) body.replaceChildren(heading, tabs, content); else body.replaceChildren(content);
       panel.createWorktree = () => window.freehandPanels.gitOptions(data, options => op("worktree-add", options));
       let updateFiles;
       const views = {
@@ -1348,12 +1360,12 @@
               panel.removeRow(w);
             }, "danger");
             remove.disabled = current;
-            const entry = card(branch || tr("Detached HEAD", "游离 HEAD"), path, change,
+            const entry = card(branch || tr("Detached HEAD", "游离 HEAD"), path, ...(sid ? [change] : []),
               button("Open project", () => addProject(path)), remove);
             entry.classList.add("git-worktree");
             entry.tree = w;
             activity.treeTime(entry, date);
-            activity.conversations(entry, path, data.occupancy);
+            activity.conversations(entry, path, data.occupancy, !sid);
             entry.querySelector(".what").title = [branch, w.node, path].filter(Boolean).join("\n");
             content.append(entry);
           }
@@ -3376,6 +3388,7 @@
     else if (adding) modelsView.adding = adding;
   };
   window.freehandWorkbench = { open, render, feedback, editor, resetModels, selected: () => selected,
+    projectTrees: (body, snapshot) => checkoutPanel(body, null, "Worktrees", snapshot),
     actions: () => sections.map((s) => ({
       label: label(s[0]), detail: settingsTab[s[0]] ? tr("Settings", "设置") : tr("Side panel", "侧边面板"),
       run: () => open(s[0]),

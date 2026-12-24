@@ -560,6 +560,20 @@ class Workbench:
                     continue
                 rows.append({"name": path.parent.name, "text": path.read_text(encoding="utf-8"), "path": str(path)})
             return {"items": rows}
+        if action in ("project-info", "project-branches"):
+            from freehand import gitflow, hgflow, task_panel, worktree_snapshot
+            controller, cwd, project = self.place(data)
+            require(not controller and project and cwd.is_dir(), "Choose a project folder.")
+            if action == "project-branches":
+                if root := vcs.hg_root(cwd):
+                    return {"root": str(root), **hgflow.branch_view(root)}
+                return gitflow.branch_view(git_root(cwd))
+            info = worktree_snapshot.project_info(cwd)
+            try:
+                info.update(task_panel.location(cwd, task_panel.project_settings(project)))
+            except (ValueError, OSError) as exc:
+                info["directory_error"] = str(exc)
+            return {**info, "scripts": scripts(project)}
         if action == "worktree-snapshot":
             from freehand import worktree_snapshot
             controller, cwd, _ = self.place(data)
@@ -867,7 +881,22 @@ class Workbench:
             _, _, project = self.place(data)
             require(project, "Project scripts belong to a project; this conversation has none.", 409)
             return {"items": save_scripts(project, data.get("items"))}
-        c, cwd = self.context(data)
+        if action == "project-sources":
+            from freehand import task_panel
+            controller, cwd, project = self.place(data)
+            require(not controller and project and cwd.is_dir(), "Choose a project folder.")
+            with task_panel.locked():
+                return task_panel.location(cwd, task_panel.project_settings(project), data)
+        if action == "git" and not data.get("session"):
+            _, cwd, _ = self.place(data)
+            require(data.get("expected_cwd") == str(cwd) and session.trust(cwd) is True,
+                    "Select a trusted project first. 请先选择受信任的项目。", 403)
+            allowed = {"worktree-add", "worktree-remove"}
+            if vcs.hg_root(cwd):
+                allowed.update({"worktree-register", "worktree-forget", "worktree-hide", "worktree-dismiss"})
+            require(data.get("action") in allowed, "Select a conversation first.", 409)
+        else:
+            c, cwd = self.context(data)
         if action == 'merge-target':
             from freehand import merge_target
             return merge_target.operate(self, c, cwd, data)
