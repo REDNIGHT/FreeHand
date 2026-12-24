@@ -214,12 +214,12 @@
         nodes.push(el("p", "bot-entry", tr(
           "Bot mode is off for this conversation. Turn it on to keep duties, memories, skills and a "
           + "routine task shortcut here.",
-          "当前对话未开启 Bot 模式。开启后在这里管理本条对话的工作职责、记忆、技能和例行任务入口。")));
+          "当前对话未开启 Bot 模式。开启后在这里管理本条对话的职责、记忆、技能和例行任务入口。")));
         body.replaceChildren(...nodes);
         return;
       }
       nodes.push(
-        editor("duty", tr("Duties", "工作职责"), tr("Responsibilities", "这条对话负责什么？"), 4),
+        editor("duty", tr("Duties", "职责"), tr("Responsibilities", "这条对话负责什么？"), 4),
         editor("memory", tr("Memory", "记忆"), tr("Notes and preferences", "记录偏好和注意事项"), 6),
         editor("skills", tr("Skills", "技能"), tr("Type / to select a skill, one per line", "输入 / 选择技能，每行一个"), 4),
         scheduleModule());

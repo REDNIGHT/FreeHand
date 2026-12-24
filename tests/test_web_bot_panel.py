@@ -50,12 +50,13 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     assert p.eval(f"{PANEL}.querySelector('.bot-name').textContent") == "代码审查"
     # opening the tab does not turn Bot on: only the short entry is shown
     assert p.eval(f"{PANEL}.querySelectorAll('.bot-module').length") == 0
-    assert "未开启 Bot 模式" in p.eval(f"{PANEL}.querySelector('.bot-entry').textContent")
+    hint = p.eval(f"{PANEL}.querySelector('.bot-entry').textContent")
+    assert "未开启 Bot 模式" in hint and "对话的职责、记忆、技能和例行任务" in hint
     assert client.request(f"/api/sessions/{one}/bot", {"action": "get"})[1]["enabled"] is False
     # Switching on shows the four modules in order and sends nothing.
     p.eval(f"{SWITCH}.click()")
     p.wait_for(f"{SWITCH}.getAttribute('aria-checked') === 'true'")
-    assert module_names(p) == ["工作职责", "记忆", "技能", "例行任务"]
+    assert module_names(p) == ["职责", "记忆", "技能", "例行任务"]
     assert p.eval("input.value") == "已经写好的草稿"
     assert c1.agent.meta["model_calls"] == 0 and not c1.busy
     assert p.eval(f"{PANEL}.querySelectorAll('textarea').length") == 3
