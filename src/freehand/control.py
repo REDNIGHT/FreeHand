@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from freehand import attachments, conversation_branch, conversation_tree, export, hooks, inputs, session, ui
-from freehand.commands import trim
+from freehand.commands import trim, wait
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
 from freehand.extensions import auto_merge, reopen_checkout, rewind
@@ -181,6 +181,7 @@ class Controller:
         self.worker: threading.Thread | None = None
         self.queued: list[str] = []
         self.waiting: list[dict[str, Any]] = []
+        self.wait_message: wait.Message | None = None
         self.deferred: list[tuple[str, list[tuple[str, bytes]]]] = []
         self.shell_proc: list[Any] | None = None       # the `!command` running, for Esc to stop
         self.shell_cancel: threading.Event | None = None
@@ -311,6 +312,8 @@ class Controller:
         info = session.info(self.dir)
         with self.lock:
             waiting = [{**e, **_shown(e["text"])} for e in self.waiting]
+            if self.wait_message:
+                waiting.append(self.wait_message.entry)
             queued = [e["text"] for e in waiting]
         return {"id": self.dir.name, "title": info.get("title") or "", "cwd": str(self.cwd), "busy": self.busy,
                 "project": session.project_path(info), "stopping": self.stopping,
@@ -547,8 +550,12 @@ class Controller:
         threading.Thread(target=read, name="freehand-tail", daemon=True).start()
 
     # ---- turns ---------------------------------------------------------------------------------------------------- #
+    def queue_images(self, images):
+        return [{"name": name, "picture": export.store_image(self.dir / ".state" / "queue", data).name}
+                for name, data in images or []]
+
     def send(self, text: str, images: list[tuple[str, bytes]] | None = None, mode: str = "steer",
-             *, display: dict[str, Any] | None = None) -> str:
+             *, display: dict[str, Any] | None = None, queue_id: str = "") -> str:
         """Start a turn, steer the running one, or defer a separate turn until it finishes.
         Returns "started" or "queued". Raises ControlError when there is nothing to sign a request with."""
         if mode not in ("steer", "queue"):
@@ -564,8 +571,7 @@ class Controller:
             conversation_branch.check_send(self)
             if self.busy:
                 parts = [image_part(data) for _, data in images or []]
-                attachments = [{"name": name, "picture": export.store_image(self.dir / ".state" / "queue", data).name}
-                               for name, data in images or []]
+                attachments = self.queue_images(images)
                 self.queued.append(text)
                 self.waiting.append({"id": uuid.uuid4().hex, "text": text, "mode": mode, "images": attachments})
                 if mode == "queue":
@@ -586,8 +592,11 @@ class Controller:
             self.stopping = False
             self.busy = True
             self.asked_at = time.time()
-        self.emit({"type": "user", **_shown(text), "images": len(images or []),
-                   "n": self.asked_count()})
+        event = {"type": "user", **_shown(text), "images": len(images or []), "n": self.asked_count()}
+        if queue_id:
+            event["queue_id"] = queue_id
+            event["pics"] = [p["image_url"] for _, data in images or [] if (p := image_part(data))]
+        self.emit(event)
         self.worker = threading.Thread(target=self.work, args=(text, images or []), name="freehand-turn", daemon=True)
         self.worker.start()
         return "started"
@@ -604,6 +613,10 @@ class Controller:
     def unqueue(self, text: str, queue_id: str = "") -> None:
         """An ID identifies a particular follow-up even when several have identical text."""
         with self.lock:
+            if self.wait_message and self.wait_message.entry["id"] == queue_id:
+                self.wait_message = None
+                self.emit({"type": "unqueued", "queue_id": queue_id, "state": self.state()})
+                return
             entry = next((e for e in self.waiting if e["id"] == queue_id), None) if queue_id else None
             if queue_id and entry is None:
                 raise ControlError("The model has read it already.")
