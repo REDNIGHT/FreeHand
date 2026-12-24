@@ -113,44 +113,58 @@ def _check_clean(tree: Path, label: str) -> Path:
     return git_dir
 
 
-def _merge(bench, root: Path, dest: Path, state: dict, *, incoming=False) -> None:
-    target = state['target']
-    require(dest == root if incoming else same_repository(root, dest), STALE, 409)
-    # Only the initiating checkout needs to be idle. An incoming merge writes to that checkout.
-    git_dir = _check_current(bench, dest, '目标') if incoming else _check_clean(dest, '目标')
-    require(git(dest, 'symbolic-ref', 'HEAD').strip() == f'refs/heads/{target}'
-            and git(dest, 'rev-parse', 'HEAD').strip() == state['targetId'], STALE, 409)
+def _check_head(tree: Path, branch: str, node: str) -> None:
+    require(git(tree, 'symbolic-ref', 'HEAD').strip() == f'refs/heads/{branch}'
+            and git(tree, 'rev-parse', 'HEAD').strip() == node, STALE, 409)
+
+
+def _merge_current(root: Path, git_dir: Path, node: str) -> None:
     try:
-        git(dest, 'merge', '--ff' if incoming else '--no-ff', '--no-edit', '--no-overwrite-ignore',
-            state['sourceId'], timeout=120)
+        git(root, 'merge', '--ff', '--no-edit', '--no-overwrite-ignore', node, timeout=120)
     except WorkbenchError:
         if (git_dir / 'MERGE_HEAD').exists():
             try:
-                git(dest, 'merge', '--abort')
+                git(root, 'merge', '--abort')
             except WorkbenchError:
-                raise MergeBlocked('合并中断且未能撤销，请先检查目标工作树。') from None
+                raise MergeBlocked('合并中断且未能撤销，请先检查当前工作树。') from None
             raise MergeBlocked('合并遇到冲突或无法提交，已撤销本次合并。') from None
         raise
 
 
-def _sync_back(bench, root: Path, dest: Path, state: dict) -> None:
-    _check_current(bench, root, '来源')
-    # Pin the result of this merge, not a branch which could have advanced again.
-    head, *parents = git(dest, 'rev-list', '--parents', '-1', 'HEAD').split()
-    require(parents == [state['targetId'], state['sourceId']]
-            and git(root, 'symbolic-ref', 'HEAD').strip() == 'refs/heads/' + state['branch']
-            and git(root, 'rev-parse', 'HEAD').strip() == state['sourceId'], STALE, 409)
-    git(root, 'merge', '--ff-only', '--no-overwrite-ignore', head, timeout=120)
+def _merge_to_main(bench, root: Path, dest: Path, state: dict) -> None:
+    require(same_repository(root, dest), STALE, 409)
+    _check_clean(dest, '目标')
+    _check_head(dest, state['target'], state['targetId'])
+    git_dir = _check_current(bench, root, '来源')
+    head = state['sourceId']
+    _check_head(root, state['branch'], head)
+    if state['incoming']:
+        _merge_current(root, git_dir, state['targetId'])
+        # Publish only this merge, not a later commit made by a hook or another task.
+        head, *parents = git(root, 'rev-list', '--parents', '-1', 'HEAD').split()
+        require(parents == [state['sourceId'], state['targetId']], STALE, 409)
+        _check_current(bench, root, '来源')
+        _check_head(root, state['branch'], head)
+        _check_clean(dest, '目标')
+        _check_head(dest, state['target'], state['targetId'])
+    git(dest, 'merge', '--ff-only', '--no-overwrite-ignore', head, timeout=120)
+    _check_head(dest, state['target'], head)
 
 
-def handoff(c, state: dict, dest: Path | None, reason: str, *, merged=False, incoming=False) -> dict:
+def handoff(c, state: dict, dest: Path | None, reason: str, *, incoming=False) -> dict:
     details = json.dumps({'source': state['branch'], 'target': state['target'], 'sourceFolder': state['root'],
                           'targetFolder': str(dest) if dest else None}, ensure_ascii=False)
-    task = '目标已合并，请只处理同步回来源分支失败的问题，不要重复合并目标。' if merged else '合并失败，请接手处理并验证合并结果。'
     if incoming:
         task = '主线合入当前分支失败，请接手处理。只更新当前分支，不要修改主线。'
+    else:
+        task = ('合入主线失败，请接手。先在当前分支合入主线，解决冲突并提交，验证通过后再合回主线。'
+                '主线有新提交时重新同步并验证，验证失败则停止。')
+        if isinstance(state['branch'], str):
+            task += 'Git 主线只允许快进（--ff-only）。'
+        else:
+            task += '保留双方的 Hg 命名分支和活动书签。'
     text = (f'{task}原因：{reason}\n分支和目录信息：{details}\n'
-            '请先核对分支和工作树，不切换当前分支，不推送。保留双方改动；'
+            '请先核对分支和工作树，全程不切换当前分支，完成后留在原分支，不推送。保留双方改动；'
             '如有其他任务占用、未提交修改或无法确定的冲突，请先询问我。')
     try:
         return {'handoff': c.send(text, mode='queue')}
@@ -234,23 +248,22 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
             state = {'branch': target, 'target': source, 'root': str(dest) if dest else None,
                      'sourceId': state['targetId'], 'targetId': state['sourceId']}
             dest = root
+            git_dir = _check_current(bench, root, '目标')
+            _check_head(root, source, state['targetId'])
+            _merge_current(root, git_dir, state['sourceId'])
         else:
-            _check_current(bench, root, '来源')
             if dest is None:
+                _check_current(bench, root, '来源')
                 # Git owns removal. Never recursively erase a checkout left dirty by a hook or failed abort.
                 temporary = Path(tempfile.mkdtemp(prefix='freehand-merge-')).resolve()
                 git(root, 'worktree', 'add', '--', str(temporary), target, timeout=120)
                 dest = temporary
-        _merge(bench, root, dest, state, incoming=incoming)
+            _merge_to_main(bench, root, dest, state)
         result['merged'] = True
-        if not incoming and data.get('syncBack') is True:
-            result['synced'] = False
-            _sync_back(bench, root, dest, state)
-            result['synced'] = True
     except MergeBlocked as exc:
         result['reason'] = str(exc)
     except (WorkbenchError, OSError) as exc:
-        if str(exc) == STALE and not result['merged']:
+        if str(exc) == STALE:
             raise
         # Hooks may print arbitrary text. Keep it out of the model message.
         result['reason'] = 'Git 操作失败，请检查本地仓库状态。'
@@ -265,7 +278,7 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
             except (OSError, WorkbenchError):
                 result['retained'] = str(temporary)
     if 'reason' in result:
-        result.update(handoff(c, state, dest, result['reason'], merged=result['merged'], incoming=incoming))
+        result.update(handoff(c, state, dest, result['reason'], incoming=incoming))
     else:
         record_merge(c, data)
     return result

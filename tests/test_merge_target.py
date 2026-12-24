@@ -65,6 +65,7 @@ def test_manual_merge_into_checked_out_or_temporary_branch(client, checkout, tar
     assert not c.agent.items and c.asked_count() == 0
     assert git(c.cwd, 'worktree', 'list', '--porcelain').count('worktree ') == trees
     assert git(c.cwd, 'branch', '--show-current').strip() == 'feature/login'
+    assert git(c.cwd, 'rev-parse', target).strip() == before['sourceId']
     assert git(c.cwd, 'show', f'{target}:a.txt') == 'update'
     assert (client.hub.cwd / 'a.txt').read_text() == ('update' if target == 'main' else 'one\n')
     commit(c.cwd, 'again')
@@ -90,7 +91,11 @@ def test_conflict_rolls_back_and_sends_one_message(client, checkout):
     assert not git(client.hub.cwd, 'status', '--porcelain')
     assert (client.hub.cwd / 'a.txt').read_text() == 'main'
     assert len(sent) == 1 and sent[0][1] == 'queue'
-    assert all(s in sent[0][0] for s in ('feature/login', 'main', str(c.cwd), '已撤销'))
+    assert all(s in sent[0][0] for s in ('feature/login', 'main', str(c.cwd), '已撤销', '先在当前分支合入主线',
+                                         '验证通过后再合回主线', '--ff-only', '留在原分支'))
+    assert git(c.cwd, 'branch', '--show-current').strip() == 'feature/login'
+    assert not git(c.cwd, 'status', '--porcelain') and (c.cwd / 'a.txt').read_text() == 'feature'
+    assert not history(c.dir)
 
 
 def test_clean_busy_destination_merges_without_handoff(client, checkout, monkeypatch):
@@ -149,40 +154,77 @@ def test_preserve_existing_pending_merge_and_keep_selections_per_chat(client, ch
     assert '未完成' in sent[0][0] and git(main, 'rev-parse', 'MERGE_HEAD') == pending
 
 
-@pytest.mark.parametrize('sync', [True, False])
-def test_sync_back_after_diverging_without_switching(client, checkout, sync):
-    c, sent = checkout
+def diverge(client, c):
     main = client.hub.cwd
-    initial = status(client, c)
-    assert initial['syncBack'] is True
-    assert post(client, 'merge-target', c.dir.name, action='sync-preference', expected_cwd=str(c.cwd),
-                syncBack=sync) == (200, {'syncBack': sync})
-    assert submit(client, c, initial, 'main')[1]['syncBack'] is sync
     (main / 'main-only').write_text('main')
     git(main, 'add', 'main-only')
     git(main, 'commit', '-m', 'main update')
     commit(c.cwd, 'feature')
-    state = status(client, c)
-    code, result = submit(client, c, state, sync=state['syncBack'])
-    assert code == 200 and result['merged'] and result.get('synced', False) is sync, result
-    assert (c.cwd / 'main-only').exists() is sync
-    assert (git(c.cwd, 'rev-parse', 'HEAD') == git(main, 'rev-parse', 'HEAD')) is sync
-    assert git(c.cwd, 'branch', '--show-current').strip() == 'feature/login' and not sent
-    assert status(client, c)['merged']
+    return status(client, c)
 
 
-def test_sync_failure_preserves_target_merge_and_hands_off_once(client, checkout):
+def test_merge_on_source_then_fast_forward_main(client, checkout):
     c, sent = checkout
     main = client.hub.cwd
-    (main / 'file').write_text('main')
-    git(main, 'add', 'file')
-    git(main, 'commit', '-m', 'new file')
-    (c.cwd / 'file').write_text('untracked')
-    commit(c.cwd, 'feature')
-    code, result = submit(client, c, status(client, c), sync=True)
-    assert code == 200 and result['merged'] and result['synced'] is False
-    assert (main / 'a.txt').read_text() == 'feature' and (c.cwd / 'file').read_text() == 'untracked'
-    assert len(sent) == 1 and '不要重复合并目标' in sent[0][0]
+    state = diverge(client, c)
+    assert submit(client, c, state) == (200, {'merged': True})
+    assert git(c.cwd, 'rev-parse', 'HEAD^1', 'HEAD^2').split() == [state['sourceId'], state['targetId']]
+    assert git(c.cwd, 'rev-parse', 'HEAD') == git(main, 'rev-parse', 'HEAD')
+    assert (c.cwd / 'main-only').read_text() == 'main' and (main / 'a.txt').read_text() == 'feature'
+    assert git(c.cwd, 'branch', '--show-current').strip() == 'feature/login' and not sent
+    assert git(main, 'branch', '--show-current').strip() == 'main'
+    assert [e['type'] for e in history(c.dir)] == ['merge_success']
+    after = status(client, c)
+    assert after['merged'] and not after['incoming']
+
+
+def test_blocked_source_leaves_main_untouched(client, checkout):
+    c, sent = checkout
+    state = diverge(client, c)
+    (c.cwd / 'main-only').write_text('untracked')
+    code, result = submit(client, c, state)
+    assert code == 200 and not result['merged'] and len(sent) == 1
+    assert (c.cwd / 'main-only').read_text() == 'untracked'
+    assert git(c.cwd, 'rev-parse', 'HEAD', 'main').split() == [state['sourceId'], state['targetId']]
+    assert not history(c.dir)
+
+
+def test_fast_forward_blocked_preserves_integration_for_retry(client, checkout):
+    c, sent = checkout
+    main = client.hub.cwd
+    state = diverge(client, c)
+    (c.cwd / 'new').write_text('feature file')
+    git(c.cwd, 'add', 'new')
+    git(c.cwd, 'commit', '-m', 'add file')
+    (main / 'new').write_text('untracked')
+    code, result = submit(client, c, status(client, c))
+    assert code == 200 and not result['merged'] and len(sent) == 1 and not history(c.dir)
+    assert (main / 'new').read_text() == 'untracked' and (c.cwd / 'main-only').read_text() == 'main'
+    retry = status(client, c)
+    assert retry['targetId'] == state['targetId'] and not retry['incoming'] and not retry['merged']
+    (main / 'new').unlink()
+    assert submit(client, c, retry) == (200, {'merged': True})
+    assert git(main, 'rev-parse', 'HEAD').strip() == retry['sourceId']
+    assert git(c.cwd, 'branch', '--show-current').strip() == 'feature/login'
+
+
+def test_main_advances_during_integration_preserves_both_heads(client, checkout, monkeypatch):
+    from freehand import merge_target
+    c, sent = checkout
+    main = client.hub.cwd
+    state = diverge(client, c)
+    merge = merge_target._merge_current
+
+    def advance(*args):
+        merge(*args)
+        git(main, 'commit', '--allow-empty', '-m', 'new main work')
+
+    monkeypatch.setattr(merge_target, '_merge_current', advance)
+    assert submit(client, c, state)[0] == 409
+    assert git(main, 'log', '-1', '--pretty=%s').strip() == 'new main work'
+    assert git(c.cwd, 'rev-parse', 'HEAD^1', 'HEAD^2').split() == [state['sourceId'], state['targetId']]
+    assert git(c.cwd, 'branch', '--show-current').strip() == 'feature/login'
+    assert not history(c.dir) and not sent
 
 
 @pytest.mark.parametrize('diverged', [False, True])

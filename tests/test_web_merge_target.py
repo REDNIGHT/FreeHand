@@ -88,7 +88,7 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     page.wait_for("!!document.querySelector('.merge-now:disabled')")
     assert page.eval("document.querySelectorAll('.merge-footer input[type=checkbox]').length") == 1
     assert page.eval("document.querySelector('.ai-merge-option input').checked") is False
-    assert wb.git(c.cwd, 'rev-parse', 'HEAD') != wb.git(c.cwd, 'rev-parse', 'release')
+    assert wb.git(c.cwd, 'rev-parse', 'HEAD') == wb.git(c.cwd, 'rev-parse', 'release')
     assert page.eval("document.querySelector('.merge-now').textContent") == 'feature/login → release'
     assert page.eval("document.querySelector('.merge-from-main').textContent") == 'feature/login ← release'
     assert page.eval("[...document.querySelectorAll('.merge-footer .sub')].every(n => !n.textContent.includes('→'))")
@@ -105,7 +105,7 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
         '合并成功：feature/login → release']
 
 
-def test_merge_ignores_saved_sync_back_until_explicit_reverse_merge(client, checkout, chrome_page):
+def test_merge_integrates_main_and_records_one_success_on_original_branch(client, checkout, chrome_page):
     c, sent = checkout
     main = client.hub.cwd
     (main / 'main-only').write_text('new on main')
@@ -133,16 +133,12 @@ def test_merge_ignores_saved_sync_back_until_explicit_reverse_merge(client, chec
     review_screenshots(page, 'both-directions')
     click(page, '.merge-now')
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
-    check_arrows(page, 'included', 'pending')
-    assert wb.git(c.cwd, 'rev-parse', 'HEAD') == source and not (c.cwd / 'main-only').exists()
-    click(page, '.merge-target')
-    page.wait_for("!!document.querySelector('.merge-from-main:enabled')")
-    click(page, '.merge-from-main')
-    page.wait_for("document.querySelectorAll('.quick-merge [data-included=true]').length === 2")
     check_arrows(page, 'included', 'included')
+    assert page.eval("document.querySelector('.quick-merge').disabled")
+    assert wb.git(c.cwd, 'rev-parse', 'HEAD^1') == source
     notes = "[...document.querySelectorAll('.merge-success')].map(n => n.textContent)"
-    expected = ['合并成功：feature/login → main', '合并成功：main → feature/login']
-    page.wait_for(f"{notes}.length === 2")
+    expected = ['合并成功：feature/login → main']
+    page.wait_for(f"{notes}.length === 1")
     assert page.eval(notes) == expected
     review_screenshots(page, 'arrows-synced')
     assert (c.cwd / 'main-only').read_text() == 'new on main'
@@ -151,7 +147,7 @@ def test_merge_ignores_saved_sync_back_until_explicit_reverse_merge(client, chec
     page.wait_for('freehandStorage.flush()')
     page.call('Page.reload')
     page.wait_for("performance.getEntriesByType('navigation')[0].type === 'reload'")
-    page.wait_for(f"{notes}.length === 2")
+    page.wait_for(f"{notes}.length === 1")
     assert page.eval(notes) == expected
     review_screenshots(page, 'merge-chat')
 
@@ -288,7 +284,7 @@ def test_tree_shows_only_pending_merges_into_main(client, checkout, chrome_page)
     page.wait_for("!!document.querySelector('.merge-now:enabled')")
     click(page, '.merge-now')
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
-    check_arrows(page, 'included', 'pending')
+    check_arrows(page, 'included', 'included')
     assert not page.eval(f"!!document.querySelector('{mark}')")
     # Incoming changes alone are not work to merge into main.
     wb.git(client.hub.cwd, 'commit', '--allow-empty', '-m', 'main advances')
