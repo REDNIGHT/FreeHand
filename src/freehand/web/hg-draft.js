@@ -29,9 +29,18 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
     read(p, tree);
   }
 
-  function placeholder(p) {
-    const { tree, right } = p;
-    right.list.style.setProperty('--rows', 3);
+  function controls(p) {
+    const { tree, plan } = p;
+    const editing = p.edits.branch !== undefined || p.edits.directory !== undefined;
+    const mark = plan.newBookmark || tree.bookmark;
+    p.bookmark.hidden = editing || !mark;
+    p.bookmark.textContent = p.bookmark.hidden ? '' : mark;
+    p.bookmark.title = plan.action === 'deactivate' ? tr('Keep bookmark', '保留书签') : tr('No bookmark', '不使用书签');
+    p.bookmark.setAttribute('aria-pressed', String(plan.action !== 'deactivate'));
+    p.bookmark.onclick = () => select(p, tree, { action: plan.action === 'use' ? 'deactivate' : 'use' });
+    p.addBookmark.disabled = editing || tree.rev < 0 || !tree.refs;
+    p.message.replaceChildren();
+    if (tree.refs) return;
     const pending = tr('Loading branches and bookmarks…', '正在加载分支和书签…');
     const trust = tr('Trust this Share to read its references', '信任此 Share 后可读取分支和书签');
     const message = tree.needsTrust ? trust : tree.failed || pending;
@@ -50,7 +59,7 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
       });
       status.append(retry);
     }
-    right.list.replaceChildren(status);
+    p.message.append(status);
   }
 
   function folders(p, more) {
@@ -131,54 +140,8 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
     }
   }
 
-  function location({ tree, plan }) {
-    const { action, branch } = plan;
-    if (action === 'update') {
-      return { branch: plan.workingBranch, bookmark: plan.isBookmark ? branch : '' };
-    }
-    if (action === 'bookmark') return { branch: plan.workingBranch, bookmark: plan.newBookmark };
-    return { branch: tree.branch, bookmark: action === 'use' ? tree.bookmark : '' };
-  }
-
-  function deselect(p) {
-    select(p, p.tree, { action: p.tree.bookmark ? 'deactivate' : 'use' });
-  }
-
-  function rows(p, chosen) {
-    const { tree, plan } = p, rows = [];
-    const add = (kind, name, row, pending = false) => {
-      const mark = kind === 'bookmark';
-      const active = !pending && name === tree[kind];
-      const selected = name === chosen[kind];
-      const targetKey = key(kind, name, mark ? tree.path : '');
-      const tags = () => [pending && tr('New', '待新建'), active && tr('Current', '当前'),
-        targetKey === p.target && tr('Mainline', '主线'), row?.closed && tr('Closed', '已关闭')]
-        .filter(Boolean).join(' · ');
-      rows.push({ name, key: `${kind}:${name}`, targetKey, title: name, match: name, selected, tags,
-        glyph: mark ? 'bookmark' : 'gitbranch', disabled: row?.closed && !active,
-        select: () => {
-          if (selected) return mark && deselect(p);
-          if (active) return select(p, tree);
-          select(p, tree, { action: 'update', branch: name, head: row.node, isBookmark: mark,
-            workingBranch: row.branch });
-        } });
-    };
-    const branches = tree.refs?.branches || [];
-    if (tree.branch && !branches.some(b => b.branch === tree.branch)) add('branch', tree.branch);
-    for (const b of branches) add('branch', b.branch, b);
-    const none = tr('No bookmark', '不使用书签');
-    rows.push({ title: none, name: none, key: 'none', match: none, selected: !chosen.bookmark,
-      disabled: !tree.refs, select: () => chosen.bookmark && deselect(p) });
-    if (plan.newBookmark) add('bookmark', chosen.bookmark, null, true);
-    for (const b of tree.refs?.bookmarks || []) add('bookmark', b.bookmark, b);
-    return rows;
-  }
-
   function add(p) {
-    const { tree, plan } = p;
-    const starts = [];
-    for (const b of tree.refs.branches) if (!b.closed) starts.push({ ...b, kind: 'branch', name: b.branch });
-    for (const b of tree.refs.bookmarks) starts.push({ ...b, kind: 'bookmark', name: b.bookmark });
+    const { tree } = p;
     return openDialog((box, done) => {
       const form = el('form', 'hg-share-form hg-draft-form');
       const field = (label, input) => {
@@ -186,7 +149,7 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
         wrap.append(input);
         form.append(wrap);
       };
-      const name = el('input'), base = el('select');
+      const name = el('input');
       name.type = 'text';
       name.maxLength = 80;
       name.name = 'name';
@@ -196,16 +159,6 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
       name.required = true;
       form.append(el('h2', '', title()), el('p', 'raw', tree.path));
       field(tr('Bookmark name', '书签名'), name);
-      base.add(new Option(`${tree.branch} · ${tr('Current revision', '当前提交')}`, ''));
-      for (const [i, b] of starts.entries()) {
-        const label = b.kind === 'branch' ? tr('Branch', '分支') : tr('Bookmark', '书签');
-        base.add(new Option(`${label} · ${b.name}`, String(i)));
-        const same = b.kind === plan.start?.kind && b.name === plan.start.name && b.node === plan.start.node;
-        if (same || (b.node === plan.head && b.name === plan.branch && (b.kind === 'bookmark') === plan.isBookmark)) {
-          base.value = String(i);
-        }
-      }
-      field(tr('Start from', '起点'), base);
       form.append(el('p', '', tr('Activate on first send without creating a branch.',
         '首发时创建并激活书签，不新建命名分支。')));
       const error = el('p', 'wb-error'), actions = el('div', 'row');
@@ -217,18 +170,17 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
         event.preventDefault();
         const newBookmark = name.value.trim();
         if (!newBookmark) return;
-        if (starts.some(b => b.name === newBookmark)) {
+        if (tree.refs.branches.some(b => b.branch === newBookmark) ||
+            tree.refs.bookmarks.some(b => b.bookmark === newBookmark)) {
           error.textContent = tr('Name already in use.', '名称已被使用，请更换。');
           return;
         }
-        const selected = starts[base.value];
-        const start = selected ? { kind: selected.kind, name: selected.name, node: selected.node } : null;
-        select(p, tree, { action: 'bookmark', newBookmark, start, workingBranch: selected?.branch || tree.branch });
+        select(p, tree, { action: 'bookmark', newBookmark });
         done(null);
       };
       box.append(form);
       setTimeout(() => name.select());
     });
   }
-  return { targets, branchKey, location, rows, add, title, load, read, placeholder, folders, ready };
+  return { targets, branchKey, add, title, load, read, controls, folders, ready };
 };

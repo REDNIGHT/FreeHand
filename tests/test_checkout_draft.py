@@ -33,9 +33,8 @@ def test_git_first_send(client):
     root = client.hub.cwd
     git_repo(root)
     git(root, 'branch', 'integration')
-    git(root, 'branch', 'task')
     before = git(root, 'worktree', 'list')
-    data = proposal(client, action='switch', branch='task', target='integration')
+    data = proposal(client, action='branch', branch='task', target='integration')
     assert before == git(root, 'worktree', 'list') and git(root, 'branch', '--show-current').strip() == 'main'
     code, result = submit(client, data)
     assert code == 200, result
@@ -47,11 +46,12 @@ def test_git_first_send(client):
     assert session.project_path(session.info(c.dir)) == str(root)
 
 
-def test_protect_switch_and_target(client, tmp_path):
+def test_protect_branch_creation_and_target(client, tmp_path):
     root = client.hub.cwd
     git_repo(root)
     git(root, 'branch', 'topic')
-    data = proposal(client, action='switch', branch='topic')
+    assert submit(client, proposal(client, action='switch', branch='topic'))[0] == 400
+    data = proposal(client, action='branch', branch='task')
     (root / 'extra').touch()
     assert submit(client, data)[0] == 409
     (root / 'extra').unlink()
@@ -60,7 +60,7 @@ def test_protect_switch_and_target(client, tmp_path):
     c = client.hub.controller(create(client))
     with c.session_lock():
         assert submit(client, data)[0] == 409
-    git(root, 'worktree', 'add', str(tmp_path / 'other'), 'topic')
+    git(root, 'worktree', 'add', '-b', 'task', str(tmp_path / 'other'))
     assert submit(client, data)[0] == 409
     assert git(root, 'branch', '--show-current').strip() == 'main'
 
@@ -86,7 +86,7 @@ def test_reused_worktree_refuses_stale_identity_and_wrong_repo(client, tmp_path)
     assert not workbench.same_repository(root, other)
 
 
-def test_hg_update_only_on_send(mercurial, repo):
+def test_hg_cannot_switch_bookmark_on_send(mercurial, repo):
     hg(repo, 'bookmark', 'review')
     hg(repo, 'bookmark', 'work')
     data = proposal(mercurial, action='update', branch='review', isBookmark=True)
@@ -95,8 +95,8 @@ def test_hg_update_only_on_send(mercurial, repo):
     (repo / 'extra').touch()
     assert submit(mercurial, data)[0] == 409
     (repo / 'extra').unlink()
-    assert submit(mercurial, data)[0] == 200
-    assert proposal(mercurial)['bookmark'] == 'review'
+    assert submit(mercurial, data)[0] == 409
+    assert proposal(mercurial)['bookmark'] == 'work'
 
 
 def test_first_send_rejects_obsolete_creation_requests(client):
@@ -143,7 +143,7 @@ def test_use_follows_latest_commit_without_touching_busy_or_dirty_checkout(clien
     assert git(root, 'rev-parse', 'HEAD').strip() != data['node']
 
 
-def test_first_send_typed_branch_and_existing_branch_in_new_folder(client):
+def test_first_send_creates_branch_but_cannot_bind_existing_branch_to_new_folder(client):
     root = client.hub.cwd
     git_repo(root)
     git(root, 'branch', 'review')
@@ -152,10 +152,8 @@ def test_first_send_typed_branch_and_existing_branch_in_new_folder(client):
     assert git(root, 'branch', '--show-current').strip() == 'feature'
     data = proposal(client, action='worktree', directory='review-files', branch='review')
     assert submit(client, data | {'directory': '../escape'})[0] == 400
-    code, result = submit(client, data)
-    assert code == 200, result
-    tree = client.hub.controller(result['id']).cwd
-    assert tree.name == 'review-files' and git(tree, 'branch', '--show-current').strip() == 'review'
+    assert submit(client, data)[0] == 409
+    assert 'review-files' not in git(root, 'worktree', 'list')
     assert git(root, 'branch', '--show-current').strip() == 'feature'
 
 
