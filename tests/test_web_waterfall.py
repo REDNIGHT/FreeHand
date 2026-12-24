@@ -45,6 +45,9 @@ def test_board_and_details(board, chrome_page):
     assert page.eval("document.querySelectorAll('.wf-lane').length") == 3
     assert page.eval("""(() => {
         const center = el => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
+        const area = document.querySelector('.wf-area');
+        if (area.querySelector('.wf-cell').getBoundingClientRect().left - area.getBoundingClientRect().left !== 20)
+            return false;
         const archive = document.querySelector('.wf-toggle svg');
         if (archive.getBoundingClientRect().bottom > document.querySelector('.wf-control').getBoundingClientRect().top)
             return false;

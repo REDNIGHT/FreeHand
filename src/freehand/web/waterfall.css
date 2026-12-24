@@ -11,7 +11,7 @@
 }
 #wf-board, .wf-viewport { flex: 1; min-height: 0; }
 .wf-viewport { overflow: auto; scrollbar-width: thin; }
-.wf-track { --wf-label-width: 39px; width: max-content; min-width: 100%; min-height: 316px; flex: 1; }
+.wf-track { --wf-label-width: 20px; width: max-content; min-width: 100%; min-height: 316px; flex: 1; }
 .wf-grid { display: grid; grid-template-columns: var(--wf-cols); }
 .wf-top { flex: none; height: 29px; align-items: end; }
 .wf-plus { display: grid; place-items: center; margin-left: 13px; width: 22px; height: 22px; color: var(--muted);
