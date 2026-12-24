@@ -56,6 +56,8 @@ const ICONS = {
   wrap: "M4 6h16M4 12h12.5a3 3 0 0 1 0 6H13M15 16l-2 2 2 2M4 18h5",
   running: "M21 12a9 9 0 1 1-9-9",
   failed: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M9 15l6-6",
+  waterfall: "M4.5 4V11M19.5 8V16M12 6.8V14M8.5 10.5L12 14L15.5 10.5"
+    + "M12 1.8a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5zM12 17.2a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z",
   tree: "M5 4v14h5M5 7h5M10 4h10v6H10zM10 15h10v6H10z",
   checkCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12.5l2.5 2.5 4.5-5",
 };
@@ -95,6 +97,7 @@ const activityGlyph = () => {
 const desktop = window.freehandDesktop || null;
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 let view = {
+  get tree() { return this.sidebar === "tree"; },
   cwd: undefined, overview: null, session: null, state: null, stream: null, text: null, tool: null,
   group: null, working: null, pendingRender: false, paced: new Set(), waiting: [], images: [], turnStart: 0,
   label: "", workDescription: "", filter: "",
@@ -3650,14 +3653,15 @@ function drawSessionLists() {
   list.replaceChildren();
   results.replaceChildren();
   $("conversation-tree").hidden = !view.tree;
-  if (view.tree) {
+  $("waterfall").hidden = view.sidebar !== "waterfall";
+  if (!view.tree) $("tree-groups").replaceChildren();
+  if (view.sidebar !== "list") {
     for (const id of [...SECTIONS, "session-search"]) $(id).hidden = true;
-    view.treeUI.render();
+    if (view.tree) view.treeUI.render();
     drawActivity();
     drawTitle();
     return;
   }
-  $("tree-groups").replaceChildren();
   const q = view.filter.trim().toLowerCase();
   // conversations outside a project are listed once there are some: an empty heading is not worth its room
   const loose = view.overview?.no_project;
@@ -6865,7 +6869,9 @@ function toggleSide() {
     if (!hide) setTimeout(() => $("side").classList.remove("entering"), 320);
   }
   drawSideButtons();
-  if (sideOver() && app.classList.contains("nav")) $(view.tree ? "tree-view" : "quick").focus();
+  if (sideOver() && app.classList.contains("nav")) {
+    $(view.sidebar === "list" ? "quick" : `${view.sidebar}-view`).focus();
+  }
 }
 function drawSideButtons() {
   const docked = !sideOver();
@@ -6913,7 +6919,7 @@ $("latest").addEventListener("click", () => {
 const find = $("find");
 function search(on) {
   find.parentNode.hidden = !on;
-  if (on && view.tree) view.treeUI.switchTo(false);
+  if (on) view.treeUI.switchTo("list");
   if (on) { $("app").classList.add("nav"); drawSideButtons(); find.focus(); find.select(); return; }
   find.value = view.filter = "";
   drawSessions();
@@ -7444,7 +7450,7 @@ view.treeUI = initConversationTree();
     if (loadOverview.pending) return;  // A poll must not supersede a slow project switch.
     const working = sessionGroups(view.overview).some((p) => p.sessions.some((s) => s.busy));
     if (document.hidden && !working) return;
-    const inList = !view.tree && $("sessions").contains(document.activeElement);
+    const inList = view.sidebar === "list" && $("sessions").contains(document.activeElement);
     if (!document.hidden && (inList || document.querySelector(".pop"))) return;
     if (!working && Date.now() - last < 20000) return;
     last = Date.now();
