@@ -17,7 +17,7 @@ freehand check            # a few small live requests that confirm the sign-in w
 freehand --provider anthropic        # Claude through the Anthropic API (ANTHROPIC_API_KEY)
 freehand --provider openai-chat --api-base https://openrouter.ai/api/v1 --model <id> --api-key-env OPENROUTER_API_KEY
 freehand models           # the models you can use (--provider for another provider's, --sync to refresh catalog)
-freehand models --json    # local candidates and reasoning levels for this connection, without discovery
+freehand models --json    # connection IDs and names, plus local model choices for this connection
 freehand skills           # the skills a session here is told about
 freehand acp              # ACP v1 over stdio for editors and other clients (see acp.md)
 freehand web              # the same sessions in a browser window (see below)
@@ -220,21 +220,35 @@ Implement history autoloading, preserve scroll position, test it and commit loca
 MESSAGE
 ```
 
-**Model and reasoning effort.** If you ask to keep the current settings, no model list is needed. Otherwise the
-initiating model can use `freehand models --json` to choose from its own connection. Your instructions take
-precedence. It weighs difficulty, uncertainty, context, verification, speed and cost without an extra model call.
-The local list contains the current model and any saved models for the same connection, not every model in the
+**Connection, model and reasoning effort.** The child uses the initiating conversation's connection unless you
+specify another saved connection or explicitly ask the model to choose across connections. The groups in the model
+picker are connections. `freehand models --json` lists their IDs and names, but only the current connection's models.
+Use the same `--connection` selector for lookup and creation. Exact IDs take priority over unique names. For duplicate
+names, specify the ID. No selection changes the global default or the parent conversation.
+
+```bash
+freehand models --json --connection "Development B"
+freehand worktree start menu-label --connection "Development B" --model fast-code --effort low <<'MESSAGE'
+Check the menu label, run the relevant tests and report the result.
+MESSAGE
+```
+
+If you keep the current settings, no model list is needed. Otherwise the initiating model can weigh difficulty,
+uncertainty, context, verification, speed and cost without an extra model call.
+The local list contains the selected connection's current or default model and its saved models, not every model in the
 metadata catalog. Without a saved list, the current model is the only candidate. The command never fetches the
 remote model list. Catalog prices, when present, are estimates per million tokens, not your account's rates.
 `efforts_known: false` indicates fallback picker levels; an empty `efforts` list means to omit `--effort`.
 
 Calling the CLI directly does not assess difficulty. Use `freehand worktree start NAME --model ID --effort LEVEL`
-with the same message on stdin to specify both. Omit `--model` to keep the initiating model; omit `--effort` to
-keep its current effort or take the selected model's configured default. Outside a conversation the current default
-connection applies. Invalid choices stop before checkout creation. The receipt reports `model` and `effort` (`null`
-when not adjustable). To explicitly request a model outside the saved list, use `--manual-model ID` instead of
+with the same message on stdin to specify both. Omit `--model` to keep the initiating model, or use the selected
+profile's default when `--connection` is given. If that profile has no default, supply a model ID. Omit `--effort`
+to keep the current effort or take the chosen model's configured default. Outside a conversation the active connection
+applies unless another is requested. Invalid choices stop before checkout creation. The receipt reports `connection`
+(ID), `model` and `effort` (`null` when not adjustable).
+To explicitly request a model outside the saved list, use `--manual-model ID` instead of
 `--model`. Its availability is unverified. It still uses the same connection and checks known effort levels.
-Model options do not apply to `--no-child`. The parent and global defaults are not changed.
+`-s` (`--no-child`) keeps the existing conversation and rejects connection, model and effort options.
 
 The task name is used for the conversation, Git branch and folder when available. Mercurial creates a Share on the
 starting revision's named branch, with no new bookmark. Pass `--bookmark` to create an independent bookmark named
