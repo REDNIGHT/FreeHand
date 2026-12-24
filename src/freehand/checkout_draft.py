@@ -93,6 +93,8 @@ def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
     action = data['action']
     require(action in ('use', 'branch', 'worktree'), 'Choose a checkout action.')
     branch = row['branch'] if action == 'use' else gitflow.branch_name(data.get('branch'))
+    if action == 'use' and data.get('aiMerge') is True:
+        require(branch == data.get('expected'), STALE, 409)
     heads, _ = merge_target.local_heads(root)
     target = data.get('target')
     require(target == '' or (isinstance(target, str) and target in heads),
@@ -117,7 +119,10 @@ def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
         require(git(tree, 'branch', '--show-current').strip() == branch, STALE, 409)
     info = None if tree == root else {'project': cwd, 'branch': branch, 'base': row['node']}
     folder = session.create(cwd if tree == root else tree, interactive=True, worktree=info, web=True, metadata=metadata)
-    session._atomic_write_json(folder / merge_target.FILE, {'target': target})
+    prefs = {'target': target}
+    if branch and target and target != branch and data.get('aiMerge') is True:
+        prefs.update(aiMerge=True, aiSource=[str(tree), branch, ''])
+    session._atomic_write_json(folder / merge_target.FILE, prefs)
     return folder
 
 

@@ -14,6 +14,10 @@ FILE = 'merge-target.json'
 STALE = 'Merge branches changed. Reopen the menu. 分支已变化，请重新打开菜单。'
 
 
+def ai_enabled(prefs: dict, root: Path, branch: str, bookmark: str = '') -> bool:
+    return prefs.get('aiMerge') is True and prefs.get('aiSource') == [str(root), branch, bookmark]
+
+
 def local_heads(root: Path, *branches: str) -> tuple[dict[str, str], str]:
     refs = read_git(root, 'for-each-ref', '--sort=-committerdate', '--format=%(HEAD)%(objectname)%09%(refname:strip=2)',
                     *([f'refs/heads/{b}' for b in branches] or ['refs/heads']), names=[])
@@ -71,6 +75,7 @@ def _git_state(cwd: Path, root: Path, heads: dict, source: str, target: str, pre
         merged = not read_git(root, 'rev-list', '-1', heads[source], '^' + heads[target], names=[]).strip()
         incoming = bool(read_git(root, 'rev-list', '-1', heads[target], '^' + heads[source], names=[]).strip())
     return {'repo': True, 'root': str(root), 'cwd': str(cwd), 'branch': source, 'branches': list(heads) if menu else [],
+            'aiMerge': bool(target and target != source and ai_enabled(prefs, root, source)),
             'syncBack': prefs.get('syncBack', True), 'incoming': incoming,
             'target': target, 'sourceId': heads.get(source), 'targetId': heads.get(target), 'merged': merged}
 
@@ -156,6 +161,29 @@ def record_merge(c, data: dict, *, destination: dict | None = None) -> None:
 
 def operate(bench, c, cwd: Path, data: dict) -> dict:
     require(data.get('expected_cwd') == str(cwd), STALE, 409)
+    if data.get('action') == 'ai-merge':
+        enabled = data.get('aiMerge')
+        require(isinstance(enabled, bool), 'Choose whether AI may merge.')
+        prefs = read_json(c.dir / FILE)
+        if enabled:
+            state = choices(c, cwd, menu=False)
+            keys = ('branch', 'bookmark', 'target', 'destination')
+            require(state['branch'] and state['target'] and all(state.get(k) == data.get(k) for k in keys), STALE, 409)
+            dest = state.get('destination')
+            if dest:
+                source = {'branch': state['branch'], 'bookmark': state['bookmark'], 'path': state['root']}
+                require(dest != source, STALE, 409)
+                if not prefs.get('hgRef') and not prefs.get('hg'):
+                    prefs['hg'] = dest
+            else:
+                require(state['branch'] != state['target'], STALE, 409)
+                prefs['target'] = state['target']
+            prefs['aiSource'] = [state['root'], state['branch'], state.get('bookmark', '')]
+        else:
+            prefs.pop('aiSource', None)
+        prefs['aiMerge'] = enabled
+        session._atomic_write_json(c.dir / FILE, prefs)
+        return {'aiMerge': enabled}
     if data.get('action') == 'sync-preference':
         require(isinstance(data.get('syncBack'), bool), 'Choose whether to sync after merging.')
         session._atomic_write_json(c.dir / FILE, {**read_json(c.dir / FILE), 'syncBack': data['syncBack']})
@@ -172,7 +200,11 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
         require(source and source == data.get('branch') and isinstance(target, str)
                 and (target == '' or target in heads), STALE, 409)
         # An explicit empty selection must survive reloads; missing preferences use the main folder.
-        prefs = {**read_json(c.dir / FILE), 'target': target}
+        prefs = read_json(c.dir / FILE)
+        if not target or target != prefs.get('target'):
+            prefs.pop('aiMerge', None)
+            prefs.pop('aiSource', None)
+        prefs['target'] = target
         session._atomic_write_json(c.dir / FILE, prefs)
         return _git_state(cwd, root, heads, source, target, prefs, menu=True)
     state = choices(c, cwd)

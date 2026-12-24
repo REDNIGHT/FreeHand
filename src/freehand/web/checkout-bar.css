@@ -76,6 +76,16 @@
 .targets-menu .merge-footer { border-top: 1px solid var(--hair); }
 .merge-success { justify-content: center; color: var(--muted); overflow-wrap: anywhere; }
 .merge-success code { font-family: var(--mono); }
+.ai-merge-option { display: inline-flex; align-items: center; gap: 6px; flex: none; cursor: pointer;
+  color: var(--ink); font-size: 13px; white-space: nowrap; }
+.ai-merge-option:has(:disabled) { cursor: default; color: var(--muted); }
+.ai-merge-option input[type=checkbox] { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
+.merge-footer .ai-merge-option { padding: 6px 10px; }
+.ai-merge-option span { margin-inline-start: -3px; }
+.draft-summary .ai-merge-option { flex: none; }
+@container (max-width: 620px) {
+  .draft-summary .ai-merge-option span { display: none; }
+}
 .merge-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .pop .merge-actions button { justify-content: center; padding-inline: 4px; gap: 4px; white-space: nowrap; }
 .merge-actions button span { overflow: hidden; text-overflow: ellipsis; }
