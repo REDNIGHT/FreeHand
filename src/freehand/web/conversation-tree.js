@@ -209,6 +209,7 @@ function initConversationTree() {
       if (title) await editEmpty(project, "rename", {id, title});
     });
     const remove = guard(async () => {
+      if (s.flow) return freehandWaterfall.remove(project.path, id, s.title);
       if (await confirmDialog("Delete this node?", "Its children will move up one level.", "Delete", {danger: true})) {
         await editEmpty(project, "delete", {id});
       }

@@ -410,7 +410,7 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
     assert not page.exceptions
 
 
-def test_waterfall_sidebar_is_empty_and_remembers_selection(client, chrome_page):
+def test_waterfall_sidebar_remembers_selection(client, chrome_page):
     page = chrome_page
     sid = wb.create(client)
     start(page, client, sid)
@@ -425,8 +425,9 @@ def test_waterfall_sidebar_is_empty_and_remembers_selection(client, chrome_page)
         page.wait_for("!$('waterfall').hidden")
         assert page.eval("document.activeElement.id") == "waterfall-view"
         assert page.eval("[...$('sessions').children].filter(n => !n.hidden).map(n => n.id)") == ["waterfall"]
-        assert page.eval("$('waterfall').innerText.trim()") == "Waterfall"
-        assert page.eval("[...$('waterfall').querySelectorAll('button')].map(b => [b.id, b.ariaPressed])") == [
+        page.wait_for("!!document.querySelector('#wf-projects button')")
+        assert page.eval("[...document.querySelectorAll('#waterfall .session-views button')]"
+                         ".map(b => [b.id, b.ariaPressed])") == [
             ["list-view", "false"], ["tree-view", "false"], ["waterfall-view", "true"]]
         assert page.eval("[view.session, input.value]") == [sid, "keep my draft"]
         if target == "tree":

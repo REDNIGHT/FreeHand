@@ -36,7 +36,7 @@ from typing import Any
 
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
                       vcs, workbench)
-from freehand import conversation_tree, reading_bookmark, tree_delete
+from freehand import conversation_tree, reading_bookmark, tree_delete, waterfall
 from freehand.control import IMAGES_MAX, ControlError, Controller
 from freehand.commands import trim
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
@@ -256,6 +256,7 @@ class Hub:
         self.active = time.time()                    # the last request: a background server ends once idle
         self.workbench = workbench.Workbench(self)
         self.scheduler = Scheduler(self)
+        self.waterfall = waterfall.Waterfall(self)
         self.html_previews = HTMLPreviews()
         self.on_shutdown: Any = None                 # a background server: how /api/shutdown stops it
 
@@ -471,7 +472,8 @@ class Hub:
                     # Keep layout-only rows out of search, activity and conversation selection.
                     if info['id'] in layout.empty_nodes:
                         empty = group.setdefault("empty_nodes", [])
-                        empty.append({**info, "parent": parent, "index": len(group["sessions"]) + len(empty)})
+                        empty.append({**info, "parent": parent, "index": len(group["sessions"]) + len(empty),
+                                      **({"flow": True} if "flow" in layout.empty_nodes[info['id']] else {})})
                         continue
                     row = self.row(info)
                     status = "running" if row["busy"] else conversation_tree.status(info)
@@ -970,6 +972,20 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001  (no key, no network, a service without a model list)
                 code, message = connections.discovery_error(exc)
                 raise ApiError(502, message, code="discovery_" + code) from None
+        elif parts == ["api", "waterfall", "flows"]:
+            self.json(hub.waterfall.snapshot(query.get('path')))
+        elif parts == ["api", "waterfall", "flows", "events"]:
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/x-ndjson')
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.close_connection = True
+            try:
+                for item in hub.waterfall.updates(query.get('path')):
+                    self.wfile.write(((json.dumps(item) if item else '') + '\n').encode())
+                    self.wfile.flush()
+            except OSError:
+                pass
         elif parts == ["api", "archived"]:            # a project's archived sessions, which the list leaves out
             project = None if query.get("no_project") == "1" else str(query.get("path") or "")
             self.json({"hits": [hub.row(s) for s in session.all_sessions()
@@ -1216,6 +1232,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _post(self, parts: list[str], data: dict[str, Any]) -> dict[str, Any]:
         hub = self.hub
+        if len(parts) == 4 and parts[:3] == ["api", "waterfall", "flows"]:
+            return hub.waterfall.action(parts[3], data)
         if len(parts) == 3 and parts[:2] == ["api", "scheduler"]:
             try:
                 return hub.scheduler.api(parts[2], data)
@@ -1429,6 +1447,7 @@ def make_server(cwd: Path, port: int = 0) -> tuple[ThreadingHTTPServer, Hub]:
 
     def close_workbench() -> None:
         hub.scheduler.close()
+        hub.waterfall.close()
         for controller in list(hub.controllers.values()):
             controller.closed = True
             controller.suggestions.cancel()

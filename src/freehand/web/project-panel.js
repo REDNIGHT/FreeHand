@@ -27,7 +27,13 @@ window.freehandProject = (() => {
   async function open(key = 'project') {
     const project = view.projectView;
     if (!project) return;
-    if (project.nodeId) return openDrawer('emptyNode', '', [], []);
+    if (project.nodeId) {
+      const group = view.overview.projects.find(p => p.path === project.path);
+      if (group?.empty_nodes?.some(n => n.id === project.nodeId && n.flow)) {
+        return freehandWaterfall.info(project.path, project.nodeId);
+      }
+      return openDrawer('emptyNode', '', [], []);
+    }
     const [kind, en, zh] = tabs().find(([id]) => id === key) || pages[0];
     const body = el('div', 'workbench project-panel');
     body.dataset.section = kind;

@@ -113,6 +113,16 @@ def branch_view(root: Path) -> dict[str, Any]:
             "branch_dates": dates, "branch_commits": commits, "upstream": upstream, "ahead": ahead, "behind": behind}
 
 
+def history(root: Path) -> list[dict]:
+    if not _try(root, 'rev-parse', '--verify', 'HEAD'):
+        return []
+    raw = workbench.read_git(root, 'log', '--first-parent', '-30', '-z',
+                             '--format=%H%x00%P%x00%ct%x00%an%x00%B', names=[])
+    fields = raw.split('\0')
+    return [dict(node=node, parents=parents.split(), time=int(stamp), author=author, message=message.strip())
+            for node, parents, stamp, author, message in zip(*[iter(fields)] * 5)]
+
+
 def worktree_view(root: Path) -> dict[str, Any]:
     from freehand import checkout_activity
     view = branch_view(root)

@@ -32,8 +32,9 @@ def summary(root: Path) -> dict:
         return {**info, 'error': str(exc)}
 
 
-def history(root: Path) -> list[dict]:
-    return json.loads(hg(root, 'log', '-l', '30', '-Tjson'))
+def history(root: Path, *, checkout: bool = False) -> list[dict]:
+    revisions = ['-r', 'reverse(ancestors(p1()))'] if checkout else []
+    return json.loads(hg(root, 'log', *revisions, '-l', '30', '-Tjson'))
 
 
 def status(root: Path) -> dict:

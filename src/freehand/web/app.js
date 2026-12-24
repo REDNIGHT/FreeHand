@@ -495,6 +495,7 @@ function popMenu(anchor, rows, cls = "", point = null) {
     const [label, action, cls, shortcut] = row;
     const button = el("button", cls || "");
     button.append(label);
+    if (action === null) button.disabled = true;
     if (shortcut) button.append(el("kbd", "", shortcut));
     button.type = "button";
     button.addEventListener("click", () => {
@@ -1997,6 +1998,9 @@ function showEvent(ev) {
       notice("Queued messages were not sent; they are back in the input.");
       break;
     }
+    case "waterfall":
+      if (view.state) { view.state.waterfall_stage = ev.stage; drawStopping(); drawReadOnly(); }
+      break;
     case "read_only":
       if (view.state) { view.state.read_only = ev.value; drawReadOnly(); }
       break;
@@ -3121,7 +3125,9 @@ function drawSendButton() {
                         || pendingAttachments().length);
   const stop = busy && !typed;
   const send = $("send");
-  send.disabled = view.savingReadOnly || (stop && stopping) || Boolean(pendingAttachments().length);
+  const queued = view.state?.waterfall_stage === "queued";
+  $("input").disabled = $("attach").disabled = queued;
+  send.disabled = queued || view.savingReadOnly || (stop && stopping) || Boolean(pendingAttachments().length);
   send.classList.toggle("stopping", stop && stopping);
   send.classList.toggle("empty", !busy && !typed);
   if (send.classList.contains("stop") !== stop || !send.firstChild) {
@@ -3140,7 +3146,9 @@ function drawStopping() {
   tick();
   drawSendButton();
   const state = view.state;
-  $("hint").textContent = state?.busy && state.stopping ? "Stopping…"
+  $("hint").textContent = state?.waterfall_stage === "queued"
+    ? (document.documentElement.lang === "zh-CN" ? "已排队，等待本流执行" : "Queued, waiting for this flow")
+    : state?.busy && state.stopping ? "Stopping…"
     : state?.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes" : "";
 }
 function setStopping(on) {
@@ -3285,7 +3293,8 @@ function modelName(name, text) {
 function drawReadOnly() {
   const box = $("read-only");
   box.checked = Boolean((view.state || view.next)?.read_only);
-  box.disabled = atWork(view.state) || view.sending || view.savingReadOnly || Boolean(view.session && !view.state);
+  box.disabled = ["prep", "queued"].includes(view.state?.waterfall_stage) || atWork(view.state)
+    || view.sending || view.savingReadOnly || Boolean(view.session && !view.state);
 }
 
 $("read-only").addEventListener("change", async (event) => {
@@ -3629,6 +3638,7 @@ function drawSessionLists() {
   results.replaceChildren();
   $("conversation-tree").hidden = !view.tree;
   $("waterfall").hidden = view.sidebar !== "waterfall";
+  window.freehandWaterfall?.sync();
   if (!view.tree) $("tree-groups").replaceChildren();
   if (view.sidebar !== "list") {
     for (const id of [...SECTIONS, "session-search"]) $(id).hidden = true;
@@ -4886,7 +4896,7 @@ function syncWaiting(state) {
 }
 
 async function send(mode = "steer") {
-  if (view.projectView || view.sending || view.savingReadOnly) return;
+  if (view.projectView || view.sending || view.savingReadOnly || view.state?.waterfall_stage === "queued") return;
   if (pendingAttachments().length) { toast("Wait for the attached files to finish reading"); return; }
   if (attachmentReads.some((r) => r.key === draftKey() && r.error)) {
     notice("Some attachments could not be added. Remove or reattach the failed files before sending.");

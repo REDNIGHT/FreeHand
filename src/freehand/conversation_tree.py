@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 import uuid
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from freehand import attachments, export, session, workbench
 from freehand.runtime import auth
@@ -277,7 +277,7 @@ class Tree:
         self.projects.insert(self.projects.index(target) + int(placement == 'after'), source)
         self.dirty = True
 
-    def move(self, sid: str, target: str, placement: str, project: str | None) -> None:
+    def move(self, sid: str, target: str, placement: str, project: str | None, *, restore: bool = False) -> None:
         if placement not in ('before', 'after', 'inside', 'root'):
             raise TreeError('Invalid drop position.')
         if placement == 'root':
@@ -286,7 +286,8 @@ class Tree:
             raise TreeError('Choose a destination.')
         for key in (sid, target) if target else (sid,):
             node = self.nodes.get(key) if isinstance(key, str) else None
-            if not node or node.get('archived') or session.project_path(node) != project:
+            if (not node or session.project_path(node) != project
+                    or (node.get('archived') and not (restore and key == sid))):
                 raise TreeError('Choose a visible conversation in this project.')
         check = target
         seen = set()
@@ -312,7 +313,8 @@ class Tree:
 
 
 def layout(found: list[dict] | None = None, projects: list[str] | None = None, *,
-           move: dict | None = None, node: dict | None = None) -> Tree:
+           move: dict | None = None, node: dict | None = None,
+           edit: Callable[[Tree], None] | None = None) -> Tree:
     change = node if node is not None else move
     path = auth.home() / 'conversation-tree.json'
     if found is None:
@@ -324,13 +326,15 @@ def layout(found: list[dict] | None = None, projects: list[str] | None = None, *
             if saved is None:
                 path.rename(path.with_name(f'{path.name}.corrupt-{time.time_ns()}'))
         except OSError as exc:
-            if change is not None:
+            if change is not None or edit:
                 raise TreeError('Cannot read the saved conversation tree.') from exc
             return Tree(found, projects or [], {})  # read-only fallback, never overwrite an unreadable original
         tree = Tree(found, projects or [], saved or {})
         if saved is None:
             tree.revision = time.time_ns() // 1000  # invalidate pre-recovery drags even if revision was 1
             tree.dirty = True
+        elif edit:
+            edit(tree)
         elif change is not None:
             if change.get('revision') != tree.revision:
                 raise TreeError('The tree changed. Refresh and try again.')
@@ -345,7 +349,7 @@ def layout(found: list[dict] | None = None, projects: list[str] | None = None, *
             session._atomic_write_json(path, {'revision': tree.revision, 'projects': tree.projects,
                                               'children': tree.children, 'promoted': tree.promoted,
                                               'empty_nodes': tree.empty_nodes})
-        if saved is None and change is not None:
+        if saved is None and (change is not None or edit):
             raise TreeError('The tree changed. Refresh and try again.')
     return tree
 

@@ -51,6 +51,7 @@
 | F037 | 对话级 Bot 模式：开关、职责、记忆与技能文本框自动保存与例行任务只读入口 | `bot-panel` | 应用层 | 无等价实现 |
 | F038 | 输入框下方的会话级只读模式：动态提示及常见写命令拦截 | `FreeHand-Waterfall-01` | 适配 | 无 |
 | F039 | 对话树选中项目，空白对话区与项目设置、工作树、只读分支分页 | `FreeHand-Waterfall-03` | 应用层 | 无等价实现 |
+| F040 | 瀑布流项目面板：工作树流、阶段队列、调度执行、归档与流信息 | `waterfall-panel` | 适配 | 无等价实现 |
 
 ## 实现、数据与升级检查
 
@@ -103,6 +104,7 @@
 | F037 | `bot_panel.py`、`web/bot-panel.*`、`scheduler/storage.py`、`web/scheduler.js` | 会话 `bot.json`；开关独立，计划只读 |
 | F038 | `extensions/read_only.py`、`control.py`、`hooks.py`、`web/app.js` | 会话 `config.json` 的 `read_only`；不改全局设置 |
 | F039 | `web/project-panel.*`、`workbench.py`、`task_panel.py` | 复用项目脚本、资料目录与 F033 快照；不新建会话 |
+| F040 | `waterfall.py`、`web/waterfall.*` | 空节点 `flow` 存顺序与暂停状态；对话 `waterfall` 存阶段、消息与提交，重启停住未完成项 |
 
 F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
 F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。
@@ -130,7 +132,7 @@ F012 空节点仅存入树布局，不创建会话。悬停空节点可新建子
 双击名称重命名，支持拖动排序、嵌套和折叠；右键删除后子项原位上移一级。
 回归：`tests/test_conversation_tree.py`、`tests/test_web_conversation_tree.py`。
 对话树当前选中行仅在鼠标悬停时显示右侧新建子对话和更多按钮，移开即隐藏；右键菜单与状态图标保留。
-F015 侧栏取消底部服务网址按钮，列表与树占满剩余高度。瀑布流是左侧独立空面板，隐藏添加项目按钮，记住选中视图；切换不改变当前对话和草稿。
+F015 侧栏取消底部服务网址按钮，列表与树占满剩余高度。瀑布流（F040）是左侧独立面板，隐藏添加项目按钮，记住选中视图；切换不改变当前对话和草稿。
 F012、F015 列表与树共用手动未读状态。活动按会话 ID 去重，分开显示运行和未读；重开或标为已查看后消除未读。
 F018、F024、F030 发送失败或首发中途切换时，原文、图片、文件和对话引用回到所属草稿，排在后续输入之前。
 F014 已撤销或不属于当前目录的快照不可恢复文件；保留仅回退对话的选项。索引在快照锁内更新并原子替换。
@@ -405,6 +407,7 @@ F036 仅在离开时未跟随最新的会话恢复阅读点。按轮次、正文
 | F037 | `test_bot_panel.py`、`test_web_bot_panel.py`、`test_scheduler.py`、`test_web_e2e.py`、`test_web_workbench.py` |
 | F038 | `test_read_only.py`、`test_web_read_only.py`、`test_web_compact_composer.py` |
 | F039 | `test_web_project_panel.py`、`test_web_conversation_tree.py` |
+| F040 | `test_waterfall.py`、`test_web_waterfall.py`、`test_web_layout.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
 

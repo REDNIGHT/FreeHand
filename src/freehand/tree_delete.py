@@ -28,7 +28,7 @@ def occupants(hub, target: Path, sid: str, users: list[dict]) -> None:
     # controllers: another process can have switched a session while this window still has its old cwd.
     controllers = hub.controllers.copy()
     uncertain = False
-    for folder in session.sessions_dir().iterdir():
+    for folder in session.sessions_dir().iterdir() if session.sessions_dir().exists() else ():
         if folder.name == sid:
             continue
         if folder.is_symlink():
@@ -74,14 +74,19 @@ def _idle(hub, sid: str, target: Path, cwd: Path, *, locked: bool) -> None:
         require(t.process.poll() is not None or (t.owner != sid and not _within(t.cwd, target)), TERMINALS, 409)
 
 
-def _checkout(hub, sid: str, result: dict, *, locked: bool) -> dict | None:
-    folder = session.sessions_dir() / sid
-    require(not folder.is_symlink(), UNKNOWN, 409)
-    info = read_json(folder / 'session.json')
-    cfg = read_json(folder / 'config.json')
-    require(info.get('id') == sid and info.get('interactive') and Path(info['cwd']).is_absolute()
-            and Path(cfg['workdir']).is_absolute(), UNKNOWN, 409)
-    cwd = Path(cfg['workdir']).resolve(strict=True)
+def _checkout(hub, sid: str, result: dict, *, locked: bool, flow: Path | None = None) -> dict | None:
+    if flow is not None:
+        cwd = flow.resolve(strict=True)
+        require(cwd == flow, CHANGED, 409)
+        info = {'cwd': str(cwd)}
+    else:
+        folder = session.sessions_dir() / sid
+        require(not folder.is_symlink(), UNKNOWN, 409)
+        info = read_json(folder / 'session.json')
+        cfg = read_json(folder / 'config.json')
+        require(info.get('id') == sid and info.get('interactive') and Path(info['cwd']).is_absolute()
+                and Path(cfg['workdir']).is_absolute(), UNKNOWN, 409)
+        cwd = Path(cfg['workdir']).resolve(strict=True)
     here = vcs.workspace(cwd)
     if not here.get('worktree'):
         require(not info.get('worktree'), UNKNOWN, 409)
@@ -89,6 +94,7 @@ def _checkout(hub, sid: str, result: dict, *, locked: bool) -> dict | None:
     if here.get('main_worktree') == here['worktree']:
         return None
     target = Path(here['worktree'])
+    require(flow is None or target == flow, CHANGED, 409)
     result.update(path=str(target), vcs=here['vcs'], branch=here.get('branch'), bookmark=here.get('bookmark'))
     if not locked:
         occupants(hub, target, sid, result.setdefault('occupants', []))
@@ -97,7 +103,7 @@ def _checkout(hub, sid: str, result: dict, *, locked: bool) -> dict | None:
     if here['vcs'] == 'git':
         require(here.get('branch') and here['branch'] != '(detached HEAD)',
                 'Switch to a branch before removing this worktree.', 409)
-    _idle(hub, sid, target, cwd, locked=locked)
+    _idle(hub, sid, target, cwd, locked=locked or flow is not None)
     return here
 
 
@@ -107,11 +113,11 @@ def _consent(sid: str, here: dict, identity, revision) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def preview(hub, sid: str) -> dict:
+def preview(hub, sid: str, *, flow: Path | None = None) -> dict:
     require(sid and Path(sid).name == sid and sid not in ('.', '..'), UNKNOWN, 409)
     result = {}
     try:
-        here = _checkout(hub, sid, result, locked=False)
+        here = _checkout(hub, sid, result, locked=False, flow=flow)
         if not here:
             return result
         main, target = Path(here['main_worktree']), Path(here['worktree'])
@@ -132,15 +138,15 @@ def preview(hub, sid: str) -> dict:
     return result
 
 
-def _remove_checkout(hub, sid: str, confirmation: str) -> None:
-    here = _checkout(hub, sid, {}, locked=True)
+def _remove_checkout(hub, sid: str, confirmation: str, *, flow: Path | None = None) -> None:
+    here = _checkout(hub, sid, {}, locked=True, flow=flow)
     require(here, CHANGED, 409)
     main, target = Path(here['main_worktree']), Path(here['worktree'])
     if here['vcs'] == 'git':
         def verify() -> None:
             # The ordinary workbench checks may scan a long session history. Recheck *after* those reads:
             # Git itself would still remove a clean checkout switched to a different branch.
-            require(_checkout(hub, sid, {}, locked=True) == here, CHANGED, 409)
+            require(_checkout(hub, sid, {}, locked=True, flow=flow) == here, CHANGED, 409)
             identity = git_worktrees.verified(main, target)
             revision = git_worktrees.check_clean(target, identity)
             require(_consent(sid, here, identity, revision) == confirmation, CHANGED, 409)

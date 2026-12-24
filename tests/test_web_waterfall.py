@@ -1,0 +1,133 @@
+"""Exercise the waterfall from the existing sidebar, without a real provider or checkout."""
+from pathlib import Path
+
+from browser_ui import click, review_screenshots
+from freehand import session
+from test_waterfall import board as fixture
+from test_web_e2e import chrome_page as browser
+from test_web_workbench import start
+from test_workbench import create
+
+board = fixture
+chrome_page = browser
+
+
+def show(board, page):
+    sid = create(board.client)
+    start(page, board.client, sid)
+    page.set_viewport(1440, 900)
+    page.eval("freehandLanguage('zh'); $('waterfall-view').click()")
+    page.wait_for("!!document.querySelector('.wf-lane')")
+    return sid
+
+
+def test_board_and_details(board, chrome_page):
+    page = chrome_page
+    for title, stage in [('组件方案评审', 'prep'), ('修复登录超时', 'queued'), ('更新使用说明', 'done')]:
+        sid = board.create()
+        session.set_title(board.client.hub.controller(sid).dir, title)
+        if stage != 'prep':
+            board.post('move', stage=stage, id=sid)
+    for branch, title in [('search', '搜索建议'), ('docs', '教程整理')]:
+        lane = board.post('add', directory=branch, branch=branch, **board.source)['id']
+        row = board.post('create', flow=lane)['id']
+        session.set_title(board.client.hub.controller(row).dir, title)
+    sid = show(board, page)
+    page.eval("$('input').value = 'keep this draft'")
+    click(page, '.wf-lane')
+    page.wait_for("!!document.querySelector('.wf-info .wf-log')")
+    assert page.eval("[view.session, $('input').value]") == [sid, 'keep this draft']
+    assert page.eval("document.querySelector('.wf-run').title.startsWith('开始执行。')")
+    assert page.eval("document.querySelectorAll('.wf-lane').length") == 3
+    review_screenshots(page, 'waterfall-details')
+    click(page, '.wf-link.queued')
+    page.wait_for("$('input').disabled && $('attach').disabled && $('send').disabled")
+    assert page.eval("$('hint').innerText") == '已排队，等待本流执行'
+    assert page.eval("view.drawer !== 'emptyNode'")
+    assert not board.fake.requests
+    click(page, '.wf-dot.queued', button='right')
+    page.wait_for("!!document.querySelector('.wf-menu')")
+    page.eval("[...document.querySelectorAll('.wf-menu button')].find(b=>b.textContent==='取消排队').click()")
+    page.wait_for("!$('input').disabled && !document.querySelector('.wf-dot.queued')")
+    assert page.eval("$('read-only').checked && $('read-only').disabled")
+
+
+def test_create_and_execute(board, chrome_page):
+    page = chrome_page
+    show(board, page)
+    click(page, '.wf-plus')
+    page.wait_for("view.state?.waterfall_stage === 'prep' && !!document.querySelector('.wf-dot')")
+    click(page, '.wf-dot', button='right')
+    page.wait_for("!!document.querySelector('.wf-menu')")
+    page.eval("[...document.querySelectorAll('.wf-menu button')].find(b=>b.textContent==='排队执行').click()")
+    page.wait_for("$('input').disabled && !document.querySelector('.wf-control').disabled")
+    assert not board.fake.requests
+    click(page, '.wf-control')
+    page.wait_for("!!document.querySelector('.wf-dot.done') && !$('input').disabled")
+    assert len(board.fake.requests) == 1
+
+
+def test_drag_order_and_restore_archive(board, chrome_page):
+    from test_web_conversation_tree import drag
+
+    page = chrome_page
+    a, b = board.create(), board.create()
+    show(board, page)
+    first, second = (f'.wf-dot[data-id="{sid}"]' for sid in (a, b))
+    assert drag(page, second, first, .1)
+    page.wait_for(f"document.querySelector('.wf-dot').dataset.id === '{b}'")
+    assert not drag(page, second, '[data-stage=running] .wf-cell')
+    assert drag(page, second, '[data-stage=queued] .wf-cell')
+    page.wait_for("!!document.querySelector('.wf-dot.queued')")
+    assert drag(page, second, '.wf-toggle')
+    page.wait_for("!document.querySelector('.wf-dot.queued') && "
+                  "document.querySelector('.wf-toggle').innerText.endsWith('1')")
+    click(page, '.wf-toggle')
+    page.wait_for("!!document.querySelector('.wf-old') && !document.querySelector('.wf-dot')")
+    assert drag(page, '.wf-old', '[data-stage=prep] .wf-cell')
+    page.wait_for("!document.querySelector('.wf-old')")
+    click(page, '.wf-collapse')
+    assert page.eval("document.querySelectorAll('.wf-dot.prep').length") == 2
+    assert not board.fake.requests
+
+
+def test_merge_link_and_tree_entry(board, chrome_page):
+    from test_workbench import git
+
+    board.post('add', directory='review', branch='review', **board.source)
+    side = board.flows()[1]['worktree']
+    git(side, 'commit', '--allow-empty', '-m', 'reviewed')
+    git(board.path, 'merge', '--no-ff', 'review', '-m', 'accepted review')
+    page = chrome_page
+    show(board, page)
+    page.wait_for("!!document.querySelector('.wf-area svg path')")
+    click(page, '.wf-pin[data-merge]')
+    page.wait_for("document.querySelector('.wf-commit-text')?.textContent === 'accepted review'")
+    click(page, 'dialog .btn')
+    click(page, '#tree-view')
+    node = f'.tree-empty[data-sid="{board.flow}"] .name'
+    page.wait_for(f"!!document.querySelector('{node}')")
+    click(page, node)
+    page.wait_for("document.querySelector('.wf-log small')?.innerText === 'review → project'")
+    assert page.eval("view.drawer === 'emptyNode' && !document.querySelector('.wf-info .wf-control')")
+
+
+def test_add_and_remove_checkout_from_board(board, chrome_page):
+    page = chrome_page
+    show(board, page)
+    click(page, '.wf-add')
+    page.wait_for("!!document.querySelector('dialog .choices button')")
+    click(page, 'dialog .choices button')
+    page.wait_for("!!document.querySelector('.worktree-form')")
+    click(page, '.worktree-form .ink')
+    page.wait_for("document.querySelectorAll('.wf-lane').length === 2")
+    target = board.flows()[1]['worktree']
+    click(page, '.wf-lane[aria-pressed=true]', button='right')
+    page.wait_for("!!document.querySelector('.wf-menu .danger')")
+    click(page, '.wf-menu .danger')
+    page.wait_for("!!document.querySelector('.wf-delete input')")
+    assert page.eval("!document.querySelector('.wf-delete input').checked")
+    click(page, '.wf-delete input')
+    click(page, 'dialog .danger')
+    page.wait_for("document.querySelectorAll('.wf-lane').length === 1")
+    assert not Path(target).exists()

@@ -726,8 +726,16 @@ def all_sessions() -> list[dict[str, Any]]:
     if not root.is_dir():
         return []
     found = [info(d) for d in root.iterdir() if d.is_dir() and (d / "session.json").exists()]
-    return sorted((s for s in found if s.get("turns") or s.get("has_messages")), key=lambda s: s["asked"],
-                  reverse=True)
+    # A flow creates a visible conversation before its first message, not a transient composer draft.
+    def visible(s):
+        if s.get("turns") or s.get("has_messages"):
+            return True
+        if str(s.get("tree_parent")).startswith("empty-"):
+            from freehand.workbench import read_json
+            return "waterfall" in read_json(s["path"] / "config.json")
+        return False
+
+    return sorted(filter(visible, found), key=lambda s: s["asked"], reverse=True)
 
 
 def find(prefix: str) -> Path | None:
