@@ -65,8 +65,11 @@ def test_board_and_details(board, chrome_page):
             [...area.querySelectorAll('.wf-cell')].every((cell, i) =>
                 [...cell.querySelectorAll('.wf-dot span')].every(dot => center(dot) === center(buttons[i]))));
     })()""")
+    heights = "[...document.querySelectorAll('.wf-area')].map(area => area.offsetHeight)"
+    original = page.eval(heights)
     review_screenshots(page, 'waterfall-details')
     click(page, '.wf-toggle')
+    assert page.eval(heights) == [44] * 4
     assert page.eval("document.querySelectorAll('.wf-tray button').length") == 3
     assert page.eval("document.querySelector('.wf-toggle').title") == '收起归档 3'
     assert page.eval("getComputedStyle(document.querySelector('.wf-toggle')).boxShadow !== 'none'")
@@ -75,6 +78,7 @@ def test_board_and_details(board, chrome_page):
     click(page, '.wf-toggle[aria-expanded=true]')
     assert page.eval("!document.querySelector('.wf-tray') && "
                      "document.querySelector('.wf-toggle[aria-expanded=false]').title === '展开归档 3'")
+    assert page.eval(heights) == original
     click(page, '.wf-link.queued')
     page.wait_for("$('input').disabled && $('attach').disabled && $('send').disabled")
     assert page.eval("$('hint').innerText") == '已排队，等待本流执行'

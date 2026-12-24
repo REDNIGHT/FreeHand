@@ -334,7 +334,7 @@ window.freehandWaterfall = (() => {
     const areas = stages.map((stage, index) => {
       const area = el('div', 'wf-area wf-grid');
       area.dataset.stage = stage;
-      area.style.flexGrow = [30, 12, 18, 40][index];
+      if (!expanded) area.style.flexGrow = [30, 12, 18, 40][index];
       area.append(el('span', 'wf-label', label(stage)));
       for (const f of lanes) {
         const cell = el('div', 'wf-cell'), items = rows(f, stage);
