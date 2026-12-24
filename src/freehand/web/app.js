@@ -3292,14 +3292,15 @@ function modelName(name, text) {
 
 function drawReadOnly() {
   const box = $("read-only");
-  box.checked = Boolean((view.state || view.next)?.read_only);
+  $("read-only-label").hidden = !view.state;
+  box.checked = Boolean(view.state?.read_only);
   box.disabled = ["prep", "queued"].includes(view.state?.waterfall_stage) || atWork(view.state)
     || view.sending || view.savingReadOnly || Boolean(view.session && !view.state);
 }
 
 $("read-only").addEventListener("change", async (event) => {
   const id = view.session, value = event.target.checked;
-  if (!id) { chooseNext("read_only", value); return; }
+  if (!id) return;
   view.savingReadOnly = true;
   event.target.disabled = true;
   drawSendButton();
@@ -4356,7 +4357,7 @@ async function ensureSession(firstSend = false, onOpen) {
   const chosen = view.next || {};                     // picked on the new-session page: now the session's
   view.next = null;
   keep("next", null);
-  for (const key of ["read_only", "model", "reasoning_effort"]) {
+  for (const key of ["model", "reasoning_effort"]) {
     if (chosen[key] && chosen[key] !== view.state[key]
         && (key !== "model" || chosen.models_scope === view.state.models_scope)) {
       const result = await api(at("config"), { key, value: chosen[key] });
