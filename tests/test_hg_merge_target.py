@@ -171,6 +171,16 @@ def test_legacy_merge_back_keeps_branch_and_waits_for_review(client, repo):
     assert hgflow.current(repo)['merging'] and hgflow.current(repo)['branch'] == 'default'
 
 
+def test_busy_share_does_not_queue_merge(client, repo, task, monkeypatch):
+    c, sent = task
+    edit(repo, 'incoming')
+    state = info(client, c)
+    monkeypatch.setattr(c, 'busy', True)
+    code, result = submit(client, c, state, incoming=True)
+    assert code == 200 and not result['merged'] and '正在使用' in result['reason']
+    assert not sent and not history(c.dir) and not c.agent.items
+
+
 def test_refuse_unrelated_target_and_protect_uncommitted_work(client, repo, task, tmp_path):
     c, sent = task
     edit(c.cwd, 'topic changes')
@@ -179,8 +189,8 @@ def test_refuse_unrelated_target_and_protect_uncommitted_work(client, repo, task
     assert submit(client, c, state, foreign)[0] == 409 and not sent
     (repo / 'code').write_text('uncommitted')
     code, result = submit(client, c, state)
-    assert code == 200 and not result['merged'] and len(sent) == 1
-    assert '未提交' in sent[0][0] and (repo / 'code').read_text() == 'uncommitted'
+    assert code == 200 and not result['merged'] and not sent
+    assert '未提交' in result['reason'] and (repo / 'code').read_text() == 'uncommitted'
     assert not hgflow.current(repo)['merging']
 
 

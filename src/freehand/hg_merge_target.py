@@ -9,7 +9,7 @@ from pathlib import Path
 
 from freehand import conversation_branch, hgflow, hgshares, session
 from freehand.control_events import ControlError
-from freehand.merge_target import STALE, ai_enabled, handoff, record_merge
+from freehand.merge_target import STALE, MergeBlocked, ai_enabled, handoff, record_merge
 from freehand.vcs import HgError, hg, hg_root
 from freehand.workbench import WorkbenchError, read_json, require
 
@@ -274,14 +274,14 @@ def _merge(bench, root: Path, dest: Path, data: dict, main: Path, records: dict,
         if dest != root:
             hgshares.idle(bench, dest)
     except (ControlError, WorkbenchError):
-        return '工作目录正在使用中，请勿打断其他任务。'
+        raise MergeBlocked('工作目录正在使用中，请等待任务结束后再合并。') from None
     try:
         with ThreadPoolExecutor(max_workers=1) as pool:
             pending = pool.submit(hgflow.clean, dest) if dest != root else None
             source = hgflow.clean(root)
             checkout = pending.result() if pending else source
     except WorkbenchError:
-        return '工作目录存在未提交修改、未跟踪文件或未完成的合并。'
+        raise MergeBlocked('工作目录存在未提交修改、未跟踪文件或未完成的合并。') from None
     require(source['node'] == data.get('sourceId') and source['branch'] == data.get('branch')
             and source['bookmark'] == data.get('bookmark'), STALE, 409)
     exact = _ref(dest, checkout) == data['destination'] and checkout['node'] == target['node']
@@ -375,10 +375,12 @@ def operate(bench, c, root: Path, data: dict) -> dict:
             _check_bound_share(main, here, other)
         try:
             reason = _merge(bench, root, dest, data, main, records, other, state['incoming'])
+        except MergeBlocked as exc:
+            return {'merged': False, 'reason': str(exc)}
         except (HgError, OSError, WorkbenchError, ControlError) as exc:
             if str(exc) == STALE:
                 raise
-            reason = 'Hg 操作失败，请检查合并状态，保留原有分支和活动书签。'
+            return {'merged': False, 'reason': 'Hg 操作失败，请检查合并状态，保留原有分支和活动书签。'}
     if not reason:
         if reason is not None:
             record_merge(c, data, destination=ref)

@@ -279,7 +279,9 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         else if (result.handoff) toast(result.handoff === 'queued'
           ? tr('Merge failed. Queued for AI.', '合并失败，已排队交给 AI 处理')
           : tr('Merge failed. Sent to AI.', '合并失败，已交给 AI 处理'));
-        else toast(tr('Merge failed. AI handoff failed: ', '合并失败，未能交给 AI：') + result.deliveryError);
+        else if (result.deliveryError) {
+          toast(tr('Merge failed. AI handoff failed: ', '合并失败，未能交给 AI：') + result.deliveryError);
+        } else toast(result.reason);
         if (result.retained) notice(tr('Worktree retained: ', '已保留工作树：') + result.retained);
       } finally {
         anchor.disabled = false;
@@ -345,7 +347,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       'History includes return merges. No merge into main needed.', '含纯回合并提交，无需再合入主线。')));
     if (s.changes) footer.append(el('div', 'sub', tr('Uncommitted changes', '存在未提交修改')));
     if (!action.disabled || !incoming.disabled) footer.append(el('div', 'sub',
-      tr('On failure, ask AI in this chat to take over.', '合并失败时，自动交给本对话的 AI 处理。')));
+      tr('On conflict, ask AI in this chat to take over.', '合并冲突时，自动交给本对话的 AI 处理。')));
     const same = s.branch === s.target && (!dest || (dest.path === s.root && s.bookmark === dest.bookmark));
     footer.append(aiMergeOption(tr, s.aiMerge, !live || same, async enabled => {
       if (here !== placeKey() || anchor.disabled) throw new Error(tr('Reopen the menu.', '请重新打开菜单。'));

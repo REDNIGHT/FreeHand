@@ -37,6 +37,20 @@ def check_arrows(page, forward, reverse):
     }})()""")
 
 
+def test_blocked_quick_merge_shows_reason_without_handoff(client, checkout, chrome_page):
+    c, sent = checkout
+    commit(client.hub.cwd, 'main work')
+    (c.cwd / 'a.txt').write_text('local work')
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("!!document.querySelector('.quick-merge:enabled')")
+    click(page, '.quick-merge')
+    page.wait_for("$('toasts').textContent.includes('当前工作树存在未提交的修改')")
+    review_screenshots(page, 'git-merge-blocked')
+    assert not sent and not c.agent.items and (c.cwd / 'a.txt').read_text() == 'local work'
+
+
 def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     c, sent = checkout
     page = chrome_page
