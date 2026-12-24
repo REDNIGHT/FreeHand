@@ -134,7 +134,6 @@ def test_merge_integrates_main_and_records_one_success_on_original_branch(client
     c.agent.journal('assistant', text='已完成登录功能，测试通过。')
     c.agent.journal('turn_end', status='replied')
     c.mine()
-    conversation_branch.save_merge(c.dir, {'target': 'main', 'syncBack': True})
     page = chrome_page
     start(page, client, c.dir.name)
     page.wait_for("!!document.querySelector('.merge-target[data-status=pending]')")

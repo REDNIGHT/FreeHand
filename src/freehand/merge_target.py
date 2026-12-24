@@ -94,7 +94,7 @@ def _git_state(cwd: Path, root: Path, heads: dict, source: str, target: str, pre
         merged, incoming = ahead == 0, behind > 0
     return {'repo': True, 'root': str(root), 'cwd': str(cwd), 'branch': source, 'branches': list(heads) if menu else [],
             'aiMerge': bool(target and target != source and ai_enabled(prefs, root, source)),
-            'syncBack': prefs.get('syncBack', True), 'incoming': incoming, **counts,
+            'incoming': incoming, **counts,
             'target': target, 'sourceId': heads.get(source), 'targetId': heads.get(target), 'merged': merged}
 
 
@@ -242,11 +242,6 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
         prefs['aiMerge'] = enabled
         conversation_branch.save_merge(c.dir, prefs)
         return {'aiMerge': enabled}
-    if data.get('action') == 'sync-preference':
-        require(isinstance(data.get('syncBack'), bool), 'Choose whether to sync after merging.')
-        prefs = conversation_branch.merge_prefs(c.dir)
-        conversation_branch.save_merge(c.dir, {**prefs, 'syncBack': data['syncBack']})
-        return {'syncBack': data['syncBack']}
     if root := vcs.hg_root(cwd):
         from freehand import hg_merge_target
         if data.get('action') == 'select' and data.get('target') == '':
@@ -266,9 +261,10 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
         prefs['target'] = target
         conversation_branch.save_merge(c.dir, prefs)
         return _git_state(cwd, root, heads, source, target, prefs, menu=True)
-    state = choices(c, cwd)
-    source = state['branch']
-    require(source and source == data.get('branch') and target in state['branches'] and target != source, STALE, 409)
+    state = choices(c, cwd, menu=False)
+    source = state.get('branch')
+    require(source and source == data.get('branch') and target != source
+            and state['sourceId'] and state['targetId'], STALE, 409)
     incoming = data.get('action') == 'merge-from-main'
     require((incoming or data.get('action') == 'merge') and data.get('confirm') is True, 'Confirm the merge.')
     require(all(state[k] == data.get(k) for k in ('target', 'sourceId', 'targetId')), STALE, 409)

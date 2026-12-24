@@ -196,7 +196,6 @@ def _only_return_merges(root: Path, node: str, base: str) -> bool:
 def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: dict, *, menu: bool) -> dict:
     state = {'repo': True, 'vcs': 'hg', 'root': str(root), 'cwd': str(cwd), 'branch': here['branch'],
              'aiMerge': False,
-             'syncBack': prefs.get('syncBack', True),
              'bookmark': here['bookmark'], 'sourceId': here['node'], 'target': '', 'merged': None, 'targets': []}
     other, state['targets'] = _lookup(main, root, records, here, prefs, menu=menu)
     state['mainRoot'] = str(main)
@@ -269,28 +268,30 @@ def _merge_in_temporary_share(main: Path, dest: Path, source: dict, target: dict
 
 def _merge(bench, root: Path, dest: Path, data: dict, main: Path, records: dict,
            target: dict, diverged: bool) -> str | None:
+    incoming = data['action'] == 'merge-from-main'
+    check_dest = not incoming and dest != root
     try:
         hgshares.idle(bench, root)
-        if dest != root:
+        if check_dest:
             hgshares.idle(bench, dest)
     except (ControlError, WorkbenchError):
         raise MergeBlocked('工作目录正在使用中，请等待任务结束后再合并。') from None
     try:
         with ThreadPoolExecutor(max_workers=1) as pool:
-            pending = pool.submit(hgflow.clean, dest) if dest != root else None
+            pending = pool.submit(hgflow.clean, dest) if check_dest else None
             source = hgflow.clean(root)
             checkout = pending.result() if pending else source
     except WorkbenchError:
         raise MergeBlocked('工作目录存在未提交修改、未跟踪文件或未完成的合并。') from None
     require(source['node'] == data.get('sourceId') and source['branch'] == data.get('branch')
             and source['bookmark'] == data.get('bookmark'), STALE, 409)
+    if incoming:
+        return _integrate(main, records, target, source, root, back=True)
     exact = _ref(dest, checkout) == data['destination'] and checkout['node'] == target['node']
     if not exact:
         # A private bookmark may be inactive, but never move an active one behind its checkout's back.
         require(not target['bookmark'] or checkout['bookmark'] != target['bookmark'], STALE, 409)
         require(dest == main or target['bookmark'], STALE, 409)
-    if data['action'] == 'merge-from-main':
-        return _integrate(main, records, target, source, root, back=True)
     if diverged:
         reason = _integrate(main, records, target, source, root)
         if reason:

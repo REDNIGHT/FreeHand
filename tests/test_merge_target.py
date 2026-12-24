@@ -39,11 +39,11 @@ def status(client, c):
     return info
 
 
-def submit(client, c, state, target=None, *, sync=False, incoming=False):
+def submit(client, c, state, target=None, *, incoming=False):
     action = 'merge-from-main' if incoming else 'merge'
     return post(client, 'merge-target', c.dir.name, expected_cwd=str(c.cwd), branch=state['branch'],
                 action='select' if target else action, target=target or state['target'], confirm=not target,
-                sourceId=state['sourceId'], targetId=state['targetId'], syncBack=sync)
+                sourceId=state['sourceId'], targetId=state['targetId'])
 
 
 def commit(folder, text):
@@ -312,7 +312,7 @@ def test_merge_from_main_leaves_main_intact(client, checkout, diverged):
     assert submit(client, c, old, incoming=True)[0] == 409
     state = status(client, c)
     assert state['incoming'] and state['merged'] is not diverged
-    assert submit(client, c, state, sync=True, incoming=True) == (200, {'merged': True})
+    assert submit(client, c, state, incoming=True) == (200, {'merged': True})
     assert (c.cwd / 'other').read_text() == 'main only' and (main / 'a.txt').read_text() == 'one\n'
     assert git(c.cwd, 'branch', '--show-current').strip() == 'feature/login' and not sent
     after = status(client, c)
@@ -341,6 +341,21 @@ def test_select_current_as_mainline_never_merges(client, checkout):
     for incoming in (True, False):
         assert submit(client, c, selected, incoming=incoming)[0] == 409
     assert not sent and git(c.cwd, 'rev-parse', 'HEAD').strip() == before['sourceId']
+
+
+@pytest.mark.parametrize('incoming', [False, True])
+def test_merge_reads_only_source_and_main_refs(client, checkout, monkeypatch, incoming):
+    from freehand import merge_target
+    c, _ = checkout
+    state = diverge(client, c)
+    heads = merge_target.local_heads
+
+    def limited(root, *branches):
+        assert branches == ('feature/login', 'main')
+        return heads(root, *branches)
+
+    monkeypatch.setattr(merge_target, 'local_heads', limited)
+    assert submit(client, c, state, incoming=incoming) == (200, {'merged': True})
 
 
 def test_summary_limits_refs_and_keeps_both_directions(client, checkout, monkeypatch):
