@@ -15,8 +15,8 @@ TIMEOUT_S = 45
 INPUT_BYTES = 4608
 
 
-def analyze(cfg: dict, prompt: str, text: str, *, input_bytes: int = INPUT_BYTES, output_tokens: int = 1024) -> dict:
-    if len(prompt.encode()) + len(text.encode()) > input_bytes:
+def analyze(cfg: dict, prompt: str, text: str) -> dict:
+    if len(prompt.encode()) + len(text.encode()) > INPUT_BYTES:
         raise ValueError('analysis input too large')
     with tempfile.TemporaryDirectory(prefix='freehand-trim-') as td:
         # Both the disposable agent and its sibling call trace must disappear with this directory.
@@ -25,7 +25,7 @@ def analyze(cfg: dict, prompt: str, text: str, *, input_bytes: int = INPUT_BYTES
         agent.provider = providers.get(cfg.get('provider'))
         agent.cfg.update(cfg, workdir=td, status_line=False, progress_updates=False, request_extra={},
                          reasoning_effort='low', reasoning_summary=None, mid_turn_steering=False,
-                         max_output_tokens=None if agent.provider.name == providers.COPILOT else output_tokens,
+                         max_output_tokens=None if agent.provider.name == providers.COPILOT else 1024,
                          stream_idle_timeout_ms=TIMEOUT_S * 1000)
         request = SummaryRequest(agent)
         request.prompt = prompt

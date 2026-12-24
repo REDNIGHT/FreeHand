@@ -1,4 +1,4 @@
-"""Bot settings belong to one conversation. They never send messages or modify its schedule."""
+"""Bot settings belong to one conversation. Only an explicit organization request starts a turn."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -65,8 +65,8 @@ def operate(c, data: dict, hub) -> dict:
             c._check_open()
             config = load(c.dir)
             _check_memory(config, data)
-            cfg = dict(c.agent.cfg)
-        return {'memory': bot_memory.suggest(cfg, c.dir, config, MEMORY_PROMPT_MAX)}
+            result = bot_memory.start(c, config['memory'], MEMORY_PROMPT_MAX)
+        return {'memory': result.result()}
 
     with c.lock:
         c._check_open()

@@ -1,10 +1,11 @@
-"""Manual Bot memory suggestions never run a chat turn or replace notes without an explicit apply."""
+"""Only a Bot panel click turns an ordinary chat reply into an editable memory preview."""
 import json
 
-from fakes import call, say
+from fakes import say
 from freehand import bot_panel
 from test_bot_panel import call as bot, enabled
-from test_trim import history, record
+from freehand.extensions import bot_memory
+from repl_driver import wait_until
 import test_workbench as wb
 from test_workspace_context import model as responses
 
@@ -12,27 +13,24 @@ client = wb.client
 model = responses
 
 
-def test_memory_uses_only_recent_display_text_and_requires_apply(client, model, tmp_path):
-    folder = history(tmp_path)
-    sid = folder.name
-    record(folder, 'reasoning', text='private reasoning')
-    assert bot(client, sid, action='set-enabled', enabled=True)[0] == 200
+def test_organize_is_a_normal_turn_with_prior_context_and_explicit_apply(client, model):
+    sid = enabled(client)
+    c = client.hub.controller(sid)
+    model.script[:] = [[say('普通回复')]] * 5 + [[say('整理完成。\n```memory\n用中文回复\n```')]]
+    for n in range(5):
+        assert c.turn(f'历史问题 {n}', [])
     assert bot(client, sid, action='duty', text='审查')[0] == 200
-    transcript = (folder / 'transcript.json').read_bytes()
-    model.script[0] = [say(json.dumps({'memory': '用中文回复'}))]
     assert bot(client, sid, action='organize', original='') == (200, {'memory': '用中文回复'})
-    request, = model.requests
-    assert request['tools'] == [] and len(request['input']) == 1
-    text = request['input'][0]['content'][0]['text']
-    data = json.loads(text)
-    assert data['memory'] == '' and data['duty'] == '审查'
-    assert len(data['recent']) == 8 and data['recent'][-1] == {'role': 'assistant', 'text': 'Reply 4'}
-    assert all(s not in text for s in ['private reasoning', 'private tool output', 'Question 0', 'image_url'])
-    assert bot_panel.load(folder)['memory'] == ''
+    wait_until(lambda: not c.busy)
+    request = model.requests[-1]
+    assert len(model.requests) == 6 and request['tools'] == model.requests[0]['tools']
+    assert '历史问题 0' in json.dumps(request['input'], ensure_ascii=False)
+    assert '审查' in request['instructions'] and bot_memory.TITLE in request['input'][-1]['content'][0]['text']
+    assert c.asked()[-1]['display']['text'] == bot_memory.TITLE and not c.listeners
+    assert bot_panel.load(c.dir)['memory'] == ''
     assert bot(client, sid, action='apply-memory', original='', text='编辑后的结果')[0] == 200
-    assert bot_panel.load(folder)['memory'] == '编辑后的结果'
-    assert (folder / 'transcript.json').read_bytes() == transcript
-    assert len(model.requests) == 1
+    assert bot_panel.load(c.dir)['memory'] == '编辑后的结果'
+    assert len(model.requests) == 6
 
 
 def test_no_auto_collection_stale_or_disabled_updates(client, model):
@@ -49,14 +47,34 @@ def test_no_auto_collection_stale_or_disabled_updates(client, model):
     assert not model.requests
 
 
-def test_bad_or_oversized_suggestions_never_replace_memory(client, model):
+def test_only_the_organizing_turn_can_propose_memory(client, model):
     sid = enabled(client)
-    folder = client.hub.controller(sid).dir
+    c = client.hub.controller(sid)
     memory = '需要整理' * 600
     assert bot(client, sid, action='memory', text=memory)[0] == 200
-    model.script[:] = [[call('bash', 1, command='pwd')], [say('invalid')], [say('{"memory":""}')],
-                       [say(json.dumps({'memory': 'x' * 2001}))]]
-    for i in range(4):
+    model.script[:] = [[say('```memory\n普通回复\n```')], [say('没有建议')],
+                       [say('```memory\n' + 'x' * 2001 + '\n```')]]
+    assert c.turn('普通问题', [])
+    for _ in range(2):
         assert bot(client, sid, action='organize', original=memory)[0] == 409
-        assert len(model.requests) == i + 1 and bot_panel.load(folder)['memory'] == memory
-    assert json.loads(model.requests[0]['input'][0]['content'][0]['text'])['memory'] == memory
+        wait_until(lambda: not c.busy)
+        assert bot_panel.load(c.dir)['memory'] == memory and not c.listeners
+    assert memory in model.requests[1]['input'][-1]['content'][0]['text']
+    assert len(model.requests) == 3
+
+
+def test_busy_or_rejected_turn_does_not_leave_a_listener(client, model, monkeypatch):
+    sid = enabled(client)
+    c = client.hub.controller(sid)
+    bot(client, sid, action='memory', text='原文')
+    with monkeypatch.context() as patch:
+        patch.setattr(c, 'busy', True)
+        assert bot(client, sid, action='organize', original='原文')[0] == 409
+        assert not c.waiting and not c.listeners
+
+    def reject(*args, **kwargs):
+        raise ValueError('拒绝发送')
+
+    monkeypatch.setattr(c, 'send', reject)
+    assert bot(client, sid, action='organize', original='原文')[0] == 409
+    assert not c.listeners and not model.requests
