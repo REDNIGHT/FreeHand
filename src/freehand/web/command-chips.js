@@ -39,7 +39,7 @@ function draftTokens() {
   }
   const kinds = new Map(view.commands.filter(c => !(c.name === "trim" && c.kind === "builtin"))
     .map(c => [c.name, c.kind]));
-  return commandTokens(input.value, kinds);
+  return commandTokens(input.value, kinds).filter(t => t.name !== "wait" || t.kind !== "builtin" || !t.start);
 }
 
 function messageParts(entry) {

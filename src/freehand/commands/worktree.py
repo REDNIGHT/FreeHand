@@ -94,8 +94,9 @@ def register(sub: argparse._SubParsersAction) -> None:
     new.add_argument('--bookmark', action='store_true', help='Hg only: create an independent bookmark with this name')
     new.add_argument('--title', help='override the conversation title')
     new.add_argument('--base', help='starting revision (default: parent checkout commit, otherwise current commit)')
+    new.add_argument('--connection', help='saved connection ID or unique name (default: initiating conversation)')
     models = new.add_mutually_exclusive_group()
-    models.add_argument('--model', help='candidate on the initiating connection (see freehand models --json)')
+    models.add_argument('--model', help='candidate on the selected connection (see freehand models --json)')
     models.add_argument('--manual-model', help='explicit user-specified ID on this connection, not verified')
     new.add_argument('--effort', help='reasoning level supported by the chosen model')
     new.add_argument('-s', '--no-child', action='store_true', help='switch this conversation after its turn')
@@ -226,8 +227,8 @@ def start(state: Path, args: argparse.Namespace) -> None:
     name = args.name
     title = name if args.title is None else ' '.join(args.title.split())
     check(not args.no_child or args.title is None, '--title only applies to a new conversation.')
-    check(not args.no_child or all(v is None for v in (args.model, args.manual_model, args.effort)),
-          'Model and effort options only apply to a new conversation.')
+    check(not args.no_child or all(v is None for v in (args.connection, args.model, args.manual_model, args.effort)),
+          'Connection, model and effort options only apply to a new conversation.')
     message = '' if args.no_child else sys.stdin.read(32001)
     check(args.no_child or (message.strip() and len(message) <= 32000 and 0 < len(title) <= 100),
           'Supply a valid message and title.')
@@ -258,7 +259,8 @@ def start(state: Path, args: argparse.Namespace) -> None:
     if kind == 'hg':
         record['bookmark'] = name if args.bookmark else None
     check_ref(root, kind, name, args.bookmark)
-    connection, overrides = model_selection.select(cwd, args.model, args.effort, manual=args.manual_model)
+    connection, overrides = model_selection.select(cwd, args.model, args.effort, manual=args.manual_model,
+                                                   connection=args.connection)
     if args.manual_model is not None:
         print('Manual model: availability on this connection is unverified.', file=sys.stderr)
     selection = mainline(root, kind, name, args.mainline)
@@ -302,7 +304,7 @@ def prepare(folder: Path, record: dict, connection: dict, overrides: dict, reque
           'New conversation model or connection mismatch. Not sending.')
     effort = config['reasoning_effort'] if session.model_efforts(config) else None
     check(requested is None or requested == effort, 'Reasoning effort changed. Not sending.')
-    record.update(model=config['model'], effort=effort)
+    record.update(connection=config['connection_id'], model=config['model'], effort=effort)
     check(info.get('tree_parent') == record['parent'] and info['project'] == str(root) and tree != root
           and tree.is_relative_to(auth.home().resolve() / 'worktrees') and tree.is_dir() and tree.resolve() == tree
           and info['cwd'] == record['tree'] and info['worktree']['base'] == base,
