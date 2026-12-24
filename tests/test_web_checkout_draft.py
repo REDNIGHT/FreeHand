@@ -47,9 +47,11 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
       const path = b.querySelector('.draft-path');
       const center = el => el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2;
       const ref = b.querySelector('.draft-ref'), state = b.querySelector('small');
-      return path.textContent === b.title && ref.querySelector('bdi').clientWidth > 0 &&
-        ref.getBoundingClientRect().right <= state.getBoundingClientRect().left + 1 &&
-        Math.abs(ref.getBoundingClientRect().right - state.getBoundingClientRect().left) < 10 &&
+      const gap = state.getBoundingClientRect().left - ref.getBoundingClientRect().right;
+      return path.textContent === b.title && gap >= 0 && gap < 10 &&
+        [ref, ...ref.querySelectorAll('bdi'), state].every(el =>
+          el.clientWidth > 0 && el.scrollWidth <= el.clientWidth) &&
+        state.getBoundingClientRect().right <= b.getBoundingClientRect().right &&
         [...b.children].every(el => Math.abs(center(el) - center(path)) < 1);
     })"""
     assert page.eval(single_line)

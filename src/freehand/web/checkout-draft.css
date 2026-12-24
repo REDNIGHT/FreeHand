@@ -28,11 +28,10 @@
 .draft-list p, .draft-message { text-align: center; color: var(--muted); overflow-wrap: anywhere; }
 .draft-message .draft-add { margin: 4px auto; }
 #checkout-draft .draft-option { display: grid; width: 100%; gap: 8px; padding: 6px 8px;
-  grid-template-columns: minmax(0, 1fr) auto auto 14px; text-align: start; }
+  grid-template-columns: minmax(0, 1fr) max-content max-content 14px; text-align: start; }
 .draft-path { direction: rtl; text-align: left; overflow: hidden; text-overflow: ellipsis; }
-.draft-ref { justify-self: end; display: flex; align-items: center; gap: 4px; font-size: 12px; min-width: 0; }
-.draft-option small { justify-self: end; color: var(--muted); font-size: 11px; justify-self: start; max-width: 32%;
-  overflow: hidden; text-overflow: ellipsis; }
+.draft-ref { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+.draft-option small { color: var(--muted); font-size: 11px; }
 .draft-option small.running { color: var(--ok); }
 .draft-targets { padding-block: 7px; border-bottom: 1px solid var(--hair); }
 .draft-targets strong, #checkout-draft .draft-more, #checkout-draft .draft-target:nth-last-child(2) { flex: none; }
