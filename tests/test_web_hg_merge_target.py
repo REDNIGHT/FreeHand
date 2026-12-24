@@ -1,4 +1,6 @@
 """Exercise a real Hg Share and both target identities in the composer."""
+import pytest
+
 from browser_ui import click, review_screenshots
 from freehand import hgflow
 from test_hgshares import share
@@ -11,6 +13,43 @@ repo = targets.repo
 task = targets.task
 native_source = targets.native_source
 chrome_page = chrome
+
+
+@pytest.mark.parametrize('explicit', [False, True])
+def test_hg_mainline_labels_before_live_summary(client, repo, task, chrome_page, explicit):
+    c, sent = task
+    targets.edit(repo, 'ahead')
+    if explicit:
+        state = targets.info(client, c)
+        assert targets.submit(client, c, state, state['destination'])[0] == 200
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.wait_for("!!document.querySelector('.quick-merge:enabled .mainline-gap')", 35)
+    page.wait_for('freehandStorage.flush()')
+    targets.hg(repo, 'bookmark', 'new-main')
+    page.call('Page.addScriptToEvaluateOnNewDocument', {'source': """
+      const raw = window.fetch;
+      window.fetch = async (url, ...args) => {
+        if (String(url).includes('picker=targets')) await new Promise(resolve => window.resumeHg = resolve);
+        return raw(url, ...args);
+      };
+    """})
+    page.call('Page.reload')
+    page.wait_for('!!window.resumeHg')
+    page.eval("freehandLanguage('zh')")
+    assert page.eval("document.querySelector('.merge-target .checkout-label').textContent") == 'default'
+    assert page.eval("document.querySelector('.merge-target .ref-bookmark').textContent") == 'stable'
+    assert page.eval("document.querySelector('.quick-merge').disabled")
+    assert not page.eval("document.querySelector('.quick-merge [data-included], .mainline-gap, .merge-actions')")
+    if not explicit:
+        review_screenshots(page, 'hg-mainline-preview')
+    page.eval('resumeHg()')
+    page.wait_for("document.querySelector('.quick-merge:enabled .mainline-gap')?.textContent === '1'", 35)
+    expected = 'stable' if explicit else 'new-main'
+    assert page.eval("document.querySelector('.merge-target .ref-bookmark').textContent") == expected
+    if not explicit:
+        review_screenshots(page, 'hg-mainline-refreshed')
+    assert not sent and not page.exceptions
 
 
 def test_hg_target_menu(client, repo, task, chrome_page):
