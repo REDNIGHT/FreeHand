@@ -10,6 +10,7 @@ from freehand.workbench import read_json
 FILE = 'bot.json'
 TEXT_MAX = 4000
 MEMORY_MAX = 800_200
+MEMORY_PROMPT_MAX = 16_000
 SKILL_MAX = 100
 
 
@@ -86,4 +87,4 @@ def operate(c, data: dict, hub) -> dict:
         schedule = hub.scheduler.store.summary(sid) if hub.scheduler else None
     except (sqlite3.Error, OSError):
         schedule = {'unavailable': True}
-    return {**config, 'title': title, 'offered': offered, 'schedule': schedule}
+    return {**config, 'title': title, 'offered': offered, 'schedule': schedule, 'memoryPromptMax': MEMORY_PROMPT_MAX}

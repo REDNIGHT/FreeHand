@@ -81,6 +81,19 @@
       const warning = el("span", "bot-error", draft?.error || "");
       warning.setAttribute("role", "alert");
       box.append(title, area, warning);
+      if (key === "memory") {
+        const size = el("span", "bot-hint");
+        const count = () => {
+          const n = Array.from(area.value).length;
+          const over = n > data.memoryPromptMax;
+          size.className = over ? "bot-error" : "bot-hint";
+          size.textContent = `${n} / ${data.memoryPromptMax}` + (over
+            ? tr(" · Over limit. Memory is stored but not sent.", " · 已超限，仍可保存，但整段记忆不会发送。") : "");
+        };
+        area.addEventListener("input", count);
+        count();
+        box.append(size);
+      }
       const menu = skills && skillMenu(box, area);
       area.addEventListener("input", () => {
         const edit = pending.get(id) || { sid, key };
@@ -212,13 +225,14 @@
       const nodes = [error, head];
       if (!enabled) {
         nodes.push(el("p", "bot-entry", tr(
-          "Bot mode is off for this conversation. Turn it on to keep duties, memories, skills and a "
-          + "routine task shortcut here.",
-          "当前对话未开启 Bot 模式。开启后在这里管理本条对话的职责、记忆、技能和例行任务入口。")));
+          "Bot mode is off. Turn it on to share saved duties, memory and eligible skill references with AI each turn.",
+          "当前对话未开启 Bot 模式。开启后，每轮会向 AI 提供已保存的职责、记忆和可用技能索引。")));
         body.replaceChildren(...nodes);
         return;
       }
       nodes.push(
+        el("div", "bot-hint", tr("Saved duties, memory and eligible skill references are shared with AI each turn.",
+          "每轮会向 AI 提供已保存的职责、记忆和可用技能索引。")),
         editor("duty", tr("Duties", "职责"), tr("Responsibilities", "这条对话负责什么？"), 4),
         editor("memory", tr("Memory", "记忆"), tr("Notes and preferences", "记录偏好和注意事项"), 6),
         editor("skills", tr("Skills", "技能"), tr("Type / to select a skill, one per line", "输入 / 选择技能，每行一个"), 4),

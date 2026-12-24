@@ -51,7 +51,7 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     # opening the tab does not turn Bot on: only the short entry is shown
     assert p.eval(f"{PANEL}.querySelectorAll('.bot-module').length") == 0
     hint = p.eval(f"{PANEL}.querySelector('.bot-entry').textContent")
-    assert "未开启 Bot 模式" in hint and "对话的职责、记忆、技能和例行任务" in hint
+    assert "未开启 Bot 模式" in hint and "每轮会向 AI 提供已保存的职责、记忆和可用技能索引" in hint
     assert client.request(f"/api/sessions/{one}/bot", {"action": "get"})[1]["enabled"] is False
     # Switching on shows the four modules in order and sends nothing.
     p.eval(f"{SWITCH}.click()")
@@ -139,6 +139,23 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     assert p.eval(f"{PANEL}.querySelector('{MEMORY}').value") == "只属于第二条对话"
     assert c1.agent.meta["model_calls"] == 0 and c2.agent.meta["model_calls"] == 0
     assert not p.exceptions
+
+
+def test_bot_memory_limit_is_visible_without_changing_storage(client, chrome_page, monkeypatch):
+    monkeypatch.setattr(bot_panel, "MEMORY_PROMPT_MAX", 3)
+    sid = web.create(client)
+    client.request(f"/api/sessions/{sid}/bot", {"action": "set-enabled", "enabled": True})
+    web.start(chrome_page, client, sid)
+    chrome_page.eval("window.freehandLanguage('zh')")
+    bot_tab(chrome_page)
+    module = f"{PANEL}.querySelector('[data-module=memory]').textContent"
+    type_into(chrome_page, MEMORY, "你好🌍")
+    assert "3 / 3" in chrome_page.eval(module)
+    type_into(chrome_page, MEMORY, "你好🌍！")
+    assert "整段记忆不会发送" in chrome_page.eval(module)
+    wait_until(lambda: bot_panel.load(client.hub.controller(sid).dir)["memory"] == "你好🌍！")
+    type_into(chrome_page, MEMORY, "短")
+    assert "整段记忆不会发送" not in chrome_page.eval(module)
 
 
 def test_skill_completion_and_removal_only_change_this_conversation(client, chrome_page, isolated_home):
