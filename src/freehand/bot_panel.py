@@ -5,11 +5,13 @@ from pathlib import Path
 import sqlite3
 
 from freehand import session, usercommands
+from freehand.extensions import bot_memory
 from freehand.workbench import read_json
 
 FILE = 'bot.json'
 TEXT_MAX = 4000
 MEMORY_MAX = 800_200
+MEMORY_PROMPT_MAX = 2_000
 SKILL_MAX = 100
 
 
@@ -51,8 +53,21 @@ def _skill_names(c, text, previous):
     return names
 
 
+def _check_memory(config, data):
+    if not config['enabled'] or data.get('original') != config['memory']:
+        raise ValueError('Bot 已关闭或记忆已变更，请重新打开面板后再整理。')
+
+
 def operate(c, data: dict, hub) -> dict:
     action = data.get('action')
+    if action == 'organize':
+        with c.lock:
+            c._check_open()
+            config = load(c.dir)
+            _check_memory(config, data)
+            cfg = dict(c.agent.cfg)
+        return {'memory': bot_memory.suggest(cfg, c.dir, config, MEMORY_PROMPT_MAX)}
+
     with c.lock:
         c._check_open()
         config = load(c.dir)
@@ -60,6 +75,9 @@ def operate(c, data: dict, hub) -> dict:
             if type(data.get('enabled')) is not bool:
                 raise ValueError('Choose whether Bot mode is on.')
             config['enabled'] = data['enabled']
+        elif action == 'apply-memory':
+            _check_memory(config, data)
+            config['memory'] = _text(data.get('text'), 'Memory', MEMORY_PROMPT_MAX)
         elif action in ('duty', 'memory'):
             label, limit = ('Duties', TEXT_MAX) if action == 'duty' else ('Memory', MEMORY_MAX)
             config[action] = _text(data.get('text'), label, limit)
@@ -71,7 +89,7 @@ def operate(c, data: dict, hub) -> dict:
 
         if action != 'get':
             session._atomic_write_json(c.dir / FILE, config)
-        if action in ('duty', 'memory', 'skills'):
+        if action not in ('get', 'set-enabled'):
             return {'saved': True}
         title = session.info(c.dir).get('title') or ''
         if not config['enabled']:
@@ -86,4 +104,4 @@ def operate(c, data: dict, hub) -> dict:
         schedule = hub.scheduler.store.summary(sid) if hub.scheduler else None
     except (sqlite3.Error, OSError):
         schedule = {'unavailable': True}
-    return {**config, 'title': title, 'offered': offered, 'schedule': schedule}
+    return {**config, 'title': title, 'offered': offered, 'schedule': schedule, 'memoryPromptMax': MEMORY_PROMPT_MAX}

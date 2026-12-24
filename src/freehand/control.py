@@ -24,7 +24,7 @@ from freehand import attachments, conversation_branch, conversation_tree, export
 from freehand.commands import trim, wait
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
-from freehand.extensions import auto_merge, reopen_checkout, rewind
+from freehand.extensions import reopen_checkout, rewind, turn_prompt
 from freehand.extensions.context import interactive_context
 from freehand.runtime import imagefiles
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
@@ -823,7 +823,7 @@ class Controller:
 
         base_prompt = self.agent.prompt
         try:
-            self.agent.prompt = base_prompt + auto_merge.prompt_suffix(self, first=bool(prefix))
+            self.agent.prompt = base_prompt + turn_prompt.suffix(self, first=bool(prefix))
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
             self._said = ""
