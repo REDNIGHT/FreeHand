@@ -114,7 +114,7 @@ def test_project_drag_persists_through_activity_without_changing_list_order(tmp_
         assert not page.eval('view.files.length')
         assert not drag(page, last, '.tree-row')
         assert not drag(page, first, first)
-        page.eval(f"document.querySelector('{last}').click()")
+        ui.click(page, last + ' .fold-mark')
         assert drag(page, last, first, .2)
         page.wait_for(f"document.querySelector('{first}').getAttribute('aria-expanded') === 'false'")
         assert page.eval(order) == regular[::-1]
@@ -711,7 +711,8 @@ def test_empty_node_create_rename_fold_and_delete_keeps_conversation(tmp_path, p
         page.wait_for("Boolean(document.querySelector('.tree-add-empty'))")
         assert page.eval("document.querySelector('.tree-add-empty').nextElementSibling.title").startswith(
             'New conversation in ')
-        page.eval("document.querySelector('#tree-groups .proj-head').click()")
+        ui.click(page, '#tree-groups .proj-head .fold-mark')
+        assert page.eval("document.querySelector('#tree-groups .tree-children').hidden")
         page.eval("document.querySelector('.tree-add-empty').click()")
         page.wait_for("document.querySelector('.tree-empty')?.checkVisibility()")
         assert page.eval("document.querySelector('.tree-row:last-child .name').textContent") == 'Empty node'

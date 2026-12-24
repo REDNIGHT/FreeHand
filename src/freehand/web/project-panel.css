@@ -1,0 +1,18 @@
+.project-view :is(#dock, #more, .workspace-menu) { display: none; }
+.project-view #tree-groups .proj.here > .proj-head { background: var(--press); }
+#tree-groups .proj-head :is(.name, .fold-mark) { cursor: pointer; }
+#tree-groups .proj-head > .fold-mark { pointer-events: auto; }
+.project-info { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 14px 18px;
+  margin: 4px 0; font-size: 13px; line-height: 1.55; }
+.project-info dt { color: var(--muted); }
+.project-info dd { margin: 0; overflow-wrap: anywhere; }
+.project-info dd:has(button) { position: relative; padding-right: 26px; }
+.project-info dd button { position: absolute; top: -3px; right: 0; width: 24px; height: 24px; }
+.project-heading, .project-panel > h3 { border-top: 1px solid var(--hair); padding-top: 16px; }
+.project-heading { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
+.project-heading h3 { margin: 0; }
+.project-scripts, .project-refs { display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
+.project-scripts code { color: var(--muted); font-size: 12px; white-space: pre-wrap; }
+.project-sources { display: flex; gap: 6px; }
+.project-sources input { flex: 1; min-width: 0; }
+.project-panel #project-init { max-width: 100%; }

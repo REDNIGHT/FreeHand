@@ -3152,7 +3152,8 @@ function setState(state, opening) {
   queueMicrotask(() => dispatchEvent(new Event("freehand-state")));   // workspace tools follow the current session
   const busy = atWork(state);
   if (!$("title").isContentEditable) {                // being renamed: what the person types stays
-    $("title").textContent = state?.title || (document.documentElement.lang === "zh-CN" ? "新建会话" : "New conversation");
+    $("title").textContent = state?.title || view.projectView?.name
+      || (document.documentElement.lang === "zh-CN" ? "新建会话" : "New conversation");
   }
   $("title").classList.toggle("archived", Boolean(state && state.archived));
   drawTitle();
@@ -3165,7 +3166,8 @@ function setState(state, opening) {
   $("crumb").title = state?.cwd || "";
   drawModel();
   $("more").disabled = !state;
-  if (state) $("new").removeAttribute("aria-current"); else $("new").setAttribute("aria-current", "page");
+  if (state || view.projectView) $("new").removeAttribute("aria-current");
+  else $("new").setAttribute("aria-current", "page");
   if (!state) setChanges(null);
 }
 
@@ -3618,14 +3620,15 @@ function projectHead(p, open, toggle = null) {
     keep("folded", [...view.folded]);
     drawSessions();
   };
-  head.addEventListener("click", fold);
+  const select = toggle && p.path && !p.missing ? () => window.freehandProject.select(p) : fold;
+  head.addEventListener("click", event => event.target.closest(".fold-mark") ? fold() : select());
   head.addEventListener("contextmenu", (event) => {
     event.preventDefault();
     closeMenus();
     more.click();
   });
   head.addEventListener("keydown", (event) => {
-    if ((event.key === "Enter" || event.key === " ") && event.target === head) { event.preventDefault(); fold(); }
+    if ((event.key === "Enter" || event.key === " ") && event.target === head) { event.preventDefault(); select(); }
   });
   return head;
 }
@@ -4198,10 +4201,12 @@ function putInInput(text) {
 // *loading*: the page has just loaded, and the input is empty because nothing has been brought to it yet, not
 // because the draft of the new session was taken out
 const newFromCurrent = () => clearSession(false, view.session);
-function clearSession(loading = false, parent = null, folder = undefined) {
+function clearSession(loading = false, parent = null, folder = undefined, project = null) {
   cancelSessionOpen();
   window.freehandSuggestions?.leave();
   if (!loading) keepDraft();
+  view.projectView = project;
+  $("app").classList.toggle("project-view", Boolean(project));
   if (folder !== undefined) view.cwd = folder;
   view.newParent = parent;
   keep("freehand.lastSession", "");
@@ -4217,7 +4222,7 @@ function clearSession(loading = false, parent = null, folder = undefined) {
   const state = parent ? { childDraft: { parent, cwd: view.cwd } } : null;
   if (location.hash) history.pushState(state, "", location.pathname);
   else if (state || history.state?.childDraft) history.replaceState(state, "");
-  log.replaceChildren(welcome());
+  if (project) log.replaceChildren(); else log.replaceChildren(welcome());
   toBottom();
   findAgain();
   setState(null);
@@ -4225,7 +4230,7 @@ function clearSession(loading = false, parent = null, folder = undefined) {
   if (folder !== undefined && view.tree) view.treeUI.showDraft();
   else if (view.overview) drawSessions();
   // drawn again under a menu opened meanwhile (a project that has loaded): the menu keeps the focus, and stays open
-  if (!document.querySelector(".pop")) $("input").focus();
+  if (!project && !document.querySelector(".pop")) $("input").focus();
 }
 
 function drawOpening(data, opening) {
@@ -4264,6 +4269,8 @@ async function displaySession(id, data, carry, focusStart, onOpen) {
       bringDraft();
     }
   }
+  view.projectView = null;
+  $("app").classList.remove("project-view");
   markSeen(id);
   keep("freehand.lastSession", id);
   if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
@@ -4383,6 +4390,7 @@ async function createSession(firstSend) {
 }
 
 async function ensureSession(firstSend = false, onOpen) {
+  if (view.projectView) return false;
   if (view.session) return true;
   const load = sessionLoad;
   if (view.opening) await view.opening.catch(() => {});   // the project just chosen, not the one before it
@@ -4933,7 +4941,7 @@ function syncWaiting(state) {
 }
 
 async function send(mode = "steer") {
-  if (view.sending || view.savingReadOnly) return;
+  if (view.projectView || view.sending || view.savingReadOnly) return;
   if (pendingAttachments().length) { toast("Wait for the attached files to finish reading"); return; }
   if (attachmentReads.some((r) => r.key === draftKey() && r.error)) {
     notice("Some attachments could not be added. Remove or reattach the failed files before sending.");
@@ -6407,7 +6415,7 @@ async function openSettings(tab = null, adding = null) {
         data = await api(path, { ...body, ...settingsLocation });
         if (data?.values) view.notify = data.values.notify;
         draw();
-        loadOverview().then(() => { if (!view.session) log.replaceChildren(welcome(true)); });
+        loadOverview().then(() => { if (!view.session && !view.projectView) log.replaceChildren(welcome(true)); });
         return true;
       } catch (err) {
         toast(err.message);
@@ -6858,6 +6866,7 @@ document.addEventListener("drop", (event) => {
   event.preventDefault();                             // never let the window navigate to the file
   dragDepth = 0;
   $("composer").classList.remove("drop");
+  if (view.projectView) return;
   attach([...event.dataTransfer.files], event.shiftKey);    // with Shift, in the desktop app: their paths
   input.focus();
 });

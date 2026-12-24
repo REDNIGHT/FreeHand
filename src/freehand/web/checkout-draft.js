@@ -412,7 +412,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     init.reset();
     panel.hidden = true;
     detach(old);
-    if (view.session || !view.cwd) return;
+    if (view.session || view.projectView || !view.cwd) return;
     page = { load: sessionLoad, cwd: view.cwd, controller: new AbortController() };
     page.ready = load(page);
   }

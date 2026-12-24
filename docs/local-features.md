@@ -44,12 +44,13 @@
 | F030 | 新对话工作树、分支和主线输入框，子对话配对编号，首发绑定或新建 | `checkout-layout` | 应用层 | 部分：创建独立工作树 |
 | F031 | 新对话为普通项目初始化 Git 或 Hg，可选空提交与初始书签 | `checkout-layout` | 应用层 | 无 |
 | F032 | 对话树按钮双下划线，按结束时间和点击次数独立缩短 | `feature/tree-underlines` | 应用层 | 无 |
-| F033 | Git/Hg 项目工作树快照、三入口手动分段刷新、占用数和对话名单 | `feature/worktree-snapshot` | 应用层 | 无等价实现 |
+| F033 | Git/Hg 项目工作树快照、手动分段刷新、占用数和对话名单 | `feature/worktree-snapshot` | 应用层 | 无等价实现 |
 | F034 | 任务面板：固定任务数据、多个平级资料目录、对话创建、手动刷新归档及确认后执行 | `任务面板`、`任务面板优化` | 适配 | 无等价实现 |
 | F035 | 对话树偶数项目分组显示略亮底色 | `project-divider` | 应用层 | 无等价实现 |
 | F036 | 按会话自动保存阅读位置，切换或重开后恢复 | `feature/user-message-emphasis` | 应用层 | 部分：会话内锚点 |
 | F037 | 对话级 Bot 模式：开关、职责、记忆与技能文本框自动保存与例行任务只读入口 | `bot-panel` | 应用层 | 无等价实现 |
 | F038 | 输入框下方的会话级只读模式：动态提示及常见写命令拦截 | `FreeHand-Waterfall-01` | 适配 | 无 |
+| F039 | 对话树选中项目，空白对话区与项目设置、工作树、只读分支分页 | `FreeHand-Waterfall-03` | 应用层 | 无等价实现 |
 
 ## 实现、数据与升级检查
 
@@ -101,6 +102,7 @@
 | F036 | `reading_bookmark.py`、`server.py`、`web/reading-bookmark.js` | 会话目录 `reading-position.json`；只存数字坐标 |
 | F037 | `bot_panel.py`、`web/bot-panel.*`、`scheduler/storage.py`、`web/scheduler.js` | 会话 `bot.json`；开关独立，计划只读 |
 | F038 | `extensions/read_only.py`、`control.py`、`hooks.py`、`web/app.js` | 会话 `config.json` 的 `read_only`；不改全局设置 |
+| F039 | `web/project-panel.*`、`workbench.py`、`task_panel.py` | 复用项目脚本、资料目录与 F033 快照；不新建会话 |
 
 F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
 F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。
@@ -398,10 +400,11 @@ F036 仅在离开时未跟随最新的会话恢复阅读点。按轮次、正文
 | F036 | `test_reading_bookmark.py`、`test_web_reading_bookmark.py`、`test_web_sessions.py`、F008 |
 | F037 | `test_bot_panel.py`、`test_web_bot_panel.py`、`test_scheduler.py`、`test_web_e2e.py`、`test_web_workbench.py` |
 | F038 | `test_read_only.py`、`test_web_read_only.py`、`test_web_compact_composer.py` |
+| F039 | `test_web_project_panel.py`、`test_web_conversation_tree.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
 
-F037 Bot 是现有对话的一种模式，不是单独的助手或聊天窗口。右侧面板的「Bot」分页始终可见，打开不等于启用；
+F037 Bot 是现有对话的一种模式，不是单独的助手或聊天窗口。对话右侧面板的「Bot」分页始终可见，打开不等于启用；
 新旧对话缺少配置时均为关闭。开启或关闭只保存本对话的开关，关闭保留配置、历史、草稿和工作位置，恢复时照旧可用。
 名称、模型、项目、工作位置和运行状态均取原对话，改名后分页同步显示；同名对话按会话 ID 隔离，互不影响。
 开关和编辑本身不发消息、不调用模型、不改变工作树或定时任务，普通对话照常使用定时任务。

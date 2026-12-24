@@ -68,6 +68,17 @@ def _view(data: dict, cwd: Path, project) -> dict:
             'worktree': bool(main and main != str(root))}
 
 
+def project_info(cwd: Path) -> dict:
+    from freehand import gitflow, project_init
+    project = _project(cwd)
+    if not project:
+        return project_init.offer(cwd)
+    root, kind, _ = project
+    main = hgshares.main_root(root) if kind == 'hg' else (
+        root if (root / '.git').is_dir() else gitflow.main_worktree(root))
+    return {'vcs': kind, 'main': str(main)}
+
+
 def read(cwd: Path) -> dict:
     project = _project(cwd)
     if not project:
