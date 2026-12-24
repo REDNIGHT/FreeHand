@@ -425,3 +425,20 @@ def test_unchecked_branch_survives_main_switch_and_clear(client, repo, task):
     assert post(client, 'merge-target', c.dir.name, action='select', expected_cwd=str(c.cwd), target='',
                 branch=state['branch'], bookmark=state['bookmark'])[0] == 200
     assert not info(client, c)['target'] and not sent
+
+
+def test_summary_follows_exact_bookmark_without_enumerating_refs(client, repo, task, monkeypatch):
+    from freehand import merge_target
+    c, _ = task
+    name = 'stable.测试+1'
+    hg(repo, 'bookmark', '-i', name)
+    ref = {'kind': 'bookmark', 'path': str(repo), 'name': name}
+    session._atomic_write_json(c.dir / merge_target.FILE, {'hgRef': ref, 'hg': {}})
+    monkeypatch.setattr(hg_merge_target, '_refs', lambda *_: pytest.fail('unexpected list'))
+    assert c.opening_state()['checkoutPreview']['targetBookmark'] == name
+    edit(c.cwd, 'new')
+    state = merge_target.choices(c, c.cwd, menu=False)
+    assert state['targets'] == [] and state['destination']['bookmark'] == name
+    assert not state['merged'] and not state['incoming']
+    hg(repo, 'bookmark', '-d', name)
+    assert not merge_target.choices(c, c.cwd, menu=False)['target']

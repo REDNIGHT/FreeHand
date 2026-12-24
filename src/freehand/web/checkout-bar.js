@@ -100,7 +100,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
         assigned === s.branch && bookmark);
       if (s.branch_error) {
         chip(branchChip, warningIcon(), tr("Invalid branch settings", "分支配置无效"), s.branch_error);
-      } else if (!s.error && typeof s.branch === "string") {
+      } else if (!s.preview && !s.error && typeof s.branch === "string") {
         shown = { key: placeKey(), branch: assigned, title: branchChip.title };
         showMismatch(s.branch);
       }

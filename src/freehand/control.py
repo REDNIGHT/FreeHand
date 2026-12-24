@@ -300,6 +300,11 @@ class Controller:
                 return None
             return [ev for ev in self.buffer if ev["seq"] > last_seq]
 
+    def opening_state(self) -> dict[str, Any]:
+        state = self.state()
+        state['checkoutPreview'] = conversation_branch.preview(self.dir, Path(state['cwd']))
+        return state
+
     def state(self) -> dict[str, Any]:
         """What an interface shows around the conversation: the model, the context, the cost."""
         cfg, m = self.agent.cfg, self.agent.meta
