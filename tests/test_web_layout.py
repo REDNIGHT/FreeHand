@@ -317,18 +317,18 @@ def assert_sidebar_controls(page, tree):
       const buttons = [...head.querySelectorAll('button')], boxes = buttons.map(b => b.getBoundingClientRect());
       const selected = head.querySelector('[aria-pressed=true]'), other = head.querySelector('[aria-pressed=false]');
       return document.querySelectorAll('.session-views').length === 1 && !head.closest('.folded')
-        && buttons.map(b => b.id).join() === 'list-view,tree-view,' + add.id
+        && buttons.map(b => b.id).join() === 'list-view,tree-view,waterfall-view,' + add.id
         && getComputedStyle(selected).backgroundColor !== getComputedStyle(other).backgroundColor
-        && title.width > 0 && title.right <= boxes[0].left && boxes[2].right <= bounds.right
-        && bounds.right - boxes[2].right < 8 && bounds.right <= $('side').getBoundingClientRect().right
+        && title.width > 0 && title.right <= boxes[0].left && boxes[3].right <= bounds.right
+        && bounds.right - boxes[3].right < 8 && bounds.right <= $('side').getBoundingClientRect().right
         && boxes.every((b, i) => buttons[i].offsetWidth >= 24 && buttons[i].offsetHeight >= 24
           && Math.abs(b.top + b.height / 2 - title.top - title.height / 2) < 1
           && (!i || (b.left >= boxes[i-1].right && b.left - boxes[i-1].right <= 8))
           && buttons[i].querySelector('svg.i').checkVisibility({checkOpacity: true, checkVisibilityCSS: true})
           && buttons[i].contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)));
     })()""")
-    assert page.eval("[$('list-view').ariaPressed, $('tree-view').ariaPressed]") == (
-        ["false", "true"] if tree else ["true", "false"])
+    assert page.eval("[...document.querySelectorAll('.session-views [aria-pressed=true]')].map(b => b.id)") == (
+        ["tree-view"] if tree else ["list-view"])
 
 
 @pytest.mark.parametrize("desktop", [False, True])
@@ -340,7 +340,7 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
     start(page, client, sid)
     page.set_viewport(1440, 900)
     for anchor, names in [("#new", ("quick", "inbox", "hide-side")),
-                          ("#projects .side-head", ("list-view", "tree-view", "add-project"))]:
+                          ("#projects .side-head", ("list-view", "tree-view", "waterfall-view", "add-project"))]:
         page.eval(f"document.querySelector('{anchor}').focus()")
         for name in names:
             e2e._press(page, "Tab", 9)
@@ -357,11 +357,11 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
           return [buttons.map(b => b.ariaLabel), buttons.map(b => b.title)];
         })()""")
         if language == "en":
-            assert labels == ["New conversation", "Quick switcher", "Activity", "List", "Tree"]
-            prefixes = ["New conversation", "Search", "Activity", "List", "Tree"]
+            assert labels == ["New conversation", "Quick switcher", "Activity", "List", "Tree", "Waterfall"]
+            prefixes = ["New conversation", "Search", "Activity", "List", "Tree", "Waterfall"]
         else:
-            assert labels == ["新建会话", "快速切换", "活动", "对话列表", "对话树"]
-            prefixes = ["新建会话", "搜索", "活动", "对话列表", "对话树"]
+            assert labels == ["新建会话", "快速切换", "活动", "对话列表", "对话树", "瀑布流"]
+            prefixes = ["新建会话", "搜索", "活动", "对话列表", "对话树", "瀑布流"]
         assert all(hint.startswith(prefix) for hint, prefix in zip(hints, prefixes))
         for tree in (False, True):
             click_control(page, "#tree-view" if tree else "#list-view")
@@ -402,15 +402,49 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
     assert not page.exceptions
 
 
+def test_waterfall_sidebar_is_empty_and_remembers_selection(client, chrome_page):
+    page = chrome_page
+    sid = wb.create(client)
+    start(page, client, sid)
+    page.set_viewport(1440, 900)
+    page.eval("input.focus()")
+    page.call("Input.insertText", {"text": "keep my draft"})
+    page.eval("document.querySelector('.resize-side').focus()")
+    e2e._press(page, "Home", 36)
+    for target in ("tree", "list"):
+        page.eval("$('waterfall-view').focus()")
+        press_enter(page)
+        page.wait_for("!$('waterfall').hidden")
+        assert page.eval("document.activeElement.id") == "waterfall-view"
+        assert page.eval("[...$('sessions').children].filter(n => !n.hidden).map(n => n.id)") == ["waterfall"]
+        assert page.eval("$('waterfall').innerText.trim()") == "Waterfall"
+        assert page.eval("[...$('waterfall').querySelectorAll('button')].map(b => [b.id, b.ariaPressed])") == [
+            ["list-view", "false"], ["tree-view", "false"], ["waterfall-view", "true"]]
+        assert page.eval("[view.session, input.value]") == [sid, "keep my draft"]
+        if target == "tree":
+            page.eval("saveDrafts(); freehandStorage.flush()")
+            page.eval("window.beforeReload = true")
+            page.call("Page.reload")
+            page.wait_for("!window.beforeReload && typeof view !== 'undefined' && view.state && !$('waterfall').hidden")
+        click_control(page, f"#{target}-view")
+        page.wait_for("!$('conversation-tree').hidden" if target == "tree" else "!$('projects').hidden")
+        assert page.eval("$('waterfall').hidden")
+        assert_sidebar_controls(page, target == "tree")
+        assert page.eval("[view.session, input.value]") == [sid, "keep my draft"]
+    assert client.hub.controller(sid).agent.meta["model_calls"] == 0
+    assert not page.exceptions
+
+
 def test_empty_narrow_sidebar_switches_by_keyboard_and_adds_projects_in_both_views(client, chrome_page, tmp_path):
     page = chrome_page
     page.navigate(server.address(client.httpd, client.hub))
     page.wait_for("Boolean(view.overview)")
     page.set_viewport(1440, 900)
     page.eval("openFolder(null)")
+    page.wait_for("!loadOverview.pending && !view.overview.projects.length")
     page.eval("document.querySelector('.resize-side').focus()")
     e2e._press(page, "Home", 36)
-    assert page.eval("$('side').offsetWidth === 210 && !view.overview.projects.length")
+    assert page.eval("$('side').offsetWidth") == 210
     assert_sidebar_controls(page, False)
     for tree in (True, False):
         button = "tree-view" if tree else "list-view"

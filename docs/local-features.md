@@ -26,7 +26,7 @@
 | F012 | 对话树空节点、排序、引用、折叠汇总、草稿和任务状态、手动未读 | `feature/conversation-tree`、`fix/tree-status-icons` | 适配 | 部分：分叉、手动未读和活动分类计数 |
 | F013 | 定时或按事件唤醒已绑定的会话 | `feature/scheduler` | 适配 | 无等价实现 |
 | F014 | 终端与桌面共用安全回退边界 | `refactor/extension-boundaries` | 适配 F001 | 部分：会话回退 |
-| F015 | 侧栏 Freehand 右侧：新建会话、搜索、活动；项目标题行：对话列表、对话树、＋ | `feature/sidebar-icon-row`、`project-view-switch` | 应用层 | 部分：纵向导航 |
+| F015 | 侧栏 Freehand 右侧：新建会话、搜索、活动；项目标题行：对话列表、对话树、瀑布流、＋ | `feature/sidebar-icon-row`、`project-view-switch` | 应用层 | 部分：纵向导航 |
 | F016 | 已移除：内置技能与工作树任务 | `refactor/command-handoff` | 应用层 | 交接改用 F018 命令 |
 | F017 | 删除遇忙即退；可选清理独立工作树，列出占用对话 | `feature/tree-delete-worktree`、`fix/session-removal-locks` | 应用层 | 部分：跨进程快照与删除互斥 |
 | F018 | Markdown 内置命令、任务规划与工作树交接 | `feature/builtin-commands`、`plan-cmd` | 应用层 | 部分：内置提示词和个人命令 |
@@ -124,6 +124,7 @@ F012 父子会话支持父节点按钮和方向键展开收起，按草稿、待
 F012 空节点仅存入树布局，不创建会话。双击名称重命名，支持拖动排序、嵌套和折叠；右键删除后子项原位上移一级。
 回归：`tests/test_conversation_tree.py`、`tests/test_web_conversation_tree.py`。
 对话树当前选中行仅在鼠标悬停时显示右侧新建子对话和更多按钮，移开即隐藏；右键菜单与状态图标保留。
+F015 瀑布流是左侧独立空面板，隐藏添加项目按钮，记住选中视图；切换不改变当前对话和草稿。
 F012、F015 列表与树共用手动未读状态。活动按会话 ID 去重，分开显示运行和未读；重开或标为已查看后消除未读。
 F018、F024、F030 发送失败或首发中途切换时，原文、图片、文件和对话引用回到所属草稿，排在后续输入之前。
 F014 已撤销或不属于当前目录的快照不可恢复文件；保留仅回退对话的选项。索引在快照锁内更新并原子替换。

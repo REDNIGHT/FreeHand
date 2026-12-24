@@ -1,6 +1,7 @@
 // UI chrome only. Messages, code, paths, terminal output and model/provider diagnostics are never translated.
 (() => {
   const zh = {
+    "Waterfall": "瀑布流",
     "List": "对话列表", "Tree": "对话树", "Conversation view": "对话视图", "Add a project": "添加项目",
     "Mark as unread": "标记未读", "Pending merge into main": "待合入主线",
     "New empty node": "新建空节点", "Empty node": "空节点", "Node menu": "节点菜单", "Rename node": "重命名节点",

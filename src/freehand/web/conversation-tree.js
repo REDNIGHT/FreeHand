@@ -4,41 +4,47 @@ function initConversationTree() {
   const views = root.querySelector(".session-views");
   const folded = new Set(recall("freehand.treeFolded", []));
   const pendingMerges = recall("freehand.treePendingMerge", {});
-  const scroll = [0, 0];
+  const scroll = {list: 0, tree: 0, waterfall: 0};
   let nodes = new Map(), lastOpened = null, drag = null, hover, timer, animation, velocity = 0;
   const save = () => keep("freehand.treeFolded", [...folded]);
   const projectKey = p => `project:${p.path || ""}`;
+  const panels = {list: $("projects"), tree: $("conversation-tree"), waterfall: $("waterfall")};
   function placeViewSwitch(active) {
-    const add = $(view.tree ? "tree-add" : "add-project");
-    if (views.nextElementSibling === add) return;
-    add.before(views);
+    const tools = panels[view.sidebar].querySelector(".side-tools");
+    if (views.parentNode === tools) return;
+    tools.prepend(views);
     // Hiding the previous heading drops focus, even when the button itself is reused.
     if (views.contains(active)) active.focus({preventScroll: true});
   }
   const updateButtons = () => {
-    $("list-view").setAttribute("aria-pressed", String(!view.tree));
-    $("tree-view").setAttribute("aria-pressed", String(view.tree));
+    for (const name of Object.keys(panels)) {
+      $(name + "-view").setAttribute("aria-pressed", String(view.sidebar === name));
+    }
   };
-  view.tree = recall("freehand.treeView", false) === true;
+  view.sidebar = recall("freehand.treeView", false) ? "tree" : "list";
+  if (recall("freehand.waterfall", false)) view.sidebar = "waterfall";
   updateButtons();
-  const switchTo = guard(async tree => {
-    if (tree === view.tree) return;
-    scroll[Number(view.tree)] = root.scrollTop;
-    view.tree = tree;
-    if (tree) {
+  const switchTo = guard(async name => {
+    if (name === view.sidebar) return;
+    scroll[view.sidebar] = root.scrollTop;
+    view.sidebar = name;
+    if (name !== "list") {
       lastOpened = null;
       find.parentNode.hidden = true;
       find.value = view.filter = "";
     }
-    keep("freehand.treeView", tree);
+    keep("freehand.waterfall", name === "waterfall");
+    if (name !== "waterfall") keep("freehand.treeView", view.tree);
     updateButtons();
-    await loadOverview();
-    if (tree === view.tree) root.scrollTop = scroll[Number(tree)];
+    if (name === "waterfall") drawSessions();
+    else await loadOverview();
+    if (name === view.sidebar) root.scrollTop = scroll[name];
   });
-  $("list-view").prepend(icon("menu"));
-  $("tree-view").prepend(icon("tree"));
-  $("list-view").onclick = () => switchTo(false);
-  $("tree-view").onclick = () => switchTo(true);
+  for (const name of Object.keys(panels)) {
+    const button = $(name + "-view");
+    button.prepend(icon(name === "list" ? "menu" : name));
+    button.onclick = () => switchTo(name);
+  }
   $("tree-add").append(icon("plus"));
   $("tree-add").onclick = () => $("add-project").click();
 
