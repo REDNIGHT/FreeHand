@@ -43,10 +43,13 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
     save_worktrees(client)
     new_page(client, page)
     assert not page.eval("document.querySelector('.draft-branches')")
-    assert page.eval('''[...document.querySelectorAll('.draft-trees .draft-option')].every(b=>
-        b.querySelector('.draft-path').textContent === b.title && b.querySelector('.draft-ref').textContent &&
-        b.querySelector('.draft-ref bdi').clientWidth > 0 && b.querySelector('.draft-ref').getBoundingClientRect().top
-          >= b.querySelector('.draft-path').getBoundingClientRect().bottom)''')
+    single_line = """[...document.querySelectorAll('.draft-trees .draft-option')].every(b => {
+      const path = b.querySelector('.draft-path');
+      const center = el => el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2;
+      return path.textContent === b.title && b.querySelector('.draft-ref bdi').clientWidth > 0 &&
+        [...b.children].every(el => Math.abs(center(el) - center(path)) < 1);
+    })"""
+    assert page.eval(single_line)
     click(page, '.draft-trees [title$="/layout"]')
     assert page.eval("document.querySelector('.draft-trees [aria-pressed=true]').title") == str(tmp_path / 'layout')
     click(page, '.draft-trees [title$="/history"]')
@@ -70,12 +73,17 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
     review_screenshots(page, 'new-checkout')
     for width, height in [(390, 680), (820, 410)]:
         page.set_viewport(width, height)
+        assert page.eval(single_line)
         assert page.eval('''(() => {
           const panel = $('checkout-draft'), r = sel => document.querySelector(sel).getBoundingClientRect();
-          return panel.scrollWidth <= panel.clientWidth && [...panel.querySelectorAll('.draft-path')].every(p=>
-            p.clientWidth >= p.scrollWidth && p.clientHeight >= p.scrollHeight) &&
+          const path = panel.querySelector('.draft-path'), style = getComputedStyle(path);
+          return panel.scrollWidth <= panel.clientWidth && path.scrollWidth > path.clientWidth &&
+            style.direction === 'rtl' && style.textOverflow === 'ellipsis' &&
+            Math.abs(r('.draft-path bdi').right - r('.draft-path').right) < 1 &&
             r('#input').top > 0 && r('.draft-summary').bottom <= innerHeight;
         })()''')
+        if width == 390:
+            review_screenshots(page, 'checkout-narrow')
     page.set_viewport(1480, 900)
     assert before == git(root, 'worktree', 'list', '--porcelain') and not model.requests
     page.eval("setInput('First message'); grow()")

@@ -130,7 +130,8 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       const tags = [w.main && tr('Main', '主工作树'), users ? `${count} · ${status}` : missing];
       const info = el('small', busy ? 'running' : '', tags.filter(Boolean).join(' · '));
       if (users) info.title = users.map(u => u.title).join('\n');
-      const path = el('bdi', 'raw draft-path', w.path);
+      const path = el('span', 'draft-path');
+      path.append(el('bdi', 'raw', w.path));
       const branch = el('bdi', 'raw', w.branch || (w.node || '').slice(0, 10));
       const ref = el('span', 'draft-ref');
       ref.append(icon('gitbranch'), branch);
