@@ -238,13 +238,13 @@ window.freehandWaterfall = (() => {
     });
   }
   function circle(f, row, wide) {
-    const title = name(row), b = button(`wf-dot ${row.stage}`, title, el('span', 'raw', Array.from(title)[0]));
+    const title = name(row), b = button(`wf-dot ${f ? row.stage : 'wf-old'}`, title, el('span', 'raw', Array.from(title)[0]));
     b.dataset.id = row.id;
     if (wide) b.append(el('bdi', 'raw', title));
     b.setAttribute('aria-pressed', String(selected.id === row.id));
     b.onclick = () => open(row.id);
-    menu(b, () => conversationMenu(f, row));
-    if (row.stage !== 'running') drag(b, row, f.id);
+    if (f) menu(b, () => conversationMenu(f, row));
+    if (row.stage !== 'running') drag(b, row, f?.id);
     return b;
   }
   const summary = c => `${c.node.slice(0, 7)}  ${c.message.split('\n')[0]}`;
@@ -383,12 +383,7 @@ window.freehandWaterfall = (() => {
     drop(toggle, 'archive');
     if (expanded) {
       const tray = el('div', 'wf-tray'), list = el('div', 'wf-archives');
-      for (const row of archived) {
-        const b = button('wf-old raw', name(row), name(row));
-        b.onclick = () => open(row.id);
-        drag(b, row);
-        list.append(b);
-      }
+      for (const row of archived) list.append(circle(null, row, true));
       tray.append(list);
       track.append(tray);
     }

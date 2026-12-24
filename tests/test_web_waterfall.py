@@ -71,6 +71,11 @@ def test_board_and_details(board, chrome_page):
     click(page, '.wf-toggle')
     assert page.eval(heights) == [44] * 4
     assert page.eval("document.querySelectorAll('.wf-tray button').length") == 3
+    assert page.eval("""[...document.querySelectorAll('.wf-tray button')].every(b => {
+        const dot = b.querySelector('span');
+        return b.classList.contains('wf-dot') && dot.offsetWidth === 22 && dot.offsetHeight === 22 &&
+            dot.textContent === b.title[0] && b.querySelector('bdi').textContent === b.title;
+    })""")
     assert page.eval("document.querySelector('.wf-toggle').title") == '收起归档 3'
     assert page.eval("getComputedStyle(document.querySelector('.wf-toggle')).boxShadow !== 'none'")
     assert page.eval("document.querySelectorAll('.wf-lane')[1].ariaPressed") == 'true'
@@ -122,7 +127,7 @@ def test_drag_order_and_restore_archive(board, chrome_page):
     page.wait_for("!document.querySelector('.wf-dot.queued') && "
                   "document.querySelector('.wf-toggle').title.endsWith('1')")
     click(page, '.wf-toggle')
-    page.wait_for("!!document.querySelector('.wf-old') && !document.querySelector('.wf-dot')")
+    page.wait_for("!!document.querySelector('.wf-old') && !document.querySelector('.wf-area .wf-dot')")
     assert drag(page, '.wf-old', '[data-stage=prep] .wf-cell')
     page.wait_for("!document.querySelector('.wf-old')")
     click(page, '.wf-toggle[aria-expanded=true]')

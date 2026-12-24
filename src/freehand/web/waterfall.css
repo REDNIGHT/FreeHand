@@ -29,7 +29,7 @@
 .wf-cell::before { content: ''; position: absolute; inset: 0 auto 0 6px; width: 1px;
   background: color-mix(in srgb, var(--muted) 45%, transparent); }
 .wf-item { display: flex; align-items: center; min-height: 29px; position: relative; }
-.wf-dot, .wf-link, .wf-old { --dot: var(--muted); }
+.wf-dot, .wf-link { --dot: var(--muted); }
 .wf-dot { display: flex; gap: 4px; padding: 2px; border-radius: 14px; align-items: center; max-width: 100%;
   text-align: left; cursor: grab; z-index: 1; }
 .wf-dot:active { cursor: grabbing; }
@@ -59,7 +59,7 @@
 .wf-control { color: var(--accent); }
 .wf-control.held { color: var(--red); font-weight: 600; }
 .wf-control:disabled { color: var(--faint); cursor: default; }
-.wf-project, .wf-ref, .wf-old, .wf-lane bdi, .wf-log bdi, .wf-run { white-space: nowrap; overflow: hidden;
+.wf-project, .wf-ref, .wf-old bdi, .wf-lane bdi, .wf-log bdi, .wf-run { white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
 .wf-lane bdi { display: block; direction: rtl; text-align: center; line-height: 17px; }
 .wf-lane bdi + bdi { opacity: .77; font-size: 10px; }
@@ -75,14 +75,14 @@
 .wf-tray { flex: 100 1 0; min-height: 0; border-top: 1px solid var(--hair); position: sticky; left: 0;
   width: min(100%, 236px); padding-top: 5px; }
 .wf-archives { display: flex; gap: 4px; overflow-x: auto; }
-.wf-old { flex: none; max-width: 112px; padding: 5px; cursor: grab; }
+.wf-old { flex: none; max-width: 112px; }
 .wf-info .wf-stages { padding: 8px 0; border-block: 1px solid var(--hair); margin-bottom: 20px; }
 .wf-line { display: grid; grid-template-columns: 66px 1fr; align-items: baseline; padding: 6px 0; font-size: 13px; }
 .wf-line > span { color: var(--muted); }
 .wf-line > div { min-width: 0; }
 .wf-run { font-size: 12px; color: var(--muted); padding: 3px 0 4px 18px; }
 .wf-link { padding: 3px 6px 3px 0; text-align: left; overflow-wrap: anywhere; }
-.wf-link::before, .wf-old::before { content: ''; display: inline-block; width: 10px; height: 10px;
+.wf-link::before { content: ''; display: inline-block; width: 10px; height: 10px;
   margin-right: 6px; border-radius: 50%; border: 1px solid var(--dot); }
 .wf-log { display: grid; width: 100%; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline;
   gap: 6px; padding: 7px 0; font-size: 12px; text-align: left; }
