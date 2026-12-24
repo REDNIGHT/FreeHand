@@ -38,10 +38,9 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
   const anchor = button('chip merge-target', '');
   anchor.setAttribute('aria-haspopup', 'dialog');
   const mark = el('span', 'checkout-icon');
-  mark.append(icon('mergeLeft'));
   const quick = button('chip quick-merge', '', mark);
-  anchor.hidden = true;
-  bar.append(anchor);
+  anchor.hidden = quick.hidden = true;
+  bar.append(quick, anchor);
   let seq = 0, key = '', state, pending;
   const name = () => tr('Main branch', '主分支');
   const none = () => tr('No mainline', '无主线');
@@ -69,17 +68,20 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     state = s;
     key = placeKey();
     labelPanel($('drawer-body').querySelector('.branch-mainline'));
-    anchor.hidden = !s?.branch;
-    if (s?.target && s.incoming) {
+    anchor.hidden = quick.hidden = !s?.branch;
+    if (anchor.hidden) return;
+    chip(anchor, null, s.target || none(), inclusionTitle(s), s.destination?.bookmark);
+    mark.replaceChildren(s.target ? mainlineIcon(s.merged, s.incoming) : mainlineIcon());
+    if (s.target && s.incoming) {
       const [current, main] = mergeLabels(s);
       quick.title = tr(`Merge ${main} into ${current}`, `将 ${main} 合入 ${current}`);
-      quick.setAttribute('aria-label', quick.title);
       quick.onclick = actionFor(s, key, 'merge-from-main', s.target, s.destination);
-      if (!quick.isConnected) anchor.before(quick);
-    } else quick.remove();
-    if (anchor.hidden) return;
-    const arrows = s.target ? mainlineIcon(s.merged, s.incoming) : mainlineIcon();
-    chip(anchor, arrows, s.target || none(), inclusionTitle(s), s.destination?.bookmark);
+    } else {
+      quick.title = anchor.title;
+      quick.onclick = null;
+    }
+    quick.setAttribute('aria-label', quick.title);
+    quick.disabled = anchor.disabled || !quick.onclick;
     anchor.dataset.status = s.target && s.merged != null ? (s.merged ? 'merged' : 'pending') : '';
   }
   // Only confirmed results can replace the last known badge, never loading or error placeholders.
@@ -179,7 +181,8 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         else toast(tr('Merge failed. AI handoff failed: ', '合并失败，未能交给 AI：') + result.deliveryError);
         if (result.retained) notice(tr('Worktree retained: ', '已保留工作树：') + result.retained);
       } finally {
-        anchor.disabled = quick.disabled = false;
+        anchor.disabled = false;
+        quick.disabled = !quick.onclick;
         if (here === placeKey() && action !== 'select') refresh({ pr: false });
       }
     });
