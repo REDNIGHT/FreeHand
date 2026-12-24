@@ -16,7 +16,7 @@ model = responses
 
 
 def fields(page):
-    return page.eval("[...document.querySelectorAll('.draft-summary input')].map(e=>e.value)")
+    return page.eval("[...document.querySelectorAll('.draft-summary input[name]')].map(e=>e.value)")
 
 
 def edit(page, name, value):
@@ -43,10 +43,18 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
     save_worktrees(client)
     new_page(client, page)
     assert not page.eval("document.querySelector('.draft-branches')")
-    single_line = """[...document.querySelectorAll('.draft-trees .draft-option')].every(b => {
+    single_line = """[...document.querySelectorAll('.draft-trees .draft-option')].every((b, i, rows) => {
       const path = b.querySelector('.draft-path');
       const center = el => el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2;
-      return path.textContent === b.title && b.querySelector('.draft-ref bdi').clientWidth > 0 &&
+      const ref = b.querySelector('.draft-ref'), state = b.querySelector('small');
+      const aligned = selector => b.querySelector(selector).getBoundingClientRect().left ===
+        rows[0].querySelector(selector).getBoundingClientRect().left;
+      const gap = state.getBoundingClientRect().left - ref.getBoundingClientRect().right;
+      return path.textContent === b.title && gap >= 0 && gap < 10 &&
+        aligned('.draft-ref .i') && aligned('.draft-ref bdi') && aligned('small') &&
+        [ref, ...ref.querySelectorAll('bdi'), state].every(el =>
+          el.clientWidth > 0 && el.scrollWidth <= el.clientWidth) &&
+        state.getBoundingClientRect().right <= b.getBoundingClientRect().right &&
         [...b.children].every(el => Math.abs(center(el) - center(path)) < 1);
     })"""
     assert page.eval(single_line)
@@ -66,10 +74,23 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
       const l=r('.draft-trees'), c=r('#composer'), t=r('.draft-targets');
       return c.width === 1080 && l.x === c.x && l.right === c.right &&
         t.y >= l.bottom && t.width === c.width &&
-        r('.draft-summary').bottom < innerHeight;
+        getComputedStyle(document.querySelector('.draft-summary')).borderTopWidth === '0px' &&
+        Math.abs(r('.draft-summary label').top - r('#composer-tools').bottom -
+          parseFloat(getComputedStyle($('checkout-draft')).lineHeight)) < 1 &&
+        r('.draft-summary').bottom <= l.top && t.bottom < innerHeight;
     })()''')
     page.eval("freehandLanguage('zh')")
     page.wait_for("document.querySelector('.draft-targets')?.textContent.includes('主线')")
+    click(page, '.draft-summary .ai-merge-option')
+    edit(page, 'target', 'release')
+    assert not page.eval("document.querySelector('.ai-merge-option input').checked")
+    click(page, '.draft-summary .ai-merge-option')
+    edit(page, 'branch', 'feature/next')
+    assert not page.eval("document.querySelector('.ai-merge-option input').checked")
+    click(page, '.draft-trees [title$="/history"]')
+    edit(page, 'target', 'integration')
+    click(page, '.draft-summary .ai-merge-option')
+    assert page.eval("document.querySelector('.ai-merge-option input').checked")
     review_screenshots(page, 'new-checkout')
     for width, height in [(390, 680), (820, 410)]:
         page.set_viewport(width, height)
@@ -80,7 +101,8 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
           return panel.scrollWidth <= panel.clientWidth && path.scrollWidth > path.clientWidth &&
             style.direction === 'rtl' && style.textOverflow === 'ellipsis' &&
             Math.abs(r('.draft-path bdi').right - r('.draft-path').right) < 1 &&
-            r('#input').top > 0 && r('.draft-summary').bottom <= innerHeight;
+            r('.draft-summary').bottom <= r('.draft-trees').top &&
+            r('#input').top > 0 && r('.draft-targets').bottom <= innerHeight;
         })()''')
         if width == 390:
             review_screenshots(page, 'checkout-narrow')
@@ -93,7 +115,7 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
     c = client.hub.controller(page.eval('view.session'))
     assert c.cwd == tmp_path / 'history'
     state = merge_target.choices(c, c.cwd)
-    assert state['target'] == 'integration' and state['syncBack']
+    assert state['target'] == 'integration' and state['syncBack'] and state['aiMerge']
     page.wait_for("document.querySelector('.chip.merge-target .checkout-label')?.textContent === 'integration'")
     assert not (c.dir / 'checkout-lock.json').exists()
     page.wait_for('!view.state.busy')

@@ -33,7 +33,8 @@ def test_hg_target_menu(client, repo, task, chrome_page):
         'default', 'release', 'stable']
     assert page.eval("document.querySelectorAll('.targets-menu .branch-list button > .i').length") == 1
     assert page.eval("document.querySelector('.targets-menu input').placeholder") == '搜索分支或书签'
-    assert not page.eval("!!document.querySelector('.merge-footer input[type=checkbox]')")
+    assert page.eval("document.querySelectorAll('.merge-footer input[type=checkbox]').length") == 1
+    assert page.eval("document.querySelector('.ai-merge-option input').checked") is False
     assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(b => b.textContent)") == [
         'topic → stable', 'topic ← stable']
     arrows = "[...document.querySelectorAll('.quick-merge [data-included]')].map(a => a.dataset.included)"
@@ -59,6 +60,7 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     assert (repo / 'code').read_text() == 'initial\n' and not sent
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-now:disabled')", 35)
+    assert page.eval("document.querySelector('.merge-counts').textContent") == '双方已同步'
     review_screenshots(page, 'hg-merged')
     assert page.eval(arrows) == ['true', 'true']
     assert not page.eval("!!document.querySelector('.tree-row.current .mergePending')")
@@ -121,6 +123,9 @@ def test_hg_named_round_trip_clears_both_arrows(client, repo, chrome_page, monke
     page.wait_for("document.querySelectorAll('.merge-actions button:disabled').length === 2", 35)
     assert not page.eval("!!document.querySelector('.tree-row.current .mergePending')")
     assert hgflow.current(c.cwd)['branch'] == 'A' and hgflow.current(repo)['branch'] == 'main' and not sent
+    assert page.eval("[...document.querySelectorAll('.merge-counts span')].map(e => e.textContent)") == [
+        '当前分支独有 1 个提交', '主线独有 0 个提交']
+    assert page.eval("document.querySelector('.merge-footer').textContent.includes('无需再合入主线')")
     review_screenshots(page, 'hg-after-return')
 
 

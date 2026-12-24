@@ -85,6 +85,7 @@ def test_return_merge_uses_history_and_content_not_commit_message(client, repo, 
     hg(c.cwd, 'commit', '-m', 'Merge default into feature')
     after = info(client, c)
     assert after['merged'] and not after['incoming']
+    assert (after['ahead'], after['behind']) == (1, 0)
     edit(repo, 'main advances')
     newer = info(client, c)
     assert newer['merged'] and newer['incoming']
@@ -148,6 +149,7 @@ def test_conflict_aborts_and_hands_off_once(client, repo, task):
     code, result = submit(client, c, info(client, c))
     assert code == 200 and not result['merged'] and result['handoff'] == 'started', result
     assert len(sent) == 1 and sent[0][1] == 'queue' and '冲突' in sent[0][0]
+    assert '先在当前分支合入主线' in sent[0][0] and '活动书签' in sent[0][0]
     assert hgflow.current(c.cwd) == source and hgflow.current(repo) == main
     assert (repo / 'code').read_text() == 'main'
 
@@ -176,7 +178,7 @@ def test_refuse_unrelated_target_and_protect_uncommitted_work(client, repo, task
 
 
 @pytest.mark.parametrize('named', [False, True])
-def test_sync_back_includes_main_without_switching_branch(client, repo, task, named):
+def test_integrate_on_source_before_updating_main(client, repo, task, named):
     c, sent = task
     if named:
         hg(c.cwd, 'branch', 'feature')
@@ -185,9 +187,15 @@ def test_sync_back_includes_main_without_switching_branch(client, repo, task, na
     hg(repo, 'add', 'other')
     hg(repo, 'commit', '-m', 'main changes')
     state = info(client, c)
-    assert state['syncBack'] and not state['merged']
-    code, result = submit(client, c, state, sync=True)
-    assert code == 200 and result == {'merged': True, 'synced': True}, result
+    assert state['incoming'] and not state['merged']
+    assert submit(client, c, state) == (200, {'merged': True})
+    assert hg(c.cwd, 'parents', '-r', '.', '-T', '{node} ').split() == [state['sourceId'], state['targetId']]
+    if named:
+        parents = hg(repo, 'parents', '-r', '.', '-T', '{node} ').split()
+        assert parents == [state['targetId'], hgflow.current(c.cwd)['node']]
+    else:
+        assert hgflow.current(repo)['node'] == hgflow.current(c.cwd)['node']
+    assert [e['type'] for e in history(c.dir)] == ['merge_success']
     assert (c.cwd / 'other').read_text() == 'main only' and (repo / 'code').read_text() == 'feature changes'
     assert hgflow.current(repo)['bookmark'] == 'stable' and hgflow.current(repo)['branch'] == 'default'
     here = hgflow.current(c.cwd)
@@ -316,7 +324,8 @@ def test_branch_follows_highest_open_rev_for_both_directions(client, repo, monke
     assert submit(client, c, state) == (200, {'merged': True})
     merged = info(client, c)
     parents = hg(repo, 'parents', '-r', merged['targetId'], '-T', '{node} ').split()
-    assert parents == [latest['node'], source['node']]
+    assert parents == [latest['node'], merged['sourceId']]
+    assert hg(c.cwd, 'parents', '-r', '.', '-T', '{node} ').split() == [source['node'], latest['node']]
     assert set(hg(repo, 'heads', 'main', '-T', '{node} ').split()) == {main['node'], merged['targetId']}
     assert submit(client, c, merged, incoming=True) == (200, {'merged': True})
     assert (c.cwd / 'parallel').read_text() == 'new head' and (c.cwd / 'code').read_text() == 'feature changes'
@@ -442,3 +451,18 @@ def test_summary_follows_exact_bookmark_without_enumerating_refs(client, repo, t
     assert not state['merged'] and not state['incoming']
     hg(repo, 'bookmark', '-d', name)
     assert not merge_target.choices(c, c.cwd, menu=False)['target']
+
+
+def test_hg_menu_counts_commits_not_local_revision_gap(client, repo, task):
+    c, _ = task
+    initial = info(client, c)
+    assert (initial['ahead'], initial['behind']) == (0, 0)
+    edit(c.cwd, 'topic one')
+    edit(repo, 'main only')
+    edit(c.cwd, 'topic two')
+    (c.cwd / 'code').write_text('uncommitted')
+    state = info(client, c)
+    assert (state['ahead'], state['behind']) == (2, 1)
+    summary = hg_merge_target.choices(c, c.cwd, c.cwd, menu=False)
+    assert 'ahead' not in summary and 'behind' not in summary
+    assert not summary['merged'] and summary['incoming']

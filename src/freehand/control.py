@@ -24,7 +24,7 @@ from freehand import attachments, conversation_branch, conversation_tree, export
 from freehand.commands import trim
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
-from freehand.extensions import read_only, reopen_checkout, rewind
+from freehand.extensions import auto_merge, read_only, reopen_checkout, rewind
 from freehand.extensions.context import interactive_context
 from freehand.runtime import imagefiles
 from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
@@ -788,8 +788,9 @@ class Controller:
         trusted = self.agent.cfg.get("project_instructions", True) is not False
         if not self.fresh and self.mcp_refresh is not None:
             text = self.mcp_refresh + "\n\n" + text
-        text = interactive_context(self.agent, self.cwd, fresh=self.fresh, project=trusted,
-                                   mcp_names=self.mcp_names) + text
+        prefix = interactive_context(self.agent, self.cwd, fresh=self.fresh, project=trusted,
+                                     mcp_names=self.mcp_names)
+        text = prefix + text
         if isinstance(asked, _CommandText):
             text = _CommandText(text, asked.display)
         self.fresh = False
@@ -813,7 +814,9 @@ class Controller:
                 self.agent.save_transcript()
                 self.agent.save_meta()
 
+        base_prompt = self.agent.prompt
         try:
+            self.agent.prompt = base_prompt + auto_merge.prompt_suffix(self, first=bool(prefix))
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
             self._said = ""
@@ -850,6 +853,7 @@ class Controller:
             self.emit({"type": "turn_end", "status": "error", "summary": repr(exc)})
             return False
         finally:
+            self.agent.prompt = base_prompt
             self.agent.tools_gate = None
         if self.agent.meta["tool_calls"] > tools_before:
             ready.wait()

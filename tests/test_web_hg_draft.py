@@ -107,13 +107,16 @@ def test_share_bookmark_layout(client, repo, chrome_page, model):
     assert page.eval("document.querySelector('.draft-bookmark').checkVisibility()")
     page.eval("freehandLanguage('zh')")
     page.wait_for("document.querySelector('.draft-targets strong')?.textContent === '主线分支'")
+    click(page, '.draft-summary .ai-merge-option')
+    assert page.eval("document.querySelector('.ai-merge-option input').checked")
     review_screenshots(page, 'hg-draft')
     for width, height in [(390, 700), (820, 410)]:
         page.set_viewport(width, height)
         assert page.eval('''(() => {
           const panel = $('checkout-draft'), r = sel => document.querySelector(sel).getBoundingClientRect();
           return panel.scrollWidth <= panel.clientWidth && r('.draft-trees').width === panel.clientWidth &&
-            r('#input').top > 0 && r('.draft-summary').bottom <= innerHeight;
+            r('.draft-summary').bottom <= r('.draft-trees').top &&
+            r('#input').top > 0 && r('.draft-targets').bottom <= innerHeight;
         })()''')
     page.set_viewport(1480, 900)
     c = send(page, client)
@@ -121,7 +124,9 @@ def test_share_bookmark_layout(client, repo, chrome_page, model):
     assert hgflow.current(repo)['bookmark'] == 'trunk'
     state = merge_target.choices(c, c.cwd, menu=False)
     assert state['destination'] == {'path': str(repo), 'branch': 'default', 'bookmark': ''}
-    assert state['syncBack']
+    assert state['syncBack'] and state['aiMerge']
+    assert '<ai_merge>' in model.requests[0]['instructions']
+    assert '<ai_merge>' not in json.dumps(model.requests[0]['input'])
     page.wait_for("document.querySelector('.chip.merge-target')?.textContent === 'default'", timeout=40)
     assert len(model.requests) == 1
 
