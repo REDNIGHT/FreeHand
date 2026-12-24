@@ -143,6 +143,22 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     assert not page.eval("!!document.querySelector('.tree-row.current .mergePending')")
 
 
+def test_hg_blocked_merge_shows_reason_without_handoff(client, repo, task, chrome_page):
+    c, sent = task
+    targets.edit(c.cwd, 'topic work')
+    (repo / 'code').write_text('local work')
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("!!document.querySelector('.merge-target[data-status=pending]')", 35)
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.merge-now:enabled')", 35)
+    click(page, '.merge-now')
+    page.wait_for("$('toasts').textContent.includes('未提交修改')", 35)
+    review_screenshots(page, 'hg-merge-blocked')
+    assert not sent and not c.agent.items and (repo / 'code').read_text() == 'local work'
+
+
 def test_hg_main_to_current(client, repo, task, chrome_page):
     c, sent = task
     (c.dir / 'messages.json').write_text('[{"time": 1}]')
