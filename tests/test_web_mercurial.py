@@ -332,7 +332,7 @@ def test_new_conversation_selects_sibling_without_registry(client, repo, tmp_pat
     page.eval(f'openFolder({json.dumps(str(repo))})')
     page.wait_for("!view.session && freehandPanels.summary()?.vcs === 'hg'", timeout=30)
     page.wait_for("!!document.querySelector('.draft-trees input')", timeout=30)
-    assert page.eval("document.querySelector('.draft-trees [aria-pressed=true]').title") == str(repo)
+    assert page.eval("document.querySelector('.draft-option[aria-pressed=true]').title") == str(repo)
     page.eval("document.querySelector('.draft-trees input').focus()")
     page.call('Input.insertText', {'text': 'SIBLING-share'})
     assert page.eval("[...document.querySelectorAll('.draft-trees .draft-option')].map(b=>b.title)") == [str(target)]

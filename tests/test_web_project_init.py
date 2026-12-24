@@ -58,11 +58,12 @@ def test_create_project_in_place(client, setup_repo, chrome_page, model, tool):
     review_screenshots(page, 'project-init-' + tool)
     assert not (folder / ('.' + tool)).exists()
     click(page, '.init-form .ink')
-    page.wait_for("!dialog.open && !!document.querySelector('.draft-branches [title=trunk]')", timeout=45)
+    page.wait_for("!dialog.open && document.querySelector('.draft-summary [name=branch]')?.value === 'trunk'",
+                  timeout=45)
     assert page.eval("!view.session && !$('project-init') && input.value === '请帮我整理项目结构'")
     assert not model.requests and not client.hub.controllers and not page.exceptions
     assert (folder / 'notes.txt').read_text() == 'existing project file'
-    assert not page.eval("document.querySelector('.draft-trees .draft-add')")
+    assert not page.eval("document.querySelector('.draft-branches')")
     if tool == 'hg':
         assert hgflow.current(folder)['bookmark'] == 'preview'
     else:
@@ -92,7 +93,7 @@ def test_single_tool_narrow_and_confirm_trust(client, setup_repo, chrome_page, m
     assert not (setup_repo / '.git').exists()
     fill(page, 'branch', 'demo')
     click(page, '.init-form .ink')
-    page.wait_for("!dialog.open && !!document.querySelector('.draft-branches [title=demo]')")
+    page.wait_for("!dialog.open && document.querySelector('.draft-summary [name=branch]')?.value === 'demo'")
     assert session.trust(setup_repo) is True and not model.requests and not page.exceptions
 
 

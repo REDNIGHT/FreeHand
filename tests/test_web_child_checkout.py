@@ -52,7 +52,7 @@ def test_child_uses_paired_names_mainline_and_parent_commit(client, tmp_path, mo
     page.eval("freehandLanguage('zh'); newFromCurrent()")
     page.wait_for("!!document.querySelector('.draft-summary input')")
     assert fields(page) == ['login-03', 'feature/login-03', 'feature/login']
-    assert not page.eval("document.querySelector('.draft-grid [aria-pressed=true]')")
+    assert not page.eval("document.querySelector('.draft-trees .draft-option[aria-pressed=true]')")
     assert page.eval("[...document.querySelectorAll('.draft-summary small')].map(b=>b.textContent)") == ['新建', '新建', '']
     assert git(root, 'worktree', 'list') == before and not model.requests
     review_screenshots(page, 'child-checkout-inputs')

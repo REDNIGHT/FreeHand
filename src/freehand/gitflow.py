@@ -313,7 +313,7 @@ def new_worktree(project: Path, branch: str, base: str = "", *, prefer_name: boo
     return add_worktree(root, branch, base, prefer_name=prefer_name, directory=directory)
 
 
-def add_worktree(root: Path, branch: str, base: str, *, prefer_name: bool, existing: bool = False,
+def add_worktree(root: Path, branch: str, base: str, *, prefer_name: bool,
                  directory: str | None = None) -> Path:
     """Publish a checkout for an already validated branch and revision. Git -b still refuses a raced creation."""
     home = auth.home().resolve() if prefer_name else auth.home()
@@ -331,10 +331,7 @@ def add_worktree(root: Path, branch: str, base: str, *, prefer_name: bool, exist
     else:
         leaf = re.sub(r"[^A-Za-z0-9_.-]", "-", branch)[:60]
         target = parent / (leaf + "-" + format(time.time_ns() % 16**6, "06x"))
-    if existing:
-        git(root, "worktree", "add", "--", str(target), branch, timeout=120)
-    else:
-        git(root, "worktree", "add", "-b", branch, str(target), *([base] if base else []), timeout=120)
+    git(root, "worktree", "add", "-b", branch, str(target), *([base] if base else []), timeout=120)
     git_worktrees.register(target)
     return target.resolve()
 

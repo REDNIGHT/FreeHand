@@ -42,10 +42,15 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
     page.set_viewport(1480, 900)
     save_worktrees(client)
     new_page(client, page)
-    click(page, '.draft-branches [title="feature/layout"]')
+    assert not page.eval("document.querySelector('.draft-branches')")
+    assert page.eval('''[...document.querySelectorAll('.draft-trees .draft-option')].every(b=>
+        b.querySelector('.draft-path').textContent === b.title && b.querySelector('.draft-ref').textContent &&
+        b.querySelector('.draft-ref bdi').clientWidth > 0 && b.querySelector('.draft-ref').getBoundingClientRect().top
+          >= b.querySelector('.draft-path').getBoundingClientRect().bottom)''')
+    click(page, '.draft-trees [title$="/layout"]')
     assert page.eval("document.querySelector('.draft-trees [aria-pressed=true]').title") == str(tmp_path / 'layout')
     click(page, '.draft-trees [title$="/history"]')
-    assert page.eval("document.querySelector('.draft-branches [aria-pressed=true]').title") == 'feature/history'
+    assert fields(page) == ['history', 'feature/history', 'trunk']
     assert not page.eval("document.querySelector('.draft-lock, #checkout-lock')")
     click(page, '.draft-more')
     page.call('Input.insertText', {'text': 'Integ'})
@@ -55,9 +60,9 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
     assert page.eval("$('model').offsetWidth > 0 && $('input').offsetHeight > 0")
     assert page.eval('''(() => {
       const r = sel => document.querySelector(sel).getBoundingClientRect();
-      const l=r('.draft-trees'), b=r('.draft-branches'), c=r('#composer'), t=r('.draft-targets');
-      return c.width === 1080 && l.x === c.x && b.right === c.right && b.y === l.y &&
-        Math.abs(l.width/c.width - .45) < .01 && t.y > l.bottom && t.width === c.width &&
+      const l=r('.draft-trees'), c=r('#composer'), t=r('.draft-targets');
+      return c.width === 1080 && l.x === c.x && l.right === c.right &&
+        t.y >= l.bottom && t.width === c.width &&
         r('.draft-summary').bottom < innerHeight;
     })()''')
     page.eval("freehandLanguage('zh')")
@@ -67,7 +72,8 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
         page.set_viewport(width, height)
         assert page.eval('''(() => {
           const panel = $('checkout-draft'), r = sel => document.querySelector(sel).getBoundingClientRect();
-          return panel.scrollWidth <= panel.clientWidth && r('.draft-trees').top === r('.draft-branches').top &&
+          return panel.scrollWidth <= panel.clientWidth && [...panel.querySelectorAll('.draft-path')].every(p=>
+            p.clientWidth >= p.scrollWidth && p.clientHeight >= p.scrollHeight) &&
             r('#input').top > 0 && r('.draft-summary').bottom <= innerHeight;
         })()''')
     page.set_viewport(1480, 900)
@@ -86,30 +92,34 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
     assert len(model.requests) == 1 and not page.exceptions
 
 
-def test_switch_failed_send_keeps_draft(client, chrome_page, model):
+def test_existing_branch_cannot_switch_and_new_branch_preserves_draft(client, chrome_page, model):
     root, page = client.hub.cwd, chrome_page
     repo(root)
     git(root, 'branch', 'other')
     new_page(client, page)
-    click(page, '.draft-branches [title="other"]')
+    edit(page, 'branch', 'other')
     assert not page.eval('dialog.open')
     assert fields(page) == [root.name, 'other', 'main']
     assert git(root, 'branch', '--show-current').strip() == 'main'
-    (root / 'untracked').touch()
+    assert page.eval("document.querySelector('.draft-summary [name=branch]').ariaInvalid") == 'true'
     page.eval("setInput('Keep draft'); grow()")
     click(page, '#send')
-    page.wait_for("!view.sending && !$('notice').hidden")
-    assert 'pending changes' in page.eval("$('notice').innerText")
+    page.wait_for("!view.sending && $('notice').innerText.includes('Branch already exists')")
+    assert not model.requests and git(root, 'branch', '--show-current').strip() == 'main'
+    edit(page, 'branch', 'created')
+    (root / 'untracked').touch()
+    click(page, '#send')
+    page.wait_for("!view.sending && $('notice').innerText.includes('pending changes')")
     assert page.eval("!view.session && input.value === 'Keep draft' && !$('checkout-draft').hidden")
     assert not model.requests and git(root, 'branch', '--show-current').strip() == 'main'
     (root / 'untracked').unlink()
     click(page, '#send')
     page.wait_for('!!view.session && !view.sending && !view.state.busy', timeout=20)
-    assert git(root, 'branch', '--show-current').strip() == 'other'
+    assert git(root, 'branch', '--show-current').strip() == 'created'
     assert len(model.requests) == 1 and not page.exceptions
 
 
-def test_pending_switch_and_late_project_choices(client, tmp_path, chrome_page, model):
+def test_pending_creation_and_late_project_choices(client, tmp_path, chrome_page, model):
     root, page = client.hub.cwd, chrome_page
     repo(root)
     plain, other = tmp_path / 'plain', tmp_path / 'second'
@@ -121,7 +131,7 @@ def test_pending_switch_and_late_project_choices(client, tmp_path, chrome_page, 
     git(root, 'branch', 'other')
     new_page(client, page)
     assert not page.eval("document.querySelector('.draft-header button:not(.tree-refresh)')")
-    click(page, '.draft-branches [title=other]')
+    edit(page, 'branch', 'create-new')
     assert page.eval("ensureSession().catch(e=>e.message)").startswith('Send a first message')
     assert git(root, 'branch', '--show-current').strip() == 'main'
     page.eval('''window.originalFetch = window.fetch;
@@ -141,7 +151,7 @@ def test_pending_switch_and_late_project_choices(client, tmp_path, chrome_page, 
     page.eval('openFolder(null)')
     assert page.eval("view.cwd === null && $('checkout-draft').hidden && !document.querySelector('.draft-summary')")
     page.eval(f'openFolder({json.dumps(str(root))})')
-    page.wait_for("!!document.querySelector('.draft-branches [title=main]')")
+    page.wait_for("!!document.querySelector('.draft-trees .draft-option')")
     assert page.eval('freehandNewSession(true)')['worktree']['action'] == 'use'
     assert not model.requests and not page.exceptions
 
@@ -150,7 +160,7 @@ def test_new_repository_and_no_implicit_target(client, chrome_page, model):
     root, page = client.hub.cwd, chrome_page
     git(root, 'init', '-b', 'first-branch')
     new_page(client, page)
-    assert page.eval("document.querySelector('.draft-branches [aria-pressed=true]').title") == 'first-branch'
+    assert fields(page) == [root.name, 'first-branch', '']
     assert page.eval('freehandNewSession(true)')['worktree']['target'] == ''
     assert not page.exceptions and not model.requests
 
@@ -168,7 +178,7 @@ def test_current_can_be_mainline_before_first_send(client, chrome_page, model):
     click(page, '.draft-more')
     click(page, '.branches-menu button[title=integration]')
     assert fields(page) == [folder.name, 'integration', 'integration']
-    assert page.eval("document.querySelector('.draft-branches [title=integration]').textContent.includes('主线')")
+    assert page.eval("document.querySelector('.draft-targets [aria-pressed=true]').title") == 'integration'
     review_screenshots(page, 'same-mainline-draft')
     page.eval("setInput('First message'); grow()")
     click(page, '#send')
@@ -239,7 +249,7 @@ def test_occupied_branch_preserves_fields_and_message(client, chrome_page, model
     page.eval("setInput('Keep this'); grow()")
     click(page, '#send')
     page.wait_for("!view.sending && !$('notice').hidden")
-    assert 'already checked out' in page.eval("$('notice').innerText")
+    assert 'already exists' in page.eval("$('notice').innerText")
     assert fields(page) == ['other', 'main', 'main']
     assert not model.requests and page.eval("!view.session && input.value === 'Keep this'")
     assert git(root, 'worktree', 'list').count('[main]') == 1
@@ -271,14 +281,13 @@ def test_typed_names_update_rows_and_status_without_writes(client, tmp_path, chr
     page.wait_for("document.querySelector('.draft-targets strong').textContent === '主线'")
     click(page, '.draft-trees input')
     page.call('Input.insertText', {'text': 'project'})
-    click(page, '.draft-branches input')
-    page.call('Input.insertText', {'text': 'login'})
     edit(page, 'directory', 'login')
     assert fields(page) == ['login', 'feature/login', 'main']
-    assert page.eval("document.querySelector('.draft-branches input').value") == 'login'
     assert page.eval("document.querySelector('.draft-trees [aria-pressed=true]').title").endswith('/login')
     edit(page, 'branch', 'release')
-    assert page.eval("document.querySelector('.draft-branches [aria-pressed=true]').title") == 'release'
+    assert page.eval("document.querySelector('.draft-summary [name=branch]').ariaInvalid") == 'true'
+    edit(page, 'branch', 'main')
+    assert page.eval("document.querySelector('.draft-trees [aria-pressed=true]').title").endswith('/login')
     edit(page, 'target', 'feature/login')
     assert page.eval("document.querySelector('.draft-targets [aria-pressed=true]').title") == 'feature/login'
     edit(page, 'branch', 'broken..name')
