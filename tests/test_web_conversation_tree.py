@@ -701,6 +701,7 @@ def test_even_tree_projects_get_a_lighter_band_without_touching_list_view(tmp_pa
 
 
 def test_empty_node_create_rename_fold_and_delete_keeps_conversation(tmp_path, page):
+    page.set_viewport(1440, 820)
     project = tmp_path / 'FreeHand'
     project.mkdir()
     child = saved(project, '需求分析', 1)

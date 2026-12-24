@@ -4207,6 +4207,7 @@ function clearSession(loading = false, parent = null, folder = undefined, projec
   if (!loading) keepDraft();
   view.projectView = project;
   $("app").classList.toggle("project-view", Boolean(project));
+  $("app").classList.toggle("empty-node-view", Boolean(project?.nodeId));
   if (folder !== undefined) view.cwd = folder;
   view.newParent = parent;
   keep("freehand.lastSession", "");
@@ -4270,7 +4271,7 @@ async function displaySession(id, data, carry, focusStart, onOpen) {
     }
   }
   view.projectView = null;
-  $("app").classList.remove("project-view");
+  $("app").classList.remove("project-view", "empty-node-view");
   markSeen(id);
   keep("freehand.lastSession", id);
   if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before

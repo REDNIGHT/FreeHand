@@ -3,17 +3,21 @@ window.freehandProject = (() => {
   const tr = (en, zh) => document.documentElement.lang === 'zh-CN' ? zh : en;
   const pages = [['project', 'Project settings', '项目设置'], ['projectTrees', 'Worktrees', '工作树'],
     ['projectBranches', 'Branches', '分支']];
-  const tabs = () => view.projectView.vcs ? pages : pages.slice(0, 1);
+  const tabs = () => view.projectView.nodeId ? [] : view.projectView.vcs ? pages : pages.slice(0, 1);
   const { button, get } = freehandPanels;
-  function select(p) {
+  function select(p, nodeId = null) {
     return freehandTaskPanel.leave(() => {
       ++folderLoad;
       view.opening = null;
-      const project = { path: p.path, name: p.name };
+      const moved = view.cwd !== p.path;
+      const project = { path: p.path, name: p.name, nodeId };
       clearSession(false, null, p.path, project);
       freehandPanels.terminal.hide();
-      loadCommands(p.path);
-      loadOverview(p.path, () => project === view.projectView).catch(err => toast(err.message));
+      // Keep the clicked row in place for a second click to rename it.
+      if (!nodeId || moved) {
+        loadCommands(p.path);
+        loadOverview(p.path, () => project === view.projectView).catch(err => toast(err.message));
+      }
       return open();
     });
   }
@@ -23,6 +27,7 @@ window.freehandProject = (() => {
   async function open(key = 'project') {
     const project = view.projectView;
     if (!project) return;
+    if (project.nodeId) return openDrawer('emptyNode', '', [], []);
     const [kind, en, zh] = tabs().find(([id]) => id === key) || pages[0];
     const body = el('div', 'workbench project-panel');
     body.dataset.section = kind;
