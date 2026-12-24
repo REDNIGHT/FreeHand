@@ -67,6 +67,9 @@ def test_board_and_details(board, chrome_page):
     })()""")
     heights = "[...document.querySelectorAll('.wf-area')].map(area => area.offsetHeight)"
     original = page.eval(heights)
+    prep, queued, running, done = original
+    assert running == 44 and prep == queued == done
+    assert page.eval("((v) => v.scrollHeight === v.clientHeight)(document.querySelector('.wf-viewport'))")
     review_screenshots(page, 'waterfall-details')
     click(page, '.wf-toggle')
     *counts, archive = page.eval(heights)
@@ -99,6 +102,39 @@ def test_board_and_details(board, chrome_page):
     page.eval("[...document.querySelectorAll('.wf-menu button')].find(b=>b.textContent==='取消排队').click()")
     page.wait_for("!$('input').disabled && !document.querySelector('.wf-dot.queued')")
     assert page.eval("$('read-only').ariaPressed === 'true' && $('read-only').disabled")
+
+
+def test_busy_stage_grows_and_board_scrolls(board, chrome_page):
+    page = chrome_page
+    search = board.post('add', directory='search', branch='search', **board.source)['id']
+    board.post('add', directory='docs', branch='docs', **board.source)
+    for title in ['搜索建议', '历史记录', '关键词高亮', '搜索快捷键', '最近访问', '结果排序', '搜索框样式',
+                  '空结果提示', '搜索范围', '路径筛选', '全局搜索', '大小写匹配']:
+        sid = board.post('create', flow=search)['id']
+        session.set_title(board.client.hub.controller(sid).dir, title)
+    show(board, page)
+    click(page, f'.wf-lane[data-flow="{search}"]')
+    page.wait_for("!!document.querySelector('.wf-info .wf-log')")
+    prep, queued, running, done = page.eval("[...document.querySelectorAll('.wf-area')].map(a => a.offsetHeight)")
+    assert prep > queued == done > running == 44
+    assert page.eval("""(() => {
+        const viewport = document.querySelector('.wf-viewport');
+        return viewport.scrollHeight > viewport.clientHeight &&
+            [...document.querySelectorAll('.wf-area')].every(a => a.scrollHeight <= a.clientHeight);
+    })()""")
+    review_screenshots(page, 'waterfall-overflow')
+    controls = "['.wf-plus', '.wf-control'].map(s => document.querySelector(s).getBoundingClientRect().top)"
+    before = page.eval(controls)
+    page.eval("document.querySelector('.wf-viewport').scrollTop = 10000")
+    scroll_top = "document.querySelector('.wf-viewport').scrollTop"
+    page.wait_for(f"{scroll_top} > 0")
+    offset = page.eval(scroll_top)
+    assert all(abs(a - b) < 1 for a, b in zip(before, page.eval(controls)))
+    review_screenshots(page, 'waterfall-scrolled')
+    click(page, '.wf-toggle')
+    assert page.eval(scroll_top) == 0
+    click(page, '.wf-toggle')
+    assert page.eval(scroll_top) == offset
 
 
 def test_create_and_execute(board, chrome_page):

@@ -271,7 +271,7 @@ window.freehandWaterfall = (() => {
     svg.setAttribute('height', area.scrollHeight);
     const position = b => {
       const rect = b.getBoundingClientRect(), parent = area.getBoundingClientRect();
-      return [rect.left - parent.left + rect.width / 2, rect.top - parent.top + rect.height / 2 + area.scrollTop];
+      return [rect.left - parent.left + rect.width / 2, rect.top - parent.top + rect.height / 2];
     };
     for (const b of area.querySelectorAll('[data-merge]')) {
       const source = [...area.querySelectorAll('[data-node]')].find(other =>
@@ -331,10 +331,9 @@ window.freehandWaterfall = (() => {
     addFlow.onclick = guard(add);
     bottom.append(addFlow);
     track.append(top);
-    const areas = (expanded ? [...stages, 'archive'] : stages).map((stage, index) => {
+    const areas = (expanded ? [...stages, 'archive'] : stages).map(stage => {
       const area = el('div', 'wf-area wf-grid');
       area.dataset.stage = stage;
-      if (!expanded) area.style.flexGrow = [30, 12, 18, 40][index];
       area.append(el('span', 'wf-label', label(stage)));
       for (const f of lanes) {
         const cell = el('div', 'wf-cell'), items = rows(f, stage);
@@ -371,7 +370,6 @@ window.freehandWaterfall = (() => {
         drop(cell, stage, f.id);
         area.append(cell);
       }
-      area.onscroll = () => { state[stage] = area.scrollTop; };
       track.append(area);
       return area;
     });
@@ -382,10 +380,16 @@ window.freehandWaterfall = (() => {
     toggle.setAttribute('aria-expanded', String(expanded));
     toggle.onclick = () => { expanded = !expanded; paint(); };
     drop(toggle, 'archive');
-    track.append(toggle, bottom);
+    const footer = el('div', 'wf-footer');
+    footer.append(toggle, bottom);
+    track.append(footer);
     const viewport = el('div', 'wf-viewport');
     viewport.append(track);
-    viewport.onscroll = () => { state.left = viewport.scrollLeft; };
+    const position = expanded ? 'archive' : 'top';
+    viewport.onscroll = () => {
+      state.left = viewport.scrollLeft;
+      state[position] = viewport.scrollTop;
+    };
     if (!lanes.length) {
       const empty = button('wf-empty', '', icon('plus'), tr('Add first flow', '添加第一条流'));
       empty.onclick = guard(add);
@@ -393,7 +397,7 @@ window.freehandWaterfall = (() => {
     }
     board.replaceChildren(viewport);
     viewport.scrollLeft = state.left || 0;
-    for (const area of areas) area.scrollTop = state[area.dataset.stage] || 0;
+    viewport.scrollTop = state[position] || 0;
     if (!expanded) requestAnimationFrame(() => connect(areas[3]));
   }
   function describe(body, f, all) {
