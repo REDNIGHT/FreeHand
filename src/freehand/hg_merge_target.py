@@ -1,6 +1,8 @@
 """Follow Hg mainline references without switching either working folder."""
 from __future__ import annotations
 
+import json
+import re
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -77,6 +79,18 @@ def _refs(path: Path, kind: str) -> list[dict]:
     return [dict(path=str(path), branch=r['branch'], bookmark=r.get('bookmark', ''), node=r['node']) for r in rows]
 
 
+def _one(path: Path, logical: dict) -> dict | None:
+    # Anchored patterns also return an empty set for deleted names, rather than an Hg abort.
+    name = logical['name']
+    pattern = json.dumps('re:^' + re.escape(name) + '$', ensure_ascii=False)
+    bookmark = logical['kind'] == 'bookmark'
+    query = f'bookmark({pattern})' if bookmark else f'max(head() and branch({pattern}) and not closed())'
+    row = hg(path, 'log', '-r', query, '-T', '{dict(branch,node)|json}')
+    if row:
+        return dict(json.loads(row), path=str(path), bookmark=name if bookmark else '')
+    return None
+
+
 def _lookup(main: Path, root: Path, records: dict, here: dict, prefs: dict, *, menu: bool):
     _check(main, main, records)
     saved, logical = prefs.get('hg'), prefs.get('hgRef')
@@ -86,16 +100,20 @@ def _lookup(main: Path, root: Path, records: dict, here: dict, prefs: dict, *, m
     elif not logical and saved and saved.get('path') == str(main):
         logical = _logical(main, saved)
     default = saved is None and not logical
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        primary = pool.submit(hgflow.current, main) if default and root != main else None
-        jobs = [pool.submit(_refs, main, kind) for kind in ('branch', 'bookmark')
-                if menu or default or (logical and logical['path'] == str(main) and logical['kind'] == kind)]
-        if default:
-            active = primary.result() if primary else here
-            if not active['new_branch'] and active['rev'] >= 0:
-                logical = _logical(main, active)
-        rows = [row for job in jobs for row in job.result()]
+    rows = []
+    if menu:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [pool.submit(_refs, main, kind) for kind in ('branch', 'bookmark')]
+            active = hgflow.current(main) if default and root != main else here
+            rows = [row for job in jobs for row in job.result()]
+    elif default:
+        active = here if root == main else hgflow.current(main)
+    if default:
+        if not active['new_branch'] and active['rev'] >= 0:
+            logical = _logical(main, active)
     other = next((r for r in rows if _logical(main, r) == logical), None)
+    if not menu and logical and logical['path'] == str(main):
+        other = _one(main, logical)
     # Only an explicitly bound Share may contribute a private target. Never scan the registry.
     selected = logical or saved
     if selected and selected['path'] != str(main):
@@ -104,7 +122,7 @@ def _lookup(main: Path, root: Path, records: dict, here: dict, prefs: dict, *, m
             if dest != root:
                 _check(main, dest, records)
             if logical:
-                other = next((r for r in _refs(dest, 'bookmark') if _logical(dest, r) == logical), None)
+                other = _one(dest, logical)
             else:
                 checkout = here if dest == root else hgflow.current(dest)
                 if not checkout['new_branch'] and checkout['rev'] >= 0 and _ref(dest, checkout) == saved:
@@ -169,16 +187,14 @@ def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: 
     if not merged:
         # One revset answers both directions, including divergent heads (neither is returned).
         query = f'id("{node}") and ancestors(id("{base}"))'
-        if menu:
-            query = f'({query}) or (id("{base}") and ancestors(id("{node}")))'
+        query = f'({query}) or (id("{base}") and ancestors(id("{node}")))'
         included = hg(root, 'log', '-r', query, '-T', '{node}\\n').splitlines()
         merged = node in included
         incoming = base not in included
     # Across named branches the return merge adds a changeset, but no new source work.
     if not merged and here['branch'] != other['branch']:
         merged = _only_return_merges(root, node, base)
-    if menu or node == base:
-        state['incoming'] = incoming
+    state['incoming'] = incoming
     state.update(target=ref['branch'], destination=ref, targetId=base, merged=merged)
     return state
 

@@ -48,26 +48,14 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
     click(page, "#input")
     page.call("Input.insertText", {"text": "Keep this draft"})
     if not existing:
-        page.wait_for("!!document.querySelector('.draft-branches input')")
-        click(page, '.draft-branches input')
-        names = "[...document.querySelectorAll('.draft-branches .draft-option')].map(b => b.title)"
+        page.wait_for("!!document.querySelector('.draft-more')")
+        click(page, '.draft-more')
+        names = "[...document.querySelectorAll('.branches-menu .branch-list button')].map(b => b.title)"
         assert page.eval(names) == branches
-        key(page, 'ArrowUp')
-        assert page.eval('document.activeElement.title') == 'main'
-        key(page, 'Home')
-        assert page.eval('document.activeElement.title') == 'feature/000'
-        click(page, '.draft-branches input')
-        before = page.eval("input.getBoundingClientRect().top")
         page.call('Input.insertText', {'text': ' MaIN '})
-        assert page.eval("input.getBoundingClientRect().top") == before
         assert page.eval(names) == ['main']
-        page.eval("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', "
-                  "{key:'Enter', keyCode:229, bubbles:true}))")
-        assert not page.eval('dialog.open')
         key(page, 'Enter')
-        assert not page.eval('dialog.open')
-        assert page.eval('freehandNewSession(true)')['worktree']['action'] == 'switch'
-        click(page, '.draft-trees .draft-option')
+        assert page.eval('freehandNewSession(true)')['worktree']['target'] == 'main'
         assert page.eval('freehandNewSession(true)')['worktree']['action'] == 'use'
         assert wb.git(cwd, 'branch', '--show-current').strip() == 'feature/000'
         assert page.eval('input.value') == 'Keep this draft' and not page.exceptions

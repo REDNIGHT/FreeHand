@@ -39,8 +39,9 @@ def watch(page, client):
 
 def open_draft(page, client):
     page.eval(f'void openFolder({json.dumps(str(client.hub.cwd))})')
-    page.wait_for("!!document.querySelector('.draft-branches .draft-option')", timeout=40)
-    page.eval('''for (const name of ['grid', 'trees', 'branches', 'targets', 'summary']) {
+    page.wait_for("!!document.querySelector('.draft-trees .draft-option') && "
+                  "!document.querySelector('.draft-message p')", timeout=40)
+    page.eval('''for (const name of ['trees', 'targets', 'summary']) {
         watchDraft(name, document.querySelector('.draft-' + name));
       }''')
 
@@ -62,7 +63,7 @@ def test_hg_form_cancel_and_submit_release_whole_draft(client, repo, chrome_page
     for confirm in (False, True):
         open_draft(page, client)
         assert page.eval("['snapshot','refs'].every(k => watched.some(([name])=>name===k))")
-        click(page, '.draft-branches [title="New bookmark"]')
+        click(page, '.draft-header [title="New bookmark"]')
         page.eval("watchDraft('form', dialog.querySelector('form'))")
         if confirm:
             page.eval("dialog.querySelector('[name=name]').value = 'review'")
@@ -123,12 +124,12 @@ def test_open_draft_form_closes_but_unrelated_replacement_stays(client, repo, ch
     page = chrome_page
     watch(page, client)
     open_draft(page, client)
-    click(page, '.draft-branches [title="New bookmark"]')
+    click(page, '.draft-header [title="New bookmark"]')
     page.eval('openFolder(null)')
     page.wait_for('!dialog.open')
     assert_released(page)
     open_draft(page, client)
-    click(page, '.draft-branches [title="New bookmark"]')
+    click(page, '.draft-header [title="New bookmark"]')
     page.eval("void confirmDialog('Other', 'Unrelated dialog', 'OK'); void openFolder(null)")
     page.wait_for("view.cwd === null && dialog.open && dialog.textContent.includes('Unrelated dialog')")
     key(page, 'Escape')

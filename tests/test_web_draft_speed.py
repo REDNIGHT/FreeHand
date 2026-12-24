@@ -34,8 +34,8 @@ def test_known_folder_can_send_before_overview_and_activity(client, chrome_page,
         return originalFetch(...args);
       }; freehandLanguage('zh')''')
     page.eval(f'void openFolder({json.dumps(str(folder))})')
-    page.wait_for("!!window.showSidebar && !!document.querySelector('.draft-branches')")
-    click(page, '.draft-branches [title=review]')
+    page.wait_for("!!window.showSidebar && !!document.querySelector('.draft-trees')")
+    click(page, '.draft-trees [title$="/review"]')
     page.eval("setInput('请检查当前工作目录'); grow()")
     assert page.eval("document.querySelector('.draft-trees [aria-pressed=true]').title.endsWith('/review')")
     review_screenshots(page, 'draft-before-sidebar')
@@ -65,12 +65,12 @@ def test_activity_updates_only_tree_rows(client, chrome_page, tmp_path):
     page.wait_for("!!document.querySelector('.draft-trees .tree-refresh')")
     click(page, '.draft-trees .tree-refresh')
     page.wait_for('!!window.showUsers')
-    click(page, '.draft-branches [title=feature]')
-    click(page, '.draft-branches input')
-    page.call('Input.insertText', {'text': 'feat'})
+    click(page, '.draft-trees [title$="/feature"]')
+    click(page, '.draft-trees input')
+    page.call('Input.insertText', {'text': 'e'})
     page.eval('showUsers()')
     page.wait_for("document.querySelector('.draft-trees').textContent.includes('1 对话')")
-    assert page.eval("document.activeElement.matches('.draft-branches input') && document.activeElement.value==='feat'")
+    assert page.eval("document.activeElement.matches('.draft-trees input') && document.activeElement.value==='e'")
     assert page.eval("document.querySelector('.draft-trees [aria-pressed=true]').title.endsWith('/feature')")
     review_screenshots(page, 'draft-after-activity')
     assert not page.exceptions
@@ -122,7 +122,7 @@ def test_tree_does_not_render_old_rows_while_overview_is_pending(client, chrome_
           await new Promise(resolve => window.resumeOverview = resolve);
         return originalFetch(...args);
       }; void openFolder(view.cwd)''')
-    page.wait_for("!!window.resumeOverview && !!document.querySelector('.draft-branches .draft-option')")
+    page.wait_for("!!window.resumeOverview && !!document.querySelector('.draft-trees .draft-option')")
     assert page.eval("previous.isConnected && !previous.matches('.current,[aria-current]')")
     assert page.eval("previous.closest('.proj').classList.contains('here')")
     page.eval('resumeOverview()')

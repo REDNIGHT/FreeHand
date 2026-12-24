@@ -77,7 +77,7 @@ def test_first_send_rejects_obsolete_share_and_branch_requests(client, repo):
     assert not hgshares.registry(repo).exists()
 
 
-def test_revalidate_start_and_switch_to_bookmarks_branch(client, repo):
+def test_bookmark_cannot_switch_to_another_branch(client, repo):
     hg(repo, 'bookmark', 'test-base')
     data = proposal(client, action='bookmark', newBookmark='new-review')
     data['start'] = {'kind': 'bookmark', 'name': 'test-base', 'node': data['node']}
@@ -91,9 +91,9 @@ def test_revalidate_start_and_switch_to_bookmarks_branch(client, repo):
     row = hgflow.branch_view(repo)['refs']['bookmarks'][0]
     assert row['branch'] == 'stable' and row['bookmark'] == 'test-base'
     data['start']['node'] = row['node']
-    saved(client, data)
+    assert submit(client, data)[0] == 409
     here = hgflow.current(repo)
-    assert here['branch'] == 'stable' and here['bookmark'] == 'new-review'
+    assert here['branch'] == 'default' and not here['bookmark']
 
 
 def test_first_binding_reuses_verified_named_branch(client, repo, monkeypatch):
