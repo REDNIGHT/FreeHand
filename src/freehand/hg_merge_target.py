@@ -9,7 +9,7 @@ from pathlib import Path
 
 from freehand import hgflow, hgshares, session
 from freehand.control_events import ControlError
-from freehand.merge_target import FILE, STALE, handoff, record_merge
+from freehand.merge_target import FILE, STALE, ai_enabled, handoff, record_merge
 from freehand.vcs import HgError, hg, hg_root
 from freehand.workbench import WorkbenchError, read_json, require
 
@@ -136,6 +136,9 @@ def _lookup(main: Path, root: Path, records: dict, here: dict, prefs: dict, *, m
 
 def _save(c, cwd, root, main, records, here, ref=None):
     prefs = read_json(c.dir / FILE)
+    if not ref or (prefs.get('hg') != ref and prefs.get('hgRef') != _logical(Path(ref['path']), ref)):
+        prefs.pop('aiMerge', None)
+        prefs.pop('aiSource', None)
     prefs.pop('hgRef', None)
     prefs['hg'] = {}
     if ref:
@@ -174,6 +177,7 @@ def _only_return_merges(root: Path, node: str, base: str) -> bool:
 
 def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: dict, *, menu: bool) -> dict:
     state = {'repo': True, 'vcs': 'hg', 'root': str(root), 'cwd': str(cwd), 'branch': here['branch'],
+             'aiMerge': False,
              'syncBack': prefs.get('syncBack', True),
              'bookmark': here['bookmark'], 'sourceId': here['node'], 'target': '', 'merged': None, 'targets': []}
     other, state['targets'] = _lookup(main, root, records, here, prefs, menu=menu)
@@ -181,6 +185,7 @@ def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: 
     if not other or here['rev'] < 0:
         return state
     ref = _ref(Path(other['path']), other)
+    state['aiMerge'] = ref != _ref(root, here) and ai_enabled(prefs, root, here['branch'], here['bookmark'])
     node, base = here['node'], other['node']
     merged = node == base
     incoming = False
