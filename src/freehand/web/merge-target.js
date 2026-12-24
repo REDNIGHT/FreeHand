@@ -37,7 +37,6 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
   get, post, refresh }) => {
   const anchor = button('chip merge-target', '');
   const mark = el('span', 'checkout-icon');
-  mark.append(icon('mergeLeft'));
   const quick = button('chip quick-merge', '', mark);
   const panelLabel = el('span');
   const panelButton = button('branch-mainline raw', '', panelLabel, icon('down'));
@@ -45,13 +44,14 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     node.setAttribute('aria-haspopup', 'dialog');
     node.addEventListener('click', guard(openMenu));
   }
-  anchor.hidden = true;
-  bar.append(anchor);
+  anchor.hidden = quick.hidden = true;
+  bar.append(quick, anchor);
   let seq = 0, key = '', state, pending;
   const name = () => tr('Main branch', '主分支');
   const none = () => tr('No mainline', '无主线');
+  const fallback = s => s?.target === '' ? none() : tr('Mainline', '主线');
   function inclusionTitle(s) {
-    if (!s.target) return none();
+    if (!s.target) return fallback(s);
     const lines = [`${name()}: ${s.target}`];
     if (s.merged != null) lines.push(s.merged
       ? tr('→ Main includes the current branch', '→ 主线已包含当前分支')
@@ -66,21 +66,24 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
   function draw(s) {
     state = s;
     key = placeKey();
-    anchor.hidden = !s?.branch;
-    if (s?.target && s.incoming) {
-      const [current, main] = mergeLabels(s);
-      quick.title = tr(`Merge ${main} into ${current}`, `将 ${main} 合入 ${current}`);
-      quick.setAttribute('aria-label', quick.title);
-      quick.onclick = actionFor(s, key, 'merge-from-main', s.target, s.destination);
-      if (!quick.isConnected) anchor.before(quick);
-    } else quick.remove();
+    anchor.hidden = quick.hidden = !s?.branch;
     panelButton.disabled = anchor.hidden || anchor.disabled;
-    const label = s?.target ? (s.destination ? labelOf(s.destination) : s.target) : none();
+    const label = s?.target ? (s.destination ? labelOf(s.destination) : s.target) : fallback(s);
     panelLabel.textContent = s?.target ? `${tr('Mainline', '主线分支')} · ${label}` : label;
     panelButton.title = s?.destination ? `${label} · ${s.destination.path}` : label;
     if (anchor.hidden) return;
-    const arrows = s.target ? mainlineIcon(s.merged, s.incoming) : mainlineIcon();
-    chip(anchor, arrows, s.target || none(), inclusionTitle(s), s.destination?.bookmark);
+    chip(anchor, null, s.target || fallback(s), inclusionTitle(s), s.destination?.bookmark || s.targetBookmark);
+    mark.replaceChildren(s.target ? mainlineIcon(s.merged, s.incoming) : mainlineIcon());
+    if (s.target && s.incoming) {
+      const [current, main] = mergeLabels(s);
+      quick.title = tr(`Merge ${main} into ${current}`, `将 ${main} 合入 ${current}`);
+      quick.onclick = actionFor(s, key, 'merge-from-main', s.target, s.destination);
+    } else {
+      quick.title = anchor.title;
+      quick.onclick = null;
+    }
+    quick.setAttribute('aria-label', quick.title);
+    quick.disabled = anchor.disabled || !quick.onclick;
     anchor.dataset.status = s.target && s.merged != null ? (s.merged ? 'merged' : 'pending') : '';
   }
   // Only confirmed results can replace the last known badge, never loading or error placeholders.
@@ -97,10 +100,10 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     } else if (key !== placeKey() || state?.branch !== s.branch || state?.bookmark !== s.bookmark) {
       ++seq;
       pending = null;
-      draw({ branch: s.branch, bookmark: s.bookmark, vcs: s.vcs });
+      draw(s.preview ? s : { branch: s.branch, bookmark: s.bookmark, vcs: s.vcs });
     } else draw(state);
   }
-  // Share one live read between the badge and all opens of this conversation's menu.
+  // Menu opens share the full list; the badge only needs the two live revisions.
   function read() {
     const here = placeKey(), cwd = view.state.cwd;
     if (pending?.here === here) return pending.promise;
@@ -112,18 +115,17 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     pending = { here, promise };
     return promise;
   }
-  async function update(s) {
-    const id = ++seq, here = placeKey();
-    if (!view.session || !s?.repo || !s.branch) {
-      if (view.session && s && !s.error) view.treeUI.mergeChanged(view.session, false);
-      return render(null);
-    }
+  async function update(s, apply) {
+    const id = ++seq, here = placeKey(), cwd = view.state?.cwd;
+    if (!view.session || (!apply && (!s?.repo || !s.branch))) return render(null);
+    let data;
     try {
-      const data = await read();
-      if (id === seq && here === placeKey()) received(data);
-    } catch {
-      if (id === seq && here === placeKey()) render(s);
-    }
+      data = await get('checkout-picker', { picker: 'targets', cwd, summary: '1' }, AbortSignal.timeout(15000));
+    } catch { return; } // Keep known labels when the live checkout is unavailable.
+    if (id !== seq || here !== placeKey() || data.cwd !== cwd || data.error) return;
+    if (apply && !apply(data)) return;
+    received(data);
+    return data;
   }
   async function openMenu({ currentTarget: trigger }) {
     if (toggleMenuClosed(trigger)) return;
@@ -181,7 +183,8 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         else toast(tr('Merge failed. AI handoff failed: ', '合并失败，未能交给 AI：') + result.deliveryError);
         if (result.retained) notice(tr('Worktree retained: ', '已保留工作树：') + result.retained);
       } finally {
-        anchor.disabled = quick.disabled = false;
+        anchor.disabled = false;
+        quick.disabled = !quick.onclick;
         panelButton.disabled = anchor.hidden;
         if (here === placeKey() && action !== 'select') refresh({ pr: false });
       }

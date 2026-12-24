@@ -67,6 +67,7 @@ function initConversationTree() {
     }
   }
   function showStatus(node) {
+    if (node.s?.empty) return;
     const {row, own, total, id, count} = node, closed = count && folded.has(id);
     const counts = closed ? total : own;
     let after = row.querySelector(".meta") || row.querySelector(".name");
@@ -161,6 +162,7 @@ function initConversationTree() {
     }
     const {treeMinutes, treeClicks} = underlineLimits(), now = Date.now() / 1000;
     for (const {row, id, s, own} of nodes.values()) {
+      if (s.empty) continue;
       // While running, updated can be an intermediate save rather than the end of a turn.
       if (!selected && !own.running && s.updated) {
         const age = Math.max(0, now - s.updated) / (treeMinutes * 60);
@@ -172,9 +174,48 @@ function initConversationTree() {
       }
     }
   }
+  async function editEmpty(project, action, id, title) {
+    try {
+      const result = await api("/api/tree/node", {project: project.path, action, id, title,
+        revision: view.overview.tree_revision});
+      if (action === "create") {
+        id = result.created_id;
+        folded.delete(projectKey(project));
+      }
+      if (action === "delete") folded.delete(id);
+      save();
+    } finally { await loadOverview(); }
+    if (view.tree) nodes.get(id)?.row.focus();
+  }
+  function emptyRow({s, id, project}, meta) {
+    const row = el("div", "row tree-empty");
+    const name = el("span", s.title ? "name raw" : "name", s.title || "Empty node");
+    row.tabIndex = 0;
+    row.setAttribute("role", "button");
+    row.title = s.title || "Empty node";
+    name.prepend(icon("diamond"));
+    const rename = guard(async () => {
+      const title = await askText("Rename node", "", name.textContent);
+      if (title) await editEmpty(project, "rename", id, title);
+    });
+    const remove = guard(async () => {
+      if (await confirmDialog("Delete this node?", "Its children will move up one level.", "Delete", {danger: true})) {
+        await editEmpty(project, "delete", id);
+      }
+    });
+    const more = button("more", "Node menu", "x", () => popMenu(more, [["Rename", rename], ["Delete", remove]]));
+    more.dataset.menu = `node:${id}`;
+    row.append(name, el("span", "meta", meta), more);
+    row.onclick = () => row.focus();
+    bindRowKeys(row, row.onclick);
+    name.ondblclick = rename;
+    row.oncontextmenu = e => { e.preventDefault(); closeMenus(); more.click(); };
+    return row;
+  }
   function makeRow(node) {
     const {s, id, project, count} = node, closed = count && folded.has(id);
-    const row = sessionRow({...s, pinned: false}, closed ? String(count) : "", underlines);
+    const meta = closed ? String(count) : "";
+    const row = s.empty ? emptyRow(node, meta) : sessionRow({...s, pinned: false}, meta, underlines);
     row.querySelector(".dot, .draft")?.remove();
     row.dataset.sid = id;
     row.classList.add("tree-row");
@@ -189,7 +230,7 @@ function initConversationTree() {
       fold.setAttribute("aria-expanded", String(!closed));
       row.prepend(fold);
     }
-    if (!project.missing) {
+    if (!s.empty && !project.missing) {
       row.querySelector(".x").before(button("plus", "New child conversation", "tree-new", () => newChild(node)));
     }
     dragSource(row, node);
@@ -238,10 +279,12 @@ function initConversationTree() {
       const top = {id, project, count: 0, depth: 0, total: Object.fromEntries(kinds.map(k => [k, 0]))};
       const ordered = [];
       // The server sends parents before their children, including children promoted past archived rows.
-      for (const s of project.sessions) {
+      const entries = [...project.sessions];
+      for (const item of project.empty_nodes || []) entries.splice(item.index, 0, {...item, empty: true});
+      for (const s of entries) {
         const parent = nodes.get(s.parent) || top;
-        if (!(s.id in seen)) markSeen(s.id, s.updated);
-        const own = states(s);
+        if (!s.empty && !(s.id in seen)) markSeen(s.id, s.updated);
+        const own = s.empty ? Object.fromEntries(kinds.map(k => [k, 0])) : states(s);
         const n = {id: s.id, s, project, parent, count: 0, own, total: {...own}, depth: parent.depth + 1};
         nodes.set(n.id, n);
         ordered.push(n);
@@ -261,6 +304,10 @@ function initConversationTree() {
       const box = el("section", "proj" + (project.path === view.cwd ? " here" : "") + (open ? " open" : ""));
       box.projectPath = project.path;
       const head = projectHead(project, open, () => toggle(id));
+      if (project.path && !project.missing) {
+        head.querySelector(".tools").prepend(button("diamond", "New empty node", "tree-add-empty",
+          guard(() => editEmpty(project, "create"))));
+      }
       bindFolding(head, id);
       top.row = head;
       if (!open && top.count) showStatus(top);
@@ -296,8 +343,9 @@ function initConversationTree() {
     row.ondragstart = e => {
       drag = {node, revision: view.overview.tree_revision};
       view.treeDragging = true;
-      e.dataTransfer.effectAllowed = node.s ? "copyMove" : "move";
-      if (node.s) e.dataTransfer.setData("application/x-freehand-conversation", node.id);
+      e.dataTransfer.effectAllowed = node.s && !node.s.empty ? "copyMove" : "move";
+      if (node.s?.empty) e.dataTransfer.setData("application/x-freehand-empty", node.id);
+      else if (node.s) e.dataTransfer.setData("application/x-freehand-conversation", node.id);
       else e.dataTransfer.setData("application/x-freehand-project", "project");
     };
     row.ondragend = endDrag;
@@ -376,7 +424,7 @@ function initConversationTree() {
     if (!view.files.some(file => file.conversation === ref.conversation)) view.files.push(ref);
   }
   composer.addEventListener("dragover", e => {
-    if (!drag?.node.s) return;
+    if (!drag?.node.s || drag.node.s.empty) return;
     e.preventDefault();
     const ok = view.cwd === drag.node.project.path;
     e.dataTransfer.dropEffect = ok ? "copy" : "none";
@@ -386,7 +434,7 @@ function initConversationTree() {
     if (drag && !composer.contains(e.relatedTarget)) composer.classList.remove("drop");
   });
   composer.addEventListener("drop", e => {
-    if (!drag?.node.s) return;
+    if (!drag?.node.s || drag.node.s.empty) return;
     e.preventDefault();
     const {node} = drag;
     endDrag();

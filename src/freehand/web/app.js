@@ -13,6 +13,7 @@ const ICONS = {
   menu: "M4 7h16M4 12h16M4 17h16", more: "M5 12h.01M12 12h.01M19 12h.01", send: "M12 19V5M5 12l7-7 7 7",
   moreVertical: "M12 5h.01M12 12h.01M12 19h.01", overview: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5",
   stop: "M8.5 8.5h7v7h-7z", close: "M6 6l12 12M18 6L6 18", check: "M5 12.5l4.5 4.5L19 7.5",
+  diamond: "M12 7 17 12 12 17 7 12Z",
   plus: "M12 5v14M5 12h14", search: "M17.5 11a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0zM20 20l-4.4-4.4",
   chev: "M9 6l6 6-6 6", down: "M7 10l5 5 5-5", up: "M7 14l5-5 5 5", back: "M15 6l-6 6 6 6",
   external: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
@@ -40,8 +41,6 @@ const ICONS = {
   play: "M8 5.5v13l10.5-6.5z", panel: "M4 5h16v14H4zM14.5 5v14", code: "M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5",
   bookmark: "M6 3h12v18l-6-4-6 4z",
   toMain: "M3 7h18m-4.5-4.5L21 7l-4.5 4.5", fromMain: "M21 17H3m4.5 4.5L3 17l4.5-4.5",
-  mergeLeft: "M7.5 7l-5 5 5 5M2.5 12H9C14 12 12 5.5 17 5.5M9 12C14 12 12 18.5 17 18.5"
-    + "M17 5.5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M17 18.5a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
   gitmerge: "M6 7v10M4 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M4 19a2 2 0 1 0 4 0 2 2 0 1 0-4 0"
     + "M16 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M18 7c0 7-12 3-12 10",
   gitbranch: "M6.5 3.5v10.5M6.5 20.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM17.5 8.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z"
@@ -3516,6 +3515,11 @@ function sessionRow(s, meta, onSelect) {
     popMenu(more, sessionMenu(s.id, s.title, s, more));
   });
   row.title = s.title || "";                          // the whole name, where the row cuts it
+  bindRowKeys(row, open);
+  return row;
+}
+
+function bindRowKeys(row, open) {
   row.addEventListener("keydown", (event) => {
     if (event.target !== row) return;
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
@@ -3526,7 +3530,6 @@ function sessionRow(s, meta, onSelect) {
       if (next) next.focus(); else if (event.key === "ArrowUp" && !find.parentNode.hidden) find.focus();
     }
   });
-  return row;
 }
 
 // When the rows are out of sight, working takes priority over finished but unread.

@@ -228,3 +228,28 @@ def test_select_current_as_mainline_never_merges(client, checkout):
     for incoming in (True, False):
         assert submit(client, c, selected, incoming=incoming)[0] == 409
     assert not sent and git(c.cwd, 'rev-parse', 'HEAD').strip() == before['sourceId']
+
+
+def test_summary_limits_refs_and_keeps_both_directions(client, checkout, monkeypatch):
+    from freehand import merge_target, session
+    c, _ = checkout
+    commit(c.cwd, 'topic')
+    commit(client.hub.cwd, 'main')
+    full = merge_target.choices(c, c.cwd)
+    calls = []
+    read = merge_target.read_git
+
+    def record(path, *args, **kwargs):
+        calls.append(args)
+        return read(path, *args, **kwargs)
+
+    monkeypatch.setattr(merge_target, 'read_git', record)
+    state = merge_target.choices(c, c.cwd, menu=False)
+    assert state['branches'] == [] and state['incoming'] and not state['merged']
+    assert all(state[key] == full[key] for key in ('branch', 'sourceId', 'target', 'targetId', 'incoming', 'merged'))
+    refs = [args[-2:] for args in calls if args[0] == 'for-each-ref']
+    assert refs == [('refs/heads/feature/login', 'refs/heads/main')]
+    calls.clear()
+    session._atomic_write_json(c.dir / merge_target.FILE, {'target': ''})
+    assert merge_target.choices(c, c.cwd, menu=False)['target'] == ''
+    assert calls == [('branch', '--show-current')]

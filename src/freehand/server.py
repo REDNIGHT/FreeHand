@@ -465,9 +465,14 @@ class Hub:
             groups = {p["path"]: p for p in [no_project, *projects]}
             for group in groups.values():
                 group["sessions"] = []
-            for info, parent, _ in layout.walk():
+            for info, parent, _ in layout.walk(include_empty=True):
                 group = groups.get(session.project_path(info))
                 if group:
+                    # Keep layout-only rows out of search, activity and conversation selection.
+                    if info['id'] in layout.empty_nodes:
+                        empty = group.setdefault("empty_nodes", [])
+                        empty.append({**info, "parent": parent, "index": len(group["sessions"]) + len(empty)})
+                        continue
                     row = self.row(info)
                     status = "running" if row["busy"] else conversation_tree.status(info)
                     group["sessions"].append({**row, "parent": parent, "busy": status == "running", "status": status})
@@ -1005,7 +1010,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if query.get("page") == "recent":
                 page.update(reading_bookmark.load(c.dir))
-            self.json({"state": c.state(), **page,
+            self.json({"state": c.opening_state(), **page,
                        "asset_ticket": hub.issue_ticket(f"/api/sessions/{parts[2]}/"),
                        "asset_ticket_expires_in": TICKET_TTL_S})
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] in ("history", "timeline"):
@@ -1235,6 +1240,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": True}
         if parts == ["api", "sessions"]:
             return {"id": hub.create(hub.location(data), data.get("worktree"), data.get("parent")).dir.name}
+        if parts == ["api", "tree", "node"]:
+            return {"created_id": conversation_tree.layout(node=data).created_id}
         if parts == ["api", "tree", "move"]:
             return {"revision": conversation_tree.layout(move=data).revision}
         if parts == ["api", "projects"]:
