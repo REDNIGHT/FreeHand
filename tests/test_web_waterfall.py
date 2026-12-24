@@ -50,12 +50,15 @@ def test_board_and_details(board, chrome_page):
         const cell = area.querySelector('.wf-cell');
         if (start - $('side').getBoundingClientRect().left !== 4 || cell.getBoundingClientRect().left - start !== 10)
             return false;
-        const archive = document.querySelector('.wf-toggle svg');
-        if (archive.getBoundingClientRect().bottom > document.querySelector('.wf-control').getBoundingClientRect().top)
+        const button = document.querySelector('.wf-toggle').getBoundingClientRect();
+        const icon = document.querySelector('.wf-toggle svg').getBoundingClientRect();
+        if (button.left !== start || button.bottom > document.querySelector('.wf-control').getBoundingClientRect().top)
             return false;
+        if (icon.width < 22 || icon.left < button.left || icon.right > button.right ||
+            icon.top < button.top || icon.bottom > button.bottom) return false;
         for (const label of document.querySelectorAll('.wf-label')) {
             const rect = label.getBoundingClientRect();
-            if (rect.height <= rect.width || center(label) !== center(archive)) return false;
+            if (rect.height <= rect.width || rect.left !== button.left) return false;
         }
         const buttons = document.querySelectorAll('.wf-plus');
         return [...document.querySelectorAll('.wf-area')].every(area =>
