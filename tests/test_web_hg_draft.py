@@ -123,7 +123,8 @@ def test_share_bookmark_layout(client, repo, chrome_page, model):
     state = merge_target.choices(c, c.cwd, menu=False)
     assert state['destination'] == {'path': str(repo), 'branch': 'default', 'bookmark': ''}
     assert state['syncBack'] and state['aiMerge']
-    assert '<ai_merge>' in json.dumps(model.requests[0]['input'])
+    assert '<ai_merge>' in model.requests[0]['instructions']
+    assert '<ai_merge>' not in json.dumps(model.requests[0]['input'])
     page.wait_for("document.querySelector('.chip.merge-target')?.textContent === 'default'", timeout=40)
     assert len(model.requests) == 1
 

@@ -46,10 +46,10 @@ def _environment(c) -> dict | None:
             'mainline': {**main, 'node': state['targetId']}}
 
 
-def turn_context(c, prefix: str) -> str:
+def prompt_suffix(c, *, first: bool) -> str:
     prefs = workbench.read_json(c.dir / merge_target.FILE)
-    if not (c.dir / merge_target.FILE).exists() and not (prefix and (c.dir / conversation_branch.FILE).is_file()):
-        return prefix
+    if not (c.dir / merge_target.FILE).exists() and not (first and (c.dir / conversation_branch.FILE).is_file()):
+        return ''
     note = OFF
     if prefs.get('aiMerge') is True:
         try:
@@ -60,6 +60,4 @@ def turn_context(c, prefix: str) -> str:
         if env:
             data = json.dumps(env, ensure_ascii=False).replace('<', r'\u003c').replace('>', r'\u003e')
             note = f'{RULES}\n{data}'
-    # Use a single context envelope so history, rewind and exports retain the exact user message.
-    start = prefix.removesuffix('</context>\n\n') if prefix else '<context>\n'
-    return f'{start}<ai_merge>\n{note}\n</ai_merge>\n</context>\n\n'
+    return f'\n\n<ai_merge>\n{note}\n</ai_merge>'

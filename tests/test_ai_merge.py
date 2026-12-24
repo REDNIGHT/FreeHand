@@ -1,6 +1,7 @@
 """The model receives one scoped request, never a background VCS mutation."""
 import json
 
+from fakes import call
 from freehand import merge_target, ui
 from freehand.extensions import auto_merge
 from test_checkout_draft import proposal, submit
@@ -25,12 +26,17 @@ def toggle(client, c, state, value):
 
 
 def request(c, model, message):
+    base = c.agent.prompt
     assert c.turn(message, [])
+    assert c.agent.prompt == base
     c._wait_snapshot()
     assert c.messages()[-1]['text'] == message
     text = ui.user_item_text(model.requests[-1]['input'][-1])
-    assert text.count('<context>') == 1 and text.endswith('</context>\n\n' + message)
-    return text
+    assert text == message or text.endswith('</context>\n\n' + message)
+    assert '<ai_merge>' not in json.dumps(model.requests[-1]['input'])
+    prompt = model.requests[-1]['instructions']
+    assert prompt.startswith(base) and prompt.count('<ai_merge>') == 1
+    return prompt
 
 
 def test_each_turn_rechecks_main_and_disabling_overrides_old_instructions(project, model):
@@ -50,7 +56,8 @@ def test_each_turn_rechecks_main_and_disabling_overrides_old_instructions(projec
     assert data['mainline'] == {'branch': 'main', 'path': str(main), 'node': git(main, 'rev-parse', 'HEAD').strip()}
     assert data['current']['node'] == initial['sourceId'] and data['current']['branch'] == 'feature/login'
     assert toggle(project, c, initial, False)[0] == 200
-    assert auto_merge.OFF in request(c, model, 'Third task')
+    disabled = request(c, model, 'Third task')
+    assert auto_merge.OFF in disabled and auto_merge.RULES not in disabled
     assert not git_targets.status(project, c)['aiMerge']
 
 
@@ -61,11 +68,11 @@ def test_wrong_target_and_checkout_do_not_inherit_permission(project):
     assert toggle(project, c, dict(state, target='other'), True)[0] == 409
     assert toggle(project, c, state, True)[0] == 200
     git(c.cwd, 'switch', '-c', 'other')
-    assert auto_merge.SKIP in auto_merge.turn_context(c, '')
+    assert auto_merge.SKIP in auto_merge.prompt_suffix(c, first=False)
     assert not git_targets.status(project, c)['aiMerge']
     assert git_targets.submit(project, c, git_targets.status(project, c), 'other')[0] == 200
     assert toggle(project, c, git_targets.status(project, c), True)[0] == 409
-    assert auto_merge.OFF in auto_merge.turn_context(c, '')
+    assert auto_merge.OFF in auto_merge.prompt_suffix(c, first=False)
 
 
 def test_hg_context_keeps_both_bookmarks(client, repo, model, task):
@@ -115,3 +122,18 @@ def test_lookup_failure_skips_authorization_and_off_does_not_probe(project, mode
     assert toggle(project, c, state, False)[0] == 200
     assert auto_merge.OFF in request(c, model, 'No repository lookup')
     assert len(calls) == 1
+
+
+def test_prompt_reused_for_tool_followup_but_not_saved(project, model):
+    git_targets.repo(project.hub.cwd)
+    c = git_targets.worktree_controller(project, 'topic')
+    assert toggle(project, c, git_targets.status(project, c), True)[0] == 200
+    model.script[0] = [call('bash', 1, command='pwd')]
+    base = c.agent.prompt
+    assert c.turn('Check the directory', [])
+    c._wait_snapshot()
+    first, followup = model.requests
+    assert first['instructions'] == followup['instructions']
+    assert first['instructions'].count(auto_merge.RULES) == 1
+    assert '<ai_merge>' not in (c.agent.h / 'transcript.json').read_text()
+    assert c.agent.prompt == base
