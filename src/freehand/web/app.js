@@ -1993,6 +1993,9 @@ function showEvent(ev) {
       notice("Queued messages were not sent; they are back in the input.");
       break;
     }
+    case "read_only":
+      if (view.state) { view.state.read_only = ev.value; drawReadOnly(); }
+      break;
     case "queue_changed":
       if (!view.replaying) setState(ev.state);
       break;
@@ -3109,7 +3112,7 @@ function drawSendButton() {
                         || pendingAttachments().length);
   const stop = busy && !typed;
   const send = $("send");
-  send.disabled = (stop && stopping) || Boolean(pendingAttachments().length);
+  send.disabled = view.savingReadOnly || (stop && stopping) || Boolean(pendingAttachments().length);
   send.classList.toggle("stopping", stop && stopping);
   send.classList.toggle("empty", !busy && !typed);
   if (send.classList.contains("stop") !== stop || !send.firstChild) {
@@ -3326,7 +3329,32 @@ async function drawService(name, fresh = false) {
   } catch { /* the name stays; a ring that cannot be read is not drawn */ } finally { serviceLimits.asking = false; }
 }
 
+function drawReadOnly() {
+  const box = $("read-only");
+  box.checked = Boolean((view.state || view.next)?.read_only);
+  box.disabled = atWork(view.state) || view.sending || view.savingReadOnly || Boolean(view.session && !view.state);
+}
+
+$("read-only").addEventListener("change", async (event) => {
+  const id = view.session, value = event.target.checked;
+  if (!id) { chooseNext("read_only", value); return; }
+  view.savingReadOnly = true;
+  event.target.disabled = true;
+  drawSendButton();
+  try {
+    const result = await api(at("config"), { key: "read_only", value });
+    if (view.session === id && view.state) view.state.read_only = result.state.read_only;
+  } catch (err) {
+    if (view.session === id) notice(err.message);
+  } finally {
+    view.savingReadOnly = false;
+    drawReadOnly();
+    drawSendButton();
+  }
+});
+
 function drawModel() {
+  drawReadOnly();
   const from = view.state || (view.overview && view.overview.ready ? view.overview : {});
   const chip = $("model");
   // what was chosen while the model works shows as what the next message gets
@@ -4356,7 +4384,7 @@ async function ensureSession(firstSend = false, onOpen) {
   const chosen = view.next || {};                     // picked on the new-session page: now the session's
   view.next = null;
   keep("next", null);
-  for (const key of ["model", "reasoning_effort"]) {
+  for (const key of ["read_only", "model", "reasoning_effort"]) {
     if (chosen[key] && chosen[key] !== view.state[key]
         && (key !== "model" || chosen.models_scope === view.state.models_scope)) {
       const result = await api(at("config"), { key, value: chosen[key] });
@@ -4896,7 +4924,7 @@ function syncWaiting(state) {
 }
 
 async function send(mode = "steer") {
-  if (view.sending) return;                           // prevent duplicate turns on rapid double-Enter
+  if (view.sending || view.savingReadOnly) return;
   if (pendingAttachments().length) { toast("Wait for the attached files to finish reading"); return; }
   if (attachmentReads.some((r) => r.key === draftKey() && r.error)) {
     notice("Some attachments could not be added. Remove or reattach the failed files before sending.");
@@ -4955,6 +4983,7 @@ async function send(mode = "steer") {
     }
   }
   view.sending = true;
+  drawReadOnly();
   view.sentAt = Date.now();
   const images = view.images, files = view.files;
   const typed = input.value;
@@ -5017,6 +5046,7 @@ async function send(mode = "steer") {
     if (/freehand login/.test(err.message)) connect("chatgpt");
   } finally {
     view.sending = false;
+    drawReadOnly();
   }
 }
 

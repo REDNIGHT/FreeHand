@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from freehand import session
+from freehand.extensions import read_only
 
 EVENTS = ("on_session_start", "pre_bash", "post_bash", "post_turn")
 DEFAULT_TIMEOUT_S = 15.0
@@ -275,6 +276,8 @@ def attach(agent: Any, session_dir: Path, cwd: Path, *, starting: bool = True) -
     sid = session_dir.name
 
     def pre_bash(command: str) -> str | None:
+        if agent.cfg.get("read_only") and read_only.blocked(command):
+            return read_only.BLOCKED
         return run_event("pre_bash", {"session": sid, "cwd": str(cwd), "command": command}, cwd=cwd, blocking=True)
 
     def post_bash(command: str, exit_code: int, duration_s: float) -> None:

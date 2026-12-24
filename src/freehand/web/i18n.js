@@ -245,6 +245,9 @@
     "Back to latest ↓": "回到最新 ↓",
     "What should the model do?": "希望模型做些什么？",
     "Message to the model": "发给模型的消息",
+    "Read-only mode": "只读模式",
+    "Ask the AI not to write files and block common write commands. Not a sandbox.":
+      "要求 AI 只读分析，拦截常见写入命令。不是沙箱，不能保证阻止所有写入。",
     "Model and reasoning effort": "模型与推理强度",
     "Attach images or files": "附加图片或文件",
     "Session menu": "会话菜单",

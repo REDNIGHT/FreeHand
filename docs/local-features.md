@@ -49,6 +49,7 @@
 | F035 | 对话树偶数项目分组显示略亮底色 | `project-divider` | 应用层 | 无等价实现 |
 | F036 | 按会话自动保存阅读位置，切换或重开后恢复 | `feature/user-message-emphasis` | 应用层 | 部分：会话内锚点 |
 | F037 | 对话级 Bot 模式：开关、职责、记忆与技能文本框自动保存与例行任务只读入口 | `bot-panel` | 应用层 | 无等价实现 |
+| F038 | 输入框下方的会话级只读模式：动态提示及常见写命令拦截 | `FreeHand-Waterfall-01` | 适配 | 无 |
 
 ## 实现、数据与升级检查
 
@@ -99,6 +100,7 @@
 | F035 | `web/conversation-tree.css` | 仅树视图 `.proj:nth-child(even)`；明暗主题与列表视图 |
 | F036 | `reading_bookmark.py`、`server.py`、`web/reading-bookmark.js` | 会话目录 `reading-position.json`；只存数字坐标 |
 | F037 | `bot_panel.py`、`web/bot-panel.*`、`scheduler/storage.py`、`web/scheduler.js` | 会话 `bot.json`；开关独立，计划只读 |
+| F038 | `extensions/read_only.py`、`control.py`、`hooks.py`、`web/app.js` | 会话 `config.json` 的 `read_only`；不改全局设置 |
 
 F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
 F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。
@@ -376,6 +378,7 @@ F036 仅在离开时未跟随最新的会话恢复阅读点。按轮次、正文
 | F035 | `test_web_conversation_tree.py` |
 | F036 | `test_reading_bookmark.py`、`test_web_reading_bookmark.py`、`test_web_sessions.py`、F008 |
 | F037 | `test_bot_panel.py`、`test_web_bot_panel.py`、`test_scheduler.py`、`test_web_e2e.py`、`test_web_workbench.py` |
+| F038 | `test_read_only.py`、`test_web_read_only.py`、`test_web_compact_composer.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
 
@@ -390,3 +393,7 @@ F037 Bot 是现有对话的一种模式，不是单独的助手或聊天窗口�
 关闭时不扫描技能、不查计划。开启后例行任务只读当前对话的计划摘要，不申请写事务，状态文案复用定时任务分页。
 排队和启动中不显示为运行中；数据库不可读时只在该行提示「暂不可用」。整行始终跳到原「定时任务」分页，
 Bot 内不提供管理操作。不做自动学习、隐藏注入或后台执行。
+
+F038 默认关闭，发送首条消息前可选，模型工作时不能切换。开启后 Web/桌面对话在加载提示时附加只读指令，
+AI Bash 命令在用户的 `pre_bash` 钩子前检查。只防常见误写，不是沙箱，不能识别任意脚本内部行为，
+不拦截用户手动执行的 `!` 命令。关闭后恢复原提示，不改历史记录。
