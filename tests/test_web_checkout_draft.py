@@ -43,12 +43,15 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
     save_worktrees(client)
     new_page(client, page)
     assert not page.eval("document.querySelector('.draft-branches')")
-    single_line = """[...document.querySelectorAll('.draft-trees .draft-option')].every(b => {
+    single_line = """[...document.querySelectorAll('.draft-trees .draft-option')].every((b, i, rows) => {
       const path = b.querySelector('.draft-path');
       const center = el => el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2;
       const ref = b.querySelector('.draft-ref'), state = b.querySelector('small');
+      const aligned = selector => b.querySelector(selector).getBoundingClientRect().left ===
+        rows[0].querySelector(selector).getBoundingClientRect().left;
       const gap = state.getBoundingClientRect().left - ref.getBoundingClientRect().right;
       return path.textContent === b.title && gap >= 0 && gap < 10 &&
+        aligned('.draft-ref .i') && aligned('.draft-ref bdi') && aligned('small') &&
         [ref, ...ref.querySelectorAll('bdi'), state].every(el =>
           el.clientWidth > 0 && el.scrollWidth <= el.clientWidth) &&
         state.getBoundingClientRect().right <= b.getBoundingClientRect().right &&
