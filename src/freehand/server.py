@@ -1005,7 +1005,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if query.get("page") == "recent":
                 page.update(reading_bookmark.load(c.dir))
-            self.json({"state": c.state(), **page,
+            self.json({"state": c.opening_state(), **page,
                        "asset_ticket": hub.issue_ticket(f"/api/sessions/{parts[2]}/"),
                        "asset_ticket_expires_in": TICKET_TTL_S})
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] in ("history", "timeline"):

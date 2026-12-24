@@ -321,7 +321,7 @@ def test_mainline_menu_pending_reopen_filter_and_retry(client, checkout, chrome_
       }
       chip.click();
       return window.targetReads === 1 && !!document.querySelector('.targets-menu[aria-busy=true] input')
-        && !!document.querySelector('.targets-menu button[title=release]') && !document.querySelector('.merge-now');
+        && !document.querySelector('.targets-menu button[title=release]') && !document.querySelector('.merge-now');
     })()""")
     page.call('Input.insertText', {'text': 'RELE'})
     review_screenshots(page, 'mainline-loading')
@@ -342,6 +342,9 @@ def test_late_mainline_response_cannot_replace_selection_or_next_chat(client, ch
     page = chrome_page
     start(page, client, c.dir.name)
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.targets-menu button[title=release]')")
+    click(page, '.merge-target')
     page.eval("""(() => {
       const read = api;
       window.releases = [];
@@ -411,3 +414,57 @@ def test_select_current_mainline_updates_branches_and_disables_both_actions(clie
     assert wb.git(c.cwd, 'branch', '--show-current').strip() == 'feature/login'
     assert targets.status(client, c)['target'] == target
     assert not sent and not page.exceptions
+
+
+def test_first_paint_shows_saved_labels_before_checkout_and_without_lists(client, checkout, chrome_page):
+    from freehand import merge_target, session
+    c, _ = checkout
+    session._atomic_write_json(c.dir / merge_target.FILE, {'target': 'release'})
+    page = chrome_page
+    page.call('Page.addScriptToEvaluateOnNewDocument', {'source': r"""
+      const realFetch = window.fetch;
+      const hold = new Promise(resolve => window.resumeSummary = resolve);
+      window.coldReads = [];
+      window.fetch = async (url, ...args) => {
+        if (/workbench\/(scripts|git-summary|checkout-picker)[?]/.test(String(url))) {
+          coldReads.push(String(url));
+          await hold;
+        }
+        return realFetch(url, ...args);
+      };
+    """})
+    start(page, client, c.dir.name)
+    page.wait_for('coldReads.length > 0')
+    assert page.eval("[...document.querySelectorAll('#checkout-bar .chip:not([hidden]) .checkout-label')]"
+                     ".map(e => e.textContent)") == [c.cwd.name, 'feature/login', 'release']
+    assert page.eval("coldReads.length === 1 && coldReads[0].includes('picker=targets') && "
+                     "coldReads[0].includes('summary=1') && !document.querySelector('.merge-target').dataset.status")
+    review_screenshots(page, 'checkout-first-paint')
+    page.eval('resumeSummary()')
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    assert not page.exceptions
+
+
+def test_select_mainline_while_first_summary_is_blocked(client, checkout, chrome_page):
+    c, _ = checkout
+    page = chrome_page
+    page.call('Page.addScriptToEvaluateOnNewDocument', {'source': """
+      const raw = window.fetch;
+      window.fetch = async (url, ...args) => {
+        const response = await raw(url, ...args);
+        if (String(url).includes('picker=targets') && String(url).includes('summary=1')) {
+          await new Promise(resolve => window.resumeBadge = resolve);
+        }
+        return response;
+      };
+    """})
+    start(page, client, c.dir.name)
+    page.wait_for('!!window.resumeBadge')
+    assert page.eval("document.querySelector('.merge-target').textContent") == 'Mainline'
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.targets-menu button[title=release]')")
+    click(page, '.targets-menu button[title=release]')
+    page.wait_for("document.querySelector('.merge-target').textContent === 'release'")
+    page.eval('resumeBadge(); new Promise(done => requestAnimationFrame(() => done(true)))')
+    assert page.eval("document.querySelector('.merge-target').textContent === 'release'")
+    assert page.eval('!freehandPanels.summary().preview') and not page.exceptions

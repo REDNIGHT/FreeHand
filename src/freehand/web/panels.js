@@ -86,7 +86,7 @@
   // Everything is in this one list, short as it is; the web preview is a tab of the side panel.
   workspaceButton.addEventListener("click", async () => {
     // Local tab reads don't know the current push target, changes or PR. Resolve actions only when requested.
-    if (overviewDirty) {
+    if (overviewDirty || scriptsFor !== placeKey()) {
       closeMenus();
       const id = ++menuReq, focus = document.activeElement;
       const overview = () => id === menuReq && focus === document.activeElement && !view.menuFrom;
@@ -167,7 +167,18 @@
         else void checkBranch();
         return data;
       }
-      if (!localView && scriptsFor !== key && loadingScripts?.key !== key) {
+      if (view.session && !tab && !overview) {
+        return mergeTarget.update(null, data => {
+          if (!current()) return false;
+          summary = data;
+          summaryFor = key;
+          overviewDirty = true;
+          drawAll();
+          dispatchEvent(new Event('freehand-checkout-refreshed'));
+          return true;
+        });
+      }
+      if (overview && scriptsFor !== key && loadingScripts?.key !== key) {
         const request = get("scripts").catch(() => null);
         loadingScripts = { key, request };
         request.then(sc => {
@@ -178,7 +189,7 @@
       }
       const draft = initial && !view.session ? await draftSummary() : null;
       if (!current()) return;
-      const [s] = await Promise.all([draft || get("git-summary", params), localView ? null : loadingScripts?.request]);
+      const [s] = await Promise.all([draft || get("git-summary", params), overview ? loadingScripts?.request : null]);
       if (!current() || (view.session && s.cwd && s.cwd !== cwd)) return;
       result = s;
     } catch (err) {
@@ -221,6 +232,7 @@
       if (data.branch === summary.branch) data.changes = summary.changes;
       // The menu can update the chip without updating the cached summary. Do not skip the next reconciliation.
       if (data.branch !== undefined) {
+        if (summary.preview && data.repo) summary = data;
         if (data.branch !== summary.branch || data.bookmark !== summary.bookmark) overviewDirty = true;
         drawBranch(data);
       }
@@ -728,7 +740,10 @@
     const key = placeKey(), busy = Boolean(view.state?.busy);
     if (key !== lastKey) {
       menuReq++;
-      lastKey = key; summary = null; overviewDirty = false; scriptsFor = ""; scripts = []; loadingScripts = null;
+      lastKey = key; scriptsFor = ""; scripts = []; loadingScripts = null;
+      summary = view.session ? view.state?.checkoutPreview || null : null;
+      summaryFor = summary ? key : "";
+      overviewDirty = !!view.session;
       drawAll();
       // Reopening the visible version tab already reads the new directory and the composer together.
       if (!checkout()) {
