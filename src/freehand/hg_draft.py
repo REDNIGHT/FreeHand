@@ -88,6 +88,8 @@ def bind(bench, cwd: Path, data: dict, metadata: dict) -> Path:
 
     def prepare(tree):
         here = hgflow.current(tree)
+        if action == 'use' and data.get('aiMerge') is True:
+            require((here['branch'], here['bookmark']) == (data.get('expected'), data.get('bookmark')), STALE, 409)
         if action != 'use':
             require((here['node'], here['branch'], here['bookmark']) ==
                     (data.get('node'), data.get('expected'), data.get('bookmark')), STALE, 409)
@@ -98,6 +100,8 @@ def bind(bench, cwd: Path, data: dict, metadata: dict) -> Path:
         if (ref and ref['path'] == str(tree) and not here['new_branch']
                 and ref['name'] == here[ref['kind']]):
             target['hg'] = {'path': str(tree), 'branch': here['branch'], 'bookmark': here['bookmark']}
+        if ref and data.get('aiMerge') is True:
+            target.update(aiMerge=True, aiSource=[str(tree), here['branch'], here['bookmark']])
         return here
 
     if creating:
@@ -113,6 +117,9 @@ def bind(bench, cwd: Path, data: dict, metadata: dict) -> Path:
         require(isinstance(branch, str) and branch, 'Name the branch. 请填写分支名。')
         options = dict(vcs='hg', mode='branch', branch=branch, base=here['node'])
         folder = hgshares.bind(cwd, options, metadata=metadata, directory=name)
+        if target.get('hgRef') and data.get('aiMerge') is True:
+            # The new named Share has its own directory and no active bookmark from the parent.
+            target.update(aiMerge=True, aiSource=[session.info(folder, with_title=False)['cwd'], branch, ''])
     elif path == root:
         here = prepare(root)
         folder = session.create(cwd, interactive=True, web=True, metadata=metadata, hg_branch=here['branch'])
