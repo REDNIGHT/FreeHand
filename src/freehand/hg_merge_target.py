@@ -91,6 +91,25 @@ def _one(path: Path, logical: dict) -> dict | None:
     return None
 
 
+def _menu_rows(main: Path) -> list[dict]:
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        return [r for rows in pool.map(lambda kind: _refs(main, kind), ('branch', 'bookmark')) for r in rows]
+
+
+def candidates(cwd: Path, expected_main: str = "") -> dict:
+    # The chip already resolved the selected (possibly private) target. Only list public choices here.
+    root = hg_root(cwd)
+    require(root is not None, STALE, 409)
+    # A previous summary is only a hint: check the local Share pointer before reusing its main directory.
+    main = Path(expected_main)
+    if not main.is_absolute() or main == root or not hgshares._points_to(root, main):
+        main = hgshares.main_root(root)
+    records = read_json(hgshares.registry(main))
+    _check_source(main, root, records)
+    _check(main, main, records)
+    return {'cwd': str(cwd), 'root': str(root), 'mainRoot': str(main), 'refs': _menu_rows(main)}
+
+
 def _lookup(main: Path, root: Path, records: dict, here: dict, prefs: dict, *, menu: bool):
     _check(main, main, records)
     saved, logical = prefs.get('hg'), prefs.get('hgRef')
@@ -100,15 +119,9 @@ def _lookup(main: Path, root: Path, records: dict, here: dict, prefs: dict, *, m
     elif not logical and saved and saved.get('path') == str(main):
         logical = _logical(main, saved)
     default = saved is None and not logical
-    rows = []
-    if menu:
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            jobs = [pool.submit(_refs, main, kind) for kind in ('branch', 'bookmark')]
-            active = hgflow.current(main) if default and root != main else here
-            rows = [row for job in jobs for row in job.result()]
-    elif default:
-        active = here if root == main else hgflow.current(main)
+    rows = _menu_rows(main) if menu else []
     if default:
+        active = here if root == main else hgflow.current(main)
         if not active['new_branch'] and active['rev'] >= 0:
             logical = _logical(main, active)
     other = next((r for r in rows if _logical(main, r) == logical), None)
@@ -189,14 +202,12 @@ def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: 
     node, base = here['node'], other['node']
     ahead = behind = 0
     if node != base:
-        # For the bottom bar, only test containment in the outgoing direction.
+        # One log process supplies both the badge and the menu, without a second history query.
         left, right = f'id("{node}")', f'id("{base}")'
-        outgoing = f'only({left}, {right})' if menu else f'{left} - ancestors({right})'
-        template = (f"{{revset('{outgoing}')|count}} "
+        template = (f"{{revset('only({left}, {right})')|count}} "
                     f"{{revset('only({right}, {left})')|count}}")
         ahead, behind = map(int, hg(root, 'log', '-r', left, '-T', template).split())
-    if menu:
-        state['ahead'] = ahead
+    state['ahead'] = ahead
     state['behind'] = behind
     merged, incoming = ahead == 0, behind > 0
     # Across named branches the return merge adds a changeset, but no new source work.

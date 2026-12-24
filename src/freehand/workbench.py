@@ -585,6 +585,9 @@ class Workbench:
             if controller and data.get('picker') == 'targets':
                 from freehand import merge_target
                 from freehand.control_events import ControlError
+                if data.get('candidates') == '1':
+                    from freehand import hg_merge_target
+                    return hg_merge_target.candidates(cwd, data.get('mainRoot', ''))
                 summary = data.get('summary') == '1'
                 try:
                     result = merge_target.choices(controller, cwd, menu=not summary)

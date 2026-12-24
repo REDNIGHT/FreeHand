@@ -56,7 +56,7 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
         '→ 主线尚未包含当前分支', '← 当前分支已包含主线']
     review_screenshots(page, 'checkout-dividers')
     click(page, '.merge-target')
-    page.wait_for("!!document.querySelector('.targets-menu .merge-now:enabled')")
+    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .merge-now:enabled')")
     assert page.eval("document.querySelectorAll('.merge-footer input[type=checkbox]').length") == 1
     assert page.eval("document.querySelector('.ai-merge-option input').checked") is False
     assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(b => b.textContent)") == [
@@ -93,12 +93,13 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     assert page.eval("document.querySelector('.merge-now').textContent") == 'feature/login → release'
     assert page.eval("document.querySelector('.merge-from-main').textContent") == 'feature/login ← release'
     assert page.eval("[...document.querySelectorAll('.merge-footer .sub')].every(n => !n.textContent.includes('→'))")
+    page.wait_for("!!document.querySelector('.targets-menu button[title=main]')")
     review_screenshots(page, 'merge-success')
     click(page, '.targets-menu button[title=main]')
     page.wait_for("document.querySelector('.merge-target').textContent === 'main'")
     commit(client.hub.cwd, 'different')
     click(page, '.merge-target')
-    page.wait_for("!!document.querySelector('.merge-now:enabled')")
+    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .merge-now:enabled')")
     click(page, '.merge-now')
     page.wait_for("!!document.querySelector('.merge-target:enabled[data-status=pending]')")
     assert len(sent) == 1 and page.eval("$('input').value") == '保留这份草稿'
@@ -125,7 +126,7 @@ def test_merge_integrates_main_and_records_one_success_on_original_branch(client
     page.wait_for("!!document.querySelector('.merge-target[data-status=pending]')")
     page.eval("freehandLanguage('zh')")
     click(page, '.merge-target')
-    page.wait_for("!!document.querySelector('.merge-actions')")
+    page.wait_for("!!document.querySelector('.merge-now[data-count]')")
     assert page.eval("!document.querySelector('.merge-from-main').disabled")
     check_arrows(page, 'pending', 'pending')
     page.eval("keep('freehand.appearance', {...recall('freehand.appearance', {}), language:'zh'})")
@@ -222,7 +223,7 @@ def test_no_mainline_persists_until_reselected(client, checkout, chrome_page):
     page.eval("freehandLanguage('zh')")
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-actions')")
-    click(page, '.targets-menu .branch-list button:first-child.no-mainline')
+    click(page, '.targets-menu .branch-list button.no-mainline')
     page.wait_for("document.querySelector('.merge-target').textContent === '无主线'")
     assert targets.status(client, c)['target'] == ''
     assert page.eval("document.querySelector('.quick-merge').disabled")
@@ -332,7 +333,9 @@ def test_mainline_menu_pending_reopen_filter_and_retry(client, checkout, chrome_
       }
       chip.click();
       return window.targetReads === 1 && !!document.querySelector('.targets-menu[aria-busy=true] input')
-        && !document.querySelector('.targets-menu button[title=release]') && !document.querySelector('.merge-now');
+        && !document.querySelector('.targets-menu button[title=release]')
+        && document.querySelector('.merge-now:disabled')
+        && !!document.querySelector('.targets-menu .branch-list button:first-child[title=main] > .i');
     })()""")
     assert not page.eval("!!document.querySelector('.merge-actions [data-count]')")
     page.call('Input.insertText', {'text': 'RELE'})
@@ -343,8 +346,9 @@ def test_mainline_menu_pending_reopen_filter_and_retry(client, checkout, chrome_
     assert page.eval("document.querySelector('.targets-menu .branch-list').textContent") == 'release'
     page.eval("document.querySelector('.merge-target').click(); document.querySelector('.merge-target').click()")
     page.wait_for("!!document.querySelector('.targets-retry')")
+    assert page.eval("!!document.querySelector('.targets-menu .ai-merge-option input:enabled')")
     click(page, '.targets-retry')
-    page.wait_for("!!document.querySelector('.targets-menu .merge-now')")
+    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .merge-now')")
     assert page.eval('targetReads') == 3 and not page.exceptions
 
 
@@ -451,6 +455,11 @@ def test_first_paint_shows_saved_labels_before_checkout_and_without_lists(client
     assert page.eval("coldReads.length === 1 && coldReads[0].includes('picker=targets') && "
                      "coldReads[0].includes('summary=1') && !document.querySelector('.merge-target').dataset.status")
     review_screenshots(page, 'checkout-first-paint')
+    click(page, '.merge-target')
+    assert page.eval("!!document.querySelector('.targets-menu button:first-child[title=release] > .i')")
+    assert page.eval("document.querySelectorAll('.merge-actions button:disabled').length === 2")
+    assert page.eval("document.querySelector('.ai-merge-option input').disabled")
+    click(page, '.merge-target')
     page.eval('resumeSummary()')
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
     assert not page.exceptions
