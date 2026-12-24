@@ -172,7 +172,7 @@ def test_settings_reads_as_a_preferences_window_of_grouped_rows(page):
     # About has the version, and the sidebar no longer does
     page.eval("document.querySelector('#dialog nav button[data-tab=\"about\"]').click()")
     page.wait_for("document.querySelector('#dialog .about-hero')?.textContent.startsWith('Freehand ')")
-    assert page.eval("$('about').textContent") == ""
+    assert page.eval("!$('about')")
     page.eval("document.querySelector('#dialog .settings-close').click()")
     assert not page.eval("dialog.open")
 

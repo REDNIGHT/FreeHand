@@ -3282,64 +3282,6 @@ function modelName(name, text) {
   return span;
 }
 
-// The service beside Settings. Where it reports what is left of a plan (/api/workbench/limits), a ring shows its
-// shortest limit and hovering lists them all; a service that reports nothing is a name only.
-const serviceLimits = { name: null, item: null, at: 0, asking: false, drawn: "" };
-function limitName(w) {
-  return w.minutes >= 10080 ? "Weekly limit" : w.minutes >= 1440 ? `${Math.round(w.minutes / 1440)}-day limit`
-    : w.minutes ? `${Math.round(w.minutes / 60)}h limit` : "Limit";
-}
-function resetsIn(t) {
-  const mins = Math.max(0, Math.round((t * 1000 - Date.now()) / 60000)), d = Math.floor(mins / 1440);
-  const h = Math.floor(mins % 1440 / 60), m = mins % 60;
-  return `Resets in ${d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`}`;
-}
-function paintService() {
-  const name = serviceLimits.name, item = serviceLimits.item, node = $("service"), card = $("service-card");
-  const windows = item && item.state === "ok" ? item.windows : [];
-  const left = (w) => Math.round(100 - w.used_percent);
-  const ring = (n) => {
-    const mark = el("span", "quota-ring" + (n <= 10 ? " low" : ""));
-    mark.style.setProperty("--left", String(n));
-    return mark;
-  };
-  // the button is rebuilt only when what it shows changed: one rebuilt under the pointer loses the click in progress
-  const drawn = JSON.stringify([name, windows.map(left)]);
-  if (drawn !== serviceLimits.drawn) {
-    serviceLimits.drawn = drawn;
-    $("service-wrap").hidden = !name;
-    node.replaceChildren(el("span", "name", name || ""));
-    node.title = windows.length ? "" : "The service this conversation uses";
-    // the shortest window is the one a long task runs into first: of five hours and a week, the five hours
-    const first = [...windows].sort((a, b) => (a.minutes || Infinity) - (b.minutes || Infinity))[0];
-    if (first) node.prepend(ring(left(first)));
-  }
-  card.hidden = !windows.length;
-  if (!windows.length) return;
-  card.replaceChildren(el("b", "", item.plan ? `${name} · ${item.plan}` : name));
-  for (const w of windows) {
-    const row = el("span", "row");
-    row.append(ring(left(w)), el("span", "what", limitName(w)), el("span", "left", `${left(w)}% left`));
-    card.append(row);
-    if (w.resets_at) card.append(el("span", "when", resetsIn(w.resets_at)));
-  }
-}
-async function drawService(name, fresh = false) {
-  const changed = name !== serviceLimits.name;
-  if (changed) Object.assign(serviceLimits, { name, item: null, at: 0 });
-  paintService();
-  // asked when the service changes and again when looked at, at most once a minute (the server keeps it that long)
-  if (!name || serviceLimits.asking || !(changed || (fresh && Date.now() - serviceLimits.at > 60000))) return;
-  serviceLimits.asking = true;
-  try {
-    const found = await api("/api/workbench/limits");
-    if (name !== serviceLimits.name) return;
-    serviceLimits.item = (found.items || []).find((item) => item.service === name) || null;
-    serviceLimits.at = Date.now();
-    paintService();
-  } catch { /* the name stays; a ring that cannot be read is not drawn */ } finally { serviceLimits.asking = false; }
-}
-
 function drawReadOnly() {
   const box = $("read-only");
   box.checked = Boolean((view.state || view.next)?.read_only);
@@ -3380,8 +3322,6 @@ function drawModel() {
     : view.state ? "Set when the model is done, for your next message" : "For the session your message starts",
   view.state?.account || ""].filter(Boolean).join("\n");          // which key and endpoint: asked, not always said
   chip.append(icon("down"));
-  // whose plan or key the open conversation uses (or a new one would), beside Settings where it is changed
-  drawService(from.service || "");
   chip.hidden = !from.model;
 }
 
@@ -3420,7 +3360,6 @@ async function loadOverview(cwd, current = () => true) {
   try { localStorage.setItem("freehand.cwd", data.cwd); } catch { /* not kept */ }
   applyTheme(data.theme);
   if (!view.state || pickerName() !== previousName) drawModel();
-  $("about").textContent = "";                        // the version is in Settings, About
   drawSessions();
   return data;
 }
@@ -6945,10 +6884,6 @@ $("scrim").addEventListener("click", () => {
   if (app.classList.contains("nav")) { app.classList.remove("nav"); drawSideButtons(); } else closeDrawer();
 });
 $("settings").addEventListener("click", () => openSettings());
-$("service").addEventListener("click", () => openSettings("usage"));
-for (const kind of ["mouseenter", "focus"]) {
-  $("service").addEventListener(kind, () => drawService(serviceLimits.name || "", true));
-}
 $("model").addEventListener("click", () => pickModelAndEffort());
 $("drawer-close").addEventListener("click", () => window.freehandTaskPanel.leave(closeDrawer));
 $("latest").addEventListener("click", () => {

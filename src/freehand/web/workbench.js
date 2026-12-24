@@ -3357,7 +3357,7 @@
     document.documentElement.dataset.font = prefs.font;
     document.documentElement.style.setProperty("--user-font-size", `${prefs.size || 14}px`);
     if (!$("command-marks").hidden) fitInput();
-    const translations = { "#settings span": ["Settings", "设置"],
+    const translations = {
       "#conversations-heading": ["Conversations", "会话"], "#projects-heading": ["Projects", "项目"] };
     for (const [selector, labels] of Object.entries(translations)) {
       const node = document.querySelector(selector); if (node) node.textContent = tr(...labels);

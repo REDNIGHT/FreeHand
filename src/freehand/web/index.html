@@ -40,7 +40,7 @@
         <img class="on-dark" src="logo-on-dark.svg" alt="Freehand">
       </span>
       <nav class="primary-nav" aria-label="Navigation">
-        <button id="new" class="new" type="button" aria-current="page" aria-label="New conversation"></button>
+        <button id="settings" class="nav-action" type="button" title="Settings" aria-label="Settings"></button>
         <button id="quick" class="nav-action" type="button" aria-label="Quick switcher"></button>
         <button id="inbox" class="nav-action" type="button" title="Activity: running, failed and unread conversations"
                 aria-label="Activity">
@@ -49,10 +49,9 @@
             <span class="badge unread" role="img" hidden></span>
           </span>
         </button>
+        <button id="new" class="new" type="button" aria-current="page" aria-label="New conversation"></button>
+        <button id="hide-side" class="nav-action" type="button" aria-label="Hide the sidebar"></button>
       </nav>
-      <span class="brand-tools">
-        <button id="hide-side" class="icon" type="button" aria-label="Hide the sidebar"></button>
-      </span>
     </div>
     <label class="find" hidden><span class="sr">Search sessions</span>
       <input id="find" type="search" placeholder="Search sessions" autocomplete="off" spellcheck="false">
@@ -101,14 +100,6 @@
         <div class="side-head"><h2>Waterfall</h2><span class="side-tools"></span></div>
       </div>
     </nav>
-    <footer class="side-foot">
-      <button id="settings" class="quiet" type="button"><span>Settings</span></button>
-      <span id="service-wrap" hidden>
-        <button id="service" class="quiet" type="button" aria-describedby="service-card"></button>
-        <span id="service-card" role="tooltip" hidden></span>
-      </span>
-      <span id="about"></span>
-    </footer>
   </aside>
 
   <main>

@@ -299,13 +299,13 @@ def assert_sidebar_controls(page, tree):
       const buttons = [...nav.querySelectorAll('button')], boxes = buttons.map(b => b.getBoundingClientRect());
       const icons = buttons.map(b => b.querySelector('svg.i'));
       const centers = icons.map(i => { const r = i.getBoundingClientRect(); return r.left + r.width / 2; });
-      return buttons.map(b => b.id).join() === 'new,quick,inbox'
+      return buttons.map(b => b.id).join() === 'settings,quick,inbox,new,hide-side'
         && !nav.innerText.trim() && find.parentNode.hidden
-        && logo.width >= 64 && logo.left >= side.left && logo.right <= bounds.left && bounds.left - logo.right <= 8
-        && bounds.right <= hide.left && hide.right <= side.right && nav.scrollWidth <= nav.clientWidth
+        && logo.width >= 60 && logo.left >= side.left && logo.right <= bounds.left
+        && bounds.right === hide.right && side.right - hide.right <= 10 && nav.scrollWidth <= nav.clientWidth
         && [logo, hide].every(r => Math.abs(r.top + r.height / 2 - bounds.top - bounds.height / 2) < 1)
         && $('hide-side').contains(document.elementFromPoint(hide.left + hide.width / 2, hide.top + hide.height / 2))
-        && boxes.every((b, i) => b.width >= (side.width >= 264 ? 36 : 30) && b.height >= 36 && b.top === boxes[0].top
+        && boxes.every((b, i) => b.width >= (side.width >= 264 ? 30 : 25) && b.height >= 36 && b.top === boxes[0].top
           && b.left >= (i ? boxes[i-1].right : bounds.left) && b.right <= bounds.right
           && icons[i].checkVisibility({checkOpacity: true, checkVisibilityCSS: true})
           && Math.abs(centers[i] - b.left - b.width / 2) < 1
@@ -339,7 +339,13 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
     sid = wb.create(client)
     start(page, client, sid)
     page.set_viewport(1440, 900)
-    for anchor, names in [("#new", ("quick", "inbox", "hide-side")),
+    assert page.eval("!$('service') && !document.querySelector('.side-foot')")
+    assert page.eval("$('side').getBoundingClientRect().bottom - $('sessions').getBoundingClientRect().bottom <= 12")
+    click_control(page, '#settings')
+    page.wait_for("dialog.open && dialog.classList.contains('settings')")
+    e2e._press(page, 'Escape', 27)
+    page.wait_for('!dialog.open')
+    for anchor, names in [("#settings", ("quick", "inbox", "new", "hide-side")),
                           ("#projects .side-head", ("list-view", "tree-view", "waterfall-view", "add-project"))]:
         page.eval(f"document.querySelector('{anchor}').focus()")
         for name in names:
@@ -357,11 +363,13 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
           return [buttons.map(b => b.ariaLabel), buttons.map(b => b.title)];
         })()""")
         if language == "en":
-            assert labels == ["New conversation", "Quick switcher", "Activity", "List", "Tree", "Waterfall"]
-            prefixes = ["New conversation", "Search", "Activity", "List", "Tree", "Waterfall"]
+            assert labels == ["Settings", "Quick switcher", "Activity", "New conversation", "Hide the sidebar",
+                              "List", "Tree", "Waterfall"]
+            prefixes = ["Settings", "Search", "Activity", "New conversation", "Hide the sidebar",
+                        "List", "Tree", "Waterfall"]
         else:
-            assert labels == ["新建会话", "快速切换", "活动", "对话列表", "对话树", "瀑布流"]
-            prefixes = ["新建会话", "搜索", "活动", "对话列表", "对话树", "瀑布流"]
+            assert labels == ["设置", "快速切换", "活动", "新建会话", "隐藏侧栏", "对话列表", "对话树", "瀑布流"]
+            prefixes = ["设置", "搜索", "活动", "新建会话", "隐藏侧栏", "对话列表", "对话树", "瀑布流"]
         assert all(hint.startswith(prefix) for hint, prefix in zip(hints, prefixes))
         for tree in (False, True):
             click_control(page, "#tree-view" if tree else "#list-view")
