@@ -8,7 +8,8 @@
 #send { margin-inline-end: calc(-1 * var(--composer-gutter)); }
 #composer { flex: 1; min-width: 0; }
 
-#composer-tools { display: flex; align-items: center; gap: 8px; container-type: inline-size; }
+#composer-tools { --tools-gap: 8px; display: flex; align-items: center; gap: var(--tools-gap);
+  container-type: inline-size; }
 #composer-tools > * { margin-top: 4px; }
 #model { margin-inline-start: auto; min-width: 0; height: 30px;
   gap: 5px; padding: 4px 0 4px 7px; border: 0; background: none; color: var(--ink); }

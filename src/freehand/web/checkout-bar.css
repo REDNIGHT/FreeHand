@@ -1,13 +1,14 @@
 #checkout-bar button:focus-visible { z-index: 1; outline: 2px solid var(--accent); }
-#checkout-bar { --menu-gap: 12px; display: flex; align-items: center; gap: var(--menu-gap);
+#checkout-bar, #read-only-label { --menu-gap: 12px; --chip-padding: 7px; }
+#checkout-bar { display: flex; align-items: center; gap: var(--menu-gap);
   flex: none; max-width: 100%; }
 @container (max-width: 420px) {
-  #checkout-bar { --menu-gap: 6px; }
+  #checkout-bar, #read-only-label { --menu-gap: 6px; }
 }
 #checkout-bar:not(:has(> button:not([hidden]))) { display: none; }
 /* Shrink the model first, but leave it room for the effort and menu arrow. */
 #checkout-bar:has(~ #model:not([hidden])) { max-width: 56%; }
-#checkout-bar .chip { min-width: 54px; max-width: 56%; border: 0; background: none; padding: 4px 7px;
+#checkout-bar .chip { min-width: 54px; max-width: 56%; border: 0; background: none; padding: 4px var(--chip-padding);
   color: var(--muted); height: 30px; }
 #checkout-bar .chip.quick-merge { flex: none; min-width: 28px; justify-content: center; padding: 0;
   margin-inline-end: calc(-1 * var(--menu-gap)); }
@@ -15,10 +16,12 @@
 #checkout-bar .chip.quick-merge:enabled:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 #checkout-bar .quick-merge:enabled .mainline-icon .i + .i { color: var(--accent); }
 #checkout-bar .chip.merge-target { padding-inline-start: 2px; min-width: 32px; }
+#checkout-bar:has(.merge-target:not([hidden])) + #read-only-label {
+  margin-inline-start: calc(var(--menu-gap) - var(--tools-gap)); padding-inline-start: var(--chip-padding); }
 #checkout-bar :is(.branch, .quick-merge), #read-only-label { position: relative; }
 #checkout-bar :is(.branch, .quick-merge)::before,
 #checkout-bar:has(.merge-target:not([hidden])) + #read-only-label::before { content: ""; position: absolute;
-  inset-inline-start: calc(var(--menu-gap, 8px) / -2);
+  inset-inline-start: calc(var(--menu-gap) / -2);
   top: 8px; bottom: 8px; width: 1px; background: var(--hair); pointer-events: none; }
 #checkout-bar .chip:hover, #checkout-bar .chip[aria-expanded=true] { color: var(--ink); background: var(--hover); }
 #checkout-bar .checkout-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -26,7 +29,8 @@
 #checkout-bar .checkout-icon :is(.i, .branch-warning) { width: 16px; height: 16px; }
 #checkout-bar .chip > .i { width: 12px; height: 12px; flex: none; }
 @container (max-width: 360px) {
-  #checkout-bar .chip { min-width: 41px; gap: 2px; padding-inline: 2px; }
+  #checkout-bar, #read-only-label { --chip-padding: 2px; }
+  #checkout-bar .chip { min-width: 41px; gap: 2px; }
 }
 @container (max-width: 240px) {
   #checkout-bar:has(~ #model:not([hidden])) .chip { min-width: 28px; justify-content: center; }

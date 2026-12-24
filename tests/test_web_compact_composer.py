@@ -94,7 +94,9 @@ def test_compact_row_grows_scrolls_and_submits_from_outside_the_border(client, c
       return tree.left === $('composer').getBoundingClientRect().left
         && branch.left - tree.right === gap && arrows.left - branch.right === gap
         && target.left === arrows.right
-        && readOnly.left - target.right === 8 && branch.top === target.top && target.top === readOnly.top
+        && readOnly.left - target.right === gap && branch.top === target.top && target.top === readOnly.top
+        && $('read-only').getBoundingClientRect().left - readOnly.left === (tools.clientWidth <= 360 ? 2 : 7)
+        && getComputedStyle($('read-only-label'), '::before').left === `${-gap / 2}px`
         && (readOnly.right < model.left || readOnly.bottom <= model.top)
         && model.bottom <= innerHeight
         && model.right === $('composer').getBoundingClientRect().right
