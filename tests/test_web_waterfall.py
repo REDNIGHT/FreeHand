@@ -23,23 +23,39 @@ def show(board, page):
 
 def test_board_and_details(board, chrome_page):
     page = chrome_page
-    for title, stage in [('组件方案评审', 'prep'), ('修复登录超时', 'queued'), ('更新使用说明', 'done')]:
-        sid = board.create()
+    search = board.post('add', directory='search', branch='search', **board.source)['id']
+    docs = board.post('add', directory='docs', branch='docs', **board.source)['id']
+    for flow, title, stage in [(board.flow, '组件方案评审', 'prep'), (docs, '教程整理', 'prep'),
+                               (search, '搜索建议', 'prep'), (search, '优化搜索排序', 'queued'),
+                               (search, '更新使用说明', 'done')]:
+        sid = board.post('create', flow=flow)['id']
         session.set_title(board.client.hub.controller(sid).dir, title)
         if stage != 'prep':
-            board.post('move', stage=stage, id=sid)
-    for branch, title in [('search', '搜索建议'), ('docs', '教程整理')]:
-        lane = board.post('add', directory=branch, branch=branch, **board.source)['id']
-        row = board.post('create', flow=lane)['id']
-        session.set_title(board.client.hub.controller(row).dir, title)
+            board.post('move', flow=flow, stage=stage, id=sid)
+    for title in ('旧版迁移', '登录重写', '文档整理'):
+        sid = board.create()
+        session.set_title(board.client.hub.controller(sid).dir, title)
+        board.client.hub.flag(sid, 'archived', True)
     sid = show(board, page)
-    page.eval("$('input').value = 'keep this draft'")
-    click(page, '.wf-lane')
+    page.eval("$('input').value = '继续讨论搜索方案'")
+    click(page, f'.wf-lane[data-flow="{search}"]')
     page.wait_for("!!document.querySelector('.wf-info .wf-log')")
-    assert page.eval("[view.session, $('input').value]") == [sid, 'keep this draft']
+    assert page.eval("[view.session, $('input').value]") == [sid, '继续讨论搜索方案']
     assert page.eval("document.querySelector('.wf-run').title.startsWith('开始执行。')")
     assert page.eval("document.querySelectorAll('.wf-lane').length") == 3
+    assert page.eval("""(() => {
+        const center = el => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
+        const buttons = document.querySelectorAll('.wf-plus');
+        return [...document.querySelectorAll('.wf-area')].every(area =>
+            [...area.querySelectorAll('.wf-cell')].every((cell, i) =>
+                [...cell.querySelectorAll('.wf-dot span')].every(dot => center(dot) === center(buttons[i]))));
+    })()""")
     review_screenshots(page, 'waterfall-details')
+    click(page, '.wf-toggle')
+    assert page.eval("document.querySelectorAll('.wf-old').length") == 3
+    assert page.eval("document.querySelectorAll('.wf-lane')[1].ariaPressed") == 'true'
+    review_screenshots(page, 'waterfall-archive')
+    click(page, '.wf-collapse')
     click(page, '.wf-link.queued')
     page.wait_for("$('input').disabled && $('attach').disabled && $('send').disabled")
     assert page.eval("$('hint').innerText") == '已排队，等待本流执行'
