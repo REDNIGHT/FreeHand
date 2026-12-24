@@ -42,8 +42,8 @@ def sender(root, monkeypatch):
     return parent
 
 
-def query(capsys):
-    assert cli.main(['models', '--json']) == 0
+def query(capsys, *args):
+    assert cli.main(['models', '--json', *args]) == 0
     out, err = capsys.readouterr()
     assert not err
     return json.loads(out)
@@ -54,7 +54,8 @@ def test_local_choices_are_private_offline_and_connection_scoped(main, config, m
     parent = sender(main, monkeypatch)
     before = session.settings_path().read_bytes()
     data = query(capsys)
-    assert data['current'] == {'connection': 'first', 'model': 'small', 'effort': 'medium'}
+    assert data['current'] == dict(connection='first', name='First', model='small', effort='medium')
+    assert data['connections'] == [dict(id='first', name='First'), dict(id='second', name='Second')]
     rows = {row['model']: row for row in data['models']}
     assert set(rows) == {'small', 'large', 'fixed', 'unknown'}
     assert rows['large']['efforts'] == ['medium', 'high'] and rows['large']['efforts_known']
@@ -148,7 +149,7 @@ def test_gateway_effort_lookup_uses_destination_route(main, config, service, run
 def test_no_child_refuses_selection_and_preserves_session(main, config, monkeypatch, run, isolated_home):
     parent = sender(main, monkeypatch)
     before = (parent / 'config.json').read_bytes()
-    for option in (['--model', 'large'], ['--manual-model', 'custom'], ['--effort', 'low']):
+    for option in (['--connection', 'second'], ['--model', 'large'], ['--manual-model', 'custom'], ['--effort', 'low']):
         run('start', 'reuse', '--no-child', *option, success=False)
     assert (parent / 'config.json').read_bytes() == before and not (isolated_home / 'worktrees').exists()
 
@@ -183,3 +184,84 @@ def test_keep_current_model_does_not_list_candidates(main, config, service, run,
     monkeypatch.setattr(connections, 'saved_models', lambda *_: pytest.fail('unexpected model list'))
     job = run('start', 'keep')
     assert (job['model'], job['effort']) == ('small', 'medium')
+
+
+@pytest.mark.parametrize('vcs,selector', [('git', '开发连接 B'), ('hg', 'second')])
+def test_select_connection_by_name_or_id_only_for_child(
+        request, vcs, selector, config, monkeypatch, service, run, capsys, isolated_home):
+    root = request.getfixturevalue('main' if vcs == 'git' else 'repo')
+    monkeypatch.setenv('FREEHAND_HOME', str(isolated_home))
+    monkeypatch.chdir(root)
+    session.set_trust(root, True)
+    settings = session.read_settings()
+    second = settings['connections']['second']
+    second.update(name='开发连接 B', models=['large', 'other'])
+    second['config']['model_options'] = {'large': {'context_window': 45000, 'reasoning_effort': 'low'}}
+    session.write_settings(settings)
+    parent = session.create(root, interactive=True)
+    monkeypatch.setenv('FREEHAND_SESSION', str(parent))
+    before = session.settings_path().read_bytes(), (parent / 'config.json').read_bytes()
+    choices = query(capsys, '--connection', selector)
+    assert choices['current'] == dict(connection='second', name='开发连接 B', model='other', effort='max')
+    assert {row['model'] for row in choices['models']} == {'other', 'large'}
+    assert choices == query(capsys, '--connection', 'second')
+    assert 'other.example' not in str(choices) and 'request_extra' not in str(choices)
+    run('start', 'child', '--connection', selector, '--model', 'small', success=False)
+    job = run('start', 'child', '--connection', selector, '--model', 'large')
+    assert job['connection'] == 'second' and job['model'] == 'large' and job['effort'] == 'low'
+    assert run('status', job['id'])['connection'] == 'second'
+    (child, _), = service
+    cfg = workbench.read_json(child / 'config.json')
+    assert cfg['connection_id'] == 'second' and cfg['provider'] == 'anthropic'
+    assert cfg['api_base'] == 'https://other.example/v1' and cfg['context_window'] == 45000
+    assert cfg['request_extra'] == {'temperature': 0.2} and not cfg.get('max_output_tokens')
+    assert (session.settings_path().read_bytes(), (parent / 'config.json').read_bytes()) == before
+
+
+def test_unknown_or_ambiguous_connection_stops_before_checkout(main, config, run, service, capsys, isolated_home):
+    settings = session.read_settings()
+    settings['connections']['second']['name'] = 'First'
+    session.write_settings(settings)
+    assert cli.main(['models', '--connection', 'second']) == 2
+    for selector, reason in [('First', 'connection ID'), ('missing', 'not found')]:
+        assert cli.main(['models', '--json', '--connection', selector]) == 1
+        assert reason in capsys.readouterr().err
+        run('start', 'ambiguous', '--connection', selector, success=False)
+    assert not service and not (isolated_home / 'worktree-tasks').exists()
+    assert not (isolated_home / 'worktrees').exists()
+    assert query(capsys, '--connection', 'second')['current']['connection'] == 'second'
+    job = run('start', 'by-id', '--connection', 'second')
+    assert job['model'] == 'other' and job['effort'] == 'max'
+
+
+def test_connection_without_default_needs_a_model_and_does_not_inherit_gateway(
+        main, config, run, service, capsys):
+    session.save_setting('gateway', {'api_base': 'https://gateway.example/v1'})
+    settings = session.read_settings()
+    settings['connections']['second']['config'] = dict(provider='openai-chat', api_base='https://plain.example/v1')
+    session.write_settings(settings)
+    choices = query(capsys, '--connection', 'second')
+    assert choices['current']['model'] is None and choices['current']['effort'] is None
+    assert [row['model'] for row in choices['models']] == ['other']
+    run('start', 'choose', '--connection', 'second', success=False)
+    run('start', 'choose', '--connection', 'second', '--model', 'other', '--effort', 'medium')
+    child = workbench.read_json(service[0][0] / 'config.json')
+    assert child['model'] == 'other' and child['reasoning_effort'] == 'medium'
+    assert child['gateway'] is None and child['api_base'] == 'https://plain.example/v1'
+    assert session.read_settings()['active_connection'] == 'first'
+
+
+def test_explicit_gateway_connection_uses_selected_route_and_efforts(main, config, run, service, capsys, isolated_home):
+    settings = session.read_settings()
+    gw = {'api_base': 'https://gateway.example/v1', 'anthropic_api_base': 'https://messages.example'}
+    settings['connections']['second'].update(config=dict(gateway=gw, model='standard'), models=['claude-test'])
+    session.write_settings(settings)
+    session._atomic_write_json(isolated_home / 'models.json',
+                               {'efforts': {'messages.example': {'claude-test': 'high'}}})
+    choices = query(capsys, '--connection', 'Second')
+    assert [m['efforts'] for m in choices['models'] if m['model'] == 'claude-test'] == [['high']]
+    run('start', 'gw', '--connection', 'Second', '--model', 'claude-test', '--effort', 'low', success=False)
+    run('start', 'gw', '--connection', 'Second', '--model', 'claude-test', '--effort', 'high')
+    cfg = workbench.read_json(service[0][0] / 'config.json')
+    assert cfg['gateway'] == gw and cfg['provider'] == providers.ANTHROPIC
+    assert cfg['api_base'] == gw['anthropic_api_base'] and cfg['connection_id'] == 'second'

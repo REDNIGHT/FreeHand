@@ -49,6 +49,7 @@
 | F035 | 对话树偶数项目分组显示略亮底色 | `project-divider` | 应用层 | 无等价实现 |
 | F036 | 按会话自动保存阅读位置，切换或重开后恢复 | `feature/user-message-emphasis` | 应用层 | 部分：会话内锚点 |
 | F037 | 对话级 Bot 模式：开关、职责、记忆与技能文本框自动保存与例行任务只读入口 | `bot-panel` | 应用层 | 无等价实现 |
+| F038 | `/wait` 等待引用对话空闲后发送 | `local-dev-wait` | 应用层 | 无 |
 
 ## 实现、数据与升级检查
 
@@ -99,6 +100,7 @@
 | F035 | `web/conversation-tree.css` | 仅树视图 `.proj:nth-child(even)`；明暗主题与列表视图 |
 | F036 | `reading_bookmark.py`、`server.py`、`web/reading-bookmark.js` | 会话目录 `reading-position.json`；只存数字坐标 |
 | F037 | `bot_panel.py`、`web/bot-panel.*`、`scheduler/storage.py`、`web/scheduler.js` | 会话 `bot.json`；开关独立，计划只读 |
+| F038 | `commands/wait.py`、`server.py`、`control.py`、`web/app.js`、`web/conversation-tree.js` | 内存等待，复用排队附件和撤回 |
 
 F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
 F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。
@@ -154,8 +156,9 @@ F016 已移除。F018 将 `/init`、`/review`、`/plan`、`/worktree` 作为内�
 交接命名遵循用户指定和项目惯例，支持大写、数字开头和层级分支；`--title` 可另取子对话标题，目录名由任务名派生。
 按项目、发起对话、模式和名称防重。未投递且无遗留资源可以重试；清理后名称可复用，投递未确认时不重发。
 Hg 交接默认只创建同名 Share，沿用起点的命名分支；显式指定 `--bookmark` 才创建同名独立书签。
-`/worktree` 新对话按需用 `models --json` 查询同连接候选，沿用模型无需查询。`--model` 和 `--effort` 首条消息前生效。
-`--manual-model` 仅用于用户明确指定的未验证模型。不改变连接、父对话与全局默认值。
+`/worktree` 默认沿用发起对话连接；仅用户指定分组或授权跨连接选择时，查询和创建可用 `--connection` 指定 ID 或唯一名称。
+`models --json` 只列连接名称、ID 和所选连接的候选信息。`--model`、`--effort` 首条消息前生效，不改变父对话或全局默认值。
+`--manual-model` 仅用于用户明确指定的未验证模型。`-s` 不切换连接或模型。
 默认新建子对话并投递一条消息；`/worktree -s`（`--no-child`）在本回合成功结束后切换当前对话，不派发或自动续行。
 主线由 AI 判断后用 `--mainline` 指定，`--no-mainline` 保存无主线。独立于 `--base`，不自动合并、推送或清理。
 交接需当前实例的后台服务。切换前复核版本、登记、信任、会话与终端占用，成功后底栏三个按钮刷新。
@@ -394,6 +397,7 @@ F036 仅在离开时未跟随最新的会话恢复阅读点。按轮次、正文
 | F035 | `test_web_conversation_tree.py` |
 | F036 | `test_reading_bookmark.py`、`test_web_reading_bookmark.py`、`test_web_sessions.py`、F008 |
 | F037 | `test_bot_panel.py`、`test_web_bot_panel.py`、`test_scheduler.py`、`test_web_e2e.py`、`test_web_workbench.py` |
+| F038 | `test_wait.py`、`test_web_wait.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
 
@@ -408,3 +412,7 @@ F037 Bot 是现有对话的一种模式，不是单独的助手或聊天窗口�
 关闭时不扫描技能、不查计划。开启后例行任务只读当前对话的计划摘要，不申请写事务，状态文案复用定时任务分页。
 排队和启动中不显示为运行中；数据库不可读时只在该行提示「暂不可用」。整行始终跳到原「定时任务」分页，
 Bot 内不提供管理操作。不做自动学习、隐藏注入或后台执行。
+
+F038 网页和桌面端以 `/wait` 开头，拖入同项目对话引用，正文可含其他消息命令。每个对话最多一条等待消息，
+不影响普通发送。当前和全部引用对话均空闲时立即发送，否则后台每 5 秒复查；链式等待计入忙碌，拒绝循环依赖。
+停止或失败后不再运行即视为空闲。可从排队区撤回，目标删除或发送失败时保留消息并提示。后台服务退出后不恢复。

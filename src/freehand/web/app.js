@@ -29,6 +29,7 @@ const ICONS = {
   copy: "M9 9h10v10H9zM5 15V5h10",
   download: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   rewind: "M4.5 9.5A8 8 0 1 1 6 16.5M4 4.5v5h5",
+  waiting: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2",
   history: "M3.5 10a8.75 8.75 0 1 1 1.8 7.6M3.5 5v5h5M12 7.5V12l3 2",
   branch: "M6 4v10M6 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM18 9.5c0 5-6 4-11 7",
   pin: "M9 4h6M10 4v5.5L7 13h10l-3-3.5V4M12 13v7",
@@ -4838,6 +4839,24 @@ function waitingNode(entry) {
     pics.addEventListener("click", viewPicture);
     body.append(pics);
   }
+  if (entry.mode === "wait") {
+    details.open = true;
+    const count = message.refs.length;
+    const status = el("div", "wait-status");
+    status.append(icon("waiting"), el("span"));
+    body.prepend(status);
+    node.updateWait = current => {
+      const busy = new Set(current.busy);
+      const label = busy.size ? "等待引用的对话空闲" : "等待当前对话空闲";
+      status.lastChild.textContent = current.error || `${label}（${count - busy.size}/${count}）`;
+      status.classList.toggle("error", Boolean(current.error));
+      line.textContent = status.textContent;
+      message.chips.querySelectorAll(".reference").forEach((button, i) => {
+        const running = busy.has(message.refs[i].conversation);
+        button.firstChild.replaceWith(icon(current.error ? "tree" : running ? "waiting" : "check"));
+      });
+    };
+  }
   details.append(body);
   const back = el("button", "link", "take back");
   back.type = "button";
@@ -4890,7 +4909,9 @@ function syncWaiting(state) {
   const previous = [...view.waiting];
   view.waiting = entries.map((entry) => {
     const i = previous.findIndex((n) => entry.id ? n.dataset.id === entry.id : n.dataset.text === entry.text);
-    return i < 0 ? waitingNode(entry) : previous.splice(i, 1)[0];
+    const node = i < 0 ? waitingNode(entry) : previous.splice(i, 1)[0];
+    node.updateWait?.(entry);
+    return node;
   });
   syncOutbox();
 }
@@ -4995,6 +5016,7 @@ async function send(mode = "steer") {
     if (view.session !== sentSession) return;
     if (result === "queued") {
       view.sentPics = null;
+      if (/^\/wait(?:\s|$)/i.test(text)) loadOverview().catch(() => {});
       // New services publish the authoritative queue over SSE, including to other tabs. Never add a
       // receipt from a late HTTP acknowledgement: the model may already have consumed that message.
       if (!Array.isArray(view.state?.queued_messages)) {
@@ -5120,7 +5142,7 @@ async function suggest() {
     const items = first ? COMMANDS.filter(c => c[0].startsWith(word))
       .map(([key, detail, run]) => ({ key, detail, run })) : [];
     for (const c of view.commands) {
-      if (!first && c.name === "trim" && c.kind === "builtin") continue;
+      if (!first && ["trim", "wait"].includes(c.name) && c.kind === "builtin") continue;
       if (`/${c.name}`.startsWith(word)) items.push({key: `/${c.name}`, detail: c.description, message: true});
     }
     showPopup(items, (item) => {
