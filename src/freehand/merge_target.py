@@ -14,9 +14,9 @@ FILE = 'merge-target.json'
 STALE = 'Merge branches changed. Reopen the menu. 分支已变化，请重新打开菜单。'
 
 
-def local_heads(root: Path) -> tuple[dict[str, str], str]:
+def local_heads(root: Path, *branches: str) -> tuple[dict[str, str], str]:
     refs = read_git(root, 'for-each-ref', '--sort=-committerdate', '--format=%(HEAD)%(objectname)%09%(refname:strip=2)',
-                    'refs/heads', names=[])
+                    *([f'refs/heads/{b}' for b in branches] or ['refs/heads']), names=[])
     heads = {}
     source = ''
     for line in refs.splitlines():
@@ -32,26 +32,45 @@ def choices(c, cwd: Path, *, menu: bool = True) -> dict:
     if root := vcs.hg_root(cwd):
         from freehand import hg_merge_target
         return hg_merge_target.choices(c, cwd, root, menu=menu)
-    root = git_root(cwd)
-    heads, source = local_heads(root)
-    return _git_state(cwd, root, heads, source, read_json(c.dir / FILE), menu=menu)
+    try:
+        root = git_root(cwd)
+    except WorkbenchError:
+        if menu:
+            raise
+        return {'repo': False, 'cwd': str(cwd)}
+    prefs = read_json(c.dir / FILE)
+    target = _target(root, prefs)
+    if menu:
+        heads, source = local_heads(root)
+    else:
+        source = read_git(root, 'branch', '--show-current', names=[]).strip()
+        heads = local_heads(root, source, target)[0] if source and target else {}
+    return _git_state(cwd, root, heads, source, target, prefs, menu=menu)
 
 
-def _git_state(cwd: Path, root: Path, heads: dict, source: str, prefs: dict, *, menu: bool) -> dict:
+def _target(root: Path, prefs: dict) -> str:
     target = prefs.get('target')
     if 'target' not in prefs:
+        try:
+            head = read_git(root, 'symbolic-ref', 'main-worktree/HEAD', names=[]).strip()
+            return head.removeprefix('refs/heads/') if head.startswith('refs/heads/') else ''
+        except WorkbenchError:
+            pass  # Older Git versions do not recognize main-worktree/HEAD.
         trees = registered_worktrees(root, main_only=True)
         target = trees[0]['branch'] if trees else ''
-    if not isinstance(target, str) or target not in heads:
+    return target if isinstance(target, str) else ''
+
+
+def _git_state(cwd: Path, root: Path, heads: dict, source: str, target: str, prefs: dict, *, menu: bool) -> dict:
+    if target not in heads:
         target = ''
     merged = incoming = None
-    if source and target and heads[source] == heads[target]:
+    if source in heads and target and heads[source] == heads[target]:
         merged, incoming = True, False
-    elif source and target:
+    elif source in heads and target:
         merged = not read_git(root, 'rev-list', '-1', heads[source], '^' + heads[target], names=[]).strip()
-        if menu:
-            incoming = bool(read_git(root, 'rev-list', '-1', heads[target], '^' + heads[source], names=[]).strip())
-    return {'repo': True, 'root': str(root), 'cwd': str(cwd), 'branch': source, 'branches': list(heads),
+        incoming = bool(read_git(root, 'rev-list', '-1', heads[target], '^' + heads[source], names=[]).strip())
+    return {'repo': True, 'root': str(root), 'cwd': str(cwd), 'branch': source, 'branches': list(heads) if menu else [],
             'syncBack': prefs.get('syncBack', True), 'incoming': incoming,
             'target': target, 'sourceId': heads.get(source), 'targetId': heads.get(target), 'merged': merged}
 
@@ -155,7 +174,7 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
         # An explicit empty selection must survive reloads; missing preferences use the main folder.
         prefs = {**read_json(c.dir / FILE), 'target': target}
         session._atomic_write_json(c.dir / FILE, prefs)
-        return _git_state(cwd, root, heads, source, prefs, menu=True)
+        return _git_state(cwd, root, heads, source, target, prefs, menu=True)
     state = choices(c, cwd)
     source = state['branch']
     require(source and source == data.get('branch') and target in state['branches'] and target != source, STALE, 409)
