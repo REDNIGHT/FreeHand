@@ -189,7 +189,17 @@ def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: 
     node, base = here['node'], other['node']
     merged = node == base
     incoming = False
-    if not merged:
+    if menu:
+        ahead = behind = 0
+        if not merged:
+            # Count in Hg, not by transferring a row per changeset. Both endpoints are verified node IDs.
+            left, right = f'id("{node}")', f'id("{base}")'
+            template = (f"{{revset('only({left}, {right})')|count}} "
+                        f"{{revset('only({right}, {left})')|count}}")
+            ahead, behind = map(int, hg(root, 'log', '-r', left, '-T', template).split())
+        state.update(ahead=ahead, behind=behind)
+        merged, incoming = ahead == 0, behind > 0
+    elif not merged:
         # One revset answers both directions, including divergent heads (neither is returned).
         query = f'id("{node}") and ancestors(id("{base}"))'
         query = f'({query}) or (id("{base}") and ancestors(id("{node}")))'

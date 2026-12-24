@@ -66,6 +66,8 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
         return top.bottom < bottom.top && top.left === bottom.left && top.right === bottom.right;
     })()""")
     assert page.eval("[...document.querySelectorAll('.merge-footer .sub')].every(n => !n.textContent.includes('→'))")
+    assert page.eval("[...document.querySelectorAll('.merge-counts span')].map(e => e.textContent)") == [
+        '当前分支独有 1 个提交', '主线独有 0 个提交']
     review_screenshots(page, 'merge-target')
     page.call('Input.insertText', {'text': 'RELE'})
     assert page.eval("document.querySelector('.targets-menu .branch-list').textContent") == 'release'
@@ -119,12 +121,15 @@ def test_merge_ignores_saved_sync_back_until_explicit_reverse_merge(client, chec
     page = chrome_page
     start(page, client, c.dir.name)
     page.wait_for("!!document.querySelector('.merge-target[data-status=pending]')")
+    page.eval("freehandLanguage('zh')")
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-actions')")
     assert page.eval("!document.querySelector('.merge-from-main').disabled")
     check_arrows(page, 'pending', 'pending')
     page.eval("keep('freehand.appearance', {...recall('freehand.appearance', {}), language:'zh'})")
     page.eval("freehandLanguage('zh')")
+    assert page.eval("[...document.querySelectorAll('.merge-counts span')].map(e => e.textContent)") == [
+        '当前分支独有 1 个提交', '主线独有 1 个提交']
     review_screenshots(page, 'both-directions')
     click(page, '.merge-now')
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
@@ -221,7 +226,8 @@ def test_no_mainline_persists_until_reselected(client, checkout, chrome_page):
     assert page.eval("document.querySelector('.quick-merge').disabled")
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.no-mainline .i')")
-    assert not page.eval("document.querySelector('.merge-actions, .merge-sync, .merge-target[data-status=merged]')")
+    assert not page.eval("document.querySelector('.merge-actions, .merge-counts, .merge-sync, "
+                         ".merge-target[data-status=merged]')")
     assert page.eval("document.querySelector('.no-mainline').textContent") == '无主线'
     check_arrows(page, 'unknown', 'unknown')
     review_screenshots(page, 'no-mainline')
@@ -326,6 +332,7 @@ def test_mainline_menu_pending_reopen_filter_and_retry(client, checkout, chrome_
       return window.targetReads === 1 && !!document.querySelector('.targets-menu[aria-busy=true] input')
         && !document.querySelector('.targets-menu button[title=release]') && !document.querySelector('.merge-now');
     })()""")
+    assert not page.eval("!!document.querySelector('.merge-counts')")
     page.call('Input.insertText', {'text': 'RELE'})
     review_screenshots(page, 'mainline-loading')
     page.eval('resumeTargets()')
