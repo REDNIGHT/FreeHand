@@ -3023,7 +3023,8 @@ function commandPalette() {
 
 function initPanelResize() {
   for (const [id, prop, min, max, direction] of [
-    ["side", "--sidebar-width", 210, 420, 1], ["drawer", "--drawer-width", 340, 900, -1],
+    ["side", "--sidebar-width", 210, () => Math.floor(innerWidth / 2), 1],
+    ["drawer", "--drawer-width", 340, () => Math.min(900, innerWidth - 350), -1],
   ]) {
     const panel = $(id), handle = el("div", `resize-handle resize-${id}`);
     handle.tabIndex = 0;
@@ -3032,7 +3033,7 @@ function initPanelResize() {
     handle.setAttribute("aria-orientation", "vertical");
     const set = (size, save = true) => {
       const reading = readingPosition();
-      const limit = id === "drawer" ? Math.min(max, innerWidth - 350) : max;
+      const limit = max();
       size = Math.round(Math.max(min, Math.min(limit, size)));
       $("app").style.setProperty(prop, `${size}px`);
       handle.setAttribute("aria-valuemin", String(min));
@@ -3045,9 +3046,13 @@ function initPanelResize() {
     if (typeof stored === "number") set(stored, false);
     else {
       handle.setAttribute("aria-valuemin", String(min));
-      handle.setAttribute("aria-valuemax", String(max));
+      handle.setAttribute("aria-valuemax", String(Math.max(min, max())));
       handle.setAttribute("aria-valuenow", String(id === "side" ? 264 : 500));
     }
+    if (id === "side") addEventListener("resize", () => {
+      const preferred = recall("freehand.sideWidth", null);
+      set(preferred ?? 264, false);
+    });
     handle.addEventListener("pointerdown", (event) => {
       if (event.button !== 0) return;
       event.preventDefault();
@@ -3066,7 +3071,7 @@ function initPanelResize() {
     handle.addEventListener("keydown", (event) => {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
-      set(event.key === "Home" ? min : event.key === "End" ? max
+      set(event.key === "Home" ? min : event.key === "End" ? max()
         : panel.getBoundingClientRect().width + (event.key === "ArrowLeft" ? -20 : 20) * direction);
     });
     handle.addEventListener("dblclick", () => {

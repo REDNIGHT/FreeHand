@@ -304,6 +304,17 @@ def test_diff_split_wrap_folds_current_file_and_live_refresh_position(page):
     page.eval("api=realApi; view.session=null")
 
 
+def test_sidebar_width_is_capped_at_half_the_window(page):
+    page.set_viewport(1440, 800)
+    page.eval("document.querySelector('.resize-side').dispatchEvent(new KeyboardEvent('keydown',{key:'End'}))")
+    assert page.eval("$('side').offsetWidth") == 720
+    for width in (1001, 390, 1440):
+        page.set_viewport(width, 800)
+        page.wait_for(f"$('side').getBoundingClientRect().width === {width // 2}")
+    assert page.eval("recall('freehand.sideWidth', 0)") == 720
+    assert page.eval("document.querySelector('.resize-side').getAttribute('aria-valuemax')") == '720'
+
+
 def test_reading_position_resize_latest_and_mobile_layout(page):
     timeline.draw(page, timeline.history(12))
     page.eval("view.session='fixture'; log.scrollTop=650; view.stuck=false")
