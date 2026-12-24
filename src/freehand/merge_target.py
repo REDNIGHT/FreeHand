@@ -65,13 +65,22 @@ def _git_state(cwd: Path, root: Path, heads: dict, source: str, target: str, pre
     if target not in heads:
         target = ''
     merged = incoming = None
-    if source in heads and target and heads[source] == heads[target]:
+    counts = {}
+    if source in heads and target and menu:
+        ahead = behind = 0
+        if heads[source] != heads[target]:
+            revisions = f'{heads[source]}...{heads[target]}'
+            result = read_git(root, 'rev-list', '--left-right', '--count', revisions, names=[])
+            ahead, behind = map(int, result.split())
+        counts = {'ahead': ahead, 'behind': behind}
+        merged, incoming = ahead == 0, behind > 0
+    elif source in heads and target and heads[source] == heads[target]:
         merged, incoming = True, False
     elif source in heads and target:
         merged = not read_git(root, 'rev-list', '-1', heads[source], '^' + heads[target], names=[]).strip()
         incoming = bool(read_git(root, 'rev-list', '-1', heads[target], '^' + heads[source], names=[]).strip())
     return {'repo': True, 'root': str(root), 'cwd': str(cwd), 'branch': source, 'branches': list(heads) if menu else [],
-            'syncBack': prefs.get('syncBack', True), 'incoming': incoming,
+            'syncBack': prefs.get('syncBack', True), 'incoming': incoming, **counts,
             'target': target, 'sourceId': heads.get(source), 'targetId': heads.get(target), 'merged': merged}
 
 

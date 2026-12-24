@@ -224,6 +224,18 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     action.disabled = s.merged;
     action.addEventListener('click', act('merge', s.target, s.destination));
     if (dest && dest.path !== s.mainRoot) footer.append(el('div', 'sub raw', dest.path));
+    const { ahead, behind } = s;
+    if (Number.isInteger(ahead) && Number.isInteger(behind)) {
+      const counts = el('div', 'merge-counts');
+      if (!ahead && !behind) counts.textContent = tr('In sync', '双方已同步');
+      else {
+        counts.append(el('span', '', tr(`Current only: ${ahead}`, `当前分支独有 ${ahead} 个提交`)),
+          el('span', '', tr(`Mainline only: ${behind}`, `主线独有 ${behind} 个提交`)));
+      }
+      footer.append(counts);
+      if (s.merged && ahead) footer.append(el('div', 'sub', tr(
+        'History includes return merges. No merge into main needed.', '含纯回合并提交，无需再合入主线。')));
+    }
     if (s.changes) footer.append(el('div', 'sub', tr('Uncommitted changes', '存在未提交修改')));
     if (!action.disabled || !incoming.disabled) footer.append(el('div', 'sub',
       tr('On failure, ask AI in this chat to take over.', '合并失败时，自动交给本对话的 AI 处理。')));
