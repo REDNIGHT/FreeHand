@@ -85,6 +85,7 @@ def test_return_merge_uses_history_and_content_not_commit_message(client, repo, 
     hg(c.cwd, 'commit', '-m', 'Merge default into feature')
     after = info(client, c)
     assert after['merged'] and not after['incoming']
+    assert (after['ahead'], after['behind']) == (1, 0)
     edit(repo, 'main advances')
     newer = info(client, c)
     assert newer['merged'] and newer['incoming']
@@ -450,3 +451,18 @@ def test_summary_follows_exact_bookmark_without_enumerating_refs(client, repo, t
     assert not state['merged'] and not state['incoming']
     hg(repo, 'bookmark', '-d', name)
     assert not merge_target.choices(c, c.cwd, menu=False)['target']
+
+
+def test_hg_menu_counts_commits_not_local_revision_gap(client, repo, task):
+    c, _ = task
+    initial = info(client, c)
+    assert (initial['ahead'], initial['behind']) == (0, 0)
+    edit(c.cwd, 'topic one')
+    edit(repo, 'main only')
+    edit(c.cwd, 'topic two')
+    (c.cwd / 'code').write_text('uncommitted')
+    state = info(client, c)
+    assert (state['ahead'], state['behind']) == (2, 1)
+    summary = hg_merge_target.choices(c, c.cwd, c.cwd, menu=False)
+    assert 'ahead' not in summary and 'behind' not in summary
+    assert not summary['merged'] and summary['incoming']

@@ -74,6 +74,8 @@
 .mainline-icon [data-included=false] { color: var(--ink); }
 .targets-menu .branch-list button > .i { margin-left: auto; color: var(--accent); }
 .targets-menu .merge-footer { border-top: 1px solid var(--hair); }
+.merge-counts { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px;
+  padding: 8px 10px 4px; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--ink); }
 .merge-success { justify-content: center; color: var(--muted); overflow-wrap: anywhere; }
 .merge-success code { font-family: var(--mono); }
 .ai-merge-option { display: inline-flex; align-items: center; gap: 6px; flex: none; cursor: pointer;
