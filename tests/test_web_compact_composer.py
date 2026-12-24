@@ -21,8 +21,8 @@ def check_row(page, lines):
         gaps: [box.left - plus.right, send.left - box.right],
         bottom: [box.bottom - plus.bottom, box.bottom - send.bottom],
         fits: plus.left >= 0 && send.right <= innerWidth && box.bottom <= innerHeight,
-        modelBelow: r('model').top >= box.bottom && r('read-only-label').right === box.right
-          && (r('model').right < r('read-only-label').left || r('model').bottom <= r('read-only-label').top)
+        modelBelow: r('model').top >= box.bottom && r('model').right === box.right
+          && (r('read-only').right < r('model').left || r('read-only').bottom <= r('model').top)
           && r('model').bottom <= innerHeight};
     })()""")
     assert layout['border'] and layout['inside'] and layout['fits'] and layout['modelBelow'], layout
@@ -57,6 +57,7 @@ def test_compact_row_grows_scrolls_and_submits_from_outside_the_border(client, c
     page.eval("freehandLanguage('zh')")
     click(page, '#input')
     single = check_row(page, 1)
+    assert page.eval("getComputedStyle($('read-only'), '::before').width === '1px'")
     page.call('Input.insertText', {'text': '检查输入框的布局'})
     assert check_row(page, 1) == single
     review_screenshots(page, f'composer-single-{width}')
@@ -82,19 +83,22 @@ def test_compact_row_grows_scrolls_and_submits_from_outside_the_border(client, c
     assert controller.agent.meta['model_calls'] == 0 and not page.exceptions
 
     page.eval("freehandLanguage('en'); document.querySelector('#model .effort').textContent = 'Extra high'")
-    # Stress all labels together; the effort and menu controls must fit on the same toolbar line.
+    # Stress all labels together; keep read-only beside the mainline even when the model wraps.
     assert page.eval("""(() => {
       const tools = $('composer-tools');
       tools.querySelectorAll('.checkout-label, .name, .source').forEach(n => n.append('很长的名称'.repeat(20)));
-      const [tree, branch, arrows, target, model] = [...tools.querySelectorAll('button')]
+      const [tree, branch, arrows, target, readOnly, model] = [...tools.querySelectorAll('button')]
         .map(n => n.getBoundingClientRect());
       const gap = tools.clientWidth <= 420 ? 6 : 12;
       return tree.left === $('composer').getBoundingClientRect().left
         && branch.left - tree.right === gap && arrows.left - branch.right === gap
         && target.left === arrows.right
-        && target.right < model.left && branch.top === target.top && target.top === model.top
+        && readOnly.left - target.right === gap && branch.top === target.top && target.top === readOnly.top
+        && $('read-only').firstChild.getBoundingClientRect().left - readOnly.left === (tools.clientWidth <= 360 ? 2 : 7)
+        && getComputedStyle($('read-only'), '::before').left === `${-gap / 2}px`
+        && (readOnly.right < model.left || readOnly.bottom <= model.top)
         && model.bottom <= innerHeight
-        && model.right <= $('composer').getBoundingClientRect().right
+        && model.right === $('composer').getBoundingClientRect().right
         && [...tools.querySelectorAll('button, .effort')].every(n => n.clientWidth && n.scrollWidth <= n.clientWidth)
         && [...tools.querySelectorAll('button > .i')].every(n => n.getBoundingClientRect().right <= innerWidth)
         && tools.scrollWidth <= tools.clientWidth && document.documentElement.scrollWidth <= innerWidth;
@@ -121,6 +125,7 @@ def test_no_repo_keeps_model_menu_and_reflows_wrapped_text(client, chrome_page, 
     assert page.eval('input.clientHeight >= input.scrollHeight && input.clientHeight > 2 * '
                      'parseFloat(getComputedStyle(input).lineHeight)')
     assert not page.eval("$('checkout-bar').offsetHeight")
+    assert page.eval("getComputedStyle($('read-only'), '::before').content === 'none'")
     assert page.eval("$('model').getBoundingClientRect().top >= $('composer').getBoundingClientRect().bottom")
     click(page, '#model')
     page.wait_for("document.activeElement.matches('.pop.models input[type=search]')")
@@ -163,10 +168,11 @@ def test_model_uses_available_toolbar_space_before_truncating(client, chrome_pag
         page.set_viewport(width, 800)
         layout = page.eval("""(() => {
           const bar = $('composer-tools'), chip = $('model');
+          const readOnly = $('read-only').getBoundingClientRect();
           const fits = n => n.clientWidth > 0 && n.scrollWidth <= n.clientWidth;
           return {full: [...chip.querySelectorAll('.name, .source')].every(fits),
-            aligned: $('read-only-label').getBoundingClientRect().right === $('composer').getBoundingClientRect().right,
-            separate: $('checkout-bar').getBoundingClientRect().right < chip.getBoundingClientRect().left,
+            aligned: chip.getBoundingClientRect().right === $('composer').getBoundingClientRect().right,
+            separate: $('checkout-bar').getBoundingClientRect().right < readOnly.left,
             fits: fits(bar) && fits(chip) && fits(chip.querySelector('.effort'))};
         })()""")
         assert layout == dict(full=width == 1680, aligned=True, separate=True, fits=True)
