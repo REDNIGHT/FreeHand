@@ -79,6 +79,8 @@ def test_board_and_details(board, chrome_page):
                 edge = Math.max(edge, rect.right);
             }
         }
+        const add = document.querySelector('.wf-add').getBoundingClientRect();
+        if (add.left !== edge || add.width !== add.height) return false;
         const buttons = document.querySelectorAll('.wf-plus');
         return [...document.querySelectorAll('.wf-area')].every(area =>
             [...area.querySelectorAll('.wf-cell')].every((cell, i) =>

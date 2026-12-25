@@ -84,7 +84,8 @@
 .wf-project, .wf-ref, .wf-lane bdi, .wf-log bdi, .wf-run { white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
 .wf-lane bdi { display: block; direction: rtl; text-align: center; line-height: 17px; }
-.wf-add { display: grid; place-items: center; height: var(--lane); align-self: end; margin: 0 0 5px 6px; }
+.wf-add { display: grid; place-items: center; width: var(--lane); height: var(--lane);
+  align-self: end; margin: 0 0 5px 3px; }
 .wf-empty { display: flex; align-items: center; gap: 6px; margin: auto; color: var(--accent); padding: 9px; }
 .wf-toggle { display: grid; place-items: center; width: var(--toggle); height: var(--toggle);
   color: var(--muted); border-radius: 4px; }
