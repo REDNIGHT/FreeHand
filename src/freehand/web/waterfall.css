@@ -34,7 +34,7 @@
 .wf-area[data-stage=running] { height: var(--stage); }
 .wf-area[data-stage=running] .wf-dot bdi { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wf-area + .wf-area { border-top: 1px solid var(--hair); }
-.wf-label { color: var(--muted); font-size: 10px; line-height: 1; place-self: start center; padding-top: 6px;
+.wf-label { color: var(--muted); font-size: 10px; line-height: var(--toggle); place-self: center start;
   writing-mode: vertical-rl; text-orientation: sideways; white-space: nowrap;
   position: sticky; left: 0; top: var(--top); background: var(--side); z-index: 3; }
 .wf-cell { position: relative; min-width: 0; padding: 5px 1px 5px 11px; }

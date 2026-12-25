@@ -72,16 +72,19 @@ def test_board_and_details(board, chrome_page):
                 edge = Math.max(edge, rect.right);
             }
         }
-        for (const label of document.querySelectorAll('.wf-label')) {
-            const rect = label.getBoundingClientRect();
-            if (rect.height <= rect.width || rect.left !== button.left) return false;
-        }
         const buttons = document.querySelectorAll('.wf-plus');
         return [...document.querySelectorAll('.wf-area')].every(area =>
             [...area.querySelectorAll('.wf-cell')].every((cell, i) =>
                 [...cell.querySelectorAll('.wf-dot span')].every(dot => center(dot) === center(buttons[i]))));
     })()""")
     heights = "[...document.querySelectorAll('.wf-area')].map(area => area.offsetHeight)"
+    centered = """[...document.querySelectorAll('.wf-label')].every(label => {
+        const rect = label.getBoundingClientRect(), area = label.parentElement.getBoundingClientRect();
+        const toggle = document.querySelector('.wf-toggle').getBoundingClientRect();
+        return rect.height > rect.width && rect.left + rect.right === toggle.left + toggle.right &&
+            Math.abs((rect.top + rect.bottom - area.top - area.bottom) / 2) < 1;
+    })"""
+    assert page.eval(centered)
     original = page.eval(heights)
     prep, queued, running, done = original
     assert running == 44 and prep == queued == done
@@ -95,6 +98,7 @@ def test_board_and_details(board, chrome_page):
     click(page, '.wf-toggle')
     *counts, archive = page.eval(heights)
     assert counts == [44] * 4 and archive > 44
+    assert page.eval(centered)
     assert page.eval("""[...document.querySelectorAll('.wf-cell')].every(cell => {
         const line = getComputedStyle(cell, '::before');
         return line.display !== 'none' && line.width === '1px' &&
