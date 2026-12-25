@@ -70,6 +70,11 @@ def test_board_and_details(board, chrome_page):
     prep, queued, running, done = original
     assert running == 44 and prep == queued == done
     assert page.eval("((v) => v.scrollHeight === v.clientHeight)(document.querySelector('.wf-viewport'))")
+    assert page.eval("""(() => {
+        const colors = [...document.querySelectorAll('.wf-area')].slice(0, 4)
+            .map(area => getComputedStyle(area).backgroundColor);
+        return colors[0] !== colors[1] && colors[0] === colors[2] && colors[1] === colors[3];
+    })()""")
     review_screenshots(page, 'waterfall-details')
     click(page, '.wf-toggle')
     *counts, archive = page.eval(heights)

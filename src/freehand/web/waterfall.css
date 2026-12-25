@@ -25,7 +25,8 @@
 .wf-plus { display: grid; place-items: center; margin-left: 13px; width: 22px; height: 22px; color: var(--muted);
   border: 1px solid var(--hair); border-radius: 50%; background: var(--raised); }
 .wf-plus .i, .wf-add .i { width: 14px; height: 14px; }
-.wf-area { position: relative; min-height: var(--stage); }
+.wf-area { position: relative; min-height: var(--stage); background: var(--side); }
+.wf-area:nth-child(even of .wf-area) { --side: light-dark(#ffffff, #1e1e24); }
 .wf-track:not(.wf-summary) .wf-area:not([data-stage=running]) {
   min-height: max(var(--stage), (100cqh - var(--top) - var(--footer) - var(--stage)) / 3);
 }
