@@ -1,6 +1,6 @@
 #waterfall:not([hidden]), #wf-board, .wf-viewport, .wf-track { display: flex; flex-direction: column; }
 #waterfall { height: 100%; font-size: 12px; color: var(--soft); }
-#sessions:has(#waterfall:not([hidden])) { margin-left: -12px; }
+#sessions:has(#waterfall:not([hidden])) { margin-left: -12px; padding-left: 0; }
 #sessions:has(#waterfall:not([hidden]))::after { display: none; }
 #wf-projects { display: flex; overflow-x: auto; gap: 5px; padding: 6px 2px 9px; flex: none; scrollbar-width: thin; }
 .wf-project, .wf-lane, .wf-control, .wf-add { background: var(--fill); border-radius: 7px; }

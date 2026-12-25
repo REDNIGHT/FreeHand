@@ -50,7 +50,7 @@ def test_board_and_details(board, chrome_page):
         const area = document.querySelector('.wf-area');
         const start = area.getBoundingClientRect().left;
         const cell = area.querySelector('.wf-cell');
-        if (start - $('side').getBoundingClientRect().left !== 4 || cell.getBoundingClientRect().left - start !== 10)
+        if (start !== $('side').getBoundingClientRect().left || cell.getBoundingClientRect().left - start !== 10)
             return false;
         const button = document.querySelector('.wf-toggle').getBoundingClientRect();
         const icon = document.querySelector('.wf-toggle svg').getBoundingClientRect();
