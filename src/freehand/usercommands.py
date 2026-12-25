@@ -40,13 +40,14 @@ def _files(root: Path, kind: str) -> dict[str, dict[str, str]]:
     return found
 
 
-def available(cwd: Path, project: bool = True, taken: Any = ()) -> list[dict[str, str]]:
+def available(cwd: Path, project: bool = True, taken: Any = (), *,
+              for_model: bool = False) -> list[dict[str, str]]:
     """Each command: name (without the /), description, kind ("builtin", "file" or "skill") and, for a file or a
     skill, its path. Names in *taken* (Freehand's own commands) are left out: those keep their meaning."""
     found = _files(BUILTIN_DIR, "builtin")
     for skill in session.skills(cwd, project):
         name = skill["name"].lower()
-        if NAME.fullmatch(name):
+        if NAME.fullmatch(name) and (not for_model or skill["model_invocation"]):
             found[name] = {"name": name, "description": skill["description"][:200] or "a skill",
                            "kind": "skill", "path": skill["path"]}
     for root in command_dirs(cwd, project):

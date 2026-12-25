@@ -49,15 +49,18 @@ function initConversationTree() {
   $("tree-add").onclick = () => $("add-project").click();
 
   const labels = {pencil: "Unsent draft", mergePending: "Pending merge into main", checkCircle: "Finished, unread",
-    failed: "Conversation failed", running: "Running"};
+    failed: "Conversation failed", waiting: "等待对话空闲", running: "Running"};
   const statusOrder = Object.keys(labels);
   // Sync belongs to this conversation's branch, never to its folded descendants.
   const kinds = statusOrder.filter(kind => kind !== "mergePending");
   function states(s) {
     // Folding can redraw the tree after an idle event but before the new overview arrives.
-    const busy = s.id === view.session && view.state?.id === s.id ? atWork(view.state) : s.busy;
+    const current = s.id === view.session && view.state?.id === s.id;
+    const busy = current ? atWork(view.state) : s.busy;
+    const waiting = current ? view.state.queued_messages?.some(e => e.mode === "wait") : s.waiting;
     const unread = !busy && unreadRow(s);
-    return {pencil: Number(hasDraft(s.id)), checkCircle: Number(unread && s.status !== "failed"),
+    return {pencil: Number(hasDraft(s.id)), waiting: Number(!!waiting),
+      checkCircle: Number(unread && s.status !== "failed"),
       failed: Number(unread && s.status === "failed"), running: Number(busy)};
   }
   function mergeChanged(id, pending, incoming) {

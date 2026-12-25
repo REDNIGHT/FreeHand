@@ -109,8 +109,8 @@ def test_hg_picker_searches_distinct_bookmarks_and_branches(client, repo, chrome
     page.wait_for("document.activeElement.placeholder === '搜索分支或书签'")
     assert page.eval("[...document.querySelectorAll('.checkout-current .picker-ref')].map(e => e.textContent)") == [
         'default', 'local']
-    assert page.eval("[...document.querySelectorAll('.branches-menu button')].map(e => e.textContent)") == [
-        'review', 'release']
+    names = "[...document.querySelectorAll('.branch-list button')].map(e => e.textContent)"
+    assert page.eval(names) == ['review', 'release']
     assert page.eval("""(() => {
         const path = cls => document.querySelector('#branch-list .' + cls + ' svg path').getAttribute('d');
         return path('ref-bookmark') !== path('ref-branch');

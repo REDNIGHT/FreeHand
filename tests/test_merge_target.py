@@ -39,11 +39,11 @@ def status(client, c):
     return info
 
 
-def submit(client, c, state, target=None, *, sync=False, incoming=False):
+def submit(client, c, state, target=None, *, incoming=False):
     action = 'merge-from-main' if incoming else 'merge'
     return post(client, 'merge-target', c.dir.name, expected_cwd=str(c.cwd), branch=state['branch'],
                 action='select' if target else action, target=target or state['target'], confirm=not target,
-                sourceId=state['sourceId'], targetId=state['targetId'], syncBack=sync)
+                sourceId=state['sourceId'], targetId=state['targetId'])
 
 
 def commit(folder, text):
@@ -160,25 +160,31 @@ def test_clean_busy_destination_merges_without_handoff(client, checkout, monkeyp
     code, result = submit(client, c, status(client, c))
     assert code == 200 and not result['merged'] and '未提交' in result['reason']
     assert git(main, 'rev-parse', 'HEAD') == before and (main / 'a.txt').read_text() == 'keep local changes'
-    assert len(sent) == 1
+    assert not sent
 
 
-def test_busy_conversation_queues_and_delivery_failure_is_reported(client, checkout, monkeypatch):
+def test_busy_conversation_does_not_queue_merge(client, checkout, monkeypatch):
     c, sent = checkout
     commit(c.cwd, 'feature')
     state = status(client, c)
-    with monkeypatch.context() as m:
-        m.setattr(c, 'busy', True)
-        assert submit(client, c, state)[1]['handoff'] == 'queued'
-    assert len(sent) == 1 and sent[0][1] == 'queue'
-    (client.hub.cwd / 'a.txt').write_text('keep me')
+    monkeypatch.setattr(c, 'busy', True)
+    code, result = submit(client, c, state)
+    assert code == 200 and not result['merged'] and '占用' in result['reason']
+    assert not sent and not history(c.dir) and not c.agent.items
+
+
+def test_conflict_delivery_failure_is_reported(client, checkout, monkeypatch):
+    c, _ = checkout
+    commit(c.cwd, 'feature')
+    commit(client.hub.cwd, 'main')
+    state = status(client, c)
 
     def reject(*args, **kwargs):
         raise ControlError('unavailable')
 
     monkeypatch.setattr(c, 'send', reject)
     assert submit(client, c, state)[1]['deliveryError'] == 'unavailable'
-    assert (client.hub.cwd / 'a.txt').read_text() == 'keep me'
+    assert (client.hub.cwd / 'a.txt').read_text() == 'main'
 
 
 def test_preserve_existing_pending_merge_and_keep_selections_per_chat(client, checkout):
@@ -196,8 +202,8 @@ def test_preserve_existing_pending_merge_and_keep_selections_per_chat(client, ch
     git(main, 'merge', '--no-ff', '--no-commit', 'release')
     pending = git(main, 'rev-parse', 'MERGE_HEAD')
     code, result = submit(client, c, status(client, c))
-    assert code == 200 and not result['merged'] and len(sent) == 1
-    assert '未完成' in sent[0][0] and git(main, 'rev-parse', 'MERGE_HEAD') == pending
+    assert code == 200 and not result['merged'] and not sent
+    assert '未完成' in result['reason'] and git(main, 'rev-parse', 'MERGE_HEAD') == pending
 
 
 def diverge(client, c):
@@ -224,12 +230,31 @@ def test_merge_on_source_then_fast_forward_main(client, checkout):
     assert after['merged'] and not after['incoming']
 
 
+def test_failed_commit_without_conflicts_does_not_request_ai(client, checkout, monkeypatch):
+    from freehand import merge_target
+    c, sent = checkout
+    state = diverge(client, c)
+    run = merge_target.git
+
+    def fail_commit(folder, *args, **kwargs):
+        if args[:2] == ('merge', '--ff'):
+            run(folder, 'merge', '--no-commit', *args[1:], **kwargs)
+            raise merge_target.WorkbenchError('commit rejected')
+        return run(folder, *args, **kwargs)
+
+    monkeypatch.setattr(merge_target, 'git', fail_commit)
+    code, result = submit(client, c, state)
+    assert code == 200 and '无法提交' in result['reason'] and not sent and not history(c.dir)
+    assert git(c.cwd, 'rev-parse', 'HEAD', 'main').split() == [state['sourceId'], state['targetId']]
+    assert not git(c.cwd, 'status', '--porcelain')
+
+
 def test_blocked_source_leaves_main_untouched(client, checkout):
     c, sent = checkout
     state = diverge(client, c)
     (c.cwd / 'main-only').write_text('untracked')
     code, result = submit(client, c, state)
-    assert code == 200 and not result['merged'] and len(sent) == 1
+    assert code == 200 and not result['merged'] and result['reason'] and not sent
     assert (c.cwd / 'main-only').read_text() == 'untracked'
     assert git(c.cwd, 'rev-parse', 'HEAD', 'main').split() == [state['sourceId'], state['targetId']]
     assert not history(c.dir)
@@ -244,7 +269,7 @@ def test_fast_forward_blocked_preserves_integration_for_retry(client, checkout):
     git(c.cwd, 'commit', '-m', 'add file')
     (main / 'new').write_text('untracked')
     code, result = submit(client, c, status(client, c))
-    assert code == 200 and not result['merged'] and len(sent) == 1 and not history(c.dir)
+    assert code == 200 and not result['merged'] and not sent and not history(c.dir)
     assert (main / 'new').read_text() == 'untracked' and (c.cwd / 'main-only').read_text() == 'main'
     retry = status(client, c)
     assert retry['targetId'] == state['targetId'] and not retry['incoming'] and not retry['merged']
@@ -287,7 +312,7 @@ def test_merge_from_main_leaves_main_intact(client, checkout, diverged):
     assert submit(client, c, old, incoming=True)[0] == 409
     state = status(client, c)
     assert state['incoming'] and state['merged'] is not diverged
-    assert submit(client, c, state, sync=True, incoming=True) == (200, {'merged': True})
+    assert submit(client, c, state, incoming=True) == (200, {'merged': True})
     assert (c.cwd / 'other').read_text() == 'main only' and (main / 'a.txt').read_text() == 'one\n'
     assert git(c.cwd, 'branch', '--show-current').strip() == 'feature/login' and not sent
     after = status(client, c)
@@ -316,6 +341,21 @@ def test_select_current_as_mainline_never_merges(client, checkout):
     for incoming in (True, False):
         assert submit(client, c, selected, incoming=incoming)[0] == 409
     assert not sent and git(c.cwd, 'rev-parse', 'HEAD').strip() == before['sourceId']
+
+
+@pytest.mark.parametrize('incoming', [False, True])
+def test_merge_reads_only_source_and_main_refs(client, checkout, monkeypatch, incoming):
+    from freehand import merge_target
+    c, _ = checkout
+    state = diverge(client, c)
+    heads = merge_target.local_heads
+
+    def limited(root, *branches):
+        assert branches == ('feature/login', 'main')
+        return heads(root, *branches)
+
+    monkeypatch.setattr(merge_target, 'local_heads', limited)
+    assert submit(client, c, state, incoming=incoming) == (200, {'merged': True})
 
 
 def test_summary_limits_refs_and_keeps_both_directions(client, checkout, monkeypatch):

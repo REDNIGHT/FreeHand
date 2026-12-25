@@ -367,14 +367,18 @@ def cmd_status(args: argparse.Namespace) -> int:
 def cmd_models(args: argparse.Namespace) -> int:
     """The models of the provider new sessions use (or --provider), with whatever credential a session would."""
     from freehand import connections, session
+    connection = getattr(args, "connection", None)
+    if connection is not None and not args.local_json:
+        print("Use --connection with models --json.", file=sys.stderr)
+        return 2
     if getattr(args, "local_json", False):
         from freehand.commands import model_selection
         if args.sync or args.provider or args.catalog_url:
-            print("models --json only reads the current connection. Omit --sync, --provider and --catalog-url.",
+            print("models --json only reads local settings. Omit --sync, --provider and --catalog-url.",
                   file=sys.stderr)
             return 2
         try:
-            print(json.dumps(model_selection.describe(Path.cwd()), ensure_ascii=False))
+            print(json.dumps(model_selection.describe(Path.cwd(), connection), ensure_ascii=False))
         except model_selection.SelectionError as exc:
             print(exc, file=sys.stderr)
             return 1
@@ -1305,7 +1309,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="refresh models.json context windows and pricing from the model catalog (models.dev)")
     p.add_argument("--catalog-url", help="override the catalog JSON URL for --sync")
     p.add_argument("--json", dest="local_json", action="store_true",
-                   help="read local model and reasoning choices for this conversation's connection without discovery")
+                   help="list connection names and local model choices without discovery")
+    p.add_argument("--connection", help="with --json: use a saved connection by ID or unique name")
     p.set_defaults(func=cmd_models)
     p = sub.add_parser("sessions", help="list, export or delete sessions")
     p.add_argument("action", nargs="?", choices=["list", "export", "rm"], default="list")

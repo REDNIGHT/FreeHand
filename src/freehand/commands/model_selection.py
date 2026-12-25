@@ -29,6 +29,24 @@ def current(cwd: Path) -> dict:
     return cfg
 
 
+def resolve(cwd: Path, selector: str, profiles: dict) -> dict:
+    """Use a saved profile without activating it or borrowing the parent conversation's model options."""
+    cid = selector.strip()
+    if cid not in profiles:
+        matches = [key for key, profile in profiles.items() if profile['name'] == cid]
+        if not matches:
+            raise SelectionError('Connection not found. Check freehand models --json.')
+        if len(matches) > 1:
+            raise SelectionError('Several connections have this name. Use the connection ID instead.')
+        cid = matches[0]
+    profile = dict(profiles[cid]['config'], connection_id=cid, model_defaults={})
+    return session.new_config(cwd, interactive=True, connection=profile)
+
+
+def profiles() -> dict:
+    return connections.materialize(session.read_settings())['connections']
+
+
 def candidates(cfg: dict) -> list[str]:
     # models.json contains metadata from many services. It is not a list of authorized models.
     saved = connections.clean_models(connections.saved_models(cfg) or [])
@@ -36,8 +54,9 @@ def candidates(cfg: dict) -> list[str]:
     return list(dict.fromkeys(current + saved))
 
 
-def describe(cwd: Path) -> dict:
-    cfg = current(cwd)
+def describe(cwd: Path, connection: str | None = None) -> dict:
+    saved = profiles()
+    cfg = current(cwd) if connection is None else resolve(cwd, connection, saved)
     cache = session.models_cache()
     tables = [modelmetadata.clean_efforts(cache.get('efforts')), modelmetadata.bundled_efforts()]
     known = cache.get('models') or {}
@@ -59,18 +78,23 @@ def describe(cwd: Path) -> dict:
             metadata['estimated_usd_per_million'] = {k: price[k] * 1_000_000 for k in ('input', 'output')}
         rows.append({'model': model, 'efforts': list(modelmetadata.DEFAULT_EFFORTS) if levels is None else levels,
                      'efforts_known': levels is not None, **metadata})
-    return {'current': {'connection': cfg['connection_id'], 'model': cfg.get('model'),
-                        'effort': current_effort}, 'models': rows}
+    cid = cfg['connection_id']
+    return {'current': {'connection': cid, 'name': saved.get(cid, {}).get('name'), 'model': cfg.get('model'),
+                        'effort': current_effort if cfg.get('model') else None},
+            'connections': [{'id': key, 'name': item['name']} for key, item in saved.items()], 'models': rows}
 
 
-def select(cwd: Path, model: str | None, effort: str | None, *, manual: str | None = None) -> tuple[dict, dict]:
-    cfg = current(cwd)
+def select(cwd: Path, model: str | None, effort: str | None, *, manual: str | None = None,
+           connection: str | None = None) -> tuple[dict, dict]:
+    cfg = current(cwd) if connection is None else resolve(cwd, connection, profiles())
     chosen = cfg.get('model') if model is None else model
     if manual is not None:
         if not manual or connections.clean_models([manual]) != [manual]:
             raise SelectionError('Supply a valid model ID.')
         chosen = manual
-    elif not chosen or (model is not None and model != cfg.get('model') and model not in candidates(cfg)):
+    elif not chosen:
+        raise SelectionError('This connection has no default model. Specify --model or --manual-model.')
+    elif model != cfg.get('model') and model is not None and model not in candidates(cfg):
         raise SelectionError('Model not available on this connection. Check freehand models --json.')
     route = session.gateway_route(chosen, cfg['gateway']) if cfg.get('gateway') else cfg
     offered = session.model_efforts(route, chosen)
