@@ -1,7 +1,9 @@
 """Exercise the waterfall from the existing sidebar, without a real provider or checkout."""
 from pathlib import Path
+import threading
 
 from browser_ui import click, review_screenshots
+from fakes import say
 from freehand import session
 from test_waterfall import board as fixture
 from test_web_e2e import chrome_page as browser
@@ -166,7 +168,22 @@ def test_create_and_execute(board, chrome_page):
     page.eval("[...document.querySelectorAll('.wf-menu button')].find(b=>b.textContent==='排队执行').click()")
     page.wait_for("$('input').disabled && !document.querySelector('.wf-control').disabled")
     assert not board.fake.requests
-    click(page, '.wf-control')
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(15) and [say('done')]
+    try:
+        click(page, '.wf-control')
+        page.wait_for("!!document.querySelector('.wf-dot.running')")
+        ring = "getComputedStyle(document.querySelector('.wf-dot.running span'), '::after')"
+        assert page.eval(f"{ring}.animationDuration") == '1.5s'
+        assert page.eval("""[...document.querySelectorAll('.wf-dot.running span, .wf-dot.running bdi')]
+            .every(el => getComputedStyle(el).transform === 'none')""")
+        review_screenshots(page, 'waterfall-running')
+        page.call('Emulation.setEmulatedMedia', {
+            'features': [{'name': 'prefers-reduced-motion', 'value': 'reduce'}],
+        })
+        assert page.eval(f"{ring}.animationName") == 'none'
+    finally:
+        release.set()
     page.wait_for("!!document.querySelector('.wf-dot.done') && !$('input').disabled")
     assert len(board.fake.requests) == 1
 
