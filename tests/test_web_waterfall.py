@@ -239,6 +239,9 @@ def test_merge_link_and_tree_entry(board, chrome_page):
     page.wait_for("!!document.querySelector('.wf-area svg path')")
     click(page, '.wf-pin[data-merge]')
     page.wait_for("document.querySelector('.wf-commit-text')?.textContent === 'accepted review'")
+    assert page.eval("document.querySelector('dialog h2').textContent") == git(board.path, 'rev-parse', 'HEAD')[:12]
+    assert not page.eval("/[0-9a-f]{40}/.test(document.querySelector('dialog').textContent)")
+    review_screenshots(page, 'waterfall-commit')
     click(page, 'dialog .btn')
     click(page, '#tree-view')
     node = f'.tree-empty[data-sid="{board.flow}"] .name'

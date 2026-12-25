@@ -253,8 +253,7 @@ window.freehandWaterfall = (() => {
       const close = button('btn', '', tr('Close', '关闭'));
       close.onclick = () => done(null);
       box.append(el('h2', '', c.node.slice(0, 12)), el('p', 'raw', `${c.author} · ${date(c)}`),
-        el('p', 'wf-commit-text raw', c.message),
-        el('p', 'wf-commit-text raw', [c.node, ...c.parents].join('\n')), close);
+        el('p', 'wf-commit-text raw', c.message), close);
     });
   }
   function pin(c) {
