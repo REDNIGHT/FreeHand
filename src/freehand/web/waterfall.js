@@ -303,7 +303,7 @@ window.freehandWaterfall = (() => {
       top.append(plus(f));
       const controls = el('div', 'wf-controls');
       const title = f.active ? tr('Pause', '暂停') : f.held ? tr('Continue', '继续') : tr('Start', '开始');
-      const run = button('wf-control' + (f.held ? ' held' : ''), title, wide(f) ? title : f.active ? '⏸' : '▶');
+      const run = button('wf-control' + (f.held ? ' held' : ''), title, f.active ? '⏸' : icon('play'));
       run.disabled = !f.held && !f.active && !rows(f, 'queued').length;
       run.onclick = guard(async () => {
         run.disabled = true;

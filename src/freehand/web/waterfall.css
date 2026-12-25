@@ -3,9 +3,9 @@
 #sessions:has(#waterfall:not([hidden])) { margin-left: -12px; padding-left: 0; }
 #sessions:has(#waterfall:not([hidden]))::after { display: none; }
 #wf-projects { display: flex; overflow-x: auto; gap: 5px; padding: 6px 2px 9px; flex: none; scrollbar-width: thin; }
-.wf-project, .wf-lane, .wf-control, .wf-add { background: var(--fill); border-radius: 7px; }
+.wf-project, .wf-lane, .wf-add { background: var(--fill); border-radius: 7px; }
 .wf-project { flex: none; padding: 5px 9px; max-width: 144px; font-weight: 500; }
-#waterfall button:hover:not(:disabled), .wf-log:hover, .wf-link:hover { background-color: var(--press); }
+#waterfall button:hover:not(:disabled, .wf-control), .wf-log:hover, .wf-link:hover { background-color: var(--press); }
 #waterfall .wf-project[aria-pressed=true], #waterfall .wf-lane[aria-pressed=true],
 #waterfall button.wf-toggle[aria-expanded=true] {
   color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, transparent);
@@ -77,8 +77,9 @@
   gap: 4px; padding-left: 10px; margin-right: -3px; min-width: 0; }
 .wf-controls::before { top: calc(-1px - var(--toggle)); }
 .wf-control, .wf-lane { min-width: 0; padding: 2px 3px; font-size: 11px; }
-.wf-control { color: var(--accent); }
-.wf-control.held { color: var(--red); font-weight: 600; }
+.wf-control { display: grid; place-items: center; color: var(--accent); }
+.wf-control .i { fill: currentColor; }
+.wf-control.held { color: var(--red); }
 .wf-control:disabled { color: var(--faint); cursor: default; }
 .wf-project, .wf-ref, .wf-lane bdi, .wf-log bdi, .wf-run { white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }

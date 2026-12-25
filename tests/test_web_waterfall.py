@@ -49,6 +49,9 @@ def test_board_and_details(board, chrome_page):
     assert page.eval(f"{lane}.textContent") == 'search'
     assert page.eval(f"{lane}.title") == f"工作树: {board.flows()[1]['worktree']}\n分支: feature/search"
     assert page.eval(f"{lane}.offsetHeight === 24 && document.querySelector('.wf-add').offsetHeight === 24")
+    assert page.eval("""[...document.querySelectorAll('.wf-control')].every(b =>
+        b.title === '开始' && !b.textContent && b.querySelector('svg') &&
+        getComputedStyle(b).backgroundColor === 'rgba(0, 0, 0, 0)')""")
     assert page.eval("""(() => {
         const center = el => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
         const area = document.querySelector('.wf-area');
