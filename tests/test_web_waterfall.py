@@ -54,8 +54,22 @@ def test_board_and_details(board, chrome_page):
         const icon = document.querySelector('.wf-toggle svg').getBoundingClientRect();
         if (button.left !== start || button.bottom > document.querySelector('.wf-control').getBoundingClientRect().top)
             return false;
-        if (icon.width < 22 || icon.left < button.left || icon.right > button.right ||
+        if (button.width !== 16 || icon.width !== 14 || icon.left < button.left || icon.right > button.right ||
             icon.top < button.top || icon.bottom > button.bottom) return false;
+        const cells = area.querySelectorAll('.wf-cell');
+        const footer = document.querySelector('.wf-footer').getBoundingClientRect();
+        let edge = button.right;
+        for (const [i, group] of document.querySelectorAll('.wf-controls').entries()) {
+            const box = group.getBoundingClientRect(), line = getComputedStyle(group, '::before');
+            const x = box.left + parseFloat(line.left);
+            if (x !== cells[i].getBoundingClientRect().left + 6 || x < edge || line.width !== '1px' ||
+                box.top + parseFloat(line.top) !== footer.top || parseFloat(line.height) !== footer.height) return false;
+            for (const control of group.children) {
+                const rect = control.getBoundingClientRect();
+                if (rect.left <= x) return false;
+                edge = Math.max(edge, rect.right);
+            }
+        }
         for (const label of document.querySelectorAll('.wf-label')) {
             const rect = label.getBoundingClientRect();
             if (rect.height <= rect.width || rect.left !== button.left) return false;
