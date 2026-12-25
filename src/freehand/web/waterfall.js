@@ -295,7 +295,7 @@ window.freehandWaterfall = (() => {
     const wide = f => selected.id === f.id || f.rows.some(r => r.id === selected.id) ||
       (expanded && f.archived.some(r => r.id === selected.id));
     const widths = lanes.map(f => wide(f) ? '120px' : '39px');
-    track.style.setProperty('--wf-cols', `var(--wf-label-width) ${widths.join(' ')} 32px`);
+    track.style.setProperty('--wf-cols', `var(--wf-label-width) ${widths.join(' ')} minmax(32px, 1fr)`);
     track.classList.toggle('wf-summary', expanded);
     top.append(el('span'));
     bottom.append(el('span'));

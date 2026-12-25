@@ -85,7 +85,7 @@
   text-overflow: ellipsis; }
 .wf-lane bdi { display: block; direction: rtl; text-align: center; line-height: 17px; }
 .wf-add { display: grid; place-items: center; width: var(--lane); height: var(--lane);
-  align-self: end; margin: 0 0 5px 3px; }
+  place-self: end; margin-bottom: 5px; }
 .wf-empty { display: flex; align-items: center; gap: 6px; margin: auto; color: var(--accent); padding: 9px; }
 .wf-toggle { display: grid; place-items: center; width: var(--toggle); height: var(--toggle);
   color: var(--muted); border-radius: 4px; }
