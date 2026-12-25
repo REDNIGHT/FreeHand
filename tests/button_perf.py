@@ -207,13 +207,16 @@ BRANCHES = Button('打开分支选择', '.chip.branch',
                   "ready('.branches-menu .branch-list button') && ready('.branches-menu input')",
                   "visible('.branches-menu')")
 SEARCH = '.targets-menu input[type=search]:not([readonly])'
+GIT_OTHER = '.targets-menu .branch-list button[title="feature/000"]'
 GIT_CHOICE = '.targets-menu .branch-list button[title="feature/001"]'
+# A pinned target is visible before other candidates. Measure a separate, selectable reference too.
 HG_CHOICE = '.targets-menu .branch-list button[title$="/stable"]:has(.hg-target .ref-bookmark)'
 TARGETS = Button('打开合并目标', '.merge-target',
-                 f"ready('{SEARCH}') && ready('{GIT_CHOICE}') && q('{GIT_CHOICE}').textContent === 'feature/001'",
+                 f"ready('{SEARCH}') && ready('{GIT_CHOICE}') && ready('{GIT_OTHER}')",
                  "visible('.targets-menu')")
 HG_TARGETS = replace(TARGETS, done=f"ready('{SEARCH}') && ready('{HG_CHOICE}') && "
-                     f"q('{HG_CHOICE} .ref-bookmark').textContent === 'stable'")
+                     f"q('{HG_CHOICE} .ref-bookmark').textContent === 'stable' && "
+                     "ready('.targets-menu button[title=release]')")
 PICK_TARGET = Button('选择合并目标', GIT_CHOICE,
                      "!q('.targets-menu') && ready('.merge-target') && "
                      "q('.merge-target').textContent === 'feature/001'",
@@ -364,7 +367,8 @@ def target_page(page, client, sid, pick):
     start(page, client, sid)
     label = '.merge-target .ref-bookmark' if pick.selector == HG_PICK.selector else '.merge-target'
     expected = 'stable' if pick.selector == HG_PICK.selector else 'feature/001'
-    page.wait_for(f"view.stream && document.querySelector('{label}')?.textContent === '{expected}'", 40)
+    page.wait_for(f"view.stream && document.querySelector('{label}')?.textContent === '{expected}' && "
+                  "!!document.querySelector('.merge-target')?.dataset.status", 40)
     settle(page)
 
 
@@ -476,8 +480,8 @@ def measure_mainline(page, tmp_path, patch, count, branches):
             sizes.append(buttons)
             accesses.append(access.describe())
             failed |= bool(access.unrelated)
-        if not access.response or (paths and access.response.get('destination') != prefs['hg']):
-            bursts.append(f'- {label}：未捕获指定主线的完整响应，无法回放。失败')
+        if not access.response or (paths and not access.response.get('refs')):
+            bursts.append(f'- {label}：未捕获候选列表响应，无法回放。失败')
             failed = True
             return
         conversation_branch.save_merge(c.dir, prefs)
@@ -530,8 +534,9 @@ def test_mainline_probe(chrome_page, button):
     page.eval("""document.body.innerHTML = `<button class=merge-target>Open</button>
       <section hidden class=targets-menu><input type=search><div class=branch-list>
         <button class=no-mainline>No mainline</button><button>Loading</button>
-        <button disabled title="feature/001">feature/001</button>
-        <button disabled title="/repo/stable"><span class=hg-target><span class=ref-bookmark>stable</span></span>
+        <button title="feature/001">feature/001</button><button disabled title="feature/000">feature/000</button>
+        <button disabled title="release">release</button>
+        <button title="/repo/stable"><span class=hg-target><span class=ref-bookmark>stable</span></span>
         </button></div></section>`;
       document.querySelector('.merge-target').onclick = () => document.querySelector('section').hidden = false""")
     partial = measure(page, button, timeout=1000)

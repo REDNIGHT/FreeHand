@@ -9,7 +9,7 @@ from pathlib import Path
 
 from freehand import conversation_branch, hgflow, hgshares, session
 from freehand.control_events import ControlError
-from freehand.merge_target import STALE, ai_enabled, handoff, record_merge
+from freehand.merge_target import STALE, MergeBlocked, ai_enabled, handoff, record_merge
 from freehand.vcs import HgError, hg, hg_root
 from freehand.workbench import WorkbenchError, read_json, require
 
@@ -91,6 +91,30 @@ def _one(path: Path, logical: dict) -> dict | None:
     return None
 
 
+def _menu_rows(main: Path) -> list[dict]:
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        return [r for rows in pool.map(lambda kind: _refs(main, kind), ('branch', 'bookmark')) for r in rows]
+
+
+def candidates(cwd: Path, expected_main: str = "", *, refresh=False) -> dict:
+    # The chip already resolved the selected (possibly private) target. Only list public choices here.
+    root = hg_root(cwd)
+    require(root is not None, STALE, 409)
+    # A previous summary is only a hint: check the local Share pointer before reusing its main directory.
+    main = Path(expected_main)
+    if not main.is_absolute() or main == root or not hgshares._points_to(root, main):
+        main = hgshares.main_root(root)
+    records = read_json(hgshares.registry(main))
+    _check_source(main, root, records)
+    _check(main, main, records)
+    from freehand import branch_snapshot
+    snapshot = branch_snapshot.hg(main, refresh)
+    refs = [dict(path=str(main), branch=r['branch'], bookmark=r['bookmark'], node=r['node'])
+            for rows in snapshot['refs'].values() for r in rows]
+    return {'cwd': str(cwd), 'root': str(root), 'mainRoot': str(main), 'refs': refs,
+            'refreshed': snapshot['refreshed'], 'fresh': snapshot['fresh']}
+
+
 def _lookup(main: Path, root: Path, records: dict, here: dict, prefs: dict, *, menu: bool):
     _check(main, main, records)
     saved, logical = prefs.get('hg'), prefs.get('hgRef')
@@ -100,15 +124,9 @@ def _lookup(main: Path, root: Path, records: dict, here: dict, prefs: dict, *, m
     elif not logical and saved and saved.get('path') == str(main):
         logical = _logical(main, saved)
     default = saved is None and not logical
-    rows = []
-    if menu:
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            jobs = [pool.submit(_refs, main, kind) for kind in ('branch', 'bookmark')]
-            active = hgflow.current(main) if default and root != main else here
-            rows = [row for job in jobs for row in job.result()]
-    elif default:
-        active = here if root == main else hgflow.current(main)
+    rows = _menu_rows(main) if menu else []
     if default:
+        active = here if root == main else hgflow.current(main)
         if not active['new_branch'] and active['rev'] >= 0:
             logical = _logical(main, active)
     other = next((r for r in rows if _logical(main, r) == logical), None)
@@ -178,7 +196,6 @@ def _only_return_merges(root: Path, node: str, base: str) -> bool:
 def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: dict, *, menu: bool) -> dict:
     state = {'repo': True, 'vcs': 'hg', 'root': str(root), 'cwd': str(cwd), 'branch': here['branch'],
              'aiMerge': False,
-             'syncBack': prefs.get('syncBack', True),
              'bookmark': here['bookmark'], 'sourceId': here['node'], 'target': '', 'merged': None, 'targets': []}
     other, state['targets'] = _lookup(main, root, records, here, prefs, menu=menu)
     state['mainRoot'] = str(main)
@@ -189,14 +206,12 @@ def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: 
     node, base = here['node'], other['node']
     ahead = behind = 0
     if node != base:
-        # For the bottom bar, only test containment in the outgoing direction.
+        # One log process supplies both the badge and the menu, without a second history query.
         left, right = f'id("{node}")', f'id("{base}")'
-        outgoing = f'only({left}, {right})' if menu else f'{left} - ancestors({right})'
-        template = (f"{{revset('{outgoing}')|count}} "
+        template = (f"{{revset('only({left}, {right})')|count}} "
                     f"{{revset('only({right}, {left})')|count}}")
         ahead, behind = map(int, hg(root, 'log', '-r', left, '-T', template).split())
-    if menu:
-        state['ahead'] = ahead
+    state['ahead'] = ahead
     state['behind'] = behind
     merged, incoming = ahead == 0, behind > 0
     # Across named branches the return merge adds a changeset, but no new source work.
@@ -253,28 +268,30 @@ def _merge_in_temporary_share(main: Path, dest: Path, source: dict, target: dict
 
 def _merge(bench, root: Path, dest: Path, data: dict, main: Path, records: dict,
            target: dict, diverged: bool) -> str | None:
+    incoming = data['action'] == 'merge-from-main'
+    check_dest = not incoming and dest != root
     try:
         hgshares.idle(bench, root)
-        if dest != root:
+        if check_dest:
             hgshares.idle(bench, dest)
     except (ControlError, WorkbenchError):
-        return '工作目录正在使用中，请勿打断其他任务。'
+        raise MergeBlocked('工作目录正在使用中，请等待任务结束后再合并。') from None
     try:
         with ThreadPoolExecutor(max_workers=1) as pool:
-            pending = pool.submit(hgflow.clean, dest) if dest != root else None
+            pending = pool.submit(hgflow.clean, dest) if check_dest else None
             source = hgflow.clean(root)
             checkout = pending.result() if pending else source
     except WorkbenchError:
-        return '工作目录存在未提交修改、未跟踪文件或未完成的合并。'
+        raise MergeBlocked('工作目录存在未提交修改、未跟踪文件或未完成的合并。') from None
     require(source['node'] == data.get('sourceId') and source['branch'] == data.get('branch')
             and source['bookmark'] == data.get('bookmark'), STALE, 409)
+    if incoming:
+        return _integrate(main, records, target, source, root, back=True)
     exact = _ref(dest, checkout) == data['destination'] and checkout['node'] == target['node']
     if not exact:
         # A private bookmark may be inactive, but never move an active one behind its checkout's back.
         require(not target['bookmark'] or checkout['bookmark'] != target['bookmark'], STALE, 409)
         require(dest == main or target['bookmark'], STALE, 409)
-    if data['action'] == 'merge-from-main':
-        return _integrate(main, records, target, source, root, back=True)
     if diverged:
         reason = _integrate(main, records, target, source, root)
         if reason:
@@ -359,10 +376,12 @@ def operate(bench, c, root: Path, data: dict) -> dict:
             _check_bound_share(main, here, other)
         try:
             reason = _merge(bench, root, dest, data, main, records, other, state['incoming'])
+        except MergeBlocked as exc:
+            return {'merged': False, 'reason': str(exc)}
         except (HgError, OSError, WorkbenchError, ControlError) as exc:
             if str(exc) == STALE:
                 raise
-            reason = 'Hg 操作失败，请检查合并状态，保留原有分支和活动书签。'
+            return {'merged': False, 'reason': 'Hg 操作失败，请检查合并状态，保留原有分支和活动书签。'}
     if not reason:
         if reason is not None:
             record_merge(c, data, destination=ref)

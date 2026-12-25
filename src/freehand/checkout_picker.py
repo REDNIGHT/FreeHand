@@ -6,7 +6,8 @@ from pathlib import Path
 from freehand import conversation_branch, hgflow, hgshares, vcs, workbench
 
 
-def choices(cwd: Path, picker: str, *, session: bool, project: bool) -> dict:
+def choices(cwd: Path, picker: str, *, session: bool, project: bool, refresh=False) -> dict:
+    from freehand import branch_snapshot
     if picker == 'current':
         # A focus check needs neither the list of refs nor a working directory status scan.
         return {'cwd': str(cwd), 'branch': conversation_branch.current(cwd)}
@@ -19,7 +20,7 @@ def choices(cwd: Path, picker: str, *, session: bool, project: bool) -> dict:
             if not session:
                 result.update(hgflow.summary(root))
         else:
-            result.update(hgflow.branch_view(root, fields='branch,closed'))
+            result.update(branch_snapshot.hg(root, refresh, current=True))
         return result
 
     root = workbench.git_root(cwd)
@@ -32,10 +33,8 @@ def choices(cwd: Path, picker: str, *, session: bool, project: bool) -> dict:
                 result['branch'] = row['branch']
                 break
     elif picker == 'branches':
-        refs = workbench.read_git(root, 'for-each-ref', '--sort=-committerdate',
-                                  '--format=%(HEAD)%(refname:strip=2)', 'refs/heads', names=[]).splitlines()
-        result['branches'] = [ref[1:] for ref in refs]
-        result['branch'] = next((ref[1:] for ref in refs if ref.startswith('*')), '')
+        data, branch = branch_snapshot.git(root, refresh)
+        result.update(data, branch=branch)
     # An unborn branch is not in refs/heads, and a detached checkout has no branch at all.
     if not result.get('branch'):
         result['branch'] = workbench.read_git(root, 'branch', '--show-current', names=[]).strip()

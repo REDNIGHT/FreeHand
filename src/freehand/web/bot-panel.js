@@ -81,8 +81,10 @@
       const warning = el("span", "bot-error", draft?.error || "");
       warning.setAttribute("role", "alert");
       box.append(title, area, warning);
+      const previewing = key === "memory" && memoryEditor(box, title, area, warning);
       const menu = skills && skillMenu(box, area);
       area.addEventListener("input", () => {
+        if (previewing && previewing()) return;
         const edit = pending.get(id) || { sid, key };
         clearTimeout(edit.timer);
         edit.text = area.value;
@@ -94,6 +96,73 @@
       });
       area.addEventListener("blur", () => save(pending.get(id)));
       return box;
+    }
+
+    function memoryEditor(box, title, area, warning) {
+      const header = el("div", "bot-memory-row");
+      const organize = el("button", "quiet bot-organize", tr("Organize with AI", "AI 整理"));
+      organize.title = tr("Ask this conversation to organize memory. The request and reply stay in chat.",
+        "在当前对话中整理记忆，请求和回复会留在聊天记录中。采用后才会保存。");
+      header.append(title, organize);
+      box.prepend(header);
+      const footer = el("div", "bot-memory-row");
+      const size = el("span", "bot-hint");
+      const cancel = el("button", "quiet bot-cancel", tr("Cancel", "取消"));
+      const apply = el("button", "btn ink bot-apply", tr("Apply", "采用"));
+      footer.append(size, cancel, apply);
+      box.append(footer);
+      let original = null;
+      const count = text => Array.from(text).length;
+      function update() {
+        const preview = original !== null;
+        const n = count(area.value), over = n > data.memoryPromptMax;
+        organize.hidden = preview;
+        cancel.hidden = apply.hidden = !preview;
+        apply.disabled = over || !area.value.trim();
+        size.className = over ? "bot-error" : "bot-hint";
+        size.textContent = (preview ? `${tr("Preview", "预览")} · ${count(original)} → ` : "")
+          + `${n} / ${data.memoryPromptMax}` + (over && !preview
+            ? tr(" · Over limit. Memory is stored but not sent.", " · 已超限，仍可保存，但整段记忆不会发送。") : "");
+      }
+      organize.onclick = async () => {
+        organize.disabled = area.readOnly = true;
+        organize.textContent = tr("Organizing in chat…", "对话整理中…");
+        try {
+          await Promise.all([save(pending.get(`${sid}:memory`)), save(pending.get(`${sid}:duty`))]);
+          if (!live() || !box.isConnected || pending.has(`${sid}:memory`) || pending.has(`${sid}:duty`)) return;
+          warning.textContent = "";
+          const result = await api(path(sid), { action: "organize", original: area.value });
+          if (!live() || !box.isConnected) return;
+          original = area.value;
+          area.value = result.memory;
+          update();
+        } catch (e) { warning.textContent = e.message; }
+        finally {
+          organize.disabled = area.readOnly = false;
+          organize.textContent = tr("Organize with AI", "AI 整理");
+        }
+      };
+      cancel.onclick = () => {
+        area.value = original;
+        original = null;
+        warning.textContent = "";
+        update();
+      };
+      apply.onclick = async () => {
+        apply.disabled = cancel.disabled = area.readOnly = true;
+        try {
+          await api(path(sid), { action: "apply-memory", original, text: area.value });
+          original = null;
+          warning.textContent = "";
+        } catch (e) { warning.textContent = e.message; }
+        finally {
+          cancel.disabled = area.readOnly = false;
+          update();
+        }
+      };
+      area.addEventListener("input", update);
+      update();
+      return () => original !== null;
     }
 
     function skillMenu(box, area) {
@@ -212,14 +281,15 @@
       const nodes = [error, head];
       if (!enabled) {
         nodes.push(el("p", "bot-entry", tr(
-          "Bot mode is off for this conversation. Turn it on to keep duties, memories, skills and a "
-          + "routine task shortcut here.",
-          "当前对话未开启 Bot 模式。开启后在这里管理本条对话的工作职责、记忆、技能和例行任务入口。")));
+          "Bot mode is off. Turn it on to share saved duties, memory and eligible skill references with AI each turn.",
+          "当前对话未开启 Bot 模式。开启后，每轮会向 AI 提供已保存的职责、记忆和可用技能索引。")));
         body.replaceChildren(...nodes);
         return;
       }
       nodes.push(
-        editor("duty", tr("Duties", "工作职责"), tr("Responsibilities", "这条对话负责什么？"), 4),
+        el("div", "bot-hint", tr("Saved duties, memory and eligible skill references are shared with AI each turn.",
+          "每轮会向 AI 提供已保存的职责、记忆和可用技能索引。")),
+        editor("duty", tr("Duties", "职责"), tr("Responsibilities", "这条对话负责什么？"), 4),
         editor("memory", tr("Memory", "记忆"), tr("Notes and preferences", "记录偏好和注意事项"), 6),
         editor("skills", tr("Skills", "技能"), tr("Type / to select a skill, one per line", "输入 / 选择技能，每行一个"), 4),
         scheduleModule());

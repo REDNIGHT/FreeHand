@@ -21,12 +21,12 @@ def info(client, c):
     return data
 
 
-def submit(client, c, state, choice=None, *, sync=False, incoming=False):
+def submit(client, c, state, choice=None, *, incoming=False):
     action = 'merge-from-main' if incoming else 'merge'
     return post(client, 'merge-target', c.dir.name, action='select' if choice else action, confirm=True,
                 branch=state['branch'], bookmark=state['bookmark'], expected_cwd=str(c.cwd),
                 sourceId=state['sourceId'], targetId=state.get('targetId'), target=state['target'],
-                destination=choice or state.get('destination'), syncBack=sync)
+                destination=choice or state.get('destination'))
 
 
 def edit(root, text):
@@ -171,6 +171,16 @@ def test_legacy_merge_back_keeps_branch_and_waits_for_review(client, repo):
     assert hgflow.current(repo)['merging'] and hgflow.current(repo)['branch'] == 'default'
 
 
+def test_busy_share_does_not_queue_merge(client, repo, task, monkeypatch):
+    c, sent = task
+    edit(repo, 'incoming')
+    state = info(client, c)
+    monkeypatch.setattr(c, 'busy', True)
+    code, result = submit(client, c, state, incoming=True)
+    assert code == 200 and not result['merged'] and '正在使用' in result['reason']
+    assert not sent and not history(c.dir) and not c.agent.items
+
+
 def test_refuse_unrelated_target_and_protect_uncommitted_work(client, repo, task, tmp_path):
     c, sent = task
     edit(c.cwd, 'topic changes')
@@ -179,8 +189,8 @@ def test_refuse_unrelated_target_and_protect_uncommitted_work(client, repo, task
     assert submit(client, c, state, foreign)[0] == 409 and not sent
     (repo / 'code').write_text('uncommitted')
     code, result = submit(client, c, state)
-    assert code == 200 and not result['merged'] and len(sent) == 1
-    assert '未提交' in sent[0][0] and (repo / 'code').read_text() == 'uncommitted'
+    assert code == 200 and not result['merged'] and not sent
+    assert '未提交' in result['reason'] and (repo / 'code').read_text() == 'uncommitted'
     assert not hgflow.current(repo)['merging']
 
 
@@ -224,13 +234,27 @@ def test_merge_from_main_leaves_selected_share_intact(client, repo, task, named)
     before = hgflow.current(repo)
     state = info(client, c)
     assert state['incoming'] and state['merged'] is not named
-    assert submit(client, c, state, sync=True, incoming=True) == (200, {'merged': True})
+    assert submit(client, c, state, incoming=True) == (200, {'merged': True})
     assert hgflow.current(repo) == before and not sent
     assert (c.cwd / 'other').read_text() == 'main only' and (repo / 'code').read_text() == 'initial\n'
     here = hgflow.current(c.cwd)
     assert here['branch'] == ('feature' if named else 'default') and here['bookmark'] == 'topic'
     after = info(client, c)
     assert not after['incoming'] and after['merged'] is not named
+
+
+def test_incoming_reads_committed_main_even_when_busy_and_dirty(client, repo, task, monkeypatch):
+    c, sent = task
+    edit(repo, 'committed')
+    state = info(client, c)
+    owner = client.hub.controller(create(client))
+    assert owner.cwd == repo
+    monkeypatch.setattr(owner, 'busy', True)
+    (repo / 'code').write_text('uncommitted')
+    assert submit(client, c, state, incoming=True) == (200, {'merged': True})
+    assert (c.cwd / 'code').read_text() == 'committed'
+    assert (repo / 'code').read_text() == 'uncommitted' and owner.busy and not sent
+    assert hgflow.current(repo)['node'] == state['targetId']
 
 
 def test_hg_incoming_conflict_protects_main(client, repo, task):
@@ -471,5 +495,21 @@ def test_hg_menu_counts_commits_not_local_revision_gap(client, repo, task):
     state = info(client, c)
     assert (state['ahead'], state['behind']) == (2, 1)
     summary = hg_merge_target.choices(c, c.cwd, c.cwd, menu=False)
-    assert 'ahead' not in summary and summary['behind'] == 1
+    assert (summary['ahead'], summary['behind']) == (2, 1)
     assert not summary['merged'] and summary['incoming']
+
+
+def test_candidates_only_read_main_refs(client, repo, task, monkeypatch):
+    c, _ = task
+    hg(repo, 'bookmark', '-i', 'release')
+    monkeypatch.setattr(hgflow, 'current', lambda *_: pytest.fail('must not reread checkouts'))
+    monkeypatch.setattr(hg_merge_target, '_lookup', lambda *_: pytest.fail('must not resolve private targets'))
+    params = dict(cwd=c.cwd, picker='targets', candidates='1')
+    status, data = get(client, 'checkout-picker', c.dir.name, mainRoot=str(c.cwd.parent), **params)
+    assert status == 200 and data['mainRoot'] == str(repo)
+    monkeypatch.setattr(hgshares, 'hg', lambda *_: pytest.fail('must not run hg root for a matching pointer'))
+    status, data = get(client, 'checkout-picker', c.dir.name, mainRoot=str(repo), **params)
+    assert status == 200 and data['mainRoot'] == str(repo)
+    assert [r['bookmark'] or r['branch'] for r in data['refs']] == ['default', 'release', 'stable']
+    assert all(r['path'] == str(repo) and r['node'] for r in data['refs'])
+    assert 'sourceId' not in data and 'destination' not in data

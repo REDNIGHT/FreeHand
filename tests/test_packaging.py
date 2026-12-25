@@ -131,7 +131,8 @@ def test_packaged_handoff_uses_the_bundled_cli(frozen_cli, tmp_path):
     assert session.own_command() + " models --json" in body
     done = subprocess.run([*shlex.split(prefix), "start", "--help"], cwd=tmp_path,
                           capture_output=True, text=True, timeout=30)
-    assert done.returncode == 0 and all(k in done.stdout for k in ("--base", "--model", "--effort")), done.stderr
+    assert done.returncode == 0, done.stderr
+    assert all(k in done.stdout for k in ("--base", "--model", "--effort", "--connection"))
 
 
 def test_update_uses_the_installer(tmp_path):

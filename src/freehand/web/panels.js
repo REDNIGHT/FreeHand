@@ -438,28 +438,16 @@
   function shareOptions(source, create) {
     return window.freehandWorktreeForm({ tr, button, source, create, hg: true });
   }
-  async function switchBranch(s, branch) {
+  async function switchBranch(s, branch, candidate) {
     if (!branch?.trim() || summaryFor !== placeKey() || s.cwd !== view.state?.cwd) return;
     try {
-      await postGit(s, { action: "switch", branch: branch.trim() });
+      await postGit(s, { action: "switch", branch: branch.trim(), candidate });
       dispatchEvent(new Event("freehand-checkout-invalidated"));
     } catch (err) { soon(); throw err; }
   }
   branchChip.addEventListener("click", guard(async () => {
-    const key = placeKey(), s = await forMenu(branchChip, "branches");
-    if (!s?.repo || summaryFor !== placeKey()) return;
-    if (s.vcs === "hg") {
-      if (s.error) return toast(s.error);
-      const bookmarks = s.refs.bookmarks.filter(b => !b.active).map(b => b.bookmark);
-      // Mercurial resolves a shared name as a bookmark before a named branch.
-      const taken = new Set(s.refs.bookmarks.map(b => b.bookmark));
-      const branches = s.refs.branches.filter(b => !b.closed && b.node !== s.node && !taken.has(b.branch))
-        .map(b => b.branch);
-      branchMenu(s, branches, guard(name => key === placeKey() && switchBranch(s, name)), { bookmarks });
-      return;
-    }
-    const others = (s.branches || []).filter((b) => b !== s.branch);
-    branchMenu(s, others, guard(branch => key === placeKey() && switchBranch(s, branch)));
+    const s = await forMenu(branchChip, "branches");
+    if (s?.repo && summaryFor === placeKey()) branchMenu(s, switchBranch);
   }));
   const draftSummary = window.freehandCheckoutDraft({ tr, button, get, bar: draftBar, trustShare });
 

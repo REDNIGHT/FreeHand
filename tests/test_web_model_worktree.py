@@ -119,7 +119,9 @@ def test_worktree_after_turn_refreshes_all_three_chips(request, vcs, chrome_page
     assert not page.exceptions
 
 
-def test_child_model_and_effort_are_used_from_the_first_request(project, model, chrome_page, monkeypatch, capsys):
+@pytest.mark.parametrize('cross_connection', [False, True])
+def test_child_model_and_effort_are_used_from_the_first_request(
+        project, model, chrome_page, monkeypatch, capsys, request, cross_connection):
     import io
     import json
     import sys
@@ -135,23 +137,35 @@ def test_child_model_and_effort_are_used_from_the_first_request(project, model, 
     data = connections.materialize(session.read_settings())
     profile = data['connections'][data['active_connection']]
     profile['models'] = ['standard', 'fast-code']
+    target, flags = model, []
+    if cross_connection:
+        from fakes import FakeResponses, say
+        target = FakeResponses([[say('OK')]])
+        request.addfinalizer(target.close)
+        data['connections']['second'] = dict(name='Development B', models=['fast-code'],
+                                             config=dict(api_base=target.url, model='fast-code', auth='none'))
+        flags = ['--connection', 'Development B']
     session.write_settings(data)
     parent = project.hub.controller(create(project))
     monkeypatch.setenv('FREEHAND_SESSION', str(parent.dir))
     monkeypatch.setattr(sys, 'stdin', io.StringIO('Check the menu label.'))
-    assert cli.main(['models', '--json']) == 0
+    assert cli.main(['models', '--json', *flags]) == 0
     assert 'fast-code' in {m['model'] for m in json.loads(capsys.readouterr().out)['models']}
-    assert not model.requests
-    assert cli.main(['worktree', 'start', 'menu-label', '--model', 'fast-code', '--effort', 'low']) == 0
+    assert not model.requests and not target.requests
+    assert cli.main(['worktree', 'start', 'menu-label', *flags, '--model', 'fast-code', '--effort', 'low']) == 0
     job = json.loads(capsys.readouterr().out)
     child = project.hub.controller(job['sid'])
     child.worker.join(20)
-    assert not child.busy and len(model.requests) == 1
-    assert model.requests[0]['model'] == 'fast-code' and model.requests[0]['reasoning']['effort'] == 'low'
+    assert not child.busy and len(target.requests) == 1
+    assert target.requests[0]['model'] == 'fast-code' and target.requests[0]['reasoning']['effort'] == 'low'
     start(chrome_page, project, job['sid'])
     chrome_page.wait_for("modelNow() === 'fast-code' && effortNow() === 'low' && "
                          "!!document.querySelector('#model .effort')")
     assert 'fast-code' in chrome_page.eval("$('model').title")
     assert parent.state()['model'] == 'standard' and parent.state()['reasoning_effort'] == 'medium'
     assert session.read_settings()['model'] == 'standard'
-    review_screenshots(chrome_page, 'child-model-effort')
+    assert session.read_settings()['active_connection'] == parent.state()['connection'] == data['active_connection']
+    if cross_connection:
+        assert not model.requests and child.state()['connection'] == job['connection'] == 'second'
+        chrome_page.wait_for("pickerName() === 'Development B' && $('model').title.includes('Development B')")
+    review_screenshots(chrome_page, 'child-connection' if cross_connection else 'child-model-effort')

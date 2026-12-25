@@ -336,7 +336,7 @@ def test_no_child_switch_after_turn_preserves_conversation_and_starting_branch(m
     c = live(main, tree)
     session.set_title(c.dir, 'Original')
     c.save_messages([dict(text='remember', time=1)])
-    conversation_branch.save_merge(c.dir, {'syncBack': False, 'target': 'old'})
+    conversation_branch.save_merge(c.dir, {'target': 'old'})
     job, events = exercise(c, run, '--mainline', 'main')
     assert job['phase'] == 'switched' and job['base'] == git(tree, 'rev-parse', 'HEAD').strip()
     assert c.cwd == c.snaps.workdir == Path(job['tree']) and c.agent.cfg['workdir'] == job['tree']
@@ -345,7 +345,7 @@ def test_no_child_switch_after_turn_preserves_conversation_and_starting_branch(m
     assert [e['type'] for e in events][-2:] == ['worktree', 'idle']
     assert events[-1]['state']['cwd'] == job['tree']
     assert workbench.read_json(c.dir / conversation_branch.FILE)['branch'] == NAME
-    assert conversation_branch.merge_prefs(c.dir) == {'syncBack': False, 'target': 'main'}
+    assert conversation_branch.merge_prefs(c.dir) == {'target': 'main'}
     assert git(tree, 'branch', '--show-current').strip() == 'parent'
 
 
@@ -366,11 +366,11 @@ def test_hg_switch_retains_named_branch_and_does_not_make_bookmark(repo, live, r
 @pytest.mark.parametrize('action', ['failed', 'stop', 'drift', 'write_error', 'duplicate', 'clear', 'new_choice'])
 def test_switch_checks_turn_and_checkout_and_rolls_back(main, live, run, monkeypatch, action):
     c = live(main)
-    conversation_branch.save_merge(c.dir, {'target': 'prior', 'syncBack': False})
+    conversation_branch.save_merge(c.dir, {'target': 'prior'})
 
     def after(tree):
         if action == 'new_choice':
-            conversation_branch.save_merge(c.dir, {'target': 'main', 'syncBack': False})
+            conversation_branch.save_merge(c.dir, {'target': 'main'})
         if action == 'stop':
             c.stopping = True
         if action == 'drift':
@@ -390,13 +390,13 @@ def test_switch_checks_turn_and_checkout_and_rolls_back(main, live, run, monkeyp
     job, events = exercise(c, run, '--no-mainline', after=after, success=action != 'failed')
     if action in ('clear', 'duplicate'):
         assert job['phase'] == 'switched'
-        assert conversation_branch.merge_prefs(c.dir) == {'target': '', 'syncBack': False}
+        assert conversation_branch.merge_prefs(c.dir) == {'target': ''}
     else:
         assert job['phase'] == ('switch_cancelled' if action in ('stop', 'failed') else 'switch_failed')
         assert c.cwd == c.snaps.workdir == main and session.info(c.dir)['cwd'] == str(main)
         assert workbench.read_json(c.dir / 'config.json')['workdir'] == str(main)
         expected = 'main' if action == 'new_choice' else 'prior'
-        assert conversation_branch.merge_prefs(c.dir) == {'target': expected, 'syncBack': False}
+        assert conversation_branch.merge_prefs(c.dir) == {'target': expected}
         assert events[-1]['problem'] and c.pending_checkout is None
 
 
@@ -492,19 +492,18 @@ def test_hg_same_name_from_different_parents_is_not_a_duplicate(repo, service, r
     assert len(service) == 2 and jobs[0]['id'] != jobs[1]['id'] and jobs[0]['tree'] != jobs[1]['tree']
 
 
-def test_switch_allows_source_advance_and_preserves_latest_sync_preference(main, live, run):
+def test_switch_allows_source_advance(main, live, run):
     c = live(main)
     previous = git(main, 'rev-parse', 'HEAD').strip()
-    conversation_branch.save_merge(c.dir, {'target': 'main', 'syncBack': True})
+    conversation_branch.save_merge(c.dir, {'target': 'main'})
 
     def advance(tree):
         git(main, 'commit', '--allow-empty', '-m', 'advance main')
-        conversation_branch.save_merge(c.dir, {'target': 'main', 'syncBack': False})
 
     job, _ = exercise(c, run, '--no-mainline', after=advance)
     assert job['phase'] == 'switched' and git(c.cwd, 'rev-parse', 'HEAD').strip() == previous
     assert git(main, 'rev-parse', 'HEAD').strip() != previous
-    assert conversation_branch.merge_prefs(c.dir) == {'target': '', 'syncBack': False}
+    assert conversation_branch.merge_prefs(c.dir) == {'target': ''}
 
 
 def test_source_branch_change_refused_then_retry_after_cleanup(main, live, run):

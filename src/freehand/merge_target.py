@@ -51,6 +51,19 @@ def choices(c, cwd: Path, *, menu: bool = True) -> dict:
     return _git_state(cwd, root, heads, source, target, prefs, menu=menu)
 
 
+def menu_snapshot(c, cwd: Path, refresh: bool) -> dict:
+    from freehand import branch_snapshot
+    root = git_root(cwd)
+    prefs = conversation_branch.merge_prefs(c.dir)
+    candidates, source = branch_snapshot.git(root, refresh)
+    if source is None:
+        source = read_git(root, 'branch', '--show-current', names=[]).strip()
+    target = _target(root, prefs)
+    heads = local_heads(root, source, target)[0] if source and target else {}
+    state = _git_state(cwd, root, heads, source, target, prefs, menu=True)
+    return {**state, **candidates}
+
+
 def _target(root: Path, prefs: dict) -> str:
     target = prefs.get('target')
     if 'target' not in prefs:
@@ -81,12 +94,16 @@ def _git_state(cwd: Path, root: Path, heads: dict, source: str, target: str, pre
         merged, incoming = ahead == 0, behind > 0
     return {'repo': True, 'root': str(root), 'cwd': str(cwd), 'branch': source, 'branches': list(heads) if menu else [],
             'aiMerge': bool(target and target != source and ai_enabled(prefs, root, source)),
-            'syncBack': prefs.get('syncBack', True), 'incoming': incoming, **counts,
+            'incoming': incoming, **counts,
             'target': target, 'sourceId': heads.get(source), 'targetId': heads.get(target), 'merged': merged}
 
 
 class MergeBlocked(Exception):
-    """Only these controlled diagnostics can become part of a conversation."""
+    """Show the reason locally without starting or queuing a conversation turn."""
+
+
+class MergeConflict(Exception):
+    """Only a confirmed conflict needs AI handoff."""
 
 
 def _check_current(bench, tree: Path, label: str) -> Path:
@@ -120,18 +137,23 @@ def _merge_current(root: Path, git_dir: Path, node: str) -> None:
     except WorkbenchError:
         if (git_dir / 'MERGE_HEAD').exists():
             try:
-                git(root, 'merge', '--abort')
-            except WorkbenchError:
-                raise MergeBlocked('合并中断且未能撤销，请先检查当前工作树。') from None
-            raise MergeBlocked('合并遇到冲突或无法提交，已撤销本次合并。') from None
+                conflicts = git(root, 'ls-files', '--unmerged')
+            finally:
+                try:
+                    git(root, 'merge', '--abort')
+                except WorkbenchError:
+                    raise MergeBlocked('合并中断且未能撤销，请先检查当前工作树。') from None
+            if conflicts:
+                raise MergeConflict('合并遇到冲突，已撤销本次合并。') from None
+            raise MergeBlocked('无法提交，已撤销本次合并，请检查当前工作树。') from None
         raise
 
 
 def _merge_to_main(bench, root: Path, dest: Path, state: dict) -> None:
     require(same_repository(root, dest), STALE, 409)
-    _check_clean(dest, '目标')
+    _check_clean(dest, '主线')
     _check_head(dest, state['target'], state['targetId'])
-    git_dir = _check_current(bench, root, '来源')
+    git_dir = _check_current(bench, root, '当前')
     head = state['sourceId']
     _check_head(root, state['branch'], head)
     if state['incoming']:
@@ -139,9 +161,9 @@ def _merge_to_main(bench, root: Path, dest: Path, state: dict) -> None:
         # Publish only this merge, not a later commit made by a hook or another task.
         head, *parents = git(root, 'rev-list', '--parents', '-1', 'HEAD').split()
         require(parents == [state['sourceId'], state['targetId']], STALE, 409)
-        _check_current(bench, root, '来源')
+        _check_current(bench, root, '当前')
         _check_head(root, state['branch'], head)
-        _check_clean(dest, '目标')
+        _check_clean(dest, '主线')
         _check_head(dest, state['target'], state['targetId'])
     git(dest, 'merge', '--ff-only', '--no-overwrite-ignore', head, timeout=120)
     _check_head(dest, state['target'], head)
@@ -220,11 +242,6 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
         prefs['aiMerge'] = enabled
         conversation_branch.save_merge(c.dir, prefs)
         return {'aiMerge': enabled}
-    if data.get('action') == 'sync-preference':
-        require(isinstance(data.get('syncBack'), bool), 'Choose whether to sync after merging.')
-        prefs = conversation_branch.merge_prefs(c.dir)
-        conversation_branch.save_merge(c.dir, {**prefs, 'syncBack': data['syncBack']})
-        return {'syncBack': data['syncBack']}
     if root := vcs.hg_root(cwd):
         from freehand import hg_merge_target
         if data.get('action') == 'select' and data.get('target') == '':
@@ -244,9 +261,10 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
         prefs['target'] = target
         conversation_branch.save_merge(c.dir, prefs)
         return _git_state(cwd, root, heads, source, target, prefs, menu=True)
-    state = choices(c, cwd)
-    source = state['branch']
-    require(source and source == data.get('branch') and target in state['branches'] and target != source, STALE, 409)
+    state = choices(c, cwd, menu=False)
+    source = state.get('branch')
+    require(source and source == data.get('branch') and target != source
+            and state['sourceId'] and state['targetId'], STALE, 409)
     incoming = data.get('action') == 'merge-from-main'
     require((incoming or data.get('action') == 'merge') and data.get('confirm') is True, 'Confirm the merge.')
     require(all(state[k] == data.get(k) for k in ('target', 'sourceId', 'targetId')), STALE, 409)
@@ -262,25 +280,28 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
             state = {'branch': target, 'target': source, 'root': str(dest) if dest else None,
                      'sourceId': state['targetId'], 'targetId': state['sourceId']}
             dest = root
-            git_dir = _check_current(bench, root, '目标')
+            git_dir = _check_current(bench, root, '当前')
             _check_head(root, source, state['targetId'])
             _merge_current(root, git_dir, state['sourceId'])
         else:
             if dest is None:
-                _check_current(bench, root, '来源')
+                _check_current(bench, root, '当前')
                 # Git owns removal. Never recursively erase a checkout left dirty by a hook or failed abort.
                 temporary = Path(tempfile.mkdtemp(prefix='freehand-merge-')).resolve()
                 git(root, 'worktree', 'add', '--', str(temporary), target, timeout=120)
                 dest = temporary
             _merge_to_main(bench, root, dest, state)
         result['merged'] = True
+    except MergeConflict as exc:
+        result['reason'] = str(exc)
     except MergeBlocked as exc:
         result['reason'] = str(exc)
+        return result
     except (WorkbenchError, OSError) as exc:
         if str(exc) == STALE:
             raise
-        # Hooks may print arbitrary text. Keep it out of the model message.
-        result['reason'] = 'Git 操作失败，请检查本地仓库状态。'
+        result['reason'] = 'Git 操作失败，请检查未跟踪文件和本地仓库状态。'
+        return result
     finally:
         if temporary:
             try:
