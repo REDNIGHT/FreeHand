@@ -25,7 +25,7 @@ def show(board, page):
 
 def test_board_and_details(board, chrome_page):
     page = chrome_page
-    search = board.post('add', directory='search', branch='search', **board.source)['id']
+    search = board.post('add', directory='search', branch='feature/search', **board.source)['id']
     docs = board.post('add', directory='docs', branch='docs', **board.source)['id']
     for flow, title, stage in [(board.flow, '组件方案评审', 'prep'), (docs, '教程整理', 'prep'),
                                (search, '搜索建议', 'prep'), (search, '优化搜索排序', 'queued'),
@@ -45,6 +45,10 @@ def test_board_and_details(board, chrome_page):
     assert page.eval("[view.session, $('input').value]") == [sid, '继续讨论搜索方案']
     assert page.eval("document.querySelector('.wf-run').title.startsWith('开始执行。')")
     assert page.eval("document.querySelectorAll('.wf-lane').length") == 3
+    lane = "document.querySelector('.wf-lane[aria-pressed=true]')"
+    assert page.eval(f"{lane}.textContent") == 'search'
+    assert page.eval(f"{lane}.title") == f"工作树: {board.flows()[1]['worktree']}\n分支: feature/search"
+    assert page.eval(f"{lane}.offsetHeight === 24 && document.querySelector('.wf-add').offsetHeight === 24")
     assert page.eval("""(() => {
         const center = el => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
         const area = document.querySelector('.wf-area');

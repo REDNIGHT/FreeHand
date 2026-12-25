@@ -17,7 +17,8 @@
 .wf-viewport::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--faint) 65%, transparent);
   border-radius: 3px; }
 .wf-track { --wf-label-width: 10px; --top: 29px; --toggle: 16px;
-  --footer: calc(82px + var(--toggle)); --stage: 44px;
+  --lane: 24px; --bottom: calc(40px + var(--lane));
+  --footer: calc(var(--bottom) + var(--toggle)); --stage: 44px;
   width: max-content; min-width: 100%; min-height: 100%; flex: none; }
 .wf-grid { display: grid; grid-template-columns: var(--wf-cols); }
 .wf-top, .wf-footer { position: sticky; background: var(--side); z-index: 4; }
@@ -71,8 +72,8 @@
 .wf-over { background: var(--select); }
 .wf-before { box-shadow: 0 -2px var(--accent); }
 .wf-after { box-shadow: 0 2px var(--accent); }
-.wf-bottom { height: 82px; border-top: 1px solid var(--hair); }
-.wf-controls { position: relative; display: grid; grid-template-rows: 26px 42px; align-content: center;
+.wf-bottom { height: var(--bottom); border-top: 1px solid var(--hair); }
+.wf-controls { position: relative; display: grid; grid-template-rows: 26px var(--lane); align-content: center;
   gap: 4px; padding-left: 10px; margin-right: -3px; min-width: 0; }
 .wf-controls::before { top: calc(-1px - var(--toggle)); }
 .wf-control, .wf-lane { min-width: 0; padding: 2px 3px; font-size: 11px; }
@@ -82,8 +83,7 @@
 .wf-project, .wf-ref, .wf-lane bdi, .wf-log bdi, .wf-run { white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
 .wf-lane bdi { display: block; direction: rtl; text-align: center; line-height: 17px; }
-.wf-lane bdi + bdi { opacity: .77; font-size: 10px; }
-.wf-add { display: grid; place-items: center; height: 42px; align-self: end; margin: 0 0 5px 6px; }
+.wf-add { display: grid; place-items: center; height: var(--lane); align-self: end; margin: 0 0 5px 6px; }
 .wf-empty { display: flex; align-items: center; gap: 6px; margin: auto; color: var(--accent); padding: 9px; }
 .wf-toggle { display: grid; place-items: center; width: var(--toggle); height: var(--toggle);
   color: var(--muted); border-radius: 4px; }
