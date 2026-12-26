@@ -251,8 +251,12 @@
     "What should the model do?": "希望模型做些什么？",
     "Message to the model": "发给模型的消息",
     "Read-only mode": "只读模式",
-    "Read-only mode: on": "只读模式：已开启",
-    "Read-only mode: off": "只读模式：已关闭",
+    "Conversation mode": "对话模式",
+    "Normal mode": "正常模式",
+    "Input locked": "禁止输入",
+    "Send messages and allow authorized edits": "可以发消息，按授权修改文件",
+    "Ask questions without editing files": "可以发消息，AI 只读分析",
+    "Block messages and pause scheduled tasks": "禁止发送消息，暂停定时任务",
     "Model and reasoning effort": "模型与推理强度",
     "Attach images or files": "附加图片或文件",
     "Session menu": "会话菜单",
@@ -635,6 +639,7 @@
   window.freehandLanguage = (value) => {
     language = value;
     document.documentElement.lang = value === "zh" ? "zh-CN" : "en";
+    if (view.state?.input_locked) window.freehandSuggestions?.sync();
     update();
   };
 })();

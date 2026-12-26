@@ -1394,7 +1394,9 @@ class Handler(BaseHTTPRequestHandler):
                 display = {"text": original.strip(), "command": invocation} if invocation else None
                 if waiting:
                     return {"result": hub.waits.submit(c, data.get("references"), text, images[:IMAGES_MAX], display)}
-                return {"result": c.send(text, images[:IMAGES_MAX], mode=mode, display=display)}
+                with c.lock:
+                    c.check_input()
+                    return {"result": c.send(text, images[:IMAGES_MAX], mode=mode, display=display)}
             if action == "shell":
                 return c.shell(str(data.get("command") or ""), share=data.get("share") is not False)
             if action == "revert-files":

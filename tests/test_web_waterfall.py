@@ -153,7 +153,7 @@ def test_board_and_details(board, chrome_page):
     page.wait_for("!!document.querySelector('.wf-menu')")
     page.eval("[...document.querySelectorAll('.wf-menu button')].find(b=>b.textContent==='取消排队').click()")
     page.wait_for("!$('input').disabled && !document.querySelector('.wf-dot.queued')")
-    assert page.eval("$('read-only').ariaPressed === 'true' && $('read-only').disabled")
+    assert page.eval("$('read-only').dataset.mode === 'read_only' && $('read-only').disabled")
 
 
 def test_busy_stage_grows_and_board_scrolls(board, chrome_page):

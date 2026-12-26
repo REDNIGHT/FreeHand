@@ -78,3 +78,30 @@ def test_busy_turn_rejects_a_switch_and_existing_hooks_still_apply(client, monke
     monkeypatch.setattr('freehand.hooks.run_event', lambda *a, **kw: 'user hook')
     assert c.agent.pre_bash_hook('cat file') == 'user hook'
     assert c.agent.pre_bash_hook('rm file') == read_only.BLOCKED
+
+
+def test_input_lock_blocks_manual_messages_and_pauses_an_unstarted_wake(client):
+    sid = wb.create(client)
+    at = f'/api/sessions/{sid}'
+    scheduler = client.hub.scheduler
+    data = {'session': sid, 'prompt': '检查', 'kind': 'delay', 'interval': 300, 'confirm': True, 'sandbox': True}
+    plan = scheduler.api('save', data)['plan']
+    scheduler.api('run', {'session': sid, 'revision': plan['revision']})
+    c = client.hub.controller(sid)
+    c.configure('read_only', True)
+    locked = client.request(at + '/config', {'key': 'input_locked', 'value': True})[1]['state']
+    assert locked['input_locked'] and not locked['read_only'] and read_only.PROMPT not in c.agent.prompt
+    for mode in ('steer', 'queue'):
+        assert client.request(at + '/message', {'text': '不能发送', 'mode': mode})[0] == 409
+    assert client.request(at + '/shell', {'command': 'echo test'})[0] == 409
+    assert client.request(at + '/message', {'text': '/wait 等待', 'references': [wb.create(client)]})[0] == 409
+    paused = scheduler.store.get(sid)
+    assert paused['state'] == 'paused' and paused['due'] is None and paused['spec'] == plan['spec']
+    assert not scheduler.store.dispatch(lambda spec: False)
+    for action in ('save', 'run'):
+        with pytest.raises(ValueError, match='禁止输入'):
+            scheduler.api(action, {**data, 'revision': paused['revision']})
+    assert not c.busy and not c.wait_message and not c.agent.meta['model_calls']
+    c.configure('read_only', False)
+    assert not c.state()['input_locked'] and not c.state()['read_only']
+    assert scheduler.api('save', {**data, 'revision': paused['revision']})['plan']['state'] == 'waiting'

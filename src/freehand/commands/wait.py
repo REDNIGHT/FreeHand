@@ -67,6 +67,7 @@ class Waits:
         # Serialize graph changes, and hold only the sender's lock to make idle-check + send indivisible.
         with self.lock, c.lock:
             c._check_open()
+            c.check_input()
             if c.wait_message:
                 raise ControlError("当前对话已有等待消息，请先撤回。")
             self._check_cycle(c.dir.name, targets)

@@ -327,6 +327,7 @@ class Controller:
                 "pinned": bool(info.get("pinned")), "archived": bool(info.get("archived")),
                 "image_max_bytes": attachments.budget(cfg),
                 "read_only": cfg.get("read_only") is True,
+                "input_locked": cfg.get("input_locked") is True,
                 "waterfall_stage": (cfg.get("waterfall") or {}).get("stage"),
                 "model": cfg.get("model"), "reasoning_effort": cfg.get("reasoning_effort"),
                 "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
@@ -561,6 +562,10 @@ class Controller:
         return [{"name": name, "picture": export.store_image(self.dir / ".state" / "queue", data).name}
                 for name, data in images or []]
 
+    def check_input(self) -> None:
+        if self.agent.cfg.get("input_locked"):
+            raise ControlError("当前对话已禁止输入，请先切换对话模式。")
+
     def send(self, text: str, images: list[tuple[str, bytes]] | None = None, mode: str = "steer",
              *, display: dict[str, Any] | None = None, queue_id: str = "") -> str:
         """Start a turn, steer the running one, or defer a separate turn until it finishes.
@@ -575,6 +580,8 @@ class Controller:
             text = _CommandText(text, display)
         with self.lock:
             self._check_open()
+            if queue_id:
+                self.check_input()
             conversation_branch.check_send(self)
             if self.busy:
                 parts = [image_part(data) for _, data in images or []]
@@ -1046,6 +1053,7 @@ class Controller:
         cancel = threading.Event()
         with self.lock:
             self._check_open()
+            self.check_input()
             if self.shell_proc is not None:
                 raise ControlError("A shell command is already running. Stop it before starting another.")
             self.invalidate_suggestion()
@@ -1344,14 +1352,14 @@ class Controller:
         self.agent.cfg.update(changes)
 
     def configure(self, key: str, value: Any) -> None:
-        """Read-only mode is session-local and idle-only. Other settings can wait until the turn ends."""
+        """Conversation modes are session-local and idle-only. Other settings can wait until the turn ends."""
         if key == "reasoning_effort":
             model = self.pending.get("model") or self.agent.cfg.get("model")
             offered = session.model_efforts(self.agent.cfg, model)
             if value not in offered:
                 raise ControlError(f"{model} takes the effort {ui.efforts_text(offered)}." if offered
                                    else f"The reasoning effort of {model} cannot be set.")
-        if key in ("progress_updates", "next_question", "read_only"):
+        if key in ("progress_updates", "next_question", "read_only", "input_locked"):
             if type(value) is not bool:
                 raise ControlError(f"{key} must be true or false.")
         elif key == "compaction":
@@ -1363,13 +1371,18 @@ class Controller:
         elif key not in ("model", "reasoning_effort") or not isinstance(value, str) or not value:
             raise ControlError(f"{key} cannot be set here.")
         with self.lock:
-            if key == "read_only":
+            if key in ("read_only", "input_locked"):
                 self.idle()
                 if self.elsewhere or self.locked_elsewhere():
                     raise ControlError("The model is working on this session elsewhere.")
-                self._save_config({key: value})
+                locked = key == "input_locked" and value
+                modes = {"read_only": key == "read_only" and value, "input_locked": locked}
+                if locked:
+                    from freehand import scheduler
+                    scheduler.revoke(self.dir.name)
+                self._save_config(modes)
                 self.agent.load_prompt()
-                self.emit({"type": "read_only", "value": value})
+                self.emit({"type": "input_mode", **modes})
                 return
             if self.busy:
                 self.pending[key] = value

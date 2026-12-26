@@ -459,7 +459,7 @@ function initConversationTree() {
   composer.addEventListener("dragover", e => {
     if (!drag?.node.s || drag.node.s.empty) return;
     e.preventDefault();
-    const ok = view.cwd === drag.node.project.path;
+    const ok = !input.disabled && view.cwd === drag.node.project.path;
     e.dataTransfer.dropEffect = ok ? "copy" : "none";
     composer.classList.toggle("drop", ok);
   });
@@ -471,6 +471,7 @@ function initConversationTree() {
     e.preventDefault();
     const {node} = drag;
     endDrag();
+    if (input.disabled) return;
     if (view.cwd !== node.project.path) return toast("Only conversations in this project can be referenced");
     attach({conversation: node.id, name: node.s.title || node.id});
     drawThumbs();

@@ -26,6 +26,8 @@ const ICONS = {
   globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3.5 9h17M3.5 15h17M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9"
     + "c-2.4-2.5-3.6-5.5-3.6-9S9.6 5.5 12 3z",
   trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
+  keyboardOff: "M3 3l18 18M9 5h11a2 2 0 0 1 2 2v10M15 19H4a2 2 0 0 1-2-2V7q0-1 1-1.6"
+    + "M6 11h.2M6 14h.2M9 14h.2M14 9h.2M18 9h.2M18 12h.2M8 16.5h4",
   pencilOff: "M8.5 12.5 5.5 15.5 4 20l4.5-1 3-3M15.5 12l3-3a2.1 2.1 0 0 0-3-3l-3 3M14 7l3 3M3 3l18 18",
   pencil: "M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20zM14 7l3 3",
   copy: "M9 9h10v10H9zM5 15V5h10",
@@ -2001,10 +2003,10 @@ function showEvent(ev) {
       break;
     }
     case "waterfall":
-      if (view.state) { view.state.waterfall_stage = ev.stage; drawStopping(); drawReadOnly(); }
+      if (view.state) { view.state.waterfall_stage = ev.stage; drawStopping(); drawInputMode(); }
       break;
-    case "read_only":
-      if (view.state) { view.state.read_only = ev.value; drawReadOnly(); }
+    case "input_mode":
+      applyInputMode(ev);
       break;
     case "queue_changed":
       if (!view.replaying) setState(ev.state);
@@ -3125,11 +3127,13 @@ function drawSendButton() {
   const stopping = Boolean(busy && view.state && view.state.stopping);
   const typed = Boolean($("input").value.trim() || view.images.length || view.files.length
                         || pendingAttachments().length);
-  const stop = busy && !typed;
+  const locked = view.state?.input_locked;
+  const stop = busy && (!typed || locked);
   const send = $("send");
   const queued = view.state?.waterfall_stage === "queued";
-  $("input").disabled = $("attach").disabled = queued;
-  send.disabled = queued || view.savingReadOnly || (stop && stopping) || Boolean(pendingAttachments().length);
+  $("input").disabled = $("attach").disabled = queued || locked;
+  $("thumbs").inert = Boolean(locked);
+  send.disabled = stop ? stopping : queued || locked || view.savingMode || Boolean(pendingAttachments().length);
   send.classList.toggle("stopping", stop && stopping);
   send.classList.toggle("empty", !busy && !typed);
   if (send.classList.contains("stop") !== stop || !send.firstChild) {
@@ -3292,38 +3296,74 @@ function modelName(name, text) {
   return span;
 }
 
-function drawReadOnly() {
-  const button = $("read-only"), enabled = Boolean(view.state?.read_only);
+const inputModes = {
+  normal: ["pencil", "Normal mode", "Send messages and allow authorized edits"],
+  read_only: ["pencilOff", "Read-only mode", "Ask questions without editing files"],
+  input_locked: ["keyboardOff", "Input locked", "Block messages and pause scheduled tasks"],
+};
+const inputMode = () => view.state?.input_locked ? "input_locked" : view.state?.read_only ? "read_only" : "normal";
+
+function drawInputMode() {
+  const button = $("read-only"), mode = inputMode();
   button.hidden = !view.state;
-  if (button.getAttribute("aria-pressed") !== String(enabled)) {
-    button.setAttribute("aria-pressed", String(enabled));
-    button.replaceChildren(icon(enabled ? "pencilOff" : "pencil"));
-    button.title = enabled ? "Read-only mode: on" : "Read-only mode: off";
+  if (button.dataset.mode !== mode) {
+    button.dataset.mode = mode;
+    button.replaceChildren(icon(inputModes[mode][0]));
+    button.title = inputModes[mode][1];
   }
   button.disabled = ["prep", "queued"].includes(view.state?.waterfall_stage) || atWork(view.state)
-    || view.sending || view.savingReadOnly;
+    || view.sending || view.savingMode;
 }
 
-$("read-only").addEventListener("click", async (event) => {
-  const id = view.session, value = !view.state?.read_only;
-  if (!id) return;
-  view.savingReadOnly = true;
-  event.currentTarget.disabled = true;
+function applyInputMode(state) {
+  if (!view.state) return;
+  const changed = view.state.input_locked !== state.input_locked;
+  view.state.read_only = state.read_only;
+  view.state.input_locked = state.input_locked;
+  drawInputMode();
+  drawSendButton();
+  if (changed) {
+    window.freehandSuggestions?.sync();
+    document.querySelector(".wake-panel")?.dispatchEvent(new Event("input-mode"));
+  }
+}
+
+async function chooseInputMode(id, mode) {
+  if (view.session !== id || mode === inputMode() || $("read-only").disabled) return;
+  view.savingMode = true;
+  drawInputMode();
   drawSendButton();
   try {
-    const result = await api(at("config"), { key: "read_only", value });
-    if (view.session === id && view.state) view.state.read_only = result.state.read_only;
+    const key = mode === "input_locked" ? mode : "read_only";
+    const result = await api(at("config"), { key, value: mode !== "normal" });
+    if (view.session === id) applyInputMode(result.state);
   } catch (err) {
     if (view.session === id) notice(err.message);
   } finally {
-    view.savingReadOnly = false;
-    drawReadOnly();
+    view.savingMode = false;
+    drawInputMode();
     drawSendButton();
+  }
+}
+
+$("read-only").addEventListener("click", () => {
+  const id = view.session;
+  const rows = Object.entries(inputModes).map(([mode, [glyph, name, detail]]) => {
+    const row = el("span", "mode-row"), label = el("span", "menu-label", name);
+    label.append(el("small", "", detail));
+    row.append(icon(glyph), label);
+    if (mode === inputMode()) row.append(icon("check"));
+    return [row, () => chooseInputMode(id, mode), mode];
+  });
+  const menu = popMenu($("read-only"), rows, "input-modes");
+  for (const item of menu?.querySelectorAll("button") || []) {
+    item.setAttribute("role", "menuitemradio");
+    item.setAttribute("aria-checked", String(item.classList.contains(inputMode())));
   }
 });
 
 function drawModel() {
-  drawReadOnly();
+  drawInputMode();
   const from = view.state || (view.overview && view.overview.ready ? view.overview : {});
   const chip = $("model");
   // what was chosen while the model works shows as what the next message gets
@@ -4682,6 +4722,7 @@ async function imageCopy(file, read, budget) {
 }
 
 function attach(files, asPaths = false) {
+  if (input.disabled) return;
   const paths = [], key = draftKey(), texts = view.files, images = view.images;
   // Hold the original draft's arrays, not view: a slow file read must never land in another conversation.
   draftFiles[key] = texts;
@@ -4923,7 +4964,7 @@ function syncWaiting(state) {
 }
 
 async function send(mode = "steer") {
-  if (view.projectView || view.sending || view.savingReadOnly || view.state?.waterfall_stage === "queued") return;
+  if (view.projectView || view.sending || view.savingMode || input.disabled) return;
   if (pendingAttachments().length) { toast("Wait for the attached files to finish reading"); return; }
   if (attachmentReads.some((r) => r.key === draftKey() && r.error)) {
     notice("Some attachments could not be added. Remove or reattach the failed files before sending.");
@@ -4982,7 +5023,7 @@ async function send(mode = "steer") {
     }
   }
   view.sending = true;
-  drawReadOnly();
+  drawInputMode();
   view.sentAt = Date.now();
   const images = view.images, files = view.files;
   const typed = input.value;
@@ -5046,7 +5087,7 @@ async function send(mode = "steer") {
     if (/freehand login/.test(err.message)) connect("chatgpt");
   } finally {
     view.sending = false;
-    drawReadOnly();
+    drawInputMode();
   }
 }
 
@@ -6172,6 +6213,7 @@ function putBack(id, expected_cwd) {
 // "Try again": the conversation back to before the person's message *n*, and *text* sent in its place with the
 // message's images. Not sent, the words and images go to the input.
 const tryAgain = guard(async (n, text) => {
+  if (view.state?.input_locked) { toast("Input locked"); return; }
   if (view.state && atWork(view.state)) { toast("this waits until the model is done"); return; }
   const id = view.session, load = sessionLoad;
   const current = () => view.session === id && sessionLoad === load;
@@ -6835,6 +6877,7 @@ let dragDepth = 0;
 document.addEventListener("dragenter", (event) => {
   if (!carriesFiles(event)) return;
   event.preventDefault();
+  if (input.disabled) return;
   dragDepth += 1;
   $("composer").classList.add("drop");
 });

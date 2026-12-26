@@ -105,7 +105,8 @@
       try {
         const state = await request(action, { session: sid, revision: plan?.revision, ...data });
         if (!active() || token !== seq) return;
-        const snapshot = JSON.stringify(state);
+        const locked = view.state?.input_locked;
+        const snapshot = JSON.stringify([locked, state]);
         if (!editing && previous === snapshot && action === "get" && !error.textContent) return;
         previous = snapshot;
         editing = false;
@@ -114,8 +115,10 @@
         const wasOpen = body.querySelector("details.wake-code")?.open;
         const wakeOpen = body.querySelector("details.wake-section")?.open;
         body.replaceChildren(error);
-        if (plan) show(wasOpen);
-        else body.append(heading(tr("No wake scheduled", "当前对话暂无任务")),
+        if (locked) body.append(hint(tr("Input locked. Unlock to re-enable scheduled tasks manually.",
+          "当前对话已禁止输入，定时任务已禁用。解除后可手动重新启用。")));
+        if (plan) show(wasOpen, locked);
+        else if (!locked) body.append(heading(tr("No wake scheduled", "当前对话暂无任务")),
           hint(tr("Continue this conversation at a time or on a file event.", "在指定时间或文件事件发生后，继续当前对话。")),
           row(button(tr("Create schedule", "创建定时任务"), edit, "ink")));
         background(state.wake, wakeOpen);
@@ -148,7 +151,7 @@
         "对全部会话生效。开启后，登录且电脑未睡眠时每分钟检查，关闭 App 仍有效；否则依赖本地服务。")), buttons);
       body.append(section);
     }
-    function show(wasOpen) {
+    function show(wasOpen, locked) {
       const s = plan.spec, latest = plan.runs[0], running = latest && !latest.finished;
       const event = plan.trigger === "event";
       const label = planStatus(plan, running && latest.status);
@@ -177,7 +180,7 @@
           "脚本已改变或丢失，请编辑并重新授权。")));
         else check.append(code);
         if (pid) check.append(button(tr("Stop check", "停止检测"), () => load("stop")));
-        else if (plan.source && !running) check.append(testTools(() => plan.source));
+        else if (!locked && plan.source && !running) check.append(testTools(() => plan.source));
         body.append(check);
       }
       body.append(hint([s.skip ? tr("Skip if busy", "忙碌时跳过") : tr("Wait if busy", "忙碌时等待"),
@@ -185,11 +188,11 @@
         s.access === "write" ? tr("File edits", "可修改文件") : tr("Read only", "只读"),
         `${tr("Calls today", "今日调用")} ${plan.used}/${plan.budget}`].join(" · ")));
       const actions = row();
-      if (!running && s.sandbox) actions.append(button(tr("Wake now", "立即唤醒"), () => load("run"), "ink"));
+      if (!locked && !running && s.sandbox) actions.append(button(tr("Wake now", "立即唤醒"), () => load("run"), "ink"));
       if (plan.due || (running && plan.state !== "paused")) {
         actions.append(button(tr("Pause", "暂停"), () => load("pause")));
       }
-      if (!running) actions.append(button(tr("Edit", "编辑"), edit),
+      if (!locked && !running) actions.append(button(tr("Edit", "编辑"), edit),
         button(tr("Delete", "删除"), () => {
           if (confirm(tr("Delete this plan and history? The conversation stays.", "删除计划和检测记录？当前对话保留。"))) {
             return load("delete");
@@ -324,6 +327,14 @@
       body.replaceChildren(heading(tr("Schedule this conversation", "当前对话的定时任务")), error, form);
       prompt.focus();
     }
+    body.addEventListener("input-mode", () => {
+      if (editing) {
+        const locked = view.state?.input_locked;
+        body.querySelector(".wake-form button[type=submit]").disabled = locked;
+        error.textContent = locked ? tr("Input locked. Scheduling is disabled.", "禁止输入时无法启用定时任务。") : "";
+      }
+      else if (active()) load();
+    });
     await load();
     async function refresh() {
       if (!active()) return;

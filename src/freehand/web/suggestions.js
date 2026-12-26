@@ -9,13 +9,15 @@
   const current = (item) => item?.session === view.session && item?.turn === view.state?.suggestion_turn
     && view.state?.next_question && !atWork(view.state);
   const restorable = () => job?.accepted && !job.dismissed && current(job) && !attachments();
-  const eligible = () => view.session && view.state?.next_question && view.state?.suggestion_turn
+  const eligible = () => view.session && !view.state?.input_locked && view.state?.next_question
+    && view.state.suggestion_turn
     && !atWork(view.state) && !view.popupItems.length && !fileSuggestPending && empty();
   const matches = (item) => item === job && item.session === view.session
     && item.turn === view.state?.suggestion_turn && eligible();
   const hide = () => {
     hint.hidden = true;
-    input.placeholder = placeholder;
+    input.placeholder = !view.state?.input_locked ? placeholder : document.documentElement.lang === "zh-CN"
+      ? "已禁止输入，点击下方键盘图标切换模式" : "Input locked. Click the keyboard icon to change modes.";
     input.removeAttribute("aria-describedby");
   };
   const display = (result, item = job) => {

@@ -50,7 +50,7 @@
 | F036 | 按会话自动保存阅读位置，切换或重开后恢复 | `feature/user-message-emphasis` | 应用层 | 部分：会话内锚点 |
 | F037 | 对话级 Bot：职责、记忆、技能索引、手动 AI 整理记忆与例行任务只读入口 | `bot-panel`、`bot` | 适配 | 无等价实现 |
 | F038 | `/wait` 等待引用对话空闲后发送 | `local-dev-wait` | 应用层 | 无 |
-| F039 | 输入框下方的会话级只读模式：动态提示及常见写命令拦截 | `FreeHand-Waterfall-01` | 适配 | 无 |
+| F039 | 对话模式菜单：正常、只读、禁止输入 | `FreeHand-Waterfall-01` | 适配 | 无 |
 | F040 | 对话树选中项目，空白对话区与项目设置、工作树、只读分支分页 | `FreeHand-Waterfall-03` | 应用层 | 无等价实现 |
 | F041 | 瀑布流项目面板：工作树流、阶段队列、调度执行、归档与流信息 | `waterfall-panel` | 适配 | 无等价实现 |
 
@@ -106,7 +106,7 @@
 | F037 | `extensions/bot_memory.py`、`Controller.send` | 普通对话回合，采用前不写记忆 |
 | F028、F037 | `control.py`、`extensions/turn_prompt.py`、`auto_merge.py`、`bot_context.py` | 临时组合，不写入历史 |
 | F038 | `commands/wait.py`、`server.py`、`control.py`、`web/app.js`、`web/conversation-tree.js` | 内存等待，复用排队附件和撤回 |
-| F039 | `extensions/read_only.py`、`control.py`、`hooks.py`、`web/app.js` | 会话 `config.json` 的 `read_only`；不改全局设置 |
+| F039 | `extensions/read_only.py`、`control.py`、`hooks.py`、`web/app.js`、`scheduler/` | 会话 `read_only`、`input_locked` |
 | F040 | `web/project-panel.*`、`workbench.py`、`task_panel.py` | 复用项目脚本、资料目录与 F033 快照；不新建会话 |
 | F041 | `waterfall.py`、`waterfall_checkout.py`、`web/waterfall.*` | `flow` 存顺序与暂停状态；`waterfall` 存阶段、消息与提交，重启停住未完成项 |
 
@@ -450,6 +450,9 @@ F038 网页和桌面端以 `/wait` 开头，拖入同项目对话引用，正文
 不影响普通发送。当前和全部引用对话均空闲时立即发送，否则后台每 5 秒复查；链式等待计入忙碌，拒绝循环依赖。
 停止或失败后不再运行即视为空闲。可从排队区撤回，目标删除或发送失败时保留消息并提示。后台服务退出后不恢复。
 
-F039 默认关闭，仅在对话创建后显示，模型工作时不能切换。开启后 Web/桌面对话在加载提示时附加只读指令，
+F039 默认正常，仅在对话创建后显示，模型工作时不能切换。只读模式下 Web/桌面对话在加载提示时附加只读指令，
 AI Bash 命令在用户的 `pre_bash` 钩子前检查。只防常见误写，不是沙箱，不能识别任意脚本内部行为，
 不拦截用户手动执行的 `!` 命令。关闭后恢复原提示，不改历史记录。
+
+F039 禁止输入时保留草稿，阻止手动输入、附件、发送与重试，并暂停该会话定时任务（含检测与立即唤醒）。
+解除后计划仍暂停，需要手动启用。瀑布流自动执行不受手动输入限制。
