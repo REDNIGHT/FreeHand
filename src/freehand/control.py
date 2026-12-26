@@ -713,6 +713,12 @@ class Controller:
                     break
                 with self.lock:
                     self.checkout_turn = None
+                    # Leave follow-ups in their original slots until the chosen route is ready. On failure the
+                    # normal checkout cleanup cancels any pending move and returns the unsent text and images.
+                    changed = bool(self.pending)
+                    if changed and (problem := self.apply_pending()):
+                        branch_problem = problem
+                        break
                     leftovers = self.agent.take_pending(limit=1)
                     message, parts = leftovers[0] if leftovers else (None, [])
                     mode = "steer"
@@ -738,6 +744,8 @@ class Controller:
                             branch_problem = str(exc)
                             break
                         entry = self.forget_waiting(message, mode)
+                        if changed:
+                            self.emit({"type": "queue_changed", "state": self.state()})
                         self.emit({"type": "user", **_shown(message), "images": len(images),
                                    "queue_id": entry.get("id") if entry else None,
                                    "pics": [p["image_url"] for p in parts], "n": self.asked_count()})
@@ -777,7 +785,8 @@ class Controller:
         self.mine()
         self.busy = False
         if move:
-            branch_problem = move.finish(self, completed and not self.stopping and not self.waiting)
+            move_problem = move.finish(self, completed and not self.stopping and not self.waiting)
+            branch_problem = branch_problem or move_problem
         self.stopping = False
         self.return_waiting()
         self.queued.clear()
@@ -823,7 +832,7 @@ class Controller:
             if key == "reasoning_effort":
                 value = session.fit_effort(value, session.model_efforts(self.agent.cfg))
             try:
-                self.configure(key, value, connection if key == "model" else None)
+                self.configure(key, value, connection if key == "model" else None, between_turns=True)
             except ControlError as exc:
                 return str(exc)
         return None
@@ -1451,7 +1460,7 @@ class Controller:
         connections.write_session_route(self.dir / "config.json", changes, removed)
         self.mine()                                  # the move is journaled
 
-    def configure(self, key: str, value: Any, connection: Any = None) -> None:
+    def configure(self, key: str, value: Any, connection: Any = None, *, between_turns: bool = False) -> None:
         """The model or the reasoning effort of this session (and, like /model, of new ones). Chosen while the model
         works, it is set when the turn is over: a turn does not change model halfway. A model of another saved
         *connection* moves this conversation there; the default for new conversations stays what it was."""
@@ -1483,7 +1492,7 @@ class Controller:
                 self.agent.load_prompt()
                 self.emit({"type": "read_only", "value": value})
                 return
-            if self.busy:
+            if self.busy and not between_turns:
                 self.pending[key] = value
                 if key == "model":                   # the connection belongs to the model chosen last
                     self.pending.pop("connection", None)

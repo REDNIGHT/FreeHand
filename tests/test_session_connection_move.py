@@ -133,6 +133,49 @@ def test_a_model_of_another_connection_chosen_mid_turn_waits_for_the_turn_to_end
         c.closed = True
 
 
+def test_a_queued_message_uses_the_connection_selected_during_the_first_turn(tmp_path, services, monkeypatch):
+    source, work, cid = services
+    c = control.Controller(session.create(tmp_path, interactive=True), tmp_path)
+    original = c.agent.call_model
+
+    def call_model():
+        if not source.requests:
+            c.configure("model", "work-model", cid)
+            c.send("queued question", mode="queue")
+        return original()
+
+    try:
+        monkeypatch.setattr(c.agent, "call_model", call_model)
+        run(c, "first question")
+        assert len(source.requests) == len(work.requests) == 1
+        assert work.requests[0]["model"] == "work-model"
+        assert "queued question" in sent_text(work.requests[0])
+        assert c.state()["connection"] == cid and not c.pending
+    finally:
+        c.closed = True
+
+
+def test_removing_a_pending_connection_returns_the_queue_without_sending_to_either_service(tmp_path, services):
+    source, work, cid = services
+    c = control.Controller(session.create(tmp_path, interactive=True), tmp_path)
+
+    def first(_body):
+        c.configure("model", "work-model", cid)
+        c.send("only for work", mode="queue")
+        connections.mutate({"operation": "delete", "id": cid, "confirm": True})
+        return [say("first done")]
+
+    source.script[0] = first
+    try:
+        run(c, "first question")
+        assert len(source.requests) == 1 and "only for work" not in sent_text(source.requests[0])
+        assert not work.requests and c.state()["connection"] == "current"
+        assert [e["texts"] for e in c.buffer if e["type"] == "returned"] == [["only for work"]]
+        assert [e["problem"] for e in c.buffer if e["type"] == "idle"] == ["Connection not found."]
+    finally:
+        c.closed = True
+
+
 def test_a_connection_that_cannot_be_used_leaves_the_conversation_where_it_is(tmp_path, services):
     locked = connections.mutate({"name": "Locked", "config": {
         "provider": "anthropic", "auth": "api_key", "api_key_env": "MISSING_KEY"}})["id"]

@@ -572,6 +572,23 @@ def test_restored_queue_can_take_back_exact_duplicate_with_files_and_images(page
     assert len(controller.deferred) == 1
 
 
+def test_missing_connection_restores_followup_and_image_before_the_newer_draft(page, queued_session, monkeypatch):
+    c = queued_session
+    monkeypatch.setattr(c, "turn", lambda text, images: True)
+    c.configure("model", "work-model", "removed-connection")
+    png = page.eval("document.createElement('canvas').toDataURL().split(',')[1]")
+    page.eval(f"view.images = [{{name:'notes.png',data:'{png}',url:'data:image/png;base64,{png}'}}]")
+    queue_text(page, "Review the attached notes.")
+    page.eval("setInput('Keep this draft.'); grow()")
+    c.work("initial request", [])
+    page.wait_for("!view.state.busy && !view.waiting.length && "
+                  "$('notice').textContent.includes('Connection not found')")
+    assert page.eval("input.value") == "Review the attached notes.\n\nKeep this draft."
+    assert page.eval("view.images.map(i => [i.name, i.data])") == [["notes.png", png]]
+    assert not page.exceptions
+    ui.review_screenshots(page, "missing-connection-queue-return")
+
+
 def test_failed_turn_restores_steer_and_image_before_a_newer_draft(page, queued_session, monkeypatch):
     controller = queued_session
     monkeypatch.setattr(controller, "turn", lambda text, images: False)
