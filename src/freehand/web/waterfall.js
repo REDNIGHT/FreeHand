@@ -259,7 +259,7 @@ window.freehandWaterfall = (() => {
     if (row.stage !== 'running') drag(b, row, f.id);
     return b;
   }
-  function drawVersions(cell, versions, timeline) {
+  function drawVersions(cell, versions, timeline, wide) {
     if (versions?.error) {
       const warning = el('span', 'wb-error', '⚠');
       warning.title = versions.error;
@@ -267,7 +267,9 @@ window.freehandWaterfall = (() => {
     }
     for (const c of versions?.history || []) {
       const pin = button('wf-pin', '');
-      pin.setAttribute('aria-label', `${c.node.slice(0, 7)}  ${c.message.split('\n')[0]}`);
+      const subject = c.message.split('\n')[0];
+      pin.setAttribute('aria-label', `${c.node.slice(0, 7)}  ${subject}`);
+      if (wide) pin.append(el('span', 'wf-ref raw', subject));
       pin.dataset.node = c.node;
       if (c.parents[1]) pin.dataset.merge = c.parents[1];
       const card = el('div', 'wf-commit raw');
@@ -363,7 +365,7 @@ window.freehandWaterfall = (() => {
         cell.dataset.flow = f.id;
         area.append(cell);
         if (stage === 'versions') {
-          drawVersions(cell, f.versions, timeline);
+          drawVersions(cell, f.versions, timeline, wide(f));
           continue;
         }
         const items = rows(f, stage);

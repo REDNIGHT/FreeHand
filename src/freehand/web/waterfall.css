@@ -1,6 +1,10 @@
 #waterfall:not([hidden]), #wf-board, .wf-viewport, .wf-track { display: flex; flex-direction: column; }
 #waterfall { height: 100%; font-size: 12px; color: var(--soft); }
-#sessions:has(#waterfall:not([hidden])) { margin-left: -12px; padding-left: 0; }
+#sessions:has(#waterfall:not([hidden])) { margin-inline: -12px; padding-inline: 0; }
+#waterfall .side-head, #wf-projects { margin-right: 12px; }
+/* Keep the resize hit area off the scrollbar without moving the divider. */
+#side:has(#waterfall:not([hidden])) .resize-side { right: -7px; }
+#side:has(#waterfall:not([hidden])) .resize-side::after { left: 0; }
 #sessions:has(#waterfall:not([hidden]))::after { display: none; }
 #wf-projects { display: flex; overflow-x: auto; gap: 5px; padding: 6px 2px 9px; flex: none; scrollbar-width: thin; }
 .wf-project, .wf-lane, .wf-add { background: var(--fill); border-radius: 7px; }
@@ -71,6 +75,8 @@
   background: var(--soft); box-shadow: 0 0 0 2px var(--side); }
 .wf-pin[data-merge]::before { background: var(--accent); }
 .wf-pin:has(+ :popover-open)::before { background: var(--accent); box-shadow: 0 0 0 4px var(--select); }
+.wf-ref { position: absolute; left: 16px; top: 0; max-width: 104px; color: var(--muted); font-size: 11px;
+  line-height: 16px; }
 .wf-commit { position: fixed; inset: auto; position-area: right; position-try-fallbacks: flip-inline, bottom, top;
   margin: 6px; padding: 12px 14px; width: max-content; max-width: min(320px, 100vw - 16px);
   /* Leave room for half the pin and both margins when the card must fit above or below it. */
@@ -97,7 +103,7 @@
 .wf-control .i { width: var(--play-size); height: var(--play-size); fill: currentColor; }
 .wf-control.held { color: var(--red); }
 .wf-control:disabled { color: var(--faint); cursor: default; }
-.wf-project, .wf-dot bdi, .wf-lane bdi { white-space: nowrap; overflow: hidden;
+.wf-project, .wf-ref, .wf-dot bdi, .wf-lane bdi { white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
 .wf-lane bdi { display: block; direction: rtl; text-align: center; line-height: 17px; }
 .wf-add { display: grid; place-items: center; width: var(--lane); height: var(--lane); place-self: end; }
