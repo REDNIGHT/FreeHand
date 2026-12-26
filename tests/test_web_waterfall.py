@@ -332,3 +332,50 @@ def test_switch_flow_from_board_and_tree(board, chrome_page, tmp_path):
     page.wait_for(f"{fields}[1] === 'feature/review'")
     assert board.config(sid)['workdir'] == original
     assert not board.fake.requests and not page.exceptions
+
+
+def test_tree_types_distinguish_flows_empty_nodes_bots_and_conversations(board, chrome_page):
+    from freehand import conversation_tree as tree
+    from test_conversation_tree import saved
+    from test_web_bot_panel import bot_tab, SWITCH
+
+    def edit(action, **fields):
+        return tree.layout(edit=lambda t: t.edit_empty(dict(project=board.path, action=action, **fields)))
+
+    edit('rename', id=board.flow, title='版本发布')
+    empty = edit('create').created_id
+    edit('rename', id=empty, title='产品规划')
+    project = board.client.hub.cwd
+    saved(project, '回归测试', 1, board.flow)
+    saved(project, '需求讨论', 3, empty)
+    bot = saved(project, '需求助手', 2, empty)
+    page = chrome_page
+    page.set_viewport(1440, 900)
+    start(page, board.client, bot.name)
+    page.eval("freehandLanguage('zh'); $('tree-view').click()")
+    kinds = ("Object.fromEntries([...document.querySelectorAll('.tree-kind')]"
+             ".map(m => [m.parentNode.textContent, m.title]))")
+    initial = {'版本发布': '流节点', '回归测试': '对话', '产品规划': '空节点', '需求讨论': '对话', '需求助手': '对话'}
+    translated = "!!document.querySelector('.tree-kind[title=流节点]')"
+    page.wait_for(translated)
+    assert page.eval(kinds) == initial
+    bot_tab(page)
+    assert page.eval(kinds) == initial
+    page.eval(f"{SWITCH}.click()")
+    page.wait_for("document.querySelector('.tree-row.current .tree-kind')?.title === 'Bot'")
+    assert page.eval(kinds) == {**initial, '需求助手': 'Bot'}
+    page.eval("$('drawer-close').click()")
+    page.eval('loadOverview()')
+    page.wait_for(translated)
+    assert page.eval(kinds) == {**initial, '需求助手': 'Bot'}
+    assert page.eval('''[...document.querySelectorAll('.tree-kind')].every(m =>
+        m.title === m.getAttribute('aria-label') && m.querySelector('svg').getBoundingClientRect().width === 14)''')
+    paths = page.eval("[...document.querySelectorAll('.tree-kind path')].map(p => p.getAttribute('d'))")
+    assert len(paths) == 5 and len(set(paths)) == 4
+    page.wait_for("!document.getElementById('splash')", timeout=10)
+    review_screenshots(page, 'tree-node-types')
+    bot_tab(page)
+    page.eval(f"{SWITCH}.click()")
+    page.wait_for("document.querySelector('.tree-row.current .tree-kind')?.title === '对话'")
+    assert page.eval(kinds) == initial
+    assert not page.exceptions
