@@ -41,8 +41,9 @@ list back at any time.
 |---|---|---|
 | OpenAI Responses (default) | none | `freehand login` (ChatGPT plan), `freehand login openai` or `OPENAI_API_KEY` |
 | Anthropic Messages | `--provider anthropic` | `freehand login anthropic` or `ANTHROPIC_API_KEY` |
-| OpenAI-compatible Chat Completions | `--provider openai-chat --api-base <url> --api-key-env <VAR>` | the variable you name, or `freehand login --key-env <VAR>` |
+| OpenAI-compatible Chat | `--provider openai-chat --api-base <url> --model <id> --api-key-env <VAR>` | See below. |
 
+For OpenAI-compatible Chat Completions, set the named variable or use `freehand login --key-env <VAR>`.
 Claude subscriptions cannot be used; Claude models need an API key.
 
 Choose a frontier model, such as GPT-6-astra, Claude Opus 5.5 or Gemini 4 Carbon. Freehand leaves the decisions to the
