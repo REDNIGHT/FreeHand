@@ -50,7 +50,11 @@ def test_only_this_session_blocks_ai_writes_and_restores_the_original_prompt(cli
         assert client.request(path, {'key': 'read_only', 'value': True})[1]['state']['read_only']
         assert 'read_only' not in session.read_settings()
         assert not client.hub.controller(wb.create(client)).state()['read_only']
-        restored = control.Controller(c.dir, c.cwd)
+        unattended = control.Controller(c.dir, c.cwd)
+        assert unattended.state()['read_only'] and unattended.agent.prompt.endswith(read_only.PROMPT)
+        assert 'request_user_input' not in unattended.agent.prompt
+        unattended.closed = True
+        restored = control.Controller(c.dir, c.cwd, user_input=True)
         assert restored.state()['read_only'] and restored.agent.prompt == original + read_only.PROMPT
         restored.closed = True
         c.send('inspect')

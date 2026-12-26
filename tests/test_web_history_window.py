@@ -87,7 +87,11 @@ def test_oldest_retained_turn_keeps_its_own_reply_slices(page, tmp_path):
     events[4:4] = [{'type': 'assistant', 'text': f'slice {i}', 'at': 1732500121} for i in range(165)]
     timeline.paged_chat(page, tmp_path, 65, events=events)
     page.eval("openFind(); $('findtext').value = 'slice 0'; findMatches()")
-    page.wait_for("!log.querySelector('.history-edge') && finder.ranges.length === 1")
+    page.wait_for("!log.querySelector('.history-edge') && !$('findwork').hidden")
+    assert not page.eval("finder.ranges.length")
+    page.eval("$('findwork').click()")
+    page.wait_for("finder.ranges.length === 1")
+    assert page.eval("finder.ranges[0].toString()") == 'slice 0'
     assert page.eval(QUESTIONS) == list(range(1, 65))
     assert page.eval("(log.textContent.match(/slice /g) || []).length === 165 && !log.timelinePage.before")
     assert page.eval("log.querySelectorAll('.you[data-n=\"1\"] .back').length === 1")
