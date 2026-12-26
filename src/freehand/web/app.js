@@ -1105,7 +1105,7 @@ function foldRun(nodes, took, live = false, joined = null) {
   // The turn is the only group disclosure; its steps remain individually inspectable.
   for (const run of box.lastChild.children) if (run.matches(".work.cmds")) run.open = true;
   box.classList.toggle("live", live);
-  box.classList.remove("part");
+  if (!joined) box.classList.remove("part");  // Stitching history does not finish the surrounding turn.
   const head = box.firstChild;
   const label = el("span", live ? "shimmer" : "", live ? liveLabel()
     : took >= 1 ? `Worked for ${duration(took)}` : "Worked");

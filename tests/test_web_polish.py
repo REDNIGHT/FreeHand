@@ -432,6 +432,21 @@ def test_work_folds_on_its_own_side_of_a_message_sent_meanwhile_however_the_sess
     assert page.eval(order) == live
     show(ending)
     assert page.eval(order) == over
+    # Prepend a page that ends in the work before the first follow-up. The answer still belongs to turn 0.
+    page.eval(f"view.state = {{busy: true}}; drawHistory({json.dumps(working[3:])}, true)")
+    page.eval(f"""(() => {{
+        const right = log.firstElementChild;
+        const older = earlierNodes({{history: {json.dumps(working[:3])}}}, view, false, true);
+        right.before(...older.children);
+        foldPagedTurn(right, true);
+    }})()""")
+    assert page.eval(order) == live
+    show(ending)
+    assert page.eval(order) == over
+    assert page.eval("log.querySelectorAll(':scope > .say.final .foot').length") == 1
+    assert page.eval("[...log.querySelectorAll('.turn .cmd')].map(n => n.textContent)") == [
+        "ls", "cat a", "ls tests", "pytest -q"]
+    assert not page.eval("log.querySelector('.turn.part')")
     # opened once it is over
     page.eval(f"view.state = {{busy: false}}; drawHistory({json.dumps(working + ending)})")
     assert page.eval(order) == over
