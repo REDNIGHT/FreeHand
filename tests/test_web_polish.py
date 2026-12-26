@@ -667,6 +667,9 @@ def test_models_rows_wear_brand_marks_and_keep_lesser_actions_out_of_sight(page)
     # a quiet tile for the brand's mark (its initial until the mark is known), not a letter on a coloured tint
     assert page.eval("[...document.querySelectorAll('#dialog .svc-mark')]"
                      ".every(m => !m.style.getPropertyValue('--tint'))")
+    # every service offered has a mark to show under the name the icon catalog gives it: none is left a letter
+    from freehand import modelicons
+    assert modelicons.icon_for(page.eval("serviceBrand('copilot')")) == "githubcopilot"
     # make default waits for the row to be pointed at or reached by keyboard
     hidden = page.eval("[...document.querySelectorAll('#dialog .model-conn .reveal')]"
                        ".map(b => [b.textContent, getComputedStyle(b).opacity])")
@@ -807,3 +810,77 @@ def test_a_menu_opened_while_the_new_session_page_is_drawn_again_stays_open(page
     assert page.eval("document.activeElement === document.querySelector('.pop.models input')")
     page.eval("closeMenus(); clearSession(true)")
     assert page.eval("document.activeElement.id") == "input"
+
+
+def test_small_things_of_dialogs_and_settings_read_as_the_rest_does(page):
+    # a dialog's title is a sentence, as every other one is
+    page.eval("void confirmRewind(view.session, 0)")
+    page.wait_for("Boolean(document.querySelector('#rewind-title'))")
+    assert page.eval("document.querySelector('#rewind-title').textContent") == "Confirm undo"
+    page.eval("dialog.close()")
+    ui.click(page, "#settings")
+    page.wait_for("dialog.open")
+    try:
+        # a page's first section is not named after the page
+        page.eval("document.querySelector('#dialog nav button[data-tab=\"appearance\"]').click()")
+        page.wait_for("[...document.querySelectorAll('#dialog .card')].some(r => r.textContent.startsWith('Theme'))")
+        heads = page.eval("[...document.querySelectorAll('#dialog :is(h1, h2, h3)')].map(h => h.textContent)")
+        assert heads.count("Appearance") == 1 and "Theme and spacing" in heads, heads
+        # with nothing spent, the card says so in words alone: no dashed box inside it up against the total
+        page.eval("document.querySelector('#dialog nav button[data-tab=\"usage\"]').click()")
+        page.wait_for("Boolean(document.querySelector('#dialog .usage-empty'))")
+        assert page.eval("getComputedStyle(document.querySelector('#dialog .usage-empty')).borderTopStyle") == "none"
+    finally:
+        page.eval("dialog.close()")
+
+
+def test_a_list_that_goes_on_past_its_edge_fades_there_instead_of_ending_on_half_a_row(page):
+    def edges(node):
+        return page.eval(f"(() => {{ const n = {node}; return [n.classList.contains('more-up'),"
+                         " n.classList.contains('more-down'), n.scrollHeight > n.clientHeight]; })()")
+
+    def fade(node, edge):
+        return page.eval(f"(() => {{ const s = getComputedStyle({node}, '::{edge}');"
+                         " return [s.position, s.pointerEvents, s.backgroundImage.startsWith('linear-gradient')]; })()")
+
+    page.set_viewport(1200, 640)
+    page.eval("void help()")
+    lst = "document.querySelector('#dialog .list')"
+    page.wait_for(f"Boolean({lst}) && {lst}.classList.contains('more-down')")
+    try:
+        assert edges(lst) == [False, True, True] and fade(lst, "after") == ["sticky", "none", True]
+        page.eval(f"{lst}.scrollTop = 90")
+        page.wait_for(f"{lst}.matches('.more-up.more-down')")
+        page.eval(f"{lst}.scrollTop = {lst}.scrollHeight")
+        page.wait_for(f"!{lst}.classList.contains('more-down')")
+        assert edges(lst) == [True, False, True] and fade(lst, "before") == ["sticky", "none", True]
+    finally:
+        page.eval("dialog.close()")
+    page.eval("input.focus()")
+    page.call("Input.insertText", {"text": "/"})
+    page.wait_for("!$('popup').hidden && $('popup').classList.contains('more-down')")
+    assert edges("$('popup')") == [False, True, True]
+    page.call("Input.insertText", {"text": "rew"})          # a list that fits has no more to promise
+    page.wait_for("!$('popup').hidden && $('popup').children.length < 3")
+    page.wait_for("!$('popup').classList.contains('more-down')")
+    assert edges("$('popup')") == [False, False, False]
+    page.eval("setInput('')")
+
+
+def test_file_completion_keeps_keyboard_selection_clear_of_fades(page, tmp_path):
+    for i in range(24):
+        (tmp_path / f"notes-{i:02}.md").write_text("")
+    page.eval("input.focus()")
+    page.call("Input.insertText", {"text": "@notes"})
+    page.wait_for("$('popup').matches('.more-down:not(.more-up)')")
+    for _ in range(12):
+        ui.key(page, "ArrowDown")
+    page.wait_for("$('popup').matches('.more-up.more-down')")
+    assert page.eval("""(() => {
+        const menu = $('popup').getBoundingClientRect(), row = $('popup').querySelector('.on').getBoundingClientRect();
+        return row.top >= menu.top + 22 && row.bottom <= menu.bottom - 22;
+    })()""")
+    selected = page.eval("view.popupItems[view.popupAt].key")
+    ui.key(page, "Tab")
+    assert page.eval("input.value") == selected + " "
+    assert page.eval("$('popup').hidden")
