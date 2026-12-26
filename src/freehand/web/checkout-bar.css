@@ -1,7 +1,7 @@
 #checkout-bar button:focus-visible { z-index: 1; outline: 2px solid var(--accent); }
 #checkout-bar, #read-only { --menu-gap: 12px; --chip-padding: 7px; }
 #checkout-bar { display: flex; align-items: center; gap: var(--menu-gap);
-  flex: none; max-width: 100%; }
+  flex: none; min-width: 0; max-width: 100%; border: 0; padding: 0; margin-inline: 0; }
 @container (max-width: 420px) {
   #checkout-bar, #read-only { --menu-gap: 6px; }
 }
@@ -12,7 +12,8 @@
   color: var(--muted); height: 30px; }
 #checkout-bar .chip.quick-merge { flex: none; min-width: 28px; justify-content: center; padding: 0;
   margin-inline-end: calc(-1 * var(--menu-gap)); }
-#checkout-bar .chip.quick-merge:disabled { opacity: 1; background: none; }
+#checkout-bar:enabled .chip.quick-merge:disabled { opacity: 1; background: none; }
+#checkout-bar:disabled, #checkout-bar:disabled + #read-only { filter: grayscale(1); }
 #checkout-bar .chip.quick-merge:enabled:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 #checkout-bar .quick-merge:enabled .mainline-icon .i + .i { color: var(--accent); }
 #checkout-bar .chip.merge-target { padding-inline-start: 2px; min-width: 32px; }
@@ -23,7 +24,7 @@
 #checkout-bar:has(.merge-target:not([hidden])) + #read-only::before { content: ""; position: absolute;
   inset-inline-start: calc(var(--menu-gap) / -2);
   top: 8px; bottom: 8px; width: 1px; background: var(--hair); pointer-events: none; }
-#checkout-bar .chip:hover, #checkout-bar .chip[aria-expanded=true] { color: var(--ink); background: var(--hover); }
+#checkout-bar .chip:enabled:hover, #checkout-bar .chip[aria-expanded=true] { color: var(--ink); background: var(--hover); }
 #checkout-bar .checkout-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #checkout-bar .checkout-icon { position: relative; display: flex; flex: none; }
 #checkout-bar .checkout-icon :is(.i, .branch-warning) { width: 16px; height: 16px; }

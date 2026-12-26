@@ -3320,8 +3320,11 @@ function drawInputMode() {
     button.replaceChildren(icon(inputModes[mode][0]));
     button.title = inputModes[mode][1];
   }
-  button.disabled = ["prep", "queued"].includes(view.state?.waterfall_stage) || atWork(view.state)
-    || view.sending || view.savingMode;
+  const inFlow = Boolean(view.state?.waterfall_stage);
+  const checkout = $("checkout-bar");
+  if (checkout) checkout.disabled = inFlow;
+  if (inFlow && (view.menuFrom === button || checkout?.contains(view.menuFrom))) closeMenus();
+  button.disabled = inFlow || atWork(view.state) || view.sending || view.savingMode;
 }
 
 function applyInputMode(state) {

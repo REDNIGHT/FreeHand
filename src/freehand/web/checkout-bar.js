@@ -1,7 +1,7 @@
 // Panels owns the checkout data, trust checks and mutations. The bar only renders and routes user choices.
 window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcileMenu,
   switchWorktree, get, post, refresh }) => {
-  const checkoutBar = el("div");
+  const checkoutBar = el("fieldset");
   checkoutBar.id = "checkout-bar";
   const treeChip = button("chip worktree", ""), branchChip = button("chip branch", "");
   treeChip.setAttribute("aria-haspopup", "dialog");

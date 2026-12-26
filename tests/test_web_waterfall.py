@@ -380,3 +380,31 @@ def test_flow_tab_message_and_live_queue(board, chrome_page):
     page.wait_for(f"view.session === '{normal}'")
     assert board.task(sid)['run'] == '离开分页保存'
     assert not board.fake.requests and not page.exceptions
+
+
+def test_flow_locks_composer_controls_until_leaving_flow(board, chrome_page):
+    page = chrome_page
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    c.agent.journal('user', text='查看当前流任务')
+    c.mine()
+    start(page, board.client, sid)
+    page.eval('freehandLanguage("zh")')
+    page.wait_for("!!document.querySelector('#checkout-bar .merge-target:not([hidden])') && $('read-only').offsetWidth")
+    controls = "[...document.querySelectorAll('#checkout-bar button, #read-only')]"
+    for stage in ('prep', 'queued', 'done'):
+        if stage != 'prep':
+            board.post('move', id=sid, stage=stage)
+        page.wait_for(f"view.state.waterfall_stage === '{stage}'")
+        assert page.eval(f"{controls}.length === 5 && {controls}.every(b => b.matches(':disabled'))")
+        assert page.eval(f"{controls}.every(b => Number(getComputedStyle(b).opacity) < 1)")
+        page.eval(f"{controls}.forEach(b => b.click())")
+        assert not page.eval("document.querySelector('.pop') || $('model').disabled")
+    review_screenshots(page, 'flow-disabled-controls')
+    board.post('delete')
+    page.wait_for("!view.state.waterfall_stage && !$('read-only').disabled")
+    assert page.eval("[...document.querySelectorAll('#checkout-bar .chip:not(.quick-merge)')]"
+                     ".every(b => b.matches(':enabled'))")
+    click(page, '#read-only')
+    page.wait_for("!!document.querySelector('.input-modes')")
+    assert not board.fake.requests and not page.exceptions
