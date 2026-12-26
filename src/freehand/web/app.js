@@ -4386,6 +4386,9 @@ function clearSession(loading = false, parent = null, folder = undefined, projec
   findAgain();
   setState(null);
   window.freehandSuggestions?.resume();
+  if (loading && view.cwd && view.overview?.trust === true) {
+    api("/api/warm-snapshot", { cwd: view.cwd }).catch(() => {});
+  }
   if (folder !== undefined && view.tree) view.treeUI.showDraft();
   else if (view.overview) drawSessions();
   // drawn again under a menu opened meanwhile (a project that has loaded): the menu keeps the focus, and stays open
