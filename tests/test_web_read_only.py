@@ -13,11 +13,22 @@ chrome_page = e2e.chrome_page
 model = responses
 
 
+def existing_session(client):
+    sid = wb.create(client)
+    c = client.hub.controller(sid)
+    c.agent.journal('user', text='已发送的消息')
+    c.mine()
+    return sid
+
+
 def test_first_message_toggle_and_session_switch(client, chrome_page, model):
     page = chrome_page
     other = wb.create(client)
     start(page, client, other)
     page.eval('freehandLanguage("zh")')
+    page.wait_for("!!document.querySelector('#log > .welcome') && !$('model').hidden")
+    assert not page.eval("$('read-only').offsetWidth")
+    review_screenshots(page, 'empty-conversation')
     page.eval(f'openFolder({json.dumps(str(client.hub.cwd))})')
     page.wait_for("!view.session && !$('model').hidden")
     assert page.eval("!$('read-only').offsetWidth && $('read-only').dataset.mode === 'normal'")
@@ -52,7 +63,7 @@ def test_first_message_toggle_and_session_switch(client, chrome_page, model):
 
 def test_lock_input_preserves_draft_and_pauses_scheduling(client, chrome_page, model):
     page = chrome_page
-    sid = wb.create(client)
+    sid = existing_session(client)
     start(page, client, sid)
     page.eval('freehandLanguage("zh")')
     click(page, '#input')
@@ -80,7 +91,7 @@ def test_lock_input_preserves_draft_and_pauses_scheduling(client, chrome_page, m
 
 def test_scheduler_panel_and_empty_input_follow_mode(client, chrome_page, model):
     page = chrome_page
-    sid = wb.create(client)
+    sid = existing_session(client)
     client.hub.scheduler.api('save', {'session': sid, 'prompt': '检查', 'kind': 'delay', 'interval': 300,
                                       'confirm': True, 'sandbox': True})
     start(page, client, sid)
@@ -107,7 +118,7 @@ def test_scheduler_panel_and_empty_input_follow_mode(client, chrome_page, model)
 
 def test_busy_and_failed_save(client, chrome_page):
     page = chrome_page
-    start(page, client, wb.create(client))
+    start(page, client, existing_session(client))
     assert page.eval("setState({...view.state, busy: true}); $('read-only').disabled")
     page.eval('setState({...view.state, busy: false}); const originalApi = api; api = async (path, body) => {'
               'if (body?.key === "read_only") throw new Error("save failed"); return originalApi(path, body); }')

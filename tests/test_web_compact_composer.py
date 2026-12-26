@@ -157,7 +157,10 @@ def test_outside_attach_opens_the_file_input_and_paste_keeps_the_draft(client, c
 def test_model_uses_available_toolbar_space_before_truncating(client, chrome_page):
     page = chrome_page
     repo(client.hub.cwd)
-    start(page, client, wb.create(client))
+    c = client.hub.controller(wb.create(client))
+    c.agent.journal('user', text='检查工具栏')
+    c.mine()
+    start(page, client, c.dir.name)
     page.wait_for("!!document.querySelector('#checkout-bar .branch:not([hidden])') && !$('model').hidden")
     page.eval("""const chip = $('model');
       chip.querySelector('.name').textContent = 'Example Model With A Long Reasoning Variant Name';
