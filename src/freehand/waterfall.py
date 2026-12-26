@@ -290,7 +290,7 @@ class Waterfall:
             self.active[fid] = sid
             listener = self.on_idle(c, self.finish, path, fid, sid)
             try:
-                c.send(row['run'])
+                c.send(row['run'], unattended=True)
             except Exception:
                 c.listeners.remove(listener)
                 self.finish(path, fid, sid, 'error')

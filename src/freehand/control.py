@@ -20,7 +20,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from freehand import attachments, conversation_branch, conversation_tree, export, hooks, inputs, session, ui
+from freehand import attachments, conversation_branch, conversation_tree, export, hooks, inputs, questions, session, ui
 from freehand.commands import trim, wait
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
@@ -161,11 +161,17 @@ class _WebAgent(Agent):
 
 
 class Controller:
-    def __init__(self, session_dir: Path, cwd: Path, *, workbench: Any = None) -> None:
+    def __init__(self, session_dir: Path, cwd: Path, *, workbench: Any = None,
+                 user_input: bool = False) -> None:
         self.workbench = workbench
         self.dir, self.cwd = session_dir, cwd
         self.history_index = HistoryIndex()
+        self.lock = threading.RLock()
         self.agent = _WebAgent(session_dir)
+        self.interactive_questions = user_input
+        self.questions = questions.Questions(self.lock, self.questions_changed, self.send)
+        if user_input:
+            self.agent.user_input = self.questions
         self.agent.log_to_stderr = False
         self.agent.observer = self.observe
         self.agent.steerable = True                # someone types here: a message can steer a running response
@@ -174,7 +180,6 @@ class Controller:
         self.fresh = not resumed or not self.agent.items
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
         self.listeners: list[Callable[[dict[str, Any]], Any]] = []
-        self.lock = threading.RLock()
         self.trim_dialog = trim.Dialogue()
         # A restore may wait on a snapshot whose completion needs self.lock.
         self.folder_lock = threading.Lock()
@@ -351,7 +356,20 @@ class Controller:
                 "steer": bool(hasattr(self.agent.provider, "steerable") and self.agent.provider.steerable(self.agent)),
                 "commands": m.get("bash_calls", 0), "items": len(self.agent.items),
                 "undo_off": self.snaps.disabled, "queued": queued,
+                "questions": self.questions.snapshot(),
                 "queued_messages": waiting, "pending": dict(self.pending)}
+
+    def questions_changed(self) -> None:
+        self.emit({"type": "questions_changed", "state": self.state()})
+
+    def answer(self, key: str, answers: list[str] | None) -> None:
+        with self.lock:
+            if self.stopping:
+                raise ControlError("This turn is stopping.")
+            try:
+                self.questions.answer(key, answers)
+            except ValueError as exc:
+                raise ControlError(str(exc)) from None
 
     def invalidate_suggestion(self, *, persist: bool = True) -> None:
         self.suggestions.cancel()
@@ -497,6 +515,9 @@ class Controller:
             output, ok, status = str(data["result"]), True, ""
             if data["name"] == "bash":
                 output, ok, status = ui.bash_parts(output)
+            elif data["name"] == "request_user_input":
+                status, output = questions.receipt(output)
+                ok = bool(status)
             self.emit({"type": "tool_end", "name": data["name"], "output": clip(output), "ok": ok, "status": status})
         elif kind == "compaction_start":
             self.emit({"type": kind})
@@ -570,7 +591,7 @@ class Controller:
                 for name, data in images or []]
 
     def send(self, text: str, images: list[tuple[str, bytes]] | None = None, mode: str = "steer",
-             *, display: dict[str, Any] | None = None, queue_id: str = "") -> str:
+             *, display: dict[str, Any] | None = None, queue_id: str = "", unattended: bool = False) -> str:
         """Start a turn, steer the running one, or defer a separate turn until it finishes.
         Returns "started" or "queued". Raises ControlError when there is nothing to sign a request with."""
         if mode not in ("steer", "queue"):
@@ -603,6 +624,11 @@ class Controller:
             if problem:
                 raise ControlError(problem)
             self.invalidate_suggestion()
+            # Automated turns reuse the desktop controller but have no one waiting to answer.
+            handler = self.questions if self.interactive_questions and not unattended else None
+            if self.agent.user_input is not handler:
+                self.agent.user_input = handler
+                self.agent.load_prompt()
             self.agent.reset_cancel()
             self.stopping = False
             self.busy = True
@@ -677,6 +703,7 @@ class Controller:
     def work(self, text: str, images: list[tuple[str, bytes]]) -> None:
         branch_problem = None
         completed = False
+        finished = False
         try:
             message: str | None = text
             while message:
@@ -715,6 +742,11 @@ class Controller:
                                    "queue_id": entry.get("id") if entry else None,
                                    "pics": [p["image_url"] for p in parts], "n": self.asked_count()})
                     else:
+                        if not self.pending_checkout:
+                            # The last queue drain and idle transition must be atomic with an asynchronous answer.
+                            finished = True
+                            self._finish_work(branch_problem)
+                            return
                         completed = True
                         break
                     # A queued follow-up was written against the old checkout. Never carry the switch to its end.
@@ -722,33 +754,42 @@ class Controller:
                         branch_problem = self.pending_checkout.finish(self, False)
                         self.pending_checkout = None
         finally:
-            if self.tail:
-                self.tail.set()
-            with self.lock:
-                self.checkout_turn = None
-                move, self.pending_checkout = self.pending_checkout, None
-            with ExitStack() as locks:
-                if move:
-                    # Keep the workbench/folder/controller order throughout the idle transition.
-                    locks.enter_context(self.workbench.lock)
-                    locks.enter_context(self.folder_lock)
-                locks.enter_context(self.lock)
-                self.mine()
-                self.busy = False
-                if move:
-                    branch_problem = move.finish(self, completed and not self.stopping and not self.waiting)
-                self.stopping = False
-                self.return_waiting()
-                self.queued.clear()
-                self.waiting.clear()
-                self.deferred.clear()
-                problem = self.apply_pending() or branch_problem
-                state = self.state()
-                # A visible "Stopped" receipt must mean rewind is safe, not that cleanup is still busy.
-                stopped, self._interrupted_event = self._interrupted_event, None
-                if stopped is not None:
-                    self.emit({**stopped, "state": state})
-                self.emit({"type": "idle", "state": state, **({"problem": problem} if problem else {})})
+            if not finished:
+                self._finish_checkout(completed, branch_problem)
+
+    def _finish_checkout(self, completed: bool, branch_problem: str | None) -> None:
+        with self.lock:
+            self.checkout_turn = None
+            move, self.pending_checkout = self.pending_checkout, None
+        with ExitStack() as locks:
+            if move:
+                # Keep the workbench/folder/controller order throughout the idle transition.
+                locks.enter_context(self.workbench.lock)
+                locks.enter_context(self.folder_lock)
+            locks.enter_context(self.lock)
+            self._finish_work(branch_problem, move, completed)
+
+    def _finish_work(self, branch_problem: str | None, move=None, completed: bool = False) -> None:
+        if self.tail:
+            self.tail.set()
+        if self.stopping:
+            self.questions.clear()
+        self.mine()
+        self.busy = False
+        if move:
+            branch_problem = move.finish(self, completed and not self.stopping and not self.waiting)
+        self.stopping = False
+        self.return_waiting()
+        self.queued.clear()
+        self.waiting.clear()
+        self.deferred.clear()
+        problem = self.apply_pending() or branch_problem
+        state = self.state()
+        # A visible "Stopped" receipt must mean rewind is safe, not that cleanup is still busy.
+        stopped, self._interrupted_event = self._interrupted_event, None
+        if stopped is not None:
+            self.emit({**stopped, "state": state})
+        self.emit({"type": "idle", "state": state, **({"problem": problem} if problem else {})})
 
     def return_waiting(self) -> None:
         # Only withdraw browser steers. The inbox can also contain shared `!` output for the next call.
@@ -955,6 +996,7 @@ class Controller:
                 return
             first = not self.stopping
             self.stopping = True
+            self.questions.clear()
         if first:
             self.emit({"type": "stopping"})
         self.agent.cancel()
@@ -1255,6 +1297,7 @@ class Controller:
             with self.lock:
                 self.agent.rewind_to(cut)
                 self.agent.meta.pop("workspace", None)
+                self.questions.clear()
                 self.agent.journal("rewind", users=n)
                 self.agent.save_meta()
                 self.mine()
