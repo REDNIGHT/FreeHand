@@ -38,7 +38,10 @@ boundary around Freehand, and inside it every decision is the model's.
   token in the address it prints. Whoever has that address while it runs can run commands as you.
 - **MCP servers are yours.** They come from your own `config.json` or, in ACP sessions, from the connected client,
   never automatically from a repository. A call runs with your permissions like any other command. Client-supplied
-  MCP connection details remain session-local; tool results can still contain secrets and become part of history.
+  MCP connection details remain session-local and do not use personal MCP sign-ins. Tool results can still contain
+  secrets and become part of history. Remote MCP OAuth contacts the server's authorization service for discovery,
+  registration, sign-in and renewal. Its credentials are kept in the active profile's `mcp-oauth.json` (mode `0600`),
+  separate from model credentials. `freehand mcp logout NAME` removes the local record, not the grant at the provider.
 - **ACP clients are trusted local applications.** `freehand acp` accepts commands and session MCP servers from the
   client that started it. It adds no sandbox and does not use ACP permission prompts or a client's filesystem and
   terminal tools. Client-injected stdio MCP servers execute as you; an editor's approval UI is not a boundary around

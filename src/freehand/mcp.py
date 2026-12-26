@@ -36,7 +36,8 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from freehand import __version__
+from freehand import __version__, mcp_oauth
+from freehand.mcp_oauth import expand
 from freehand.runtime import auth, pylaunch
 
 PROTOCOL = "2025-06-18"
@@ -58,14 +59,20 @@ _OPENER = urllib.request.build_opener(_NoRedirect)
 class McpError(Exception):
     """What went wrong with a server, in words for whoever ran the command."""
 
+    def __init__(self, message: str, status: int | None = None, challenge: str = "") -> None:
+        super().__init__(message)
+        self.status = status                         # the HTTP status, when that is what went wrong
+        self.challenge = challenge                   # a 401's WWW-Authenticate header
+
 
 class McpTimeout(McpError):
     pass
 
 
-def expand(value: Any) -> str:
-    """`${NAME}` from the environment; a name that is not set becomes nothing."""
-    return re.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}", lambda m: os.environ.get(m.group(1), ""), str(value))
+def uses_oauth(spec: dict[str, Any]) -> bool:
+    # ACP clients supply session-local settings; a matching name and URL must not grant a personal login.
+    return bool(spec.get("url")) and not spec.get("_literal") and not any(
+        str(k).lower() == "authorization" for k in spec.get("headers") or {})
 
 
 def servers(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -163,8 +170,9 @@ class Stdio:
 class Http:
     """A server at a URL: each message is a POST; its answer is one JSON message, or an event stream of them."""
 
-    def __init__(self, spec: dict[str, Any]) -> None:
+    def __init__(self, spec: dict[str, Any], name: str | None = None) -> None:
         self.url = str(spec["url"])
+        self.name, self.spec = (name if uses_oauth(spec) else None), spec
         value = str if spec.get("_literal") else expand
         self.headers = {str(k): value(v) for k, v in (spec.get("headers") or {}).items()}
         self.session: str | None = None
@@ -173,8 +181,30 @@ class Http:
         self.timeout = TIMEOUT_S
 
     def send(self, message: dict[str, Any]) -> None:
+        if not self.name:
+            return self._post(message)
+        try:
+            token = mcp_oauth.access_token(self.name, self.url, self.spec)
+            try:
+                return self._post(message, token)
+            except McpError as exc:
+                if exc.status != 401 or not (exc.challenge or token):
+                    raise
+                ask = bool(exc.challenge) and os.environ.get("FREEHAND_MCP_AUTOLOGIN") != "0"
+                token = mcp_oauth.renew(self.name, self.url, self.spec, token, exc.challenge, signin=ask)
+                if not token:
+                    raise McpError(f"{exc}\nThe server asks for a sign-in; run `freehand mcp login {self.name}`.",
+                                   401) from None
+        except mcp_oauth.OAuthError as exc:
+            raise McpError(f"Signing in failed: {exc}", 401) from None
+        # Replay once with this grant. Looking it up again could immediately renew a short-lived token.
+        self._post(message, token)
+
+    def _post(self, message: dict[str, Any], token: str | None = None) -> None:
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
                    "User-Agent": f"freehand/{__version__}", **self.headers}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         if self.session:
             headers["Mcp-Session-Id"] = self.session
         if self.version:
@@ -209,8 +239,11 @@ class Http:
                 raise McpError(f"the server redirected (HTTP {exc.code}) to {where}; redirects are not followed, "
                                "because the configured headers are for this address only. Check the complete "
                                "endpoint with the service provider before changing the server's url") from None
-            detail = exc.read().decode("utf-8", "replace")[:500].strip()
-            raise McpError(f"the server answered HTTP {exc.code}" + (f": {detail}" if detail else "")) from None
+            # An authenticated endpoint can echo a request header in its diagnostics.
+            detail = "" if token else exc.read(500).decode("utf-8", "replace").strip()
+            challenge = mcp_oauth.bearer_challenge(exc.headers) if exc.code == 401 else ""
+            raise McpError(f"the server answered HTTP {exc.code}" + (f": {detail}" if detail else ""),
+                           exc.code, challenge) from None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise McpError(f"could not reach {self.url} ({getattr(exc, 'reason', exc)})") from None
 
@@ -234,7 +267,7 @@ class Http:
 class Client:
     def __init__(self, name: str, spec: dict[str, Any], timeout: float = TIMEOUT_S) -> None:
         self.name, self.timeout, self.n = name, timeout, 0
-        self.transport: Any = Http(spec) if spec.get("url") else Stdio(spec)
+        self.transport: Any = Http(spec, name) if spec.get("url") else Stdio(spec)
         if isinstance(self.transport, Http):
             self.transport.timeout = timeout
 

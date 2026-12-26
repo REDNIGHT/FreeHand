@@ -68,6 +68,7 @@
 | F054 | 同一轮中途送达的补充消息将此前工作折叠到上方 | `sync/upstream-stability` | 应用层 | #1057 |
 | F055 | Print 模式启动失败和用户中断返回结构化结果 | `sync/upstream-stability` | 应用层 | #1059 |
 | F056 | 终端模型菜单显示输入、缓存读写和输出参考价格 | `sync/upstream-stability` | 应用层 | #1061 |
+| F057 | 远程 MCP 浏览器登录、自动续期与本地退出 | `sync/upstream-stability` | 应用层 | #1058 |
 
 ## 实现、数据与升级检查
 
@@ -139,6 +140,7 @@
 | F054 | `web/app.js`、`web/history-window.js` | 保留工具顺序、分页边界、最终回复和阅读位置 |
 | F055 | `cli.py`、`session.py`、`ui.py` | `-p --json` 启动失败带错误码，中断返回 130 |
 | F056 | `ui.py` | 仅读取内置价格和本地目录，不改变计费或模型请求 |
+| F057 | `mcp_oauth.py`、`mcp.py`、`cli.py`、`server.py` | 按配置目录、服务名和 URL 隔离；手动授权头优先，ACP 临时服务不复用个人登录 |
 
 F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
 F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。
@@ -490,6 +492,7 @@ F036 仅在离开时未跟随最新的会话恢复阅读点。按轮次、正文
 | F054 | `test_web_polish.py`、`test_web_timeline.py`、`test_web_sessions.py` |
 | F055 | `test_setup.py`、`test_terminal_startup_cleanup.py` |
 | F056 | `test_terminal_model_connections.py`、`test_tui.py` |
+| F057 | `test_mcp_oauth.py`、`test_mcp.py`、`test_mcp_redirect.py`、`test_acp_mcp.py`、`test_server.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
 

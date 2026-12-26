@@ -1375,6 +1375,11 @@ class Handler(BaseHTTPRequestHandler):
             name, raw = str(data.get("name") or ""), session.read_settings().get("mcp_servers")
             raw = raw if isinstance(raw, dict) else {}
             if data.get("remove"):
+                from freehand import mcp_oauth
+                try:
+                    mcp_oauth.forget(name)
+                except mcp_oauth.OAuthError as exc:
+                    raise ApiError(409, str(exc)) from None
                 session.save_setting("mcp_servers", {k: v for k, v in raw.items() if k != name})
                 return hub.settings(hub.location(data))
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
