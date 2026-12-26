@@ -3175,6 +3175,11 @@ function initPanelResize() {
 function mergingHere() {
   return view.session && view.mergingSession === view.session;
 }
+let mergeSendTip;
+function showMergeSendTip() {
+  const button = $("send");
+  if (!button.classList.contains("stop") && !mergeSendTip?.isConnected) mergeSendTip = toast(button.title);
+}
 function drawSendButton() {
   const busy = Boolean(view.state && view.state.busy);
   const stopping = Boolean(busy && view.state && view.state.stopping);
@@ -3185,6 +3190,7 @@ function drawSendButton() {
   const queued = view.state?.waterfall_stage === "queued";
   $("input").disabled = $("attach").disabled = queued;
   const merging = !stop && mergingHere();
+  if (!merging) mergeSendTip?.remove();
   send.disabled = queued || merging || view.savingReadOnly || (stop && stopping) || Boolean(pendingAttachments().length);
   send.classList.toggle("stopping", stop && stopping);
   send.classList.toggle("empty", !busy && !typed);
@@ -3194,7 +3200,7 @@ function drawSendButton() {
   }
   if (stop) send.title = stopping ? "Stopping…" : "Stop (Esc)";
   else if (merging) send.title = document.documentElement.lang === "zh-CN"
-    ? "正在合并，请等待合并完成" : "Merge in progress. Wait for it to finish.";
+    ? "正在合并，请等待合并完成后再发送。" : "Merge in progress. Wait for it to finish before sending.";
   else if (busy) send.title = view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
     : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`;
   else if (view.state?.elsewhere) send.title = "The model works on this session elsewhere; send once it is done";
@@ -5311,8 +5317,8 @@ function syncWaiting(state) {
 }
 
 async function send(mode = "steer") {
-  if (view.projectView || view.sending || view.savingReadOnly || mergingHere()
-      || view.state?.waterfall_stage === "queued") return;
+  if (view.projectView || view.sending || view.savingReadOnly || view.state?.waterfall_stage === "queued") return;
+  if (mergingHere()) return showMergeSendTip();
   if (pendingAttachments().length) { toast("Wait for the attached files to finish reading"); return; }
   if (attachmentReads.some((r) => r.key === draftKey() && r.error)) {
     notice("Some attachments could not be added. Remove or reattach the failed files before sending.");
@@ -7305,6 +7311,10 @@ const stop = () => {
     notice(err.message);
   });
 };
+// Disabled buttons still receive pointer presses, but not clicks.
+$("send").addEventListener("pointerdown", (event) => {
+  if (event.button === 0 && event.currentTarget.disabled && mergingHere()) showMergeSendTip();
+});
 $("send").addEventListener("click", (event) => {
   if (!$("send").classList.contains("stop")) { setTimeout(() => input.focus()); return; }   // the form sends
   event.preventDefault();
