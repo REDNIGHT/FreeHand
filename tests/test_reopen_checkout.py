@@ -5,7 +5,7 @@ import json
 from browser_ui import refresh_worktrees
 from freehand import session
 from freehand.vcs import hg
-from test_gitflow import linked, repo as git_repo
+from test_gitflow import linked, repo as git_repo, switch
 from test_mercurial import repo as hg_repo, client as hg_client
 from test_web_e2e import chrome_page as page_fixture
 from test_web_workbench import start
@@ -180,6 +180,8 @@ def test_reopen_refreshes_composer_and_visible_worktrees(client, chrome_page):
     click_checkout(page, sid, target, 'renamed', 'git', 'feature/native')
     click_checkout(page, other, root, 'main', 'git')
     click_checkout(page, sid, target, 'renamed', 'git', 'feature/native')
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("document.querySelector('.chip.branch').title.includes('实际分支：renamed')")
     assert page.eval('input.value') == 'keep draft'
     assert git(root, 'branch', '--show-current').strip() == 'main'
     assert not page.exceptions
@@ -207,4 +209,36 @@ def test_click_reloads_registered_hg_share_in_both_views(mercurial, repo, tmp_pa
     click_checkout(page, other, repo, 'default', 'hg')
     click_checkout(page, sid, target, '离线', 'hg', '网络')
     assert hg(repo, 'branch').strip() == 'default'
+    assert not page.exceptions
+
+
+def test_branch_preview_checks_once_and_ignores_a_late_reply_after_switching(client, chrome_page):
+    root, target, sid = linked(client)
+    assert switch(client, sid, root, target)[0] == 200
+    git(target, 'switch', '-c', 'renamed')
+    page, other = chrome_page, another_conversation(client)
+    start(page, client, other)
+    page.eval("freehandPanels.openPanel('git', {worktrees: true})")
+    refresh_worktrees(page)
+    # Hold only the live branch response. Neither the saved label nor the panel should wait for it.
+    page.eval('''window.checks = []; window.scans = 0;
+        const read = api;
+        api = async (url, ...args) => {
+          if (url.includes('/workbench/git-summary?')) scans++;
+          const hold = url.includes('picker=current') && checks.push(view.session) === 1;
+          const data = await read(url, ...args);
+          if (hold) await new Promise(done => window.releaseCheck = done);
+          return data;
+        };''')
+    page.eval(f"openSession('{sid}')")
+    page.wait_for("!!window.releaseCheck && !!document.querySelector('.git-worktree')")
+    chip = "document.querySelector('.chip.branch')"
+    assert page.eval(f"{chip}.textContent === 'feature/native' && !{chip}.querySelector('.branch-warning')")
+    page.eval("freehandLanguage('zh')")
+    page.eval('freehandPanels.checkBranch(); true')
+    assert page.eval('[checks, scans]') == [[sid], 0]
+    page.eval(f"openSession('{other}')")
+    page.wait_for(f"{chip}.textContent === 'main' && checks.includes('{other}')")
+    page.eval('releaseCheck(); new Promise(done => requestAnimationFrame(() => done(true)))')
+    assert page.eval(f"{chip}.textContent === 'main' && !{chip}.querySelector('.branch-warning')")
     assert not page.exceptions
