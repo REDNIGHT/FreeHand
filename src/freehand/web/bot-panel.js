@@ -55,6 +55,7 @@
         await flush(sid);
         const action = toggle ? { action: "set-enabled", enabled: !data.enabled } : { action: "get" };
         data = await api(path(sid), action);
+        if (toggle && view.tree) view.treeUI.botChanged(sid, data.enabled);
         if (live()) draw();
       } catch (e) {
         if (!live()) return;

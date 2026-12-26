@@ -33,7 +33,9 @@
   width: calc(var(--line-half) * var(--tree-time, 0)); background: var(--ok);
 }
 #sessions .tree-empty:focus { background: var(--press); }
-#sessions .tree-empty .name .i { color: var(--soft); width: 14px; height: 14px; vertical-align: -2px; }
+#sessions .tree-kind { color: var(--muted); }
+#sessions .current .tree-kind { color: var(--ink); }
+#sessions .row .name .tree-kind .i { width: 14px; height: 14px; vertical-align: -2px; color: inherit; }
 .tree-row .tree-fold { position: absolute; left: 0; width: 22px; height: 24px; }
 .tree-fold .i { width: 15px; height: 15px; }
 .tree-fold[aria-expanded=true] .i { transform: rotate(90deg); }

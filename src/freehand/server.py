@@ -495,6 +495,7 @@ class Hub:
                   and (session.project_path(s) is None or session.project_path(s) in listed)]
         revision = None
         if tree:
+            from freehand import bot_panel
             layout = conversation_tree.layout(found, [p["path"] for p in projects])
             revision = layout.revision
             groups = {p["path"]: p for p in [no_project, *projects]}
@@ -510,6 +511,7 @@ class Hub:
                                       **({"flow": True} if "flow" in layout.empty_nodes[info['id']] else {})})
                         continue
                     row = self.row(info)
+                    row["bot_enabled"] = bot_panel.load(info["path"])["enabled"]
                     status = "running" if row["busy"] else conversation_tree.status(info)
                     group["sessions"].append({**row, "parent": parent, "busy": status == "running", "status": status})
             projects = [groups[path] for path in layout.projects if path in groups]
