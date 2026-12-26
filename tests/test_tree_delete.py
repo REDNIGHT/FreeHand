@@ -345,6 +345,9 @@ def test_hg_occupied_then_dirty_then_retired_with_bookmark(mercurial, repo, syst
     c = share(mercurial, branch='topic')
     target, d = c.cwd, c.dir
     (target / 'notes.local').write_text('ignored')
+    (target / 'code').write_text('not merged')
+    hg(target, 'commit', '-m', 'topic only')
+    node = hgflow.current(target)['node']
     data = review(mercurial, d)
     assert data['bookmark'] == 'topic' and data['path'] == str(target)
     occupant = share(mercurial, path=str(target))
@@ -361,6 +364,8 @@ def test_hg_occupied_then_dirty_then_retired_with_bookmark(mercurial, repo, syst
     destination = system_trash if sys.platform == 'darwin' else auth.home() / 'retired-hg'
     retired, = destination.iterdir()
     assert (retired / 'notes.local').read_text() == 'ignored'
+    assert hg(repo, 'cat', '-r', node, 'code') == 'not merged'
+    assert (repo / 'code').read_text() == 'initial\n'
     assert hgflow.current(retired)['bookmark'] == 'topic' and hgflow.current(repo)['bookmark'] == 'original'
     assert str(target) not in workbench.read_json(hgshares.registry(repo))
 
