@@ -134,7 +134,7 @@ def test_external_share_trust_and_forget(client, repo, tmp_path):
     assert err.value.status == 409
 
 
-def test_no_remove_while_active_dirty_or_unintegrated(client, repo):
+def test_no_remove_while_active_dirty_or_replaced(client, repo):
     sid = create(client)
     c = share(client, mode='folder')
     folder = c.cwd
@@ -149,14 +149,26 @@ def test_no_remove_while_active_dirty_or_unintegrated(client, repo):
     assert folder.exists()
     (folder / 'code').write_text('keep')
     refused('pending')
-    hg(folder, 'commit', '-m', 'independent')
-    refused('unintegrated')
-    hg(folder, 'update', '--check', '-r', '0')
-    refused('unintegrated')
+    hg(folder, 'revert', '--no-backup', 'code')
     original = folder.rename(folder.with_name('moved'))
     folder.symlink_to(original, target_is_directory=True)
     refused('replaced')
     assert (original / 'code').read_text() == 'initial\n'
+
+
+def test_remove_clean_share_after_switching_away_from_unmerged_commit(client, repo, system_trash):
+    sid = create(client)
+    c = share(client, branch='topic')
+    folder = c.cwd
+    client.hub.remove(c.dir.name)
+    (folder / 'code').write_text('independent')
+    hg(folder, 'commit', '-m', 'independent')
+    node = hgflow.current(folder)['node']
+    hg(folder, 'update', '--check', '-r', '0')
+    status, result = post(client, 'git', sid, action='worktree-remove', path=str(folder), confirm=True)
+    assert status == 200, result
+    assert not folder.exists() and (repo / 'code').read_text() == 'initial\n'
+    assert hg(repo, 'cat', '-r', node, 'code') == 'independent'
 
 
 def test_explicit_branch_and_divergent_merge(client, repo):

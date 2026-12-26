@@ -148,6 +148,34 @@ def test_checked_change_is_reported_not_downgraded(tmp_path, page):
         e2e.stop(httpd, model)
 
 
+def test_hg_unmerged_commit_in_another_share_allows_cleanup(repo, page):
+    from pathlib import Path
+    from freehand import hgshares
+    from freehand.vcs import hg
+    session.set_trust(repo, True)
+    d = hgshares.bind(repo, {'vcs': 'hg', 'branch': 'docs'})
+    session.set_title(d, '文档整理')
+    (d / 'messages.json').write_text('[{"time":3}]')
+    other = repo.parent / 'other'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(other))
+    (other / 'code').write_text('unrelated')
+    hg(other, 'commit', '-m', 'unrelated')
+    model = FakeResponses([])
+    httpd, _ = e2e.serve(repo, model.url, page)
+    try:
+        page.eval("freehandLanguage('zh')")
+        tree(page, d)
+        ask(page, d)
+        assert page.eval(f'!{CHECK}.disabled && !{CHECK}.checked')
+        page.eval(f'{CHECK}.click()')
+        assert page.eval(f'{CHECK}.checked')
+        review_screenshots(page, 'hg-share-cleanup')
+        page.eval(CANCEL)
+        assert d.exists() and Path(session.info(d)['cwd']).is_dir() and not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
 def test_hg_bookmark_and_occupied_conversation_only(repo, page):
     from freehand import hgshares
     session.set_trust(repo, True)
