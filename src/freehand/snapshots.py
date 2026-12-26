@@ -499,11 +499,11 @@ class Snapshots:
                 return None
         return out.stdout if out.returncode == 0 else None
 
-    def changes_since(self, commit: str) -> list[tuple[str, str]]:
+    def changes_since(self, commit: str, now: str | None = None) -> list[tuple[str, str]]:
         """(status, path) for every file that differs between *commit* and the files now: A added, M modified,
         D deleted since the checkpoint."""
         self._check_workdir(commit)
-        now = self._commit("now")
+        now = now or self._commit("now")
         out = self._git("diff", "--name-status", "--no-renames", "-z", commit, now, "--", *NO_HG)
         return [(s, p) for s, p in self._pairs(out) if p not in self._hg_omitted]
 
@@ -620,9 +620,18 @@ class Snapshots:
 
     def restore_paths(self, commit: str, paths: list[str]) -> list[tuple[str, str]]:
         """Put back only *paths*, of the files that changed since *commit*; the checkpoint stays."""
+        return self.restore_selected(commit, paths)[1]
+
+    def restore_selected(self, commit: str, paths: list[str], expected: str | None = None
+                         ) -> tuple[str, list[tuple[str, str]]]:
+        """Return the pre-restore snapshot too, so recovery can use exactly the version we checked."""
         wanted = set(paths)
         with self._locked():
-            return self._restore(commit, [c for c in self.changes_since(commit) if c[1] in wanted])
+            now = self._commit("before file restore")
+            if expected and self._tree(expected, paths) != self._tree(now, paths):
+                raise SnapshotError("The selected files changed. Review the latest changes and try again.")
+            changes = [c for c in self.changes_since(commit, now) if c[1] in wanted]
+            return now, self._restore(commit, changes)
 
     def restore(self, commit: str) -> list[tuple[str, str]]:
         """Put back every file that changed since *commit*. Returns those changes."""
@@ -688,15 +697,25 @@ class Snapshots:
             safepath.remove(self.workdir, target)
 
     def _restore(self, commit: str, changes: list[tuple[str, str]] | None = None) -> list[tuple[str, str]]:
+        selected = changes is not None
         if changes is None:
             changes = self.changes_since(commit)
         self._check_restore(changes)
+        if selected:
+            # Children (including ignored files) aren't part of a single-file restore or its recovery record.
+            for status, path in changes:
+                target = self.workdir / path
+                if not target.is_symlink() and target.is_dir():
+                    raise SnapshotError(f"Cannot restore {path}: a folder is in the way. No files were changed.")
+                if status == "D" and os.path.lexists(target):
+                    raise SnapshotError(f"Cannot restore {path}: the current file is not in the snapshot.")
         to_checkout: list[str] = []
         for status, path in changes:
             if status == "A":
                 self._remove(path)
             else:
-                self._clear_dir(path)
+                if not selected:
+                    self._clear_dir(path)
                 to_checkout.append(path)
         for i in range(0, len(to_checkout), 200):
             self._git("checkout", commit, "--", *(f":(literal){p}" for p in to_checkout[i:i + 200]))
