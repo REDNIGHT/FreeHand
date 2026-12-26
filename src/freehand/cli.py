@@ -581,15 +581,44 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 0 if ok and rc == 0 else 1
 
 
+def startup_select(title: str, rows: list[tuple[str, str]], **options: Any) -> int | None:
+    """A picker shown before the session's own screen exists, in the colours of the terminal it is drawn on."""
+    from freehand import session, style, tui
+    setting = session.load_settings().get("theme")
+    styles = {name: style.pt_style(palette) for name, palette in style.PALETTES.items()}
+    if setting in style.PALETTES or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return tui.select(title, rows, style=styles[style.detect(setting)], **options)
+    from prompt_toolkit.input import create_input
+    from prompt_toolkit.output import create_output
+    from prompt_toolkit.styles import DynamicStyle
+    from freehand.terminal_theme import TerminalTheme
+
+    def changed(name: str) -> None:
+        style.terminal_background = name          # the session that follows starts in this palette
+        tui.redraw_questions()
+
+    # The terminal's answer has to be read by the picker's own input: read ahead of it, a late answer reached the
+    # picker as Escape and cancelled it, and the program left without a word.
+    pt_input, pt_output = create_input(), create_output()
+    theme = TerminalTheme(pt_input, pt_output, changed)
+    try:
+        with pt_input.raw_mode():                 # or the terminal's answer is echoed before the picker reads it
+            theme.set_auto(True)
+            theme.refresh()
+            return tui.select(title, rows, style=DynamicStyle(lambda: styles[style.detect(setting)]),
+                              input=pt_input, output=pt_output, **options)
+    finally:
+        theme.close()
+
+
 def ask_trust(cwd: Path) -> bool | None:
     """The first time in a folder: whether the person trusts what is in it. None when they backed out."""
-    from freehand import session, style, tui
-    palette = style.PALETTES[style.detect(session.load_settings().get("theme"))]
+    from freehand import session
     rows = [("Yes, I trust this folder", "its AGENTS.md and project skills are loaded"),
             ("No", "its AGENTS.md and project skills are left out")]
-    pick = tui.select("Do you trust the files in this folder?", rows, style=style.pt_style(palette), filterable=False,
-                      subtitle=f"{session.project_key(cwd)}\n Either way, commands run with your permissions: Freehand "
-                               "has no sandbox. Use a container for code you do not trust.")
+    pick = startup_select("Do you trust the files in this folder?", rows, filterable=False,
+                          subtitle=f"{session.project_key(cwd)}\n Either way, commands run with your permissions: "
+                                   "Freehand has no sandbox. Use a container for code you do not trust.")
     if pick is None:
         return None
     session.set_trust(cwd, pick == 0)
@@ -712,10 +741,8 @@ def pick_session(cwd: Path, wanted: str | None, latest: bool) -> Path | None:
         return None
     if latest:
         return found[0]["path"]
-    from freehand import style, tui, ui
-    palette = style.PALETTES[style.detect(session.load_settings().get("theme"))]
-    pick = tui.select("Resume a session", ui.session_rows(found), style=style.pt_style(palette),
-                      subtitle="Esc starts a new session")
+    from freehand import ui
+    pick = startup_select("Resume a session", ui.session_rows(found), subtitle="Esc starts a new session")
     return found[pick]["path"] if pick is not None else None
 
 
