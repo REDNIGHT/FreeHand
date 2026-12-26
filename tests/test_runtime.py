@@ -725,6 +725,38 @@ def test_an_edit_counts_as_viewing_images_only_when_it_adds_images_and_nothing_e
     assert mod.viewed_images(before, [*before[1:], appended[-1]]) is None   # an item dropped as well
 
 
+@pytest.mark.parametrize("second_edit", [slice(1, None), slice(None)])
+def test_a_second_edit_before_a_save_does_not_repeat_or_drop_items(tmp_path, second_edit):
+    h = make_session(tmp_path, "http://127.0.0.1:1")
+    agent = load_runtime(h).Agent(h)
+    agent.items = [{"role": "user", "content": "u1"}, {"role": "assistant", "content": "a1"}]
+    agent.save_transcript()
+    grown = agent.items + [{"role": "user", "content": "u2"}, {"role": "assistant", "content": "a2"}]
+    (h / "transcript.json").write_text(json.dumps({"items": grown}))
+    agent.load_transcript_if_edited()
+    agent.items.append({"role": "user", "content": "u3"})   # output of the current turn, not saved yet
+    (h / "transcript.json").write_text(json.dumps({"items": grown[second_edit]}, indent=1))
+    agent.load_transcript_if_edited(when="mid-turn")
+    assert [item["content"] for item in agent.items] == [item["content"] for item in grown[second_edit]] + ["u3"]
+
+
+def test_a_second_edit_after_shortening_history_keeps_the_unsaved_tool_call_and_result(tmp_path):
+    h = make_session(tmp_path, "http://127.0.0.1:1")
+    agent = load_runtime(h).Agent(h)
+    agent.items = [{"role": "user", "content": "question"}, {"role": "assistant", "content": "old answer"}]
+    agent.save_transcript()
+    path = h / "transcript.json"
+    path.write_text(json.dumps({"items": agent.items[:1]}))
+    agent.load_transcript_if_edited()
+    call = {"type": "function_call", "name": "bash", "call_id": "c1", "arguments": "{}"}
+    result = {"type": "function_call_output", "call_id": "c1", "output": "done"}
+    agent.items.extend([call, result])
+    edited = {"role": "user", "content": "revised question"}
+    path.write_text(json.dumps({"items": [edited]}))
+    agent.load_transcript_if_edited(when="mid-turn")
+    assert agent.items == [edited, call, result]
+
+
 @pytest.mark.parametrize('restart', [False, True])
 @pytest.mark.parametrize('missing', ['function_call', 'function_call_output'])
 def test_edit_cannot_split_a_tool_pair(tmp_path, missing, restart):
