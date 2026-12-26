@@ -562,10 +562,14 @@
       `本地分支及最后提交时间（快照，请实时复核）：\n${facts}`);
   }
 
-  function branchHeader(field, refresh) {
-    const bar = el("div", "branch-header");
+  function branchHeader(field, refresh, tools) {
     refresh.title = "Refresh local branches";
     refresh.setAttribute("aria-label", refresh.title);
+    if (tools) {
+      tools.append(refresh);
+      return field;
+    }
+    const bar = el("div", "branch-header");
     bar.append(field, refresh);
     return bar;
   }
@@ -698,7 +702,7 @@
           tools = null;
         }
         if (tab === "Branches" && !content.contains(refresh)) {
-          content.prepend(branchHeader(mainline, refresh));
+          content.prepend(branchHeader(mainline, refresh, content.querySelector(".branch-tools")));
         } else if (tab !== "Worktrees" && !refresh.isConnected) {
           refresh.title = "Refresh";
           refresh.setAttribute("aria-label", refresh.title);
