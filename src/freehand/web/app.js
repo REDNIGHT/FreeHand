@@ -7042,11 +7042,12 @@ async function openSettings(tab = null, adding = null) {
         pane.append(form);
       },
       skills() {
-        // The workbench already lists personal skills.
-        const project = data.skills.filter((skill) => skill.source === "project");
-        if (project.length) {
-          pane.append(el("h3", "", "From this project"));
-          for (const skill of project) pane.append(card(skill.name, skill.description || short(skill.path)));
+        const groups = [["shared", "Shared personal skills (read-only)"], ["project", "From this project"]];
+        for (const [group, title] of groups) {
+          const skills = data.skills.filter((skill) => skill.source === group);
+          if (!skills.length) continue;
+          pane.append(el("h3", "", title));
+          for (const skill of skills) pane.append(card(skill.name, skill.description || short(skill.path)));
         }
         pane.append(el("h3", "", "Instructions for every conversation"));
         const where = data.instructions || `${data.home}/AGENTS.md`;
