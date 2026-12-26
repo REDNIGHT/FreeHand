@@ -171,7 +171,7 @@ class Controller:
         self.agent.steerable = True                # someone types here: a message can steer a running response
         hooks.attach(self.agent, session_dir, cwd)
         resumed = bool(self.agent.start())
-        self.waterfall_stage = (waterfall.load_task(self.dir, self.agent.cfg) or {}).get("stage")
+        self.waterfall_stage = (waterfall.load_task(self.dir) or {}).get("stage")
         self.fresh = not resumed or not self.agent.items
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
         self.listeners: list[Callable[[dict[str, Any]], Any]] = []

@@ -1,6 +1,5 @@
 """Waterfall uses real checkout and session storage, and a local scripted model."""
 from pathlib import Path
-import runpy
 import threading
 from urllib.parse import urlencode
 
@@ -379,23 +378,3 @@ def test_edit_only_writes_the_task_file(board):
     task.write_text('{', encoding='utf-8')
     result = board.post('edit', id=sid, run='不可覆盖', status=409)
     assert waterfall.FILE in result['error'] and task.read_text() == '{'
-
-
-def test_offline_task_split_requires_explicit_action(board):
-    split = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'scripts' / 'split_waterfall.py'))['split']
-    sid = board.create()
-    folder = session.sessions_dir() / sid
-    config = board.config(sid)
-    task = dict(stage='done', queued_at=None, run='原执行消息', commit='abcdef')
-    session._atomic_write_json(folder / 'config.json', {**config, 'waterfall': task})
-    with pytest.raises(workbench.WorkbenchError, match='split_waterfall'):
-        waterfall.load_task(folder, board.config(sid))
-    with pytest.raises(ValueError, match='未覆盖'):
-        split(folder)
-    assert board.config(sid)['waterfall'] == task and board.task(sid)['stage'] == 'prep'
-    (folder / waterfall.FILE).unlink()
-    with pytest.raises(workbench.WorkbenchError, match='split_waterfall'):
-        board.state()
-    assert not (folder / waterfall.FILE).exists()
-    assert split(folder) and not split(folder)
-    assert board.task(sid) == task and board.config(sid) == config

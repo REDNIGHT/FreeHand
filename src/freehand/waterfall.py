@@ -23,29 +23,16 @@ STAGES = {'prep': 0, 'queued': 1, 'running': 2, 'stopped': 2, 'done': 3}
 STALE = 'Flow changed. Refresh and try again. 流已变化，请刷新后重试。'
 
 
-def validate_task(state, folder):
-    require(isinstance(state, dict) and isinstance(state.get('stage'), str) and state['stage'] in STAGES
-            and isinstance(state.get('run'), str) and 'queued_at' in state and 'commit' in state,
-            f'Invalid waterfall.json: {folder.name}', 409)
-
-
-def check_split(folder, config):
-    if 'waterfall' in config:
-        raise WorkbenchError(f'{folder.name} 的流任务仍在 config.json，请先离线运行 scripts/split_waterfall.py。', 409)
-
-
-def load_task(folder, config=None):
-    if config is not None:
-        check_split(folder, config)
+def load_task(folder):
     try:
         state = json.loads((folder / FILE).read_text(encoding='utf-8'))
     except FileNotFoundError:
-        if config is None:
-            check_split(folder, workbench.read_json(folder / 'config.json'))
         return None
     except (OSError, ValueError) as exc:
         raise WorkbenchError(f'Cannot read {folder / FILE}: {exc}', 409) from exc
-    validate_task(state, folder)
+    require(isinstance(state, dict) and isinstance(state.get('stage'), str) and state['stage'] in STAGES
+            and isinstance(state.get('run'), str) and 'queued_at' in state and 'commit' in state,
+            f'Invalid waterfall.json: {folder.name}', 409)
     return state
 
 

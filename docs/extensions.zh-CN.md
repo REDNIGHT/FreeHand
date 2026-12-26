@@ -261,14 +261,6 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 空闲后在会话锁内原子保存。解除流绑定时移除文件，使用 `session.json` 的 `keep_empty` 保留尚无消息的任务。
 核对启动恢复、空任务可见性、归档、删除和工作树切换，运行 `test_waterfall.py`、`test_web_waterfall.py`。
 
-旧配置不能直接使用。经用户确认后先关闭使用该数据目录的应用与后台调度，备份数据，在仓库根目录手动执行：
-
-```sh
-PYTHONPATH=src uv run --no-sync python scripts/split_waterfall.py --home <数据目录>
-```
-
-脚本先写独立文件，再移除配置中的旧字段。两处不一致时停止，核对后可重跑；不会自动迁移或覆盖冲突数据。
-
 ## 内核例外：Responses 工具记录完整性（F001、F014）
 
 按已合入的官方提交 `d9feaa6` 核对，内核差异限于 `runtime/agent.py`、`runtime/providers.py` 和
