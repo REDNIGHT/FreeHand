@@ -257,13 +257,10 @@ class ScreenLog:
             frags = self._parse(line)
             if query:
                 text = "".join(t for _, t in frags).lower()
-                at = text.find(query)
-                while at >= 0:
-                    start = get_cwidth(text[:at])
-                    current = found == (n, start)
-                    frags = highlight(frags, start, start + get_cwidth(query),
-                                      " class:search.current" if current else " class:search")
-                    at = text.find(query, at + len(query))
+                starts = match_cells(text, query)
+                if starts:
+                    current = found[1] if found and found[0] == n else None
+                    frags = highlight_matches(frags, starts, get_cwidth(query), current)
             if sel and sel[0][0] <= n <= sel[1][0]:
                 lo, hi = self._bounds(n)
                 frags = highlight(frags, max(sel[0][1] if n == sel[0][0] else 0, lo),
@@ -300,10 +297,7 @@ class ScreenLog:
             if q:
                 for n in range(self._count()):
                     text = self.plain(n).lower()
-                    at = text.find(q)
-                    while at >= 0:
-                        hits.append((n, get_cwidth(text[:at])))
-                        at = text.find(q, at + len(q))
+                    hits.extend((n, start) for start in match_cells(text, q))
             if not hits:
                 self.found = None
                 self.on_change()
@@ -447,6 +441,39 @@ def cells(text: str, start: int, end: int) -> str:
             out.append(ch)
         col += get_cwidth(ch)
     return "".join(out)
+
+
+def match_cells(text: str, query: str) -> list[int]:
+    """Cell offsets of non-overlapping matches in lowercased text. Measure each gap just once."""
+    starts = []
+    at = text.find(query)
+    if at < 0 or not query:
+        return starts
+    width = get_cwidth(query)
+    pos = col = 0
+    while at >= 0:
+        col += get_cwidth(text[pos:at])
+        starts.append(col)
+        col += width
+        pos = at + len(query)
+        at = text.find(query, pos)
+    return starts
+
+
+def highlight_matches(frags: Fragments, starts: list[int], width: int, current: int | None) -> Fragments:
+    """Walk the styled line once, advancing through matches in display order."""
+    out: Fragments = []
+    col = i = 0
+    for style, text in frags:
+        for ch in text:
+            while i < len(starts) and col >= starts[i] + width:
+                i += 1
+            mark = ""
+            if i < len(starts) and col >= starts[i]:
+                mark = " class:search.current" if starts[i] == current else " class:search"
+            out.append((style + mark, ch))
+            col += get_cwidth(ch)
+    return out
 
 
 def highlight(frags: Fragments, start: int, end: int, mark: str = " reverse") -> Fragments:

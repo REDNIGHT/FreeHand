@@ -170,6 +170,27 @@ def test_queue_is_returned_if_previous_turn_changes_branch(client, monkeypatch):
     assert any('outside' in event.get('problem', '') for event in c.buffer)
 
 
+def test_blocked_steer_keeps_composer_order_and_command_spelling(client, monkeypatch):
+    root = client.hub.cwd
+    git_repo(root)
+    c = client.hub.create(root)
+    c.busy = True
+    c.send('first', mode='queue')
+    c.send('expanded', [('image.png', b'\x89PNG\r\n\x1a\nfirst')], display={'text': '/my-command'})
+    c.send('last', mode='queue')
+
+    def turn(text, images):
+        git(root, 'switch', '-c', 'outside')
+        return True
+
+    monkeypatch.setattr(c, 'turn', turn)
+    c.work('first turn', [])
+    returned, = [event for event in c.buffer if event['type'] == 'returned']
+    assert returned['texts'] == ['first', '/my-command', 'last']
+    assert [i['name'] for i in returned['images']] == ['image.png']
+    assert not c.agent.take_pending()
+
+
 def test_repository_created_after_session_is_assigned_once(client):
     sid = create(client)
     git_repo(client.hub.cwd)
