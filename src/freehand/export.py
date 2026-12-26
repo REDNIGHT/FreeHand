@@ -97,14 +97,24 @@ def timeline(d: Path, events: Iterable[dict[str, Any]] | None = None, first: int
              pictures: bool = False, image_start: int = 0) -> Iterator[dict[str, Any]]:
     """Entries: user, shared, assistant, reasoning, bash, apply_patch, view_image, finish, edit, interrupt, refusal,
     changes, step, turn_end. A rewind (Esc Esc) takes back everything from the message it went back before."""
+    yield from after_rewinds(_timeline(d, pictures, source=events, image_start=image_start), first)
+
+
+def after_rewinds(entries: Iterable[dict[str, Any]], first: int = 0) -> Iterator[dict[str, Any]]:
+    """Apply the same turn boundaries to raw journal events and rendered timeline entries."""
     out: list[dict[str, Any]] = []
-    for e in _timeline(d, pictures, source=events, image_start=image_start):
-        if e["kind"] != "rewind":
-            out.append(e)
+    starts: list[int] = []
+    for e in entries:
+        kind = e.get("kind")
+        if kind == "rewind":
+            n = max(0, int(e.get("users") or 0) - first)
+            if n < len(starts):
+                del out[starts[n]:]
+                del starts[n:]
             continue
-        starts = [i for i, x in enumerate(out) if x["kind"] == "user" and not x.get("queued")]
-        n = max(0, int(e.get("users") or 0) - first)
-        del out[starts[n] if n < len(starts) else len(out):]
+        if kind == "user" and not e.get("queued") and not e.get("context_only"):
+            starts.append(len(out))
+        out.append(e)
     yield from out
 
 
@@ -112,7 +122,7 @@ def _timeline(d: Path, pictures: bool = False, *, source: Iterable[dict[str, Any
               image_start: int = 0) -> Iterator[dict[str, Any]]:
     pending: dict[str, Any] | None = None
     known = None
-    stored = iter(stored_images(d)[image_start:]) if pictures else iter(())
+    stored = {int(p.stem): p.name for p in stored_images(d) if p.stem.isdecimal()} if pictures else {}
     for ev in journal(d) if source is None else source:
         kind = ev.get("kind")
         if kind in ("user", "interrupt", "assistant", "rewind") and pending:   # a tool call that never got a result
@@ -120,15 +130,15 @@ def _timeline(d: Path, pictures: bool = False, *, source: Iterable[dict[str, Any
             yield pending
             pending = None
         if kind == "history_trim":
-            # Some earlier pictures may still be referenced by the transcript or another session.
-            if pictures:
-                for _ in range(ev["skipped"]):
-                    next(stored, None)
+            image_start += ev["skipped"]
         elif kind == "user":
             text = str(ev.get("text", ""))
             # A rewind removes messages, not their files. Consume images in journal order, before rewinding.
             count = int(ev.get("images") or 0)
-            names = [p.name for _ in range(count) if (p := next(stored, None))] if pictures else []
+            # A missing attachment must leave a hole rather than borrow the next message's image.
+            slots = range(image_start + 1, image_start + count + 1)
+            names = [stored[i] for i in slots if i in stored] if stored else []
+            image_start += count
             if ev.get("context_only"):
                 yield {"kind": "shared", "text": text}
             else:
@@ -309,7 +319,6 @@ def export_html(d: Path) -> str:
     except (OSError, ValueError):
         cfg = {}
     title = s.get("title") or d.name
-    images = iter(stored_images(d))
     cwd = Path(str(s.get("cwd") or "/"))
 
     def rel(path: str) -> str:
@@ -317,10 +326,10 @@ def export_html(d: Path) -> str:
         return str(p.relative_to(cwd)) if p.is_absolute() and p.is_relative_to(cwd) else path
 
     out: list[str] = []
-    for e in timeline(d):
+    for e in timeline(d, pictures=True):
         k = e["kind"]
         if k == "user":
-            pics = "".join(_img(p) for p in [next(images, None) for _ in range(e["images"])] if p)
+            pics = "".join(_img(d / "images" / name) for name in e["pictures"])
             label = "You" + (" · sent while the model worked" if e.get("queued") else "")
             out.append(f'<div class="entry"><div class="label">{label}</div><div class="you">{html.escape(e["text"])}'
                        f'</div>{pics}</div>')

@@ -16,7 +16,7 @@ import pytest
 from fake_providers import FakeChat
 from fakes import FakeResponses, call, say
 from repl_driver import wait_until
-from freehand import control, server, session
+from freehand import control, export, server, session
 
 
 class Client:
@@ -485,6 +485,22 @@ def test_what_a_turn_changed_is_shown_undone_and_rewound(project):
         assert all(i["tokens"] > 0 for i in ctx["items"])
     finally:
         srv.close()
+
+
+def test_rewind_restores_pictures_only_for_the_selected_message(client):
+    session.set_trust(client.hub.cwd, True)
+    sid = client.request("/api/sessions", {})[1]["id"]
+    c = client.hub.controller(sid)
+    for text in ("Missing", "Selected", "Later"):
+        c.agent.items.append(c.agent.provider.user([{"type": "input_text", "text": text}]))
+        export.store_image(c.dir, b"\x89PNG\r\n\x1a\n" + text.encode())
+        c.agent.journal("user", text=text, images=1, ts=1)
+    c.agent.save_transcript()
+    (c.dir / "images" / "0001.png").unlink()
+
+    status, back = client.request(f"/api/sessions/{sid}/rewind", {"n": 1, "what": "conversation"})
+    assert status == 200 and back["text"] == "Selected" and back["pictures"] == ["0002.png"]
+    assert [(e["text"], e["pictures"]) for e in back["history"] if e["type"] == "user"] == [("Missing", [])]
 
 
 def test_a_message_carries_images_and_thinking_comes_back_with_the_history(project, monkeypatch):
