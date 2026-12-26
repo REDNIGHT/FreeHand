@@ -5,12 +5,13 @@ window.freehandWaterfall = (() => {
   const board = $('wf-board'), projects = $('wf-projects'), url = '/api/waterfall/flows';
   const stages = ['prep', 'queued', 'running', 'done'];
   const label = stage => ({prep: tr('Prep', '准备'), queued: tr('Queue', '排队'), running: tr('Run', '执行中'),
-    done: tr('Done', '结束'), stopped: tr('Stopped', '已停止'), archive: tr('Archive', '归档')})[stage];
+    done: tr('Done', '结束'), stopped: tr('Stopped', '已停止'), archive: tr('Archive', '归档'),
+    versions: tr('Versions', '版本')})[stage];
   const group = stage => stage === 'stopped' ? 'running' : stage;
   const rows = (flow, stage) => stage === 'archive' ? flow.archived : flow.rows.filter(r => group(r.stage) === stage);
   const name = r => r.title || tr('New conversation', '新对话');
   const query = path => `?path=${encodeURIComponent(path)}`;
-  let selected = recall('freehand.waterfallSelected', {}), path, lanes = [], expanded = false;
+  let selected = recall('freehand.waterfallSelected', {}), path, lanes = [], expanded = '';
   let stream, request = 0, dragging, detail, projectList;
   const scroll = new Map();
   const refresh = button('icon', tr('Refresh flows', '刷新流'), icon('refresh'));
@@ -46,7 +47,7 @@ window.freehandWaterfall = (() => {
     const ticket = ++request;
     if (path !== project) {
       path = project;
-      expanded = false;
+      expanded = '';
       lanes = [];
       board.replaceChildren(el('p', 'empty', tr('Loading…', '加载中…')));
       for (const b of projects.children) b.setAttribute('aria-pressed', String(b.title === path));
@@ -56,11 +57,18 @@ window.freehandWaterfall = (() => {
     if (ticket !== request) return;
     lanes = data.flows;
     paint();
-    if (lanes.some(f => f.active)) {
+    if (expanded === 'versions') await refreshVersions(lanes);
+    if (ticket === request && lanes.some(f => f.active)) {
       stream = new AbortController();
       guard(watch)(stream.signal);
     }
   }
+  const refreshVersions = guard(async flows => {
+    const heads = Object.fromEntries(flows.map(f => [f.id, f.versions?.history[0]?.node || null]));
+    const changes = await act('versions', {heads});
+    for (const f of flows) if (changes[f.id]) f.versions = changes[f.id];
+    if (expanded === 'versions' && lanes.includes(flows[0]) && Object.keys(changes).length) paint();
+  });
   async function watch(signal) {
     try {
       const response = await fetch(url + '/events' + query(path), {headers: window.freehandAuthHeaders(), signal});
@@ -72,8 +80,16 @@ window.freehandWaterfall = (() => {
         buffer = lines.pop();
         for (const line of lines) if (line) {
           const update = JSON.parse(line).flows;
-          for (const f of lanes) Object.assign(f, update.find(item => item.id === f.id));
+          const finished = [];
+          for (const f of lanes) {
+            const next = update.find(item => item.id === f.id);
+            if (!next) continue;
+            const running = f.rows.find(r => r.stage === 'running');
+            if (running && !next.rows.some(r => r.id === running.id && r.stage === 'running')) finished.push(f);
+            Object.assign(f, next);
+          }
           paint();
+          if (expanded === 'versions' && finished.length) await refreshVersions(finished);
         }
       }
     } catch (err) { if (!signal.aborted) throw err; }
@@ -247,6 +263,23 @@ window.freehandWaterfall = (() => {
     b.onclick = () => showCommit(c);
     return b;
   }
+  function drawVersions(cell, versions, wide) {
+    if (versions?.error) {
+      const warning = el('span', 'wb-error', '⚠');
+      warning.title = versions.error;
+      cell.append(warning);
+    }
+    for (const c of versions?.history || []) {
+      const entry = el('div', 'wf-item wf-history');
+      entry.append(pin(c));
+      if (wide) {
+        const title = button('wf-ref raw', summary(c), c.message.split('\n')[0]);
+        title.onclick = () => showCommit(c);
+        entry.append(title);
+      }
+      cell.append(entry);
+    }
+  }
   function connect(area) {
     if (!area.isConnected) return;
     const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
@@ -279,7 +312,7 @@ window.freehandWaterfall = (() => {
       (expanded && f.archived.some(r => r.id === selected.id));
     const widths = lanes.map(f => wide(f) ? '120px' : '39px');
     track.style.setProperty('--wf-cols', `var(--wf-label-width) ${widths.join(' ')} minmax(32px, 1fr)`);
-    track.classList.toggle('wf-summary', expanded);
+    track.classList.toggle('wf-summary', !!expanded);
     top.append(el('span'));
     bottom.append(el('span'));
     for (const f of lanes) {
@@ -314,13 +347,19 @@ window.freehandWaterfall = (() => {
     addFlow.onclick = guard(add);
     bottom.append(addFlow);
     track.append(top);
-    const areas = (expanded ? [...stages, 'archive'] : stages).map(stage => {
+    const areas = (expanded ? [...stages, expanded] : stages).map(stage => {
       const area = el('div', 'wf-area wf-grid');
       area.dataset.stage = stage;
       area.append(el('span', 'wf-label', label(stage)));
       for (const f of lanes) {
-        const cell = el('div', 'wf-cell'), items = rows(f, stage);
+        const cell = el('div', 'wf-cell');
         cell.dataset.flow = f.id;
+        area.append(cell);
+        if (stage === 'versions') {
+          drawVersions(cell, f.versions, wide(f));
+          continue;
+        }
+        const items = rows(f, stage);
         if (expanded && stage !== 'archive') {
           const count = button('wf-count', label(stage), String(items.length));
           count.disabled = !items.length;
@@ -329,46 +368,39 @@ window.freehandWaterfall = (() => {
           menu(count, choices);
           cell.append(count);
         } else {
-          const history = new Map(stage === 'done' ? f.history.map(c => [c.node, c]) : []);
           for (const row of items) {
             const item = el('div', 'wf-item');
-            if (row.commit) {
-              const c = history.get(row.commit) || f.history.find(c => c.node === row.commit);
-              if (c) { item.append(pin(c)); history.delete(row.commit); }
-            }
             item.append(circle(f, row, wide(f)));
             cell.append(item);
           }
-          for (const c of history.values()) {
-            const entry = el('div', 'wf-item wf-history');
-            entry.append(pin(c));
-            if (wide(f)) {
-              const title = button('wf-ref raw', summary(c), c.message.split('\n')[0]);
-              title.onclick = () => showCommit(c);
-              entry.append(title);
-            }
-            cell.append(entry);
-          }
         }
         drop(cell, stage, f.id);
-        area.append(cell);
       }
       track.append(area);
       return area;
     });
-    const action = expanded ? tr('Collapse archive', '收起归档') : tr('Expand archive', '展开归档');
-    const count = lanes.reduce((total, f) => total + f.archived.length, 0);
-    const toggle = button('wf-toggle', `${action} ${count}`);
-    toggle.innerHTML = glyph('archive');
-    toggle.setAttribute('aria-expanded', String(expanded));
-    toggle.onclick = () => { expanded = !expanded; paint(); };
-    drop(toggle, 'archive');
     const footer = el('div', 'wf-footer');
-    footer.append(toggle, bottom);
+    const count = lanes.reduce((total, f) => total + f.archived.length, 0);
+    const archive = expanded === 'archive' ? tr('Collapse archive', '收起归档') : tr('Expand archive', '展开归档');
+    const versions = expanded === 'versions' ? tr('Collapse versions', '收起版本') : tr('Expand versions', '展开版本');
+    for (const [stage, title] of [['archive', `${archive} ${count}`], ['versions', versions]]) {
+      const toggle = button(`wf-toggle wf-${stage}`, title);
+      if (stage === 'archive') toggle.innerHTML = glyph('archive');
+      else toggle.append(icon('branch'));
+      toggle.setAttribute('aria-expanded', String(expanded === stage));
+      toggle.onclick = guard(async () => {
+        expanded = expanded === stage ? '' : stage;
+        paint();
+        if (expanded === 'versions') await refreshVersions(lanes);
+      });
+      if (stage === 'archive') drop(toggle, stage);
+      footer.append(toggle);
+    }
+    footer.append(bottom);
     track.append(footer);
     const viewport = el('div', 'wf-viewport');
     viewport.append(track);
-    const position = expanded ? 'archive' : 'top';
+    const position = expanded || 'top';
     viewport.onscroll = () => {
       state.left = viewport.scrollLeft;
       state[position] = viewport.scrollTop;
@@ -381,7 +413,7 @@ window.freehandWaterfall = (() => {
     board.replaceChildren(viewport);
     viewport.scrollLeft = state.left || 0;
     viewport.scrollTop = state[position] || 0;
-    if (!expanded) requestAnimationFrame(() => connect(areas[3]));
+    if (expanded === 'versions') requestAnimationFrame(() => connect(areas.at(-1)));
   }
   async function switchMenu(anchor, project, flow) {
     const result = await act('switch-options', {flow: flow.id}, project);

@@ -31,9 +31,9 @@ def load_task(folder):
     except (OSError, ValueError) as exc:
         raise WorkbenchError(f'Cannot read {folder / FILE}: {exc}', 409) from exc
     require(isinstance(state, dict) and isinstance(state.get('stage'), str) and state['stage'] in STAGES
-            and isinstance(state.get('run'), str) and 'queued_at' in state and 'commit' in state,
+            and isinstance(state.get('run'), str) and 'queued_at' in state,
             f'Invalid waterfall.json: {folder.name}', 409)
-    return state
+    return {k: state[k] for k in ('stage', 'run', 'queued_at')}
 
 
 def history(flow):
@@ -157,7 +157,7 @@ class Waterfall:
                 result['position'] = queue.index(sid) + 1
             return result
 
-    def snapshot(self, path, *, commits=True):
+    def snapshot(self, path):
         with self.lock:
             tree = conversation_tree.layout()
             flows = [dict(id=fid, title=n['title'], **n['flow'], active=fid in self.active,
@@ -168,12 +168,6 @@ class Waterfall:
             if info.get('archived') and session.project_path(info) == path and info.get('cwd') in archives:
                 archives[info['cwd']].append(dict(id=info['id'], title=info.get('title') or '', stage='archive'))
         flows.sort(key=lambda f: (f['worktree'] != path, f['created']))
-        if commits:
-            for flow in flows:
-                try:
-                    flow['history'] = history(flow)
-                except (OSError, WorkbenchError, vcs.HgError) as exc:
-                    flow.update(history=[], error=str(exc))
         return {'flows': flows}
 
     def updates(self, path):
@@ -183,7 +177,7 @@ class Waterfall:
             self.listeners.add(inbox)
         try:
             while True:
-                data = self.snapshot(path, commits=False)
+                data = self.snapshot(path)
                 yield data
                 if not any(f['active'] for f in data['flows']):
                     return
@@ -232,16 +226,15 @@ class Waterfall:
 
     def change(self, path, fid, row, stage, *, held=None, anchor=None, after=False):
         sid = row['id']
-        state = {k: row[k] for k in ('stage', 'queued_at', 'run', 'commit')}
+        state = {k: row[k] for k in ('stage', 'queued_at', 'run')}
         tree = conversation_tree.layout()
-        flow = node_for(tree, fid, path)['flow']
+        node_for(tree, fid, path)
         rows = self.rows(tree, fid, archived=True)
         if anchor:
             require(stage == row['stage'] and anchor != sid and any(
                 r['id'] == anchor and STAGES[r['stage']] == STAGES[stage] for r in rows), STALE, 409)
         elif state['stage'] != stage:
-            state.update(stage=stage, queued_at=time.time() if stage == 'queued' else None,
-                         commit=head(flow) if stage == 'done' else '')
+            state.update(stage=stage, queued_at=time.time() if stage == 'queued' else None)
             self.save(self.hub.controller(sid), state)
         ids = [r['id'] for r in rows if r['id'] != sid]
         if anchor:
@@ -278,7 +271,7 @@ class Waterfall:
         if data.get('merge'):
             session.set_title(c.dir, '合并对话')
             run = '请按本对话中已确认的来源、目标与冲突处理方案执行合并。若尚未确认，请先停下说明。不要推送。'
-        self.change(path, fid, dict(id=c.dir.name, stage=None, queued_at=None, run=run, commit=''), 'prep')
+        self.change(path, fid, dict(id=c.dir.name, stage=None, queued_at=None, run=run), 'prep')
         return {'id': c.dir.name}
 
     def on_idle(self, c, callback, *args):
@@ -368,6 +361,19 @@ class Waterfall:
         path = str(root)
         if action == 'options':
             return options(root)
+        if action == 'versions':
+            heads = data.get('heads')
+            require(isinstance(heads, dict), STALE)
+            tree = conversation_tree.layout()
+            changes = {}
+            for fid, previous in heads.items():
+                flow = node_for(tree, fid, path)['flow']
+                try:
+                    if not previous or previous != head(flow):
+                        changes[fid] = dict(history=history(flow))
+                except (OSError, WorkbenchError, vcs.HgError) as exc:
+                    changes[fid] = dict(history=[], error=str(exc))
+            return changes
         if action == 'add':
             require(session.trust(root) is True, 'Trust this project first. 请先信任该项目。', 409)
             with self.hub.workbench.lock:
@@ -418,13 +424,13 @@ class Waterfall:
                             'Choose the matching worktree. 请拖回对话所在的工作树。', 409)
                     # Ordinary archived conversations have no stage or flow parent yet. Keep their checkout.
                     conversation_tree.layout(edit=lambda t: t.move(sid, fid, 'inside', path, restore=True))
-                    row = dict(id=sid, stage=None, queued_at=None, run=RUN, commit='')
+                    row = dict(id=sid, stage=None, queued_at=None, run=RUN)
                 require(row and row['stage'] != 'running', STALE, 409)
                 if action == 'edit':
                     run = data.get('run')
                     require(isinstance(run, str) and run.strip(), 'Enter a message. 请填写执行消息。')
                     self.save(self.hub.controller(sid), dict(stage=row['stage'], run=run.strip(),
-                                                             queued_at=row['queued_at'], commit=row['commit']))
+                                                             queued_at=row['queued_at']))
                 elif action == 'move':
                     stage = data.get('stage')
                     require(stage in ('prep', 'queued', 'done') or (stage == 'stopped' and data.get('anchor')),

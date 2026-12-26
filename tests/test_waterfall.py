@@ -37,7 +37,7 @@ class Board:
         return result['flows']
 
     def state(self):
-        return self.client.hub.waterfall.snapshot(self.path, commits=False)['flows'][0]
+        return self.client.hub.waterfall.snapshot(self.path)['flows'][0]
 
     def create(self):
         return self.post('create')['id']
@@ -72,7 +72,9 @@ def test_create_board_and_flow(board):
     board.post('add', status=409, **board.source)
     other = board.post('add', directory='test-flow', branch='side', **board.source)['id']
     main, side = board.flows()
-    assert main['history'][0]['message'] == 'initial'
+    assert 'history' not in main
+    versions = board.post('versions', heads={board.flow: None, other: None})
+    assert versions[board.flow]['history'][0]['message'] == 'initial'
     assert side['id'] == other and side['branch'] == 'side'
     assert Path(side['worktree']).is_dir()
     sid = board.create()
@@ -81,6 +83,21 @@ def test_create_board_and_flow(board):
     assert conversation_tree.layout().parents[sid] == board.flow
     board.post('delete', flow=other)
     assert len(board.flows()) == 1 and Path(side['worktree']).is_dir()
+
+
+def test_versions_are_independent_of_tasks_and_skip_unchanged_heads(board, monkeypatch):
+    from test_workbench import git
+
+    for _ in range(2):
+        board.post('move', id=board.create(), stage='done')
+    heads = {board.flow: board.source['node']}
+    with monkeypatch.context() as patch:
+        patch.setattr(waterfall, 'history', lambda f: pytest.fail('unexpected history query'))
+        assert board.post('versions', heads=heads) == {}
+        assert len(board.flows()[0]['rows']) == 2
+    git(board.path, 'commit', '--allow-empty', '-m', 'unrelated')
+    commits = board.post('versions', heads=heads)[board.flow]['history']
+    assert [c['message'] for c in commits] == ['unrelated', 'initial']
 
 
 def test_order_and_automatic_execution(board):
@@ -97,7 +114,7 @@ def test_order_and_automatic_execution(board):
     assert len(board.fake.requests) == 2
     assert 'chosen' in str(board.fake.requests[0]) and waterfall.RUN.splitlines()[0] in str(board.fake.requests[1])
     assert not board.config(a).get('read_only')
-    assert all(r['stage'] == 'done' and r['commit'] for r in board.state()['rows'])
+    assert all(r['stage'] == 'done' and 'commit' not in r for r in board.state()['rows'])
 
 
 def test_pause_and_manual_turn(board):
@@ -197,8 +214,9 @@ def test_hg_board(hg_repo):
         board = Board(client)
         board.post('add', directory='review', branch='review', mode='branch', alsoBookmark='tip-review', **board.source)
         main, share = board.flows()
-        assert [c['message'] for c in main['history']] == ['latest', 'initial']
-        assert main['history'][0]['node'] == board.source['node']
+        history = board.post('versions', heads={board.flow: None})[board.flow]['history']
+        assert [c['message'] for c in history] == ['latest', 'initial']
+        assert history[0]['node'] == board.source['node']
         assert share['branch'] == 'review'
         sid = board.post('create', flow=share['id'])['id']
         assert board.config(sid)['workdir'] == share['worktree']
@@ -229,7 +247,6 @@ def test_interrupted_turn_stops_only_its_flow(board, tmp_path):
     wait_until(lambda: not board.state()['active'])
     assert board.state()['held'] and len(board.fake.requests) == 1
     assert [r['stage'] for r in board.state()['rows']] == ['queued', 'stopped']
-    assert not board.task(a)['commit']
     other = board.post('add', directory='independent', branch='independent', **board.source)['id']
     c = board.post('create', flow=other, merge=True)['id']
     board.post('move', flow=other, id=c, stage='queued')
@@ -373,7 +390,7 @@ def test_edit_only_writes_the_task_file(board):
     board.post('edit', id=sid, run='只修改流任务')
     assert (config.stat().st_ino, config.read_bytes()) == before
     assert 'waterfall' not in board.config(sid)
-    assert board.task(sid) == dict(stage='prep', queued_at=None, run='只修改流任务', commit='')
+    assert board.task(sid) == dict(stage='prep', queued_at=None, run='只修改流任务')
     task = folder / waterfall.FILE
     task.write_text('{', encoding='utf-8')
     result = board.post('edit', id=sid, run='不可覆盖', status=409)

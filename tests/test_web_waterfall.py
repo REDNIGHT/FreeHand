@@ -253,19 +253,38 @@ def test_drag_order_and_restore_archive(board, chrome_page):
 def test_merge_link_and_tree_entry(board, chrome_page):
     from test_workbench import git
 
-    board.post('add', directory='review', branch='review', **board.source)
+    flow = board.post('add', directory='review', branch='review', **board.source)['id']
     side = board.flows()[1]['worktree']
+    git(side, 'commit', '--allow-empty', '-m', 'update tests')
     git(side, 'commit', '--allow-empty', '-m', 'reviewed')
     git(board.path, 'merge', '--no-ff', 'review', '-m', 'accepted review')
     page = chrome_page
+    for _ in range(2):
+        board.post('move', id=board.create(), stage='done')
     show(board, page)
-    page.wait_for("!!document.querySelector('.wf-area svg path')")
+    click(page, f'.wf-lane[data-flow="{flow}"]')
+    assert page.eval("!document.querySelector('.wf-pin') && document.querySelectorAll('.wf-dot.done').length === 2")
+    assert page.eval("document.querySelector('.wf-versions').getBoundingClientRect().bottom < "
+                     "document.querySelector('.wf-archive').getBoundingClientRect().top")
+    click(page, '.wf-versions')
+    page.wait_for("!!document.querySelector('[data-stage=versions] svg path')")
+    assert page.eval("[...document.querySelectorAll('.wf-area')].slice(0, 4).every(a => a.offsetHeight === 44)")
+    assert page.eval("[...document.querySelectorAll('.wf-ref')].map(b => b.textContent)") == [
+        'reviewed', 'update tests', 'initial']
+    assert page.eval("document.querySelectorAll('.wf-pin').length === 5 && !document.querySelector('.wf-dot')")
+    review_screenshots(page, 'waterfall-versions')
     click(page, '.wf-pin[data-merge]')
     page.wait_for("document.querySelector('.wf-commit-text')?.textContent === 'accepted review'")
     assert page.eval("document.querySelector('dialog h2').textContent") == git(board.path, 'rev-parse', 'HEAD')[:12]
     assert not page.eval("/[0-9a-f]{40}/.test(document.querySelector('dialog').textContent)")
     review_screenshots(page, 'waterfall-commit')
     click(page, 'dialog .btn')
+    click(page, '.wf-archive')
+    assert page.eval("!!document.querySelector('[data-stage=archive]') && !document.querySelector('.wf-pin')")
+    click(page, '.wf-versions')
+    page.wait_for("!!document.querySelector('.wf-pin') && !document.querySelector('[data-stage=archive]')")
+    click(page, '.wf-versions[aria-expanded=true]')
+    assert page.eval("!document.querySelector('.wf-pin') && document.querySelectorAll('.wf-dot.done').length === 2")
     click(page, '#tree-view')
     node = f'.tree-empty[data-sid="{board.flow}"] .name'
     page.wait_for(f"!!document.querySelector('{node}')")
@@ -274,6 +293,29 @@ def test_merge_link_and_tree_entry(board, chrome_page):
     assert page.eval("document.querySelector('.drawer-tabs').innerText") == '流信息'
     assert page.eval("[...document.querySelectorAll('.wf-info dd')].map(e => e.innerText)") == [
         board.path, 'main', 'main']
+
+
+def test_version_panel_updates_after_automatic_turn(board, chrome_page):
+    from test_workbench import git
+
+    sid = board.create()
+    board.queue(sid)
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(15) and [say('done')]
+    page = chrome_page
+    show(board, page)
+    click(page, '.wf-control')
+    try:
+        page.wait_for("!!document.querySelector('.wf-dot.running')")
+        click(page, '.wf-versions')
+        page.wait_for("document.querySelectorAll('.wf-pin').length === 1")
+        git(board.path, 'commit', '--allow-empty', '-m', 'automatic update')
+    finally:
+        release.set()
+    page.wait_for("document.querySelectorAll('.wf-pin').length === 2")
+    click(page, '.wf-pin')
+    page.wait_for("document.querySelector('.wf-commit-text')?.textContent === 'automatic update'")
+    assert not page.exceptions
 
 
 def test_add_and_remove_checkout_from_board(board, chrome_page):

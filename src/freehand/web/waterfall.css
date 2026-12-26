@@ -93,10 +93,11 @@
 .wf-toggle { position: absolute; left: 0; top: calc(var(--play-center) - var(--toggle) / 2); z-index: 1;
   display: grid; place-items: center; width: var(--toggle); height: var(--toggle);
   color: var(--muted); border-radius: 4px; }
+.wf-versions { top: 1px; }
 .wf-toggle .i { width: 14px; height: 14px; }
 .wf-count { padding: 4px; color: var(--soft); }
 .wf-count:disabled { color: var(--faint); }
-.wf-area[data-stage=archive] { flex-grow: 1; }
+.wf-area:is([data-stage=archive], [data-stage=versions]) { flex-grow: 1; }
 .wf-info h2 { overflow-wrap: anywhere; margin: 0 0 18px; font-size: 16px; }
 .wf-commit-text, .wf-delete { white-space: pre-wrap; overflow-wrap: anywhere; }
 textarea.wf-message { width: 100%; min-height: 220px; resize: vertical; font: inherit; margin: 12px 0; padding: 8px;
