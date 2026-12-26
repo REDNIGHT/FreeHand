@@ -73,10 +73,12 @@
 .wf-before { box-shadow: 0 -2px var(--accent); }
 .wf-after { box-shadow: 0 2px var(--accent); }
 .wf-bottom { height: 100%; }
-.wf-bottom::after { content: ''; position: absolute; inset: var(--control) 0 auto;
+.wf-bottom::before { content: ''; position: absolute; inset: calc((var(--control) - 1px) / 2) 0 auto var(--toggle);
   border-top: 1px solid var(--hair); pointer-events: none; }
 .wf-controls { position: relative; display: grid; grid-template-rows: var(--control) var(--lane);
-  gap: var(--gap); padding-left: 10px; margin-right: -3px; min-width: 0; }
+  gap: var(--gap); padding-left: 10px; margin-right: -3px; min-width: 0;
+  /* Mask the rule behind the icon even when the button itself is translucent. */
+  background: linear-gradient(var(--side) 0 0) center top / 24px var(--control) no-repeat content-box; }
 .wf-control, .wf-lane { min-width: 0; padding: 2px 3px; }
 .wf-lane { font-size: 11px; }
 .wf-control { display: grid; place-items: center; color: var(--accent); font-size: 16.5px; }

@@ -81,10 +81,11 @@ def test_board_and_details(board, chrome_page):
             }
         }
         const add = document.querySelector('.wf-add').getBoundingClientRect();
-        const rule = getComputedStyle(document.querySelector('.wf-bottom'), '::after');
+        const rule = getComputedStyle(document.querySelector('.wf-bottom'), '::before');
         const lane = document.querySelector('.wf-lane').getBoundingClientRect();
-        if (rule.borderTopWidth !== '1px' || footer.top + parseFloat(rule.top) !== play.bottom ||
-            play.bottom >= lane.top || lane.top !== add.top || footer.height >= 80) return false;
+        const ruleCenter = footer.top + parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2;
+        if (rule.borderTopWidth !== '1px' || ruleCenter !== (play.top + play.bottom) / 2) return false;
+        if (play.bottom >= lane.top || lane.top !== add.top || footer.height >= 80) return false;
         if (add.left < edge || add.right !== footer.right || add.width !== add.height) return false;
         const buttons = document.querySelectorAll('.wf-plus');
         return [...document.querySelectorAll('.wf-area')].every(area =>
