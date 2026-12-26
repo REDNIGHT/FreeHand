@@ -1,11 +1,11 @@
 #waterfall:not([hidden]), #wf-board, .wf-viewport, .wf-track { display: flex; flex-direction: column; }
 #waterfall { height: 100%; font-size: 12px; color: var(--soft); }
-#sessions:has(#waterfall:not([hidden])) { margin-left: -12px; }
+#sessions:has(#waterfall:not([hidden])) { margin-left: -12px; padding-left: 0; }
 #sessions:has(#waterfall:not([hidden]))::after { display: none; }
 #wf-projects { display: flex; overflow-x: auto; gap: 5px; padding: 6px 2px 9px; flex: none; scrollbar-width: thin; }
-.wf-project, .wf-lane, .wf-control, .wf-add { background: var(--fill); border-radius: 7px; }
+.wf-project, .wf-lane, .wf-add { background: var(--fill); border-radius: 7px; }
 .wf-project { flex: none; padding: 5px 9px; max-width: 144px; font-weight: 500; }
-#waterfall button:hover:not(:disabled) { background-color: var(--press); }
+#waterfall button:hover:not(:disabled, .wf-control) { background-color: var(--press); }
 #waterfall .wf-project[aria-pressed=true], #waterfall .wf-lane[aria-pressed=true],
 #waterfall button.wf-toggle[aria-expanded=true] {
   color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, transparent);
@@ -16,7 +16,9 @@
 .wf-viewport::-webkit-scrollbar { width: 6px; height: 6px; }
 .wf-viewport::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--faint) 65%, transparent);
   border-radius: 3px; }
-.wf-track { --wf-label-width: 10px; --top: 29px; --footer: 108px; --stage: 44px;
+.wf-track { --wf-label-width: 10px; --top: 29px; --toggle: 16px;
+  --lane: 24px; --bottom: calc(40px + var(--lane));
+  --footer: calc(var(--bottom) + var(--toggle)); --stage: 44px;
   width: max-content; min-width: 100%; min-height: 100%; flex: none; }
 .wf-grid { display: grid; grid-template-columns: var(--wf-cols); }
 .wf-top, .wf-footer { position: sticky; background: var(--side); z-index: 4; }
@@ -33,11 +35,11 @@
 .wf-area[data-stage=running] { height: var(--stage); }
 .wf-area[data-stage=running] .wf-dot bdi { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wf-area + .wf-area { border-top: 1px solid var(--hair); }
-.wf-label { color: var(--muted); font-size: 10px; line-height: 1; place-self: start center; padding-top: 6px;
+.wf-label { color: var(--muted); font-size: 10px; line-height: var(--toggle); place-self: center start;
   writing-mode: vertical-rl; text-orientation: sideways; white-space: nowrap;
   position: sticky; left: 0; top: var(--top); background: var(--side); z-index: 3; }
 .wf-cell { position: relative; min-width: 0; padding: 5px 1px 5px 11px; }
-.wf-cell::before { content: ''; position: absolute; inset: 0 auto 0 6px; width: 1px;
+.wf-cell::before, .wf-controls::before { content: ''; position: absolute; inset: 0 auto 0 6px; width: 1px;
   background: color-mix(in srgb, var(--muted) 45%, transparent); }
 .wf-item { display: flex; align-items: center; min-height: 29px; position: relative; }
 .wf-dot { --dot: var(--muted); }
@@ -50,7 +52,13 @@
 .wf-dot.stopped { --dot: var(--red); color: var(--red); }
 .wf-dot span { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 50%;
   background: var(--raised); color: var(--dot); border: 1px solid var(--dot); font-size: 11px; font-weight: 500; }
-.wf-dot.running span { box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot) 15%, transparent); }
+.wf-dot.running span { position: relative; box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot) 15%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  .wf-dot.running span::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; pointer-events: none;
+    background: conic-gradient(transparent 240deg, #ff8a2a);
+    mask: radial-gradient(closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px));
+    animation: tree-turn 1.5s linear infinite; }
+}
 .wf-dot[aria-pressed=true] { color: var(--accent); background: var(--select); }
 .wf-dot[aria-pressed=true] span { background: var(--dot); color: white; }
 .wf-dot bdi { font-size: 11px; overflow-wrap: anywhere; line-height: 1.4; }
@@ -64,21 +72,24 @@
 .wf-over { background: var(--select); }
 .wf-before { box-shadow: 0 -2px var(--accent); }
 .wf-after { box-shadow: 0 2px var(--accent); }
-.wf-bottom { flex: none; height: 82px; align-items: end; border-top: 1px solid var(--hair); padding: 5px 0; }
-.wf-controls { display: grid; grid-template-rows: 26px 42px; gap: 4px; margin-right: 3px; min-width: 0; }
+.wf-bottom { height: var(--bottom); border-top: 1px solid var(--hair); }
+.wf-controls { position: relative; display: grid; grid-template-rows: 26px var(--lane); align-content: center;
+  gap: 4px; padding-left: 10px; margin-right: -3px; min-width: 0; }
+.wf-controls::before { top: calc(-1px - var(--toggle)); }
 .wf-control, .wf-lane { min-width: 0; padding: 2px 3px; font-size: 11px; }
-.wf-control { color: var(--accent); }
-.wf-control.held { color: var(--red); font-weight: 600; }
+.wf-control { display: grid; place-items: center; color: var(--accent); }
+.wf-control .i { fill: currentColor; }
+.wf-control.held { color: var(--red); }
 .wf-control:disabled { color: var(--faint); cursor: default; }
 .wf-project, .wf-ref, .wf-lane bdi { white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
 .wf-lane bdi { display: block; direction: rtl; text-align: center; line-height: 17px; }
-.wf-lane bdi + bdi { opacity: .77; font-size: 10px; }
-.wf-add { display: grid; place-items: center; height: 42px; }
+.wf-add { display: grid; place-items: center; width: var(--lane); height: var(--lane);
+  place-self: end; margin-bottom: 5px; }
 .wf-empty { display: flex; align-items: center; gap: 6px; margin: auto; color: var(--accent); padding: 9px; }
-.wf-toggle { display: grid; place-items: center; width: 26px; height: 26px;
-  color: var(--muted); border-radius: 6px; }
-.wf-toggle .i { width: 22px; height: 22px; }
+.wf-toggle { display: grid; place-items: center; width: var(--toggle); height: var(--toggle);
+  color: var(--muted); border-radius: 4px; }
+.wf-toggle .i { width: 14px; height: 14px; }
 .wf-count { padding: 4px; color: var(--soft); }
 .wf-count:disabled { color: var(--faint); }
 .wf-area[data-stage=archive] { flex-grow: 1; }

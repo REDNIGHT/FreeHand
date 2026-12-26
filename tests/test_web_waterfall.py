@@ -1,7 +1,9 @@
 """Exercise the waterfall from the existing sidebar, without a real provider or checkout."""
 from pathlib import Path
+import threading
 
 from browser_ui import click, review_screenshots
+from fakes import say
 from freehand import session
 from test_waterfall import board as fixture
 from test_web_e2e import chrome_page as browser
@@ -23,7 +25,7 @@ def show(board, page):
 
 def test_board_and_details(board, chrome_page):
     page = chrome_page
-    search = board.post('add', directory='search', branch='search', **board.source)['id']
+    search = board.post('add', directory='search', branch='feature/search', **board.source)['id']
     docs = board.post('add', directory='docs', branch='docs', **board.source)['id']
     for flow, title, stage in [(board.flow, '组件方案评审', 'prep'), (docs, '教程整理', 'prep'),
                                (search, '搜索建议', 'prep'), (search, '优化搜索排序', 'queued'),
@@ -44,33 +46,59 @@ def test_board_and_details(board, chrome_page):
     assert page.eval("document.querySelector('.wf-info h2').textContent") == 'search'
     assert page.eval("[...document.querySelectorAll('.wf-info dt')].map(e => e.innerText)") == ['工作树', '分支', '主线']
     assert page.eval("[...document.querySelectorAll('.wf-info dd')].map(e => e.innerText)") == [
-        board.flows()[1]['worktree'], 'search', 'main']
+        board.flows()[1]['worktree'], 'feature/search', 'main']
     assert page.eval("!document.querySelector('.wf-info button, #drawer-tools button')")
     assert page.eval("document.querySelector('.drawer-tabs').innerText") == '流信息'
     assert page.eval("document.querySelectorAll('.wf-lane').length") == 3
+    lane = "document.querySelector('.wf-lane[aria-pressed=true]')"
+    assert page.eval(f"{lane}.textContent") == 'search'
+    assert page.eval(f"{lane}.title") == f"工作树: {board.flows()[1]['worktree']}\n分支: feature/search"
+    assert page.eval(f"{lane}.offsetHeight === 24 && document.querySelector('.wf-add').offsetHeight === 24")
+    assert page.eval("""[...document.querySelectorAll('.wf-control')].every(b =>
+        b.title === '开始' && !b.textContent && b.querySelector('svg') &&
+        getComputedStyle(b).backgroundColor === 'rgba(0, 0, 0, 0)')""")
     assert page.eval("""(() => {
         const center = el => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
         const area = document.querySelector('.wf-area');
         const start = area.getBoundingClientRect().left;
         const cell = area.querySelector('.wf-cell');
-        if (start - $('side').getBoundingClientRect().left !== 4 || cell.getBoundingClientRect().left - start !== 10)
+        if (start !== $('side').getBoundingClientRect().left || cell.getBoundingClientRect().left - start !== 10)
             return false;
         const button = document.querySelector('.wf-toggle').getBoundingClientRect();
         const icon = document.querySelector('.wf-toggle svg').getBoundingClientRect();
         if (button.left !== start || button.bottom > document.querySelector('.wf-control').getBoundingClientRect().top)
             return false;
-        if (icon.width < 22 || icon.left < button.left || icon.right > button.right ||
+        if (button.width !== 16 || icon.width !== 14 || icon.left < button.left || icon.right > button.right ||
             icon.top < button.top || icon.bottom > button.bottom) return false;
-        for (const label of document.querySelectorAll('.wf-label')) {
-            const rect = label.getBoundingClientRect();
-            if (rect.height <= rect.width || rect.left !== button.left) return false;
+        const cells = area.querySelectorAll('.wf-cell');
+        const footer = document.querySelector('.wf-footer').getBoundingClientRect();
+        let edge = button.right;
+        for (const [i, group] of document.querySelectorAll('.wf-controls').entries()) {
+            const box = group.getBoundingClientRect(), line = getComputedStyle(group, '::before');
+            const x = box.left + parseFloat(line.left);
+            if (x !== cells[i].getBoundingClientRect().left + 6 || x < edge || line.width !== '1px' ||
+                box.top + parseFloat(line.top) !== footer.top || parseFloat(line.height) !== footer.height) return false;
+            for (const control of group.children) {
+                const rect = control.getBoundingClientRect();
+                if (rect.left <= x) return false;
+                edge = Math.max(edge, rect.right);
+            }
         }
+        const add = document.querySelector('.wf-add').getBoundingClientRect();
+        if (add.left < edge || add.right !== footer.right || add.width !== add.height) return false;
         const buttons = document.querySelectorAll('.wf-plus');
         return [...document.querySelectorAll('.wf-area')].every(area =>
             [...area.querySelectorAll('.wf-cell')].every((cell, i) =>
                 [...cell.querySelectorAll('.wf-dot span')].every(dot => center(dot) === center(buttons[i]))));
     })()""")
     heights = "[...document.querySelectorAll('.wf-area')].map(area => area.offsetHeight)"
+    centered = """[...document.querySelectorAll('.wf-label')].every(label => {
+        const rect = label.getBoundingClientRect(), area = label.parentElement.getBoundingClientRect();
+        const toggle = document.querySelector('.wf-toggle').getBoundingClientRect();
+        return rect.height > rect.width && rect.left + rect.right === toggle.left + toggle.right &&
+            Math.abs((rect.top + rect.bottom - area.top - area.bottom) / 2) < 1;
+    })"""
+    assert page.eval(centered)
     original = page.eval(heights)
     prep, queued, running, done = original
     assert running == 44 and prep == queued == done
@@ -84,6 +112,7 @@ def test_board_and_details(board, chrome_page):
     click(page, '.wf-toggle')
     *counts, archive = page.eval(heights)
     assert counts == [44] * 4 and archive > 44
+    assert page.eval(centered)
     assert page.eval("""[...document.querySelectorAll('.wf-cell')].every(cell => {
         const line = getComputedStyle(cell, '::before');
         return line.display !== 'none' && line.width === '1px' &&
@@ -157,7 +186,22 @@ def test_create_and_execute(board, chrome_page):
     page.eval("[...document.querySelectorAll('.wf-menu button')].find(b=>b.textContent==='排队执行').click()")
     page.wait_for("$('input').disabled && !document.querySelector('.wf-control').disabled")
     assert not board.fake.requests
-    click(page, '.wf-control')
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(15) and [say('done')]
+    try:
+        click(page, '.wf-control')
+        page.wait_for("!!document.querySelector('.wf-dot.running')")
+        ring = "getComputedStyle(document.querySelector('.wf-dot.running span'), '::after')"
+        assert page.eval(f"{ring}.animationDuration") == '1.5s'
+        assert page.eval("""[...document.querySelectorAll('.wf-dot.running span, .wf-dot.running bdi')]
+            .every(el => getComputedStyle(el).transform === 'none')""")
+        review_screenshots(page, 'waterfall-running')
+        page.call('Emulation.setEmulatedMedia', {
+            'features': [{'name': 'prefers-reduced-motion', 'value': 'reduce'}],
+        })
+        assert page.eval(f"{ring}.animationName") == 'none'
+    finally:
+        release.set()
     page.wait_for("!!document.querySelector('.wf-dot.done') && !$('input').disabled")
     assert len(board.fake.requests) == 1
 
@@ -200,6 +244,9 @@ def test_merge_link_and_tree_entry(board, chrome_page):
     page.wait_for("!!document.querySelector('.wf-area svg path')")
     click(page, '.wf-pin[data-merge]')
     page.wait_for("document.querySelector('.wf-commit-text')?.textContent === 'accepted review'")
+    assert page.eval("document.querySelector('dialog h2').textContent") == git(board.path, 'rev-parse', 'HEAD')[:12]
+    assert not page.eval("/[0-9a-f]{40}/.test(document.querySelector('dialog').textContent)")
+    review_screenshots(page, 'waterfall-commit')
     click(page, 'dialog .btn')
     click(page, '#tree-view')
     node = f'.tree-empty[data-sid="{board.flow}"] .name'

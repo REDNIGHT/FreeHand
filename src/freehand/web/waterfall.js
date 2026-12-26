@@ -253,8 +253,7 @@ window.freehandWaterfall = (() => {
       const close = button('btn', '', tr('Close', '关闭'));
       close.onclick = () => done(null);
       box.append(el('h2', '', c.node.slice(0, 12)), el('p', 'raw', `${c.author} · ${date(c)}`),
-        el('p', 'wf-commit-text raw', c.message),
-        el('p', 'wf-commit-text raw', [c.node, ...c.parents].join('\n')), close);
+        el('p', 'wf-commit-text raw', c.message), close);
     });
   }
   function pin(c) {
@@ -295,7 +294,7 @@ window.freehandWaterfall = (() => {
     const wide = f => selected.id === f.id || f.rows.some(r => r.id === selected.id) ||
       (expanded && f.archived.some(r => r.id === selected.id));
     const widths = lanes.map(f => wide(f) ? '120px' : '39px');
-    track.style.setProperty('--wf-cols', `var(--wf-label-width) ${widths.join(' ')} 32px`);
+    track.style.setProperty('--wf-cols', `var(--wf-label-width) ${widths.join(' ')} minmax(32px, 1fr)`);
     track.classList.toggle('wf-summary', expanded);
     top.append(el('span'));
     bottom.append(el('span'));
@@ -303,7 +302,7 @@ window.freehandWaterfall = (() => {
       top.append(plus(f));
       const controls = el('div', 'wf-controls');
       const title = f.active ? tr('Pause', '暂停') : f.held ? tr('Continue', '继续') : tr('Start', '开始');
-      const run = button('wf-control' + (f.held ? ' held' : ''), title, wide(f) ? title : f.active ? '⏸' : '▶');
+      const run = button('wf-control' + (f.held ? ' held' : ''), title, f.active ? '⏸' : icon('play'));
       run.disabled = !f.held && !f.active && !rows(f, 'queued').length;
       run.onclick = guard(async () => {
         run.disabled = true;
@@ -314,8 +313,8 @@ window.freehandWaterfall = (() => {
           if (path === project) await load(project);
         }
       });
-      const b = button('wf-lane', `${f.worktree}\n${f.branch}`, el('bdi', 'raw', f.title),
-        el('bdi', 'raw', f.branch || 'HEAD'));
+      const hint = `${tr('Worktree', '工作树')}: ${f.worktree}\n${tr('Branch', '分支')}: ${f.branch || 'HEAD'}`;
+      const b = button('wf-lane', hint, el('bdi', 'raw', f.title));
       b.dataset.flow = f.id;
       b.setAttribute('aria-pressed', String(f.id === selected.id));
       b.onclick = () => freehandTaskPanel.leave(() => {
