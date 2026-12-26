@@ -180,9 +180,11 @@ Hg 交接默认只创建同名 Share，沿用起点的命名分支；显式指�
 原工作分支正常前进或仅回同步偏好改变不拦截切换；原分支回退、改选主线或新副本版本变化仍拒绝。
 
 F017 仅在对话树删除确认框提供，默认不清理。完整检查其他会话（含归档、未发消息、子目录），可从名单跳转。
-无创建登记的旧 Git 工作树或外部目录只提示，不按名称推断归属。保留分支；Hg Share 连同本地书签移到 `retired-hg/`。
+无创建登记的旧 Git 工作树或外部目录只提示，不按名称推断归属。保留分支。Hg Share 连同本地书签一起移动：
+macOS 15 及以上直接进系统废纸篓，移动失败不移除登记、不改用恢复目录；其他平台仍移到 `retired-hg/`。
+手动移除、对话树和 AI 清理复用此操作。系统废纸篓放回文件夹不会恢复托管登记。
 清洁度按 Git / Hg 原生忽略规则判断，已跟踪改动及普通未跟踪文件仍阻止移除。被忽略文件不阻止清理：
-Git 随工作树删除，Hg 随 Share 退役保留。版本面板的 Hg 移除复用同一检查。
+Git 随工作树删除，Hg 随整个 Share 移走。版本面板的 Hg 移除复用同一检查。
 普通删除与勾选清理在快照尚未写完或资源争用时返回 409，待完成后手动重试，不排队删除。
 后台快照保存到回调结束持有共享锁。两种删除独占该锁，并通过 `Controller.session_lock()` 保护移除与移入废纸篓；锁冲突时拒绝删除，异常退出后释放锁。
 恢复废纸篓中的会话不会重建工作树。
@@ -203,6 +205,11 @@ F019 Git 对话分支页保留主线选择，顶部同排提供「搜索」「�
 F019 Hg 对话分支页同样在主线下搜索本地书签和命名分支；「新建」创建非激活书签，命名分支另设下一次提交的名称。
 「AI 清理」只追加草稿，按所选主线和变更集时间分析至少七天无新提交的项，分别列出删除书签与关闭命名分支的建议。
 用户另发确认后才复核执行；激活书签须明确确认取消激活并删除，关闭命名分支须无人使用且仅有一个未关闭的头。
+
+F019 右侧工作树页「AI清理」加到新建和刷新之间。仅为已有对话追加草稿，用户自行发送；至少七天无新提交才建议清理，
+按 Git HEAD 提交者时间或 Hg 第一父修订时间核对，不按工作树创建时间。AI 先只读列出候选，等用户另发确认后逐项复核。
+Git 仅用非强制原生命令；Hg 复用托管 Share 退役和登记清理。二次确认由 AI 遵守，不另存提案，不调用自动刷新，
+也不在回合结束时重读已打开的工作树列表。手动刷新后才移除旧行。实时检查使用桌面或本地后台服务，不用展示快照授权。
 
 F019 右侧分页支持连续移除 Git 工作树和 Hg Share（`fix/repeat-remove`）。移除成功仅移除右侧对应行，
 不扫描仓库、不改快照；按下工作树行至点击完成期间延后移行和重绘。每次单独勾选删除，拒绝或取消不移除目录，失败可原地重试。
@@ -402,7 +409,7 @@ F036 仅在离开时未跟随最新的会话恢复阅读点。按轮次、正文
 | F018 选型 | `test_worktree_models.py`、`test_model_efforts.py`、`test_connections.py`、`test_saved_model_lists.py` |
 | F019 工作树 | `test_checkout_views.py`、`test_web_vcs_review.py`、`test_web_mercurial.py`、`test_web_checkout_menus.py` |
 | F019 分支 | `test_branch_view.py`、`test_web_checkout_refresh.py`、`test_checkout_picker.py`、F009、F022 |
-| F019 移除 | `test_web_worktree_removal.py`、`test_web_vcs_review.py`、`test_web_mercurial.py` |
+| F019 移除 | `test_tree_delete.py`、`test_web_worktree_removal.py`、`test_web_vcs_review.py`、`test_web_mercurial.py` |
 | F019 | `test_checkout_views.py`、`test_web_checkout_refresh.py`、`test_web_vcs_review.py`、`test_web_ui.py`、F011、F022 |
 | F020 | 已移除；旧数据兼容见 `test_workspace_context.py` |
 | F021 | `test_web_composer.py`、`test_web_e2e_more.py` |

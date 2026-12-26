@@ -1,9 +1,12 @@
 """Hg Share isolation, integration and ownership checks. No remote endpoints."""
+import sys
 from pathlib import Path
+from subprocess import CalledProcessError
+from types import SimpleNamespace
 
 import pytest
 
-from freehand import hgflow, session, workbench
+from freehand import hgflow, hgshares, session, workbench
 from freehand.snapshots import Snapshots
 from freehand.vcs import hg
 from test_mercurial import client as hg_client, repo as hg_repo
@@ -14,7 +17,6 @@ client = hg_client
 
 
 def share(client, **options):
-    from freehand import hgshares
     folder = hgshares.bind(client.hub.cwd, {'vcs': 'hg', **options})
     c = client.hub.controller(folder.name)
     assert session.project_path(session.info(c.dir)) == str(client.hub.cwd)
@@ -60,7 +62,7 @@ def test_isolated_shares(client, repo):
     assert hgflow.current(repo)['merging']
 
 
-def test_clean_removal_with_ignored_files(client, repo):
+def test_clean_removal_with_ignored_files(client, repo, system_trash):
     (repo / '.hgignore').write_text('syntax: glob\n*.local\n')
     hg(repo, 'add', '.hgignore')
     hg(repo, 'commit', '-m', 'ignore')
@@ -78,8 +80,36 @@ def test_clean_removal_with_ignored_files(client, repo):
     (folder / 'other').unlink()
     status, result = post(client, 'git', sid, **args)
     assert status == 200, result
-    assert not folder.exists() and (Path(result['retired']) / 'notes.local').read_text() == 'keep'
+    if sys.platform == 'darwin':
+        assert result == {'trashed': True}
+        retired = system_trash / folder.name
+    else:
+        retired = Path(result['retired'])
+    assert not folder.exists() and (retired / 'notes.local').read_text() == 'keep'
     assert (repo / 'code').is_file()
+
+
+@pytest.mark.parametrize('missing', [False, True])
+def test_macos_trash_failure_keeps_share_and_registration(client, repo, monkeypatch, missing):
+    monkeypatch.setattr(hgshares, 'sys', SimpleNamespace(platform='darwin'))
+
+    def refuse(args, **kwargs):
+        if missing:
+            raise FileNotFoundError(args[0])
+        raise CalledProcessError(1, args)
+
+    monkeypatch.setattr(hgshares, 'run_trash', refuse)
+    sid = create(client)
+    code, data = post(client, 'git', sid, action='worktree-add', branch='keep', base='0')
+    assert code == 200, data
+    target = Path(data['share'])
+    index = hgshares.registry(repo)
+    before = index.read_bytes()
+    code, error = post(client, 'git', sid, action='worktree-remove', path=str(target), confirm=True)
+    assert code == 409, error
+    assert ('requires macOS 15' if missing else 'Could not move the Hg Share') in error['error']
+    assert (target / 'code').read_text() == 'initial\n' and index.read_bytes() == before
+    assert hgflow.current(target)['bookmark'] == 'keep' and not (index.parent.parent / 'retired-hg').exists()
 
 
 def test_external_share_trust_and_forget(client, repo, tmp_path):

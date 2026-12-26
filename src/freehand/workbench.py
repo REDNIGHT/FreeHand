@@ -671,6 +671,10 @@ class Workbench:
                     result["occupancy"] = checkout_activity.occupancy(paths)
             return conversation_branch.describe(controller, cwd, result)
         c, cwd = self.context(data)
+        if action == "worktree-cleanup-preview":
+            from freehand import tree_delete
+            require(data.get("cwd") == str(cwd), tree_delete.CHANGED, 409)
+            return tree_delete.cleanup_preview(self.hub, c, cwd, data.get("path"))
         if action == "git-cleanup-context":
             from freehand import gitflow
             require(str(cwd) == data.get("cwd"), "The working folder changed.", 409)
@@ -1045,6 +1049,11 @@ class Workbench:
             worktree_snapshot.verify_selection(cwd, data)
             require(data.get("expected_cwd", str(cwd)) == str(cwd),
                     "The working folder changed. Review the Git operation again.", 409)
+            if data.get("action") == "worktree-remove" and "cleanup_confirmation" in data:
+                from freehand import tree_delete
+                require(data.get("session") and data.get("expected_cwd") == str(cwd), tree_delete.CHANGED, 409)
+                # Only the target is retired; the requesting conversation may be running in another checkout.
+                return tree_delete.retire_confirmed_share(self.hub, c, cwd, data)
             self.idle_folder(cwd)
             if root := vcs.hg_root(cwd):
                 from freehand import hgshares
