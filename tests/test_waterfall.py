@@ -195,14 +195,32 @@ def test_delete_worktree_checks_occupancy_and_cleanliness(board):
     assert conversation_tree.layout().parents[sid] == ''
 
 
+def test_ordinary_conversation_cannot_be_created_or_dropped_directly_in_flow(board):
+    from test_conversation_tree import saved
+
+    task = board.create()
+    ordinary = saved(board.client.hub.cwd, 'Ordinary', 1).name
+    tree = conversation_tree.layout()
+    status, data = board.client.request('/api/sessions', dict(parent=board.flow, flow_task=True))
+    assert status == 409 and 'waterfall panel' in data['error']
+    for target, placement in [(board.flow, 'inside'), (task, 'before'), (task, 'after')]:
+        move = dict(id=ordinary, project=board.path, revision=tree.revision, target=target, placement=placement)
+        status, data = board.client.request('/api/tree/move', move)
+        assert status == 409 and 'waterfall panel' in data['error']
+    assert conversation_tree.layout().parents == tree.parents
+    assert tree.parents[task] == board.flow and tree.parents[ordinary] == ''
+
+
 def test_archive_restore_and_reject_cross_stage_sort(board):
     a, b = board.create(), board.create()
     board.queue(b)
     board.post('move', id=b, stage='queued', anchor=a, status=409)
     board.client.hub.flag(b, 'archived', True)
+    assert conversation_tree.layout().parents[b] == board.flow
     assert [r['id'] for r in board.state()['rows']] == [a]
     board.post('move', id=b, stage='prep')
     board.client.hub.flag(b, 'archived', False)
+    assert conversation_tree.layout().parents[b] == board.flow
     assert [r['stage'] for r in board.state()['rows']] == ['prep', 'prep']
 
 

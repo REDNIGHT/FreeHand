@@ -294,7 +294,7 @@ class Waterfall:
         require(target, checkout_draft.STALE, 409)
         binding = dict(action='use', path=target['path'], identity=target['identity'], cwd=path,
                        vcs=flow['vcs'], target='')
-        c = self.hub.create(root, binding, parent=fid)
+        c = self.hub.create(root, binding, parent=fid, flow_task=True)
         run = RUN
         if data.get('merge'):
             session.set_title(c.dir, '合并对话')

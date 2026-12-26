@@ -771,7 +771,8 @@ class Hub:
             found.append((str(name), path.read_bytes()))
         return found
 
-    def create(self, cwd: Path | None, worktree: Any = None, parent: str | None = None) -> Controller:
+    def create(self, cwd: Path | None, worktree: Any = None, parent: str | None = None, *,
+               flow_task: bool = False) -> Controller:
         """A new session in *cwd*, started as the terminal interface starts one: whether the folder's AGENTS.md and
         skills are loaded follows whether it is trusted, and a folder nobody has decided about is asked about first
         (code "needs_trust")."""
@@ -783,7 +784,10 @@ class Hub:
         if parent is not None:
             project = str(cwd) if cwd else None
             if isinstance(parent, str) and parent.startswith('empty-'):
-                conversation_tree.layout().require_empty(parent, project)
+                tree = conversation_tree.layout()
+                tree.require_empty(parent, project)
+                if not flow_task:
+                    tree.require_ordinary_parent(parent)
             else:
                 conversation_tree.member(parent, project)
         metadata = conversation_tree.parent_metadata(parent)

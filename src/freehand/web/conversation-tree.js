@@ -253,7 +253,7 @@ function initConversationTree() {
         more.before(button("diamond", "New child empty node", "tree-new-empty",
           guard(() => editEmpty(project, "create", {parent: id}))));
       }
-      more.before(button("plus", "New child conversation", "tree-new", () => newChild(node)));
+      if (!s.flow) more.before(button("plus", "New child conversation", "tree-new", () => newChild(node)));
     }
     dragSource(row, node);
     dropTarget(row, node);
@@ -417,11 +417,13 @@ function initConversationTree() {
         if (node.project.path !== n.project.path) return;
         for (let p = n; p; p = p.parent) if (p === node) return;
       } else if (n.s || !n.project.path || node === n) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "move";
       const rect = row.getBoundingClientRect(), at = (e.clientY - rect.top) / rect.height;
       const placement = !node.s ? (at < .5 ? "before" : "after")
         : !n.s ? "root" : at < .25 ? "before" : at > .75 ? "after" : "inside";
+      const parent = placement === "inside" ? n : n.parent;
+      if (node.s && !node.s.empty && parent?.s?.flow && parent !== node.parent) return unhighlight();
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
       if (row === hover && row.dataset.drop === placement) return;
       unhighlight();
       hover = row;

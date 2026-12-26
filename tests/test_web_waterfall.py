@@ -280,6 +280,30 @@ def test_drag_order_and_restore_archive(board, chrome_page):
     assert not board.fake.requests
 
 
+def test_tree_flow_rejects_ordinary_children(board, chrome_page):
+    from test_conversation_tree import saved
+    from test_web_conversation_tree import drop
+
+    page = chrome_page
+    flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    task = board.post('create', flow=flow)['id']
+    session.set_title(board.client.hub.controller(task).dir, '优化搜索排序')
+    ordinary = saved(board.client.hub.cwd, '普通对话', 1).name
+    show(board, page)
+    click(page, '#tree-view')
+    node, child, plain = (f'.tree-row[data-sid="{sid}"]' for sid in (flow, task, ordinary))
+    page.wait_for(f"!!document.querySelector('{child}') && !!document.querySelector('{plain}')")
+    assert not page.eval(f"document.querySelector('{node} .tree-new')")
+    assert page.eval(f"!!document.querySelector('{plain} .tree-new')")
+    assert not drop(page, ordinary, node)
+    assert not drop(page, ordinary, child, .1)
+    assert not drop(page, ordinary, child, .9)
+    click(page, node + ' .name')
+    page.wait_for("document.querySelector('.wf-info h2')?.innerText === 'search'")
+    review_screenshots(page, 'waterfall-tree')
+    assert not page.exceptions
+
+
 def test_merge_link_and_tree_entry(board, chrome_page):
     from test_workbench import git
 

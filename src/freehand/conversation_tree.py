@@ -241,6 +241,10 @@ class Tree:
         if not isinstance(sid, str) or sid not in self.empty_nodes or self.empty_nodes[sid]['project'] != project:
             raise TreeError('Choose an empty node in this project.')
 
+    def require_ordinary_parent(self, parent: str) -> None:
+        if 'flow' in self.empty_nodes.get(parent, {}):
+            raise TreeError('Add tasks from the waterfall panel. 请从瀑布流面板添加流内对话。')
+
     def edit_empty(self, change: dict) -> None:
         project, action = change.get('project'), change.get('action')
         if project not in self.projects:
@@ -303,6 +307,8 @@ class Tree:
             while self.parents[target] and not self._visible(self.parents[target]):
                 self._lift(self.parents[target])
         parent = self.parents[target] if relative else target
+        if not restore and sid not in self.empty_nodes and parent != self.parents[sid]:
+            self.require_ordinary_parent(parent)
         self.promoted.pop(sid, None)
         self.children[self.parents[sid]].remove(sid)
         siblings = self.children.setdefault(parent, [])
