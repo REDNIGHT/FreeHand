@@ -1,5 +1,7 @@
 """Target selection does not switch the source branch or consume the draft."""
-from browser_ui import click, review_screenshots
+import pytest
+
+from browser_ui import click, key, review_screenshots
 from freehand import conversation_branch
 import test_web_e2e as e2e
 import test_workbench as wb
@@ -37,6 +39,49 @@ def check_arrows(page, forward, reverse):
     }})()""")
 
 
+@pytest.mark.parametrize('stale', [False, True])
+def test_merge_pauses_sending_only_in_originating_chat(client, checkout, chrome_page, stale):
+    c, sent = checkout
+    other = saved(client.hub.cwd, 'Other conversation', 1)
+    commit(client.hub.cwd, 'main change')
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.wait_for("!!document.querySelector('.quick-merge:enabled')")
+    page.eval("freehandLanguage('zh')")
+    page.eval("""(() => {
+      const request = api;
+      api = async (url, ...args) => {
+        if (url.endsWith('/merge-target')) await new Promise(resolve => window.finishMerge = resolve);
+        return request(url, ...args);
+      };
+    })()""")
+    click(page, '.quick-merge')
+    page.wait_for('!!window.finishMerge')
+    click(page, '#input')
+    page.call('Input.insertText', {'text': '合并后继续检查'})
+    assert page.eval("$('send').disabled && $('send').title.includes('正在合并') && !$('attach').disabled")
+    for modifier in (0, 2, 4):
+        key(page, 'Enter', modifier)
+    assert page.eval("$('input').value === '合并后继续检查' && $('send').disabled")
+    if not stale:
+        review_screenshots(page, 'merge-send-disabled')
+    page.eval(f"openSession('{other.name}')")
+    page.wait_for(f"view.session === '{other.name}' && !$('send').disabled")
+    page.eval(f"openSession('{c.dir.name}')")
+    page.wait_for(f"view.session === '{c.dir.name}' && $('send').disabled")
+    if stale:
+        commit(client.hub.cwd, 'main advanced')
+    page.eval('finishMerge()')
+    page.wait_for("!$('send').disabled")
+    if stale:
+        page.wait_for("$('notice').textContent.includes('分支已变化')")
+    else:
+        page.wait_for("!!document.querySelector('.merge-success')")
+        review_screenshots(page, 'merge-send-restored')
+    assert page.eval("$('input').value") == '合并后继续检查'
+    assert not sent and not page.exceptions
+
+
 def test_blocked_quick_merge_shows_reason_without_handoff(client, checkout, chrome_page):
     c, sent = checkout
     commit(client.hub.cwd, 'main work')
@@ -47,6 +92,7 @@ def test_blocked_quick_merge_shows_reason_without_handoff(client, checkout, chro
     page.wait_for("!!document.querySelector('.quick-merge:enabled')")
     click(page, '.quick-merge')
     page.wait_for("$('toasts').textContent.includes('当前工作树存在未提交的修改')")
+    assert page.eval("!$('send').disabled")
     review_screenshots(page, 'git-merge-blocked')
     assert not sent and not c.agent.items and (c.cwd / 'a.txt').read_text() == 'local work'
 

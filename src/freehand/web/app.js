@@ -3172,6 +3172,9 @@ function initPanelResize() {
 // ---- state: the header, the composer's bar ------------------------------------------------------------------------
 // One button: send; while the model works and the input is empty, stop. With something typed it sends that to the
 // model as it works (steering it where the service can, else for its next step).
+function mergingHere() {
+  return view.session && view.mergingSession === view.session;
+}
 function drawSendButton() {
   const busy = Boolean(view.state && view.state.busy);
   const stopping = Boolean(busy && view.state && view.state.stopping);
@@ -3181,7 +3184,8 @@ function drawSendButton() {
   const send = $("send");
   const queued = view.state?.waterfall_stage === "queued";
   $("input").disabled = $("attach").disabled = queued;
-  send.disabled = queued || view.savingReadOnly || (stop && stopping) || Boolean(pendingAttachments().length);
+  const merging = !stop && mergingHere();
+  send.disabled = queued || merging || view.savingReadOnly || (stop && stopping) || Boolean(pendingAttachments().length);
   send.classList.toggle("stopping", stop && stopping);
   send.classList.toggle("empty", !busy && !typed);
   if (send.classList.contains("stop") !== stop || !send.firstChild) {
@@ -3189,6 +3193,8 @@ function drawSendButton() {
     send.replaceChildren(icon(stop ? "stop" : "send"));
   }
   if (stop) send.title = stopping ? "Stopping…" : "Stop (Esc)";
+  else if (merging) send.title = document.documentElement.lang === "zh-CN"
+    ? "正在合并，请等待合并完成" : "Merge in progress. Wait for it to finish.";
   else if (busy) send.title = view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
     : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`;
   else if (view.state?.elsewhere) send.title = "The model works on this session elsewhere; send once it is done";
@@ -5295,7 +5301,8 @@ function syncWaiting(state) {
 }
 
 async function send(mode = "steer") {
-  if (view.projectView || view.sending || view.savingReadOnly || view.state?.waterfall_stage === "queued") return;
+  if (view.projectView || view.sending || view.savingReadOnly || mergingHere()
+      || view.state?.waterfall_stage === "queued") return;
   if (pendingAttachments().length) { toast("Wait for the attached files to finish reading"); return; }
   if (attachmentReads.some((r) => r.key === draftKey() && r.error)) {
     notice("Some attachments could not be added. Remove or reattach the failed files before sending.");

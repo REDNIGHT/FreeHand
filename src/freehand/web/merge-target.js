@@ -255,7 +255,11 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
   function actionFor(s, here, action, target, destination) {
     return guard(async () => {
       if (here !== placeKey() || anchor.disabled) return;
-      if (action !== 'select') closeMenus();
+      if (action !== 'select') {
+        closeMenus();
+        view.mergingSession = view.session;
+        drawSendButton();
+      }
       pending = null;
       ++seq;
       anchor.disabled = panelButton.disabled = quick.disabled = true;
@@ -284,7 +288,11 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         anchor.disabled = false;
         quick.disabled = !quick.onclick;
         panelButton.disabled = anchor.hidden;
-        if (here === placeKey() && action !== 'select') refresh({ pr: false });
+        if (action !== 'select') {
+          view.mergingSession = null;
+          drawSendButton();
+          if (here === placeKey()) refresh({ pr: false });
+        }
       }
     });
   }
