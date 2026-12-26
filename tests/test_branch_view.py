@@ -2,7 +2,7 @@
 import subprocess
 import threading
 
-from freehand import checkout_activity, gitflow, hgshares, workbench
+from freehand import checkout_activity, conversation_branch, gitflow, hgshares, workbench
 from freehand.vcs import hg
 from test_gitflow import repo as git_repo
 from test_mercurial import client as hg_client, repo as hg_repo
@@ -73,6 +73,27 @@ def test_git_branch_view_unborn_detached_and_tracking(client):
     git(root, 'switch', '--detach')
     detached = read()
     assert detached['branch'] == '' and detached['branches'] == tracking['branches']
+
+
+def test_git_cleanup_context_uses_selected_mainline_and_tip_committer_time(client, monkeypatch):
+    root = client.hub.cwd
+    git_repo(root)
+    git(root, 'branch', 'release')
+    git(root, 'switch', '-c', 'newer')
+    monkeypatch.setenv('GIT_COMMITTER_DATE', '2023-03-04T05:06:07+00:00')
+    git(root, 'commit', '--allow-empty', '--date=2020-01-01T00:00:00Z', '-m', 'different dates')
+    sid = create(client)
+    c = client.hub.controller(sid)
+    conversation_branch.save_merge(c.dir, {'target': 'release'})
+    assert get(client, 'git-cleanup-context', sid, cwd=root.parent)[0] == 409
+    status, result = get(client, 'git-cleanup-context', sid, cwd=root)
+    assert status == 200 and result['mainline'] == 'release' and result['branch'] == 'newer'
+    assert result['root'] == str(root) and result['settings'] == str(c.dir / conversation_branch.FILE)
+    assert set(result['branches']) == {'main', 'release', 'newer'}
+    assert result['branches']['newer'] == int(git(root, 'log', '-1', '--format=%ct'))
+    assert result['branches']['newer'] != int(git(root, 'log', '-1', '--format=%at'))
+    conversation_branch.save_merge(c.dir, {'target': ''})
+    assert get(client, 'git-cleanup-context', sid, cwd=root)[0] == 409
 
 
 def test_hg_branch_view_only_runs_three_concurrent_local_reads(mercurial, repo, monkeypatch):
