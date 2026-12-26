@@ -9,7 +9,7 @@
 #wf-projects { display: flex; overflow-x: auto; gap: 5px; padding: 6px 2px 9px; flex: none; scrollbar-width: thin; }
 .wf-project, .wf-lane, .wf-add { background: var(--fill); border-radius: 7px; }
 .wf-project { flex: none; padding: 5px 9px; max-width: 144px; font-weight: 500; }
-#waterfall button:hover:not(:disabled, .wf-control) { background-color: var(--press); }
+#waterfall button:hover:not(:disabled, .wf-control, .wf-pin) { background-color: var(--press); }
 #waterfall .wf-project[aria-pressed=true], #waterfall .wf-lane[aria-pressed=true],
 #waterfall button.wf-toggle[aria-expanded=true] {
   color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, transparent);
@@ -70,11 +70,11 @@
 .wf-dot[aria-pressed=true] span { background: var(--dot); color: white; }
 .wf-area[data-stage=versions] .wf-cell { display: grid; grid-auto-rows: 20px;
   align-content: start; align-items: center; }
-.wf-pin { width: 14px; height: 16px; position: relative; left: -12px; z-index: 2; border-radius: 50%; }
-.wf-pin::before { content: ''; display: block; margin: auto; width: 7px; height: 7px; border-radius: 50%;
-  background: var(--soft); box-shadow: 0 0 0 2px var(--side); }
-.wf-pin[data-merge]::before { background: var(--accent); }
-.wf-pin:has(+ :popover-open)::before { background: var(--accent); box-shadow: 0 0 0 4px var(--select); }
+.wf-pin { width: 14px; height: 16px; position: relative; left: -12px; z-index: 2; outline: none; }
+.wf-pin::before { content: ''; display: block; margin: auto; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--soft); }
+.wf-pin:is([data-merge], :has(+ :popover-open))::before { background: var(--accent); }
+.wf-pin:is(:hover, :focus-visible, :has(+ :popover-open))::before { width: 11px; height: 11px; }
 .wf-ref { position: absolute; left: 16px; top: 0; max-width: 104px; color: var(--muted); font-size: 11px;
   line-height: 16px; }
 .wf-commit { position: fixed; inset: auto; position-area: right; position-try-fallbacks: flip-inline, bottom, top;

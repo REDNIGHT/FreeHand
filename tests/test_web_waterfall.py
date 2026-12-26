@@ -433,6 +433,11 @@ def test_merge_link_and_tree_entry(board, chrome_page, monkeypatch):
         return pins.map(b => [b.ariaLabel.split('  ')[1], b.offsetTop - pins[0].offsetTop]);
     })()""") == [['accepted review', 0], ['reviewed', 20], ['prepare release', 40], ['update tests', 60],
                 ['initial', 80], ['initial', 100]]
+    pin_style = """(() => {
+        const pin = document.querySelector('.wf-pin[data-merge]'), dot = getComputedStyle(pin, '::before');
+        return [dot.width, dot.height, dot.boxShadow, getComputedStyle(pin).outlineStyle];
+    })()"""
+    assert page.eval(pin_style) == ['9px', '9px', 'none', 'none']
     review_screenshots(page, 'waterfall-versions')
     click(page, '.wf-ref')
     assert page.eval("document.querySelector('.wf-commit-text').textContent") == 'reviewed\n\nreview notes'
@@ -446,6 +451,7 @@ def test_merge_link_and_tree_entry(board, chrome_page, monkeypatch):
         return !document.querySelector('dialog[open]') && card.left >= pin.right && card.left - pin.right < 12 &&
             card.top < pin.top && card.bottom > pin.bottom && card.right < innerWidth;
     })()""")
+    assert page.eval(pin_style) == ['11px', '11px', 'none', 'none']
     review_screenshots(page, 'waterfall-commit')
     click(page, '.wf-commit-text')
     assert page.eval("!!document.querySelector('.wf-commit:popover-open')")
@@ -460,6 +466,7 @@ def test_merge_link_and_tree_entry(board, chrome_page, monkeypatch):
     click(page, '.wf-commit-text')
     key(page, 'Escape')
     assert page.eval("!document.querySelector('.wf-commit:popover-open') && view.drawer === 'flowInfo'")
+    assert page.eval(pin_style) == ['11px', '11px', 'none', 'none']
     click(page, '.wf-archive')
     assert page.eval("!!document.querySelector('[data-stage=archive]') && !document.querySelector('.wf-pin')")
     click(page, '.wf-versions')
