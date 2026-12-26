@@ -134,8 +134,9 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
       }
     });
   }
-  function picker(anchor, current, choices, { before = [], after = [], hg = false, footer, reload } = {}) {
-    const trees = anchor === treeChip, kind = trees ? "worktree" : "branch";
+  function picker(anchor, current, choices,
+                  { before = [], after = [], hg = false, footer, reload, trees = anchor === treeChip } = {}) {
+    const kind = trees ? "worktree" : "branch";
     view.menuFrom = anchor;
     anchor.setAttribute("aria-expanded", "true");
     const pop = el("div", `pop checkout-menu ${trees ? "worktrees" : "branches"}-menu`);

@@ -84,7 +84,7 @@ window.freehandWaterfall = (() => {
     if (current === path) await load(current);
   }
   const open = guard(async id => {
-    if (view.drawer === 'emptyNode') closeDrawer();
+    if (view.drawer === 'emptyNode' || view.drawer === 'flowInfo') closeDrawer();
     if (path) { select(id); paint(); }
     if (view.session !== id) await openSession(id);
   });
@@ -127,7 +127,7 @@ window.freehandWaterfall = (() => {
       '子对话将上移一级。'), tr('Delete', '删除'), {danger: true, extra})) return;
     await act('delete', {flow, confirmation: check.checked ? preview.confirmation : null}, project);
     if (view.projectView?.nodeId === flow) clearSession();
-    if (detail?.id === flow && view.drawer === 'emptyNode') closeDrawer();
+    if (detail?.id === flow && view.drawer === 'flowInfo') closeDrawer();
     await loadOverview();
     if (path === project) await load(path);
   }
@@ -400,60 +400,51 @@ window.freehandWaterfall = (() => {
     viewport.scrollTop = state[position] || 0;
     if (!expanded) requestAnimationFrame(() => connect(areas[3]));
   }
+  async function switchMenu(anchor, project, flow) {
+    const result = await act('switch-options', {flow: flow.id}, project);
+    if (!anchor.isConnected) return;
+    const change = guard(async tree => {
+      if (tree.path === flow.worktree) return;
+      const note = tr('All descendant conversations, including archived ones, will move. Files stay in place.',
+        '所有下级对话（含归档）将一起切换，原工作树和文件保留。');
+      const message = `${flow.worktree} → ${tree.path}\n${note}`;
+      if (!await confirmDialog(tr('Switch worktree?', '切换工作树？'), message, tr('Switch', '切换'))) return;
+      await act('switch', {flow: flow.id, source: flow.worktree, target: tree.path,
+        identity: tree.identity, node: tree.node, branch: tree.branch}, project);
+      await loadOverview();
+      if (path === project) await load(project);
+      else if (detail.id === flow.id && detail.body.isConnected) await info(project, flow.id);
+    });
+    const items = result.worktrees.map(tree => ({
+      title: tree.path, match: `${tree.path} ${tree.branch}`, selected: tree.path === flow.worktree,
+      label: el('bdi', 'menu-label raw', `${baseName(tree.path)} / ${tree.branch || 'HEAD'}`),
+      run: () => change(tree),
+    }));
+    freehandPanels.checkoutPicker(anchor, tr('Switch worktree', '切换工作树'), items, {trees: true});
+  }
   function describe(body, f, all) {
+    const main = all.find(lane => lane.worktree === detail.path);
     const details = el('dl', 'project-info');
     const field = (key, value) => details.append(el('dt', '', key), el('dd', 'raw', value || '—'));
     field(tr('Worktree', '工作树'), f.worktree);
+    const project = detail.path;
+    const change = button('icon wf-switch', tr('Switch worktree', '切换工作树'), mainlineIcon());
+    change.onclick = guard(() => switchMenu(change, project, f));
+    details.lastChild.append(change);
     field(tr('Branch', '分支'), f.branch);
-    field('HEAD', f.history.length ? summary(f.history[0]) : f.error);
-    const list = el('div', 'wf-stages');
-    for (const stage of stages) {
-      const line = el('div', 'wf-line');
-      line.append(el('span', '', label(stage)));
-      const items = el('div');
-      for (const row of rows(f, stage)) {
-        const b = button(`wf-link raw ${row.stage}`, name(row), name(row));
-        b.onclick = () => open(row.id);
-        items.append(b);
-        if (stage === 'queued') {
-          const run = el('div', 'wf-run raw', row.run);
-          run.title = row.run;
-          items.append(run);
-        }
-      }
-      if (!items.childElementCount) items.textContent = '—';
-      line.append(items);
-      list.append(line);
-    }
-    body.replaceChildren(details, list, el('h3', '', tr('Commit history', '提交历史')));
-    for (const c of f.history) {
-      const b = button('wf-log', summary(c), el('code', '', c.node.slice(0, 7)),
-        el('bdi', 'raw', c.message.split('\n')[0]), el('time', '', date(c)));
-      if (c.parents[1]) {
-        const source = all.find(o => o !== f && o.history.some(h => h.node === c.parents[1]));
-        b.append(el('small', 'raw', `${source?.title || c.parents[1].slice(0, 7)} → ${f.title}`));
-      }
-      b.onclick = () => showCommit(c);
-      body.append(b);
-    }
+    field(tr('Mainline', '主线'), main?.branch);
+    body.replaceChildren(el('h2', 'raw', f.title), details);
   }
   async function info(project, id, all) {
-    openDrawer('emptyNode', '', [], []);
     const body = el('div', 'workbench project-panel wf-info');
     detail = {path: project, id, body};
+    openDrawer('flowInfo', tr('Flow info', '流信息'), [], [body]);
     try {
       const data = all || (await api(url + query(project))).flows;
-      if (detail.body !== body || view.drawer !== 'emptyNode') return;
+      if (detail.body !== body || !body.isConnected) return;
       const f = data.find(lane => lane.id === id);
-      if (!f) return;
-      const reload = button('icon refresh', tr('Refresh', '刷新'), icon('refresh'));
-      reload.onclick = guard(async () => {
-        if (path === project) await load(project);
-        else await info(project, id);
-      });
-      describe(body, f, data);
-      openDrawer('emptyNode', `${f.title} / ${f.branch || 'HEAD'}`, [reload], [body]);
-    } catch (err) { if (detail.body === body) toast(err.message); }
+      if (f) describe(body, f, data);
+    } catch (err) { if (body.isConnected) toast(err.message); }
   }
   return {sync, info, remove};
 })();

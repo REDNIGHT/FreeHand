@@ -41,9 +41,14 @@ def test_board_and_details(board, chrome_page):
     sid = show(board, page)
     page.eval("$('input').value = '继续讨论搜索方案'")
     click(page, f'.wf-lane[data-flow="{search}"]')
-    page.wait_for("!!document.querySelector('.wf-info .wf-log')")
+    page.wait_for("!!document.querySelector('.wf-info dd')")
     assert page.eval("[view.session, $('input').value]") == [sid, '继续讨论搜索方案']
-    assert page.eval("document.querySelector('.wf-run').title.startsWith('开始执行。')")
+    assert page.eval("document.querySelector('.wf-info h2').textContent") == 'search'
+    assert page.eval("[...document.querySelectorAll('.wf-info dt')].map(e => e.innerText)") == ['工作树', '分支', '主线']
+    assert page.eval("[...document.querySelectorAll('.wf-info dd')].map(e => e.innerText)") == [
+        board.flows()[1]['worktree'], 'feature/search', 'main']
+    assert page.eval("!document.querySelector('.wf-info button:not(.wf-switch), #drawer-tools button')")
+    assert page.eval("document.querySelector('.drawer-tabs').innerText") == '流信息'
     assert page.eval("document.querySelectorAll('.wf-lane').length") == 3
     lane = "document.querySelector('.wf-lane[aria-pressed=true]')"
     assert page.eval(f"{lane}.textContent") == 'search'
@@ -139,10 +144,10 @@ def test_board_and_details(board, chrome_page):
     assert page.eval("!document.querySelector('[data-stage=archive]') && "
                      "document.querySelector('.wf-toggle[aria-expanded=false]').title === '展开归档 4'")
     assert page.eval(heights) == original
-    click(page, '.wf-link.queued')
+    click(page, '.wf-dot.queued')
     page.wait_for("$('input').disabled && $('attach').disabled && $('send').disabled")
     assert page.eval("$('hint').innerText") == '已排队，等待本流执行'
-    assert page.eval("view.drawer !== 'emptyNode'")
+    assert page.eval("view.drawer !== 'flowInfo'")
     assert not board.fake.requests
     click(page, '.wf-dot.queued', button='right')
     page.wait_for("!!document.querySelector('.wf-menu')")
@@ -161,7 +166,7 @@ def test_busy_stage_grows_and_board_scrolls(board, chrome_page):
         session.set_title(board.client.hub.controller(sid).dir, title)
     show(board, page)
     click(page, f'.wf-lane[data-flow="{search}"]')
-    page.wait_for("!!document.querySelector('.wf-info .wf-log')")
+    page.wait_for("!!document.querySelector('.wf-info dd')")
     prep, queued, running, done = page.eval("[...document.querySelectorAll('.wf-area')].map(a => a.offsetHeight)")
     assert prep > queued == done > running == 44
     assert page.eval("""(() => {
@@ -261,8 +266,10 @@ def test_merge_link_and_tree_entry(board, chrome_page):
     node = f'.tree-empty[data-sid="{board.flow}"] .name'
     page.wait_for(f"!!document.querySelector('{node}')")
     click(page, node)
-    page.wait_for("document.querySelector('.wf-log small')?.innerText === 'review → project'")
-    assert page.eval("view.drawer === 'emptyNode' && !document.querySelector('.wf-info .wf-control')")
+    page.wait_for("document.querySelector('.wf-info h2')?.innerText === 'project'")
+    assert page.eval("document.querySelector('.drawer-tabs').innerText") == '流信息'
+    assert page.eval("[...document.querySelectorAll('.wf-info dd')].map(e => e.innerText)") == [
+        board.path, 'main', 'main']
 
 
 def test_add_and_remove_checkout_from_board(board, chrome_page):
@@ -284,3 +291,44 @@ def test_add_and_remove_checkout_from_board(board, chrome_page):
     click(page, 'dialog .danger')
     page.wait_for("document.querySelectorAll('.wf-lane').length === 1")
     assert not Path(target).exists()
+
+
+def test_switch_flow_from_board_and_tree(board, chrome_page, tmp_path):
+    from test_workbench import git
+
+    page = chrome_page
+    flow = board.post('add', directory='review', branch='feature/review', **board.source)['id']
+    original = board.flows()[1]['worktree']
+    sid = board.post('create', flow=flow)['id']
+    target = tmp_path / 'review-next'
+    git(board.path, 'worktree', 'add', '-b', 'feature/next', str(target))
+    show(board, page)
+    click(page, f'.wf-lane[data-flow="{flow}"]')
+    page.wait_for("!!document.querySelector('.wf-switch')")
+    click(page, '.wf-switch')
+    page.wait_for("document.querySelectorAll('.worktree-list button').length === 2")
+    assert page.eval("document.querySelector('.worktree-list button:has(svg)').title") == original
+    review_screenshots(page, 'flow-worktree-picker')
+    page.call('Input.insertText', {'text': 'feature/next'})
+    page.wait_for("document.querySelectorAll('.worktree-list button').length === 1")
+    click(page, '.worktree-list button')
+    page.wait_for("$('dialog').innerText.includes('含归档')")
+    click(page, '#dialog .ink')
+    fields = "[...document.querySelectorAll('.wf-info dd')].map(e => e.textContent)"
+    page.wait_for(f"{fields}[1] === 'feature/next'")
+    assert page.eval(fields) == [str(target), 'feature/next', 'main']
+    assert page.eval("document.querySelector('.wf-info h2').textContent") == 'review'
+    assert board.config(sid)['workdir'] == str(target)
+    click(page, '#tree-view')
+    selector = f'.tree-empty[data-sid="{flow}"] .name'
+    page.wait_for(f"!!document.querySelector('{selector}')")
+    click(page, selector)
+    page.wait_for(f"{fields}[1] === 'feature/next'")
+    review_screenshots(page, 'flow-worktree-changed')
+    click(page, '.wf-switch')
+    page.wait_for("!!document.querySelector('.worktree-list button:not(:has(svg))')")
+    click(page, '.worktree-list button:not(:has(svg))')
+    click(page, '#dialog .ink')
+    page.wait_for(f"{fields}[1] === 'feature/review'")
+    assert board.config(sid)['workdir'] == original
+    assert not board.fake.requests and not page.exceptions

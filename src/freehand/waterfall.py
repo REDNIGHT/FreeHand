@@ -8,7 +8,7 @@ import threading
 import time
 
 from freehand import checkout_draft, checkout_guard, conversation_tree, gitflow, hgflow, hgshares
-from freehand import project_access, session, tree_delete, vcs, workbench
+from freehand import project_access, session, tree_delete, vcs, waterfall_checkout, workbench
 from freehand.runtime import auth
 from freehand.workbench import WorkbenchError, require
 
@@ -342,7 +342,14 @@ class Waterfall:
                 return self.create(path, fid, flow, data)
             if action == 'preview':
                 return tree_delete.preview(self.hub, fid, flow=Path(flow['worktree']))
-            if action == 'delete':
+            if action in ('switch-options', 'switch'):
+                require(fid not in self.active, waterfall_checkout.BUSY, 409)
+                with self.hub.workbench.lock:
+                    choices = options(root)
+                    if action == 'switch-options':
+                        return {'worktrees': waterfall_checkout.available(tree, fid, choices)}
+                    waterfall_checkout.switch(self.hub, tree, fid, flow, root, choices, data)
+            elif action == 'delete':
                 require(fid not in self.active, 'Pause this flow first. 请先暂停本流。', 409)
                 if data.get('confirmation'):
                     with self.hub.workbench.lock:
