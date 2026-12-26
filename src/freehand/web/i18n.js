@@ -275,6 +275,7 @@
     "Read-only mode: on": "只读模式：已开启",
     "Read-only mode: off": "只读模式：已关闭",
     "Model and reasoning effort": "模型与推理强度",
+    "(next turn)": "（下一轮）",
     "Attach images or files": "附加图片或文件",
     "Session menu": "会话菜单",
     "Rename (Enter or F2)": "重命名（Enter 或 F2）",
