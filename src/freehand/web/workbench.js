@@ -750,6 +750,13 @@
         panel.tab = name;
         return freehandPanels.refresh();
       },
+      noRepository() {
+        draw = previous = signature = root = tools = deferred = null;
+        delete body.dataset.treeProject;
+        body.onSnapshot = null;
+        body.replaceChildren(panelEmpty("gitbranch", tr("Not a Git or Mercurial repository", "不是 Git 或 Mercurial 仓库"),
+          tr("This folder has no version history or changes to show.", "此文件夹没有可显示的版本历史或改动。")));
+      },
       failed(message) {
         if (!draw) body.replaceChildren(text(message, "wb-error"));
         else { panel.tab = previous; toast(message); }

@@ -475,3 +475,21 @@ def test_git_names_an_untracked_file_as_a_person_would_and_offers_the_commit_onc
     chrome_page.wait_for(f"!{commit}.classList.contains('ink')")
     assert chrome_page.eval("draft.isConnected && draft.value === 'Keep this'")
     assert not chrome_page.exceptions
+
+
+def test_the_git_panel_of_a_folder_outside_a_repository_explains_and_offers_nothing_to_retry(client, chrome_page):
+    sid = create(client)
+    start(chrome_page, client, sid)
+    chrome_page.eval("freehandWorkbench.open('git')")
+    chrome_page.wait_for("Boolean(document.querySelector('#drawer-body .panel-empty'))")
+    said = chrome_page.eval("document.querySelector('#drawer-body .workbench').textContent")
+    assert said.startswith("Not a Git or Mercurial repository") and "fatal" not in said
+    assert not chrome_page.eval("Boolean(document.querySelector('#drawer-body .workbench :is(button, .wb-error)'))")
+    chrome_page.eval("freehandLanguage('zh'); freehandWorkbench.open('git', {worktrees:true})")
+    empty = "document.querySelector('#drawer-body .panel-empty')"
+    chrome_page.wait_for(f"{empty}?.textContent.includes('不是 Git 或 Mercurial 仓库')")
+    assert not (client.hub.cwd / '.git').exists() and not (client.hub.cwd / '.hg').exists()
+    git(client.hub.cwd, "init", "-b", "main")
+    chrome_page.eval("freehandWorkbench.open('git')")
+    chrome_page.wait_for("!!document.querySelector('.git-content .git-files')")
+    assert not chrome_page.exceptions

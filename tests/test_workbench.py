@@ -452,3 +452,25 @@ def test_compaction_settings_defaults_validation_and_current_session(client):
     finally:
         controller.busy = False
     assert controller.agent.meta["model_calls"] == 0
+
+
+def test_a_folder_outside_any_repository_is_said_to_be_one_rather_than_a_failure(client):
+    sid = create(client)
+    assert get(client, "git", sid) == (200, {"repo": False})
+    git(client.hub.cwd, "init", "-b", "main")
+    assert get(client, "git", sid)[1]["branch"] == "main"
+
+
+@pytest.mark.parametrize('broken', ['gitdir', 'missing-tool', 'missing-folder'])
+def test_repository_errors_are_not_reported_as_an_empty_folder(client, monkeypatch, broken):
+    sid = create(client)
+    cwd = client.hub.cwd
+    if broken == 'gitdir':
+        (cwd / '.git').write_text('gitdir: does-not-exist\n')
+    elif broken == 'missing-tool':
+        monkeypatch.setenv('PATH', '')
+    else:
+        cwd.rename(cwd.with_name('moved'))
+    for endpoint in ('git', 'git-summary'):
+        code, error = get(client, endpoint, sid, cwd=cwd, tab='Changes')
+        assert code == 409 and error['error'] and 'repo' not in error

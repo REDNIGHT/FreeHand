@@ -187,6 +187,24 @@ def in_related_worktree(cwd: Path, path: Path) -> bool:
     return False
 
 
+def outside_repository(folder: Path) -> bool:
+    """A failed Git probe alone cannot distinguish a plain folder from a broken or unreadable checkout."""
+    try:
+        for parent in (folder, *folder.parents):
+            if parent.name in ('.git', '.hg'):
+                return False
+            for name in ('.git', '.hg', 'HEAD'):
+                try:
+                    (parent / name).lstat()
+                except FileNotFoundError:
+                    continue
+                if name != 'HEAD' or (parent / 'objects').is_dir():  # Also exclude bare Git repositories.
+                    return False
+    except OSError:
+        return False
+    return True
+
+
 def git_root(cwd: Path) -> Path:
     return Path(read_git(cwd, "rev-parse", "--show-toplevel", names=[]).strip()).resolve()
 
@@ -726,7 +744,12 @@ class Workbench:
                 return {**status, "cwd": str(cwd), **locations, "occupancy": users}
             return hgflow.diff(root, data, action == "git-commit")
         if action == "git":
-            status = git_status(cwd)
+            try:
+                status = git_status(cwd)
+            except WorkbenchError:
+                if not shutil.which(GIT[0]) or not outside_repository(cwd):
+                    raise
+                return {"repo": False}
             users = checkout_activity.occupancy([w["worktree"] for w in status["worktrees"]])
             return {**status, "cwd": str(cwd), "occupancy": users}
         if action == "git-commit":
