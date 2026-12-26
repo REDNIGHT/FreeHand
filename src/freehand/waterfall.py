@@ -8,7 +8,7 @@ import queue
 import threading
 import time
 
-from freehand import checkout_draft, checkout_guard, conversation_tree, gitflow, hgflow, hgshares
+from freehand import checkout_draft, checkout_guard, conversation_branch, conversation_tree, gitflow, hgflow, hgshares
 from freehand import project_access, session, tree_delete, vcs, waterfall_checkout, workbench
 from freehand.runtime import auth
 from freehand.workbench import WorkbenchError, require
@@ -344,6 +344,11 @@ class Waterfall:
         c = self.hub.controller(sid)
         with c.lock:
             require(not c.busy and not c.elsewhere, 'Conversation busy. 对话正忙。', 409)
+            try:
+                conversation_branch.check_send(c, flow=flow)
+            except Exception as exc:
+                self.fail(path, fid, exc)
+                raise
             listener = None
             try:
                 self.change(path, fid, row, 'running', held=False)

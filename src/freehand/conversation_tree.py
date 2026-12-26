@@ -108,6 +108,16 @@ def _load(path: Path) -> dict | None:
     return data if _valid_layout(data) else None
 
 
+def task_flow(sid: str) -> dict:
+    # Checkout checks and session opens only need the saved parent, not a scan of all conversations.
+    data = _load(auth.home() / 'conversation-tree.json')
+    if data:
+        for fid, node in data.get('empty_nodes', {}).items():
+            if 'flow' in node and sid in data['children'].get(fid, []):
+                return node['flow']
+    raise TreeError('Cannot find the parent flow. 找不到所属流，请刷新瀑布流。')
+
+
 class Tree:
     """An ordered forest, with the empty ID standing for the root. Only the first sighting seeds an edge."""
 

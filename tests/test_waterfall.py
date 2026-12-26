@@ -325,6 +325,33 @@ def test_automatic_dispatch_failure_keeps_queue_and_requires_manual_restart(boar
     assert len(board.fake.requests) == 3
 
 
+@pytest.mark.parametrize('mismatch', ['worktree', 'assigned', 'actual'])
+def test_checkout_mismatch_holds_before_entering_execution(board, mismatch, tmp_path):
+    from freehand import conversation_branch
+    from test_workbench import git
+
+    sid = board.create()
+    board.queue(sid)
+    c = board.client.hub.controller(sid)
+    original = board.task(sid)
+    if mismatch == 'worktree':
+        target = tmp_path / 'next'
+        switch_target(board, target)
+        c.switch_worktree(c.cwd, target, 'next')
+    else:
+        git(board.path, 'switch', '-c', 'changed')
+        if mismatch == 'assigned':
+            conversation_branch.save(c.dir, c.cwd, 'changed')
+    events = []
+    c.listeners.append(events.append)
+    error = board.post('start', status=409)['error']
+    assert ('Worktree mismatch' if mismatch == 'worktree' else 'Branch mismatch') in error
+    assert board.state()['held'] and board.state()['problem'] == error
+    assert board.task(sid) == original and board.config(sid)['read_only'] and not board.fake.requests
+    assert not any(e.get('stage') == 'running' for e in events)
+    assert git(c.cwd, 'branch', '--show-current').strip() == ('next' if mismatch == 'worktree' else 'changed')
+
+
 def test_branch_change_between_tasks_holds_before_sending_next_message(board):
     from test_workbench import git
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from freehand import session, vcs
+from freehand import conversation_tree, session, vcs
 from freehand.control_events import ControlError
 from freehand.workbench import WorkbenchError, read_git, read_json, require
 
@@ -113,6 +113,15 @@ def preview(folder: Path, cwd: Path) -> dict | None:
     return labels
 
 
+def check_flow(flow: dict, cwd: Path, name: str | None) -> None:
+    if str(cwd) != flow['worktree']:
+        raise ControlError(f"Worktree mismatch. 工作树不一致：流 {flow['worktree']}，对话 {cwd}。")
+    if name != flow['branch']:
+        expected = flow['branch'] or 'Detached HEAD'
+        found = '未指定' if name is None else name or 'Detached HEAD'
+        raise ControlError(f'Branch mismatch. 分支不一致：流 {expected}，对话 {found}。')
+
+
 def describe(c, cwd: Path, data: dict) -> dict:
     if not c or not isinstance(data.get('branch'), str) or data.get('error'):
         return data
@@ -128,14 +137,18 @@ def describe(c, cwd: Path, data: dict) -> dict:
                     name = data['branch']
                     save(c.dir, cwd, name)
         data['assigned_branch'] = name
-    except ControlError as exc:
+        if c.waterfall_stage:
+            check_flow(conversation_tree.task_flow(c.dir.name), cwd, name)
+    except (ControlError, conversation_tree.TreeError) as exc:
         data['branch_error'] = str(exc)
     return data
 
 
-def check_send(c) -> None:
+def check_send(c, *, flow: dict | None = None) -> None:
     cwd = Path(c.agent.cfg.get('workdir') or c.cwd)
     saved = read(c.dir)
+    if flow is not None:
+        check_flow(flow, cwd, saved.get('branch'))
     if not saved:
         return
     if (saved.get('cwd') != str(cwd) or cwd != c.cwd

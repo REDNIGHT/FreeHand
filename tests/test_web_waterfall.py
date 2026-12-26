@@ -485,6 +485,41 @@ def test_flow_tab_message_and_live_queue(board, chrome_page):
     assert not board.fake.requests and not page.exceptions
 
 
+def test_flow_branch_warning(board, chrome_page):
+    from test_web_branch_warning import CHIP, WARNING
+    from test_workbench import git
+
+    page = chrome_page
+    flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    sid = board.post('create', flow=flow)['id']
+    root = board.flows()[1]['worktree']
+    session.set_title(board.client.hub.controller(sid).dir, '优化搜索排序')
+    board.post('move', flow=flow, id=sid, stage='queued')
+    show(board, page)
+    click(page, '.wf-dot.queued')
+    page.wait_for(f"{CHIP}?.textContent === 'feature/search' && {CHIP}.matches(':disabled')")
+    page.wait_for("performance.getEntriesByType('resource').some(r => r.name.includes('picker=targets'))")
+    assert not page.eval(WARNING)
+    git(root, 'switch', '-c', 'changed')
+    page.eval("dispatchEvent(new Event('focus'))")
+    page.wait_for(WARNING)
+    title = page.eval(f'{CHIP}.title')
+    assert all(word in title for word in ('分支不一致', 'feature/search', 'changed'))
+    assert page.eval(f"{CHIP}.matches(':disabled')")
+    page.wait_for(f"""(() => {{
+        const chip = {CHIP}, icon = chip.querySelector('.branch-warning');
+        return getComputedStyle(icon.querySelector('path')).fill === 'rgb(250, 204, 21)' &&
+            [icon, icon.parentElement, chip, chip.parentElement].every(el =>
+                getComputedStyle(el).filter === 'none' && getComputedStyle(el).opacity === '1') &&
+            Number(getComputedStyle(chip.querySelector('.checkout-label')).opacity) < 1;
+    }})()""")
+    review_screenshots(page, 'waterfall-branch-warning')
+    git(root, 'switch', 'feature/search')
+    page.eval("dispatchEvent(new Event('focus'))")
+    page.wait_for('!' + WARNING)
+    assert not board.fake.requests and not page.exceptions
+
+
 def test_flow_locks_composer_controls_until_leaving_flow(board, chrome_page):
     page = chrome_page
     sid = board.create()
