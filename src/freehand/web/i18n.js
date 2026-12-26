@@ -93,6 +93,7 @@
     "Settings": "设置", "Account": "账户", "Defaults": "默认选项", "MCP servers": "MCP 服务",
     "Skills": "技能", "About": "关于", "Close": "关闭", "Cancel": "取消", "OK": "确定", "Save": "保存",
     "Remove": "移除", "Delete": "删除", "Replace": "替换", "Continue": "继续", "Open": "打开",
+    "Refresh local branches": "刷新本地分支",
     "Copy path": "复制路径", "Refresh": "刷新", "Copy": "复制", "Download": "下载", "Preview": "预览",
     "Open in app": "用应用打开", "File preview": "文件预览", "Rendered": "预览", "Source": "源码",
     "Show in Finder": "在 Finder 中显示", "Show in folder": "显示所在文件夹",

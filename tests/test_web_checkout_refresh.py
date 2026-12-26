@@ -110,6 +110,7 @@ def test_hg_same_directory_bookmark_after_failed_command(client, repo, chrome_pa
     page.wait_for("document.querySelector('.hg-ref')?.textContent.includes('● renamed')", timeout=40)
     assert page.eval("document.querySelector('.chip.branch .checkout-label').textContent") == 'default'
     assert page.eval("document.querySelector('.chip.branch .ref-bookmark').textContent") == 'renamed'
+    assert page.eval("document.querySelector('.branch-mainline + .refresh').checkVisibility()")
     assert page.eval("view.stream === before && input.value === 'draft'") and not page.exceptions
 
 
@@ -235,7 +236,8 @@ def test_branch_page_reads_without_scripts_and_refreshes_actions_on_demand(proje
         freehandWorkbench.open('git', {tab:'Branches'})''')
     page.wait_for("document.querySelector('.branch-tools button:enabled')?.textContent === 'New'")
     git(root, 'branch', 'second')
-    page.eval("document.querySelector('#drawer .refresh').click()")
+    assert page.eval("!document.querySelector('#drawer-tools .refresh')")
+    click(page, '.branch-mainline + .refresh')
     page.wait_for("document.querySelectorAll('.checkout-ref').length === 2")
     click(page, '.branch-tools button')
     page.wait_for('dialog.open')
@@ -273,8 +275,10 @@ def test_git_branch_toolbar_filters_and_only_drafts_ai_cleanup(project, chrome_p
     assert page.eval('''(() => {
       const nodes = document.querySelectorAll('.branch-tools input, .branch-tools button');
       const center = node => { const r = node.getBoundingClientRect(); return r.top + r.height / 2; };
+      const mainline = document.querySelector('.branch-mainline'), reload = mainline.nextElementSibling;
       return [...nodes].every(node => Math.abs(center(node) - center(nodes[0])) < 1)
-        && document.querySelector('.branch-mainline').getBoundingClientRect().bottom < center(nodes[0]);
+        && mainline.getBoundingClientRect().bottom < center(nodes[0]) && reload.title === '刷新本地分支'
+        && Math.abs(center(reload) - center(mainline)) < 1;
     })()''')
     review_screenshots(page, 'git-branches-toolbar')
     click(page, '.branch-tools input')

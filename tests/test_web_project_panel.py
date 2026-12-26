@@ -55,7 +55,11 @@ def test_select_project_and_return_to_conversation(client, chrome_page):
     review_screenshots(page, 'project-settings')
     click(page, '[data-panel=projectBranches]')
     page.wait_for("document.querySelector('.project-refs')?.textContent.includes('feature/native')")
+    assert page.eval("!document.querySelector('#drawer-tools .refresh')")
     review_screenshots(page, 'project-branches')
+    git(root, 'branch', 'feature/added')
+    click(page, '.project-panel .wb-filter + .refresh')
+    page.wait_for("document.querySelector('.project-refs')?.textContent.includes('feature/added')")
     page.eval("const q=document.querySelector('.project-panel input'); q.value='main'; q.oninput()")
     assert page.eval("document.querySelectorAll('.project-refs code').length") == 1
     assert not page.eval("!!document.querySelector('.project-refs button')")

@@ -51,7 +51,7 @@ window.freehandProject = (() => {
         project.vcs = data.vcs;
         freehandPanels.drawTabs(kind);
         settings(body, project, data, current);
-      } else if (kind === 'projectBranches') branches(body, data);
+      } else if (kind === 'projectBranches') branches(body, data, reload);
       else if (data.repo) freehandWorkbench.projectTrees(body, data);
       else return open();
     } catch (err) {
@@ -124,7 +124,7 @@ window.freehandProject = (() => {
     body.append(form, el('p', 'lede', tr('Shared by all worktrees. Separate relative paths with semicolons.',
       '所有工作树共用。填写相对路径，多个目录用分号分隔。')));
   }
-  function branches(body, data) {
+  function branches(body, data, reload) {
     const search = el('input', 'wb-filter');
     search.type = 'search';
     search.placeholder = data.refs ? tr('Search branches and bookmarks', '搜索分支和书签')
@@ -150,7 +150,7 @@ window.freehandProject = (() => {
       if (!list.childElementCount) list.append(el('p', 'lede', tr('No branches found', '未找到分支')));
     };
     search.oninput = draw;
-    body.append(search, list);
+    body.append(freehandWorkbench.branchHeader(search, reload), list);
     draw();
   }
   return { select, open, tabs };

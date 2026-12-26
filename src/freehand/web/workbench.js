@@ -562,6 +562,14 @@
       `本地分支及最后提交时间（快照，请实时复核）：\n${facts}`);
   }
 
+  function branchHeader(field, refresh) {
+    const bar = el("div", "branch-header");
+    refresh.title = "Refresh local branches";
+    refresh.setAttribute("aria-label", refresh.title);
+    bar.append(field, refresh);
+    return bar;
+  }
+
   function worktreeToolbar(content, panel, data) {
     const hg = data.vcs === "hg";
     const bar = el("div", "worktree-tools");
@@ -653,7 +661,7 @@
         if (data.vcs === "git") page.trees = data.worktrees;
         panel.update(page);
       },
-      update(data) {
+      update(data, mainline) {
         if (!current(data)) return;
         if (pressed && panel.tab === "Worktrees") { deferred = data; return; }
         deferred = null;
@@ -688,6 +696,12 @@
           body.onSnapshot = null;
           tools.bar.remove();
           tools = null;
+        }
+        if (tab === "Branches" && !content.contains(refresh)) {
+          content.prepend(branchHeader(mainline, refresh));
+        } else if (tab !== "Worktrees" && !refresh.isConnected) {
+          refresh.title = "Refresh";
+          refresh.setAttribute("aria-label", refresh.title);
           $("drawer-tools").append(refresh);
         }
         if (same && next === signature) activity.refresh(body);
@@ -3455,7 +3469,7 @@
     if (adding === "advanced") modelsView.advanced = "active";     // the default connection's full editor
     else if (adding) modelsView.adding = adding;
   };
-  window.freehandWorkbench = { open, render, feedback, editor, resetModels, selected: () => selected,
+  window.freehandWorkbench = { open, render, feedback, editor, resetModels, branchHeader, selected: () => selected,
     projectTrees: (body, snapshot) => checkoutPanel(body, null, "Worktrees", snapshot),
     actions: () => sections.map((s) => ({
       label: label(s[0]), detail: settingsTab[s[0]] ? tr("Settings", "设置") : tr("Side panel", "侧边面板"),
