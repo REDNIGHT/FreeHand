@@ -310,9 +310,10 @@ def test_merge_link_and_tree_entry(board, chrome_page, monkeypatch):
     flow = board.post('add', directory='review', branch='review', **board.source)['id']
     side = board.flows()[1]['worktree']
     start_time = int(git(side, 'log', '-1', '--format=%ct'))
-    for i, (cwd, subject) in enumerate([(side, 'update tests'), (board.path, 'prepare release'), (side, 'reviewed')]):
+    commits = [(side, 'update tests'), (board.path, 'prepare release'), (side, 'reviewed\n\nreview notes')]
+    for i, (cwd, message) in enumerate(commits):
         monkeypatch.setenv('GIT_COMMITTER_DATE', f'{start_time + (i + 1) * 60} +0000')
-        git(cwd, 'commit', '--allow-empty', '-m', subject)
+        git(cwd, 'commit', '--allow-empty', '-m', message)
     # The merge and its second parent share a timestamp, and both lanes include the initial commit.
     git(board.path, 'merge', '--no-ff', 'review', '-m', 'accepted review')
     page = chrome_page
@@ -326,13 +327,17 @@ def test_merge_link_and_tree_entry(board, chrome_page, monkeypatch):
     click(page, '.wf-versions')
     page.wait_for("!!document.querySelector('[data-stage=versions] svg path')")
     assert page.eval("[...document.querySelectorAll('.wf-area')].slice(0, 4).every(a => a.offsetHeight === 44)")
-    assert page.eval("!document.querySelector('.wf-ref, .wf-dot, .wf-commit:popover-open')")
+    assert page.eval("!document.querySelector('.wf-dot, .wf-commit:popover-open')")
+    assert page.eval("[...document.querySelectorAll('.wf-ref')].map(b => b.innerText)") == [
+        'reviewed', 'update tests', 'initial']
     assert page.eval("""(() => {
         const pins = [...document.querySelectorAll('.wf-pin')].sort((a, b) => a.offsetTop - b.offsetTop);
         return pins.map(b => [b.ariaLabel.split('  ')[1], b.offsetTop - pins[0].offsetTop]);
     })()""") == [['accepted review', 0], ['reviewed', 20], ['prepare release', 40], ['update tests', 60],
                 ['initial', 80], ['initial', 100]]
     review_screenshots(page, 'waterfall-versions')
+    click(page, '.wf-ref')
+    assert page.eval("document.querySelector('.wf-commit-text').textContent") == 'reviewed\n\nreview notes'
     click(page, '.wf-pin[data-merge]')
     page.wait_for("document.querySelector('.wf-commit-text')?.textContent === 'accepted review'")
     revision = git(board.path, 'rev-parse', 'HEAD')[:12]
