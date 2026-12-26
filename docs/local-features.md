@@ -53,6 +53,13 @@
 | F039 | 输入框下方的会话级只读模式：动态提示及常见写命令拦截 | `FreeHand-Waterfall-01` | 适配 | 无 |
 | F040 | 对话树选中项目，空白对话区与项目设置、工作树、只读分支分页 | `FreeHand-Waterfall-03` | 应用层 | 无等价实现 |
 | F041 | 瀑布流项目面板：工作树流、阶段队列、调度执行、归档与流信息 | `waterfall-panel` | 适配 | 无等价实现 |
+| F042 | 已有会话跨已保存连接切换模型 | `sync/upstream-features` | 应用层 | #1038 |
+| F043 | 对话内查找默认只查问答，可包含执行过程 | `sync/upstream-features` | 应用层 | #1037 |
+| F044 | 项目额外目录参与 `@` 文件补全 | `sync/upstream-features` | 应用层 | #968 |
+| F045 | 模型栏显示当前及下一轮的推理强度 | `sync/upstream-features` | 应用层 | #994 |
+| F046 | 交互提问、异步回答或等待用户回答 | `sync/upstream-features` | 内核 | #971、#983 |
+| F047 | 可信项目共享快照预热 | `sync/upstream-features` | 应用层 | 部分：#1040，不采用超时放行 |
+| F048 | 按需启用 Astra Persistent 推理 | `sync/upstream-features` | 内核 | #933 |
 
 ## 实现、数据与升级检查
 
@@ -109,6 +116,13 @@
 | F039 | `extensions/read_only.py`、`control.py`、`hooks.py`、`web/app.js` | 会话 `config.json` 的 `read_only`；不改全局设置 |
 | F040 | `web/project-panel.*`、`workbench.py`、`task_panel.py` | 复用项目脚本、资料目录与 F033 快照；不新建会话 |
 | F041 | `waterfall.py`、`waterfall_checkout.py`、`web/waterfall.*` | `flow` 存顺序与暂停状态；`waterfall` 存阶段、消息与提交，重启停住未完成项 |
+| F042 | `connections.py`、`control.py`、`ui.py`、`web/app.js` | 按会话更新路由，跨格式转换历史，不切换全局连接 |
+| F043 | `web/app.js`、`extensions/history.py` | 保留 64 轮窗口、分页和按需工具预览 |
+| F044 | `inputs.py`、`session.py`、`server.py`、`ui.py` | 按项目保存 `additional_directories`，不改变工作目录 |
+| F045 | `web/app.js`、`web/composer.css` | 待生效设置以会话状态为准，兼容紧凑输入区 |
+| F046 | `questions.py`、`runtime/agent.py`、`control.py`、`ui.py` | 待答状态留在交互宿主内存，自动任务不提供提问工具 |
+| F047 | `snapshots.py`、`server.py`、`ui.py` | 预热使用独立索引，发送时重查，仍等正式检查点 |
+| F048 | `runtime/agent.py`、`runtime/providers.py`、`session.py` | 仅支持的直连 Responses 模型和 API Key，默认不开启 |
 
 F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
 F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。
@@ -426,6 +440,13 @@ F036 仅在离开时未跟随最新的会话恢复阅读点。按轮次、正文
 | F039 | `test_read_only.py`、`test_web_read_only.py`、`test_web_compact_composer.py` |
 | F040 | `test_web_project_panel.py`、`test_web_conversation_tree.py` |
 | F041 | `test_waterfall.py`、`test_web_waterfall.py`、`test_web_layout.py` |
+| F042 | `test_session_connection_move.py`、`test_terminal_model_connections.py`、`test_web_model_picker_groups.py` |
+| F043 | `test_web_timeline.py`、`test_web_history_window.py`、`test_history_pages.py` |
+| F044 | `test_inputs.py`、`test_server.py`、`test_web_daily.py` |
+| F045 | `test_web_composer.py`、`test_web_model_worktree.py` |
+| F046 | `test_user_input.py`、`test_web_user_input.py`、`test_bot_memory.py`、`test_read_only.py` |
+| F047 | `test_snapshots.py`、`test_mercurial.py`、`test_web_snapshot_warm.py`、`test_snapshot_stale_lock.py` |
+| F048 | `test_persistent.py`、`test_web_model_picker.py`、`test_model_efforts.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
 
