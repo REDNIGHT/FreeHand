@@ -175,7 +175,11 @@
     "SVG source": "SVG 源码", "Copy source": "复制源码",
     "Only static SVG images can be previewed.": "仅支持预览静态 SVG 图片。",
     "Too large to copy as PNG. Download the SVG instead.": "图片太大，无法复制为 PNG，请下载 SVG 原图。",
-    "Show fewer": "收起",
+    "View all conversations": "查看全部会话", "View all sessions": "查看全部会话",
+    "View all projects": "查看全部项目", "All projects": "全部项目",
+    "Back to previous list": "返回上一级", "Search conversations": "搜索会话",
+    "Today": "今天", "Yesterday": "昨天", "Previous 7 days": "此前 7 天",
+    "Earlier": "更早", "Recently active": "最近活跃", "No matches": "没有匹配项",
     "No projects yet": "还没有项目",
     "Give the model a freehand!": "放手让模型去做！",
     "Connect a model": "连接模型",
@@ -316,7 +320,6 @@
     "Rename…": "重命名…",
     "Archive…": "归档…",
     "Delete…": "删除…",
-    "Show more": "显示更多",
     "Sessions, projects and actions": "会话、项目与操作",
     "Search sessions, projects and actions…": "搜索会话、项目和操作…",
     "Sessions": "会话",
@@ -346,7 +349,7 @@
     [/^Worked for (.+)$/, "已工作 $1"], [/^(\d+) commands?$/, "$1 条命令"], [/^(\d+) failed$/, "$1 条失败"],
     [/^(\d+) stopped$/, "$1 条已停止"], [/^Ran (\d+) commands?$/, "运行了 $1 条命令"], [/^· (\d+) failed$/, "· $1 条失败"],
     [/^(\d+) files? changed$/, "$1 个文件有改动"], [/^(\d+) files?$/, "$1 个文件"],
-    [/^Show (\d+) more$/, "再显示 $1 个"], [/^(\d+)m$/, "$1 分钟"], [/^(\d+)h$/, "$1 小时"],
+    [/^(\d+) sessions?$/, "$1 个会话"], [/^(\d+)m$/, "$1 分钟"], [/^(\d+)h$/, "$1 小时"],
   ];
   const translate = (source) => {
     const key = source.trim();

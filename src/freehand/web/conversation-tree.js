@@ -27,6 +27,7 @@ function initConversationTree() {
   const switchTo = guard(async name => {
     if (name === view.sidebar) return;
     scroll[view.sidebar] = root.scrollTop;
+    view.sidebarPage = null;
     view.sidebar = name;
     if (name !== "list") {
       lastOpened = null;
