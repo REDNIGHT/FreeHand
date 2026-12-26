@@ -2,7 +2,7 @@
 import shlex
 import time
 
-from browser_ui import refresh_worktrees, save_worktrees
+from browser_ui import click, refresh_worktrees, review_screenshots, save_worktrees
 from fakes import call
 from freehand import session
 from freehand.vcs import hg
@@ -233,22 +233,65 @@ def test_branch_page_reads_without_scripts_and_refreshes_actions_on_demand(proje
           return read(url, ...args);
         };
         freehandWorkbench.open('git', {tab:'Branches'})''')
-    page.wait_for("document.querySelector('.git-content > .btn:enabled')?.textContent === 'Create & switch branch…'")
+    page.wait_for("document.querySelector('.branch-tools button:enabled')?.textContent === 'New'")
     git(root, 'branch', 'second')
     page.eval("document.querySelector('#drawer .refresh').click()")
     page.wait_for("document.querySelectorAll('.checkout-ref').length === 2")
-    page.eval("document.querySelector('.git-content > .btn:enabled').click()")
+    click(page, '.branch-tools button')
     page.wait_for('dialog.open')
     page.eval("dialog.querySelector('input').value = 'created'; dialog.querySelector('.ink').click()")
-    page.wait_for("document.querySelector('.git-content').textContent.includes('● created')")
-    assert git(root, 'branch', '--show-current').strip() == 'created'
-    assert page.eval("document.querySelector('.chip.branch').textContent") == 'created'
+    page.wait_for("!!document.querySelector('[data-branch=created]')")
+    assert git(root, 'rev-parse', 'refs/heads/created') == git(root, 'rev-parse', 'HEAD')
+    assert git(root, 'branch', '--show-current').strip() == 'main'
+    assert page.eval("document.querySelector('.chip.branch').textContent") == 'main'
+    assert not page.eval("document.querySelector('.chip.branch .branch-warning')")
     assert page.eval('reads.length === 3 && reads.every(url => url.includes("tab=Branches"))')
     assert page.eval('headBefore === freehandPanels.summary()')
     page.eval("document.querySelector('.workspace-menu').click()")
     page.wait_for("!!document.querySelector('.workspace-overview')")
-    assert page.eval("freehandPanels.summary().branch === 'created' && !!freehandPanels.summary().quick")
+    assert page.eval("freehandPanels.summary().branch === 'main' && !!freehandPanels.summary().quick")
     assert page.eval("document.querySelector('.wb-tabs .on').dataset.name") == 'Branches'
+    assert not page.exceptions
+
+
+def test_git_branch_toolbar_filters_and_only_drafts_ai_cleanup(project, chrome_page):
+    from freehand import conversation_branch
+
+    page, root = chrome_page, project.hub.cwd
+    git_repo(root)
+    git(root, 'branch', 'topic/recent')
+    git(root, 'branch', 'release/test')
+    sid = create(project)
+    c = project.hub.controller(sid)
+    conversation_branch.save_merge(c.dir, {'target': 'release/test'})
+    watch(page, project, sid, 'Branches')
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("document.querySelector('.branch-tools input')?.placeholder === '搜索' && "
+                  "document.querySelector('.branch-mainline span')?.textContent.includes('release/test')")
+    assert page.eval("[...document.querySelectorAll('.branch-tools button')].map(b => b.textContent)") == [
+        '新建', 'AI 清理']
+    assert page.eval('''(() => {
+      const nodes = document.querySelectorAll('.branch-tools input, .branch-tools button');
+      const center = node => { const r = node.getBoundingClientRect(); return r.top + r.height / 2; };
+      return [...nodes].every(node => Math.abs(center(node) - center(nodes[0])) < 1)
+        && document.querySelector('.branch-mainline').getBoundingClientRect().bottom < center(nodes[0]);
+    })()''')
+    review_screenshots(page, 'git-branches-toolbar')
+    click(page, '.branch-tools input')
+    page.call('Input.insertText', {'text': 'TOPIC/'})
+    assert page.eval("[...document.querySelectorAll('.branch-rows .wb-row:not([hidden])')]"
+                     ".map(row => row.dataset.branch)") == ['topic/recent']
+    assert page.eval("view.stream === before")
+    click(page, '.branch-tools button:last-child')
+    page.wait_for("input.value.includes('本地分支及最后提交时间')")
+    assert page.eval('document.activeElement === input && !dialog.open')
+    draft = page.eval('input.value')
+    assert draft.startswith('draft\n\n') and '主线："release/test"' in draft
+    assert '至少 7 天没有新提交' in draft and '不按分支创建时间算' in draft
+    assert '本轮只做只读分析' in draft and '另发一条消息确认具体分支' in draft
+    assert '"topic/recent"' in draft and '"release/test"' in draft
+    assert c.agent.meta['model_calls'] == 0
+    assert git(root, 'branch', '--list', 'topic/recent').strip() == 'topic/recent'
     assert not page.exceptions
 
 

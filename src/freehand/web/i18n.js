@@ -113,6 +113,7 @@
     "Working tree clean": "工作目录干净", "No commits yet.": "还没有提交。", "No stashes": "没有贮藏",
     "Fetch": "获取", "Pull": "拉取", "Push": "推送", "Switch": "切换", "Delete…": "删除…", "Merge…": "合并…",
     "Remove…": "移除…", "Create & switch branch…": "新建并切换分支…", "Add remote…": "添加远程仓库…",
+    "New": "新建", "AI Cleanup": "AI 清理", "No matching branches": "没有匹配的分支",
     "Open project": "打开项目", "New isolated worktree…": "新建隔离工作树…",
     "Stash (including untracked)": "贮藏（含未跟踪文件）", "Pop stash": "恢复最近的贮藏",
     "New terminal": "新建终端", "Interrupt": "中断", "Clear screen": "清屏", "Close terminal…": "关闭终端…",

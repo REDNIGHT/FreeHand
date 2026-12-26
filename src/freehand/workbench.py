@@ -671,6 +671,11 @@ class Workbench:
                     result["occupancy"] = checkout_activity.occupancy(paths)
             return conversation_branch.describe(controller, cwd, result)
         c, cwd = self.context(data)
+        if action == "git-cleanup-context":
+            from freehand import gitflow
+            require(str(cwd) == data.get("cwd"), "The working folder changed.", 409)
+            require(not vcs.hg_root(cwd), "Branch cleanup is only available for Git.")
+            return gitflow.cleanup_context(c, cwd)
         if action == "files":
             base = c.dir if data.get("root") == "session" else cwd
             folder = inside(base, data.get("path") or ".")
@@ -1096,6 +1101,10 @@ class Workbench:
                     out = git(root, "remote", "add", name, url)
                 else:
                     out = git(root, "remote", "remove", name)
+            elif operation == "branch-new":
+                from freehand import gitflow
+                name = gitflow.branch_name(data.get("branch"))
+                out = git(root, "branch", "--no-track", "--", name)
             elif operation == "branch-delete":
                 git(root, "check-ref-format", "--branch", ref)
                 require(data.get("confirm") is True and not ref.startswith("-"), "Confirm deleting the merged branch.")
