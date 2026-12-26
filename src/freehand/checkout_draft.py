@@ -99,8 +99,10 @@ def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
     require(target == '' or (isinstance(target, str) and target in heads),
             merge_target.STALE, 409)
     if action != 'use':
-        # Only a checkout operation depends on the starting revision. Plain use follows the directory.
-        require(row['branch'] == data.get('expected') and row['node'] == data.get('node'), STALE, 409)
+        # A child follows its verified parent's branch; explicit starts and detached HEAD stay pinned.
+        follow_parent = action == 'worktree' and data.get('fromParent') is True and bool(row['branch'])
+        require(row['branch'] == data.get('expected'), STALE, 409)
+        require(follow_parent or row['node'] == data.get('node'), STALE, 409)
         require(not any(r['branch'] == branch for r in rows), 'Branch already checked out. 分支已绑定工作树。', 409)
         gitflow.check_new_branch(root, branch)
         if action == 'worktree':
