@@ -751,7 +751,11 @@
         else void refresh({ initial: true });
       }
       terminal.sessionChanged();
-    } else if (wasBusy && !busy) soon();
+    } else if (wasBusy && !busy) {
+      // A turn can remove worktrees; leave the visible snapshot alone until a manual refresh.
+      if (checkout()?.tab === "Worktrees") void checkBranch();
+      else soon();
+    }
     wasBusy = busy;
     drawHeader();
   });

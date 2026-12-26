@@ -5,12 +5,15 @@ import contextlib
 import hashlib
 import os
 import re
+import sys
 import tempfile
 import threading
 import unicodedata
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from subprocess import DEVNULL, CalledProcessError
+from subprocess import run as run_trash
 
 from freehand import checkout_guard, hgflow, session
 from freehand.runtime import auth
@@ -462,18 +465,32 @@ def remove(bench: Workbench, main: Path, target: Path, records: dict) -> dict:
     return retire(bench, main, target, records)
 
 
+def _trash_on_macos(target: Path) -> None:
+    try:
+        run_trash(['/usr/bin/trash', '-s', str(target)], stdin=DEVNULL, capture_output=True, check=True)
+    except FileNotFoundError:
+        raise WorkbenchError('Moving an Hg Share to the system Trash requires macOS 15 or later.', 409) from None
+    except (OSError, CalledProcessError):
+        raise WorkbenchError('Could not move the Hg Share to the system Trash.', 409) from None
+
+
 def retire(bench: Workbench, main: Path, target: Path, records: dict, *, exclude: str | None = None) -> dict:
-    # Retire by atomic rename, never recursive deletion: even a late external write remains recoverable.
-    retired = auth.home().resolve() / 'retired-hg'
-    retired.mkdir(exist_ok=True)
-    require(retired.resolve() == retired, 'The recovery folder is a link.')
-    dest = retired / uuid.uuid4().hex
     verified(main, target, records)
     idle(bench, target, removing=True, exclude=exclude)
-    target.rename(dest)
+    if sys.platform == 'darwin':
+        _trash_on_macos(target)
+        result = {'trashed': True}
+    else:
+        # An atomic rename keeps ignored files and late external writes recoverable.
+        retired = auth.home().resolve() / 'retired-hg'
+        retired.mkdir(exist_ok=True)
+        require(retired.resolve() == retired, 'The recovery folder is a link.')
+        dest = retired / uuid.uuid4().hex
+        target.rename(dest)
+        result = {'retired': str(dest)}
     del records[str(target)]
     session._atomic_write_json(registry(main), records)
-    return {'retired': str(dest)}
+    return result
 
 
 def _forget_saved(main: Path, target: Path, *, required: bool) -> None:

@@ -2,6 +2,7 @@ import argparse
 import hashlib
 import os
 import warnings
+from pathlib import Path
 
 import pytest
 
@@ -93,3 +94,19 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setattr("freehand.ui.WARM", False)
     monkeypatch.setattr("freehand.ui._models_seen", {})
     return home
+
+
+@pytest.fixture(autouse=True)
+def system_trash(tmp_path, monkeypatch):
+    """Keep native Trash operations confined to each test's temporary directory."""
+    trash = tmp_path / 'system-trash'
+
+    def move(args, **kwargs):
+        assert args[:2] == ['/usr/bin/trash', '-s'] and kwargs['check']
+        source = Path(args[2]).resolve()
+        assert source.is_relative_to(tmp_path.resolve())
+        trash.mkdir(exist_ok=True)
+        source.rename(trash / source.name)
+
+    monkeypatch.setattr('freehand.hgshares.run_trash', move)
+    return trash

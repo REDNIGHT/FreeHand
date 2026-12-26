@@ -16,6 +16,7 @@
     ? prefs.conversationWidth : defaultWidth;
   // The active language may change after the startup preferences were loaded.
   const tr = (en, zh) => document.documentElement.lang === "zh-CN" ? zh || en : en;
+  const mac = /Mac/.test(navigator.platform);
   const label = (key) => { const s = sections.find((s) => s[0] === key); return tr(s[1], s[2]); };
   const defaultKeys = { new: "Mod+N", switcher: "Mod+K", settings: "Mod+,", sidebar: "Mod+B",
     files: "Alt+1", git: "Alt+2", terminal: "Mod+J", tasks: "Alt+4", health: "Alt+5", panel: "Mod+Alt+B" };
@@ -562,6 +563,50 @@
       `本地分支及最后提交时间（快照，请实时复核）：\n${facts}`);
   }
 
+  function worktreeCleanupDraft(cwd, vcs) {
+    const where = JSON.stringify(cwd), kind = vcs === "hg" ? "Hg" : "Git";
+    const gitRemove = "git worktree remove -- <path>";
+    const shareDestination = tr(mac ? "the system Trash" : "the recovery folder", mac ? "系统废纸篓" : "恢复目录");
+    const trees = "/api/workbench/git-summary?tab=Worktrees&session=<id>&cwd=<cwd>";
+    const preview = "/api/workbench/worktree-cleanup-preview?session=<id>&cwd=<cwd>&path=<path>";
+    const hgRemove = '/api/workbench/git {"action":"worktree-remove","confirm":true,"session":"<id>",' +
+      '"expected_cwd":"<cwd>","path":"<path>","cleanup_confirmation":"<confirmation>"}';
+    // Only the desktop/background service address is usable from Bash; no credential goes into the draft.
+    const authGuide = "Use $FREEHAND_SESSION for <id> (folder name). For the workbench API, use the same " +
+      `local service on port ${location.port}; read its URL and Bearer token from the instance's web.json ` +
+      "(two levels above the session folder) within a script. Send requests only to that loopback port, " +
+      "URL-encode query values, and never print credentials or include them in command arguments.";
+    return tr(
+      `Inspect the ${kind} worktrees of this conversation (${where}). This turn is read-only: ` +
+      "list recommended cleanup targets with their numbered paths, commit IDs, last commit times and reasons. " +
+      "Wait for a separate message from me confirming which targets to clean.\n\n" +
+      "Only consider worktrees with no new commits for at least 7 days (Git HEAD committer time or Hg first " +
+      "parent changeset time, not directory creation time). Keep the main and current worktrees, unmanaged or " +
+      "unverifiable folders, dirty worktrees and worktrees used by conversations (including archived) or terminals.\n" +
+      `Read the live list with ${trees}. Use GET ${preview} for each suggested target; ` +
+      "only suggest targets with a successful confirmation fingerprint, and retain it to detect changes.\n\n" +
+      "After my separate confirmation, rerun the same checks and skip targets with changed commits or fingerprints. " +
+      (vcs === "hg"
+        ? `Move confirmed Shares to ${shareDestination} with JSON POST ${hgRemove}; do not delete folders directly. `
+        : `Use only ${gitRemove} from the repository, without --force. `) +
+      "Keep branches, bookmarks, commits and conversations. Do not refresh the worktree panel or its snapshot; " +
+      "report results and ask me to refresh manually. If a check is unavailable, skip rather than guessing.\n\n" +
+      authGuide,
+      `请分析本对话所在项目（${where}）的 ${kind} 工作树。本轮只做只读分析，` +
+      "按编号列出建议清理的路径、提交 ID、最后提交时间和理由；等我另发一条消息确认具体目标后，才开始清理。\n\n" +
+      "只建议清理至少 7 天没有新提交的工作树，按 Git HEAD 提交者时间或 Hg 第一父修订时间判断，不按目录创建时间。" +
+      "保留主工作树、当前工作树、非托管或无法核实的工作树，以及有未提交改动或被对话（含归档）及终端占用的工作树。\n" +
+      `从 ${trees} 读取实时工作树。逐项 GET ${preview} 做只读预检；` +
+      "只建议预检返回确认指纹的目标，并保留指纹以便复核。\n\n" +
+      "收到我的另行确认后重新检查，跳过提交或确认指纹已变化的目标。" +
+      (vcs === "hg" ? `用 JSON POST ${hgRemove} 将确认的 Share 移入${shareDestination}，不直接删文件夹。`
+        : `只在仓库中运行 ${gitRemove}，不加 --force。`) +
+      "保留分支、书签、提交和对话。不要刷新工作树分页或快照，只汇报结果并提醒我手动刷新。无法核实时跳过，不要猜测。\n\n" +
+      `本地接口只访问本机回环端口 ${location.port}。<id> 取 $FREEHAND_SESSION 的目录名，查询参数须 URL 编码。` +
+      "在脚本进程内从实例的 web.json（会话目录向上两级）读取服务地址与 Bearer 凭据，" +
+      "不要打印凭据或把它放在命令参数里。接口不可用时说明原因，不绕过预检。");
+  }
+
   function worktreeToolbar(content, panel, data) {
     const hg = data.vcs === "hg";
     const bar = el("div", "worktree-tools");
@@ -574,7 +619,18 @@
     const add = iconButton("plus", hg ? tr("New Hg Share…", "新建 Hg Share…") : tr("New worktree", "新建工作树"),
       panel.createWorktree, "worktree-new");
     add.append(el("span", "", tr("New", "新建")));
-    reload.before(add);
+    const cleanupLabel = tr("AI Cleanup", "AI清理");
+    const cleanup = iconButton("skill", cleanupLabel, () => {
+      if (!view.session) return;
+      const draft = worktreeCleanupDraft(data.cwd, data.vcs);
+      setInput(input.value.trim() ? `${input.value}\n\n${draft}` : draft);
+      grow(); keepDraft(); saveDrafts();
+    }, "worktree-cleanup");
+    cleanup.append(el("span", "", cleanupLabel));
+    cleanup.disabled = !view.session;
+    if (cleanup.disabled) cleanup.title = tr("Open a conversation to use AI Cleanup", "打开对话后才能使用 AI清理");
+    reload.before(add, cleanup);
+    reload.append(el("span", "", tr("Refresh", "刷新")));
     content.before(bar);
     const empty = text(tr("No worktrees match", "没有匹配的工作树"), "worktree-no-match");
     function filter() {
@@ -725,7 +781,8 @@
         if (["pending", "diverged", "conflict"].includes(result.result)) panel.tab = "Changes";
       }
       if (result.total) toast(tr(`Synchronized ${result.total} changesets`, `已同步 ${result.total} 个变更集`));
-      if (result.retired) toast(tr("Moved to ", "已移至 ") + result.retired);
+      if (result.trashed) toast(tr("Share moved to the system Trash", "Share 已移到系统废纸篓"));
+      else if (result.retired) toast(tr("Moved to ", "已移至 ") + result.retired);
       if (result.share) toast(tr("Worktree created: ", "工作树已创建：") + hgWorktreeName(result.share));
       if (!action.startsWith("worktree-")) await freehandPanels.refresh();
     };
@@ -997,6 +1054,8 @@
               "外部 Share 只能从列表移除，磁盘文件将全部保留。")
               : w.error ? tr("Cannot verify this Share. Only the list entry can be removed.",
                 "无法验证此工作树，只能从列表移除。")
+              : mac ? tr("Leave unchecked to keep all files. Deleting moves a clean Share to the system Trash.",
+                "不勾选仅从列表移除，保留所有文件。勾选后，干净的工作树直接移到系统废纸篓。")
               : tr("Leave unchecked to keep all files. Deleting moves a clean Share to recovery storage.",
                 "不勾选仅从列表移除，保留所有文件。勾选后，干净的工作树会移至恢复目录。");
             const title = w.managed ? tr("Remove worktree?", "移除工作树？") : action;
