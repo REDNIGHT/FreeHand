@@ -51,8 +51,6 @@
 .wf-dot.stopped { --dot: var(--red); color: var(--red); position: relative; }
 .wf-stop { position: absolute; top: -2px; right: 0; border-radius: 50%; width: 13px; line-height: 13px;
   background: var(--red); color: white; font-size: 10px; text-align: center; box-shadow: 0 0 0 1px var(--side); }
-.wf-spring { display: grid; place-items: center; width: 16px; height: 16px; background: #e5751d; }
-.wf-spring .i { width: 14px; height: 14px; stroke-width: 2.4; transform: rotate(-45deg); }
 .wf-dot span { display: flex; align-items: center; justify-content: center; width: 22px; height: 22px;
   border-radius: 11px;
   background: var(--raised); color: var(--dot); border: 1px solid var(--dot); font-size: 11px; font-weight: 500; }

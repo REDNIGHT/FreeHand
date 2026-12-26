@@ -2,6 +2,8 @@
 from pathlib import Path
 import threading
 
+import pytest
+
 from browser_ui import click, key, review_screenshots
 from fakes import say
 from freehand import session
@@ -246,6 +248,7 @@ def test_pause_allows_queue_messages_and_continue_returns_to_the_same_task(board
         page.wait_for("view.state.waterfall_stage === 'queued' && $('input').disabled")
         click(page, button)
         page.wait_for("!!document.querySelector('.wf-dot.stopped') && !$('input').disabled")
+        assert page.eval("document.querySelector('.wf-dot.stopped .wf-stop').textContent") == '⏸'
         first.set()
         page.wait_for("!$('hint').textContent && !$('attach').disabled")
         review_screenshots(page, 'waterfall-queue-paused')
@@ -287,11 +290,11 @@ def test_interrupted_queue_marks_d_and_stops_in_front_of_c_and_b(board, chrome_p
         page.wait_for(f"view.session === '{d}' && view.state.waterfall_stage === 'queued'")
         page.eval('freehandPanels.openPanel("flow")')
         page.wait_for("document.querySelector('.wf-task')?.textContent.includes('第 1 位')")
-        assert not page.eval("document.querySelector('.wf-spring') !== null")
+        assert page.eval("!document.querySelector('.wf-dot.queued .wf-stop')")
         controller.interrupt()
         manual.set()
         page.wait_for("document.querySelector('.wf-task dd.blocked')?.textContent.includes('轮到此项时暂停')")
-        page.wait_for(f"document.querySelector('.wf-dot.queued:has(.wf-spring)')?.dataset.id === '{d}'")
+        page.wait_for(f"document.querySelector('.wf-dot.queued[data-id=\"{d}\"] .wf-stop')?.textContent === '!'")
         assert page.eval(f"document.querySelector('.wf-dot.running').dataset.id === '{a}'")
         review_screenshots(page, 'waterfall-queue-interrupted')
     finally:
@@ -304,12 +307,15 @@ def test_interrupted_queue_marks_d_and_stops_in_front_of_c_and_b(board, chrome_p
     assert not page.eval("!!document.querySelector('.wf-dot.running, .wf-dot.stopped')")
     review_screenshots(page, 'waterfall-queue-held')
     controller.send('继续检查。')
-    page.wait_for("!document.querySelector('.wf-spring, .wf-task dd.blocked')")
+    page.wait_for("!document.querySelector('.wf-dot.queued .wf-stop, .wf-task dd.blocked')")
     assert page.eval(queue) == [d, c, b] and page.eval("!!document.querySelector('.wf-control.held')")
     assert not page.exceptions
 
 
-def test_failed_turn_shows_reason_and_leaves_next_task_queued(board, chrome_page, monkeypatch):
+@pytest.mark.parametrize('status, label, detail', [
+    ('error', '执行失败', '服务暂时不可用'), ('interrupted', '已中断', '连接中断'),
+])
+def test_stopped_turn_shows_reason_and_leaves_next_task_queued(board, chrome_page, monkeypatch, status, label, detail):
     page = chrome_page
     flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
     first, second = (board.post('create', flow=flow)['id'] for _ in range(2))
@@ -319,23 +325,22 @@ def test_failed_turn_shows_reason_and_leaves_next_task_queued(board, chrome_page
     controller = board.client.hub.controller(first)
 
     def fail_turn(*args):
-        controller.emit(dict(type='turn_end', status='error', summary='服务暂时不可用'))
+        controller.emit(dict(type='turn_end', status=status, summary=detail))
         return False
 
     monkeypatch.setattr(controller, 'turn', fail_turn)
     show(board, page)
     click(page, f'.wf-lane[data-flow="{flow}"]')
     click(page, '.wf-control:enabled')
-    page.wait_for("!!document.querySelector('.wf-dot.stopped .wf-stop')")
+    page.wait_for("document.querySelector('.wf-dot.stopped .wf-stop')?.textContent === '!'")
     assert page.eval("document.querySelector('.wf-dot.queued').dataset.id") == second
-    assert page.eval("document.querySelector('.wf-dot.stopped').title.split('\\n').slice(-2)") == [
-        '执行失败', '服务暂时不可用']
+    assert page.eval("document.querySelector('.wf-dot.stopped').title.split('\\n').slice(-2)") == [label, detail]
     click(page, '.wf-dot.stopped')
     page.wait_for("view.state?.waterfall_stage === 'stopped'")
     page.eval('freehandPanels.openPanel("flow")')
-    page.wait_for("document.querySelector('.wf-task')?.textContent.includes('服务暂时不可用')")
-    assert page.eval("document.querySelector('.wf-task dd.stopped').textContent") == '执行失败'
-    review_screenshots(page, 'waterfall-stopped')
+    page.wait_for(f"document.querySelector('.wf-task')?.textContent.includes('{detail}')")
+    assert page.eval("document.querySelector('.wf-task dd.stopped').textContent") == label
+    review_screenshots(page, 'waterfall-stopped' if status == 'error' else 'waterfall-interrupted')
     assert not board.fake.requests and not page.exceptions
 
 

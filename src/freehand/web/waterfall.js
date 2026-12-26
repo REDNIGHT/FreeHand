@@ -247,12 +247,8 @@ window.freehandWaterfall = (() => {
     const hint = [title, row.blocked && interrupted(), stop && stopLabel(stop), stop?.detail]
       .filter(Boolean).join('\n');
     const b = button(`wf-dot ${row.stage}`, hint, face);
-    if (row.blocked) {
-      const badge = el('b', 'wf-stop wf-spring');
-      badge.append(icon('spring'));
-      b.append(badge);
-    } else if (stop) {
-      const badge = el('b', 'wf-stop', {paused: '⏸', interrupted: '×', failed: '!', restart: '↻'}[stop.reason]);
+    if (row.blocked || stop) {
+      const badge = el('b', 'wf-stop', {paused: '⏸', restart: '↻'}[stop?.reason] ?? '!');
       badge.setAttribute('aria-hidden', 'true');
       b.append(badge);
     }
