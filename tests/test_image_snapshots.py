@@ -7,11 +7,11 @@ import json
 
 import pytest
 
-from fake_providers import FakeChat
+from fake_providers import FakeAnthropic, FakeChat, text
 from fakes import FakeResponses, make_session, say, transcript
 from freehand import session
 from freehand.runtime import providers
-from freehand.runtime.agent import Agent
+from freehand.runtime.agent import Agent, image_part
 from test_anthropic_images import GIF, JPEG, PNG, WEBP
 
 
@@ -29,6 +29,30 @@ def add(h, *parts):
 def sent_images(body):
     return [p["image_url"] for m in body["messages"] if isinstance(m.get("content"), list)
             for p in m["content"] if p.get("type") == "image_url"]
+
+
+@pytest.mark.parametrize("provider", ["openai-chat", "anthropic"])
+def test_rejected_edit_replays_pending_attachment_in_the_providers_format(tmp_path, provider, monkeypatch):
+    from test_providers import anthropic_session
+
+    error = ("error", 400, {"error": {"message": "invalid edit"}})
+    srv = (FakeChat([{"content": "ok"}, error, {"content": "done"}]) if provider == "openai-chat"
+           else FakeAnthropic([[text("ok")], error, [text("done")]]))
+    try:
+        h = (anthropic_session(tmp_path, srv.url, monkeypatch) if provider == "anthropic"
+             else make_session(tmp_path, srv.url, provider=provider, auth="none"))
+        agent = Agent(h)
+        agent.start()
+        assert agent.submit("first")[0] == "replied"
+        add(h, {"type": "text", "text": "bad edit"})
+        assert agent.submit("next", [image_part(PNG)])[0] == "replied"
+        assert len(srv.requests) == 3
+        for request in srv.requests[-2:]:
+            assert json.dumps(request["messages"]).count(base64.b64encode(PNG).decode()) == 1
+        assert "bad edit" not in json.dumps(srv.requests[-1]["messages"])
+        assert "freehand-image:" in json.dumps(transcript(h)) and "base64" not in json.dumps(transcript(h))
+    finally:
+        srv.close()
 
 
 def test_snapshot_is_stable_across_edits_restarts_and_same_name_reuse(tmp_path):

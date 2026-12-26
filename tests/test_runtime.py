@@ -286,6 +286,144 @@ def test_invalid_transcript_json_keeps_the_previous_context(tmp_path):
     assert meta(h)["status"] == "done"
 
 
+def test_local_pair_rejection_keeps_queued_attachment_after_a_failed_request_and_restart(tmp_path):
+    from test_anthropic_images import PNG
+
+    srv = FakeResponses([[say("ok")], [say("done")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        mod = load_runtime(h)
+        agent = mod.Agent(h)
+        agent.start()
+        agent.submit("first")
+        orphan = {"type": "function_call_output", "call_id": "lost", "output": "orphan"}
+        (h / "transcript.json").write_text(json.dumps({"items": [*transcript(h), orphan]}))
+        image = mod.image_part(PNG)
+        agent.queue_message("queued", [image])
+
+        def fail():
+            raise mod.ModelError(401, "Authentication failed")
+
+        agent.call_model = fail
+        assert agent.submit("next")[0] == "error"
+        agent = mod.Agent(h)
+        agent.start()
+        assert agent.submit("again")[0] == "replied"
+        sent = srv.requests[-1]["input"]
+        users = [i["content"] for i in sent if i.get("role") == "user"]
+        assert [u[0]["text"] for u in users] == ["first", "next", "queued", "again"]
+        assert users[2][1] == image and orphan not in sent
+        assert next((h / ".state").glob("transcript.unpaired.*.json")).is_file()
+    finally:
+        srv.close()
+
+
+@pytest.mark.parametrize("resume", [False, True], ids=["same-run", "resumed-edit"])
+def test_rejected_edit_keeps_the_new_message_and_attachment(tmp_path, resume):
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            items = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["input"]
+            requests.append(items)
+            if resume and len(requests) == 2:
+                reply(self, 401, {"error": {"message": "Authentication failed"}})
+            elif any(i.get("call_id") == "orphan" for i in items):
+                error = {"code": "validation_error",
+                         "message": "No tool call found for function call output with call_id orphan."}
+                reply(self, 400, {"error": error})
+            else:
+                reply(self, 200, {"status": "completed", "output": [say("ok")],
+                                  "usage": {"input_tokens": 10, "output_tokens": 1}})
+
+    server, url = serve(Handler)
+    try:
+        h = make_session(tmp_path, url, stream=False)
+        mod = load_runtime(h)
+        agent = mod.Agent(h)
+        agent.start()
+        assert agent.submit("first") == ("replied", "ok")
+        invalid = {"type": "invalid_edit", "call_id": "orphan"}
+        (h / "transcript.json").write_text(json.dumps({"items": [*transcript(h), invalid]}))
+        from test_anthropic_images import PNG
+        image = mod.image_part(PNG)
+        snapshot = {**image, "image_url": "freehand-image:" + mod.sha(PNG)}
+        if resume:
+            agent.queue_message("queued", [image])
+            assert agent.submit("next", [image])[0] == "error"
+            assert requests[-1][-1]["content"] == [{"type": "input_text", "text": "queued"}, image]
+            meta = (h / ".state" / "meta.json").read_text()
+            assert "data:image/" not in meta
+            tail = json.loads(meta)["transcript_edit_tail"]
+            assert [item["content"][-1] for item in tail if item.get("role") == "user"] == [snapshot, snapshot]
+            agent = mod.Agent(h)
+            agent.start()
+            agent.add_user_context("context before restart")
+            agent = mod.Agent(h)
+            agent.start()
+            assert agent.submit("again") == ("replied", "ok")
+        else:
+            assert agent.submit("next", [image]) == ("replied", "ok")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert len(requests) == (4 if resume else 3) and invalid in requests[-2]
+    expected = [[{"type": "input_text", "text": "first"}], [{"type": "input_text", "text": "next"}, image]]
+    if resume:
+        expected.append([{"type": "input_text", "text": "queued"}, image])
+        expected.extend([[{"type": "input_text", "text": text}] for text in ("context before restart", "again")])
+    for items in requests[-2:]:
+        assert [i["content"] for i in items if i.get("role") == "user"] == expected
+    stored = [[snapshot if part == image else part for part in content] for content in expected]
+    assert [i["content"] for i in transcript(h) if i.get("role") == "user"] == stored
+    assert invalid not in requests[-1] and invalid not in transcript(h)
+    assert "transcript_edit_tail" not in json.loads((h / ".state" / "meta.json").read_text())
+
+
+def test_rejected_edit_does_not_bring_back_a_rewound_message(tmp_path):
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            items = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["input"]
+            requests.append(items)
+            if len(requests) == 2:
+                reply(self, 401, {"error": {"message": "Authentication failed"}})
+            elif any(i.get("call_id") == "orphan" for i in items):
+                reply(self, 400, {"error": {"message": "No tool call found for function call output"}})
+            else:
+                reply(self, 200, {"status": "completed", "output": [say("ok")],
+                                  "usage": {"input_tokens": 10, "output_tokens": 1}})
+
+    server, url = serve(Handler)
+    try:
+        h = make_session(tmp_path, url, stream=False)
+        agent = load_runtime(h).Agent(h)
+        agent.start()
+        assert agent.submit("first") == ("replied", "ok")
+        invalid = {"type": "invalid_edit", "call_id": "orphan"}
+        (h / "transcript.json").write_text(json.dumps({"items": [*transcript(h), invalid]}))
+        agent.add_user_context("kept")
+        before = len(agent.items)
+        assert agent.submit("rewound")[0] == "error"
+        agent.rewind_to(before)
+        agent.save_meta()
+        assert agent.submit("again") == ("replied", "ok")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    texts = [i["content"][0]["text"] for i in requests[-1] if i.get("role") == "user"]
+    assert texts == ["first", "kept", "again"]
+
+
 @pytest.mark.parametrize("rejection", ["http-400", "response.failed", "error"])
 @pytest.mark.parametrize("resume", [False, True], ids=["same-run", "resumed-edit"])
 def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, rejection, resume):
@@ -341,6 +479,11 @@ def test_api_rejected_transcript_edit_restores_last_accepted_context(tmp_path, r
     assert result.returncode == 0, result.stderr
     assert len(requests) == 3
     assert requests[2]["input"][0] == requests[0]["input"][0]
+    completed = [i for i in requests[1]["input"] if i.get("call_id") == "call_bash_1"]
+    assert [i["type"] for i in completed] == ["function_call", "function_call_output"]
+    assert [i for i in requests[2]["input"] if i.get("call_id") == "call_bash_1"] == completed
+    saved = [i for i in transcript(h) if i.get("call_id") == "call_bash_1"]
+    assert saved == [{**completed[0], "id": "fc_bash_1"}, completed[1]]
     assert not any(i.get("call_id") == "orphan" for i in transcript(h))
     assert any("last accepted transcript was restored" in t for t in developer_texts(requests[2]["input"]))
     assert meta(h)["status"] == "done" and meta(h)["model_calls"] == 2
