@@ -77,7 +77,7 @@ def test_merge_pauses_sending_only_in_originating_chat(client, checkout, chrome_
         review_screenshots(page, 'merge-send-disabled')
         assert page.eval("""(() => {
           const tip = $('toasts').getBoundingClientRect(), dock = $('dock').getBoundingClientRect();
-          return tip.bottom <= dock.top || tip.top >= dock.bottom;
+          return tip.bottom <= dock.top;
         })()""")
         page.wait_for("!$('toasts').childElementCount")
     page.eval(f"openSession('{other.name}')")

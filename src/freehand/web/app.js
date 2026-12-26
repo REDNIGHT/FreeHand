@@ -261,16 +261,13 @@ function placeToasts() {
   clearOfComposer(parent === document.body);
 }
 
-// Over the page itself a notice is centred on the conversation, not the window, and stands above the composer when
-// that is at the foot: what the person is typing, and the keys under it, stay in sight. Over a dialog, the foot.
+// Centre notices above the composer. Dialogs keep their own bottom placement.
 function clearOfComposer(page) {
   const host = toastHost, dock = $("dock").getBoundingClientRect(), field = $("composer").getBoundingClientRect();
   host.style.removeProperty("--toast-x");
   host.style.removeProperty("--toast-bottom");
   if (!page || !host.childElementCount || !dock.width) return;
   host.style.setProperty("--toast-x", `${Math.round(field.left + field.width / 2)}px`);
-  const foot = host.getBoundingClientRect();
-  if (dock.bottom <= foot.top - 8) return;            // the welcome page: the composer is mid-window, the foot free
   const latest = $("latest"), top = latest.hidden ? dock.top : latest.getBoundingClientRect().top;
   host.style.setProperty("--toast-bottom", `${Math.round(innerHeight - top + 10)}px`);
 }
