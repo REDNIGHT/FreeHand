@@ -263,38 +263,30 @@ window.freehandWaterfall = (() => {
     if (row.stage !== 'running') drag(b, row, f.id);
     return b;
   }
-  const summary = c => `${c.node.slice(0, 7)}  ${c.message.split('\n')[0]}`;
-  const date = c => new Date(c.time * 1000).toLocaleString();
-  function showCommit(c) {
-    openDialog((box, done) => {
-      const close = button('btn', '', tr('Close', '关闭'));
-      close.onclick = () => done(null);
-      box.append(el('h2', '', c.node.slice(0, 12)), el('p', 'raw', `${c.author} · ${date(c)}`),
-        el('p', 'wf-commit-text raw', c.message), close);
-    });
-  }
-  function pin(c) {
-    const b = button('wf-pin', summary(c));
-    b.dataset.node = c.node;
-    if (c.parents[1]) b.dataset.merge = c.parents[1];
-    b.onclick = () => showCommit(c);
-    return b;
-  }
-  function drawVersions(cell, versions, wide) {
+  function drawVersions(cell, versions, timeline) {
     if (versions?.error) {
       const warning = el('span', 'wb-error', '⚠');
       warning.title = versions.error;
       cell.append(warning);
     }
     for (const c of versions?.history || []) {
-      const entry = el('div', 'wf-item wf-history');
-      entry.append(pin(c));
-      if (wide) {
-        const title = button('wf-ref raw', summary(c), c.message.split('\n')[0]);
-        title.onclick = () => showCommit(c);
-        entry.append(title);
-      }
-      cell.append(entry);
+      const pin = button('wf-pin', '');
+      pin.setAttribute('aria-label', `${c.node.slice(0, 7)}  ${c.message.split('\n')[0]}`);
+      pin.dataset.node = c.node;
+      if (c.parents[1]) pin.dataset.merge = c.parents[1];
+      const card = el('div', 'wf-commit raw');
+      card.popover = 'auto';
+      card.tabIndex = -1;
+      pin.popoverTargetElement = card;
+      card.onbeforetoggle = event => {
+        if (event.newState === 'closed') return card.replaceChildren();
+        const meta = el('div', 'wf-commit-meta');
+        const date = new Date(c.time * 1000).toLocaleString();
+        meta.append(el('code', '', c.node.slice(0, 12)), ` · ${c.author}`, el('div', '', date));
+        card.append(el('div', 'wf-commit-text', c.message), meta);
+      };
+      cell.append(pin, card);
+      timeline.push({pin, time: c.time});
     }
   }
   function connect(area) {
@@ -369,12 +361,13 @@ window.freehandWaterfall = (() => {
       const area = el('div', 'wf-area wf-grid');
       area.dataset.stage = stage;
       area.append(el('span', 'wf-label', label(stage)));
+      const timeline = [];
       for (const f of lanes) {
         const cell = el('div', 'wf-cell');
         cell.dataset.flow = f.id;
         area.append(cell);
         if (stage === 'versions') {
-          drawVersions(cell, f.versions, wide(f));
+          drawVersions(cell, f.versions, timeline);
           continue;
         }
         const items = rows(f, stage);
@@ -393,6 +386,13 @@ window.freehandWaterfall = (() => {
           }
         }
         drop(cell, stage, f.id);
+      }
+      if (stage === 'versions') {
+        // Stable ties keep lane and history order, even for the same commit in multiple worktrees.
+        timeline.sort((a, b) => b.time - a.time).forEach(({pin}, i) => { pin.style.gridRow = i + 1; });
+        area.onkeydown = event => {
+          if (event.key === 'Escape' && area.querySelector(':popover-open')) event.stopPropagation();
+        };
       }
       track.append(area);
       return area;

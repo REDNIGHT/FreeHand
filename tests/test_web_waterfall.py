@@ -2,7 +2,7 @@
 from pathlib import Path
 import threading
 
-from browser_ui import click, review_screenshots
+from browser_ui import click, key, review_screenshots
 from fakes import say
 from freehand import session
 from test_waterfall import board as fixture
@@ -394,13 +394,16 @@ def test_tree_flow_rejects_ordinary_children(board, chrome_page):
     assert not page.exceptions
 
 
-def test_merge_link_and_tree_entry(board, chrome_page):
+def test_merge_link_and_tree_entry(board, chrome_page, monkeypatch):
     from test_workbench import git
 
     flow = board.post('add', directory='review', branch='review', **board.source)['id']
     side = board.flows()[1]['worktree']
-    git(side, 'commit', '--allow-empty', '-m', 'update tests')
-    git(side, 'commit', '--allow-empty', '-m', 'reviewed')
+    start_time = int(git(side, 'log', '-1', '--format=%ct'))
+    for i, (cwd, subject) in enumerate([(side, 'update tests'), (board.path, 'prepare release'), (side, 'reviewed')]):
+        monkeypatch.setenv('GIT_COMMITTER_DATE', f'{start_time + (i + 1) * 60} +0000')
+        git(cwd, 'commit', '--allow-empty', '-m', subject)
+    # The merge and its second parent share a timestamp, and both lanes include the initial commit.
     git(board.path, 'merge', '--no-ff', 'review', '-m', 'accepted review')
     page = chrome_page
     for _ in range(2):
@@ -413,16 +416,37 @@ def test_merge_link_and_tree_entry(board, chrome_page):
     click(page, '.wf-versions')
     page.wait_for("!!document.querySelector('[data-stage=versions] svg path')")
     assert page.eval("[...document.querySelectorAll('.wf-area')].slice(0, 4).every(a => a.offsetHeight === 44)")
-    assert page.eval("[...document.querySelectorAll('.wf-ref')].map(b => b.textContent)") == [
-        'reviewed', 'update tests', 'initial']
-    assert page.eval("document.querySelectorAll('.wf-pin').length === 5 && !document.querySelector('.wf-dot')")
+    assert page.eval("!document.querySelector('.wf-ref, .wf-dot, .wf-commit:popover-open')")
+    assert page.eval("""(() => {
+        const pins = [...document.querySelectorAll('.wf-pin')].sort((a, b) => a.offsetTop - b.offsetTop);
+        return pins.map(b => [b.ariaLabel.split('  ')[1], b.offsetTop - pins[0].offsetTop]);
+    })()""") == [['accepted review', 0], ['reviewed', 20], ['prepare release', 40], ['update tests', 60],
+                ['initial', 80], ['initial', 100]]
     review_screenshots(page, 'waterfall-versions')
     click(page, '.wf-pin[data-merge]')
     page.wait_for("document.querySelector('.wf-commit-text')?.textContent === 'accepted review'")
-    assert page.eval("document.querySelector('dialog h2').textContent") == git(board.path, 'rev-parse', 'HEAD')[:12]
-    assert not page.eval("/[0-9a-f]{40}/.test(document.querySelector('dialog').textContent)")
+    revision = git(board.path, 'rev-parse', 'HEAD')[:12]
+    assert page.eval("document.querySelector('.wf-commit code').textContent") == revision
+    assert page.eval("""(() => {
+        const pin = document.querySelector('.wf-pin[data-merge]').getBoundingClientRect();
+        const card = document.querySelector('.wf-commit:popover-open').getBoundingClientRect();
+        return !document.querySelector('dialog[open]') && card.left >= pin.right && card.left - pin.right < 12 &&
+            card.top < pin.top && card.bottom > pin.bottom && card.right < innerWidth;
+    })()""")
     review_screenshots(page, 'waterfall-commit')
-    click(page, 'dialog .btn')
+    click(page, '.wf-commit-text')
+    assert page.eval("!!document.querySelector('.wf-commit:popover-open')")
+    click(page, '.wf-pin:not([data-merge])')
+    assert page.eval("document.querySelector('.wf-commit-text').textContent") == 'prepare release'
+    click(page, '.wf-pin:not([data-merge])')
+    assert page.eval("!document.querySelector('.wf-commit:popover-open')")
+    click(page, '.wf-pin[data-merge]')
+    click(page, '[data-stage=versions] .wf-cell')
+    assert page.eval("!document.querySelector('.wf-commit:popover-open')")
+    click(page, '.wf-pin[data-merge]')
+    click(page, '.wf-commit-text')
+    key(page, 'Escape')
+    assert page.eval("!document.querySelector('.wf-commit:popover-open') && view.drawer === 'flowInfo'")
     click(page, '.wf-archive')
     assert page.eval("!!document.querySelector('[data-stage=archive]') && !document.querySelector('.wf-pin')")
     click(page, '.wf-versions')
@@ -437,6 +461,32 @@ def test_merge_link_and_tree_entry(board, chrome_page):
     assert page.eval("document.querySelector('.drawer-tabs').innerText") == '流信息'
     assert page.eval("[...document.querySelectorAll('.wf-info dd')].map(e => e.innerText)") == [
         board.path, 'main', 'main']
+
+
+def test_long_commit_card_on_narrow_screen(board, chrome_page):
+    from test_workbench import git
+
+    for i in range(8):
+        git(board.path, 'commit', '--allow-empty', '-m', f'change {i}')
+    git(board.path, 'commit', '--allow-empty', '-m', 'long message', '-m', 'version notes ' * 120)
+    page = chrome_page
+    show(board, page)
+    page.set_viewport(320, 480)
+    click(page, '#menu')
+    click(page, '.wf-versions')
+    page.wait_for("!!document.querySelector('.wf-pin')")
+    page.eval("""(() => {
+        const pin = document.querySelector('.wf-pin').getBoundingClientRect();
+        document.querySelector('.wf-viewport').scrollTop += pin.top + pin.height / 2 - innerHeight / 2;
+    })()""")
+    click(page, '.wf-pin')
+    assert page.eval("""(() => {
+        const pin = document.querySelector('.wf-pin').getBoundingClientRect();
+        const card = document.querySelector('.wf-commit:popover-open'), rect = card.getBoundingClientRect();
+        return Math.abs(pin.top + pin.height / 2 - innerHeight / 2) < 1 &&
+            rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight &&
+            (rect.top > pin.bottom || rect.bottom < pin.top) && card.scrollHeight > card.clientHeight;
+    })()""")
 
 
 def test_version_panel_updates_after_automatic_turn(board, chrome_page):
