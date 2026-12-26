@@ -44,7 +44,6 @@ def test_child_uses_paired_names_mainline_and_parent_commit(client, tmp_path, mo
     git(root, 'branch', 'local-dev')
     assert switch(client, parent, root, folder, 'feature/login')[0] == 200
     conversation_branch.save_merge(client.hub.controller(parent).dir, {'target': 'local-dev'})
-    git(folder, 'commit', '--allow-empty', '-m', 'parent')
     before = git(root, 'worktree', 'list')
     save_worktrees(client)
     start(page, client, parent)
@@ -63,6 +62,7 @@ def test_child_uses_paired_names_mainline_and_parent_commit(client, tmp_path, mo
     assert fields(page) == ['component', 'custom/example', 'feature/login']
     edit(page, 'directory', 'login-03')
     edit(page, 'branch', 'feature/login-03')
+    git(folder, 'commit', '--allow-empty', '-m', 'parent advanced after opening the draft')
     child = send(page, client)
     assert child.cwd.name == 'login-03' and session.info(child.dir)['tree_parent'] == parent
     assert git(child.cwd, 'branch', '--show-current').strip() == 'feature/login-03'

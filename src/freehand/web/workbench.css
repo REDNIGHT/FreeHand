@@ -19,6 +19,12 @@
 .branch-mainline span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .branch-mainline:is(:enabled:hover, [aria-expanded=true]) { background: var(--hover); color: var(--ink); }
 .branch-mainline[aria-expanded=true] .i { transform: rotate(180deg); }
+:is(.worktree-tools, .branch-tools) { display: flex; align-items: center; gap: 6px; }
+:is(.worktree-tools, .branch-tools) label { position: relative; flex: 1; min-width: 0; }
+:is(.worktree-tools, .branch-tools) label .i { position: absolute; left: 8px; top: 50%; transform: translateY(-50%);
+  color: var(--muted); }
+:is(.worktree-tools, .branch-tools) .wb-filter { padding-inline-start: 29px; }
+.branch-tools .btn { flex: none; white-space: nowrap; }
 .git-content > .btn { align-self: flex-end; }
 .git-selection[hidden] { display: none; }
 .git-files > .lede { padding: 16px; }

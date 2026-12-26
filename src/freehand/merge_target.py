@@ -42,7 +42,7 @@ def choices(c, cwd: Path, *, menu: bool = True) -> dict:
             raise
         return {'repo': False, 'cwd': str(cwd)}
     prefs = conversation_branch.merge_prefs(c.dir)
-    target = _target(root, prefs)
+    target = git_target(root, prefs)
     if menu:
         heads, source = local_heads(root)
     else:
@@ -58,13 +58,13 @@ def menu_snapshot(c, cwd: Path, refresh: bool) -> dict:
     candidates, source = branch_snapshot.git(root, refresh)
     if source is None:
         source = read_git(root, 'branch', '--show-current', names=[]).strip()
-    target = _target(root, prefs)
+    target = git_target(root, prefs)
     heads = local_heads(root, source, target)[0] if source and target else {}
     state = _git_state(cwd, root, heads, source, target, prefs, menu=True)
     return {**state, **candidates}
 
 
-def _target(root: Path, prefs: dict) -> str:
+def git_target(root: Path, prefs: dict) -> str:
     target = prefs.get('target')
     if 'target' not in prefs:
         try:

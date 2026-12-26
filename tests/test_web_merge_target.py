@@ -157,6 +157,7 @@ def test_merge_integrates_main_and_records_one_success_on_original_branch(client
     expected = ['合并成功：feature/login → main']
     page.wait_for(f"{notes}.length === 1")
     assert page.eval(notes) == expected
+    assert page.eval("!$('toasts').childElementCount")
     review_screenshots(page, 'arrows-synced')
     assert (c.cwd / 'main-only').read_text() == 'new on main'
     assert wb.git(c.cwd, 'rev-parse', 'HEAD') == wb.git(main, 'rev-parse', 'HEAD') and not sent
@@ -190,12 +191,13 @@ def test_quick_merge_only_when_main_has_incoming_commits(client, checkout, chrom
     page.wait_for("!!document.querySelector('.merge-from-main:enabled')")
     click(page, '.merge-target')
     click(page, '.quick-merge .mainline-icon')
-    page.wait_for("document.querySelector('.merge-success') && document.querySelector('.quick-merge').disabled")
+    page.wait_for("document.querySelector('.merge-success') && document.querySelector('.merge-target:enabled')"
+                  " && document.querySelector('.quick-merge').disabled")
     assert page.eval("document.querySelector('.merge-success').textContent") == '合并成功：main → feature/login'
     assert wb.git(main, 'rev-parse', 'HEAD') == wb.git(c.cwd, 'rev-parse', 'HEAD') == head and not sent
     page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 10, 'y': 10})
     page.set_viewport(1280, 773)
-    page.wait_for("!$('toasts').childElementCount")
+    assert page.eval("!$('toasts').childElementCount")
     assert not page.eval("!!document.querySelector('.mainline-gap')")
     review_screenshots(page, 'quick-merged')
 
@@ -221,7 +223,7 @@ def test_main_to_current_leaves_main_unchanged(client, checkout, chrome_page):
     page.wait_for("!!document.querySelector('.merge-target:enabled')")
     assert wb.git(main, 'rev-parse', 'HEAD') == wb.git(c.cwd, 'rev-parse', 'HEAD') == head and not sent
     assert (c.cwd / 'a.txt').read_text() == 'main change'
-    page.wait_for("!$('toasts').childElementCount")
+    assert page.eval("!$('toasts').childElementCount")
     assert page.eval("document.querySelector('.merge-success').textContent") == '合并成功：main → feature/login'
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-from-main:disabled')")
