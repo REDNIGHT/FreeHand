@@ -39,9 +39,14 @@ def test_board_and_details(board, chrome_page):
     sid = show(board, page)
     page.eval("$('input').value = '继续讨论搜索方案'")
     click(page, f'.wf-lane[data-flow="{search}"]')
-    page.wait_for("!!document.querySelector('.wf-info .wf-log')")
+    page.wait_for("!!document.querySelector('.wf-info dd')")
     assert page.eval("[view.session, $('input').value]") == [sid, '继续讨论搜索方案']
-    assert page.eval("document.querySelector('.wf-run').title.startsWith('开始执行。')")
+    assert page.eval("document.querySelector('.wf-info h2').textContent") == 'search'
+    assert page.eval("[...document.querySelectorAll('.wf-info dt')].map(e => e.innerText)") == ['工作树', '分支', '主线']
+    assert page.eval("[...document.querySelectorAll('.wf-info dd')].map(e => e.innerText)") == [
+        board.flows()[1]['worktree'], 'search', 'main']
+    assert page.eval("!document.querySelector('.wf-info button, #drawer-tools button')")
+    assert page.eval("document.querySelector('.drawer-tabs').innerText") == '流信息'
     assert page.eval("document.querySelectorAll('.wf-lane').length") == 3
     assert page.eval("""(() => {
         const center = el => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
@@ -97,10 +102,10 @@ def test_board_and_details(board, chrome_page):
     assert page.eval("!document.querySelector('[data-stage=archive]') && "
                      "document.querySelector('.wf-toggle[aria-expanded=false]').title === '展开归档 4'")
     assert page.eval(heights) == original
-    click(page, '.wf-link.queued')
+    click(page, '.wf-dot.queued')
     page.wait_for("$('input').disabled && $('attach').disabled && $('send').disabled")
     assert page.eval("$('hint').innerText") == '已排队，等待本流执行'
-    assert page.eval("view.drawer !== 'emptyNode'")
+    assert page.eval("view.drawer !== 'flowInfo'")
     assert not board.fake.requests
     click(page, '.wf-dot.queued', button='right')
     page.wait_for("!!document.querySelector('.wf-menu')")
@@ -119,7 +124,7 @@ def test_busy_stage_grows_and_board_scrolls(board, chrome_page):
         session.set_title(board.client.hub.controller(sid).dir, title)
     show(board, page)
     click(page, f'.wf-lane[data-flow="{search}"]')
-    page.wait_for("!!document.querySelector('.wf-info .wf-log')")
+    page.wait_for("!!document.querySelector('.wf-info dd')")
     prep, queued, running, done = page.eval("[...document.querySelectorAll('.wf-area')].map(a => a.offsetHeight)")
     assert prep > queued == done > running == 44
     assert page.eval("""(() => {
@@ -200,8 +205,10 @@ def test_merge_link_and_tree_entry(board, chrome_page):
     node = f'.tree-empty[data-sid="{board.flow}"] .name'
     page.wait_for(f"!!document.querySelector('{node}')")
     click(page, node)
-    page.wait_for("document.querySelector('.wf-log small')?.innerText === 'review → project'")
-    assert page.eval("view.drawer === 'emptyNode' && !document.querySelector('.wf-info .wf-control')")
+    page.wait_for("document.querySelector('.wf-info h2')?.innerText === 'project'")
+    assert page.eval("document.querySelector('.drawer-tabs').innerText") == '流信息'
+    assert page.eval("[...document.querySelectorAll('.wf-info dd')].map(e => e.innerText)") == [
+        board.path, 'main', 'main']
 
 
 def test_add_and_remove_checkout_from_board(board, chrome_page):
