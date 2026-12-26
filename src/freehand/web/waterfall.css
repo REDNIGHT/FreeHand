@@ -64,12 +64,22 @@
 }
 .wf-dot[aria-pressed=true] { color: var(--accent); background: var(--select); }
 .wf-dot[aria-pressed=true] span { background: var(--dot); color: white; }
-.wf-pin { width: 14px; height: 16px; position: absolute; left: -12px; z-index: 2; border-radius: 50%; }
+.wf-area[data-stage=versions] .wf-cell { display: grid; grid-auto-rows: 20px;
+  align-content: start; align-items: center; }
+.wf-pin { width: 14px; height: 16px; position: relative; left: -12px; z-index: 2; border-radius: 50%; }
 .wf-pin::before { content: ''; display: block; margin: auto; width: 7px; height: 7px; border-radius: 50%;
   background: var(--soft); box-shadow: 0 0 0 2px var(--side); }
 .wf-pin[data-merge]::before { background: var(--accent); }
-.wf-history { min-height: 22px; }
-.wf-ref { margin-left: 4px; color: var(--muted); font-size: 11px; }
+.wf-pin:has(+ :popover-open)::before { background: var(--accent); box-shadow: 0 0 0 4px var(--select); }
+.wf-commit { position: fixed; inset: auto; position-area: right; position-try-fallbacks: flip-inline, bottom, top;
+  margin: 6px; padding: 12px 14px; width: max-content; max-width: min(320px, 100vw - 16px);
+  /* Leave room for half the pin and both margins when the card must fit above or below it. */
+  max-height: min(340px, 50dvh - 20px); overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere;
+  color: var(--ink); background: var(--raised); border: 1px solid var(--hair); border-radius: 10px;
+  box-shadow: var(--shadow); font-size: 13px; }
+.wf-commit-text::first-line { font-weight: 600; }
+.wf-commit-meta { margin-top: 8px; color: var(--muted); font-size: 12px; }
+.wf-commit-meta code { font-family: var(--mono); }
 .wf-area > svg { position: absolute; inset: 0; pointer-events: none; fill: none; stroke: var(--accent); opacity: .65; }
 .wf-over { background: var(--select); }
 .wf-before { box-shadow: 0 -2px var(--accent); }
@@ -87,7 +97,7 @@
 .wf-control .i { width: var(--play-size); height: var(--play-size); fill: currentColor; }
 .wf-control.held { color: var(--red); }
 .wf-control:disabled { color: var(--faint); cursor: default; }
-.wf-project, .wf-ref, .wf-dot bdi, .wf-lane bdi { white-space: nowrap; overflow: hidden;
+.wf-project, .wf-dot bdi, .wf-lane bdi { white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
 .wf-lane bdi { display: block; direction: rtl; text-align: center; line-height: 17px; }
 .wf-add { display: grid; place-items: center; width: var(--lane); height: var(--lane); place-self: end; }
