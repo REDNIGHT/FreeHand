@@ -526,14 +526,16 @@ function popMenu(anchor, rows, cls = "", point = null) {
       items[next]?.focus();
     }
   });
-  // A context menu must live inside its modal; the rest of the page is inert.
+  // Keep a context menu inside the dialog so it shares its stacking and focus.
   const parent = point && anchor.closest("dialog");
   (parent || document.body).append(pop);
   setTimeout(() => { if (pop.isConnected) pop.focus({ preventScroll: true }); });
   watchMenu(pop, point ? null : anchor);
   if (point) {
-    pop.style.left = `${Math.max(8, Math.min(point.clientX, innerWidth - pop.offsetWidth - 8))}px`;
-    pop.style.top = `${Math.max(8, Math.min(point.clientY, innerHeight - pop.offsetHeight - 8))}px`;
+    const bounds = parent === picture ? parent.getBoundingClientRect()
+      : { left: 0, top: 0, width: innerWidth, height: innerHeight };
+    pop.style.left = `${Math.max(8, Math.min(point.clientX - bounds.left, bounds.width - pop.offsetWidth - 8))}px`;
+    pop.style.top = `${Math.max(8, Math.min(point.clientY - bounds.top, bounds.height - pop.offsetHeight - 8))}px`;
     pop.style.transformOrigin = "top left";
     return pop;
   }
@@ -582,6 +584,7 @@ function dismissOnOutside(box, done) {
 }
 
 function openDialog(build, cls = "") {
+  closePicture?.();
   if (document.querySelector(".pop")) leaveMenu();
   // Settings stays open under a question it asks (remove this? which name?): that one gets a dialog of its own,
   // on top, and the settings page is there as it was when it is answered.
@@ -1508,12 +1511,34 @@ async function savePicture({ url, title, path }, sid) {
   catch { toast("Could not save this image."); }
 }
 
+const picture = $("picture");
+let closePicture = null;
+function openPicture(build) {
+  closePicture?.();
+  if (document.querySelector(".pop")) leaveMenu();
+  const opener = document.activeElement;
+  const done = () => {
+    const restore = picture.contains(document.activeElement);
+    closePicture = null;
+    cleanOutside();
+    cleanup();
+    clearDialog(picture);
+    if (restore && document.activeElement === document.body) {
+      const target = opener !== document.body && opener?.checkVisibility() ? opener : input;
+      target.focus({ preventScroll: true });
+    }
+  };
+  const cleanup = build(picture, done);
+  const cleanOutside = dismissOnOutside(picture, done);
+  closePicture = done;
+  picture.show();
+  picture.focus({ preventScroll: true });
+}
+
 const showPicture = (url, title, path) => showPictures([{ url, title, path }], 0);
 function showPictures(pictures, at) {
-  let cleanup = () => {};
   const sid = view.session;
-  return openDialog((box, done) => {
-    box.setAttribute("aria-label", "Image preview");
+  openPicture((box, done) => {
     const header = el("div", "picture-header");
     const heading = el("div", "picture-title");
     const name = el("span", "picture-name file-name");
@@ -1552,7 +1577,7 @@ function showPictures(pictures, at) {
     const toggle = button("picture-toggle", "Source", "SVG source", () => sourceMode(source.hidden));
     const copySource = button("picture-copy-source", "Copy", "Copy source", () => copy(source.textContent));
     actions.append(background, toggle, copySource, copyImage, save);
-    const close = button("icon picture-close", "", "Close", () => done(null));
+    const close = button("icon picture-close", "", "Close", done);
     close.append(icon("close"));
     header.append(heading, controls, actions, close);
     const stage = el("div", "picture-stage");
@@ -1782,14 +1807,14 @@ function showPictures(pictures, at) {
     };
     const resize = new ResizeObserver(paint);
     resize.observe(stage);
-    cleanup = () => {
+    show(at);
+    return () => {
       alive = false; resize.disconnect(); pointers.clear();
       source.textContent = "";
       if (img?.dataset.svg !== undefined) img.removeAttribute("src");
       if (box.querySelector(".picture-menu")) closeMenus();
     };
-    show(at);
-  }, "picture").finally(() => cleanup());
+  });
 }
 
 function bindReplyImages(node) {
@@ -4050,7 +4075,8 @@ function stopListening() {
   view.assetTimer = null;
   view.assetTicket = "";
   notice("");
-  if (dialog.open && (dialog.classList.contains("rewind-dialog") || dialog.classList.contains("picture"))) {
+  closePicture?.();
+  if (dialog.open && dialog.classList.contains("rewind-dialog")) {
     dialogResolve?.(null);
   }
   view.reconnecting = false;
@@ -7194,7 +7220,7 @@ document.addEventListener("keydown", (event) => {
   const pressable = active && (["BUTTON", "A", "SUMMARY"].includes(active.tagName)
                                || active.getAttribute("role") === "button");
   const typing = pressable ? event.key !== " " : !takesKeys(active);
-  if (!mod && !event.altKey && !dialog.open && !active?.closest(".pop") && typing
+  if (!mod && !event.altKey && !dialog.open && !picture.contains(active) && !active?.closest(".pop") && typing
       && (event.key.length === 1 || event.keyCode === 229)) {
     input.focus();                                    // the key itself then lands in the input
     return;
@@ -7202,6 +7228,7 @@ document.addEventListener("keydown", (event) => {
   if (composing(event)) return;                       // Esc that ends a composition (pinyin, kana) stops nothing
   if (event.key === "Escape" && !dialog.open) {
     if (document.querySelector(".pop")) leaveMenu();
+    else if (closePicture) { event.preventDefault(); closePicture(); }
     else if (!$("findbar").hidden) closeFind();
     else if (app.classList.contains("nav") && sideOver()) { app.classList.remove("nav"); drawSideButtons(); }
     else if (view.drawer) window.freehandTaskPanel.leave(closeDrawer);

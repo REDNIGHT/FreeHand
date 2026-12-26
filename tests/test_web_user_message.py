@@ -89,7 +89,7 @@ def test_attachment_caption_landing_and_pointer_and_keyboard_actions(page):
     assert page.eval("log.querySelector('.timeline-landing') === log.querySelector('.you > .text')")
     assert page.eval("getComputedStyle(log.querySelector('.sent-file')).fontSize === '13px'")
     click(page, '.you .pics img')
-    page.wait_for("dialog.open && dialog.classList.contains('picture')")
+    page.wait_for("picture.open")
     key(page, 'Escape')
     timeline.hover(page, '.you > .text')
     page.wait_for("getComputedStyle(log.querySelector('.acts')).opacity === '1'")
