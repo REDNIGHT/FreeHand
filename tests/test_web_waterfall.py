@@ -50,7 +50,7 @@ def test_board_and_details(board, chrome_page):
     assert page.eval(f"{lane}.title") == f"工作树: {board.flows()[1]['worktree']}\n分支: feature/search"
     assert page.eval(f"{lane}.offsetHeight === 24 && document.querySelector('.wf-add').offsetHeight === 24")
     assert page.eval("""[...document.querySelectorAll('.wf-control')].every(b =>
-        b.title === '开始' && !b.textContent && b.querySelector('svg') &&
+        b.title === '开始' && !b.textContent && b.querySelector('svg').getBoundingClientRect().width === 24 &&
         getComputedStyle(b).backgroundColor === 'rgba(0, 0, 0, 0)')""")
     assert page.eval("""(() => {
         const center = el => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
@@ -61,8 +61,9 @@ def test_board_and_details(board, chrome_page):
             return false;
         const button = document.querySelector('.wf-toggle').getBoundingClientRect();
         const icon = document.querySelector('.wf-toggle svg').getBoundingClientRect();
-        if (button.left !== start || button.bottom > document.querySelector('.wf-control').getBoundingClientRect().top)
-            return false;
+        const play = document.querySelector('.wf-control').getBoundingClientRect();
+        if (button.left !== start || button.right > play.left || play.height !== 39 ||
+            button.top + button.bottom !== play.top + play.bottom) return false;
         if (button.width !== 16 || icon.width !== 14 || icon.left < button.left || icon.right > button.right ||
             icon.top < button.top || icon.bottom > button.bottom) return false;
         const cells = area.querySelectorAll('.wf-cell');
@@ -80,6 +81,10 @@ def test_board_and_details(board, chrome_page):
             }
         }
         const add = document.querySelector('.wf-add').getBoundingClientRect();
+        const rule = getComputedStyle(document.querySelector('.wf-bottom'), '::after');
+        const lane = document.querySelector('.wf-lane').getBoundingClientRect();
+        if (rule.borderTopWidth !== '1px' || footer.top + parseFloat(rule.top) !== play.bottom ||
+            play.bottom >= lane.top || lane.top !== add.top || footer.height >= 80) return false;
         if (add.left < edge || add.right !== footer.right || add.width !== add.height) return false;
         const buttons = document.querySelectorAll('.wf-plus');
         return [...document.querySelectorAll('.wf-area')].every(area =>
@@ -190,6 +195,7 @@ def test_create_and_execute(board, chrome_page):
         assert page.eval(f"{ring}.animationDuration") == '1.5s'
         assert page.eval("""[...document.querySelectorAll('.wf-dot.running span, .wf-dot.running bdi')]
             .every(el => getComputedStyle(el).transform === 'none')""")
+        assert page.eval("getComputedStyle(document.querySelector('.wf-control')).fontSize") == '16.5px'
         review_screenshots(page, 'waterfall-running')
         page.call('Emulation.setEmulatedMedia', {
             'features': [{'name': 'prefers-reduced-motion', 'value': 'reduce'}],
