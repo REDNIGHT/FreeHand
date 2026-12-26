@@ -119,10 +119,13 @@ def test_terminal_does_not_send_model_messages_and_appearance_survives_reload(cl
                      "s.value='zh'; "
                      "s.dispatchEvent(new Event('change')); })()")
     assert chrome_page.eval("document.documentElement.lang") == "zh-CN"
-    chrome_page.wait_for("$('settings').textContent === '设置'")
+    # The compact sidebar uses an icon: its tooltip and accessible label identify Settings.
+    localized = "$('settings').title === '设置' && $('settings').getAttribute('aria-label') === '设置'"
+    chrome_page.wait_for(localized)
     chrome_page.eval("freehandStorage.flush()")
     chrome_page.navigate(server.address(client.httpd, client.hub))
-    chrome_page.wait_for("document.documentElement.lang === 'zh-CN'")
+    chrome_page.wait_for("document.documentElement.lang === 'zh-CN' && input.placeholder.includes('问个问题')")
+    assert chrome_page.eval(localized)
     assert client.hub.controller(sid).agent.meta["model_calls"] == 0
     assert not chrome_page.exceptions
 
@@ -320,6 +323,8 @@ def test_files_shows_its_folder_as_steps_and_keeps_it_when_a_file_is_opened_and_
     chrome_page.wait_for("Boolean(document.querySelector('#drawer .file-row'))")
     folder = "[...document.querySelectorAll('#drawer .file-row .file-name')].find(b => b.textContent.trim() === %s)"
     chrome_page.eval(f"{folder % json.dumps('src')}.click()")
+    # a file has the mark of its type here too, as where a reply names it
+    chrome_page.wait_for(f"Boolean({folder % json.dumps('app.js')}?.querySelector('.file-type.fi-javascript'))")
     crumbs = "[...document.querySelectorAll('#drawer .crumb')].map(c => c.textContent).join('/')"
     chrome_page.wait_for(f"{crumbs}.endsWith('/src')")
     # the list's options are in its menu, not three pop-up menus above it
@@ -436,3 +441,37 @@ def test_personal_command_is_in_slash_menu_not_skill_settings(client, chrome_pag
     assert names.count("personal-skill") == 1 and names.count("project-skill") == 1
     assert "worktree" not in names
     assert "Built-in skills" not in chrome_page.eval("document.querySelector('dialog.settings').textContent")
+
+
+def test_git_names_an_untracked_file_as_a_person_would_and_offers_the_commit_once_something_is_staged(
+        client, chrome_page):
+    sid = create(client)
+    cwd = client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    (cwd / "new.md").write_text("one\n")
+    start(chrome_page, client, sid)
+    chrome_page.eval("freehandWorkbench.open('git')")
+    chrome_page.wait_for("Boolean(document.querySelector('.git-files .git-st'))")
+    assert chrome_page.eval("(s => [s.textContent, s.title])(document.querySelector('.git-files .git-st'))") == [
+        "U", "Untracked"]
+    commit = "[...document.querySelectorAll('.git-commit .btn')].find(b => b.textContent === 'Commit staged')"
+    assert not chrome_page.eval(f"{commit}.classList.contains('ink')")
+    assert chrome_page.eval("document.querySelector('.git-message input').placeholder") == "Commit message"
+    chrome_page.eval("window.draft = document.querySelector('.git-message input'); draft.value = 'Keep this';"
+                     "draft.dispatchEvent(new Event('input')); true")
+    git(cwd, "add", ".")
+    chrome_page.eval("freehandPanels.refresh({pr:false}).then(() => true)")
+    chrome_page.wait_for(f"{commit}?.classList.contains('ink')")
+    assert chrome_page.eval("document.querySelector('.git-files .git-st').textContent") == "A"
+    assert chrome_page.eval("draft.isConnected && draft.value === 'Keep this'")
+    chrome_page.eval("document.querySelector('.workbench').style.width = '280px'")
+    assert chrome_page.eval("""(() => {
+        const line = document.querySelector('.git-commit'), button = line.querySelector('button');
+        return line.scrollWidth <= line.clientWidth && draft.offsetWidth > 0 &&
+          draft.getBoundingClientRect().top === button.getBoundingClientRect().top;
+    })()""")
+    git(cwd, "rm", "--cached", "new.md")
+    chrome_page.eval("freehandPanels.refresh({pr:false}).then(() => true)")
+    chrome_page.wait_for(f"!{commit}.classList.contains('ink')")
+    assert chrome_page.eval("draft.isConnected && draft.value === 'Keep this'")
+    assert not chrome_page.exceptions
