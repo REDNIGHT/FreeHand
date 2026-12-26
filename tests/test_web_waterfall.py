@@ -206,7 +206,7 @@ def test_create_and_execute(board, chrome_page):
     board.fake.script[0] = lambda body: release.wait(15) and [say('done')]
     try:
         click(page, '.wf-control')
-        page.wait_for("!!document.querySelector('.wf-dot.running')")
+        page.wait_for("!!document.querySelector('.wf-dot.running') && $('input').disabled")
         page.eval('freehandPanels.openPanel("flow")')
         page.wait_for("document.querySelector('.wf-message')?.readOnly === true")
         ring = "getComputedStyle(document.querySelector('.wf-dot.running span'), '::after')"
@@ -224,6 +224,41 @@ def test_create_and_execute(board, chrome_page):
     page.wait_for("!!document.querySelector('.wf-dot.done') && !$('input').disabled")
     page.wait_for("document.querySelector('.wf-message')?.readOnly === false")
     assert len(board.fake.requests) == 1
+
+
+def test_pause_allows_queue_messages_and_continue_returns_to_the_same_task(board, chrome_page):
+    page = chrome_page
+    flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    a, b = [board.post('create', flow=flow)['id'] for _ in range(2)]
+    for sid, title in ((a, '优化搜索排序'), (b, '更新搜索说明')):
+        session.set_title(board.client.hub.controller(sid).dir, title)
+        board.post('move', flow=flow, id=sid, stage='queued')
+    show(board, page)
+    click(page, f'.wf-dot[data-id="{b}"]')
+    page.wait_for(f"view.session === '{b}' && $('input').disabled")
+    button = '.wf-controls:has(.wf-lane[data-flow="' + flow + '"]) .wf-control'
+    first, second = threading.Event(), threading.Event()
+    board.fake.script[:] = [lambda body: first.wait(15) and [say('first')],
+                            lambda body: second.wait(15) and [say('second')]]
+    try:
+        click(page, button)
+        page.wait_for("!!document.querySelector('.wf-dot.running')")
+        page.wait_for("view.state.waterfall_stage === 'queued' && $('input').disabled")
+        click(page, button)
+        page.wait_for("!!document.querySelector('.wf-dot.stopped') && !$('input').disabled")
+        first.set()
+        page.wait_for("!$('hint').textContent && !$('attach').disabled")
+        review_screenshots(page, 'waterfall-queue-paused')
+        page.wait_for("!!document.querySelector('.wf-control.held')")
+        click(page, button)
+        page.wait_for(f"document.querySelector('.wf-dot.running')?.dataset.id === '{a}' && $('input').disabled")
+        assert page.eval(f"document.querySelector('.wf-dot.queued').dataset.id === '{b}'")
+        review_screenshots(page, 'waterfall-resumed')
+    finally:
+        first.set()
+        second.set()
+    page.wait_for("document.querySelectorAll('.wf-dot.done').length === 2 && !$('input').disabled")
+    assert not page.exceptions
 
 
 def test_failed_turn_shows_reason_and_leaves_next_task_queued(board, chrome_page, monkeypatch):

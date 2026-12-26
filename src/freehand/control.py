@@ -330,6 +330,7 @@ class Controller:
                 "read_only": cfg.get("read_only") is True,
                 "input_locked": cfg.get("input_locked") is True,
                 "waterfall_stage": self.waterfall_stage,
+                "waterfall_locked": waterfall.input_locked(self),
                 "model": cfg.get("model"), "reasoning_effort": cfg.get("reasoning_effort"),
                 "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
                 "compaction": cfg.get("compaction"), "progress_updates": cfg.get("progress_updates") is True,
@@ -564,6 +565,8 @@ class Controller:
                 for name, data in images or []]
 
     def check_input(self) -> None:
+        if waterfall.input_locked(self):
+            raise ControlError("Pause the flow before sending. 排队或执行中，请先暂停本流再发送消息。")
         if self.agent.cfg.get("input_locked"):
             raise ControlError("当前对话已禁止输入，请先切换对话模式。")
 

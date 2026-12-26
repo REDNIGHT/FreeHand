@@ -2005,6 +2005,7 @@ function showEvent(ev) {
     case "waterfall":
       if (view.state) {
         view.state.waterfall_stage = ev.stage;
+        view.state.waterfall_locked = ev.locked;
         drawStopping(); drawInputMode();
         if (view.drawer) window.freehandPanels.drawTabs(view.drawer);
         if (!ev.stage && document.querySelector('.wf-task')) closeDrawer();
@@ -2012,6 +2013,10 @@ function showEvent(ev) {
       }
       break;
     case "waterfall_queue":
+      if (view.state?.waterfall_stage === "queued") {
+        view.state.waterfall_locked = ev.locked;
+        drawStopping();
+      }
       window.freehandWaterfall.refreshTask();
       break;
     case "input_mode":
@@ -3136,13 +3141,12 @@ function drawSendButton() {
   const stopping = Boolean(busy && view.state && view.state.stopping);
   const typed = Boolean($("input").value.trim() || view.images.length || view.files.length
                         || pendingAttachments().length);
-  const locked = view.state?.input_locked;
+  const locked = view.state?.input_locked || view.state?.waterfall_locked;
   const stop = busy && (!typed || locked);
   const send = $("send");
-  const queued = view.state?.waterfall_stage === "queued";
-  $("input").disabled = $("attach").disabled = queued || locked;
+  $("input").disabled = $("attach").disabled = locked;
   $("thumbs").inert = Boolean(locked);
-  send.disabled = stop ? stopping : queued || locked || view.savingMode || Boolean(pendingAttachments().length);
+  send.disabled = stop ? stopping : locked || view.savingMode || Boolean(pendingAttachments().length);
   send.classList.toggle("stopping", stop && stopping);
   send.classList.toggle("empty", !busy && !typed);
   if (send.classList.contains("stop") !== stop || !send.firstChild) {
@@ -3161,7 +3165,7 @@ function drawStopping() {
   tick();
   drawSendButton();
   const state = view.state;
-  $("hint").textContent = state?.waterfall_stage === "queued"
+  $("hint").textContent = state?.waterfall_stage === "queued" && state.waterfall_locked
     ? (document.documentElement.lang === "zh-CN" ? "已排队，等待本流执行" : "Queued, waiting for this flow")
     : state?.busy && state.stopping ? "Stopping…"
     : state?.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes" : "";
