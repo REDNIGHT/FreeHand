@@ -25,7 +25,7 @@ STALE = 'Flow changed. Refresh and try again. 流已变化，请刷新后重试�
 
 
 def task_state(row):
-    return {k: row[k] for k in ('stage', 'run', 'queued_at', 'stop') if k in row}
+    return {k: row[k] for k in ('stage', 'run', 'queued_at', 'stop', 'awaiting_reply') if k in row}
 
 
 def load_task(folder):
@@ -39,6 +39,17 @@ def load_task(folder):
             and isinstance(state.get('run'), str) and 'queued_at' in state,
             f'Invalid waterfall.json: {folder.name}', 409)
     return task_state(state)
+
+
+def queue_reply(c, *, pending):
+    # Keep this under the controller lock: the next dispatch can start as soon as the turn becomes idle.
+    state = load_task(c.dir)
+    require(state, STALE, 409)
+    if pending:
+        state['awaiting_reply'] = True
+    else:
+        state.pop('awaiting_reply', None)
+    session._atomic_write_json(c.dir / FILE, state)
 
 
 def input_locked(c):
@@ -148,6 +159,9 @@ class Waterfall:
             state = load_task(info['path'])
             if state is None:
                 continue
+            if state.get('awaiting_reply'):
+                c = self.hub.controllers.get(sid)
+                state['blocked'] = not (c and (c.busy or c.elsewhere) or workbench.locked(info['path']))
             rows.append(dict(id=sid, title=info.get('title') or '', **state))
         return sorted(rows, key=lambda r: (STAGES[r['stage']], order.get(r['id'], len(order)),
                                            tree.nodes[r['id']]['created']))
@@ -169,6 +183,8 @@ class Waterfall:
             if stage == 'queued':
                 queue = [r['id'] for r in rows if r['stage'] == 'queued']
                 result['position'] = queue.index(sid) + 1
+                if row.get('blocked'):
+                    result.update(blocked=True, held=node['flow']['held'])
             return result
 
     def snapshot(self, path):
@@ -184,6 +200,8 @@ class Waterfall:
                     flow['rows'] = self.rows(tree, fid)
                 except WorkbenchError as exc:
                     flow.update(rows=[], problem=str(exc))
+                flow['watching'] = flow['active'] or any(
+                    r['stage'] == 'queued' and (flow['held'] or r.get('blocked') is False) for r in flow['rows'])
                 if flow['problem'] and not flow['active']:
                     flow['held'] = True
                 for sid in tree.children.get(fid, []):
@@ -195,7 +213,7 @@ class Waterfall:
         return {'flows': flows}
 
     def updates(self, path):
-        # Only send execution transitions. Reading the checkout history is an explicit panel action.
+        # Queued turns can finish before the flow starts or during a manual pause.
         inbox = queue.Queue()
         with self.lock:
             self.listeners.add(inbox)
@@ -203,7 +221,7 @@ class Waterfall:
             while True:
                 data = self.snapshot(path)
                 yield data
-                if not any(f['active'] for f in data['flows']):
+                if not any(f['watching'] for f in data['flows']):
                     return
                 while True:
                     try:
@@ -218,6 +236,12 @@ class Waterfall:
     def notify(self, path):
         for inbox in self.listeners:
             inbox.put(path)
+
+    def queue_changed(self, c):
+        with self.lock:
+            if c.waterfall_stage == 'queued':
+                c.emit({'type': 'waterfall_queue', 'locked': input_locked(c)})
+                self.notify(session.project_path(session.info(c.dir)))
 
     def save(self, c, state):
         with c.lock:
@@ -282,6 +306,8 @@ class Waterfall:
                     require(not (c.stopping or c.elsewhere or c.locked_elsewhere() or c.wait_message
                                  or c.shell_proc is not None),
                             'Wait until idle. 仅空闲或正在处理对话时可以排队。', 409)
+                    if c.busy:
+                        state['awaiting_reply'] = True
                 self.save(c, state)
         ids = [r['id'] for r in rows if r['id'] != sid]
         if anchor:
@@ -363,6 +389,15 @@ class Waterfall:
         c = self.hub.controller(sid)
         with c.lock:
             require(not c.busy and not c.elsewhere, 'Conversation busy. 对话正忙。', 409)
+            # Never skip an interrupted head. It may have gone idle since the initial queue snapshot.
+            original = load_task(c.dir)
+            if original.get('awaiting_reply'):
+                if not flow['held']:
+                    self.hold(path, fid, True)
+                self.active.pop(fid, None)
+                require(not start, 'Resolve this interrupted task first. 请先处理已中断的排队对话：'
+                        f"{row['title'] or sid}", 409)
+                return
             try:
                 conversation_branch.check_send(c, flow=flow)
             except Exception as exc:
@@ -378,7 +413,7 @@ class Waterfall:
                     c.listeners.remove(listener)
                 # No turn started. Keep the original position, queue timestamp and message for a manual retry.
                 try:
-                    self.save(c, task_state(row))
+                    self.save(c, original)
                 finally:
                     self.fail(path, fid, exc, order=flow['order'])
                 raise
@@ -508,7 +543,9 @@ class Waterfall:
                 if action == 'edit':
                     run = data.get('run')
                     require(isinstance(run, str) and run.strip(), 'Enter a message. 请填写执行消息。')
-                    self.save(self.hub.controller(sid), dict(task_state(row), run=run.strip()))
+                    c = self.hub.controller(sid)
+                    with c.lock:
+                        self.save(c, dict(load_task(c.dir), run=run.strip()))
                 elif action == 'move':
                     stage = data.get('stage')
                     require(stage in ('prep', 'queued', 'done') or (stage == 'stopped' and data.get('anchor')),

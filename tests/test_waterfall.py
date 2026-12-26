@@ -157,6 +157,7 @@ def test_busy_can_queue_but_cannot_start(board):
         assert board.task(sid)['stage'] == c.state()['waterfall_stage'] == 'queued'
         board.post('edit', id=sid, run='edited while busy')
         saved = board.task(sid)
+        assert saved.pop('awaiting_reply')
         assert saved['queued_at'] and saved['run'] == 'edited while busy'
         assert board.state()['rows'][0]['stage'] == 'queued'
         assert c.state()['waterfall_locked']
@@ -169,6 +170,81 @@ def test_busy_can_queue_but_cannot_start(board):
     board.post('move', id=sid, stage='prep')
     assert board.config(sid)['read_only']
     board.post('move', id=sid, stage='running', status=400)
+
+
+def test_interrupted_queue_preserves_dcb_until_d_gets_a_successful_reply(board):
+    a, d, c, b = [board.create() for _ in range(4)]
+    controller = board.client.hub.controller(d)
+    session.set_title(controller.dir, 'D')
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(10) and [say('interrupted')]
+    try:
+        controller.send('prepare D')
+        wait_until(lambda: board.fake.requests)
+        for sid, title in ((a, 'A'), (d, 'D'), (c, 'C'), (b, 'B')):
+            board.post('edit', id=sid, run='run ' + title)
+            board.queue(sid)
+        queued_at = board.task(d)['queued_at']
+        controller.interrupt()
+    finally:
+        release.set()
+    wait_until(lambda: not controller.busy)
+    assert not board.state()['held']
+    assert [r['id'] for r in board.state()['rows']] == [a, d, c, b]
+    assert board.client.hub.waterfall.task_info(d)['blocked']
+    board.post('start')
+    wait_until(lambda: not board.state()['active'])
+    assert board.state()['held'] and board.task(a)['stage'] == 'done'
+    assert len(board.fake.requests) == 2
+    assert not controller.state()['waterfall_locked']
+    board.post('edit', id=d, run='run edited D')
+    assert 'D' in board.post('start', status=409)['error']
+    assert [r['id'] for r in board.state()['rows'] if r['stage'] == 'queued'] == [d, c, b]
+    assert board.task(d)['queued_at'] == queued_at and len(board.fake.requests) == 2
+    controller.send('resolve D')
+    wait_until(lambda: not controller.busy)
+    assert not board.client.hub.waterfall.task_info(d).get('blocked')
+    assert board.state()['held'] and len(board.fake.requests) == 3
+    board.post('start')
+    wait_until(lambda: not board.state()['active'])
+    sent = [r['input'][-1]['content'][-1]['text'].splitlines()[-1] for r in board.fake.requests[3:]]
+    assert sent == ['run edited D', 'run C', 'run B']
+
+
+def test_queue_waits_for_d_then_only_user_reordering_can_advance_c(board, monkeypatch):
+    a, d, c, b = [board.create() for _ in range(4)]
+    controller = board.client.hub.controller(d)
+    finish_a, finish_d = threading.Event(), threading.Event()
+    board.fake.script[0] = lambda body: finish_a.wait(15) and [say('first')]
+
+    def fail_turn(*args):
+        finish_d.wait(15)
+        controller.emit(dict(type='turn_end', status='error', summary='service unavailable'))
+        return False
+
+    monkeypatch.setattr(controller, 'turn', fail_turn)
+    board.queue(a)
+    try:
+        board.post('start')
+        wait_until(lambda: board.fake.requests)
+        controller.send('prepare D')
+        for sid in (d, c, b):
+            board.queue(sid)
+        finish_a.set()
+        wait_until(lambda: board.task(a)['stage'] == 'done')
+        assert board.state()['active'] and controller.busy
+    finally:
+        finish_a.set()
+        finish_d.set()
+    wait_until(lambda: not board.state()['active'])
+    assert board.state()['held'] and len(board.fake.requests) == 1
+    assert [r['id'] for r in board.state()['rows'] if r['stage'] == 'queued'] == [d, c, b]
+    board.post('move', id=c, stage='queued', anchor=d)
+    board.post('start')
+    wait_until(lambda: not board.state()['active'])
+    assert board.task(c)['stage'] == 'done' and len(board.fake.requests) == 2
+    assert [r['id'] for r in board.state()['rows'] if r['stage'] == 'queued'] == [d, b]
+    assert board.state()['held'] and board.client.hub.waterfall.task_info(d)['blocked']
 
 
 def test_resume_without_another_queued_task(board):
@@ -258,6 +334,24 @@ def test_queue_rejects_waiting_and_stopping_conversations(board, monkeypatch):
             patch.setattr(c, attr, True)
             board.post('move', stage='queued', id=sid, status=409)
             assert board.task(sid)['stage'] == 'prep'
+
+
+def test_restart_blocks_an_unfinished_queue_head_even_on_repeated_start(board):
+    d, c = board.create(), board.create()
+    board.queue(d)
+    board.queue(c)
+    controller = board.client.hub.controller(d)
+    with controller.lock:
+        waterfall.queue_reply(controller, pending=True)
+    original = board.task(d)
+    board.client.close()
+    board.client = Client(Path(board.path))
+    assert board.client.hub.waterfall.task_info(d)['blocked']
+    for _ in range(2):
+        board.post('start', status=409)
+        state = board.state()
+        assert state['held'] and not state['active'] and state['order'] == [d, c]
+        assert board.task(d) == original and not board.fake.requests
 
 
 def test_restart_holds_running_flow(board):

@@ -261,6 +261,54 @@ def test_pause_allows_queue_messages_and_continue_returns_to_the_same_task(board
     assert not page.exceptions
 
 
+def test_interrupted_queue_marks_d_and_stops_in_front_of_c_and_b(board, chrome_page):
+    from repl_driver import wait_until
+
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    a, d, c, b = [board.create() for _ in range(4)]
+    for sid, title in [(a, 'A 优化搜索排序'), (d, 'D 关键词高亮'), (c, 'C 搜索结果分组'), (b, 'B 更新搜索说明')]:
+        session.set_title(board.client.hub.controller(sid).dir, title)
+    board.queue(a)
+    board.post('edit', id=d, run='为搜索结果添加关键词高亮，并验证中英文混合搜索。')
+    running, manual = threading.Event(), threading.Event()
+    board.fake.script[:] = [lambda body: running.wait(30) and [say('A 已完成')],
+                            lambda body: manual.wait(30) and [say('interrupted')], [say('D 已恢复')]]
+    controller = board.client.hub.controller(d)
+    try:
+        board.post('start')
+        wait_until(lambda: board.fake.requests)
+        controller.send('先检查关键词高亮的匹配范围。')
+        wait_until(lambda: len(board.fake.requests) == 2)
+        for sid in (d, c, b):
+            board.queue(sid)
+        show(board, page)
+        click(page, f'.wf-dot[data-id="{d}"]')
+        page.wait_for(f"view.session === '{d}' && view.state.waterfall_stage === 'queued'")
+        page.eval('freehandPanels.openPanel("flow")')
+        page.wait_for("document.querySelector('.wf-task')?.textContent.includes('第 1 位')")
+        assert not page.eval("document.querySelector('.wf-spring') !== null")
+        controller.interrupt()
+        manual.set()
+        page.wait_for("document.querySelector('.wf-task dd.blocked')?.textContent.includes('轮到此项时暂停')")
+        page.wait_for(f"document.querySelector('.wf-dot.queued:has(.wf-spring)')?.dataset.id === '{d}'")
+        assert page.eval(f"document.querySelector('.wf-dot.running').dataset.id === '{a}'")
+        review_screenshots(page, 'waterfall-queue-interrupted')
+    finally:
+        running.set()
+        manual.set()
+    page.wait_for("!!document.querySelector('.wf-control.held') && !$('input').disabled")
+    page.wait_for("document.querySelector('.wf-task dd.blocked')?.textContent.includes('正常回复')")
+    queue = "[...document.querySelectorAll('.wf-dot.queued')].map(b => b.dataset.id)"
+    assert page.eval(queue) == [d, c, b] and len(board.fake.requests) == 2
+    assert not page.eval("!!document.querySelector('.wf-dot.running, .wf-dot.stopped')")
+    review_screenshots(page, 'waterfall-queue-held')
+    controller.send('继续检查。')
+    page.wait_for("!document.querySelector('.wf-spring, .wf-task dd.blocked')")
+    assert page.eval(queue) == [d, c, b] and page.eval("!!document.querySelector('.wf-control.held')")
+    assert not page.exceptions
+
+
 def test_failed_turn_shows_reason_and_leaves_next_task_queued(board, chrome_page, monkeypatch):
     page = chrome_page
     flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']

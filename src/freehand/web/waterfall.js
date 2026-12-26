@@ -10,6 +10,7 @@ window.freehandWaterfall = (() => {
   const stopLabel = stop => ({paused: tr('Paused', '已暂停'), interrupted: tr('Interrupted', '已中断'),
     failed: tr('Execution failed', '执行失败'), restart: tr('Previous run unfinished', '上次执行未完成')
   })[stop.reason];
+  const interrupted = () => tr('Processing interrupted. The flow pauses here.', '处理中断，轮到此项时暂停');
   const group = stage => stage === 'stopped' ? 'running' : stage;
   const rows = (flow, stage) => stage === 'archive' ? flow.archived : flow.rows.filter(r => group(r.stage) === stage);
   const name = r => r.title || tr('New conversation', '新对话');
@@ -61,7 +62,7 @@ window.freehandWaterfall = (() => {
     lanes = data.flows;
     paint();
     if (expanded === 'versions') await refreshVersions(lanes);
-    if (ticket === request && lanes.some(f => f.active)) {
+    if (ticket === request && lanes.some(f => f.watching)) {
       stream = new AbortController();
       guard(watch)(stream.signal);
     }
@@ -243,9 +244,14 @@ window.freehandWaterfall = (() => {
     const title = name(row), face = el('span', wide ? 'wf-pill' : 'raw');
     face.append(wide ? el('bdi', 'raw', title) : Array.from(title)[0]);
     const stop = row.stop;
-    const hint = stop ? [title, stopLabel(stop), stop.detail].filter(Boolean).join('\n') : title;
+    const hint = [title, row.blocked && interrupted(), stop && stopLabel(stop), stop?.detail]
+      .filter(Boolean).join('\n');
     const b = button(`wf-dot ${row.stage}`, hint, face);
-    if (stop) {
+    if (row.blocked) {
+      const badge = el('b', 'wf-stop wf-spring');
+      badge.append(icon('spring'));
+      b.append(badge);
+    } else if (stop) {
       const badge = el('b', 'wf-stop', {paused: '⏸', interrupted: '×', failed: '!', restart: '↻'}[stop.reason]);
       badge.setAttribute('aria-hidden', 'true');
       b.append(badge);
@@ -471,6 +477,9 @@ window.freehandWaterfall = (() => {
       field(tr('Flow', '所属流'), data.title);
       field(tr('Stage', '当前阶段'), data.stop ? stopLabel(data.stop) : label(data.stage), data.stage);
       if (data.stop?.detail) field(tr('Reason', '原因'), data.stop.detail, 'stopped');
+      if (data.blocked) field(tr('Status', '状态'), data.held && data.position === 1
+        ? tr('Get a reply here before continuing.', '处理中断，请在本对话获得正常回复后再继续')
+        : interrupted(), 'blocked');
       if (data.position) field(tr('Queue position', '排队位置'), tr(`#${data.position}`, `第 ${data.position} 位`));
       if (data.queued_at) field(tr('Queued at', '排队时间'), new Date(data.queued_at * 1000).toLocaleString());
       text.readOnly = data.stage === 'running';

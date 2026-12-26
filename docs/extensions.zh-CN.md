@@ -259,6 +259,7 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 `conversation-tree.json` 的 `empty_nodes` 和 `children` 管理流定义、顺序及归属。`waterfall.py` 独立读写会话目录的
 `waterfall.json`，存 `stage`、`queued_at`、`run`，停止时另存 `stop` 原因。普通对话不建文件。
 即使当前回合未结束，排队和消息编辑也立即原子写入任务文件；只读模式切换等到空闲。
+处理中排队或暂停时给排队项发送消息，写入 `awaiting_reply`，正常回复后清除。重启仍未完成则保留原位并阻止派发。
 解除流绑定时移除文件，使用 `session.json` 的 `keep_empty` 保留尚无消息的任务。
 版本区展开时按工作树读取历史，执行结束后仅在对应工作树 HEAD 变化时更新；任务不记录提交。
 核对启动恢复、空任务可见性、归档、删除和工作树切换，运行 `test_waterfall.py`、`test_web_waterfall.py`。

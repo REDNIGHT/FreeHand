@@ -605,6 +605,8 @@ class Controller:
             problem = session.credentials_problem(self.agent.cfg)
             if problem:
                 raise ControlError(problem)
+            if self.waterfall_stage == "queued":
+                waterfall.queue_reply(self, pending=True)
             self.invalidate_suggestion()
             self.agent.reset_cancel()
             self.stopping = False
@@ -730,6 +732,12 @@ class Controller:
                     locks.enter_context(self.folder_lock)
                 locks.enter_context(self.lock)
                 self.mine()
+                queued = self.waterfall_stage == "queued"
+                if queued and completed:
+                    try:
+                        waterfall.queue_reply(self, pending=False)
+                    except (OSError, ValueError) as exc:
+                        branch_problem = str(exc)
                 self.busy = False
                 if move:
                     branch_problem = move.finish(self, completed and not self.stopping and not self.waiting)
@@ -750,6 +758,8 @@ class Controller:
                 if stopped is not None:
                     self.emit({**stopped, "state": state})
                 self.emit({"type": "idle", "state": state, **({"problem": problem} if problem else {})})
+            if queued:
+                self.workbench.hub.waterfall.queue_changed(self)
 
     def apply_pending(self) -> str | None:
         """The model or effort chosen while the turn ran, set now that it is over (what could not be, said)."""
