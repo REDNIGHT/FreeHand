@@ -254,7 +254,11 @@ def test_desktop_find_in_unloaded_history_and_tool_tail(tmp_path, isolated_home,
         page.eval("openFind(); $('findtext').value='Question 0'; findMatches()")
         page.wait_for("$('findcount').textContent === '1 of 1'", timeout=5)
         assert page.eval("log.querySelectorAll('.you').length") == 8
+        assert not page.eval("performance.getEntriesByType('resource').some(r => r.name.includes('find-tools'))")
         page.eval("$('findtext').value='unique-tail'; findMatches()")
+        page.wait_for("!$('findwork').hidden", timeout=5)
+        assert not page.eval("finder.ranges.length || log.querySelector('.step[open]')")
+        page.eval("$('findwork').click()")
         page.wait_for("$('findcount').textContent === '1 of 8'", timeout=5)
         assert page.eval("log.querySelector('.step[open] .tool-output').textContent.endsWith('unique-tail')")
         assert not page.exceptions
