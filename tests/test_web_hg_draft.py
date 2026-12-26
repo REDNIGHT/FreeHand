@@ -421,13 +421,13 @@ def test_hg_child_uses_parent_branch_instead_of_main_bookmark(client, repo, chro
     hg(repo, 'bookmark', 'trunk')
     folder = hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': 'login'}, prefer_name=True)
     parent = client.hub.controller(folder.name)
-    (parent.cwd / 'code').write_text('parent change')
-    hg(parent.cwd, 'commit', '-m', 'parent')
     start(page, client, folder.name)
     page.eval('newFromCurrent()')
     page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=45)
     assert fields(page) == ['login-01', 'default-01', 'default']
     assert not (parent.cwd.parent / 'login-01').exists()
+    (parent.cwd / 'code').write_text('parent change')
+    hg(parent.cwd, 'commit', '-m', 'parent')
     child = send(page, client)
     assert child.cwd.name == 'login-01' and (child.cwd / 'code').read_text() == 'parent change'
     assert hgflow.current(child.cwd)['branch'] == 'default-01' and hgflow.current(parent.cwd)['bookmark'] == 'login'
