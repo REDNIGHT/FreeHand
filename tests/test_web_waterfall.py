@@ -47,7 +47,7 @@ def test_board_and_details(board, chrome_page):
     assert page.eval("[...document.querySelectorAll('.wf-info dt')].map(e => e.innerText)") == ['工作树', '分支', '主线']
     assert page.eval("[...document.querySelectorAll('.wf-info dd')].map(e => e.innerText)") == [
         board.flows()[1]['worktree'], 'feature/search', 'main']
-    assert page.eval("!document.querySelector('.wf-info button, #drawer-tools button')")
+    assert page.eval("!document.querySelector('.wf-info button:not(.wf-switch), #drawer-tools button')")
     assert page.eval("document.querySelector('.drawer-tabs').innerText") == '流信息'
     assert page.eval("document.querySelectorAll('.wf-lane').length") == 3
     lane = "document.querySelector('.wf-lane[aria-pressed=true]')"
@@ -277,3 +277,44 @@ def test_add_and_remove_checkout_from_board(board, chrome_page):
     click(page, 'dialog .danger')
     page.wait_for("document.querySelectorAll('.wf-lane').length === 1")
     assert not Path(target).exists()
+
+
+def test_switch_flow_from_board_and_tree(board, chrome_page, tmp_path):
+    from test_workbench import git
+
+    page = chrome_page
+    flow = board.post('add', directory='review', branch='feature/review', **board.source)['id']
+    original = board.flows()[1]['worktree']
+    sid = board.post('create', flow=flow)['id']
+    target = tmp_path / 'review-next'
+    git(board.path, 'worktree', 'add', '-b', 'feature/next', str(target))
+    show(board, page)
+    click(page, f'.wf-lane[data-flow="{flow}"]')
+    page.wait_for("!!document.querySelector('.wf-switch')")
+    click(page, '.wf-switch')
+    page.wait_for("document.querySelectorAll('.worktree-list button').length === 2")
+    assert page.eval("document.querySelector('.worktree-list button:has(svg)').title") == original
+    review_screenshots(page, 'flow-worktree-picker')
+    page.call('Input.insertText', {'text': 'feature/next'})
+    page.wait_for("document.querySelectorAll('.worktree-list button').length === 1")
+    click(page, '.worktree-list button')
+    page.wait_for("$('dialog').innerText.includes('含归档')")
+    click(page, '#dialog .ink')
+    fields = "[...document.querySelectorAll('.wf-info dd')].map(e => e.textContent)"
+    page.wait_for(f"{fields}[1] === 'feature/next'")
+    assert page.eval(fields) == [str(target), 'feature/next', 'main']
+    assert page.eval("document.querySelector('.wf-info h2').textContent") == 'review'
+    assert board.config(sid)['workdir'] == str(target)
+    click(page, '#tree-view')
+    selector = f'.tree-empty[data-sid="{flow}"] .name'
+    page.wait_for(f"!!document.querySelector('{selector}')")
+    click(page, selector)
+    page.wait_for(f"{fields}[1] === 'feature/next'")
+    review_screenshots(page, 'flow-worktree-changed')
+    click(page, '.wf-switch')
+    page.wait_for("!!document.querySelector('.worktree-list button:not(:has(svg))')")
+    click(page, '.worktree-list button:not(:has(svg))')
+    click(page, '#dialog .ink')
+    page.wait_for(f"{fields}[1] === 'feature/review'")
+    assert board.config(sid)['workdir'] == original
+    assert not board.fake.requests and not page.exceptions

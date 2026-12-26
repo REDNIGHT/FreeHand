@@ -198,11 +198,17 @@ def test_hg_board(hg_repo):
         assert share['branch'] == 'review'
         sid = board.post('create', flow=share['id'])['id']
         assert board.config(sid)['workdir'] == share['worktree']
+        board.post('delete')
+        target = next(w for w in board.post('switch-options', flow=share['id'])['worktrees'] if w['main'])
+        board.post('switch', flow=share['id'], source=share['worktree'], target=target['path'],
+                   identity=target['identity'], node=target['node'], branch=target['branch'])
+        assert board.config(sid)['workdir'] == main['worktree']
     finally:
         client.close()
 
 
-def test_interrupted_turn_stops_only_its_flow(board):
+def test_interrupted_turn_stops_only_its_flow(board, tmp_path):
+    change = switch_target(board, tmp_path / 'next')
     release = threading.Event()
     board.fake.script[0] = lambda body: release.wait(10) and [say('interrupted')]
     a, b = board.create(), board.create()
@@ -211,6 +217,8 @@ def test_interrupted_turn_stops_only_its_flow(board):
     try:
         board.post('start')
         wait_until(lambda: board.fake.requests)
+        board.post('switch', **change, status=409)
+        assert board.state()['active'] and board.config(a)['workdir'] == board.path
         board.client.hub.controller(a).interrupt()
     finally:
         release.set()
@@ -259,3 +267,75 @@ def test_archive_hidden_without_matching_flow(board):
     assert not board.state()['archived']
     code, archived = board.client.request('/api/archived?' + urlencode({'path': board.path}))
     assert code == 200 and [row['id'] for row in archived['hits']] == [sid]
+
+
+def switch_target(board, target):
+    from test_workbench import git
+    git(board.path, 'worktree', 'add', '-b', 'next', str(target))
+    rows = board.post('switch-options')['worktrees']
+    row = next(w for w in rows if w['path'] == str(target))
+    return dict(source=board.path, target=str(target), identity=row['identity'], node=row['node'], branch=row['branch'])
+
+
+def test_switch_whole_flow(board, tmp_path):
+    hub = board.client.hub
+    prep, queued, done, archived = [board.create() for _ in range(4)]
+    board.queue(queued)
+    board.post('move', id=done, stage='done')
+    hub.flag(archived, 'archived', True)
+    inner = conversation_tree.layout(node=dict(action='create', parent=board.flow, project=board.path,
+                                               revision=conversation_tree.layout().revision)).created_id
+    plain = hub.create(hub.cwd, parent=inner).dir.name
+    nested = hub.create(hub.cwd, parent=plain).dir.name
+    hidden = hub.create(hub.cwd, parent=archived).dir.name
+    other = hub.create(hub.cwd).dir.name
+    dest = tmp_path / 'next'
+    change = switch_target(board, dest)
+    ids = [prep, queued, done, archived, plain, nested, hidden]
+    original = [board.config(s).get('waterfall') for s in ids]
+    hub.controller(nested).busy = True
+    try:
+        board.post('switch', **change, status=409)
+        assert all(board.config(s)['workdir'] == board.path for s in ids)
+    finally:
+        hub.controller(nested).busy = False
+    board.post('switch', **change)
+    flow = board.state()
+    assert flow['worktree'] == str(dest) and flow['branch'] == 'next' and flow['title'] == 'project'
+    assert all(hub.controller(s).cwd == dest and board.config(s)['workdir'] == str(dest) for s in ids)
+    assert [board.config(s).get('waterfall') for s in ids] == original
+    assert session.info(hub.controller(archived).dir)['archived']
+    assert board.config(other)['workdir'] == board.path and not board.fake.requests
+    board.post('switch', **change, status=409)
+
+
+def test_switch_failure_restores_members(board, tmp_path, monkeypatch):
+    ids = [board.create(), board.create()]
+    change = switch_target(board, tmp_path / 'next')
+    write = session._atomic_write_json
+
+    def fail_layout(path, value):
+        if path.name == 'conversation-tree.json':
+            raise OSError('write failed')
+        write(path, value)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(session, '_atomic_write_json', fail_layout)
+        with pytest.raises(OSError, match='write failed'):
+            board.client.hub.waterfall.action('switch', dict(path=board.path, flow=board.flow, **change))
+    assert board.state()['worktree'] == board.path
+    for sid in ids:
+        c = board.client.hub.controller(sid)
+        assert c.cwd == c.snaps.workdir == Path(board.path)
+        assert session.info(c.dir)['cwd'] == board.config(sid)['workdir'] == board.path
+        assert workbench.read_json(c.dir / 'checkout.json')['branch'] == 'main'
+
+
+def test_switch_rejects_stale_or_already_bound_target(board, tmp_path):
+    sid = board.create()
+    change = switch_target(board, tmp_path / 'next')
+    board.post('switch', **dict(change, identity='changed'), status=409)
+    board.post('add', source=change['target'], identity=change['identity'], node=change['node'])
+    assert [w['path'] for w in board.post('switch-options')['worktrees']] == [board.path]
+    board.post('switch', **change, status=409)
+    assert board.config(sid)['workdir'] == board.path

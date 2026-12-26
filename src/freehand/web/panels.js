@@ -757,7 +757,7 @@
   });
   addEventListener("freehand-checkout-invalidated", () => soon());
   window.freehandPanels = { switchWorktree, shareOptions, gitOptions, drawTabs, openPanel, togglePanel,
-    terminal, refresh, editScripts, get, button,
+    terminal, refresh, editScripts, get, button, checkoutPicker: draftBar.picker,
     checkBranch, gitTab: () => checkout()?.tab, scheduleRefresh: soon, summary: () => summary };
   drawAll();
 })();

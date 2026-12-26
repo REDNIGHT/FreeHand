@@ -399,11 +399,37 @@ window.freehandWaterfall = (() => {
     viewport.scrollTop = state[position] || 0;
     if (!expanded) requestAnimationFrame(() => connect(areas[3]));
   }
+  async function switchMenu(anchor, project, flow) {
+    const result = await act('switch-options', {flow: flow.id}, project);
+    if (!anchor.isConnected) return;
+    const change = guard(async tree => {
+      if (tree.path === flow.worktree) return;
+      const note = tr('All descendant conversations, including archived ones, will move. Files stay in place.',
+        '所有下级对话（含归档）将一起切换，原工作树和文件保留。');
+      const message = `${flow.worktree} → ${tree.path}\n${note}`;
+      if (!await confirmDialog(tr('Switch worktree?', '切换工作树？'), message, tr('Switch', '切换'))) return;
+      await act('switch', {flow: flow.id, source: flow.worktree, target: tree.path,
+        identity: tree.identity, node: tree.node, branch: tree.branch}, project);
+      await loadOverview();
+      if (path === project) await load(project);
+      else if (detail.id === flow.id && detail.body.isConnected) await info(project, flow.id);
+    });
+    const items = result.worktrees.map(tree => ({
+      title: tree.path, match: `${tree.path} ${tree.branch}`, selected: tree.path === flow.worktree,
+      label: el('bdi', 'menu-label raw', `${baseName(tree.path)} / ${tree.branch || 'HEAD'}`),
+      run: () => change(tree),
+    }));
+    freehandPanels.checkoutPicker(anchor, tr('Switch worktree', '切换工作树'), items, {trees: true});
+  }
   function describe(body, f, all) {
     const main = all.find(lane => lane.worktree === detail.path);
     const details = el('dl', 'project-info');
     const field = (key, value) => details.append(el('dt', '', key), el('dd', 'raw', value || '—'));
     field(tr('Worktree', '工作树'), f.worktree);
+    const project = detail.path;
+    const change = button('icon wf-switch', tr('Switch worktree', '切换工作树'), mainlineIcon());
+    change.onclick = guard(() => switchMenu(change, project, f));
+    details.lastChild.append(change);
     field(tr('Branch', '分支'), f.branch);
     field(tr('Mainline', '主线'), main?.branch);
     body.replaceChildren(el('h2', 'raw', f.title), details);
