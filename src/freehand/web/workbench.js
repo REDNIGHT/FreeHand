@@ -1238,7 +1238,8 @@
             select1(item);
             if (f.directory) { folder = f.path; await load(); } else previewFile(sid, f.path);
           }, f.directory ? "file-name folder" : "file-name");
-          name.replaceChildren(icon(f.directory ? "folder" : "file"), el("span", "", f.name));
+          name.replaceChildren(el("span", "", f.name));
+          if (f.directory) name.prepend(icon("folder")); else name.insertAdjacentHTML("afterbegin", fileIcon(f.name));
           name.title = f.path;
           name.addEventListener("contextmenu", (event) => { event.preventDefault(); rowMenu(name, item, f); });
           const more = el("button", "icon row-more");
@@ -1332,7 +1333,7 @@
       return checkoutPanel(body, sid, worktrees ? "Worktrees" : tab);
     },
     gitPanel(body, sid, data, panel) {
-      const content = el("div", "git-content"), tabs = el("div", "wb-tabs");
+      const content = el("div", "git-content"), tabs = el("div", "wb-tabs git-tabs");
       const op = async (action, extra = {}) => {
         const result = await worktreeAction(sid, data, action, extra);
         if (sid !== view.session) return;
@@ -1434,8 +1435,10 @@
               });
               const name = button("", () => show(f, false), "file-name");
               const code = `${f.index}${f.worktree}`.trim() || "M";
-              name.replaceChildren(el("span", `git-st st-${code[0] === "?" ? "U" : code[0]}`, code), el("span", "",
-                f.path));
+              const fresh = code[0] === "?";
+              const state = el("span", `git-st st-${fresh ? "U" : code[0]}`, fresh ? "U" : code);
+              if (fresh) state.title = tr("Untracked", "未跟踪");
+              name.replaceChildren(state, el("span", "", f.path));
               const line = row(check, name);
               if (f.unchecked) {
                 line.title = tr("A content filter this repository configures was not run, so this file may not have "
@@ -1451,6 +1454,9 @@
             list.scrollTop = top;
           };
           const message = field("Commit message");
+          message.wrap.classList.add("git-message");
+          message.wrap.firstElementChild.classList.add("sr");
+          message.input.placeholder = tr("Commit message", "提交说明");
           message.input.value = commitDrafts.get(data.root) || "";
           message.input.addEventListener("input", () => commitDrafts.set(data.root, message.input.value));
           const selectedPaths = () => {
@@ -1475,15 +1481,18 @@
               if (message.input.value === said) message.input.value = "";
             } catch (err) { commitDrafts.set(data.root, said); throw err; }
           });
-          content.append(message.wrap, commit);
+          const line = row(message.wrap, commit);
+          line.classList.add("git-commit");
+          content.append(line);
           updateFiles = changed => {
             if (changed) {
               const paths = new Set(data.files.map(f => f.path));
               for (const path of chosen) if (!paths.has(path)) chosen.delete(path);
               selection.hidden = !chosen.size;
               renderList();
-              message.wrap.hidden = !paths.size && !message.input.value && document.activeElement !== message.input;
+              line.hidden = !paths.size && !message.input.value && document.activeElement !== message.input;
               commit.hidden = !paths.size;
+              commit.classList.toggle("ink", data.files.some(f => f.index !== " " && f.index !== "?"));
             }
             const file = data.files.find(f => f.path === selected.path);
             if (file || data.files.length) show(file || data.files[0], !!file && selected.staged).catch(() => {});

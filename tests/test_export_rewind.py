@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+from pathlib import Path
 
 import pytest
 
@@ -69,3 +70,85 @@ def test_rewind_to_start_discards_all_previous_turns(tmp_path):
     agent.journal("user", text="New conversation")
     for text in (session.export_markdown(d), export.export_html(d)):
         assert "Discarded" not in text and "New conversation" in text
+
+
+def journal_turn(agent, reply="Done.", **step):
+    agent.journal("user", text="Fix it", ts=100)
+    agent.journal("assistant", text="Looking first.", ts=101)
+    agent.journal("tool_call", tool="bash", args=json.dumps({"command": "cat a.py", **step}))
+    agent.journal("tool_result", tool="bash", exit_code=0, duration_s=0.2)
+    agent.journal("tool_call", tool="bash", args=json.dumps({"command": "false"}))
+    agent.journal("tool_result", tool="bash", exit_code=1, duration_s=0.1)
+    if reply:
+        agent.journal("assistant", text=reply, ts=165)
+
+
+def test_html_folds_a_turns_work_into_a_line_and_leaves_the_reply_out_of_it(tmp_path):
+    d = session.create(tmp_path, interactive=True)
+    journal_turn(Agent(d), description="Read the module")
+    page = export.export_html(d)
+    line = ('<summary><span>Worked for 1m 05s</span><span>2 steps</span>'
+            '<span>1 failed</span></summary>')
+    assert f'<details class="entry work">{line}' in page
+    work, after = page.split('<details class="entry work">')[1].split("<p>Done.</p>")
+    assert "Looking first." in work and work.rstrip().endswith('</details>\n<div class="entry reply">')
+    # what the model said a command was for names it; one it said nothing about is named by the command
+    assert '<span class="name">Read the module</span><span class="side">0.2s</span>' in work
+    assert '<span class="name"><code>false</code></span><span class="side bad">exit 1 · 0.1s</span>' in work
+
+
+def test_html_leaves_work_without_a_reply_open_and_an_interrupted_step_is_not_a_failed_one(tmp_path):
+    d = session.create(tmp_path, interactive=True)
+    agent = Agent(d)
+    agent.journal("user", text="Fix it")                     # no clock in it: no time is made up
+    agent.journal("tool_call", tool="bash", args=json.dumps({"command": "sleep 9"}))
+    agent.journal("interrupt")
+    page = export.export_html(d)
+    assert '<details class="entry work" open><summary><span>Worked' in page and "<span>1 step</span></summary>" in page
+    assert '<span class="side">interrupted</span>' in page and "failed" not in page.split("</style>")[1]
+
+
+def test_html_colours_code_and_keeps_only_the_words_of_a_link_to_a_file(tmp_path):
+    d = session.create(tmp_path, interactive=True)
+    agent = Agent(d)
+    agent.journal("user", text="Show me")
+    agent.journal("assistant", text="In [`app.py`](/Users/me/app.py), see [docs](https://x.dev):\n\n"
+                                    "```python\nreturn '<b>'  # why\n```\n\n```nonsense\na < b\n```\n")
+    page = export.export_html(d)
+    assert "In <code>app.py</code>, see <a href=\"https://x.dev\">docs</a>" in page and "/Users/me" not in page
+    assert '<div class="lang">python</div>' in page and '<span class="t-k">return</span>' in page
+    assert '<span class="t-s">&lt;b&gt;</span>' in page and '<span class="t-c"># why</span>' in page
+    assert "<code>a &lt; b</code>" in page                   # a language nothing knows is still shown, escaped
+
+
+def test_html_has_the_colours_of_the_app():
+    css = (Path(export.__file__).parent / "web" / "app.css").read_text(encoding="utf-8")
+    light = css[css.index(":root {"):css.index("@media (prefers-color-scheme: dark)")]
+    dark = css[css.index(':root[data-theme="dark"] {'):]
+    links = re.findall(r"--link: (#[0-9a-f]{6})", css)
+    for block, palette, link in ((light, export.LIGHT, links[0]), (dark, export.DARK, links[1])):
+        for name, value in palette.items():
+            found = link if name == "link" else re.search(rf"--{name}: (#[0-9a-f]{{6}})", block).group(1)
+            assert found == value, name
+
+
+def test_export_keeps_queued_messages_outside_the_work_they_follow(tmp_path):
+    d = session.create(tmp_path, interactive=True)
+    a = Agent(d)
+    journal_turn(a, reply=None, description="Inspect the inputs")
+    a.journal("user", text="Check output too", queued=True, ts=110)
+    a.journal("tool_call", tool="bash", args=json.dumps({"command": "ls", "description": "Inspect output"}))
+    a.journal("tool_result", tool="bash", exit_code=0)
+    a.journal("assistant", text="Done.", ts=120)
+    page = export.export_html(d)
+    assert page.count('<details class="entry work"') == 2
+    first, second = page.split('Check output too')
+    assert first.index('Inspect the inputs') < first.rindex('</details>') < first.index('sent while the model worked')
+    assert second.index('Inspect output') < second.rindex('</details>') < second.index('Done.')
+
+
+def test_large_exported_code_stays_complete_and_escaped_without_highlighting():
+    body = "<tag>&" + "x" * export.HIGHLIGHT_LIMIT + "</tag>"
+    block = export._md(f"```python\n{body}\n```")
+    assert "&lt;tag&gt;&amp;" + "x" * export.HIGHLIGHT_LIMIT + "&lt;/tag&gt;" in block
+    assert "<span" not in block
