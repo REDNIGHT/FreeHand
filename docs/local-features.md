@@ -87,13 +87,13 @@
 | F019 | `checkout_activity.py`、`web/checkout-activity.js`、`workbench.py`、`web/panels.js`、`web/workbench.js` | 只读，不落盘 |
 | F020 | 已移除 | 不再读写旧锁记录或附加模型提示，原有占用标签归 F019 |
 | F021 | `web/app.js`、`web/app.css` | 无新增数据；快捷键随发送状态变化，保留停止和其他窗口运行提示 |
-| F022 | `conversation_branch.py`、`web/checkout-bar.*`、`web/panels.js` | 会话 `checkout.json` 保存目录与指定分支；复核发送与重开 |
+| F022 | `conversation_branch.py`、`web/checkout-bar.*`、`web/panels.js` | 会话 `worktree.json` 保存目录与指定分支；复核发送与重开 |
 | F023 | `web/app.*`、`web/workbench.js` | `freehand.appearance`；检查预设、自适应、自定义、窄屏及阅读位置 |
 | F024 | `web/index.html`、`web/composer.css`、`web/app.*` | 无新增数据；检查自动增高、附件、发送与无仓库模型菜单及连接切换 |
 | F025 | `web/user-message.css`、`web/timeline.js`、`web/app.js` | 仅页面状态；明暗主题、附件操作、抵达后高亮及中断清理 |
 | F026 | `web/history-window.js`、`web/history-update.js`、`web/app.js` | 仅页面状态；检查翻页止点、外部追加和在途跳转 |
 | F027 | `commands/trim.*`、`extensions/trim_model.py`、`web/trim.*` | 展示历史和文件引用；隔离模型请求及确认 |
-| F028 | `merge_target.py`、`hg_merge_target.py`、`web/merge-target.js`、F022 | 会话 `checkout.json` 的 `merge` 保存主线与自动合并设置 |
+| F028 | `merge_target.py`、`hg_merge_target.py`、`web/merge-target.js`、F022 | 会话 `worktree.json` 的 `merge` 保存主线与自动合并设置 |
 | F029 | 仓库根 `tests/button_perf.py`、`button_probe.js`、`button_mainline.py`、`browser_ui.py` | 临时仓库；核对命中与就绪、连点和 Share 访问 |
 | F030 | `checkout_draft.py`、`child_checkout.py`、`hg_draft.py`、`web/checkout-draft.*`、`web/hg-draft.js` | F019、F028 |
 | F031 | `project_init.py`、`web/project-init.*`、F030 | 项目 `.git` 或 `.hg`；复核信任、目录身份和已有仓库，保留草稿 |

@@ -44,7 +44,7 @@
   Web、桌面及经该控制器唤醒的定时轮次使用同一路径；不改变终端首条消息，不把附加段写入用户消息或历史。
 - `extensions/auto_merge.py`（F028）：固定规则在前，仓库数据在后。
   仅开启后读取 Git / Hg 当前检出和主线，按目录、分支、活动书签复核授权，引用值仅作 JSON 数据。
-  关闭或核验失败时不沿用历史授权。开关由 F028 菜单写入 `checkout.json` 的 `merge.aiMerge`，
+  关闭或核验失败时不沿用历史授权。开关由 F028 菜单写入 `worktree.json` 的 `merge.aiMerge`，
   不依赖回合结束钩子，不执行版本库写入。升级时核对上下文边界、原消息展示和手动合并流程。
 - `git_executable.py`（F011）：`vcs.py` 和 `workbench.py` 在启动 Git 工作树命令前共用选择逻辑。
   macOS 系统 Git 不支持 NUL 列表时，在独立临时仓库验证常用安装位置；按 PATH 缓存，不改进程环境，
@@ -126,9 +126,9 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 
 ## F022 输入框底栏
 
-- `conversation_branch.py` 统一读写会话 `checkout.json`。`cwd`、`branch` 保存目录与指定分支，`merge` 保存 F028 主线和授权。
+- `conversation_branch.py` 统一读写会话 `worktree.json`。`cwd`、`branch` 保存目录与指定分支，`merge` 保存 F028 主线和授权。
   首屏从同一份记录预览分支和主线。工作树交接一次写入分支和主线，单独改动其中一项时保留另一项。
-  仅有旧文件 `conversation-branch.json` 或 `merge-target.json` 时提示手动转换，不自动迁移或覆盖。
+  仅有旧文件 `checkout.json`、`conversation-branch.json` 或 `merge-target.json` 时提示手动转换，不自动迁移或覆盖。
   `session.create` 初始化，缺失时按实际位置补记；无效记录通过 `branch_error` 提示，不阻止阅读。
   `Controller.switch_worktree` 成功后绑定新目录的分支，工作台主动切换后更新。
   `use-current-branch` 复核目录和分支后仅采用实际分支，不执行检出。
@@ -241,7 +241,7 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
   复用 `session.create` 绑定保护，保存 F028 目标，不发送合并请求。拒绝未指定操作的 `worktree` 参数。
   升级时核对未发送草稿、打开终端、失败重试和已有会话工具栏，不改模型请求或运行时。
 - `web/hg-draft.js` 和 `hg_draft.py` 区分命名分支和可选的私有书签；先验证名称、起点和目标，再执行首发操作。
-  `checkout.json` 的 `merge.hgRef` 保存所选主线的类型、名称与所属目录；不指定时省略。仅当另一可用目录实际检出
+  `worktree.json` 的 `merge.hgRef` 保存所选主线的类型、名称与所属目录；不指定时省略。仅当另一可用目录实际检出
   该引用才填充 `hg` 目标身份，否则保留空对象，避免误用主目录。核对同名书签、停用不删除、失效引用和已有 Share。
 - `web/app.js` 统一清理普通及叠加弹窗的内容和回调，复用同一 DOM 前先结束旧弹窗。`web/checkout-draft.js` 仅关闭
   当前草稿所属的弹窗和菜单，解除 F033 快照监听并取消本页的快照 GET、Hg 引用读取。初始化、首发和共享手动刷新
