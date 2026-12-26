@@ -398,10 +398,18 @@ def shown_so_far(chunks: list[bytes], limit: int = 200_000) -> str:
 
 
 def stop_shell(proc: Any) -> None:
+    import select
     import signal
     try:
         os.killpg(proc.pid, signal.SIGTERM)
-        proc.wait(2)
+        deadline = time.monotonic() + 2
+        if proc.stdout is not None:
+            # A child can outlive the shell and keep read1 blocked. Wait for all writers, not readable data.
+            pipe = select.poll()
+            pipe.register(proc.stdout, select.POLLHUP)
+            if not pipe.poll(2000):
+                os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait(max(0, deadline - time.monotonic()))
     except (OSError, subprocess.TimeoutExpired):
         try:
             os.killpg(proc.pid, signal.SIGKILL)
