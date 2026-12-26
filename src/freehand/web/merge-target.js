@@ -271,12 +271,9 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
           received({ ...result, branches: state.branches, targets: state.targets, refreshed: state.refreshed });
           return;
         }
-        if (result.merged && action === 'merge-from-main') {
-          if (state === s) draw({ ...s, incoming: false });
-          const from = destination ? labelOf(destination) : target;
-          toast(tr(`Merged ${from} into current branch`, `已将 ${from} 合入当前分支`));
-        } else if (result.merged) toast(tr(`Merged into ${target}`, `已合并到 ${target}`));
-        else if (result.handoff) toast(result.handoff === 'queued'
+        if (result.merged) {
+          if (action === 'merge-from-main' && state === s) draw({ ...s, incoming: false });
+        } else if (result.handoff) toast(result.handoff === 'queued'
           ? tr('Merge failed. Queued for AI.', '合并失败，已排队交给 AI 处理')
           : tr('Merge failed. Sent to AI.', '合并失败，已交给 AI 处理'));
         else if (result.deliveryError) {
