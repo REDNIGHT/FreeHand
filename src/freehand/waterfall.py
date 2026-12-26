@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import json
 import queue
 import threading
 import time
@@ -17,8 +18,35 @@ RUN = '''开始执行。请按本对话中已经确认的方案动手实现，�
 要求：
 - 只实现已确认的方案；遇到方案没覆盖或与现状矛盾的地方，先停下说明，不要自行扩大范围。
 - 完成后说明改了什么、怎么验证的；如果有未完成的部分，明确列出。'''
+FILE = 'waterfall.json'
 STAGES = {'prep': 0, 'queued': 1, 'running': 2, 'stopped': 2, 'done': 3}
 STALE = 'Flow changed. Refresh and try again. 流已变化，请刷新后重试。'
+
+
+def validate_task(state, folder):
+    require(isinstance(state, dict) and isinstance(state.get('stage'), str) and state['stage'] in STAGES
+            and isinstance(state.get('run'), str) and 'queued_at' in state and 'commit' in state,
+            f'Invalid waterfall.json: {folder.name}', 409)
+
+
+def check_split(folder, config):
+    if 'waterfall' in config:
+        raise WorkbenchError(f'{folder.name} 的流任务仍在 config.json，请先离线运行 scripts/split_waterfall.py。', 409)
+
+
+def load_task(folder, config=None):
+    if config is not None:
+        check_split(folder, config)
+    try:
+        state = json.loads((folder / FILE).read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        if config is None:
+            check_split(folder, workbench.read_json(folder / 'config.json'))
+        return None
+    except (OSError, ValueError) as exc:
+        raise WorkbenchError(f'Cannot read {folder / FILE}: {exc}', 409) from exc
+    validate_task(state, folder)
+    return state
 
 
 def history(flow):
@@ -118,13 +146,9 @@ class Waterfall:
             info = tree.nodes.get(sid)
             if not info or sid in tree.empty_nodes or (info.get('archived') and not archived):
                 continue
-            config = workbench.read_json(info['path'] / 'config.json')
-            state = self.pending.get(sid, config.get('waterfall'))
+            state = self.pending[sid] if sid in self.pending else load_task(info['path'])
             if state is None:
                 continue
-            require(isinstance(state, dict) and state.get('stage') in STAGES and isinstance(state.get('run'), str)
-                    and 'queued_at' in state and 'commit' in state,
-                    f'Invalid waterfall settings: {sid}', 409)
             rows.append(dict(id=sid, title=info.get('title') or '', **state))
         return sorted(rows, key=lambda r: (STAGES[r['stage']], order.get(r['id'], len(order)),
                                            tree.nodes[r['id']]['created']))
@@ -199,14 +223,19 @@ class Waterfall:
                 if sid not in self.pending:
                     self.on_idle(c, self.flush, sid)
                 self.pending[sid] = state
-                c.agent.cfg['waterfall'] = state
             else:
                 with c.session_lock():
-                    c._save_config({'waterfall': state})
+                    if state is None:
+                        # A promoted conversation may have no messages to keep it visible yet.
+                        session.set_flag(c.dir, 'keep_empty', True)
+                        (c.dir / FILE).unlink(missing_ok=True)
+                    else:
+                        session._atomic_write_json(c.dir / FILE, state)
                 self.pending.pop(sid, None)
                 readonly = stage in ('prep', 'queued')
                 if stage and bool(c.agent.cfg.get('read_only')) != readonly:
                     c.configure('read_only', readonly)
+            c.waterfall_stage = stage
             c.emit({'type': 'waterfall', 'stage': stage})
 
     def flush(self, sid, status):

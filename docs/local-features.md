@@ -108,7 +108,7 @@
 | F038 | `commands/wait.py`、`server.py`、`control.py`、`web/app.js`、`web/conversation-tree.js` | 内存等待，复用排队附件和撤回 |
 | F039 | `extensions/read_only.py`、`control.py`、`hooks.py`、`web/app.js`、`scheduler/` | 会话 `read_only`、`input_locked` |
 | F040 | `web/project-panel.*`、`workbench.py`、`task_panel.py` | 复用项目脚本、资料目录与 F033 快照；不新建会话 |
-| F041 | `waterfall.py`、`waterfall_checkout.py`、`web/waterfall.*` | `flow` 存顺序与暂停状态；`waterfall` 存阶段、消息与提交，重启停住未完成项 |
+| F041 | `waterfall.py`、`waterfall_checkout.py`、`web/waterfall.*` | 树中 `flow` 存顺序与暂停状态；会话 `waterfall.json` 存阶段、消息与提交 |
 
 F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
 F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。

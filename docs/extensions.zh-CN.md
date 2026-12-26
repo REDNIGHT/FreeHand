@@ -254,6 +254,21 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 - `project_init.py` 在工作台锁内复核目录、已有版本库、信任和占用。使用空临时目录完成可选空提交与书签，
   复核后仅移入 `.git` 或 `.hg`，不暂存原文件。升级时验证工具缺失、上级仓库、取消、失败重试与草稿保留。
 
+## F041 瀑布流任务存储
+
+`conversation-tree.json` 的 `empty_nodes` 和 `children` 管理流定义、顺序及归属。`waterfall.py` 独立读写会话目录的
+`waterfall.json`，只存 `stage`、`queued_at`、`run`、`commit`。普通对话不建文件。运行中先更新待写状态，
+空闲后在会话锁内原子保存。解除流绑定时移除文件，使用 `session.json` 的 `keep_empty` 保留尚无消息的任务。
+核对启动恢复、空任务可见性、归档、删除和工作树切换，运行 `test_waterfall.py`、`test_web_waterfall.py`。
+
+旧配置不能直接使用。经用户确认后先关闭使用该数据目录的应用与后台调度，备份数据，在仓库根目录手动执行：
+
+```sh
+PYTHONPATH=src uv run --no-sync python scripts/split_waterfall.py --home <数据目录>
+```
+
+脚本先写独立文件，再移除配置中的旧字段。两处不一致时停止，核对后可重跑；不会自动迁移或覆盖冲突数据。
+
 ## 内核例外：Responses 工具记录完整性（F001、F014）
 
 按已合入的官方提交 `d9feaa6` 核对，内核差异限于 `runtime/agent.py`、`runtime/providers.py` 和

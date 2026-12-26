@@ -1,5 +1,6 @@
 """Waterfall uses real checkout and session storage, and a local scripted model."""
 from pathlib import Path
+import runpy
 import threading
 from urllib.parse import urlencode
 
@@ -44,6 +45,9 @@ class Board:
 
     def config(self, sid):
         return workbench.read_json(session.sessions_dir() / sid / 'config.json')
+
+    def task(self, sid):
+        return waterfall.load_task(session.sessions_dir() / sid)
 
     def queue(self, sid):
         self.post('move', id=sid, stage='queued')
@@ -111,7 +115,7 @@ def test_pause_and_manual_turn(board):
     finally:
         release.set()
     c = board.client.hub.controller(a)
-    wait_until(lambda: not c.busy and board.config(a)['waterfall']['stage'] == 'stopped')
+    wait_until(lambda: not c.busy and board.task(a)['stage'] == 'stopped')
     c.send('manual')
     wait_until(lambda: not c.busy)
     assert board.state()['held'] and len(board.fake.requests) == 2
@@ -130,10 +134,11 @@ def test_busy_can_queue_but_cannot_start(board):
         wait_until(lambda: board.fake.requests)
         board.queue(sid)
         board.post('start', status=409)
+        assert board.task(sid)['stage'] == 'prep' and c.state()['waterfall_stage'] == 'queued'
         assert board.state()['rows'][0]['stage'] == 'queued'
     finally:
         release.set()
-    wait_until(lambda: not c.busy and board.config(sid)['waterfall']['stage'] == 'queued', timeout=5)
+    wait_until(lambda: not c.busy and board.task(sid)['stage'] == 'queued', timeout=5)
     assert len(board.fake.requests) == 1 and not board.state()['active']
     board.post('move', id=sid, stage='done')
     board.post('move', id=sid, stage='prep')
@@ -145,7 +150,7 @@ def test_restart_holds_running_flow(board):
     sid = board.create()
     c = board.client.hub.controller(sid)
     with c.session_lock():
-        c._save_config({'waterfall': {**board.config(sid)['waterfall'], 'stage': 'running'}})
+        session._atomic_write_json(c.dir / waterfall.FILE, {**board.task(sid), 'stage': 'running'})
     board.client.hub.waterfall.recover()
     assert board.state()['held'] and board.state()['rows'][0]['stage'] == 'stopped'
     assert not board.fake.requests
@@ -225,12 +230,12 @@ def test_interrupted_turn_stops_only_its_flow(board, tmp_path):
     wait_until(lambda: not board.state()['active'])
     assert board.state()['held'] and len(board.fake.requests) == 1
     assert [r['stage'] for r in board.state()['rows']] == ['queued', 'stopped']
-    assert not board.config(a)['waterfall']['commit']
+    assert not board.task(a)['commit']
     other = board.post('add', directory='independent', branch='independent', **board.source)['id']
     c = board.post('create', flow=other, merge=True)['id']
     board.post('move', flow=other, id=c, stage='queued')
     board.post('start', flow=other)
-    wait_until(lambda: board.config(c)['waterfall']['stage'] == 'done')
+    wait_until(lambda: board.task(c)['stage'] == 'done')
     assert '合并' in str(board.fake.requests[-1]) and board.state()['held']
 
 
@@ -239,6 +244,7 @@ def test_deleting_flow_releases_queued_child(board):
     board.queue(sid)
     board.post('delete')
     assert conversation_tree.layout().parents[sid] == ''
+    assert not (session.sessions_dir() / sid / waterfall.FILE).exists()
     assert not board.client.hub.controller(sid).state()['waterfall_stage']
     assert not board.fake.requests
 
@@ -292,7 +298,7 @@ def test_switch_whole_flow(board, tmp_path):
     dest = tmp_path / 'next'
     change = switch_target(board, dest)
     ids = [prep, queued, done, archived, plain, nested, hidden]
-    original = [board.config(s).get('waterfall') for s in ids]
+    original = [board.task(s) for s in ids]
     hub.controller(nested).busy = True
     try:
         board.post('switch', **change, status=409)
@@ -303,7 +309,7 @@ def test_switch_whole_flow(board, tmp_path):
     flow = board.state()
     assert flow['worktree'] == str(dest) and flow['branch'] == 'next' and flow['title'] == 'project'
     assert all(hub.controller(s).cwd == dest and board.config(s)['workdir'] == str(dest) for s in ids)
-    assert [board.config(s).get('waterfall') for s in ids] == original
+    assert [board.task(s) for s in ids] == original
     assert session.info(hub.controller(archived).dir)['archived']
     assert board.config(other)['workdir'] == board.path and not board.fake.requests
     board.post('switch', **change, status=409)
@@ -353,7 +359,43 @@ def test_flow_tab_only_returns_selected_task_without_history(board, monkeypatch)
     status, detail = info(second)
     assert status == 200 and detail == dict(flow=board.flow, title=board.state()['title'], stage='queued',
                                              run='本对话执行消息', position=2,
-                                             queued_at=board.config(second)['waterfall']['queued_at'])
+                                             queued_at=board.task(second)['queued_at'])
     board.post('move', id=first, stage='prep')
     assert info(second)[1]['position'] == 1 and 'position' not in info(first)[1]
     assert info(create(board.client))[0] == 409
+
+
+def test_edit_only_writes_the_task_file(board):
+    sid = board.create()
+    folder = session.sessions_dir() / sid
+    assert not (session.sessions_dir() / create(board.client) / waterfall.FILE).exists()
+    config = folder / 'config.json'
+    before = config.stat().st_ino, config.read_bytes()
+    board.post('edit', id=sid, run='只修改流任务')
+    assert (config.stat().st_ino, config.read_bytes()) == before
+    assert 'waterfall' not in board.config(sid)
+    assert board.task(sid) == dict(stage='prep', queued_at=None, run='只修改流任务', commit='')
+    task = folder / waterfall.FILE
+    task.write_text('{', encoding='utf-8')
+    result = board.post('edit', id=sid, run='不可覆盖', status=409)
+    assert waterfall.FILE in result['error'] and task.read_text() == '{'
+
+
+def test_offline_task_split_requires_explicit_action(board):
+    split = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'scripts' / 'split_waterfall.py'))['split']
+    sid = board.create()
+    folder = session.sessions_dir() / sid
+    config = board.config(sid)
+    task = dict(stage='done', queued_at=None, run='原执行消息', commit='abcdef')
+    session._atomic_write_json(folder / 'config.json', {**config, 'waterfall': task})
+    with pytest.raises(workbench.WorkbenchError, match='split_waterfall'):
+        waterfall.load_task(folder, board.config(sid))
+    with pytest.raises(ValueError, match='未覆盖'):
+        split(folder)
+    assert board.config(sid)['waterfall'] == task and board.task(sid)['stage'] == 'prep'
+    (folder / waterfall.FILE).unlink()
+    with pytest.raises(workbench.WorkbenchError, match='split_waterfall'):
+        board.state()
+    assert not (folder / waterfall.FILE).exists()
+    assert split(folder) and not split(folder)
+    assert board.task(sid) == task and board.config(sid) == config

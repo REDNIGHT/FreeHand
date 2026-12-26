@@ -20,7 +20,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from freehand import attachments, conversation_branch, conversation_tree, export, hooks, inputs, session, ui
+from freehand import attachments, conversation_branch, conversation_tree, export, hooks, inputs, session, ui, waterfall
 from freehand.commands import trim, wait
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
@@ -171,6 +171,7 @@ class Controller:
         self.agent.steerable = True                # someone types here: a message can steer a running response
         hooks.attach(self.agent, session_dir, cwd)
         resumed = bool(self.agent.start())
+        self.waterfall_stage = (waterfall.load_task(self.dir, self.agent.cfg) or {}).get("stage")
         self.fresh = not resumed or not self.agent.items
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
         self.listeners: list[Callable[[dict[str, Any]], Any]] = []
@@ -328,7 +329,7 @@ class Controller:
                 "image_max_bytes": attachments.budget(cfg),
                 "read_only": cfg.get("read_only") is True,
                 "input_locked": cfg.get("input_locked") is True,
-                "waterfall_stage": (cfg.get("waterfall") or {}).get("stage"),
+                "waterfall_stage": self.waterfall_stage,
                 "model": cfg.get("model"), "reasoning_effort": cfg.get("reasoning_effort"),
                 "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
                 "compaction": cfg.get("compaction"), "progress_updates": cfg.get("progress_updates") is True,

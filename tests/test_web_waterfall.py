@@ -343,7 +343,7 @@ def test_flow_tab_message_and_live_queue(board, chrome_page):
     first, sid = board.create(), board.create()
     board.queue(first)
     board.queue(sid)
-    queued = board.config(sid)['waterfall']['queued_at']
+    queued = board.task(sid)['queued_at']
     normal = show(board, page)
     page.eval('freehandPanels.openPanel("files")')
     page.wait_for("!!document.querySelector('.drawer-tabs [data-panel=bot]')")
@@ -361,7 +361,7 @@ def test_flow_tab_message_and_live_queue(board, chrome_page):
     page.eval(f'{field}.select()')
     page.call('Input.insertText', {'text': '请按已确认的方案执行。\n完成后运行相关测试。'})
     page.wait_for("document.querySelector('.wf-save').textContent === '已保存'")
-    state = board.config(sid)['waterfall']
+    state = board.task(sid)
     assert state['run'] == '请按已确认的方案执行。\n完成后运行相关测试。' and state['queued_at'] == queued
     assert [r['id'] for r in board.state()['rows']] == [first, sid]
     review_screenshots(page, 'flow-tab')
@@ -378,5 +378,5 @@ def test_flow_tab_message_and_live_queue(board, chrome_page):
     click(page, '.drawer-tabs [data-panel=files]')
     page.eval(f"openSession('{normal}')")
     page.wait_for(f"view.session === '{normal}'")
-    assert board.config(sid)['waterfall']['run'] == '离开分页保存'
+    assert board.task(sid)['run'] == '离开分页保存'
     assert not board.fake.requests and not page.exceptions
