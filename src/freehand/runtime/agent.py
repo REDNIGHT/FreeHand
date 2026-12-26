@@ -487,6 +487,15 @@ def _edit_tokens(value: Any, out: list[tuple[str, str]]) -> None:
         out.append(("o", json.dumps(value)))
 
 
+def _image_message(item: dict[str, Any]) -> bool:
+    """A user image with optional text, independent of the journal's label limit and image deduplication."""
+    if item.get("role") != "user" or item.get("type") not in (None, "message"):
+        return False
+    parts: list[tuple[str, str]] = []
+    _edit_tokens(item.get("content"), parts)
+    return any(k == "i" for k, _ in parts) and all(k in ("i", "t") for k, _ in parts)
+
+
 def viewed_images(before: list[Any], after: list[Any]) -> list[dict[str, int]] | None:
     """When an edit only puts images into the transcript, the way the prompt tells the model to view one, the new
     images' sizes; None when it changed anything else. Short labels beside the images, a user message holding them,
@@ -763,6 +772,7 @@ class Agent:
         self._req: int | None = None                    # the request being sent in this attempt (trace number)
         self._summary = ""                              # the reasoning summary part being streamed
         self._compacting = False
+        self._summary_key = ""
         self._summary_request: Any = None
         self.request_ends: list[int] = []               # message counts of the last requests (Claude cache points)
         self._last_wire: dict[str, Any] | None = None  # exact cached prefix, only while running tools
@@ -868,16 +878,19 @@ class Agent:
             self.observe("delivered", text=text, steered=True)
 
     def unqueue(self, text: str) -> bool:
-        """Take back the latest matching message, unless the live transport may already have it."""
+        return self.withdraw_pending(text) is not None
+
+    def withdraw_pending(self, text: str) -> list[dict[str, Any]] | None:
+        """Take back the latest matching message. An empty list means text only, None means not withdrawn."""
         with self._inbox_lock:
             for i in range(len(self._inbox) - 1, -1, -1):
                 queued, images = self._inbox[i]
                 if queued == text:
-                    if self._steer is not None and not images:
-                        return False
+                    if self._steer is not None and not images:  # the live transport may already have it
+                        return None
                     del self._inbox[i]
-                    return True
-            return False
+                    return images
+            return None
 
     def take_pending(self, limit: int | None = None) -> list[tuple[str, list[dict[str, Any]]]]:
         """Take queued messages with their image parts, in delivery order."""
@@ -1053,8 +1066,8 @@ class Agent:
             shutil.copyfile(self.h / "transcript.json", self.state_dir / "transcript.last_good.json")
 
     def load_transcript_if_edited(self, when: str = "before the call") -> None:
-        """Adopt an edited transcript.json. Items appended since the file was written (this turn's model output and tool
-        results, when the edit happened mid-turn through bash) are kept after the edited items."""
+        """Adopt an edited transcript.json and keep the current turn's unsaved output. An append-only image edit
+        follows that output so it preserves the conversation prefix of reasoning already generated."""
         p = self.h / "transcript.json"
         try:
             raw = p.read_bytes()
@@ -1078,20 +1091,22 @@ class Agent:
         before = self.saved_len
         self.saved_len = len(items)
         old = self.items[:before]
+        viewed = viewed_images(old, items) if when != "between turns" else None
+        extra = items[before:]
+        append_view = (when == "mid-turn" and bool(extra) and items[:before] == old
+                       and all(_image_message(item) for item in extra))
         self.trace.edit(self.meta["turn"], when, old, items)
-        self.items = items + tail
+        self.items = self.items + extra if append_view else items + tail
         self.transcript_sha = sha(raw)
         self.edited_pending = True
         self.meta["transcript_edits"] += 1
-        kept = f"; the {len(tail)} items of the current turn were appended after them" if tail else ""
+        kept = f"; the {len(tail)} items of the current turn were appended after them" if tail and not append_view else ""
         self.notes.append(f"[harness] loaded your edited transcript.json ({before} -> {len(items)} items{kept}).")
         # tokens: the context before the edit (the last request's real input, or the previous edit's estimate when
         # two edits come before the next request), and an estimate of the edited context until the next request
         t0 = self.context_est or int(self.meta.get("last_context_tokens") or 0)
         t1, i0, i1 = estimate_tokens(t0, old, items)
         self.context_est = t1
-        # the model viewing images (adding them, as the prompt says to) rather than editing what it has seen
-        viewed = viewed_images(old, items) if when != "between turns" else None
         self.journal("transcript_edit", when=when, items_before=before, items_after=len(items), tail=len(tail),
                      bytes_before=self.saved_bytes, bytes_after=len(raw), tokens_before=t0 or None, tokens_after_est=t1,
                      images_before=i0, images_after=i1, viewed=viewed)
@@ -1535,6 +1550,11 @@ class Agent:
         if prepared is None:
             return False
         self._check_cancel()
+        # A follow-up may change the retained tail without changing the paid summary request at all.
+        summary_key = _compaction.fingerprint([self.provider.name, self.cfg.get("model"), self.cfg.get("api_base"),
+                                               prepared["previous"], prepared["history"], prepared["prefix"]])
+        if summary_key == self.meta.get("rejected_compaction"):
+            return False
         original, original_cfg = self.items, self.cfg
         last_context, context_est = self.meta["last_context_tokens"], self.context_est
         original_sha = self.transcript_sha
@@ -1595,10 +1615,10 @@ class Agent:
             self.meta["last_context_tokens"], self.context_est = last_context, context_est
             self.save_meta()
         self._check_cancel()
-        kept = prepared["kept"]
-        if self.provider.name == _providers.ANTHROPIC:
-            # Thinking is bound to the old prefix. Strip it only on copies: the archive and rollback need the original.
-            kept = [item.copy() for item in kept]
+        # A recovery can replace content or remove fields in place. Keep the rollback history untouched.
+        kept = [item.copy() for item in prepared["kept"]]
+        if self.provider.name in (_providers.ANTHROPIC, _providers.RESPONSES):
+            # Signed thinking and encrypted reasoning belong to the prefix the summary replaced.
             self.provider.strip_reasoning(kept)
         replacement = [self.provider.user([{"type": "input_text", "text":
                                            _compaction.PREFIX + summary + _compaction.SUFFIX}]), *kept]
@@ -1616,6 +1636,7 @@ class Agent:
             self.compaction_event("compaction_failed", error="the summary would split a tool call from its result")
             return False
         self.trace.edit(self.meta["turn"], "compaction", original, replacement)
+        self._summary_key = summary_key
         self.items = replacement
         self.request_ends = []
         self.meta.pop("compaction_usage", None)
@@ -1951,7 +1972,7 @@ class Agent:
                 message = self.provider.user([{"type": "input_text", "text": text}, *images])
                 self.items.append(message)
                 if rollback is not None:  # A message arrived while the forced summary was running.
-                    rollback[0].append(message)
+                    rollback[0].append(message.copy())
                 self.journal("user", text=text, queued=True, images=len(images))
                 self.observe("delivered", text=text, images=images)
             m["turn"] += 1
@@ -1983,17 +2004,10 @@ class Agent:
                     window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
                     return "context_full", (f"the context no longer fits the model's window{window} tokens "
                                             f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
-                if rollback is not None and exc.rejects_transcript_edit():
-                    # Retrying the restored, over-threshold history would pay for the same summary again.
-                    self.items, self.edited_pending = rollback
-                    self.context_est = _compaction.context_tokens(self)
-                    self.journal("transcript_revert", reason="compaction", error=exc.body[:1500])
-                    self.save_transcript()
-                    self.save_meta()
-                    return "error", ("The service rejected the compacted conversation. Restored the original and "
-                                     "stopped to avoid repeated summary charges. " + self.failure_text(exc))
                 last_good = self.state_dir / "transcript.last_good.json"
-                if self.edited_pending and exc.rejects_transcript_edit() and last_good.is_file():
+                # Only a manual edit should revert immediately. A compacted tail may just need the same
+                # image, tool-pair or reasoning repair as an ordinary request, without paying for a new summary.
+                if rollback is None and self.edited_pending and exc.rejects_transcript_edit() and last_good.is_file():
                     self.items = json.loads(last_good.read_text(encoding="utf-8"))["items"]
                     reason = f"HTTP {exc.status}" if exc.status in (400, 422) else "stream validation"
                     self.append_note(f"[harness] the API rejected your edited transcript ({reason}); "
@@ -2030,6 +2044,16 @@ class Agent:
                     self.save_transcript()
                     self.save_meta()
                     continue
+                if rollback is not None and exc.rejects_transcript_edit():
+                    # Retrying the restored, over-threshold history would pay for the same summary again.
+                    self.meta["rejected_compaction"] = self._summary_key
+                    self.items, self.edited_pending = rollback
+                    self.context_est = _compaction.context_tokens(self)
+                    self.journal("transcript_revert", reason="compaction", error=exc.body[:1500])
+                    self.save_transcript()
+                    self.save_meta()
+                    return "error", ("The service rejected the compacted conversation. Restored the original and "
+                                     "stopped to avoid repeated summary charges. " + self.failure_text(exc))
                 if exc.code == USAGE_LIMIT_CODE:
                     return "stopped_usage_limit", ("Usage limit reached on your ChatGPT plan (or on Freehand's share "
                                                    f"of it). Manage usage: {_auth.USAGE_URL}")
@@ -2043,6 +2067,7 @@ class Agent:
                 return "error", self.failure_text(exc)
             except _auth.NeedLogin as exc:
                 return "error", f"{exc}"
+            self.meta.pop("rejected_compaction", None)
             self.edited_pending = False      # the API accepted what we sent
             if resp.get("_steered"):
                 self.steered(list(resp["_steered"]))
@@ -2056,11 +2081,19 @@ class Agent:
                 self.save_meta()
                 return "stopped_refusal", refused
             new_items, calls, reply = self.provider.digest(resp, bool(self.cfg.get("keep_reasoning_items", True)))
+            transformations = resp.get("input_transformations")
+            if transformations:                           # reasoning/thinking blocks the API dropped (e.g. after edits)
+                self.journal("input_transformations", entries=transformations)
+            prune = None
+            if isinstance(transformations, list) and transformations:
+                prune = getattr(self.provider, "prune_transformations", None)
             if not calls and not reply.strip() and resp.get("status") != "incomplete":
                 # A completed API request can still contain no answer. Retry without adding empty assistant turns
                 # or extra harness notes to the context; the trace and usage keep every attempt.
                 empty_replies += 1
                 self.items.extend(item for item in new_items if item.get("role") == "user")
+                if prune is not None:  # No new reasoning was kept, but the retry must honor input removals.
+                    prune(self.items, transformations)
                 self.save_transcript()
                 self.save_meta()
                 if empty_replies >= 3:
@@ -2081,8 +2114,6 @@ class Agent:
                 self.notes.append(f"[harness] the model response was cut off: {json.dumps(resp.get('incomplete_details'))}")
             if reply:
                 self.journal("assistant", text=reply)
-            if resp.get("input_transformations"):        # Anthropic: thinking blocks the API dropped (e.g. after edits)
-                self.journal("input_transformations", entries=resp["input_transformations"])
             for k, call in enumerate(calls, 1):
                 self._check_cancel()
                 name = call.get("name")
@@ -2114,6 +2145,12 @@ class Agent:
             if calls and self.cfg.get("provider") == _providers.COPILOT:
                 self.context_est = m["last_context_tokens"] + _compaction.estimate(self.items[response_start:])
             self.load_transcript_if_edited(when="mid-turn")   # edited through bash during this turn: keep the edit
+            if prune is not None:
+                new_ids = {
+                    it["id"] for it in new_items
+                    if isinstance(it, dict) and it.get("type") == "reasoning" and isinstance(it.get("id"), str)
+                }
+                prune(self.items, transformations, new_ids)
             self.flush_notes()                                 # so transcript.json is exactly what the next call sends
             if self.cfg.get("status_line", True):
                 self.append_note(self.status_line())

@@ -154,8 +154,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
   function applySnapshot(p, data) {
     // Draft-only reference reads and choices never mutate the shared snapshot.
     const existing = new Map(p.data.worktrees.map(w => [w.path, w]));
-    const visible = data.worktrees.filter(w => !w.bare && !w.prunable &&
-      (w.path === data.root || !data.hidden?.includes(w.path)));
+    const visible = data.worktrees.filter(w => !w.bare && !w.prunable);
     const rows = visible.map(w => {
       const old = existing.get(w.path);
       if (!old || old.identity !== w.identity) return { ...w };

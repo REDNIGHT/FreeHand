@@ -87,13 +87,13 @@
 | F019 | `checkout_activity.py`、`web/checkout-activity.js`、`workbench.py`、`web/panels.js`、`web/workbench.js` | 只读，不落盘 |
 | F020 | 已移除 | 不再读写旧锁记录或附加模型提示，原有占用标签归 F019 |
 | F021 | `web/app.js`、`web/app.css` | 无新增数据；快捷键随发送状态变化，保留停止和其他窗口运行提示 |
-| F022 | `conversation_branch.py`、`web/checkout-bar.*`、`web/panels.js` | 会话 `checkout.json` 保存目录与指定分支；复核发送与重开 |
+| F022 | `conversation_branch.py`、`web/checkout-bar.*`、`web/panels.js` | 会话 `worktree.json` 保存目录与指定分支；复核发送与重开 |
 | F023 | `web/app.*`、`web/workbench.js` | `freehand.appearance`；检查预设、自适应、自定义、窄屏及阅读位置 |
 | F024 | `web/index.html`、`web/composer.css`、`web/app.*` | 无新增数据；检查自动增高、附件、发送与无仓库模型菜单及连接切换 |
 | F025 | `web/user-message.css`、`web/timeline.js`、`web/app.js` | 仅页面状态；明暗主题、附件操作、抵达后高亮及中断清理 |
 | F026 | `web/history-window.js`、`web/history-update.js`、`web/app.js` | 仅页面状态；检查翻页止点、外部追加和在途跳转 |
 | F027 | `commands/trim.*`、`extensions/trim_model.py`、`web/trim.*` | 展示历史和文件引用；隔离模型请求及确认 |
-| F028 | `merge_target.py`、`hg_merge_target.py`、`web/merge-target.js`、F022 | 会话 `checkout.json` 的 `merge` 保存主线与自动合并设置 |
+| F028 | `merge_target.py`、`hg_merge_target.py`、`web/merge-target.js`、F022 | 会话 `worktree.json` 的 `merge` 保存主线与自动合并设置 |
 | F029 | 仓库根 `tests/button_perf.py`、`button_probe.js`、`button_mainline.py`、`browser_ui.py` | 临时仓库；核对命中与就绪、连点和 Share 访问 |
 | F030 | `checkout_draft.py`、`child_checkout.py`、`hg_draft.py`、`web/checkout-draft.*`、`web/hg-draft.js` | F019、F028 |
 | F031 | `project_init.py`、`web/project-init.*`、F030 | 项目 `.git` 或 `.hg`；复核信任、目录身份和已有仓库，保留草稿 |
@@ -196,8 +196,13 @@ F019 右侧「分支」只读本地引用。Git 批量读取分支、当前标�
 有上游时只计算当前分支的本地同步计数。Hg 并行读取当前检出、命名分支和书签。不等文件状态、工作树、占用、PR 或项目脚本。
 分页结果更新当前标识，不替换公共摘要；打开顶部工作区菜单时再核对操作，点击面板推送时另查目标。
 
+F019 Git 对话分支页保留主线选择，顶部同排提供「搜索」「新建」「AI 清理」。搜索只过滤列表，新建从当前提交建立分支，
+不切换或修改对话绑定。AI 清理按需读取所选主线和各分支末端提交时间，将请求追加到输入框，不自动发送或删除。
+草稿要求 AI 先分析至少七天无新提交的分支，列出建议及依据；另收用户明确确认后才复核并非强制删除所确认的本地分支。
+
 F019 右侧分页支持连续移除 Git 工作树和 Hg Share（`fix/repeat-remove`）。移除成功仅移除右侧对应行，
 不扫描仓库、不改快照；按下工作树行至点击完成期间延后移行和重绘。每次单独勾选删除，拒绝或取消不移除目录，失败可原地重试。
+Git 未勾选删除时只移除当前列表行，刷新即可重新显示；不再保存隐藏记录或提供单独的恢复按钮。
 
 F019 在进入或重开对话、界面操作完成及回合结束时核对实际目录。工作树列表改用 F033。
 不按 Bash 命令逐条刷新，不轮询。工作树列表仅在明确刷新后同步。

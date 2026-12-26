@@ -11,10 +11,7 @@
 .workbench:has(> .worktree-tools) { height: 100%; padding-bottom: 0; }
 .workbench:has(> .worktree-tools) > :not(.git-content), .worktree-tools + .git-content > * { flex: none; }
 .worktree-tools + .git-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.worktree-tools { display: flex; align-items: center; gap: 6px; container-type: inline-size; }
-.worktree-tools label { position: relative; flex: 1; min-width: 0; }
-.worktree-tools label .i { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); color: var(--muted); }
-.worktree-tools .wb-filter { padding-inline-start: 29px; }
+.worktree-tools { container-type: inline-size; }
 .worktree-tools .icon:not(.refresh) { width: auto; gap: 4px; padding-inline: 6px; font-size: 13px;
   white-space: nowrap; }
 @container (max-width: 350px) {

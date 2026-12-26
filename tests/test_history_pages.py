@@ -272,8 +272,8 @@ def test_incremental_journal_matches_full_replay(tmp_path, isolated_home, monkey
         record(d, "assistant", text="cut")
         record(d, "interrupt")
     (d / "images").mkdir(exist_ok=True)
-    for n in range(4):
-        (d / "images" / f"{n}.png").touch()
+    for n in range(1, 5):
+        (d / "images" / f"{n:04d}.png").touch()
     old = control.history_index(d)
     record(d, "rewind", users=9)
     record(d, "user", text="replacement", images=1)
@@ -282,7 +282,7 @@ def test_incremental_journal_matches_full_replay(tmp_path, isolated_home, monkey
     record(d, "tool_result", tool="bash", output=str(path), exit_code=0)
     index = control.history_index(d)
     assert len(old.turns) == 11 and len(index.turns) == 10
-    assert index.question(d, 9)["pictures"] == ["3.png"]
+    assert index.question(d, 9)["pictures"] == ["0004.png"]
     events = [event for i in range(len(index.segments)) for event in index.read(d, i)]
     assert events == control.history(d, lazy=True)
     assert index.recent_text(d) == [e for e in events if e["type"] in ("user", "assistant")][-8:]

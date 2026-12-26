@@ -328,7 +328,7 @@ def test_switch_failure_restores_members(board, tmp_path, monkeypatch):
         c = board.client.hub.controller(sid)
         assert c.cwd == c.snaps.workdir == Path(board.path)
         assert session.info(c.dir)['cwd'] == board.config(sid)['workdir'] == board.path
-        assert workbench.read_json(c.dir / 'checkout.json')['branch'] == 'main'
+        assert workbench.read_json(c.dir / 'worktree.json')['branch'] == 'main'
 
 
 def test_switch_rejects_stale_or_already_bound_target(board, tmp_path):

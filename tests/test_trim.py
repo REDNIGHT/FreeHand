@@ -454,3 +454,15 @@ def test_analysis_does_not_leak_into_headless_or_regular_messages(tmp_path, isol
         assert 'plan' not in send(c, '/trim 2') and not model.requests
     finally:
         client.close()
+
+
+def test_repeated_trim_keeps_original_image_slots_after_partial_cleanup(chat):
+    d = chat.dir
+    chat.agent.items.append({'role': 'user', 'content': str(d / 'images/0001.png')})
+    chat.agent.save_transcript()
+    for expected in ('0003.png', '0005.png'):
+        plan = propose(chat)
+        assert send(chat, trim.CONFIRM, plan['plan'])['done']
+        assert control.history_index(d).question(d, 0)['pictures'] == [expected]
+        assert next(e for e in control.history(d) if e['type'] == 'user')['pictures'] == [expected]
+    assert [p.name for p in export.stored_images(d)] == ['0001.png', '0005.png']
