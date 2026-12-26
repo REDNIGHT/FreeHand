@@ -65,6 +65,9 @@
 | F051 | 交互终端离开会话时触发 `on_session_end` | `sync/upstream-terminal` | 应用层 | #875 |
 | F052 | Print 模式通过 `--fork` 在副本中继续 | `sync/upstream-terminal` | 应用层 | #665 |
 | F053 | 默认配置发现共享个人 Skills，设置中只读展示 | `sync/upstream-terminal` | 应用层 | #1015 |
+| F054 | 同一轮中途送达的补充消息将此前工作折叠到上方 | `sync/upstream-stability` | 应用层 | #1057 |
+| F055 | Print 模式启动失败和用户中断返回结构化结果 | `sync/upstream-stability` | 应用层 | #1059 |
+| F056 | 终端模型菜单显示输入、缓存读写和输出参考价格 | `sync/upstream-stability` | 应用层 | #1061 |
 
 ## 实现、数据与升级检查
 
@@ -133,6 +136,9 @@
 | F051 | `hooks.py`、`ui.py` | 跨目录恢复时先在原目录发送结束事件 |
 | F052 | `cli.py`、`session.py`、`control.py` | 副本分块复制完整日志行，仍共用原工作目录 |
 | F053 | `session.py`、`web/app.js` | 共享目录不进入自定义配置；元数据不完整时只允许手动调用 |
+| F054 | `web/app.js`、`web/history-window.js` | 保留工具顺序、分页边界、最终回复和阅读位置 |
+| F055 | `cli.py`、`session.py`、`ui.py` | `-p --json` 启动失败带错误码，中断返回 130 |
+| F056 | `ui.py` | 仅读取内置价格和本地目录，不改变计费或模型请求 |
 
 F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
 F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。
@@ -480,6 +486,9 @@ F036 仅在离开时未跟随最新的会话恢复阅读点。按轮次、正文
 | F051 | `test_interactive.py` |
 | F052 | `test_setup.py`、`test_server.py`、`test_history_pages.py` |
 | F053 | `test_shared_skills.py`、`test_skill_disable_model_invocation.py`、`test_web_workbench.py` |
+| F054 | `test_web_polish.py`、`test_web_timeline.py`、`test_web_sessions.py` |
+| F055 | `test_setup.py`、`test_terminal_startup_cleanup.py` |
+| F056 | `test_terminal_model_connections.py`、`test_tui.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
 
