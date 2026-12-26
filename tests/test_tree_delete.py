@@ -1,6 +1,7 @@
 """Tree deletion accepts only fresh consent to a verified checkout. All repositories are disposable."""
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -13,7 +14,7 @@ from freehand.vcs import hg
 from test_conversation_tree import saved, rows
 from test_gitflow import client as git_client, repo as git_repo, switch, worktree_controller
 from test_hgshares import client as hg_client, repo as hg_repo, share
-from test_workbench import git
+from test_workbench import get, git, post
 
 client = git_client
 mercurial = hg_client
@@ -459,3 +460,67 @@ def test_failed_git_registration_keeps_creation_but_disables_cleanup(client):
     target = gitflow.new_worktree(main, 'unregistered')
     d = saved(target, 'Review', 2)
     assert target.is_dir() and review(client, d)['reason'] == git_worktrees.NOT_MANAGED
+
+
+def cleanup_preview(client, c, target):
+    return get(client, 'worktree-cleanup-preview', c.dir.name, cwd=c.cwd, path=target)
+
+
+def test_ai_cleanup_preview_uses_head_time_and_checks_occupants(client, monkeypatch, tmp_path):
+    root = client.hub.cwd
+    git_repo(root)
+    with monkeypatch.context() as env:
+        env.setenv('GIT_COMMITTER_DATE', '2000-01-01T00:00:00Z')
+        git(root, 'commit', '--allow-empty', '-m', 'old')
+    old = gitflow.new_worktree(root, 'old')
+    git(root, 'commit', '--allow-empty', '-m', 'fresh')
+    fresh = gitflow.new_worktree(root, 'fresh')
+    external = tmp_path / 'external'
+    git(root, 'worktree', 'add', '-b', 'external', str(external), 'old')
+    c = client.hub.create(root)
+    assert cleanup_preview(client, c, root)[0] == 409
+    assert cleanup_preview(client, c, external)[1]['reason'] == git_worktrees.NOT_MANAGED
+    data = cleanup_preview(client, c, fresh)[1]
+    assert data['reason'] == tree_delete.RECENT and 'confirmation' not in data
+    code, data = cleanup_preview(client, c, old)
+    assert code == 200 and data['confirmation'] and data['committed'] == 946684800
+    assert data['node'] == git(old, 'rev-parse', 'HEAD').strip()
+    dirty = old / 'pending'
+    dirty.write_text('keep')
+    assert cleanup_preview(client, c, old)[1]['reason'] == git_worktrees.DIRTY
+    dirty.unlink()
+    archived = session.create(old, interactive=True)
+    session.set_flag(archived, 'archived', True)
+    data = cleanup_preview(client, c, old)[1]
+    assert data['reason'] == tree_delete.OCCUPIED and data['occupants'][0]['id'] == archived.name
+    assert all(path.is_dir() for path in (root, old, fresh, external))
+
+
+def test_ai_cleanup_retires_hg_share_from_busy_sibling_and_rechecks_revision(mercurial, repo):
+    for n in ('one', 'two'):
+        (repo / 'code').write_text(n)
+        hg(repo, 'commit', '-m', n, '--date', '2000-01-01 00:00 +0000')
+    c = share(mercurial, branch='keep')
+    main = mercurial.hub.create(repo)
+    code, data = post(mercurial, 'git', main.dir.name, action='worktree-add', mode='folder', base='1')
+    assert code == 200, data
+    target = Path(data['share'])
+    params = dict(action='worktree-remove', path=str(target), confirm=True, expected_cwd=str(c.cwd))
+    c.busy = True
+    try:
+        code, preview = cleanup_preview(mercurial, c, target)
+        assert code == 200 and preview['confirmation'] and preview['committed'] == 946684800
+        hgflow.update(target, '2')
+        assert post(mercurial, 'git', c.dir.name, **params, cleanup_confirmation=preview['confirmation'])[0] == 409
+        assert target.is_dir()
+        updated = cleanup_preview(mercurial, c, target)[1]
+        assert updated['node'] != preview['node']
+        code, result = post(mercurial, 'git', c.dir.name, **params, cleanup_confirmation=updated['confirmation'])
+        assert code == 200, result
+    finally:
+        c.busy = False
+    retired = Path(result['retired'])
+    assert retired.parent == auth.home() / 'retired-hg' and (retired / 'code').read_text() == 'two'
+    assert not target.exists() and c.dir.is_dir() and c.cwd.is_dir()
+    assert hg(repo, 'log', '-r', updated['node'], '-T', '{desc}') == 'two'
+    assert str(target) not in workbench.read_json(hgshares.registry(repo))

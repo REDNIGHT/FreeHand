@@ -200,6 +200,11 @@ F019 Git 对话分支页保留主线选择，顶部同排提供「搜索」「�
 不切换或修改对话绑定。AI 清理按需读取所选主线和各分支末端提交时间，将请求追加到输入框，不自动发送或删除。
 草稿要求 AI 先分析至少七天无新提交的分支，列出建议及依据；另收用户明确确认后才复核并非强制删除所确认的本地分支。
 
+F019 右侧工作树页「AI清理」加到新建和刷新之间。仅为已有对话追加草稿，用户自行发送；至少七天无新提交才建议清理，
+按 Git HEAD 提交者时间或 Hg 第一父修订时间核对，不按工作树创建时间。AI 先只读列出候选，等用户另发确认后逐项复核。
+Git 仅用非强制原生命令；Hg 复用托管 Share 退役和登记清理。二次确认由 AI 遵守，不另存提案，不调用自动刷新，
+也不在回合结束时重读已打开的工作树列表。手动刷新后才移除旧行。实时检查使用桌面或本地后台服务，不用展示快照授权。
+
 F019 右侧分页支持连续移除 Git 工作树和 Hg Share（`fix/repeat-remove`）。移除成功仅移除右侧对应行，
 不扫描仓库、不改快照；按下工作树行至点击完成期间延后移行和重绘。每次单独勾选删除，拒绝或取消不移除目录，失败可原地重试。
 Git 未勾选删除时只移除当前列表行，刷新即可重新显示；不再保存隐藏记录或提供单独的恢复按钮。
@@ -398,7 +403,7 @@ F036 仅在离开时未跟随最新的会话恢复阅读点。按轮次、正文
 | F018 选型 | `test_worktree_models.py`、`test_model_efforts.py`、`test_connections.py`、`test_saved_model_lists.py` |
 | F019 工作树 | `test_checkout_views.py`、`test_web_vcs_review.py`、`test_web_mercurial.py`、`test_web_checkout_menus.py` |
 | F019 分支 | `test_branch_view.py`、`test_web_checkout_refresh.py`、`test_checkout_picker.py`、F009、F022 |
-| F019 移除 | `test_web_worktree_removal.py`、`test_web_vcs_review.py`、`test_web_mercurial.py` |
+| F019 移除 | `test_tree_delete.py`、`test_web_worktree_removal.py`、`test_web_vcs_review.py`、`test_web_mercurial.py` |
 | F019 | `test_checkout_views.py`、`test_web_checkout_refresh.py`、`test_web_vcs_review.py`、`test_web_ui.py`、F011、F022 |
 | F020 | 已移除；旧数据兼容见 `test_workspace_context.py` |
 | F021 | `test_web_composer.py`、`test_web_e2e_more.py` |
