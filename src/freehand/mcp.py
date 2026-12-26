@@ -364,11 +364,13 @@ def serve_daemon(name: str, spec: dict[str, Any], idle_s: float = DAEMON_IDLE_S)
     """Keep one stdio MCP server alive behind a 0600 Unix domain socket until idle for *idle_s* seconds."""
     if not hasattr(socket, "AF_UNIX"):
         return 1
+    import fcntl
+
     sock_path = _socket_path(name, spec)
     # Held while serving, so that calls made at the same time do not each leave a server running.
     running = open(auth.home() / "mcp" / f"{sock_path.stem}.lock", "w")
     try:
-        osutil.lock(running, blocking=False)
+        fcntl.flock(running, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         running.close()
         return 0
