@@ -599,6 +599,7 @@
         for (const row of body.querySelectorAll(".git-worktree, .hg-worktree")) {
           if (row.tree.path === tree.path && row.tree.identity === tree.identity) {
             row.remove();
+            signature = null; // A refresh can restore a dismissed row even when the snapshot is unchanged.
             tools?.filter();
             break;
           }
@@ -631,7 +632,7 @@
           Branches: [data.branch, data.branches, data.branch_dates, data.refs, data.node, data.new_branch,
             data.merging, data.bookmark],
           Remotes: [data.remotes, data.paths],
-          Worktrees: [data.trees || data.worktrees, data.occupancy, data.can_create, data.scan, data.hidden],
+          Worktrees: [data.trees || data.worktrees, data.occupancy, data.can_create, data.scan],
         };
         const next = JSON.stringify(fields[tab]);
         const content = body.querySelector(".git-content");
@@ -1325,13 +1326,9 @@
           // The primary checkout comes first even when this conversation is in a linked worktree.
           const main = data.main;
           if (!data.trees.length) content.append(text(window.freehandWorktrees.empty(data), "snapshot-empty"));
-          const key = "freehand.hiddenGitWorktrees";
-          const hidden = new Set(data.hidden || []);
-          let skipped = false;
           for (const { tree: w, date } of activity.sorted(data.trees, data)) {
             const path = w.path, branch = w.branch || "";
             const current = path === data.root;
-            if (!current && hidden.has(path)) { skipped = true; continue; }
             const change = button(current ? tr("Current", "当前") : tr("Switch", "切换"),
               () => window.freehandPanels.switchWorktree(w, data.cwd));
             change.disabled = current || !view.state?.project || "bare" in w || "prunable" in w;
@@ -1341,21 +1338,16 @@
               check.disabled = path === main || "bare" in w || "prunable" in w;
               const option = el("label", "wb-row");
               option.append(check, tr("Delete worktree", "删除工作树"));
-              const note = check.disabled ? tr("Only the list entry can be removed. All files are kept.",
-                "只能从列表移除，保留所有文件。")
-                : tr("Leave unchecked to hide this worktree in Freehand. Deleting removes the clean working folder "
-                  + "from disk, but keeps the branch and history.",
-                  "不勾选仅从 Freehand 列表移除，保留所有文件。勾选后删除干净的工作树目录，保留分支和提交历史。");
+              const note = check.disabled ? tr("Only this row is removed. Refresh to show it again.",
+                "只能从当前列表移除，刷新后重新显示。")
+                : tr("Leave unchecked to remove only this row until refresh. Checking deletes the clean working "
+                  + "folder from disk but keeps the branch and history.",
+                  "不勾选仅从当前列表移除，刷新后重新显示。勾选后删除干净的工作树目录，保留分支和提交历史。");
               if (!await confirmDialog(tr("Remove worktree?", "移除工作树？"), `${path}\n${note}`,
                 tr("Remove", "移除"), { extra: option, danger: true }) || !active(body)) return;
               if (check.checked && !check.disabled) {
                 await op("worktree-remove", { path, confirm: true, snapshot_identity: w.identity,
                   snapshot_node: w.node, snapshot_branch: branch });
-              } else {
-                const saved = recall(key, {});
-                saved[main] = [...new Set([...(saved[main] || []), path])];
-                keep(key, saved);
-                restore.hidden = false;
               }
               panel.removeRow(w);
             }, "danger");
@@ -1369,14 +1361,6 @@
             entry.querySelector(".what").title = [branch, w.node, path].filter(Boolean).join("\n");
             content.append(entry);
           }
-          const restore = button(tr("Show hidden worktrees", "恢复显示隐藏的工作树"), () => {
-            const saved = recall(key, {});
-            delete saved[main];
-            keep(key, saved);
-            toast(tr("Refresh to update the list", "请刷新工作树列表"));
-          }, "git-show-hidden");
-          restore.hidden = !skipped;
-          content.append(restore);
         },
       };
       for (const name of Object.keys(views)) {

@@ -2,7 +2,7 @@
 import os
 import time
 
-from browser_ui import refresh_worktrees
+from browser_ui import refresh_worktrees, review_screenshots
 from browser_ui import check_checkout_times
 from test_gitflow import client as git_client, repo as init_git
 from test_web_e2e import chrome_page as page_fixture
@@ -73,13 +73,10 @@ def test_git_worktree_remove_only_deletes_when_checked(client, chrome_page, tmp_
         if not delete:
             assert (target / 'a.txt').read_text() == 'one\n'
             assert str(target) in git(root, 'worktree', 'list', '--porcelain')
-            assert page.eval("document.querySelector('.git-show-hidden').checkVisibility()")
+            assert page.eval("document.querySelector('.git-show-hidden') === null")
             refresh_worktrees(page)
-            page.eval("freehandWorkbench.open('git', {worktrees:true})")
-            assert page.eval(count) == 1
-            page.eval("document.querySelector('.git-show-hidden').click()")
-            assert page.eval(count) == 1
-            refresh_worktrees(page)
+            assert page.eval(count) == 2
+            review_screenshots(page, 'git-worktrees-refreshed')
     assert not target.exists() and (root / 'a.txt').is_file()
     assert git(root, 'branch', '--list', 'side').strip() == 'side'
     assert not page.exceptions

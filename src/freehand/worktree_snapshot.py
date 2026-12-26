@@ -162,15 +162,13 @@ def _hg_info(main: Path, records: dict, row: dict) -> dict:
     return hgflow.current(path)
 
 
-def _build(bench, project, discover, hidden):
+def _build(bench, project, discover):
     root, kind, path = project
     saved = _read(path)
     old = {w['path']: w for w in saved['worktrees']}
     data = _paths(root, kind, discover)
     rows = data['worktrees']
     data.update(version=_VERSION, occupancy={})
-    if kind == 'git':
-        data['hidden'] = [w['path'] for w in rows if w['path'] in hidden]
     for row in rows:
         raw = row['path']
         row['identity'] = _identity(Path(raw), kind)
@@ -217,7 +215,7 @@ def _build(bench, project, discover, hidden):
     yield 'done', data
 
 
-def refresh(bench, cwd: Path, discover: bool = False, *, hidden=()):
+def refresh(bench, cwd: Path, discover: bool = False):
     project = _project(cwd)
     require(project, STALE, 409)
     _, kind, path = project
@@ -230,7 +228,7 @@ def refresh(bench, cwd: Path, discover: bool = False, *, hidden=()):
         yield {'stage': 'done', **read(cwd)}
         return
     try:
-        for stage, data in _build(bench, project, discover, hidden):
+        for stage, data in _build(bench, project, discover):
             if stage == 'ref':
                 yield {'stage': stage, 'row': data, 'projectKey': path.stem}
             else:
@@ -252,8 +250,6 @@ def stream(handler, body: dict) -> None:
     if body.get('projectKey'):
         project = _project(cwd)
         require(project and project[2].stem == body['projectKey'], STALE, 409)
-    hidden = body.get('hidden', [])
-    require(isinstance(hidden, list) and all(isinstance(v, str) for v in hidden), STALE, 409)
     handler.send_response(200)
     handler.send_header('Content-Type', 'application/x-ndjson; charset=utf-8')
     handler.send_header('Cache-Control', 'no-store')
@@ -272,7 +268,7 @@ def stream(handler, body: dict) -> None:
                 connected = False  # Closing a menu or window does not cancel the user's explicit refresh.
 
     try:
-        for message in refresh(bench, cwd, body.get('discover') is True, hidden=set(hidden)):
+        for message in refresh(bench, cwd, body.get('discover') is True):
             emit(message)
     except (OSError, ValueError, RuntimeError) as exc:
         emit({'stage': 'error', 'error': str(exc)})
