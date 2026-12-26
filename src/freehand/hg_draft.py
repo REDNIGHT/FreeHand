@@ -84,13 +84,18 @@ def bind(bench, cwd: Path, data: dict, metadata: dict) -> Path:
     path = Path(str(data.get('path')))
     require(path.is_absolute() and path.resolve() == path and data['identity'] == _identity(path, 'hg'), STALE, 409)
     creating = action == 'worktree'
-    target = _target(root, None if creating else path, data.get('target', ''), follow=action == 'use')
+    follow_parent = creating and data.get('fromParent') is True
+    mainline = data.get('target', '')
+    # The default mainline is the same named branch as the parent, even across Shares.
+    parent_target = (follow_parent and isinstance(mainline, dict) and mainline.get('kind') == 'branch'
+                     and mainline.get('name') == data.get('expected'))
+    target = _target(root, None if creating else path, mainline, follow=action == 'use' or parent_target)
 
     def prepare(tree):
         here = hgflow.current(tree)
         if action != 'use':
-            require((here['node'], here['branch'], here['bookmark']) ==
-                    (data.get('node'), data.get('expected'), data.get('bookmark')), STALE, 409)
+            require((here['branch'], here['bookmark']) == (data.get('expected'), data.get('bookmark')), STALE, 409)
+            require(follow_parent or here['node'] == data.get('node'), STALE, 409)
             if creating:
                 return here
             here = _apply(bench, tree, data, here)

@@ -67,10 +67,9 @@ window.freehandWorktrees = (() => {
   }
   async function run(source, discover) {
     const body = view.session ? { session: view.session, cwd: source.cwd } : { folder: source.cwd };
-    const hidden = source.vcs === 'git' ? recall('freehand.hiddenGitWorktrees', {})[source.main || source.root] : [];
     const response = await fetch('/api/workbench/worktree-snapshot', { method: 'POST',
       headers: { ...window.freehandAuthHeaders(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...body, discover, hidden: hidden || [], projectKey: source.projectKey }) });
+      body: JSON.stringify({ ...body, discover, projectKey: source.projectKey }) });
     if (!response.ok) return readResponse(response);
     let buffer = '', data;
     for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {

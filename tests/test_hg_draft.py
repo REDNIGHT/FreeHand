@@ -5,6 +5,7 @@ from freehand import conversation_branch, hgflow, hgshares
 from freehand.vcs import hg
 from test_checkout_draft import proposal, submit
 from test_mercurial import client as hg_client, repo as hg_repo
+from test_workbench import create
 
 client = hg_client
 repo = hg_repo
@@ -164,3 +165,18 @@ def test_typed_hg_branch_and_share_on_first_send(client, repo):
     tree = client.hub.controller(result['id']).cwd
     assert tree.name == 'review-files' and hgflow.current(tree)['branch'] == 'review'
     assert hgflow.current(repo)['branch'] == 'trial'
+
+
+def test_child_rejects_moved_explicit_bookmark_and_changed_parent_bookmark(client, repo):
+    hg(repo, 'bookmark', 'work')
+    parent = create(client)
+    data = proposal(client, action='worktree', directory='review', branch='review', fromParent=True)
+    request = {'cwd': str(repo), 'parent': parent, 'worktree': data}
+    data['target'] = target(data, 'bookmark', 'work')
+    (repo / 'code').write_text('parent change')
+    hg(repo, 'commit', '-m', 'advance bookmark')
+    assert client.request('/api/sessions', request)[0] == 409
+    data['target'] = target(data, 'branch', 'default')
+    hg(repo, 'bookmark', 'other')
+    assert client.request('/api/sessions', request)[0] == 409
+    assert not hgshares.registry(repo).exists()

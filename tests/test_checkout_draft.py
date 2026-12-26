@@ -157,11 +157,30 @@ def test_first_send_creates_branch_but_cannot_bind_existing_branch_to_new_folder
     assert git(root, 'branch', '--show-current').strip() == 'feature'
 
 
+def test_child_follows_parent_commit_only_for_parent_derived_worktree(client):
+    root = client.hub.cwd
+    git_repo(root)
+    parent = create(client)
+    data = proposal(client, action='worktree', directory='project-01', branch='main-01', fromParent=True)
+    (root / 'a.txt').write_text('committed')
+    git(root, 'commit', '-am', 'parent advanced')
+    tip = git(root, 'rev-parse', 'HEAD').strip()
+    (root / 'a.txt').write_text('uncommitted')
+    request = {'cwd': str(root), 'parent': parent}
+    assert client.request('/api/sessions', {**request, 'worktree': data | {'fromParent': False}})[0] == 409
+    code, result = client.request('/api/sessions', {**request, 'worktree': data})
+    assert code == 200, result
+    child = client.hub.controller(result['id'])
+    assert git(child.cwd, 'rev-parse', 'HEAD').strip() == session.info(child.dir)['worktree']['base'] == tip
+    assert (child.cwd / 'a.txt').read_text() == 'committed'
+    assert (root / 'a.txt').read_text() == 'uncommitted'
+
+
 def test_child_rechecks_parent_before_creating(client):
     root = client.hub.cwd
     git_repo(root)
     parent = create(client)
     data = proposal(client, action='worktree', directory='project-01', branch='main-01', fromParent=True)
-    git(root, 'commit', '--allow-empty', '-m', 'changed')
+    git(root, 'switch', '-c', 'other')
     code, _ = client.request('/api/sessions', {'cwd': str(root), 'parent': parent, 'worktree': data})
     assert code == 409 and not git(root, 'branch', '--list', 'main-01')
