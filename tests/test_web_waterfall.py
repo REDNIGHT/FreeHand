@@ -28,7 +28,7 @@ def test_board_and_details(board, chrome_page):
     search = board.post('add', directory='search', branch='feature/search', **board.source)['id']
     docs = board.post('add', directory='docs', branch='docs', **board.source)['id']
     for flow, title, stage in [(board.flow, '组件方案评审', 'prep'), (docs, '教程整理', 'prep'),
-                               (search, '搜索建议', 'prep'), (search, '优化搜索排序', 'queued'),
+                               (search, '搜索建议与关键词高亮优化', 'prep'), (search, '优化搜索排序', 'queued'),
                                (search, '更新使用说明', 'done')]:
         sid = board.post('create', flow=flow)['id']
         session.set_title(board.client.hub.controller(sid).dir, title)
@@ -88,10 +88,18 @@ def test_board_and_details(board, chrome_page):
         if (rule.borderTopWidth !== '1px' || ruleCenter !== (glyph.top + glyph.bottom) / 2) return false;
         if (play.bottom !== lane.top || glyph.bottom !== lane.top || lane.top !== add.top) return false;
         if (add.left < edge || add.right !== footer.right || add.width !== add.height) return false;
+        const long = document.querySelector('.wf-dot.prep bdi');
+        if (!long || long.scrollWidth <= long.clientWidth || getComputedStyle(long).textOverflow !== 'ellipsis' ||
+            long.textContent !== '搜索建议与关键词高亮优化') return false;
         const buttons = document.querySelectorAll('.wf-plus');
         return [...document.querySelectorAll('.wf-area')].every(area =>
             [...area.querySelectorAll('.wf-cell')].every((cell, i) =>
-                [...cell.querySelectorAll('.wf-dot span')].every(dot => center(dot) === center(buttons[i]))));
+                [...cell.querySelectorAll('.wf-dot')].every(dot => {
+                    const face = dot.querySelector('span');
+                    if (i === 1) return face.offsetWidth > 90 && face.offsetHeight === 22 &&
+                        dot.textContent === dot.title && face.contains(dot.querySelector('bdi'));
+                    return face.offsetWidth === 22 && center(face) === center(buttons[i]);
+                })));
     })()""")
     heights = "[...document.querySelectorAll('.wf-area')].map(area => area.offsetHeight)"
     centered = """[...document.querySelectorAll('.wf-label')].every(label => {
@@ -122,9 +130,7 @@ def test_board_and_details(board, chrome_page):
     })""")
     assert page.eval("""[...document.querySelectorAll('[data-stage=archive] .wf-cell')].map(cell =>
         [...cell.querySelectorAll('.wf-dot')].map(b => b.querySelector('span').textContent).sort())""") == [
-        ['旧'], ['关', '搜'], ['文']]
-    assert page.eval("""[...document.querySelectorAll('.wf-dot.archive bdi')].map(b => b.textContent).sort()""") == [
-        '关键词高亮', '搜索框样式']
+        ['旧'], ['关键词高亮', '搜索框样式'], ['文']]
     assert page.eval("document.querySelector('.wf-toggle').title") == '收起归档 4'
     assert page.eval("getComputedStyle(document.querySelector('.wf-toggle')).boxShadow !== 'none'")
     assert page.eval("document.querySelectorAll('.wf-lane')[1].ariaPressed") == 'true'

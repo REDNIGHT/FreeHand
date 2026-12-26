@@ -34,7 +34,6 @@
   min-height: max(var(--stage), (100cqh - var(--top) - var(--footer) - var(--stage)) / 3);
 }
 .wf-area[data-stage=running] { height: var(--stage); }
-.wf-area[data-stage=running] .wf-dot bdi { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wf-area + .wf-area { border-top: 1px solid var(--hair); }
 .wf-label { color: var(--muted); font-size: 10px; line-height: var(--toggle); place-self: center start;
   writing-mode: vertical-rl; text-orientation: sideways; white-space: nowrap;
@@ -44,25 +43,25 @@
   background: color-mix(in srgb, var(--muted) 45%, transparent); }
 .wf-item { display: flex; align-items: center; min-height: 29px; position: relative; }
 .wf-dot, .wf-link { --dot: var(--muted); }
-.wf-dot { display: flex; gap: 4px; padding: 2px; border-radius: 14px; align-items: center; max-width: 100%;
-  text-align: left; cursor: grab; z-index: 1; }
+.wf-dot { display: flex; width: 100%; padding: 2px; border-radius: 14px; cursor: grab; z-index: 1; }
 .wf-dot:active { cursor: grabbing; }
 .wf-dot.queued { --dot: var(--accent); }
 .wf-dot.done { --dot: var(--ok); }
 .wf-dot.running, .wf-link.running { --dot: var(--amber); cursor: pointer; }
 .wf-dot.stopped, .wf-link.stopped { --dot: var(--red); color: var(--red); }
-.wf-dot span { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 50%;
+.wf-dot span { display: flex; align-items: center; justify-content: center; width: 22px; height: 22px;
+  border-radius: 11px;
   background: var(--raised); color: var(--dot); border: 1px solid var(--dot); font-size: 11px; font-weight: 500; }
+.wf-dot .wf-pill { width: 100%; padding: 0 6px; }
 .wf-dot.running span { position: relative; box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot) 15%, transparent); }
 @media (prefers-reduced-motion: no-preference) {
-  .wf-dot.running span::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; pointer-events: none;
-    background: conic-gradient(transparent 240deg, #ff8a2a);
-    mask: radial-gradient(closest-side, transparent calc(100% - 2px), black calc(100% - 1.5px));
-    animation: tree-turn 1.5s linear infinite; }
+  .wf-dot.running span::after { content: ''; position: absolute; inset: -4px; padding: 2px; border-radius: 15px;
+    pointer-events: none; background: conic-gradient(from var(--drop-turn), transparent 240deg, #ff8a2a);
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude;
+    animation: drop-turn 1.5s linear infinite; }
 }
 .wf-dot[aria-pressed=true] { color: var(--accent); background: var(--select); }
 .wf-dot[aria-pressed=true] span { background: var(--dot); color: white; }
-.wf-dot bdi { font-size: 11px; overflow-wrap: anywhere; line-height: 1.4; }
 .wf-pin { width: 14px; height: 16px; position: absolute; left: -12px; z-index: 2; border-radius: 50%; }
 .wf-pin::before { content: ''; display: block; margin: auto; width: 7px; height: 7px; border-radius: 50%;
   background: var(--soft); box-shadow: 0 0 0 2px var(--side); }
@@ -86,7 +85,7 @@
 .wf-control .i { width: var(--play-size); height: var(--play-size); fill: currentColor; }
 .wf-control.held { color: var(--red); }
 .wf-control:disabled { color: var(--faint); cursor: default; }
-.wf-project, .wf-ref, .wf-lane bdi, .wf-log bdi, .wf-run { white-space: nowrap; overflow: hidden;
+.wf-project, .wf-ref, .wf-dot bdi, .wf-lane bdi, .wf-log bdi, .wf-run { white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
 .wf-lane bdi { display: block; direction: rtl; text-align: center; line-height: 17px; }
 .wf-add { display: grid; place-items: center; width: var(--lane); height: var(--lane); place-self: end; }

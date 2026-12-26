@@ -237,9 +237,10 @@ window.freehandWaterfall = (() => {
     });
   }
   function circle(f, row, wide) {
-    const title = name(row), b = button(`wf-dot ${row.stage}`, title, el('span', 'raw', Array.from(title)[0]));
+    const title = name(row), face = el('span', wide ? 'wf-pill' : 'raw');
+    face.append(wide ? el('bdi', 'raw', title) : Array.from(title)[0]);
+    const b = button(`wf-dot ${row.stage}`, title, face);
     b.dataset.id = row.id;
-    if (wide) b.append(el('bdi', 'raw', title));
     b.setAttribute('aria-pressed', String(selected.id === row.id));
     b.onclick = () => open(row.id);
     menu(b, () => conversationMenu(f, row));
