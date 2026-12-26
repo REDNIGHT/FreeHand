@@ -110,7 +110,7 @@ def test_hg_same_directory_bookmark_after_failed_command(client, repo, chrome_pa
     page.wait_for("document.querySelector('.hg-ref')?.textContent.includes('● renamed')", timeout=40)
     assert page.eval("document.querySelector('.chip.branch .checkout-label').textContent") == 'default'
     assert page.eval("document.querySelector('.chip.branch .ref-bookmark').textContent") == 'renamed'
-    assert page.eval("document.querySelector('.branch-mainline + .refresh').checkVisibility()")
+    assert page.eval("document.querySelector('.branch-tools .refresh:last-child').checkVisibility()")
     assert page.eval("view.stream === before && input.value === 'draft'") and not page.exceptions
 
 

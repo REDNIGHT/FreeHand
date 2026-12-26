@@ -530,9 +530,21 @@
     return { field, search };
   }
 
+  function draftTime(stamp) {
+    return stamp == null ? "?" : new Date(stamp * 1000).toJSON() ?? "?";
+  }
+
+  async function addCleanupDraft(sid, tools, cwd, action, format) {
+    const info = await request(action, { cwd }, sid);
+    if (!active(tools) || view.session !== sid || view.state?.cwd !== cwd) return;
+    const draft = format(info);
+    setInput(input.value ? `${input.value}\n\n${draft}` : draft);
+    grow(); keepDraft(); saveDrafts();
+  }
+
   function gitCleanupDraft({ root, mainline, branch, branches, settings }) {
     const facts = Object.entries(branches).map(([name, stamp]) =>
-      `${JSON.stringify(name)} · ${stamp == null ? "?" : new Date(stamp * 1000).toJSON() ?? "?"}`).join("\n");
+      `${JSON.stringify(name)} · ${draftTime(stamp)}`).join("\n");
     return tr(
       `Review local Git branches in ${JSON.stringify(root)} for cleanup. Mainline: ${JSON.stringify(mainline)}. ` +
       `Current branch: ${JSON.stringify(branch)}.\n` +
@@ -560,6 +572,50 @@
       "收到我的确认后，复核上述条件和所列提交 ID，跳过已变化或无法核实的分支。" +
       "仅非强制删除确认的本地分支，不修改远程分支或工作树。\n\n" +
       `本地分支及最后提交时间（快照，请实时复核）：\n${facts}`);
+  }
+
+  function hgCleanupDraft({ root, mainRoot, mainline, mainlineNode, branch, bookmark, refs, settings, shares }) {
+    const facts = (items, key) => items.map(item => {
+      const state = key === "bookmark" && item.active ? tr("active", "已激活")
+        : item.closed ? tr("closed", "已关闭") : "";
+      return `${JSON.stringify(item[key])} · ${draftTime(item.date?.[0])} · ${item.node}${state ? ` · ${state}` : ""}`;
+    }).join("\n");
+    const target = JSON.stringify({ ...mainline, node: mainlineNode });
+    const current = JSON.stringify({ branch, bookmark });
+    return tr(
+      `Review Mercurial refs in ${JSON.stringify(root)} (main checkout ${JSON.stringify(mainRoot)}). ` +
+      `Selected mainline: ${target}. Current checkout: ${current}.\n` +
+      "This turn is read-only. List bookmarks to delete and named branches to close separately, with names, " +
+      "changeset IDs, dates and reasons. Do not act until I send a separate message confirming specific items.\n" +
+      "Only recommend refs with no new commits for at least 7 days, using the changeset date (not ref creation " +
+      "time), whose changeset is an ancestor of the selected mainline. Keep the mainline and refs used by other " +
+      "Freehand conversations, including archived ones. Resolve bookmarks by checkout path, not name alone. " +
+      `Check same-store worktree.json metadata alongside ${JSON.stringify(settings)} and the Share registry ` +
+      `at ${JSON.stringify(shares)} if present. Do not read transcripts or credentials.\n` +
+      "Only delete bookmarks in this checkout; do not affect other Shares or remove any changesets. Skip active " +
+      "bookmarks by default. Only if I explicitly confirm deactivating and deleting a specific eligible bookmark " +
+      "may you deactivate it before deletion.\n" +
+      "Only close an unused named branch with exactly one open head. Closing creates a closing commit on that " +
+      "head; do it without switching checkouts or changing files. Recheck the conditions and changeset IDs after " +
+      "confirmation. Skip changed or unverifiable refs. Do not push.\n\n" +
+      `Bookmarks (snapshot; verify live):\n${facts(refs.bookmarks, "bookmark")}\n\n` +
+      `Named branches (snapshot; verify live):\n${facts(refs.branches, "branch")}`,
+      `请分析 ${JSON.stringify(root)} 里的 Hg 引用（主工作目录 ${JSON.stringify(mainRoot)}）。` +
+      `所选主线：${target}；当前检出：${current}。\n` +
+      "本轮只读分析，分别列出建议删除的书签和建议关闭的命名分支，注明名称、变更集 ID、时间和理由。" +
+      "等我另发一条消息确认具体项目后，再开始执行。\n" +
+      "只建议处理至少 7 天没有新提交、且所指变更集已包含在所选主线历史中的引用。" +
+      "按变更集时间计算，不按引用创建时间计算。保留主线及其他对话（含归档）仍在使用的引用；" +
+      "书签按工作目录和名称识别，不按名称跨 Share 匹配。" +
+      `从 ${JSON.stringify(settings)} 核对同一存储的会话工作树配置；` +
+      `如存在 Share 登记 ${JSON.stringify(shares)}，也核对登记工作目录。不要读会话正文或凭据。\n` +
+      "只删除当前工作目录的书签，不影响其他 Share，不删除变更集。默认跳过已激活书签；" +
+      "只有我明确确认对符合条件的指定书签「取消激活并删除」时，才先取消激活再删除。\n" +
+      "只关闭未被任何工作目录或对话使用、且只有一个未关闭分支头的命名分支。" +
+      "在已核实的分支头上创建关闭提交，不切换或改动工作目录。" +
+      "收到确认后复核所有条件和变更集 ID，跳过有变化或无法核实的项目，不推送。\n\n" +
+      `书签（快照，请实时复核）：\n${facts(refs.bookmarks, "bookmark")}\n\n` +
+      `命名分支（快照，请实时复核）：\n${facts(refs.branches, "branch")}`);
   }
 
   function branchHeader(field, refresh, tools) {
@@ -729,7 +785,8 @@
     const op = async (action, extra = {}) => {
       const result = await worktreeAction(sid, data, action, extra);
       if (sid !== view.session) return;
-      if (action === "branch-create" || action === "bookmark-create") toast(tr("Switched to ", "已切换到 ") + extra.name);
+      if (action === "branch-create") toast(tr("Branch name set: ", "已设置分支名：") + extra.name);
+      else if (action === "bookmark-create") toast(tr("Bookmark created: ", "已新建书签：") + extra.name);
       else if (result.output) toast(result.output.slice(-300));
       if (result.result) {
         const messages = {
@@ -762,11 +819,33 @@
       if (id !== version || !active(patch) || data.cwd !== view.state?.cwd) return;
       updatePatch(patch, d);
     };
+    const { field: searchField, search } = checkoutSearch("Search");
+    const branchTools = el("div", "branch-tools"), branchPane = el("div", "vcs-pane hg-refs");
+    const noRefs = text("No matching branches or bookmarks");
+    const stillHere = cwd => active(branchTools) && view.session === sid && view.state?.cwd === cwd;
+    const filterRefs = () => {
+      const query = search.value.trim().toLowerCase();
+      let matches = 0;
+      for (const item of branchPane.querySelectorAll(".hg-ref")) {
+        item.hidden = !item.dataset.refName.toLowerCase().includes(query);
+        if (!item.hidden) matches++;
+      }
+      noRefs.hidden = matches > 0;
+    };
+    search.oninput = filterRefs;
+    branchTools.append(searchField, button("New", async () => {
+      if (data.merging) return toast(tr("Finish the merge first.", "请先完成当前合并。"));
+      const { cwd, node } = data;
+      const name = await askText(tr("New bookmark", "新建书签"), tr("Bookmark name", "书签名"), "",
+        { action: tr("Create", "创建") });
+      if (name && stillHere(cwd)) await ok("bookmark-create", { name, node });
+    }), button("AI Cleanup", () => addCleanupDraft(sid, branchTools, data.cwd, "hg-cleanup-context", hgCleanupDraft)));
     const views = new Map();
-    const select = (name) => {
+    const select = (name, same) => {
       for (const t of tabs.children) t.classList.toggle("on", t.dataset.name === name);
-      const pane = el("div", "vcs-pane");
-      content.replaceChildren(pane);
+      const pane = name === "Branches" ? branchPane : el("div", "vcs-pane");
+      if (name !== "Branches") content.replaceChildren(pane);
+      else if (!same) content.replaceChildren(branchTools, pane);
       return views.get(name)(pane);
     };
     const tab = (name, label, draw) => {
@@ -817,12 +896,13 @@
     const ok = (action, extra) => op(action, { confirm: true, ...extra });
     tab("Branches", tr("Branches", "分支"), (pane) => {
       const refs = data.refs;
-      pane.classList.add("hg-refs");
+      pane.replaceChildren();
       const refRow = (name, item) => {
         const label = el("code", "file-name", name);
         label.title = `${name} · ${revision(item)}`;
         const line = row(activity.ref(label, item.date?.[0], Boolean(item.bookmark)));
         line.classList.add("hg-ref");
+        line.dataset.refName = item.bookmark || item.branch;
         return line;
       };
       const addMerge = (actions, kind, item) => {
@@ -860,9 +940,30 @@
         if (!item.active) addMerge(actions, "bookmark", item);
         pane.append(actions);
       }
-      pane.append(el("span", "git-sync", tr("Named branches", "命名分支")));
+      const setBranchName = button("Set branch name…", async () => {
+        const { cwd, branch, node, new_branch: pending, merging } = data;
+        if (merging) return toast(tr("Finish the merge first.", "请先完成当前合并。"));
+        const title = tr("Set branch name", "设置分支名");
+        const prompt = tr("The name is used for the next commit. Your files stay in place.",
+          "新分支名用于下一次提交，工作目录的文件不变。");
+        const name = await askText(title, prompt, "", { action: tr("Set", "设置") });
+        if (!name || !stillHere(cwd)) return;
+        const args = { name, node };
+        if (pending) {
+          if (name === branch) return;
+          const detail = tr(`${branch} has no commits yet. Replace it with ${name}? Your files stay in place.`,
+            `${branch} 尚未提交。将分支名更换为 ${name}？文件改动会保留。`);
+          if (!await confirmDialog(tr("Replace pending branch name?", "更换当前分支名称？"), detail,
+            tr("Replace", "更换")) || !stillHere(cwd)) return;
+          args.replace = branch;
+        }
+        await ok("branch-create", args);
+      }, "hg-set-branch");
+      const named = row(el("span", "git-sync", tr("Named branches", "命名分支")), setBranchName);
+      named.classList.add("hg-named-heading");
+      pane.append(named);
       if (data.new_branch) {
-        const pending = refRow("● " + data.branch, data);
+        const pending = refRow("● " + data.branch, { ...data, bookmark: "" });
         pending.querySelector("code").title += " · " + tr("Pending first commit", "待首次提交");
         pane.append(pending);
       }
@@ -887,31 +988,8 @@
         addMerge(actions, "branch", b);
         pane.append(actions);
       }
-      const createRef = (bookmark) => {
-        const title = bookmark ? tr("Create & switch bookmark", "新建并切换书签")
-          : tr("Create & switch branch", "新建并切换分支");
-        return button(title + "…", async () => {
-          if (data.merging) return toast(tr("Finish the merge first.", "请先完成当前合并。"));
-          const prompt = bookmark ? tr("Bookmark name", "书签名")
-            : tr(`From ${data.branch} at ${revision(data)}. Your changes stay in place.`,
-              `基于 ${data.branch}（${revision(data)}）创建，保留当前文件改动。`);
-          const name = await askText(title, prompt, "", { action: tr("Create & switch", "创建并切换") });
-          if (!name) return;
-          const args = { name, node: data.node };
-          if (!bookmark && data.new_branch) {
-            if (name === data.branch) return;
-            const detail = tr(`${data.branch} has no commits yet. Replace it with ${name}? Your files stay in place.`,
-              `${data.branch} 尚未提交。将分支名更换为 ${name}？文件改动会保留。`);
-            if (!await confirmDialog(tr("Replace pending branch name?", "更换当前分支名称？"), detail,
-              tr("Replace", "更换"))) return;
-            args.replace = data.branch;
-          }
-          await ok(bookmark ? "bookmark-create" : "branch-create", args);
-        });
-      };
-      const create = row(createRef(false), createRef(true));
-      create.classList.add("hg-create-refs");
-      pane.append(create);
+      pane.append(noRefs);
+      filterRefs();
     });
     tab("Remotes", tr("Remotes", "远程"), (pane) => {
       const { paths } = data;
@@ -1054,7 +1132,7 @@
         if (changed) renderFiles(list);
         list.scrollTop = top;
         if (selected) show(selected).catch(() => {});
-      } else if (changed) select(name);
+      } else if (changed) select(name, same);
     };
   }
 
@@ -1259,14 +1337,8 @@
         const name = await askText(tr("New branch", "新建分支"), tr("Branch name", "分支名"), "",
           { action: tr("Create", "创建") });
         if (name && stillHere(cwd)) await op("branch-new", { branch: name });
-      }), button("AI Cleanup", async () => {
-        const cwd = data.cwd;
-        const info = await request("git-cleanup-context", { cwd }, sid);
-        if (!stillHere(cwd)) return;
-        const draft = gitCleanupDraft(info);
-        setInput(input.value ? `${input.value}\n\n${draft}` : draft);
-        grow(); keepDraft(); saveDrafts();
-      }));
+      }), button("AI Cleanup", () =>
+        addCleanupDraft(sid, branchTools, data.cwd, "git-cleanup-context", gitCleanupDraft)));
       let updateFiles;
       const views = {
         Changes() {

@@ -35,12 +35,14 @@ def test_manage_refs(client, repo):
         status, response = post(client, 'git', sid, action=action, confirm=True, **args)
         assert status == 200, response
 
+    hg(repo, 'bookmark', 'existing')
     op('bookmark-create', name='task')
     refs = get(client, 'hg-info', sid, cwd=repo, tab='refs')[1]
     assert refs['branches'][0]['branch'] == 'default'
-    node = refs['bookmarks'][0]['node']
+    bookmarks = {item['bookmark']: item for item in refs['bookmarks']}
+    assert bookmarks['existing']['active'] and not bookmarks['task']['active']
+    node = bookmarks['task']['node']
     op('bookmark-rename', name='renamed', old='task', node=node)
-    op('bookmark-deactivate', old='renamed', node=node)
     op('bookmark-activate', old='renamed', node=node)
     op('bookmark-deactivate', old='renamed', node=node)
     op('bookmark-delete', old='renamed', node=node)
