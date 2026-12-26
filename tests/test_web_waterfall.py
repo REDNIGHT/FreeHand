@@ -171,7 +171,10 @@ def test_busy_stage_grows_and_board_scrolls(board, chrome_page):
     assert prep > queued == done > running == 44
     assert page.eval("""(() => {
         const viewport = document.querySelector('.wf-viewport');
-        return viewport.scrollHeight > viewport.clientHeight &&
+        const edge = viewport.getBoundingClientRect().right;
+        return edge === $('side').getBoundingClientRect().left + $('side').clientWidth &&
+            edge === document.querySelector('.resize-side').getBoundingClientRect().left &&
+            viewport.scrollHeight > viewport.clientHeight &&
             [...document.querySelectorAll('.wf-area')].every(a => a.scrollHeight <= a.clientHeight);
     })()""")
     review_screenshots(page, 'waterfall-overflow')
