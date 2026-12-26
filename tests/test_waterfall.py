@@ -132,6 +132,7 @@ def test_pause_and_manual_turn(board):
         release.set()
     c = board.client.hub.controller(a)
     wait_until(lambda: not c.busy and board.task(a)['stage'] == 'stopped')
+    assert board.task(a)['stop']['reason'] == 'paused'
     c.send('manual')
     wait_until(lambda: not c.busy)
     assert board.state()['held'] and len(board.fake.requests) == 2
@@ -169,6 +170,7 @@ def test_restart_holds_running_flow(board):
         session._atomic_write_json(c.dir / waterfall.FILE, {**board.task(sid), 'stage': 'running'})
     board.client.hub.waterfall.recover()
     assert board.state()['held'] and board.state()['rows'][0]['stage'] == 'stopped'
+    assert board.task(sid)['stop']['reason'] == 'restart'
     assert not board.fake.requests
 
 
@@ -247,12 +249,110 @@ def test_interrupted_turn_stops_only_its_flow(board, tmp_path):
     wait_until(lambda: not board.state()['active'])
     assert board.state()['held'] and len(board.fake.requests) == 1
     assert [r['stage'] for r in board.state()['rows']] == ['queued', 'stopped']
+    assert board.task(a)['stop']['reason'] == 'interrupted'
     other = board.post('add', directory='independent', branch='independent', **board.source)['id']
     c = board.post('create', flow=other, merge=True)['id']
     board.post('move', flow=other, id=c, stage='queued')
     board.post('start', flow=other)
     wait_until(lambda: board.task(c)['stage'] == 'done')
     assert '合并' in str(board.fake.requests[-1]) and board.state()['held']
+
+
+@pytest.mark.parametrize('failure', ['send', 'configure', 'save'])
+def test_automatic_dispatch_failure_keeps_queue_and_requires_manual_restart(board, monkeypatch, failure):
+    a, b, c = board.create(), board.create(), board.create()
+    for sid in (a, b, c):
+        board.queue(sid)
+    board.post('edit', id=b, run='second')
+    original = board.task(b)
+    controller = board.client.hub.controller(b)
+    write = session._atomic_write_json
+
+    def fail(*args):
+        raise OSError('test dispatch failed')
+
+    def fail_running(path, data):
+        if path == controller.dir / waterfall.FILE and data['stage'] == 'running':
+            fail()
+        write(path, data)
+
+    with monkeypatch.context() as patch:
+        if failure == 'save':
+            patch.setattr(session, '_atomic_write_json', fail_running)
+        else:
+            patch.setattr(controller, failure, fail)
+        board.post('start')
+        wait_until(lambda: not board.state()['active'])
+    state = board.state()
+    assert state['held'] and state['problem'] == 'test dispatch failed'
+    assert [row['id'] for row in state['rows'] if row['stage'] == 'queued'] == [b, c]
+    assert board.task(a)['stage'] == 'done' and board.task(b) == original
+    assert board.config(b)['read_only'] and len(board.fake.requests) == 1
+    board.post('start')
+    wait_until(lambda: not board.state()['active'])
+    assert not board.state()['problem'] and all(row['stage'] == 'done' for row in board.state()['rows'])
+    assert len(board.fake.requests) == 3
+
+
+def test_branch_change_between_tasks_holds_before_sending_next_message(board):
+    from test_workbench import git
+
+    a, b = board.create(), board.create()
+    board.queue(a)
+    board.queue(b)
+    original = board.task(b)
+
+    def first_turn(body):
+        git(board.path, 'switch', '-c', 'changed')
+        return [say('done')]
+
+    board.fake.script[0] = first_turn
+    board.post('start')
+    wait_until(lambda: not board.state()['active'])
+    assert board.state()['held'] and 'Branch mismatch' in board.state()['problem']
+    assert board.task(a)['stage'] == 'done' and board.task(b) == original
+    assert board.config(b)['read_only'] and len(board.fake.requests) == 1
+
+
+def test_failure_to_finish_holds_and_reports_without_taking_next_task(board, monkeypatch):
+    a, b = board.create(), board.create()
+    board.queue(a)
+    board.queue(b)
+    write = session._atomic_write_json
+
+    def fail_done(path, data):
+        if path.name == waterfall.FILE and data['stage'] == 'done':
+            raise OSError('cannot save result')
+        write(path, data)
+
+    monkeypatch.setattr(session, '_atomic_write_json', fail_done)
+    board.post('start')
+    wait_until(lambda: not board.state()['active'])
+    assert board.state()['held'] and board.state()['problem'] == 'cannot save result'
+    assert board.task(a)['stop'] == dict(reason='failed', detail='cannot save result')
+    assert board.task(b)['stage'] == 'queued' and len(board.fake.requests) == 1
+
+
+def test_model_failure_stops_and_keeps_detail_until_stage_changes(board, monkeypatch):
+    a, b = board.create(), board.create()
+    board.queue(a)
+    board.queue(b)
+    controller = board.client.hub.controller(a)
+
+    def fail_turn(*args):
+        controller.emit(dict(type='turn_end', status='error', summary='offline test error'))
+        return False
+
+    monkeypatch.setattr(controller, 'turn', fail_turn)
+    board.post('start')
+    wait_until(lambda: not board.state()['active'])
+    assert board.state()['held'] and not board.fake.requests
+    board.post('edit', id=a, run='updated')
+    detail = board.client.hub.waterfall.task_info(a)
+    assert detail['stop'] == dict(reason='failed', detail='offline test error')
+    assert board.task(b)['stage'] == 'queued'
+    board.post('move', id=a, stage='prep')
+    assert 'stop' not in board.task(a)
 
 
 def test_deleting_flow_releases_queued_child(board):

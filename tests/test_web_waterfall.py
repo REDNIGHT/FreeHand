@@ -224,6 +224,36 @@ def test_create_and_execute(board, chrome_page):
     assert len(board.fake.requests) == 1
 
 
+def test_failed_turn_shows_reason_and_leaves_next_task_queued(board, chrome_page, monkeypatch):
+    page = chrome_page
+    flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    first, second = (board.post('create', flow=flow)['id'] for _ in range(2))
+    for sid, title in [(first, '优化搜索排序'), (second, '更新搜索说明')]:
+        session.set_title(board.client.hub.controller(sid).dir, title)
+        board.post('move', flow=flow, id=sid, stage='queued')
+    controller = board.client.hub.controller(first)
+
+    def fail_turn(*args):
+        controller.emit(dict(type='turn_end', status='error', summary='服务暂时不可用'))
+        return False
+
+    monkeypatch.setattr(controller, 'turn', fail_turn)
+    show(board, page)
+    click(page, f'.wf-lane[data-flow="{flow}"]')
+    click(page, '.wf-control:enabled')
+    page.wait_for("!!document.querySelector('.wf-dot.stopped .wf-stop')")
+    assert page.eval("document.querySelector('.wf-dot.queued').dataset.id") == second
+    assert page.eval("document.querySelector('.wf-dot.stopped').title.split('\\n').slice(-2)") == [
+        '执行失败', '服务暂时不可用']
+    click(page, '.wf-dot.stopped')
+    page.wait_for("view.state?.waterfall_stage === 'stopped'")
+    page.eval('freehandPanels.openPanel("flow")')
+    page.wait_for("document.querySelector('.wf-task')?.textContent.includes('服务暂时不可用')")
+    assert page.eval("document.querySelector('.wf-task dd.stopped').textContent") == '执行失败'
+    review_screenshots(page, 'waterfall-stopped')
+    assert not board.fake.requests and not page.exceptions
+
+
 def test_drag_order_and_restore_archive(board, chrome_page):
     from test_web_conversation_tree import drag
 

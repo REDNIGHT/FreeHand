@@ -7,6 +7,9 @@ window.freehandWaterfall = (() => {
   const label = stage => ({prep: tr('Prep', '准备'), queued: tr('Queue', '排队'), running: tr('Run', '执行中'),
     done: tr('Done', '结束'), stopped: tr('Stopped', '已停止'), archive: tr('Archive', '归档'),
     versions: tr('Versions', '版本')})[stage];
+  const stopLabel = stop => ({paused: tr('Paused', '已暂停'), interrupted: tr('Interrupted', '已中断'),
+    failed: tr('Execution failed', '执行失败'), restart: tr('Previous run unfinished', '上次执行未完成')
+  })[stop.reason];
   const group = stage => stage === 'stopped' ? 'running' : stage;
   const rows = (flow, stage) => stage === 'archive' ? flow.archived : flow.rows.filter(r => group(r.stage) === stage);
   const name = r => r.title || tr('New conversation', '新对话');
@@ -84,6 +87,7 @@ window.freehandWaterfall = (() => {
           for (const f of lanes) {
             const next = update.find(item => item.id === f.id);
             if (!next) continue;
+            if (next.problem && next.problem !== f.problem) toast(`${f.title}: ${next.problem}`);
             const running = f.rows.find(r => r.stage === 'running');
             if (running && !next.rows.some(r => r.id === running.id && r.stage === 'running')) finished.push(f);
             Object.assign(f, next);
@@ -238,7 +242,14 @@ window.freehandWaterfall = (() => {
   function circle(f, row, wide) {
     const title = name(row), face = el('span', wide ? 'wf-pill' : 'raw');
     face.append(wide ? el('bdi', 'raw', title) : Array.from(title)[0]);
-    const b = button(`wf-dot ${row.stage}`, title, face);
+    const stop = row.stop;
+    const hint = stop ? [title, stopLabel(stop), stop.detail].filter(Boolean).join('\n') : title;
+    const b = button(`wf-dot ${row.stage}`, hint, face);
+    if (stop) {
+      const badge = el('b', 'wf-stop', {paused: '⏸', interrupted: '×', failed: '!', restart: '↻'}[stop.reason]);
+      badge.setAttribute('aria-hidden', 'true');
+      b.append(badge);
+    }
     b.dataset.id = row.id;
     b.setAttribute('aria-pressed', String(selected.id === row.id));
     b.onclick = () => open(row.id);
@@ -319,7 +330,8 @@ window.freehandWaterfall = (() => {
       top.append(plus(f));
       const controls = el('div', 'wf-controls');
       const title = f.active ? tr('Pause', '暂停') : f.held ? tr('Continue', '继续') : tr('Start', '开始');
-      const run = button('wf-control' + (f.held ? ' held' : ''), title, f.active ? '⏸' : icon('play'));
+      const run = button('wf-control' + (f.held ? ' held' : ''), f.problem ? `${title}\n${f.problem}` : title,
+        f.active ? '⏸' : f.problem ? '⚠' : icon('play'));
       run.disabled = !f.held && !f.active && !rows(f, 'queued').length;
       run.onclick = guard(async () => {
         run.disabled = true;
@@ -457,7 +469,8 @@ window.freehandWaterfall = (() => {
       flow = data.flow;
       fields.replaceChildren();
       field(tr('Flow', '所属流'), data.title);
-      field(tr('Stage', '当前阶段'), label(data.stage), data.stage);
+      field(tr('Stage', '当前阶段'), data.stop ? stopLabel(data.stop) : label(data.stage), data.stage);
+      if (data.stop?.detail) field(tr('Reason', '原因'), data.stop.detail, 'stopped');
       if (data.position) field(tr('Queue position', '排队位置'), tr(`#${data.position}`, `第 ${data.position} 位`));
       if (data.queued_at) field(tr('Queued at', '排队时间'), new Date(data.queued_at * 1000).toLocaleString());
       text.readOnly = data.stage === 'running';
@@ -506,6 +519,7 @@ window.freehandWaterfall = (() => {
     details.lastChild.append(change);
     field(tr('Branch', '分支'), f.branch);
     field(tr('Mainline', '主线'), main?.branch);
+    if (f.problem) field(tr('Flow stopped', '流已停止'), f.problem);
     body.replaceChildren(el('h2', 'raw', f.title), details);
   }
   async function info(project, id, all) {
