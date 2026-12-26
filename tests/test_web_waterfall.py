@@ -196,6 +196,7 @@ def test_create_and_execute(board, chrome_page):
     page.wait_for("view.state?.waterfall_stage === 'prep' && !!document.querySelector('.wf-dot')")
     click(page, '.wf-dot', button='right')
     page.wait_for("!!document.querySelector('.wf-menu')")
+    assert not page.eval("document.querySelector('.wf-menu').textContent.includes('编辑执行消息')")
     page.eval("[...document.querySelectorAll('.wf-menu button')].find(b=>b.textContent==='排队执行').click()")
     page.wait_for("$('input').disabled && !document.querySelector('.wf-control').disabled")
     assert not board.fake.requests
@@ -204,6 +205,8 @@ def test_create_and_execute(board, chrome_page):
     try:
         click(page, '.wf-control')
         page.wait_for("!!document.querySelector('.wf-dot.running')")
+        page.eval('freehandPanels.openPanel("flow")')
+        page.wait_for("document.querySelector('.wf-message')?.readOnly === true")
         ring = "getComputedStyle(document.querySelector('.wf-dot.running span'), '::after')"
         assert page.eval(f"{ring}.animationDuration") == '1.5s'
         assert page.eval("""[...document.querySelectorAll('.wf-dot.running span, .wf-dot.running bdi')]
@@ -217,6 +220,7 @@ def test_create_and_execute(board, chrome_page):
     finally:
         release.set()
     page.wait_for("!!document.querySelector('.wf-dot.done') && !$('input').disabled")
+    page.wait_for("document.querySelector('.wf-message')?.readOnly === false")
     assert len(board.fake.requests) == 1
 
 
@@ -331,4 +335,48 @@ def test_switch_flow_from_board_and_tree(board, chrome_page, tmp_path):
     click(page, '#dialog .ink')
     page.wait_for(f"{fields}[1] === 'feature/review'")
     assert board.config(sid)['workdir'] == original
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_flow_tab_message_and_live_queue(board, chrome_page):
+    page = chrome_page
+    first, sid = board.create(), board.create()
+    board.queue(first)
+    board.queue(sid)
+    queued = board.config(sid)['waterfall']['queued_at']
+    normal = show(board, page)
+    page.eval('freehandPanels.openPanel("files")')
+    page.wait_for("!!document.querySelector('.drawer-tabs [data-panel=bot]')")
+    assert not page.eval("!!document.querySelector('.drawer-tabs [data-panel=flow]')")
+    page.eval(f"openSession('{sid}')")
+    page.wait_for(f"view.session === '{sid}' && view.state.waterfall_stage === 'queued'")
+    page.eval('freehandPanels.openPanel("files")')
+    tab = '.drawer-tabs [data-panel=flow]'
+    page.wait_for(f"document.querySelector('{tab}')?.previousElementSibling.dataset.panel === 'bot'")
+    assert page.eval(f"document.querySelector('{tab}').nextElementSibling === null")
+    click(page, tab)
+    page.wait_for("document.querySelector('.wf-task')?.textContent.includes('第 2 位')")
+    assert page.eval("document.querySelectorAll('.wf-task dt').length") == 4
+    field = "document.querySelector('.wf-message')"
+    page.eval(f'{field}.select()')
+    page.call('Input.insertText', {'text': '请按已确认的方案执行。\n完成后运行相关测试。'})
+    page.wait_for("document.querySelector('.wf-save').textContent === '已保存'")
+    state = board.config(sid)['waterfall']
+    assert state['run'] == '请按已确认的方案执行。\n完成后运行相关测试。' and state['queued_at'] == queued
+    assert [r['id'] for r in board.state()['rows']] == [first, sid]
+    review_screenshots(page, 'flow-tab')
+    board.post('move', id=sid, stage='queued', anchor=first, after=False)
+    page.wait_for("document.querySelector('.wf-task').textContent.includes('第 1 位')")
+    board.post('move', id=sid, stage='queued', anchor=first, after=True)
+    page.wait_for("document.querySelector('.wf-task').textContent.includes('第 2 位')")
+    board.post('move', id=first, stage='prep')
+    page.wait_for("document.querySelector('.wf-task').textContent.includes('第 1 位')")
+    board.post('move', id=sid, stage='prep')
+    page.wait_for("document.querySelectorAll('.wf-task dt').length === 2")
+    page.eval(f'{field}.select()')
+    page.call('Input.insertText', {'text': '离开分页保存'})
+    click(page, '.drawer-tabs [data-panel=files]')
+    page.eval(f"openSession('{normal}')")
+    page.wait_for(f"view.session === '{normal}'")
+    assert board.config(sid)['waterfall']['run'] == '离开分页保存'
     assert not board.fake.requests and not page.exceptions

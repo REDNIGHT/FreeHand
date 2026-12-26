@@ -102,3 +102,11 @@
 textarea.wf-message { width: 100%; min-height: 220px; resize: vertical; font: inherit; margin: 12px 0; padding: 8px;
   color: var(--ink); border: 1px solid var(--hair); border-radius: 8px; background: var(--bg); }
 #composer :disabled:is(#attach, #input, #send) { opacity: .5; cursor: not-allowed; }
+.wf-task .project-info { margin-bottom: 20px; padding-bottom: 18px; border-bottom: 1px solid var(--hair); }
+.wf-task dd.queued { color: var(--accent); }
+.wf-task dd.running { color: var(--amber); }
+.wf-task dd.done { color: var(--ok); }
+.wf-task dd.stopped { color: var(--red); }
+.wf-heading { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
+.wf-save { color: var(--muted); font-weight: 400; overflow-wrap: anywhere; }
+.wf-message:read-only { background: var(--fill); }

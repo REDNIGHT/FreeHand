@@ -2003,7 +2003,16 @@ function showEvent(ev) {
       break;
     }
     case "waterfall":
-      if (view.state) { view.state.waterfall_stage = ev.stage; drawStopping(); drawInputMode(); }
+      if (view.state) {
+        view.state.waterfall_stage = ev.stage;
+        drawStopping(); drawInputMode();
+        if (view.drawer) window.freehandPanels.drawTabs(view.drawer);
+        if (!ev.stage && document.querySelector('.wf-task')) closeDrawer();
+        else window.freehandWaterfall.refreshTask();
+      }
+      break;
+    case "waterfall_queue":
+      window.freehandWaterfall.refreshTask();
       break;
     case "input_mode":
       applyInputMode(ev);

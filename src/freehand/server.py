@@ -977,6 +977,8 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001  (no key, no network, a service without a model list)
                 code, message = connections.discovery_error(exc)
                 raise ApiError(502, message, code="discovery_" + code) from None
+        elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "flow":
+            self.json(hub.waterfall.task_info(parts[2]))
         elif parts == ["api", "waterfall", "flows"]:
             self.json(hub.waterfall.snapshot(query.get('path')))
         elif parts == ["api", "waterfall", "flows", "events"]:

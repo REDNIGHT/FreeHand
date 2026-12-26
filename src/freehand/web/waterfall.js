@@ -143,22 +143,6 @@ window.freehandWaterfall = (() => {
     menu(b, () => [[tr('New merge conversation', '新建合并对话'), () => create(true)]]);
     return b;
   }
-  function edit(row, flow) {
-    return openDialog((box, done) => {
-      const text = el('textarea', 'wf-message'), actions = el('div', 'row');
-      text.value = row.run;
-      const save = button('btn ink', '', tr('Save', '保存')), cancel = button('btn', '', tr('Cancel', '取消'));
-      cancel.onclick = () => done(null);
-      save.onclick = guard(async () => {
-        if (!text.value.trim()) return text.focus();
-        await change('edit', {id: row.id, flow, run: text.value});
-        done(null);
-      });
-      actions.append(cancel, save);
-      box.append(el('h2', '', tr('Edit execution message', '编辑执行消息')), text, actions);
-      text.focus();
-    });
-  }
   const move = (flow, id, stage, anchor, after) => change('move', {flow, id, stage, anchor, after});
   async function archive(id, on) {
     await flagSession(id, 'archived', on);
@@ -174,7 +158,6 @@ window.freehandWaterfall = (() => {
         : tr('Requeue', '重新排队'), jump('queued')]);
       if (stage !== 'prep') items.push([stage === 'queued' ? tr('Cancel queue', '取消排队')
         : tr('Back to prep', '回到准备'), jump('prep')]);
-      items.push([tr('Edit execution message', '编辑执行消息'), () => edit(row, f.id)]);
       if (stage !== 'done') items.push([tr('Mark done', '跳到结束'), jump('done')]);
       const list = rows(f, group(stage)), i = list.indexOf(row);
       const shift = at => !list[at] || i === at ? null : guard(() => move(f.id, id, stage, list[at].id, i < at));
@@ -422,6 +405,64 @@ window.freehandWaterfall = (() => {
     }));
     freehandPanels.checkoutPicker(anchor, tr('Switch worktree', '切换工作树'), items, {trees: true});
   }
+  function refreshTask() {
+    document.querySelector('.wf-task')?.dispatchEvent(new Event('refresh'));
+  }
+  async function taskPanel(body, sid) {
+    const project = view.state.project;
+    const fields = el('dl', 'project-info'), text = el('textarea', 'wf-message raw');
+    const title = tr('Execution message', '执行消息'), status = el('small', 'wf-save');
+    text.setAttribute('aria-label', title);
+    status.setAttribute('role', 'status');
+    const heading = el('div', 'wf-heading', title);
+    heading.append(status);
+    let flow, saved, timer, saving = false, dirty = false, seq = 0;
+    const field = (key, value, cls = '') => fields.append(el('dt', '', key), el('dd', 'raw ' + cls, value));
+    async function update() {
+      const ticket = ++seq;
+      const data = await api(`/api/sessions/${sid}/flow`);
+      if (ticket !== seq || !body.isConnected || view.session !== sid) return;
+      flow = data.flow;
+      fields.replaceChildren();
+      field(tr('Flow', '所属流'), data.title);
+      field(tr('Stage', '当前阶段'), label(data.stage), data.stage);
+      if (data.position) field(tr('Queue position', '排队位置'), tr(`#${data.position}`, `第 ${data.position} 位`));
+      if (data.queued_at) field(tr('Queued at', '排队时间'), new Date(data.queued_at * 1000).toLocaleString());
+      text.readOnly = data.stage === 'running';
+      if (!dirty && !saving && saved !== data.run) text.value = saved = data.run;
+    }
+    async function save() {
+      clearTimeout(timer);
+      if (saving || !dirty || text.readOnly) return;
+      const run = text.value.trim();
+      if (!run) { status.textContent = tr('Enter a message', '请填写执行消息'); return; }
+      saving = true;
+      status.textContent = tr('Saving…', '保存中…');
+      try {
+        await act('edit', {id: sid, flow, run}, project);
+        saved = run;
+        dirty = text.value.trim() !== saved;
+        status.textContent = tr('Saved', '已保存');
+      } catch (err) {
+        status.textContent = err.message;
+        if (!body.isConnected) toast(err.message);
+      } finally {
+        saving = false;
+        if (dirty && text.value.trim() !== run) save();
+      }
+    }
+    text.oninput = () => {
+      dirty = text.value.trim() !== saved;
+      status.textContent = dirty ? tr('Unsaved', '未保存') : '';
+      clearTimeout(timer);
+      if (dirty) timer = setTimeout(save, 400);
+    };
+    text.onblur = save;
+    body.classList.add('wf-task');
+    body.addEventListener('refresh', guard(update));
+    await update();
+    body.replaceChildren(fields, heading, text);
+  }
   function describe(body, f, all) {
     const main = all.find(lane => lane.worktree === detail.path);
     const details = el('dl', 'project-info');
@@ -446,5 +487,5 @@ window.freehandWaterfall = (() => {
       if (f) describe(body, f, data);
     } catch (err) { if (body.isConnected) toast(err.message); }
   }
-  return {sync, info, remove};
+  return {sync, info, remove, taskPanel, refreshTask};
 })();

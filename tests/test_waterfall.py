@@ -339,3 +339,21 @@ def test_switch_rejects_stale_or_already_bound_target(board, tmp_path):
     assert [w['path'] for w in board.post('switch-options')['worktrees']] == [board.path]
     board.post('switch', **change, status=409)
     assert board.config(sid)['workdir'] == board.path
+
+
+def test_flow_tab_only_returns_selected_task_without_history(board, monkeypatch):
+    def info(sid):
+        return board.client.request(f'/api/sessions/{sid}/flow')
+
+    first, second = board.create(), board.create()
+    board.queue(first)
+    board.queue(second)
+    monkeypatch.setattr(waterfall, 'history', lambda f: pytest.fail('unexpected history query'))
+    board.post('edit', id=second, run='本对话执行消息')
+    status, detail = info(second)
+    assert status == 200 and detail == dict(flow=board.flow, title=board.state()['title'], stage='queued',
+                                             run='本对话执行消息', position=2,
+                                             queued_at=board.config(second)['waterfall']['queued_at'])
+    board.post('move', id=first, stage='prep')
+    assert info(second)[1]['position'] == 1 and 'position' not in info(first)[1]
+    assert info(create(board.client))[0] == 409

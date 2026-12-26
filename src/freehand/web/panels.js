@@ -455,6 +455,7 @@
   const TABS = [["changes", "Changes", "改动"], ["files", "Files", "文件"], ["git", "Git", "Git"],
     ["preview", "Preview", "预览"], ["taskPanel", "Task panel", "任务面板"],
     ["scheduler", "Scheduled tasks", "定时任务"], ["bot", "Bot", "Bot"]];
+  const conversationTabs = () => view.state?.waterfall_stage ? [...TABS, ["flow", "Flow", "流"]] : TABS;
   // in the panel's header, in its title's place: the tab says what the panel shows
   const tabs = el("nav", "drawer-tabs");
   tabs.setAttribute("aria-label", tr("Side panel", "侧边面板"));
@@ -466,7 +467,7 @@
   tabs.before(back);
   function openPanel(key, options) {
     if (view.projectView) return window.freehandProject.open(key);
-    if (!TABS.some(([tab]) => tab === key) || (key === "changes" && !view.session)) key = "files";
+    if (!conversationTabs().some(([tab]) => tab === key) || (key === "changes" && !view.session)) key = "files";
     return window.freehandTaskPanel.leave(() => {
       keep("freehand.panelTab", key);
       if (key === "changes") return guard(showChanges)();
@@ -478,7 +479,7 @@
     // a document open from the list is not the list: the panel goes back to it instead
     const active = kind === "workbench" ? window.freehandWorkbench?.selected() : kind === "files" ? null : kind;
     const available = active === "flowInfo" ? [["flowInfo", "Flow info", "流信息"]]
-      : view.projectView ? window.freehandProject.tabs() : TABS;
+      : view.projectView ? window.freehandProject.tabs() : conversationTabs();
     tabs.hidden = !available.some(([key]) => key === active);
     back.hidden = kind !== "files";
     $("drawer").classList.toggle("tabbed", !tabs.hidden);
@@ -502,6 +503,7 @@
     // changes only in a conversation; else what this conversation changed, if anything, or its files
     const sid = view.session, saved = recall("freehand.panelTab", null);
     const shows = { taskPanel: true, scheduler: true, bot: true, changes: Boolean(sid), files: true,
+      flow: Boolean(view.state?.waterfall_stage),
       git: Boolean(summary?.repo),
       preview: Boolean(sid && recall("freehand.previewURLs", {})[sid]) };
     openPanel(saved && shows[saved] ? saved : sid && view.changes?.files?.length ? "changes" : "files");

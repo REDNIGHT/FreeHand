@@ -129,6 +129,23 @@ class Waterfall:
         return sorted(rows, key=lambda r: (STAGES[r['stage']], order.get(r['id'], len(order)),
                                            tree.nodes[r['id']]['created']))
 
+    def task_info(self, sid):
+        with self.lock:
+            tree = conversation_tree.layout()
+            fid = tree.parents.get(sid)
+            node = tree.empty_nodes.get(fid, {})
+            require('flow' in node, STALE, 409)
+            archived = tree.nodes[sid].get('archived')
+            rows = self.rows(tree, fid, archived=archived)
+            row = next((r for r in rows if r['id'] == sid), None)
+            require(row, STALE, 409)
+            stage = 'archive' if archived else row['stage']
+            result = dict(flow=fid, title=node['title'], stage=stage, run=row['run'], queued_at=row['queued_at'])
+            if stage == 'queued':
+                queue = [r['id'] for r in rows if r['stage'] == 'queued']
+                result['position'] = queue.index(sid) + 1
+            return result
+
     def snapshot(self, path, *, commits=True):
         with self.lock:
             tree = conversation_tree.layout()
@@ -227,6 +244,11 @@ class Waterfall:
             layout.dirty = True
 
         conversation_tree.layout(edit=update)
+        for other in rows:
+            if other['stage'] == 'queued' and (anchor or other['id'] != sid):
+                c = self.hub.controllers.get(other['id'])
+                if c and c.listeners:
+                    c.emit({'type': 'waterfall_queue'})
 
     def create(self, path, fid, flow, data):
         root = Path(path)
