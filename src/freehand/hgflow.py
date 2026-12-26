@@ -171,6 +171,18 @@ def branch_view(root: Path, *, fields: str = 'branch,closed,current', include_br
         return {**here.result(), 'refs': result}
 
 
+def cleanup_context(c, cwd: Path, root: Path) -> dict:
+    from freehand import conversation_branch, hg_merge_target, hgshares
+
+    state = hg_merge_target.choices(c, cwd, root, menu=False)
+    require(state.get('targetId'), 'Set a local mainline first. 请先设置本地主线。', 409)
+    main, destination = Path(state['mainRoot']), state['destination']
+    page = branch_view(root)
+    return {'root': str(root), 'mainRoot': str(main), 'mainline': destination, 'mainlineNode': state['targetId'],
+            'branch': page['branch'], 'bookmark': page['bookmark'], 'refs': page['refs'],
+            'settings': str(c.dir / conversation_branch.FILE), 'shares': str(hgshares.registry(main))}
+
+
 def details(root: Path, data: dict) -> dict:
     tab = data.get('tab')
     if tab == 'refs':
@@ -241,7 +253,7 @@ def manage(root: Path, data: dict) -> dict:
     elif action == 'branch-close':
         return close_branch(root, data)
     elif action == 'bookmark-create':
-        out = hg(root, 'bookmark', '--', name)
+        out = hg(root, 'bookmark', '--inactive', '--', name)
     elif action in ('bookmark-rename', 'bookmark-delete', 'bookmark-deactivate', 'bookmark-activate'):
         old = data.get('old')
         bookmarks = json.loads(hg(root, 'bookmarks', '-Tjson'))

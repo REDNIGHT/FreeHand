@@ -110,6 +110,7 @@ def test_hg_same_directory_bookmark_after_failed_command(client, repo, chrome_pa
     page.wait_for("document.querySelector('.hg-ref')?.textContent.includes('● renamed')", timeout=40)
     assert page.eval("document.querySelector('.chip.branch .checkout-label').textContent") == 'default'
     assert page.eval("document.querySelector('.chip.branch .ref-bookmark').textContent") == 'renamed'
+    assert page.eval("document.querySelector('.branch-tools .refresh:last-child').checkVisibility()")
     assert page.eval("view.stream === before && input.value === 'draft'") and not page.exceptions
 
 
@@ -235,7 +236,8 @@ def test_branch_page_reads_without_scripts_and_refreshes_actions_on_demand(proje
         freehandWorkbench.open('git', {tab:'Branches'})''')
     page.wait_for("document.querySelector('.branch-tools button:enabled')?.textContent === 'New'")
     git(root, 'branch', 'second')
-    page.eval("document.querySelector('#drawer .refresh').click()")
+    assert page.eval("!document.querySelector('#drawer-tools .refresh')")
+    click(page, '.branch-tools .refresh:last-child')
     page.wait_for("document.querySelectorAll('.checkout-ref').length === 2")
     click(page, '.branch-tools button')
     page.wait_for('dialog.open')
@@ -268,8 +270,8 @@ def test_git_branch_toolbar_filters_and_only_drafts_ai_cleanup(project, chrome_p
     page.eval("freehandLanguage('zh')")
     page.wait_for("document.querySelector('.branch-tools input')?.placeholder === '搜索' && "
                   "document.querySelector('.branch-mainline span')?.textContent.includes('release/test')")
-    assert page.eval("[...document.querySelectorAll('.branch-tools button')].map(b => b.textContent)") == [
-        '新建', 'AI 清理']
+    assert page.eval("[...document.querySelectorAll('.branch-tools button')].map(b => b.textContent || b.title)") == [
+        '新建', 'AI 清理', '刷新本地分支']
     assert page.eval('''(() => {
       const nodes = document.querySelectorAll('.branch-tools input, .branch-tools button');
       const center = node => { const r = node.getBoundingClientRect(); return r.top + r.height / 2; };
@@ -282,7 +284,7 @@ def test_git_branch_toolbar_filters_and_only_drafts_ai_cleanup(project, chrome_p
     assert page.eval("[...document.querySelectorAll('.branch-rows .wb-row:not([hidden])')]"
                      ".map(row => row.dataset.branch)") == ['topic/recent']
     assert page.eval("view.stream === before")
-    click(page, '.branch-tools button:last-child')
+    click(page, '.branch-tools button:has(+ .refresh)')
     page.wait_for("input.value.includes('本地分支及最后提交时间')")
     assert page.eval('document.activeElement === input && !dialog.open')
     draft = page.eval('input.value')

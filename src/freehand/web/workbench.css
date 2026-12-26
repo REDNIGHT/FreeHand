@@ -14,7 +14,8 @@
 .git-heading { justify-content: space-between; }
 .git-options { border-color: transparent; font-size: 12px; color: var(--muted); }
 .git-content { display: flex; flex-direction: column; gap: 12px; }
-.branch-mainline { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none;
+.branch-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+.branch-mainline { display: flex; align-items: center; justify-content: space-between; gap: 8px;
   color: var(--soft); font-size: 13px; padding: 6px 8px; border-bottom: 1px solid var(--hair); }
 .branch-mainline span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .branch-mainline:is(:enabled:hover, [aria-expanded=true]) { background: var(--hover); color: var(--ink); }
@@ -204,14 +205,14 @@ dialog.settings .card.conn-sub .model-checklist-row .model-checklist-mark { colo
 .vcs-pane { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .vcs-pane:empty { display: none; }
 .workbench .wb-tabs.hg-tabs { flex-wrap: wrap; }
-.hg-create-refs { justify-content: flex-end; }
+.hg-named-heading { justify-content: space-between; }
 .hg-refs { gap: 12px; container-type: inline-size; }
 .hg-ref { flex-wrap: nowrap; }
 .hg-ref .file-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hg-ref .btn { flex-shrink: 0; }
 @container (max-width: 400px) {
   .hg-ref { gap: 4px; }
-  .hg-ref .btn, .hg-create-refs .btn { font-size: 12px; padding: 5px 6px; }
+  .hg-ref .btn, .hg-set-branch { font-size: 12px; padding: 5px 6px; }
 }
 .hg-worktree .what, .hg-scan-result { overflow-wrap: anywhere; }
 .workbench .card.hg-worktree { flex-wrap: nowrap; gap: 5px; container-type: inline-size; }

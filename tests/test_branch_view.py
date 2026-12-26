@@ -125,3 +125,23 @@ def test_hg_branch_view_only_runs_three_concurrent_local_reads(mercurial, repo, 
     assert bookmark['node'] == page['node'] and bookmark['date'][0] == page['committed']
     closed = next(b for b in page['refs']['branches'] if b['branch'] == 'closed')
     assert closed['closed'] and closed['date'] and closed['node'] != page['node']
+
+
+def test_hg_cleanup_context_uses_mainline_identity_and_checkout_bookmarks(mercurial, repo):
+    from test_hgshares import share
+
+    hg(repo, 'bookmark', 'mainline')
+    c = share(mercurial, branch='private-ref')
+    sid = c.dir.name
+    conversation_branch.save_merge(c.dir, {'hgRef': {'kind': 'bookmark', 'name': 'mainline', 'path': str(repo)}})
+    assert get(mercurial, 'hg-cleanup-context', sid, cwd=repo)[0] == 409
+    status, result = get(mercurial, 'hg-cleanup-context', sid, cwd=c.cwd)
+    assert status == 200
+    assert result['root'] == str(c.cwd) and result['mainRoot'] == str(repo)
+    assert result['mainline'] == {'path': str(repo), 'branch': 'default', 'bookmark': 'mainline'}
+    assert result['mainlineNode'] == hg(repo, 'log', '-r', 'mainline', '-T', '{node}')
+    assert result['shares'] == str(hgshares.registry(repo))
+    bookmark, = result['refs']['bookmarks']
+    assert bookmark['bookmark'] == 'private-ref' and bookmark['active'] and bookmark['date']
+    conversation_branch.save_merge(c.dir, {'hg': {}})
+    assert get(mercurial, 'hg-cleanup-context', sid, cwd=c.cwd)[0] == 409

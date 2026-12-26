@@ -680,6 +680,12 @@ class Workbench:
             require(str(cwd) == data.get("cwd"), "The working folder changed.", 409)
             require(not vcs.hg_root(cwd), "Branch cleanup is only available for Git.")
             return gitflow.cleanup_context(c, cwd)
+        if action == "hg-cleanup-context":
+            from freehand import hgflow
+            require(str(cwd) == data.get("cwd"), "The working folder changed.", 409)
+            root = vcs.hg_root(cwd)
+            require(root is not None, "Branch cleanup here requires Mercurial.")
+            return hgflow.cleanup_context(c, cwd, root)
         if action == "files":
             base = c.dir if data.get("root") == "session" else cwd
             folder = inside(base, data.get("path") or ".")

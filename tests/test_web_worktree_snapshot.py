@@ -207,5 +207,10 @@ def test_worktree_toolbar_search_and_tab_switch(client, chrome_page, tmp_path):
           && !bar.querySelector('.worktree-new span').checkVisibility() && bar.querySelector('.worktree-new').title;
     })()""")
     click(page, '.wb-tabs [data-name=Branches]')
-    page.wait_for("!!document.querySelector('#drawer-tools .refresh') && !document.querySelector('.worktree-tools')")
+    page.wait_for("!!document.querySelector('.branch-tools .refresh')")
+    assert page.eval("document.querySelector('.branch-tools').scrollWidth <= 280")
+    assert page.eval("!document.querySelector('.worktree-tools')")
+    click(page, '.wb-tabs [data-name=Changes]')
+    page.wait_for("document.querySelector('#drawer-tools .refresh')?.title === 'Refresh'")
+    assert page.eval("document.querySelectorAll('#drawer .refresh').length") == 1
     assert not page.exceptions
