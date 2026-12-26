@@ -198,6 +198,8 @@ class Controller:
         self.transport_notice: dict[str, Any] | None = None
         self.seq = 0
         self.buffer: deque[dict[str, Any]] = deque(maxlen=500)   # recent events for SSE Last-Event-ID replay
+        # A tab can leave before a follow-up is returned. Keep it until the draft save succeeds.
+        self.pending_returns: dict[str, dict[str, Any]] = {}
         self.titling = False
         self.asked_at = 0.0                               # when the person last sent a message that started a turn
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
@@ -249,6 +251,9 @@ class Controller:
                 self._said = ""
             self.seq += 1
             event = {**event, "seq": self.seq}
+            if kind == "returned":
+                event["return_id"] = uuid.uuid4().hex
+                self.pending_returns[event["return_id"]] = event
             self.buffer.append(event)
             listeners = list(self.listeners)
         for listener in listeners:
@@ -289,10 +294,11 @@ class Controller:
                 return None
             with self.lock:
                 said, start, seq = self._said, self._reply_start, self.seq
+                returned = list(self.pending_returns.values())
             if said and self._reply_written(start, size):
                 said = ""
             if size == self._journal_size():
-                return {**page, "said": said, "seq": seq}
+                return {**page, "said": said, "seq": seq, "returned": returned}
         return None
 
     def replay_after(self, last_seq: int) -> list[dict[str, Any]] | None:
@@ -692,7 +698,14 @@ class Controller:
                         try:
                             conversation_branch.check_send(self)
                         except ControlError as exc:
-                            self.deferred.insert(0, (message, images))
+                            if mode == "queue":
+                                self.deferred.insert(0, (message, images))
+                            else:
+                                # Already taken from the inbox, but still owed to its original composer slot.
+                                for entry in self.waiting:
+                                    if entry["mode"] == mode and entry["text"] == message:
+                                        entry["blocked"] = parts
+                                        break
                             branch_problem = str(exc)
                             break
                         entry = self.forget_waiting(message, mode)
@@ -723,12 +736,7 @@ class Controller:
                 if move:
                     branch_problem = move.finish(self, completed and not self.stopping and not self.waiting)
                 self.stopping = False
-                if self.deferred:
-                    # A failed turn must not silently discard the follow-ups it never started.
-                    self.emit({"type": "returned", "texts": [_shown(t)["text"] for t, _ in self.deferred],
-                               "images": [{"name": name, "data": base64.b64encode(data).decode("ascii"),
-                                           "url": (image_part(data) or {}).get("image_url")}
-                                          for _, images in self.deferred for name, data in images]})
+                self.return_waiting()
                 self.queued.clear()
                 self.waiting.clear()
                 self.deferred.clear()
@@ -739,6 +747,30 @@ class Controller:
                 if stopped is not None:
                     self.emit({**stopped, "state": state})
                 self.emit({"type": "idle", "state": state, **({"problem": problem} if problem else {})})
+
+    def return_waiting(self) -> None:
+        # Only withdraw browser steers. The inbox can also contain shared `!` output for the next call.
+        # Withdrawal takes the newest match, so walk backwards and restore the original order in the draft.
+        unsent = deque()
+        waiting = self.waiting or [{"mode": "queue"} for _ in self.deferred]
+        for entry in reversed(waiting):
+            if entry["mode"] == "queue":
+                if not self.deferred:  # Stop already returned the follow-ups.
+                    continue
+                text, files = self.deferred.pop()
+                images = [{"name": name, "data": base64.b64encode(data).decode("ascii"),
+                           "url": (image_part(data) or {}).get("image_url")} for name, data in files]
+            else:
+                text = entry["text"]
+                parts = entry["blocked"] if "blocked" in entry else self.agent.withdraw_pending(text)
+                if parts is None:
+                    continue
+                images = [{"name": im["name"], "data": part["image_url"].split(",", 1)[1], "url": part["image_url"]}
+                          for im, part in zip(entry["images"], parts)]
+            unsent.appendleft((_shown(text)["text"], images))
+        if unsent:
+            self.emit({"type": "returned", "texts": [text for text, _ in unsent],
+                       "images": [im for _, images in unsent for im in images]})
 
     def apply_pending(self) -> str | None:
         """The model or effort chosen while the turn ran, set now that it is over (what could not be, said)."""
