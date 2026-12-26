@@ -372,6 +372,7 @@ function initConversationTree() {
   }
 
   function dragSource(row, node) {
+    for (let p = node; p; p = p.parent) if (p.s?.flow) return;
     row.draggable = true;
     row.ondragstart = e => {
       drag = {node, revision: view.overview.tree_revision};
@@ -421,7 +422,7 @@ function initConversationTree() {
       const placement = !node.s ? (at < .5 ? "before" : "after")
         : !n.s ? "root" : at < .25 ? "before" : at > .75 ? "after" : "inside";
       const parent = placement === "inside" ? n : n.parent;
-      if (node.s && !node.s.empty && parent?.s?.flow && parent !== node.parent) return unhighlight();
+      if (node.s && !node.s.empty && parent?.s?.flow) return unhighlight();
       e.preventDefault();
       e.dataTransfer.dropEffect = "move";
       if (row === hover && row.dataset.drop === placement) return;

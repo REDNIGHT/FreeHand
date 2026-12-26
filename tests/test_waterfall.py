@@ -211,6 +211,19 @@ def test_ordinary_conversation_cannot_be_created_or_dropped_directly_in_flow(boa
     assert tree.parents[task] == board.flow and tree.parents[ordinary] == ''
 
 
+def test_tree_cannot_move_a_flow_or_its_conversations(board):
+    from test_conversation_tree import saved
+
+    task = board.create()
+    nested = saved(board.client.hub.cwd, 'Nested', 1, task).name
+    tree = conversation_tree.layout()
+    for sid in (board.flow, task, nested):
+        status, data = board.client.request('/api/tree/move', dict(
+            id=sid, project=board.path, revision=tree.revision, placement='root'))
+        assert status == 409 and 'Cannot move flow items' in data['error']
+    assert conversation_tree.layout().parents == tree.parents
+
+
 def test_archive_restore_and_reject_cross_stage_sort(board):
     a, b = board.create(), board.create()
     board.queue(b)
@@ -383,18 +396,16 @@ def test_deleting_flow_releases_queued_child(board):
     assert not board.fake.requests
 
 
-def test_restore_ordinary_archive_to_its_checkout(board):
+def test_archive_excludes_ordinary_conversation_even_in_matching_worktree(board):
     sid = create(board.client)
     c = board.client.hub.controller(sid)
     c.send('existing conversation')
     wait_until(lambda: not c.busy)
     board.client.hub.flag(sid, 'archived', True)
-    other = board.post('add', directory='another', branch='another', **board.source)['id']
-    board.post('move', flow=other, id=sid, stage='prep', status=409)
-    board.post('move', id=sid, stage='prep')
-    board.client.hub.flag(sid, 'archived', False)
-    assert board.state()['rows'][0]['stage'] == 'prep' and board.config(sid)['read_only']
-    assert conversation_tree.layout().parents[sid] == board.flow
+    assert not board.state()['archived']
+    board.post('move', id=sid, stage='prep', status=409)
+    assert not conversation_tree.layout().parents[sid] and board.task(sid) is None
+    assert session.info(c.dir)['archived']
 
 
 def test_archive_hidden_without_matching_flow(board):
@@ -403,6 +414,7 @@ def test_archive_hidden_without_matching_flow(board):
     board.client.hub.flag(sid, 'archived', True)
     main, side = board.flows()
     assert not main['archived'] and [row['id'] for row in side['archived']] == [sid]
+    board.post('move', id=sid, stage='prep', status=409)
     board.post('delete', flow=other)
     assert not board.state()['archived']
     code, archived = board.client.request('/api/archived?' + urlencode({'path': board.path}))

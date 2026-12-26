@@ -179,11 +179,11 @@ class Waterfall:
                     flow.update(rows=[], problem=str(exc))
                 if flow['problem'] and not flow['active']:
                     flow['held'] = True
+                for sid in tree.children.get(fid, []):
+                    info = tree.nodes.get(sid)
+                    if info and info.get('archived'):
+                        flow['archived'].append(dict(id=sid, title=info.get('title') or '', stage='archive'))
                 flows.append(flow)
-        archives = {f['worktree']: f['archived'] for f in flows}
-        for info in tree.nodes.values():
-            if info.get('archived') and session.project_path(info) == path and info.get('cwd') in archives:
-                archives[info['cwd']].append(dict(id=info['id'], title=info.get('title') or '', stage='archive'))
         flows.sort(key=lambda f: (f['worktree'] != path, f['created']))
         return {'flows': flows}
 
@@ -477,13 +477,6 @@ class Waterfall:
             else:
                 sid = data.get('id')
                 row = next((r for r in self.rows(tree, fid, archived=True) if r['id'] == sid), None)
-                if (not row and action == 'move' and data.get('stage') == 'prep'
-                        and tree.nodes.get(sid, {}).get('archived')):
-                    require(tree.nodes[sid]['cwd'] == flow['worktree'],
-                            'Choose the matching worktree. 请拖回对话所在的工作树。', 409)
-                    # Ordinary archived conversations have no stage or flow parent yet. Keep their checkout.
-                    conversation_tree.layout(edit=lambda t: t.move(sid, fid, 'inside', path, restore=True))
-                    row = dict(id=sid, stage=None, queued_at=None, run=RUN)
                 require(row and row['stage'] != 'running', STALE, 409)
                 if action == 'edit':
                     run = data.get('run')

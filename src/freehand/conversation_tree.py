@@ -281,7 +281,7 @@ class Tree:
         self.projects.insert(self.projects.index(target) + int(placement == 'after'), source)
         self.dirty = True
 
-    def move(self, sid: str, target: str, placement: str, project: str | None, *, restore: bool = False) -> None:
+    def move(self, sid: str, target: str, placement: str, project: str | None) -> None:
         if placement not in ('before', 'after', 'inside', 'root'):
             raise TreeError('Invalid drop position.')
         if placement == 'root':
@@ -290,9 +290,13 @@ class Tree:
             raise TreeError('Choose a destination.')
         for key in (sid, target) if target else (sid,):
             node = self.nodes.get(key) if isinstance(key, str) else None
-            if (not node or session.project_path(node) != project
-                    or (node.get('archived') and not (restore and key == sid))):
+            if not node or session.project_path(node) != project or node.get('archived'):
                 raise TreeError('Choose a visible conversation in this project.')
+        source = sid
+        while source:
+            if 'flow' in self.empty_nodes.get(source, {}):
+                raise TreeError('Cannot move flow items in the tree. 对话树中不能拖动流节点和子对话。')
+            source = self.parents.get(source, '')
         check = target
         seen = set()
         while check:
@@ -307,7 +311,7 @@ class Tree:
             while self.parents[target] and not self._visible(self.parents[target]):
                 self._lift(self.parents[target])
         parent = self.parents[target] if relative else target
-        if not restore and sid not in self.empty_nodes and parent != self.parents[sid]:
+        if sid not in self.empty_nodes:
             self.require_ordinary_parent(parent)
         self.promoted.pop(sid, None)
         self.children[self.parents[sid]].remove(sid)

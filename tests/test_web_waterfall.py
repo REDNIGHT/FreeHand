@@ -68,12 +68,14 @@ def test_board_and_details(board, chrome_page):
         const icon = document.querySelector('.wf-toggle svg').getBoundingClientRect();
         const play = document.querySelector('.wf-control').getBoundingClientRect();
         const glyph = document.querySelector('.wf-control svg').getBoundingClientRect();
+        const versions = document.querySelector('.wf-versions').getBoundingClientRect();
         if (button.left !== start || button.right > play.left || play.height !== 39 ||
-            button.top + button.bottom !== glyph.top + glyph.bottom) return false;
+            versions.left !== start || versions.bottom + 2 !== button.top) return false;
         if (button.width !== 16 || icon.width !== 14 || icon.left < button.left || icon.right > button.right ||
             icon.top < button.top || icon.bottom > button.bottom) return false;
         const cells = area.querySelectorAll('.wf-cell');
         const footer = document.querySelector('.wf-footer').getBoundingClientRect();
+        if (button.bottom !== footer.bottom) return false;
         let edge = button.right;
         for (const [i, group] of document.querySelectorAll('.wf-controls').entries()) {
             const box = group.getBoundingClientRect(), line = getComputedStyle(group, '::before');
@@ -295,6 +297,11 @@ def test_tree_flow_rejects_ordinary_children(board, chrome_page):
     page.wait_for(f"!!document.querySelector('{child}') && !!document.querySelector('{plain}')")
     assert not page.eval(f"document.querySelector('{node} .tree-new')")
     assert page.eval(f"!!document.querySelector('{plain} .tree-new')")
+    for selector in (node, child):
+        assert not page.eval(f"document.querySelector('{selector}').draggable")
+    assert page.eval(f"document.querySelector('{plain}').draggable")
+    assert not drop(page, task, plain)
+    assert not drop(page, flow, plain)
     assert not drop(page, ordinary, node)
     assert not drop(page, ordinary, child, .1)
     assert not drop(page, ordinary, child, .9)

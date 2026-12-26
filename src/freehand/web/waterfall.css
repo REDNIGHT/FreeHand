@@ -92,10 +92,10 @@
 .wf-lane bdi { display: block; direction: rtl; text-align: center; line-height: 17px; }
 .wf-add { display: grid; place-items: center; width: var(--lane); height: var(--lane); place-self: end; }
 .wf-empty { display: flex; align-items: center; gap: 6px; margin: auto; color: var(--accent); padding: 9px; }
-.wf-toggle { position: absolute; left: 0; top: calc(var(--play-center) - var(--toggle) / 2); z-index: 1;
+.wf-toggle { position: absolute; left: 0; bottom: 0; z-index: 1;
   display: grid; place-items: center; width: var(--toggle); height: var(--toggle);
   color: var(--muted); border-radius: 4px; }
-.wf-versions { top: 1px; }
+.wf-versions { bottom: calc(var(--toggle) + 2px); }
 .wf-toggle .i { width: 14px; height: 14px; }
 .wf-count { padding: 4px; color: var(--soft); }
 .wf-count:disabled { color: var(--faint); }
