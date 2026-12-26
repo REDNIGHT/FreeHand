@@ -317,6 +317,34 @@ freehand mcp call files read_file '{"path": "todo.md"}'
 Servers are kept under `mcp_servers` in `~/.freehand/config.json`. `${NAME}` in `--env` and `--header` values is
 read from the environment at each call, so a token does not have to be in the file.
 
+For an HTTP server that supports OAuth and client registration, add its URL without an `Authorization` header.
+The first request that receives a Bearer challenge (HTTP `401`) opens your browser. Checking the server in
+**Settings → MCP** uses the same sign-in as the terminal in that profile:
+
+```bash
+freehand mcp add docs --url https://example.com/mcp
+freehand mcp tools docs           # first call: the browser opens (the link is printed too), then the tools are listed
+freehand mcp login docs           # sign in explicitly, e.g. to switch accounts
+freehand mcp list                 # saved sign-ins are marked (signed in)
+freehand mcp logout docs          # forget the local sign-in, not the server configuration
+```
+
+Freehand finds the server's authorization server (RFC 9728 and RFC 8414), registers a client there (RFC 7591), and
+signs in with the authorization code flow and PKCE through a loopback address. The tokens are kept in
+`$FREEHAND_HOME/mcp-oauth.json` (by default `~/.freehand/mcp-oauth.json`, mode `0600`), keyed by name and checked
+against the exact server URL. The access token is sent as `Authorization: Bearer`.
+It is renewed from the refresh token before it expires, or once after a `401`, and calls that run at the same time
+share one renewal. If the server refuses the refresh token, the next call signs in again. The sign-in link is printed
+on standard error, so a command run by the model, or over SSH, shows it. `FREEHAND_MCP_AUTOLOGIN=0` turns the
+automatic sign-in off, leaving it to `freehand mcp login`. A server that does not allow registering a client takes
+`"oauth": {"client_id": "...", "client_secret": "${NAME}", "scope": "..."}` in its `mcp_servers` entry. An
+`Authorization` header of your own, as above, is used instead of a sign-in.
+
+Use `freehand mcp login docs --no-browser` to open the printed link yourself. `--port` sets the loopback callback
+port and `--timeout` the wait in seconds (default 300). The browser must be able to reach that local callback.
+OAuth requires HTTPS except for literal loopback addresses `127.0.0.1` and `[::1]`. Removing a server in Settings
+or with `freehand mcp remove` also forgets the local sign-in. To revoke access at the provider, use its account page.
+
 A session whose first message is sent while servers are set up is told their names and the `tools` and `call`
 commands, nothing more. The model lists a server's tools when it wants them, so no tool description is in the
 context before that, and a session without servers starts as it always did.

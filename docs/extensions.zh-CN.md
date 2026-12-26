@@ -373,6 +373,15 @@ macOS 隔离测试按用例去重、含复测：812 项通过，1 项因缺少�
 - #1052、#1048：改进测试等待条件，缺少检查点时直接报告原因。不引入跳过文件快照的等待上限。
   复测 `test_fullscreen.py`、`test_terminal_theme.py`、`test_web_e2e.py`、`test_interactive.py`、`test_tui_fixes.py`。
 
+### 第八批：远程 MCP 浏览器登录（本地起点 `df87f4f`）
+
+- 适配 #1058（`d6a8706`），仅应用层。首次 HTTP Bearer 质询可触发浏览器授权，`freehand mcp login NAME`
+  支持手动登录，`FREEHAND_MCP_AUTOLOGIN=0` 关闭自动发起登录，不关闭已有登录的续期。
+- `mcp_oauth.py` 使用 PKCE S256 和本机回调。登录记录保存在当前配置目录的 `mcp-oauth.json`，
+  通过独立的 `fcntl.flock` 协调轮换、原子替换文件；不要引入缺失的 Windows 平台模块或复用模型登录锁。
+- CLI 和桌面设置中的工具检查共享登录，移除服务清理本地记录。显式授权头和 ACP 会话服务不使用该记录。
+  复测 F057 的并发登录、续期失败、401 单次重试、拒绝回调、重定向及不同配置目录隔离。未改变模型工具或提示词。
+
 以下为检查示例。下次同步时将 `upstream` 换成本次实际合入的官方提交。测试使用隔离目录与模拟服务。
 
 ```bash
