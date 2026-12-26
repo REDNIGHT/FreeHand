@@ -59,6 +59,19 @@ class SnapshotConflict(SnapshotError):
                          "places. Nothing was restored, so those changes are kept.")
 
 
+class SnapshotBlocked(SnapshotError):
+    """Files that could not be put back afterwards sit where a file is to return. Nothing was restored, forced or
+    not: the person moves *paths* away first."""
+
+    def __init__(self, paths: list[str]) -> None:
+        self.paths = paths
+        shown = ", ".join(paths[:10]) + (f" and {len(paths) - 10} more" if len(paths) > 10 else "")
+        many = len(paths) > 1
+        super().__init__(f"{shown} {'are' if many else 'is'} in the way of {'files' if many else 'a file'} the agent "
+                         f"removed, and {'hold' if many else 'holds'} files that could not be put back afterwards. "
+                         f"Nothing was restored. Move {'them' if many else 'it'} somewhere else, then try again.")
+
+
 def _folder_key(workdir: Path) -> str:
     return hashlib.sha256(str(workdir.resolve()).encode("utf-8")).hexdigest()[:16]
 
@@ -620,7 +633,8 @@ class Snapshots(_Store):
                 raise SnapshotError("These checkpoints have no recorded turn end. Use Git to restore reviewed files.")
             now, steps = planned
             current = self._tree(now, [path for path, *_ in steps])
-            self._check_restore([(_status(current.get(path), result), path) for path, _, result, _ in steps])
+            changes = [(_status(current.get(path), result), path) for path, _, result, _ in steps]
+            empty = self._check_restore(changes, planned=True)
             stats: dict[str, dict[str, Any]] = {}
             for source in {source for _, how, result, source in steps if not isinstance(result, bytes)}:
                 paths = [path for path, _, result, s in steps if s == source and not isinstance(result, bytes)]
@@ -628,7 +642,7 @@ class Snapshots(_Store):
             files = []
             for path, how, result, _ in steps:
                 row = {"path": path, "status": _status(current.get(path), result), "kept": how == "kept",
-                       "conflict": how == "conflict", "binary": False, "added": 0, "deleted": 0}
+                       "conflict": how == "conflict" or path in empty, "binary": False, "added": 0, "deleted": 0}
                 if isinstance(result, bytes):
                     old = self._text(current.get(path)) or b""
                     row.update(zip(("added", "deleted"), _counts(old, result)))
@@ -653,12 +667,12 @@ class Snapshots(_Store):
         return changes
 
     def _apply(self, now: str, steps: list[tuple[str, str, Any, str]], force: bool = False) -> list[tuple[str, str]]:
-        conflicts = [path for path, how, _, _ in steps if how == "conflict"]
-        if conflicts and not force:
-            raise SnapshotConflict(conflicts)
         current = self._tree(now, [path for path, *_ in steps])
         changes = [(_status(current.get(path), result), path) for path, _, result, _ in steps]
-        self._check_restore(changes)
+        empty = self._check_restore(changes, planned=True)
+        conflicts = [path for path, how, _, _ in steps if how == "conflict" or path in empty]
+        if conflicts and not force:
+            raise SnapshotConflict(conflicts)
         by_source: dict[str, list[str]] = {}
         for path, _, result, source in steps:
             if result is None:
@@ -696,8 +710,8 @@ class Snapshots(_Store):
         with self._locked():
             return self._restore(commit)
 
-    def _check_restore(self, changes: list[tuple[str, str]]) -> None:
-        """Gitlinks save commit IDs, not the repositories that a directory replacement would erase."""
+    def _check_restore(self, changes: list[tuple[str, str]], *, planned: bool = False) -> set[str]:
+        """Reject unprotected content before writing anything. Empty obstructions require confirmation."""
         def check(directory: Path) -> None:
             try:
                 (directory / ".git").lstat()
@@ -712,9 +726,14 @@ class Snapshots(_Store):
         def unreadable(error: OSError) -> None:
             raise error
 
+        # A missing snapshot entry need not be an empty path. Reuse the repository walk to check for
+        # files outside the undo plan, including ignored files and links to directories.
+        removed = {self.workdir / p for status, p in changes if status == "A"} if planned else set()
+        blocked: list[str] = []
+        empty: set[str] = set()
         checked: set[Path] = set()
         try:
-            for _, path in changes:
+            for status, path in changes:
                 target = self.workdir / path
                 if ".hg" in path.lower().split("/"):
                     raise SnapshotError(f"Cannot restore a protected path: {path}")
@@ -731,15 +750,38 @@ class Snapshots(_Store):
                         break
                     check(parent)
                     checked.add(parent)
-                if target.is_dir() and not target.is_symlink():
+                returning = planned and status == "D"
+                if not target.is_symlink() and target.is_dir():
+                    found = unexpected = False
                     # Do not follow links: removing a link does not remove the repository it points to.
                     for directory, dirs, names in os.walk(target, onerror=unreadable, followlinks=False):
                         if any(name.lower() == ".hg" for name in itertools.chain(dirs, names)):
                             raise SnapshotError(f"Cannot replace a Mercurial repository at {directory}.")
                         check(Path(directory))
+                        if returning:
+                            links = (d for d in dirs if (Path(directory) / d).is_symlink())
+                            for name in itertools.chain(names, links):
+                                found = True
+                                if Path(directory) / name not in removed:
+                                    unexpected = True
+                    if unexpected:
+                        blocked.append(path)
+                    elif returning and not found:
+                        empty.add(path)
+                elif returning and os.path.lexists(target):
+                    # On case-insensitive filesystems undoing a case-only rename removes the same file.
+                    if not self._ignore_case or not any(
+                        str(p).casefold() == str(target).casefold()
+                        and os.path.samestat(p.lstat(), target.lstat()) for p in removed
+                    ):
+                        blocked.append(path)
         except OSError as exc:
             raise SnapshotError(f"Cannot check restore paths: {exc}. "
                                 "No files were changed; checkpoints were kept.") from None
+
+        if blocked:
+            raise SnapshotBlocked(blocked)
+        return empty
 
     def _remove(self, path: str) -> None:
         target = self.workdir / path

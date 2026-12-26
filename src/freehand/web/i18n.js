@@ -332,6 +332,10 @@
       + "Upgrade Git or check Freehand's PATH, then restart Freehand\\.$"),
     "$1 不支持 git worktree list -z。请升级 Git 或检查 Freehand 的 PATH 设置，然后重启 Freehand。"],
     [/^(\d+) of (\d+)$/, "$1 / $2"],
+    [new RegExp("^(?:The files could not be restored: )?([\\s\\S]+?) (?:is|are) in the way of (?:a file|files) "
+      + "the agent removed, and holds? files that could not be put back afterwards\\. "
+      + "Nothing was restored\\. Move (?:it|them) somewhere else, then try again\\.$"),
+    "无法还原：原路径「$1」已有文件或目录，覆盖后无法找回。未改动任何文件。请先移走这些内容，再重试。"],
     [new RegExp("^(?:The files could not be restored: )?Cannot restore files: nested Git repository at "
       + "([\\s\\S]+)\\. The checkpoint does not contain its files or history\\. "
       + "No files were changed; checkpoints were kept\\. "
