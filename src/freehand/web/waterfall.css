@@ -17,8 +17,9 @@
 .wf-viewport::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--faint) 65%, transparent);
   border-radius: 3px; }
 .wf-track { --wf-label-width: 10px; --top: 29px; --toggle: 16px;
-  --lane: 24px; --control: 39px; --gap: 4px; --stage: 44px;
-  --footer: calc(var(--control) + var(--gap) + var(--lane));
+  --lane: 24px; --control: 39px; --play-size: 24px; --stage: 44px;
+  --footer: calc(var(--control) + var(--lane));
+  --play-center: calc(var(--control) - var(--play-size) / 2);
   width: max-content; min-width: 100%; min-height: 100%; flex: none; }
 .wf-grid { display: grid; grid-template-columns: var(--wf-cols); }
 .wf-top, .wf-footer { position: sticky; background: var(--side); z-index: 4; }
@@ -73,16 +74,16 @@
 .wf-before { box-shadow: 0 -2px var(--accent); }
 .wf-after { box-shadow: 0 2px var(--accent); }
 .wf-bottom { height: 100%; }
-.wf-bottom::before { content: ''; position: absolute; inset: calc((var(--control) - 1px) / 2) 0 auto var(--toggle);
+.wf-bottom::before { content: ''; position: absolute; inset: calc(var(--play-center) - .5px) 0 auto var(--toggle);
   border-top: 1px solid var(--hair); pointer-events: none; }
 .wf-controls { position: relative; display: grid; grid-template-rows: var(--control) var(--lane);
-  gap: var(--gap); padding-left: 10px; margin-right: -3px; min-width: 0;
+  padding-left: 10px; margin-right: -3px; min-width: 0;
   /* Mask the rule behind the icon even when the button itself is translucent. */
-  background: linear-gradient(var(--side) 0 0) center top / 24px var(--control) no-repeat content-box; }
-.wf-control, .wf-lane { min-width: 0; padding: 2px 3px; }
-.wf-lane { font-size: 11px; }
-.wf-control { display: grid; place-items: center; color: var(--accent); font-size: 16.5px; }
-.wf-control .i { width: 24px; height: 24px; fill: currentColor; }
+  background: linear-gradient(var(--side) 0 0) center top / var(--play-size) var(--control) no-repeat content-box; }
+.wf-lane { min-width: 0; padding: 2px 3px; font-size: 11px; }
+.wf-control { display: grid; place-items: end center; min-width: 0; color: var(--accent);
+  font-size: 16.5px; line-height: var(--play-size); }
+.wf-control .i { width: var(--play-size); height: var(--play-size); fill: currentColor; }
 .wf-control.held { color: var(--red); }
 .wf-control:disabled { color: var(--faint); cursor: default; }
 .wf-project, .wf-ref, .wf-lane bdi, .wf-log bdi, .wf-run { white-space: nowrap; overflow: hidden;
@@ -90,7 +91,7 @@
 .wf-lane bdi { display: block; direction: rtl; text-align: center; line-height: 17px; }
 .wf-add { display: grid; place-items: center; width: var(--lane); height: var(--lane); place-self: end; }
 .wf-empty { display: flex; align-items: center; gap: 6px; margin: auto; color: var(--accent); padding: 9px; }
-.wf-toggle { position: absolute; left: 0; top: calc((var(--control) - var(--toggle)) / 2); z-index: 1;
+.wf-toggle { position: absolute; left: 0; top: calc(var(--play-center) - var(--toggle) / 2); z-index: 1;
   display: grid; place-items: center; width: var(--toggle); height: var(--toggle);
   color: var(--muted); border-radius: 4px; }
 .wf-toggle .i { width: 14px; height: 14px; }

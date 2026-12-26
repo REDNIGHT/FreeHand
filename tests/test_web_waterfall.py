@@ -62,8 +62,9 @@ def test_board_and_details(board, chrome_page):
         const button = document.querySelector('.wf-toggle').getBoundingClientRect();
         const icon = document.querySelector('.wf-toggle svg').getBoundingClientRect();
         const play = document.querySelector('.wf-control').getBoundingClientRect();
+        const glyph = document.querySelector('.wf-control svg').getBoundingClientRect();
         if (button.left !== start || button.right > play.left || play.height !== 39 ||
-            button.top + button.bottom !== play.top + play.bottom) return false;
+            button.top + button.bottom !== glyph.top + glyph.bottom) return false;
         if (button.width !== 16 || icon.width !== 14 || icon.left < button.left || icon.right > button.right ||
             icon.top < button.top || icon.bottom > button.bottom) return false;
         const cells = area.querySelectorAll('.wf-cell');
@@ -84,8 +85,8 @@ def test_board_and_details(board, chrome_page):
         const rule = getComputedStyle(document.querySelector('.wf-bottom'), '::before');
         const lane = document.querySelector('.wf-lane').getBoundingClientRect();
         const ruleCenter = footer.top + parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2;
-        if (rule.borderTopWidth !== '1px' || ruleCenter !== (play.top + play.bottom) / 2) return false;
-        if (play.bottom >= lane.top || lane.top !== add.top || footer.height >= 80) return false;
+        if (rule.borderTopWidth !== '1px' || ruleCenter !== (glyph.top + glyph.bottom) / 2) return false;
+        if (play.bottom !== lane.top || glyph.bottom !== lane.top || lane.top !== add.top) return false;
         if (add.left < edge || add.right !== footer.right || add.width !== add.height) return false;
         const buttons = document.querySelectorAll('.wf-plus');
         return [...document.querySelectorAll('.wf-area')].every(area =>
