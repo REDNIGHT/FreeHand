@@ -1,7 +1,8 @@
-/* Neutral surfaces and a consistent reading column keep attention on the conversation. */
+/* Neutral surfaces and a consistent reading column keep attention on the conversation. --faint is the lightest
+   grey words may have (4.5:1 on --bg and --side); --edge is lighter still, for lines and dots, never for words. */
 :root {
-  --bg: #ffffff; --side: #f7f7f8; --raised: #ffffff; --ink: #18181b; --soft: #3f3f46; --muted: #71717a;
-  --faint: #a1a1aa; --hair: #e4e4e7; --hover: rgba(24, 24, 27, .05); --press: rgba(24, 24, 27, .09);
+  --bg: #ffffff; --side: #f7f7f8; --raised: #ffffff; --ink: #18181b; --soft: #3f3f46; --muted: #5c5c65;
+  --faint: #6e6e77; --edge: #a1a1aa; --hair: #e4e4e7; --hover: rgba(24, 24, 27, .05); --press: rgba(24, 24, 27, .09);
   --violet: #6b3ff2; --pink: #d92a5e; --red: #dc2626; --ok: #16803c; --amber: #a16207; --codebg: #f6f6f7;
   --syntax-keyword: #a33b75; --syntax-string: #26734d; --syntax-number: #956218;
   --syntax-function: #6550ad; --syntax-type: #28618b;
@@ -18,8 +19,9 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #0f0f11; --side: #141417; --raised: #18181c; --ink: #ededef; --soft: #c9c9cf; --muted: #9b9ba4;
-    --faint: #6b6b75; --hair: #27272d; --hover: rgba(255, 255, 255, .06); --press: rgba(255, 255, 255, .1);
+    --bg: #0f0f11; --side: #141417; --raised: #18181c; --ink: #ededef; --soft: #c9c9cf; --muted: #a4a4ad;
+    --faint: #84848f; --edge: #6b6b75; --hair: #27272d; --hover: rgba(255, 255, 255, .06);
+    --press: rgba(255, 255, 255, .1);
     --violet: #a48bff; --pink: #ff6f9f; --red: #f87171; --ok: #4ade80; --amber: #eab308; --codebg: #151518;
     --syntax-keyword: #e5a0cb; --syntax-string: #8bc7a3; --syntax-number: #d7b87a;
     --syntax-function: #baa7ed; --syntax-type: #89bddd;
@@ -30,8 +32,9 @@
   }
 }
 :root[data-theme="dark"] {
-  --bg: #0f0f11; --side: #141417; --raised: #18181c; --ink: #ededef; --soft: #c9c9cf; --muted: #9b9ba4;
-  --faint: #6b6b75; --hair: #27272d; --hover: rgba(255, 255, 255, .06); --press: rgba(255, 255, 255, .1);
+  --bg: #0f0f11; --side: #141417; --raised: #18181c; --ink: #ededef; --soft: #c9c9cf; --muted: #a4a4ad;
+  --faint: #84848f; --edge: #6b6b75; --hair: #27272d; --hover: rgba(255, 255, 255, .06);
+  --press: rgba(255, 255, 255, .1);
   --violet: #a48bff; --pink: #ff6f9f; --red: #f87171; --ok: #4ade80; --amber: #eab308; --codebg: #151518;
   --syntax-keyword: #e5a0cb; --syntax-string: #8bc7a3; --syntax-number: #d7b87a;
   --syntax-function: #baa7ed; --syntax-type: #89bddd;
@@ -46,16 +49,16 @@
 :root { --ring: 0 0 0 3px color-mix(in srgb, var(--faint) 24%, transparent);
   --chevron: url("data:image/svg+xml,\
 %3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' \
-stroke='%2371717a' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E\
+stroke='%235c5c65' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E\
 %3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E"); }
 :root[data-theme="dark"] { --chevron: url("data:image/svg+xml,\
 %3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' \
-stroke='%239b9ba4' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E\
+stroke='%23a4a4ad' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E\
 %3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E"); }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) { --chevron: url("data:image/svg+xml,\
 %3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' \
-stroke='%239b9ba4' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E\
+stroke='%23a4a4ad' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E\
 %3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E"); }
 }
 select { -webkit-appearance: none; appearance: none; cursor: pointer; background-repeat: no-repeat;
@@ -308,8 +311,8 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
 main:has(#log > .welcome) #log { flex: 0 1 auto; margin-top: auto; padding-bottom: 24px; }
 main:has(#log > .welcome) #dock { margin-bottom: auto; }
 /* a new person's first page: the services in two columns, each with its brand, a line above and one below */
-.setup { margin: 28px auto 0; max-width: 520px; text-align: left; color: var(--ink); }
-.setup .setup-lede { margin: 0 0 14px; text-align: center; font-size: 14px; color: var(--soft); }
+.setup { margin: 8px auto 0; max-width: 520px; text-align: left; color: var(--ink); }
+.setup .setup-lede { margin: 0 0 20px; text-align: center; font-size: 14px; color: var(--muted); }
 .setup .setup-note { margin: 14px 0 0; text-align: center; font-size: 12px; color: var(--faint); }
 .setup-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .setup-tile { display: flex; align-items: center; gap: 12px; padding: 14px; text-align: left;
@@ -353,7 +356,7 @@ main:has(#log > .welcome) #dock { margin-bottom: auto; }
   padding: 9px 14px; border: 1px solid var(--hair); border-radius: 999px; background: var(--bg);
   font-size: 13px; font-weight: 500; white-space: nowrap; }
 .you button.sent-file { text-align: left; cursor: pointer; }
-.you button.sent-file:hover { background: var(--hover); border-color: var(--faint); }
+.you button.sent-file:hover { background: var(--hover); border-color: var(--edge); }
 .you .sent-file-type { display: inline-flex; flex: none; color: var(--muted); }
 .you .sent-file-type .i { width: 20px; height: 20px; }
 .you .sent-file-type .type-spreadsheet { color: var(--ok); }
@@ -365,7 +368,7 @@ main:has(#log > .welcome) #dock { margin-bottom: auto; }
 .say > :first-child, .say > .copy-all + * { margin-top: 0; }
 .say > :last-child { margin-bottom: 0; }
 .say h1, .say h2, .say h3, .say h4 { font-weight: 600; line-height: 1.35; margin: 20px 0 8px; }
-.say h1 { font-size: 19px; } .say h2 { font-size: 17px; } .say h3 { font-size: 15.5px; } .say h4 { font-size: 14.5px; }
+.say h1 { font-size: 1.4em; } .say h2 { font-size: 1.2em; } .say h3 { font-size: 1.08em; } .say h4 { font-size: 1em; }
 .say p { margin: 10px 0; }
 .say ul, .say ol { margin: 10px 0; padding-left: 24px; }
 .say li { margin: 4px 0; }
@@ -493,7 +496,7 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .work > .step { padding-left: 18px; }
 /* whole pixels on both, so that the thread (3px in, 1px wide) runs through the dot's (7px) centre */
 .step::before { content: ""; position: absolute; left: 0; top: 10px; width: 7px; height: 7px; border-radius: 50%;
-                background: var(--bg); border: 1.5px solid var(--faint); }
+                background: var(--bg); border: 1.5px solid var(--edge); }
 /* the thread runs from one dot's lower edge to the next one's upper edge (2px of margin, then 10px), never through
    a dot: a running one pulses and would show it */
 .work.cmds > .step:not(:last-child)::after { content: ""; position: absolute; left: 3px; width: 1px; top: 17px;
@@ -580,7 +583,7 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 #composer { position: relative; background: var(--raised); border-radius: 14px; padding: 4px 12px;
   box-shadow: 0 3px 14px rgba(0, 0, 0, .035); border: 1px solid var(--hair); container-type: inline-size;
   transition: border-color .15s; }
-#composer:focus-within { border-color: var(--faint); }
+#composer:focus-within { border-color: var(--edge); }
 /* files held over the window: the input is ringed in the logo's colours turning round it, as Activity's count is
    while something works, and lit softly from behind, warm on the left and cool on the right as the context bar */
 @property --drop-turn { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
@@ -610,6 +613,7 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 :root[data-font="serif"] #next-question { font-family: Georgia, "Songti SC", serif; }
 @media (pointer: coarse) { #next-question kbd { display: none; } }
 #input:focus { outline: none; }
+#input-wrap:has(> #next-question:not([hidden])) > #input::placeholder { color: transparent; }
 #input::placeholder { color: var(--faint); white-space: nowrap; text-overflow: ellipsis; }
 .model-logo { display: inline-block; width: 14px; height: 14px; margin-right: 6px; vertical-align: -2px; flex: none;
               background: var(--logo) center / contain no-repeat; }
@@ -619,12 +623,12 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 #thumbs .image-thumb { position: relative; flex: none; width: 76px; height: 76px; margin: 0; }
 #thumbs .image-preview { display: block; width: 100%; height: 100%; padding: 4px; border: 1px solid var(--hair);
                         border-radius: 10px; background: var(--side); cursor: zoom-in; }
-#thumbs .image-preview:hover { border-color: var(--faint); }
+#thumbs .image-preview:hover { border-color: var(--edge); }
 /* Keep the whole thumbnail visible without letting long filenames dictate the tile's size. */
 #thumbs .image-preview img { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: 6px; }
 #thumbs .image-remove { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 6px;
                        background: var(--raised); border: 1px solid var(--hair); color: var(--muted); }
-#thumbs .image-remove:hover { color: var(--ink); border-color: var(--faint); }
+#thumbs .image-remove:hover { color: var(--ink); border-color: var(--edge); }
 #thumbs .image-remove .i { width: 12px; height: 12px; }
 /* a text file that goes with the message */
 #thumbs .file { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 4px 0 10px;
@@ -957,7 +961,7 @@ dialog.picture .picture-error { color: inherit; }
 .timeline-mark { display: flex; align-items: center; justify-content: center; width: 30px; height: var(--pitch, 10px);
                  border-radius: 4px; }
 .timeline-mark::before { content: ""; width: 5px; height: 5px; border-radius: 3px;
-                         background: var(--faint); opacity: .6; transition: background .12s, opacity .12s; }
+                         background: var(--edge); opacity: .6; transition: background .12s, opacity .12s; }
 .timeline-mark.group { height: 16px; }
 .timeline-mark.group::before { width: 4px; height: 11px; }
 .timeline-mark:hover::before, .timeline-mark:focus-visible::before { opacity: 1; background: var(--soft); }
@@ -1107,7 +1111,7 @@ a, .file-open { color: var(--link); }
 .resize-side { right: -3px; }
 .resize-drawer { left: -3px; }
 .resize-handle::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px;
-  background: var(--faint); opacity: 0; transition: opacity .15s; }
+  background: var(--edge); opacity: 0; transition: opacity .15s; }
 /* A thin line over the hairline is enough to show the edge can move; the delay keeps a passing pointer quiet. */
 .resize-handle:hover::after { opacity: 1; transition-delay: .25s; }
 .resize-handle:focus-visible::after, body.resizing .resize-handle::after { opacity: 1; transition-delay: 0s; }
@@ -1323,14 +1327,15 @@ dialog.settings .fine-print { font-size: 12.5px; color: var(--faint); }
 
 /* a row; a run of them is one card */
 dialog.settings :is(.card, .wb-field, .appearance-row) { display: flex; align-items: center; gap: 20px;
-  min-height: 64px;
-  margin: 0; padding: 14px 20px; background: var(--set-card); border: 1px solid var(--set-line);
+  min-height: 52px;
+  margin: 0; padding: 9px 20px; background: var(--set-card); border: 1px solid var(--set-line);
   border-top-width: 0; border-radius: 0; font-size: 14px; color: var(--ink); flex-wrap: nowrap; text-align: left;
   width: 100%; }
 dialog.settings :is(.card, .wb-field, .appearance-row):not(:is(.card, .wb-field, .appearance-row) + *) {
   border-top-width: 1px; border-top-left-radius: 16px; border-top-right-radius: 16px; }
 dialog.settings :is(.card, .wb-field, .appearance-row):not(:has(+ :is(.card, .wb-field, .appearance-row))) {
   border-bottom-left-radius: 16px; border-bottom-right-radius: 16px; }
+dialog.settings :is(.card:has(> .what > span), .wb-field:has(> span > small)) { min-height: 64px; padding-block: 14px; }
 dialog.settings .card .what { flex: 1; min-width: 0; }
 dialog.settings .card .what b { display: block; font-weight: 500; font-size: 14px; line-height: 1.4;
   color: var(--ink); }
@@ -1365,20 +1370,20 @@ dialog.settings .wb-field > span small { display: block; margin-top: 3px; font-s
 dialog.settings .wb-field:has(textarea) { flex-direction: column; align-items: stretch; gap: 10px; padding: 16px 20px; }
 dialog.settings .appearance-row > span { flex: 1; font-weight: 500; }
 
-/* controls in a row: pills of one height */
+/* controls in a row: one height and radius */
 dialog.settings select { height: var(--set-h); min-width: 160px; max-width: 280px; padding: 0 34px 0 12px;
-  border: 0; border-radius: 10px; background-color: var(--fill); background-position: right 14px center;
+  border: 0; border-radius: 8px; background-color: var(--fill); background-position: right 14px center;
   color: var(--ink); font-size: 13.5px; flex: none; cursor: pointer; transition: background-color .12s ease; }
 dialog.settings select:hover { background-color: var(--fill-strong); }
 dialog.settings :is(input[type="text"], input[type="number"], input[type="password"], input[type="url"]) {
   width: 280px; max-width: 100%; height: var(--set-h); margin: 0; padding: 0 12px; flex: none;
-  border: 1px solid transparent; border-radius: 10px; background: var(--fill); color: var(--ink); font-size: 13.5px;
+  border: 1px solid transparent; border-radius: 8px; background: var(--fill); color: var(--ink); font-size: 13.5px;
   transition: border-color .12s ease, box-shadow .12s ease, background-color .12s ease; }
 dialog.settings :is(input[type="text"], input[type="number"], input[type="password"], input[type="url"]):hover {
   background: var(--fill-strong); }
 dialog.settings input[type="number"] { width: 128px; text-align: right; font-variant-numeric: tabular-nums; }
 dialog.settings textarea { width: 100%; min-height: 104px; margin: 0; padding: 11px 14px;
-  border: 1px solid var(--hair); border-radius: 14px; background: var(--bg); color: var(--ink);
+  border: 1px solid var(--hair); border-radius: 8px; background: var(--bg); color: var(--ink);
   font: 12.5px/1.6 var(--mono); resize: vertical; }
 dialog.settings :is(input, textarea, select):focus-visible { outline: none; border-color: var(--muted);
   box-shadow: var(--ring); }
@@ -1386,7 +1391,7 @@ dialog.settings :is(input, textarea):focus { outline: none; border-color: var(--
   box-shadow: var(--ring); }
 dialog.settings .unit { display: inline-flex; align-items: center; gap: 8px; flex: none; color: var(--muted);
   font-size: 13px; }
-dialog.settings .btn { height: var(--set-h); padding: 0 16px; border: 0; border-radius: 999px; background: var(--fill);
+dialog.settings .btn { height: var(--set-h); padding: 0 16px; border: 0; border-radius: 8px; background: var(--fill);
   color: var(--ink); font-size: 13.5px; font-weight: 500; flex: none;
   transition: background-color .12s ease, opacity .12s ease; }
 dialog.settings .btn:hover { background: var(--fill-strong); }
