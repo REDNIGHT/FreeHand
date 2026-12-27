@@ -350,8 +350,7 @@ window.freehandWaterfall = (() => {
   function columns(wide) {
     const body = el('div', 'wf-grid wf-columns');
     lanes.forEach((f, i) => {
-      const column = el('div', 'wf-column'), stack = el('div', 'wf-stack');
-      const before = el('div', 'wf-flank');
+      const column = el('div', 'wf-column'), before = el('div', 'wf-stack');
       const area = stage => {
         const node = section(stage, i === 0);
         node.append(stageCell(f, stage, wide(f)));
@@ -359,8 +358,7 @@ window.freehandWaterfall = (() => {
       };
       if (rows(f, 'pinned').length) before.append(area('pinned'));
       before.append(area('prep'), area('queued'));
-      stack.append(before, area('running'), el('div', 'wf-flank'));
-      column.append(stack, area('done'));
+      column.append(before, area('running'), area('done'));
       body.append(column);
     });
     return body;

@@ -217,11 +217,21 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
             parseFloat(band.height) + parseFloat(band.borderTopWidth) !== Math.max(...ends.map(e => rect(e).height)))
             return false;
         if (!columns.every((col, i) => {
-            const queue = col.querySelector('[data-stage=queued]');
-            const fill = getComputedStyle(queue, '::before');
-            const left = rect(queue).left + parseFloat(fill.left);
-            return fill.backgroundColor === band.backgroundColor && left === guides[i] &&
-                left + parseFloat(fill.width) === (guides[i + 1] ?? bandRight);
+            const painted = col.querySelectorAll('[data-stage=pinned], [data-stage=queued], [data-stage=running]');
+            return [...painted].every(area => {
+                const style = getComputedStyle(area, '::before');
+                const left = rect(area).left + parseFloat(style.left);
+                if (left !== guides[i] || left + parseFloat(style.width) !== (guides[i + 1] ?? bandRight)) return false;
+                if (area.dataset.stage === 'pinned') {
+                    const prep = getComputedStyle(area.nextElementSibling, '::before');
+                    return style.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+                        style.backgroundColor !== band.backgroundColor &&
+                        prep.borderTopWidth === '1px' && prep.borderTopColor === band.borderTopColor;
+                }
+                if (style.borderTopWidth !== '1px' || style.borderTopColor !== band.borderTopColor) return false;
+                return area.dataset.stage === 'queued' ? style.backgroundColor === band.backgroundColor :
+                    style.borderBottomWidth === '1px' && style.borderBottomColor === band.borderTopColor;
+            });
         })) return false;
         return [...document.querySelectorAll('.wf-controls')].every((group, i) => {
             const cell = rect(ends[i].querySelector('.wf-cell'));
@@ -248,8 +258,8 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
     assert [r[2] for r in main.values()] == ['准备', '排队', '执行中', '结束']
     assert list(side) == ['pinned', 'prep', 'queued', 'running', 'done']
     assert all(r[2] is None for r in side.values())
-    center = page.eval("document.querySelector('.wf-stack').getBoundingClientRect().height / 2")
-    for col in (main, side):
+    center = page.eval("parseFloat(getComputedStyle(document.querySelector('.wf-columns')).minHeight) / 2")
+    for col in (main, side, third, fourth):
         y, height, _ = col['running']
         assert abs(y + height / 2 - center) < 1
     assert main['queued'][0] < side['queued'][0]
@@ -260,13 +270,15 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
     click(page, ".wf-project[aria-pressed=true]")
     page.wait_for("document.querySelectorAll('.wf-dot.prep').length === 9")
     new_main, new_side, new_third, new_fourth = layout()
-    assert new_third == third and new_fourth == fourth
+    for old, new in ((main, new_main), (third, new_third), (fourth, new_fourth)):
+        assert new['prep'] == old['prep'] and new['queued'] == old['queued'] and new['done'] == old['done']
     assert new_side['done'] == side['done']
-    assert new_main == main
     assert new_side['prep'][1] > side['prep'][1]
     assert new_side['pinned'] == side['pinned']
+    end_of_queue = sum(new_side['queued'][:2])
     assert new_side['queued'][0] == new_side['prep'][0] + new_side['prep'][1]
     assert new_side['running'][0] > side['running'][0]
+    assert {new['running'][0] for new in (new_main, new_side, new_third, new_fourth)} == {end_of_queue}
     review_screenshots(page, 'waterfall-independent-columns')
 
 

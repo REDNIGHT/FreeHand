@@ -24,7 +24,8 @@
   --lane: 24px; --control: 39px; --play-size: 24px; --stage: 44px;
   --footer: calc(var(--control) + var(--lane));
   --play-center: calc(var(--control) - var(--play-size) / 2);
-  --wf-stage-fill: light-dark(#ffffff, #1e1e24);
+  --wf-stage-fill: light-dark(#ffffff, #1e1e24); --wf-pinned-fill: light-dark(#fdfbff, #30303b);
+  --wf-stage-rule: color-mix(in srgb, var(--muted) 30%, transparent);
   --wf-guide-inset: 6px; --wf-first-guide: calc(var(--wf-label-width) + var(--wf-guide-inset));
   --wf-cell-start: 11px; --wf-cell-end: 1px; --wf-dot-pad: 2px; --wf-dot-size: 22px;
   width: max-content; min-width: 100%; min-height: 100%; flex: none; }
@@ -36,33 +37,38 @@
 .wf-plus { display: grid; place-items: center; margin-left: 13px; width: 22px; height: 22px; color: var(--muted);
   border: 1px solid var(--hair); border-radius: 50%; background: var(--raised); }
 .wf-plus .i, .wf-add .i { width: 14px; height: 14px; }
-.wf-columns { position: relative; min-height: calc(100cqh - var(--top) - var(--footer));
-  grid-template-rows: minmax(min-content, 1fr) auto; }
+/* Center the shared running row in the viewport until the stages above need more space. */
+.wf-columns { --wf-body-height: calc(100cqh - var(--top) - var(--footer));
+  position: relative; min-height: var(--wf-body-height);
+  grid-template-rows: minmax(min-content, max(0px, (var(--wf-body-height) - var(--stage)) / 2))
+    auto minmax(0, 1fr) auto; }
 /* Use the visible guide as the start of the stage paint, without moving the drop targets. */
-.wf-columns::before { content: ''; position: absolute; grid-area: 2 / 1 / 3 / flow-end;
+.wf-columns::before { content: ''; position: absolute; grid-area: 4 / 1 / 5 / flow-end;
   inset: 0 0 0 var(--wf-first-guide); pointer-events: none;
-  background: var(--wf-stage-fill); border-top: 1px solid var(--hair); }
+  background: var(--wf-stage-fill); border-top: 1px solid var(--wf-stage-rule); }
 .wf-column { --wf-stage-start: var(--wf-guide-inset); --wf-stage-end: calc(-1 * var(--wf-guide-inset));
-  position: relative; min-width: 0; display: grid; grid-row: span 2; grid-template-rows: subgrid; }
+  position: relative; min-width: 0; display: grid; grid-row: span 4; grid-template-rows: subgrid; }
 .wf-column:first-child { --wf-stage-start: var(--wf-first-guide); grid-column: span 2; }
 .wf-column:last-child { --wf-stage-end: 0px; }
 .wf-stack { display: flex; flex-direction: column; }
-/* Balance the running section without shrinking either group or coupling the columns. */
-.wf-flank { flex: 1 0 0px; min-height: min-content; }
 .wf-area { position: relative; min-height: var(--stage); background: var(--side); }
 .wf-track > .wf-area:nth-child(even of .wf-area),
 .wf-column .wf-area:is([data-stage=queued], [data-stage=done]) > .wf-cell { --side: var(--wf-stage-fill); }
 .wf-column .wf-area { display: grid; grid-template-columns: minmax(0, 1fr); background: transparent; }
 .wf-column:first-child .wf-area { grid-template-columns: var(--wf-label-width) minmax(0, 1fr); }
-.wf-column > [data-stage=done] { align-self: start; padding-top: 1px; }
+.wf-column > [data-stage=done] { grid-row: 4; align-self: start; padding-top: 1px; }
+.wf-track > .wf-area[data-stage=pinned],
+.wf-column .wf-area[data-stage=pinned] > .wf-cell { --side: var(--wf-pinned-fill); }
 .wf-area[data-stage=pinned] .wf-label { top: auto; color: var(--accent); }
-.wf-area + .wf-area { border-top: 1px solid var(--hair); }
-.wf-stack .wf-area:is(.wf-area + .wf-area, [data-stage=running]) { border-top: 1px solid transparent; }
-.wf-stack .wf-area::before { content: ''; position: absolute; pointer-events: none;
+.wf-track > .wf-area + .wf-area { border-top: 1px solid var(--wf-stage-rule); }
+.wf-stack .wf-area + .wf-area, .wf-column > [data-stage=running] { border-top: 1px solid transparent; }
+.wf-column .wf-area:not([data-stage=done])::before { content: ''; position: absolute; pointer-events: none;
   inset: 0 var(--wf-stage-end) 0 var(--wf-stage-start); }
-.wf-stack .wf-area:is(.wf-area + .wf-area, [data-stage=running])::before {
-  top: -1px; border-top: 1px solid var(--hair); }
-.wf-stack .wf-area[data-stage=queued]::before { background: var(--wf-stage-fill); }
+.wf-stack .wf-area + .wf-area::before, .wf-column > [data-stage=running]::before {
+  top: -1px; border-top: 1px solid var(--wf-stage-rule); }
+.wf-column .wf-area[data-stage=running]::before { border-bottom: 1px solid var(--wf-stage-rule); }
+.wf-column .wf-area[data-stage=queued]::before { background: var(--wf-stage-fill); }
+.wf-column .wf-area[data-stage=pinned]::before { background: var(--wf-pinned-fill); }
 .wf-label { color: var(--muted); font-size: 10px; line-height: var(--toggle); place-self: center start;
   writing-mode: vertical-rl; text-orientation: sideways; white-space: nowrap;
   position: sticky; top: var(--top); background: var(--side); z-index: 3; }
