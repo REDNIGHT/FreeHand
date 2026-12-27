@@ -261,16 +261,13 @@ function placeToasts() {
   clearOfComposer(parent === document.body);
 }
 
-// Over the page itself a notice is centred on the conversation, not the window, and stands above the composer when
-// that is at the foot: what the person is typing, and the keys under it, stay in sight. Over a dialog, the foot.
+// Centre notices above the composer. Dialogs keep their own bottom placement.
 function clearOfComposer(page) {
   const host = toastHost, dock = $("dock").getBoundingClientRect(), field = $("composer").getBoundingClientRect();
   host.style.removeProperty("--toast-x");
   host.style.removeProperty("--toast-bottom");
   if (!page || !host.childElementCount || !dock.width) return;
   host.style.setProperty("--toast-x", `${Math.round(field.left + field.width / 2)}px`);
-  const foot = host.getBoundingClientRect();
-  if (dock.bottom <= foot.top - 8) return;            // the welcome page: the composer is mid-window, the foot free
   const latest = $("latest"), top = latest.hidden ? dock.top : latest.getBoundingClientRect().top;
   host.style.setProperty("--toast-bottom", `${Math.round(innerHeight - top + 10)}px`);
 }
@@ -3172,6 +3169,14 @@ function initPanelResize() {
 // ---- state: the header, the composer's bar ------------------------------------------------------------------------
 // One button: send; while the model works and the input is empty, stop. With something typed it sends that to the
 // model as it works (steering it where the service can, else for its next step).
+function mergingHere() {
+  return view.session && view.mergingSession === view.session;
+}
+let mergeSendTip;
+function showMergeSendTip() {
+  const button = $("send");
+  if (!button.classList.contains("stop") && !mergeSendTip?.isConnected) mergeSendTip = toast(button.title);
+}
 function drawSendButton() {
   const busy = Boolean(view.state && view.state.busy);
   const stopping = Boolean(busy && view.state && view.state.stopping);
@@ -3181,7 +3186,9 @@ function drawSendButton() {
   const send = $("send");
   const queued = view.state?.waterfall_stage === "queued";
   $("input").disabled = $("attach").disabled = queued;
-  send.disabled = queued || view.savingReadOnly || (stop && stopping) || Boolean(pendingAttachments().length);
+  const merging = !stop && mergingHere();
+  if (!merging) mergeSendTip?.remove();
+  send.disabled = queued || merging || view.savingReadOnly || (stop && stopping) || Boolean(pendingAttachments().length);
   send.classList.toggle("stopping", stop && stopping);
   send.classList.toggle("empty", !busy && !typed);
   if (send.classList.contains("stop") !== stop || !send.firstChild) {
@@ -3189,6 +3196,8 @@ function drawSendButton() {
     send.replaceChildren(icon(stop ? "stop" : "send"));
   }
   if (stop) send.title = stopping ? "Stopping…" : "Stop (Esc)";
+  else if (merging) send.title = document.documentElement.lang === "zh-CN"
+    ? "正在合并，请等待合并完成后再发送。" : "Merge in progress. Wait for it to finish before sending.";
   else if (busy) send.title = view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
     : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`;
   else if (view.state?.elsewhere) send.title = "The model works on this session elsewhere; send once it is done";
@@ -5306,6 +5315,7 @@ function syncWaiting(state) {
 
 async function send(mode = "steer") {
   if (view.projectView || view.sending || view.savingReadOnly || view.state?.waterfall_stage === "queued") return;
+  if (mergingHere()) return showMergeSendTip();
   if (pendingAttachments().length) { toast("Wait for the attached files to finish reading"); return; }
   if (attachmentReads.some((r) => r.key === draftKey() && r.error)) {
     notice("Some attachments could not be added. Remove or reattach the failed files before sending.");
@@ -7314,6 +7324,10 @@ const stop = () => {
     notice(err.message);
   });
 };
+// Disabled buttons still receive pointer presses, but not clicks.
+$("send").addEventListener("pointerdown", (event) => {
+  if (event.button === 0 && event.currentTarget.disabled && mergingHere()) showMergeSendTip();
+});
 $("send").addEventListener("click", (event) => {
   if (!$("send").classList.contains("stop")) { setTimeout(() => input.focus()); return; }   // the form sends
   event.preventDefault();

@@ -100,13 +100,13 @@ def test_a_passing_notice_stands_clear_of_the_composer_and_over_the_conversation
     clear = """(() => {
       const box = n => n.getBoundingClientRect(), t = box($('toasts')), dock = box($('dock'));
       const field = box($('composer')), latest = $('latest').hidden ? null : box($('latest'));
-      return [t.bottom <= field.top || t.top >= dock.bottom,                         // not on the input or its keys
+      return [Math.abs((latest || dock).top - t.bottom - 10) <= 1,
               Math.abs((t.left + t.right) / 2 - (field.left + field.right) / 2) <= 1, // over the conversation's middle
               !latest || t.bottom <= latest.top, t.top > 0];
     })()"""
-    page.eval("toast('Image copied')")                    # the welcome page: the input is mid-window, the foot is free
+    page.eval("toast('Image copied')")
     assert page.eval(clear) == [True, True, True, True]
-    assert page.eval("innerHeight - $('toasts').getBoundingClientRect().bottom") <= 30
+    ui.review_screenshots(page, "toast-above-composer")
     page.eval("$('toasts').replaceChildren()")
     session.set_trust(tmp_path, True)                     # "Back to latest" belongs to an open session
     page.eval("api('/api/sessions', {}).then((made) => openSession(made.id)).then(() => true)")
@@ -114,7 +114,6 @@ def test_a_passing_notice_stands_clear_of_the_composer_and_over_the_conversation
     conversation(page, answers=60)
     page.eval("toast('“Tidy the importer” is done', ['Open', () => {}], 'done')")
     assert page.eval(clear) == [True, True, True, True]
-    assert page.eval("$('dock').getBoundingClientRect().top - $('toasts').getBoundingClientRect().bottom") <= 16
     page.eval("setInput('one\\ntwo\\nthree\\nfour\\nfive\\nsix'); grow()")     # the input grows under it
     page.wait_for(f"{clear}[0]")
     page.eval("log.scrollTop = 0")                        # "Back to latest" comes while the notice is up
