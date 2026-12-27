@@ -174,6 +174,13 @@ def test_board_and_details(board, chrome_page):
 def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, chrome_page):
     page = chrome_page
     other = board.post('add', directory='search', branch='search', **board.source)['id']
+    docs = board.post('add', directory='docs', branch='docs', **board.source)['id']
+    delivery = board.post('add', directory='delivery', branch='delivery', **board.source)['id']
+    for flow, count in [(board.flow, 2), (other, 1), (docs, 0), (delivery, 3)]:
+        for i in range(count):
+            sid = board.post('create', flow=flow)['id']
+            session.set_title(board.client.hub.controller(sid).dir, f'完成事项 {i + 1}')
+            board.post('move', flow=flow, id=sid, stage='done')
     first = board.create()
     pinned = board.post('create', flow=other)['id']
     session.set_title(board.client.hub.controller(first).dir, '组件方案评审')
@@ -193,7 +200,9 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
             }));
         })""")
 
-    main, side = layout()
+    main, side, third, fourth = layout()
+    assert len({col['done'][0] for col in (main, side, third, fourth)}) == 1
+    assert fourth['done'][1] > main['done'][1] > side['done'][1] == third['done'][1]
     assert list(main) == ['prep', 'queued', 'running', 'done']
     assert [r[2] for r in main.values()] == ['准备', '排队', '执行中', '结束']
     assert list(side) == ['pinned', 'prep', 'queued', 'running', 'done']
@@ -209,7 +218,9 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
         session.set_title(board.client.hub.controller(sid).dir, title)
     click(page, ".wf-project[aria-pressed=true]")
     page.wait_for("document.querySelectorAll('.wf-dot.prep').length === 9")
-    new_main, new_side = layout()
+    new_main, new_side, new_third, new_fourth = layout()
+    assert new_third == third and new_fourth == fourth
+    assert new_side['done'] == side['done']
     assert new_main == main
     assert new_side['prep'][1] > side['prep'][1]
     assert new_side['pinned'] == side['pinned']

@@ -33,15 +33,16 @@
 .wf-plus { display: grid; place-items: center; margin-left: 13px; width: 22px; height: 22px; color: var(--muted);
   border: 1px solid var(--hair); border-radius: 50%; background: var(--raised); }
 .wf-plus .i, .wf-add .i { width: 14px; height: 14px; }
-.wf-column { position: relative; min-width: 0; }
+.wf-columns { min-height: calc(100cqh - var(--top) - var(--footer)); grid-template-rows: minmax(min-content, 1fr) auto; }
+.wf-column { position: relative; min-width: 0; display: grid; grid-row: span 2; grid-template-rows: subgrid; }
 .wf-column:first-child { grid-column: span 2; }
-.wf-stack { display: flex; flex-direction: column; min-height: calc(100cqh - var(--top) - var(--footer)); }
+.wf-column > [data-stage=done] { align-self: start; }
+.wf-stack { display: flex; flex-direction: column; }
 /* Balance the running section without shrinking either group or coupling the columns. */
 .wf-flank { flex: 1 0 0px; min-height: min-content; }
-.wf-flank:last-child { display: flex; flex-direction: column; justify-content: end; }
 .wf-area { position: relative; min-height: var(--stage); background: var(--side); }
 .wf-track > .wf-area:nth-child(even of .wf-area),
-.wf-stack .wf-area:is([data-stage=queued], [data-stage=done]) { --side: light-dark(#ffffff, #1e1e24); }
+.wf-column .wf-area:is([data-stage=queued], [data-stage=done]) { --side: light-dark(#ffffff, #1e1e24); }
 .wf-column .wf-area { display: grid; grid-template-columns: minmax(0, 1fr); }
 .wf-column:first-child .wf-area { grid-template-columns: var(--wf-label-width) minmax(0, 1fr); }
 .wf-column .wf-area:is([data-stage=running], [data-stage=done]) { border-top: 1px solid var(--hair); }
