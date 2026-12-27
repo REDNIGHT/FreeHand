@@ -71,6 +71,7 @@
 | F057 | 远程 MCP 浏览器登录、自动续期与本地退出 | `sync/upstream-stability` | 应用层 | #1058 |
 | F058 | 对话、文件、Git 和设置的视觉适配，HTML 导出折叠与代码着色 | `sync/upstream-stability` | 应用层 | 部分：#1060 |
 | F059 | 补全弹窗和快捷键帮助按滚动方向显示边缘渐隐 | `sync/upstream-stability` | 应用层 | #1020 |
+| F060 | 对话时间轴手动书签、正文定位、悬停摘要与右键删除 | `feature/tree-underlines` | 应用层 | 无 |
 
 ## 实现、数据与升级检查
 
@@ -145,6 +146,7 @@
 | F057 | `mcp_oauth.py`、`mcp.py`、`cli.py`、`server.py` | 按配置目录、服务名和 URL 隔离；手动授权头优先，ACP 临时服务不复用个人登录 |
 | F058 | `web/app.*`、`web/workbench.*`、`web/panels.css`、`export.py`、`ui.py` | 保留 F023、F024，导出复用原始附件编号 |
 | F059 | `web/app.js`、`web/app.css` | 输入补全和帮助列表独立检测溢出；不改变正文、时间轴和两种消息布局 |
+| F060 | `web/timeline-bookmarks.*`、F007、F036 | `freehand.turnBookmarks.<id>`；独立于自动进度 |
 
 F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
 F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。
@@ -416,6 +418,9 @@ F035 对话树中按项目顺序为偶数位置的 `.proj` 分组增加略亮底
 F036 仅在离开时未跟随最新的会话恢复阅读点。按轮次、正文块和字符偏移定位；跨页按需读取，超出 F026 范围时停在最早可见轮。
 滚动、切换或重新选择时间轴可中断恢复。保存不涉及模型上下文、日志和消息正文，回到底部后清除书签。
 
+F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他轮记录提问位置。旧轮从时间轴分组预览操作。
+位置和短摘要随本地界面状态保存，不改变正文、模型历史和自动阅读进度的存储格式。
+
 ## 回归测试索引
 
 测试路径相对 `tests/`。在项目根运行 `uv run pytest -q tests/文件名`，涉及浏览器时追加 `--require-browser`。
@@ -499,6 +504,7 @@ F036 仅在离开时未跟随最新的会话恢复阅读点。按轮次、正文
 | F057 | `test_mcp_oauth.py`、`test_mcp.py`、`test_mcp_redirect.py`、`test_acp_mcp.py`、`test_server.py` |
 | F058 | `test_web_layout.py`、`test_web_workbench.py`、`test_web_suggestions.py`、`test_export_rewind.py`、`test_tui.py` |
 | F059 | `test_web_polish.py`、`test_web_daily.py`、`test_web_composer.py` |
+| F060 | `test_web_timeline_bookmarks.py`、`test_web_timeline.py`、`test_web_reading_bookmark.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
 

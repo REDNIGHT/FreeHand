@@ -1,0 +1,18 @@
+/* Split the existing rail into separate hit targets without narrowing the transcript. */
+.timeline { left: 0; }
+.timeline-history { transform: translateX(2px); }
+.timeline-marks { display: flex; }
+.timeline-bookmarks { z-index: 1; }
+.timeline-dots { order: 1; margin-left: -4px; }
+.timeline-mark { width: 18px; }
+.timeline-bookmark { display: grid; place-items: center; width: 12px; height: var(--pitch, 10px);
+  color: var(--muted); opacity: 0; }
+.timeline-bookmark.group { height: 16px; }
+.timeline-bookmark .i { width: 12px; height: 12px; margin-block: -1px; }
+.timeline-bookmark:is(.saved, .near, :hover, :focus-visible),
+.timeline-entry:hover .timeline-bookmark { opacity: 1; }
+.timeline-bookmark.saved { color: #e99a16; }
+.timeline-bookmark.saved .i { fill: currentColor; }
+.timeline-entry { display: flex; align-items: center; }
+.timeline-entry .timeline-row { min-width: 0; }
+.timeline-entry .timeline-bookmark { width: 24px; height: 24px; flex: none; }

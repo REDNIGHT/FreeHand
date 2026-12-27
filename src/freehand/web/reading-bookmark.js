@@ -15,10 +15,10 @@ window.readingBookmark = (() => {
     return 0;
   }
 
-  function capture(page) {
+  function capture(page, explicit = false) {
     if (log.scrollTop !== lastScrollTop) followScroll();
-    if (nearBottom()) return bottom;
-    const { element, range, top, elementTop } = readingPosition() || {};
+    if (!explicit && nearBottom()) return bottom;
+    const { element, range, top, elementTop } = readingPosition(explicit) || {};
     if (!element) return;
     let ask = element, block = 0;
     while (ask && !ask.matches(question)) {
@@ -39,9 +39,15 @@ window.readingBookmark = (() => {
       block = -1;
       for (let n = element.nextElementSibling; n && !n.matches(question); n = n.nextElementSibling) block--;
     }
-    return { turn: +ask.dataset.n, at: ask.liveEcho ? 0 : Math.round(+ask.dataset.at || 0), block, offset,
+    const value = { turn: +ask.dataset.n, at: ask.liveEcho ? 0 : Math.round(+ask.dataset.at || 0), block, offset,
       top: Math.round((elementTop ?? top) - origin), line: Math.round(top - origin),
       total: page.total, tail: tailSize() };
+    if (explicit) {
+      const text = range?.startContainer.textContent || element.textContent;
+      const start = range?.startOffset > 90 ? range.startOffset - 30 : 0;
+      value.excerpt = (start ? '…' : '') + text.slice(start, start + 100).trim().replace(/\s+/g, ' ');
+    }
+    return value;
   }
 
   function save() {
@@ -85,18 +91,26 @@ window.readingBookmark = (() => {
   async function restore(data) {
     const id = view.session, page = log.timelinePage;
     if (data.reading_error) { page.readingError = true; toast(data.reading_error); return; }
-    const value = page.bookmark = pending.get(id)?.value || data.reading || bottom;
-    if (value.bottom || !page.total || value.total > page.total) return;
+    page.bookmark = pending.get(id)?.value || data.reading || bottom;
+    return go(page.bookmark);
+  }
+
+  async function go(value, explicit = false) {
+    const id = view.session, page = log.timelinePage;
+    if (value.bottom || !page.total || (!explicit && value.total > page.total)) return;
     const first = firstVisibleTurn(page.total), n = Math.max(first, value.turn);
-    const current = () => log.timelinePage === page && page.restoring && id === view.session;
-    page.restoring = true;
+    const current = () => log.timelinePage === page && page.restoring === value && id === view.session;
+    page.restoring = value;
     view.stuck = false;
     rememberReading(null);
     try {
       const ask = log.querySelector(`${question}[data-n="${n}"]`) || await jumpToTurn(n, current);
       if (!current() || !ask?.isConnected) return;
       const expired = value.turn < first;
-      if (!expired && value.at && Math.round(+ask.dataset.at) !== value.at) { toBottom(); return; }
+      if (!expired && value.at && Math.round(+ask.dataset.at) !== value.at) {
+        if (explicit) toast('This bookmarked turn has changed.'); else toBottom();
+        return;
+      }
       if (expired) {
         log.scrollTop = 0;
         rememberReading();
@@ -131,7 +145,7 @@ window.readingBookmark = (() => {
       const position = { element, range, top: origin + (range ? value.line : value.top),
         elementTop: origin + value.top };
       finishReading(position);
-      view.unseenContent = view.unseenContent || page.total > value.total || tailSize() > value.tail;
+      if (!explicit) view.unseenContent ||= page.total > value.total || tailSize() > value.tail;
       syncLatest();
     } catch (error) {
       if (current()) { toBottom(); toast(error.message); }
@@ -150,5 +164,5 @@ window.readingBookmark = (() => {
     clearTimeout(timer);
     timer = setTimeout(save, 450);
   }, { passive: true });
-  return { save, restore };
+  return { save, restore, capture, go };
 })();
