@@ -1,5 +1,5 @@
 /* A manual bookmark belongs to a turn, not to the automatic position saved when leaving the session. */
-function timelineBookmarks(log, { hide, summaries, interrupt, currentTurn, turn }) {
+function timelineBookmarks(log, { hide, summaries, glide, interrupt, currentTurn, turn }) {
   const column = el("div", "timeline-bookmarks");
   let key, saved;
   const label = (en, zh) => document.documentElement.lang === "zh-CN" ? zh : en;
@@ -49,7 +49,7 @@ function timelineBookmarks(log, { hide, summaries, interrupt, currentTurn, turn 
       if (saved[n]) {
         hide();
         interrupt();
-        window.readingBookmark.go(saved[n], true);
+        window.readingBookmark.go(saved[n], glide);
         return;
       }
       const current = currentTurn() === n;
