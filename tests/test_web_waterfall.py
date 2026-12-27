@@ -221,11 +221,16 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
                     rect(button).left >= cell.left && rect(button).right === cell.right);
         });
     })()"""
+    labels_follow_first = """[...document.querySelectorAll('.wf-column:first-child .wf-label')].every(label => {
+        return label.getBoundingClientRect().left === label.parentElement.getBoundingClientRect().left;
+    })"""
     assert page.eval(aligned)
+    assert page.eval(labels_follow_first)
     viewport = "document.querySelector('.wf-viewport')"
     page.eval(f"{viewport}.scrollLeft = {viewport}.scrollWidth")
     assert page.eval(f"{viewport}.scrollLeft > 0")
     assert page.eval(aligned)
+    assert page.eval(labels_follow_first)
     page.eval(f"{viewport}.scrollLeft = 0")
     assert list(main) == ['prep', 'queued', 'running', 'done']
     assert [r[2] for r in main.values()] == ['准备', '排队', '执行中', '结束']

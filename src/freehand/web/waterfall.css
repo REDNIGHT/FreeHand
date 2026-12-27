@@ -56,7 +56,7 @@
 .wf-area + .wf-area { border-top: 1px solid var(--hair); }
 .wf-label { color: var(--muted); font-size: 10px; line-height: var(--toggle); place-self: center start;
   writing-mode: vertical-rl; text-orientation: sideways; white-space: nowrap;
-  position: sticky; left: 0; top: var(--top); background: var(--side); z-index: 3; }
+  position: sticky; top: var(--top); background: var(--side); z-index: 3; }
 .wf-cell { position: relative; min-width: 0; padding: 5px 1px 5px 11px; }
 .wf-top-cell::before, .wf-column::before, .wf-grid > .wf-cell::before, .wf-controls::before {
   content: ''; position: absolute; inset: 0 auto 0 6px; width: 1px;
