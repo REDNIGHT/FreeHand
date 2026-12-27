@@ -134,7 +134,6 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 
 - `conversation_branch.py` 统一读写会话 `worktree.json`。`cwd`、`branch` 保存目录与指定分支，`merge` 保存 F028 主线和授权。
   首屏从同一份记录预览分支和主线。工作树交接一次写入分支和主线，单独改动其中一项时保留另一项。
-  仅有旧文件 `checkout.json`、`conversation-branch.json` 或 `merge-target.json` 时提示手动转换，不自动迁移或覆盖。
   `session.create` 初始化，缺失时按实际位置补记；无效记录通过 `branch_error` 提示，不阻止阅读。
   `Controller.switch_worktree` 成功后绑定新目录的分支，工作台主动切换后更新。
   `use-current-branch` 复核目录和分支后仅采用实际分支，不执行检出。

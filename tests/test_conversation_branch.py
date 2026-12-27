@@ -90,27 +90,19 @@ def test_branch_and_mainline_share_one_checkout_file(client):
     assert post(client, 'git', sid, action='branch', branch='topic')[0] == 200
     assert json.loads((folder / 'worktree.json').read_text()) == {
         'cwd': str(root), 'branch': 'topic', 'merge': {'target': 'main'}}
-    assert not (folder / 'checkout.json').exists()
-    assert not (folder / 'conversation-branch.json').exists() and not (folder / 'merge-target.json').exists()
     client.hub.controllers.pop(sid)
     preview = client.hub.controller(sid).opening_state()['checkoutPreview']
     assert (preview['branch'], preview['target']) == ('topic', 'main')
 
 
-@pytest.mark.parametrize('old', ['checkout.json', 'conversation-branch.json', 'merge-target.json'])
-def test_old_checkout_files_are_reported_and_left_intact(client, old):
-    root = client.hub.cwd
-    git_repo(root)
-    sid = create(client)
-    folder = client.hub.controllers.pop(sid).dir
-    path = folder / 'worktree.json'
-    original = path.read_text()
-    path.rename(folder / old)
-    code, data = get(client, 'checkout-picker', sid, cwd=root, picker='targets', summary=1)
-    assert code == 200 and old in data['branch_error'] and 'worktree.json' in data['branch_error']
-    assert post(client, 'merge-target', sid, action='select', expected_cwd=str(root),
-                branch='main', target='main')[0] == 409
-    assert (folder / old).read_text() == original and not path.exists()
+def test_old_checkout_file_is_ignored_and_left_intact(tmp_path):
+    old = tmp_path / 'checkout.json'
+    original = json.dumps({'cwd': str(tmp_path), 'branch': 'old', 'merge': {'target': 'previous'}})
+    old.write_text(original)
+    assert conversation_branch.read(tmp_path, tmp_path) == {}
+    conversation_branch.save(tmp_path, tmp_path, 'chosen')
+    assert conversation_branch.read(tmp_path, tmp_path) == {'cwd': str(tmp_path), 'branch': 'chosen'}
+    assert old.read_text() == original
 
 
 def test_verified_move_does_not_replace_a_peers_target_assignment(tmp_path):
