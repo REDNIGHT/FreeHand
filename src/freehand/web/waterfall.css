@@ -120,10 +120,11 @@
 .wf-before { box-shadow: 0 -2px var(--accent); }
 .wf-after { box-shadow: 0 2px var(--accent); }
 .wf-bottom { --rule-top: calc(var(--play-center) - .5px); position: relative; height: 100%; }
-/* Only the expanded archive and version views end in a highlighted stage. */
-.wf-area + .wf-footer .wf-bottom::after { content: ''; position: absolute; grid-column: 1 / flow-end;
-  inset: 0 0 auto var(--wf-first-guide); height: var(--play-center); background: var(--wf-stage-fill);
+/* The fill starts below the play rule unless an expanded archive or version view already ends bright. */
+.wf-bottom::after { content: ''; position: absolute; grid-column: 1 / flow-end;
+  inset: var(--play-center) 0 0 var(--wf-first-guide); background: var(--wf-stage-fill);
   z-index: -1; pointer-events: none; }
+.wf-area + .wf-footer .wf-bottom::after { inset-block: 0 auto; height: var(--play-center); }
 .wf-bottom::before { content: ''; position: absolute; inset: var(--rule-top) 0 auto var(--toggle);
   border-top: 1px solid var(--hair); pointer-events: none; }
 .wf-controls { --wf-control-inset: 10px; position: relative; display: grid;

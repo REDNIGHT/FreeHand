@@ -231,6 +231,8 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
             const runs = columns.map(col => col.querySelector('[data-stage=running]'));
             const fill = getComputedStyle(runs[0], '::before').backgroundColor;
             const footer = rect(document.querySelector('.wf-footer'));
+            const bar = document.querySelector('.wf-bottom');
+            const band = getComputedStyle(bar, '::after'), rule = getComputedStyle(bar, '::before');
             const stages = columns.flatMap((col, i) => [...col.querySelectorAll('.wf-area')].map(area => {
                 const style = getComputedStyle(area, '::before'), box = rect(area);
                 const left = box.left + parseFloat(style.left);
@@ -239,7 +241,10 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
             }));
             return {
                 done_touches_footer: ends.every(area => rect(area).bottom === footer.top),
-                done_stays_dark: getComputedStyle(document.querySelector('.wf-bottom'), '::after').content === 'none',
+                footer_fill_below_rule: band.backgroundColor === fill && band.bottom === '0px' &&
+                    parseFloat(band.top) === parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2 &&
+                    rect(bar).left + parseFloat(band.left) === guides[0] &&
+                    guides[0] + parseFloat(band.width) === right,
                 running_reaches_done: runs.every((run, i) => rect(run).bottom === rect(ends[i]).top),
                 paint_follows_guides: right <= rect(document.querySelector('.wf-add')).left &&
                     stages.every(({style, left, start, end}) => left === start &&
