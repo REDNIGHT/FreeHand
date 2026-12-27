@@ -449,32 +449,35 @@ def remove(bench: Workbench, main: Path, target: Path, records: dict) -> dict:
     return retire(bench, main, target, records)
 
 
-def _trash_on_macos(target: Path) -> None:
-    try:
+def _system_trash(target: Path) -> None:
+    if sys.platform == 'win32':
+        from freehand.hg_trash_windows import recycle
+        recycle(target)
+    elif sys.platform == 'darwin':
         run_trash(['/usr/bin/trash', '-s', str(target)], stdin=DEVNULL, capture_output=True, check=True)
-    except FileNotFoundError:
-        raise WorkbenchError('Moving an Hg Share to the system Trash requires macOS 15 or later.', 409) from None
-    except (OSError, CalledProcessError):
-        raise WorkbenchError('Could not move the Hg Share to the system Trash.', 409) from None
+    elif sys.platform == 'linux':
+        run_trash(['gio', 'trash', '--', str(target)], stdin=DEVNULL, capture_output=True, check=True)
+    else:
+        raise OSError('System Trash unavailable')
 
 
 def retire(bench: Workbench, main: Path, target: Path, records: dict, *, exclude: str | None = None) -> dict:
     verified(main, target, records)
     idle(bench, target, removing=True, exclude=exclude)
-    if sys.platform == 'darwin':
-        _trash_on_macos(target)
-        result = {'trashed': True}
-    else:
-        # An atomic rename keeps ignored files and late external writes recoverable.
-        retired = auth.home().resolve() / 'retired-hg'
-        retired.mkdir(exist_ok=True)
-        require(retired.resolve() == retired, 'The recovery folder is a link.')
-        dest = retired / uuid.uuid4().hex
-        target.rename(dest)
-        result = {'retired': str(dest)}
+    try:
+        _system_trash(target)
+    except (OSError, CalledProcessError) as exc:
+        message = 'Could not move the Hg Share to the system Trash.'
+        if isinstance(exc, FileNotFoundError):
+            if sys.platform == 'darwin':
+                message = 'Moving an Hg Share to the system Trash requires macOS 15 or later.'
+            elif sys.platform == 'linux':
+                message = 'Moving an Hg Share to the system Trash requires gio.'
+        raise WorkbenchError(message, 409) from None
+    require(not os.path.lexists(target), 'Could not move the Hg Share to the system Trash.', 409)
     del records[str(target)]
     session._atomic_write_json(registry(main), records)
-    return result
+    return {'trashed': True}
 
 
 def _forget_saved(main: Path, target: Path, *, required: bool) -> None:

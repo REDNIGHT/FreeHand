@@ -1,5 +1,4 @@
 """Repeated checkout removals in one open panel, using disposable Git and Hg repositories."""
-import sys
 from pathlib import Path
 
 import pytest
@@ -50,7 +49,7 @@ def test_remove_two_worktrees_without_reopening(request, chrome_page, kind):
         page.wait_for('dialog.open')
         target = Path(page.eval("dialog.querySelector('p').textContent.split('\\n')[0]"))
         assert target in targets
-        if kind == 'hg' and sys.platform == 'darwin':
+        if kind == 'hg':
             assert '直接移到系统废纸篓' in page.eval('dialog.textContent')
             if remaining == 2:
                 review_screenshots(page, 'hg-system-trash')
@@ -236,7 +235,7 @@ def test_ai_cleanup_drafts_only_and_keeps_the_snapshot_until_manual_refresh(requ
     if kind == 'git':
         assert 'git worktree remove -- <path>' in draft
     else:
-        assert ('系统废纸篓' if sys.platform == 'darwin' else '恢复目录') in draft
+        assert '系统废纸篓' in draft
     assert page.eval('document.activeElement === input && !dialog.open && snapshotReads.length === 0')
     c = server.hub.controller(sid)
     assert c.agent.meta['model_calls'] == 0 and target.is_dir()
@@ -251,10 +250,7 @@ def test_ai_cleanup_drafts_only_and_keeps_the_snapshot_until_manual_refresh(requ
         code, result = post(server, 'git', sid, action='worktree-remove', expected_cwd=str(root), path=str(target),
                             confirm=True, cleanup_confirmation=preview['confirmation'])
         assert code == 200, result
-        if sys.platform == 'darwin':
-            assert result == {'trashed': True}
-        else:
-            assert Path(result['retired']).is_dir()
+        assert result == {'trashed': True}
     page.eval("view.state.busy = false; dispatchEvent(new Event('freehand-state'))")
     assert not target.exists() and page.eval(count + ' === 2')
     assert page.eval('snapshotReads.length === 0')

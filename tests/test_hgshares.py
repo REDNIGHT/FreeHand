@@ -1,12 +1,12 @@
 """Hg Share isolation, integration and ownership checks. No remote endpoints."""
-import sys
+import ctypes
 from pathlib import Path
 from subprocess import CalledProcessError
 from types import SimpleNamespace
 
 import pytest
 
-from freehand import hgflow, hgshares, session, workbench
+from freehand import hg_trash_windows, hgflow, hgshares, session, workbench
 from freehand.snapshots import Snapshots
 from freehand.vcs import hg
 from test_mercurial import client as hg_client, repo as hg_repo
@@ -80,25 +80,42 @@ def test_clean_removal_with_ignored_files(client, repo, system_trash):
     (folder / 'other').unlink()
     status, result = post(client, 'git', sid, **args)
     assert status == 200, result
-    if sys.platform == 'darwin':
-        assert result == {'trashed': True}
-        retired = system_trash / folder.name
-    else:
-        retired = Path(result['retired'])
-    assert not folder.exists() and (retired / 'notes.local').read_text() == 'keep'
+    assert result == {'trashed': True}
+    assert not folder.exists() and (system_trash / folder.name / 'notes.local').read_text() == 'keep'
     assert (repo / 'code').is_file()
 
 
-@pytest.mark.parametrize('missing', [False, True])
-def test_macos_trash_failure_keeps_share_and_registration(client, repo, monkeypatch, missing):
-    monkeypatch.setattr(hgshares, 'sys', SimpleNamespace(platform='darwin'))
+def test_windows_rejects_permanent_delete_even_after_recycle_attempt(monkeypatch):
+    # Drive the actual IFileOperationProgressSink callbacks without touching a real Recycle Bin.
+    if not hasattr(ctypes, 'WINFUNCTYPE'):
+        monkeypatch.setattr(ctypes, 'WINFUNCTYPE', ctypes.CFUNCTYPE, raising=False)
+    sink = hg_trash_windows._progress_sink()
+    hg_trash_windows._call(sink, 11, 0x80, None)
+    with pytest.raises(OSError, match='80004004'):
+        hg_trash_windows._call(sink, 11, 0, None)
+
+
+@pytest.mark.parametrize('platform, failure', [
+    ('darwin', 'missing'), ('linux', 'missing'), ('win32', 'error'), ('linux', 'error'), ('darwin', 'error'),
+    ('win32', 'unchanged'),
+])
+def test_trash_failure_keeps_share_and_registration(client, repo, monkeypatch, platform, failure):
+    monkeypatch.setattr(hgshares, 'sys', SimpleNamespace(platform=platform))
 
     def refuse(args, **kwargs):
-        if missing:
+        if platform == 'win32':
+            assert args == target
+            if failure == 'unchanged':
+                return
+            raise OSError('Recycle Bin unavailable')
+        command = ['/usr/bin/trash', '-s'] if platform == 'darwin' else ['gio', 'trash', '--']
+        assert args == [*command, str(target)] and kwargs['check']
+        if failure == 'missing':
             raise FileNotFoundError(args[0])
         raise CalledProcessError(1, args)
 
     monkeypatch.setattr(hgshares, 'run_trash', refuse)
+    monkeypatch.setattr('freehand.hg_trash_windows.recycle', refuse)
     sid = create(client)
     code, data = post(client, 'git', sid, action='worktree-add', branch='keep', base='0')
     assert code == 200, data
@@ -107,9 +124,12 @@ def test_macos_trash_failure_keeps_share_and_registration(client, repo, monkeypa
     before = index.read_bytes()
     code, error = post(client, 'git', sid, action='worktree-remove', path=str(target), confirm=True)
     assert code == 409, error
-    assert ('requires macOS 15' if missing else 'Could not move the Hg Share') in error['error']
+    if failure == 'missing':
+        assert ('requires macOS 15' if platform == 'darwin' else 'requires gio') in error['error']
+    else:
+        assert 'Could not move the Hg Share' in error['error']
     assert (target / 'code').read_text() == 'initial\n' and index.read_bytes() == before
-    assert hgflow.current(target)['bookmark'] == 'keep' and not (index.parent.parent / 'retired-hg').exists()
+    assert hgflow.current(target)['bookmark'] == 'keep'
 
 
 def test_external_share_trust_and_forget(client, repo, tmp_path):

@@ -137,14 +137,18 @@ def system_trash(tmp_path, monkeypatch):
     """Keep native Trash operations confined to each test's temporary directory."""
     trash = tmp_path / 'system-trash'
 
-    def move(args, **kwargs):
-        assert args[:2] == ['/usr/bin/trash', '-s'] and kwargs['check']
-        source = Path(args[2]).resolve()
+    def move(target):
+        source = target.resolve()
         assert source.is_relative_to(tmp_path.resolve())
         trash.mkdir(exist_ok=True)
         source.rename(trash / source.name)
 
-    monkeypatch.setattr('freehand.hgshares.run_trash', move)
+    def command(args, **kwargs):
+        assert args[:-1] in (['/usr/bin/trash', '-s'], ['gio', 'trash', '--']) and kwargs['check']
+        move(Path(args[-1]))
+
+    monkeypatch.setattr('freehand.hgshares.run_trash', command)
+    monkeypatch.setattr('freehand.hg_trash_windows.recycle', move)
     return trash
 
 

@@ -112,7 +112,8 @@
   清理与切换均通过 `Controller.session_lock()` 获取跨进程会话锁，由控制器处理运行时锁冲突。
   预检后再取跨进程会话锁，覆盖最终复核、移除和对话移入废纸篓；排队的发送和切换须在锁内排除已关闭的控制器。
   `git_worktrees.py` 登记 Git 创建时的目录和管理数据身份；Hg 复用 `hgshares.py` 的登记、检查和退役。
-  macOS 使用 `/usr/bin/trash` 直接移动整个 Share，系统调用成功后才更新登记；其他平台的恢复目录不变。
+  整个 Share 交给系统回收：macOS 用 `/usr/bin/trash`，Linux 用 `gio trash`，Windows 由 `hg_trash_windows.py`
+  调用 `IFileOperation`，拒绝永久删除。仅在回收成功后更新登记。
   `checkout_guard.py` 保护托管目录绑定与最终占用检查。Hg 先取得 Share 登记锁，再取绑定锁；
   仅删除在这两层锁上也采用非阻塞模式。创建、切换或恢复不能在最终检查与移除之间发布新绑定。
 - `scheduler/engine.py`：Web 与 launchd 通过数据目录的 `scheduler.lock` 选出一个调度进程。

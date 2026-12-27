@@ -1,5 +1,4 @@
 """Tree deletion accepts only fresh consent to a verified checkout. All repositories are disposable."""
-import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -337,7 +336,7 @@ def test_terminal_and_operation_failure_never_fall_back_and_release_session_lock
     assert not d.exists() and not target.exists()
 
 
-def test_hg_occupied_then_dirty_then_retired_with_bookmark(mercurial, repo, system_trash):
+def test_hg_occupied_then_dirty_then_trashed_with_bookmark(mercurial, repo, system_trash):
     (repo / '.hgignore').write_text('syntax: glob\n*.local\n')
     hg(repo, 'add', '.hgignore')
     hg(repo, 'commit', '-m', 'ignore')
@@ -361,12 +360,11 @@ def test_hg_occupied_then_dirty_then_retired_with_bookmark(mercurial, repo, syst
     (target / 'loose').unlink()
     assert delete(mercurial, d, review(mercurial, d)['confirmation'])[0] == 200
     assert not d.exists() and not target.exists()
-    destination = system_trash if sys.platform == 'darwin' else auth.home() / 'retired-hg'
-    retired, = destination.iterdir()
-    assert (retired / 'notes.local').read_text() == 'ignored'
+    trashed = system_trash / target.name
+    assert (trashed / 'notes.local').read_text() == 'ignored'
     assert hg(repo, 'cat', '-r', node, 'code') == 'not merged'
     assert (repo / 'code').read_text() == 'initial\n'
-    assert hgflow.current(retired)['bookmark'] == 'topic' and hgflow.current(repo)['bookmark'] == 'original'
+    assert hgflow.current(trashed)['bookmark'] == 'topic' and hgflow.current(repo)['bookmark'] == 'original'
     assert str(target) not in workbench.read_json(hgshares.registry(repo))
 
 
@@ -503,7 +501,7 @@ def test_ai_cleanup_preview_uses_head_time_and_checks_occupants(client, monkeypa
     assert all(path.is_dir() for path in (root, old, fresh, external))
 
 
-def test_ai_cleanup_retires_hg_share_from_busy_sibling_and_rechecks_revision(mercurial, repo, system_trash):
+def test_ai_cleanup_trashes_hg_share_from_busy_sibling_and_rechecks_revision(mercurial, repo, system_trash):
     for n in ('one', 'two'):
         (repo / 'code').write_text(n)
         hg(repo, 'commit', '-m', n, '--date', '2000-01-01 00:00 +0000')
@@ -526,14 +524,9 @@ def test_ai_cleanup_retires_hg_share_from_busy_sibling_and_rechecks_revision(mer
         assert code == 200, result
     finally:
         c.busy = False
-    if sys.platform == 'darwin':
-        assert result == {'trashed': True}
-        retired = system_trash / target.name
-        assert not (auth.home() / 'retired-hg').exists()
-    else:
-        retired = Path(result['retired'])
-        assert retired.parent == auth.home() / 'retired-hg'
-    assert (retired / 'code').read_text() == 'two'
+    assert result == {'trashed': True}
+    trashed = system_trash / target.name
+    assert (trashed / 'code').read_text() == 'two'
     assert not target.exists() and c.dir.is_dir() and c.cwd.is_dir()
     assert hg(repo, 'log', '-r', updated['node'], '-T', '{desc}') == 'two'
     assert str(target) not in workbench.read_json(hgshares.registry(repo))

@@ -39,6 +39,7 @@
     "Not all tracked files can be checked safely.": "无法安全检查所有已跟踪文件。",
     "Git-ignored files will be deleted with the worktree.": "Git 忽略的文件会随工作树一起删除。",
     "Could not move the Hg Share to the system Trash.": "无法将 Hg Share 移到系统废纸篓。",
+    "Moving an Hg Share to the system Trash requires gio.": "将 Hg Share 移到系统废纸篓需要 gio 命令。",
     "Moving an Hg Share to the system Trash requires macOS 15 or later.":
       "将 Hg Share 移到系统废纸篓需要 macOS 15 或以上版本。",
     "Mercurial is busy.": "Mercurial 正忙。",
