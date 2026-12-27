@@ -16,3 +16,9 @@
 #input-wrap:hover #command-marks button, #command-marks button:focus-visible { opacity: 1; pointer-events: auto; }
 @media (hover: none) { #command-marks button.icon { opacity: 1; pointer-events: auto; } }
 .text .command-chip, .queue-body .command-chip { padding: 1px 5px; vertical-align: text-bottom; }
+
+.quote-hint { position: fixed; pointer-events: none; user-select: none; z-index: 20; padding: 5px 10px;
+  background: var(--ink); color: var(--bg); font-size: 12px; line-height: 1.5; border-radius: 7px; }
+.quote-chip { color: var(--accent); border-radius: 5px; background: color-mix(in srgb, var(--accent) 12%, transparent);
+  cursor: help; padding: 1px 4px; overflow-wrap: anywhere; }
+#command-marks .quote-chip { pointer-events: auto; color: transparent; padding: 0; }

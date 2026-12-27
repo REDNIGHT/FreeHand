@@ -820,7 +820,7 @@ function add(node, where) {
 // A first line as a title, as the server makes one (session.clip_title): ended at a word, with an ellipsis, instead
 // of cut in the middle of one until the server's comes.
 function clipTitle(text, limit = 80) {
-  const line = String(text || "").trim().split("\n")[0];
+  const line = quotePreview(String(text || "")).trim().split("\n")[0];
   if (line.startsWith("<conversation_references>")) {
     const refs = view.treeUI.split(line);
     if (refs.items.length) return refs.items.map(r => r.name).join(" · ");
@@ -1384,11 +1384,19 @@ function messageFile(token) {
   return { name, path };
 }
 function splitMessageFiles(text) {
-  const chunks = String(text || "").split(/(\r?\n[ \t]*\r?\n)/), files = [];
+  // A quoted path or code fence is part of the excerpt, not an attachment delimiter.
+  const chunks = [], files = [];
+  let endOfBlock = 0;
+  for (const part of String(text || "").matchAll(/<q>[^<]*<\/q>|\r?\n[ \t]*\r?\n/g)) {
+    if (part[0].startsWith("<")) continue;
+    chunks.push(text.slice(endOfBlock, part.index), part[0]);
+    endOfBlock = part.index + part[0].length;
+  }
+  chunks.push(String(text || "").slice(endOfBlock));
   let fence = null;
   for (let i = 0; i < chunks.length; i += 2) {
     const block = chunks[i], inCode = Boolean(fence);
-    for (const line of block.split(/\r?\n/)) {
+    for (const line of block.replace(quoteMarkup, "quoted").split(/\r?\n/)) {
       const m = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
       if (!m) continue;
       if (!fence) fence = m[1];
@@ -4665,8 +4673,9 @@ function keepDraft() {
   draftReady = true;
   window.freehandSuggestions?.draftChanged();
   const key = draftKey(), had = !view.tree && hasDraft(key);
-  if ((drafts[key] || "") !== input.value) draftsTouched.add(key);
-  if (input.value) drafts[key] = input.value; else delete drafts[key];
+  const text = draftText();
+  if ((drafts[key] || "") !== text) draftsTouched.add(key);
+  if (text) drafts[key] = text; else delete drafts[key];
   if (view.images.length || pendingAttachments().some((r) => r.image)) draftImages[key] = view.images;
   else delete draftImages[key];
   if (view.files.length || pendingAttachments().some((r) => !r.image)) draftFiles[key] = view.files;
@@ -4682,7 +4691,8 @@ function bringDraft() {
   hidePopup();
   const key = draftKey();
   backlog.at = -1;
-  input.value = drafts[key] || "";
+  quoteLabels.clear();
+  input.value = compactQuotes(drafts[key] || "");
   view.images = draftImages[key] || [];
   view.files = draftFiles[key] || [];
   drawThumbs();
@@ -4748,7 +4758,7 @@ function restoreFollowups(events, opened = false) {
   // background draft could have picked up another tab's save through a storage event.
   const source = opened && !draftsTouched.has(view.session) ? view.session : null;
   const imported = (ev, key, value) => window.freehandStorage.importedReturn(ev.return_id, key, source, value);
-  const texts = unseen.filter((ev) => !imported(ev, "freehand.drafts", input.value)).flatMap((ev) => ev.texts);
+  const texts = unseen.filter((ev) => !imported(ev, "freehand.drafts", draftText())).flatMap((ev) => ev.texts);
   if (texts.length) restoreUserMessage(texts.join("\n\n"));
   for (const ev of unseen) {
     if (!ev.images?.length || imported(ev, "freehand.draftImages", view.images)) continue;
@@ -4761,7 +4771,7 @@ function restoreFollowups(events, opened = false) {
   for (const id of ids) restoredReturns.add(id);
   saveDrafts();
   window.freehandStorage.ackReturns(view.session, ids, {
-    "freehand.drafts": input.value, "freehand.draftImages": view.images,
+    "freehand.drafts": draftText(), "freehand.draftImages": view.images,
   });
   notice("Queued messages were not sent; they are back in the input.");
 }
@@ -5017,6 +5027,10 @@ async function olderInputs(browse) {
 }
 // What the page puts in the input, through the editing commands, so Cmd+Z takes it back.
 function setInput(text, caret = text.length) {
+  if (text.includes("<q>")) {
+    caret = compactQuotes(text.slice(0, caret)).length;
+    text = compactQuotes(text);
+  }
   window.freehandSuggestions?.editing();
   view.settingInput = true;
   input.focus();
@@ -5391,7 +5405,7 @@ function waitingNode(entry) {
   const details = el("details"), summary = el("summary");
   const how = entry.mode === "queue" ? "Queued for after this turn" : "Waiting to be sent";
   const message = messageParts(entry);
-  const preview = message.text.split("\n")[0]
+  const preview = quotePreview(message.text).split("\n")[0]
     || [...message.refs, ...message.files, ...(entry.images || [])].map(f => f.name).join(", ")
     || (entry.command ? "" : "Attached files");
   const line = messageText("queue-preview", preview, entry.command);
@@ -5512,7 +5526,7 @@ async function send(mode = "steer") {
     notice("Some attachments could not be added. Remove or reattach the failed files before sending.");
     return;
   }
-  const text = input.value.trim();
+  const typed = draftText(), text = typed.trim();
   if (!text && !view.images.length && !view.files.length) return;
   if (isTrimCommand(text) || text === "确认裁剪" || text === "取消裁剪") {
     hidePopup();
@@ -5525,7 +5539,14 @@ async function send(mode = "steer") {
   backlog.at = -1;
   notice("");
   hidePopup();
-  if (text.startsWith("!")) return runShell(text);
+  if (text.startsWith("!")) {
+    if (draftQuotes(input.value).length) {
+      notice(document.documentElement.lang === "zh-CN" ? "请先移除引用，再运行终端命令。"
+        : "Remove quotes before running a shell command.");
+      return;
+    }
+    return runShell(text);
+  }
   if (input.value.startsWith("/")) {   // " /like this" goes to the model as it is
     const ran = runCommand(text);
     if (ran === "ran") { setInput(""); grow(); return; }
@@ -5560,7 +5581,7 @@ async function send(mode = "steer") {
       }
     } catch (error) { notice(error.message); return; }
     finally { view.sending = false; }
-    if (input.value.trim() !== text || imageBudget() !== budget || attachmentReads.some(r => r.key === draftKey())) {
+    if (draftText().trim() !== text || imageBudget() !== budget || attachmentReads.some(r => r.key === draftKey())) {
       return;
     }
   }
@@ -5570,7 +5591,6 @@ async function send(mode = "steer") {
   window.freehandSuggestions?.cancel();  // Clearing the sent draft must not revive the previous turn's hint.
   const folder = place(), parent = view.newParent;
   const images = view.images, files = view.files;
-  const typed = input.value;
   let key = draftKey();
   const giveBack = () => {
     if (draftKey() === key) {
@@ -5603,6 +5623,7 @@ async function send(mode = "steer") {
   };
   if (starting) { view.waiting.push(starting); syncOutbox(); }
   input.value = "";
+  quoteLabels.clear();
   view.images = [];
   view.files = [];
   drawThumbs();
@@ -7973,8 +7994,9 @@ $("new-conversation").addEventListener("click", newConversation);
 // do. Not over a control that takes keys of its own, nor in a dialog.
 const takesKeys = (node) => node && (node.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "BUTTON", "A",
                                                                   "SUMMARY"].includes(node.tagName));
+initTextQuotes();
 document.addEventListener("keydown", (event) => {
-  if (event.defaultPrevented) return;
+  if (event.defaultPrevented || (event.key === " " && composing(event))) return;
   const mod = event.metaKey || event.ctrlKey;
   const active = document.activeElement;
   // a button clicked a moment ago (send, copy) takes Space and Enter, not the letters of the next message
