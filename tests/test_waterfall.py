@@ -117,6 +117,59 @@ def test_order_and_automatic_execution(board):
     assert all(r['stage'] == 'done' and 'commit' not in r for r in board.state()['rows'])
 
 
+def test_pinned_conversations_chat_but_do_not_enter_the_queue(board):
+    first, second, queued = [board.create() for _ in range(3)]
+    other = board.post('add', directory='other', branch='other', **board.source)['id']
+    board.queue(queued)
+    board.post('pin', id=queued, status=409)
+    board.post('pin', flow=other, id=first, status=409)
+    order = board.state()['order']
+    board.post('pin', id=first)
+    board.post('pin', id=second)
+    board.post('pin', id=first)
+    expected = [(second, 'pinned'), (first, 'pinned'), (queued, 'queued')]
+    main_flow, side_flow = board.flows()
+    assert [(r['id'], r['stage']) for r in main_flow['rows']] == expected
+    assert side_flow['rows'] == [] and main_flow['order'] == order
+    restarted = waterfall.Waterfall(board.client.hub)
+    try:
+        assert [(r['id'], r['stage']) for r in restarted.snapshot(board.path)['flows'][0]['rows']] == expected
+    finally:
+        restarted.close()
+    assert board.client.request(f'/api/sessions/{first}/flow')[1]['stage'] == 'pinned'
+    assert board.client.request(f'/api/sessions/{queued}/flow')[1]['position'] == 1
+    board.post('move', id=first, stage='queued', status=409)
+    board.post('move', id=second, stage='done', status=409)
+    board.post('edit', id=second, run='do not schedule', status=409)
+    c = board.client.hub.controller(first)
+    c.send('Plan the next task')
+    wait_until(lambda: not c.busy)
+    board.post('start')
+    wait_until(lambda: not board.state()['active'])
+    assert [(r['id'], r['stage']) for r in board.state()['rows']] == [*expected[:2], (queued, 'done')]
+    assert len(board.fake.requests) == 2
+    assert 'Plan the next task' in str(board.fake.requests[0])
+    assert waterfall.RUN.splitlines()[0] in str(board.fake.requests[1])
+    board.post('unpin', id=first)
+    assert board.client.request(f'/api/sessions/{first}/flow')[1]['stage'] == 'prep'
+    board.queue(first)
+    assert board.task(first)['stage'] == 'queued'
+
+
+def test_archiving_and_deleting_clear_flow_pins(board):
+    archived, deleted = board.create(), board.create()
+    for sid in (archived, deleted):
+        board.post('pin', id=sid)
+    board.client.hub.flag(archived, 'archived', True)
+    code, _ = board.client.request(f'/api/sessions/{deleted}/delete', {})
+    assert code == 200 and not board.state()['rows']
+    assert [r['id'] for r in board.state()['archived']] == [archived]
+    board.post('pin', id=archived, status=409)
+    board.client.hub.flag(archived, 'archived', False)
+    assert board.client.request('/api/workbench/restore', {'session': None, 'id': deleted})[0] == 200
+    assert [(r['id'], r['stage']) for r in board.state()['rows']] == [(archived, 'prep'), (deleted, 'prep')]
+
+
 def test_pause_and_manual_turn(board):
     release = threading.Event()
     board.fake.script[0] = lambda body: release.wait(5) and [say('slow')]

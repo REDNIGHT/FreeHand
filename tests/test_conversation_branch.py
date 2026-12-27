@@ -129,9 +129,10 @@ def test_detached_assignment_is_not_missing(tmp_path):
 
 def test_worktree_selection_replaces_assignment_only_after_success(client):
     root, tree, sid = linked(client)
-    assert switch(client, sid, root, tree, 'wrong')[0] == 409
+    assert switch(client, sid, root, root / 'unregistered')[0] == 409
     assert branches(client, sid) == ('main', 'main')
-    assert switch(client, sid, root, tree)[0] == 200
+    assert switch(client, sid, root, tree, 'stale')[0] == 200
+    assert branches(client, sid) == ('feature/native', 'feature/native')
     git(tree, 'switch', '--detach')
     assert branches(client, sid) == ('feature/native', '')
     assert switch(client, sid, tree, root, 'main')[0] == 200

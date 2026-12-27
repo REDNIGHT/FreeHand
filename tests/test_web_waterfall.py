@@ -76,6 +76,17 @@ def test_board_and_details(board, chrome_page):
         if (button.width !== 16 || icon.width !== 14 || icon.left < button.left || icon.right > button.right ||
             icon.top < button.top || icon.bottom > button.bottom) return false;
         const cells = area.querySelectorAll('.wf-cell');
+        const projectsBottom = $('wf-projects').getBoundingClientRect().bottom;
+        const headers = document.querySelectorAll('.wf-top-cell');
+        if (headers.length !== cells.length) return false;
+        for (const [i, header] of headers.entries()) {
+            const box = header.getBoundingClientRect(), line = getComputedStyle(header, '::before');
+            const cell = cells[i].getBoundingClientRect(), sectionLine = getComputedStyle(cells[i], '::before');
+            if (line.content === 'none' || line.width !== '1px' || line.backgroundColor !== sectionLine.backgroundColor ||
+                box.left + parseFloat(line.left) !== cell.left + parseFloat(sectionLine.left) ||
+                box.top + parseFloat(line.top) !== projectsBottom || box.bottom - parseFloat(line.bottom) !== cell.top)
+                return false;
+        }
         const footer = document.querySelector('.wf-footer').getBoundingClientRect();
         if (button.bottom !== footer.bottom) return false;
         let edge = button.right;
@@ -182,7 +193,8 @@ def test_busy_stage_grows_and_board_scrolls(board, chrome_page):
             [...document.querySelectorAll('.wf-area')].every(a => a.scrollHeight <= a.clientHeight);
     })()""")
     review_screenshots(page, 'waterfall-overflow')
-    controls = "['.wf-plus', '.wf-control'].map(s => document.querySelector(s).getBoundingClientRect().top)"
+    controls = ("['.wf-top-cell', '.wf-plus', '.wf-control']"
+                ".map(s => document.querySelector(s).getBoundingClientRect().top)")
     before = page.eval(controls)
     page.eval("document.querySelector('.wf-viewport').scrollTop = 10000")
     scroll_top = "document.querySelector('.wf-viewport').scrollTop"
@@ -344,6 +356,50 @@ def test_stopped_turn_shows_reason_and_leaves_next_task_queued(board, chrome_pag
     page.wait_for(f"document.querySelector('.wf-task')?.textContent.includes('{detail}')")
     assert page.eval("document.querySelector('.wf-task dd.stopped').textContent") == label
     review_screenshots(page, 'waterfall-stopped' if status == 'error' else 'waterfall-interrupted')
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_pinned_management_area(board, chrome_page):
+    page = chrome_page
+    other = board.post('add', directory='other', branch='other', **board.source)['id']
+    a, b, task = (board.create() for _ in range(3))
+    for sid, title in ((a, '流管理'), (b, '任务派发'), (task, '修复登录')):
+        session.set_title(board.client.hub.controller(sid).dir, title)
+    board.queue(task)
+    show(board, page)
+    assert not page.eval("document.querySelector('[data-stage=pinned]')")
+
+    def menu(sid):
+        click(page, f'.wf-dot[data-id="{sid}"]', button='right')
+        return page.eval("[...document.querySelectorAll('.wf-menu button')].map(b => b.textContent)")
+
+    def choose(items, label):
+        click(page, f'.wf-menu button:nth-of-type({items.index(label) + 1})')
+
+    queue = menu(task)
+    assert '移到队首' in queue and '置顶' not in queue
+    for sid in (a, b):
+        prep = menu(sid)
+        assert '置顶' in prep and '移到本区第一' in prep
+        choose(prep, '置顶')
+        page.wait_for(f'!!document.querySelector(`.wf-dot.pinned[data-id="{sid}"]`)')
+    assert page.eval("[...document.querySelectorAll('.wf-dot.pinned')].map(b => b.dataset.id)") == [b, a]
+    assert page.eval("document.querySelector('[data-stage=pinned]').nextElementSibling.dataset.stage") == 'prep'
+    assert page.eval(f'!document.querySelector(`[data-stage=pinned] [data-flow="{other}"] .wf-dot`)')
+    assert page.eval("!document.querySelector('.wf-dot.prep') && !document.querySelector('.wf-dot.pinned').draggable")
+    click(page, f'.wf-dot.pinned[data-id="{a}"]')
+    page.wait_for(f"view.session === '{a}' && !$('input').disabled")
+    page.eval('freehandPanels.openPanel("flow")')
+    page.wait_for("document.querySelector('.wf-task dd.pinned')?.textContent === '置顶'")
+    assert page.eval("!document.querySelector('.wf-message').checkVisibility()")
+    review_screenshots(page, 'waterfall-pinned')
+    for sid in (b, a):
+        pinned = menu(sid)
+        assert set(pinned) == {'打开', '取消置顶', '归档', '重命名', '删除'}
+        choose(pinned, '取消置顶')
+        page.wait_for(f'!!document.querySelector(`.wf-dot.prep[data-id="{sid}"]`)')
+    assert page.eval("!document.querySelector('[data-stage=pinned]')")
+    page.wait_for("document.querySelector('.wf-task dd.prep')?.textContent === '准备'")
     assert not board.fake.requests and not page.exceptions
 
 

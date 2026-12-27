@@ -4,7 +4,8 @@ window.freehandWaterfall = (() => {
   const {button} = freehandPanels;
   const board = $('wf-board'), projects = $('wf-projects'), url = '/api/waterfall/flows';
   const stages = ['prep', 'queued', 'running', 'done'];
-  const label = stage => ({prep: tr('Prep', '准备'), queued: tr('Queue', '排队'), running: tr('Run', '执行中'),
+  const label = stage => ({pinned: tr('Pinned', '置顶'), prep: tr('Prep', '准备'), queued: tr('Queue', '排队'),
+    running: tr('Run', '执行中'),
     done: tr('Done', '结束'), stopped: tr('Stopped', '已停止'), archive: tr('Archive', '归档'),
     versions: tr('Versions', '版本')})[stage];
   const stopLabel = stop => ({paused: tr('Paused', '已暂停'), interrupted: tr('Interrupted', '已中断'),
@@ -172,8 +173,15 @@ window.freehandWaterfall = (() => {
   function conversationMenu(f, row) {
     const {id, stage} = row;
     const items = [[tr('Open', '打开'), () => open(id)]];
-    if (expanded) return items;
-    if (stage !== 'running') {
+    if (expanded && stage !== 'pinned') return items;
+    if (stage === 'prep' || stage === 'pinned') {
+      const pinned = stage === 'pinned';
+      items.push([pinned ? tr('Unpin', '取消置顶') : tr('Pin', '置顶'), guard(async () => {
+        await change(pinned ? 'unpin' : 'pin', {flow: f.id, id});
+        refreshTask();
+      })]);
+    }
+    if (stage !== 'running' && stage !== 'pinned') {
       const jump = target => guard(() => move(f.id, id, target));
       if (stage !== 'queued') items.push([stage === 'prep' ? tr('Queue for execution', '排队执行')
         : tr('Requeue', '重新排队'), jump('queued')]);
@@ -182,10 +190,11 @@ window.freehandWaterfall = (() => {
       if (stage !== 'done') items.push([tr('Mark done', '跳到结束'), jump('done')]);
       const list = rows(f, group(stage)), i = list.indexOf(row);
       const shift = at => !list[at] || i === at ? null : guard(() => move(f.id, id, stage, list[at].id, i < at));
-      items.push('-', [tr('Move to top', '置顶'), shift(0)], [tr('Move up', '上移'), shift(i - 1)],
-        [tr('Move down', '下移'), shift(i + 1)], [tr('Move to bottom', '置底'), shift(list.length - 1)],
-        '-', [tr('Archive', '归档'), guard(() => archive(id, true))]);
+      const top = stage === 'queued' ? tr('Move to front of queue', '移到队首') : tr('Move to first', '移到本区第一');
+      items.push('-', [top, shift(0)], [tr('Move up', '上移'), shift(i - 1)],
+        [tr('Move down', '下移'), shift(i + 1)], [tr('Move to bottom', '置底'), shift(list.length - 1)]);
     }
+    if (stage !== 'running') items.push('-', [tr('Archive', '归档'), guard(() => archive(id, true))]);
     const thenUpdate = fn => guard(async () => { await fn(id, row.title); await load(path); });
     items.push([tr('Rename', '重命名'), thenUpdate(renameSession)],
       [tr('Delete', '删除'), thenUpdate(deleteSession), 'danger']);
@@ -205,7 +214,7 @@ window.freehandWaterfall = (() => {
       n.classList.remove('wf-over', 'wf-before', 'wf-after'));
   }
   function drop(box, stage, flow) {
-    if (stage === 'running') return;
+    if (stage === 'running' || stage === 'pinned') return;
     const destination = e => {
       if (!dragging || (expanded && (dragging.row.stage !== 'archive' || stage !== 'prep'))) return;
       const {row, flow: from} = dragging;
@@ -242,6 +251,7 @@ window.freehandWaterfall = (() => {
   }
   function circle(f, row, wide) {
     const title = name(row), face = el('span', wide ? 'wf-pill' : 'raw');
+    if (row.stage === 'pinned' && wide) face.append(icon('pin'));
     face.append(wide ? el('bdi', 'raw', title) : Array.from(title)[0]);
     const stop = row.stop;
     const hint = [title, row.blocked && interrupted(), stop && stopLabel(stop), stop?.detail]
@@ -256,7 +266,7 @@ window.freehandWaterfall = (() => {
     b.setAttribute('aria-pressed', String(selected.id === row.id));
     b.onclick = () => open(row.id);
     menu(b, () => conversationMenu(f, row));
-    if (row.stage !== 'running') drag(b, row, f.id);
+    if (row.stage !== 'running' && row.stage !== 'pinned') drag(b, row, f.id);
     return b;
   }
   function drawVersions(cell, versions, timeline, wide) {
@@ -323,7 +333,9 @@ window.freehandWaterfall = (() => {
     top.append(el('span'));
     bottom.append(el('span'));
     for (const f of lanes) {
-      top.append(plus(f));
+      const header = el('div', 'wf-top-cell');
+      header.append(plus(f));
+      top.append(header);
       const controls = el('div', 'wf-controls');
       const title = f.active ? tr('Pause', '暂停') : f.held ? tr('Continue', '继续') : tr('Start', '开始');
       const run = button('wf-control' + (f.held ? ' held' : ''), f.problem ? `${title}\n${f.problem}` : title,
@@ -355,7 +367,8 @@ window.freehandWaterfall = (() => {
     addFlow.onclick = guard(add);
     bottom.append(addFlow);
     track.append(top);
-    const areas = (expanded ? [...stages, expanded] : stages).map(stage => {
+    const pinned = lanes.some(f => rows(f, 'pinned').length) ? ['pinned'] : [];
+    const areas = [...pinned, ...stages, ...(expanded ? [expanded] : [])].map(stage => {
       const area = el('div', 'wf-area wf-grid');
       area.dataset.stage = stage;
       area.append(el('span', 'wf-label', label(stage)));
@@ -369,7 +382,7 @@ window.freehandWaterfall = (() => {
           continue;
         }
         const items = rows(f, stage);
-        if (expanded && stage !== 'archive') {
+        if (expanded && stage !== 'archive' && stage !== 'pinned') {
           const count = button('wf-count', label(stage), String(items.length));
           count.disabled = !items.length;
           const choices = () => items.map(r => [tr('Open', '打开') + ' · ' + name(r), () => open(r.id)]);
@@ -480,7 +493,10 @@ window.freehandWaterfall = (() => {
         : interrupted(), 'blocked');
       if (data.position) field(tr('Queue position', '排队位置'), tr(`#${data.position}`, `第 ${data.position} 位`));
       if (data.queued_at) field(tr('Queued at', '排队时间'), new Date(data.queued_at * 1000).toLocaleString());
-      text.readOnly = data.stage === 'running';
+      const pinned = data.stage === 'pinned';
+      body.toggleAttribute('data-pinned', pinned);
+      if (pinned) field(tr('Purpose', '用途'), tr('Manual chat only; not queued.', '仅手动聊天，不参与排队'));
+      text.readOnly = pinned || data.stage === 'running';
       if (!dirty && !saving && saved !== data.run) text.value = saved = data.run;
     }
     async function save() {

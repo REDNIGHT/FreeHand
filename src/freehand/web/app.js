@@ -750,9 +750,9 @@ function askText(title, text, value = "", { secret = false, action = "OK" } = {}
   });
 }
 
-function confirmDialog(title, text, action, { danger = false, extra = null } = {}) {
+function confirmDialog(title, text, action, { danger = false, extra = null, rawText = false } = {}) {
   return openDialog((box, done) => {
-    box.append(el("h2", "", title), el("p", "", text));
+    box.append(el("h2", "", title), el("p", rawText ? "raw" : "", text));
     if (extra) box.append(typeof extra === "function" ? extra(done) : extra);
     const row = el("div", "row");
     const cancel = el("button", "btn", "Cancel"), ok = el("button", danger ? "btn danger" : "btn ink", action);
