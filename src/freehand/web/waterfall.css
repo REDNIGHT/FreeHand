@@ -25,7 +25,7 @@
 .wf-viewport::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--faint) 65%, transparent);
   border-radius: 3px; }
 .wf-track { --wf-label-width: 10px; --top: 29px; --toggle: 16px;
-  --lane: 24px; --control: 39px; --play-size: 24px; --stage: 44px;
+  --lane: 24px; --control: 26px; --play-size: 24px; --stage: 44px;
   --footer: calc(var(--control) + var(--lane));
   --play-center: calc(var(--control) - var(--play-size) / 2);
   --wf-stage-fill: light-dark(#ffffff, #1e1e24);
@@ -51,14 +51,14 @@
 .wf-column:first-child { --wf-stage-start: var(--wf-first-guide); grid-column: span 2; }
 .wf-column:last-child { --wf-stage-end: 0px; }
 .wf-stack { display: flex; flex-direction: column; }
-.wf-stack > :is([data-stage=queued], [data-stage=running]) { flex-grow: 1; }
-/* Extend the running fill down to done, keeping its label and conversations on the center line. */
-.wf-stack > [data-stage=running] { align-content: start; grid-template-rows: minmax(var(--stage), auto); }
+.wf-stack > :is([data-stage=queued], [data-stage=done]) { flex-grow: 1; }
+.wf-stack > [data-stage=running] { flex: 0 0 var(--stage); }
+.wf-stack > [data-stage=done] .wf-cell { align-content: end; padding-bottom: 2px; }
 
 .wf-area { position: relative; min-height: var(--stage); }
 /* Phase names, not row parity: optional pins must never change the running highlight. */
-.wf-area:is([data-stage=prep], [data-stage=running], [data-stage=archive], [data-stage=versions]) {
-  --wf-area-fill: var(--wf-stage-fill); }
+.wf-area:is([data-stage=prep], [data-stage=archive], [data-stage=versions]) { --wf-area-fill: var(--wf-stage-fill); }
+.wf-area[data-stage=running] { --wf-area-fill: color-mix(in srgb, var(--amber) 14%, var(--wf-stage-fill)); }
 .wf-track > .wf-area { background: var(--wf-area-fill, var(--side)); }
 .wf-column .wf-area { display: grid; grid-template-columns: minmax(0, 1fr); }
 .wf-column:first-child .wf-area { grid-template-columns: var(--wf-label-width) minmax(0, 1fr); }

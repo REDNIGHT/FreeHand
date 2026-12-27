@@ -28,12 +28,13 @@ def show(board, page):
 def assert_summary_fills(page):
     assert page.eval("""(() => {
         const sections = [...document.querySelectorAll('.wf-track > .wf-area')];
-        const fill = getComputedStyle(sections.find(s => s.dataset.stage === 'running')).backgroundColor;
+        const color = stage => getComputedStyle(sections.find(s => s.dataset.stage === stage)).backgroundColor;
+        const fill = color('prep'), run = color('running');
         const bar = document.querySelector('.wf-bottom');
         const band = getComputedStyle(bar, '::after'), rule = getComputedStyle(bar, '::before');
-        return band.backgroundColor === fill && band.top === '0px' &&
+        return run !== fill && run !== color('done') && band.backgroundColor === fill && band.top === '0px' &&
             parseFloat(band.height) === parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2 &&
-            sections.every(s => ['prep', 'running', 'archive', 'versions'].includes(s.dataset.stage) ===
+            sections.every(s => ['prep', 'archive', 'versions'].includes(s.dataset.stage) ===
                 (getComputedStyle(s).backgroundColor === fill));
     })()""")
 
@@ -84,7 +85,7 @@ def test_board_and_details(board, chrome_page):
         const play = document.querySelector('.wf-control').getBoundingClientRect();
         const glyph = document.querySelector('.wf-control svg').getBoundingClientRect();
         const versions = document.querySelector('.wf-versions').getBoundingClientRect();
-        if (button.left !== start || button.right > play.left || play.height !== 39 ||
+        if (button.left !== start || button.right > play.left || play.height !== 26 ||
             versions.left !== start || versions.bottom + 2 !== button.top) return false;
         if (button.width !== 16 || icon.width !== 14 || icon.left < button.left || icon.right > button.right ||
             icon.top < button.top || icon.bottom > button.bottom) return false;
@@ -144,7 +145,7 @@ def test_board_and_details(board, chrome_page):
     assert page.eval(centered)
     original = page.eval(heights)
     prep, queued, running, done = original
-    assert queued > 44 and running > 44 and prep == done == 44
+    assert queued > 44 and done > 44 and prep == running == 44
     assert page.eval("((v) => v.scrollHeight === v.clientHeight)(document.querySelector('.wf-viewport'))")
     assert page.eval("""(() => {
         const run = document.querySelector('.wf-column [data-stage=running]');
@@ -220,7 +221,9 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
 
     main, side, third, fourth = layout()
     assert len({sum(col['done'][:2]) for col in (main, side, third, fourth)}) == 1
-    assert fourth['done'][1] > main['done'][1] > side['done'][1] == side['pinned'][1] == third['done'][1] == 44
+    assert side['pinned'][1] == 44
+    assert all(col['running'][1] == 44 and col['done'][1] > 44 for col in (main, side, third, fourth))
+
     def check_visible_layout():
         checks = page.eval("""(() => {
             const rect = e => e.getBoundingClientRect();
@@ -229,7 +232,8 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
             const guides = columns.map(col => rect(col).left + parseFloat(getComputedStyle(col, '::before').left));
             const right = rect(ends.at(-1)).right;
             const runs = columns.map(col => col.querySelector('[data-stage=running]'));
-            const fill = getComputedStyle(runs[0], '::before').backgroundColor;
+            const fill = getComputedStyle(document.querySelector('[data-stage=prep]'), '::before').backgroundColor;
+            const running = getComputedStyle(runs[0], '::before').backgroundColor;
             const footer = rect(document.querySelector('.wf-footer'));
             const bar = document.querySelector('.wf-bottom');
             const band = getComputedStyle(bar, '::after'), rule = getComputedStyle(bar, '::before');
@@ -241,16 +245,24 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
             }));
             return {
                 done_touches_footer: ends.every(area => rect(area).bottom === footer.top),
+                done_items_at_bottom: ends.every(area => {
+                    const last = area.querySelector('.wf-item:last-child .wf-dot > span');
+                    if (!last) return true;
+                    const gap = footer.top - rect(last).bottom;
+                    return gap >= 0 && gap <= 6;
+                }),
                 footer_fill_below_rule: band.backgroundColor === fill && band.bottom === '0px' &&
                     parseFloat(band.top) === parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2 &&
                     rect(bar).left + parseFloat(band.left) === guides[0] &&
                     guides[0] + parseFloat(band.width) === right,
-                running_reaches_done: runs.every((run, i) => rect(run).bottom === rect(ends[i]).top),
+                running_reaches_done: runs.every((run, i) =>
+                    rect(run).height === 44 && rect(run).bottom === rect(ends[i]).top),
                 paint_follows_guides: right <= rect(document.querySelector('.wf-add')).left &&
                     stages.every(({style, left, start, end}) => left === start &&
                         left + parseFloat(style.width) === end),
-                fill_matches_stage: fill !== 'rgba(0, 0, 0, 0)' && stages.every(({area, style}) =>
-                    ['prep', 'running'].includes(area.dataset.stage) === (style.backgroundColor === fill)),
+                distinct_fills: new Set([fill, running, 'rgba(0, 0, 0, 0)']).size === 3,
+                fill_matches_stage: stages.every(({area, style}) => style.backgroundColor ===
+                    ({prep: fill, running}[area.dataset.stage] ?? 'rgba(0, 0, 0, 0)')),
                 paint_matches_height: stages.every(({style, box, top, bottom}) =>
                     Math.abs(parseFloat(style.height) + top + bottom - box.height) < 0.01),
                 queue_reaches_running: columns.every(col =>
@@ -298,7 +310,8 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
     page.wait_for("document.querySelectorAll('.wf-dot.prep').length === 9")
     new_main, new_side, new_third, new_fourth = layout()
     assert (new_main, new_third, new_fourth) == (main, third, fourth)
-    assert new_side['done'] == side['done']
+    assert new_side['done'][1] < side['done'][1]
+    assert sum(new_side['done'][:2]) == sum(side['done'][:2])
     assert new_side['prep'][1] > side['prep'][1]
     assert new_side['pinned'] == side['pinned']
     end_of_queue = sum(new_side['queued'][:2])
