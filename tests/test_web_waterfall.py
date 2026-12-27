@@ -1094,7 +1094,8 @@ def test_tree_types_distinguish_flows_empty_nodes_bots_and_conversations(board, 
     empty = edit('create').created_id
     edit('rename', id=empty, title='产品规划')
     project = board.client.hub.cwd
-    saved(project, '回归测试', 1, board.flow)
+    task = board.create()
+    session.set_title(board.client.hub.controller(task).dir, '回归测试')
     saved(project, '需求讨论', 3, empty)
     bot = saved(project, '需求助手', 2, empty)
     page = chrome_page

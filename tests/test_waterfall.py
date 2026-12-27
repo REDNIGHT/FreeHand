@@ -700,10 +700,8 @@ def test_deleting_nested_node_cannot_promote_ordinary_children_into_flow(board):
 
 
 def test_tree_cannot_move_a_flow_or_its_conversations(board):
-    from test_conversation_tree import saved
-
     task = board.create()
-    nested = saved(board.client.hub.cwd, 'Nested', 1, task).name
+    nested = existing_child(board, task).name
     tree = conversation_tree.layout()
     for sid in (board.flow, task, nested):
         status, data = board.client.request('/api/tree/move', dict(
