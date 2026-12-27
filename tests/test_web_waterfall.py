@@ -347,6 +347,50 @@ def test_stopped_turn_shows_reason_and_leaves_next_task_queued(board, chrome_pag
     assert not board.fake.requests and not page.exceptions
 
 
+def test_pinned_management_area(board, chrome_page):
+    page = chrome_page
+    other = board.post('add', directory='other', branch='other', **board.source)['id']
+    a, b, task = (board.create() for _ in range(3))
+    for sid, title in ((a, '流管理'), (b, '任务派发'), (task, '修复登录')):
+        session.set_title(board.client.hub.controller(sid).dir, title)
+    board.queue(task)
+    show(board, page)
+    assert not page.eval("document.querySelector('[data-stage=pinned]')")
+
+    def menu(sid):
+        click(page, f'.wf-dot[data-id="{sid}"]', button='right')
+        return page.eval("[...document.querySelectorAll('.wf-menu button')].map(b => b.textContent)")
+
+    def choose(items, label):
+        click(page, f'.wf-menu button:nth-of-type({items.index(label) + 1})')
+
+    queue = menu(task)
+    assert '移到队首' in queue and '置顶' not in queue
+    for sid in (a, b):
+        prep = menu(sid)
+        assert '置顶' in prep and '移到本区第一' in prep
+        choose(prep, '置顶')
+        page.wait_for(f'!!document.querySelector(`.wf-dot.pinned[data-id="{sid}"]`)')
+    assert page.eval("[...document.querySelectorAll('.wf-dot.pinned')].map(b => b.dataset.id)") == [b, a]
+    assert page.eval("document.querySelector('[data-stage=pinned]').nextElementSibling.dataset.stage") == 'prep'
+    assert page.eval(f'!document.querySelector(`[data-stage=pinned] [data-flow="{other}"] .wf-dot`)')
+    assert page.eval("!document.querySelector('.wf-dot.prep') && !document.querySelector('.wf-dot.pinned').draggable")
+    click(page, f'.wf-dot.pinned[data-id="{a}"]')
+    page.wait_for(f"view.session === '{a}' && !$('input').disabled")
+    page.eval('freehandPanels.openPanel("flow")')
+    page.wait_for("document.querySelector('.wf-task dd.pinned')?.textContent === '置顶'")
+    assert page.eval("!document.querySelector('.wf-message').checkVisibility()")
+    review_screenshots(page, 'waterfall-pinned')
+    for sid in (b, a):
+        pinned = menu(sid)
+        assert set(pinned) == {'打开', '取消置顶', '归档', '重命名', '删除'}
+        choose(pinned, '取消置顶')
+        page.wait_for(f'!!document.querySelector(`.wf-dot.prep[data-id="{sid}"]`)')
+    assert page.eval("!document.querySelector('[data-stage=pinned]')")
+    page.wait_for("document.querySelector('.wf-task dd.prep')?.textContent === '准备'")
+    assert not board.fake.requests and not page.exceptions
+
+
 def test_drag_order_and_restore_archive(board, chrome_page):
     from test_web_conversation_tree import drag
 

@@ -896,6 +896,7 @@ class Workbench:
             cfg = read_json(source / "config.json")
             cwd = Path(cfg.get("workdir") or source)
             with checkout_guard.binding(cwd, restore=True):
+                session.set_flow_pin(source, False)
                 shutil.move(str(source), str(target))
             return {"id": name}
         if action == "cleanup":
