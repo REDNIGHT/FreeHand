@@ -1,7 +1,7 @@
 "use strict";
 
 // Only the textarea sees the short labels. Draft storage, recall and delivery use the same complete message.
-const quoteMarkup = /<conversation_quote>([^<]*)<\/conversation_quote>/g;
+const quoteMarkup = /<q>([^<]*)<\/q>/g;
 const quoteLabels = new Map();
 const quoteLabel = raw => {
   const limit = 20;
@@ -10,7 +10,7 @@ const quoteLabel = raw => {
 };
 function quoteValue(raw) {
   const safe = raw.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-  return `<conversation_quote>${safe}</conversation_quote>`;
+  return `<q>${safe}</q>`;
 }
 function quoteSource(escaped) {
   return escaped.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");

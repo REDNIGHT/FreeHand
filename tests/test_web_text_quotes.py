@@ -59,7 +59,7 @@ def test_space_quotes_once_at_caret_preserves_draft_and_reading(page, tmp_path):
         assert page.eval("document.querySelector('#command-marks .quote-chip').title") == text
         page.eval("document.execCommand('redo')")
         e2e._type(page, f'❝{text}❞')
-        assert not page.eval("draftText().includes('<conversation_quote>')")
+        assert not page.eval("draftText().includes('<q>')")
         assert not page.exceptions
     finally:
         e2e.stop(httpd)
@@ -75,7 +75,7 @@ def test_quote_round_trip_commands_and_history(page, tmp_path, isolated_home):
         e2e._type(page, 'Start')
         key(page, 'Enter')
         page.wait_for("view.state && !view.state.busy && log.innerText.includes('first')")
-        raw = '很长的引用内容只需要显示开头的几个字，保留完整选中的内容。\n  /collect hidden <tag> & more'
+        raw = '很长的引用内容只需要显示开头的几个字，保留完整选中的内容。\n  /collect hidden </q> & more'
         page.eval(f"log.querySelector('.say p').textContent = {json.dumps(raw)}; setInput('/collect '); grow()")
         selected = select(page, '.say p')
         key(page, ' ')
@@ -88,11 +88,11 @@ def test_quote_round_trip_commands_and_history(page, tmp_path, isolated_home):
         key(page, 'Enter')
         page.wait_for("!view.state.busy && log.innerText.includes('received')")
         sent = srv.requests[-1]['input'][-1]['content'][0]['text']
-        assert sent.count('Collect [') == 1 and '<conversation_quote>' in sent
-        assert '/collect hidden &lt;tag&gt; &amp; more</conversation_quote>' in sent and '解释一下' in sent
+        assert sent.count('Collect [') == 1 and '<q>' in sent
+        assert '/collect hidden &lt;/q&gt; &amp; more</q>' in sent and '解释一下' in sent
         page.eval("openSession(window.sid).then(()=>true)")
         assert page.eval("log.querySelector('.you .quote-chip').title") == selected
-        assert page.eval("!log.innerText.includes('<conversation_quote>') && log.innerText.includes('解释一下')")
+        assert page.eval("!log.innerText.includes('<q>') && log.innerText.includes('解释一下')")
         assert not page.exceptions
     finally:
         e2e.stop(httpd, srv)

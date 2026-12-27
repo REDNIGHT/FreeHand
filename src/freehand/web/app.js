@@ -1372,7 +1372,7 @@ function splitMessageFiles(text) {
   // A quoted path or code fence is part of the excerpt, not an attachment delimiter.
   const chunks = [], files = [];
   let endOfBlock = 0;
-  for (const part of String(text || "").matchAll(/<conversation_quote>[^<]*<\/conversation_quote>|\r?\n[ \t]*\r?\n/g)) {
+  for (const part of String(text || "").matchAll(/<q>[^<]*<\/q>|\r?\n[ \t]*\r?\n/g)) {
     if (part[0].startsWith("<")) continue;
     chunks.push(text.slice(endOfBlock, part.index), part[0]);
     endOfBlock = part.index + part[0].length;
@@ -4937,7 +4937,7 @@ async function olderInputs(browse) {
 }
 // What the page puts in the input, through the editing commands, so Cmd+Z takes it back.
 function setInput(text, caret = text.length) {
-  if (text.includes("<conversation_quote>")) {
+  if (text.includes("<q>")) {
     caret = compactQuotes(text.slice(0, caret)).length;
     text = compactQuotes(text);
   }

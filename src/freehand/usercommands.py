@@ -124,7 +124,7 @@ def expand_message(cwd: Path, text: str, project: bool, taken: Any, invocation: 
         return text
     source = text.strip()
     # Quoted transcript text is data, including slash commands and unmatched Markdown fences.
-    visible = prose(re.sub(r"<conversation_quote>[^<]*</conversation_quote>", lambda m: "x" * len(m[0]), source))
+    visible = prose(re.sub(r"<q>[^<]*</q>", lambda m: "x" * len(m[0]), source))
     if not TOKEN.search(visible):
         return text
     commands = {c["name"]: c for c in available(cwd, project, taken)

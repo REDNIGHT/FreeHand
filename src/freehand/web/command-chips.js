@@ -66,7 +66,7 @@ function messageParts(entry) {
 
 function messageText(cls, text, command) {
   const node = el("span", cls);
-  if (!command && !text.includes("<conversation_quote>")) { node.textContent = text; return node; }
+  if (!command && !text.includes("<q>")) { node.textContent = text; return node; }
   const quotes = Array.from(text.matchAll(quoteMarkup), m => ({
     start: m.index, end: m.index + m[0].length, raw: quoteSource(m[1]),
   }));
