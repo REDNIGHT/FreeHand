@@ -11,7 +11,7 @@ import uuid
 import urllib.error
 
 from freehand import session
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, osutil, providers
 from freehand.workbench import WorkbenchError, endpoint, require, validate_advanced
 
 
@@ -388,7 +388,7 @@ def move_session(agent: Any, changes: dict, removed: list[str]) -> bool:
 
 
 def write_session_route(path: Path, changes: dict, removed: list[str]) -> None:
-    cfg = json.loads(path.read_text(encoding="utf-8"))
+    cfg = json.loads(osutil.read_text(path))
     cfg.update(changes)
     for key in removed:
         cfg.pop(key, None)

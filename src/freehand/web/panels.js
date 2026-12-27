@@ -162,8 +162,9 @@
     try {
       if (tab === "Worktrees") {
         const data = await get("worktree-snapshot", { cwd });
-        if (!current() || !showing() || data.cwd !== cwd) return;
-        if (!data.repo) return panel.failed(tr("Not a repository.", "不是版本库。"));
+        if (!current() || !showing()) return;
+        if (data.repo === false) return panel.noRepository();
+        if (data.cwd !== cwd) return;
         panel.snapshot(data);
         // A saved list must never supply the live branch for sending or merging.
         if (!summary || summaryFor !== key) void refresh({ pr: false, overview: current });
@@ -217,8 +218,9 @@
     }
     if (!overview) mergeTarget.update(result);
     if (showing()) {
-      if (result.repo && !result.error) panel.update(result, mergeTarget.panelButton);
-      else panel.failed(result.error || tr("Not a repository.", "不是版本库。"));
+      if (result.error) panel.failed(result.error);
+      else if (result.repo) panel.update(result, mergeTarget.panelButton);
+      else panel.noRepository();
     }
     if (!overview && !result.error) dispatchEvent(new Event("freehand-checkout-refreshed"));
     return result;

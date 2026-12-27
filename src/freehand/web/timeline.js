@@ -8,14 +8,17 @@ function conversationTimeline(log, { beforeJump, navigate, summaries, rememberRe
   };
   const rail = make("nav", "timeline");
   rail.setAttribute("aria-label", "Conversation turns");
-  const marks = make("div", "timeline-marks");
+  const scroller = make("div", "timeline-marks"), marks = make("div", "timeline-dots");
+  const bookmarks = timelineBookmarks(log, { hide, summaries, interrupt: interruptTimeline,
+    currentTurn: () => active, turn: n => turns[n] });
+  scroller.append(marks, bookmarks.column);
   const history = make("button", "timeline-history");
   history.type = "button";
   history.hidden = true;
   history.append(icon("history"));
   history.setAttribute("aria-label", "Conversation history");
   history.setAttribute("aria-expanded", "false");
-  rail.append(history, marks);
+  rail.append(history, scroller);
   const preview = make("aside", "timeline-preview");
   preview.id = "timeline-preview";
   history.setAttribute("aria-controls", preview.id);
@@ -192,7 +195,9 @@ function conversationTimeline(log, { beforeJump, navigate, summaries, rememberRe
           make("span", "timeline-excerpt", turns[i].text));
         row.setAttribute("aria-label", `Turn ${i + 1}: ${turns[i].text}`);
         row.addEventListener("click", () => jump(i));
-        list.append(row);
+        const entry = make("div", "timeline-entry");
+        entry.append(row, bookmarks.button(i));
+        list.append(entry);
       }
       preview.append(list);
     }
@@ -211,6 +216,7 @@ function conversationTimeline(log, { beforeJump, navigate, summaries, rememberRe
     button.addEventListener("mouseenter", () => show(button, start, end, group));
     button.addEventListener("focus", () => show(button, start, end, group));
     button.addEventListener("click", () => jump(start));
+    bookmarks.add(button, start, end, group ? () => show(button, start, end, true) : null);
     return button;
   }
   function draw() {
@@ -219,6 +225,7 @@ function conversationTimeline(log, { beforeJump, navigate, summaries, rememberRe
     if (anchor === history && !history.hidden) showHistory();
     else hide();
     marks.replaceChildren();
+    bookmarks.reset();
     // An incomplete last group stays a bar even if it contains just one older question.
     for (let n = first; n < dots; n += GROUP_SIZE) {
       marks.append(marker(n, Math.min(n + GROUP_SIZE, dots) - 1, true));
@@ -270,8 +277,8 @@ function conversationTimeline(log, { beforeJump, navigate, summaries, rememberRe
       button.tabIndex = current ? 0 : -1;
       if (current && !engaged()) {
         const top = button.offsetTop;
-        if (top < marks.scrollTop || top + button.offsetHeight > marks.scrollTop + marks.clientHeight) {
-          marks.scrollTop = top - marks.clientHeight / 2;
+        if (top < scroller.scrollTop || top + button.offsetHeight > scroller.scrollTop + scroller.clientHeight) {
+          scroller.scrollTop = top - scroller.clientHeight / 2;
         }
       }
     }
@@ -310,7 +317,7 @@ function conversationTimeline(log, { beforeJump, navigate, summaries, rememberRe
   document.addEventListener("pointerdown", (event) => {
     if (!rail.contains(event.target) && !preview.contains(event.target)) hide();
   });
-  marks.addEventListener("scroll", placePreview, { passive: true });
+  scroller.addEventListener("scroll", placePreview, { passive: true });
   log.addEventListener("scroll", schedule, { passive: true });
   window.addEventListener("resize", schedule);
   new ResizeObserver(schedule).observe(log);

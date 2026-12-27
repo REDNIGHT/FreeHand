@@ -202,8 +202,12 @@ For the terminal interface, use `uv run --frozen freehand` instead. Configure yo
 same `FREEHAND_HOME` in new terminals. It separates settings and conversations, **not project files**, and does
 not sandbox commands in ordinary conversations. Only open projects you trust.
 
-The [desktop app](desktop/README.md) targets macOS and Linux x64. Running it from source also requires Node 22.12
-or later and `freehand` on your PATH. Native Windows support is listed as “coming soon” in the desktop guide.
+The [desktop app](desktop/README.md) runs on macOS, Linux x64 and Windows x64 (Preview).
+Running it from source requires Node 22.12 or later and `freehand` on your PATH.
+
+**[Native Windows](docs/windows.md) (Preview, 0.2.0):** Install Git for Windows and uv. For REDNIGHT, run
+`.\install.ps1` in PowerShell from the root of this checkout, then `freehand doctor` to check Git Bash.
+`uv tool install --python 3.12 freehand-ai` installs the Microsoft release, **not** this fork.
 
 | Branch | Purpose |
 | --- | --- |

@@ -28,7 +28,6 @@ import json
 import math
 import os
 import re
-import socket
 import threading
 import time
 import urllib.error
@@ -40,11 +39,12 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 try:                                   # imported as freehand.runtime.providers
-    from . import auth as _auth, imagefiles, toolpairs
+    from . import auth as _auth, imagefiles, osutil as _osutil, toolpairs
     from .calltrace import mark_cache_points
 except ImportError:                    # run as a script (container mode)
     import auth as _auth  # noqa: E402
     import imagefiles  # noqa: E402
+    import osutil as _osutil  # noqa: E402
     import toolpairs  # noqa: E402
     from calltrace import mark_cache_points  # noqa: E402
 
@@ -539,15 +539,7 @@ def _wsclient() -> Any:
 
 def _abort_socket(sock: Any) -> None:
     """Wake a thread blocked in connect/handshake/recv without waiting for a socket timeout."""
-    if sock is None:
-        return
-    try:
-        sock.shutdown(socket.SHUT_RDWR)
-    except OSError:
-        try:
-            sock.close()
-        except OSError:
-            pass
+    _osutil.abort_socket(sock)
 
 
 class _SocketTracker:

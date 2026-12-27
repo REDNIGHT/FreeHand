@@ -43,11 +43,11 @@ from rich.table import Table
 from rich.text import Text
 
 from freehand import (__version__, attachments, brand, cli, connections, conversation_tree, export, hooks, inputs,
-                      meter, questions, session, style, tui, usercommands)
+                      meter, questions, session, style, tui, updates, usercommands)
 from freehand.commands import trim
 from freehand.extensions import rewind
 from freehand.extensions.context import interactive_context
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import PRICING, Agent, Cancelled, SessionBusy, base_model, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
 from freehand.terminal_theme import TerminalTheme
@@ -1594,7 +1594,8 @@ class Interactive:
     def paste_image(self) -> str | None:
         data = inputs.clipboard_image()
         if not data:
-            self.flash("No image on the clipboard (Cmd+V pastes text)")
+            hint = " (Cmd+V pastes text)" if sys.platform == "darwin" else ""
+            self.flash("No image on the clipboard" + hint)
             return None
         token = self.add_image(data, "clipboard")
         return token + " " if token else None
@@ -1737,7 +1738,12 @@ class Interactive:
             sys.stdout.write("\x1b[?1049h")    # the alternate screen, left once at the end
             sys.stdout.flush()
         self.banner()
+        available = updates.notice()
+        if available:
+            self.renderer.notice(available)
+        updates.check_later()
         self.refresh_models_later()
+        session.sync_catalog_later()
         if connections.saved_models(self.agent.cfg) is None:
             warm_models(self.agent.cfg)              # /model and Alt-P then open at once
         self.prompt = self.make_prompt()
@@ -2194,7 +2200,7 @@ class Interactive:
     def set_session_config(self, key: str, value: Any) -> None:
         self.agent.cfg[key] = value
         path = self.dir / "config.json"
-        cfg = json.loads(path.read_text(encoding="utf-8"))
+        cfg = json.loads(osutil.read_text(path))
         cfg[key] = value
         session._atomic_write_json(path, cfg)
 
@@ -2247,7 +2253,7 @@ class Interactive:
     def messages(self) -> list[dict[str, Any]]:
         """Each message that started a turn: where the transcript stood before it, and the files' checkpoint."""
         try:
-            return json.loads((self.dir / "messages.json").read_text(encoding="utf-8"))
+            return json.loads(osutil.read_text((self.dir / "messages.json")))
         except (FileNotFoundError, ValueError):
             return []
 
@@ -2713,10 +2719,11 @@ class Interactive:
         elif cmd == "/status":
             self.status()
         elif cmd == "/context":
-            editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
+            editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or (
+                "notepad" if sys.platform == "win32" else "vi")
             path = self.dir / "transcript.json"
             before = path.read_bytes() if path.exists() else b""
-            subprocess.call(shlex.split(editor) + [str(path)])
+            subprocess.call(osutil.resolve_command(osutil.split_command(editor) + [str(path)]))
             if self.log is not None:              # the editor may have left the alternate screen
                 sys.stdout.write("\x1b[?1049h")
                 sys.stdout.flush()
@@ -2948,7 +2955,7 @@ class Interactive:
             return False
         before = self.dir
         d = session.create(self.cwd, interactive=True, overrides=self.permissions())
-        cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
+        cfg = json.loads(osutil.read_text((d / "config.json")))
         usable = session.credentials_problem(cfg) is None
         discard(before if usable else d)
         if usable:
@@ -3423,8 +3430,11 @@ def models_reply(cfg: dict[str, Any]) -> dict[str, Any]:
     """A model list for the browser (the connection's saved list when it has one), with the reasoning efforts each
     listed model takes at this service."""
     models = offered_models(cfg)
+    # Read once for the list: parsed again for each of a gateway's hundred models, a synced catalog took seconds.
+    synced = session.synced_efforts()
     return {"models": models, "current": cfg.get("model"), "models_scope": models_scope(cfg),
-            "efforts": {name: session.model_efforts(cfg, name) for name in models if isinstance(name, str)}}
+            "efforts": {name: session.model_efforts(cfg, name, synced=synced)
+                        for name in models if isinstance(name, str)}}
 
 
 def models_now(cfg: dict[str, Any]) -> list[str]:
@@ -3630,7 +3640,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
     agent.log_to_stderr = False
     # Agent.__init__ keeps DEFAULT_CONFIG["workdir"] ("/app") until start()/run() reads config.json.
     try:
-        saved_cfg = json.loads((session_dir / "config.json").read_text(encoding="utf-8"))
+        saved_cfg = json.loads(osutil.read_text((session_dir / "config.json")))
     except (OSError, ValueError):
         saved_cfg = {}
     workdir = Path((saved_cfg.get("workdir") if isinstance(saved_cfg, dict) else None) or Path.cwd())

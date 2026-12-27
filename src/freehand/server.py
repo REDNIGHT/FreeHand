@@ -222,10 +222,16 @@ def linked_file_action(path: Path, action: str, *, browser_url: str = "", editor
         apps = {"code": "Visual Studio Code", "cursor": "Cursor", "windsurf": "Windsurf", "zed": "Zed"}
         # GUI installations on macOS need not install the optional shell command.
         args = ["/usr/bin/open", "-a", apps[editor], str(path)] if sys.platform == "darwin" else [editor, str(path)]
+        if sys.platform == "win32":
+            try:
+                args = workbench.windows_editor_command(editor, path)
+            except workbench.WorkbenchError as exc:
+                raise ApiError(exc.status, str(exc)) from None
     elif sys.platform == "darwin":
         args = ["/usr/bin/open", *({"reveal": ["-R"], "preview": ["-a", "Preview"]}.get(action, [])), target]
     elif sys.platform == "win32":
-        args = ["explorer.exe", "/select,", str(path)]
+        # One argument, as Explorer reads it: after "/select, " with a space it opens the Documents folder instead.
+        args = f'explorer.exe /select,"{path}"'
     else:
         args = ["xdg-open", str(path.parent) if action == "reveal" else target]
     try:
@@ -235,7 +241,8 @@ def linked_file_action(path: Path, action: str, *, browser_url: str = "", editor
         # Paths are absolute, separate argv entries: spaces, quotes and shell syntax are just filename characters.
         result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, timeout=10)
-        if result.returncode:
+        # Explorer hands the request to the running shell and exits with 1 whether or not the window opened.
+        if result.returncode and not (sys.platform == "win32" and action == "reveal"):
             raise ApiError(409, "The system could not open this file. Check that a suitable application is installed.")
     except (OSError, subprocess.TimeoutExpired):
         raise ApiError(409, "The system could not open this file. Use Download or Copy path instead.") from None
@@ -672,7 +679,7 @@ class Hub:
     def sign_in_copilot(self, allow_plaintext: bool = False) -> dict[str, Any]:
         from freehand.runtime import copilot
         if not copilot.available():
-            raise ApiError(400, copilot.INSTALL)
+            raise ApiError(400, copilot.install_hint())
         if not allow_plaintext:
             # Nothing is started: the page asks first, so that no device code is issued for a sign-in that the
             # runtime, its keychain turned off, could then only keep in a file the person never agreed to.
@@ -769,7 +776,7 @@ class Hub:
             names = []
             for root, dirs, found in os.walk(cwd):
                 dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", "__pycache__")]
-                names += [os.path.relpath(os.path.join(root, f), cwd) for f in found]
+                names += [os.path.relpath(os.path.join(root, f), cwd).replace(os.sep, "/") for f in found]  # as git
                 if len(names) > FILES_MAX:
                     break
         return names[:FILES_MAX]
@@ -824,6 +831,7 @@ class Hub:
         (code "needs_trust")."""
         if self.workbench.config_problem():
             raise ApiError(409, "Fix the invalid configuration in Service health before starting a conversation.")
+        session.sync_catalog_later()                 # a server stays up for days; a start is not often enough
         if cwd is not None and session.trust(cwd) is None:
             raise ApiError(409, "Do you trust the files in this folder?", "needs_trust",
                            project=session.project_key(cwd))
@@ -1259,12 +1267,30 @@ class Handler(BaseHTTPRequestHandler):
                 if inbox.put in c.listeners:
                     c.listeners.remove(inbox.put)
 
+    def _discard_refused_body(self) -> None:
+        # Closing with pending input can reset the socket on Windows before the client receives the 403.
+        # Reply first, then discard a bounded amount without parsing it or waiting for a slow sender.
+        try:
+            left = min(int(self.headers.get("Content-Length", "0")), 64 * 1024)
+            deadline = time.monotonic() + 0.25
+            while left > 0:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self.connection.settimeout(remaining)
+                chunk = self.rfile.read1(left)
+                if not chunk:
+                    break
+                left -= len(chunk)
+        except (OSError, ValueError):
+            pass  # Invalid length, timeout or peer already gone. This connection will not be reused.
+
     def do_POST(self) -> None:
         self.hub.active = time.time()
         if not self.allowed(changing=True):
-            # the body is not read: the connection cannot carry another request, which would start inside it
             self.close_connection = True
             self.json({"error": "This request did not come from Freehand's own page.", "code": "forbidden"}, 403)
+            self._discard_refused_body()
             return
         try:
             parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
@@ -1548,6 +1574,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def make_server(cwd: Path, port: int = 0) -> tuple[ThreadingHTTPServer, Hub]:
     hub = Hub(cwd)
+    session.sync_catalog_later()
     handler = type("FreehandHandler", (Handler,), {"hub": hub})
     httpd = ThreadingHTTPServer(("127.0.0.1", port), handler)
     httpd.daemon_threads = True

@@ -41,8 +41,9 @@ list back at any time.
 |---|---|---|
 | OpenAI Responses (default) | none | `freehand login` (ChatGPT plan), `freehand login openai` or `OPENAI_API_KEY` |
 | Anthropic Messages | `--provider anthropic` | `freehand login anthropic` or `ANTHROPIC_API_KEY` |
-| OpenAI-compatible Chat Completions | `--provider openai-chat --api-base <url> --api-key-env <VAR>` | the variable you name, or `freehand login --key-env <VAR>` |
+| OpenAI-compatible Chat | `--provider openai-chat --api-base <url> --model <id> --api-key-env <VAR>` | See below. |
 
+For OpenAI-compatible Chat Completions, set the named variable or use `freehand login --key-env <VAR>`.
 Claude subscriptions cannot be used; Claude models need an API key.
 
 Choose a frontier model, such as GPT-6-astra, Claude Opus 5.5 or Gemini 4 Carbon. Freehand leaves the decisions to the
@@ -547,6 +548,20 @@ is off when the working directory is your home directory.
 | `~/.freehand/sessions/` | one directory per session: transcript, journal, call trace, its list of snapshots |
 | `~/.freehand/snapshots/` | one repository per folder worked in, holding the snapshots of all its sessions |
 | `~/.freehand/models.json` | cached model list and context windows |
+
+## Updates
+
+If you enable `update_check`, at most once a day the interactive terminal asks PyPI in the background for the
+latest release. When there is a newer one, the next session opens with a line that says so:
+
+```
+Freehand 0.2.1 is available: freehand update
+```
+
+The check never installs anything. `freehand update` targets the Microsoft distribution, not this fork.
+`"update_check": false` in `~/.freehand/config.json`, or
+`FREEHAND_NO_UPDATE_CHECK=1`, turns the check and the line off. Headless runs (`freehand -p`) and source checkouts never
+check, and a repository cannot change the setting.
 
 ## Long commands and the prompt cache
 

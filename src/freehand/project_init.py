@@ -14,20 +14,9 @@ STALE = 'Project or tools changed. Reopen the project. 项目或工具已变化�
 
 
 def _identity(folder: Path) -> str:
-    # A marker may be a file, broken link or unreadable checkout. A failed Git probe alone isn't enough.
     try:
-        if not os.access(folder, os.W_OK | os.X_OK):
+        if not os.access(folder, os.W_OK | os.X_OK) or not workbench.outside_repository(folder):
             return ''
-        for parent in (folder, *folder.parents):
-            if parent.name in ('.git', '.hg'):
-                return ''
-            for name in ('.git', '.hg', 'HEAD'):
-                try:
-                    (parent / name).lstat()
-                except FileNotFoundError:
-                    continue
-                if name != 'HEAD' or (parent / 'objects').is_dir():  # Also exclude bare Git repositories.
-                    return ''
         info = folder.stat()
         return f'{info.st_dev}:{info.st_ino}'
     except OSError:

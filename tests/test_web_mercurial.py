@@ -407,7 +407,7 @@ def test_find_shares_refreshes_open_panel_without_registration(client, repo, tmp
     rows = "[...document.querySelectorAll('.hg-worktree')]"
     assert page.eval(rows + '.length') == 1
     buttons = "[...document.querySelectorAll('.worktree-tools button')].map(b => b.getAttribute('aria-label'))"
-    assert page.eval(buttons) == ['Collect worktrees', 'New Hg Share…', 'Refresh']
+    assert page.eval(buttons) == ['Collect worktrees', 'New Hg Share…', 'AI Cleanup', 'Refresh']
     refresh_worktrees(page, '.hg-discover')
     page.wait_for("document.querySelector('.hg-scan-result')?.textContent.includes('No other Hg Shares')", timeout=30)
     assert str(tmp_path) in page.eval("document.querySelector('.hg-scan-result').textContent")
@@ -426,7 +426,7 @@ def test_find_shares_refreshes_open_panel_without_registration(client, repo, tmp
     assert page.eval(f'{user}?.textContent') == 'Share conversation'
     assert page.eval(f'{user}.closest(".hg-worktree").querySelector(".what span").textContent') == str(a)
     assert '2' in page.eval("document.querySelector('.hg-scan-result').textContent")
-    assert page.eval(buttons) == ['Collect worktrees', 'New Hg Share…', 'Refresh']
+    assert page.eval(buttons) == ['Collect worktrees', 'New Hg Share…', 'AI Cleanup', 'Refresh']
     assert not hgshares.registry(repo).exists() and session.trust(b) is None
     hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(tmp_path / 'later'))
     page.eval("freehandWorkbench.open('git')")

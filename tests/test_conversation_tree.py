@@ -42,7 +42,7 @@ def test_cli_resume_fork_keeps_its_source_as_parent(tmp_path, monkeypatch):
     source = session.create(tmp_path, interactive=True)
     opened = []
     monkeypatch.setattr(cli.sys.stdin, 'isatty', lambda: True)
-    monkeypatch.setattr(ui, 'Interactive', lambda d, *a, **kw: SimpleNamespace(run=lambda: opened.append(d) or 0))
+    monkeypatch.setattr(ui.Interactive, 'run', lambda self: opened.append(self.dir) or 0)
     monkeypatch.chdir(tmp_path)
     assert cli.main(['--resume', source.name, '--fork']) == 0
     assert len(opened) == 1 and opened[0] != source

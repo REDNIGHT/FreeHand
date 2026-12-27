@@ -111,7 +111,11 @@ Completions only, not a generic parameter surface for every protocol.
 
 Catalog values are suggestions, not a guarantee of your endpoint's allowance. When the same model ID has
 conflicting catalog entries, the snapshot uses the smallest reported limit; adjust it to match your service.
-`freehand models --sync` explicitly refreshes local context windows, output limits, capabilities and pricing.
+With `model_catalog_auto: true`, Freehand refreshes local model limits and pricing from `model_catalog_url` in the
+background when the terminal or the web interface starts and its copy is more than a day old, so a model newer than
+your release is priced without an update; `freehand models --sync` does it at once. A failed attempt is silent and
+is not repeated for an hour. Where providers list one model name at different prices, the model maker's own
+listing is used, otherwise the price most providers ask; set `pricing_per_token` when your service bills another.
 Saved model overrides still take precedence and are not rewritten by a sync. Context lookup retains its existing
 cache and built-in-table precedence, with the bundled snapshot as an additional offline fallback. This does not
 enable context compaction; that remains a separate setting.
@@ -384,7 +388,7 @@ Freehand has no sandbox: commands run with your account's permissions. See the
 |---|---|---|---|
 | `shell_environment_policy` | object | inherit all | subprocess env policy: `inherit` (`all`/`core`/`none`), `ignore_default_excludes` (`false` scrubs `*KEY*`/`*SECRET*`/`*TOKEN*`), `exclude`, `include_only`, `set` |
 | `hooks` | `{"<event>": [...]}` | none | user-only lifecycle hooks (see below) |
-| `model_catalog_url` | URL or `null` | `https://models.dev/api.json` | catalog used by `freehand models --sync` for context windows and pricing; `null` disables sync |
+| `model_catalog_url` | URL or `null` | `https://models.dev/api.json` | catalog URL; `null` disables sync |
 | `projects` | `{"<path>": "trusted" \| "untrusted"}` | none | your answers to "Do you trust the files in this folder?": whether its `AGENTS.md` and project skills are loaded |
 
 Hook events: `on_session_start`, `on_session_end`, `pre_bash`, `post_bash` and `post_turn`.
@@ -413,6 +417,8 @@ See [Trust and permissions](usage.md#trust-and-permissions).
 | `context_bar` | `line`, `wide`, `block` | `wide` | the shape of the context bar in the footer |
 | `notify` | `bell`, `system`, `off` | `bell` | what happens when a turn longer than 30 seconds ends |
 | `session_titles` | `auto`, `off` | `auto` | `auto` names a session after its first exchange, with one small call to its model (low effort, not counted in its cost); `off` keeps the first line of your first message. A name you give is never replaced |
+| `model_catalog_auto` | `true`, `false` | `false` | refresh the model catalog in the background |
+| `update_check` | `true`, `false` | `false` | terminal: check for [updates](usage.md#updates) daily |
 | `status_line` | `{"command": "...", "timeout_s": 5, "refresh_s": 30}` | none | user-only shell command whose first stdout line is shown above the footer (ANSI colors kept, clipped to terminal width); runs in the background at session start, after each turn, on `/model` and `/effort`, and every `refresh_s` seconds while idle. `footer_command` is accepted as an alias |
 
 Set `refresh_s` to a positive number to refresh periodically while idle (minimum 1 second). Omit it or set it to
@@ -443,6 +449,7 @@ numbers and usage totals remain cumulative. `max_cost_usd` still limits the tota
 | Variable | Meaning |
 |---|---|
 | `FREEHAND_HOME` | where all of the above lives, instead of `~/.freehand` |
+| `FREEHAND_NO_UPDATE_CHECK` | set to `1`: no update check and no notice, whatever `update_check` says |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | API keys; any other name can be set with `api_key_env` |
 | `VISUAL`, `EDITOR` | the editor `/context` and Ctrl-G open |
 | `FREEHAND_INSTALL_SPEC` | for `install.sh`: what to install instead of the GitHub source, such as a local checkout |

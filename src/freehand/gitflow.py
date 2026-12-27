@@ -152,6 +152,9 @@ def summary(cwd: Path, pr: bool = True, *, tab: str = "") -> dict[str, Any]:
     try:
         root = git_root(cwd)
     except WorkbenchError:
+        # A visible tab should report broken installations and damaged checkouts, not hide them as empty.
+        if tab and (not shutil.which(workbench.GIT[0]) or not workbench.outside_repository(cwd)):
+            raise
         return {"repo": False}
     if tab == "Branches":
         return branch_view(root)
