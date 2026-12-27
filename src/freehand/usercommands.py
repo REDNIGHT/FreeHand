@@ -96,6 +96,12 @@ def _template(command: dict[str, str]) -> str | None:
     return body
 
 
+def builtin(name: str) -> str | None:
+    """Only packaged templates may become application instructions, never local overrides."""
+    body = _template({"kind": "builtin", "path": str(BUILTIN_DIR / f"{name}.md")})
+    return _fill(body, "") if body else None
+
+
 def _fill(body: str, args: str) -> str:
     if "$ARGUMENTS" in body:
         body = body.replace("$ARGUMENTS", args)

@@ -935,7 +935,8 @@ class Controller:
 
         base_prompt = self.agent.prompt
         try:
-            self.agent.prompt = base_prompt + turn_prompt.suffix(self, first=bool(prefix))
+            command = _shown(asked).get("command", {})
+            self.agent.prompt = base_prompt + turn_prompt.suffix(self, first=bool(prefix), command=command)
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
             self._said = ""
