@@ -4,7 +4,7 @@
 const quoteMarkup = /<q>([^<]*)<\/q>/g;
 const quoteLabels = new Map();
 const quoteLabel = raw => {
-  const limit = 20;
+  const limit = 10;
   const chars = Array.from(raw.trim().replace(/\s+/g, " ").replaceAll("❞", "”").replaceAll("❝", "“"));
   return `❝${chars.slice(0, limit).join("")}${chars.length > limit ? "…" : ""}❞`;
 };

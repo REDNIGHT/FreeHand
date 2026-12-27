@@ -80,7 +80,10 @@ def test_quote_round_trip_commands_and_history(page, tmp_path, isolated_home):
         selected = select(page, '.say p')
         key(page, ' ')
         page.wait_for("!!document.querySelector('#command-marks .quote-chip')", timeout=3)
-        assert page.eval("input.value.includes('…') && !input.value.includes('hidden')")
+        preview = f'❝{selected[:10]}…❞'
+        label = page.eval("document.querySelector('#command-marks .quote-chip').textContent")
+        assert label.replace('\u2063', '') == preview
+        assert not page.eval("input.value.includes('hidden')")
         e2e._type(page, '解释一下')
         page.eval("keepDraft(); saveDrafts(); window.sid = view.session; clearSession(); true")
         page.eval("openSession(window.sid).then(()=>true)")
@@ -91,6 +94,7 @@ def test_quote_round_trip_commands_and_history(page, tmp_path, isolated_home):
         assert sent.count('Collect [') == 1 and '<q>' in sent
         assert '/collect hidden &lt;/q&gt; &amp; more</q>' in sent and '解释一下' in sent
         page.eval("openSession(window.sid).then(()=>true)")
+        assert page.eval("log.querySelector('.you .quote-chip').textContent") == preview
         assert page.eval("log.querySelector('.you .quote-chip').title") == selected
         assert page.eval("!log.innerText.includes('<q>') && log.innerText.includes('解释一下')")
         assert not page.exceptions
