@@ -558,3 +558,14 @@ def test_switch_mainline_error_is_actionable(main, live, capsys):
     c.turn, c.busy = turn, True
     c.work('first', [])
     assert c.cwd == main and not c.pending_checkout
+
+
+def test_handoff_directory_uses_server_device_name_rules(monkeypatch):
+    from freehand.runtime import osutil
+
+    monkeypatch.setattr(osutil, 'WINDOWS', True)
+    for name in ('CON', 'nul.txt', 'Com1', 'LPT2.log'):
+        assert not handoff.valid_name(name)
+    assert handoff.valid_name('feature/CON') and handoff.valid_name('中文任务')
+    monkeypatch.setattr(osutil, 'WINDOWS', False)
+    assert handoff.valid_name('CON')

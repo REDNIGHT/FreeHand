@@ -476,3 +476,20 @@ def test_failed_creation_leaves_no_share_or_registry(client, repo, monkeypatch):
     assert post(client, 'git', sid, action='worktree-add', mode='bookmark', branch='test')[0] != 200
     assert not hgshares.registry(repo).exists() and not list(parent.iterdir())
     assert (repo / 'code').read_text() == 'initial\n'
+
+
+def test_hg_discovery_excludes_windows_junctions(tmp_path, monkeypatch):
+    from freehand import vcs
+    from freehand.runtime import osutil
+
+    main, share = tmp_path / '主仓库', tmp_path / 'Share 目录'
+    meta = share / '.hg'
+    (main / '.hg').mkdir(parents=True)
+    meta.mkdir(parents=True)
+    (meta / 'requires').write_bytes(b'shared\n')
+    (meta / 'sharedpath').write_text(str(main / '.hg'), encoding='utf-8')
+    assert vcs.hg_root(share) == share and hgshares._points_to(share, main)
+    # Windows junctions are not reported by Path.is_symlink().
+    monkeypatch.setattr(osutil, 'is_link', lambda path: path == meta)
+    assert vcs.hg_root(share) is None
+    assert not hgshares._points_to(share, main)

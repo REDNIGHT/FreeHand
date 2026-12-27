@@ -172,7 +172,9 @@ def registered_worktrees(cwd: Path, *, details: bool = False, main_only: bool = 
         fields = dict(field.split(" ", 1) if " " in field else (field, "") for field in block.split("\0"))
         raw = fields.get("worktree")
         if raw and (snapshot or ("bare" not in fields and "prunable" not in fields and Path(raw).is_dir())):
-            rows.append({"path": raw, "branch": fields.get("branch", "").removeprefix("refs/heads/")})
+            # Git for Windows emits forward slashes; checkout bindings and snapshots use native paths.
+            rows.append({"path": raw.replace("/", os.sep),
+                         "branch": fields.get("branch", "").removeprefix("refs/heads/")})
             if details:
                 rows[-1].update(node=fields.get('HEAD', ''), locked='locked' in fields)
             if snapshot:
@@ -295,6 +297,7 @@ def listed_worktrees(root: Path) -> list[dict[str, str]]:
     for block in listing.rstrip("\n").split("\n\n"):
         entry = dict(line.partition(" ")[::2] for line in block.split("\n"))
         if entry.get("worktree"):
+            entry["worktree"] = entry["worktree"].replace("/", os.sep)
             rows.append(entry)
     return rows
 

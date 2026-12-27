@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import contextlib
+import ntpath
 import re
 import threading
 import unicodedata
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from freehand import session
 from freehand.runtime import auth, osutil
@@ -33,8 +34,14 @@ def exclusive(lock, path: Path, *, blocking: bool):
 
 
 def valid_directory(name: object) -> bool:
-    return (isinstance(name, str) and bool(re.fullmatch(r'[\w.-][\w .-]{0,99}', name))
-            and not name.endswith((' ', '.')) and name.casefold() not in ('.git', '.hg'))
+    if not isinstance(name, str) or not re.fullmatch(r'[\w.-][\w .-]{0,99}', name):
+        return False
+    if name.endswith((' ', '.')) or name.casefold() in ('.git', '.hg'):
+        return False
+    if not osutil.WINDOWS:
+        return True
+    # Python 3.13 moved Windows device name checks from pathlib to ntpath.
+    return not (ntpath.isreserved(name) if hasattr(ntpath, 'isreserved') else PureWindowsPath(name).is_reserved())
 
 
 def within(path: Path, target: Path) -> bool:

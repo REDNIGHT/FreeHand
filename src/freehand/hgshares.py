@@ -16,7 +16,7 @@ from subprocess import DEVNULL, CalledProcessError
 from subprocess import run as run_trash
 
 from freehand import checkout_guard, hgflow, session
-from freehand.runtime import auth
+from freehand.runtime import auth, osutil
 from freehand.vcs import HgError, hg, hg_root
 from freehand.workbench import Workbench, WorkbenchError, all_records, locked, read_json, require
 
@@ -31,7 +31,7 @@ def _same_metadata(path: Path, expected: Path) -> bool:
     if unicodedata.normalize('NFC', str(path)).casefold() != unicodedata.normalize('NFC', str(expected)).casefold():
         return False
     with contextlib.suppress(OSError, ValueError):
-        return not path.is_symlink() and path.samefile(expected)
+        return not osutil.is_link(path) and path.samefile(expected)
     return False
 
 
@@ -94,9 +94,9 @@ def _points_to(target: Path, main: Path) -> bool:
     meta = target / '.hg'
     pointer = meta / 'sharedpath'
     requires = meta / 'requires'
-    if target.is_symlink() or meta.is_symlink() or not pointer.is_file() or pointer.is_symlink():
+    if osutil.is_link(target) or osutil.is_link(meta) or not pointer.is_file() or osutil.is_link(pointer):
         return False
-    if not requires.is_file() or requires.is_symlink() or (target / '.git').exists() or target.resolve() != target:
+    if not requires.is_file() or osutil.is_link(requires) or (target / '.git').exists() or target.resolve() != target:
         return False
     with requires.open('rb') as stream:
         flags = stream.read(4096).splitlines()
