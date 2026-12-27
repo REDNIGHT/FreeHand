@@ -342,8 +342,10 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
     start(page, client, sid)
     page.set_viewport(1440, 900)
     if desktop:
-        page.wait_for("getComputedStyle($('side')).paddingTop === '28px'")
-        assert page.eval("document.querySelector('.drag').offsetHeight") == 28
+        page.wait_for("getComputedStyle($('side')).paddingTop === '24px'")
+        assert page.eval("document.querySelector('.drag').offsetHeight") == 24
+        assert page.eval("document.querySelector('.primary-nav').offsetHeight") == 36
+        assert page.eval("document.querySelector('#projects .side-head').offsetHeight") == 24
     assert page.eval("!$('service') && !document.querySelector('.side-foot')")
     assert page.eval("$('side').getBoundingClientRect().bottom - $('sessions').getBoundingClientRect().bottom <= 12")
     click_control(page, '#settings')
