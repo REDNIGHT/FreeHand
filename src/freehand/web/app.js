@@ -227,6 +227,10 @@ const saveBlob = (blob, name) => {
   saveURL(url, name);
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 };
+// Where the page is. A project is the place from the moment it is chosen, before its sessions and state have come
+// (view.cwd follows when they do). A service that took seconds to answer left the page naming the project before,
+// as if the click had not been taken.
+const place = () => view.going ? view.going.cwd : view.cwd;
 const locationBody = () => view.cwd === null ? { project: null } : { cwd: view.cwd };
 const withCwd = (path) => view.cwd === undefined ? path
   : `${path}${path.includes("?") ? "&" : "?"}${view.cwd === null ? "no_project=1"
@@ -851,7 +855,7 @@ const PACE = { min: 45, max: 900, catchup: 1.2 };     // characters a second; se
 let pacer = 0, pacedAt = 0;
 
 function paced(node, draw, end) {
-  const p = { node, draw, end, raw: "", shown: 0, drawn: 0, budget: 0, closed: false };
+  const p = { node, draw, end, raw: "", shown: 0, drawn: 0, due: 0, budget: 0, closed: false };
   view.paced.add(p);
   return p;
 }
@@ -892,7 +896,10 @@ function paceFrame(now) {
   for (const p of [...view.paced]) {
     if (!p.node.isConnected) { view.paced.delete(p); continue; }
     const behind = p.raw.length - p.shown;
-    if (!picked.isCollapsed && p.node.contains(picked.anchorNode)) { more ||= behind > 0 || p.closed; continue; }
+    if (!picked.isCollapsed && p.node.contains(picked.anchorNode)) {
+      more ||= behind > 0 || p.shown !== p.drawn || p.closed;
+      continue;
+    }
     if (behind > 0 && (view.replaying || calm() || p.node.closest("details:not([open])"))) p.shown = p.raw.length;
     else if (behind > 0) {
       p.budget += Math.min(PACE.max, Math.max(PACE.min, behind / PACE.catchup)) * dt / 1000;
@@ -908,8 +915,16 @@ function paceFrame(now) {
       p.end();
       continue;
     }
-    if (p.shown !== p.drawn) { p.drawn = p.shown; p.draw(p.raw.slice(0, p.shown)); }
-    more ||= p.shown < p.raw.length;
+    if (p.shown !== p.drawn && now >= p.due) {
+      const began = performance.now();
+      p.drawn = p.shown;
+      p.draw(p.raw.slice(0, p.shown));
+      // A draw goes over all of the text so far, so on a long reply or a slow machine it would fill every frame and
+      // leave none for scrolling or typing: it waits three times as long as it took, a quarter of the time at most.
+      const ended = performance.now();
+      p.due = ended + 3 * (ended - began);
+    }
+    more ||= p.shown < p.raw.length || p.shown !== p.drawn;
   }
   finishReading(reading);
   if (more) pace(); else pacedAt = 0;
@@ -1955,6 +1970,9 @@ const CALL_THROUGH = new Set(["reasoning", "text", "tool_start", "assistant", "c
 
 function show(ev) {
   if (ev.type === "external" && ev.state?.id && ev.state.id !== view.session) return;
+  if (!view.replaying && log.timelinePage && !["external", "hello", "idle", "flags", "suggestion"].includes(ev.type)) {
+    log.timelinePage.replayed = null;  // Live events can change the tail independently of the journal.
+  }
   // A wheel or scrollbar can move the viewport before its scroll event reaches us.
   if (!view.replaying) followScroll();
   if (ev.type === "user") {
@@ -2565,18 +2583,9 @@ function replayTail(history, busy, page) {
   view.waiting = [];
   syncOutbox();
   setWorking(false);
-  const last = history[history.length - 1];
-  const running = busy && last?.type === "tool" && !last.done;     // opened mid-turn: this command is still going
   // Replace a full page in one layout. Incremental updates fold into the existing live tail instead.
   const fragment = page ? document.createDocumentFragment() : null;
-  view.replayRoot = fragment;
-  view.replaying = true;
-  try {
-    for (const ev of running ? history.slice(0, -1) : history) show(ev);
-    closeBlocks();
-    if (running) view.tool = addTool(last.name, last.args);
-    if (!busy) { endGroup(); foldTurn(); }
-  } finally { view.replaying = false; view.replayRoot = null; }
+  replayEvents(history, busy, fragment);
   if (page) {
     log.replaceChildren(fragment);
     log.timelinePage.before = startHistory(page);
@@ -2586,6 +2595,19 @@ function replayTail(history, busy, page) {
   if (busy) view.clock = Date.now();
 }
 
+function replayEvents(history, busy, fragment = null) {
+  const last = history.at(-1);
+  const running = busy && last?.type === "tool" && !last.done;
+  view.replayRoot = fragment;
+  view.replaying = true;
+  try {
+    for (const ev of running ? history.slice(0, -1) : history) show(ev);
+    closeBlocks();
+    if (running) view.tool = addTool(last.name, last.args);
+    if (!busy) { endGroup(); foldTurn(); }
+  } finally { view.replaying = false; view.replayRoot = null; }
+}
+
 function resetSentHistory(page) {
   view.userMessages = new Set();
   view.sent = [];
@@ -2593,22 +2615,22 @@ function resetSentHistory(page) {
   view.clock = 0;
 }
 
-function drawHistory(history, busy = false, page = {}) {
+function drawHistory(history, busy = false, page = {}, arriving = true) {
   backlog.at = -1;
   page = recentTranscript(history, page);
   history = page.history;
   resetSentHistory(page);
   stopTimelineMotion();
   log.timelinePage?.dispose?.();
-  log.timelinePage = { total: page.total };
+  log.timelinePage = { total: page.total, replayed: history.slice() };
   replayTail(history, busy && history.length > 0, page);
   if (!history.length) { log.append(welcome()); toBottom(); findAgain(); return; }
   toBottom();
   if (log.timelinePage.before) watchHistory(log.timelinePage);
-  log.classList.add("arriving");
+  log.classList.toggle("arriving", arriving);
   clearTimeout(view.arriving);
-  view.arriving = setTimeout(() => log.classList.remove("arriving"), 260);
-  findAgain();
+  if (arriving) view.arriving = setTimeout(() => log.classList.remove("arriving"), 260);
+  if (arriving) findAgain(); else if (!$("findbar").hidden) findMatches(true, false);
 }
 
 // Toolbars and images have state of their own: keep focus, loaded pixels and pending requests as tokens arrive.
@@ -3623,6 +3645,9 @@ function drawModel() {
 
 // ---- the sidebar --------------------------------------------------------------------------------------------------
 async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
+  // Another choice can arrive while a refresh waits. Asking about the old project before the last choice
+  // settles would make its answer stale and send the first message to the old project.
+  while (cwd === undefined && view.opening) await view.opening.catch(() => {});
   const req = (loadOverview.req = (loadOverview.req || 0) + 1);
   const where = cwd === undefined ? view.cwd : cwd;
   const query = new URLSearchParams();
@@ -4014,7 +4039,7 @@ function drawSidebarPage(page) {
     const period = kind === "projects" ? "Recently active" : sidebarPeriod(item, today);
     if (period !== previous) list.append(el("div", "period", period));
     previous = period;
-    list.append(kind === "projects" ? projectHead(item, item.path === view.cwd, null, true)
+    list.append(kind === "projects" ? projectHead(item, item.path === place(), null, true)
       : sessionRow(item, when(item.updated)));
   }
   if (page.failed) {
@@ -4103,10 +4128,10 @@ function drawSessionLists() {
   for (const s of orderSessions(pinned)) pinnedList.append(sessionRow(s, s.project));
   if (!none) appendSessions(conversations, loose);
   drawConversationDot();
-  const shown = recent(projects, RECENT.projects, (p) => p.path === view.cwd);
+  const shown = recent(projects, RECENT.projects, (p) => p.path === place());
   for (const p of shown) {
     const open = !view.folded.has(p.path);
-    const box = el("section", "proj" + (open ? " open" : "") + (p.path === view.cwd ? " here" : ""));
+    const box = el("section", "proj" + (open ? " open" : "") + (p.path === place() ? " here" : ""));
     box.append(projectHead(p, open));
     if (open) appendSessions(box, p);
     list.append(box);
@@ -4341,10 +4366,13 @@ function welcome(still = false) {
   if (view.overview) {                                // the next session's project, or its own persistent folder
     const where = el("button", "chip where");
     where.type = "button";
-    where.title = view.cwd === null ? "Each conversation has its own local folder" : short(view.cwd);
+    const at = place();
+    where.title = at === null ? "Each conversation has its own local folder" : short(at);
     // no project is just a conversation, not a place to "work in"
-    if (view.cwd === null) where.append(icon("folder"), el("b", "", "Conversation"), icon("chev"));
-    else where.append(icon("folder"), el("span", "", "Work in"), el("b", "", baseName(view.cwd)), icon("chev"));
+    if (at === null) where.append(icon("folder"), el("b", "", "Conversation"), icon("chev"));
+    else where.append(icon("folder"), el("span", "", "Work in"), el("b", "", baseName(at)), icon("chev"));
+    // chosen, and its sessions and state still on their way: the name is already its own, and shows it is coming
+    if (view.going) { where.classList.add("loading"); where.setAttribute("aria-busy", "true"); }
     where.addEventListener("click", () => pickProject(where));
     box.append(where);
   }
@@ -4390,7 +4418,7 @@ function pickProject(anchor) {
     shown = projects.filter((p) => !q || `${p.name} ${p.path || ""}`.toLowerCase().includes(q));
     list.replaceChildren();
     shown.forEach((p, i) => {
-      const current = p.path === view.cwd;
+      const current = p.path === place();
       const row = el("button", (current ? "current" : "") + (p.path === null ? " loose" : ""));
       row.type = "button";
       row.tabIndex = -1;
@@ -4407,7 +4435,7 @@ function pickProject(anchor) {
       list.append(row);
     });
     if (!shown.length) list.append(el("p", "empty", "No project matches"));
-    at = q ? (shown.length ? 0 : -1) : shown.findIndex((p) => p.path === view.cwd);
+    at = q ? (shown.length ? 0 : -1) : shown.findIndex((p) => p.path === place());
     mark();
   };
   const keys = (event) => {
@@ -4492,7 +4520,7 @@ function restoreImageURLs(images) {
 }
 for (const images of Object.values(draftImages)) restoreImageURLs(images);
 const draftKey = () => view.session || (view.newParent
-  ? `child:${view.newParent}:${view.cwd || ""}` : `new:${view.cwd || ""}`);
+  ? `child:${view.newParent}:${place() || ""}` : `new:${place() || ""}`);
 let draftTimer = 0;
 let draftReady = false;
 const draftsTouched = new Set();                      // only these are this tab's to write: another tab has its own
@@ -4607,10 +4635,12 @@ function putInInput(text) {
 // *loading*: the page has just loaded, and the input is empty because nothing has been brought to it yet, not
 // because the draft of the new session was taken out
 const newFromCurrent = () => clearSession(false, view.session);
-function clearSession(loading = false, parent = null, folder = undefined, project = null) {
+function clearSession(loading = false, parent = null, folder = undefined, project = null, going = null) {
   cancelSessionOpen();
   window.freehandSuggestions?.leave();
   if (!loading) keepDraft();
+  view.opening = null;
+  view.going = going;
   view.projectView = project;
   $("app").classList.toggle("project-view", Boolean(project));
   $("app").classList.toggle("empty-node-view", Boolean(project?.nodeId));
@@ -4626,7 +4656,7 @@ function clearSession(loading = false, parent = null, folder = undefined, projec
   setWorking(false);
   closeDrawer();
   // Keep an unsent child's destination local to this tab, including a reload or Back to this draft.
-  const state = parent ? { childDraft: { parent, cwd: view.cwd } } : null;
+  const state = parent ? { childDraft: { parent, cwd: place() } } : null;
   if (location.hash) history.pushState(state, "", location.pathname);
   else if (state || history.state?.childDraft) history.replaceState(state, "");
   if (project) log.replaceChildren(); else log.replaceChildren(welcome());
@@ -4708,6 +4738,7 @@ async function displaySession(id, data, carry, focusStart, onOpen) {
       bringDraft();
     }
   }
+  view.going = view.opening = null;
   view.projectView = null;
   $("app").classList.remove("project-view", "empty-node-view");
   markSeen(id);
@@ -4832,7 +4863,7 @@ async function ensureSession(firstSend = false, onOpen) {
   if (view.projectView) return false;
   if (view.session) return true;
   const load = sessionLoad;
-  if (view.opening) await view.opening.catch(() => {});   // the project just chosen, not the one before it
+  if (view.opening && !(await view.opening.then(() => true, () => false))) return false;
   if (sessionLoad !== load) return false;
   const id = await createSession(firstSend);
   if (!id || load !== sessionLoad) return false;
@@ -5387,6 +5418,16 @@ function waitingNode(entry) {
   return node;
 }
 
+// A message on its way to a conversation that is not made yet, shown with the messages that wait. It is not in a
+// queue of the service's, so there is nothing to take back.
+function startingNode(text, files, images) {
+  const node = el("div", "note queued starting");
+  const preview = text.split("\n")[0] || [...files, ...images].map((file) => file.name).join(", ") || "Attached files";
+  node.append(el("span", "queue-preview", preview), el("span", "shimmer", "Starting the conversation…"));
+  node.setAttribute("role", "status");
+  return node;
+}
+
 function syncWaiting(state) {
   if (state && !Array.isArray(state.queued_messages) && !Array.isArray(state.queued)) return;
   const entries = state?.queued_messages || (state?.queued || []).map((text) => ({ text }));
@@ -5465,7 +5506,7 @@ async function send(mode = "steer") {
   view.sentAt = Date.now();
   window.freehandSuggestions?.cancel();  // Clearing the sent draft must not revive the previous turn's hint.
   const images = view.images, files = view.files;
-  const typed = input.value;
+  const typed = input.value, folder = place(), parent = view.newParent;
   let key = draftKey();
   const giveBack = () => {
     if (draftKey() === key) {
@@ -5484,14 +5525,28 @@ async function send(mode = "steer") {
     if (files.length) (draftFiles[key] ||= []).unshift(...files);
     saveDrafts();
     if (view.overview) drawSessions();
+    const back = key.startsWith("new:") || key.startsWith("child:")
+      ? () => openFolder(folder, parent) : () => guard(openSession)(key);
+    toast("Message not sent. It is kept as a draft where you wrote it.", ["Go back", back]);
   };
+  // The first message of a new conversation waits for its project to load and for the conversation to be made. The
+  // input is empty by then and the page is still the welcome, so on a slow service nothing showed it was on its way.
+  const starting = view.session ? null : startingNode(text, files, images);
+  const started = () => {
+    if (!starting) return;
+    const i = view.waiting.indexOf(starting);
+    if (i !== -1) { view.waiting.splice(i, 1); syncOutbox(); }
+  };
+  if (starting) { view.waiting.push(starting); syncOutbox(); }
   input.value = "";
   view.images = [];
   view.files = [];
   drawThumbs();
   grow();
   try {
-    if (!(await ensureSession(true, (id) => { key = id; }))) { giveBack(); return; }
+    const made = await ensureSession(true, (id) => { key = id; });
+    started();
+    if (!made) { giveBack(); return; }
     log.querySelector(".welcome")?.remove();
     view.sentPics = images.length ? images.map((i) => i.url) : null;
     const body = { mode, text: withFiles(text, files.filter(f => !f.conversation)),
@@ -5525,6 +5580,7 @@ async function send(mode = "steer") {
     notice(err.message);
     if (/freehand login/.test(err.message)) connect("chatgpt");
   } finally {
+    started();
     view.sending = false;
     drawInputMode();
   }
@@ -5537,10 +5593,17 @@ const runShell = async (text) => {
     notice("Write a command after ! to run it in your shell (!! keeps its output from the model).");
     return;
   }
+  // Guard session creation like a first message, not the lifetime of the shell process.
+  view.sending = true;
   try {
     if (!(await ensureSession())) return;
     input.value = "";
     grow();
+  } catch (err) {
+    notice(err.message);
+    return;
+  } finally { view.sending = false; drawInputMode(); }
+  try {
     log.querySelector(".welcome")?.remove();
     await api(at("shell"), { command, share });
   } catch (err) {
@@ -7726,9 +7789,12 @@ $("title").addEventListener("click", () => {
   title.addEventListener("blur", () => finish(true), { once: true });
 });
 
-// A project chosen takes a moment to load (its sessions, its state). A message sent meanwhile waits for it and goes
-// there (ensureSession), and the conversation it opens is left open; what is typed meanwhile stays in the input.
-// Before, the message went to the project before, and the page went back to the new one's start, empty.
+// A project chosen takes a moment to load (its sessions, its state), and seconds when the service is busy. The page is
+// on it from the click (place): the welcome names it and the input holds its draft, so what is typed meanwhile is its
+// draft too. Nothing is written into the input when the answer comes: that used to put back what had been typed, in
+// the middle of a word being composed with an input method, which then entered it a second time.
+// A message sent meanwhile waits for the project and goes there (ensureSession), and the conversation it opens is
+// left open.
 let folderLoad = 0;
 const openFolder = guard(async (folder, parent = null) => {
   const load = ++folderLoad;
@@ -7737,7 +7803,6 @@ const openFolder = guard(async (folder, parent = null) => {
     view.overview.projects.some(p => p.path === folder && !p.missing));
   if (known) {
     const moved = folder !== view.cwd;
-    view.opening = null;
     clearSession(false, parent, folder);
     if (moved) loadCommands(folder);
     desktop?.rememberFolder?.(folder);
@@ -7745,16 +7810,42 @@ const openFolder = guard(async (folder, parent = null) => {
     loadOverview(folder, () => generation === sessionLoad && load === folderLoad).catch(() => {});
     return;
   }
-  clearSession(false, parent);
-  const shown = input.value;
-  const loading = view.opening = loadOverview(folder);
-  try { await loading; } finally { if (view.opening === loading) view.opening = null; }
-  if (load !== folderLoad) return;                    // another project was chosen since
-  if (desktop && desktop.rememberFolder) desktop.rememberFolder(view.cwd);   // where the app starts next time
-  if (view.session || view.sending) return;           // a message sent meanwhile: its conversation is the page
-  const typed = input.value !== shown ? input.value : null;
-  clearSession(true, parent);                         // again: the welcome names the folder, its draft back
-  if (typed !== null) setInput(typed);
+  clearSession(false, parent, undefined, null, { cwd: folder });
+  const key = draftKey(), generation = sessionLoad;
+  const current = () => load === folderLoad && generation === sessionLoad;
+  const loading = view.opening = loadOverview(folder, current);
+  let failed = null;
+  try { await loading; } catch (error) { failed = error; }
+  if (view.opening === loading) view.opening = null;
+  if (!current()) return;
+  view.going = null;
+  if (!failed) desktop?.rememberFolder?.(view.cwd);
+  // A failed choice keeps its draft separate. A resolved alias must not replace a word being composed.
+  if (failed || !view.waiting.length) {  // view.sending can still belong to the project just left.
+    const here = draftKey();
+    if (failed || (here !== key && !hasDraft(key))) bringDraft();
+    else if (here !== key) {
+      delete drafts[key];
+      draftsTouched.add(key);
+      delete draftImages[key];
+      delete draftFiles[key];
+      view.images.push(...(draftImages[here] || []));
+      view.files.push(...(draftFiles[here] || []));
+      if (drafts[here]) {
+        // End an IME composition before joining two drafts or the input method can insert it twice.
+        if (document.activeElement === input) { input.blur(); input.focus(); }
+        const typed = input.value;
+        setInput(typed ? typed + "\n\n" + drafts[here] : drafts[here], typed.length);
+      }
+      drawThumbs();
+      grow();
+    }
+    setState(null);
+    if (view.cwd && view.overview?.trust === true) api("/api/warm-snapshot", { cwd: view.cwd }).catch(() => {});
+  }
+  log.replaceChildren(welcome(true));
+  toBottom();
+  if (failed) throw failed;
 });
 const newConversation = () => {
   $("app").classList.remove("nav");
@@ -7945,7 +8036,7 @@ function findTextRanges(query, scope) {
   }
   return ranges;
 }
-function findMatches(complete = false) {
+function findMatches(complete = false, reveal = true) {
   const q = $("findtext").value;
   clearTimeout(finder.timer);
   finder.generation = (finder.generation || 0) + 1;
@@ -7955,7 +8046,7 @@ function findMatches(complete = false) {
     $("findwork").hidden = !findTextRanges(q, "work").length;
   }
   finder.at = finder.ranges.length ? Math.min(Math.max(finder.at, 0), finder.ranges.length - 1) : -1;
-  showMatch();
+  showMatch(reveal);
   const scanTools = finder.includeWork || (!finder.ranges.length && $("findwork").hidden);
   if (q && !complete && log.querySelector(scanTools ? ".history-edge, .step[data-detail]" : ".history-edge")) {
     $("findcount").textContent = "Searching…";
@@ -7965,8 +8056,8 @@ function findMatches(complete = false) {
     }), 250);
   }
 }
-function showMatch() {
-  interruptTimeline();
+function showMatch(reveal = true) {
+  if (reveal) interruptTimeline();
   const marks = window.CSS && CSS.highlights;
   const here = finder.ranges[finder.at];
   if (marks) {
@@ -7975,7 +8066,7 @@ function showMatch() {
   }
   $("findcount").textContent = !$("findtext").value ? "" : here ? `${finder.at + 1} of ${finder.ranges.length}`
     : "No matches";
-  if (!here) return;
+  if (!here || !reveal) return;
   for (let n = here.startContainer.parentElement; n && n !== log; n = n.parentElement) {
     if (n.tagName === "DETAILS" && !n.open) n.open = true;
   }

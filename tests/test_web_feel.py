@@ -282,3 +282,88 @@ def test_files_held_over_the_window_ring_the_input_in_the_logos_colours(page, tm
     page.eval(f"{DRAG}('dragleave')")
     assert not page.eval("$('composer').classList.contains('drop')")
     assert page.eval(f"{RING}.content") == "none"
+
+
+def test_external_progress_keeps_the_open_work_and_reading_position(page, tmp_path):
+    session(page, tmp_path)
+    page.call("Emulation.setEmulatedMedia", MOTION)
+    page.eval(f"window.past = {json.dumps(timeline.history(6))}")
+    page.eval("""
+      window.command = {type: 'tool', name: 'bash', args: {command: 'ls', description: 'List files'}, done: false};
+      past.push({type: 'user', n: 6, text: 'Check the files'}, command);
+      window.update = (history, elsewhere = true) =>
+        show({type: 'external', history, total: history.filter(e => e.type === 'user').length,
+              state: {...view.state, elsewhere}});
+      drawHistory(past.slice(6), true, {before:'2:100', total:7});
+    """)
+    page.wait_for("!log.classList.contains('arriving')")
+    page.eval("""
+      window.row = log.querySelector('.you');
+      window.detail = log.querySelector('.step');
+      log.querySelector('.turn').open = detail.open = true;
+      log.scrollTop = 300;
+    """)
+    page.wait_for("!view.stuck")
+    page.eval("""
+      window.y = row.getBoundingClientRect().top;
+      past = [...past.slice(0, -1), {...command, done: true, ok: true, output: 'notes.txt'}];
+      update(past);
+    """)
+    assert page.eval("row.isConnected && detail.isConnected && detail.open && detail.closest('.turn').open")
+    assert page.eval("detail.querySelector('.tool-output').textContent") == 'notes.txt'
+    assert page.eval("!view.stuck && Math.abs(row.getBoundingClientRect().top - y) < 1")
+    assert page.eval("!!log.querySelector('.history-edge') && !log.classList.contains('arriving')")
+    page.eval("toBottom(); past.push({type: 'assistant', text: 'Found the notes.'}); update(past); update(past)")
+    assert page.eval("view.stuck && fromBottom() < 2 && log.querySelectorAll('.step').length === 1")
+    assert page.eval("log.querySelectorAll(':scope > .say').length === 5 && !log.classList.contains('arriving')")
+    page.eval("update([...past, {type: 'turn_end', status: 'done'}], false)")
+    assert page.eval("row.isConnected && !log.querySelector('.turn.live')")
+    assert page.eval("log.lastElementChild.matches('.say.final')")
+    # A rewrite is not an append: replace stale content, but do not play the session opening animation.
+    page.eval("update([{type: 'user', n: 0, text: 'Replacement'}], false)")
+    assert page.eval("!row.isConnected && log.innerText.includes('Replacement') && !log.classList.contains('arriving')")
+
+
+def test_watched_journal_append_does_not_jump_back_to_the_first_search_match(page):
+    sid = timeline.long_session(40)
+    page.eval(f'openSession("{sid}")')
+    page.eval("$('findtext').value = 'Answer'; openFind()")
+    page.wait_for("finder.ranges.length === 40")
+    page.eval("stepMatch(19); window.found = log.querySelector('[data-n=\"19\"]')")
+    page.wait_for("!view.stuck && !log.querySelector('.history-edge')")
+    top = page.eval("found.getBoundingClientRect().top")
+    with (sessions.sessions_dir() / sid / 'log' / 'journal.jsonl').open('a', encoding='utf-8') as journal:
+        journal.write(json.dumps(dict(kind='user', text='New question', ts=1700000400)) + '\n')
+        journal.write(json.dumps(dict(kind='assistant', text='Answer 40', ts=1700000405)) + '\n')
+    page.wait_for("finder.ranges.length === 41")
+    assert page.eval("found.isConnected && finder.at === 19 && !view.stuck")
+    assert abs(page.eval("found.getBoundingClientRect().top") - top) < 2
+
+
+def test_an_open_external_command_keeps_its_lazy_output_on_completion(page, tmp_path):
+    from freehand import control
+    from test_history_pages import record
+
+    folder = sessions.create(tmp_path, interactive=True, web=True)
+    outputs = folder / 'log' / 'outputs'
+    outputs.mkdir(parents=True, exist_ok=True)
+    path = outputs / 't001_c1.txt'
+    path.write_bytes(b'$ ls\nnotes.txt')
+    record(folder, 'user', text='List the files')
+    record(folder, 'tool_call', tool='bash', args=json.dumps({'command': 'ls', 'description': 'List files'}))
+    running = control.history_page(folder)
+    record(folder, 'tool_result', tool='bash', output=str(path), exit_code=0)
+    page.eval(f"openSession('{folder.name}').then(() => true)")
+    page.eval(f"window.beforeTool = {json.dumps(running)}")
+    page.eval("""drawHistory(beforeTool.history, true, beforeTool);
+      window.watchedStep = log.querySelector('.step');
+      watchedStep.closest('.turn').open = watchedStep.open = true;
+      performance.clearResourceTimings();""")
+    timeline.next_paint(page)
+    page.eval("""api(at('?page=recent')).then(data => {
+      show({...data, type:'external'});
+      show({...data, type:'external'});
+    })""")
+    assert page.eval("watchedStep.isConnected && watchedStep.open && watchedStep.closest('.turn').open")
+    page.wait_for("watchedStep.querySelector('.tool-output').textContent === 'notes.txt'")
+    assert page.eval("performance.getEntriesByType('resource').filter(r => r.name.includes('tool-output')).length") == 1
