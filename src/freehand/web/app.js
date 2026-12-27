@@ -2035,7 +2035,7 @@ function showEvent(ev) {
       if (view.deleting === view.session) break;
       toast("this session was deleted (moved to Freehand's trash folder)");
       clearSession();
-      loadOverview().catch(() => {});
+      pollOverview(true);
       break;
     case "suggestion":
       if (!view.replaying) window.freehandSuggestions?.display(ev);
@@ -2046,7 +2046,7 @@ function showEvent(ev) {
       if (!ev.state?.retry) { view.retry = null; drawRetry(); }
       if (ev.state?.retry && atWork(ev.state)) retryState(ev.state.retry);
       if (ev.state?.transport_notice && atWork(ev.state)) transportNotice(ev.state.transport_notice);
-      if (ev.type === "idle") { loadOverview().catch(() => {}); refreshChanged(); }
+      if (ev.type === "idle") { pollOverview(true); refreshChanged(); }
       if (ev.problem) notice(ev.problem);           // a model chosen mid-turn that could not be set
       break;
     case "user":
@@ -2129,7 +2129,7 @@ function showEvent(ev) {
       break;
     case "title":                                     // named after its first exchange
       if (document.activeElement !== $("title")) setState({ ...view.state, title: ev.title });
-      loadOverview().catch(() => {});
+      pollOverview(true);
       break;
     case "shell_start":
       if (view.replaying) break;
@@ -2156,7 +2156,7 @@ function showEvent(ev) {
       view.retry = null;
       drawRetry();
       // the message is on disk by now (the request is being made), so the sidebar can list and order it
-      if (view.relist) { view.relist = false; loadOverview().catch(() => {}); }
+      if (view.relist) { view.relist = false; pollOverview(true); }
       closeBlocks();
       working("thinking");
       break;
@@ -2278,7 +2278,7 @@ function showEvent(ev) {
       // "send it once that turn is done": it is done, and the note would stay to say otherwise
       if (!ev.state.elsewhere && $("notice").textContent.includes("another Freehand window or terminal")) notice("");
       refreshChanged();
-      loadOverview().catch(() => {});
+      pollOverview(true);
       if (ev.done) {
         announce("The model is done.");
         ended(view.session, view.state && view.state.title, "The model is done.");
@@ -3020,6 +3020,8 @@ function hitLine(line, q, before = 24) {
 
 function commandPalette() {
   closeMenus();
+  let timer, request;
+  const cancel = () => { clearTimeout(timer); request?.abort(); };
   openDialog((box, done) => {
     box.setAttribute("aria-label", "Quick switcher");
     box.append(el("h2", "", "Go anywhere"));
@@ -3038,7 +3040,7 @@ function commandPalette() {
     results.setAttribute("aria-label", "Quick switcher results");
     const status = el("p", "lede");
     status.setAttribute("role", "status");
-    let choices = [], at = 0, generation = 0, timer;
+    let choices = [], at = 0, generation = 0;
     let pressing = false, redraw = false, pendingFound = null;
     results.addEventListener("pointerdown", () => { pressing = true; });
     const release = () => {
@@ -3121,13 +3123,14 @@ function commandPalette() {
     };
     search.addEventListener("input", () => {
       const mine = ++generation, q = search.value.trim();
-      clearTimeout(timer);
+      cancel();
       draw();
       if (!q) return;
       status.textContent = "Searching conversations…";
       timer = setTimeout(async () => {
         try {
-          const found = await api(withCwd(`/api/search?q=${encodeURIComponent(q)}`));
+          request = new AbortController();
+          const found = await api(withCwd(`/api/search?q=${encodeURIComponent(q)}`), undefined, request.signal);
           if (mine === generation && box.open && search.isConnected) draw(found);
         } catch (err) { if (mine === generation && search.isConnected) status.textContent = err.message; }
       }, 160);
@@ -3144,7 +3147,7 @@ function commandPalette() {
     box.append(search, results, status);
     draw();
     setTimeout(() => search.focus());
-  }, "palette");
+  }, "palette").finally(cancel);
 }
 
 function initPanelResize() {
@@ -3440,6 +3443,11 @@ function setState(state, opening) {
   syncQuestions(state);
   queueMicrotask(() => dispatchEvent(new Event("freehand-state")));   // workspace tools follow the current session
   const busy = atWork(state);
+  // Opening a different conversation already redraws the list with its selection.
+  if (previous && state && state.id === view.session && busy !== atWork(previous) && view.overview) {
+    if (view.sidebar === "list") drawSessions();  // Tree rows update in place on freehand-state.
+    else drawActivity();
+  }
   if (!$("title").isContentEditable) {                // being renamed: what the person types stays
     $("title").textContent = state?.title || view.projectView?.name
       || (document.documentElement.lang === "zh-CN" ? "新建会话" : "New conversation");
@@ -3692,6 +3700,9 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
     data = await api(url);
   } finally {
     waiting.delete(req);
+    if (loadOverview.again) queueMicrotask(() => {
+      if (loadOverview.again) pollOverview(true);
+    });
   }
   // For the same view show the first response without waiting for the next one, but never roll back (#1083).
   if (req < loadOverview.minReq || !current()) return data;
@@ -3729,11 +3740,16 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
 // What the sidebar's timer asks. An answer still on its way is waited for: asking again every three seconds of a
 // server that takes longer than that only gives it more to do. Half a minute on, the answer is taken not to be coming.
 // Each request is waited for by its own age: one that hangs must not hold the timer back once a later one is answered.
-function pollOverview() {
-  if (view.opening || pendingSession) return;  // A poll for the previous folder must not supersede navigation.
+function pollOverview(changed = false) {
+  // A burst of session events should leave connections free for typing, saving and opening a session. Unlike
+  // a timer tick, a change during a slow request needs one more read after the current answer is shown.
+  if (changed) loadOverview.again = true;
+  if (!changed && (view.opening || pendingSession)) return;  // A timer cannot supersede navigation.
   const now = Date.now();
   for (const asked of (loadOverview.waiting || new Map()).values()) if (now - asked < 30000) return;
-  loadOverview(undefined, undefined, false).catch(() => {});
+  const refreshSidebar = Boolean(loadOverview.again);
+  loadOverview.again = false;
+  loadOverview(undefined, undefined, refreshSidebar).catch(() => {});
 }
 
 function sessionGroups(data) {
@@ -3772,8 +3788,16 @@ const RECENT = { conversations: 3, sessions: 6, projects: 4 };
 // gets a green dot until they open it. One met for the first time counts as seen as it is.
 const seen = (() => { try { return JSON.parse(localStorage.getItem("freehand.seen") || "{}"); } catch { return {}; } })();
 function markSeen(id, at) {
-  seen[id] = Math.max(seen[id] || 0, at || Date.now() / 1000);
-  try { localStorage.setItem("freehand.seen", JSON.stringify(seen)); } catch { /* private mode: in memory only */ }
+  const updated = Math.max(seen[id] || 0, at || Date.now() / 1000);
+  if (seen[id] === updated) return;
+  seen[id] = updated;
+  // The storage mirror diffs the entire dictionary. Write once for all the rows drawn together.
+  if (markSeen.pending) return;
+  markSeen.pending = true;
+  queueMicrotask(() => {
+    markSeen.pending = false;
+    keep("freehand.seen", seen);
+  });
 }
 
 // Undoing "Mark reviewed" in Activity: the time it was seen goes back to what it was (0, never, makes it unread).
@@ -3786,7 +3810,9 @@ function unmarkSeen(id, at) {
 // Opening it again or marking it reviewed replaces this sentinel with a timestamp via markSeen.
 const MANUAL_UNREAD = 0;
 const readingSession = (id) => id === view.session && !document.hidden && seen[id] !== MANUAL_UNREAD;
-const unreadRow = (s) => !s.busy && s.id in seen && !readingSession(s.id)
+// A slow overview can arrive on either side of a turn boundary. Only the open session has a live stream.
+const rowBusy = (s) => s.id === view.session && view.state?.id === s.id ? atWork(view.state) : s.busy;
+const unreadRow = (s) => !rowBusy(s) && s.id in seen && !readingSession(s.id)
   && (seen[s.id] === MANUAL_UNREAD || s.updated > seen[s.id] + 1);
 
 // Something left in a session's input, kept in this browser (the server does not know of it)
@@ -3797,25 +3823,25 @@ function hasDraft(id) {
 // Status takes precedence over recency, so a finished or reviewed session cannot split the working ones.
 // Within each status, keep pinned sessions first and otherwise retain the server's order.
 function orderSessions(sessions) {
-  const rank = (s) => s.busy ? 0 : unreadRow(s) ? 1 : hasDraft(s.id) ? 2 : 3;
+  const rank = (s) => rowBusy(s) ? 0 : unreadRow(s) ? 1 : hasDraft(s.id) ? 2 : 3;
   return [...sessions].sort((a, b) => rank(a) - rank(b) || Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
 }
 
 function sessionRow(s, meta, onSelect) {
   if (!(s.id in seen) || readingSession(s.id)) markSeen(s.id, s.updated);
-  const unread = unreadRow(s);
-  const drafted = !s.busy && !unread && hasDraft(s.id);
-  const row = el("div", "row" + (s.id === view.session ? " current" : "") + (s.busy ? " busy" : "")
+  const busy = rowBusy(s), unread = unreadRow(s);
+  const drafted = !busy && !unread && hasDraft(s.id);
+  const row = el("div", "row" + (s.id === view.session ? " current" : "") + (busy ? " busy" : "")
     + (s.pinned ? " pinned" : ""));
   row.setAttribute("role", "button");
   if (s.id === view.session) row.setAttribute("aria-current", "page");
   row.classList.toggle("unread", unread);
   row.tabIndex = 0;
-  if (s.busy || unread) {
-    const dot = el("span", "dot " + (s.busy ? "working" : "unread"));
+  if (busy || unread) {
+    const dot = el("span", "dot " + (busy ? "working" : "unread"));
     // the sidebar is drawn again every few seconds: the flow keeps its phase from the clock, so it never jumps
-    if (s.busy) dot.style.animationDelay = `-${(Date.now() % 5200) / 1000}s`;
-    dot.title = s.busy ? "working" : "Needs review";
+    if (busy) dot.style.animationDelay = `-${(Date.now() % 5200) / 1000}s`;
+    dot.title = busy ? "working" : "Needs review";
     dot.setAttribute("role", "img");
     dot.setAttribute("aria-label", dot.title);
     row.append(dot);
@@ -3889,7 +3915,7 @@ function bindRowKeys(row, open) {
 
 // When the rows are out of sight, working takes priority over finished but unread.
 function addFoldedDot(label, sessions) {
-  const working = sessions.filter((s) => s.busy).length;
+  const working = sessions.filter(rowBusy).length;
   const fresh = sessions.filter(unreadRow).length;
   if (!working && !fresh) return;
   const dot = el("span", "dot " + (working ? "working" : "unread"));
@@ -3989,7 +4015,11 @@ function browseSidebar(kind, group) {
   if (!find.parentNode.hidden) search(false);
   const parent = view.sidebarPage, scroll = $("sessions").scrollTop;
   const total = group?.count ?? view.overview.projects_total;
-  view.sidebarPage = { kind, group, parent, scroll, query: "", rows: [], total };
+  // The overview already carries the first page. Show it while checking for edits from another window.
+  const rows = kind === "projects" ? view.overview.projects
+    : sessionGroups(view.overview).find((p) => p.path === group.path)?.sessions || [];
+  if (parent) parent.request = null;
+  view.sidebarPage = { kind, group, parent, scroll, query: "", rows, total, matches: rows.length ? total : undefined };
   showSidebarPage();
   loadSidebarPage();
 }
@@ -4022,18 +4052,26 @@ function showSidebarPage() {
 
 async function loadSidebarPage(more = false) {
   const page = view.sidebarPage;
+  // A slow response is still useful. Collapse refreshes into one follow-up rather than discarding every answer.
+  if (page.request) {
+    page.request.refresh = true;
+    return;
+  }
   const { kind, group, rows, query } = page;
   const params = new URLSearchParams({ kind, q: query });
   if (group?.path) params.set("path", group.path);
   if (more) params.set("offset", rows.length);
   else if (page.pages) params.set("pages", page.pages);
   const request = page.request = {};
+  const retry = page.failed;
   page.failed = false;
   try {
     const path = `/api/sidebar?${params}`;
     const data = await api(kind === "projects" ? withCwd(path) : path);
     if (page !== view.sidebarPage || page.request !== request) return;
     page.pages = more ? page.pages + 1 : page.pages || 1;
+    request.unchanged = !more && !retry && page.total === data.total && page.matches === data.matches
+      && JSON.stringify(rows) === JSON.stringify(data.rows);
     page.rows = more ? rows.concat(data.rows) : data.rows;
     page.matches = data.matches;
     page.total = data.total;
@@ -4042,7 +4080,9 @@ async function loadSidebarPage(more = false) {
     page.failed = true;
   }
   page.request = null;
-  drawSessions();
+  if (!request.unchanged) drawSessions();
+  if (request.refresh) loadSidebarPage();
+  if (request.scrolled) loadMoreSidebar();
 }
 
 function sidebarPeriod(s, today) {
@@ -4235,7 +4275,7 @@ function drawActivity() {
   for (const s of [...sessionGroups(view.overview).flatMap((g) => g.sessions), ...(view.overview?.pinned || [])]) {
     if (counted.has(s.id)) continue;
     counted.add(s.id);
-    if (s.busy) running++;
+    if (rowBusy(s)) running++;
     else if (unreadRow(s)) unread++;
   }
   const link = $("inbox");
@@ -4780,11 +4820,8 @@ async function displaySession(id, data, carry, focusStart, onOpen) {
     || document.activeElement === document.body)) $("input").focus();
   const project = data.state.project === undefined ? data.state.cwd : data.state.project;
   loadCommands(project);
-  // a session whose folder is gone still opens: the sidebar then stays where it was
-  if (project !== view.cwd) {
-    await loadOverview(project, current).catch(() => { if (current()) drawSessions(); });
-  }
-  else drawSessions();
+  drawSessions();  // A slow or missing folder must not delay the selection.
+  if (project !== view.cwd) await loadOverview(project, current).catch(() => {});
   if (!current()) return false;
   refreshChanged();
   await new Promise((resolve) => {                // the stream is listening before anything is sent to the session
@@ -5531,8 +5568,9 @@ async function send(mode = "steer") {
   drawInputMode();
   view.sentAt = Date.now();
   window.freehandSuggestions?.cancel();  // Clearing the sent draft must not revive the previous turn's hint.
+  const folder = place(), parent = view.newParent;
   const images = view.images, files = view.files;
-  const typed = input.value, folder = place(), parent = view.newParent;
+  const typed = input.value;
   let key = draftKey();
   const giveBack = () => {
     if (draftKey() === key) {
@@ -5596,7 +5634,7 @@ async function send(mode = "steer") {
       view.turnStart = Date.now();
       // The event stream can finish a fast turn before its HTTP acknowledgement reaches this window.
       if (view.state === sentState) setState({ ...view.state, busy: true, stopping: false });
-      loadOverview().catch(() => {});                 // on the sidebar's list from its first message
+      pollOverview(true);                              // on the sidebar's list from its first message
       view.relist = true;                             // and again once it is on disk: see model_call
     }
   } catch (err) {
@@ -7580,11 +7618,15 @@ $("latest").addEventListener("click", () => {
 const historyFind = $("history-find");
 historyFind.before(icon("search"));
 $("history-back").addEventListener("click", backSidebar);
-$("sessions").addEventListener("scroll", () => {
+function loadMoreSidebar() {
   const page = view.sidebarPage, root = $("sessions");
-  if (!page || page.request || page.failed || page.rows.length >= (page.matches ?? 0)) return;
-  if (root.scrollHeight - root.clientHeight - root.scrollTop < 160) loadSidebarPage(true);
-}, { passive: true });
+  if (!page || page.failed || page.rows.length >= (page.matches ?? 0)) return;
+  if (root.scrollHeight - root.clientHeight - root.scrollTop >= 160) return;
+  // The person can reach the bottom of the cached page before its refresh finishes.
+  if (page.request) page.request.scrolled = true;
+  else loadSidebarPage(true);
+}
+$("sessions").addEventListener("scroll", loadMoreSidebar, { passive: true });
 let historyTimer;
 historyFind.addEventListener("input", () => {
   const page = view.sidebarPage;
@@ -7618,23 +7660,30 @@ function search(on) {
   find.parentNode.hidden = !on;
   if (on) view.treeUI.switchTo("list");
   if (on) { $("app").classList.add("nav"); drawSideButtons(); find.focus(); find.select(); return; }
+  cancelSearch();
   find.value = view.filter = "";
   drawSessions();
 }
 const filterSessions = () => search(true);
 $("quick").append(icon("search"));
 $("quick").addEventListener("click", commandPalette);
-let searchTimer = 0;
+let searchTimer = 0, searchRequest;
+function cancelSearch() {
+  clearTimeout(searchTimer);
+  searchRequest?.abort();
+}
 find.addEventListener("input", () => {
   view.filter = find.value;
   drawSessions();
-  clearTimeout(searchTimer);
+  cancelSearch();
   const q = find.value.trim().toLowerCase();
   if (!q) return;
   searchTimer = setTimeout(async () => {
     try {
-      const { hits, projects } = await api(withCwd(`/api/search?q=${encodeURIComponent(q)}`));
-      if (view.filter.trim().toLowerCase() !== q) return;      // typed on meanwhile
+      const request = searchRequest = new AbortController();
+      const path = withCwd(`/api/search?q=${encodeURIComponent(q)}`);
+      const { hits, projects } = await api(path, undefined, request.signal);
+      if (request.signal.aborted || view.filter.trim().toLowerCase() !== q) return;
       view.found = { q, hits, projects: projects || [] };
       drawSessions();
     } catch { /* the names already shown stay */ }
@@ -8250,7 +8299,7 @@ view.treeUI = initConversationTree();
   // (and, while one works, in a tab out of sight too: its end is what a notification says)
   let last = Date.now();
   setInterval(() => {
-    const working = sessionGroups(view.overview).some((p) => p.sessions.some((s) => s.busy));
+    const working = sessionGroups(view.overview).some((p) => p.sessions.some(rowBusy));
     if (document.hidden && !working) return;
     const inList = view.sidebar === "list" && $("sessions").contains(document.activeElement);
     if (!document.hidden && (inList || document.querySelector(".pop"))) return;

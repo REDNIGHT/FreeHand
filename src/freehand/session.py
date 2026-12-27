@@ -15,7 +15,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, BinaryIO, Iterator
+from typing import Any, BinaryIO, Callable, Iterator
 
 from freehand import attachments, modelmetadata, safepath, vcs
 from freehand.runtime import auth, imagefiles, osutil, providers
@@ -820,13 +820,21 @@ def project_path(info: dict[str, Any]) -> str | None:
     return info.get("project", info.get("cwd"))
 
 
-def info(d: Path, *, with_title: bool = True) -> dict[str, Any]:
+def _header(d: Path) -> dict[str, Any]:
     try:
         data = json.loads(osutil.read_text((d / "session.json")))
     except (FileNotFoundError, ValueError):
         return {}
-    if not isinstance(data, dict):
-        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def info(d: Path, *, with_title: bool = True,
+         include: Callable[[dict[str, Any]], bool] | None = None) -> dict[str, Any]:
+    data = _header(d)
+    return _details(d, data, with_title) if data and (not include or include(data)) else {}
+
+
+def _details(d: Path, data: dict[str, Any], with_title: bool = True) -> dict[str, Any]:
     try:
         meta = json.loads(osutil.read_text((d / ".state" / "meta.json")))
     except (FileNotFoundError, ValueError):
@@ -892,6 +900,16 @@ def clip_title(line: str, limit: int = 80) -> str:
     return cut.rstrip(" ,;:-") + "…"
 
 
+def _visible(s: dict[str, Any]) -> bool:
+    # A flow creates a visible conversation before its first message, not a transient composer draft.
+    if s.get("turns") or s.get("has_messages") or s.get("keep_empty"):
+        return True
+    if str(s.get("tree_parent")).startswith("empty-"):
+        from freehand import waterfall
+        return waterfall.load_task(s["path"]) is not None
+    return False
+
+
 def all_sessions() -> list[dict[str, Any]]:
     """Every session the person has sent a message in, or that has run a model call; the one they wrote to last
     first."""
@@ -899,16 +917,71 @@ def all_sessions() -> list[dict[str, Any]]:
     if not root.is_dir():
         return []
     found = [info(d) for d in root.iterdir() if d.is_dir() and (d / "session.json").exists()]
-    # A flow creates a visible conversation before its first message, not a transient composer draft.
-    def visible(s):
-        if s.get("turns") or s.get("has_messages") or s.get("keep_empty"):
-            return True
-        if str(s.get("tree_parent")).startswith("empty-"):
-            from freehand import waterfall
-            return waterfall.load_task(s["path"]) is not None
-        return False
+    return sorted(filter(_visible, found), key=lambda s: s["asked"], reverse=True)
 
-    return sorted(filter(visible, found), key=lambda s: s["asked"], reverse=True)
+
+def _stamp(path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    # A rename can replace a file even within one tick of the filesystem clock.
+    return st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+class _SidebarEntry:
+    def __init__(self, d: Path, stamp: tuple[int, ...]) -> None:
+        self.stamp = stamp
+        self.header = _header(d)
+        self.files: tuple[Any, ...] = ()
+        self.summary: dict[str, Any] = {}
+
+    def read(self, d: Path) -> dict[str, Any]:
+        files = (_stamp(d / ".state" / "meta.json"), _stamp(d / "messages.json"),
+                 None if self.header.get("title") else _stamp(d / "transcript.json"))
+        if files != self.files:
+            summary = _details(d, self.header.copy())
+            # The tree also needs the outcome, but not the rest of the agent metadata.
+            summary["meta"] = {"status": summary["meta"].get("status", "idle")}
+            self.summary, self.files = summary, files
+        return self.summary
+
+
+class SidebarIndex:
+    """Per server. Check files even on a hit: another window, the CLI or trash can change them outside the hub."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._entries: dict[Path, _SidebarEntry] = {}
+
+    def read(self, include: Callable[[dict[str, Any]], bool]) -> list[dict[str, Any]]:
+        root = sessions_dir()
+        found = []
+        with self._lock:              # share cold reads without holding the hub's controller lock
+            entries = {}
+            if not root.is_dir():
+                self._entries.clear()
+                return []
+            with os.scandir(root) as dirs:
+                paths = [Path(item.path) for item in dirs if item.is_dir()]
+            for d in paths:
+                stamp = _stamp(d / "session.json")
+                if not stamp:
+                    continue
+                entry = self._entries.get(d)
+                if not entry or entry.stamp != stamp:
+                    entry = _SidebarEntry(d, stamp)
+                entries[d] = entry
+                if not include(entry.header):
+                    continue
+                try:
+                    s = entry.read(d)
+                except FileNotFoundError:        # moved to trash during this scan
+                    continue
+                if _visible(s):
+                    found.append(s)
+            self._entries = entries
+        return found
 
 
 def matching_sessions(prefix: str) -> list[Path]:

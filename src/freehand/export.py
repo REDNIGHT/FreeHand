@@ -94,6 +94,17 @@ def _known_calls(d: Path) -> dict[str, Any]:
     return out
 
 
+_KIND_FIRST = re.compile(rb'\A\s*\{\s*"kind"\s*:\s*"([^"\\]*)"')
+_KIND_JOURNAL = re.compile(
+    rb'\A\s*\{\s*"ts"\s*:\s*[^,}\s]+\s*,\s*(?:"turn"\s*:\s*[^,}\s]+\s*,\s*)?"kind"\s*:\s*"([^"\\]*)"')
+
+
+def journal_kind(raw: bytes) -> bytes | None:
+    """Skip huge records without decoding them when their kind is written up front."""
+    m = _KIND_JOURNAL.match(raw) or _KIND_FIRST.match(raw)
+    return m.group(1) if m else None
+
+
 def timeline(d: Path, events: Iterable[dict[str, Any]] | None = None, first: int = 0, *,
              pictures: bool = False, image_start: int = 0) -> Iterator[dict[str, Any]]:
     """Entries: user, shared, assistant, reasoning, bash, apply_patch, view_image, finish, edit, interrupt, refusal,

@@ -39,7 +39,7 @@ function browser(render = false) {
     welcome: () => "welcome", drawThumbs() {}, grow() {}, setWorking() {}, closeDrawer() {}, hidePopup() {},
     markSeen() {}, drawSessions() {}, refreshChanged() {}, applyTheme() {}, drawModel() {}, drawRetry() {},
     atWork: (state) => Boolean(state && (state.busy || state.elsewhere)), URLSearchParams,
-    stopTimelineMotion() {},
+    closePicture: null, stopTimelineMotion() {},
     closeBlocks() {}, endGroup() {}, foldTurn() {}, foldPart() {}, toBottom() {}, ensureLive() {}, foldLive() {},
     followScroll: () => true,
     nearBottom: () => true, syncLatest() {}, syncOutbox() {}, removeWaiting() {}, pendingAttachments: () => [],
@@ -60,8 +60,8 @@ function browser(render = false) {
     // what an overview that is shown goes on to draw
     pickerName: () => "", loadCommands() {}, prefetchModels() {}, queueMicrotask, dispatchEvent() {}, Event: class {},
   });
-  vm.runInContext(app.slice(app.indexOf("const place ="), app.indexOf("const locationBody =")), context);
   vm.runInContext(app.slice(app.indexOf("const recall ="), app.indexOf("view.folded =")), context);
+  vm.runInContext(app.slice(app.indexOf("const place ="), app.indexOf("const locationBody =")), context);
   vm.runInContext(app.slice(app.indexOf("async function loadOverview("), sessionStatus), context);
   vm.runInContext(app.slice(app.indexOf("function hasDraft("), app.indexOf("// Status takes precedence")), context);
   vm.runInContext(fs.readFileSync(path.join(path.dirname(process.argv[3]), "session-open.js"), "utf8"), context);
@@ -104,7 +104,7 @@ const cases = {
   async status_order() {
     const context = vm.createContext({
       localStorage: { getItem() { return null; }, setItem() {} },
-      view: { session: null }, document: { hidden: false },
+      view: { session: null }, document: { hidden: false }, queueMicrotask, keep() {},
       drafts: { draft: "unfinished", working2: "next turn", fresh: "follow up", spaces: "   " },
       draftImages: { image: [{}] }, draftFiles: { file: [{}] },
     });

@@ -25,7 +25,7 @@ def stamp(st: os.stat_result) -> tuple[int, ...]:
     return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
 
-def _boundary(stream: BinaryIO, size: int) -> bytes:
+def journal_boundary(stream: BinaryIO, size: int) -> bytes:
     # Check both ends of the indexed prefix on append without retaining the last message in the sidecar.
     stream.seek(0)
     digest = hashlib.sha256(stream.read(min(4096, size)))
@@ -57,7 +57,7 @@ def load(path: Path, stream: BinaryIO, current: tuple[int, ...], lines: int, bud
                 column.fromfile(src, count)
                 digest.update(column)
                 columns.append(column)
-            if src.read(_CHECKSUM) != digest.digest() or boundary != _boundary(stream, size):
+            if src.read(_CHECKSUM) != digest.digest() or boundary != journal_boundary(stream, size):
                 return None
             return size, columns, images, _TOOLS[tool]
     except (OSError, EOFError, ValueError, struct.error):
@@ -71,7 +71,7 @@ def save(path: Path, stream: BinaryIO, current: tuple[int, ...], lines: int, bud
     tmp = None
     try:
         header = _HEADER.pack(_MAGIC, lines, *current, index.image_count, _TOOLS.index(index.pending),
-                              *(len(a) for a in columns), _boundary(stream, current[2]))
+                              *(len(a) for a in columns), journal_boundary(stream, current[2]))
         digest = hashlib.sha256(header)
         with tempfile.NamedTemporaryFile(dir=path.parent, prefix='.journal-index-', delete=False) as out:
             tmp = Path(out.name)

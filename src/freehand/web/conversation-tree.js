@@ -31,6 +31,7 @@ function initConversationTree() {
     view.sidebar = name;
     if (name !== "list") {
       lastOpened = null;
+      cancelSearch();
       find.parentNode.hidden = true;
       find.value = view.filter = "";
     }
