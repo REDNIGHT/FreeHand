@@ -37,14 +37,14 @@ class RequestMeter:
 
 
 @contextlib.contextmanager
-def turn_policy(controller, cwd, environment, charge):
+def turn_policy(controller, cwd, charge):
     """Limit configuration and tracing overrides to this worker. Never write a scheduler setting to config.json."""
     agent = controller.agent
     settings, trace = agent.cfg, agent.trace
     if settings.get('workdir') != str(cwd) or settings.get('project_instructions') is False:
         raise ValueError('会话工作目录或信任已变更')
     meter = RequestMeter(trace, charge)
-    agent.cfg = dict(settings, shell_environment_policy=environment, request_max_retries=0, stream_max_retries=0,
+    agent.cfg = dict(settings, request_max_retries=0, stream_max_retries=0,
                      unbounded_connection_retries=False, mid_turn_steering=False, cache_keepalive_s=0)
     agent.trace = meter
     try:

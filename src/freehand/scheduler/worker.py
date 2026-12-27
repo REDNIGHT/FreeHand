@@ -1,14 +1,13 @@
-"""One attempt per process: a probe may finish without opening a conversation at all."""
+"""Keep the hard timeout and request meter local to one scheduled turn."""
 from __future__ import annotations
 
 import os
 import threading
 
-from . import conversation, probe
-from .binding import check_project, directory
+from . import conversation
 
 
-def run(store, rid, spec, kind):
+def run(store, rid, spec):
     expired = threading.Event()
     owned = []
 
@@ -30,20 +29,6 @@ def run(store, rid, spec, kind):
     hard.start()
     status, reply = 'failed', ''
     try:
-        if spec.get('sandbox') is not True:
-            status = 'authorize'
-            return
-        if kind == 'event':
-            root = check_project(spec)
-            try:
-                source = probe.approved(directory(spec['session']), spec['digest'])
-                status = probe.probe(root, source, lambda pid: store.checking(rid, pid), lambda: store.stopped(rid))
-            except (ValueError, OSError):
-                status = 'check_error'
-            finally:
-                store.checking(rid, None)
-            if status != 'triggered':
-                return
         if store.stopped(rid):
             status = 'stopped'
         elif not expired.is_set():

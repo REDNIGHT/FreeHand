@@ -4,12 +4,11 @@ from __future__ import annotations
 import contextlib
 import json
 
-from freehand import hooks, session
+from freehand import session
 from freehand.control import ControlError, Controller
 from freehand.extensions.scheduled_turn import RequestMeter, turn_policy
 
-from .binding import check_instructions, check_project, directory
-from .commands import command_path
+from .binding import check_project, directory
 
 
 def final_reply(journal, offset):
@@ -37,9 +36,7 @@ def send(controller, message, meter: RequestMeter, expired):
             outcome.update(event)
         elif event['type'] == 'tool_end' and not event.get('ok'):
             status = event.get('status', '')
-            if status.startswith('exit 77 ·'):
-                meter.failure = 'denied'
-            elif status.startswith('killed'):
+            if status.startswith('killed'):
                 meter.failure = 'timeout'
         elif event['type'] == 'retry':
             meter.failure = 'unknown'
@@ -54,7 +51,8 @@ def send(controller, message, meter: RequestMeter, expired):
             return 'timeout', ''
         offset = journal.stat().st_size if journal.exists() else 0
         try:
-            controller.send(message)
+            controller.check_input()
+            controller.send(message, unattended=True)
         except ControlError:
             if controller.elsewhere:  # another window took the lock between the check and send()
                 return 'busy', ''
@@ -71,28 +69,23 @@ def send(controller, message, meter: RequestMeter, expired):
 
 def continue_session(store, rid, spec, expired, on_open):
     cwd = check_project(spec)
-    check_instructions(cwd)
     folder = directory(spec['session'])
-    # Interactive hooks execute arbitrary commands outside the tool boundary. Don't silently bypass policy hooks.
-    if any(hooks.configured(event) for event in hooks.EVENTS):
-        return 'hooks', ''
-    with command_path(store.home, spec) as environment:
-        # Opening a controller can repair the transcript. Guard that separately; send() owns its normal turn lock.
-        with contextlib.ExitStack() as opening:
-            try:
-                opening.enter_context(session.locked(folder))
-            except RuntimeError:
-                return 'busy', ''
-            controller = Controller(folder, cwd)
+    # Opening a controller can repair the transcript. Guard that separately; send() owns its normal turn lock.
+    with contextlib.ExitStack() as opening:
         try:
-            on_open(controller)
-            controller.titling = True  # no unmetered auto-title request for a background wake
-            message = spec['prompt']
-            if spec['agreement']:
-                message += '\n\n' + spec['agreement']
-            if store.stopped(rid):
-                return 'stopped', ''
-            with turn_policy(controller, cwd, environment, lambda: store.charge(rid)) as meter:
-                return send(controller, message, meter, expired)
-        finally:
-            controller.closed = True
+            opening.enter_context(session.locked(folder))
+        except RuntimeError:
+            return 'busy', ''
+        controller = Controller(folder, cwd)
+    try:
+        on_open(controller)
+        controller.titling = True  # no unmetered auto-title request for a background wake
+        message = spec['prompt']
+        if spec['agreement']:
+            message += '\n\n' + spec['agreement']
+        if store.stopped(rid):
+            return 'stopped', ''
+        with turn_policy(controller, cwd, lambda: store.charge(rid)) as meter:
+            return send(controller, message, meter, expired)
+    finally:
+        controller.closed = True

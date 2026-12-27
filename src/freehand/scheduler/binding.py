@@ -5,27 +5,10 @@ import json
 import re
 from pathlib import Path
 
-from freehand import session, usercommands
+from freehand import session
 from freehand.runtime import auth
 
-from . import probe
 from .storage import require
-
-
-def check_instructions(cwd):
-    # Context and slash-command discovery read the files themselves. Reject redirection before either lookup.
-    roots = session.skill_dirs(cwd)
-    files = [*session.project_files(cwd), *(root for root in roots if root.exists())]
-    for root in roots:
-        if root.is_dir():
-            files.extend(root.glob('*/SKILL.md'))
-    for root in usercommands.command_dirs(cwd):
-        if root.is_dir():
-            files.extend(root.glob('*.md'))
-    for path in files:
-        require(path.resolve() == path.absolute(), '项目指令、命令和 Skill 不能通过符号链接加载')
-        if path not in roots:
-            require(path.is_file() and path.stat().st_nlink == 1, '指令和 Skill 必须是独立的普通文件')
 
 
 def directory(sid):
@@ -63,17 +46,14 @@ def check_project(spec):
 
 
 def validate(sid, data):
-    require(data.get('confirm') is True, '请确认启用无人值守执行')
-    require(data.get('sandbox') is True, '请确认启用隔离 Bash')
-    spec = dict(binding(sid), sandbox=True)
+    require(data.get('confirm') == 'conversation', '请确认按当前对话权限自动发送消息')
+    spec = dict(binding(sid), execution='conversation')
     kind = data.get('kind')
-    require(kind in ('once', 'delay', 'event'), '触发方式无效')
+    require(kind in ('once', 'delay'), '触发方式无效')
     prompt = data.get('prompt')
     require(isinstance(prompt, str) and 0 < len(prompt.strip()) <= 12000, '请填写唤醒消息')
-    spec.update(kind=kind, prompt=prompt.strip(), skip=data.get('skip', True), auto=data.get('auto', False),
-                access=data.get('access', 'read'))
-    require(spec['access'] in ('read', 'write') and type(spec['auto']) is bool and type(spec['skip']) is bool,
-            '计划选项无效')
+    spec.update(kind=kind, prompt=prompt.strip(), skip=data.get('skip', True), auto=data.get('auto', False))
+    require(type(spec['auto']) is bool and type(spec['skip']) is bool, '计划选项无效')
     agreement = data.get('agreement', '')
     require(isinstance(agreement, str) and len(agreement) <= 4000, '续行约定过长')
     spec['agreement'] = agreement.strip() if spec['auto'] else ''
@@ -85,7 +65,4 @@ def validate(sid, data):
         seconds = data.get('interval')
         require(type(seconds) is int and 60 <= seconds <= 366 * 86400, '间隔应在 60 秒到 366 天之间')
         spec['interval'] = seconds
-    if kind == 'event':
-        spec['digest'] = probe.digest(data.get('source'))
-    check_instructions(Path(spec['project']))
     return spec

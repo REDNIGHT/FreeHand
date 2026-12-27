@@ -19,12 +19,12 @@ TIMEOUT = 1800
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS plans (
     sid TEXT PRIMARY KEY, revision TEXT NOT NULL, spec TEXT NOT NULL, due INTEGER, trigger TEXT,
-    state TEXT NOT NULL, reason TEXT DEFAULT '', checks INTEGER DEFAULT 0
+    state TEXT NOT NULL, reason TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS attempts (
     id INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT NOT NULL REFERENCES plans(sid) ON DELETE CASCADE,
     revision TEXT NOT NULL, kind TEXT NOT NULL, queued INTEGER NOT NULL, started INTEGER, finished INTEGER,
-    status TEXT NOT NULL, calls INTEGER DEFAULT 0, notified INTEGER DEFAULT 0, pid INTEGER, checking INTEGER,
+    status TEXT NOT NULL, calls INTEGER DEFAULT 0, notified INTEGER DEFAULT 0,
     stop INTEGER DEFAULT 0, reason TEXT DEFAULT ''
 );
 CREATE UNIQUE INDEX IF NOT EXISTS single_active ON attempts(sid) WHERE finished IS NULL;
@@ -44,7 +44,12 @@ def overlaps(left: Path, right: Path) -> bool:
 
 
 def conflict(left, right):
-    return 'write' in (left['access'], right['access']) and overlaps(Path(left['project']), Path(right['project']))
+    return overlaps(Path(left['project']), Path(right['project']))
+
+
+def approved(spec):
+    # Only an explicit save in the conversation-permissions form authorizes a native turn.
+    return spec.get('execution') == 'conversation' and spec.get('kind') in ('delay', 'once')
 
 
 def revision():
@@ -74,9 +79,11 @@ class Store:
         with contextlib.closing(sqlite3.connect(self.path, timeout=8)) as db:
             db.row_factory = sqlite3.Row
             db.execute('PRAGMA foreign_keys=ON')
-            if db.execute('PRAGMA user_version').fetchone()[0] < 2:
-                # The previous prototype's independent jobs have no authority to wake a conversation.
-                db.executescript(SCHEMA + 'PRAGMA user_version=2;')
+            version = db.execute('PRAGMA user_version').fetchone()[0]
+            if version == 0 and not db.execute('SELECT 1 FROM sqlite_master').fetchone():
+                db.executescript('BEGIN IMMEDIATE;' + SCHEMA + 'PRAGMA user_version=2; COMMIT;')
+            else:
+                require(version == 2, '无法读取此版本的定时任务数据库，请先检查数据目录')
             with db:
                 db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
                 yield db
@@ -90,8 +97,11 @@ class Store:
                 return None
             runs = db.execute('SELECT * FROM attempts WHERE sid=? ORDER BY id DESC LIMIT 15', (sid,))
             used = db.execute('SELECT calls FROM debits WHERE sid=? AND day=?', (sid, self.now() // 86400)).fetchone()
-            return {**plan, 'spec': json.loads(plan['spec']), 'runs': [dict(r) for r in runs],
-                    'used': used[0] if used else 0, 'budget': self.budget}
+            result = {**plan, 'spec': json.loads(plan['spec']), 'runs': [dict(r) for r in runs],
+                      'used': used[0] if used else 0, 'budget': self.budget}
+            if not approved(result['spec']):
+                result.update(state='unconfirmed', due=None)
+            return result
 
     def summary(self, sid):
         if not self.path.exists():
@@ -99,16 +109,21 @@ class Store:
         # A single SELECT sees a consistent snapshot without claiming the scheduler's writer lock.
         with contextlib.closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True, timeout=0)) as db:
             db.row_factory = sqlite3.Row
-            row = db.execute('''SELECT p.state, p.due, p.trigger, a.status AS active
+            row = db.execute('''SELECT p.state, p.due, p.trigger, p.spec, a.status AS active
                                 FROM plans p LEFT JOIN attempts a ON a.sid=p.sid AND a.finished IS NULL
                                 WHERE p.sid=?''', (sid,)).fetchone()
-            return dict(row) if row else None
+            if row:
+                result = dict(row)
+                if not approved(json.loads(result.pop('spec'))):
+                    result.update(state='unconfirmed', due=None)
+                return result
 
     def markers(self):
         if not self.path.exists():
             return {}
         with self.transaction(write=False) as db:
-            return {row['sid']: row['due'] for row in db.execute('SELECT sid,due FROM plans WHERE due IS NOT NULL')}
+            rows = db.execute('SELECT sid,due,spec FROM plans WHERE due IS NOT NULL')
+            return {row['sid']: row['due'] for row in rows if approved(json.loads(row['spec']))}
 
     def next_due(self):
         if not self.path.is_file():
@@ -130,27 +145,21 @@ class Store:
             db.executemany('UPDATE attempts SET notified=1 WHERE id=?', [(row['id'],) for row in rows])
             return [dict(r) for r in rows]
 
-    def change(self, sid, action, expected, spec=None, save_script=None):
+    def change(self, sid, action, expected, spec=None):
         with self.transaction() as db:
             plan = db.execute('SELECT * FROM plans WHERE sid=?', (sid,)).fetchone()
             require((plan['revision'] if plan else None) == expected, '计划已变更，请刷新后重试')
-            active = db.execute('SELECT * FROM attempts WHERE sid=? AND finished IS NULL', (sid,)).fetchone()
             if action == 'pause':
                 self.pause(db, sid)
                 return
-            if action == 'stop':
-                require(active and active['pid'], '检测已结束')
-                db.execute('UPDATE attempts SET stop=1 WHERE id=?', (active['id'],))
-                return
+            active = db.execute('SELECT 1 FROM attempts WHERE sid=? AND finished IS NULL', (sid,)).fetchone()
             require(not active, '当前计划正在执行')
             if action == 'save':
                 due = spec['at'] if spec['kind'] == 'once' else self.now() + spec['interval']
                 require(due > self.now(), '请选择未来的时间')
-                if save_script:
-                    save_script()
-                db.execute('''INSERT INTO plans(sid,revision,spec,due,trigger,state) VALUES(?,?,?,?,?,'waiting')
+                db.execute("""INSERT INTO plans(sid,revision,spec,due,trigger,state) VALUES(?,?,?,?,?,'waiting')
                               ON CONFLICT(sid) DO UPDATE SET revision=excluded.revision,spec=excluded.spec,
-                              due=excluded.due,trigger=excluded.trigger,state='waiting',reason='',checks=0''',
+                              due=excluded.due,trigger=excluded.trigger,reason='',state='waiting'""",
                            (sid, revision(), json.dumps(spec), due, spec['kind']))
             elif action == 'delete' and plan:
                 db.execute('DELETE FROM plans WHERE sid=?', (sid,))
@@ -177,6 +186,12 @@ class Store:
         db.execute("UPDATE plans SET revision=?,due=?,state='active' WHERE sid=?", (token, due, plan['sid']))
         db.execute("INSERT INTO attempts(sid,revision,kind,queued,status) VALUES(?,?,?,?,'queued')",
                    (plan['sid'], token, kind, self.now()))
+
+    def recover(self):
+        # The new dispatcher holds the worker gate exclusively: even a late starter cannot send now.
+        with self.transaction() as db:
+            for row in db.execute("SELECT id FROM attempts WHERE finished IS NULL AND status != 'queued'").fetchall():
+                self.end(db, row['id'], 'interrupted')
 
     def dispatch(self, busy, workers=()):
         now, picked = self.now(), []
@@ -205,7 +220,9 @@ class Store:
                 spec, rid = json.loads(row['spec']), row['id']
                 used = db.execute('SELECT calls FROM debits WHERE sid=? AND day=?',
                                   (row['sid'], now // 86400)).fetchone()
-                if used and used[0] >= self.budget:
+                if not approved(spec):
+                    self.end(db, rid, 'authorize')
+                elif used and used[0] >= self.budget:
                     self.end(db, rid, 'budget')
                 elif not 0 <= now - row['queued'] <= 600:
                     self.end(db, rid, 'busy')
@@ -221,18 +238,15 @@ class Store:
 
     def begin(self, rid):
         with self.transaction() as db:
-            row = db.execute('''SELECT spec,kind,started FROM attempts JOIN plans USING(sid)
+            row = db.execute('''SELECT spec,started FROM attempts JOIN plans USING(sid)
                                 WHERE id=? AND status='start' ''', (rid,)).fetchone()
             if row and 0 <= self.now() - row['started'] <= GRACE:
+                spec = json.loads(row['spec'])
+                if not approved(spec):
+                    self.end(db, rid, 'authorize')
+                    return
                 db.execute("UPDATE attempts SET status='running' WHERE id=?", (rid,))
-                return json.loads(row['spec']), row['kind']
-
-    def checking(self, rid, pid):
-        with self.transaction() as db:
-            db.execute('UPDATE attempts SET pid=?,checking=? WHERE id=? AND finished IS NULL',
-                       (pid, self.now() if pid else None, rid))
-            if pid:
-                db.execute('UPDATE plans SET checks=checks+1 WHERE sid=(SELECT sid FROM attempts WHERE id=?)', (rid,))
+                return spec
 
     def stopped(self, rid):
         with self.transaction(write=False) as db:
@@ -268,23 +282,20 @@ class Store:
                 due, trigger, reason = row['due'], row['trigger'], row['previous']
             elif status == 'busy' and trigger == 'delay':
                 due = now + spec.get('next_interval', spec.get('interval'))
-            elif status in ('busy', 'waiting') and trigger == 'event':
-                due = now + spec['interval']
             elif status == 'success' and spec['auto']:
-                event = spec['interval'] if spec['kind'] == 'event' else None
-                status, due, reason = decision(reply, now, event)
-                trigger = 'event' if status == 'wait_event' else 'once'
+                status, due, reason = decision(reply, now)
+                trigger = 'once'
                 if status == 'delay':
                     spec['next_interval'] = due - now
                     trigger, status = 'delay', 'wake'
             state = 'waiting' if due else 'complete' if status in ('complete', 'success') else 'paused'
             db.execute('UPDATE plans SET revision=?,due=?,trigger=?,state=?,reason=?,spec=? WHERE sid=?',
                        (revision(), due, trigger, state, reason, json.dumps(spec), row['sid']))
-        silent = status in ('waiting', 'busy', 'skip', 'stopped')
-        db.execute('''UPDATE attempts SET finished=?,status=?,reason=?,pid=NULL,checking=NULL,notified=? WHERE id=?''',
+        silent = status in ('busy', 'skip', 'stopped')
+        db.execute('''UPDATE attempts SET finished=?,status=?,reason=?,notified=? WHERE id=?''',
                    (now, status, reason, int(silent), rid))
-        # Polls can be frequent. Keep recent diagnostics without growing one row per minute forever.
-        db.execute('''DELETE FROM attempts WHERE sid=? AND status IN ('waiting','busy') AND id <
+        # Repeated busy skips should not grow the history forever.
+        db.execute('''DELETE FROM attempts WHERE sid=? AND status='busy' AND id <
                       (SELECT id FROM attempts WHERE sid=? ORDER BY id DESC LIMIT 1 OFFSET 99)''',
                    (row['sid'], row['sid']))
 

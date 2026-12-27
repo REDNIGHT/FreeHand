@@ -22,7 +22,7 @@ communautaire de Microsoft Freehand n’est pas une version officielle de Micros
 | [02 Historique et chronologie](#02-historique-et-chronologie) | Relire les 64 derniers échanges et préparer le tri |
 | [03 Répertoires de travail](#03-répertoires-de-travail) | Changer ou verrouiller le répertoire, déléguer une tâche |
 | [04 Git et Mercurial](#04-git-et-mercurial) | Changer de branche ou de signet Hg et consulter l’historique |
-| [05 Tâches planifiées](#05-tâches-planifiées) | Reprendre à une heure donnée ou selon l’état d’un fichier |
+| [05 Tâches planifiées](#05-tâches-planifiées) | Reprendre après un délai ou à une heure donnée |
 | [06 Aperçu des SVG](#06-aperçu-des-svg) | Agrandir un schéma, examiner le code source et télécharger l’original |
 
 ## 01 Arborescence et références
@@ -152,16 +152,13 @@ conversation ne peut avoir qu’un seul plan.
 - **Après un délai ou à heure fixe :** la reprise conserve l’historique, le modèle et la copie de travail. Par défaut,
   si la conversation est occupée ou si une autre tâche utilise un répertoire qui recoupe le sien, l’exécution est
   ignorée pour cette fois.
-- **Événements sur les fichiers (macOS uniquement) :** un script Python aux droits restreints peut vérifier
-  l’existence, la taille ou la date de modification d’un fichier, sans en lire le contenu.
 - **Suite confiée à l’IA :** si vous l’y autorisez, le modèle peut planifier la prochaine reprise, suspendre le plan
   ou y mettre fin. Il ne peut ni élargir ses droits ni augmenter son budget.
 
 <img src="docs/assets/rednight/schedule-en.png" width="500" alt="Message de reprise, déclencheur et droits d’accès">
 
-> **Vérifiez les droits avant d’enregistrer.** Pour tout nouveau plan, la case **Allow project file edits** est cochée :
-> la modification des fichiers du projet est autorisée. Décochez-la pour passer en lecture seule. L’exécution sans
-> surveillance n’est possible qu’après un clic sur **Save and enable** (enregistrer et activer). Les appels planifiés
+> **Les tâches utilisent les droits de la conversation et son répertoire de travail.** La planification nécessite
+> le service local. Cliquez sur **Save and enable** pour autoriser l’envoi automatique. Les appels planifiés
 > au modèle peuvent être facturés et sont limités à 30 par conversation et par jour (UTC). Changer de répertoire de
 > travail suspend le plan.
 > [Guide de planification en chinois](https://github.com/REDNIGHT/FreeHand/blob/local-dev/docs/scheduler.zh-CN.md)

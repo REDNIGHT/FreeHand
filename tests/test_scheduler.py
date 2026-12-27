@@ -1,12 +1,8 @@
 import json
 import os
-import plistlib
 import shutil
-import socket
 import subprocess
-import sys
 from concurrent.futures import ThreadPoolExecutor
-import time
 import threading
 from pathlib import Path
 
@@ -15,11 +11,9 @@ import pytest
 from fakes import FakeResponses, call, say
 from freehand import scheduler, session
 from freehand.runtime.agent import Agent
-from freehand.scheduler import conversation, probe, storage, worker
-from freehand.scheduler.binding import check_project, validate
+from freehand.scheduler import conversation, storage, worker
+from freehand.scheduler.binding import check_project
 from freehand.scheduler.decision import decision
-from freehand.scheduler.files import Files
-from freehand.scheduler.launchd import Wake
 from freehand.scheduler.storage import Store
 
 
@@ -29,59 +23,6 @@ def project(tmp_path, isolated_home):
     root.mkdir()
     session.set_trust(root, True)
     return root
-
-
-def test_snapshot_and_conflict(project, tmp_path):
-    (tmp_path / 'outside').write_text('outside')
-    (project / 'link').symlink_to(tmp_path)
-    os.link(tmp_path / 'outside', project / 'alias')
-    (project / 'file').write_text('before')
-    for name in ('.env', 'auth.json', 'credentials', 'test.key', 'id_rsa'):
-        (project / name).touch()
-    (tmp_path / 'copy').mkdir()
-    source, copy = Files(project, True), Files(tmp_path / 'copy', False)
-    before = source.snapshot(copy.root)
-    assert list(before) == [Path('file')]
-    source.seen = before.copy()
-    (copy.root / 'file').write_text('AI')
-    (project / 'file').write_text('user')
-    with pytest.raises(PermissionError):
-        source.apply(copy, before)
-    assert (project / 'file').read_text() == 'user'
-    (project / 'file').unlink()
-    (project / 'file').symlink_to(tmp_path / 'outside')
-    with pytest.raises((PermissionError, ValueError, OSError)):
-        source.apply(copy, before)
-    assert (tmp_path / 'outside').read_text() == 'outside'
-
-
-def test_launch_agent_mock_only(tmp_path, monkeypatch):
-    monkeypatch.setattr(sys, 'platform', 'darwin')
-    monkeypatch.setattr(Path, 'home', lambda: tmp_path)
-    home = tmp_path / 'data'
-    home.mkdir()
-    wake = Wake(home)
-    calls = []
-    monkeypatch.setattr(wake, 'launchctl', lambda *args: calls.append(args) or 0)
-    wake.change('enable')
-    data = plistlib.loads(wake.path.read_bytes())
-    assert data['StartInterval'] == 60 and data['ProgramArguments'][-1] == 'wake'
-    assert data['EnvironmentVariables']['FREEHAND_HOME'] == str(home)
-    assert Wake(tmp_path).label != wake.label and calls[-1][0] == 'bootstrap'
-    wake.change('disable')
-    assert calls[-1][0] == 'bootout' and wake.state() == 'disabled' and not wake.path.exists()
-    wake.change('remove')
-    assert wake.state() == 'absent'
-
-
-def test_failed_login_registration_is_not_reported_enabled(tmp_path, monkeypatch):
-    monkeypatch.setattr(sys, 'platform', 'darwin')
-    monkeypatch.setattr(Path, 'home', lambda: tmp_path)
-    wake = Wake(tmp_path)
-    monkeypatch.setattr(wake, 'launchctl', lambda *args: 1)
-    with pytest.raises(ValueError, match='启用失败'):
-        wake.change('enable')
-    assert not wake.path.exists() and wake.state() == 'absent'
 
 
 @pytest.fixture
@@ -96,7 +37,7 @@ def pump(project):
 
 def save(pump, **values):
     data = {'session': pump.sid, 'prompt': '继续检查', 'kind': 'delay', 'interval': 300,
-            'confirm': True, 'sandbox': True}
+            'confirm': 'conversation'}
     return pump.api('save', {**data, **values})['plan']
 
 
@@ -122,7 +63,7 @@ def result(action='wake', reason='等待审核', **options):
 
 @pytest.mark.parametrize('reply,expected', [
     (result(after_minutes=5), ('delay', 400)), (result(at='1970-01-01T08:15:00+08:00'), ('wake', 900)),
-    (result('wait_event'), ('wait_event', 160)), (result('pause'), ('pause', None)),
+    (result('wait_event'), ('invalid', None)), (result('pause'), ('pause', None)),
     (result('complete'), ('complete', None)), (result(after_minutes=0), ('invalid', None)),
     (result(at='2026-08-10T09:00'), ('invalid', None)), (result(after_minutes=True), ('invalid', None)),
     (result(after_minutes=600000), ('invalid', None)), (result('complete', source='no'), ('invalid', None)),
@@ -130,18 +71,17 @@ def result(action='wake', reason='等待审核', **options):
     (result('wait_event') + 'more', ('invalid', None)), (result('enable'), ('invalid', None)),
 ])
 def test_decisions(reply, expected):
-    assert decision(reply, 100, 60)[:2] == expected
-    assert decision(result('wait_event'), 100, None)[0] == 'invalid'
+    assert decision(reply, 100)[:2] == expected
 
 
 def test_summary_reads_committed_plan_without_claiming_writer(tmp_path):
     store = Store(tmp_path)
     assert store.summary('test') is None and not store.path.exists()
-    store.change('test', 'save', None, {'kind': 'event', 'interval': 120})
+    store.change('test', 'save', None, {'kind': 'delay', 'interval': 120, 'execution': 'conversation'})
     plan = store.get('test')
     with store.transaction() as writer:
         store.pause(writer, 'test')
-        assert store.summary('test') == {'state': 'waiting', 'trigger': 'event', 'due': plan['due'], 'active': None}
+        assert store.summary('test') == {'state': 'waiting', 'trigger': 'delay', 'due': plan['due'], 'active': None}
     assert store.summary('test')['state'] == 'paused'
     store.change('test', 'run', store.get('test')['revision'])
     assert store.summary('test')['active'] == 'queued'
@@ -150,7 +90,7 @@ def test_summary_reads_committed_plan_without_claiming_writer(tmp_path):
 def test_only_existing_conversation_and_matching_revision(pump, project):
     assert not pump.store.get(pump.sid)
     for spec in [{'session': None}, {'session': '../other'}, {'session': 'missing'}, {'confirm': False},
-                 {'sandbox': False}, {'kind': 'cron'}, {'kind': 'once', 'at': pump.now},
+                 {'confirm': True}, {'kind': 'event'}, {'kind': 'cron'}, {'kind': 'once', 'at': pump.now},
                  {'interval': 2}, {'skip': 'false'}]:
         with pytest.raises(ValueError):
             save(pump, **spec)
@@ -210,7 +150,7 @@ def test_no_double_start_or_follow_up_after_pause(pump):
 
 def test_concurrency_and_project_overlap(pump, tmp_path):
     ids = [pump.sid]
-    save(pump, access='write')
+    save(pump)
     for i in range(3):
         root = tmp_path / str(i)
         root.mkdir()
@@ -234,7 +174,7 @@ def test_busy_policy_no_message_or_interrupt(pump, kind, skip):
         assert plan['due'] == (pump.now + 300 if skip and kind == 'delay' else None)
         if not skip:
             rid, = pump.store.dispatch(idle)  # a terminal won the race between claim and session lock
-            worker.run(pump.store, rid, *pump.store.begin(rid))
+            worker.run(pump.store, rid, pump.store.begin(rid))
             assert pump.store.get(pump.sid)['runs'][0]['status'] == 'queued'
         assert not (pump.d / 'messages.json').exists()
     assert pump.store.dispatch(pump.busy) == ([] if skip else [rid])
@@ -244,7 +184,7 @@ def test_wait_timeout_releases_idle_server(pump, project):
     from freehand.server import Hub
     hub = Hub(project)
     hub.scheduler = pump
-    save(pump, skip=False, access='write')
+    save(pump, skip=False)
     pump.store.dispatch(pump.busy)
     assert not hub.busy()
     with Agent(session.create(project, interactive=True))._session_lock():
@@ -256,50 +196,17 @@ def test_wait_timeout_releases_idle_server(pump, project):
         assert not hub.busy() and pump.store.get(pump.sid)['runs'][0]['status'] == 'busy'
 
 
-def test_web_takes_over_after_login_dispatcher_exits(pump, monkeypatch):
-    login = scheduler.Scheduler()
-    login.store.clock = pump.store.clock
-    entered, release = threading.Event(), threading.Event()
-    checked = threading.Event()
-
-    def hold():
-        entered.set()
-        release.wait(10)
-        return None
-
-    def busy(_):
-        checked.set()
-        return True
-
-    save(pump)
-    monkeypatch.setattr(login.store, 'next_due', hold)
-    monkeypatch.setattr(pump, 'busy', busy)
-    pump.now += 300
-    with ThreadPoolExecutor(1) as pool:
-        login_wake = pool.submit(login.loop, wake=True)
-        try:
-            assert entered.wait(5)
-            pump.start()
-            assert not checked.wait(0.2)
-            release.set()
-            login_wake.result(timeout=5)
-            assert checked.wait(6)
-        finally:
-            release.set()
-            pump.close()
-    assert [run['status'] for run in pump.store.get(pump.sid)['runs']] == ['busy']
-
-
-def test_web_and_login_wake_handoff_during_turn(project, isolated_home):
-    entered, release = threading.Event(), threading.Event()
+def test_only_one_dispatcher_and_an_existing_worker_can_finish_after_service_exit(project, monkeypatch):
+    entered, release, took_over = threading.Event(), threading.Event(), threading.Event()
 
     def hold(_):
         entered.set()
         assert release.wait(15)
         return [say('done')]
 
-    fake = FakeResponses([hold, [say('again')]])
-    web = scheduler.Scheduler()
+    fake = FakeResponses([hold])
+    web, other = scheduler.Scheduler(), scheduler.Scheduler()
+    monkeypatch.setattr(other, 'serve', took_over.set)
     try:
         session.save_setting('api_base', fake.url)
         web.sid = session.create(project, interactive=True).name
@@ -307,45 +214,62 @@ def test_web_and_login_wake_handoff_during_turn(project, isolated_home):
         change(web, 'run')
         web.start()
         assert entered.wait(10)
-        scheduler.main('wake')
+        other.start()
+        assert not took_over.wait(0.2)
         web.close()
-        # The worker outlives the Web dispatcher. A login wake must not report it as interrupted.
-        scheduler.main('wake')
+        other.changed.set()
+        assert not took_over.wait(0.2)
         assert web.store.get(web.sid)['runs'][0]['status'] == 'running'
-        assert len(fake.requests) == 1
         release.set()
         child, = web.children.values()
         assert child.wait(timeout=10) == 0
-        change(web, 'run')
-        scheduler.main('wake')
-        assert [r['status'] for r in web.store.get(web.sid)['runs']] == ['success', 'success']
-        assert len(fake.requests) == 2
-        assert not list(isolated_home.glob('schedule-*.lock'))
+        other.changed.set()
+        assert took_over.wait(5)
+        assert web.store.get(web.sid)['runs'][0]['status'] == 'success'
+        assert len(fake.requests) == 1
     finally:
         release.set()
+        other.close()
         web.close()
         for child in web.children.values():
             child.wait(timeout=10)
         fake.close()
 
 
+def test_restart_cancels_unstarted_worker_but_keeps_pending_message(pump):
+    save(pump)
+    rid = manual(pump)
+    pump.store.recover()
+    assert pump.store.begin(rid) is None
+    assert pump.store.get(pump.sid)['runs'][0]['status'] == 'interrupted'
+    change(pump, 'run')
+    pump.store.recover()
+    assert pump.store.dispatch(idle)
+
+
 def test_mock_wake_process_and_model_owned_next_wake(project, isolated_home):
     fake = FakeResponses([[say(result(after_minutes=10))], [say(result('complete'))]])
+
+    def wake():
+        change(service, 'run')
+        service.tick()
+        child, = service.children.values()
+        assert child.wait(timeout=10) == 0
+
     try:
         session.save_setting('api_base', fake.url)
         service = scheduler.Scheduler()
         d = session.create(project, interactive=True, overrides={'model': 'chosen'})
         service.sid = d.name
         save(service, auto=True, agreement='用户确认的约定')
-        change(service, 'run')
-        scheduler.main('wake')
+        wake()
         first = service.store.get(d.name)
         assert first['runs'][0]['status'] == 'wake' and first['reason'] == '等待审核'
         assert first['due'] == first['runs'][0]['finished'] + 600
         assert '用户确认的约定' in str(fake.requests[0]) and fake.requests[0]['model'] == 'chosen'
-        change(service, 'run')
-        scheduler.main('wake')
+        wake()
         last = service.store.get(d.name)
+        assert last['runs'][0]['status'] == 'complete'
         assert last['state'] == 'complete' and not last['due'] and last['used'] == 2
         assert len(json.loads((d / 'messages.json').read_text())) == 2
         assert len(session.all_sessions()) == 1 and '等待审核' in str(fake.requests[1])
@@ -353,39 +277,35 @@ def test_mock_wake_process_and_model_owned_next_wake(project, isolated_home):
         fake.close()
 
 
-@pytest.mark.skipif(sys.platform != 'darwin', reason='macOS sandbox')
-@pytest.mark.parametrize('access,expected', [('read', 'denied'), ('write', 'success')])
-def test_no_autonomy_without_authorization_and_file_access(project, access, expected):
-    fake = FakeResponses([[call('bash', 1, command='echo ok > note', description='写文件')],
+@pytest.mark.parametrize('read_only', [False, True])
+def test_permissions_come_from_the_bound_conversation(project, read_only, monkeypatch):
+    from freehand import hooks
+    fake = FakeResponses([[call('bash', 1, command='echo ok > .note', description='写文件')],
                           [say(result(after_minutes=10))]])
+    events = []
+    monkeypatch.setattr(hooks, 'run_event', lambda event, *args, **kw: events.append(event))
     try:
         session.save_setting('api_base', fake.url)
         service = scheduler.Scheduler()
-        service.sid = session.create(project, interactive=True).name
-        save(service, access=access, auto=False)
+        service.sid = session.create(project, interactive=True, overrides={'read_only': read_only}).name
+        save(service, auto=False)
         scheduler.main(manual(service))
         plan = service.store.get(service.sid)
-        assert plan['runs'][0]['status'] == expected and not plan['due']
-        assert (project / 'note').exists() == (access == 'write')
-        assert service.store.notices()[0]['status'] == expected
+        assert plan['runs'][0]['status'] == 'success' and not plan['due']
+        assert (project / '.note').exists() == (not read_only)
+        assert ('pre_bash' in events) == (not read_only) and 'post_turn' in events
+        assert service.store.notices()[0]['status'] == 'success'
     finally:
         fake.close()
 
 
-def test_runtime_rechecks_trust_and_paths(pump, project, tmp_path):
-    path = tmp_path / 'other'
-    path.write_text('outside')
-    link = project / 'AGENTS.md'
-    link.symlink_to(path)
-    with pytest.raises(ValueError, match='符号链接'):
-        save(pump)
-    link.unlink()
+def test_runtime_rechecks_trust_and_paths(pump, project):
     spec = save(pump)['spec']
     with pytest.raises(ValueError):
         check_project(dict(spec, identity=[0, 0]))
     rid = manual(pump)
     session.set_trust(project, False)
-    worker.run(pump.store, rid, *pump.store.begin(rid))
+    worker.run(pump.store, rid, pump.store.begin(rid))
     run = pump.store.get(pump.sid)['runs'][0]
     assert run['status'] == 'failed' and not run['calls']
 
@@ -407,7 +327,7 @@ def test_archive_cancels_plan(pump, project):
 
 
 @pytest.mark.parametrize('vcs', ['git', 'hg'])
-def test_inherit_existing_worktree(project, isolated_home, vcs, monkeypatch):
+def test_inherit_existing_worktree(project, isolated_home, vcs, monkeypatch, request):
     from freehand import gitflow, hgshares
     if not shutil.which(vcs):
         pytest.skip(f'{vcs} not available')
@@ -417,6 +337,10 @@ def test_inherit_existing_worktree(project, isolated_home, vcs, monkeypatch):
     def run(*args):
         subprocess.run([vcs, *args], cwd=project, check=True, capture_output=True)
 
+    fake = FakeResponses([[call('bash', 1, command='echo changed > original', description='修改工作树文件')],
+                          [say('完成')]])
+    request.addfinalizer(fake.close)
+    session.save_setting('api_base', fake.url)
     run('init')
     session.set_trust(project, True)
     (project / 'original').write_text('input')
@@ -428,10 +352,14 @@ def test_inherit_existing_worktree(project, isolated_home, vcs, monkeypatch):
     else:
         run('commit', '-m', 'initial', '-u', 'test')
         d = hgshares.bind(project, {'vcs': 'hg', 'branch': 'new'})
-    spec = validate(d.name, {'kind': 'delay', 'confirm': True, 'sandbox': True, 'interval': 100, 'prompt': 'check'})
+    service = scheduler.Scheduler()
+    service.sid = d.name
+    spec = save(service)['spec']
     root = check_project(spec)
     assert root == Path(session.info(d)['cwd']) and root.is_relative_to(isolated_home / 'worktrees')
-    (root / 'original').write_text('changed')
+    scheduler.main(manual(service))
+    assert service.store.get(d.name)['runs'][0]['status'] == 'success'
+    assert (root / 'original').read_text().strip() == 'changed'
     assert (project / 'original').read_text() == 'input'
 
 
@@ -451,7 +379,7 @@ def test_timeout_cancels_only_owned_turn(pump, monkeypatch):
 
     monkeypatch.setattr(pump.store, 'timeout', 0.1)
     monkeypatch.setattr(conversation, 'continue_session', wait)
-    worker.run(pump.store, rid, *pump.store.begin(rid))
+    worker.run(pump.store, rid, pump.store.begin(rid))
     assert cancelled.is_set() and pump.store.get(pump.sid)['runs'][0]['status'] == 'timeout'
 
 
@@ -467,81 +395,6 @@ def test_unknown_or_rejected_request_never_replayed(response):
     with pytest.raises(RuntimeError):
         meter.request({}, 'input', 1)
     assert charge.call_count == trace.request.call_count == 1 and meter.failure == 'unknown'
-
-
-mac = pytest.mark.skipif(sys.platform != 'darwin', reason='macOS Seatbelt only')
-CHECK = 'from pathlib import Path\nif Path("done").exists(): print("TRIGGER")'
-
-
-@mac
-def test_event_polling_does_not_spend_until_triggered(pump, project, monkeypatch):
-    plan = save(pump, kind='event', interval=60, source=CHECK, auto=True)
-    assert plan['source'] == CHECK and (pump.d / 'scheduler/check.py').read_text() == CHECK
-    assert not (project / 'check.py').exists()
-    turns = []
-
-    def execute(store, rid, spec, expired, on_open):
-        turns.append(session.sessions_dir() / spec['session'])
-        return 'success', result('wait_event')
-
-    monkeypatch.setattr(conversation, 'continue_session', execute)
-    pump.now += 60
-    with Agent(pump.d)._session_lock():
-        pump.store.dispatch(pump.busy)
-    assert pump.store.get(pump.sid)['runs'][0]['status'] == 'busy'
-    for condition in (False, True):
-        if condition:
-            (project / 'done').touch()
-        pump.now += 60
-        rid, = pump.store.dispatch(idle)
-        spec, kind = pump.store.begin(rid)
-        worker.run(pump.store, rid, spec, kind)
-        job = pump.store.get(pump.sid)
-        assert job['due'] == pump.now + 60 and job['checks'] == 1 + int(condition)
-        assert job['runs'][0]['status'] == ('wait_event' if condition else 'waiting')
-        assert turns == ([pump.d] if condition else [])
-    (pump.d / 'scheduler/check.py').write_text('print("TRIGGER")')
-    assert pump.api('get', {'session': pump.sid})['plan']['changed']
-    pump.now += 60
-    rid, = pump.store.dispatch(idle)
-    worker.run(pump.store, rid, *pump.store.begin(rid))
-    job = pump.store.get(pump.sid)
-    assert job['runs'][0]['status'] == 'check_error' and job['state'] == 'paused' and turns == [pump.d]
-
-
-@mac
-def test_script_sandbox_and_non_waking_test_button(pump, project, tmp_path):
-    (project / 'done').touch()
-    (tmp_path / 'outside').touch()
-    for source, expected in [(CHECK, 'triggered'), ('print("WAIT")', 'waiting'), ('print("maybe")', 'check_error'),
-                             ('open("done").read()', 'check_error'), ('open("write", "w")', 'check_error'),
-                             ('import os; os.stat("../outside")', 'check_error'), ('1/0', 'check_error'),
-                             ('import os; os.fork()', 'check_error'), ('print("X"*9000)', 'check_error')]:
-        data = pump.api('test', dict(session=pump.sid, source=source, confirm=True))
-        assert data['result'] == expected
-    assert not pump.store.get(pump.sid) and not (project / 'write').exists()
-    assert not (pump.d / 'messages.json').exists()
-
-
-@mac
-def test_script_running_pid_stop_and_timeout(pump, project, monkeypatch):
-    script = 'import time; time.sleep(15)'
-    save(pump, kind='event', source=script, interval=60)
-    pump.now += 60
-    rid, = pump.store.dispatch(idle)
-    with ThreadPoolExecutor(1) as pool:
-        future = pool.submit(worker.run, pump.store, rid, *pump.store.begin(rid))
-        for _ in range(80):
-            plan = pump.api('get', {'session': pump.sid})['plan']
-            if plan['runs'][0]['pid']:
-                break
-            time.sleep(0.05)
-        assert plan['runs'][0]['pid'] and plan['source'] == script and plan['checks'] == 1
-        change(pump, 'stop')
-        future.result(timeout=3)
-    assert pump.store.get(pump.sid)['runs'][0]['status'] == 'stopped'
-    monkeypatch.setattr(probe, 'LIMIT', 0.2)
-    assert probe.probe(project, script, idle, lambda: False) == 'check_timeout'
 
 
 def test_keep_ai_interval_when_busy_then_stop_on_invalid(pump):
@@ -573,7 +426,6 @@ def test_delete_session_revokes_unstarted_claim(pump, project):
         change(pump, 'run')
 
 
-@pytest.mark.skipif(sys.platform != 'darwin', reason='macOS sandbox')
 def test_native_conversation_budget_and_isolation(pump, project, monkeypatch):
     from freehand.control import Controller
 
@@ -598,7 +450,7 @@ def test_native_conversation_budget_and_isolation(pump, project, monkeypatch):
         assert pump.store.timeout == 90
         save(pump, auto=True)
         rid = manual(pump)
-        worker.run(pump.store, rid, *pump.store.begin(rid))
+        worker.run(pump.store, rid, pump.store.begin(rid))
         plan = pump.store.get(pump.sid)
         assert plan['runs'][0]['status'] == 'budget' and not plan['due']
         assert len(fake.requests) == plan['used'] == 1
@@ -619,106 +471,39 @@ def test_native_conversation_budget_and_isolation(pump, project, monkeypatch):
         fake.close()
 
 
-def command(project, policy, command):
-    return subprocess.run(['bash', '-lc', command], cwd=project, env=policy['set'],
-                          start_new_session=True, capture_output=True, timeout=20)
-
-
-@pytest.mark.skipif(sys.platform != 'darwin', reason='macOS sandbox')
-def test_native_sandbox_readonly_and_skill(project, isolated_home, monkeypatch):
-    from freehand.scheduler.commands import command_path
-    monkeypatch.setenv('PRIVATE_MARKER', 'private')
-    target = project / 'note'
-    target.write_text('before')
-    skill = project / '.agents' / 'skills' / 'review'
-    skill.mkdir(parents=True)
-    (skill / 'SKILL.md').write_text('check notes')
-    (project / 'test_read.py').write_text('import unittest\nclass T(unittest.TestCase):\n def test_run(self): pass')
-    with command_path(isolated_home, {'access': 'read', 'project': str(project)}) as policy:
-        test = command(project, policy, 'set -e; cat .agents/skills/review/SKILL.md | tr a-z A-Z; '
-                       'python3 -m unittest discover; test -z "$PRIVATE_MARKER$FREEHAND_SESSION"')
-        assert test.returncode == 0 and b'CHECK NOTES' in test.stdout and b'Ran 1 test' in test.stdout
-        background = command(project, policy, 'sleep 10 & echo $!')
-        assert background.returncode == 0
-        for _ in range(50):
-            try:
-                os.kill(int(background.stdout), 0)
-            except ProcessLookupError:
-                break
-            time.sleep(0.02)
-        else:
-            pytest.fail('Job still running after Bash exited')
-        with socket.socket() as listener:
-            listener.bind(('127.0.0.1', 0))
-            listener.listen()
-            connect = f'python3 -c "import socket; socket.create_connection({listener.getsockname()!r}, 1)"'
-            denied = command(project, policy, connect)
-            assert denied.returncode == 77 and b'Operation not permitted' in denied.stdout
-        for cmd in ['echo wrong > note', f'cat "{target}"', 'echo changed > "$GIT_DIR/HEAD"']:
-            child = command(project, policy, cmd)
-            assert child.returncode == 77, child.stdout
-        assert target.read_text() == 'before'
-        shim = Path(os.environ['PATH']) / 'bash'
-        shim.unlink()
-        assert not shutil.which('bash') and not shutil.which('sh')
-    assert not shim.parent.exists()
-
-
-@pytest.mark.skipif(sys.platform != 'darwin', reason='macOS sandbox')
-def test_native_text_edits_git_queries_and_concurrent_changes(project, isolated_home):
-    from freehand.scheduler.commands import command_path
-    target = project / 'note'
-    target.write_text('before')
-    (project / 'binary').write_bytes(b'\0')
-    with command_path(isolated_home, {'access': 'write', 'project': str(project)}) as policy:
-        assert command(project, policy, 'echo no > binary').returncode == 77
-        assert (project / 'binary').read_bytes() == b'\0'
-        assert command(project, policy, 'echo changed | tr a-z A-Z > note').returncode == 0
-        assert target.read_text() == 'CHANGED\n'
-        query = command(project, policy, 'git diff; git status --short')
-        assert b'+CHANGED' in query.stdout and b'M note' in query.stdout
-        assert not (project / '.git').exists()
-        assert command(project, policy, 'echo no > note; false').returncode == 1
-        assert command(project, policy, 'rm note').returncode == 77
-        assert target.read_text() == 'CHANGED\n'
-        target.write_text('edited elsewhere')
-        assert command(project, policy, 'echo new > note').returncode == 77
-        assert target.read_text() == 'edited elsewhere'
-
-
-def test_no_unsandboxed_fallback(project, monkeypatch):
-    from freehand.scheduler import commands
-    monkeypatch.chdir(project)
-    monkeypatch.setenv('WAKE_LEDGER', str(project.parent / 'ledger'))
-    monkeypatch.setenv('WAKE_ROOT', str(project))
-    monkeypatch.setenv('WAKE_ACCESS', 'write')
-    monkeypatch.setenv('WAKE_COMMAND', 'touch escaped')
-    monkeypatch.setattr(sys, 'platform', 'linux')
-    assert commands.execute() == 77 and not (project / 'escaped').exists()
-
-
-def test_unapproved_plan_pauses_before_sending(pump):
+@pytest.mark.parametrize('stage', ['waiting', 'queued', 'start'])
+def test_existing_plan_requires_explicit_conversation_permissions(pump, stage):
     save(pump)
-    rid = manual(pump)
-    spec, kind = pump.store.begin(rid)
-    del spec['sandbox']
-    worker.run(pump.store, rid, spec, kind)
+    if stage != 'waiting':
+        change(pump, 'run')
+    if stage == 'start':
+        rid, = pump.store.dispatch(idle)
+    spec = pump.store.get(pump.sid)['spec']
+    del spec['execution']
+    with pump.store.transaction() as db:
+        db.execute('UPDATE plans SET spec=?', (json.dumps(spec),))
+    assert not pump.store.markers()
+    assert pump.store.summary(pump.sid)['state'] == 'unconfirmed'
+    with pytest.raises(ValueError, match='确认'):
+        change(pump, 'run')
+    pump.now += 300 if stage == 'waiting' else 0
+    if stage == 'start':
+        assert not pump.store.begin(rid)
+    else:
+        assert not pump.store.dispatch(idle)
     plan = pump.store.get(pump.sid)
-    assert not plan['used'] and plan['runs'][0]['status'] == 'authorize' and plan['state'] == 'paused'
-
-
-def test_reject_configured_shell_hooks_before_open(pump, monkeypatch):
-    from freehand import hooks
-    save(pump)
-    rid = manual(pump)
-    ran = []
-    monkeypatch.setattr(hooks, 'configured', lambda event: [{'command': 'unused'}] if event == 'post_turn' else [])
-    monkeypatch.setattr(hooks, 'run_event', lambda *a, **kw: ran.append(True))
-    worker.run(pump.store, rid, *pump.store.begin(rid))
-    plan = pump.store.get(pump.sid)
-    assert not ran and not plan['used'] and plan['state'] == 'paused'
-    assert plan['runs'][0]['status'] == 'hooks'
+    assert plan['spec'] == spec and plan['state'] == 'unconfirmed' and not plan['used']
     assert not (pump.d / 'messages.json').exists()
+    assert save(pump, revision=plan['revision'])['state'] == 'waiting'
+
+
+def test_only_time_triggers_and_no_background_or_check_commands(pump):
+    plan = save(pump)
+    for action in ('wake', 'test', 'testing', 'stop_test', 'stop'):
+        with pytest.raises(ValueError):
+            pump.api(action, {'session': pump.sid, 'revision': plan['revision'], 'confirm': True})
+    assert scheduler.main('files') != 0 and scheduler.main('wake') != 0
+    assert pump.store.get(pump.sid) == plan
 
 
 def test_only_accept_final_reply_from_one_native_turn(tmp_path):
@@ -748,20 +533,19 @@ def test_native_send_racing_another_window_requeues(pump, monkeypatch):
     rid = manual(pump)
     lock_checks = iter([False, True])
     monkeypatch.setattr(Controller, 'locked_elsewhere', lambda self: next(lock_checks))
-    worker.run(pump.store, rid, *pump.store.begin(rid))
+    worker.run(pump.store, rid, pump.store.begin(rid))
     attempt = pump.store.get(pump.sid)['runs'][0]
     assert attempt['status'] == 'queued' and not attempt['calls']
     assert not (pump.d / 'messages.json').exists()
 
 
-@pytest.mark.skipif(sys.platform != 'darwin', reason='macOS sandbox')
 def test_empty_reply_does_not_replay_after_a_write(project):
     fake = FakeResponses([[call('bash', 1, command='echo data > note', description='写入')], [], [say('unexpected')]])
     try:
         session.save_setting('api_base', fake.url)
         service = scheduler.Scheduler()
         service.sid = session.create(project, interactive=True).name
-        save(service, access='write', auto=True)
+        save(service, auto=True)
         scheduler.main(manual(service))
         plan = service.store.get(service.sid)
         assert (project / 'note').read_text() == 'data\n'
@@ -807,11 +591,11 @@ def test_switch_away_and_back_does_not_restore_wake(pump, project, monkeypatch):
 @pytest.mark.parametrize('template', ['{}', '```json\n{}\n```', '结论：\n```\n{}\n```'])
 def test_final_wake_uses_json_not_reason_syntax(template):
     reply = template.format(result(after_minutes=1, reason='覆盖率 < 90% > 80%', note='复查').split('。\n')[1])
-    assert decision(reply, 10, None) == ('delay', 70, '覆盖率 < 90% > 80%')
-    assert decision('<schedule>```json\n{"action":"pause"}\n```</schedule>', 10, None) == ('pause', None, '')
+    assert decision(reply, 10) == ('delay', 70, '覆盖率 < 90% > 80%')
+    assert decision('<schedule>```json\n{"action":"pause"}\n```</schedule>', 10) == ('pause', None, '')
     for invalid in [result(after_minutes=2, at='2027-01-01T00:00Z'), result('wake', access='write'),
                     '<schedule>{"action":"pause","action":"complete"}</schedule>', result(reason='\ud800')]:
-        assert decision(invalid, 10, None)[0] == 'invalid'
+        assert decision(invalid, 10)[0] == 'invalid'
 
 
 @pytest.mark.parametrize('skip', [True, False])
@@ -845,13 +629,13 @@ def test_deadline_during_manual_attempt_cannot_duplicate(pump):
     assert not pump.store.get(pump.sid)['due']
 
 
-def test_two_readers_share_project_even_with_another_locked_session(pump, project):
+def test_all_plans_respect_another_locked_session_in_the_project(pump, project):
     save(pump)
     sid = session.create(project, interactive=True).name
     save(pump, session=sid)
     pump.now += 301
     with Agent(session.create(project, interactive=True))._session_lock():
-        assert len(pump.store.dispatch(pump.busy)) == 2
+        assert not pump.store.dispatch(pump.busy)
 
 
 def test_read_queries_do_not_contend_for_write_lock(pump):
@@ -864,7 +648,6 @@ def test_read_queries_do_not_contend_for_write_lock(pump):
         assert store.stopped(99) and not store.notices()
 
 
-@pytest.mark.skipif(sys.platform != 'darwin', reason='macOS sandbox')
 def test_corrected_command_failure_accepts_next_decision(project):
     fake = FakeResponses([[call('bash', 1, command='cat missing', description='检查')],
                           [call('bash', 2, command='cat input', description='更正')], [say(result(after_minutes=1))]])

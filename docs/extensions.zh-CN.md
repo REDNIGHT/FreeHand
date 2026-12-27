@@ -115,13 +115,12 @@
   macOS 使用 `/usr/bin/trash` 直接移动整个 Share，系统调用成功后才更新登记；其他平台的恢复目录不变。
   `checkout_guard.py` 保护托管目录绑定与最终占用检查。Hg 先取得 Share 登记锁，再取绑定锁；
   仅删除在这两层锁上也采用非阻塞模式。创建、切换或恢复不能在最终检查与移除之间发布新绑定。
-- `scheduler/engine.py`：Web 与 launchd 通过数据目录的 `scheduler.lock` 选出一个调度进程。
-  工作进程继承同一把锁，调度器退出后也不会被接管者误判为中断。`storage.py` 在同一事务内消费到期计划并记录本次尝试，
-  不另建每个会话的调度锁。打开会话使用 `session.locked()`，发送时使用 `Controller.send()` 原有的占用检查。
-- `extensions/scheduled_turn.py`：只有独立调度 Worker 在执行本轮时临时覆盖请求策略和调用计量，
-  无论成功还是失败都恢复原对象。调度服务通过 `scheduler/conversation.py` 使用会话控制器。
-  `scheduler/commands.py` 仅在专用进程中把命令转给 macOS 系统沙箱里的 Bash，`scheduler/files.py`
-  负责副本过滤和按授权写回，不进入原生会话的常规 Bash 路径。
+- `scheduler/engine.py`：本地服务通过 `osutil.lock()` 独占数据目录的 `scheduler.lock`。
+  工作进程执行期间共享 `scheduler-workers.lock`，接管时独占它，等上一服务的任务退出再处理未完成记录。
+  `storage.py` 在同一事务内消费到期计划并记录尝试；未确认普通对话权限的计划不能发送。
+- `extensions/scheduled_turn.py`：仅在独立工作进程内临时设置请求策略和计量，结束后恢复原对象。
+  `scheduler/conversation.py` 使用 `session.locked()` 打开原会话，检查输入状态并以 `Controller.send()`
+  发送消息，沿用普通对话的工作目录、Shell 环境、只读模式和钩子。
 - `extensions/rewind.py`：终端和桌面端共用回退位置判断。`runtime/toolpairs.py` 是仅依赖标准库的
   Responses 配对算法，随容器运行时一起复制；它不读写文件，不依赖应用层。实际拒绝、备份和写盘由
   `runtime/agent.py` 负责，编辑、加载、压缩、回退和发送前的完整性保护不能降级为仅在界面上检查。

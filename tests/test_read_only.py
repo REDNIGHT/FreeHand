@@ -88,7 +88,7 @@ def test_input_lock_blocks_manual_messages_and_pauses_an_unstarted_wake(client):
     sid = wb.create(client)
     at = f'/api/sessions/{sid}'
     scheduler = client.hub.scheduler
-    data = {'session': sid, 'prompt': '检查', 'kind': 'delay', 'interval': 300, 'confirm': True, 'sandbox': True}
+    data = {'session': sid, 'prompt': '检查', 'kind': 'delay', 'interval': 300, 'confirm': 'conversation'}
     plan = scheduler.api('save', data)['plan']
     scheduler.api('run', {'session': sid, 'revision': plan['revision']})
     c = client.hub.controller(sid)
