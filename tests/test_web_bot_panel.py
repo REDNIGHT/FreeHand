@@ -1,6 +1,5 @@
 """The Bot tab in a real browser: a mode of the open conversation, its four modules and the jump to Scheduled tasks."""
 import json
-import sqlite3
 
 from fakes import say
 from freehand import bot_panel, server, session
@@ -360,7 +359,7 @@ def test_bot_schedule_unavailable_is_local_and_queue_is_not_running(client, chro
     label = f"{PANEL}.querySelector('.bot-schedule .bot-module-meta')?.textContent"
 
     def unavailable(sid):
-        raise sqlite3.OperationalError("database is locked")
+        raise OSError("cannot read plan")
 
     monkeypatch.setattr(store, "summary", unavailable)
     p.eval(f"{SWITCH}.click()")

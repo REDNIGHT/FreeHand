@@ -16,6 +16,7 @@ import unicodedata
 import uuid
 
 from freehand import checkout_guard, safepath, session
+from freehand.runtime import osutil
 
 STATUSES = ('todo', 'in_progress', 'pending_confirmation', 'blocked', 'pending_review', 'completed',
             'paused', 'cancelled')
@@ -52,7 +53,7 @@ def now():
 
 
 def read(path, default=None):
-    require(not path.is_symlink(), f'不支持符号链接：{path.name}')
+    require(not osutil.is_link(path), f'不支持符号链接：{path.name}')
     if not path.exists():
         return default
     require(path.is_file(), f'不是普通文件：{path.name}')
@@ -112,7 +113,7 @@ def matches_id(name, key):
 
 def load_task(path, key=None, *, archived=False):
     try:
-        require(not path.is_symlink(), '不支持符号链接')
+        require(not osutil.is_link(path), '不支持符号链接')
         require(path.exists(), '文件已移动或存在修改冲突，请刷新后重试')
         require(path.is_file(), '不是普通文件')
         raw = path.read_text(encoding='utf-8')
@@ -160,7 +161,7 @@ def archive_entries(root, issues):
     for path in sorted((root / 'completed').glob('*.json')):
         if not _NAMED.fullmatch(path.name):
             issues.append({'file': f'completed/{path.name}', 'reason': '归档文件名无效，须为任务名称-8位短编号.json'})
-        elif path.is_symlink() or not path.is_file():
+        elif osutil.is_link(path) or not path.is_file():
             issues.append({'file': f'completed/{path.name}', 'reason': '不是普通文件或为符号链接'})
         else:
             entries[path.name] = path
@@ -244,7 +245,7 @@ def update_task(root, key, patch, *, expected, execution=False, filename=None):
         session._atomic_write_json(source, updated)
     else:
         target = source.with_name(name)
-        if (name.casefold() == source.name.casefold() and target.is_file() and not target.is_symlink()
+        if (name.casefold() == source.name.casefold() and target.is_file() and not osutil.is_link(target)
                 and source.samefile(target)):
             source.rename(target)
             session._atomic_write_json(target, updated)

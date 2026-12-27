@@ -96,7 +96,7 @@
 | F012 合并 | `web/merge-target.js`、`web/conversation-tree.js`、`web/state.js` | 仅当前分支待合入主线时显示 F028 双向箭头 |
 | F012 切换 | `web/session-open.js`、`web/app.js`（`fix/session-open`） | 按下时延后重绘，合并重复请求，失败保留原对话连接 |
 | F012 | `conversation_tree.py`、`extensions/context.py`、`web/conversation-tree.js` | `conversation-tree.json`；项目边界与顺序 |
-| F013 | `scheduler/`、`server.py`、`web/scheduler.js` | `scheduler.sqlite`；时间计划与执行记录 |
+| F013 | `scheduler/`、`server.py`、`web/scheduler.js` | `scheduler/<会话ID>.json`；计划、最近 15 条记录及待领通知 |
 | F014 | `extensions/rewind.py`、`control.py`、`ui.py` | 会话 `messages.json` 与上下文；两端不切断工具配对 |
 | F015 | `web/index.html`、`web/app.*`、`web/conversation-tree.*`、`web/workbench.js` | 视图偏好；窄栏无项目时仍可切换、添加项目；搜索、活动计数与按键提示 |
 | F016 | 内置 Skill 已移除 | F018 复用投递记录，不恢复自动合并和技能开关 |
@@ -537,8 +537,8 @@ F037 Bot 是现有对话的一种模式，不是单独的助手或聊天窗口�
 点击记忆框右上角「AI 整理」在原对话发起普通回合，沿用当前可用上下文和工具权限，忙时提示等待。
 请求和回复留在对话历史。仅解析该次成功回合的最终回复，不注册全局命令，不调用独立模型。
 预览可编辑，不参与自动保存；取消恢复原文，采用前复核原记忆和开关。不自动收集记忆。
-关闭时不扫描技能、不查计划。开启后例行任务只读当前对话的计划摘要，不申请写事务，状态文案复用定时任务分页。
-排队和启动中不显示为运行中；数据库不可读时只在该行提示「暂不可用」。整行始终跳到原「定时任务」分页，
+关闭时不扫描技能、不查计划。开启后例行任务只读当前对话的计划摘要，不申请写锁，状态文案复用定时任务分页。
+排队和启动中不显示为运行中；计划文件不可读时只在该行提示「暂不可用」。整行始终跳到原「定时任务」分页，
 Bot 内不提供管理操作。不做自动学习、隐藏注入或后台执行。
 
 F038 网页和桌面端以 `/wait` 开头，拖入同项目对话引用，正文可含其他消息命令。每个对话最多一条等待消息，

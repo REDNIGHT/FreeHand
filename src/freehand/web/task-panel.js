@@ -354,7 +354,7 @@
       if (!live()) return;
       cards.clear();
       const location = el("span", "tp-location", ".tasks/");
-      location.title = `${tr("Checkout", "当前工作树")} · ${baseName(cwd)}\n${cwd}/.tasks/`;
+      location.title = `${tr("Checkout", "当前工作树")} · ${baseName(cwd)}\n${joinPath(cwd, ".tasks/")}`;
       const storage = row(el("span", "", tr("Task data", "任务数据")), location,
         button(tr("Open", "打开"), () => request("open")));
       const folder = field(tr("Sources", "资料目录"), directories.join(";"));
