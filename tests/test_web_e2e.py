@@ -1189,7 +1189,7 @@ def test_web_e2e_the_opening_animation_ends_as_the_sidebar_logo_and_plays_once_p
         srv.close()
 
 
-def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page):
+def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page, monkeypatch):
     project = tmp_path / 'report'
     project.mkdir()
     decision = '<schedule>{"action":"wake","after_minutes":6,"reason":"等待审核"}</schedule>'
@@ -1218,8 +1218,14 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page):
         _press(page, 'Enter', 13)
         page.wait_for("view.session && !view.state?.busy && $('log').textContent.includes('已开始')")
         sid = page.eval('view.session')
+        legacy = isolated_home / 'scheduler.sqlite'
+        legacy.write_bytes(b'old data')
         page.eval("freehandPanels.openPanel('scheduler')")
         wait('创建定时任务')
+        wait('旧计划未导入')
+        review_screenshots(page, 'scheduler-legacy')
+        assert legacy.read_bytes() == b'old data'
+        legacy.unlink()
         click('创建定时任务')
         wait('按当前对话权限自动发送消息')
         assert page.eval(f'{fields}.skip.checked && {fields}.auto.checked')
@@ -1262,7 +1268,7 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page):
         wait('创建定时任务')
         # Older plans did not authorize sending with the conversation's own permissions.
         store = httpd.RequestHandlerClass.hub.scheduler.store
-        store.change(sid, 'save', None, {'kind': 'event', 'prompt': '旧计划', 'interval': 600})
+        store.change(sid, 'save', None, dict(session=sid, kind='event', prompt='旧计划', interval=600))
         page.eval("closeDrawer(); freehandPanels.openPanel('scheduler')")
         wait('请重新确认并启用')
         assert '立即唤醒' not in page.eval(f'{panel}.textContent')
@@ -1280,9 +1286,14 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page):
         page.wait_for('!view.state.busy')
         wait('已中断')
         assert store.get(sid)['state'] == 'paused' and len(fake.requests) == 3
-        with store.transaction() as db:
-            db.execute("""CREATE TRIGGER fail_result BEFORE UPDATE OF finished ON attempts
-                          BEGIN SELECT RAISE(ABORT, 'write failed'); END""")
+        original = store._write
+
+        def fail_result(sid, plan):
+            if plan['runs'][0]['finished'] is not None:
+                raise OSError('write failed')
+            original(sid, plan)
+
+        monkeypatch.setattr(store, '_write', fail_result)
         click('立即唤醒')
         wait('执行结果保存失败')
         wait('不会自动重发')

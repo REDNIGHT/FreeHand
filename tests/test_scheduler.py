@@ -1,8 +1,9 @@
 import json
+import multiprocessing
 import os
 import shutil
 import subprocess
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 import threading
 from pathlib import Path
 
@@ -87,17 +88,17 @@ def test_decisions(reply, expected):
     assert decision(reply, 100)[:2] == expected
 
 
-def test_summary_reads_committed_plan_without_claiming_writer(tmp_path):
-    store = Store(tmp_path)
-    assert store.summary('test') is None and not store.path.exists()
-    store.change('test', 'save', None, {'kind': 'delay', 'interval': 120, 'execution': 'conversation'})
-    plan = store.get('test')
-    with store.transaction() as writer:
-        store.pause(writer, 'test')
-        assert store.summary('test') == {'state': 'waiting', 'trigger': 'delay', 'due': plan['due'], 'active': None}
-    assert store.summary('test')['state'] == 'paused'
-    store.change('test', 'run', store.get('test')['revision'])
-    assert store.summary('test')['active'] == 'queued'
+def test_summary_reads_committed_plan_without_claiming_writer(pump):
+    store, sid = pump.store, pump.sid
+    assert store.summary(sid) is None and not store.path.exists()
+    plan = save(pump)
+    with store._edit(sid) as writer:
+        writer['state'] = 'paused'
+        assert store.summary(sid) == {'state': 'waiting', 'trigger': 'delay', 'due': plan['due'], 'active': None}
+        store._write(sid, writer)
+    assert store.summary(sid)['state'] == 'paused'
+    change(pump, 'run')
+    assert store.summary(sid)['active'] == 'queued'
 
 
 def test_only_existing_conversation_and_matching_revision(pump, project):
@@ -118,12 +119,16 @@ def test_only_existing_conversation_and_matching_revision(pump, project):
     assert change(pump, 'delete') is None and pump.d.is_dir()
 
 
+def dispatch_from_service(home, now):
+    return Store(home, lambda: now).dispatch()
+
+
 def test_concurrent_services_consume_one_deadline_and_recover_interrupted_turn(pump, isolated_home):
     save(pump)
     pump.now += 300 * 5000
-    with ThreadPoolExecutor(5) as pool:
-        claims = list(pool.map(lambda _: Store(isolated_home, lambda: pump.now).dispatch(), range(12)))
-    assert [rid for batch in claims for rid, _ in batch] == [1]
+    with ProcessPoolExecutor(2, mp_context=multiprocessing.get_context('spawn')) as pool:
+        claims = list(pool.map(dispatch_from_service, [isolated_home] * 4, [pump.now] * 4))
+    assert [rid for batch in claims for rid, _ in batch] == [(pump.sid, pump.store.get(pump.sid)['revision'])]
     assert not pump.store.dispatch()
     with Agent(pump.d)._session_lock():
         pump.store.recover()
@@ -135,16 +140,17 @@ def test_concurrent_services_consume_one_deadline_and_recover_interrupted_turn(p
     assert not list(isolated_home.glob('scheduler*.lock'))
 
 
-def test_failed_result_write_pauses_only_that_plan_until_user_action(pump, project):
+def test_failed_result_write_pauses_only_that_plan_until_user_action(pump, project, monkeypatch):
     store = pump.store
     save(pump, auto=True)
     other = session.create(project, interactive=True).name
     save(pump, session=other)
     rid = manual(pump)
-    with store.transaction() as db:
-        db.execute("""CREATE TRIGGER fail_result BEFORE UPDATE OF finished ON attempts
-                      BEGIN SELECT RAISE(ABORT, 'write failed'); END""")
-    store.finish(rid, 'success', result(after_minutes=1))
+    with monkeypatch.context() as patch:
+        def fail_write(*args):
+            raise OSError('write failed')
+        patch.setattr(store, '_write', fail_write)
+        store.finish(rid, 'success', result(after_minutes=1))
     plan = store.get(pump.sid)
     assert plan['state'] == 'paused' and not plan['due'] and not plan['reason']
     assert plan['runs'][0]['status'] == 'unsaved' and plan['runs'][0]['finished'] == pump.now
@@ -152,8 +158,6 @@ def test_failed_result_write_pauses_only_that_plan_until_user_action(pump, proje
     assert store.markers() == {other: pump.now + 300}
     pump.now += 60
     assert not store.dispatch() and not store.notices()
-    with store.transaction() as db:
-        db.execute('DROP TRIGGER fail_result')
     assert not store.dispatch()
     saved = save(pump, revision=plan['revision'])
     assert saved['state'] == 'waiting' and saved['due'] == pump.now + 300
@@ -416,8 +420,9 @@ def test_existing_plan_requires_explicit_conversation_permissions(pump, stage):
         change(pump, 'run')
     spec = pump.store.get(pump.sid)['spec']
     del spec['execution']
-    with pump.store.transaction() as db:
-        db.execute('UPDATE plans SET spec=?', (json.dumps(spec),))
+    with pump.store._edit(pump.sid) as plan:
+        plan['spec'] = spec
+        pump.store._write(pump.sid, plan)
     assert not pump.store.markers()
     assert pump.store.summary(pump.sid)['state'] == 'unconfirmed'
     with pytest.raises(ValueError, match='确认'):
@@ -541,11 +546,11 @@ def test_deadline_during_manual_attempt_cannot_duplicate(pump):
 def test_read_queries_do_not_contend_for_write_lock(pump):
     plan = save(pump)
     store = pump.store
-    with store.transaction():
+    with store._edit(pump.sid):
         assert store.next_due() == plan['due']
         assert store.get(pump.sid)['spec'] == plan['spec']
         assert store.markers() == {pump.sid: plan['due']}
-        assert store.stopped(99) and not store.notices()
+        assert store.stopped((pump.sid, 'missing')) and not store.notices()
 
 
 def test_corrected_command_failure_accepts_next_decision(service, project):
@@ -565,3 +570,107 @@ def test_corrected_command_failure_accepts_next_decision(service, project):
         assert plan['runs'][0]['status'] == 'wake' and plan['due'] == plan['runs'][0]['finished'] + 60
     finally:
         fake.close()
+
+
+def test_json_files_are_independent_and_leave_old_database_untouched(pump, isolated_home, project):
+    store = pump.store
+    folder = isolated_home / 'scheduler'
+    db = isolated_home / 'scheduler.sqlite'
+    other = session.create(project, interactive=True).name
+    assert not store.get(other) and not store.markers() and not folder.exists()
+    save(pump)
+    path = folder / f'{pump.sid}.json'
+    assert not db.exists() and list(folder.glob('*.json')) == [path]
+    snapshot = path.read_bytes()
+    assert json.loads(snapshot)['spec']['prompt'] == '继续检查'
+    save(pump, session=other, interval=90)
+    assert path.read_bytes() == snapshot and store.next_due() == pump.now + 90
+    db.write_bytes(b'old data')
+    assert '旧计划未导入' in pump.api('get', {'session': other})['error']
+    assert change(pump, 'delete') is None
+    assert not path.exists() and db.read_bytes() == b'old data'
+    assert Store(isolated_home).get(other)['spec']['interval'] == 90
+
+
+def test_bounded_json_history_does_not_truncate_notices(pump):
+    store = pump.store
+    save(pump)
+    ids = []
+    for _ in range(18):
+        rid = manual(pump)
+        ids.append(rid[1])
+        store.finish(rid, 'success')
+    restarted = Store(store.home, store.clock)
+    raw = json.loads((store.path / f'{pump.sid}.json').read_text(encoding='utf-8'))
+    assert [r['id'] for r in raw['runs']] == ids[::-1][:15]
+    assert len(raw['pending']) == 18 and 'pending' not in restarted.get(pump.sid)
+    with ThreadPoolExecutor(4) as pool:
+        batches = list(pool.map(lambda _: Store(store.home).notices(), range(4)))
+    assert max(map(len, batches)) == 10 and not restarted.notices()
+    assert sorted(n['id'] for batch in batches for n in batch) == sorted(ids)
+
+
+def test_broken_or_renamed_plan_cannot_wake_or_block_others(pump, project):
+    store = pump.store
+    other = session.create(project, interactive=True).name
+    save(pump)
+    save(pump, session=other)
+    path = store.path / f'{pump.sid}.json'
+    bad = json.loads(path.read_text(encoding='utf-8'))
+    bad['due'] = None
+    path.write_text(json.dumps(bad))
+    assert store.next_due() == pump.now + 300
+    bad['due'] = pump.now
+    del bad['spec']['skip']
+    path.write_text(json.dumps(bad))
+    assert not store.dispatch()
+    path.write_text('{')
+    shutil.copy(store.path / f'{other}.json', store.path / 'copied.json')
+    with pytest.raises(ValueError, match='无法读取'):
+        save(pump)
+    with pytest.raises(ValueError, match='无法读取'):
+        store.summary('copied')
+    assert path.read_text() == '{' and store.markers() == {other: pump.now + 300}
+    pump.now += 300
+    (rid, spec), = store.dispatch()
+    assert rid[0] == spec['session'] == other
+
+
+def test_prior_callback_cannot_finish_recreated_plan(pump):
+    store = pump.store
+    save(pump)
+    old = manual(pump)
+    store.finish(old, 'success')
+    change(pump, 'delete')
+    save(pump)
+    current = manual(pump)
+    store.finish(old, 'failed')
+    assert store.stopped(old) and not store.stopped(current)
+    assert store.get(pump.sid)['runs'][0]['status'] == 'running'
+
+
+def test_one_failed_file_write_does_not_discard_other_claims_or_notices(pump, project, monkeypatch):
+    store = pump.store
+    other = session.create(project, interactive=True).name
+    save(pump)
+    save(pump, session=other, interval=301)
+    pump.now += 301
+    original = store._write
+
+    def fail_one(sid, plan):
+        if sid == other:
+            raise OSError('write failed')
+        original(sid, plan)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, '_write', fail_one)
+        (rid, _), = store.dispatch()
+        assert rid[0] == pump.sid and '未能启动' in pump.api('get', {'session': other})['error']
+        store.finish(rid, 'success')
+    (rid, _), = store.dispatch()
+    assert rid[0] == other and not pump.api('get', {'session': other})['error']
+    store.finish(rid, 'success')
+    with monkeypatch.context() as patch:
+        patch.setattr(store, '_write', fail_one)
+        assert [n['sid'] for n in store.notices()] == [pump.sid]
+    assert [n['sid'] for n in store.notices()] == [other]

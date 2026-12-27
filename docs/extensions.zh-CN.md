@@ -116,8 +116,10 @@
   调用 `IFileOperation`，拒绝永久删除。仅在回收成功后更新登记。
   `checkout_guard.py` 保护托管目录绑定与最终占用检查。Hg 先取得 Share 登记锁，再取绑定锁；
   仅删除在这两层锁上也采用非阻塞模式。创建、切换或恢复不能在最终检查与移除之间发布新绑定。
-- `scheduler/engine.py` 仅在本地服务运行时检查到期计划。`storage.py` 在同一个 SQLite 事务中领取待发消息，
-  不创建专属工作进程或调度锁。重启时只对未完成记录查询原生会话锁。
+- `scheduler/engine.py` 仅在本地服务运行时检查到期计划。`storage.py` 只扫描 `scheduler/<会话ID>.json`，
+  用 `osutil.lock()` 短暂锁定同目录的 `.write.lock`，重读计划并用 `session._atomic_write_json` 原子领取。
+  发送消息前释放锁；返回结果核对执行标识和计划版本。重启时只对未完成记录查询原生会话锁。
+  各文件保留最近 15 条调度记录和独立的待领通知。仅提示旧 `scheduler.sqlite` 的存在，不导入旧数据。
 - `scheduler/conversation.py` 通过 `Hub.controller()` 获取原对话，使用 `check_input()` 和
   `send(..., unattended=True)`，不替换 Agent 配置或请求跟踪器。只监听这次发送的首个回合结果，
   避免将用户接着发送的消息误判为调度决定。
@@ -203,9 +205,9 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
   预览不走自动保存，取消或失败不覆盖原文，采用时核对 Bot 开关、原文和长度，保留其他字段的修改。
 - 技能列表复用 `usercommands.available` 的 `skill` 项（同一套发现与项目信任规则），只保存技能名；技能被删除或
   项目不再受信任时保留旧记录但不显示，重新可用后恢复。
-- Bot 关闭时不扫描技能或查询计划。开启时在会话锁外调用 `Store.summary`，用 SQLite `mode=ro` 单次查询
-  `state`、`due`、`trigger` 和未结束的执行状态 `active`，依赖每个会话至多一条未结束记录的约束。
-  不走写事务、初始化或迁移流程。数据库不可读时仅例行任务显示「暂不可用」，不影响开关和字段保存。
+- Bot 关闭时不扫描技能或查询计划。开启时在会话锁外调用 `Store.summary`，只读当前会话的计划文件，
+  返回 `state`、`due`、`trigger` 和未结束的执行状态 `active`，不申请写锁或初始化数据目录。
+  文件不可读时仅例行任务显示「暂不可用」，不影响开关和字段保存。
   `web/scheduler.js` 的 `planStatus` 统一两处状态文案，点击仍通过 `freehandPanels.openPanel("scheduler")` 跳转。
 - `web/bot-panel.js` 经 `workbench.js` 的 `bot` 分页注册，`panels.js` 仅在分页列表和 `shows` 中加入 `bot`。
   职责、记忆、技能分字段自动保存，按会话绑定，失焦时立即保存；写入不重绘编辑框。
