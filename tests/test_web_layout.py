@@ -341,6 +341,11 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
     sid = wb.create(client)
     start(page, client, sid)
     page.set_viewport(1440, 900)
+    if desktop:
+        page.wait_for("getComputedStyle($('side')).paddingTop === '24px'")
+        assert page.eval("document.querySelector('.drag').offsetHeight") == 24
+        assert page.eval("document.querySelector('.primary-nav').offsetHeight") == 36
+        assert page.eval("document.querySelector('#projects .side-head').offsetHeight") == 24
     assert page.eval("!$('service') && !document.querySelector('.side-foot')")
     assert page.eval("$('side').getBoundingClientRect().bottom - $('sessions').getBoundingClientRect().bottom <= 12")
     click_control(page, '#settings')
@@ -421,6 +426,12 @@ def test_waterfall_sidebar_remembers_selection(client, chrome_page):
     page.call("Input.insertText", {"text": "keep my draft"})
     page.eval("document.querySelector('.resize-side').focus()")
     e2e._press(page, "Home", 36)
+    positions = """[...$('list-view').closest('.side-head').querySelectorAll('h2, button')].map(node => {
+        const box = node.getBoundingClientRect(); return [box.left, box.top];
+    })"""
+    expected = page.eval(positions)
+    assert expected[1][1] == 51
+    assert expected[1][1] > page.eval("document.querySelector('.primary-nav').getBoundingClientRect().bottom")
     for target in ("tree", "list"):
         page.eval("$('waterfall-view').focus()")
         press_enter(page)
@@ -428,6 +439,7 @@ def test_waterfall_sidebar_remembers_selection(client, chrome_page):
         assert page.eval("document.activeElement.id") == "waterfall-view"
         assert page.eval("[...$('sessions').children].filter(n => !n.hidden).map(n => n.id)") == ["waterfall"]
         page.wait_for("!!document.querySelector('#wf-projects button')")
+        assert page.eval(positions) == expected
         assert page.eval("[...document.querySelectorAll('#waterfall .session-views button')]"
                          ".map(b => [b.id, b.ariaPressed])") == [
             ["list-view", "false"], ["tree-view", "false"], ["waterfall-view", "true"]]
@@ -440,6 +452,7 @@ def test_waterfall_sidebar_remembers_selection(client, chrome_page):
         click_control(page, f"#{target}-view")
         page.wait_for("!$('conversation-tree').hidden" if target == "tree" else "!$('projects').hidden")
         assert page.eval("$('waterfall').hidden")
+        assert page.eval(positions) == expected
         assert_sidebar_controls(page, target == "tree")
         assert page.eval("[view.session, input.value]") == [sid, "keep my draft"]
     assert client.hub.controller(sid).agent.meta["model_calls"] == 0
