@@ -25,6 +25,19 @@ def show(board, page):
     return sid
 
 
+def assert_summary_fills(page):
+    assert page.eval("""(() => {
+        const sections = [...document.querySelectorAll('.wf-track > .wf-area')];
+        const fill = getComputedStyle(sections.find(s => s.dataset.stage === 'running')).backgroundColor;
+        const bar = document.querySelector('.wf-bottom');
+        const band = getComputedStyle(bar, '::after'), rule = getComputedStyle(bar, '::before');
+        return band.backgroundColor === fill && band.top === '0px' &&
+            parseFloat(band.height) === parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2 &&
+            sections.every(s => ['prep', 'running', 'archive', 'versions'].includes(s.dataset.stage) ===
+                (getComputedStyle(s).backgroundColor === fill));
+    })()""")
+
+
 def test_board_and_details(board, chrome_page):
     page = chrome_page
     search = board.post('add', directory='search', branch='feature/search', **board.source)['id']
@@ -123,7 +136,7 @@ def test_board_and_details(board, chrome_page):
     heights = ("[...document.querySelectorAll('.wf-column:first-child .wf-area, .wf-track > .wf-area')]"
                ".map(area => area.offsetHeight)")
     centered = """[...document.querySelectorAll('.wf-label')].every(label => {
-        const rect = label.getBoundingClientRect(), area = label.parentElement.getBoundingClientRect();
+        const rect = label.getBoundingClientRect(), area = label.nextElementSibling.getBoundingClientRect();
         const toggle = document.querySelector('.wf-toggle').getBoundingClientRect();
         return rect.height > rect.width && rect.left + rect.right === toggle.left + toggle.right &&
             Math.abs((rect.top + rect.bottom - area.top - area.bottom) / 2) < 1;
@@ -131,20 +144,18 @@ def test_board_and_details(board, chrome_page):
     assert page.eval(centered)
     original = page.eval(heights)
     prep, queued, running, done = original
-    assert queued > prep == done == running == 44
+    assert queued > 44 and running > 44 and prep == done == 44
     assert page.eval("((v) => v.scrollHeight === v.clientHeight)(document.querySelector('.wf-viewport'))")
     assert page.eval("""(() => {
-        const queue = document.querySelector('.wf-column [data-stage=queued]');
-        const done = document.querySelector('.wf-column [data-stage=done]');
-        const fill = getComputedStyle(done, '::before').backgroundColor;
-        return getComputedStyle(queue, '::before').backgroundColor === fill &&
-            getComputedStyle(queue.querySelector('.wf-label')).backgroundColor !== fill;
+        const run = document.querySelector('.wf-column [data-stage=running]');
+        const fill = getComputedStyle(run, '::before').backgroundColor;
+        return fill !== 'rgba(0, 0, 0, 0)' && getComputedStyle(run.querySelector('.wf-label')).backgroundColor !== fill;
     })()""")
     review_screenshots(page, 'waterfall-details')
     click(page, '.wf-toggle')
     *counts, archive = page.eval(heights)
     assert counts == [44] * 4 and archive > 44
-    assert page.eval("getComputedStyle(document.querySelector('.wf-bottom'), '::after').content === 'none'")
+    assert_summary_fills(page)
     assert page.eval("""[...document.querySelectorAll('.wf-track > .wf-area')].every(area => {
         const style = getComputedStyle(area);
         return style.borderTopWidth === '1px' && style.borderBottomWidth === '0px';
@@ -217,11 +228,9 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
             const ends = columns.map(col => col.querySelector('[data-stage=done]'));
             const guides = columns.map(col => rect(col).left + parseFloat(getComputedStyle(col, '::before').left));
             const right = rect(ends.at(-1)).right;
-            const fill = getComputedStyle(ends[0], '::before').backgroundColor;
+            const runs = columns.map(col => col.querySelector('[data-stage=running]'));
+            const fill = getComputedStyle(runs[0], '::before').backgroundColor;
             const footer = rect(document.querySelector('.wf-footer'));
-            const bottom = document.querySelector('.wf-bottom');
-            const band = getComputedStyle(bottom, '::after'), rule = getComputedStyle(bottom, '::before');
-            const bandLeft = rect(bottom).left + parseFloat(band.left);
             const stages = columns.flatMap((col, i) => [...col.querySelectorAll('.wf-area')].map(area => {
                 const style = getComputedStyle(area, '::before'), box = rect(area);
                 const left = box.left + parseFloat(style.left);
@@ -230,14 +239,13 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
             }));
             return {
                 done_touches_footer: ends.every(area => rect(area).bottom === footer.top),
-                done_fill_reaches_play_rule: band.backgroundColor === fill && band.top === '0px' &&
-                    bandLeft === guides[0] && bandLeft + parseFloat(band.width) === right &&
-                    parseFloat(band.height) === parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2,
+                done_stays_dark: getComputedStyle(document.querySelector('.wf-bottom'), '::after').content === 'none',
+                running_reaches_done: runs.every((run, i) => rect(run).bottom === rect(ends[i]).top),
                 paint_follows_guides: right <= rect(document.querySelector('.wf-add')).left &&
                     stages.every(({style, left, start, end}) => left === start &&
                         left + parseFloat(style.width) === end),
                 fill_matches_stage: fill !== 'rgba(0, 0, 0, 0)' && stages.every(({area, style}) =>
-                    ['pinned', 'queued', 'done'].includes(area.dataset.stage) === (style.backgroundColor === fill)),
+                    ['prep', 'running'].includes(area.dataset.stage) === (style.backgroundColor === fill)),
                 paint_matches_height: stages.every(({style, box, top, bottom}) =>
                     Math.abs(parseFloat(style.height) + top + bottom - box.height) < 0.01),
                 queue_reaches_running: columns.every(col =>
@@ -269,10 +277,13 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
     assert [r[2] for r in main.values()] == ['准备', '排队', '执行中', '结束']
     assert list(side) == ['pinned', 'prep', 'queued', 'running', 'done']
     assert all(r[2] is None for r in side.values())
-    center = page.eval("document.querySelector('.wf-columns').getBoundingClientRect().height / 2")
-    for col in (main, side, third, fourth):
-        y, height, _ = col['running']
-        assert abs(y + height / 2 - center) < 1
+    assert page.eval("""(() => {
+        const body = document.querySelector('.wf-columns').getBoundingClientRect();
+        return [...document.querySelectorAll('.wf-column [data-stage=running] .wf-cell')].every(cell => {
+            const box = cell.getBoundingClientRect();
+            return box.height === 44 && Math.abs(box.top + box.bottom - body.top - body.bottom) < 1;
+        });
+    })()""")
     assert main['queued'][0] < side['queued'][0]
     titles = ('搜索建议', '关键词高亮', '历史记录', '搜索快捷键', '最近访问', '结果排序', '空结果提示', '搜索范围')
     for title in titles:
@@ -519,6 +530,9 @@ def test_pinned_management_area(board, chrome_page):
     page.wait_for("document.querySelector('.wf-task dd.pinned')?.textContent === '置顶'")
     assert page.eval("!document.querySelector('.wf-message').checkVisibility()")
     review_screenshots(page, 'waterfall-pinned')
+    click(page, '.wf-archive')
+    assert_summary_fills(page)
+    click(page, '.wf-archive')
     for sid in (b, a):
         pinned = menu(sid)
         assert set(pinned) == {'打开', '取消置顶', '归档', '重命名', '删除'}
@@ -606,6 +620,7 @@ def test_merge_link_and_tree_entry(board, chrome_page, monkeypatch):
                      "document.querySelector('.wf-archive').getBoundingClientRect().top")
     click(page, '.wf-versions')
     page.wait_for("!!document.querySelector('[data-stage=versions] svg path')")
+    assert_summary_fills(page)
     assert page.eval("[...document.querySelectorAll('.wf-area')].slice(0, 4).every(a => a.offsetHeight === 44)")
     assert page.eval("!document.querySelector('.wf-dot, .wf-commit:popover-open')")
     assert page.eval("[...document.querySelectorAll('.wf-ref')].map(b => b.innerText)") == [

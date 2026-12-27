@@ -39,33 +39,32 @@
 .wf-plus { display: grid; place-items: center; margin-left: 13px; width: 22px; height: 22px; color: var(--muted);
   border: 1px solid var(--hair); border-radius: 50%; background: var(--raised); }
 .wf-plus .i, .wf-add .i { width: 14px; height: 14px; }
-/* The upper stages grow independently; running and done share rows across flows. */
+/* Both stacks meet at the running row. A long queue moves that row down in all flows. */
 .wf-columns { flex: 1;
-  grid-template-rows: [planning] minmax(min-content, max(0px, (100% - var(--stage)) / 2))
-    [executing] auto minmax(0, 1fr) [completed] auto; }
+  grid-template-rows: minmax(min-content, max(0px, (100% - var(--stage)) / 2)) minmax(min-content, 1fr); }
 .wf-column { --wf-stage-start: var(--wf-guide-inset); --wf-stage-end: calc(-1 * var(--wf-guide-inset));
   position: relative; min-width: 0; display: grid; grid-row: 1 / -1; grid-template-rows: subgrid; }
 .wf-column:first-child { --wf-stage-start: var(--wf-first-guide); grid-column: span 2; }
 .wf-column:last-child { --wf-stage-end: 0px; }
-.wf-stack { grid-row-start: planning; display: flex; flex-direction: column; }
-.wf-stack > [data-stage=queued] { flex-grow: 1; }
-.wf-column > [data-stage=running] { grid-row-start: executing; }
-.wf-column > [data-stage=done] { grid-row-start: completed; align-self: end; }
+.wf-stack { display: flex; flex-direction: column; }
+.wf-stack > :is([data-stage=queued], [data-stage=running]) { flex-grow: 1; }
+/* Extend the running fill down to done, keeping its label and conversations on the center line. */
+.wf-stack > [data-stage=running] { align-content: start; grid-template-rows: minmax(var(--stage), auto); }
 
-.wf-area { position: relative; min-height: var(--stage); background: var(--side); }
-.wf-track > .wf-area:is([data-stage=pinned], :nth-child(even of .wf-area)) { --side: var(--wf-stage-fill); }
-.wf-column .wf-area { display: grid; grid-template-columns: minmax(0, 1fr); background: transparent; }
-.wf-column:first-child .wf-area { grid-template-columns: var(--wf-label-width) minmax(0, 1fr); }
-.wf-column .wf-area:is([data-stage=pinned], [data-stage=queued], [data-stage=done]) {
+.wf-area { position: relative; min-height: var(--stage); }
+/* Phase names, not row parity: optional pins must never change the running highlight. */
+.wf-area:is([data-stage=prep], [data-stage=running], [data-stage=archive], [data-stage=versions]) {
   --wf-area-fill: var(--wf-stage-fill); }
-/* Paint only the content-sized area, not the whole grid row. */
+.wf-track > .wf-area { background: var(--wf-area-fill, var(--side)); }
+.wf-column .wf-area { display: grid; grid-template-columns: minmax(0, 1fr); }
+.wf-column:first-child .wf-area { grid-template-columns: var(--wf-label-width) minmax(0, 1fr); }
 .wf-column .wf-area::before { content: ''; position: absolute; pointer-events: none;
   inset: 0 var(--wf-stage-end) 0 var(--wf-stage-start); background: var(--wf-area-fill, transparent); }
 .wf-track > .wf-area, .wf-column .wf-area::before { border-top: 1px solid var(--wf-stage-rule); }
 .wf-area[data-stage=pinned] .wf-label { top: auto; color: var(--accent); }
 .wf-label { color: var(--muted); font-size: 10px; line-height: var(--toggle); place-self: center start;
   writing-mode: vertical-rl; text-orientation: sideways; white-space: nowrap;
-  position: sticky; top: var(--top); background: var(--side); z-index: 3; }
+  position: sticky; top: var(--top); background: inherit; z-index: 3; }
 .wf-cell { position: relative; min-width: 0; padding: 5px var(--wf-cell-end) 5px var(--wf-cell-start); }
 .wf-top-cell::before, .wf-column::before, .wf-grid > .wf-cell::before, .wf-controls::before {
   content: ''; position: absolute; inset: 0 auto 0 var(--wf-guide-inset); width: 1px;
@@ -121,8 +120,8 @@
 .wf-before { box-shadow: 0 -2px var(--accent); }
 .wf-after { box-shadow: 0 2px var(--accent); }
 .wf-bottom { --rule-top: calc(var(--play-center) - .5px); position: relative; height: 100%; }
-/* Continue the done fill behind the controls, but not under the add-flow column or other views. */
-.wf-columns + .wf-footer .wf-bottom::after { content: ''; position: absolute; grid-column: 1 / flow-end;
+/* Only the expanded archive and version views end in a highlighted stage. */
+.wf-area + .wf-footer .wf-bottom::after { content: ''; position: absolute; grid-column: 1 / flow-end;
   inset: 0 0 auto var(--wf-first-guide); height: var(--play-center); background: var(--wf-stage-fill);
   z-index: -1; pointer-events: none; }
 .wf-bottom::before { content: ''; position: absolute; inset: var(--rule-top) 0 auto var(--toggle);
