@@ -142,16 +142,15 @@ open the chat using that checkout. Times next to branches and bookmarks refer to
 
 In a trusted project, open the schedule editor and enter a wake message. Each conversation can have one plan.
 
-- **Delay or specific time:** reuse the same history, model and checkout. A busy conversation or overlapping
-  working directory skips the trigger by default.
-- **Optional AI follow-up:** authorize the model to schedule another wake-up, pause or finish. It cannot raise its
-  own permissions or budget.
+- **Delay or specific time:** reuse the same history, model and checkout. By default, a busy conversation skips
+  the trigger.
+- **Optional AI follow-up:** authorize the model to schedule another wake-up, pause or finish.
 
 <img src="docs/assets/rednight/schedule-en.png" width="500" alt="Wake message and scheduling options">
 
 > **Tasks run directly in the current checkout with the conversation’s permissions.** Scheduling requires the
-> local service. Click **Save and enable** to authorize automatic messages. Model calls may incur costs,
-> with a limit of 30 per conversation per UTC day. Switching worktrees pauses the plan.
+> local service. Click **Save and enable** to authorize automatic messages. Model calls may incur costs.
+> There is no separate daily cap for scheduled calls. Switching worktrees pauses the plan.
 > [Scheduling guide in Chinese](https://github.com/REDNIGHT/FreeHand/blob/local-dev/docs/scheduler.zh-CN.md)
 
 ## 06 SVG previews

@@ -1,10 +1,10 @@
-"""Session wake plans. Only the dedicated worker opens a conversation."""
+"""Wake existing conversations through the local service."""
 from freehand.runtime import auth
 
-from .engine import Scheduler, main
+from .engine import Scheduler
 from .storage import Store
 
-__all__ = ["Scheduler", "main", "revoke"]
+__all__ = ["Scheduler", "revoke"]
 
 
 def revoke(sid):

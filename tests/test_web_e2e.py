@@ -1193,7 +1193,8 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page):
     project = tmp_path / 'report'
     project.mkdir()
     decision = '<schedule>{"action":"wake","after_minutes":6,"reason":"等待审核"}</schedule>'
-    fake = FakeResponses([[say('已开始')], [say('日报完成\n' + decision)]])
+    fake = FakeResponses([[say('已开始')], [say('日报完成\n' + decision)],
+                          [call('bash', 1, command='sleep 30', description='等待中断')]])
     httpd = _serve_page(project, fake, chrome_page)
     page = chrome_page
     panel = "document.querySelector('.wake-panel')"
@@ -1248,6 +1249,7 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page):
         click('立即唤醒')
         wait('已安排下次唤醒')
         wait('等待审核')
+        assert '今日调用' not in page.eval(f'{panel}.textContent')
         review_screenshots(page, 'scheduler-wake')
         page.wait_for("$('log').textContent.includes('日报完成')")
         assert len(fake.requests) == 2 and page.eval('view.session') == sid
@@ -1269,6 +1271,14 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page):
         click('保存并启用')
         wait('立即唤醒')
         assert len(fake.requests) == 2 and store.get(sid)['spec']['kind'] == 'delay'
+        click('立即唤醒')
+        page.wait_for("view.state.busy && Boolean(document.querySelector('[data-kind=tool].running'))")
+        wait('运行中')
+        review_screenshots(page, 'scheduler-running')
+        page.eval("$('send').click()")
+        page.wait_for('!view.state.busy')
+        wait('已中断')
+        assert store.get(sid)['state'] == 'paused' and len(fake.requests) == 3
         assert not page.exceptions
     finally:
         httpd.shutdown()

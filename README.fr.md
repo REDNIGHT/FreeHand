@@ -150,17 +150,16 @@ Dans un projet déclaré fiable, ouvrez le panneau de planification et saisissez
 conversation ne peut avoir qu’un seul plan.
 
 - **Après un délai ou à heure fixe :** la reprise conserve l’historique, le modèle et la copie de travail. Par défaut,
-  si la conversation est occupée ou si une autre tâche utilise un répertoire qui recoupe le sien, l’exécution est
-  ignorée pour cette fois.
+  si la conversation est occupée, l’exécution est ignorée pour cette fois.
 - **Suite confiée à l’IA :** si vous l’y autorisez, le modèle peut planifier la prochaine reprise, suspendre le plan
-  ou y mettre fin. Il ne peut ni élargir ses droits ni augmenter son budget.
+  ou y mettre fin.
 
 <img src="docs/assets/rednight/schedule-en.png" width="500" alt="Message de reprise, déclencheur et droits d’accès">
 
 > **Les tâches utilisent les droits de la conversation et son répertoire de travail.** La planification nécessite
 > le service local. Cliquez sur **Save and enable** pour autoriser l’envoi automatique. Les appels planifiés
-> au modèle peuvent être facturés et sont limités à 30 par conversation et par jour (UTC). Changer de répertoire de
-> travail suspend le plan.
+> au modèle peuvent être facturés et n’ont pas de plafond quotidien spécifique. Changer de répertoire de travail
+> suspend le plan.
 > [Guide de planification en chinois](https://github.com/REDNIGHT/FreeHand/blob/local-dev/docs/scheduler.zh-CN.md)
 
 ## 06 Aperçu des SVG

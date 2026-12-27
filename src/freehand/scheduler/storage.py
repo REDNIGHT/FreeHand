@@ -8,14 +8,10 @@ import time
 import uuid
 from pathlib import Path
 
-from freehand import session
+from freehand import session, workbench
 
 from .decision import decision
 
-CONCURRENCY = 2
-GRACE = 90
-BUDGET = 30
-TIMEOUT = 1800
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS plans (
     sid TEXT PRIMARY KEY, revision TEXT NOT NULL, spec TEXT NOT NULL, due INTEGER, trigger TEXT,
@@ -24,27 +20,18 @@ CREATE TABLE IF NOT EXISTS plans (
 CREATE TABLE IF NOT EXISTS attempts (
     id INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT NOT NULL REFERENCES plans(sid) ON DELETE CASCADE,
     revision TEXT NOT NULL, kind TEXT NOT NULL, queued INTEGER NOT NULL, started INTEGER, finished INTEGER,
-    status TEXT NOT NULL, calls INTEGER DEFAULT 0, notified INTEGER DEFAULT 0,
+    status TEXT NOT NULL, notified INTEGER DEFAULT 0,
     stop INTEGER DEFAULT 0, reason TEXT DEFAULT ''
 );
 CREATE UNIQUE INDEX IF NOT EXISTS single_active ON attempts(sid) WHERE finished IS NULL;
 CREATE INDEX IF NOT EXISTS recent ON attempts(sid,id);
 CREATE INDEX IF NOT EXISTS notices ON attempts(id) WHERE NOT notified;
-CREATE TABLE IF NOT EXISTS debits (sid TEXT, day INTEGER, calls INTEGER, PRIMARY KEY(sid,day));
 '''
 
 
 def require(value, message):
     if not value:
         raise ValueError(message)
-
-
-def overlaps(left: Path, right: Path) -> bool:
-    return left.is_relative_to(right) or right.is_relative_to(left)
-
-
-def conflict(left, right):
-    return overlaps(Path(left['project']), Path(right['project']))
 
 
 def approved(spec):
@@ -61,14 +48,6 @@ class Store:
         self.home = home.resolve()
         self.path = self.home / 'scheduler.sqlite'
         self.clock = clock
-        config = session.load_settings().get('scheduler', {})
-        self.budget, self.timeout = BUDGET, TIMEOUT
-        if isinstance(config, dict):
-            calls, timeout = config.get('daily_calls'), config.get('timeout_s')
-            if type(calls) is int and 0 < calls <= 2**31 - 1:
-                self.budget = calls
-            if type(timeout) is int and 0 < timeout <= 86400:
-                self.timeout = timeout
         self.waiting = False
 
     def now(self):
@@ -96,9 +75,7 @@ class Store:
             if not plan:
                 return None
             runs = db.execute('SELECT * FROM attempts WHERE sid=? ORDER BY id DESC LIMIT 15', (sid,))
-            used = db.execute('SELECT calls FROM debits WHERE sid=? AND day=?', (sid, self.now() // 86400)).fetchone()
-            result = {**plan, 'spec': json.loads(plan['spec']), 'runs': [dict(r) for r in runs],
-                      'used': used[0] if used else 0, 'budget': self.budget}
+            result = {**plan, 'spec': json.loads(plan['spec']), 'runs': [dict(r) for r in runs]}
             if not approved(result['spec']):
                 result.update(state='unconfirmed', due=None)
             return result
@@ -129,9 +106,10 @@ class Store:
         if not self.path.is_file():
             return None
         with self.transaction(write=False) as db:
-            if db.execute('SELECT 1 FROM attempts WHERE finished IS NULL LIMIT 1').fetchone():
+            queued = "SELECT 1 FROM attempts WHERE finished IS NULL AND status='queued' LIMIT 1"
+            if db.execute(queued).fetchone():
                 return self.now()
-            return db.execute('SELECT min(due) FROM plans').fetchone()[0]
+            return db.execute("SELECT min(due) FROM plans WHERE state='waiting'").fetchone()[0]
 
     def notices(self):
         if not self.path.exists():
@@ -172,7 +150,7 @@ class Store:
         db.execute("UPDATE plans SET revision=?,state='paused',due=NULL,reason='' WHERE sid=?", (revision(), sid))
         db.execute('''UPDATE attempts SET stop=1 WHERE sid=? AND finished IS NULL''', (sid,))
         db.execute("""UPDATE attempts SET status='skip',finished=?,notified=1
-                      WHERE sid=? AND status IN ('queued','start')""", (self.now(), sid))
+                      WHERE sid=? AND status='queued'""", (self.now(), sid))
 
     def revoke(self, sid):
         if self.path.exists():
@@ -188,83 +166,40 @@ class Store:
                    (plan['sid'], token, kind, self.now()))
 
     def recover(self):
-        # The new dispatcher holds the worker gate exclusively: even a late starter cannot send now.
+        if not self.path.is_file():
+            return
         with self.transaction() as db:
-            for row in db.execute("SELECT id FROM attempts WHERE finished IS NULL AND status != 'queued'").fetchall():
-                self.end(db, row['id'], 'interrupted')
+            rows = db.execute("SELECT id,sid FROM attempts WHERE finished IS NULL AND status != 'queued'")
+            for row in rows.fetchall():
+                if not workbench.locked(session.sessions_dir() / row['sid']):
+                    self.end(db, row['id'], 'interrupted')
 
-    def dispatch(self, busy, workers=()):
+    def dispatch(self):
         now, picked = self.now(), []
+        self.waiting = False
         with self.transaction() as db:
-            # Consume the one pending deadline, not a backlog of missed polls.
+            # Claim each deadline once, without holding a database transaction while opening a controller.
             for plan in db.execute("SELECT * FROM plans WHERE state='waiting' AND due<=? ORDER BY due",
                                    (now,)).fetchall():
                 self.enqueue(db, plan, plan['trigger'])
-            rows = db.execute('''SELECT a.*,p.spec FROM attempts a JOIN plans p USING(sid)
-                                 WHERE finished IS NULL ORDER BY a.id''').fetchall()
-            taken = []
+            rows = db.execute("""SELECT a.id,a.queued,p.spec FROM attempts a INDEXED BY single_active
+                                 JOIN plans p USING(sid) WHERE a.finished IS NULL AND a.status='queued'
+                                 ORDER BY a.id""").fetchall()
             for row in rows:
-                if row['status'] == 'queued':
-                    continue
-                if row['status'] == 'start':
-                    stale = not 0 <= now - row['started'] <= GRACE
-                else:
-                    stale = row['id'] not in workers
-                if stale:
-                    self.end(db, row['id'], 'interrupted')
-                else:
-                    taken.append(json.loads(row['spec']))
-            for row in rows:
-                if row['status'] != 'queued':
-                    continue
                 spec, rid = json.loads(row['spec']), row['id']
-                used = db.execute('SELECT calls FROM debits WHERE sid=? AND day=?',
-                                  (row['sid'], now // 86400)).fetchone()
                 if not approved(spec):
                     self.end(db, rid, 'authorize')
-                elif used and used[0] >= self.budget:
-                    self.end(db, rid, 'budget')
                 elif not 0 <= now - row['queued'] <= 600:
                     self.end(db, rid, 'busy')
-                elif any(conflict(spec, other) for other in taken) or busy(spec):
-                    if spec['skip']:
-                        self.end(db, rid, 'busy')
-                elif len(taken) < CONCURRENCY:
-                    db.execute("UPDATE attempts SET status='start',started=? WHERE id=?", (now, rid))
-                    taken.append(spec)
-                    picked.append(rid)
-            self.waiting = bool(db.execute("SELECT 1 FROM attempts WHERE status='queued'").fetchone())
+                else:
+                    db.execute("UPDATE attempts SET status='running',started=? WHERE id=?", (now, rid))
+                    picked.append((rid, spec))
         return picked
-
-    def begin(self, rid):
-        with self.transaction() as db:
-            row = db.execute('''SELECT spec,started FROM attempts JOIN plans USING(sid)
-                                WHERE id=? AND status='start' ''', (rid,)).fetchone()
-            if row and 0 <= self.now() - row['started'] <= GRACE:
-                spec = json.loads(row['spec'])
-                if not approved(spec):
-                    self.end(db, rid, 'authorize')
-                    return
-                db.execute("UPDATE attempts SET status='running' WHERE id=?", (rid,))
-                return spec
 
     def stopped(self, rid):
         with self.transaction(write=False) as db:
             return not db.execute('SELECT 1 FROM attempts WHERE id=? AND NOT stop AND finished IS NULL',
                                   (rid,)).fetchone()
-
-    def charge(self, rid):
-        with self.transaction() as db:
-            row = db.execute("SELECT sid FROM attempts WHERE id=? AND status='running'", (rid,)).fetchone()
-            if not row:
-                return False
-            updated = db.execute('''INSERT INTO debits VALUES (?,?,1) ON CONFLICT(sid,day)
-                                    DO UPDATE SET calls=calls+1 WHERE calls<?''',
-                                 (row['sid'], self.now() // 86400, self.budget))
-            if updated.rowcount:
-                db.execute('UPDATE attempts SET calls=calls+1 WHERE id=?', (rid,))
-                return True
-            return False
 
     def end(self, db, rid, status, reply=''):
         row = db.execute('''SELECT a.*,p.spec,p.revision AS current,p.due,p.trigger,p.reason AS previous
@@ -276,6 +211,7 @@ class Store:
         due, trigger, reason = None, row['kind'], ''
         if row['revision'] == row['current']:
             if status == 'busy' and not spec['skip'] and 0 <= now - row['queued'] < 600:
+                self.waiting = True
                 db.execute("UPDATE attempts SET status='queued',started=NULL WHERE id=?", (rid,))
                 return
             if status == 'busy' and trigger == 'manual' and row['due'] is not None:

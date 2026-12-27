@@ -1370,10 +1370,6 @@ def windows_problem(command: str | None) -> str | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    raw = sys.argv[1:] if argv is None else list(argv)
-    if len(raw) == 2 and raw[0] == "_schedule":
-        from freehand import scheduler
-        return scheduler.main(raw[1])
     parser = argparse.ArgumentParser(prog="freehand", description="An agent harness that leaves the decisions to the model. "
                                      "Run without a command for an interactive session in the current directory.")
     parser.add_argument("--version", action="version", version=f"freehand {__version__}")

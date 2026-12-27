@@ -4,11 +4,10 @@
   const tr = (en, zh) => document.documentElement.lang.startsWith("zh") ? zh : en;
   const request = (action, data = {}) => api(`/api/scheduler/${action}`, data);
   const status = (s) => ({
-    queued: tr("Waiting for an idle conversation", "等待对话空闲"), start: tr("Starting", "启动中"),
+    queued: tr("Waiting for an idle conversation", "等待对话空闲"),
     running: tr("Running", "运行中"), success: tr("Completed", "已完成"), failed: tr("Failed", "失败"),
     authorize: tr("Review and save to enable", "请重新确认并启用"),
-    timeout: tr("Timed out", "超时"), unknown: tr("Outcome unknown", "结果不明"),
-    interrupted: tr("Interrupted", "已中断"), budget: tr("Daily budget reached", "达到每日预算"),
+    interrupted: tr("Interrupted", "已中断"),
     skip: tr("Skipped", "已跳过"), busy: tr("Busy · skipped", "对话忙碌，已跳过"),
     stopped: tr("Stopped", "已停止"), wake: tr("Next wake scheduled", "已安排下次唤醒"),
     pause: tr("Needs input", "等待用户决定"), complete: tr("Goal reached", "目标已完成"),
@@ -126,8 +125,7 @@
         "此计划尚未授权使用普通对话权限，不会执行。请编辑并重新保存。")));
       body.append(card);
       body.append(hint([s.skip ? tr("Skip if busy", "忙碌时跳过") : tr("Wait if busy", "忙碌时等待"),
-        s.auto ? tr("AI scheduling", "AI 自主续行") : tr("One wake", "唤醒一次"),
-        `${tr("Calls today", "今日调用")} ${plan.used}/${plan.budget}`].join(" · ")));
+        s.auto ? tr("AI scheduling", "AI 自主续行") : tr("One wake", "唤醒一次")].join(" · ")));
       const actions = row();
       if (!locked && !running && !unconfirmed) {
         actions.append(button(tr("Wake now", "立即唤醒"), () => load("run"), "ink"));

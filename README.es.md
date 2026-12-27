@@ -149,17 +149,16 @@ En un proyecto marcado como de confianza, abre el editor de tareas y escribe el 
 la conversación. Cada conversación admite un solo plan.
 
 - **Tras un intervalo o a una hora concreta:** se conservan el historial, el modelo y la copia de trabajo. De forma
-  predeterminada, se omite esa ejecución si la conversación está ocupada o si su directorio de trabajo se solapa con
-  el de otra tarea en curso.
+  predeterminada, se omite esa ejecución si la conversación está ocupada.
 - **Seguimiento a cargo de la IA:** si lo autorizas, el modelo puede programar la siguiente ejecución, pausar el plan
-  o darlo por terminado. No puede ampliar sus propios permisos ni aumentar su presupuesto.
+  o darlo por terminado.
 
 <img src="docs/assets/rednight/schedule-en.png" width="500" alt="Mensaje de reanudación, condición y permisos">
 
 > **Las tareas usan los permisos de la conversación y actúan directamente en el directorio de trabajo.**
 > El servicio local debe estar en ejecución.
 > La ejecución sin supervisión solo se autoriza al pulsar **Save and enable** (guardar y activar). Las llamadas
-> programadas al modelo pueden tener coste y se limitan a 30 por conversación y día (UTC). Si cambias de árbol de
+> programadas al modelo pueden tener coste y no tienen un límite diario específico. Si cambias de árbol de
 > trabajo, el plan se pausa.
 > [Guía de programación de tareas en chino](https://github.com/REDNIGHT/FreeHand/blob/local-dev/docs/scheduler.zh-CN.md)
 

@@ -9,9 +9,10 @@ from pathlib import Path
 import pytest
 
 from fakes import FakeResponses, call, say
-from freehand import scheduler, session
+from freehand import session
 from freehand.runtime.agent import Agent
-from freehand.scheduler import conversation, storage, worker
+from freehand.scheduler import conversation
+from freehand.server import Hub
 from freehand.scheduler.binding import check_project
 from freehand.scheduler.decision import decision
 from freehand.scheduler.storage import Store
@@ -19,15 +20,23 @@ from freehand.scheduler.storage import Store
 
 @pytest.fixture
 def project(tmp_path, isolated_home):
-    root = tmp_path / 'project'
+    root = tmp_path / '测试 项目'
     root.mkdir()
     session.set_trust(root, True)
     return root
 
 
 @pytest.fixture
-def pump(project):
-    service = scheduler.Scheduler()
+def service(project):
+    hub = Hub(project)
+    yield hub.scheduler
+    hub.scheduler.close()
+    for c in hub.controllers.values():
+        c.closed = True
+
+
+@pytest.fixture
+def pump(project, service):
     service.now = 10000
     service.store.clock = lambda: service.now
     service.d = session.create(project, interactive=True, web=True)
@@ -46,14 +55,18 @@ def change(pump, action):
     return pump.api(action, data)['plan']
 
 
-def idle(_):
-    return False
-
-
 def manual(pump):
     change(pump, 'run')
-    rid, = pump.store.dispatch(idle)
+    (rid, _), = pump.store.dispatch()
     return rid
+
+
+def wake(service):
+    change(service, 'run')
+    service.tick()
+    c = service.hub.controller(service.sid)
+    c.worker.join(10)
+    assert not c.busy
 
 
 def result(action='wake', reason='等待审核', **options):
@@ -105,181 +118,140 @@ def test_only_existing_conversation_and_matching_revision(pump, project):
     assert change(pump, 'delete') is None and pump.d.is_dir()
 
 
-def test_concurrent_restart_sleep_and_budget(pump, isolated_home):
+def test_concurrent_services_consume_one_deadline_and_recover_interrupted_turn(pump, isolated_home):
     save(pump)
     pump.now += 300 * 5000
     with ThreadPoolExecutor(5) as pool:
-        claims = list(pool.map(lambda _: Store(isolated_home, lambda: pump.now).dispatch(idle), range(12)))
-    assert sum(claims, []) == [1]
-    assert pump.store.begin(1) and not pump.store.begin(1)
-    with ThreadPoolExecutor(4) as pool:
-        assert sum(pool.map(lambda _: pump.store.charge(1), range(33))) == storage.BUDGET
-    assert not pump.store.dispatch(idle)
+        claims = list(pool.map(lambda _: Store(isolated_home, lambda: pump.now).dispatch(), range(12)))
+    assert [rid for batch in claims for rid, _ in batch] == [1]
+    assert not pump.store.dispatch()
+    with Agent(pump.d)._session_lock():
+        pump.store.recover()
+        assert pump.store.get(pump.sid)['runs'][0]['status'] == 'running'
+    pump.store.recover()
     job = pump.store.get(pump.sid)
     assert job['runs'][0]['status'] == 'interrupted' and job['state'] == 'paused' and not job['due']
     assert len(pump.store.notices()) == 1 and not pump.store.notices()
-    change(pump, 'delete')
-    assert save(pump)['used'] == storage.BUDGET
-    change(pump, 'run')
-    assert not pump.store.dispatch(idle)
-    assert pump.store.get(pump.sid)['runs'][0]['status'] == 'budget'
-    pump.now += 86400
-    assert not pump.store.get(pump.sid)['used']
-    assert not Store(isolated_home / 'other').get(pump.sid)
+    assert not list(isolated_home.glob('scheduler*.lock'))
 
 
 def test_no_double_start_or_follow_up_after_pause(pump):
     store = pump.store
     save(pump, auto=True)
-    rid = manual(pump)
+    change(pump, 'run')
     change(pump, 'pause')
-    assert not store.begin(rid)
+    assert not store.dispatch()
     rid = manual(pump)
-    assert store.begin(rid)
     change(pump, 'pause')
     assert store.stopped(rid)
     with pytest.raises(ValueError):
         change(pump, 'delete')
     store.finish(rid, 'success', result(after_minutes=10))
     assert not store.get(pump.sid)['due'] and store.get(pump.sid)['state'] == 'paused'
-    rid = manual(pump)
-    pump.now += 100
-    assert not store.begin(rid) and not store.dispatch(idle)
-    assert store.get(pump.sid)['runs'][0]['status'] == 'interrupted'
 
 
-def test_concurrency_and_project_overlap(pump, tmp_path):
-    ids = [pump.sid]
-    save(pump)
-    for i in range(3):
-        root = tmp_path / str(i)
-        root.mkdir()
-        session.set_trust(root, True)
-        sid = session.create(root if i else tmp_path / 'project', interactive=True).name
-        save(pump, session=sid)
-        ids.append(sid)
+def test_distinct_conversations_are_not_blocked_by_project_or_concurrency_limits(pump, project):
+    for _ in range(3):
+        save(pump, session=session.create(project, interactive=True).name)
     pump.now += 300
-    assert len(pump.store.dispatch(idle)) == 2
-    assert sorted(pump.store.get(s)['runs'][0]['status'] for s in ids) == ['busy', 'queued', 'start', 'start']
+    with Agent(pump.d)._session_lock():
+        assert len(pump.store.dispatch()) == 3
 
 
 @pytest.mark.parametrize('kind,skip', [('once', True), ('delay', True), ('once', False), ('delay', False)])
 def test_busy_policy_no_message_or_interrupt(pump, kind, skip):
     save(pump, kind=kind, at=pump.now+300, skip=skip)
     pump.now += 300
-    with Agent(pump.d)._session_lock():
-        assert not pump.store.dispatch(pump.busy)
+    c = pump.hub.controller(pump.sid)
+    c.busy = True
+    try:
+        pump.tick()
         plan = pump.store.get(pump.sid)
         assert plan['runs'][0]['status'] == ('busy' if skip else 'queued')
         assert plan['due'] == (pump.now + 300 if skip and kind == 'delay' else None)
-        if not skip:
-            rid, = pump.store.dispatch(idle)  # a terminal won the race between claim and session lock
-            worker.run(pump.store, rid, pump.store.begin(rid))
-            assert pump.store.get(pump.sid)['runs'][0]['status'] == 'queued'
-        assert not (pump.d / 'messages.json').exists()
-    assert pump.store.dispatch(pump.busy) == ([] if skip else [rid])
-
-
-def test_wait_timeout_releases_idle_server(pump, project):
-    from freehand.server import Hub
-    hub = Hub(project)
-    hub.scheduler = pump
-    save(pump, skip=False)
-    pump.store.dispatch(pump.busy)
-    assert not hub.busy()
-    with Agent(session.create(project, interactive=True))._session_lock():
-        pump.now += 300
-        pump.store.dispatch(pump.busy)
-        assert hub.busy() and hub.idle_for() == 0
-        pump.now += 601
-        pump.store.dispatch(pump.busy)
-        assert not hub.busy() and pump.store.get(pump.sid)['runs'][0]['status'] == 'busy'
-
-
-def test_only_one_dispatcher_and_an_existing_worker_can_finish_after_service_exit(project, monkeypatch):
-    entered, release, took_over = threading.Event(), threading.Event(), threading.Event()
-
-    def hold(_):
-        entered.set()
-        assert release.wait(15)
-        return [say('done')]
-
-    fake = FakeResponses([hold])
-    web, other = scheduler.Scheduler(), scheduler.Scheduler()
-    monkeypatch.setattr(other, 'serve', took_over.set)
-    try:
-        session.save_setting('api_base', fake.url)
-        web.sid = session.create(project, interactive=True).name
-        save(web)
-        change(web, 'run')
-        web.start()
-        assert entered.wait(10)
-        other.start()
-        assert not took_over.wait(0.2)
-        web.close()
-        other.changed.set()
-        assert not took_over.wait(0.2)
-        assert web.store.get(web.sid)['runs'][0]['status'] == 'running'
-        release.set()
-        child, = web.children.values()
-        assert child.wait(timeout=10) == 0
-        other.changed.set()
-        assert took_over.wait(5)
-        assert web.store.get(web.sid)['runs'][0]['status'] == 'success'
-        assert len(fake.requests) == 1
+        assert c.busy and not c.waiting and not (pump.d / 'messages.json').exists()
     finally:
-        release.set()
-        other.close()
-        web.close()
-        for child in web.children.values():
-            child.wait(timeout=10)
-        fake.close()
+        c.busy = False
+    assert bool(pump.store.dispatch()) == (not skip)
 
 
-def test_restart_cancels_unstarted_worker_but_keeps_pending_message(pump):
-    save(pump)
-    rid = manual(pump)
-    pump.store.recover()
-    assert pump.store.begin(rid) is None
-    assert pump.store.get(pump.sid)['runs'][0]['status'] == 'interrupted'
-    change(pump, 'run')
-    pump.store.recover()
-    assert pump.store.dispatch(idle)
+def test_pause_while_waiting_releases_idle_service(pump):
+    save(pump, skip=False)
+    c = pump.hub.controller(pump.sid)
+    c.busy = True
+    pump.now += 301
+    pump.tick()
+    c.busy = False
+    assert pump.hub.busy()
+    change(pump, 'pause')
+    pump.tick()
+    assert not pump.hub.busy() and not c.worker
 
 
-def test_mock_wake_process_and_model_owned_next_wake(project, isolated_home):
+def test_wait_timeout_releases_idle_server(pump):
+    save(pump, skip=False)
+    pump.now += 300
+    with Agent(pump.d)._session_lock():
+        pump.tick()
+        assert pump.hub.busy() and pump.hub.idle_for() == 0
+        pump.now += 601
+        pump.tick()
+        assert not pump.hub.busy() and pump.store.get(pump.sid)['runs'][0]['status'] == 'busy'
+
+
+@pytest.mark.parametrize('kind', ['delay', 'once'])
+def test_due_plan_sends_in_original_folder_despite_busy_peer(service, project, request, kind):
+    fake = FakeResponses([[say('完成')]])
+    request.addfinalizer(fake.close)
+    session.save_setting('api_base', fake.url)
+    service.sid = session.create(project, interactive=True).name
+    c = service.hub.controller(service.sid)
+    idle = threading.Event()
+    c.listeners.append(lambda e: idle.set() if e['type'] == 'idle' else None)
+    now = service.store.now()
+    service.store.clock = lambda: now
+    save(service, kind=kind, interval=60, at=now + 60)
+    now += 60
+    with Agent(session.create(project, interactive=True))._session_lock():
+        service.start()
+        assert idle.wait(10)
+    assert c.cwd == project and len(fake.requests) == 1
+    assert service.store.get(service.sid)['state'] == 'complete'
+
+
+def test_same_controller_and_model_owned_next_wake(service, project):
     fake = FakeResponses([[say(result(after_minutes=10))], [say(result('complete'))]])
 
-    def wake():
-        change(service, 'run')
-        service.tick()
-        child, = service.children.values()
-        assert child.wait(timeout=10) == 0
-
     try:
         session.save_setting('api_base', fake.url)
-        service = scheduler.Scheduler()
         d = session.create(project, interactive=True, overrides={'model': 'chosen'})
         service.sid = d.name
         save(service, auto=True, agreement='用户确认的约定')
-        wake()
+        c = service.hub.controller(d.name)
+        trace, config = c.agent.trace, c.agent.cfg
+        events = []
+        c.listeners.append(events.append)
+        wake(service)
+        assert c.agent.trace is trace and c.agent.cfg is config and not c.closed
+        assert c.listeners == [events.append]
+        assert any(e['type'] == 'turn_end' for e in events)
         first = service.store.get(d.name)
         assert first['runs'][0]['status'] == 'wake' and first['reason'] == '等待审核'
         assert first['due'] == first['runs'][0]['finished'] + 600
         assert 'one scheduling decision' in str(fake.requests[0]) and fake.requests[0]['model'] == 'chosen'
         assert '用户确认的约定' not in str(fake.requests[0])
-        wake()
+        wake(service)
         last = service.store.get(d.name)
         assert last['runs'][0]['status'] == 'complete'
-        assert last['state'] == 'complete' and not last['due'] and last['used'] == 2
-        assert len(json.loads((d / 'messages.json').read_text())) == 2
+        assert last['state'] == 'complete' and not last['due']
+        assert len(json.loads((d / 'messages.json').read_text(encoding='utf-8'))) == 2
         assert len(session.all_sessions()) == 1 and '等待审核' in str(fake.requests[1])
     finally:
         fake.close()
 
 
 @pytest.mark.parametrize('read_only', [False, True])
-def test_permissions_come_from_the_bound_conversation(project, read_only, monkeypatch):
+def test_permissions_come_from_the_bound_conversation(service, project, read_only, monkeypatch):
     from freehand import hooks
     fake = FakeResponses([[call('bash', 1, command='echo ok > .note', description='写文件')],
                           [say(result(after_minutes=10))]])
@@ -287,10 +259,9 @@ def test_permissions_come_from_the_bound_conversation(project, read_only, monkey
     monkeypatch.setattr(hooks, 'run_event', lambda event, *args, **kw: events.append(event))
     try:
         session.save_setting('api_base', fake.url)
-        service = scheduler.Scheduler()
         service.sid = session.create(project, interactive=True, overrides={'read_only': read_only}).name
         save(service, auto=False)
-        scheduler.main(manual(service))
+        wake(service)
         assert '<schedule>' not in str(fake.requests[0])
         plan = service.store.get(service.sid)
         assert plan['runs'][0]['status'] == 'success' and not plan['due']
@@ -305,15 +276,14 @@ def test_runtime_rechecks_trust_and_paths(pump, project):
     spec = save(pump)['spec']
     with pytest.raises(ValueError):
         check_project(dict(spec, identity=[0, 0]))
-    rid = manual(pump)
+    change(pump, 'run')
     session.set_trust(project, False)
-    worker.run(pump.store, rid, pump.store.begin(rid))
+    pump.tick()
     run = pump.store.get(pump.sid)['runs'][0]
-    assert run['status'] == 'failed' and not run['calls']
+    assert run['status'] == 'failed' and not pump.hub.controllers
 
 
 def test_archive_cancels_plan(pump, project):
-    from freehand.server import Hub
     hub = Hub(project)
     save(pump)
     try:
@@ -329,7 +299,7 @@ def test_archive_cancels_plan(pump, project):
 
 
 @pytest.mark.parametrize('vcs', ['git', 'hg'])
-def test_inherit_existing_worktree(project, isolated_home, vcs, monkeypatch, request):
+def test_inherit_existing_worktree(service, project, isolated_home, vcs, monkeypatch, request):
     from freehand import gitflow, hgshares
     if not shutil.which(vcs):
         pytest.skip(f'{vcs} not available')
@@ -354,133 +324,75 @@ def test_inherit_existing_worktree(project, isolated_home, vcs, monkeypatch, req
     else:
         run('commit', '-m', 'initial', '-u', 'test')
         d = hgshares.bind(project, {'vcs': 'hg', 'branch': 'new'})
-    service = scheduler.Scheduler()
     service.sid = d.name
     spec = save(service)['spec']
     root = check_project(spec)
     assert root == Path(session.info(d)['cwd']) and root.is_relative_to(isolated_home / 'worktrees')
-    scheduler.main(manual(service))
+    wake(service)
     assert service.store.get(d.name)['runs'][0]['status'] == 'success'
     assert (root / 'original').read_text().strip() == 'changed'
     assert (project / 'original').read_text() == 'input'
 
 
-def test_timeout_cancels_only_owned_turn(pump, monkeypatch):
-    save(pump)
-    rid = manual(pump)
-    cancelled = threading.Event()
+def test_manual_follow_up_cannot_override_scheduled_decision(service, project):
+    entered, release = threading.Event(), threading.Event()
 
-    class Owned:
-        def interrupt(self):
-            cancelled.set()
+    def hold(_):
+        entered.set()
+        assert release.wait(10)
+        return [say(result(after_minutes=5))]
 
-    def wait(store, rid, spec, expired, on_open):
-        on_open(Owned())
-        assert cancelled.wait(3)
-        raise TimeoutError
-
-    monkeypatch.setattr(pump.store, 'timeout', 0.1)
-    monkeypatch.setattr(conversation, 'continue_session', wait)
-    worker.run(pump.store, rid, pump.store.begin(rid))
-    assert cancelled.is_set() and pump.store.get(pump.sid)['runs'][0]['status'] == 'timeout'
-
-
-@pytest.mark.parametrize('response', [False, None])
-def test_unknown_or_rejected_request_never_replayed(response):
-    from unittest.mock import Mock
-    charge = Mock(return_value=True)
-    trace = Mock()
-    meter = conversation.RequestMeter(trace, charge)
-    number = meter.request({}, 'input', 1)
-    if response is not None:
-        meter.response(number, response)
-    with pytest.raises(RuntimeError):
-        meter.request({}, 'input', 1)
-    assert charge.call_count == trace.request.call_count == 1 and meter.failure == 'unknown'
+    fake = FakeResponses([hold, [say(result('complete'))]])
+    try:
+        session.save_setting('api_base', fake.url)
+        service.sid = session.create(project, interactive=True).name
+        c = service.hub.controller(service.sid)
+        save(service, auto=True)
+        change(service, 'run')
+        service.tick()
+        assert entered.wait(5) and c.busy
+        assert c.send('手动跟进', mode='queue') == 'queued'
+        release.set()
+        c.worker.join(10)
+        plan = service.store.get(service.sid)
+        assert not c.busy and not c.listeners and len(fake.requests) == 2
+        assert plan['runs'][0]['status'] == 'wake' and plan['due'] == plan['runs'][0]['finished'] + 300
+    finally:
+        release.set()
+        fake.close()
 
 
 def test_keep_ai_interval_when_busy_then_stop_on_invalid(pump):
     save(pump, kind='once', at=pump.now + 60, auto=True)
     rid = manual(pump)
-    pump.store.begin(rid)
     pump.store.finish(rid, 'success', result(after_minutes=15))
     pump.now += 900
     with Agent(pump.d)._session_lock():
-        pump.store.dispatch(pump.busy)
+        pump.tick()
     assert pump.store.get(pump.sid)['due'] == pump.now + 900
     pump.now += 900
-    rid, = pump.store.dispatch(idle)
-    pump.store.begin(rid)
+    (rid, _), = pump.store.dispatch()
     pump.store.finish(rid, 'success', 'missing decision')
     plan = pump.store.get(pump.sid)
     assert not plan['due'] and plan['state'] == 'paused' and plan['runs'][0]['status'] == 'invalid'
 
 
 def test_delete_session_revokes_unstarted_claim(pump, project):
-    from freehand.server import Hub
     hub = Hub(project)
     save(pump)
-    rid = manual(pump)
+    change(pump, 'run')
     hub.remove(pump.sid)
-    assert not pump.d.exists() and not pump.store.begin(rid)
+    assert not pump.d.exists() and not pump.store.dispatch()
     assert pump.store.get(pump.sid)['state'] == 'paused'
     with pytest.raises(ValueError):
         change(pump, 'run')
 
 
-def test_native_conversation_budget_and_isolation(pump, project, monkeypatch):
-    from freehand.control import Controller
-
-    fake = FakeResponses([[call('bash', 1, command='cat input', description='读文件')], [say('ok')]])
-    (project / 'input').write_text('project data')
-    original_path = os.environ['PATH']
-    original_send = Controller.send
-    observed = []
-
-    def record(controller, text, *args, **kwargs):
-        observed.append((controller.dir, type(controller.agent), text))
-        return original_send(controller, text, *args, **kwargs)
-
-    monkeypatch.setattr(Controller, 'send', record)
-    try:
-        session.save_setting('api_base', fake.url)
-        pump.d = session.create(project, interactive=True)
-        pump.sid = pump.d.name
-        config = (pump.d / 'config.json').read_bytes()
-        session.save_setting('scheduler', {'daily_calls': 1, 'timeout_s': 90})
-        pump.store = Store(pump.store.home, lambda: pump.now)
-        assert pump.store.timeout == 90
-        save(pump, auto=True)
-        rid = manual(pump)
-        worker.run(pump.store, rid, pump.store.begin(rid))
-        plan = pump.store.get(pump.sid)
-        assert plan['runs'][0]['status'] == 'budget' and not plan['due']
-        assert len(fake.requests) == plan['used'] == 1
-        assert (pump.d / 'config.json').read_bytes() == config and os.environ['PATH'] == original_path
-        assert 'project data' in (pump.d / 'transcript.json').read_text()
-        ordinary = Controller(pump.d, project)
-        try:
-            expected = '继续检查\n\n' + plan['spec']['agreement']
-            assert observed == [(pump.d, type(ordinary.agent), expected)]
-            ordinary.titling = True
-            assert not isinstance(ordinary.agent.trace, conversation.RequestMeter)
-            assert ordinary.send('手动继续') == 'started'
-            ordinary.worker.join(10)
-            assert not ordinary.busy and len(fake.requests) == 2
-            assert '手动继续' in str(fake.requests[1]) and pump.store.get(pump.sid)['used'] == 1
-        finally:
-            ordinary.closed = True
-    finally:
-        fake.close()
-
-
-@pytest.mark.parametrize('stage', ['waiting', 'queued', 'start'])
+@pytest.mark.parametrize('stage', ['waiting', 'queued'])
 def test_existing_plan_requires_explicit_conversation_permissions(pump, stage):
     save(pump)
     if stage != 'waiting':
         change(pump, 'run')
-    if stage == 'start':
-        rid, = pump.store.dispatch(idle)
     spec = pump.store.get(pump.sid)['spec']
     del spec['execution']
     with pump.store.transaction() as db:
@@ -490,12 +402,9 @@ def test_existing_plan_requires_explicit_conversation_permissions(pump, stage):
     with pytest.raises(ValueError, match='确认'):
         change(pump, 'run')
     pump.now += 300 if stage == 'waiting' else 0
-    if stage == 'start':
-        assert not pump.store.begin(rid)
-    else:
-        assert not pump.store.dispatch(idle)
+    assert not pump.store.dispatch()
     plan = pump.store.get(pump.sid)
-    assert plan['spec'] == spec and plan['state'] == 'unconfirmed' and not plan['used']
+    assert plan['spec'] == spec and plan['state'] == 'unconfirmed'
     assert not (pump.d / 'messages.json').exists()
     assert save(pump, revision=plan['revision'])['state'] == 'waiting'
 
@@ -505,7 +414,6 @@ def test_only_time_triggers_and_no_background_or_check_commands(pump):
     for action in ('wake', 'test', 'testing', 'stop_test', 'stop'):
         with pytest.raises(ValueError):
             pump.api(action, {'session': pump.sid, 'revision': plan['revision'], 'confirm': True})
-    assert scheduler.main('files') != 0 and scheduler.main('wake') != 0
     assert pump.store.get(pump.sid) == plan
 
 
@@ -530,32 +438,14 @@ def test_only_accept_final_reply_from_one_native_turn(tmp_path):
 
 
 def test_native_send_racing_another_window_requeues(pump, monkeypatch):
-    from freehand.control import Controller
-
+    c = pump.hub.controller(pump.sid)
     save(pump, skip=False)
-    rid = manual(pump)
-    lock_checks = iter([False, True])
-    monkeypatch.setattr(Controller, 'locked_elsewhere', lambda self: next(lock_checks))
-    worker.run(pump.store, rid, pump.store.begin(rid))
+    change(pump, 'run')
+    monkeypatch.setattr(c, 'locked_elsewhere', lambda: True)
+    pump.tick()
     attempt = pump.store.get(pump.sid)['runs'][0]
-    assert attempt['status'] == 'queued' and not attempt['calls']
+    assert attempt['status'] == 'queued' and not c.listeners
     assert not (pump.d / 'messages.json').exists()
-
-
-def test_empty_reply_does_not_replay_after_a_write(project):
-    fake = FakeResponses([[call('bash', 1, command='echo data > note', description='写入')], [], [say('unexpected')]])
-    try:
-        session.save_setting('api_base', fake.url)
-        service = scheduler.Scheduler()
-        service.sid = session.create(project, interactive=True).name
-        save(service, auto=True)
-        scheduler.main(manual(service))
-        plan = service.store.get(service.sid)
-        assert (project / 'note').read_text() == 'data\n'
-        assert plan['runs'][0]['status'] == 'unknown' and plan['state'] == 'paused'
-        assert len(fake.requests) == plan['used'] == 2 and not plan['due']
-    finally:
-        fake.close()
 
 
 def test_conversation_cli_archive_revokes_wake(pump, monkeypatch):
@@ -570,7 +460,6 @@ def test_conversation_cli_archive_revokes_wake(pump, monkeypatch):
 
 def test_switch_away_and_back_does_not_restore_wake(pump, project, monkeypatch):
     from freehand import gitflow
-    from freehand.server import Hub
     monkeypatch.setenv('GIT_CONFIG_GLOBAL', os.devnull)
     for cmd in (['init', '-b', 'main'], ['-c', 'user.name=test', '-c', 'user.email=test@example.com',
                                       'commit', '--allow-empty', '-m', 'test']):
@@ -606,39 +495,29 @@ def test_manual_busy_keeps_ai_deadline_and_reason_across_restart(pump, skip):
     save(pump, auto=True, skip=skip)
     store = pump.store
     rid = manual(pump)
-    store.begin(rid)
     store.finish(rid, 'success', result(after_minutes=30))
     before = store.get(pump.sid)
     change(pump, 'run')
     restarted = Store(store.home, store.clock)
-    assert not restarted.dispatch(lambda spec: True)
+    (rid, _), = restarted.dispatch()
+    restarted.finish(rid, 'busy')
     if not skip:
         pump.now += 601
-        assert not restarted.dispatch(idle)
+        assert not restarted.dispatch()
     after = restarted.get(pump.sid)
     assert after['runs'][0]['status'] == 'busy'
     assert all(before[k] == after[k] for k in ('due', 'trigger', 'reason', 'state'))
     pump.now = before['due']
-    assert len(restarted.dispatch(idle)) == 1
+    assert len(restarted.dispatch()) == 1
 
 
 def test_deadline_during_manual_attempt_cannot_duplicate(pump):
     save(pump)
     rid = manual(pump)
-    assert pump.store.begin(rid)
     pump.now += 301
-    assert pump.store.dispatch(idle, {rid}) == []
-    pump.store.finish(rid, 'unknown')
+    assert pump.store.dispatch() == []
+    pump.store.finish(rid, 'failed')
     assert not pump.store.get(pump.sid)['due']
-
-
-def test_all_plans_respect_another_locked_session_in_the_project(pump, project):
-    save(pump)
-    sid = session.create(project, interactive=True).name
-    save(pump, session=sid)
-    pump.now += 301
-    with Agent(session.create(project, interactive=True))._session_lock():
-        assert not pump.store.dispatch(pump.busy)
 
 
 def test_read_queries_do_not_contend_for_write_lock(pump):
@@ -651,20 +530,19 @@ def test_read_queries_do_not_contend_for_write_lock(pump):
         assert store.stopped(99) and not store.notices()
 
 
-def test_corrected_command_failure_accepts_next_decision(project):
+def test_corrected_command_failure_accepts_next_decision(service, project):
     fake = FakeResponses([[call('bash', 1, command='cat missing', description='检查')],
                           [call('bash', 2, command='cat input', description='更正')], [say(result(after_minutes=1))]])
     try:
         (project / 'input').write_text('recovered')
         session.save_setting('api_base', fake.url)
-        service = scheduler.Scheduler()
         service.sid = session.create(project, interactive=True).name
         save(service, auto=True)
-        scheduler.main(manual(service))
+        wake(service)
         plan = service.store.get(service.sid)
-        assert plan['used'] == len(fake.requests) == 3
+        assert len(fake.requests) == 3
         journal = service.store.home / 'sessions' / service.sid / 'log/journal.jsonl'
-        rows = [json.loads(line) for line in journal.read_text().splitlines()]
+        rows = [json.loads(line) for line in journal.read_text(encoding='utf-8').splitlines()]
         assert [r['exit_code'] for r in rows if r['kind'] == 'tool_result'] == [1, 0]
         assert plan['runs'][0]['status'] == 'wake' and plan['due'] == plan['runs'][0]['finished'] + 60
     finally:

@@ -96,7 +96,7 @@
 | F012 合并 | `web/merge-target.js`、`web/conversation-tree.js`、`web/state.js` | 仅当前分支待合入主线时显示 F028 双向箭头 |
 | F012 切换 | `web/session-open.js`、`web/app.js`（`fix/session-open`） | 按下时延后重绘，合并重复请求，失败保留原对话连接 |
 | F012 | `conversation_tree.py`、`extensions/context.py`、`web/conversation-tree.js` | `conversation-tree.json`；项目边界与顺序 |
-| F013 | `scheduler/`、`extensions/scheduled_turn.py`、`server.py`、`web/scheduler.js` | `scheduler.sqlite`；预算、暂停与策略恢复 |
+| F013 | `scheduler/`、`server.py`、`web/scheduler.js` | `scheduler.sqlite`；时间计划与执行记录 |
 | F014 | `extensions/rewind.py`、`control.py`、`ui.py` | 会话 `messages.json` 与上下文；两端不切断工具配对 |
 | F015 | `web/index.html`、`web/app.*`、`web/conversation-tree.*`、`web/workbench.js` | 视图偏好；窄栏无项目时仍可切换、添加项目；搜索、活动计数与按键提示 |
 | F016 | 内置 Skill 已移除 | F018 复用投递记录，不恢复自动合并和技能开关 |
@@ -203,8 +203,8 @@ F011 macOS 的 PATH 指向 `/usr/bin/git` 且该版本拒绝 `worktree list --po
 
 F013 每个对话最多绑定一个计划，复用该对话的模型和工作目录，不自动创建新对话或新工作树。
 本地服务运行时调度，支持延迟和指定时间。按普通对话权限发送消息，在原工作树执行；未确认此权限的计划不运行。
-工作目录重叠时不并发，手动忙碌跳过不丢原计划；开启 AI 自主续行时自动使用内置约定。
-权限、触发及预算见 [定时任务说明](scheduler.zh-CN.md)。
+复用服务内 Controller；手动忙碌跳过不丢原计划。开启 AI 自主续行时自动使用内置约定。
+权限、触发及费用见 [定时任务说明](scheduler.zh-CN.md)。
 
 F016 已移除。F018 将 `/init`、`/review`、`/plan`、`/worktree` 作为内置消息命令，不自动列入新对话的技能列表。
 受信任的项目命令、个人命令、同名技能均可覆盖默认命令。个人版 `commands/worktree.md` 移出后才使用内置版。
