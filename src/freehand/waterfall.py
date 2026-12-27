@@ -81,6 +81,9 @@ def queue_reply(c, *, pending):
 
 
 def input_locked(c):
+    if c.waterfall_stage == 'done' and c.workbench:
+        active = c.workbench.hub.waterfall.active
+        return bool(active) and conversation_tree.task_flow(c.dir.name)['id'] in active
     if c.waterfall_stage == 'queued':
         return not conversation_tree.task_flow(c.dir.name)['held']
     return c.waterfall_stage == 'running'
@@ -327,12 +330,16 @@ class Waterfall:
                     raise
                 self.fail(tree.empty_nodes[fid]['project'], fid, exc)
 
-    def notify_queue(self, tree, fid):
+    def notify_inputs(self, tree, fid):
         held = tree.empty_nodes[fid]['flow']['held']
         for sid in tree.children.get(fid, []):
             c = self.hub.controllers.get(sid)
-            if c and c.waterfall_stage == 'queued' and c.listeners:
+            if not c or not c.listeners:
+                continue
+            if c.waterfall_stage == 'queued':
                 c.emit({'type': 'waterfall_queue', 'locked': not held})
+            elif c.waterfall_stage == 'done':
+                c.emit({'type': 'waterfall', 'stage': 'done', 'locked': not held and fid in self.active})
 
     def change(self, path, fid, row, stage, *, held=None, stop=None, anchor=None, after=False):
         sid = row['id']
@@ -371,7 +378,7 @@ class Waterfall:
                 saved['held'] = held
             layout.dirty = True
 
-        self.notify_queue(conversation_tree.layout(edit=update), fid)
+        self.notify_inputs(conversation_tree.layout(edit=update), fid)
 
     def create(self, path, fid, flow, data):
         root = Path(path)
@@ -415,16 +422,23 @@ class Waterfall:
             self.active.pop(fid, None)
             if flow['held']:
                 self.hold(path, fid, False)
+            else:
+                self.notify_inputs(tree, fid)
             return
         for member in rows:
-            if member['stage'] not in ('queued', 'running', 'stopped') or not start and member != row:
+            if not start and member != row:
                 continue
             sid = member['id']
             c = self.hub.controllers.get(sid)
+            # A writable turn moved back to prep stays writable until it becomes idle.
+            if member['stage'] == 'prep' and c not in self.pending:
+                continue
             if not c and workbench.locked(session.sessions_dir() / sid):
                 c = self.hub.controller(sid)
             if c:
                 with c.lock:
+                    if member['stage'] in ('prep', 'done') and c.agent.cfg.get('read_only'):
+                        continue
                     busy = f"Conversation busy. 对话正忙，请稍后再试：{member['title'] or sid}"
                     require(not c.wait_message and c.shell_proc is None, busy, 409)
                     if c.busy or c.elsewhere or c.locked_elsewhere() or c.waiting:
@@ -525,7 +539,7 @@ class Waterfall:
             if order is not None:
                 flow['order'] = order
             tree.dirty = True
-        self.notify_queue(conversation_tree.layout(edit=update), fid)
+        self.notify_inputs(conversation_tree.layout(edit=update), fid)
 
     def action(self, action, data):
         root = self.hub.folder(data.get('path'))
@@ -578,7 +592,14 @@ class Waterfall:
                     self.save(self.hub.controller(child['id']), None)
             elif action == 'start':
                 require(fid not in self.active, 'Already running. 本流已在运行。', 409)
-                self.advance(path, fid, start=True)
+                # Reserve before checking controllers: a concurrent send must either see the lock or be seen busy.
+                self.active[fid] = (None, None)
+                try:
+                    self.advance(path, fid, start=True)
+                except Exception:
+                    if self.active.pop(fid, None):
+                        self.notify_inputs(tree, fid)
+                    raise
                 self.problems.pop(fid, None)
             elif action == 'pause':
                 require(fid in self.active, STALE, 409)

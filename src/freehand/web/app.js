@@ -3237,6 +3237,8 @@ function drawStopping() {
   const state = view.state;
   $("hint").textContent = state?.waterfall_stage === "queued" && state.waterfall_locked
     ? (document.documentElement.lang === "zh-CN" ? "已排队，等待本流执行" : "Queued, waiting for this flow")
+    : state?.waterfall_stage === "done" && state.waterfall_locked
+    ? (document.documentElement.lang === "zh-CN" ? "本流运行中，暂停后可发送消息" : "Pause this flow to send messages")
     : state?.busy && state.stopping ? "Stopping…"
     : state?.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes" : "";
 }

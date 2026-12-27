@@ -590,7 +590,7 @@ class Controller:
 
     def check_input(self) -> None:
         if waterfall.input_locked(self):
-            raise ControlError("Pause the flow before sending. 排队或执行中，请先暂停本流再发送消息。")
+            raise ControlError("Pause the flow before sending. 请先暂停本流再发送消息。")
         if self.agent.cfg.get("input_locked"):
             raise ControlError("当前对话已禁止输入，请先切换对话模式。")
 
@@ -608,7 +608,7 @@ class Controller:
             text = _CommandText(text, display)
         with self.lock:
             self._check_open()
-            if queue_id:
+            if queue_id or self.waterfall_stage == "done":
                 self.check_input()
             conversation_branch.check_send(self)
             if self.busy:

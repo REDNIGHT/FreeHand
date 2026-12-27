@@ -382,6 +382,43 @@ def test_pause_allows_queue_messages_and_continue_returns_to_the_same_task(board
     assert not page.exceptions
 
 
+def test_done_composer_follows_its_flow_without_losing_the_draft(board, chrome_page):
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    running, done = board.create(), board.create()
+    session.set_title(board.client.hub.controller(running).dir, '优化搜索排序')
+    session.set_title(board.client.hub.controller(done).dir, '更新搜索说明')
+    board.post('move', id=done, stage='done')
+    board.queue(running)
+    show(board, page)
+    click(page, f'.wf-dot[data-id="{done}"]')
+    page.wait_for(f"view.session === '{done}' && view.state?.waterfall_stage === 'done' && !$('input').disabled")
+    page.eval("setInput('补充搜索示例')")
+    button = f'.wf-controls:has(.wf-lane[data-flow="{board.flow}"]) .wf-control'
+    first, second = threading.Event(), threading.Event()
+    board.fake.script[:] = [lambda body: first.wait(20) and [say('first')],
+                            lambda body: second.wait(20) and [say('second')]]
+    try:
+        click(page, button)
+        page.wait_for("!!document.querySelector('.wf-dot.running') && $('input').disabled")
+        assert page.eval("$('send').disabled && $('attach').disabled && $('hint').innerText.includes('暂停后')")
+        review_screenshots(page, 'waterfall-done-locked')
+        click(page, button)
+        page.wait_for("!!document.querySelector('.wf-dot.stopped') && !$('input').disabled")
+        first.set()
+        assert page.eval("!$('hint').textContent && !$('send').disabled && !$('attach').disabled")
+        review_screenshots(page, 'waterfall-done-paused')
+        page.wait_for("!!document.querySelector('.wf-control.held')")
+        click(page, button)
+        page.wait_for("!!document.querySelector('.wf-dot.running') && $('input').disabled")
+    finally:
+        first.set()
+        second.set()
+    page.wait_for("document.querySelectorAll('.wf-dot.done').length === 2 && !$('input').disabled")
+    assert page.eval("$('input').value === '补充搜索示例' && !$('send').disabled && !$('hint').textContent")
+    assert not page.exceptions
+
+
 def test_queue_runs_from_bottom_and_moves_in_screen_order(board, chrome_page):
     from test_web_conversation_tree import drag
 

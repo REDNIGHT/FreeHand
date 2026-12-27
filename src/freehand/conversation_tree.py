@@ -140,7 +140,7 @@ def task_flow(sid: str) -> dict:
     if data:
         for fid, node in data.get('empty_nodes', {}).items():
             if 'flow' in node and sid in data['children'].get(fid, []):
-                return node['flow']
+                return dict(node['flow'], id=fid)
     raise TreeError('Cannot find the parent flow. 找不到所属流，请刷新瀑布流。')
 
 

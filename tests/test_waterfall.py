@@ -319,6 +319,7 @@ def test_changed_queue_head_runs_before_old_head_replies(board, change):
         finish_a.set()
         wait_until(lambda: board.task(a)['stage'] == 'done')
         assert board.state()['active'] and board.task(c)['stage'] == 'queued'
+        assert board.client.hub.controller(a).state()['waterfall_locked']
         if change == 'reorder':
             board.post('move', id=c, stage='queued', anchor=d)
         elif change == 'cancel':
@@ -365,8 +366,8 @@ def test_resume_without_another_queued_task(board):
     assert board.task(sid)['stage'] == 'done' and waterfall.RESUME in str(board.fake.requests[-1])
 
 
-@pytest.mark.parametrize('busy_stage', ['stopped', 'queued'])
-def test_pause_unlocks_queue_and_resume_checks_every_execution_and_queue_task(board, busy_stage):
+@pytest.mark.parametrize('busy_stage', ['stopped', 'queued', 'done'])
+def test_pause_unlocks_tasks_and_resume_checks_writable_and_queued_tasks(board, busy_stage):
     a, b, c = board.create(), board.create(), board.create()
     for sid in (a, b, c):
         board.queue(sid)
@@ -381,6 +382,9 @@ def test_pause_unlocks_queue_and_resume_checks_every_execution_and_queue_task(bo
     wait_until(lambda: not board.client.hub.controller(a).busy)
     assert all(not board.client.hub.controller(sid).state()['waterfall_locked'] for sid in (a, b, c))
     sid = a if busy_stage == 'stopped' else c
+    if busy_stage == 'done':
+        sid = board.create()
+        board.post('move', id=sid, stage='done')
     controller = board.client.hub.controller(sid)
     session.set_title(controller.dir, '处理中')
     ready = threading.Event()
@@ -400,23 +404,67 @@ def test_pause_unlocks_queue_and_resume_checks_every_execution_and_queue_task(bo
     assert len(board.fake.requests) == 5
 
 
-def test_start_and_advance_do_not_wait_for_prep_or_done_conversations(board):
+def test_start_and_advance_allow_read_only_prep_but_wait_for_writable_done(board):
     prep, done = board.create(), board.create()
     board.post('move', id=done, stage='done')
-    board.queue(board.create())
-    board.queue(board.create())
-    release = threading.Event()
-    board.fake.script[:2] = [lambda body: release.wait(15) and [say('manual')]] * 2
+    session.set_title(board.client.hub.controller(done).dir, '更新文档')
+    queued = [board.create(), board.create()]
+    for sid in queued:
+        board.queue(sid)
+    release, finish = threading.Event(), threading.Event()
+    board.fake.script[:2] = [lambda body: release.wait(15) and [say('prep')],
+                            lambda body: finish.wait(15) and [say('done')]]
     try:
         for n, sid in enumerate((prep, done), 1):
             assert board.client.request(f'/api/sessions/{sid}/message', {'text': 'manual'})[0] == 200
             wait_until(lambda: len(board.fake.requests) == n)
+        assert '更新文档' in board.post('start', status=409)['error']
+        assert not board.state()['active'] and len(board.fake.requests) == 2
+        assert [r['id'] for r in board.state()['rows'] if r['stage'] == 'queued'] == queued
+        assert not board.client.hub.controller(done).state()['waterfall_locked']
+        board.post('move', id=done, stage='prep')
+        assert '更新文档' in board.post('start', status=409)['error']
+        finish.set()
+        wait_until(lambda: board.config(done).get('read_only'))
         board.post('start')
         wait_until(lambda: not board.state()['active'])
         assert len(board.fake.requests) == 4 and board.client.hub.controller(prep).busy
     finally:
         release.set()
+        finish.set()
     wait_until(lambda: not any(board.client.hub.controller(s).busy for s in (prep, done)))
+
+
+def test_active_flow_locks_done_tasks_only_in_its_own_lane(board):
+    from freehand.control import ControlError
+
+    other = board.post('add', directory='other', branch='other', **board.source)['id']
+    elsewhere = board.post('create', flow=other)['id']
+    board.post('move', flow=other, id=elsewhere, stage='done')
+    a, done, prep = board.create(), board.create(), board.create()
+    board.post('move', id=done, stage='done')
+    board.queue(a)
+    controller = board.client.hub.controller(done)
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(15) and [say('A')]
+    try:
+        board.post('start')
+        wait_until(lambda: board.fake.requests)
+        assert controller.state()['waterfall_locked']
+        assert board.client.request(f'/api/sessions/{done}/message', {'text': 'blocked'})[0] == 409
+        with pytest.raises(ControlError, match='暂停'):
+            controller.send('blocked', unattended=True)
+        assert len(board.fake.requests) == 1 and not controller.busy
+        for sid in (prep, elsewhere):
+            assert board.client.request(f'/api/sessions/{sid}/message', {'text': 'allowed'})[0] == 200
+            wait_until(lambda: not board.client.hub.controller(sid).busy)
+    finally:
+        release.set()
+    wait_until(lambda: not board.state()['active'])
+    assert not controller.state()['waterfall_locked']
+    assert board.client.request(f'/api/sessions/{done}/message', {'text': 'manual'})[0] == 200
+    wait_until(lambda: not controller.busy)
+    assert len(board.fake.requests) == 4
 
 
 def test_queue_rejects_waiting_and_stopping_conversations(board, monkeypatch):
@@ -759,6 +807,7 @@ def test_automatic_dispatch_failure_keeps_queue_and_requires_manual_restart(boar
     assert state['held'] and state['problem'] == 'test dispatch failed'
     assert [row['id'] for row in state['rows'] if row['stage'] == 'queued'] == [b, c]
     assert board.task(a)['stage'] == 'done' and board.task(b) == original
+    assert not board.client.hub.controller(a).state()['waterfall_locked']
     assert board.config(b)['read_only'] and len(board.fake.requests) == 1
     board.post('start')
     wait_until(lambda: not board.state()['active'])
@@ -810,6 +859,7 @@ def test_branch_change_between_tasks_holds_before_sending_next_message(board):
     wait_until(lambda: not board.state()['active'])
     assert board.state()['held'] and 'Branch mismatch' in board.state()['problem']
     assert board.task(a)['stage'] == 'done' and board.task(b) == original
+    assert not board.client.hub.controller(a).state()['waterfall_locked']
     assert board.config(b)['read_only'] and len(board.fake.requests) == 1
 
 
