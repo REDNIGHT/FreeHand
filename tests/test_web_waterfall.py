@@ -136,7 +136,8 @@ def test_board_and_details(board, chrome_page):
     assert page.eval("""(() => {
         const colors = [...document.querySelectorAll('.wf-area')].slice(0, 4)
             .map(area => getComputedStyle(area).backgroundColor);
-        return colors[0] !== colors[1] && colors[0] === colors[2] && colors[1] === colors[3];
+        const done = getComputedStyle(document.querySelector('.wf-columns'), '::before').backgroundColor;
+        return colors[0] !== colors[1] && colors[0] === colors[2] && colors[1] === done && colors[3] === 'rgba(0, 0, 0, 0)';
     })()""")
     review_screenshots(page, 'waterfall-details')
     click(page, '.wf-toggle')
@@ -203,6 +204,15 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
     main, side, third, fourth = layout()
     assert len({col['done'][0] for col in (main, side, third, fourth)}) == 1
     assert fourth['done'][1] > main['done'][1] > side['done'][1] == third['done'][1]
+    assert page.eval("""(() => {
+        const body = document.querySelector('.wf-columns'), band = getComputedStyle(body, '::before');
+        const footer = document.querySelector('.wf-footer').getBoundingClientRect();
+        const ends = [...body.querySelectorAll('.wf-column > [data-stage=done]')].map(e => e.getBoundingClientRect());
+        return band.content !== 'none' && band.gridArea === '2 / 1 / 3 / -1' &&
+            band.width === getComputedStyle(body).width && parseFloat(band.width) === footer.width &&
+            parseFloat(band.height) + parseFloat(band.borderTopWidth) === Math.max(...ends.map(e => e.height)) &&
+            ends[0].left === footer.left && ends.at(-1).right < footer.right;
+    })()""")
     assert list(main) == ['prep', 'queued', 'running', 'done']
     assert [r[2] for r in main.values()] == ['准备', '排队', '执行中', '结束']
     assert list(side) == ['pinned', 'prep', 'queued', 'running', 'done']
