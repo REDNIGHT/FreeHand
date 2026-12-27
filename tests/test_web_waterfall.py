@@ -496,6 +496,46 @@ def test_queue_runs_from_bottom_and_moves_in_screen_order(board, chrome_page):
     assert sent == ['执行 A', '执行 B', '执行 C', '执行 D'] and not page.exceptions
 
 
+def test_waiting_hourglass_only_on_the_busy_queue_head(board, chrome_page):
+    from repl_driver import wait_until
+
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    a, b, c = [board.create() for _ in range(3)]
+    for sid, title in ((a, 'A 搜索排序'), (b, 'B 关键词高亮'), (c, 'C 结果分组')):
+        session.set_title(board.client.hub.controller(sid).dir, title)
+    board.queue(a)
+    first, manual, second = threading.Event(), threading.Event(), threading.Event()
+    board.fake.script[:] = [lambda body: first.wait(30) and [say('A 完成')],
+                            lambda body: manual.wait(30) and [say('检查完成')],
+                            lambda body: second.wait(30) and [say('B 完成')], [say('C 完成')]]
+    try:
+        board.post('start')
+        wait_until(lambda: board.fake.requests)
+        board.client.hub.controller(b).send('先检查关键词匹配范围。')
+        wait_until(lambda: len(board.fake.requests) == 2)
+        board.queue(b)
+        board.queue(c)
+        show(board, page)
+        click(page, f'.wf-dot[data-id="{b}"]')
+        page.wait_for(f"view.session === '{b}' && !!document.querySelector('.wf-dot.running')")
+        assert not page.eval("!!document.querySelector('.wf-wait')")
+        first.set()
+        page.wait_for("!!document.querySelector('.wf-dot.done') && !document.querySelector('.wf-dot.running')")
+        assert page.eval("[...document.querySelectorAll('.wf-dot:has(.wf-wait)')].map(b => b.dataset.id)") == [b]
+        assert page.eval("document.querySelector('.wf-dot.queued:has(.wf-wait)').title").endswith('等待当前对话处理完成')
+        review_screenshots(page, 'waterfall-waiting-head')
+        manual.set()
+        page.wait_for(f"document.querySelector('.wf-dot.running')?.dataset.id === '{b}'")
+        assert not page.eval("!!document.querySelector('.wf-wait')")
+    finally:
+        first.set()
+        manual.set()
+        second.set()
+    page.wait_for("document.querySelectorAll('.wf-dot.done').length === 3")
+    assert len(board.fake.requests) == 4 and not page.exceptions
+
+
 def test_interrupted_queue_marks_d_and_stops_in_front_of_c_and_b(board, chrome_page):
     from repl_driver import wait_until
 

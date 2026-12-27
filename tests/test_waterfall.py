@@ -326,6 +326,7 @@ def test_changed_queue_head_runs_before_old_head_replies(board, change):
         wait_until(lambda: board.task(a)['stage'] == 'done')
         assert board.state()['active'] and board.task(c)['stage'] == 'queued'
         assert board.client.hub.controller(a).state()['waterfall_locked']
+        assert [r['id'] for r in board.state()['rows'] if r.get('waiting')] == [d]
         if change == 'reorder':
             board.post('move', id=c, stage='queued', anchor=d)
         elif change == 'cancel':
@@ -334,6 +335,7 @@ def test_changed_queue_head_runs_before_old_head_replies(board, change):
             board.client.hub.flag(d, 'archived', True)
         wait_until(lambda: board.task(c)['stage'] == 'running', timeout=3, what='new head C')
         assert controller.busy
+        assert not any(r.get('waiting') for r in board.state()['rows'])
         finish_d.set()
         wait_until(lambda: not controller.busy)
         assert board.task(c)['stage'] == 'running'

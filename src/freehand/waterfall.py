@@ -229,6 +229,10 @@ class Waterfall:
                             problem=self.problems.get(fid), archived=[])
                 try:
                     rows = self.rows(tree, fid)
+                    if flow['active'] and self.active[fid][0] is None:
+                        head = next((r for r in rows if r['stage'] == 'queued'), None)
+                        if head and head.get('blocked') is False:
+                            head['waiting'] = True
                     rows.sort(key=lambda r: pin_time(tree, r), reverse=True)
                     flow['rows'] = [dict(r, stage='pinned') if pin_time(tree, r) else r for r in rows]
                 except WorkbenchError as exc:

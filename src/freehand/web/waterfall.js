@@ -263,11 +263,13 @@ window.freehandWaterfall = (() => {
     if (row.stage === 'pinned' && wide) face.append(icon('pin'));
     face.append(wide ? el('bdi', 'raw', title) : Array.from(title)[0]);
     const stop = row.stop;
-    const hint = [title, row.blocked && interrupted(), stop && stopLabel(stop), stop?.detail]
+    const waiting = row.waiting && tr('Waiting for the current conversation to finish', '等待当前对话处理完成');
+    const hint = [title, waiting, row.blocked && interrupted(), stop && stopLabel(stop), stop?.detail]
       .filter(Boolean).join('\n');
     const b = button(`wf-dot ${row.stage}`, hint, face);
-    if (row.blocked || stop) {
-      const badge = el('b', 'wf-stop', {paused: '⏸', restart: '↻'}[stop?.reason] ?? '!');
+    if (waiting || row.blocked || stop) {
+      const badge = waiting ? el('b', 'wf-wait', '⏳')
+        : el('b', 'wf-stop', {paused: '⏸', restart: '↻'}[stop?.reason] ?? '!');
       badge.setAttribute('aria-hidden', 'true');
       b.append(badge);
     }
