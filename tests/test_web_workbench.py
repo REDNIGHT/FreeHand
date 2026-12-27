@@ -20,6 +20,30 @@ def start(page, client, sid):
     page.wait_for(f"view.session === {json.dumps(sid)} && Boolean(view.state) && Boolean(window.freehandWorkbench)")
 
 
+def test_closed_csv_preview_skips_localization_until_reopened(client, chrome_page):
+    page = chrome_page
+    sid = create(client)
+    (client.hub.cwd / 'data.csv').write_text('name,value\nsample,42\n')
+    start(page, client, sid)
+    page.eval("previewFile(view.session, 'data.csv')")
+    page.wait_for("Boolean(document.querySelector('#drawer .data-table'))")
+    page.eval("$('drawer-close').click()")
+    assert page.eval("$('drawer').hidden && Boolean(document.querySelector('#drawer .data-table'))")
+
+    # Count walks rather than timing them: even a tiny table exposes the extra work on every UI update.
+    page.eval("""window.drawerWalks = 0;
+        const walk = document.createTreeWalker.bind(document);
+        document.createTreeWalker = (root, ...args) => {
+            if (root === $('drawer')) window.drawerWalks++;
+            return walk(root, ...args);
+        };
+        freehandLanguage('zh')""")
+    assert page.eval('window.drawerWalks') == 0
+    page.eval("previewFile(view.session, 'data.csv')")
+    page.wait_for("$('drawer-title').textContent === '文件预览'")
+    assert page.eval("document.querySelector('#drawer .data-table td').textContent") == 'sample'
+
+
 def test_workbench_panels_file_csv_git_and_safe_review(client, chrome_page):
     sid = create(client)
     cwd = client.hub.cwd
@@ -95,10 +119,13 @@ def test_terminal_does_not_send_model_messages_and_appearance_survives_reload(cl
                      "s.value='zh'; "
                      "s.dispatchEvent(new Event('change')); })()")
     assert chrome_page.eval("document.documentElement.lang") == "zh-CN"
-    chrome_page.wait_for("$('settings').textContent === '设置'")
+    # The compact sidebar uses an icon: its tooltip and accessible label identify Settings.
+    localized = "$('settings').title === '设置' && $('settings').getAttribute('aria-label') === '设置'"
+    chrome_page.wait_for(localized)
     chrome_page.eval("freehandStorage.flush()")
     chrome_page.navigate(server.address(client.httpd, client.hub))
-    chrome_page.wait_for("document.documentElement.lang === 'zh-CN'")
+    chrome_page.wait_for("document.documentElement.lang === 'zh-CN' && input.placeholder.includes('问个问题')")
+    assert chrome_page.eval(localized)
     assert client.hub.controller(sid).agent.meta["model_calls"] == 0
     assert not chrome_page.exceptions
 
@@ -201,6 +228,26 @@ def test_overview_commits_shows_the_branch_and_settings_is_one_window(client, ch
     assert not chrome_page.exceptions
 
 
+def test_skill_settings_keep_shared_skills_read_only_and_separate_from_project(default_profile, client, chrome_page):
+    for root, name in [(default_profile, "managed-notes"), (default_profile.parent / ".agents", "shared-notes"),
+                       (client.hub.cwd / ".agents", "project-notes")]:
+        skill = root / "skills" / name / "SKILL.md"
+        skill.parent.mkdir(parents=True)
+        skill.write_text(f"---\nname: {name}\ndescription: Example skill\n---\n", encoding="utf-8")
+    start(chrome_page, client, create(client))
+    chrome_page.eval("void openSettings('skills')")
+    chrome_page.wait_for("document.body.innerText.includes('shared-notes')")
+    groups = chrome_page.eval("""Array.from(document.querySelectorAll('.pane > h3'), h => {
+        const card = h.nextElementSibling;
+        return [h.innerText, card.innerText.split('\\n')[0], card.querySelectorAll('button').length];
+    })""")
+    assert ["Shared personal skills (read-only)", "shared-notes", 0] in groups
+    assert ["From this project", "project-notes", 0] in groups
+    # The workbench fetches managed skills separately after Settings renders the other groups.
+    chrome_page.wait_for("document.querySelector('.pane .settings-more')?.innerText.includes('managed-notes')")
+    assert chrome_page.eval("document.body.innerText.split('managed-notes').length === 2")
+
+
 def test_context_settings_are_opt_in_and_save_current_or_new_defaults(client, chrome_page):
     sid = create(client)
     start(chrome_page, client, sid)
@@ -276,6 +323,8 @@ def test_files_shows_its_folder_as_steps_and_keeps_it_when_a_file_is_opened_and_
     chrome_page.wait_for("Boolean(document.querySelector('#drawer .file-row'))")
     folder = "[...document.querySelectorAll('#drawer .file-row .file-name')].find(b => b.textContent.trim() === %s)"
     chrome_page.eval(f"{folder % json.dumps('src')}.click()")
+    # a file has the mark of its type here too, as where a reply names it
+    chrome_page.wait_for(f"Boolean({folder % json.dumps('app.js')}?.querySelector('.file-type.fi-javascript'))")
     crumbs = "[...document.querySelectorAll('#drawer .crumb')].map(c => c.textContent).join('/')"
     chrome_page.wait_for(f"{crumbs}.endsWith('/src')")
     # the list's options are in its menu, not three pop-up menus above it
@@ -392,3 +441,37 @@ def test_personal_command_is_in_slash_menu_not_skill_settings(client, chrome_pag
     assert names.count("personal-skill") == 1 and names.count("project-skill") == 1
     assert "worktree" not in names
     assert "Built-in skills" not in chrome_page.eval("document.querySelector('dialog.settings').textContent")
+
+
+def test_git_names_an_untracked_file_as_a_person_would_and_offers_the_commit_once_something_is_staged(
+        client, chrome_page):
+    sid = create(client)
+    cwd = client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    (cwd / "new.md").write_text("one\n")
+    start(chrome_page, client, sid)
+    chrome_page.eval("freehandWorkbench.open('git')")
+    chrome_page.wait_for("Boolean(document.querySelector('.git-files .git-st'))")
+    assert chrome_page.eval("(s => [s.textContent, s.title])(document.querySelector('.git-files .git-st'))") == [
+        "U", "Untracked"]
+    commit = "[...document.querySelectorAll('.git-commit .btn')].find(b => b.textContent === 'Commit staged')"
+    assert not chrome_page.eval(f"{commit}.classList.contains('ink')")
+    assert chrome_page.eval("document.querySelector('.git-message input').placeholder") == "Commit message"
+    chrome_page.eval("window.draft = document.querySelector('.git-message input'); draft.value = 'Keep this';"
+                     "draft.dispatchEvent(new Event('input')); true")
+    git(cwd, "add", ".")
+    chrome_page.eval("freehandPanels.refresh({pr:false}).then(() => true)")
+    chrome_page.wait_for(f"{commit}?.classList.contains('ink')")
+    assert chrome_page.eval("document.querySelector('.git-files .git-st').textContent") == "A"
+    assert chrome_page.eval("draft.isConnected && draft.value === 'Keep this'")
+    chrome_page.eval("document.querySelector('.workbench').style.width = '280px'")
+    assert chrome_page.eval("""(() => {
+        const line = document.querySelector('.git-commit'), button = line.querySelector('button');
+        return line.scrollWidth <= line.clientWidth && draft.offsetWidth > 0 &&
+          draft.getBoundingClientRect().top === button.getBoundingClientRect().top;
+    })()""")
+    git(cwd, "rm", "--cached", "new.md")
+    chrome_page.eval("freehandPanels.refresh({pr:false}).then(() => true)")
+    chrome_page.wait_for(f"!{commit}.classList.contains('ink')")
+    assert chrome_page.eval("draft.isConnected && draft.value === 'Keep this'")
+    assert not chrome_page.exceptions

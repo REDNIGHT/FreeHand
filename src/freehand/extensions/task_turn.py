@@ -124,7 +124,7 @@ def start(hub, c, root, item, child, task_path, sources):
                 panel.clear_turn_state(c.dir)
         c.listeners.append(receive)
         try:
-            c.send(message(root, item, task_path, sources))
+            c.send(message(root, item, task_path, sources), unattended=True)
         except Exception:
             c.listeners.remove(receive)
             panel.clear_turn_state(c.dir)

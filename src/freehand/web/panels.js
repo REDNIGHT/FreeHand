@@ -217,12 +217,8 @@
     }
     if (!overview) mergeTarget.update(result);
     if (showing()) {
-      if (result.repo && !result.error) {
-        panel.update(result);
-        if (localView && !mergeTarget.panelButton.isConnected) {
-          $('drawer-body').querySelector('.git-content').prepend(mergeTarget.panelButton);
-        }
-      } else panel.failed(result.error || tr("Not a repository.", "不是版本库。"));
+      if (result.repo && !result.error) panel.update(result, mergeTarget.panelButton);
+      else panel.failed(result.error || tr("Not a repository.", "不是版本库。"));
     }
     if (!overview && !result.error) dispatchEvent(new Event("freehand-checkout-refreshed"));
     return result;
@@ -753,7 +749,11 @@
         else void refresh({ initial: true });
       }
       terminal.sessionChanged();
-    } else if (wasBusy && !busy) soon();
+    } else if (wasBusy && !busy) {
+      // A turn can remove worktrees; leave the visible snapshot alone until a manual refresh.
+      if (checkout()?.tab === "Worktrees") void checkBranch();
+      else soon();
+    }
     wasBusy = busy;
     drawHeader();
   });

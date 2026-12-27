@@ -14,8 +14,8 @@ if TYPE_CHECKING:
     from freehand.extensions.history import HistoryIndex
 
 # Invalidate old positions when segmentation rules change. Arrays use native byte order.
-_MAGIC = b'FHIDX01' + sys.byteorder[:1].encode()
-_TOOLS = (None, 'bash', 'switch_worktree', 'apply_patch', 'view_image', 'finish')
+_MAGIC = b'FHIDX02' + sys.byteorder[:1].encode()
+_TOOLS = (None, 'bash', 'switch_worktree', 'apply_patch', 'view_image', 'finish', 'request_user_input')
 # Format, segment limit, file identity/size/times, image count, pending tool, array lengths, journal boundary digest.
 _HEADER = struct.Struct('<8sIQQQqqQB4Q32s')
 _CHECKSUM = 32

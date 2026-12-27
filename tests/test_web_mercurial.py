@@ -1,5 +1,5 @@
 """The desktop/web Mercurial panel, in an isolated Chromium profile."""
-from browser_ui import refresh_worktrees
+from browser_ui import refresh_worktrees, review_screenshots
 from browser_ui import check_checkout_times
 from test_mercurial import client as hg_client, repo as hg_repo
 from test_web_e2e import chrome_page as page_fixture
@@ -58,8 +58,8 @@ def test_native_hg_conflict_has_no_review_controls(client, repo, chrome_page):
     assert not page.eval("document.querySelector('.git-content').textContent.includes('Review conflicts')")
     assert not page.eval("!!document.querySelector('.git-options, .vcs-conflict')")
     page.eval("document.querySelector('[data-name=Branches]').click()")
-    page.wait_for("!!document.querySelector('.hg-create-refs')")
-    page.eval("document.querySelector('.hg-create-refs button').click()")
+    page.wait_for("!!document.querySelector('.hg-set-branch')")
+    page.eval("document.querySelector('.hg-set-branch').click()")
     page.wait_for("document.querySelector('#toasts').innerText.includes('Finish the merge first')")
     assert not page.eval('dialog.open')
     assert 'U code' in hg(repo, 'resolve', '--list')
@@ -149,20 +149,72 @@ def test_hg_branch_menu_switches_bookmark_in_place(client, repo, chrome_page):
     assert page.eval("""(() => {
         const pane = document.querySelector('.vcs-pane');
         const lines = [...pane.querySelectorAll('.hg-ref')];
-        const actions = pane.lastElementChild;
+        const heading = pane.querySelector('.hg-named-heading');
         return !pane.querySelector('.card') && lines.length === 3 &&
             lines.every(r => r.querySelector('code').title.includes('0:') && !r.innerText.includes('0:') &&
                 getComputedStyle(r).flexWrap === 'nowrap' && r.scrollWidth <= r.clientWidth) &&
-            actions.getBoundingClientRect().top >= lines[2].getBoundingClientRect().bottom &&
-            [...actions.querySelectorAll('button')].map(b => b.textContent);
-    })()""") == ['Create & switch branch…', 'Create & switch bookmark…']
+            heading.getBoundingClientRect().bottom <= lines[2].getBoundingClientRect().top &&
+            heading.querySelector('button').textContent === 'Set branch name…';
+    })()""")
     assert page.eval("""[...document.querySelectorAll('.hg-ref')].map(r =>
         [...r.querySelectorAll('button')].map(b => b.innerText))""") == [
             ['Rename…', 'Deactivate'], ['Switch', 'Rename…', 'Delete…'], ['Close']]
-    page.eval("document.querySelector('.hg-create-refs button:last-child').click()")
+    page.eval("document.querySelector('.branch-tools button').click()")
+    page.wait_for('dialog.open')
     page.eval("dialog.querySelector('input').value = 'my/bookmark'; dialog.querySelector('.ink').click()")
-    page.wait_for("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'my/bookmark'", timeout=30)
-    assert 'my/bookmark' in hg(repo, 'bookmarks')
+    page.wait_for("!!document.querySelector('[data-ref-name=\"my/bookmark\"]')", timeout=30)
+    assert page.eval("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'first'")
+    assert '*first' in hg(repo, 'bookmarks', '-T', '{if(active,"*","")}{bookmark}\n').splitlines()
+    assert 'my/bookmark' in hg(repo, 'bookmarks', '-T', '{if(active,"*","")}{bookmark}\n').splitlines()
+    assert not page.exceptions
+
+
+def test_hg_branch_toolbar_filters_and_only_drafts_ai_cleanup(client, repo, chrome_page):
+    from browser_ui import click
+    from freehand import conversation_branch, hgflow
+
+    page = chrome_page
+    hg(repo, 'branch', 'old-feature')
+    hg(repo, 'commit', '--date', '2020-01-02 00:00 +0000', '-m', 'old branch')
+    hg(repo, 'bookmark', '--inactive', 'old-review')
+    hg(repo, 'update', '-r', '0')
+    hg(repo, 'bookmark', 'active-review')
+    sid = create(client)
+    c = client.hub.controller(sid)
+    conversation_branch.save_merge(c.dir, {'hgRef': {'kind': 'branch', 'name': 'default', 'path': str(repo)}})
+    start(page, client, sid)
+    page.eval("freehandLanguage('zh'); freehandWorkbench.open('git', {tab: 'Branches'})")
+    page.wait_for("document.querySelector('.branch-tools input')?.placeholder === '搜索' && "
+                  "document.querySelector('.branch-mainline span')?.textContent.includes('default')")
+    assert page.eval("[...document.querySelectorAll('.branch-tools .btn')].map(b => b.textContent)") == [
+        '新建', 'AI 清理']
+    assert page.eval("document.querySelector('.hg-set-branch').textContent") == '设置分支名…'
+    assert page.eval('''(() => {
+      const nodes = [...document.querySelectorAll('.branch-tools input, .branch-tools button')];
+      const center = node => { const r = node.getBoundingClientRect(); return r.top + r.height / 2; };
+      return nodes.length === 4 && nodes.every(node => Math.abs(center(node) - center(nodes[0])) < 1)
+        && document.querySelector('.branch-mainline').getBoundingClientRect().bottom < center(nodes[0]);
+    })()''')
+    review_screenshots(page, 'hg-branches-toolbar')
+    click(page, '.branch-tools input')
+    page.call('Input.insertText', {'text': 'OLD-'})
+    visible = "[...document.querySelectorAll('.hg-ref:not([hidden])')].map(row => row.dataset.refName)"
+    assert page.eval(visible) == ['old-review', 'old-feature']
+    hg(repo, 'bookmark', '--inactive', 'old-copy')
+    click(page, '.branch-tools .refresh')
+    page.wait_for("!!document.querySelector('[data-ref-name=old-copy]:not([hidden])')")
+    assert page.eval(visible) == ['old-copy', 'old-review', 'old-feature']
+    before = hgflow.branch_view(repo)
+    page.eval("setInput('draft'); keepDraft()")
+    click(page, '.branch-tools .btn:has(+ .refresh)')
+    page.wait_for("input.value.includes('命名分支（快照，请实时复核）')")
+    draft = page.eval('input.value')
+    assert draft.startswith('draft\n\n') and '"branch":"default"' in draft
+    assert all(part in draft for part in ('建议删除的书签', '建议关闭的命名分支', '至少 7 天没有新提交',
+                                          '本轮只读分析', '另发一条消息确认', '取消激活并删除', '关闭提交'))
+    assert all(name in draft for name in ('"old-review"', '"old-feature"', '"active-review"', '2020-01-02'))
+    assert page.eval('document.activeElement === input && !dialog.open')
+    assert c.agent.meta['model_calls'] == 0 and hgflow.branch_view(repo) == before
     assert not page.exceptions
 
 
@@ -507,8 +559,8 @@ def test_create_and_commit_hg_branch_in_panel(client, repo, chrome_page):
     start(page, client, create(client))
     page.eval("freehandWorkbench.open('git')")
     page.eval("document.querySelector('[data-name=Branches]').click()")
-    page.wait_for("!!document.querySelector('.hg-create-refs')")
-    page.eval("document.querySelector('.hg-create-refs button').click()")
+    page.wait_for("!!document.querySelector('.hg-set-branch')")
+    page.eval("document.querySelector('.hg-set-branch').click()")
     page.eval("dialog.querySelector('input').value = 'feature/login'; dialog.querySelector('.ink').click()")
     page.wait_for("document.querySelector('.hg-ref code')?.title.includes('Pending first commit')", timeout=30)
     assert page.eval("document.querySelector('.hg-ref').innerText") == '● feature/login'
@@ -516,14 +568,14 @@ def test_create_and_commit_hg_branch_in_panel(client, repo, chrome_page):
     assert 'feature/login' not in hg(repo, 'branches')
     (repo / 'code').write_text('local work')
     for confirm in (False, True):
-        page.eval("document.querySelector('.hg-create-refs button').click()")
+        page.eval("document.querySelector('.hg-set-branch').click()")
         page.wait_for("dialog.open && !!dialog.querySelector('input')")
         page.eval("dialog.querySelector('input').value = 'feature/ui'; dialog.querySelector('.ink').click()")
         page.wait_for("dialog.open && dialog.innerText.includes('Replace pending branch name?')")
         assert all(name in page.eval('dialog.innerText') for name in ['feature/login', 'feature/ui'])
         if not confirm:
             page.eval("dialog.querySelector('.row button').click()")
-            page.wait_for("!dialog.open && !document.querySelector('.hg-create-refs button').disabled")
+            page.wait_for("!dialog.open && !document.querySelector('.hg-set-branch').disabled")
             assert hg(repo, 'branch').strip() == 'feature/login'
         else:
             page.eval("dialog.querySelector('.ink').click()")

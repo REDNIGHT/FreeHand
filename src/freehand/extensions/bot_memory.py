@@ -62,7 +62,7 @@ def start(c, memory: str, limit: int) -> Future:
 
     c.listeners.append(receive)
     try:
-        c.send(text, display={'text': TITLE, 'command': {}})
+        c.send(text, unattended=True, display={'text': TITLE, 'command': {}})
     except Exception:
         c.listeners.remove(receive)
         raise

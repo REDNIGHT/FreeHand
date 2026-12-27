@@ -14,11 +14,18 @@
 .git-heading { justify-content: space-between; }
 .git-options { border-color: transparent; font-size: 12px; color: var(--muted); }
 .git-content { display: flex; flex-direction: column; gap: 12px; }
-.branch-mainline { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none;
+.branch-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+.branch-mainline { display: flex; align-items: center; justify-content: space-between; gap: 8px;
   color: var(--soft); font-size: 13px; padding: 6px 8px; border-bottom: 1px solid var(--hair); }
 .branch-mainline span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .branch-mainline:is(:enabled:hover, [aria-expanded=true]) { background: var(--hover); color: var(--ink); }
 .branch-mainline[aria-expanded=true] .i { transform: rotate(180deg); }
+:is(.worktree-tools, .branch-tools) { display: flex; align-items: center; gap: 6px; }
+:is(.worktree-tools, .branch-tools) label { position: relative; flex: 1; min-width: 0; }
+:is(.worktree-tools, .branch-tools) label .i { position: absolute; left: 8px; top: 50%; transform: translateY(-50%);
+  color: var(--muted); }
+:is(.worktree-tools, .branch-tools) .wb-filter { padding-inline-start: 29px; }
+.branch-tools .btn { flex: none; white-space: nowrap; }
 .git-content > .btn { align-self: flex-end; }
 .git-selection[hidden] { display: none; }
 .git-files > .lede { padding: 16px; }
@@ -41,7 +48,7 @@
 /* a file is a name with its kind beside it, read from the left, as a file browser has it */
 .file-row .file-name.btn { justify-content: flex-start; gap: 9px; padding: 5px 6px; font: 400 13px/1.4 var(--sans);
   color: var(--ink); }
-.file-row .file-name .i { width: 15px; height: 15px; color: var(--muted); }
+.file-row .file-name .i { width: 15px; height: 15px; flex: none; }
 .file-row .file-name.folder .i { color: var(--violet); }
 .file-row .file-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-row .sub { color: var(--faint); font-variant-numeric: tabular-nums; }
@@ -113,6 +120,13 @@
 .git-st.st-R { color: #2563eb; }
 .git-unchecked { margin-left: auto; font-size: 11px; color: var(--muted, #6b7280); white-space: nowrap; }
 .git-patch.diff { padding: 0; background: var(--bg); }
+.wb-review .git-patch.diff { border: 0; border-radius: 0; }
+.wb-review .git-patch.diff > .d-file { margin-bottom: 0; }
+.git-commit { flex-wrap: nowrap; }
+.git-commit .git-message { flex: 1; min-width: 0; }
+.git-commit .git-message input { height: 34px; padding: 0 12px; border-radius: 8px; }
+.git-commit .git-message input:focus { outline: none; border-color: var(--muted); box-shadow: var(--ring); }
+.git-commit > .btn { height: 34px; flex: none; border-radius: 8px; }
 .workbench .fine-print { font-size: 11.5px; color: var(--faint); }
 .workbench .usage-empty { padding: 18px 0; text-align: center; color: var(--faint); border: 1px dashed var(--hair);
   border-radius: 10px; }
@@ -198,14 +212,14 @@ dialog.settings .card.conn-sub .model-checklist-row .model-checklist-mark { colo
 .vcs-pane { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .vcs-pane:empty { display: none; }
 .workbench .wb-tabs.hg-tabs { flex-wrap: wrap; }
-.hg-create-refs { justify-content: flex-end; }
+.hg-named-heading { justify-content: space-between; }
 .hg-refs { gap: 12px; container-type: inline-size; }
 .hg-ref { flex-wrap: nowrap; }
 .hg-ref .file-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hg-ref .btn { flex-shrink: 0; }
 @container (max-width: 400px) {
   .hg-ref { gap: 4px; }
-  .hg-ref .btn, .hg-create-refs .btn { font-size: 12px; padding: 5px 6px; }
+  .hg-ref .btn, .hg-set-branch { font-size: 12px; padding: 5px 6px; }
 }
 .hg-worktree .what, .hg-scan-result { overflow-wrap: anywhere; }
 .workbench .card.hg-worktree { flex-wrap: nowrap; gap: 5px; container-type: inline-size; }

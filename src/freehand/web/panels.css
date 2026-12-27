@@ -207,6 +207,12 @@ dialog.stacked { z-index: 2; }
 .workbench .wb-tabs .btn.on { background: var(--thumb); color: var(--ink); font-weight: 500;
   box-shadow: 0 1px 2px rgba(0, 0, 0, .1), 0 0 0 .5px rgba(0, 0, 0, .05); }
 
+.workbench .git-tabs { align-self: stretch; gap: 18px; padding: 0; border-radius: 0; background: none;
+  border-bottom: 1px solid var(--hair); }
+.workbench .git-tabs .btn { padding: 4px 0 8px; border-radius: 0; font-size: 13px; color: var(--muted); }
+.workbench .git-tabs .btn:hover { background: none; color: var(--ink); }
+.workbench .git-tabs .btn.on { background: none; box-shadow: inset 0 -2px 0 var(--ink); }
+
 /* Preview: a browser's bar, then the page, edge to edge */
 #drawer-body:has(> .workbench[data-section="preview"]) { padding: 0; display: flex; flex-direction: column; }
 .workbench[data-section="preview"] { flex: 1; gap: 0; padding: 0; min-height: 0; }

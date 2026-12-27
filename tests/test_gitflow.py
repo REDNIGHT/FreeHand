@@ -437,3 +437,92 @@ def test_switch_rolls_back_configuration_if_metadata_write_fails(client, monkeyp
     assert c.agent.cfg["workdir"] == session.info(c.dir)["cwd"] == str(cwd)
     c.agent.load_config()
     assert c.agent.cfg["workdir"] == str(cwd)
+
+
+def test_file_revert_refuses_a_directory_before_touching_any_selected_file(client):
+    sid = create(client)
+    c = client.hub.controller(sid)
+    notes = c.cwd / "notes"
+    notes.write_text("original")
+    commit = c.snaps.checkpoint("remove notes")
+    notes.unlink()
+    c.report_changes(commit)
+    notes.mkdir()
+    (notes / "mine.txt").write_text("mine")
+    other = c.cwd / "a.txt"
+    other.write_text("keep")
+    status, data = client.request(f"/api/sessions/{sid}/revert-files", {"paths": ["a.txt", "notes"]})
+    assert status == 409 and "notes" in data["error"]
+    assert other.read_text() == "keep" and (notes / "mine.txt").read_text() == "mine"
+    assert not c.agent.notes
+
+
+def test_file_revert_recovery_is_bound_to_the_selection_and_preserves_new_edits(client):
+    sid = create(client)
+    c = client.hub.controller(sid)
+    base = f"/api/sessions/{sid}"
+    a, b = c.cwd / "a.txt", c.cwd / "b.txt"
+    a.write_text("original")
+    commit = c.snaps.checkpoint("edit files")
+    a.write_text("agent")
+    c.report_changes(commit)
+    a.write_text("manual")
+    b.write_text("personal")
+    first = client.request(base + "/revert-files", {"paths": [a.name]})[1]["recovery"]
+    second = client.request(base + "/revert-files", {"paths": [b.name]})[1]["recovery"]
+    assert a.read_text() == "original" and not b.exists()
+    assert client.request(base + "/put-back", {"recovery": first})[0] == 200
+    assert a.read_text() == "manual" and not b.exists()
+    assert client.request(base + "/put-back", {"recovery": first})[0] == 409
+    b.write_text("newer")
+    assert client.request(base + "/put-back", {"recovery": second})[0] == 409
+    assert b.read_text() == "newer"
+
+
+def test_file_revert_refuses_a_stale_confirmation(client):
+    sid = create(client)
+    c = client.hub.controller(sid)
+    base = f"/api/sessions/{sid}"
+    path = c.cwd / "notes.txt"
+    commit = c.snaps.checkpoint("add notes")
+    path.write_text("shown")
+    c.report_changes(commit)
+    preview = client.request(base + "/changes")[1]
+    body = {"paths": [path.name], "commit": preview["commit"], "to": preview["to"]}
+    path.write_text("newer")
+    assert client.request(base + "/revert-files", body)[0] == 409
+    assert path.read_text() == "newer"
+    path.write_text("shown")
+    c.snaps.checkpoint("new turn")
+    assert client.request(base + "/revert-files", body)[0] == 409
+    assert path.read_text() == "shown"
+
+
+def test_file_recovery_never_replaces_a_new_directory(client):
+    sid = create(client)
+    c = client.hub.controller(sid)
+    base = f"/api/sessions/{sid}"
+    path = c.cwd / "notes"
+    commit = c.snaps.checkpoint("add notes")
+    path.write_text("new")
+    c.report_changes(commit)
+    recovery = client.request(base + "/revert-files", {"paths": [path.name]})[1]["recovery"]
+    path.mkdir()
+    (path / "mine.txt").write_text("keep")
+    assert client.request(base + "/put-back", {"recovery": recovery})[0] == 409
+    assert (path / "mine.txt").read_text() == "keep"
+
+
+def test_file_recovery_cannot_follow_a_conversation_to_another_worktree(client):
+    source, target, sid = linked(client)
+    c = client.hub.controller(sid)
+    c.snaps.checkpoint('add notes')
+    (source / 'notes.md').write_text('source notes')
+    base = f'/api/sessions/{sid}'
+    status, result = client.request(base + '/revert-files', {'paths': ['notes.md']})
+    assert status == 200 and not (source / 'notes.md').exists()
+    assert switch(client, sid, source, target)[0] == 200
+    recovery = {'recovery': result['recovery']}
+    assert client.request(base + '/put-back', {**recovery, 'expected_cwd': str(source)})[0] == 409
+    assert client.request(base + '/put-back', recovery)[0] == 409
+    assert not (target / 'notes.md').exists() and not (source / 'notes.md').exists()

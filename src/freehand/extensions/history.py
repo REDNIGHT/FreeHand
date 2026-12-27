@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, BinaryIO, Iterator, NamedTuple
 
-from freehand import export, ui
+from freehand import export, questions, ui
 from freehand.extensions import history_store
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 
@@ -68,7 +68,7 @@ def display_events(entries: Iterator[dict[str, Any]], lazy: bool, asked: int) ->
             out.append({"type": k, "merge": e["merge"], "at": e["ts"]})
         elif k == "changes":
             out.append({"type": "changes", "files": e["files"], "commit": e.get("commit"), "to": e.get("to")})
-        elif k in ("bash", "switch_worktree", "apply_patch", "view_image"):
+        elif k in ("bash", "switch_worktree", "apply_patch", "view_image", "request_user_input"):
             r = e.get("result") or {}
             args = e["args"] if "_truncated" not in e["args"] else {"command": e["args"]["_truncated"]}
             entry = {"type": "tool", "name": k, "args": args, "done": bool(r), "ok": True, "status": "",
@@ -83,6 +83,8 @@ def display_events(entries: Iterator[dict[str, Any]], lazy: bool, asked: int) ->
                 entry.update(ok=ok,
                              status=(f"killed after {took}" if r.get("killed") else took if ok
                                      else f"exit {r.get('exit_code')} · {took}"))
+            elif k == "request_user_input" and r:
+                entry["status"], entry["output"] = questions.receipt(r["result"])
             elif k == "switch_worktree" and r:
                 entry.update(ok=r["ok"], output=r["text"])
             elif not r:
@@ -262,7 +264,7 @@ class HistoryIndex:
             # Invisible records (including unmatched results) cannot separate a reply from its cut marker.
             safe = kind in ("user", "assistant", "reasoning", "changes", "turn_end", "transcript_edit", "refusal")
             if kind == "tool_call" and event.get("tool") in (
-                    "bash", "switch_worktree", "apply_patch", "view_image", "finish"):
+                    "bash", "switch_worktree", "apply_patch", "view_image", "request_user_input", "finish"):
                 safe = True
             if start or not self.segments or (at - self.segments[-1] >= SEGMENT_LINES and not self.pending and safe):
                 self.segments.append(at)

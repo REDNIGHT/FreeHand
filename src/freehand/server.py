@@ -34,8 +34,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
-                      vcs, workbench)
+from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, snapshots, ui,
+                      usercommands, vcs, workbench)
 from freehand import conversation_tree, reading_bookmark, tree_delete, waterfall
 from freehand.control import IMAGES_MAX, ControlError, Controller
 from freehand.commands import trim, wait
@@ -78,7 +78,7 @@ MAX_LISTED = 60                                   # projects in the sidebar, and
 PICTURE = re.compile(r"\d{4}\.(png|jpg|gif|webp)")    # an image kept with a session (export.store_image)
 # the page's own slash commands: a command file or skill of the same name does not take their place
 PAGE_COMMANDS = ("new", "model", "effort", "diff", "undo", "rewind", "context", "rename", "export", "copy", "mcp",
-                 "skills", "login", "settings", "help", "pin", "archive")
+                 "skills", "login", "settings", "help", "pin", "archive", "add-dir", "remove-dir")
 SETTINGS = {"show_thinking": (None, "titles", "full", "off"), "web_theme": (None, "system", "light", "dark"),
             "notify": (None, "bell", "system", "off"), "progress_updates": (None, False, True),
             "next_question": (None, False, True)}
@@ -315,6 +315,16 @@ class Hub:
             return None
         return self.folder(data.get("cwd"))
 
+    def file_search_location(self, data: dict[str, Any]) -> tuple[Path | None, Path | None]:
+        """A worktree searches its own files but shares the extra folders selected for its project."""
+        sid = data.get("session")
+        if sid:
+            c = self.controller(str(sid))
+            project = session.project_path(session.info(c.dir))
+            return c.cwd, Path(project) if project else None
+        cwd = self.location(data)
+        return cwd, cwd
+
     def controller(self, sid: str) -> Controller:
         with self.lock:
             if sid not in self.controllers:
@@ -322,7 +332,7 @@ class Hub:
                 if "/" in sid or sid in (".", "..") or not (d / "session.json").is_file():
                     raise ApiError(404, "No such session.")
                 self.controllers[sid] = Controller(d, Path(session.info(d).get("cwd") or self.cwd),
-                                                   workbench=self.workbench)
+                                                   workbench=self.workbench, user_input=True)
             return self.controllers[sid]
 
     def listed_sessions(self) -> list[dict[str, Any]]:
@@ -382,6 +392,7 @@ class Hub:
                 "branch": (s.get("worktree") or {}).get("branch") or "",
                 "waiting": bool(c and c.wait_message),
                 "calls": s.get("turns", 0), "busy": bool(c and (c.busy or c.elsewhere)),
+                "question_count": sum(len(q["questions"]) for q in c.questions.snapshot()) if c else 0,
                 "pinned": bool(s.get("pinned")), "archived": bool(s.get("archived"))}
 
     def flag(self, sid: str, name: str, on: bool) -> None:
@@ -447,6 +458,27 @@ class Hub:
         return [{"path": p["path"], "name": p["name"], "count": p["count"]}
                 for p in self.projects(cwd, limit=10**6) if needle in p["name"].lower() and not p["missing"]][:10]
 
+    def sidebar(self, query: dict[str, str]) -> dict[str, Any]:
+        """Page one list independently of the polled overview. Filter before slicing, even for older titles."""
+        kind = query.get("kind")
+        needle = query.get("q", "").strip().casefold()
+        if kind == "projects":
+            projects = self.projects(self.location(query), limit=10**6)
+            rows = [{k: p[k] for k in ("name", "path", "count", "missing", "archived")} for p in projects]
+        elif kind == "conversations" or (kind == "sessions" and query.get("path")):
+            project = query["path"] if kind == "sessions" else None
+            rows = [self.row(s) for s in self.listed_sessions() if s.get("interactive") and not s.get("archived")
+                    and session.project_path(s) == project]
+            rows.sort(key=lambda r: not r["pinned"])
+        else:
+            raise ApiError(400, "Choose a sidebar list.")
+        key = "name" if kind == "projects" else "title"
+        matches = [r for r in rows if needle in r[key].casefold()] if needle else rows
+        offset = int(query["offset"]) if query.get("offset", "").isdecimal() else 0
+        pages = int(query["pages"]) if query.get("pages", "").isdecimal() else 1
+        page = matches[offset:offset + max(pages, 1) * MAX_LISTED]
+        return {"rows": page, "total": len(rows), "matches": len(matches)}
+
     def overview(self, cwd: Path | None, limit: int = MAX_LISTED, every: Any = (), *,
                  tree: bool = False) -> dict[str, Any]:
         found = self.listed_sessions()
@@ -463,6 +495,7 @@ class Hub:
                   and (session.project_path(s) is None or session.project_path(s) in listed)]
         revision = None
         if tree:
+            from freehand import bot_panel
             layout = conversation_tree.layout(found, [p["path"] for p in projects])
             revision = layout.revision
             groups = {p["path"]: p for p in [no_project, *projects]}
@@ -478,6 +511,7 @@ class Hub:
                                       **({"flow": True} if "flow" in layout.empty_nodes[info['id']] else {})})
                         continue
                     row = self.row(info)
+                    row["bot_enabled"] = bot_panel.load(info["path"])["enabled"]
                     status = "running" if row["busy"] else conversation_tree.status(info)
                     group["sessions"].append({**row, "parent": parent, "busy": status == "running", "status": status})
             projects = [groups[path] for path in layout.projects if path in groups]
@@ -722,8 +756,8 @@ class Hub:
         with self.lock:
             self.controllers.pop(sid, None)
 
-    def files(self, cwd: Path, q: str) -> list[str]:
-        """Paths in *cwd* that match what was typed after an @, best first: git's own list where there is one."""
+    @staticmethod
+    def _files_in(cwd: Path) -> list[str]:
         try:
             # -z: without it Git quotes and escapes a name with non-ASCII bytes, a quote, a backslash or a tab
             out = subprocess.run([*session.GIT, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
@@ -738,11 +772,23 @@ class Hub:
                 names += [os.path.relpath(os.path.join(root, f), cwd) for f in found]
                 if len(names) > FILES_MAX:
                     break
+        return names[:FILES_MAX]
+
+    def files(self, cwd: Path, q: str, project: Path | None = None) -> list[str]:
+        """Paths matching what was typed after an @, best first: git's own list where there is one."""
         q = q.lower()
-        hits = [n for n in names[:FILES_MAX] if q in n.lower()]
-        hits.sort(key=lambda n: (q not in os.path.basename(n).lower(), not os.path.basename(n).lower().startswith(q),
-                                 len(n)))
-        return hits[:30]
+        absolute = Path(q).is_absolute()
+        names = {}
+        for root in session.file_search_roots(cwd, project):
+            prefix = "" if root == cwd else root.name + "/"
+            for name in self._files_in(root):
+                path = root / name
+                shown = name if root == cwd else path.as_posix()
+                names.setdefault(path, (shown, shown if absolute else prefix + name))
+        hits = [(shown, name) for shown, name in names.values() if q in name.lower()]
+        hits.sort(key=lambda hit: (q not in os.path.basename(hit[1]).lower(),
+                                   not os.path.basename(hit[1]).lower().startswith(q), len(hit[1])))
+        return [shown for shown, _ in hits[:30]]
 
     def commands(self, cwd: Path | None, c: Controller | None) -> list[dict[str, str]]:
         """The slash commands that are messages (usercommands.py), for the page's `/` menu: the project's own only
@@ -802,7 +848,8 @@ class Hub:
         if str(cwd) in ((session.load_settings().get("web_projects") or {}).get("hidden") or []):
             self.list_project(cwd, True)              # worked in again: it is a project of the sidebar again
         with self.lock:
-            self.controllers[d.name] = Controller(d, Path(session.info(d)["cwd"]), workbench=self.workbench)
+            self.controllers[d.name] = Controller(d, Path(session.info(d)["cwd"]),
+                                                   workbench=self.workbench, user_input=True)
             return self.controllers[d.name]
 
 
@@ -997,6 +1044,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.flush()
             except OSError:
                 pass
+        elif parts == ["api", "sidebar"]:
+            self.json(hub.sidebar(query))
         elif parts == ["api", "archived"]:            # a project's archived sessions, which the list leaves out
             project = None if query.get("no_project") == "1" else str(query.get("path") or "")
             self.json({"hits": [hub.row(s) for s in session.all_sessions()
@@ -1010,8 +1059,11 @@ class Handler(BaseHTTPRequestHandler):
             q = str(query.get("q") or "")[:200]
             self.json({"hits": hub.search(q), "projects": hub.found_projects(q, hub.location(query))})
         elif parts == ["api", "files"]:
-            cwd = hub.location(query)
-            self.json({"files": hub.files(cwd, query.get("q", "")) if cwd else []})
+            cwd, project = hub.file_search_location(query)
+            self.json({"files": hub.files(cwd, query.get("q", ""), project) if cwd else []})
+        elif parts == ["api", "additional-directories"]:
+            _, project = hub.file_search_location(query)
+            self.json({"directories": [str(p) for p in session.additional_directories(project)] if project else []})
         elif len(parts) == 4 and parts[:2] == ["api", "mcp"] and parts[3] == "tools":
             spec = mcp.servers(session.load_settings()).get(parts[2])
             if spec is None:
@@ -1269,7 +1321,14 @@ class Handler(BaseHTTPRequestHandler):
             hub.on_shutdown()
             return {"ok": True}
         if parts == ["api", "trust"]:
-            session.set_trust(hub.folder(data.get("cwd")), bool(data.get("trusted")))
+            folder = hub.folder(data.get("cwd"))
+            session.set_trust(folder, bool(data.get("trusted")))
+            if data.get("trusted"):
+                snapshots.warm_async(folder)
+            return {"ok": True}
+        if parts == ["api", "warm-snapshot"]:
+            if data.get("cwd"):
+                snapshots.warm_async(hub.folder(data["cwd"]))
             return {"ok": True}
         if parts == ["api", "sessions"]:
             return {"id": hub.create(hub.location(data), data.get("worktree"), data.get("parent")).dir.name}
@@ -1279,6 +1338,18 @@ class Handler(BaseHTTPRequestHandler):
             return {"revision": conversation_tree.layout(move=data).revision}
         if parts == ["api", "projects"]:
             return {"path": hub.list_project(data.get("path"), not data.get("remove"))}
+        if parts == ["api", "additional-directories"]:
+            cwd, project = hub.file_search_location(data)
+            if cwd is None or project is None:
+                raise ApiError(400, "Open a project to manage additional folders.")
+            raw, remove = data.get("path"), data.get("remove", False)
+            if not isinstance(raw, str) or not isinstance(remove, bool):
+                raise ApiError(400, "Which folder?")
+            try:
+                directories = session.set_additional_directory(project, cwd, raw, remove=remove)
+            except ValueError as exc:
+                raise ApiError(400, str(exc)) from None
+            return {"directories": [str(p) for p in directories]}
         if parts == ["api", "settings"]:
             key, value = str(data.get("key")), data.get("value")
             if (key not in SETTINGS or value not in SETTINGS[key]
@@ -1310,6 +1381,11 @@ class Handler(BaseHTTPRequestHandler):
             name, raw = str(data.get("name") or ""), session.read_settings().get("mcp_servers")
             raw = raw if isinstance(raw, dict) else {}
             if data.get("remove"):
+                from freehand import mcp_oauth
+                try:
+                    mcp_oauth.forget(name)
+                except mcp_oauth.OAuthError as exc:
+                    raise ApiError(409, str(exc)) from None
                 session.save_setting("mcp_servers", {k: v for k, v in raw.items() if k != name})
                 return hub.settings(hub.location(data))
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
@@ -1409,10 +1485,14 @@ class Handler(BaseHTTPRequestHandler):
                 paths = data.get("paths")
                 if not (isinstance(paths, list) and paths and all(isinstance(p, str) for p in paths)):
                     raise ApiError(400, "Choose the files to put back.")
-                return c.revert_files(paths)
+                hub.workbench.idle_folder(Path(c.agent.cfg.get("workdir") or c.cwd))
+                to = data.get("to")
+                if to is not None and not (isinstance(to, str) and re.fullmatch(r"[0-9a-f]{40,64}", to)):
+                    raise ApiError(400, "That is not a checkpoint.")
+                return c.revert_files(paths, data.get("commit"), to)
             if action == "put-back":
                 hub.workbench.idle_folder(Path(c.agent.cfg.get("workdir") or c.cwd))
-                return {**c.put_back(), "state": c.state()}
+                return {**c.put_back(str(data["recovery"]) if "recovery" in data else None), "state": c.state()}
             if action == "undo":
                 hub.workbench.idle_folder(Path(c.agent.cfg.get("workdir") or c.cwd))
                 return {**c.undo(), "state": c.state()}
@@ -1446,13 +1526,18 @@ class Handler(BaseHTTPRequestHandler):
             if action == "interrupt":
                 c.interrupt()
                 return {"ok": True}
+            if action == "answer":
+                if "answers" not in data:
+                    raise ControlError("An answer or explicit skip is required.")
+                c.answer(str(data.get("id") or ""), data["answers"])
+                return {"ok": True}
             if action == "unqueue":
                 c.unqueue(str(data.get("text") or ""), queue_id=str(data.get("queue_id") or ""))
                 return {"state": c.state()}
             if action == "suggestion":
                 return c.suggest(str(data.get("turn") or ""), cancel=data.get("cancel") is True)
             if action == "config":
-                c.configure(str(data.get("key")), data.get("value"))
+                c.configure(str(data.get("key")), data.get("value"), data.get("connection"))
                 return {"state": c.state()}
             if action == "title":
                 session.set_title(c.dir, " ".join(str(data.get("title") or "").split())[:200])

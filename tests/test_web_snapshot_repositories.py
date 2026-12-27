@@ -76,3 +76,34 @@ def test_rewind_preview_explains_why_only_the_conversation_can_go_back(project, 
     page.wait_for("!dialog.open && input.value.includes('Update the homepage')")
     assert contents(c.cwd) == before and c.snaps.entries() == entries
     assert not c.messages() and not page.exceptions and c.agent.meta["model_calls"] == 0
+
+
+def test_rewind_keeps_later_folder_and_offers_only_the_conversation(project, chrome_page):
+    from test_rewind_preview import conversation, finish, message
+
+    c, page = conversation(project), chrome_page
+    other, target = c.cwd / "a.txt", c.cwd / "report"
+    other.write_text("before")
+    target.write_text("original")
+    commit = message(c, "Remove the old report")
+    other.write_text("after")
+    target.unlink()
+    finish(c, commit)
+    target.mkdir()
+    (target / "notes.txt").write_text("personal notes")
+    before, checkpoints = contents(c.cwd), c.snaps.entries()
+    start(page, project, c.dir.name)
+    page.wait_for("view.stream?.readyState === EventSource.OPEN && !!document.querySelector('.you .back')")
+    set_language(page, "zh")
+    click(page, ".you .back")
+    page.wait_for("dialog.querySelector('.rewind-status')?.textContent.includes('请先移走')")
+    assert page.eval("dialog.textContent.includes('report') && dialog.querySelector('[name=revert-files]').disabled"
+                     " && !dialog.querySelector('[name=revert-files]').checked")
+    review_screenshots(page, 'blocked-file-rewind-zh')
+    url = f"/api/sessions/{c.dir.name}/rewind"
+    status, data = project.request(url, {"n": 0, "what": "both", "force": True})
+    assert status == 409 and "report is in the way" in data["error"] and c.asked_count() == 1
+    assert contents(c.cwd) == before and c.snaps.entries() == checkpoints
+    click(page, ".rewind-confirm")
+    page.wait_for("!dialog.open && input.value === 'Remove the old report'")
+    assert c.asked_count() == 0 and contents(c.cwd) == before and not page.exceptions

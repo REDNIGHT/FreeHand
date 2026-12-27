@@ -8,7 +8,7 @@ from freehand import conversation_tree, session, vcs
 from freehand.control_events import ControlError
 from freehand.workbench import WorkbenchError, read_git, read_json, require
 
-FILE = 'checkout.json'
+FILE = 'worktree.json'
 
 
 def current(cwd: Path) -> str | None:
@@ -26,7 +26,7 @@ def read(folder: Path, cwd: Path | None = None) -> dict:
         saved = json.loads(path.read_text(encoding='utf-8'))
     except FileNotFoundError:
         if not path.is_symlink():
-            for old in ('conversation-branch.json', 'merge-target.json'):
+            for old in ('checkout.json', 'conversation-branch.json', 'merge-target.json'):
                 if (folder / old).exists():
                     raise ControlError(f'Cannot use {old}. 旧版工作树配置未迁移，请先核对并转换为 {FILE}。')
             return {}

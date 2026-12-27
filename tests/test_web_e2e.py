@@ -92,7 +92,10 @@ class CDPPage:
         port = 0
         while time.time() < deadline:
             if port_file.is_file():
-                lines = port_file.read_text(encoding="utf-8", errors="replace").splitlines()
+                try:
+                    lines = port_file.read_text(encoding="utf-8", errors="replace").splitlines()
+                except OSError:                 # Windows denies the read while Chrome still has the file open
+                    lines = []
                 if lines and lines[0].strip().isdigit():
                     port = int(lines[0].strip())
                     break
@@ -964,6 +967,8 @@ def test_web_e2e_find_in_the_conversation_opens_folded_work_and_the_sidebar_sear
         assert not chrome_page.eval("[...document.querySelectorAll('#log .step')].some((d) => d.checkVisibility())")
         chrome_page.eval("openFind()")                    # the desktop app's ⌘F
         chrome_page.call("Input.insertText", {"text": "NEEDLE-in"})
+        chrome_page.wait_for("!$('findwork').hidden && !document.querySelector('#log > details').open")
+        chrome_page.eval("$('findwork').click()")
         # two: the command and its output
         chrome_page.wait_for("document.getElementById('findcount').textContent === '1 of 2'")
         assert chrome_page.eval("CSS.highlights.get('find-here').size") == 1

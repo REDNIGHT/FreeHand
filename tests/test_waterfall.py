@@ -490,7 +490,7 @@ def test_automatic_dispatch_failure_keeps_queue_and_requires_manual_restart(boar
     controller = board.client.hub.controller(b)
     write = session._atomic_write_json
 
-    def fail(*args):
+    def fail(*args, **kwargs):
         raise OSError('test dispatch failed')
 
     def fail_running(path, data):
@@ -698,7 +698,7 @@ def test_switch_failure_restores_members(board, tmp_path, monkeypatch):
         c = board.client.hub.controller(sid)
         assert c.cwd == c.snaps.workdir == Path(board.path)
         assert session.info(c.dir)['cwd'] == board.config(sid)['workdir'] == board.path
-        assert workbench.read_json(c.dir / 'checkout.json')['branch'] == 'main'
+        assert workbench.read_json(c.dir / 'worktree.json')['branch'] == 'main'
 
 
 def test_switch_rejects_stale_or_already_bound_target(board, tmp_path):

@@ -27,6 +27,7 @@ function initConversationTree() {
   const switchTo = guard(async name => {
     if (name === view.sidebar) return;
     scroll[view.sidebar] = root.scrollTop;
+    view.sidebarPage = null;
     view.sidebar = name;
     if (name !== "list") {
       lastOpened = null;
@@ -202,11 +203,11 @@ function initConversationTree() {
   }
   function emptyRow({s, id, project}, meta) {
     const row = el("div", "row tree-empty");
-    const name = el("span", s.title ? "name raw" : "name", s.title || "Empty node");
+    const name = el("span", "name");
+    name.append(s.title ? el("span", "raw", s.title) : "Empty node");
     row.tabIndex = 0;
     row.setAttribute("role", "button");
     row.title = s.title || "Empty node";
-    name.prepend(icon("diamond"));
     const rename = guard(async () => {
       const title = await askText("Rename node", "", name.textContent);
       if (title) await editEmpty(project, "rename", {id, title});
@@ -229,6 +230,22 @@ function initConversationTree() {
     row.oncontextmenu = e => { e.preventDefault(); closeMenus(); more.click(); };
     return row;
   }
+  function typeIcon(s) {
+    const [kind, label] = s.flow ? ["treeFlow", "Flow node"] : s.empty ? ["diamond", "Empty node"]
+      : s.bot_enabled ? ["treeBot", "Bot"] : ["treeChat", "Conversation"];
+    const mark = el("span", "tree-kind");
+    mark.title = label;
+    mark.setAttribute("role", "img");
+    mark.setAttribute("aria-label", label);
+    mark.append(icon(kind));
+    return mark;
+  }
+  function botChanged(id, enabled) {
+    const node = nodes.get(id);
+    if (!node) return;
+    node.s.bot_enabled = enabled;
+    node.row.querySelector(".tree-kind").replaceWith(typeIcon(node.s));
+  }
   function makeRow(node) {
     const {s, id, project, count} = node, closed = count && folded.has(id);
     const meta = closed ? String(count) : "";
@@ -236,6 +253,7 @@ function initConversationTree() {
     row.querySelector(".dot, .draft")?.remove();
     row.dataset.sid = id;
     row.classList.add("tree-row");
+    row.querySelector(".name").prepend(typeIcon(s));
     if (count) {
       bindFolding(row, id);
       const label = closed ? "Expand child conversations" : "Collapse child conversations";
@@ -578,5 +596,5 @@ function initConversationTree() {
     return sure ? {confirmation} : null;
   }
   return {render, showDraft, switchTo, placeViewSwitch, menu, attach, chip, chips, split, draftChanged, mergeChanged,
-    confirmDelete, underlineLimits, underlines};
+    botChanged, confirmDelete, underlineLimits, underlines};
 }

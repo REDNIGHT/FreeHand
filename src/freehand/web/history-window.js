@@ -80,9 +80,9 @@ function foldPagedTurn(right, prepend = false) {
   // Reuse the mounted disclosure (including its open state) rather than its off-screen counterpart.
   const box = boxes.find(n => n.matches(".live")) || (prepend ? boxes.at(-1) : boxes[0]);
   const live = !!box?.matches(".live");
-  if (live && tail.length) {
-    // Live work sits below the reply. Reconstruct its interleaving and number the older prefix before it
-    // so subsequent streamed events and turn_end can continue to use foldRun's normal sequence order.
+  if (tail.length && box?.matches(".live, .part")) {
+    // Both live work and a segment before a follow-up are folded again at turn_end. Give the older
+    // prefix earlier sequence numbers so that final fold cannot reorder the commands at the seam.
     tail.sort((a, b) => seqOf(a) - seqOf(b));
     let seq = seqOf(tail[0]) - left.length;
     for (const node of left) node.dataset.seq = seq++;

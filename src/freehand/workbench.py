@@ -191,6 +191,15 @@ def git_root(cwd: Path) -> Path:
     return Path(read_git(cwd, "rev-parse", "--show-toplevel", names=[]).strip()).resolve()
 
 
+def git_entry(root: Path, raw: str) -> Path:
+    """Git tracks the link at the selected path. Its target may be missing or outside the repository."""
+    require(isinstance(raw, str) and not any(ord(c) < 32 for c in raw), "Invalid path.")
+    path = root / raw
+    require(path.is_relative_to(root) and ".." not in path.parts, "That path is outside this working folder.", 403)
+    require(path == root or path.parent.resolve() == path.parent, "Git does not traverse symbolic links.", 403)
+    return path
+
+
 def status_rows(root: Path, names: list[str], *, all_untracked: bool = False) -> list[dict]:
     """`git status`, read only. Submodules are compared by the commit they are at, not by running a status in each
     (their own config is not read). A changed file whose attributes name a filter that was turned off is marked
@@ -662,6 +671,21 @@ class Workbench:
                     result["occupancy"] = checkout_activity.occupancy(paths)
             return conversation_branch.describe(controller, cwd, result)
         c, cwd = self.context(data)
+        if action == "worktree-cleanup-preview":
+            from freehand import tree_delete
+            require(data.get("cwd") == str(cwd), tree_delete.CHANGED, 409)
+            return tree_delete.cleanup_preview(self.hub, c, cwd, data.get("path"))
+        if action == "git-cleanup-context":
+            from freehand import gitflow
+            require(str(cwd) == data.get("cwd"), "The working folder changed.", 409)
+            require(not vcs.hg_root(cwd), "Branch cleanup is only available for Git.")
+            return gitflow.cleanup_context(c, cwd)
+        if action == "hg-cleanup-context":
+            from freehand import hgflow
+            require(str(cwd) == data.get("cwd"), "The working folder changed.", 409)
+            root = vcs.hg_root(cwd)
+            require(root is not None, "Branch cleanup here requires Mercurial.")
+            return hgflow.cleanup_context(c, cwd, root)
         if action == "files":
             base = c.dir if data.get("root") == "session" else cwd
             folder = inside(base, data.get("path") or ".")
@@ -712,10 +736,13 @@ class Workbench:
             return {"patch": patch[:400_000], "cut": len(patch) > 400_000}
         if action == "git-diff":
             root = git_root(cwd)
-            path = str(inside(root, data.get("path") or ".", exists=False).relative_to(root))
+            file = git_entry(root, data.get("path") or ".")
+            path = str(file.relative_to(root))
             staged = data.get("staged") == "1"
-            if data.get("untracked") == "1":
-                file = inside(root, path)
+            if data.get("untracked") == "1" and file.is_symlink():
+                patch = "+" + os.readlink(file)
+            elif data.get("untracked") == "1":
+                require(file.exists(), "That path no longer exists.", 404)
                 require(file.is_file() and file.stat().st_size <= 1_000_000,
                   "This file is too large to show as a diff.")
                 try:
@@ -804,7 +831,16 @@ class Workbench:
             require(data.get("confirm") is True, "Confirm the installation first.")
             return limits.install(str(data.get("service") or ""))
         if action == "state":
-            return workbench_state.patch(data.get("changes"), data.get("client", ""), data.get("seq", 0))
+            result = workbench_state.patch(data.get("changes"), data.get("client", ""), data.get("seq", 0))
+            # A failed save must leave the follow-up available on the next open.
+            receipts = data.get("returns")
+            if isinstance(receipts, dict):
+                for return_id, sid in receipts.items():
+                    controller = self.hub.controllers.get(sid) if isinstance(sid, str) else None
+                    if controller is not None:
+                        with controller.lock:
+                            controller.pending_returns.pop(return_id, None)
+            return result
         if action == "restore":
             name = data.get("id")
             require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_.-]+", name), "Invalid trash entry.")
@@ -1013,6 +1049,11 @@ class Workbench:
             worktree_snapshot.verify_selection(cwd, data)
             require(data.get("expected_cwd", str(cwd)) == str(cwd),
                     "The working folder changed. Review the Git operation again.", 409)
+            if data.get("action") == "worktree-remove" and "cleanup_confirmation" in data:
+                from freehand import tree_delete
+                require(data.get("session") and data.get("expected_cwd") == str(cwd), tree_delete.CHANGED, 409)
+                # Only the target is retired; the requesting conversation may be running in another checkout.
+                return tree_delete.retire_confirmed_share(self.hub, c, cwd, data)
             self.idle_folder(cwd)
             if root := vcs.hg_root(cwd):
                 from freehand import hgshares
@@ -1021,7 +1062,7 @@ class Workbench:
             operation = data.get("action")
             paths = data.get("paths") or []
             require(isinstance(paths, list) and all(isinstance(p, str) for p in paths), "Invalid paths.")
-            paths = [str(inside(root, p, exists=False).relative_to(root)) for p in paths]
+            paths = [str(git_entry(root, p).relative_to(root)) for p in paths]
             ref = str(data.get("branch") or "")
             if operation == "resolve-file":
                 from freehand import conflicts
@@ -1075,6 +1116,10 @@ class Workbench:
                     out = git(root, "remote", "add", name, url)
                 else:
                     out = git(root, "remote", "remove", name)
+            elif operation == "branch-new":
+                from freehand import gitflow
+                name = gitflow.branch_name(data.get("branch"))
+                out = git(root, "branch", "--no-track", "--", name)
             elif operation == "branch-delete":
                 git(root, "check-ref-format", "--branch", ref)
                 require(data.get("confirm") is True and not ref.startswith("-"), "Confirm deleting the merged branch.")

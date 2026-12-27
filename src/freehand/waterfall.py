@@ -407,7 +407,7 @@ class Waterfall:
             try:
                 self.change(path, fid, row, 'running', held=False)
                 listener = self.on_idle(c, self.settle, path, fid)
-                c.send(RESUME if row['stage'] == 'stopped' else row['run'])
+                c.send(RESUME if row['stage'] == 'stopped' else row['run'], unattended=True)
             except Exception as exc:
                 if listener:
                     c.listeners.remove(listener)

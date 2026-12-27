@@ -113,6 +113,18 @@ def branch_view(root: Path) -> dict[str, Any]:
             "branch_dates": dates, "branch_commits": commits, "upstream": upstream, "ahead": ahead, "behind": behind}
 
 
+def cleanup_context(c, cwd: Path) -> dict:
+    from freehand import conversation_branch, merge_target
+
+    root = git_root(cwd)
+    page = branch_view(root)
+    mainline = merge_target.git_target(root, conversation_branch.merge_prefs(c.dir))
+    require(mainline in page['branch_commits'], 'Set a local mainline first. 请先设置本地主线分支。', 409)
+    return {'root': str(root), 'mainline': mainline, 'branch': page['branch'],
+            'branches': {name: page['branch_dates'].get(name) for name in page['branches']},
+            'settings': str(c.dir / conversation_branch.FILE)}
+
+
 def history(root: Path) -> list[dict]:
     if not _try(root, 'rev-parse', '--verify', 'HEAD'):
         return []
