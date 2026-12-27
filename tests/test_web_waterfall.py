@@ -144,6 +144,7 @@ def test_board_and_details(board, chrome_page):
     click(page, '.wf-toggle')
     *counts, archive = page.eval(heights)
     assert counts == [44] * 4 and archive > 44
+    assert page.eval("getComputedStyle(document.querySelector('.wf-bottom'), '::after').content === 'none'")
     assert page.eval("""[...document.querySelectorAll('.wf-track > .wf-area')].every(area => {
         const style = getComputedStyle(area);
         return style.borderTopWidth === '1px' && style.borderBottomWidth === '0px';
@@ -218,6 +219,9 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
             const right = rect(ends.at(-1)).right;
             const fill = getComputedStyle(ends[0], '::before').backgroundColor;
             const footer = rect(document.querySelector('.wf-footer'));
+            const bottom = document.querySelector('.wf-bottom');
+            const band = getComputedStyle(bottom, '::after'), rule = getComputedStyle(bottom, '::before');
+            const bandLeft = rect(bottom).left + parseFloat(band.left);
             const stages = columns.flatMap((col, i) => [...col.querySelectorAll('.wf-area')].map(area => {
                 const style = getComputedStyle(area, '::before'), box = rect(area);
                 const left = box.left + parseFloat(style.left);
@@ -226,6 +230,9 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
             }));
             return {
                 done_touches_footer: ends.every(area => rect(area).bottom === footer.top),
+                done_fill_reaches_play_rule: band.backgroundColor === fill && band.top === '0px' &&
+                    bandLeft === guides[0] && bandLeft + parseFloat(band.width) === right &&
+                    parseFloat(band.height) === parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2,
                 paint_follows_guides: right <= rect(document.querySelector('.wf-add')).left &&
                     stages.every(({style, left, start, end}) => left === start &&
                         left + parseFloat(style.width) === end),

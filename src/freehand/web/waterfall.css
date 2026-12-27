@@ -120,13 +120,17 @@
 .wf-over { background: var(--select); }
 .wf-before { box-shadow: 0 -2px var(--accent); }
 .wf-after { box-shadow: 0 2px var(--accent); }
-.wf-bottom { height: 100%; }
-.wf-bottom::before { content: ''; position: absolute; inset: calc(var(--play-center) - .5px) 0 auto var(--toggle);
+.wf-bottom { --rule-top: calc(var(--play-center) - .5px); position: relative; height: 100%; }
+/* Continue the done fill behind the controls, but not under the add-flow column or other views. */
+.wf-columns + .wf-footer .wf-bottom::after { content: ''; position: absolute; grid-column: 1 / flow-end;
+  inset: 0 0 auto var(--wf-first-guide); height: var(--play-center); background: var(--wf-stage-fill);
+  z-index: -1; pointer-events: none; }
+.wf-bottom::before { content: ''; position: absolute; inset: var(--rule-top) 0 auto var(--toggle);
   border-top: 1px solid var(--hair); pointer-events: none; }
 .wf-controls { --wf-control-inset: 10px; position: relative; display: grid;
   grid-template-rows: var(--control) var(--lane); padding-left: var(--wf-control-inset); min-width: 0;
   /* Mask the rule behind the icon even when the button itself is translucent. */
-  background: linear-gradient(var(--side) 0 0) center top / var(--play-size) var(--control) no-repeat content-box; }
+  background: linear-gradient(var(--side) 0 0) center var(--rule-top) / var(--play-size) 1px no-repeat content-box; }
 /* Align the painted flow name with the conversation faces, not their wider hit areas. */
 .wf-lane { min-width: 0; padding: 2px 3px; font-size: 11px;
   margin-inline: calc(var(--wf-cell-start) + var(--wf-dot-pad) - var(--wf-control-inset))
