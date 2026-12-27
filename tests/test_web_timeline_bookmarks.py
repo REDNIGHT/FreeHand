@@ -28,13 +28,18 @@ def test_bookmark_restores_a_line_across_paging_and_sessions(page, tmp_path):
     assert page.eval("!document.querySelector('.timeline-bookmark.saved')")
     reading.reopen(page, folder)
     assert page.eval('view.stuck && !para()')
+    motion = {'name': 'prefers-reduced-motion', 'value': 'no-preference'}
+    page.call('Emulation.setEmulatedMedia', {'features': [motion]})
+    page.eval("window.steps = new Set(); log.addEventListener('scroll', () => {"
+              "if (log.timelinePage?.glide) steps.add(log.scrollTop); })")
     click(page, mark)
-    page.wait_for('!!para() && !log.timelinePage.restoring')
+    page.wait_for('!!para() && !log.timelinePage.restoring && !log.timelinePage.glide')
+    assert page.eval('steps.size') >= 2
     assert abs(page.eval('relative(para())') - top) < 2
     click(page, mark, button='right')
     assert not page.eval(f"document.querySelector('{mark}').classList.contains('saved')")
     click(page, dot)
-    page.wait_for("document.activeElement.dataset.n === '5'")
+    page.wait_for("document.activeElement.dataset.n === '5' && !log.timelinePage.glide")
     assert page.eval('relative(para())') > 100
     page.eval('freehandStorage.flush()')
     page.call('Page.reload')

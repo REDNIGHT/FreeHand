@@ -125,43 +125,36 @@ def test_rewind_without_file_changes_and_enter_confirmation(page):
     page.wait_for("answer === 'conversation' && !dialog.open")
 
 
-@pytest.mark.parametrize("area", ["stage", "header", "gap", "native"])
+@pytest.mark.parametrize("area", ["stage", "header", "gap", "shade"])
 def test_image_preview_all_empty_space_closes_and_restores_focus(page, area):
     attach_images(page, [(100, 60, 'small.png')])
     click(page, '.image-preview')
-    page.wait_for("Boolean(dialog.querySelector('img')?.naturalWidth)")
-    point = page.eval("(() => { const r = dialog.getBoundingClientRect(); "
-                      "const s = dialog.querySelector('.picture-stage').getBoundingClientRect(); "
-                      "const h = dialog.querySelector('.picture-header').getBoundingClientRect(); "
+    page.wait_for("Boolean(picture.querySelector('img')?.naturalWidth)")
+    point = page.eval("(() => { const r = picture.getBoundingClientRect(); "
+                      "const s = picture.querySelector('.picture-stage').getBoundingClientRect(); "
+                      "const h = picture.querySelector('.picture-header').getBoundingClientRect(); "
                       "return {stage:[s.left+2,s.top+2],header:[h.left+4,h.top+4],"
-                      "gap:[r.left+4,(h.bottom+s.top)/2],native:[4,4]}; })()")
+                      "gap:[h.left+4,(h.bottom+s.top)/2],shade:[r.left+4,r.top+4]}; })()")
     click_at(page, *point[area])
-    page.wait_for("!dialog.open")
+    page.wait_for("!picture.open")
     assert page.eval("view.images.length === 1 && document.activeElement.matches('.image-preview')")
 
 
-def test_image_drag_does_not_close_and_stacked_preview_only_closes_itself(page):
+def test_image_drag_does_not_close_or_transfer_focus_to_the_composer(page):
     attach_images(page, [(100, 60, 'small.png')])
     click(page, '.image-preview')
-    page.wait_for("Boolean(dialog.querySelector('img')?.naturalWidth)")
-    x, y = page.eval("(() => { const r=dialog.querySelector('img').getBoundingClientRect(); "
+    page.wait_for("Boolean(picture.querySelector('img')?.naturalWidth)")
+    x, y = page.eval("(() => { const r=picture.querySelector('img').getBoundingClientRect(); "
                      "return [r.left+r.width/2,r.top+r.height/2]; })()")
+    top = page.eval("picture.getBoundingClientRect().top + 4")
     pointer(page, x, y, 'mousePressed')
-    pointer(page, 4, 4, 'mouseReleased')
-    assert page.eval("dialog.open")
-    pointer(page, 4, 4, 'mousePressed')
-    pointer(page, 4, 80, 'mouseReleased')
-    assert page.eval("dialog.open")
+    pointer(page, x, top, 'mouseReleased')
+    assert page.eval("picture.open")
+    pointer(page, x, top, 'mousePressed')
+    pointer(page, x, top + 80, 'mouseReleased')
+    assert page.eval("picture.open && document.activeElement === picture")
     key(page, 'Escape')
-    page.eval("void openDialog(box => box.append(el('button', 'open-picture', 'Preview')), 'settings')")
-    page.eval("document.querySelector('.open-picture').addEventListener('click', () => "
-              "viewPicture({target:document.querySelector('.image-preview')}))")
-    click(page, '.open-picture')
-    page.wait_for("Boolean(document.querySelector('dialog.stacked.picture[open]'))")
-    click_at(page, 4, 4)
-    assert page.eval("dialog.open && !document.querySelector('dialog.stacked')")
-    assert page.eval("document.activeElement.matches('.open-picture')")
-    key(page, 'Escape')
+    assert page.eval("!picture.open")
 
 
 def test_generic_dialog_outside_click_cancels_but_padding_and_drags_do_not(page):

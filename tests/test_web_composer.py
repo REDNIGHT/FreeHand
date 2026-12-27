@@ -671,6 +671,22 @@ def test_withdrawal_during_navigation_restores_the_original_conversation_draft(p
         page.eval("api=originalWithdrawalApi")
 
 
+def test_text_quote_survives_queue_and_withdrawal(page, queued_session):
+    raw = '!echo example\n    /review is quoted, not a command'
+    page.eval(f"log.querySelector('.say').replaceChildren(el('pre', 'excerpt', {json.dumps(raw)})); "
+              "input.blur(); getSelection().selectAllChildren(log.querySelector('.excerpt'))")
+    ui.key(page, ' ')
+    page.call('Input.insertText', {'text': 'Explain this'})
+    page.eval("send('queue').then(() => true)")
+    page.wait_for("!!document.querySelector('#outbox .queue-body .quote-chip')")
+    assert queued_session.state()['queued'] == [f'<q>{raw}</q> Explain this']
+    assert not page.eval("$('outbox').textContent.includes('<q>')")
+    ui.click(page, '#outbox .link')
+    page.wait_for("!view.waiting.length && !!document.querySelector('#command-marks .quote-chip')")
+    assert page.eval("document.querySelector('#command-marks .quote-chip').title") == raw
+    assert page.eval("input.value.endsWith('Explain this') && !input.value.includes('not a command')")
+
+
 def test_plan_chip_survives_queue_withdrawal_reload_and_sending_without_arguments(page, queued_session):
     page.wait_for("view.commands.some(c => c.name === 'plan')")
     queue_text(page, '/plan\n检查页面')

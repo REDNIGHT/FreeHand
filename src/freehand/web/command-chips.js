@@ -33,13 +33,29 @@ function commandTokens(text, kinds) {
   return tokens;
 }
 
-function draftTokens() {
-  if (!input.value.includes("/") || input.value.trimStart().startsWith("!") || isTrimCommand(input.value.trim())) {
+function draftCommands(text) {
+  if (!text.includes("/") || text.trimStart().startsWith("!") || isTrimCommand(text.trim())) {
     return [];
   }
   const kinds = new Map(view.commands.filter(c => !(c.name === "trim" && c.kind === "builtin"))
     .map(c => [c.name, c.kind]));
-  return commandTokens(input.value, kinds).filter(t => t.name !== "wait" || t.kind !== "builtin" || !t.start);
+  return commandTokens(text, kinds).filter(t => t.name !== "wait" || t.kind !== "builtin" || !t.start);
+}
+
+// Hide quoted slashes and Markdown fences without shifting any offsets in the original message.
+function maskQuotes(text, quotes) {
+  let masked = "", offset = 0;
+  for (const q of quotes) {
+    masked += text.slice(offset, q.start) + "x".repeat(q.end - q.start);
+    offset = q.end;
+  }
+  return masked + text.slice(offset);
+}
+
+function draftTokens() {
+  const quotes = draftQuotes(input.value);
+  const commands = draftCommands(maskQuotes(input.value, quotes));
+  return [...quotes, ...commands].sort((a, b) => a.start - b.start);
 }
 
 function messageParts(entry) {
@@ -50,13 +66,25 @@ function messageParts(entry) {
 
 function messageText(cls, text, command) {
   const node = el("span", cls);
-  if (!command) { node.textContent = text; return node; }
+  if (!command && !text.includes("<q>")) { node.textContent = text; return node; }
+  const quotes = Array.from(text.matchAll(quoteMarkup), m => ({
+    start: m.index, end: m.index + m[0].length, raw: quoteSource(m[1]),
+  }));
+  command ||= {};
   // Older journals recorded only the leading command and the names of additional skills.
   const kinds = new Map(Object.entries(command.kinds || {}));
   if (command.name) kinds.set(command.name, command.kind);
   for (const name of command.inline || []) kinds.set(name, "skill");
   let offset = 0;
-  for (const token of commandTokens(text, kinds)) {
+  const commands = commandTokens(maskQuotes(text, quotes), kinds);
+  for (const token of [...quotes, ...commands].sort((a, b) => a.start - b.start)) {
+    if (token.raw !== undefined) {
+      const quote = el("span", "quote-chip raw", quoteLabel(token.raw));
+      quote.title = token.raw;
+      node.append(text.slice(offset, token.start), quote);
+      offset = token.end;
+      continue;
+    }
     if (command.name && token.start && !command.inline?.includes(token.name)) continue;
     const chip = el("span", "conversation-chip command-chip");
     const label = el("span", "reference"), skill = token.kind === "skill";
@@ -84,9 +112,17 @@ function drawCommandMarks() {
   for (const token of tokens) {
     const name = input.value.slice(token.start, token.end);
     const mark = el("span", "command-chip " + token.kind, name);
+    if (token.raw) {
+      mark.title = token.raw;
+      mark.onmousedown = event => {
+        event.preventDefault();
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(token.end, token.end);
+      };
+    }
     const remove = el("button", "icon");
     remove.type = "button";
-    remove.title = `Remove ${name}`;
+    remove.title = token.raw && document.documentElement.lang === "zh-CN" ? "移除引用" : `Remove ${name}`;
     remove.setAttribute("aria-label", remove.title);
     remove.append(icon("close"));
     remove.onmousedown = e => e.preventDefault();
@@ -115,10 +151,12 @@ function deleteCommand(token) {
 
 function backspaceCommand(event) {
   const at = input.selectionStart;
-  if (event.key !== "Backspace" || at !== input.selectionEnd || event.metaKey || event.ctrlKey || event.altKey) {
+  if (!["Backspace", "Delete"].includes(event.key) || at !== input.selectionEnd
+      || event.metaKey || event.ctrlKey || event.altKey) {
     return false;
   }
-  const token = draftTokens().find(t => t.end === at || (t.end + 1 === at && input.value[t.end] === " "));
+  const token = event.key === "Delete" ? draftQuotes(input.value).find(t => t.start === at)
+    : draftTokens().find(t => t.end === at || (t.end + 1 === at && input.value[t.end] === " "));
   if (!token) return false;
   event.preventDefault();
   deleteCommand(token);

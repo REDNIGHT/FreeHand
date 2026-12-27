@@ -139,8 +139,11 @@
       <button id="findclose" class="icon" type="button" aria-label="Close"></button>
       <button id="findwork" type="button" hidden>Search agent work →</button>
     </div>
-    <!-- not a live region: a reply streams into it a few words at a time; #announce says when it is done -->
-    <div id="log"></div>
+    <div id="chat-body">
+      <!-- not a live region: a reply streams into it a few words at a time; #announce says when it is done -->
+      <div id="log"></div>
+      <dialog id="picture" class="picture" tabindex="-1" aria-label="Image preview"></dialog>
+    </div>
     <div id="announce" class="sr" role="status" aria-live="polite"></div>
     <div id="dock">
       <button id="latest" class="chip" type="button" hidden>Back to latest ↓</button>
@@ -194,6 +197,7 @@
 <script src="/conversation-tree.js"></script>
 <script src="/reopen-checkout.js"></script>
 <script src="/trim.js"></script>
+<script src="/text-quotes.js"></script>
 <script src="/command-chips.js"></script>
 <script src="/session-open.js"></script>
 <script src="/reading-bookmark.js"></script>

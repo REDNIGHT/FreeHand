@@ -1,7 +1,7 @@
 # 本地定制功能清单
 
 本表登记 `local-dev` 已集成的功能，不把设计提案、外部用户 Skill 或仅存在于其他工作树的原型当作已交付功能。
-本次核对基线：官方 `v0.2.0`（`51617ce`），合并前本地 `3bcd707`。上游栏仅描述该官方基线，升级后须复查。
+本次核对基线：官方 `v0.2.0` 后至 `f65b5a4`，合并前本地 `0b50c74`。上游栏仅描述该官方基线，升级后须复查。
 开发规则见 [AGENTS.md](../AGENTS.md)，内核例外和升级流程见 [扩展文档](extensions.zh-CN.md)。
 
 ## 功能与来源
@@ -18,7 +18,7 @@
 | F005 | 工具输出按需分段读取、搜索预览 | `feature/session-performance` | 应用层 | 部分：按页读取输出 |
 | F006 | 本地静态 SVG 预览、源码、背景、复制与下载 | `feature/svg-preview` | 应用层 | 部分：图片查看器 |
 | F007 | 最近 64 轮时间轴、分组、预览、跳转与历史统计 | `feature/conversation-timeline` | 应用层 | 部分：旧轮预览与图片加载期间逐帧跳转 |
-| F008 | 双向自动分页与重试、回复折叠和外部追加时保持阅读位置 | `feature/history-autoload`、`fix-reading-position` | 应用层 | 部分：向前翻页、离屏回放和回复结束定位 |
+| F008 | 双向自动分页与重试、回复折叠和外部追加时保持阅读位置 | `feature/history-autoload`、`fix-reading-position` | 应用层 | 部分：翻页、离屏回放、#1094、#1095 |
 | F009 | Mercurial 仓库识别、状态、历史与版本操作 | `feature/mercurial` | 应用层 | 部分：Git 面板 |
 | F010 | Hg Share 登记、独立书签、工作目录管理、分支与书签显示，收集时同步占用对话 | `feature/mercurial` | 应用层 | 部分：Git 工作树 |
 | F011 | Git/Hg 界面切换、重开复核及原生 Bash | `feature/session-worktree-switch`、`refactor/reopen-checkout` | 适配 | 部分：新建 Git 工作树 |
@@ -40,8 +40,9 @@
 | F026 | 对话区与时间轴固定展示最近 64 轮 | `feature/user-message-emphasis` | 应用层 | 无等价限制 |
 | F027 | `/trim` 限量独立分析、对话二次确认及整轮清理与回滚 | `feature/trim-bounded-analysis` | 应用层 | 无 |
 | F028 | Git/Hg 主线、手动和 AI 自动合并 | `feature/merge-target`、`feature/hg-merge-target`、`feat/ai-merge` | 应用层 | 部分：合并回主工作树 |
+| F028 合并命令 | `/merge` 与 AI 自动合并共用执行规则 | `builtin-merge` | 应用层 | 无 |
 | F029 | [浏览器按钮耗时与 Git/Hg 主线专项](button-perf.md) | `button-perf`、`mainline-perf` | 仅测试 | 功能 E2E 不统计按钮耗时 |
-| F030 | 新对话工作树、分支和主线输入框，子对话配对编号，首发绑定或新建 | `checkout-layout` | 应用层 | 部分：创建独立工作树 |
+| F030 | 新对话工作树、分支和主线输入框，子对话配对编号，首发绑定或新建 | `checkout-layout` | 应用层 | 部分：创建独立工作树、#1093、#1114 |
 | F031 | 新对话为普通项目初始化 Git 或 Hg，可选空提交与初始书签 | `checkout-layout` | 应用层 | 无 |
 | F032 | 对话树按钮双下划线，按结束时间和点击次数独立缩短 | `feature/tree-underlines` | 应用层 | 无 |
 | F033 | Git/Hg 项目工作树快照、手动分段刷新、占用数和对话名单 | `feature/worktree-snapshot` | 应用层 | 无等价实现 |
@@ -55,12 +56,12 @@
 | F041 | 瀑布流项目面板：工作树流、阶段队列、调度执行、归档与流信息 | `waterfall-panel` | 适配 | 无等价实现 |
 | F042 | 已有会话跨已保存连接切换模型 | `sync/upstream-features` | 应用层 | #1038 |
 | F043 | 对话内查找默认只查问答，可包含执行过程 | `sync/upstream-features` | 应用层 | #1037 |
-| F044 | 项目额外目录参与 `@` 文件补全 | `sync/upstream-features` | 应用层 | #968 |
+| F044 | 项目额外目录参与 `@` 文件补全 | `sync/upstream-features` | 应用层 | #968、#1092 |
 | F045 | 模型栏显示当前及下一轮的推理强度 | `sync/upstream-features` | 应用层 | #994 |
 | F046 | 交互提问、异步回答或等待用户回答 | `sync/upstream-features` | 内核 | #971、#983 |
 | F047 | 可信项目共享快照预热 | `sync/upstream-features` | 应用层 | 部分：#1040，不采用超时放行 |
 | F048 | 按需启用 Astra Persistent 推理 | `sync/upstream-features` | 内核 | #933 |
-| F049 | 侧栏分页浏览和筛选项目、项目会话及无项目会话 | `sync/upstream-desktop` | 应用层 | #931 |
+| F049 | 侧栏分页浏览和筛选项目、项目会话及无项目会话 | `sync/upstream-desktop` | 应用层 | #931、#1080、#1086、#1133、#1134、#1136 |
 | F050 | 提示避开输入区，区分请求失败、重试和用户停止 | `sync/upstream-desktop` | 应用层 | #1008、#1019 |
 | F051 | 交互终端离开会话时触发 `on_session_end` | `sync/upstream-terminal` | 应用层 | #875 |
 | F052 | Print 模式通过 `--fork` 在副本中继续 | `sync/upstream-terminal` | 应用层 | #665 |
@@ -72,6 +73,7 @@
 | F058 | 对话、文件、Git 和设置的视觉适配，HTML 导出折叠与代码着色 | `sync/upstream-stability` | 应用层 | 部分：#1060 |
 | F059 | 补全弹窗和快捷键帮助按滚动方向显示边缘渐隐 | `sync/upstream-stability` | 应用层 | #1020 |
 | F060 | 对话时间轴手动书签、正文定位、悬停摘要与右键删除 | `feature/tree-underlines` | 应用层 | 无 |
+| F061 | 对话中选中文字按空格插入行内引用 | `long-chat-dev` | 应用层 | 无 |
 
 ## 实现、数据与升级检查
 
@@ -135,7 +137,8 @@
 | F046 | `questions.py`、`runtime/agent.py`、`control.py`、`ui.py` | 待答状态留在交互宿主内存，自动任务不提供提问工具 |
 | F047 | `snapshots.py`、`gitpaths.py`、`server.py`、`ui.py` | 预热使用独立索引，发送时重查，仍等正式检查点；恢复前先规划所有路径 |
 | F048 | `runtime/agent.py`、`runtime/providers.py`、`session.py` | 仅支持的直连 Responses 模型和 API Key，默认不开启 |
-| F049 | `server.py`、`web/app.js`、`web/conversation-tree.js` | 分页浏览与列表、对话树、瀑布流模式分开保存 |
+| F049 搜索 | `session_search.py`、`export.py`、`server.py` | 配置目录的 `search.sqlite3` 保存问答文本供跨会话搜索，与 F003、F043 分离 |
+| F049 | `server.py`、`session.py`、`web/app.js`、`web/i18n.js`、`web/conversation-tree.js` | 侧栏局部翻译，分页与各视图独立，概览按项目及树模式更新 |
 | F050 | `web/app.js`、`web/app.css` | 提示跟随对话区，保留停止、重试和诊断操作 |
 | F051 | `hooks.py`、`ui.py` | 跨目录恢复时先在原目录发送结束事件 |
 | F052 | `cli.py`、`session.py`、`control.py` | 副本分块复制完整日志行，仍共用原工作目录 |
@@ -147,6 +150,7 @@
 | F058 | `web/app.*`、`web/workbench.*`、`web/panels.css`、`export.py`、`ui.py` | 保留 F023、F024，导出复用原始附件编号 |
 | F059 | `web/app.js`、`web/app.css` | 输入补全和帮助列表独立检测溢出；不改变正文、时间轴和两种消息布局 |
 | F060 | `web/timeline-bookmarks.*`、F007、F036 | `freehand.turnBookmarks.<id>`；独立于自动进度 |
+| F061 | `web/text-quotes.js`、`web/command-chips.*`、`usercommands.py` | 草稿和消息保留完整原文；引用内部不展开命令 |
 
 F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
 F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。
@@ -213,7 +217,7 @@ F013 每个对话最多绑定一个计划，复用该对话的模型和工作目
 复用服务内 Controller；手动忙碌跳过不丢原计划。开启 AI 自主续行时自动使用内置约定。
 权限、触发及费用见 [定时任务说明](scheduler.zh-CN.md)。
 
-F016 已移除。F018 将 `/init`、`/review`、`/plan`、`/worktree` 作为内置消息命令，不自动列入新对话的技能列表。
+F016 已移除。F018 将 `/init`、`/review`、`/plan`、`/worktree`、`/merge` 作为内置消息命令，不自动列入新对话的技能列表。
 受信任的项目命令、个人命令、同名技能均可覆盖默认命令。个人版 `commands/worktree.md` 移出后才使用内置版。
 消息命令和技能名后可用空格、换行或制表符分隔参数。终端行内补全仅列技能，不把普通 Markdown 命令作为行内技能。
 网页和桌面端允许正文穿插或重复消息命令和技能，在光标处补全，用行内标签展示；引用和附件仍属于整条消息。
@@ -282,7 +286,7 @@ F022 在已有对话输入框下方分别选择工作树和分支。底栏三个
 仅记录缺失时补记。记录损坏或目录不符时底栏提示，保留原文件。
 主动切换工作树、切换或新建并切换分支成功才更新；刷新、重开、外部命令不改指定值。
 窗口、输入框或分支按钮获焦及悬停分支时只读核对，不轮询。不一致时显示黄色三角叹号，悬停查看两个分支名。
-工作台拒绝发送并保留草稿。分支菜单置顶勾选当前分支；不一致时改为「对话分支 / 切回」和「实际分支 / 采用」两行，
+工作台拒绝发送并保留草稿。分支菜单置顶显示当前分支；不一致时改为「对话分支 / 切回」和「实际分支 / 采用」两行，
 搜索只筛选其他分支和书签。「切回」走原切换流程，失败保留指定值和警告；「采用」仅改本对话，不执行检出。
 不比较主线合并目标和 Hg 书签。不自动切回，不拦截外部命令。
 
@@ -322,8 +326,9 @@ F028「AI 自动合并」仅在已有对话底栏主线菜单中设置，默认�
 活动书签不匹配时不生效。同一目标不能开启。
 由 `extensions/auto_merge.py` 在 Web 每轮开始时读取设置，不干预已启动的回合，不在后台执行合并。
 本轮合并指令临时附在系统提示词末尾，固定规则在前、仓库数据在后，不写入用户消息或对话历史。
-开启后指示 AI 仅处理已授权的开发任务：开发前、交付前各同步主线，在开发分支解冲突、测试并提交，
-合入前复核主线，若已变化则重新整合验证，合入后回同步。用户明确限制优先。手动按钮、快捷合并独立不变。
+开启后 AI 判断开发任务及执行时机，开发前按需只同步主线，交付前复用内置 `commands/merge.md` 完整流程。
+`/merge` 可独立调用，默认同步主线、验证、合入并回同步，冲突在开发工作树解决后继续。可限定方向或本次目标。
+显式命令回合读取当前主线，不额外触发自动合并，不修改开关。用户明确限制优先。手动按钮、快捷合并独立不变。
 模型执行不保证成功；中断后不自动续做。`test_ai_merge.py` 用模拟服务核对指令顺序、关闭和来源保护。
 仅当主线有提交待合入当前分支时，下箭头高亮蓝色，点击双箭头直接合入当前分支。主线名称和下拉箭头仍打开菜单。
 底栏上箭头 → 表示主线是否包含当前分支，下箭头 ← 表示当前分支是否包含主线。已包含的箭头淡至 20% 不透明度，
@@ -438,6 +443,7 @@ F036 仅在离开时未跟随最新的会话恢复阅读点。按轮次、正文
 滚动、切换或重新选择时间轴可中断恢复。保存不涉及模型上下文、日志和消息正文，回到底部后清除书签。
 
 F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他轮记录提问位置。旧轮从时间轴分组预览操作。
+点击书签沿用时间轴平滑滚动，开启减弱动态效果时直接定位。自动恢复阅读位置不播放动画。
 位置和短摘要随本地界面状态保存，不改变正文、模型历史和自动阅读进度的存储格式。
 
 ## 回归测试索引
@@ -455,7 +461,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F002 跨页折叠 | `test_web_paged_turns.py` |
 | F002–F005 | `test_asked_count.py`、`test_history_pages.py`、`test_session_history.py`、`test_server.py`、`test_acp.py` |
 | F006 | `test_web_svg.py`、`test_web_images.py`、`test_web_streamed_images.py` |
-| F008 流式恢复 | `test_web_composer.py`、`test_server.py` |
+| F008 流式绘制及恢复 | `test_web_pacer.py`、`test_web_composer.py`、`test_web_feel.py`、`test_server.py` |
 | F007、F008 | `test_web_timeline.py`、`test_web_reading_position.py`、`test_history_pages.py`、`test_web_feel.py` |
 | F009 | `test_mercurial.py`、`test_hg_management.py`、`test_web_mercurial.py` |
 | F010 | `test_hgshares.py`、`test_web_mercurial.py`、`test_worktree_files.py` |
@@ -493,6 +499,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F030 子对话 | `test_web_child_checkout.py`、`test_checkout_draft.py`、F012 和 F033 |
 | F030 释放 | `test_web_draft_cleanup.py`、`test_web_dialogs.py`、`test_web_daily.py`、F031、F033 |
 | F030 首屏 | `test_project_access.py`、`test_web_draft_speed.py`、`test_web_e2e_more.py`、F012、F019 |
+| F030 首发 | `test_web_slow_service.py`、`test_web_child_checkout.py`、`test_web_attachments.py` |
 | F030 | `test_checkout_draft.py`、`test_web_checkout_draft.py`、`test_hg_draft.py`、`test_web_hg_draft.py`、F010、F028 |
 | F031 | `test_project_init.py`、`test_web_project_init.py`、F030 |
 | F032 | `test_web_tree_underlines.py`、`test_web_conversation_tree.py` |
@@ -514,6 +521,8 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F046 | `test_user_input.py`、`test_web_user_input.py`、`test_bot_memory.py`、`test_read_only.py` |
 | F047 | `test_snapshots.py`、`test_mercurial.py`、`test_web_snapshot_warm.py`、`test_snapshot_stale_lock.py` |
 | F048 | `test_persistent.py`、`test_web_model_picker.py`、`test_model_efforts.py` |
+| F049 缓存与搜索 | `test_session_search.py`、`test_web_slow_service.py`、`test_web_ui.py`、`test_web_storage.py` |
+| F049 概览 | `test_server.py`、`test_web_sessions.py`、`test_web_workbench.py`、`test_web_draft_speed.py` |
 | F049 | `test_web_e2e_more.py`、`test_web_no_project.py`、`test_web_server_extras.py`、`test_web_layout.py` |
 | F050 | `test_web_polish.py`、`test_web_retry.py` |
 | F051 | `test_interactive.py` |
@@ -526,6 +535,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F058 | `test_web_layout.py`、`test_web_workbench.py`、`test_web_suggestions.py`、`test_export_rewind.py`、`test_tui.py` |
 | F059 | `test_web_polish.py`、`test_web_daily.py`、`test_web_composer.py` |
 | F060 | `test_web_timeline_bookmarks.py`、`test_web_timeline.py`、`test_web_reading_bookmark.py` |
+| F061 | `test_web_text_quotes.py`、`test_web_composer.py`、`test_usercommands.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
 

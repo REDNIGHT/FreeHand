@@ -229,6 +229,10 @@ const saveBlob = (blob, name) => {
   saveURL(url, name);
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 };
+// Where the page is. A project is the place from the moment it is chosen, before its sessions and state have come
+// (view.cwd follows when they do). A service that took seconds to answer left the page naming the project before,
+// as if the click had not been taken.
+const place = () => view.going ? view.going.cwd : view.cwd;
 const locationBody = () => view.cwd === null ? { project: null } : { cwd: view.cwd };
 const withCwd = (path) => view.cwd === undefined ? path
   : `${path}${path.includes("?") ? "&" : "?"}${view.cwd === null ? "no_project=1"
@@ -571,14 +575,16 @@ function popMenu(anchor, rows, cls = "", point = null) {
       items[next]?.focus();
     }
   });
-  // A context menu must live inside its modal; the rest of the page is inert.
+  // Keep a context menu inside the dialog so it shares its stacking and focus.
   const parent = point && anchor.closest("dialog");
   (parent || document.body).append(pop);
   setTimeout(() => { if (pop.isConnected) pop.focus({ preventScroll: true }); });
   watchMenu(pop, point ? null : anchor);
   if (point) {
-    pop.style.left = `${Math.max(8, Math.min(point.clientX, innerWidth - pop.offsetWidth - 8))}px`;
-    pop.style.top = `${Math.max(8, Math.min(point.clientY, innerHeight - pop.offsetHeight - 8))}px`;
+    const bounds = parent === picture ? parent.getBoundingClientRect()
+      : { left: 0, top: 0, width: innerWidth, height: innerHeight };
+    pop.style.left = `${Math.max(8, Math.min(point.clientX - bounds.left, bounds.width - pop.offsetWidth - 8))}px`;
+    pop.style.top = `${Math.max(8, Math.min(point.clientY - bounds.top, bounds.height - pop.offsetHeight - 8))}px`;
     pop.style.transformOrigin = "top left";
     return pop;
   }
@@ -627,6 +633,7 @@ function dismissOnOutside(box, done) {
 }
 
 function openDialog(build, cls = "") {
+  closePicture?.();
   if (document.querySelector(".pop")) leaveMenu();
   // Settings stays open under a question it asks (remove this? which name?): that one gets a dialog of its own,
   // on top, and the settings page is there as it was when it is answered.
@@ -752,9 +759,9 @@ function askText(title, text, value = "", { secret = false, action = "OK" } = {}
   });
 }
 
-function confirmDialog(title, text, action, { danger = false, extra = null } = {}) {
+function confirmDialog(title, text, action, { danger = false, extra = null, rawText = false } = {}) {
   return openDialog((box, done) => {
-    box.append(el("h2", "", title), el("p", "", text));
+    box.append(el("h2", "", title), el("p", rawText ? "raw" : "", text));
     if (extra) box.append(typeof extra === "function" ? extra(done) : extra);
     const row = el("div", "row");
     const cancel = el("button", "btn", "Cancel"), ok = el("button", danger ? "btn danger" : "btn ink", action);
@@ -815,7 +822,7 @@ function add(node, where) {
 // A first line as a title, as the server makes one (session.clip_title): ended at a word, with an ellipsis, instead
 // of cut in the middle of one until the server's comes.
 function clipTitle(text, limit = 80) {
-  const line = String(text || "").trim().split("\n")[0];
+  const line = quotePreview(String(text || "")).trim().split("\n")[0];
   if (line.startsWith("<conversation_references>")) {
     const refs = view.treeUI.split(line);
     if (refs.items.length) return refs.items.map(r => r.name).join(" · ");
@@ -853,7 +860,7 @@ const PACE = { min: 45, max: 900, catchup: 1.2 };     // characters a second; se
 let pacer = 0, pacedAt = 0;
 
 function paced(node, draw, end) {
-  const p = { node, draw, end, raw: "", shown: 0, drawn: 0, budget: 0, closed: false };
+  const p = { node, draw, end, raw: "", shown: 0, drawn: 0, due: 0, budget: 0, closed: false };
   view.paced.add(p);
   return p;
 }
@@ -894,7 +901,10 @@ function paceFrame(now) {
   for (const p of [...view.paced]) {
     if (!p.node.isConnected) { view.paced.delete(p); continue; }
     const behind = p.raw.length - p.shown;
-    if (!picked.isCollapsed && p.node.contains(picked.anchorNode)) { more ||= behind > 0 || p.closed; continue; }
+    if (!picked.isCollapsed && p.node.contains(picked.anchorNode)) {
+      more ||= behind > 0 || p.shown !== p.drawn || p.closed;
+      continue;
+    }
     if (behind > 0 && (view.replaying || calm() || p.node.closest("details:not([open])"))) p.shown = p.raw.length;
     else if (behind > 0) {
       p.budget += Math.min(PACE.max, Math.max(PACE.min, behind / PACE.catchup)) * dt / 1000;
@@ -910,8 +920,16 @@ function paceFrame(now) {
       p.end();
       continue;
     }
-    if (p.shown !== p.drawn) { p.drawn = p.shown; p.draw(p.raw.slice(0, p.shown)); }
-    more ||= p.shown < p.raw.length;
+    if (p.shown !== p.drawn && now >= p.due) {
+      const began = performance.now();
+      p.drawn = p.shown;
+      p.draw(p.raw.slice(0, p.shown));
+      // A draw goes over all of the text so far, so on a long reply or a slow machine it would fill every frame and
+      // leave none for scrolling or typing: it waits three times as long as it took, a quarter of the time at most.
+      const ended = performance.now();
+      p.due = ended + 3 * (ended - began);
+    }
+    more ||= p.shown < p.raw.length || p.shown !== p.drawn;
   }
   finishReading(reading);
   if (more) pace(); else pacedAt = 0;
@@ -1368,11 +1386,19 @@ function messageFile(token) {
   return { name, path };
 }
 function splitMessageFiles(text) {
-  const chunks = String(text || "").split(/(\r?\n[ \t]*\r?\n)/), files = [];
+  // A quoted path or code fence is part of the excerpt, not an attachment delimiter.
+  const chunks = [], files = [];
+  let endOfBlock = 0;
+  for (const part of String(text || "").matchAll(/<q>[^<]*<\/q>|\r?\n[ \t]*\r?\n/g)) {
+    if (part[0].startsWith("<")) continue;
+    chunks.push(text.slice(endOfBlock, part.index), part[0]);
+    endOfBlock = part.index + part[0].length;
+  }
+  chunks.push(String(text || "").slice(endOfBlock));
   let fence = null;
   for (let i = 0; i < chunks.length; i += 2) {
     const block = chunks[i], inCode = Boolean(fence);
-    for (const line of block.split(/\r?\n/)) {
+    for (const line of block.replace(quoteMarkup, "quoted").split(/\r?\n/)) {
       const m = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
       if (!m) continue;
       if (!fence) fence = m[1];
@@ -1575,12 +1601,34 @@ async function savePicture({ url, title, path }, sid) {
   catch { toast("Could not save this image."); }
 }
 
+const picture = $("picture");
+let closePicture = null;
+function openPicture(build) {
+  closePicture?.();
+  if (document.querySelector(".pop")) leaveMenu();
+  const opener = document.activeElement;
+  const done = () => {
+    const restore = picture.contains(document.activeElement);
+    closePicture = null;
+    cleanOutside();
+    cleanup();
+    clearDialog(picture);
+    if (restore && document.activeElement === document.body) {
+      const target = opener !== document.body && opener?.checkVisibility() ? opener : input;
+      target.focus({ preventScroll: true });
+    }
+  };
+  const cleanup = build(picture, done);
+  const cleanOutside = dismissOnOutside(picture, done);
+  closePicture = done;
+  picture.show();
+  picture.focus({ preventScroll: true });
+}
+
 const showPicture = (url, title, path) => showPictures([{ url, title, path }], 0);
 function showPictures(pictures, at) {
-  let cleanup = () => {};
   const sid = view.session;
-  return openDialog((box, done) => {
-    box.setAttribute("aria-label", "Image preview");
+  openPicture((box, done) => {
     const header = el("div", "picture-header");
     const heading = el("div", "picture-title");
     const name = el("span", "picture-name file-name");
@@ -1619,7 +1667,7 @@ function showPictures(pictures, at) {
     const toggle = button("picture-toggle", "Source", "SVG source", () => sourceMode(source.hidden));
     const copySource = button("picture-copy-source", "Copy", "Copy source", () => copy(source.textContent));
     actions.append(background, toggle, copySource, copyImage, save);
-    const close = button("icon picture-close", "", "Close", () => done(null));
+    const close = button("icon picture-close", "", "Close", done);
     close.append(icon("close"));
     header.append(heading, controls, actions, close);
     const stage = el("div", "picture-stage");
@@ -1849,14 +1897,14 @@ function showPictures(pictures, at) {
     };
     const resize = new ResizeObserver(paint);
     resize.observe(stage);
-    cleanup = () => {
+    show(at);
+    return () => {
       alive = false; resize.disconnect(); pointers.clear();
       source.textContent = "";
       if (img?.dataset.svg !== undefined) img.removeAttribute("src");
       if (box.querySelector(".picture-menu")) closeMenus();
     };
-    show(at);
-  }, "picture").finally(() => cleanup());
+  });
 }
 
 function bindReplyImages(node) {
@@ -1958,6 +2006,9 @@ const CALL_THROUGH = new Set(["reasoning", "text", "tool_start", "assistant", "c
 
 function show(ev) {
   if (ev.type === "external" && ev.state?.id && ev.state.id !== view.session) return;
+  if (!view.replaying && log.timelinePage && !["external", "hello", "idle", "flags", "suggestion"].includes(ev.type)) {
+    log.timelinePage.replayed = null;  // Live events can change the tail independently of the journal.
+  }
   // A wheel or scrollbar can move the viewport before its scroll event reaches us.
   if (!view.replaying) followScroll();
   if (ev.type === "user") {
@@ -1995,7 +2046,7 @@ function showEvent(ev) {
       if (view.deleting === view.session) break;
       toast("this session was deleted (moved to Freehand's trash folder)");
       clearSession();
-      loadOverview().catch(() => {});
+      pollOverview(true);
       break;
     case "suggestion":
       if (!view.replaying) window.freehandSuggestions?.display(ev);
@@ -2006,7 +2057,7 @@ function showEvent(ev) {
       if (!ev.state?.retry) { view.retry = null; drawRetry(); }
       if (ev.state?.retry && atWork(ev.state)) retryState(ev.state.retry);
       if (ev.state?.transport_notice && atWork(ev.state)) transportNotice(ev.state.transport_notice);
-      if (ev.type === "idle") { loadOverview().catch(() => {}); refreshChanged(); }
+      if (ev.type === "idle") { pollOverview(true); refreshChanged(); }
       if (ev.problem) notice(ev.problem);           // a model chosen mid-turn that could not be set
       break;
     case "user":
@@ -2089,7 +2140,7 @@ function showEvent(ev) {
       break;
     case "title":                                     // named after its first exchange
       if (document.activeElement !== $("title")) setState({ ...view.state, title: ev.title });
-      loadOverview().catch(() => {});
+      pollOverview(true);
       break;
     case "shell_start":
       if (view.replaying) break;
@@ -2116,7 +2167,7 @@ function showEvent(ev) {
       view.retry = null;
       drawRetry();
       // the message is on disk by now (the request is being made), so the sidebar can list and order it
-      if (view.relist) { view.relist = false; loadOverview().catch(() => {}); }
+      if (view.relist) { view.relist = false; pollOverview(true); }
       closeBlocks();
       working("thinking");
       break;
@@ -2238,7 +2289,7 @@ function showEvent(ev) {
       // "send it once that turn is done": it is done, and the note would stay to say otherwise
       if (!ev.state.elsewhere && $("notice").textContent.includes("another Freehand window or terminal")) notice("");
       refreshChanged();
-      loadOverview().catch(() => {});
+      pollOverview(true);
       if (ev.done) {
         announce("The model is done.");
         ended(view.session, view.state && view.state.title, "The model is done.");
@@ -2568,18 +2619,9 @@ function replayTail(history, busy, page) {
   view.waiting = [];
   syncOutbox();
   setWorking(false);
-  const last = history[history.length - 1];
-  const running = busy && last?.type === "tool" && !last.done;     // opened mid-turn: this command is still going
   // Replace a full page in one layout. Incremental updates fold into the existing live tail instead.
   const fragment = page ? document.createDocumentFragment() : null;
-  view.replayRoot = fragment;
-  view.replaying = true;
-  try {
-    for (const ev of running ? history.slice(0, -1) : history) show(ev);
-    closeBlocks();
-    if (running) view.tool = addTool(last.name, last.args);
-    if (!busy) { endGroup(); foldTurn(); }
-  } finally { view.replaying = false; view.replayRoot = null; }
+  replayEvents(history, busy, fragment);
   if (page) {
     log.replaceChildren(fragment);
     log.timelinePage.before = startHistory(page);
@@ -2589,6 +2631,19 @@ function replayTail(history, busy, page) {
   if (busy) view.clock = Date.now();
 }
 
+function replayEvents(history, busy, fragment = null) {
+  const last = history.at(-1);
+  const running = busy && last?.type === "tool" && !last.done;
+  view.replayRoot = fragment;
+  view.replaying = true;
+  try {
+    for (const ev of running ? history.slice(0, -1) : history) show(ev);
+    closeBlocks();
+    if (running) view.tool = addTool(last.name, last.args);
+    if (!busy) { endGroup(); foldTurn(); }
+  } finally { view.replaying = false; view.replayRoot = null; }
+}
+
 function resetSentHistory(page) {
   view.userMessages = new Set();
   view.sent = [];
@@ -2596,22 +2651,22 @@ function resetSentHistory(page) {
   view.clock = 0;
 }
 
-function drawHistory(history, busy = false, page = {}) {
+function drawHistory(history, busy = false, page = {}, arriving = true) {
   backlog.at = -1;
   page = recentTranscript(history, page);
   history = page.history;
   resetSentHistory(page);
   stopTimelineMotion();
   log.timelinePage?.dispose?.();
-  log.timelinePage = { total: page.total };
+  log.timelinePage = { total: page.total, replayed: history.slice() };
   replayTail(history, busy && history.length > 0, page);
   if (!history.length) { log.append(welcome()); toBottom(); findAgain(); return; }
   toBottom();
   if (log.timelinePage.before) watchHistory(log.timelinePage);
-  log.classList.add("arriving");
+  log.classList.toggle("arriving", arriving);
   clearTimeout(view.arriving);
-  view.arriving = setTimeout(() => log.classList.remove("arriving"), 260);
-  findAgain();
+  if (arriving) view.arriving = setTimeout(() => log.classList.remove("arriving"), 260);
+  if (arriving) findAgain(); else if (!$("findbar").hidden) findMatches(true, false);
 }
 
 // Toolbars and images have state of their own: keep focus, loaded pixels and pending requests as tokens arrive.
@@ -2976,6 +3031,8 @@ function hitLine(line, q, before = 24) {
 
 function commandPalette() {
   closeMenus();
+  let timer, request;
+  const cancel = () => { clearTimeout(timer); request?.abort(); };
   openDialog((box, done) => {
     box.setAttribute("aria-label", "Quick switcher");
     box.append(el("h2", "", "Go anywhere"));
@@ -2994,7 +3051,7 @@ function commandPalette() {
     results.setAttribute("aria-label", "Quick switcher results");
     const status = el("p", "lede");
     status.setAttribute("role", "status");
-    let choices = [], at = 0, generation = 0, timer;
+    let choices = [], at = 0, generation = 0;
     let pressing = false, redraw = false, pendingFound = null;
     results.addEventListener("pointerdown", () => { pressing = true; });
     const release = () => {
@@ -3077,13 +3134,14 @@ function commandPalette() {
     };
     search.addEventListener("input", () => {
       const mine = ++generation, q = search.value.trim();
-      clearTimeout(timer);
+      cancel();
       draw();
       if (!q) return;
       status.textContent = "Searching conversations…";
       timer = setTimeout(async () => {
         try {
-          const found = await api(withCwd(`/api/search?q=${encodeURIComponent(q)}`));
+          request = new AbortController();
+          const found = await api(withCwd(`/api/search?q=${encodeURIComponent(q)}`), undefined, request.signal);
           if (mine === generation && box.open && search.isConnected) draw(found);
         } catch (err) { if (mine === generation && search.isConnected) status.textContent = err.message; }
       }, 160);
@@ -3100,7 +3158,7 @@ function commandPalette() {
     box.append(search, results, status);
     draw();
     setTimeout(() => search.focus());
-  }, "palette");
+  }, "palette").finally(cancel);
 }
 
 function initPanelResize() {
@@ -3398,6 +3456,11 @@ function setState(state, opening) {
   syncQuestions(state);
   queueMicrotask(() => dispatchEvent(new Event("freehand-state")));   // workspace tools follow the current session
   const busy = atWork(state);
+  // Opening a different conversation already redraws the list with its selection.
+  if (previous && state && state.id === view.session && busy !== atWork(previous) && view.overview) {
+    if (view.sidebar === "list") drawSessions();  // Tree rows update in place on freehand-state.
+    else drawActivity();
+  }
   if (!$("title").isContentEditable) {                // being renamed: what the person types stays
     $("title").textContent = state?.title || view.projectView?.name
       || (document.documentElement.lang === "zh-CN" ? "新建会话" : "New conversation");
@@ -3629,17 +3692,35 @@ function drawModel() {
 
 // ---- the sidebar --------------------------------------------------------------------------------------------------
 async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
+  // Another choice can arrive while a refresh waits. Asking about the old project before the last choice
+  // settles would make its answer stale and send the first message to the old project.
+  while (cwd === undefined && view.opening) await view.opening.catch(() => {});
   const req = (loadOverview.req = (loadOverview.req || 0) + 1);
   const where = cwd === undefined ? view.cwd : cwd;
   const query = new URLSearchParams();
   if (where === null) query.set("no_project", "1");
   else if (where) query.set("cwd", where);
   if (view.tree) query.set("tree", "1");
-  loadOverview.pending = req;
-  const data = await api("/api/state" + (String(query) ? `?${query}` : "")).finally(() => {
-    if (loadOverview.pending === req) loadOverview.pending = 0;
-  });
-  if (req !== loadOverview.req || !current()) return data;
+  const url = "/api/state" + (String(query) ? `?${query}` : "");
+  // Switching projects or changing between tree and list invalidates all earlier answers, even on a switch back.
+  if (loadOverview.url !== url) {
+    loadOverview.url = url;
+    loadOverview.minReq = req;
+  }
+  const waiting = (loadOverview.waiting ||= new Map());
+  waiting.set(req, Date.now());
+  let data;
+  try {
+    data = await api(url);
+  } finally {
+    waiting.delete(req);
+    if (loadOverview.again) queueMicrotask(() => {
+      if (loadOverview.again) pollOverview(true);
+    });
+  }
+  // For the same view show the first response without waiting for the next one, but never roll back (#1083).
+  if (req < loadOverview.minReq || !current()) return data;
+  loadOverview.minReq = req;
   noticeFinished(data);
   if (view.cwd !== data.cwd) loadCommands(data.cwd);
   const previousName = pickerName();
@@ -3668,6 +3749,21 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
   drawSessions();
   if (view.sidebarPage && refreshSidebar) loadSidebarPage();
   return data;
+}
+
+// What the sidebar's timer asks. An answer still on its way is waited for: asking again every three seconds of a
+// server that takes longer than that only gives it more to do. Half a minute on, the answer is taken not to be coming.
+// Each request is waited for by its own age: one that hangs must not hold the timer back once a later one is answered.
+function pollOverview(changed = false) {
+  // A burst of session events should leave connections free for typing, saving and opening a session. Unlike
+  // a timer tick, a change during a slow request needs one more read after the current answer is shown.
+  if (changed) loadOverview.again = true;
+  if (!changed && (view.opening || pendingSession)) return;  // A timer cannot supersede navigation.
+  const now = Date.now();
+  for (const asked of (loadOverview.waiting || new Map()).values()) if (now - asked < 30000) return;
+  const refreshSidebar = Boolean(loadOverview.again);
+  loadOverview.again = false;
+  loadOverview(undefined, undefined, refreshSidebar).catch(() => {});
 }
 
 function sessionGroups(data) {
@@ -3706,8 +3802,16 @@ const RECENT = { conversations: 3, sessions: 6, projects: 4 };
 // gets a green dot until they open it. One met for the first time counts as seen as it is.
 const seen = (() => { try { return JSON.parse(localStorage.getItem("freehand.seen") || "{}"); } catch { return {}; } })();
 function markSeen(id, at) {
-  seen[id] = Math.max(seen[id] || 0, at || Date.now() / 1000);
-  try { localStorage.setItem("freehand.seen", JSON.stringify(seen)); } catch { /* private mode: in memory only */ }
+  const updated = Math.max(seen[id] || 0, at || Date.now() / 1000);
+  if (seen[id] === updated) return;
+  seen[id] = updated;
+  // The storage mirror diffs the entire dictionary. Write once for all the rows drawn together.
+  if (markSeen.pending) return;
+  markSeen.pending = true;
+  queueMicrotask(() => {
+    markSeen.pending = false;
+    keep("freehand.seen", seen);
+  });
 }
 
 // Undoing "Mark reviewed" in Activity: the time it was seen goes back to what it was (0, never, makes it unread).
@@ -3720,7 +3824,9 @@ function unmarkSeen(id, at) {
 // Opening it again or marking it reviewed replaces this sentinel with a timestamp via markSeen.
 const MANUAL_UNREAD = 0;
 const readingSession = (id) => id === view.session && !document.hidden && seen[id] !== MANUAL_UNREAD;
-const unreadRow = (s) => !s.busy && s.id in seen && !readingSession(s.id)
+// A slow overview can arrive on either side of a turn boundary. Only the open session has a live stream.
+const rowBusy = (s) => s.id === view.session && view.state?.id === s.id ? atWork(view.state) : s.busy;
+const unreadRow = (s) => !rowBusy(s) && s.id in seen && !readingSession(s.id)
   && (seen[s.id] === MANUAL_UNREAD || s.updated > seen[s.id] + 1);
 
 // Something left in a session's input, kept in this browser (the server does not know of it)
@@ -3731,25 +3837,25 @@ function hasDraft(id) {
 // Status takes precedence over recency, so a finished or reviewed session cannot split the working ones.
 // Within each status, keep pinned sessions first and otherwise retain the server's order.
 function orderSessions(sessions) {
-  const rank = (s) => s.busy ? 0 : unreadRow(s) ? 1 : hasDraft(s.id) ? 2 : 3;
+  const rank = (s) => rowBusy(s) ? 0 : unreadRow(s) ? 1 : hasDraft(s.id) ? 2 : 3;
   return [...sessions].sort((a, b) => rank(a) - rank(b) || Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
 }
 
 function sessionRow(s, meta, onSelect) {
   if (!(s.id in seen) || readingSession(s.id)) markSeen(s.id, s.updated);
-  const unread = unreadRow(s);
-  const drafted = !s.busy && !unread && hasDraft(s.id);
-  const row = el("div", "row" + (s.id === view.session ? " current" : "") + (s.busy ? " busy" : "")
+  const busy = rowBusy(s), unread = unreadRow(s);
+  const drafted = !busy && !unread && hasDraft(s.id);
+  const row = el("div", "row" + (s.id === view.session ? " current" : "") + (busy ? " busy" : "")
     + (s.pinned ? " pinned" : ""));
   row.setAttribute("role", "button");
   if (s.id === view.session) row.setAttribute("aria-current", "page");
   row.classList.toggle("unread", unread);
   row.tabIndex = 0;
-  if (s.busy || unread) {
-    const dot = el("span", "dot " + (s.busy ? "working" : "unread"));
+  if (busy || unread) {
+    const dot = el("span", "dot " + (busy ? "working" : "unread"));
     // the sidebar is drawn again every few seconds: the flow keeps its phase from the clock, so it never jumps
-    if (s.busy) dot.style.animationDelay = `-${(Date.now() % 5200) / 1000}s`;
-    dot.title = s.busy ? "working" : "Needs review";
+    if (busy) dot.style.animationDelay = `-${(Date.now() % 5200) / 1000}s`;
+    dot.title = busy ? "working" : "Needs review";
     dot.setAttribute("role", "img");
     dot.setAttribute("aria-label", dot.title);
     row.append(dot);
@@ -3823,7 +3929,7 @@ function bindRowKeys(row, open) {
 
 // When the rows are out of sight, working takes priority over finished but unread.
 function addFoldedDot(label, sessions) {
-  const working = sessions.filter((s) => s.busy).length;
+  const working = sessions.filter(rowBusy).length;
   const fresh = sessions.filter(unreadRow).length;
   if (!working && !fresh) return;
   const dot = el("span", "dot " + (working ? "working" : "unread"));
@@ -3923,7 +4029,11 @@ function browseSidebar(kind, group) {
   if (!find.parentNode.hidden) search(false);
   const parent = view.sidebarPage, scroll = $("sessions").scrollTop;
   const total = group?.count ?? view.overview.projects_total;
-  view.sidebarPage = { kind, group, parent, scroll, query: "", rows: [], total };
+  // The overview already carries the first page. Show it while checking for edits from another window.
+  const rows = kind === "projects" ? view.overview.projects
+    : sessionGroups(view.overview).find((p) => p.path === group.path)?.sessions || [];
+  if (parent) parent.request = null;
+  view.sidebarPage = { kind, group, parent, scroll, query: "", rows, total, matches: rows.length ? total : undefined };
   showSidebarPage();
   loadSidebarPage();
 }
@@ -3956,18 +4066,26 @@ function showSidebarPage() {
 
 async function loadSidebarPage(more = false) {
   const page = view.sidebarPage;
+  // A slow response is still useful. Collapse refreshes into one follow-up rather than discarding every answer.
+  if (page.request) {
+    page.request.refresh = true;
+    return;
+  }
   const { kind, group, rows, query } = page;
   const params = new URLSearchParams({ kind, q: query });
   if (group?.path) params.set("path", group.path);
   if (more) params.set("offset", rows.length);
   else if (page.pages) params.set("pages", page.pages);
   const request = page.request = {};
+  const retry = page.failed;
   page.failed = false;
   try {
     const path = `/api/sidebar?${params}`;
     const data = await api(kind === "projects" ? withCwd(path) : path);
     if (page !== view.sidebarPage || page.request !== request) return;
     page.pages = more ? page.pages + 1 : page.pages || 1;
+    request.unchanged = !more && !retry && page.total === data.total && page.matches === data.matches
+      && JSON.stringify(rows) === JSON.stringify(data.rows);
     page.rows = more ? rows.concat(data.rows) : data.rows;
     page.matches = data.matches;
     page.total = data.total;
@@ -3976,7 +4094,9 @@ async function loadSidebarPage(more = false) {
     page.failed = true;
   }
   page.request = null;
-  drawSessions();
+  if (!request.unchanged) drawSessions();
+  if (request.refresh) loadSidebarPage();
+  if (request.scrolled) loadMoreSidebar();
 }
 
 function sidebarPeriod(s, today) {
@@ -3998,7 +4118,7 @@ function drawSidebarPage(page) {
     const period = kind === "projects" ? "Recently active" : sidebarPeriod(item, today);
     if (period !== previous) list.append(el("div", "period", period));
     previous = period;
-    list.append(kind === "projects" ? projectHead(item, item.path === view.cwd, null, true)
+    list.append(kind === "projects" ? projectHead(item, item.path === place(), null, true)
       : sessionRow(item, when(item.updated)));
   }
   if (page.failed) {
@@ -4087,10 +4207,10 @@ function drawSessionLists() {
   for (const s of orderSessions(pinned)) pinnedList.append(sessionRow(s, s.project));
   if (!none) appendSessions(conversations, loose);
   drawConversationDot();
-  const shown = recent(projects, RECENT.projects, (p) => p.path === view.cwd);
+  const shown = recent(projects, RECENT.projects, (p) => p.path === place());
   for (const p of shown) {
     const open = !view.folded.has(p.path);
-    const box = el("section", "proj" + (open ? " open" : "") + (p.path === view.cwd ? " here" : ""));
+    const box = el("section", "proj" + (open ? " open" : "") + (p.path === place() ? " here" : ""));
     box.append(projectHead(p, open));
     if (open) appendSessions(box, p);
     list.append(box);
@@ -4169,7 +4289,7 @@ function drawActivity() {
   for (const s of [...sessionGroups(view.overview).flatMap((g) => g.sessions), ...(view.overview?.pinned || [])]) {
     if (counted.has(s.id)) continue;
     counted.add(s.id);
-    if (s.busy) running++;
+    if (rowBusy(s)) running++;
     else if (unreadRow(s)) unread++;
   }
   const link = $("inbox");
@@ -4326,10 +4446,13 @@ function welcome(still = false) {
   if (view.overview) {                                // the next session's project, or its own persistent folder
     const where = el("button", "chip where");
     where.type = "button";
-    where.title = view.cwd === null ? "Each conversation has its own local folder" : short(view.cwd);
+    const at = place();
+    where.title = at === null ? "Each conversation has its own local folder" : short(at);
     // no project is just a conversation, not a place to "work in"
-    if (view.cwd === null) where.append(icon("folder"), el("b", "", "Conversation"), icon("chev"));
-    else where.append(icon("folder"), el("span", "", "Work in"), el("b", "", baseName(view.cwd)), icon("chev"));
+    if (at === null) where.append(icon("folder"), el("b", "", "Conversation"), icon("chev"));
+    else where.append(icon("folder"), el("span", "", "Work in"), el("b", "", baseName(at)), icon("chev"));
+    // chosen, and its sessions and state still on their way: the name is already its own, and shows it is coming
+    if (view.going) { where.classList.add("loading"); where.setAttribute("aria-busy", "true"); }
     where.addEventListener("click", () => pickProject(where));
     box.append(where);
   }
@@ -4375,7 +4498,7 @@ function pickProject(anchor) {
     shown = projects.filter((p) => !q || `${p.name} ${p.path || ""}`.toLowerCase().includes(q));
     list.replaceChildren();
     shown.forEach((p, i) => {
-      const current = p.path === view.cwd;
+      const current = p.path === place();
       const row = el("button", (current ? "current" : "") + (p.path === null ? " loose" : ""));
       row.type = "button";
       row.tabIndex = -1;
@@ -4392,7 +4515,7 @@ function pickProject(anchor) {
       list.append(row);
     });
     if (!shown.length) list.append(el("p", "empty", "No project matches"));
-    at = q ? (shown.length ? 0 : -1) : shown.findIndex((p) => p.path === view.cwd);
+    at = q ? (shown.length ? 0 : -1) : shown.findIndex((p) => p.path === place());
     mark();
   };
   const keys = (event) => {
@@ -4448,7 +4571,8 @@ function stopListening() {
   view.assetTimer = null;
   view.assetTicket = "";
   notice("");
-  if (dialog.open && (dialog.classList.contains("rewind-dialog") || dialog.classList.contains("picture"))) {
+  closePicture?.();
+  if (dialog.open && dialog.classList.contains("rewind-dialog")) {
     dialogResolve?.(null);
   }
   view.reconnecting = false;
@@ -4477,7 +4601,7 @@ function restoreImageURLs(images) {
 }
 for (const images of Object.values(draftImages)) restoreImageURLs(images);
 const draftKey = () => view.session || (view.newParent
-  ? `child:${view.newParent}:${view.cwd || ""}` : `new:${view.cwd || ""}`);
+  ? `child:${view.newParent}:${place() || ""}` : `new:${place() || ""}`);
 let draftTimer = 0;
 let draftReady = false;
 const draftsTouched = new Set();                      // only these are this tab's to write: another tab has its own
@@ -4556,8 +4680,9 @@ function keepDraft() {
   draftReady = true;
   window.freehandSuggestions?.draftChanged();
   const key = draftKey(), had = !view.tree && hasDraft(key);
-  if ((drafts[key] || "") !== input.value) draftsTouched.add(key);
-  if (input.value) drafts[key] = input.value; else delete drafts[key];
+  const text = draftText();
+  if ((drafts[key] || "") !== text) draftsTouched.add(key);
+  if (text) drafts[key] = text; else delete drafts[key];
   if (view.images.length || pendingAttachments().some((r) => r.image)) draftImages[key] = view.images;
   else delete draftImages[key];
   if (view.files.length || pendingAttachments().some((r) => !r.image)) draftFiles[key] = view.files;
@@ -4573,7 +4698,8 @@ function bringDraft() {
   hidePopup();
   const key = draftKey();
   backlog.at = -1;
-  input.value = drafts[key] || "";
+  quoteLabels.clear();
+  input.value = compactQuotes(drafts[key] || "");
   view.images = draftImages[key] || [];
   view.files = draftFiles[key] || [];
   drawThumbs();
@@ -4592,10 +4718,12 @@ function putInInput(text) {
 // *loading*: the page has just loaded, and the input is empty because nothing has been brought to it yet, not
 // because the draft of the new session was taken out
 const newFromCurrent = () => clearSession(false, view.treeUI.inFlow() ? null : view.session);
-function clearSession(loading = false, parent = null, folder = undefined, project = null) {
+function clearSession(loading = false, parent = null, folder = undefined, project = null, going = null) {
   cancelSessionOpen();
   window.freehandSuggestions?.leave();
   if (!loading) keepDraft();
+  view.opening = null;
+  view.going = going;
   view.projectView = project;
   $("app").classList.toggle("project-view", Boolean(project));
   $("app").classList.toggle("empty-node-view", Boolean(project?.nodeId));
@@ -4611,7 +4739,7 @@ function clearSession(loading = false, parent = null, folder = undefined, projec
   setWorking(false);
   closeDrawer();
   // Keep an unsent child's destination local to this tab, including a reload or Back to this draft.
-  const state = parent ? { childDraft: { parent, cwd: view.cwd } } : null;
+  const state = parent ? { childDraft: { parent, cwd: place() } } : null;
   if (location.hash) history.pushState(state, "", location.pathname);
   else if (state || history.state?.childDraft) history.replaceState(state, "");
   if (project) log.replaceChildren(); else log.replaceChildren(welcome());
@@ -4637,7 +4765,7 @@ function restoreFollowups(events, opened = false) {
   // background draft could have picked up another tab's save through a storage event.
   const source = opened && !draftsTouched.has(view.session) ? view.session : null;
   const imported = (ev, key, value) => window.freehandStorage.importedReturn(ev.return_id, key, source, value);
-  const texts = unseen.filter((ev) => !imported(ev, "freehand.drafts", input.value)).flatMap((ev) => ev.texts);
+  const texts = unseen.filter((ev) => !imported(ev, "freehand.drafts", draftText())).flatMap((ev) => ev.texts);
   if (texts.length) restoreUserMessage(texts.join("\n\n"));
   for (const ev of unseen) {
     if (!ev.images?.length || imported(ev, "freehand.draftImages", view.images)) continue;
@@ -4650,7 +4778,7 @@ function restoreFollowups(events, opened = false) {
   for (const id of ids) restoredReturns.add(id);
   saveDrafts();
   window.freehandStorage.ackReturns(view.session, ids, {
-    "freehand.drafts": input.value, "freehand.draftImages": view.images,
+    "freehand.drafts": draftText(), "freehand.draftImages": view.images,
   });
   notice("Queued messages were not sent; they are back in the input.");
 }
@@ -4693,6 +4821,7 @@ async function displaySession(id, data, carry, focusStart, onOpen) {
       bringDraft();
     }
   }
+  view.going = view.opening = null;
   view.projectView = null;
   $("app").classList.remove("project-view", "empty-node-view");
   markSeen(id);
@@ -4708,11 +4837,8 @@ async function displaySession(id, data, carry, focusStart, onOpen) {
     || document.activeElement === document.body)) $("input").focus();
   const project = data.state.project === undefined ? data.state.cwd : data.state.project;
   loadCommands(project);
-  // a session whose folder is gone still opens: the sidebar then stays where it was
-  if (project !== view.cwd) {
-    await loadOverview(project, current).catch(() => { if (current()) drawSessions(); });
-  }
-  else drawSessions();
+  drawSessions();  // A slow or missing folder must not delay the selection.
+  if (project !== view.cwd) await loadOverview(project, current).catch(() => {});
   if (!current()) return false;
   refreshChanged();
   await new Promise((resolve) => {                // the stream is listening before anything is sent to the session
@@ -4817,7 +4943,7 @@ async function ensureSession(firstSend = false, onOpen) {
   if (view.projectView) return false;
   if (view.session) return true;
   const load = sessionLoad;
-  if (view.opening) await view.opening.catch(() => {});   // the project just chosen, not the one before it
+  if (view.opening && !(await view.opening.then(() => true, () => false))) return false;
   if (sessionLoad !== load) return false;
   const id = await createSession(firstSend);
   if (!id || load !== sessionLoad) return false;
@@ -4908,6 +5034,10 @@ async function olderInputs(browse) {
 }
 // What the page puts in the input, through the editing commands, so Cmd+Z takes it back.
 function setInput(text, caret = text.length) {
+  if (text.includes("<q>")) {
+    caret = compactQuotes(text.slice(0, caret)).length;
+    text = compactQuotes(text);
+  }
   window.freehandSuggestions?.editing();
   view.settingInput = true;
   input.focus();
@@ -5282,7 +5412,7 @@ function waitingNode(entry) {
   const details = el("details"), summary = el("summary");
   const how = entry.mode === "queue" ? "Queued for after this turn" : "Waiting to be sent";
   const message = messageParts(entry);
-  const preview = message.text.split("\n")[0]
+  const preview = quotePreview(message.text).split("\n")[0]
     || [...message.refs, ...message.files, ...(entry.images || [])].map(f => f.name).join(", ")
     || (entry.command ? "" : "Attached files");
   const line = messageText("queue-preview", preview, entry.command);
@@ -5372,6 +5502,16 @@ function waitingNode(entry) {
   return node;
 }
 
+// A message on its way to a conversation that is not made yet, shown with the messages that wait. It is not in a
+// queue of the service's, so there is nothing to take back.
+function startingNode(text, files, images) {
+  const node = el("div", "note queued starting");
+  const preview = text.split("\n")[0] || [...files, ...images].map((file) => file.name).join(", ") || "Attached files";
+  node.append(el("span", "queue-preview", preview), el("span", "shimmer", "Starting the conversation…"));
+  node.setAttribute("role", "status");
+  return node;
+}
+
 function syncWaiting(state) {
   if (state && !Array.isArray(state.queued_messages) && !Array.isArray(state.queued)) return;
   const entries = state?.queued_messages || (state?.queued || []).map((text) => ({ text }));
@@ -5393,7 +5533,7 @@ async function send(mode = "steer") {
     notice("Some attachments could not be added. Remove or reattach the failed files before sending.");
     return;
   }
-  const text = input.value.trim();
+  const typed = draftText(), text = typed.trim();
   if (!text && !view.images.length && !view.files.length) return;
   if (isTrimCommand(text) || text === "确认裁剪" || text === "取消裁剪") {
     hidePopup();
@@ -5406,7 +5546,14 @@ async function send(mode = "steer") {
   backlog.at = -1;
   notice("");
   hidePopup();
-  if (text.startsWith("!")) return runShell(text);
+  if (text.startsWith("!")) {
+    if (draftQuotes(input.value).length) {
+      notice(document.documentElement.lang === "zh-CN" ? "请先移除引用，再运行终端命令。"
+        : "Remove quotes before running a shell command.");
+      return;
+    }
+    return runShell(text);
+  }
   if (input.value.startsWith("/")) {   // " /like this" goes to the model as it is
     const ran = runCommand(text);
     if (ran === "ran") { setInput(""); grow(); return; }
@@ -5441,7 +5588,7 @@ async function send(mode = "steer") {
       }
     } catch (error) { notice(error.message); return; }
     finally { view.sending = false; }
-    if (input.value.trim() !== text || imageBudget() !== budget || attachmentReads.some(r => r.key === draftKey())) {
+    if (draftText().trim() !== text || imageBudget() !== budget || attachmentReads.some(r => r.key === draftKey())) {
       return;
     }
   }
@@ -5449,8 +5596,8 @@ async function send(mode = "steer") {
   drawInputMode();
   view.sentAt = Date.now();
   window.freehandSuggestions?.cancel();  // Clearing the sent draft must not revive the previous turn's hint.
+  const folder = place(), parent = view.newParent;
   const images = view.images, files = view.files;
-  const typed = input.value;
   let key = draftKey();
   const giveBack = () => {
     if (draftKey() === key) {
@@ -5469,14 +5616,29 @@ async function send(mode = "steer") {
     if (files.length) (draftFiles[key] ||= []).unshift(...files);
     saveDrafts();
     if (view.overview) drawSessions();
+    const back = key.startsWith("new:") || key.startsWith("child:")
+      ? () => openFolder(folder, parent) : () => guard(openSession)(key);
+    toast("Message not sent. It is kept as a draft where you wrote it.", ["Go back", back]);
   };
+  // The first message of a new conversation waits for its project to load and for the conversation to be made. The
+  // input is empty by then and the page is still the welcome, so on a slow service nothing showed it was on its way.
+  const starting = view.session ? null : startingNode(text, files, images);
+  const started = () => {
+    if (!starting) return;
+    const i = view.waiting.indexOf(starting);
+    if (i !== -1) { view.waiting.splice(i, 1); syncOutbox(); }
+  };
+  if (starting) { view.waiting.push(starting); syncOutbox(); }
   input.value = "";
+  quoteLabels.clear();
   view.images = [];
   view.files = [];
   drawThumbs();
   grow();
   try {
-    if (!(await ensureSession(true, (id) => { key = id; }))) { giveBack(); return; }
+    const made = await ensureSession(true, (id) => { key = id; });
+    started();
+    if (!made) { giveBack(); return; }
     log.querySelector(".welcome")?.remove();
     view.sentPics = images.length ? images.map((i) => i.url) : null;
     const body = { mode, text: withFiles(text, files.filter(f => !f.conversation)),
@@ -5500,7 +5662,7 @@ async function send(mode = "steer") {
       view.turnStart = Date.now();
       // The event stream can finish a fast turn before its HTTP acknowledgement reaches this window.
       if (view.state === sentState) setState({ ...view.state, busy: true, stopping: false });
-      loadOverview().catch(() => {});                 // on the sidebar's list from its first message
+      pollOverview(true);                              // on the sidebar's list from its first message
       view.relist = true;                             // and again once it is on disk: see model_call
     }
   } catch (err) {
@@ -5510,6 +5672,7 @@ async function send(mode = "steer") {
     notice(err.message);
     if (/freehand login/.test(err.message)) connect("chatgpt");
   } finally {
+    started();
     view.sending = false;
     drawInputMode();
   }
@@ -5522,10 +5685,17 @@ const runShell = async (text) => {
     notice("Write a command after ! to run it in your shell (!! keeps its output from the model).");
     return;
   }
+  // Guard session creation like a first message, not the lifetime of the shell process.
+  view.sending = true;
   try {
     if (!(await ensureSession())) return;
     input.value = "";
     grow();
+  } catch (err) {
+    notice(err.message);
+    return;
+  } finally { view.sending = false; drawInputMode(); }
+  try {
     log.querySelector(".welcome")?.remove();
     await api(at("shell"), { command, share });
   } catch (err) {
@@ -7476,11 +7646,15 @@ $("latest").addEventListener("click", () => {
 const historyFind = $("history-find");
 historyFind.before(icon("search"));
 $("history-back").addEventListener("click", backSidebar);
-$("sessions").addEventListener("scroll", () => {
+function loadMoreSidebar() {
   const page = view.sidebarPage, root = $("sessions");
-  if (!page || page.request || page.failed || page.rows.length >= (page.matches ?? 0)) return;
-  if (root.scrollHeight - root.clientHeight - root.scrollTop < 160) loadSidebarPage(true);
-}, { passive: true });
+  if (!page || page.failed || page.rows.length >= (page.matches ?? 0)) return;
+  if (root.scrollHeight - root.clientHeight - root.scrollTop >= 160) return;
+  // The person can reach the bottom of the cached page before its refresh finishes.
+  if (page.request) page.request.scrolled = true;
+  else loadSidebarPage(true);
+}
+$("sessions").addEventListener("scroll", loadMoreSidebar, { passive: true });
 let historyTimer;
 historyFind.addEventListener("input", () => {
   const page = view.sidebarPage;
@@ -7514,23 +7688,30 @@ function search(on) {
   find.parentNode.hidden = !on;
   if (on) view.treeUI.switchTo("list");
   if (on) { $("app").classList.add("nav"); drawSideButtons(); find.focus(); find.select(); return; }
+  cancelSearch();
   find.value = view.filter = "";
   drawSessions();
 }
 const filterSessions = () => search(true);
 $("quick").append(icon("search"));
 $("quick").addEventListener("click", commandPalette);
-let searchTimer = 0;
+let searchTimer = 0, searchRequest;
+function cancelSearch() {
+  clearTimeout(searchTimer);
+  searchRequest?.abort();
+}
 find.addEventListener("input", () => {
   view.filter = find.value;
   drawSessions();
-  clearTimeout(searchTimer);
+  cancelSearch();
   const q = find.value.trim().toLowerCase();
   if (!q) return;
   searchTimer = setTimeout(async () => {
     try {
-      const { hits, projects } = await api(withCwd(`/api/search?q=${encodeURIComponent(q)}`));
-      if (view.filter.trim().toLowerCase() !== q) return;      // typed on meanwhile
+      const request = searchRequest = new AbortController();
+      const path = withCwd(`/api/search?q=${encodeURIComponent(q)}`);
+      const { hits, projects } = await api(path, undefined, request.signal);
+      if (request.signal.aborted || view.filter.trim().toLowerCase() !== q) return;
       view.found = { q, hits, projects: projects || [] };
       drawSessions();
     } catch { /* the names already shown stay */ }
@@ -7711,9 +7892,12 @@ $("title").addEventListener("click", () => {
   title.addEventListener("blur", () => finish(true), { once: true });
 });
 
-// A project chosen takes a moment to load (its sessions, its state). A message sent meanwhile waits for it and goes
-// there (ensureSession), and the conversation it opens is left open; what is typed meanwhile stays in the input.
-// Before, the message went to the project before, and the page went back to the new one's start, empty.
+// A project chosen takes a moment to load (its sessions, its state), and seconds when the service is busy. The page is
+// on it from the click (place): the welcome names it and the input holds its draft, so what is typed meanwhile is its
+// draft too. Nothing is written into the input when the answer comes: that used to put back what had been typed, in
+// the middle of a word being composed with an input method, which then entered it a second time.
+// A message sent meanwhile waits for the project and goes there (ensureSession), and the conversation it opens is
+// left open.
 let folderLoad = 0;
 const openFolder = guard(async (folder, parent = null) => {
   const load = ++folderLoad;
@@ -7722,7 +7906,6 @@ const openFolder = guard(async (folder, parent = null) => {
     view.overview.projects.some(p => p.path === folder && !p.missing));
   if (known) {
     const moved = folder !== view.cwd;
-    view.opening = null;
     clearSession(false, parent, folder);
     if (moved) loadCommands(folder);
     desktop?.rememberFolder?.(folder);
@@ -7730,16 +7913,42 @@ const openFolder = guard(async (folder, parent = null) => {
     loadOverview(folder, () => generation === sessionLoad && load === folderLoad).catch(() => {});
     return;
   }
-  clearSession(false, parent);
-  const shown = input.value;
-  const loading = view.opening = loadOverview(folder);
-  try { await loading; } finally { if (view.opening === loading) view.opening = null; }
-  if (load !== folderLoad) return;                    // another project was chosen since
-  if (desktop && desktop.rememberFolder) desktop.rememberFolder(view.cwd);   // where the app starts next time
-  if (view.session || view.sending) return;           // a message sent meanwhile: its conversation is the page
-  const typed = input.value !== shown ? input.value : null;
-  clearSession(true, parent);                         // again: the welcome names the folder, its draft back
-  if (typed !== null) setInput(typed);
+  clearSession(false, parent, undefined, null, { cwd: folder });
+  const key = draftKey(), generation = sessionLoad;
+  const current = () => load === folderLoad && generation === sessionLoad;
+  const loading = view.opening = loadOverview(folder, current);
+  let failed = null;
+  try { await loading; } catch (error) { failed = error; }
+  if (view.opening === loading) view.opening = null;
+  if (!current()) return;
+  view.going = null;
+  if (!failed) desktop?.rememberFolder?.(view.cwd);
+  // A failed choice keeps its draft separate. A resolved alias must not replace a word being composed.
+  if (failed || !view.waiting.length) {  // view.sending can still belong to the project just left.
+    const here = draftKey();
+    if (failed || (here !== key && !hasDraft(key))) bringDraft();
+    else if (here !== key) {
+      delete drafts[key];
+      draftsTouched.add(key);
+      delete draftImages[key];
+      delete draftFiles[key];
+      view.images.push(...(draftImages[here] || []));
+      view.files.push(...(draftFiles[here] || []));
+      if (drafts[here]) {
+        // End an IME composition before joining two drafts or the input method can insert it twice.
+        if (document.activeElement === input) { input.blur(); input.focus(); }
+        const typed = input.value;
+        setInput(typed ? typed + "\n\n" + drafts[here] : drafts[here], typed.length);
+      }
+      drawThumbs();
+      grow();
+    }
+    setState(null);
+    if (view.cwd && view.overview?.trust === true) api("/api/warm-snapshot", { cwd: view.cwd }).catch(() => {});
+  }
+  log.replaceChildren(welcome(true));
+  toBottom();
+  if (failed) throw failed;
 });
 const newConversation = () => {
   $("app").classList.remove("nav");
@@ -7792,15 +8001,16 @@ $("new-conversation").addEventListener("click", newConversation);
 // do. Not over a control that takes keys of its own, nor in a dialog.
 const takesKeys = (node) => node && (node.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "BUTTON", "A",
                                                                   "SUMMARY"].includes(node.tagName));
+initTextQuotes();
 document.addEventListener("keydown", (event) => {
-  if (event.defaultPrevented) return;
+  if (event.defaultPrevented || (event.key === " " && composing(event))) return;
   const mod = event.metaKey || event.ctrlKey;
   const active = document.activeElement;
   // a button clicked a moment ago (send, copy) takes Space and Enter, not the letters of the next message
   const pressable = active && (["BUTTON", "A", "SUMMARY"].includes(active.tagName)
                                || active.getAttribute("role") === "button");
   const typing = pressable ? event.key !== " " : !takesKeys(active);
-  if (!mod && !event.altKey && !dialog.open && !active?.closest(".pop") && typing
+  if (!mod && !event.altKey && !dialog.open && !picture.contains(active) && !active?.closest(".pop") && typing
       && (event.key.length === 1 || event.keyCode === 229)) {
     input.focus();                                    // the key itself then lands in the input
     return;
@@ -7808,6 +8018,7 @@ document.addEventListener("keydown", (event) => {
   if (composing(event)) return;                       // Esc that ends a composition (pinyin, kana) stops nothing
   if (event.key === "Escape" && !dialog.open) {
     if (document.querySelector(".pop")) leaveMenu();
+    else if (closePicture) { event.preventDefault(); closePicture(); }
     else if (!$("findbar").hidden) closeFind();
     else if (app.classList.contains("nav") && sideOver()) { app.classList.remove("nav"); drawSideButtons(); }
     else if (view.drawer) window.freehandTaskPanel.leave(closeDrawer);
@@ -7930,7 +8141,7 @@ function findTextRanges(query, scope) {
   }
   return ranges;
 }
-function findMatches(complete = false) {
+function findMatches(complete = false, reveal = true) {
   const q = $("findtext").value;
   clearTimeout(finder.timer);
   finder.generation = (finder.generation || 0) + 1;
@@ -7940,7 +8151,7 @@ function findMatches(complete = false) {
     $("findwork").hidden = !findTextRanges(q, "work").length;
   }
   finder.at = finder.ranges.length ? Math.min(Math.max(finder.at, 0), finder.ranges.length - 1) : -1;
-  showMatch();
+  showMatch(reveal);
   const scanTools = finder.includeWork || (!finder.ranges.length && $("findwork").hidden);
   if (q && !complete && log.querySelector(scanTools ? ".history-edge, .step[data-detail]" : ".history-edge")) {
     $("findcount").textContent = "Searching…";
@@ -7950,8 +8161,8 @@ function findMatches(complete = false) {
     }), 250);
   }
 }
-function showMatch() {
-  interruptTimeline();
+function showMatch(reveal = true) {
+  if (reveal) interruptTimeline();
   const marks = window.CSS && CSS.highlights;
   const here = finder.ranges[finder.at];
   if (marks) {
@@ -7960,7 +8171,7 @@ function showMatch() {
   }
   $("findcount").textContent = !$("findtext").value ? "" : here ? `${finder.at + 1} of ${finder.ranges.length}`
     : "No matches";
-  if (!here) return;
+  if (!here || !reveal) return;
   for (let n = here.startContainer.parentElement; n && n !== log; n = n.parentElement) {
     if (n.tagName === "DETAILS" && !n.open) n.open = true;
   }
@@ -8117,14 +8328,13 @@ view.treeUI = initConversationTree();
   // (and, while one works, in a tab out of sight too: its end is what a notification says)
   let last = Date.now();
   setInterval(() => {
-    if (loadOverview.pending) return;  // A poll must not supersede a slow project switch.
-    const working = sessionGroups(view.overview).some((p) => p.sessions.some((s) => s.busy));
+    const working = sessionGroups(view.overview).some((p) => p.sessions.some(rowBusy));
     if (document.hidden && !working) return;
     const inList = view.sidebar === "list" && $("sessions").contains(document.activeElement);
     if (!document.hidden && (inList || document.querySelector(".pop"))) return;
     if (!working && Date.now() - last < 20000) return;
     last = Date.now();
     // Poll the overview, not every page the user has already scrolled through.
-    loadOverview(undefined, undefined, false).catch(() => {});
+    pollOverview();
   }, 3000);
 })();

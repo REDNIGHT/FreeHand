@@ -9,6 +9,9 @@ import test_merge_target as targets
 from test_conversation_tree import saved
 from test_merge_target import commit
 from test_web_workbench import start
+from test_workspace_context import model as responses
+
+model = responses
 
 client = wb.client
 checkout = targets.checkout
@@ -627,3 +630,25 @@ def test_manual_refresh_preserves_filter_and_rows_on_failure(client, checkout, c
     click(page, '.chip.branch')
     page.wait_for("!!document.querySelector('.branch-list [title=release-next]')")
     assert not sent and not page.exceptions
+
+
+def test_builtin_merge_menu_and_message(client, chrome_page, model):
+    targets.repo(client.hub.cwd)
+    c = targets.worktree_controller(client, 'feature/search')
+    page = chrome_page
+    page.set_viewport(1150, 700)
+    start(page, client, c.dir.name)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("view.commands.some(c => c.name === 'merge' && c.kind === 'builtin')")
+    page.wait_for("document.querySelector('.merge-target .checkout-label')?.textContent === 'main'")
+    click(page, '#input')
+    page.call('Input.insertText', {'text': '/mer'})
+    page.wait_for("$('popup').textContent.includes('/merge')")
+    review_screenshots(page, 'merge-command')
+    click(page, '#popup button')
+    page.call('Input.insertText', {'text': '只同步主线'})
+    click(page, '#send')
+    page.wait_for("log.querySelector('.you .command-chip')?.textContent === '/merge' && !view.state.busy")
+    assert '只同步主线' in page.eval("log.querySelector('.you').textContent")
+    assert '工作树解决冲突' not in page.eval("log.querySelector('.you').textContent")
+    assert len(model.requests) == 1 and not page.exceptions
