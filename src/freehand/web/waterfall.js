@@ -361,8 +361,8 @@ window.freehandWaterfall = (() => {
   function columns(wide) {
     const body = el('div', 'wf-grid wf-columns');
     lanes.forEach((f, i) => {
-      const column = el('div', 'wf-column'), stack = el('div', 'wf-stack');
-      const before = el('div', 'wf-flank');
+      const column = el('div', 'wf-column');
+      const before = el('div', 'wf-stack'), after = el('div', 'wf-stack');
       const area = stage => {
         const node = section(stage, i === 0);
         node.append(stageCell(f, stage, wide(f)));
@@ -370,8 +370,8 @@ window.freehandWaterfall = (() => {
       };
       if (rows(f, 'pinned').length) before.append(area('pinned'));
       before.append(area('prep'), area('queued'));
-      stack.append(before, area('running'), el('div', 'wf-flank'));
-      column.append(stack, area('done'));
+      after.append(area('running'), area('done'));
+      column.append(before, after);
       body.append(column);
     });
     return body;
@@ -464,8 +464,9 @@ window.freehandWaterfall = (() => {
     }
     footer.append(bottom);
     track.append(footer);
-    const viewport = el('div', 'wf-viewport');
-    viewport.append(track);
+    const viewport = el('div', 'wf-viewport'), frame = el('div', 'wf-frame');
+    frame.append(track);
+    viewport.append(frame);
     const position = expanded || 'top';
     viewport.onscroll = () => {
       state.left = viewport.scrollLeft;
