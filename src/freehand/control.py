@@ -330,6 +330,7 @@ class Controller:
                 waiting.append(self.wait_message.entry)
             queued = [e["text"] for e in waiting]
         return {"id": self.dir.name, "title": info.get("title") or "", "cwd": str(self.cwd), "busy": self.busy,
+                **({"quoted_title": True} if info.get("quoted_title") else {}),
                 "project": session.project_path(info), "stopping": self.stopping,
                 "retry": self.retry, "transport_notice": self.transport_notice,
                 "elsewhere": bool(self.elsewhere and not self.busy),

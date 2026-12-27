@@ -188,3 +188,19 @@ def test_search_cache_is_private_to_the_current_profile(tmp_path, monkeypatch):
     monkeypatch.setenv("FREEHAND_HOME", str(tmp_path / "other-home"))
     other = server.Hub(tmp_path)
     assert other.search_index.path != path and not other.search("only here")
+
+
+def test_quote_markup_is_not_a_hit_and_escaped_text_stays_searchable(tmp_path):
+    project = tmp_path / 'Atlas'
+    project.mkdir()
+    log = conversation(project, 'Release notes')
+    text = '<q>Checks ' + '🙂' * 150 + '\nA &amp; B with &lt;sample&gt;</q> follow up'
+    append(log, {'kind': 'user', 'text': text}, {'kind': 'assistant', 'text': 'Quiet afternoon'})
+    hub = server.Hub(tmp_path)
+    assert hub.search('q')[0]['line'] == 'Quiet afternoon'
+    assert not hub.search('amp;')
+    for term in ('A & B', '<sample>', 'follow up'):
+        line = hub.search(term)[0]['line']
+        assert len(line) < 130 and line.count('<q>') == line.count('</q>') == 1
+    with contextlib.closing(sqlite3.connect(hub.search_index.path)) as db:
+        assert db.execute('SELECT body FROM messages ORDER BY rowid LIMIT 1').fetchone() == (text,)

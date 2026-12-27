@@ -1768,7 +1768,7 @@
             actions.append(done);
           }
         }
-        title.textContent = s.title || tr("(no title)", "（无标题）");
+        title.textContent = titlePreview(s) || tr("(no title)", "（无标题）");
         // where, with what, and how far it has got: one quiet line
         const project = s.project === "No project" ? tr("Conversation", "对话") : s.project;
         const progress = s.busy ? [s.steps ? tr(`${s.steps} steps`, `${s.steps} 步`) : "",

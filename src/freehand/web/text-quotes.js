@@ -1,12 +1,18 @@
 "use strict";
 
-// Only the textarea sees the short labels. Draft storage, recall and delivery use the same complete message.
+// Short labels are for display only. Draft storage, recall and delivery use the same complete message.
 const quoteMarkup = /<q>([^<]*)<\/q>/g;
 const quoteLabels = new Map();
-const quoteLabel = raw => {
+const quoteLabel = (raw, query = "") => {
   const limit = 10;
-  const chars = Array.from(raw.trim().replace(/\s+/g, " ").replaceAll("❞", "”").replaceAll("❝", "“"));
-  return `❝${chars.slice(0, limit).join("")}${chars.length > limit ? "…" : ""}❞`;
+  const text = raw.trim().replace(/\s+/g, " ").replaceAll("❞", "”").replaceAll("❝", "“");
+  const chars = Array.from(text);
+  // Keep a search hit in view, even when it is longer than the usual label or far into the excerpt.
+  const hit = query ? text.toLowerCase().indexOf(query) : -1;
+  const length = hit < 0 ? 0 : Array.from(query).length;
+  const end = hit < 0 ? limit : Math.max(limit, Array.from(text.slice(0, hit)).length + length);
+  const start = end - Math.max(limit, length);
+  return `❝${start ? "…" : ""}${chars.slice(start, end).join("")}${end < chars.length ? "…" : ""}❞`;
 };
 function quoteValue(raw) {
   const safe = raw.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -15,8 +21,13 @@ function quoteValue(raw) {
 function quoteSource(escaped) {
   return escaped.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 }
-function quotePreview(text) {
-  return text.replace(quoteMarkup, (_, raw) => quoteLabel(quoteSource(raw)));
+function quotePreview(text, query) {
+  return text.replace(quoteMarkup, (_, raw) => quoteLabel(quoteSource(raw), query));
+}
+// A title derived from the first message may end on the first line, inside a quote.
+function titlePreview(session) {
+  const title = session?.title || "";
+  return session?.quoted_title ? quotePreview(title.replace(/<q>[^<]*$/, "$&</q>")) : title;
 }
 function rememberQuote(raw) {
   // Invisible separators distinguish a real chip from typed punctuation, even after undo or when

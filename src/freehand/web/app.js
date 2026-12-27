@@ -2136,7 +2136,7 @@ function showEvent(ev) {
       add(el("div", "note", "Shared with the model: " + (ev.text.split("\n")[1] || ev.text.split("\n")[0])));
       break;
     case "title":                                     // named after its first exchange
-      if (document.activeElement !== $("title")) setState({ ...view.state, title: ev.title });
+      if (document.activeElement !== $("title")) setState({ ...view.state, title: ev.title, quoted_title: false });
       pollOverview(true);
       break;
     case "shell_start":
@@ -2289,7 +2289,7 @@ function showEvent(ev) {
       pollOverview(true);
       if (ev.done) {
         announce("The model is done.");
-        ended(view.session, view.state && view.state.title, "The model is done.");
+        ended(view.session, titlePreview(view.state), "The model is done.");
       }
       break;
     }
@@ -2370,7 +2370,7 @@ function showEvent(ev) {
       }
       if (!view.replaying) {
         announce(good ? "The model is done." : text);
-        ended(view.session, view.state && view.state.title, good ? "The model is done." : text);
+        ended(view.session, titlePreview(view.state), good ? "The model is done." : text);
       }
       break;
     }
@@ -3018,8 +3018,15 @@ function drawFilePreview() {
 // The line a search found, cut so the match is in view however long the line, and the match marked. *before* is
 // how much leads up to the match: less in the narrow sidebar than in Go anywhere.
 function hitLine(line, q, before = 24) {
+  line = quotePreview(line, q);
   let at = q ? line.toLowerCase().indexOf(q) : -1;
-  if (at > before) { line = "…" + line.slice(at - before); at = before + 1; }
+  if (at > before) {
+    let start = at - before;
+    // Do not cut the leading quote in half in the narrower sidebar.
+    const quote = line.lastIndexOf("❝", start);
+    if (quote > line.lastIndexOf("❞", start - 1)) start = quote;
+    if (start) { line = "…" + line.slice(start); at = at - start + 1; }
+  }
   const node = el("span", "line");
   if (at < 0) { node.textContent = line; return node; }
   node.append(line.slice(0, at), el("mark", "", line.slice(at, at + q.length)), line.slice(at + q.length));
@@ -3081,8 +3088,8 @@ function commandPalette() {
       const sessions = found ? found.hits : sessionGroups(view.overview).flatMap((p) => p.sessions || [])
         .sort((a, b) => (b.updated || 0) - (a.updated || 0));
       const groups = [
-        ["Sessions", sessions.filter((s) => found || matches(s.title || "")).slice(0, 40).map((s) => ({
-          label: s.title || "(no title)", detail: s.project || "No project", line: found ? s.line : "",
+        ["Sessions", sessions.filter((s) => found || matches(titlePreview(s))).slice(0, 40).map((s) => ({
+          label: titlePreview(s) || "(no title)", detail: s.project || "No project", line: found ? s.line : "",
           run: () => guard(openSession)(s.id),
         }))],
         ["Projects", (found ? found.projects : projects.filter((p) => matches(p.name))).filter((p) => !p.missing)
@@ -3457,7 +3464,7 @@ function setState(state, opening) {
     else drawActivity();
   }
   if (!$("title").isContentEditable) {                // being renamed: what the person types stays
-    $("title").textContent = state?.title || view.projectView?.name
+    $("title").textContent = titlePreview(state) || view.projectView?.name
       || (document.documentElement.lang === "zh-CN" ? "新建会话" : "New conversation");
   }
   $("title").classList.toggle("archived", Boolean(state && state.archived));
@@ -3483,7 +3490,8 @@ function drawTitle() {
   // the open session by its live state: its row is only as fresh as the last overview
   const busy = atWork(st) || rows.some((r) => r.busy && r.id !== view.session);
   const unseen = rows.some(unreadRow);
-  document.title = (busy ? "● " : unseen ? "✓ " : "") + (st && st.title ? `${st.title} · Freehand` : "Freehand");
+  const title = titlePreview(st);
+  document.title = (busy ? "● " : unseen ? "✓ " : "") + (title ? `${title} · Freehand` : "Freehand");
 }
 
 // The model and the effort of this session. Before there is one: those a session started here would get, or those
@@ -3774,7 +3782,7 @@ function noticeFinished(data) {
   if (!before) return;
   for (const id of before) {
     const row = rows.find((r) => r.id === id);
-    if (!busy.has(id) && row && id !== view.session) ended(id, row.title, "The model is done.");
+    if (!busy.has(id) && row && id !== view.session) ended(id, titlePreview(row), "The model is done.");
   }
 }
 
@@ -3864,7 +3872,8 @@ function sessionRow(s, meta, onSelect) {
   row.classList.toggle("drafted", drafted);
   const more = el("button", "icon x");
   more.type = "button";
-  more.setAttribute("aria-label", `Menu of ${s.title || "this session"}`);
+  const title = titlePreview(s);
+  more.setAttribute("aria-label", `Menu of ${title || "this session"}`);
   more.dataset.menu = `session:${s.id}`;
   if (document.querySelector(".pop") && view.menuFrom?.dataset.menu === more.dataset.menu) more.classList.add("open");
   more.append(icon("more"));
@@ -3872,7 +3881,7 @@ function sessionRow(s, meta, onSelect) {
     event.stopPropagation();
     popMenu(more, sessionMenu(s.id, s.title, s, more));
   });
-  const name = el("span", "name", s.title || "(no title)");
+  const name = el("span", "name", title || "(no title)");
   window.freehandScheduler?.mark(name, s.id);
   if (s.pinned) {
     const pin = icon("pin");
@@ -3903,7 +3912,7 @@ function sessionRow(s, meta, onSelect) {
     closeMenus();
     popMenu(more, sessionMenu(s.id, s.title, s, more));
   });
-  row.title = s.title || "";                          // the whole name, where the row cuts it
+  row.title = title;                               // the whole name, where the row cuts it
   bindRowKeys(row, open);
   return row;
 }
@@ -4188,7 +4197,7 @@ function drawSessionLists() {
       results.append(row);
     }
     const hits = found ? found.hits.map((s) => [s, s.project])
-      : sessionGroups(view.overview).flatMap((p) => p.sessions.filter((s) => (s.title || "").toLowerCase().includes(q)
+      : sessionGroups(view.overview).flatMap((p) => p.sessions.filter((s) => titlePreview(s).toLowerCase().includes(q)
         || p.name.toLowerCase().includes(q)).map((s) => [s, p.name])).sort((a, b) => b[0].asked - a[0].asked);
     for (const [s, name] of hits) {
       const row = results.appendChild(sessionRow(s, name));
@@ -4307,7 +4316,7 @@ const showArchived = guard(async (p) => {
     : `/api/archived?path=${encodeURIComponent(p.path)}`);
   const title = p.path === null ? "Archived conversations" : `Archived in ${p.name}`;
   const id = await choose(title, "Open one, then Unarchive it from its menu to list it again.",
-    hits.map((s) => ({ value: s.id, label: s.title || "(no title)", detail: when(s.updated) })));
+    hits.map((s) => ({ value: s.id, label: titlePreview(s) || "(no title)", detail: when(s.updated) })));
   if (id) await openSession(id);
 });
 
@@ -5396,6 +5405,11 @@ function removeWaiting(ev) {
   syncOutbox();
 }
 
+function queuePreview(text, attachments, command) {
+  return quotePreview(text).split("\n", 1)[0] || attachments.map(file => file.name).join(", ")
+    || (command ? "" : "Attached files");
+}
+
 function waitingNode(entry) {
   const sid = view.session;
   const node = el("div", "note queued");
@@ -5405,9 +5419,8 @@ function waitingNode(entry) {
   const details = el("details"), summary = el("summary");
   const how = entry.mode === "queue" ? "Queued for after this turn" : "Waiting to be sent";
   const message = messageParts(entry);
-  const preview = quotePreview(message.text).split("\n")[0]
-    || [...message.refs, ...message.files, ...(entry.images || [])].map(f => f.name).join(", ")
-    || (entry.command ? "" : "Attached files");
+  const files = [...message.refs, ...message.files, ...(entry.images || [])];
+  const preview = queuePreview(message.text, files, entry.command);
   const line = messageText("queue-preview", preview, entry.command);
   summary.append(line);
   const caption = how + ": " + line.textContent;
@@ -5499,7 +5512,7 @@ function waitingNode(entry) {
 // queue of the service's, so there is nothing to take back.
 function startingNode(text, files, images) {
   const node = el("div", "note queued starting");
-  const preview = text.split("\n")[0] || [...files, ...images].map((file) => file.name).join(", ") || "Attached files";
+  const preview = queuePreview(text, [...files, ...images]);
   node.append(el("span", "queue-preview", preview), el("span", "shimmer", "Starting the conversation…"));
   node.setAttribute("role", "status");
   return node;
@@ -7864,7 +7877,7 @@ $("title").addEventListener("click", () => {
   const finish = guard(async (save) => {
     title.contentEditable = "false";
     title.removeEventListener("keydown", keys);
-    const cur = view.state?.title || "";
+    const cur = titlePreview(view.state);
     const name = title.textContent.trim();
     if (!save || !view.session || !name || name === cur) { title.textContent = cur || "New conversation"; return; }
     setState((await api(at("title"), { title: name })).state);
@@ -7876,7 +7889,7 @@ $("title").addEventListener("click", () => {
     if (event.key === "Escape") {                     // the rename is cancelled; the model is not stopped
       event.preventDefault();
       event.stopPropagation();
-      title.textContent = view.state?.title || "";
+      title.textContent = titlePreview(view.state);
       title.blur();
       input.focus();
     }

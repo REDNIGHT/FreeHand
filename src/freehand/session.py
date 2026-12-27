@@ -841,6 +841,7 @@ def _details(d: Path, data: dict[str, Any], with_title: bool = True) -> dict[str
         meta = {}
     if not isinstance(meta, dict):
         meta = {}
+    named = bool(data.get("title"))
     data["turns"] = meta.get("turn", 0)
     data["updated"] = (d / ".state" / "meta.json").stat().st_mtime if meta else (d / "session.json").stat().st_mtime
     # when the person last sent a message: what lists are ordered by, so a session does not move while it works
@@ -855,6 +856,8 @@ def _details(d: Path, data: dict[str, Any], with_title: bool = True) -> dict[str
     data["asked"] = data["asked"] or data["updated"]
     if with_title:
         data["title"] = data.get("title") or first_user_text(d)
+        if not named and "<q>" in data["title"]:
+            data["quoted_title"] = True  # This is a clipped message, not a literal name chosen by the person.
     data["path"] = d
     data["meta"] = meta
     return data

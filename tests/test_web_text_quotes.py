@@ -1,7 +1,7 @@
 """Inline transcript quotes in a real browser with a disposable session and an offline provider."""
 import json
 
-from browser_ui import key
+from browser_ui import key, review_screenshots
 from fakes import FakeResponses, say
 from freehand import server
 from test_web_e2e import CDPPage
@@ -173,3 +173,87 @@ def test_hint_once_per_window_not_per_selection_or_conversation(page, tmp_path, 
             other.close()
     finally:
         e2e.stop(httpd)
+
+
+def test_recalled_first_message_previews_the_quote_and_returns_it_intact_on_failure(page, tmp_path):
+    httpd, _ = e2e.serve(tmp_path, '', page)
+    try:
+        page.eval("""freehandLanguage('zh'); view.overview.ready = true;
+          const realApi = api;
+          api = (url, ...args) => url === '/api/sessions' && args[0]
+            ? new Promise((ok, fail) => window.refuse = () => fail(Error('offline'))) : realApi(url, ...args);
+          rememberSent(quoteValue('项目进展与回归验证结果\\n需要保留完整引用') + ' 请核对时间线');
+          input.focus();""")
+        e2e._press(page, 'ArrowUp', 38)
+        page.wait_for("!!document.querySelector('#command-marks .quote-chip')")
+        original = page.eval('draftText()')
+        assert '需要保留完整引用' in original
+        key(page, 'Enter')
+        page.wait_for("!!window.refuse && !!document.querySelector('#outbox .starting')")
+        preview = page.eval("document.querySelector('#outbox .starting .queue-preview').textContent")
+        assert preview == '❝项目进展与回归验证结…❞ 请核对时间线'
+        review_screenshots(page, 'quoted-first-send')
+        page.eval('refuse()')
+        page.wait_for('!view.sending')
+        assert page.eval('draftText()') == original
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd)
+
+
+def test_both_searches_compact_multiline_quotes_and_highlight_matches_inside_or_after_them(page, tmp_path):
+    from test_session_search import append, conversation
+    log = conversation(tmp_path, '项目记录')
+    quote = '第一部分的项目检查结果' + '记录' * 65 + '\n' + '进度' * 45 + '关键发现' + '内容' * 65
+    text = f'<q>{quote}</q> 后续任务'
+    append(log, {'kind': 'user', 'text': text})
+    httpd, _ = e2e.serve(tmp_path, '', page)
+    try:
+        page.eval("freehandLanguage('zh')")
+        for palette in (False, True):
+            page.eval('commandPalette()' if palette else 'search(true)')
+            field = '.palette-search' if palette else '#find'
+            result = '.palette-option.hit .line' if palette else '#session-search .hit .line'
+            page.wait_for(f"document.activeElement.matches('{field}')")
+            for query in ('后续任务', '关键发现'):
+                page.eval("document.activeElement.select()")
+                page.call('Input.insertText', {'text': query})
+                page.wait_for(f"document.querySelector('{result} mark')?.textContent === '{query}'")
+                row = page.eval(f"document.querySelector('{result}').textContent")
+                assert '<q>' not in row and '</q>' not in row and '记录' * 6 not in row
+                if query == '后续任务':
+                    assert '❝第一部分的项目检查结…❞' in row
+                else:
+                    assert row.index('❝') < row.index(query) < row.index('❞')
+                if palette == (query == '关键发现'):
+                    review_screenshots(page, 'quote-palette' if palette else 'quote-sidebar')
+            e2e._press(page, 'Escape', 27)
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd)
+
+
+def test_first_quote_title_is_a_preview_but_manual_titles_are_literal(page, tmp_path):
+    project = tmp_path / 'Atlas'  # The test directory's own name contains 'q'.
+    project.mkdir()
+    srv = FakeResponses([[say('已收到。')]])
+    httpd, hub = e2e.serve(project, srv.url, page)
+    try:
+        text = '<q>请保留完整引用并检查工作树\n第二行内容</q> 继续'
+        page.eval(f'setInput({json.dumps(text)}); grow()')
+        key(page, 'Enter')
+        page.wait_for("view.state && !view.state.busy && !view.sending && !!view.state.title")
+        page.eval('loadOverview().then(() => true)')
+        label = '❝请保留完整引用并检查…❞'
+        titles = "[$('title').textContent, document.querySelector('#sessions .row.current .name').textContent]"
+        assert page.eval(titles) == [label, label]
+        assert text in srv.requests[0]['input'][-1]['content'][0]['text']
+        assert not hub.search('q')
+        manual = '文档里的 <q>标签</q>'
+        page.eval(f"api(at('title'), {{title:{json.dumps(manual)}}}).then(d => setState(d.state))")
+        page.eval('loadOverview().then(() => true)')
+        assert page.eval(titles) == [manual, manual]
+        assert hub.search('q')[0]['title'] == manual
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, srv)
