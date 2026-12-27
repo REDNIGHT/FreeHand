@@ -5,27 +5,20 @@ import json
 import re
 from pathlib import Path
 
-from freehand import session, usercommands
+from freehand import session
 from freehand.runtime import auth
 
-from . import probe
 from .storage import require
 
-
-def check_instructions(cwd):
-    # Context and slash-command discovery read the files themselves. Reject redirection before either lookup.
-    roots = session.skill_dirs(cwd)
-    files = [*session.project_files(cwd), *(root for root in roots if root.exists())]
-    for root in roots:
-        if root.is_dir():
-            files.extend(root.glob('*/SKILL.md'))
-    for root in usercommands.command_dirs(cwd):
-        if root.is_dir():
-            files.extend(root.glob('*.md'))
-    for path in files:
-        require(path.resolve() == path.absolute(), '项目指令、命令和 Skill 不能通过符号链接加载')
-        if path not in roots:
-            require(path.is_file() and path.stat().st_nlink == 1, '指令和 Skill 必须是独立的普通文件')
+AGREEMENT_ZH = """请在最终回复末尾给出一个调度决定，附简短原因。格式示例：
+<schedule>{"action":"wake","after_minutes":30,"reason":"稍后复查"}</schedule>
+wake：after_minutes 至少 1 分钟，或用 at 指定带时区的 ISO 时间，最远 366 天。也可用 complete（结束）、pause（等我决定），这些决定只包含 action 和 reason。"""
+AGREEMENT_EN = (
+    'At the end, give one scheduling decision with a short reason. Example:\n'
+    '<schedule>{"action":"wake","after_minutes":30,"reason":"Check again"}</schedule>\n'
+    'wake: after_minutes ≥ 1 or at (ISO with timezone), up to 366 days. '
+    'Otherwise use complete (done), pause (ask me) with only action and reason.'
+)
 
 
 def directory(sid):
@@ -35,12 +28,13 @@ def directory(sid):
     return d
 
 
-def binding(sid):
-    d = directory(sid)
+def binding(d):
+    sid = d.name
     info = session.info(d)
+    project_path = session.project_path(info)
     require(info.get('id') == sid and info.get('interactive') and not info.get('archived') and info.get('cwd')
-            and session.project_path(info), '请打开一个未归档的项目对话')
-    project = Path(session.project_path(info))
+            and project_path, '请打开一个未归档的项目对话')
+    project = Path(project_path)
     root = Path(info['cwd'])
     home = auth.home().resolve()
     require(project.resolve() == project and root.resolve() == root and project.is_dir() and root.is_dir()
@@ -56,27 +50,23 @@ def binding(sid):
     return {'session': sid, 'project': str(root), 'owner': str(project), 'identity': [stat.st_dev, stat.st_ino]}
 
 
-def check_project(spec):
-    current = binding(spec['session'])
+def check_project(spec, folder):
+    current = binding(folder)
     require(all(spec.get(k) == v for k, v in current.items()), '项目或工作树已变更，请重新确认')
     return Path(current['project'])
 
 
-def validate(sid, data):
-    require(data.get('confirm') is True, '请确认启用无人值守执行')
-    require(data.get('sandbox') is True, '请确认启用隔离 Bash')
-    spec = dict(binding(sid), sandbox=True)
+def validate(folder, data):
+    require(data.get('confirm') == 'conversation', '请确认按当前对话权限自动发送消息')
+    spec = dict(binding(folder), execution='conversation')
     kind = data.get('kind')
-    require(kind in ('once', 'delay', 'event'), '触发方式无效')
+    require(kind in ('once', 'delay'), '触发方式无效')
     prompt = data.get('prompt')
     require(isinstance(prompt, str) and 0 < len(prompt.strip()) <= 12000, '请填写唤醒消息')
-    spec.update(kind=kind, prompt=prompt.strip(), skip=data.get('skip', True), auto=data.get('auto', False),
-                access=data.get('access', 'read'))
-    require(spec['access'] in ('read', 'write') and type(spec['auto']) is bool and type(spec['skip']) is bool,
-            '计划选项无效')
-    agreement = data.get('agreement', '')
-    require(isinstance(agreement, str) and len(agreement) <= 4000, '续行约定过长')
-    spec['agreement'] = agreement.strip() if spec['auto'] else ''
+    spec.update(kind=kind, prompt=prompt.strip(), skip=data.get('skip', True), auto=data.get('auto', False))
+    require(type(spec['auto']) is bool and type(spec['skip']) is bool, '计划选项无效')
+    agreement = AGREEMENT_ZH if data.get('language') == 'zh' else AGREEMENT_EN
+    spec['agreement'] = agreement if spec['auto'] else ''
     if kind == 'once':
         at = data.get('at')
         require(type(at) is int and 0 < at < 253402300800, '请选择指定时间')
@@ -85,7 +75,4 @@ def validate(sid, data):
         seconds = data.get('interval')
         require(type(seconds) is int and 60 <= seconds <= 366 * 86400, '间隔应在 60 秒到 366 天之间')
         spec['interval'] = seconds
-    if kind == 'event':
-        spec['digest'] = probe.digest(data.get('source'))
-    check_instructions(Path(spec['project']))
     return spec

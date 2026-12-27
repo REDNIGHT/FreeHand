@@ -441,7 +441,7 @@ window.freehandWaterfall = (() => {
       const message = `${flow.worktree} → ${tree.path}\n${note}`;
       if (!await confirmDialog(tr('Switch worktree?', '切换工作树？'), message, tr('Switch', '切换'))) return;
       await act('switch', {flow: flow.id, source: flow.worktree, target: tree.path,
-        identity: tree.identity, node: tree.node, branch: tree.branch}, project);
+        identity: tree.identity}, project);
       await loadOverview();
       if (path === project) await load(project);
       else if (detail.id === flow.id && detail.body.isConnected) await info(project, flow.id);

@@ -116,13 +116,11 @@
   调用 `IFileOperation`，拒绝永久删除。仅在回收成功后更新登记。
   `checkout_guard.py` 保护托管目录绑定与最终占用检查。Hg 先取得 Share 登记锁，再取绑定锁；
   仅删除在这两层锁上也采用非阻塞模式。创建、切换或恢复不能在最终检查与移除之间发布新绑定。
-- `scheduler/engine.py`：Web 与 launchd 通过数据目录的 `scheduler.lock` 选出一个调度进程。
-  工作进程继承同一把锁，调度器退出后也不会被接管者误判为中断。`storage.py` 在同一事务内消费到期计划并记录本次尝试，
-  不另建每个会话的调度锁。打开会话使用 `session.locked()`，发送时使用 `Controller.send()` 原有的占用检查。
-- `extensions/scheduled_turn.py`：只有独立调度 Worker 在执行本轮时临时覆盖请求策略和调用计量，
-  无论成功还是失败都恢复原对象。调度服务通过 `scheduler/conversation.py` 使用会话控制器。
-  `scheduler/commands.py` 仅在专用进程中把命令转给 macOS 系统沙箱里的 Bash，`scheduler/files.py`
-  负责副本过滤和按授权写回，不进入原生会话的常规 Bash 路径。
+- `scheduler/engine.py` 仅在本地服务运行时检查到期计划。`storage.py` 在同一个 SQLite 事务中领取待发消息，
+  不创建专属工作进程或调度锁。重启时只对未完成记录查询原生会话锁。
+- `scheduler/conversation.py` 通过 `Hub.controller()` 获取原对话，使用 `check_input()` 和
+  `send(..., unattended=True)`，不替换 Agent 配置或请求跟踪器。只监听这次发送的首个回合结果，
+  避免将用户接着发送的消息误判为调度决定。
 - `extensions/rewind.py`：终端和桌面端共用回退位置判断。`runtime/toolpairs.py` 是仅依赖标准库的
   Responses 配对算法，随容器运行时一起复制；它不读写文件，不依赖应用层。实际拒绝、备份和写盘由
   `runtime/agent.py` 负责，编辑、加载、压缩、回退和发送前的完整性保护不能降级为仅在界面上检查。

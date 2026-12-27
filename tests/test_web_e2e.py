@@ -1193,7 +1193,9 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page):
     project = tmp_path / 'report'
     project.mkdir()
     decision = '<schedule>{"action":"wake","after_minutes":6,"reason":"等待审核"}</schedule>'
-    fake = FakeResponses([[say('已开始')], [say('日报完成\n' + decision)]])
+    fake = FakeResponses([[say('已开始')], [say('日报完成\n' + decision)],
+                          [call('bash', 1, command='sleep 30', description='等待中断')],
+                          [say('日报完成\n' + decision)]])
     httpd = _serve_page(project, fake, chrome_page)
     page = chrome_page
     panel = "document.querySelector('.wake-panel')"
@@ -1219,64 +1221,74 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page):
         page.eval("freehandPanels.openPanel('scheduler')")
         wait('创建定时任务')
         click('创建定时任务')
-        wait('无人值守运行隔离 Bash')
-        assert page.eval(f'{fields}.skip.checked && {fields}.auto.checked && {fields}.write.checked')
+        wait('按当前对话权限自动发送消息')
+        assert page.eval(f'{fields}.skip.checked && {fields}.auto.checked')
+        assert page.eval(f'Array.from({fields}.kind.options, o => o.value)') == ['delay', 'once']
+        assert not page.eval(f'Boolean({fields}.write || {fields}.source)')
         page.eval(f"{fields}.prompt.value = '生成日报';{fields}.skip.click()")
         wait('等待空闲')
         review_screenshots(page, 'scheduler-form')
-        details = f"{fields}.agreement.closest('details')"
-        assert page.eval(f'!{details}.open && {details}.firstElementChild.tagName === \'SUMMARY\'')
-        page.eval(f"{details}.querySelector('summary').click()")
-        assert page.eval(f"{fields}.agreement.value.includes('至少 1 分钟') && {fields}.agreement.offsetHeight > 0")
-        page.eval(f"{fields}.auto.click()")
-        assert page.eval(f'{details}.hidden && {fields}.agreement.disabled')
-        page.eval(f"{fields}.auto.click()")
-        if sys.platform == 'darwin':
-            page.eval(f"{fields}.kind.value = 'event'; {fields}.kind.onchange()")
-            click('测试运行')
-            wait('条件未满足')
-            original = page.eval(f'{fields}.source.value')
-            page.eval(f"{fields}.source.value='import time; time.sleep(15)'")
-            click('测试运行')
-            wait('check.py · PID')
-            click('停止检测')
-            wait('检测已停止')
-            assert len(fake.requests) == 1
-            page.eval(f"{fields}.source.value={json.dumps(original)}")
-            click('让 AI 编写')
-            assert 'check.py' in page.eval("$('input').value") and len(fake.requests) == 1
+        assert not page.eval(f"Boolean({fields}.agreement || {panel}.querySelector('details'))")
+        page.eval(f"{fields}.kind.value = 'once'; {fields}.kind.onchange()")
+        assert page.eval(f'{fields}.interval.disabled && !{fields}.at.disabled && {fields}.at.required')
+        page.eval(f"{fields}.kind.value = 'delay'; {fields}.kind.onchange()")
         click('保存并启用')
         wait('忙碌时等待')
         page.wait_for("document.querySelector('.current .wake-marker')?.title.includes('下次唤醒')")
         page.eval("closeDrawer(); document.querySelector('.current .wake-marker').click()")
         wait('忙碌时等待')
-        wait('可修改文件')
-        if sys.platform == 'darwin':
-            wait('scheduler/check.py')
-            assert 'TRIGGER' in page.eval("document.querySelector('.wake-code pre').textContent")
+        assert '后台唤起' not in page.eval(f'{panel}.textContent')
         click('编辑')
-        assert page.eval(f'{fields}.write.checked')
-        page.eval(f"{fields}.kind.value='delay';{fields}.kind.onchange();{fields}.skip.click();{fields}.write.click()")
+        assert page.eval(f"{fields}.prompt.value === '生成日报' && !{fields}.skip.checked")
+        page.eval(f"{fields}.skip.click()")
         click('保存并启用')
         wait('立即唤醒')
         wait('忙碌时跳过')
-        wait('只读')
         click('编辑')
-        assert not page.eval(f'{fields}.write.checked')
         click('取消')
         wait('立即唤醒')
         click('立即唤醒')
         wait('已安排下次唤醒')
         wait('等待审核')
+        assert '今日调用' not in page.eval(f'{panel}.textContent')
         review_screenshots(page, 'scheduler-wake')
         page.wait_for("$('log').textContent.includes('日报完成')")
         assert len(fake.requests) == 2 and page.eval('view.session') == sid
-        assert 'after_minutes' in str(fake.requests[-1])
+        assert 'after_minutes' in str(fake.requests[-1]) and '至少 1 分钟' in str(fake.requests[-1])
         click('暂停')
         wait('已暂停')
         page.eval('window.confirm = () => true')
         click('删除')
         wait('创建定时任务')
+        # Older plans did not authorize sending with the conversation's own permissions.
+        store = httpd.RequestHandlerClass.hub.scheduler.store
+        store.change(sid, 'save', None, {'kind': 'event', 'prompt': '旧计划', 'interval': 600})
+        page.eval("closeDrawer(); freehandPanels.openPanel('scheduler')")
+        wait('请重新确认并启用')
+        assert '立即唤醒' not in page.eval(f'{panel}.textContent')
+        click('编辑')
+        assert page.eval(f"{fields}.prompt.value === '旧计划' && !{fields}.kind.checkValidity()")
+        page.eval(f"{fields}.kind.value = 'delay'; {fields}.kind.onchange()")
+        click('保存并启用')
+        wait('立即唤醒')
+        assert len(fake.requests) == 2 and store.get(sid)['spec']['kind'] == 'delay'
+        click('立即唤醒')
+        page.wait_for("view.state.busy && Boolean(document.querySelector('[data-kind=tool].running'))")
+        wait('运行中')
+        review_screenshots(page, 'scheduler-running')
+        page.eval("$('send').click()")
+        page.wait_for('!view.state.busy')
+        wait('已中断')
+        assert store.get(sid)['state'] == 'paused' and len(fake.requests) == 3
+        with store.transaction() as db:
+            db.execute("""CREATE TRIGGER fail_result BEFORE UPDATE OF finished ON attempts
+                          BEGIN SELECT RAISE(ABORT, 'write failed'); END""")
+        click('立即唤醒')
+        wait('执行结果保存失败')
+        wait('不会自动重发')
+        assert '运行中' not in page.eval(f'{panel}.textContent')
+        assert len(fake.requests) == 4 and not store.get(sid)['due']
+        review_screenshots(page, 'scheduler-unsaved')
         assert not page.exceptions
     finally:
         httpd.shutdown()

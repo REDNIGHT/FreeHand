@@ -93,7 +93,7 @@ def test_scheduler_panel_and_empty_input_follow_mode(client, chrome_page, model)
     page = chrome_page
     sid = existing_session(client)
     client.hub.scheduler.api('save', {'session': sid, 'prompt': '检查', 'kind': 'delay', 'interval': 300,
-                                      'confirm': True, 'sandbox': True})
+                                      'confirm': 'conversation'})
     start(page, client, sid)
     page.eval('freehandLanguage("zh"); freehandPanels.openPanel("scheduler")')
     page.wait_for("document.querySelector('.wake-panel')?.textContent.includes('立即唤醒')")

@@ -345,7 +345,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     const entries = data => {
       const rows = window.freehandCheckoutActivity.sorted(data.worktrees, data);
       return rows.flatMap(({ tree: w }) => {
-        if (w.path === data.root || w.bare || w.prunable || w.error || !w.identity
+        if (w.path === data.root || w.bare || w.prunable || !w.identity
             || (w.unregistered && !w.selectable && !w.needsTrust)) return [];
         const label = el("span", "menu-label");
         label.append(treePath(w.path), snapshots.count(data, w.path));

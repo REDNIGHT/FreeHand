@@ -24,7 +24,7 @@
 | F011 | Git/Hg 界面切换、重开复核及原生 Bash | `feature/session-worktree-switch`、`refactor/reopen-checkout` | 适配 | 部分：新建 Git 工作树 |
 | F011 Git | macOS 系统 Git 缺少工作树列表能力时选择兼容版本 | `fix/mac-worktree-git` | 应用层 | 无等价实现 |
 | F012 | 对话树空节点、排序、引用、折叠汇总、草稿和任务状态、手动未读 | `feature/conversation-tree`、`fix/tree-status-icons` | 适配 | 部分：分叉、手动未读和活动分类计数 |
-| F013 | 定时或按事件唤醒已绑定的会话 | `feature/scheduler` | 适配 | 无等价实现 |
+| F013 | 定时发送消息，继续已绑定的会话 | `feature/scheduler` | 适配 | 无等价实现 |
 | F014 | 终端与桌面共用安全回退边界 | `refactor/extension-boundaries` | 适配 F001 | 部分：会话回退及待确认编辑的增量回退 |
 | F015 | 侧栏顶部靠右：设置、搜索、活动、新建会话、收起侧栏；项目标题行：对话列表、对话树、瀑布流、＋ | `feature/sidebar-icon-row`、`project-view-switch` | 应用层 | 部分：纵向导航 |
 | F016 | 已移除：内置技能与工作树任务 | `refactor/command-handoff` | 应用层 | 交接改用 F018 命令 |
@@ -96,7 +96,7 @@
 | F012 合并 | `web/merge-target.js`、`web/conversation-tree.js`、`web/state.js` | 仅当前分支待合入主线时显示 F028 双向箭头 |
 | F012 切换 | `web/session-open.js`、`web/app.js`（`fix/session-open`） | 按下时延后重绘，合并重复请求，失败保留原对话连接 |
 | F012 | `conversation_tree.py`、`extensions/context.py`、`web/conversation-tree.js` | `conversation-tree.json`；项目边界与顺序 |
-| F013 | `scheduler/`、`extensions/scheduled_turn.py`、`server.py`、`web/scheduler.js` | `scheduler.sqlite`；预算、暂停与策略恢复 |
+| F013 | `scheduler/`、`server.py`、`web/scheduler.js` | `scheduler.sqlite`；时间计划与执行记录 |
 | F014 | `extensions/rewind.py`、`control.py`、`ui.py` | 会话 `messages.json` 与上下文；两端不切断工具配对 |
 | F015 | `web/index.html`、`web/app.*`、`web/conversation-tree.*`、`web/workbench.js` | 视图偏好；窄栏无项目时仍可切换、添加项目；搜索、活动计数与按键提示 |
 | F016 | 内置 Skill 已移除 | F018 复用投递记录，不恢复自动合并和技能开关 |
@@ -202,9 +202,9 @@ F011 macOS 的 PATH 指向 `/usr/bin/git` 且该版本拒绝 `worktree list --po
 不更改 PATH，不覆盖自选 Git。没有兼容版本时仍提示实际版本、路径和处理办法，不降级切换校验。
 
 F013 每个对话最多绑定一个计划，复用该对话的模型和工作目录，不自动创建新对话或新工作树。
-Web 与 launchd 在每个数据目录只运行一个调度循环。打开和发送均复用原生会话保护。
-只读任务可并行，手动忙碌跳过不丢原计划；续行约定默认折叠。macOS 隔离 Bash 使用项目副本，按授权写回文本。
-脚本位置、权限和唤醒条件见 [定时任务说明](scheduler.zh-CN.md)。
+本地服务运行时调度，支持延迟和指定时间。按普通对话权限发送消息，在原工作树执行；未确认此权限的计划不运行。
+复用服务内 Controller；手动忙碌跳过不丢原计划。开启 AI 自主续行时自动使用内置约定。
+权限、触发及费用见 [定时任务说明](scheduler.zh-CN.md)。
 
 F016 已移除。F018 将 `/init`、`/review`、`/plan`、`/worktree` 作为内置消息命令，不自动列入新对话的技能列表。
 受信任的项目命令、个人命令、同名技能均可覆盖默认命令。个人版 `commands/worktree.md` 移出后才使用内置版。
@@ -401,6 +401,8 @@ F033 右侧工作树分页的搜索、新建、刷新及 Hg 收集固定在同�
 只收集未归档对话。归档或取消归档后手动刷新，右栏名单、搜索、工作树菜单和新对话的数量与悬停名称同步更新。
 快照不可读或版本不符时提示手动刷新，不显示过期数据、不自动扫描或改写。删除工作树时仍独立检查包括归档对话在内的所有绑定。
 失效不自动重查，创建、移除、换对话、搜索、回合结束、重启都不改快照。切换、删除和首发独立实时复核。
+手动切换（含瀑布流）采用工作树实际分支或书签，Git 移除也不要求版本与列表一致。上次读取失败不阻止重新选择；
+仍核对目录身份与仓库归属，目录被替换时拒绝。
 
 F034 任务数据固定存放在当前 Git 工作树或 Hg Share 的 `.tasks/`，按需创建。项目共享多个平级资料目录，
 输入工作树相对路径，以中英文分号分隔，回车保存，选择目录追加。修改资料目录不清空列表、不影响正在编辑的任务。
@@ -545,5 +547,5 @@ F039 默认正常，创建对话时隐藏模式按钮，首发后显示。模型
 AI Bash 命令在用户的 `pre_bash` 钩子前检查。只防常见误写，不是沙箱，不能识别任意脚本内部行为，
 不拦截用户手动执行的 `!` 命令。关闭后恢复原提示，不改历史记录。
 
-F039 禁止输入时保留草稿，阻止手动输入、附件、发送与重试，并暂停该会话定时任务（含检测与立即唤醒）。
+F039 禁止输入时保留草稿，阻止手动输入、附件、发送与重试，并暂停该会话定时任务（含立即唤醒）。
 解除后计划仍暂停，需要手动启用。瀑布流自动执行不受手动输入限制。

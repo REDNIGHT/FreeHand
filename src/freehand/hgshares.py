@@ -393,10 +393,6 @@ def switch(move, cwd: Path, root: Path, data: dict) -> dict:
                 require(level is not None and level == session.trust(main),
                         'Use a new conversation for working folders with different trust decisions.', 403)
         here = hgflow.current(target)
-        if data.get('snapshot_node'):
-            require((here['node'], here['branch'], here['bookmark']) ==
-                    (data['snapshot_node'], data.get('branch'), data.get('snapshot_bookmark')),
-                    'Share changed. Refresh and try again. 工作树已变化，请刷新后重试。', 409)
         return move(cwd, target, here['bookmark'] or here['branch'])
 
 

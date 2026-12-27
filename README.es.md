@@ -23,7 +23,7 @@ Freehand no es una versión oficial de Microsoft.
 | [02 Historial y cronología](#02-historial-y-cronología) | Consultar los últimos 64 turnos y revisar la limpieza |
 | [03 Directorios de trabajo](#03-directorios-de-trabajo) | Cambiar o fijar el directorio y delegar tareas |
 | [04 Git y Mercurial](#04-git-y-mercurial) | Cambiar de rama o marcador de Hg y consultar el historial |
-| [05 Tareas programadas](#05-tareas-programadas) | Reanudar a una hora dada o según el estado de un archivo |
+| [05 Tareas programadas](#05-tareas-programadas) | Reanudar tras una espera o a una hora determinada |
 | [06 Vista previa de SVG](#06-vista-previa-de-svg) | Ampliar diagramas, ver el código fuente y descargar el original |
 
 ## 01 Árbol de conversaciones
@@ -149,19 +149,16 @@ En un proyecto marcado como de confianza, abre el editor de tareas y escribe el 
 la conversación. Cada conversación admite un solo plan.
 
 - **Tras un intervalo o a una hora concreta:** se conservan el historial, el modelo y la copia de trabajo. De forma
-  predeterminada, se omite esa ejecución si la conversación está ocupada o si su directorio de trabajo se solapa con
-  el de otra tarea en curso.
-- **Eventos de archivos (solo en macOS):** un script de Python con permisos restringidos puede comprobar si existe un
-  archivo, cuánto ocupa o cuándo se modificó, pero no puede leer su contenido.
+  predeterminada, se omite esa ejecución si la conversación está ocupada.
 - **Seguimiento a cargo de la IA:** si lo autorizas, el modelo puede programar la siguiente ejecución, pausar el plan
-  o darlo por terminado. No puede ampliar sus propios permisos ni aumentar su presupuesto.
+  o darlo por terminado.
 
 <img src="docs/assets/rednight/schedule-en.png" width="500" alt="Mensaje de reanudación, condición y permisos">
 
-> **Revisa los permisos antes de guardar.** En los planes nuevos, la casilla **Allow project file edits** está marcada
-> de forma predeterminada y permite modificar archivos del proyecto. Desmárcala para usar el modo de solo lectura.
+> **Las tareas usan los permisos de la conversación y actúan directamente en el directorio de trabajo.**
+> El servicio local debe estar en ejecución.
 > La ejecución sin supervisión solo se autoriza al pulsar **Save and enable** (guardar y activar). Las llamadas
-> programadas al modelo pueden tener coste y se limitan a 30 por conversación y día (UTC). Si cambias de árbol de
+> programadas al modelo pueden tener coste y no tienen un límite diario específico. Si cambias de árbol de
 > trabajo, el plan se pausa.
 > [Guía de programación de tareas en chino](https://github.com/REDNIGHT/FreeHand/blob/local-dev/docs/scheduler.zh-CN.md)
 

@@ -102,6 +102,6 @@ def operate(c, data: dict, hub) -> dict:
     # The optional shortcut must not turn a successful settings write into a failed request.
     try:
         schedule = hub.scheduler.store.summary(sid) if hub.scheduler else None
-    except (sqlite3.Error, OSError):
+    except (sqlite3.Error, OSError, ValueError):
         schedule = {'unavailable': True}
     return {**config, 'title': title, 'offered': offered, 'schedule': schedule, 'memoryPromptMax': MEMORY_PROMPT_MAX}

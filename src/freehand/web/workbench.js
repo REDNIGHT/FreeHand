@@ -1119,13 +1119,13 @@
         else if (!w.unregistered && w.merging) refs.push(tr("Merging", "合并中"));
         const state = w.error || refs.join(" · ");
         const controls = [], shortcuts = [];
+        if (sid && w.identity && (!w.unregistered || w.selectable || w.needsTrust)) {
+          const move = button(current ? tr("Current", "当前") : tr("Switch", "切换"),
+            () => window.freehandPanels.switchWorktree(w, data.cwd));
+          move.disabled = current;
+          controls.push(move);
+        }
         if (!w.error) {
-          if (sid && (!w.unregistered || w.selectable || w.needsTrust)) {
-            const move = button(current ? tr("Current", "当前") : tr("Switch", "切换"),
-              () => window.freehandPanels.switchWorktree(w, data.cwd));
-            move.disabled = current;
-            controls.push(move);
-          }
           if (w.unregistered && !data.worktree && w.canRegister) {
             shortcuts.push(iconButton("pin", tr("Register…", "登记…"), async () => {
               const title = tr("Register external Share?", "登记外部 Share？");
@@ -1147,12 +1147,12 @@
           const remove = button(tr("Remove", "移除"), async () => {
             const check = el("input");
             check.type = "checkbox";
-            check.disabled = !w.managed || !!w.error;
+            check.disabled = !w.managed || !w.identity;
             const option = el("label", "wb-row");
             option.append(check, tr("Delete worktree", "删除工作树"));
             const note = !w.managed ? tr("Keep all files on disk. External Shares cannot be deleted.",
               "外部 Share 只能从列表移除，磁盘文件将全部保留。")
-              : w.error ? tr("Cannot verify this Share. Only the list entry can be removed.",
+              : !w.identity ? tr("Cannot verify this Share. Only the list entry can be removed.",
                 "无法验证此工作树，只能从列表移除。")
               : tr("Leave unchecked to keep all files. Deleting moves a clean Share to the system Trash.",
                 "不勾选仅从列表移除，保留所有文件。勾选后，干净的工作树直接移到系统废纸篓。");
@@ -1576,8 +1576,7 @@
               if (!await confirmDialog(tr("Remove worktree?", "移除工作树？"), `${path}\n${note}`,
                 tr("Remove", "移除"), { extra: option, danger: true }) || !active(body)) return;
               if (check.checked && !check.disabled) {
-                await op("worktree-remove", { path, confirm: true, snapshot_identity: w.identity,
-                  snapshot_node: w.node, snapshot_branch: branch });
+                await op("worktree-remove", { path, confirm: true, snapshot_identity: w.identity });
               }
               panel.removeRow(w);
             }, "danger");

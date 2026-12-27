@@ -2,7 +2,6 @@
 import ast
 from pathlib import Path
 import subprocess
-import inspect
 import sys
 from types import SimpleNamespace
 
@@ -11,9 +10,7 @@ import pytest
 from freehand import control, conversation_tree, session, vcs
 from freehand.extensions import history, reopen_checkout, rewind
 from freehand.extensions.context import interactive_context
-from freehand.extensions.scheduled_turn import turn_policy
 from freehand.runtime import agent, providers, toolpairs
-from freehand.runtime.calltrace import Trace
 
 
 def test_standalone_agent_has_no_dependency_on_the_application():
@@ -87,22 +84,6 @@ def test_reopen_adapter_rejects_inconsistent_live_state_before_rebinding(tmp_pat
     assert controller.cwd == source and session.trust(target) is None
 
 
-def test_unattended_settings_and_meter_are_restored_after_budget_failure(tmp_path):
-    settings = {'workdir': str(tmp_path), 'project_instructions': True, 'request_max_retries': 3}
-    trace = object()  # No request method: the budget check must prevent delegation.
-    client = SimpleNamespace(agent=SimpleNamespace(cfg=settings, trace=trace))
-    with pytest.raises(RuntimeError, match='budget'):
-        with turn_policy(client, tmp_path, {'allow': []}, lambda: False) as meter:
-            assert client.agent.trace is meter and client.agent.cfg['request_max_retries'] == 0
-            meter.request()
-    assert client.agent.cfg is settings and client.agent.trace is trace
-    assert settings['request_max_retries'] == 3 and 'shell_environment_policy' not in settings
-    with pytest.raises(ValueError):
-        with turn_policy(client, tmp_path / 'other', {}, lambda: True):
-            pytest.fail('ran in the wrong checkout')
-    assert client.agent.cfg is settings and client.agent.trace is trace
-
-
 def test_rewind_never_splits_a_pending_call_and_repair_does_not_create_calls(tmp_path):
     call = {'type': 'function_call', 'call_id': 'a'}
     result = {'type': 'function_call_output', 'call_id': 'a', 'output': 'already ran'}
@@ -117,17 +98,3 @@ def test_rewind_never_splits_a_pending_call_and_repair_does_not_create_calls(tmp
     assert rewind.cut_point(client, None, 'next', 0) == 2
     assert client.provider.pair_calls(client.items, 'interrupted') == 0
     assert client.items == [call, result, message]
-
-
-def test_schedule_meter_accepts_native_trace_call_signatures():
-    from freehand.extensions.scheduled_turn import RequestMeter
-    for name in ('request', 'response', 'note', 'edit'):
-        native = inspect.signature(getattr(Trace, name))
-        wrapper = inspect.signature(getattr(RequestMeter, name))
-        args, keywords = [], {}
-        for param in native.parameters.values():
-            if param.kind in (param.POSITIONAL_ONLY, param.POSITIONAL_OR_KEYWORD):
-                args.append(None)
-            elif param.kind == param.KEYWORD_ONLY:
-                keywords[param.name] = None
-        wrapper.bind(*args, **keywords)

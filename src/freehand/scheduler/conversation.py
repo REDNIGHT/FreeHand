@@ -1,15 +1,11 @@
 """The single adapter between the scheduler and the native conversation controller."""
 from __future__ import annotations
 
-import contextlib
 import json
 
-from freehand import hooks, session
-from freehand.control import ControlError, Controller
-from freehand.extensions.scheduled_turn import RequestMeter, turn_policy
+from freehand.control import ControlError
 
-from .binding import check_instructions, check_project, directory
-from .commands import command_path
+from .binding import check_project, directory
 
 
 def final_reply(journal, offset):
@@ -29,70 +25,50 @@ def final_reply(journal, offset):
     return reply if users == 1 else ''
 
 
-def send(controller, message, meter: RequestMeter, expired):
-    outcome = {}
+def send(hub, rid, spec):
+    store = hub.scheduler.store
+    cwd = check_project(spec, directory(spec['session']))
+    c = hub.controller(spec['session'])
+    journal = c.dir / 'log' / 'journal.jsonl'
 
     def observe(event):
-        if event['type'] == 'turn_end':
-            outcome.update(event)
-        elif event['type'] == 'tool_end' and not event.get('ok'):
-            status = event.get('status', '')
-            if status.startswith('exit 77 ·'):
-                meter.failure = 'denied'
-            elif status.startswith('killed'):
-                meter.failure = 'timeout'
-        elif event['type'] == 'retry':
-            meter.failure = 'unknown'
-            controller.interrupt()
+        # A manual follow-up can run before idle. Only the first turn belongs to this plan.
+        if event['type'] not in ('turn_end', 'idle'):
+            return
+        c.listeners.remove(observe)
+        status, reply = 'failed', ''
+        if event.get('not_sent'):
+            status = 'busy'
+        elif event.get('status') in ('replied', 'done'):
+            status = 'success'
+            if spec['auto']:
+                try:
+                    reply = final_reply(journal, offset)
+                except (OSError, ValueError):
+                    status = 'failed'
+        elif event.get('status') == 'interrupted':
+            status = 'interrupted'
+        store.finish(rid, status, reply)
+        hub.scheduler.changed.set()
 
-    controller.listeners.append(observe)
-    journal = controller.dir / 'log' / 'journal.jsonl'
-    with controller.lock:
-        if controller.busy:
-            return 'busy', ''
-        if expired.is_set():
-            return 'timeout', ''
-        offset = journal.stat().st_size if journal.exists() else 0
+    with c.lock:
+        if store.stopped(rid) or c.cwd != cwd:
+            store.finish(rid, 'stopped')
+            return
+        if c.busy or c.elsewhere or c.shell_proc is not None or c.wait_message:
+            store.finish(rid, 'busy')
+            return
+        c.check_input()
+        message = spec['prompt']
+        if spec['agreement']:
+            message += '\n\n' + spec['agreement']
+        offset = journal.stat().st_size if spec['auto'] and journal.exists() else 0
+        c.listeners.append(observe)
         try:
-            controller.send(message)
-        except ControlError:
-            if controller.elsewhere:  # another window took the lock between the check and send()
-                return 'busy', ''
+            c.send(message, unattended=True)
+        except Exception as exc:
+            c.listeners.remove(observe)
+            if isinstance(exc, ControlError) and c.elsewhere:
+                store.finish(rid, 'busy')
+                return
             raise
-    controller.worker.join()
-    if meter.failure:
-        return meter.failure, ''
-    if outcome.get('not_sent'):
-        return 'busy', ''
-    if outcome.get('status') not in ('replied', 'done'):
-        return 'failed', ''
-    return 'success', final_reply(journal, offset)
-
-
-def continue_session(store, rid, spec, expired, on_open):
-    cwd = check_project(spec)
-    check_instructions(cwd)
-    folder = directory(spec['session'])
-    # Interactive hooks execute arbitrary commands outside the tool boundary. Don't silently bypass policy hooks.
-    if any(hooks.configured(event) for event in hooks.EVENTS):
-        return 'hooks', ''
-    with command_path(store.home, spec) as environment:
-        # Opening a controller can repair the transcript. Guard that separately; send() owns its normal turn lock.
-        with contextlib.ExitStack() as opening:
-            try:
-                opening.enter_context(session.locked(folder))
-            except RuntimeError:
-                return 'busy', ''
-            controller = Controller(folder, cwd)
-        try:
-            on_open(controller)
-            controller.titling = True  # no unmetered auto-title request for a background wake
-            message = spec['prompt']
-            if spec['agreement']:
-                message += '\n\n' + spec['agreement']
-            if store.stopped(rid):
-                return 'stopped', ''
-            with turn_policy(controller, cwd, environment, lambda: store.charge(rid)) as meter:
-                return send(controller, message, meter, expired)
-        finally:
-            controller.closed = True

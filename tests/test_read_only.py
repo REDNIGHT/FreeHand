@@ -88,7 +88,7 @@ def test_input_lock_blocks_manual_messages_and_pauses_an_unstarted_wake(client):
     sid = wb.create(client)
     at = f'/api/sessions/{sid}'
     scheduler = client.hub.scheduler
-    data = {'session': sid, 'prompt': '检查', 'kind': 'delay', 'interval': 300, 'confirm': True, 'sandbox': True}
+    data = {'session': sid, 'prompt': '检查', 'kind': 'delay', 'interval': 300, 'confirm': 'conversation'}
     plan = scheduler.api('save', data)['plan']
     scheduler.api('run', {'session': sid, 'revision': plan['revision']})
     c = client.hub.controller(sid)
@@ -101,7 +101,7 @@ def test_input_lock_blocks_manual_messages_and_pauses_an_unstarted_wake(client):
     assert client.request(at + '/message', {'text': '/wait 等待', 'references': [wb.create(client)]})[0] == 409
     paused = scheduler.store.get(sid)
     assert paused['state'] == 'paused' and paused['due'] is None and paused['spec'] == plan['spec']
-    assert not scheduler.store.dispatch(lambda spec: False)
+    assert not scheduler.store.dispatch()
     for action in ('save', 'run'):
         with pytest.raises(ValueError, match='禁止输入'):
             scheduler.api(action, {**data, 'revision': paused['revision']})
