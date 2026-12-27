@@ -120,13 +120,13 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 /* ---- layout ---- */
 #app { display: grid; grid-template-columns: 264px minmax(0, 1fr); height: 100%; }
 #app.drawer { grid-template-columns: 264px minmax(0, 1fr) minmax(380px, 42%); }
-#side { background: var(--side); border-right: 1px solid var(--hair); padding: 0 12px 12px; display: flex;
+#side { background: var(--side); border-right: 1px solid var(--hair); padding: 10px 12px 12px; display: flex;
         flex-direction: column; gap: 8px; min-height: 0; }
 .drag { display: none; }
 /* in the desktop app on macOS there is no title bar: the window's buttons sit over the sidebar, and the top edges
    of the page are what the window is dragged by */
-.desktop.mac #side { padding-top: 30px; }
-.desktop.mac .drag { display: block; position: absolute; top: 0; left: 0; width: 264px; height: 30px;
+.desktop.mac #side { padding-top: 40px; }
+.desktop.mac .drag { display: block; position: absolute; top: 0; left: 0; width: 264px; height: 40px;
                      -webkit-app-region: drag; }
 .desktop.mac #head, .desktop.mac #drawer > header { -webkit-app-region: drag; }
 .desktop.mac #head button, .desktop.mac #head h1, .desktop.mac #drawer > header button {
@@ -145,7 +145,7 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
               font-size: 13px; border-radius: 8px; }
 .find input:focus { outline: none; border-color: var(--muted); box-shadow: var(--ring); }
 .primary-nav { display: flex; margin-left: auto; flex: 0 0 clamp(125px, 62%, 150px); }
-.primary-nav button { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 38px;
+.primary-nav button { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 40px;
   border-radius: 8px; color: var(--muted); }
 .new:hover, .nav-action:hover, .nav-action[aria-current="page"] { background: var(--hover); color: var(--ink); }
 .nav-action.quiet-nav:not([aria-current]) { color: var(--muted); }
@@ -153,9 +153,10 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 #inbox { position: relative; }
 #inbox .activity-counts { position: absolute; bottom: 0; display: flex; justify-content: center; gap: 1px; }
 #inbox .badge:not([hidden]) { display: inline-flex; align-items: center; gap: 1px; color: var(--ink);
-  font-size: 10px; font-weight: 500; line-height: 11px; font-variant-numeric: tabular-nums; }
+  font-size: 10px; font-weight: 500; line-height: 12px; font-variant-numeric: tabular-nums; }
 #inbox.stack-counts .activity-counts { flex-direction: column; gap: 0; align-items: center; }
-#inbox.stack-counts .i { position: absolute; top: 0; }
+#inbox.stack-counts .badge { line-height: 11px; }
+#inbox.stack-counts .i { position: absolute; top: 1px; }
 #inbox.live .i path { stroke: url(#activity-flow); stroke-width: 1.9; }
 #inbox .badge::before { content: ""; flex: none; width: 4px; height: 4px; border-radius: 50%; background: var(--ok); }
 #inbox .badge.running::before { background: linear-gradient(135deg, #ff8a2a, #ff4d8d, #7a4dff, #3a78ff);

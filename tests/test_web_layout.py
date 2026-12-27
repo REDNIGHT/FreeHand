@@ -425,7 +425,7 @@ def test_waterfall_sidebar_remembers_selection(client, chrome_page):
         const box = node.getBoundingClientRect(); return [box.left, box.top];
     })"""
     expected = page.eval(positions)
-    assert expected[1][1] == 39
+    assert expected[1][1] == 51
     assert expected[1][1] > page.eval("document.querySelector('.primary-nav').getBoundingClientRect().bottom")
     for target in ("tree", "list"):
         page.eval("$('waterfall-view').focus()")
