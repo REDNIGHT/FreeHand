@@ -3629,11 +3629,23 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
   if (where === null) query.set("no_project", "1");
   else if (where) query.set("cwd", where);
   if (view.tree) query.set("tree", "1");
-  loadOverview.pending = req;
-  const data = await api("/api/state" + (String(query) ? `?${query}` : "")).finally(() => {
-    if (loadOverview.pending === req) loadOverview.pending = 0;
-  });
-  if (req !== loadOverview.req || !current()) return data;
+  const url = "/api/state" + (String(query) ? `?${query}` : "");
+  // Switching projects or changing between tree and list invalidates all earlier answers, even on a switch back.
+  if (loadOverview.url !== url) {
+    loadOverview.url = url;
+    loadOverview.minReq = req;
+  }
+  const waiting = (loadOverview.waiting ||= new Map());
+  waiting.set(req, Date.now());
+  let data;
+  try {
+    data = await api(url);
+  } finally {
+    waiting.delete(req);
+  }
+  // For the same view show the first response without waiting for the next one, but never roll back (#1083).
+  if (req < loadOverview.minReq || !current()) return data;
+  loadOverview.minReq = req;
   noticeFinished(data);
   if (view.cwd !== data.cwd) loadCommands(data.cwd);
   const previousName = pickerName();
@@ -3662,6 +3674,16 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
   drawSessions();
   if (view.sidebarPage && refreshSidebar) loadSidebarPage();
   return data;
+}
+
+// What the sidebar's timer asks. An answer still on its way is waited for: asking again every three seconds of a
+// server that takes longer than that only gives it more to do. Half a minute on, the answer is taken not to be coming.
+// Each request is waited for by its own age: one that hangs must not hold the timer back once a later one is answered.
+function pollOverview() {
+  if (view.opening || pendingSession) return;  // A poll for the previous folder must not supersede navigation.
+  const now = Date.now();
+  for (const asked of (loadOverview.waiting || new Map()).values()) if (now - asked < 30000) return;
+  loadOverview(undefined, undefined, false).catch(() => {});
 }
 
 function sessionGroups(data) {
@@ -8110,7 +8132,6 @@ view.treeUI = initConversationTree();
   // (and, while one works, in a tab out of sight too: its end is what a notification says)
   let last = Date.now();
   setInterval(() => {
-    if (loadOverview.pending) return;  // A poll must not supersede a slow project switch.
     const working = sessionGroups(view.overview).some((p) => p.sessions.some((s) => s.busy));
     if (document.hidden && !working) return;
     const inList = view.sidebar === "list" && $("sessions").contains(document.activeElement);
@@ -8118,6 +8139,6 @@ view.treeUI = initConversationTree();
     if (!working && Date.now() - last < 20000) return;
     last = Date.now();
     // Poll the overview, not every page the user has already scrolled through.
-    loadOverview(undefined, undefined, false).catch(() => {});
+    pollOverview();
   }, 3000);
 })();
