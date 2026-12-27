@@ -1226,13 +1226,7 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page):
         page.eval(f"{fields}.prompt.value = '生成日报';{fields}.skip.click()")
         wait('等待空闲')
         review_screenshots(page, 'scheduler-form')
-        details = f"{fields}.agreement.closest('details')"
-        assert page.eval(f'!{details}.open && {details}.firstElementChild.tagName === \'SUMMARY\'')
-        page.eval(f"{details}.querySelector('summary').click()")
-        assert page.eval(f"{fields}.agreement.value.includes('至少 1 分钟') && {fields}.agreement.offsetHeight > 0")
-        page.eval(f"{fields}.auto.click()")
-        assert page.eval(f'{details}.hidden && {fields}.agreement.disabled')
-        page.eval(f"{fields}.auto.click()")
+        assert not page.eval(f"Boolean({fields}.agreement || {panel}.querySelector('details'))")
         page.eval(f"{fields}.kind.value = 'once'; {fields}.kind.onchange()")
         assert page.eval(f'{fields}.interval.disabled && !{fields}.at.disabled && {fields}.at.required')
         page.eval(f"{fields}.kind.value = 'delay'; {fields}.kind.onchange()")
@@ -1257,7 +1251,7 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page):
         review_screenshots(page, 'scheduler-wake')
         page.wait_for("$('log').textContent.includes('日报完成')")
         assert len(fake.requests) == 2 and page.eval('view.session') == sid
-        assert 'after_minutes' in str(fake.requests[-1])
+        assert 'after_minutes' in str(fake.requests[-1]) and '至少 1 分钟' in str(fake.requests[-1])
         click('暂停')
         wait('已暂停')
         page.eval('window.confirm = () => true')

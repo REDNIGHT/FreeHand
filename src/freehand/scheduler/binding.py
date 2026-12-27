@@ -10,6 +10,16 @@ from freehand.runtime import auth
 
 from .storage import require
 
+AGREEMENT_ZH = """请在最终回复末尾给出一个调度决定，附简短原因。格式示例：
+<schedule>{"action":"wake","after_minutes":30,"reason":"稍后复查"}</schedule>
+wake：after_minutes 至少 1 分钟，或用 at 指定带时区的 ISO 时间，最远 366 天。也可用 complete（结束）、pause（等我决定），这些决定只包含 action 和 reason。"""
+AGREEMENT_EN = (
+    'At the end, give one scheduling decision with a short reason. Example:\n'
+    '<schedule>{"action":"wake","after_minutes":30,"reason":"Check again"}</schedule>\n'
+    'wake: after_minutes ≥ 1 or at (ISO with timezone), up to 366 days. '
+    'Otherwise use complete (done), pause (ask me) with only action and reason.'
+)
+
 
 def directory(sid):
     require(isinstance(sid, str) and re.fullmatch('[a-zA-Z0-9_-]+', sid), '会话编号无效')
@@ -54,9 +64,8 @@ def validate(sid, data):
     require(isinstance(prompt, str) and 0 < len(prompt.strip()) <= 12000, '请填写唤醒消息')
     spec.update(kind=kind, prompt=prompt.strip(), skip=data.get('skip', True), auto=data.get('auto', False))
     require(type(spec['auto']) is bool and type(spec['skip']) is bool, '计划选项无效')
-    agreement = data.get('agreement', '')
-    require(isinstance(agreement, str) and len(agreement) <= 4000, '续行约定过长')
-    spec['agreement'] = agreement.strip() if spec['auto'] else ''
+    agreement = AGREEMENT_ZH if data.get('language') == 'zh' else AGREEMENT_EN
+    spec['agreement'] = agreement if spec['auto'] else ''
     if kind == 'once':
         at = data.get('at')
         require(type(at) is int and 0 < at < 253402300800, '请选择指定时间')

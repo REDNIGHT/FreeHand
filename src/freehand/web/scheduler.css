@@ -13,7 +13,6 @@
 .wake-error { color: var(--red); }
 .wake-section { border-top: 1px solid var(--hair); padding-top: 12px; }
 .wake-section > * + * { margin-top: 8px; }
-.wake-protocol summary { cursor: pointer; }
 .wake-form :is(input:not([type=checkbox]),select,textarea) { display: block; width: 100%; min-width: 0;
   font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--hair); padding: 8px;
   border-radius: 8px; margin-top: 5px; }

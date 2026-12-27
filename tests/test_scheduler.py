@@ -266,7 +266,8 @@ def test_mock_wake_process_and_model_owned_next_wake(project, isolated_home):
         first = service.store.get(d.name)
         assert first['runs'][0]['status'] == 'wake' and first['reason'] == '等待审核'
         assert first['due'] == first['runs'][0]['finished'] + 600
-        assert '用户确认的约定' in str(fake.requests[0]) and fake.requests[0]['model'] == 'chosen'
+        assert 'one scheduling decision' in str(fake.requests[0]) and fake.requests[0]['model'] == 'chosen'
+        assert '用户确认的约定' not in str(fake.requests[0])
         wake()
         last = service.store.get(d.name)
         assert last['runs'][0]['status'] == 'complete'
@@ -290,6 +291,7 @@ def test_permissions_come_from_the_bound_conversation(project, read_only, monkey
         service.sid = session.create(project, interactive=True, overrides={'read_only': read_only}).name
         save(service, auto=False)
         scheduler.main(manual(service))
+        assert '<schedule>' not in str(fake.requests[0])
         plan = service.store.get(service.sid)
         assert plan['runs'][0]['status'] == 'success' and not plan['due']
         assert (project / '.note').exists() == (not read_only)
@@ -458,7 +460,8 @@ def test_native_conversation_budget_and_isolation(pump, project, monkeypatch):
         assert 'project data' in (pump.d / 'transcript.json').read_text()
         ordinary = Controller(pump.d, project)
         try:
-            assert observed == [(pump.d, type(ordinary.agent), '继续检查')]
+            expected = '继续检查\n\n' + plan['spec']['agreement']
+            assert observed == [(pump.d, type(ordinary.agent), expected)]
             ordinary.titling = True
             assert not isinstance(ordinary.agent.trace, conversation.RequestMeter)
             assert ordinary.send('手动继续') == 'started'

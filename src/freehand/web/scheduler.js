@@ -38,17 +38,6 @@
     box.append(...nodes);
     return box;
   };
-  // This is part of the visible, editable wake message, not a harness instruction or a new model tool.
-  function agreement() {
-    return tr("At the end, give one scheduling decision with a short reason. Example:",
-      "请在最终回复末尾给出一个调度决定，附简短原因。格式示例：")
-      + '\n<schedule>{"action":"wake","after_minutes":30,"reason":"' + tr("Check again", "稍后复查")
-      + '"}</schedule>\n' + tr("wake: after_minutes ≥ 1 or at (ISO with timezone), up to 366 days.",
-        "wake：after_minutes 至少 1 分钟，或用 at 指定带时区的 ISO 时间，最远 366 天。")
-      + tr(" Otherwise use complete (done), pause (ask me)", "也可用 complete（结束）、pause（等我决定）")
-      + tr(" with only action and reason.", "，这些决定只包含 action 和 reason。");
-  }
-
   let markers = {};
   function mark(name, sid) {
     if (!markers[sid]) return;
@@ -193,29 +182,21 @@
       const behavior = hint("");
       form.append(behavior);
       const auto = field("auto", tr("Let AI schedule the next wake", "允许 AI 自主决定下次唤醒"), "checkbox", s.auto ?? true);
-      const protocol = field("agreement", tr("Added to your wake message", "追加至唤醒消息的续行约定"), "textarea",
-        s.agreement || agreement());
-      protocol.rows = 5;
-      const details = el("details", "wake-protocol");
-      details.append(el("summary", "", tr("Review scheduling instructions", "查看或编辑续行约定")), protocol.parentElement);
-      form.append(details);
       form.append(hint(tr("The local service must be running. Tasks use this conversation’s permissions and folder.",
         "本地服务运行时，按当前对话权限自动发送消息，直接在原工作目录中执行。")));
       const save = el("button", "btn ink", tr("Save and enable", "保存并启用"));
       save.type = "submit";
       form.append(row(button(tr("Cancel", "取消"), () => load()), save));
       function visibility() {
-        for (const [f, show] of [[interval, kind.value === "delay"], [at, kind.value === "once"],
-          [protocol, auto.checked]]) {
+        for (const [f, show] of [[interval, kind.value === "delay"], [at, kind.value === "once"]]) {
           f.parentElement.hidden = f.disabled = !show;
           f.required = show;
         }
-        details.hidden = !auto.checked;
         behavior.textContent = !skip.checked ? tr("Wait for up to 10 minutes.", "等待空闲，最多 10 分钟。")
           : kind.value === "once" ? tr("Skip once, then pause.", "跳过后暂停，不补发。")
           : tr("Check again after one interval.", "跳过后等待下一个间隔。");
       }
-      kind.onchange = skip.onchange = auto.onchange = visibility;
+      kind.onchange = skip.onchange = visibility;
       visibility();
       form.onsubmit = async (e) => {
         e.preventDefault();
@@ -227,7 +208,7 @@
         save.disabled = true;
         await load("save", { kind: kind.value, prompt: prompt.value, auto: auto.checked, skip: skip.checked,
           interval: 60 * interval.valueAsNumber, at: +instant / 1000,
-          agreement: auto.checked ? protocol.value : "", confirm: "conversation" });
+          language: tr("en", "zh"), confirm: "conversation" });
         save.disabled = false;
       };
       error.textContent = "";
