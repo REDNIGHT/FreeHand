@@ -204,15 +204,29 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
     main, side, third, fourth = layout()
     assert len({col['done'][0] for col in (main, side, third, fourth)}) == 1
     assert fourth['done'][1] > main['done'][1] > side['done'][1] == third['done'][1]
-    assert page.eval("""(() => {
+    aligned = """(() => {
         const body = document.querySelector('.wf-columns'), band = getComputedStyle(body, '::before');
-        const footer = document.querySelector('.wf-footer').getBoundingClientRect();
-        const ends = [...body.querySelectorAll('.wf-column > [data-stage=done]')].map(e => e.getBoundingClientRect());
-        return band.content !== 'none' && band.gridArea === '2 / 1 / 3 / -1' &&
-            band.width === getComputedStyle(body).width && parseFloat(band.width) === footer.width &&
-            parseFloat(band.height) + parseFloat(band.borderTopWidth) === Math.max(...ends.map(e => e.height)) &&
-            ends[0].left === footer.left && ends.at(-1).right < footer.right;
-    })()""")
+        const rect = e => e.getBoundingClientRect();
+        const ends = [...body.querySelectorAll('.wf-column > [data-stage=done]')];
+        const bandLeft = rect(body).left + parseFloat(band.left);
+        const bandRight = bandLeft + parseFloat(band.width);
+        if (band.content === 'none' || bandLeft !== rect(ends[0]).left || bandRight !== rect(ends.at(-1)).right ||
+            bandRight > rect(document.querySelector('.wf-add')).left ||
+            parseFloat(band.height) + parseFloat(band.borderTopWidth) !== Math.max(...ends.map(e => rect(e).height)))
+            return false;
+        return [...document.querySelectorAll('.wf-controls')].every((group, i) => {
+            const cell = rect(ends[i].querySelector('.wf-cell'));
+            return rect(group).left === cell.left && rect(group).right === cell.right &&
+                [...group.children].every(button =>
+                    rect(button).left >= cell.left && rect(button).right === cell.right);
+        });
+    })()"""
+    assert page.eval(aligned)
+    viewport = "document.querySelector('.wf-viewport')"
+    page.eval(f"{viewport}.scrollLeft = {viewport}.scrollWidth")
+    assert page.eval(f"{viewport}.scrollLeft > 0")
+    assert page.eval(aligned)
+    page.eval(f"{viewport}.scrollLeft = 0")
     assert list(main) == ['prep', 'queued', 'running', 'done']
     assert [r[2] for r in main.values()] == ['准备', '排队', '执行中', '结束']
     assert list(side) == ['pinned', 'prep', 'queued', 'running', 'done']
