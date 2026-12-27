@@ -231,7 +231,7 @@
       const more = el("details"), heading = el("summary"), progress = el("progress");
       progress.max = 100;
       progress.value = t.progress ?? 0;
-      const title = el("strong", "", t.title);
+      const title = el("strong", "raw", t.title);
       title.title = t.title;
       const time = el("time", "tp-time");
       drawTime(time, t, archiveName ? "completed" : sort);
@@ -262,7 +262,9 @@
             actions.append(button(tr("Accept", "验收"), async () => {
               if (await confirmDialog(tr("Accept task", "验收任务"), `${t.title}\n`
                 + tr("Mark completed without sending a message?", "标记为已完成，不发送消息？"),
-                tr("Confirm accept", "确认验收")) && live() && node.isConnected) await edit({status: "completed"});
+                tr("Confirm accept", "确认验收"), {rawText: true}) && live() && node.isConnected) {
+                await edit({status: "completed"});
+              }
             }, "tp-accept", "check"));
           }
         }
@@ -282,7 +284,7 @@
         extra.append(el("p", "", `${tr("Checkout", "当前工作树")} · ${baseName(cwd)}`),
           el("p", "", `${statuses()[task.status]} · ${percent(task)}　${ratings(task)}`), label,
           el("p", "", tr("Uses this conversation by default.", "默认在当前对话中执行。")));
-        if (!await confirmDialog(action, task.title, tr("Confirm run", "确认执行"), {extra})) return;
+        if (!await confirmDialog(action, task.title, tr("Confirm run", "确认执行"), {extra, rawText: true})) return;
         if (child.checked && !await confirmLeave(body)) return;
       }
       if (!live() || current !== data || folders !== directories) return;
