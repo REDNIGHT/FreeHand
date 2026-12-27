@@ -1,7 +1,9 @@
 #waterfall:not([hidden]), #wf-board, .wf-viewport, .wf-track { display: flex; flex-direction: column; }
 #waterfall { height: 100%; font-size: 12px; color: var(--soft); }
 #sessions:has(#waterfall:not([hidden])) { margin-inline: -12px; padding-inline: 0; }
-#waterfall .side-head, #wf-projects { margin-right: 12px; }
+#waterfall .side-head { margin-inline: 12px; }
+#wf-projects { margin-right: 12px; }
+.desktop.mac #wf-projects { padding-top: 4px; }
 /* Keep the resize hit area off the scrollbar without moving the divider. */
 #side:has(#waterfall:not([hidden])) .resize-side { right: -7px; }
 #side:has(#waterfall:not([hidden])) .resize-side::after { left: 0; }
