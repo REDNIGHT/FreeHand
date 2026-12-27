@@ -203,7 +203,7 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
         })""")
 
     main, side, third, fourth = layout()
-    assert len({col['done'][0] for col in (main, side, third, fourth)}) == 1
+    assert len({sum(col['done'][:2]) for col in (main, side, third, fourth)}) == 1
     assert fourth['done'][1] > main['done'][1] > side['done'][1] == side['pinned'][1] == third['done'][1] == 44
     aligned = """(() => {
         const rect = e => e.getBoundingClientRect();
@@ -212,14 +212,17 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
         const guides = columns.map(col => rect(col).left + parseFloat(getComputedStyle(col, '::before').left));
         const right = rect(ends.at(-1)).right;
         const fill = getComputedStyle(ends[0], '::before').backgroundColor;
-        if (right > rect(document.querySelector('.wf-add')).left || fill === 'rgba(0, 0, 0, 0)') return false;
+        const footer = rect(document.querySelector('.wf-footer'));
+        if (right > rect(document.querySelector('.wf-add')).left || fill === 'rgba(0, 0, 0, 0)' ||
+            ends.some(area => rect(area).bottom !== footer.top)) return false;
         if (!columns.every((col, i) => [...col.querySelectorAll('.wf-area')].every(area => {
             const style = getComputedStyle(area, '::before');
             const left = rect(area).left + parseFloat(style.left);
-            const highlighted = ['pinned', 'queued', 'done'].includes(area.dataset.stage);
+            const stage = area.dataset.stage, top = stage === 'done' ? '1px' : '0px';
+            const highlighted = ['pinned', 'queued', 'done'].includes(stage);
             return left === guides[i] && left + parseFloat(style.width) === (guides[i + 1] ?? right) &&
                 parseFloat(style.height) + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth) ===
-                    rect(area).height && style.borderBottomWidth === '1px' &&
+                    rect(area).height && style.borderTopWidth === top && style.borderBottomWidth === '1px' &&
                 highlighted === (style.backgroundColor === fill);
         }))) return false;
         return [...document.querySelectorAll('.wf-controls')].every((group, i) => {
@@ -247,7 +250,7 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
     assert [r[2] for r in main.values()] == ['准备', '排队', '执行中', '结束']
     assert list(side) == ['pinned', 'prep', 'queued', 'running', 'done']
     assert all(r[2] is None for r in side.values())
-    center = page.eval("parseFloat(getComputedStyle(document.querySelector('.wf-columns')).minHeight) / 2")
+    center = page.eval("document.querySelector('.wf-columns').getBoundingClientRect().height / 2")
     for col in (main, side, third, fourth):
         y, height, _ = col['running']
         assert abs(y + height / 2 - center) < 1
