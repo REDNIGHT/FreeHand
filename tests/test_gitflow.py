@@ -3,6 +3,7 @@ the person, offline, with no model call."""
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import threading
@@ -11,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from freehand import gitflow, hooks, session
+from freehand.runtime import osutil
 from freehand.snapshots import SnapshotError
 from repl_driver import wait_until
 from test_server import Client
@@ -45,8 +47,8 @@ def many_branches(cwd: Path, count: int = 205) -> list[str]:
     head = git(cwd, "rev-parse", "HEAD").strip()
     branches = [f"feature/{i:03d}" for i in range(count)]
     subprocess.run(["git", "update-ref", "--stdin"], cwd=cwd,
-                   input="".join(f"create refs/heads/{branch} {head}\n" for branch in branches),
-                   text=True, capture_output=True, check=True)
+                   input="".join(f"create refs/heads/{branch} {head}\n" for branch in branches).encode(),
+                   capture_output=True, check=True)        # bytes: text mode would send git \r\n on Windows
     git(cwd, "switch", branches[0])
     return [*branches, "main"]
 
@@ -213,8 +215,10 @@ def test_push_rejects_leading_dash_branch_name(client):
     evil = cwd / "evil.sh"
     evil.write_text("#!/bin/sh\ntouch PWNED_BY_GITFLOW_PUSH\n")
     evil.chmod(0o755)
-    git(cwd, "update-ref", "refs/heads/--receive-pack=./evil.sh", "HEAD")
-    git(cwd, "symbolic-ref", "HEAD", "refs/heads/--receive-pack=./evil.sh")
+    # Windows cannot store a ref with a path component ending in a dot.
+    ref = "refs/heads/--example" if os.name == "nt" else "refs/heads/--receive-pack=./evil.sh"
+    git(cwd, "update-ref", ref, "HEAD")
+    git(cwd, "symbolic-ref", "HEAD", ref)
     git(cwd, "remote", "add", "origin", ".")
 
     with pytest.raises(WorkbenchError, match="Invalid branch name"):
@@ -291,8 +295,8 @@ def test_merge_back_allows_busy_clean_main(client, location):
         return post(client, "git", source.dir.name, action="merge-back", confirm=True)
 
     if location == "session-lock":
-        if not session.fcntl:
-            pytest.skip("session locking requires flock")
+        if not osutil.can_lock():
+            pytest.skip("requires file locking")
         with owner.session_lock():
             assert merge()[0] == 200
     else:
@@ -399,6 +403,7 @@ def test_switch_keeps_undo_scoped_to_each_worktree(client):
     first = c.snaps.checkpoint("main change")
     (cwd / "a.txt").write_text("main changed")
     c.report_changes(first)
+    c.mine()  # These changes are local, as at the end of a real turn, not a different process taking the lock.
     # Existing installations have untagged checkpoints.
     entries = c.snaps.entries()
     entries[0].pop("workdir", None)
@@ -411,6 +416,7 @@ def test_switch_keeps_undo_scoped_to_each_worktree(client):
     second = c.snaps.checkpoint("linked change")
     (target / "a.txt").write_text("linked changed")
     c.report_changes(second)
+    c.mine()
     assert client.request(undo, {"expected_cwd": str(cwd)})[0] == 409  # confirmed in another tab before the switch
     assert (target / "a.txt").read_text() == "linked changed"
     assert switch(client, sid, target, cwd, "main")[0] == 200

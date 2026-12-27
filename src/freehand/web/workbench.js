@@ -223,7 +223,7 @@
     await post("editor", { path, line, editor: recall("freehand.editor", "code") }, sid);
   }
   async function saveAs(path, sid) {
-    const name = path.split("/").pop();
+    const name = baseName(path);
     const destination = desktop?.saveAs ? await desktop.saveAs(name) : await askText("Save a copy",
       "Absolute destination path, including the new name. Existing files are never overwritten.");
     if (destination) { await post("save-as", { path, destination }, sid); toast("Copy saved"); }
@@ -1270,15 +1270,16 @@
         items = data.items;
         if (mode === "changed") {
           const changes = await api(`/api/sessions/${sid}/changes`);
-          const paths = new Set(changes.files.map((f) => data.root + "/" + f.path));
-          items = items.filter((f) => f.directory || paths.has(f.path));
+          const paths = new Set(changes.files.map((f) => pathKey(joinPath(data.root, f.path))));
+          items = items.filter((f) => f.directory || paths.has(pathKey(f.path)));
         }
         // the folder as the steps from the top one, each a way back up
         const steps = [];
-        const inside = folder.startsWith(data.root) ? folder.slice(data.root.length).split("/").filter(Boolean) : [];
+        const relative = pathKey(folder).startsWith(pathKey(data.root)) ? pathKey(folder).slice(data.root.length) : "";
+        const inside = relative.split("/").filter(Boolean);
         const top = root === "session" ? tr("Conversation data", "会话数据") : baseName(data.root) || data.root;
         [top, ...inside].forEach((name, i) => {
-          const target = [data.root, ...inside.slice(0, i)].join("/");
+          const target = joinPath(data.root, inside.slice(0, i).join("/"));
           if (i) steps.push(el("span", "crumb-sep", "/"));
           const step = button(name, () => { folder = target; return load(); }, "crumb");
           step.title = target;
@@ -2677,7 +2678,17 @@
       };
       // SDK startup can take time on first use; keep polling until the device code is ready.
       const signIn = async (then, service = "chatgpt", agreed = false) => {
-        let { signin } = await api("/api/login", agreed ? { service, allow_plaintext: true } : { service });
+        let signin;
+        body.querySelector(".signin-notice")?.remove();       // one failure shown, however often it is tried
+        try {
+          ({ signin } = await api("/api/login", agreed ? { service, allow_plaintext: true } : { service }));
+        } catch (error) {
+          const notice = el("div", "card signin-notice", "");
+          notice.append(text(error.message, "wb-error"));
+          notice.setAttribute("role", "alert");
+          if (active(body)) body.prepend(notice);
+          return;
+        }
         if (signin?.consent) {
           // Copilot's runtime runs with its keychain off: the person agrees to a credential file before any device
           // code is issued, instead of authorizing on GitHub and being refused afterwards.
@@ -2694,7 +2705,7 @@
           return;
         }
         let opened = false;
-        const notice = el("div", "card", tr("Starting sign-in…", "正在启动登录…"));
+        const notice = el("div", "card signin-notice", tr("Starting sign-in…", "正在启动登录…"));
         notice.setAttribute("role", "status");
         body.prepend(notice);
         try {
@@ -2709,13 +2720,16 @@
                 ? tr(`Enter code ${signin.code} on GitHub.`, `在 GitHub 上输入设备码 ${signin.code}。`)
                 : tr("Finish signing in in your browser.", "请在浏览器中完成登录。")), link);
             }
-            if (signin?.done) { await then(); return; }
+            if (signin?.done) { await then(); notice.remove(); return; }
             await new Promise((r) => setTimeout(r, 1500));
             const next = await api(withCwd("/api/settings")).catch(() => null);
             if (next?.signin) signin = next.signin;
           }
           if (active(body)) throw new Error(tr("Sign-in timed out. Try again.", "登录超时，请重试。"));
-        } finally { notice.remove(); }
+        } catch (error) {
+          if (active(body)) notice.replaceChildren(text(error.message, "wb-error"));
+          notice.setAttribute("role", "alert");
+        }
       };
       draw();
     },

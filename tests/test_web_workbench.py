@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from browser_ui import review_screenshots
 from freehand import server, session
 from test_server import Client
 import test_web_e2e as e2e
@@ -148,7 +149,7 @@ def test_preview_uses_different_cookie_host_and_blocks_service_origin(client, ch
 
 
 def test_native_and_page_search_use_the_same_switcher():
-    source = (Path(server.__file__).parent / "web" / "app.js").read_text()
+    source = (Path(server.__file__).parent / "web" / "app.js").read_text(encoding="utf-8")
     native = source[source.index('desktop.onCommand((name, value)'):]
     assert 'else if (name === "find") commandPalette();' in native
 
@@ -441,6 +442,42 @@ def test_personal_command_is_in_slash_menu_not_skill_settings(client, chrome_pag
     assert names.count("personal-skill") == 1 and names.count("project-skill") == 1
     assert "worktree" not in names
     assert "Built-in skills" not in chrome_page.eval("document.querySelector('dialog.settings').textContent")
+
+
+def test_drive_paths_are_navigable_and_match_git_in_changed_files(client, chrome_page, monkeypatch):
+    sid = create(client)
+    start(chrome_page, client, sid)
+    root = r'C:\Work\Sample Project'
+    folder = root + r'\src\组件'
+    real_get = client.hub.workbench.get
+    visited = []
+
+    def files(action, data):
+        if action != 'files':
+            return real_get(action, data)
+        visited.append(data.get('path'))
+        return {'folder': folder, 'root': root, 'items': [
+            {'path': folder + '\\' + name, 'name': name, 'bytes': 1024, 'modified': 0, 'directory': False}
+            for name in ('app.py', 'unchanged.py')]}
+
+    monkeypatch.setattr(client.hub.workbench, 'get', files)
+    changes = {'files': [{'path': 'src/组件/app.py'}]}
+    monkeypatch.setattr(client.hub.controller(sid), 'changes', lambda commit, to: changes)
+    page = chrome_page
+    page.eval("freehandWorkbench.open('files')")
+    page.wait_for("document.querySelectorAll('.file-row').length === 2")
+    assert page.eval("[...document.querySelectorAll('.files-bar .crumb')].map(e=>e.textContent)") == [
+        'Sample Project', 'src', '组件']
+    review_screenshots(page, "windows-paths")
+    assert page.eval('baseName(' + json.dumps(folder + r'\app.py') + ')') == 'app.py'
+    assert page.eval('baseName(' + json.dumps(r'/src/a\b.py') + ')') == r'a\b.py'
+    page.eval('document.querySelector(\'[aria-label="Folder actions"]\').click()')
+    page.eval("[...document.querySelectorAll('.pop button')].find(e=>e.textContent.includes('Changed files')).click()")
+    page.wait_for("document.querySelectorAll('.file-row').length === 1")
+    assert page.eval("document.querySelector('.file-row .file-name').textContent") == 'app.py'
+    page.eval("document.querySelectorAll('.files-bar .crumb')[1].click()")
+    wait_until(lambda: visited[-1] == root + r'\src', what='native parent path')
+    assert not page.exceptions and not client.hub.controller(sid).agent.meta['model_calls']
 
 
 def test_git_names_an_untracked_file_as_a_person_would_and_offers_the_commit_once_something_is_staged(

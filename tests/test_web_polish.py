@@ -833,6 +833,23 @@ def test_small_things_of_dialogs_and_settings_read_as_the_rest_does(page):
         page.eval("dialog.close()")
 
 
+def test_the_find_bar_has_one_close_and_its_buttons_are_drawn_like_the_rest(page):
+    page.eval(f"drawHistory({json.dumps(turn(['ls'], changed=False))})")
+    page.wait_for("Boolean(document.querySelector('#log .turn > summary'))")
+    page.eval("openFind()")
+    page.call("Input.insertText", {"text": "convert"})
+    assert page.eval("['findprev', 'findnext', 'findclose'].every(id => $(id).querySelector('svg.i')"
+                     " && !$(id).textContent.trim() && $(id).getAttribute('aria-label'))")
+    # where a search field's own ✕ would be there is none: a click there clears nothing
+    spot = page.eval("(() => { const r = $('findtext').getBoundingClientRect();"
+                     " return {x: r.right - 10, y: r.top + r.height / 2}; })()")
+    for kind in ("mousePressed", "mouseReleased"):
+        page.call("Input.dispatchMouseEvent", {"type": kind, "button": "left", "clickCount": 1, **spot})
+    assert page.eval("$('findtext').value") == "convert"
+    ui.click(page, "#findclose")
+    assert page.eval("$('findbar').hidden")
+
+
 def test_a_list_that_goes_on_past_its_edge_fades_there_instead_of_ending_on_half_a_row(page):
     def edges(node):
         return page.eval(f"(() => {{ const n = {node}; return [n.classList.contains('more-up'),"

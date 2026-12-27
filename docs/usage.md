@@ -549,6 +549,20 @@ is off when the working directory is your home directory.
 | `~/.freehand/snapshots/` | one repository per folder worked in, holding the snapshots of all its sessions |
 | `~/.freehand/models.json` | cached model list and context windows |
 
+## Updates
+
+If you enable `update_check`, at most once a day the interactive terminal asks PyPI in the background for the
+latest release. When there is a newer one, the next session opens with a line that says so:
+
+```
+Freehand 0.2.1 is available: freehand update
+```
+
+The check never installs anything. `freehand update` targets the Microsoft distribution, not this fork.
+`"update_check": false` in `~/.freehand/config.json`, or
+`FREEHAND_NO_UPDATE_CHECK=1`, turns the check and the line off. Headless runs (`freehand -p`) and source checkouts never
+check, and a repository cannot change the setting.
+
 ## Long commands and the prompt cache
 
 While a command runs, Freehand can refresh the Anthropic prompt cache rather than pay to rewrite the conversation

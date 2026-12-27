@@ -215,9 +215,12 @@ la primera vez. Define el mismo valor de `FREEHAND_HOME` en cada terminal nueva.
 las conversaciones, **no los archivos del proyecto**. Tampoco aísla la ejecución de comandos en conversaciones
 ordinarias. Abre solo proyectos de confianza.
 
-La [aplicación de escritorio](desktop/README.md) está pensada para macOS y Linux x64. Para ejecutarla desde el código
-fuente también necesitas Node 22.12 o posterior y el comando `freehand` en el `PATH`. Está previsto ofrecer una
-versión nativa para Windows.
+La [aplicación de escritorio](desktop/README.md) funciona en macOS, Linux x64 y Windows x64 (versión preliminar).
+Para ejecutarla desde el código fuente necesitas Node 22.12 o posterior y el comando `freehand` en el `PATH`.
+
+**[Windows nativo](docs/windows.md) (versión preliminar 0.2.0):** instala Git for Windows y uv. Para usar REDNIGHT,
+ejecuta `.\install.ps1` en PowerShell desde la raíz de este repositorio y comprueba Git Bash con `freehand doctor`.
+`uv tool install --python 3.12 freehand-ai` instala la versión de Microsoft, **no** la de REDNIGHT.
 
 | Rama | Finalidad |
 | --- | --- |

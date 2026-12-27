@@ -178,8 +178,12 @@ uv run --frozen freehand web
 如果想使用终端版，改用 `uv run --frozen freehand`。首次使用需单独配置模型。打开新终端后请重新设置上述 `FREEHAND_HOME`。
 该变量只隔离设置和会话，**不会隔离项目文件，也不会把普通对话的命令放进沙箱**。请只打开可信项目。
 
-[桌面版](desktop/README.md)面向 macOS 和 Linux x64。从源码运行还需 Node 22.12 或更高版本，并确保终端能找到 `freehand`。
-桌面版文档将原生 Windows 支持列为「即将推出」（coming soon）。
+[桌面版](desktop/README.md)支持 macOS、Linux x64 和 Windows x64（预览）。从源码运行还需 Node 22.12 或更高版本，
+并确保终端能找到 `freehand`。
+
+**[原生 Windows](docs/windows.md)（0.2.0 预览）：** 先安装 Git for Windows 和 uv。要使用 REDNIGHT 定制版，
+请在本仓库根目录用 PowerShell 运行 `.\install.ps1`，再用 `freehand doctor` 检查 Git Bash。
+`uv tool install --python 3.12 freehand-ai` 安装的是微软原版，**不含本仓库的定制功能**。
 
 | 分支 | 用途 |
 | --- | --- |

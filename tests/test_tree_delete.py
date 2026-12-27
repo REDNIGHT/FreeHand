@@ -10,7 +10,7 @@ import pytest
 from fakes import FakeResponses, say
 from freehand import checkout_guard, git_worktrees, gitflow, hgflow, hgshares, session, tree_delete, workbench
 from freehand.control_events import ControlError
-from freehand.runtime import auth
+from freehand.runtime import auth, osutil
 from freehand.vcs import hg
 from test_conversation_tree import saved, rows
 from test_gitflow import client as git_client, repo as git_repo, switch, worktree_controller
@@ -149,12 +149,12 @@ def test_removal_excludes_send_and_switch_even_with_a_cached_controller(client, 
     assert not d.exists() and target.exists() != with_checkout
 
 
-@pytest.mark.skipif(session.fcntl is None, reason='File locks require fcntl')
+@pytest.mark.skipif(not osutil.can_lock(), reason='Requires file locking')
 def test_busy_binding_file_lock_rejects_cleanup_but_not_plain_delete(client, linked):
     d, target = linked
     consent = review(client, d)['confirmation']
     with ThreadPoolExecutor(1) as pool, (auth.home() / 'checkout-bindings.lock').open('a+') as stream:
-        session.fcntl.flock(stream, session.fcntl.LOCK_EX)
+        osutil.lock(stream)
         code, data = pool.submit(delete, client, d, consent).result(timeout=2)
         assert code == 409 and 'try again' in data['error']
         assert d.exists() and target.exists()
@@ -162,7 +162,7 @@ def test_busy_binding_file_lock_rejects_cleanup_but_not_plain_delete(client, lin
     assert not d.exists() and target.exists()
 
 
-@pytest.mark.skipif(session.fcntl is None, reason='File locks require fcntl')
+@pytest.mark.skipif(not osutil.can_lock(), reason='Requires file locking')
 def test_other_process_checkpoint_prevents_checkout_removal(client, linked):
     d, target = linked
     consent = review(client, d)['confirmation']
@@ -295,7 +295,7 @@ def test_external_git_even_under_managed_parent_and_main_are_never_removed(clien
     assert refused(client, d, consent, target) == git_worktrees.NOT_MANAGED
 
 
-@pytest.mark.skipif(session.fcntl is None, reason='Cross-process session locks require fcntl')
+@pytest.mark.skipif(not osutil.can_lock(), reason='Requires cross-process file locking')
 def test_session_lock_blocks_removal_even_after_precheck_then_allows_retry(client, linked, monkeypatch):
     d, target = linked
     consent = review(client, d)['confirmation']
@@ -325,7 +325,7 @@ def test_terminal_and_operation_failure_never_fall_back_and_release_session_lock
         bench.terminals.clear()
 
     def fail(*args, **kwargs):
-        if session.fcntl:
+        if osutil.can_lock():
             assert workbench.locked(d)
         raise workbench.WorkbenchError('Simulated refusal', 409)
 

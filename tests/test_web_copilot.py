@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import threading
 
+from browser_ui import review_screenshots
 from freehand.runtime import copilot
 import test_web_e2e as e2e
 import test_workbench as wb
@@ -10,6 +11,26 @@ from test_web_workbench import start
 
 client = wb.client
 chrome_page = e2e.chrome_page
+
+
+def test_copilot_signin_missing_sdk_is_visible(client, chrome_page, monkeypatch):
+    monkeypatch.setattr(copilot, "available", lambda: False)
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.eval("void openSettings('account', 'copilot')")
+    page.wait_for("Boolean(document.querySelector('.models-simple'))")
+    sign_in = "[...document.querySelectorAll('button')].find(b => b.textContent.includes('Sign in with GitHub'))"
+    page.wait_for(f"Boolean({sign_in})")
+    page.eval(sign_in + ".click()")
+    page.wait_for("Boolean(document.querySelector('.models-simple [role=alert]'))")
+    alert = page.eval("document.querySelector('.models-simple [role=alert]')?.textContent")
+    assert "Install Copilot support" in alert
+    review_screenshots(page, "copilot-notice")
+    page.wait_for(f"!{sign_in}.disabled")
+    page.eval(sign_in + ".click()")
+    page.wait_for(f"!{sign_in}.disabled")
+    assert page.eval("document.querySelectorAll('.models-simple [role=alert]').length") == 1
+    assert not page.exceptions
 
 
 def test_copilot_device_login_adds_connection_in_browser(client, chrome_page, monkeypatch):

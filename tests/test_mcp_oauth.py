@@ -1,7 +1,6 @@
 """`freehand mcp login`: an MCP server that asks for OAuth, against a fake one on localhost (no real network)."""
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import io
 import json
@@ -20,7 +19,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from freehand import cli, mcp, mcp_oauth, session
-from freehand.runtime import auth
+from freehand.runtime import auth, osutil
 from test_server import client as web_client
 
 client = web_client
@@ -105,13 +104,13 @@ class TestOAuthPolicy(unittest.TestCase):
 
 def test_login_serializes_updates_and_the_owner_can_reenter():
     path = mcp_oauth.store_path().with_name("mcp-oauth.lock")
-    with mcp_oauth._locked():
+    with patch.dict("sys.modules", {"fcntl": None}), mcp_oauth._locked():
         with mcp_oauth._locked():
             pass
         with path.open("a+b") as other, pytest.raises(BlockingIOError):
-            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            osutil.lock(other, blocking=False)
     with path.open("a+b") as other:
-        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        osutil.lock(other, blocking=False)
 
 
 class FakeServer:
@@ -225,7 +224,8 @@ def test_the_first_call_signs_in_by_itself_and_the_token_is_then_used_and_renewe
     assert fake.authorized["code_challenge_method"] == "S256"
     assert fake.authorized["code_challenge"] == auth.b64url(hashlib.sha256(form["code_verifier"].encode()).digest())
     path = mcp_oauth.store_path()
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    if not osutil.WINDOWS:
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert "tok-1" not in json.dumps(session.load_settings())          # config.json never holds a token
 
     assert cli.main(["mcp", "tools", "docs"]) == 0 and capsys.readouterr().out == "search  Search.\n"

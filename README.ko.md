@@ -185,8 +185,12 @@ uv run --frozen freehand web
 새 터미널에서도 같은 `FREEHAND_HOME`을 설정하세요. 이 변수는 설정과 대화만 분리합니다.
 **프로젝트 파일을 격리하거나 일반 대화의 명령을 샌드박스에서 실행하지는 않습니다.** 신뢰하는 프로젝트만 여세요.
 
-[데스크톱 앱](desktop/README.md)은 macOS와 Linux x64를 대상으로 합니다. 소스에서 실행하려면 Node 22.12 이상이 추가로 필요하며
-터미널에서 `freehand`를 실행할 수 있어야 합니다. Windows 네이티브 버전은 지원 예정입니다.
+[데스크톱 앱](desktop/README.md)은 macOS, Linux x64, Windows x64(미리 보기)를 지원합니다.
+소스에서 실행하려면 Node 22.12 이상이 필요하며 터미널에서 `freehand`를 실행할 수 있어야 합니다.
+
+**[Windows 네이티브](docs/windows.md)(0.2.0 미리 보기):** Git for Windows와 uv를 설치하세요. REDNIGHT 버전은
+이 저장소 루트에서 PowerShell로 `.\install.ps1`을 실행한 다음 `freehand doctor`로 Git Bash를 확인하세요.
+`uv tool install --python 3.12 freehand-ai`는 REDNIGHT 버전이 **아닌** Microsoft 공식 버전을 설치합니다.
 
 | 브랜치 | 용도 |
 | --- | --- |

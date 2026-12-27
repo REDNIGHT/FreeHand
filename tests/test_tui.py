@@ -124,6 +124,15 @@ def test_replay_keeps_long_replies_and_pasted_context_tags(tmp_path):
     assert "not kept in the log" in buf.getvalue()
 
 
+def test_no_image_hint_does_not_suggest_mac_shortcuts_on_windows(monkeypatch):
+    from types import SimpleNamespace
+    messages = []
+    monkeypatch.setattr(inputs, 'clipboard_image', lambda: None)
+    monkeypatch.setattr(ui, 'sys', SimpleNamespace(platform='win32'))
+    assert ui.Interactive.paste_image(SimpleNamespace(flash=messages.append)) is None
+    assert 'Cmd' not in messages[0] and 'image' in messages[0]
+
+
 TABBED = dict(tabs=["Work", "Home", "Lab"], tab_of=[0, 0, 1, 1, 1, 2], across="All connections")
 TAB_ROWS = [("gpt", "current"), ("mini", ""), ("opus", ""), ("sonnet", ""), ("haiku", ""), ("llama", "")]
 

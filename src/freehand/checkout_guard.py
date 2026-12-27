@@ -8,7 +8,7 @@ import unicodedata
 from pathlib import Path
 
 from freehand import session
-from freehand.runtime import auth
+from freehand.runtime import auth, osutil
 
 _lock = threading.Lock()
 
@@ -23,12 +23,10 @@ def exclusive(lock, path: Path, *, blocking: bool):
         raise Busy
     try:
         with path.open('a+') as stream:
-            if session.fcntl:
-                flags = session.fcntl.LOCK_EX | (0 if blocking else session.fcntl.LOCK_NB)
-                try:
-                    session.fcntl.flock(stream, flags)
-                except BlockingIOError:
-                    raise Busy from None
+            try:
+                osutil.lock(stream, blocking=blocking)
+            except BlockingIOError:
+                raise Busy from None
             yield
     finally:
         lock.release()

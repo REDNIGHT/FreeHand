@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from freehand import __version__
-from freehand.runtime import auth
+from freehand.runtime import auth, osutil
 
 STORE = "mcp-oauth.json"
 SKEW_S = 60.0                                      # renew a token this long before it expires
@@ -74,7 +74,7 @@ def _save(data: dict[str, Any]) -> None:
             tmp.write("\n")
             tmp.flush()
             os.fsync(tmp.fileno())
-        os.replace(tmp.name, path)
+        osutil.replace(tmp.name, path)
     finally:
         Path(tmp.name).unlink(missing_ok=True)
 
@@ -86,7 +86,6 @@ _held = threading.local()
 def _locked() -> Iterator[None]:
     """One process at a time renews or signs in: a rotating refresh token can be used once, and two calls that both
     find no sign-in should open the browser once. The second finds what the first saved."""
-    import fcntl
     if getattr(_held, "depth", 0):                         # this thread has it: flock on a second descriptor would wait
         yield                                              # for itself
         return
@@ -94,7 +93,7 @@ def _locked() -> Iterator[None]:
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o600), "r+b") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            osutil.lock(lock)
             _held.depth = 1
             yield
     except OSError as exc:

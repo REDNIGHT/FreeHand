@@ -22,10 +22,11 @@ import tempfile
 import threading
 import time
 from collections.abc import Iterable
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 
-from freehand import safepath, session, vcs
+from freehand import gitpaths, safepath, session, vcs
+from freehand.runtime import osutil
 
 # Apply to old trees as well as new snapshots, even if a project negates a gitignore pattern.
 NO_HG = (":(exclude,icase,glob)**/.hg", ":(exclude,icase,glob)**/.hg/**")
@@ -110,6 +111,10 @@ def ignores_case(folder: Path) -> bool:
     return False
 
 
+def _at_root(folder: PurePath) -> bool:
+    return folder.is_absolute() and folder.parent == folder
+
+
 def warm_async(workdir: Path) -> threading.Thread:
     """Prepare only a cold shared store. Opening a project must not create a session or an undo point."""
     def run() -> None:
@@ -117,7 +122,7 @@ def warm_async(workdir: Path) -> threading.Thread:
             store = _Store(workdir, store_for(workdir))
             # Never scan Freehand's private state, even when a parent of FREEHAND_HOME is trusted.
             home = store.git_dir.parent.parent.resolve()
-            if store.disabled:
+            if store.disabled or not osutil.can_lock():
                 return
             if home.is_relative_to(workdir.resolve()) or workdir.resolve().is_relative_to(home):
                 return
@@ -148,7 +153,8 @@ class _Store:
         self._flocked = False
         self._ignore_case: bool | None = None
         home = Path.home().resolve()
-        if workdir.resolve() in (home, Path("/")) or ".hg" in (p.lower() for p in workdir.resolve().parts):
+        root = workdir.resolve()
+        if root == home or _at_root(root) or ".hg" in (p.lower() for p in root.parts):
             self.disabled = f"undo is off when working directly in {workdir}"
             self._permanent_disabled = True
 
@@ -175,12 +181,12 @@ class _Store:
             with open(self.git_dir / "freehand.lock", "a+") as f:
                 flocked = False
                 try:
-                    import fcntl
-                    fcntl.flock(f, fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    flocked = True
-                except (ImportError, OSError):   # pragma: no cover  (no flock: the thread lock still holds)
+                    if osutil.can_lock():
+                        osutil.lock(f, blocking=blocking)
+                        flocked = True
+                except OSError:   # pragma: no cover  (no file lock: the thread lock still holds)
                     if not blocking:
-                        raise SnapshotError("Snapshot store busy or unavailable.") from None
+                        raise
                 self._held = 1
                 self._flocked = flocked
                 try:
@@ -191,10 +197,7 @@ class _Store:
                     self._held = 0
                     self._flocked = False
 
-    def _git(self, *args: str, check: bool = True, stdin: str | None = None, warm: bool = False) -> str:
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        if warm:
-            env["GIT_INDEX_FILE"] = str((self.git_dir / "warm-index").resolve())
+    def _command(self, *args: str) -> list[str]:
         # The repository sits on FREEHAND_HOME's file system. Where the work tree's ignores case and that one does
         # not (a Windows drive in WSL), git must compare names as the work tree does: otherwise a case-only rename
         # looks like a new file beside the old one, and undo deletes the only copy. Given on every call, so
@@ -202,10 +205,31 @@ class _Store:
         if self._ignore_case is None:
             self._ignore_case = ignores_case(self.workdir)
         case = ["-c", "core.ignorecase=true"] if self._ignore_case else []
+        # Snapshot blobs must keep the original bytes, not Git for Windows' global checkout preferences.
+        return [*GIT, *case, "-c", "core.autocrlf=false", f"--git-dir={self.git_dir}",
+                f"--work-tree={self.workdir}", *IDENTITY, *args]
+
+    def _batches(self, command: list[str], paths: list[str]) -> list[list[str]]:
+        try:
+            return [command + group for group in gitpaths.batches(self._command(*command), paths)]
+        except gitpaths.TooLong as exc:
+            raise SnapshotError(str(exc)) from None
+
+    def _checkout_plan(self, sources: dict[str, list[str]]) -> list[list[str]]:
+        # Validate every batch before the first deletion, including the longer :(literal) form.
+        plan = []
+        for source, paths in sources.items():
+            plan.extend(self._batches(["checkout", source, "--"], [f":(literal){p}" for p in paths]))
+        return plan
+
+    def _git(self, *args: str, check: bool = True, stdin: str | None = None, warm: bool = False) -> str:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        if warm:
+            env["GIT_INDEX_FILE"] = str((self.git_dir / "warm-index").resolve())
         with self._locked():
             try:
                 out = subprocess.run(
-                    [*GIT, *case, f"--git-dir={self.git_dir}", f"--work-tree={self.workdir}", *IDENTITY, *args],
+                    self._command(*args),
                     cwd=self.workdir, capture_output=True, encoding="utf-8", errors="replace", timeout=TIMEOUT_S,
                     env=env, input=stdin)
             except FileNotFoundError:
@@ -223,7 +247,7 @@ class _Store:
         if not (self.git_dir / "HEAD").exists():
             self._git("init", "-q")
             (self.git_dir / "info").mkdir(exist_ok=True)
-            with open(self.git_dir / "info" / "exclude", "a", encoding="utf-8") as f:
+            with open(self.git_dir / "info" / "exclude", "a", encoding="utf-8", newline="\n") as f:
                 f.write("\n".join(ALWAYS_LEFT_OUT) + "\n")
             (self.git_dir / "workdir").write_text(str(self.workdir.resolve()) + "\n", encoding="utf-8")
             self._borrow_objects()
@@ -251,7 +275,7 @@ class _Store:
         big, nested = self._large_and_nested(others)
         if big and not warm:
             # Only the size at send time counts towards the permanent exclusions for this store.
-            with open(self.git_dir / "info" / "exclude", "a", encoding="utf-8") as f:
+            with open(self.git_dir / "info" / "exclude", "a", encoding="utf-8", newline="\n") as f:
                 f.write("".join("/" + _literal(p) + "\n" for p in big))
             self.left_out = getattr(self, "left_out", 0) + len(big)
         elif warm:
@@ -265,7 +289,7 @@ class _Store:
         self._git("add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", warm=warm or reuse,
                   stdin="\0".join([".", *NO_HG, *excluded, ""]))
         if reuse:
-            prepared.replace(index)
+            osutil.replace(prepared, index)
 
     def _hg_exclusions(self, paths: Iterable[str]) -> set[str]:
         # Old private indexes can already track metadata. Never remove anything from the actual work tree.
@@ -304,14 +328,16 @@ class _Store:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         try:
             out = subprocess.run([*GIT, "rev-parse", "--git-common-dir"], cwd=self.workdir, capture_output=True,
-                                 text=True, timeout=TIMEOUT_S, env=env)
+                                 text=True, encoding="utf-8", timeout=TIMEOUT_S, env=env)
         except (OSError, subprocess.SubprocessError):
             return
         common = out.stdout.strip() if out.returncode == 0 else ""
         objects = (self.workdir / common).resolve() / "objects" if common else None
         if objects and objects.is_dir() and objects.resolve() != (self.git_dir / "objects").resolve():
             (self.git_dir / "objects" / "info").mkdir(parents=True, exist_ok=True)
-            (self.git_dir / "objects" / "info" / "alternates").write_text(str(objects) + "\n", encoding="utf-8")
+            # Git reads this file as bytes: the "\r" a text file gets on Windows would be part of the path.
+            (self.git_dir / "objects" / "info" / "alternates").write_text(str(objects) + "\n", encoding="utf-8",
+                                                                          newline="\n")
 
     def _has_commit(self, path: str) -> bool:
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -345,7 +371,7 @@ class Snapshots(_Store):
 
     def _all_entries(self) -> list[dict[str, Any]]:
         try:
-            return json.loads(self.index.read_text(encoding="utf-8"))
+            return json.loads(osutil.read_text(self.index))
         except (FileNotFoundError, ValueError):
             return []
 
@@ -487,8 +513,8 @@ class Snapshots(_Store):
             if index == self.index:
                 continue
             try:
-                others = json.loads(index.read_text(encoding="utf-8"))
-                cfg = json.loads((index.parent / "config.json").read_text(encoding="utf-8"))
+                others = json.loads(osutil.read_text(index))
+                cfg = json.loads(osutil.read_text(index.parent / "config.json"))
             except (OSError, ValueError):
                 continue
             default = str(Path(cfg.get("workdir") or "/").resolve())
@@ -532,8 +558,8 @@ class Snapshots(_Store):
     def _tree(self, commit: str, paths: list[str]) -> dict[str, tuple[str, str]]:
         """path -> (mode, object id) in *commit*, for those of *paths* it has."""
         wanted, found = set(paths), {}
-        for i in range(0, len(paths), 200):
-            for row in self._git("ls-tree", "-r", "-z", "--full-tree", commit, "--", *paths[i:i + 200]).split("\0"):
+        for args in self._batches(["ls-tree", "-r", "-z", "--full-tree", commit, "--"], paths):
+            for row in self._git(*args).split("\0"):
                 meta, _, path = row.partition("\t")
                 if path in wanted:
                     mode, _, oid = meta.split(" ")
@@ -587,16 +613,22 @@ class Snapshots(_Store):
             to = to or self._commit("now")
             status = dict(reversed(pair) for pair in self._pairs(
                 self._git("diff", "--name-status", "--no-renames", "-z", commit, to, *spec)))
+            # Git Bash often writes LF into a CRLF checkout. Show the edited lines, not a rewrite of the file.
+            # If ignoring CR would hide a changed file entirely, keep the exact diff instead.
+            for options in (("--ignore-cr-at-eol",), ()):
+                stats = self._git("diff", "--numstat", "--no-renames", "-z", *options, commit, to, *spec)
+                if stats.count("\0") == len(status):
+                    break
             files = []
-            for row in self._git("diff", "--numstat", "--no-renames", "-z", commit, to, *spec).split("\0"):
+            for row in stats.split("\0"):
                 added, _, rest = row.partition("\t")
                 deleted, _, path = rest.partition("\t")
                 if path:
                     files.append({"path": path, "status": status.get(path, "M"), "binary": added == "-",
                                   "added": int(added) if added.isdigit() else 0,
                                   "deleted": int(deleted) if deleted.isdigit() else 0})
-            patch = (self._git("diff", "--no-renames", "--no-color", "--no-ext-diff", "--unified=3", commit, to, *spec)
-                     if max_chars else "")
+            patch = (self._git("diff", "--no-renames", "--no-color", "--no-ext-diff", "--unified=3", *options,
+                               commit, to, *spec) if max_chars else "")
         cut = len(patch) > max_chars
         return {"commit": commit, "to": to, "files": files, "patch": patch[:max_chars], "cut": cut}
 
@@ -675,6 +707,10 @@ class Snapshots(_Store):
             raise SnapshotConflict(conflicts)
         by_source: dict[str, list[str]] = {}
         for path, _, result, source in steps:
+            if result is not None and not isinstance(result, bytes):
+                by_source.setdefault(source, []).append(path)
+        plan = self._checkout_plan(by_source)
+        for path, _, result, _ in steps:
             if result is None:
                 self._remove(path)
             elif isinstance(result, bytes):
@@ -682,10 +718,8 @@ class Snapshots(_Store):
                 safepath.write_bytes(self.workdir, self.workdir / path, result)
             else:
                 self._clear_dir(path)
-                by_source.setdefault(source, []).append(path)
-        for source, paths in by_source.items():
-            for i in range(0, len(paths), 200):
-                self._git("checkout", source, "--", *(f":(literal){p}" for p in paths[i:i + 200]))
+        for args in plan:
+            self._git(*args)
         # The files as they were, should the person want back what the overwrite replaced.
         self.overwritten = (now, conflicts) if conflicts else None
         return changes
@@ -751,15 +785,20 @@ class Snapshots(_Store):
                     check(parent)
                     checked.add(parent)
                 returning = planned and status == "D"
-                if not target.is_symlink() and target.is_dir():
+                if not osutil.is_link(target) and target.is_dir():
                     found = unexpected = False
                     # Do not follow links: removing a link does not remove the repository it points to.
                     for directory, dirs, names in os.walk(target, onerror=unreadable, followlinks=False):
                         if any(name.lower() == ".hg" for name in itertools.chain(dirs, names)):
                             raise SnapshotError(f"Cannot replace a Mercurial repository at {directory}.")
                         check(Path(directory))
+                        if osutil.WINDOWS:
+                            for child in dirs[:]:
+                                if osutil.is_link(Path(directory) / child):
+                                    dirs.remove(child)
+                                    names.append(child)
                         if returning:
-                            links = (d for d in dirs if (Path(directory) / d).is_symlink())
+                            links = (d for d in dirs if osutil.is_link(Path(directory) / d))
                             for name in itertools.chain(names, links):
                                 found = True
                                 if Path(directory) / name not in removed:
@@ -787,13 +826,13 @@ class Snapshots(_Store):
         target = self.workdir / path
         safepath.remove(self.workdir, target)
         parent = target.parent
-        while parent != self.workdir and not parent.is_symlink() and parent.is_dir() and not any(parent.iterdir()):
+        while parent != self.workdir and not osutil.is_link(parent) and parent.is_dir() and not any(parent.iterdir()):
             parent.rmdir()
             parent = parent.parent
 
     def _clear_dir(self, path: str) -> None:
         target = self.workdir / path
-        if target.is_dir() and not target.is_symlink():
+        if target.is_dir() and not osutil.is_link(target):
             safepath.remove(self.workdir, target)
 
     def _restore(self, commit: str, changes: list[tuple[str, str]] | None = None) -> list[tuple[str, str]]:
@@ -805,20 +844,18 @@ class Snapshots(_Store):
             # Children (including ignored files) aren't part of a single-file restore or its recovery record.
             for status, path in changes:
                 target = self.workdir / path
-                if not target.is_symlink() and target.is_dir():
+                if not osutil.is_link(target) and target.is_dir():
                     raise SnapshotError(f"Cannot restore {path}: a folder is in the way. No files were changed.")
                 if status == "D" and os.path.lexists(target):
                     raise SnapshotError(f"Cannot restore {path}: the current file is not in the snapshot.")
-        to_checkout: list[str] = []
+        plan = self._checkout_plan({commit: [path for status, path in changes if status != "A"]})
         for status, path in changes:
             if status == "A":
                 self._remove(path)
-            else:
-                if not selected:
-                    self._clear_dir(path)
-                to_checkout.append(path)
-        for i in range(0, len(to_checkout), 200):
-            self._git("checkout", commit, "--", *(f":(literal){p}" for p in to_checkout[i:i + 200]))
+            elif not selected:
+                self._clear_dir(path)
+        for args in plan:
+            self._git(*args)
         return changes
 
 
