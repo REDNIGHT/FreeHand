@@ -81,7 +81,7 @@ def result(action='wake', reason='等待审核', **options):
     (result(at='2026-08-10T09:00'), ('invalid', None)), (result(after_minutes=True), ('invalid', None)),
     (result(after_minutes=600000), ('invalid', None)), (result('complete', source='no'), ('invalid', None)),
     (result('pause') + result('complete'), ('invalid', None)), ('no plan', ('invalid', None)),
-    (result('wait_event') + 'more', ('invalid', None)), (result('enable'), ('invalid', None)),
+    (result('complete') + 'more', ('invalid', None)), (result('enable'), ('invalid', None)),
 ])
 def test_decisions(reply, expected):
     assert decision(reply, 100)[:2] == expected
@@ -133,6 +133,31 @@ def test_concurrent_services_consume_one_deadline_and_recover_interrupted_turn(p
     assert job['runs'][0]['status'] == 'interrupted' and job['state'] == 'paused' and not job['due']
     assert len(pump.store.notices()) == 1 and not pump.store.notices()
     assert not list(isolated_home.glob('scheduler*.lock'))
+
+
+def test_failed_result_write_pauses_only_that_plan_until_user_action(pump, project):
+    store = pump.store
+    save(pump, auto=True)
+    other = session.create(project, interactive=True).name
+    save(pump, session=other)
+    rid = manual(pump)
+    with store.transaction() as db:
+        db.execute("""CREATE TRIGGER fail_result BEFORE UPDATE OF finished ON attempts
+                      BEGIN SELECT RAISE(ABORT, 'write failed'); END""")
+    store.finish(rid, 'success', result(after_minutes=1))
+    plan = store.get(pump.sid)
+    assert plan['state'] == 'paused' and not plan['due'] and not plan['reason']
+    assert plan['runs'][0]['status'] == 'unsaved' and plan['runs'][0]['finished'] == pump.now
+    assert store.summary(pump.sid)['state'] == 'paused' and not store.summary(pump.sid)['active']
+    assert store.markers() == {other: pump.now + 300}
+    pump.now += 60
+    assert not store.dispatch() and not store.notices()
+    with store.transaction() as db:
+        db.execute('DROP TRIGGER fail_result')
+    assert not store.dispatch()
+    saved = save(pump, revision=plan['revision'])
+    assert saved['state'] == 'waiting' and saved['due'] == pump.now + 300
+    assert saved['runs'][0]['status'] == 'unsaved' and not store.unsaved
 
 
 def test_no_double_start_or_follow_up_after_pause(pump):
@@ -275,7 +300,7 @@ def test_permissions_come_from_the_bound_conversation(service, project, read_onl
 def test_runtime_rechecks_trust_and_paths(pump, project):
     spec = save(pump)['spec']
     with pytest.raises(ValueError):
-        check_project(dict(spec, identity=[0, 0]))
+        check_project(dict(spec, identity=[0, 0]), pump.d)
     change(pump, 'run')
     session.set_trust(project, False)
     pump.tick()
@@ -283,19 +308,15 @@ def test_runtime_rechecks_trust_and_paths(pump, project):
     assert run['status'] == 'failed' and not pump.hub.controllers
 
 
-def test_archive_cancels_plan(pump, project):
-    hub = Hub(project)
+def test_archive_cancels_plan(pump):
+    hub = pump.hub
     save(pump)
-    try:
-        hub.flag(pump.sid, 'archived', True)
-        assert pump.store.get(pump.sid)['state'] == 'paused'
-        with pytest.raises(ValueError):
-            change(pump, 'run')
-        hub.flag(pump.sid, 'archived', False)
-        assert not pump.store.get(pump.sid)['due']
-    finally:
-        for c in hub.controllers.values():
-            c.closed = True
+    hub.flag(pump.sid, 'archived', True)
+    assert pump.store.get(pump.sid)['state'] == 'paused'
+    with pytest.raises(ValueError):
+        change(pump, 'run')
+    hub.flag(pump.sid, 'archived', False)
+    assert not pump.store.get(pump.sid)['due']
 
 
 @pytest.mark.parametrize('vcs', ['git', 'hg'])
@@ -326,7 +347,7 @@ def test_inherit_existing_worktree(service, project, isolated_home, vcs, monkeyp
         d = hgshares.bind(project, {'vcs': 'hg', 'branch': 'new'})
     service.sid = d.name
     spec = save(service)['spec']
-    root = check_project(spec)
+    root = check_project(spec, d)
     assert root == Path(session.info(d)['cwd']) and root.is_relative_to(isolated_home / 'worktrees')
     wake(service)
     assert service.store.get(d.name)['runs'][0]['status'] == 'success'
@@ -377,8 +398,8 @@ def test_keep_ai_interval_when_busy_then_stop_on_invalid(pump):
     assert not plan['due'] and plan['state'] == 'paused' and plan['runs'][0]['status'] == 'invalid'
 
 
-def test_delete_session_revokes_unstarted_claim(pump, project):
-    hub = Hub(project)
+def test_delete_session_revokes_unstarted_claim(pump):
+    hub = pump.hub
     save(pump)
     change(pump, 'run')
     hub.remove(pump.sid)
@@ -466,18 +487,15 @@ def test_switch_away_and_back_does_not_restore_wake(pump, project, monkeypatch):
         subprocess.run(['git', *cmd], cwd=project, check=True, capture_output=True)
     session.set_trust(project, True)
     other = gitflow.new_worktree(project, 'other')
-    hub = Hub(project)
+    hub = pump.hub
     c = hub.controller(pump.sid)
-    try:
-        save(pump)
-        for dest, branch in ((other, 'other'), (project, 'main')):
-            hub.workbench.post('switch-worktree', {'session': pump.sid, 'from': str(c.cwd),
-                                                   'path': str(dest), 'branch': branch})
-            assert c.cwd == dest
-            plan = pump.store.get(pump.sid)
-            assert plan['state'] == 'paused' and not plan['due']
-    finally:
-        c.closed = True
+    save(pump)
+    for dest, branch in ((other, 'other'), (project, 'main')):
+        hub.workbench.post('switch-worktree', {'session': pump.sid, 'from': str(c.cwd),
+                                               'path': str(dest), 'branch': branch})
+        assert c.cwd == dest
+        plan = pump.store.get(pump.sid)
+        assert plan['state'] == 'paused' and not plan['due']
 
 
 @pytest.mark.parametrize('template', ['{}', '```json\n{}\n```', '结论：\n```\n{}\n```'])

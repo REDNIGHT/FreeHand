@@ -20,8 +20,7 @@ CREATE TABLE IF NOT EXISTS plans (
 CREATE TABLE IF NOT EXISTS attempts (
     id INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT NOT NULL REFERENCES plans(sid) ON DELETE CASCADE,
     revision TEXT NOT NULL, kind TEXT NOT NULL, queued INTEGER NOT NULL, started INTEGER, finished INTEGER,
-    status TEXT NOT NULL, notified INTEGER DEFAULT 0,
-    stop INTEGER DEFAULT 0, reason TEXT DEFAULT ''
+    status TEXT NOT NULL, notified INTEGER DEFAULT 0, reason TEXT DEFAULT ''
 );
 CREATE UNIQUE INDEX IF NOT EXISTS single_active ON attempts(sid) WHERE finished IS NULL;
 CREATE INDEX IF NOT EXISTS recent ON attempts(sid,id);
@@ -48,6 +47,7 @@ class Store:
         self.home = home.resolve()
         self.path = self.home / 'scheduler.sqlite'
         self.clock = clock
+        self.unsaved = {}
         self.waiting = False
 
     def now(self):
@@ -74,8 +74,13 @@ class Store:
             plan = db.execute('SELECT * FROM plans WHERE sid=?', (sid,)).fetchone()
             if not plan:
                 return None
-            runs = db.execute('SELECT * FROM attempts WHERE sid=? ORDER BY id DESC LIMIT 15', (sid,))
-            result = {**plan, 'spec': json.loads(plan['spec']), 'runs': [dict(r) for r in runs]}
+            rows = db.execute('SELECT * FROM attempts WHERE sid=? ORDER BY id DESC LIMIT 15', (sid,))
+            runs = [dict(row) for row in rows]
+            result = {**plan, 'spec': json.loads(plan['spec']), 'runs': runs}
+            failed_at = self.unsaved.get(runs[0]['id']) if runs else None
+            if failed_at is not None and runs[0]['finished'] is None:
+                runs[0].update(status='unsaved', finished=failed_at)
+                result.update(state='paused', due=None, reason='')
             if not approved(result['spec']):
                 result.update(state='unconfirmed', due=None)
             return result
@@ -86,11 +91,13 @@ class Store:
         # A single SELECT sees a consistent snapshot without claiming the scheduler's writer lock.
         with contextlib.closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True, timeout=0)) as db:
             db.row_factory = sqlite3.Row
-            row = db.execute('''SELECT p.state, p.due, p.trigger, p.spec, a.status AS active
+            row = db.execute('''SELECT p.state, p.due, p.trigger, p.spec, a.status AS active, a.id AS rid
                                 FROM plans p LEFT JOIN attempts a ON a.sid=p.sid AND a.finished IS NULL
                                 WHERE p.sid=?''', (sid,)).fetchone()
             if row:
                 result = dict(row)
+                if result.pop('rid') in self.unsaved:
+                    result.update(state='paused', due=None, active=None)
                 if not approved(json.loads(result.pop('spec'))):
                     result.update(state='unconfirmed', due=None)
                 return result
@@ -99,8 +106,11 @@ class Store:
         if not self.path.exists():
             return {}
         with self.transaction(write=False) as db:
-            rows = db.execute('SELECT sid,due,spec FROM plans WHERE due IS NOT NULL')
-            return {row['sid']: row['due'] for row in rows if approved(json.loads(row['spec']))}
+            rows = db.execute('''SELECT p.sid,p.due,p.spec,a.id FROM plans p
+                                 LEFT JOIN attempts a ON a.sid=p.sid AND a.finished IS NULL
+                                 WHERE p.due IS NOT NULL''')
+            return {row['sid']: row['due'] for row in rows
+                    if row['id'] not in self.unsaved and approved(json.loads(row['spec']))}
 
     def next_due(self):
         if not self.path.is_file():
@@ -130,8 +140,13 @@ class Store:
             if action == 'pause':
                 self.pause(db, sid)
                 return
-            active = db.execute('SELECT 1 FROM attempts WHERE sid=? AND finished IS NULL', (sid,)).fetchone()
-            require(not active, '当前计划正在执行')
+            active = db.execute('SELECT id FROM attempts WHERE sid=? AND finished IS NULL', (sid,)).fetchone()
+            if active:
+                # Only a user action can close an unsaved turn. Never replay the reply or its scheduling decision.
+                rid = active['id']
+                require(rid in self.unsaved, '当前计划正在执行')
+                db.execute("UPDATE attempts SET status='unsaved',finished=?,notified=1 WHERE id=?",
+                           (self.unsaved[rid], rid))
             if action == 'save':
                 due = spec['at'] if spec['kind'] == 'once' else self.now() + spec['interval']
                 require(due > self.now(), '请选择未来的时间')
@@ -145,10 +160,11 @@ class Store:
                 self.enqueue(db, plan, 'manual')
             else:
                 raise ValueError('操作无效')
+        if active:
+            self.unsaved.pop(rid, None)
 
     def pause(self, db, sid):
         db.execute("UPDATE plans SET revision=?,state='paused',due=NULL,reason='' WHERE sid=?", (revision(), sid))
-        db.execute('''UPDATE attempts SET stop=1 WHERE sid=? AND finished IS NULL''', (sid,))
         db.execute("""UPDATE attempts SET status='skip',finished=?,notified=1
                       WHERE sid=? AND status='queued'""", (self.now(), sid))
 
@@ -160,7 +176,7 @@ class Store:
     def enqueue(self, db, plan, kind):
         token = revision()
         # Manual claims reserve the conversation, not its deadline. A busy rejection can still use that deadline.
-        due = plan['due'] if kind == 'manual' else None
+        due = plan['due'] if kind == 'manual' and plan['state'] == 'waiting' else None
         db.execute("UPDATE plans SET revision=?,due=?,state='active' WHERE sid=?", (token, due, plan['sid']))
         db.execute("INSERT INTO attempts(sid,revision,kind,queued,status) VALUES(?,?,?,?,'queued')",
                    (plan['sid'], token, kind, self.now()))
@@ -198,8 +214,8 @@ class Store:
 
     def stopped(self, rid):
         with self.transaction(write=False) as db:
-            return not db.execute('SELECT 1 FROM attempts WHERE id=? AND NOT stop AND finished IS NULL',
-                                  (rid,)).fetchone()
+            return not db.execute('''SELECT 1 FROM attempts JOIN plans USING(sid,revision)
+                                     WHERE id=? AND finished IS NULL''', (rid,)).fetchone()
 
     def end(self, db, rid, status, reply=''):
         row = db.execute('''SELECT a.*,p.spec,p.revision AS current,p.due,p.trigger,p.reason AS previous
@@ -236,5 +252,9 @@ class Store:
                    (row['sid'], row['sid']))
 
     def finish(self, rid, status, reply=''):
-        with self.transaction() as db:
-            self.end(db, rid, status, reply)
+        try:
+            with self.transaction() as db:
+                self.end(db, rid, status, reply)
+        except (sqlite3.Error, OSError, ValueError):
+            # Controller listeners cannot propagate a write error. Keep the failure visible until a user acts.
+            self.unsaved[rid] = self.now()

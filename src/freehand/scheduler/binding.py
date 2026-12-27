@@ -28,12 +28,13 @@ def directory(sid):
     return d
 
 
-def binding(sid):
-    d = directory(sid)
+def binding(d):
+    sid = d.name
     info = session.info(d)
+    project_path = session.project_path(info)
     require(info.get('id') == sid and info.get('interactive') and not info.get('archived') and info.get('cwd')
-            and session.project_path(info), '请打开一个未归档的项目对话')
-    project = Path(session.project_path(info))
+            and project_path, '请打开一个未归档的项目对话')
+    project = Path(project_path)
     root = Path(info['cwd'])
     home = auth.home().resolve()
     require(project.resolve() == project and root.resolve() == root and project.is_dir() and root.is_dir()
@@ -49,15 +50,15 @@ def binding(sid):
     return {'session': sid, 'project': str(root), 'owner': str(project), 'identity': [stat.st_dev, stat.st_ino]}
 
 
-def check_project(spec):
-    current = binding(spec['session'])
+def check_project(spec, folder):
+    current = binding(folder)
     require(all(spec.get(k) == v for k, v in current.items()), '项目或工作树已变更，请重新确认')
     return Path(current['project'])
 
 
-def validate(sid, data):
+def validate(folder, data):
     require(data.get('confirm') == 'conversation', '请确认按当前对话权限自动发送消息')
-    spec = dict(binding(sid), execution='conversation')
+    spec = dict(binding(folder), execution='conversation')
     kind = data.get('kind')
     require(kind in ('once', 'delay'), '触发方式无效')
     prompt = data.get('prompt')

@@ -8,16 +8,16 @@ def handle(engine, action, data):
     if action == 'notices':
         return {'notices': store.notices(), 'markers': store.markers()}
     sid, token = data.get('session'), data.get('revision')
-    directory(sid)
+    folder = directory(sid)
     if action == 'save':
-        store.change(sid, action, token, validate(sid, data))
+        store.change(sid, action, token, validate(folder, data))
     elif action != 'get':
         require(action in ('pause', 'run', 'delete') and token, '请选择当前会话的计划')
         if action == 'run':
             plan = store.get(sid)
             require(plan and plan['revision'] == token, '计划已变更，请刷新')
             require(plan['state'] != 'unconfirmed', '请编辑计划并确认使用当前对话权限')
-            check_project(plan['spec'])
+            check_project(plan['spec'], folder)
         store.change(sid, action, token)
     if action != 'get':
         engine.changed.set()

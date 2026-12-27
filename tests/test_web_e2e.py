@@ -1194,7 +1194,8 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page):
     project.mkdir()
     decision = '<schedule>{"action":"wake","after_minutes":6,"reason":"等待审核"}</schedule>'
     fake = FakeResponses([[say('已开始')], [say('日报完成\n' + decision)],
-                          [call('bash', 1, command='sleep 30', description='等待中断')]])
+                          [call('bash', 1, command='sleep 30', description='等待中断')],
+                          [say('日报完成\n' + decision)]])
     httpd = _serve_page(project, fake, chrome_page)
     page = chrome_page
     panel = "document.querySelector('.wake-panel')"
@@ -1279,6 +1280,15 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page):
         page.wait_for('!view.state.busy')
         wait('已中断')
         assert store.get(sid)['state'] == 'paused' and len(fake.requests) == 3
+        with store.transaction() as db:
+            db.execute("""CREATE TRIGGER fail_result BEFORE UPDATE OF finished ON attempts
+                          BEGIN SELECT RAISE(ABORT, 'write failed'); END""")
+        click('立即唤醒')
+        wait('执行结果保存失败')
+        wait('不会自动重发')
+        assert '运行中' not in page.eval(f'{panel}.textContent')
+        assert len(fake.requests) == 4 and not store.get(sid)['due']
+        review_screenshots(page, 'scheduler-unsaved')
         assert not page.exceptions
     finally:
         httpd.shutdown()

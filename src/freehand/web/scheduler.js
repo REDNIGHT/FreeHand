@@ -7,7 +7,7 @@
     queued: tr("Waiting for an idle conversation", "等待对话空闲"),
     running: tr("Running", "运行中"), success: tr("Completed", "已完成"), failed: tr("Failed", "失败"),
     authorize: tr("Review and save to enable", "请重新确认并启用"),
-    interrupted: tr("Interrupted", "已中断"),
+    interrupted: tr("Interrupted", "已中断"), unsaved: tr("Result not saved", "执行结果保存失败"),
     skip: tr("Skipped", "已跳过"), busy: tr("Busy · skipped", "对话忙碌，已跳过"),
     stopped: tr("Stopped", "已停止"), wake: tr("Next wake scheduled", "已安排下次唤醒"),
     pause: tr("Needs input", "等待用户决定"), complete: tr("Goal reached", "目标已完成"),
@@ -117,6 +117,10 @@
       const label = planStatus(plan, running && latest.status);
       const card = el("section", "wake-card");
       card.append(heading(label));
+      if (plan.state === "paused" && latest?.status === "unsaved") {
+        card.append(el("div", "wake-error", tr("Result not saved. Check the conversation before sending again.",
+          "执行结果保存失败，不会自动重发。再次唤醒前请先查看对话记录。")));
+      }
       if (plan.due) card.append(hint(tr("Next wake", "下次唤醒")),
         el("div", "wake-date", date(plan.due)));
       if (plan.reason) card.append(el("div", "raw", tr("AI decision: ", "AI 判断：") + plan.reason));

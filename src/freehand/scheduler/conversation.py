@@ -5,7 +5,7 @@ import json
 
 from freehand.control import ControlError
 
-from .binding import check_project
+from .binding import check_project, directory
 
 
 def final_reply(journal, offset):
@@ -27,7 +27,7 @@ def final_reply(journal, offset):
 
 def send(hub, rid, spec):
     store = hub.scheduler.store
-    cwd = check_project(spec)
+    cwd = check_project(spec, directory(spec['session']))
     c = hub.controller(spec['session'])
     journal = c.dir / 'log' / 'journal.jsonl'
 
