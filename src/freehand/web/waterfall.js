@@ -400,7 +400,7 @@ window.freehandWaterfall = (() => {
       const header = el('div', 'wf-top-cell');
       header.append(plus(f));
       top.append(header);
-      const controls = el('div', 'wf-controls');
+      const controls = el('div', wide(f) ? 'wf-controls wf-wide' : 'wf-controls');
       const title = f.active ? tr('Pause', '暂停') : f.held ? tr('Continue', '继续') : tr('Start', '开始');
       const run = button('wf-control' + (f.held ? ' held' : ''), f.problem ? `${title}\n${f.problem}` : title,
         f.active ? '⏸' : f.problem ? '⚠' : icon('play'));

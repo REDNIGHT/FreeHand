@@ -25,6 +25,7 @@
   --footer: calc(var(--control) + var(--lane));
   --play-center: calc(var(--control) - var(--play-size) / 2);
   --wf-stage-fill: light-dark(#ffffff, #1e1e24);
+  --wf-cell-start: 11px; --wf-cell-end: 1px; --wf-dot-pad: 2px; --wf-dot-size: 22px;
   width: max-content; min-width: 100%; min-height: 100%; flex: none; }
 .wf-grid { display: grid; grid-template-columns: var(--wf-cols); }
 .wf-top, .wf-footer { position: sticky; background: var(--side); z-index: 4; }
@@ -57,7 +58,7 @@
 .wf-label { color: var(--muted); font-size: 10px; line-height: var(--toggle); place-self: center start;
   writing-mode: vertical-rl; text-orientation: sideways; white-space: nowrap;
   position: sticky; top: var(--top); background: var(--side); z-index: 3; }
-.wf-cell { position: relative; min-width: 0; padding: 5px 1px 5px 11px; }
+.wf-cell { position: relative; min-width: 0; padding: 5px var(--wf-cell-end) 5px var(--wf-cell-start); }
 .wf-top-cell::before, .wf-column::before, .wf-grid > .wf-cell::before, .wf-controls::before {
   content: ''; position: absolute; inset: 0 auto 0 6px; width: 1px;
   background: color-mix(in srgb, var(--muted) 45%, transparent); }
@@ -65,7 +66,7 @@
 .wf-column:first-child::before { left: calc(var(--wf-label-width) + 6px); }
 .wf-item { display: flex; align-items: center; min-height: 29px; position: relative; }
 .wf-dot { --dot: var(--muted); }
-.wf-dot { display: flex; width: 100%; padding: 2px; border-radius: 14px; cursor: grab; z-index: 1; }
+.wf-dot { display: flex; width: 100%; padding: var(--wf-dot-pad); border-radius: 14px; cursor: grab; z-index: 1; }
 .wf-dot:active { cursor: grabbing; }
 .wf-dot.pinned { --dot: var(--accent); cursor: pointer; }
 .wf-dot.pinned .i { width: 13px; height: 13px; flex: none; }
@@ -75,7 +76,8 @@
 .wf-dot.stopped { --dot: var(--red); color: var(--red); position: relative; }
 .wf-stop { position: absolute; top: -2px; right: 0; border-radius: 50%; width: 13px; line-height: 13px;
   background: var(--red); color: white; font-size: 10px; text-align: center; box-shadow: 0 0 0 1px var(--side); }
-.wf-dot span { display: flex; align-items: center; justify-content: center; width: 22px; height: 22px;
+.wf-dot span { display: flex; align-items: center; justify-content: center;
+  width: var(--wf-dot-size); height: var(--wf-dot-size);
   border-radius: 11px;
   background: var(--raised); color: var(--dot); border: 1px solid var(--dot); font-size: 11px; font-weight: 500; }
 .wf-dot .wf-pill { width: 100%; padding: 0 6px; }
@@ -113,11 +115,15 @@
 .wf-bottom { height: 100%; }
 .wf-bottom::before { content: ''; position: absolute; inset: calc(var(--play-center) - .5px) 0 auto var(--toggle);
   border-top: 1px solid var(--hair); pointer-events: none; }
-.wf-controls { position: relative; display: grid; grid-template-rows: var(--control) var(--lane);
-  padding-left: 10px; min-width: 0;
+.wf-controls { --wf-control-inset: 10px; position: relative; display: grid;
+  grid-template-rows: var(--control) var(--lane); padding-left: var(--wf-control-inset); min-width: 0;
   /* Mask the rule behind the icon even when the button itself is translucent. */
   background: linear-gradient(var(--side) 0 0) center top / var(--play-size) var(--control) no-repeat content-box; }
-.wf-lane { min-width: 0; padding: 2px 3px; font-size: 11px; }
+/* Align the painted flow name with the conversation faces, not their wider hit areas. */
+.wf-lane { min-width: 0; padding: 2px 3px; font-size: 11px;
+  margin-inline: calc(var(--wf-cell-start) + var(--wf-dot-pad) - var(--wf-control-inset))
+    calc(var(--wf-cell-end) + var(--wf-dot-pad)); }
+.wf-controls:not(.wf-wide) .wf-lane { width: var(--wf-dot-size); padding-inline: 0; }
 .wf-control { display: grid; place-items: end center; min-width: 0; color: var(--accent);
   font-size: 16.5px; line-height: var(--play-size); }
 .wf-control .i { width: var(--play-size); height: var(--play-size); fill: currentColor; }

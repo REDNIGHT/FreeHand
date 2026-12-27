@@ -216,9 +216,12 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
             return false;
         return [...document.querySelectorAll('.wf-controls')].every((group, i) => {
             const cell = rect(ends[i].querySelector('.wf-cell'));
+            const lane = rect(group.querySelector('.wf-lane'));
+            const faces = [...ends[i].closest('.wf-column').querySelectorAll('.wf-dot > span')];
             return rect(group).left === cell.left && rect(group).right === cell.right &&
                 [...group.children].every(button =>
-                    rect(button).left >= cell.left && rect(button).right === cell.right);
+                    rect(button).left >= cell.left && rect(button).right <= cell.right) &&
+                faces.every(face => rect(face).left === lane.left && rect(face).right === lane.right);
         });
     })()"""
     labels_follow_first = """[...document.querySelectorAll('.wf-column:first-child .wf-label')].every(label => {
