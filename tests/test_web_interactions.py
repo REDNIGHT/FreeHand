@@ -93,8 +93,13 @@ def test_menu_keyboard_navigation_does_not_type_into_the_draft(ui):
 def test_model_picker_closes_when_keyboard_focus_moves_outside(ui):
     click(ui, "#model")
     ui.wait_for("document.activeElement.matches('.pop.models input')")
+    # Shift+Tab returns to the trigger before leaving the picker.
+    key(ui, "Tab", 8)
+    assert ui.eval("document.activeElement.matches('#model[aria-expanded=true]')")
+    assert ui.eval("Boolean(document.querySelector('.pop.models'))")
     key(ui, "Tab", 8)
     assert ui.eval("!document.querySelector('.pop')")
+    assert ui.eval("document.activeElement !== $('model') && $('model').getAttribute('aria-expanded') === 'false'")
     assert ui.eval("document.activeElement !== document.body && document.activeElement.checkVisibility()")
 
 
@@ -163,6 +168,9 @@ def test_seeded_pointer_sequences_keep_one_popup_and_preserve_the_draft(ui):
         if action in triggers:
             click(ui, action)
             menu = None if menu == action else action
+            if menu == ".workspace-menu":
+                # The workspace menu may need to refresh project actions before it opens.
+                ui.wait_for("Boolean(document.querySelector('.pop.workspace-overview'))")
         elif action == "outside":
             click_outside_menu(ui)
             menu = None
