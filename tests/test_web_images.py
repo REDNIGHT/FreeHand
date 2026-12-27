@@ -40,14 +40,16 @@ def attach_images(page, sizes):
 
 
 def assert_fitted(page):
-    page.wait_for("Boolean(document.querySelector('dialog.picture[open] .picture-stage img')?.naturalWidth)")
+    page.wait_for("Boolean(document.querySelector('#picture[open] .picture-stage img')?.naturalWidth)")
     assert page.eval("""(() => {
-      const box = document.querySelector('dialog.picture[open]');
+      const box = document.querySelector('#picture[open]');
       const stage = box.querySelector('.picture-stage');
       const img = stage.querySelector('img');
       const b = box.getBoundingClientRect(), s = stage.getBoundingClientRect(), r = img.getBoundingClientRect();
+      const chat = log.getBoundingClientRect();
       const scale = Math.min(1, s.width / img.naturalWidth, s.height / img.naturalHeight);
-      return b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight
+      return b.left === chat.left && b.top === chat.top && b.right === chat.right && b.bottom === chat.bottom
+        && b.bottom <= $('dock').getBoundingClientRect().top && !box.matches(':modal')
         && r.left >= s.left - 1 && r.top >= s.top - 1 && r.right <= s.right + 1 && r.bottom <= s.bottom + 1
         && Math.abs(r.width - img.naturalWidth * scale) < 1
         && Math.abs(r.height - img.naturalHeight * scale) < 1
@@ -83,14 +85,15 @@ def test_image_tiles_are_compact_wrap_and_preserve_the_draft(page):
     page.eval("document.querySelector('.image-preview').focus()")
     key(page, 'Enter')
     assert_fitted(page)
+    assert page.eval("$('thumbs').scrollHeight > $('thumbs').clientHeight")
     key(page, 'Escape')
-    page.wait_for("!dialog.open")
+    page.wait_for("!picture.open")
     assert page.eval("document.activeElement.matches('.image-preview')")
     removed = page.eval("view.images[0].name")
     click(page, '.image-remove .i')
     assert page.eval("view.images.length") == 7
     assert removed not in page.eval("view.images.map(i => i.name)")
-    assert page.eval("!dialog.open && document.activeElement === input && input.value === 'Keep this draft'")
+    assert page.eval("!picture.open && document.activeElement === input && input.value === 'Keep this draft'")
     assert page.eval("view.files[0].text") == 'Notes'
     for _ in range(7):
         click(page, '.image-remove')
@@ -109,19 +112,41 @@ def test_image_preview_fits_both_axes_and_resizes_without_scrolling(page, size):
         assert_fitted(page)
         review_screenshots(page, f'image-preview-{size[0]}x{size[1]}-{width}')
     click(page, '.picture-close')
-    assert page.eval("!dialog.open && view.images.length === 1")
+    assert page.eval("!picture.open && view.images.length === 1")
     assert page.eval("document.activeElement.matches('.image-preview')")
     click(page, '.image-preview')
-    # The native backdrop, outside the dialog's 16px inset, dismisses without removing the attachment.
-    for kind in ('mousePressed', 'mouseReleased'):
-        page.call('Input.dispatchMouseEvent', {'type': kind, 'x': 4, 'y': 4, 'button': 'left', 'clickCount': 1})
-    page.wait_for("!dialog.open")
-    assert page.eval("view.images.length") == 1
-    click(page, '.image-preview')
     click(page, '.picture-stage img')
-    assert page.eval("dialog.open")
+    assert page.eval("picture.open")
     key(page, 'Escape')
-    assert page.eval("!dialog.open")
+    assert page.eval("!picture.open")
+
+
+@pytest.mark.parametrize("width,height", [(1440, 900), (390, 700)])
+def test_picture_leaves_the_composer_usable_and_fits_as_it_grows(page, width, height):
+    page.set_viewport(width, height)
+    attach_images(page, [(600, 1800, 'reference.png')])
+    page.eval("log.replaceChildren(userNode({text:'A reference', pics:[view.images[0].url]})); "
+              "window.sentWithPicture = []; "
+              "send = () => sentWithPicture.push([input.value, picture.open])")
+    click(page, '#log .pics img')
+    assert_fitted(page)
+    before = picture_rect(page)['height']
+    click(page, '#input')
+    draft = 'Keep the input visible.\nThe image fits above it while I write.'
+    page.call('Input.insertText', {'text': draft})
+    page.wait_for(f"picture.querySelector('img').getBoundingClientRect().height < {before - 10}")
+    assert_fitted(page)
+    assert page.eval("document.activeElement === input")
+    review_screenshots(page, f'picture-with-composer-{width}')
+    click(page, '#send')
+    assert page.eval('sentWithPicture') == [[draft, True]]
+    click(page, '#input')
+    key(page, 'Escape')
+    assert page.eval("!picture.open && document.activeElement === input")
+    assert page.eval('input.value') == draft
+    click(page, '#log .pics img')
+    page.eval('newFromCurrent()')
+    assert page.eval('!picture.open')
 
 
 def test_message_images_use_fitted_preview_and_preserve_other_dialogs(page):
@@ -131,7 +156,7 @@ def test_message_images_use_fitted_preview_and_preserve_other_dialogs(page):
     assert_fitted(page)
     key(page, 'Escape')
     page.eval("view.session = null; void choose('Ordinary dialog', 'Still a normal width', ['OK'])")
-    page.wait_for("dialog.open && !dialog.classList.contains('picture')")
+    page.wait_for("dialog.open && !picture.open")
     assert page.eval("dialog.getBoundingClientRect().width") == 480
     key(page, 'Escape')
 
@@ -141,17 +166,17 @@ def test_broken_image_preview_can_be_closed(page):
     click(page, '.image-preview')
     page.wait_for("Boolean(document.querySelector('.picture-error'))")
     page.eval("freehandLanguage('zh')")
-    assert page.eval("dialog.querySelector('.picture-copy').disabled && dialog.querySelector('.picture-save').disabled")
+    assert page.eval("picture.querySelector('.picture-copy').disabled && picture.querySelector('.picture-save').disabled")
     assert page.eval("document.querySelector('.picture-error').textContent") == '无法加载此图片。'
     assert page.eval("document.querySelector('.picture-close').getAttribute('aria-label')") == '关闭'
     click(page, '.picture-close')
-    assert page.eval("!dialog.open && view.images.length === 1")
+    assert page.eval("!picture.open && view.images.length === 1")
 
 
 def picture_rect(page):
-    page.wait_for("Boolean(document.querySelector('dialog.picture[open] .picture-stage img')?.naturalWidth) "
+    page.wait_for("Boolean(document.querySelector('#picture[open] .picture-stage img')?.naturalWidth) "
                   "&& document.querySelector('.picture-scale').textContent !== '—'")
-    return page.eval("document.querySelector('dialog.picture[open] .picture-stage img')"
+    return page.eval("document.querySelector('#picture[open] .picture-stage img')"
                      ".getBoundingClientRect().toJSON()")
 
 
@@ -165,7 +190,7 @@ def test_image_zoom_controls_pan_keyboard_and_reopen(page):
     click(page, '.image-preview')
     fitted = picture_rect(page)
     click(page, '.picture-scale')
-    assert page.eval('dialog.open')
+    assert page.eval('picture.open')
     click(page, '.picture-zoom-in')
     assert picture_rect(page)['width'] == pytest.approx(fitted['width'] * 1.25, abs=1)
     click(page, '.picture-zoom-out')
@@ -180,7 +205,7 @@ def test_image_zoom_controls_pan_keyboard_and_reopen(page):
     after = picture_rect(page)
     assert after['left'] - before['left'] == pytest.approx(80, abs=1)
     assert after['top'] - before['top'] == pytest.approx(60, abs=1)
-    assert page.eval("dialog.open && !dialog.querySelector('.dragging')")
+    assert page.eval("picture.open && !picture.querySelector('.dragging')")
     review_screenshots(page, 'image-zoom-pan')
     key(page, 'ArrowRight')
     assert picture_rect(page)['left'] == pytest.approx(after['left'] - 40, abs=1)
@@ -188,9 +213,9 @@ def test_image_zoom_controls_pan_keyboard_and_reopen(page):
     mouse(page, 'mousePressed', 450, 380)
     mouse(page, 'mouseMoved', -2000, -2000)
     mouse(page, 'mouseReleased', -2000, -2000)
-    assert page.eval("dialog.open && !dialog.querySelector('.dragging')")
-    assert page.eval("(() => {const a=dialog.querySelector('img').getBoundingClientRect(); "
-                     "const b=dialog.querySelector('.picture-stage').getBoundingClientRect(); "
+    assert page.eval("picture.open && !picture.querySelector('.dragging')")
+    assert page.eval("(() => {const a=picture.querySelector('img').getBoundingClientRect(); "
+                     "const b=picture.querySelector('.picture-stage').getBoundingClientRect(); "
                      "return Math.abs(a.right-b.right)<1 && Math.abs(a.bottom-b.bottom)<1;})()")
     key(page, '0')
     assert_fitted(page)
@@ -202,8 +227,8 @@ def test_image_zoom_controls_pan_keyboard_and_reopen(page):
     for width, height in [(390, 700), (700, 390), (320, 620)]:
         page.set_viewport(width, height)
         assert picture_rect(page)['width'] == 1800
-        assert page.eval("dialog.scrollWidth === dialog.clientWidth && dialog.scrollHeight === dialog.clientHeight")
-        assert page.eval("[...dialog.querySelectorAll('button')].every(b => {const r=b.getBoundingClientRect(); "
+        assert page.eval("picture.scrollWidth === picture.clientWidth && picture.scrollHeight === picture.clientHeight")
+        assert page.eval("[...picture.querySelectorAll('button')].every(b => {const r=b.getBoundingClientRect(); "
                          "return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight;})")
     click(page, '.picture-fit')
     assert_fitted(page)
@@ -218,13 +243,14 @@ def test_image_zoom_controls_pan_keyboard_and_reopen(page):
 @pytest.mark.parametrize('pinch', [False, True])
 def test_image_wheel_and_trackpad_zoom_at_pointer_without_zooming_page(page, pinch):
     page.set_viewport(900, 700)
-    attach_images(page, [(1800, 1200, 'wheel.png')])
+    attach_images(page, [(1800, 800, 'wheel.png')])
     click(page, '.image-preview')
     before = picture_rect(page)
-    x, y = 530, before['top'] + before['height'] / 2
+    x = before['left'] + before['width'] / 2 + 80
+    y = before['top'] + before['height'] / 2
     page.call('Input.dispatchMouseEvent', {'type': 'mouseWheel', 'x': x, 'y': y, 'deltaX': 0, 'deltaY': -100,
                                          'modifiers': 2 if pinch else 0})
-    page.wait_for(f"dialog.querySelector('img').getBoundingClientRect().width > {before['width'] + 10}")
+    page.wait_for(f"picture.querySelector('img').getBoundingClientRect().width > {before['width'] + 10}")
     after = picture_rect(page)
     assert (x - after['left']) / after['width'] == pytest.approx((x - before['left']) / before['width'], abs=.002)
     assert (y - after['top']) / after['height'] == pytest.approx((y - before['top']) / before['height'], abs=.002)
@@ -253,13 +279,13 @@ def test_touch_pinch_zoom_and_cancel_keep_preview_open(page):
             {'x': left, 'y': y, 'id': 0}, {'x': right, 'y': y, 'id': 1}]})
     page.call('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
     assert picture_rect(page)['width'] == pytest.approx(before['width'] * 2, abs=1)
-    assert page.eval("dialog.open && !dialog.querySelector('.dragging') && visualViewport.scale === 1")
+    assert page.eval("picture.open && !picture.querySelector('.dragging') && visualViewport.scale === 1")
     before = picture_rect(page)
     page.call('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': 195, 'y': y, 'id': 0}]})
     page.call('Input.dispatchTouchEvent', {'type': 'touchMove', 'touchPoints': [{'x': 225, 'y': y, 'id': 0}]})
     page.call('Input.dispatchTouchEvent', {'type': 'touchCancel', 'touchPoints': []})
     assert picture_rect(page)['left'] == pytest.approx(before['left'] + 30, abs=1)
-    assert page.eval("dialog.open && !dialog.querySelector('.dragging')")
+    assert page.eval("picture.open && !picture.querySelector('.dragging')")
     click(page, '.picture-fit')
     assert_fitted(page)
 
@@ -272,21 +298,21 @@ def test_zoom_limits_localization_and_observer_cleanup(page):
     attach_images(page, [(100, 60, 'small.png')])
     click(page, '.image-preview')
     picture_rect(page)
-    page.eval("for(let i=0;i<30;i++) dialog.querySelector('.picture-zoom-in').click()")
+    page.eval("for(let i=0;i<30;i++) picture.querySelector('.picture-zoom-in').click()")
     assert picture_rect(page)['width'] == 800
-    assert page.eval("dialog.querySelector('.picture-zoom-in').disabled")
-    page.eval("for(let i=0;i<60;i++) dialog.querySelector('.picture-zoom-out').click()")
+    assert page.eval("picture.querySelector('.picture-zoom-in').disabled")
+    page.eval("for(let i=0;i<60;i++) picture.querySelector('.picture-zoom-out').click()")
     assert picture_rect(page)['width'] == 5
-    assert page.eval("dialog.querySelector('.picture-zoom-out').disabled")
+    assert page.eval("picture.querySelector('.picture-zoom-out').disabled")
     page.eval("freehandLanguage('zh')")
-    assert page.eval("dialog.querySelector('.picture-zoom-in').getAttribute('aria-label')") == '放大'
-    assert page.eval("dialog.querySelector('.picture-fit').title") == '适应窗口'
+    assert page.eval("picture.querySelector('.picture-zoom-in').getAttribute('aria-label')") == '放大'
+    assert page.eval("picture.querySelector('.picture-fit').title") == '适应窗口'
     click(page, '.picture-fit')
     review_screenshots(page, 'image-zoom-zh')
     assert page.eval("activeObservers") == 1
     page.eval("void confirmDialog('New question', 'No picture left', 'Continue')")
     page.wait_for("activeObservers === 0")
-    assert page.eval("dialog.open && !dialog.classList.contains('picture')")
+    assert page.eval("dialog.open && !picture.open")
     key(page, '+')
     key(page, 'Escape')
     page.eval("ResizeObserver = NativeResizeObserver")
@@ -302,8 +328,8 @@ def attach_in_order(page, sizes):
 
 
 def shown_picture(page):
-    return page.eval("[dialog.querySelector('.picture-name').textContent, "
-                     "dialog.querySelector('.picture-count')?.textContent ?? null]")
+    return page.eval("[picture.querySelector('.picture-name').textContent, "
+                     "picture.querySelector('.picture-count')?.textContent ?? null]")
 
 
 def test_images_shown_together_step_with_buttons_and_arrow_keys(page):
@@ -312,21 +338,20 @@ def test_images_shown_together_step_with_buttons_and_arrow_keys(page):
     click(page, '.image-preview')
     assert_fitted(page)
     assert shown_picture(page) == ['one.png', '1 / 3']
-    assert page.eval("dialog.querySelector('.picture-previous').disabled "
-                     "&& !dialog.querySelector('.picture-next').disabled")
+    assert page.eval("picture.querySelector('.picture-previous').disabled "
+                     "&& !picture.querySelector('.picture-next').disabled")
     key(page, 'ArrowLeft')                                   # nothing before the first
     assert shown_picture(page) == ['one.png', '1 / 3']
     key(page, 'ArrowRight')
     assert shown_picture(page) == ['two.png', '2 / 3']
     assert_fitted(page)
-    assert picture_rect(page)['width'] == 600
     review_screenshots(page, 'image-step')
     click(page, '.picture-next')
     assert shown_picture(page) == ['three.png', '3 / 3']
     assert_fitted(page)
     # The button just pressed is disabled at the end; the keys still reach the viewer.
-    assert page.eval("dialog.querySelector('.picture-next').disabled "
-                     "&& document.activeElement === dialog.querySelector('.picture-previous')")
+    assert page.eval("picture.querySelector('.picture-next').disabled "
+                     "&& document.activeElement === picture.querySelector('.picture-previous')")
     key(page, 'ArrowRight')
     assert shown_picture(page) == ['three.png', '3 / 3']
     key(page, 'ArrowLeft')
@@ -343,15 +368,15 @@ def test_images_shown_together_step_with_buttons_and_arrow_keys(page):
     assert shown_picture(page) == ['two.png', '2 / 3']
     assert_fitted(page)
     page.eval("freehandLanguage('zh')")
-    assert page.eval("dialog.querySelector('.picture-next').getAttribute('aria-label')") == '下一张'
-    assert page.eval("dialog.querySelector('.picture-previous').title") == '上一张'
+    assert page.eval("picture.querySelector('.picture-next').getAttribute('aria-label')") == '下一张'
+    assert page.eval("picture.querySelector('.picture-previous').title") == '上一张'
     for width, height in [(390, 700), (320, 620)]:
         page.set_viewport(width, height)
         assert_fitted(page)
-        assert page.eval("[...dialog.querySelectorAll('button')].every(b => {const r=b.getBoundingClientRect(); "
+        assert page.eval("[...picture.querySelectorAll('button')].every(b => {const r=b.getBoundingClientRect(); "
                          "return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight;})")
     key(page, 'Escape')
-    assert page.eval("!dialog.open && view.images.length === 3")
+    assert page.eval("!picture.open && view.images.length === 3")
 
 
 def touch(page, kind, *points):
@@ -377,7 +402,7 @@ def test_touch_swipe_steps_through_images_that_fit_and_pans_a_zoomed_one(page):
     touch(page, 'touchStart', (250, y))
     touch(page, 'touchMove', (150, y))
     assert picture_rect(page)['left'] == pytest.approx(home['left'] - 100, abs=1)
-    assert page.eval("Boolean(dialog.querySelector('.picture-stage.dragging'))")
+    assert page.eval("Boolean(picture.querySelector('.picture-stage.dragging'))")
     touch(page, 'touchCancel')
     assert picture_rect(page)['left'] == pytest.approx(home['left'], abs=1)
     swipe(page, (250, y), (220, y))
@@ -394,14 +419,14 @@ def test_touch_swipe_steps_through_images_that_fit_and_pans_a_zoomed_one(page):
     swipe(page, (300, y), (180, y))
     assert shown_picture(page) == ['two.png', '2 / 3']
     assert_fitted(page)
-    assert page.eval("!dialog.querySelector('.dragging')")
+    assert page.eval("!picture.querySelector('.dragging')")
     # A stroke over the empty part of the stage steps too, and is not taken for a tap that closes the preview.
-    blank = page.eval("dialog.querySelector('.picture-stage').getBoundingClientRect().top") + 20
+    blank = page.eval("picture.querySelector('.picture-stage').getBoundingClientRect().top") + 20
     assert blank < picture_rect(page)['top']
     swipe(page, (300, blank), (180, blank))
     assert shown_picture(page) == ['three.png', '3 / 3']
     swipe(page, (300, y), (180, y))                          # nothing after the last
-    assert page.eval("dialog.open") and shown_picture(page) == ['three.png', '3 / 3']
+    assert page.eval("picture.open") and shown_picture(page) == ['three.png', '3 / 3']
     swipe(page, (100, y), (220, y))
     swipe(page, (100, y), (220, y))
     assert shown_picture(page) == ['one.png', '1 / 3']
@@ -435,7 +460,7 @@ def test_touch_swipe_passes_a_broken_image_and_leaves_a_single_image_alone(page)
     home = picture_rect(page)
     y = home['top'] + home['height'] / 2
     swipe(page, (300, y), (180, y))
-    page.wait_for("Boolean(dialog.querySelector('.picture-error'))")
+    page.wait_for("Boolean(picture.querySelector('.picture-error'))")
     assert shown_picture(page) == ['broken.png', '2 / 3']
     swipe(page, (300, y), (180, y))
     assert shown_picture(page) == ['c.png', '3 / 3']
@@ -448,7 +473,7 @@ def test_touch_swipe_passes_a_broken_image_and_leaves_a_single_image_alone(page)
     touch(page, 'touchMove', (180, y))
     assert picture_rect(page)['left'] == pytest.approx(home['left'], abs=1)
     touch(page, 'touchEnd')
-    assert page.eval("dialog.open") and shown_picture(page) == ['a.png', None]
+    assert page.eval("picture.open") and shown_picture(page) == ['a.png', None]
     assert_fitted(page)
 
 
@@ -479,7 +504,7 @@ def test_stepping_stays_within_one_message_or_reply_and_passes_a_broken_image(pa
     # One picture alone has nothing to step to.
     page.eval("viewPicture({target: document.querySelector('#log .say:last-child img')})")
     picture_rect(page)
-    assert page.eval("!dialog.querySelector('.picture-step') && !dialog.querySelector('.picture-count')")
+    assert page.eval("!picture.querySelector('.picture-step') && !picture.querySelector('.picture-count')")
     key(page, 'ArrowRight')
     assert picture_rect(page)['width'] == 240
     key(page, 'Escape')
@@ -487,13 +512,13 @@ def test_stepping_stays_within_one_message_or_reply_and_passes_a_broken_image(pa
     click(page, '.image-preview')
     picture_rect(page)
     key(page, 'ArrowRight')
-    page.wait_for("Boolean(dialog.querySelector('.picture-error'))")
+    page.wait_for("Boolean(picture.querySelector('.picture-error'))")
     assert shown_picture(page) == ['Missing.png', '2 / 3']
-    assert page.eval("dialog.querySelector('.picture-zoom-in').disabled")
+    assert page.eval("picture.querySelector('.picture-zoom-in').disabled")
     key(page, 'ArrowRight')
     assert shown_picture(page) == ['c.png', '3 / 3']
     assert picture_rect(page)['width'] == 240
-    assert page.eval("!dialog.querySelector('.picture-error')")
+    assert page.eval("!picture.querySelector('.picture-error')")
 
 
 def test_image_actions_copy_original_pixels_and_save_current_attachment(page, tmp_path):
@@ -510,7 +535,7 @@ def test_image_actions_copy_original_pixels_and_save_current_attachment(page, tm
       }""")
     click(page, '.image-preview')
     picture_rect(page)
-    assert page.eval("dialog.querySelector('img').dispatchEvent(new MouseEvent('contextmenu', "
+    assert page.eval("picture.querySelector('img').dispatchEvent(new MouseEvent('contextmenu', "
                      "{bubbles:true, cancelable:true}))"), 'Keep the browser image menu'
     click(page, '.picture-zoom-out')
     click(page, '.picture-copy')
@@ -527,6 +552,6 @@ def test_image_actions_copy_original_pixels_and_save_current_attachment(page, tm
     for name, data in page.eval('view.images.map(i => [i.name, i.data])'):
         assert (downloads / name).read_bytes() == base64.b64decode(data)
     page.eval("freehandLanguage('zh')")
-    assert page.eval("dialog.querySelector('.picture-copy').title") == '复制图片'
-    assert page.eval("dialog.querySelector('.picture-save').title") == '下载图片'
-    assert page.eval('dialog.open')
+    assert page.eval("picture.querySelector('.picture-copy').title") == '复制图片'
+    assert page.eval("picture.querySelector('.picture-save').title") == '下载图片'
+    assert page.eval('picture.open')
