@@ -5,6 +5,8 @@ import re
 import shlex
 from pathlib import Path
 
+from freehand.runtime import osutil
+
 PROMPT = ("\n\n当前对话处于只读模式。仅允许阅读、搜索、分析和讨论，禁止创建、修改、删除、移动任何文件，"
           "禁止执行会改变文件系统或版本库状态的命令，也不要通过脚本或其他工具间接写入。"
           "如需修改，请告知用户关闭只读模式。")
@@ -25,6 +27,8 @@ def _writes(words: list[str]) -> bool:
             break
     else:
         return False
+    if osutil.WINDOWS:
+        name = name.lower().removesuffix('.exe')
     if name in _WRITES:
         return True
     if name in ('bash', 'sh', 'zsh') and len(args) >= 2 and args[0] in ('-c', '-lc'):

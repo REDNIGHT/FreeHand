@@ -33,6 +33,18 @@ def test_reads(command):
     assert not read_only.blocked(command)
 
 
+def test_windows_executable_names_follow_existing_rules(monkeypatch):
+    from freehand.runtime import osutil
+
+    monkeypatch.setattr(osutil, 'WINDOWS', True)
+    assert read_only.blocked('"C:/Program Files/Git/bin/GIT.EXE" commit')
+    assert read_only.blocked('Bash.exe -c "Hg.Exe update"')
+    assert read_only.blocked('RM file')
+    assert not read_only.blocked('git.exe status')
+    monkeypatch.setattr(osutil, 'WINDOWS', False)
+    assert not read_only.blocked('GIT.EXE commit')
+
+
 def test_only_this_session_blocks_ai_writes_and_restores_the_original_prompt(client):
     srv = FakeResponses([[call('bash', 1, command='cat existing && rm existing')],
                          [call('bash', 2, command='cat existing')], [say('Read.')],
