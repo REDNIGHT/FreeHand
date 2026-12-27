@@ -2,8 +2,6 @@
 .session-views .i { width: 14px; height: 14px; }
 .session-views [aria-pressed=true] { color: var(--ink); background: var(--raised); box-shadow: 0 1px 3px #0001; }
 #conversation-tree .side-head, #waterfall .side-head { bottom: auto; }
-/* Keep the switch in place without the add-project button. */
-#waterfall .side-tools { padding-right: 24px; }
 #tree-groups .proj-head[draggable=true] { cursor: grab; }
 #tree-groups .proj-head[draggable=true]:active { cursor: grabbing; }
 /* Alternate projects get a slightly lighter band so long trees scan by project. */
