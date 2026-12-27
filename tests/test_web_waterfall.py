@@ -913,6 +913,10 @@ def test_switch_flow_from_board_and_tree(board, chrome_page, tmp_path):
     page.wait_for(f"{fields}[1] === 'feature/next'")
     assert page.eval(fields) == [str(target), 'feature/next', 'main']
     assert page.eval("document.querySelector('.wf-info h2').textContent") == 'review'
+    lane = "document.querySelector('.wf-lane[aria-pressed=true]')"
+    assert page.eval(f"{lane}.textContent") == target.name
+    assert page.eval(f"{lane}.title") == f"工作树: {target}\n分支: feature/next"
+    review_screenshots(page, 'waterfall-switched-worktree')
     assert board.config(sid)['workdir'] == str(target)
     click(page, '#tree-view')
     selector = f'.tree-empty[data-sid="{flow}"] .name'

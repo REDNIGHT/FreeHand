@@ -424,7 +424,7 @@ window.freehandWaterfall = (() => {
         }
       });
       const hint = `${tr('Worktree', '工作树')}: ${f.worktree}\n${tr('Branch', '分支')}: ${f.branch || 'HEAD'}`;
-      const b = button('wf-lane', hint, el('bdi', 'raw', f.title));
+      const b = button('wf-lane', hint, el('bdi', 'raw', baseName(f.worktree)));
       b.dataset.flow = f.id;
       b.setAttribute('aria-pressed', String(f.id === selected.id));
       b.onclick = () => freehandTaskPanel.leave(() => {
