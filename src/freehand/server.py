@@ -408,7 +408,10 @@ class Hub:
         c = self.controller(sid)
         if name == "archived" and on:
             self.scheduler.revoke(sid)
-        session.set_flag(c.dir, name, on)
+        if name == "archived" and c.waterfall_stage:
+            self.waterfall.archive(c, on)
+        else:
+            session.set_flag(c.dir, name, on)
         c.emit({"type": "flags", "state": c.state()})       # the other tabs
 
     def search(self, q: str, limit: int = 40) -> list[dict[str, Any]]:

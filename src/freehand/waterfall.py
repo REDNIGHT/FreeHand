@@ -46,6 +46,29 @@ def load_task(folder):
     return task_state(state)
 
 
+def set_archived(info, on, *, save_task=None):
+    if bool(info.get('archived')) == on:
+        return
+    folder = info['path']
+    state = load_task(folder)
+    # Clear scheduling state before making a restored conversation visible to advance().
+    if state:
+        prep = dict(stage='prep', run=state['run'], queued_at=None)
+        if save_task:
+            # The CLI may have cleared the queue on disk while the web controller was open.
+            save_task(prep)
+        elif state['stage'] != 'prep':
+            # The conversation CLI has no live controller to apply prep's read-only mode.
+            path = folder / 'config.json'
+            config = workbench.read_json(path)
+            require(config, f'Cannot read {path}', 409)
+            if not config.get('read_only'):
+                config.update(read_only=True, input_locked=False)
+                session._atomic_write_json(path, config)
+            session._atomic_write_json(folder / FILE, prep)
+    session.set_flag(folder, 'archived', on)
+
+
 def queue_reply(c, *, pending):
     # Keep this under the controller lock: the next dispatch can start as soon as the turn becomes idle.
     state = load_task(c.dir)
@@ -259,6 +282,12 @@ class Waterfall:
             self.sync_mode(c)
             c.emit({'type': 'waterfall', 'stage': c.waterfall_stage, 'locked': input_locked(c)})
 
+    def archive(self, c, on):
+        with self.lock, c.lock:
+            info = session.info(c.dir, with_title=False)
+            set_archived(info, on, save_task=lambda state: self.save(c, state))
+            self.notify(session.project_path(info))
+
     def sync_mode(self, c):
         stage = c.waterfall_stage
         readonly = stage in ('prep', 'queued')
@@ -426,6 +455,13 @@ class Waterfall:
                 raise
             self.active[fid] = (sid, listener)
 
+    def finish(self, path, fid, row, stop=None):
+        # The ordinary session menu can archive a task while its last turn is still finishing.
+        if row['stage'] == 'running':
+            self.change(path, fid, row, 'stopped' if stop else 'done', held=True if stop else None, stop=stop)
+        elif stop:
+            self.hold(path, fid, True)
+
     def settle(self, path, fid, listener, result):
         with self.lock:
             # A paused turn can report idle after the same conversation has already resumed.
@@ -442,10 +478,10 @@ class Waterfall:
                     if flow['held'] or status not in ('replied', 'done'):
                         reason = 'interrupted' if status in (None, 'interrupted', 'cancelled') else 'failed'
                         stop = dict(reason='paused' if flow['held'] else reason, detail=result.get('summary', ''))
-                        self.change(path, fid, row, 'stopped', held=True, stop=stop)
+                        self.finish(path, fid, row, stop)
                         del self.active[fid]
                         return
-                    self.change(path, fid, row, 'done')
+                    self.finish(path, fid, row)
                 self.advance(path, fid)
             except Exception as exc:
                 if fid in self.active:
@@ -540,7 +576,7 @@ class Waterfall:
                     c = self.hub.controller(sid)
                     c.interrupt()
                     row = next(r for r in self.rows(tree, fid, archived=True) if r['id'] == sid)
-                    self.change(path, fid, row, 'stopped', held=True, stop={'reason': 'paused'})
+                    self.finish(path, fid, row, {'reason': 'paused'})
                 else:
                     self.hold(path, fid, True)
             else:

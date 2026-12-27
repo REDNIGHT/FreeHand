@@ -429,6 +429,32 @@ def test_drag_order_and_restore_archive(board, chrome_page):
     assert not board.fake.requests
 
 
+def test_session_menu_restores_to_prep_before_the_queue_runs(board, chrome_page):
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    a, b, c = [board.create() for _ in range(3)]
+    for sid, title in [(a, 'A 优化搜索排序'), (b, 'B 关键词高亮'), (c, 'C 搜索结果分组')]:
+        session.set_title(board.client.hub.controller(sid).dir, title)
+        board.queue(sid)
+    board.client.hub.flag(a, 'archived', True)
+    show(board, page)
+    click(page, '.wf-toggle')
+    click(page, '.wf-dot.archive')
+    page.wait_for(f"view.session === '{a}' && view.state.archived")
+    page.eval('freehandPanels.openPanel("flow")')
+    page.wait_for("!!document.querySelector('.wf-task dd.archive')")
+    click(page, '#more')
+    page.wait_for("[...document.querySelectorAll('.pop button')].some(b=>b.textContent === '取消归档')")
+    page.eval("[...document.querySelectorAll('.pop button')].find(b => b.textContent === '取消归档').click()")
+    page.wait_for("!view.state.archived && !document.querySelector('.wf-dot.archive')")
+    page.wait_for("!!document.querySelector('.wf-task dd.prep') && !$('input').disabled")
+    click(page, '.wf-toggle')
+    assert page.eval("document.querySelector('.wf-dot.prep').dataset.id") == a
+    assert page.eval("[...document.querySelectorAll('.wf-dot.queued')].map(el => el.dataset.id)") == [b, c]
+    review_screenshots(page, 'waterfall-unarchived')
+    assert not board.fake.requests and not page.exceptions
+
+
 def test_tree_flow_rejects_ordinary_children(board, chrome_page):
     from test_conversation_tree import saved
     from test_web_conversation_tree import drop

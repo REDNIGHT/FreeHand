@@ -166,9 +166,9 @@ window.freehandWaterfall = (() => {
     return b;
   }
   const move = (flow, id, stage, anchor, after) => change('move', {flow, id, stage, anchor, after});
-  async function archive(id, on) {
-    await flagSession(id, 'archived', on);
-    await load(path);
+  function archiveChanged({id, project}) {
+    if (id === view.session) refreshTask();
+    if (project === path) return load(path);
   }
   function conversationMenu(f, row) {
     const {id, stage} = row;
@@ -194,7 +194,7 @@ window.freehandWaterfall = (() => {
       items.push('-', [top, shift(0)], [tr('Move up', '上移'), shift(i - 1)],
         [tr('Move down', '下移'), shift(i + 1)], [tr('Move to bottom', '置底'), shift(list.length - 1)]);
     }
-    if (stage !== 'running') items.push('-', [tr('Archive', '归档'), guard(() => archive(id, true))]);
+    if (stage !== 'running') items.push('-', [tr('Archive', '归档'), () => flagSession(id, 'archived', true)]);
     const thenUpdate = fn => guard(async () => { await fn(id, row.title); await load(path); });
     items.push([tr('Rename', '重命名'), thenUpdate(renameSession)],
       [tr('Delete', '删除'), thenUpdate(deleteSession), 'danger']);
@@ -241,10 +241,10 @@ window.freehandWaterfall = (() => {
       dragging = null;
       if (!dest) return;
       const {row, anchor, after} = dest;
-      if (stage === 'archive') return archive(row.id, true);
+      if (stage === 'archive') return flagSession(row.id, 'archived', true);
       if (row.stage === 'archive') {
         await act('move', {flow, id: row.id, stage});
-        return archive(row.id, false);
+        return flagSession(row.id, 'archived', false);
       }
       if (stage !== row.stage || anchor) await move(flow, row.id, stage, anchor, after);
     });
@@ -556,5 +556,5 @@ window.freehandWaterfall = (() => {
       if (f) describe(body, f, data);
     } catch (err) { if (body.isConnected) toast(err.message); }
   }
-  return {sync, info, remove, taskPanel, refreshTask};
+  return {sync, info, remove, taskPanel, refreshTask, archiveChanged};
 })();

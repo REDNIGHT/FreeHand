@@ -412,7 +412,7 @@ def command(args: argparse.Namespace) -> int:
             _conversation(args, member(args.id, project))
         else:
             _tree(args, project, info.get('id'))
-    except (TreeError, OSError) as exc:
+    except (TreeError, workbench.WorkbenchError, OSError) as exc:
         print(exc, file=sys.stderr)
         return 1
     return 0
@@ -453,7 +453,8 @@ def _conversation(args: argparse.Namespace, info: dict) -> None:
         if args.action == 'archive':
             from freehand.scheduler import revoke
             revoke(path.name)
-        session.set_flag(path, 'archived', args.action == 'archive')
+        from freehand.waterfall import set_archived
+        set_archived(info, args.action == 'archive')
     else:
         if args.last <= 0 or args.skip < 0:
             raise TreeError('Use a positive turn count and a non-negative offset.')

@@ -475,10 +475,92 @@ def test_archive_restore_and_reject_cross_stage_sort(board):
     board.client.hub.flag(b, 'archived', True)
     assert conversation_tree.layout().parents[b] == board.flow
     assert [r['id'] for r in board.state()['rows']] == [a]
-    board.post('move', id=b, stage='prep')
+    assert board.task(b) == dict(stage='prep', run=waterfall.RUN, queued_at=None)
+    assert not board.client.hub.controller(b).state()['waterfall_locked']
     board.client.hub.flag(b, 'archived', False)
     assert conversation_tree.layout().parents[b] == board.flow
     assert [r['stage'] for r in board.state()['rows']] == ['prep', 'prep']
+
+
+@pytest.mark.parametrize('stage', ['queued', 'done'])
+def test_cli_restore_does_not_requeue_task(board, monkeypatch, stage):
+    from freehand import cli
+
+    sid = board.create()
+    board.post('move', id=sid, stage=stage)
+    monkeypatch.setenv('FREEHAND_SESSION', str(board.client.hub.controller(sid).dir))
+    assert cli.main(['conversation', 'archive', sid]) == 0
+    assert board.task(sid)['stage'] == 'prep' and not board.state()['rows']
+    assert cli.main(['conversation', 'unarchive', sid]) == 0
+    board.post('start')
+    assert board.state()['rows'][0]['stage'] == 'prep' and not board.fake.requests
+    assert board.config(sid)['read_only']
+
+
+def test_web_unarchive_after_cli_archive_unlocks_open_task(board, monkeypatch):
+    from freehand import cli
+
+    sid = board.create()
+    board.queue(sid)
+    hub = board.client.hub
+    c = hub.controller(sid)
+    monkeypatch.setenv('FREEHAND_SESSION', str(c.dir))
+    assert cli.main(['conversation', 'archive', sid]) == 0
+    hub.flag(sid, 'archived', False)
+    assert c.waterfall_stage == 'prep' and not c.state()['waterfall_locked']
+
+
+def test_unarchive_paused_task_during_next_turn_does_not_resume_it(board):
+    a, b, c = [board.create() for _ in range(3)]
+    for sid, text in ((a, 'task A'), (b, 'task B'), (c, 'task C')):
+        board.post('edit', id=sid, run=text)
+        board.queue(sid)
+    first, second = threading.Event(), threading.Event()
+    board.fake.script[:] = [lambda body: first.wait(10) and [say('A')],
+                            lambda body: second.wait(10) and [say('B')], [say('C')]]
+    hub = board.client.hub
+    try:
+        board.post('start')
+        wait_until(lambda: board.fake.requests)
+        board.post('pause')
+        first.set()
+        wait_until(lambda: not hub.controller(a).busy)
+        assert board.task(a)['stage'] == 'stopped'
+        hub.flag(a, 'archived', True)
+        board.post('start')
+        wait_until(lambda: len(board.fake.requests) == 2)
+        hub.flag(a, 'archived', False)
+        assert [(r['id'], r['stage']) for r in board.state()['rows']] == [(a, 'prep'), (c, 'queued'), (b, 'running')]
+    finally:
+        first.set()
+        second.set()
+    wait_until(lambda: not board.state()['active'])
+    assert board.task(a) == dict(stage='prep', run='task A', queued_at=None)
+    assert board.config(a)['read_only'] and conversation_tree.layout().parents[a] == board.flow
+    assert board.task(b)['stage'] == board.task(c)['stage'] == 'done'
+    assert [req['input'][-1]['content'][-1]['text'].splitlines()[-1] for req in board.fake.requests] == [
+        'task A', 'task B', 'task C']
+
+
+@pytest.mark.parametrize('pause', [False, True])
+def test_unarchive_during_running_turn_keeps_task_in_prep(board, pause):
+    a = board.create()
+    board.queue(a)
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(10) and [say('finished')]
+    hub = board.client.hub
+    try:
+        board.post('start')
+        wait_until(lambda: board.fake.requests)
+        hub.flag(a, 'archived', True)
+        hub.flag(a, 'archived', False)
+        if pause:
+            board.post('pause')
+    finally:
+        release.set()
+    wait_until(lambda: not board.state()['active'] and board.config(a)['read_only'])
+    assert board.state()['held'] is pause
+    assert board.task(a)['stage'] == 'prep' and len(board.fake.requests) == 1
 
 
 def test_hg_board(hg_repo):
