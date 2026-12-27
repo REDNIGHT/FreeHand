@@ -125,8 +125,8 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .drag { display: none; }
 /* in the desktop app on macOS there is no title bar: the window's buttons sit over the sidebar, and the top edges
    of the page are what the window is dragged by */
-.desktop.mac #side { padding-top: 40px; }
-.desktop.mac .drag { display: block; position: absolute; top: 0; left: 0; width: 264px; height: 40px;
+.desktop.mac #side { padding-top: 28px; }
+.desktop.mac .drag { display: block; position: absolute; top: 0; left: 0; width: 264px; height: 28px;
                      -webkit-app-region: drag; }
 .desktop.mac #head, .desktop.mac #drawer > header { -webkit-app-region: drag; }
 .desktop.mac #head button, .desktop.mac #head h1, .desktop.mac #drawer > header button {

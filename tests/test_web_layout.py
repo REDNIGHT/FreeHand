@@ -341,6 +341,9 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
     sid = wb.create(client)
     start(page, client, sid)
     page.set_viewport(1440, 900)
+    if desktop:
+        page.wait_for("getComputedStyle($('side')).paddingTop === '28px'")
+        assert page.eval("document.querySelector('.drag').offsetHeight") == 28
     assert page.eval("!$('service') && !document.querySelector('.side-foot')")
     assert page.eval("$('side').getBoundingClientRect().bottom - $('sessions').getBoundingClientRect().bottom <= 12")
     click_control(page, '#settings')
