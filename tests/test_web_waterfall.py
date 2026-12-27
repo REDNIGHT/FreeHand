@@ -328,7 +328,11 @@ def test_create_and_execute(board, chrome_page):
         click(page, '.wf-control')
         page.wait_for("!!document.querySelector('.wf-dot.running') && $('input').disabled")
         page.eval('freehandPanels.openPanel("flow")')
-        page.wait_for("document.querySelector('.wf-message')?.readOnly === true")
+        page.wait_for("document.querySelector('.wf-message')?.readOnly === false")
+        page.eval("document.querySelector('.wf-message').select()")
+        page.call('Input.insertText', {'text': '下次执行时补充搜索示例'})
+        page.wait_for("document.querySelector('.wf-save').textContent === '已保存'")
+        assert page.eval("$('input').disabled && view.state.waterfall_stage === 'running'")
         ring = "getComputedStyle(document.querySelector('.wf-dot.running span'), '::after')"
         assert page.eval(f"{ring}.animationDuration") == '1.5s'
         assert page.eval("""[...document.querySelectorAll('.wf-dot.running span, .wf-dot.running bdi')]
@@ -342,44 +346,64 @@ def test_create_and_execute(board, chrome_page):
     finally:
         release.set()
     page.wait_for("!!document.querySelector('.wf-dot.done') && !$('input').disabled")
-    page.wait_for("document.querySelector('.wf-message')?.readOnly === false")
-    assert len(board.fake.requests) == 1
+    assert page.eval("document.querySelector('.wf-message').value === '下次执行时补充搜索示例'")
+    assert board.state()['rows'][0]['run'] == '下次执行时补充搜索示例'
+    assert len(board.fake.requests) == 1 and '下次执行时补充搜索示例' not in str(board.fake.requests[0])
 
 
 def test_pause_allows_queue_messages_and_continue_returns_to_the_same_task(board, chrome_page):
+    from repl_driver import wait_until
+
     page = chrome_page
     flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
     a, b = [board.post('create', flow=flow)['id'] for _ in range(2)]
     for sid, title in ((a, '优化搜索排序'), (b, '更新搜索说明')):
         session.set_title(board.client.hub.controller(sid).dir, title)
         board.post('move', flow=flow, id=sid, stage='queued')
+    board.post('edit', flow=flow, id=a, run='优化搜索排序，并补充测试。')
     show(board, page)
     click(page, f'.wf-dot[data-id="{b}"]')
     page.wait_for(f"view.session === '{b}' && $('input').disabled")
     button = '.wf-controls:has(.wf-lane[data-flow="' + flow + '"]) .wf-control'
     first, second = threading.Event(), threading.Event()
-    board.fake.script[:] = [lambda body: first.wait(15) and [say('first')],
-                            lambda body: second.wait(15) and [say('second')]]
+    board.fake.script[:] = [lambda body: first.wait(25) and [say('first')],
+                            lambda body: second.wait(25) and [say('second')]]
     try:
         click(page, button)
         page.wait_for("!!document.querySelector('.wf-dot.running')")
         page.wait_for("view.state.waterfall_stage === 'queued' && $('input').disabled")
+        wait_until(lambda: len(board.fake.requests) == 1)
         click(page, button)
         page.wait_for("!!document.querySelector('.wf-dot.stopped') && !$('input').disabled")
         assert page.eval("document.querySelector('.wf-dot.stopped .wf-stop').textContent") == '⏸'
         first.set()
         page.wait_for("!$('hint').textContent && !$('attach').disabled")
         review_screenshots(page, 'waterfall-queue-paused')
-        page.wait_for("!!document.querySelector('.wf-control.held')")
+        click(page, f'.wf-dot[data-id="{a}"]')
+        page.wait_for(f"view.session === '{a}' && !view.state?.busy && !$('input').disabled")
+        page.eval('freehandPanels.openPanel("flow")')
+        page.wait_for("!!document.querySelector('.wf-task dd.stopped')")
+        page.eval("document.querySelector('.wf-message').select()")
+        page.call('Input.insertText', {'text': '下次执行时补充搜索结果分组测试。'})
+        page.wait_for("document.querySelector('.wf-save').textContent === '已保存'")
+        page.eval("setInput('改为按相关性排序，继续处理。')")
+        click(page, '#send')
+        wait_until(lambda: len(board.fake.requests) == 2)
+        page.wait_for("view.state.busy && !!document.querySelector('.wf-control.held')")
+        review_screenshots(page, 'waterfall-manual-paused')
         click(page, button)
         page.wait_for(f"document.querySelector('.wf-dot.running')?.dataset.id === '{a}' && $('input').disabled")
         assert page.eval(f"document.querySelector('.wf-dot.queued').dataset.id === '{b}'")
+        page.wait_for("!!document.querySelector('.wf-task dd.running')")
+        assert page.eval("!document.querySelector('.wf-message').readOnly && !view.state.queued.length")
         review_screenshots(page, 'waterfall-resumed')
+        click(page, f'.wf-dot[data-id="{b}"]')
+        page.wait_for(f"view.session === '{b}' && $('input').disabled")
     finally:
         first.set()
         second.set()
     page.wait_for("document.querySelectorAll('.wf-dot.done').length === 2 && !$('input').disabled")
-    assert not page.exceptions
+    assert len(board.fake.requests) == 3 and not page.exceptions
 
 
 def test_done_composer_follows_its_flow_without_losing_the_draft(board, chrome_page):

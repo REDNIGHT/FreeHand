@@ -18,7 +18,7 @@ RUN = '''开始执行。请按本对话中已经确认的方案动手实现，�
 要求：
 - 只实现已确认的方案；遇到方案没覆盖或与现状矛盾的地方，先停下说明，不要自行扩大范围。
 - 完成后说明改了什么、怎么验证的；如果有未完成的部分，明确列出。'''
-RESUME = '继续执行未完成的任务。'
+RESUME = '继续执行未完成的任务'
 FILE = 'waterfall.json'
 STAGES = {'prep': 0, 'queued': 1, 'running': 2, 'stopped': 2, 'done': 3}
 STALE = 'Flow changed. Refresh and try again. 流已变化，请刷新后重试。'
@@ -400,12 +400,20 @@ class Waterfall:
         result = {}
 
         def listen(event):
-            if event['type'] == 'turn_end' and not result:
+            if event['type'] == 'turn_end':
                 result.update(status=event.get('status'), summary=str(event.get('summary') or '')[:300])
             if event['type'] == 'idle' or (event['type'] == 'external' and event['done']):
                 c.listeners.remove(listen)
                 self.events.submit(callback, *args, listen, result)
 
+        # A manual reply may have emitted turn_end just before we take over, but not yet reached idle.
+        if c.busy and c.waterfall_stage == 'running':
+            for event in reversed(c.buffer):
+                if event['type'] in ('user', 'idle'):
+                    break
+                if event['type'] == 'turn_end':
+                    listen(event)
+                    break
         c.listeners.append(listen)
         return listen
 
@@ -425,6 +433,7 @@ class Waterfall:
             else:
                 self.notify_inputs(tree, fid)
             return
+        resuming = row['stage'] == 'stopped'
         for member in rows:
             if not start and member != row:
                 continue
@@ -441,6 +450,8 @@ class Waterfall:
                         continue
                     busy = f"Conversation busy. 对话正忙，请稍后再试：{member['title'] or sid}"
                     require(not c.wait_message and c.shell_proc is None, busy, 409)
+                    if resuming and member is row and c.busy:
+                        continue
                     if c.busy or c.elsewhere or c.locked_elsewhere() or c.waiting:
                         require(not start, busy, 409)
                         if self.active[fid][1] not in c.listeners:
@@ -449,7 +460,8 @@ class Waterfall:
         sid = row['id']
         c = self.hub.controller(sid)
         with c.lock:
-            require(not c.busy and not c.elsewhere, 'Conversation busy. 对话正忙。', 409)
+            require(not c.stopping, 'Wait for the turn to stop. 请等待当前回合停止后再继续。', 409)
+            require((resuming or not c.busy) and not c.elsewhere, 'Conversation busy. 对话正忙。', 409)
             # Never skip an interrupted head. It may have gone idle since the initial queue snapshot.
             original = load_task(c.dir)
             if original.get('awaiting_reply'):
@@ -468,7 +480,8 @@ class Waterfall:
             try:
                 self.change(path, fid, row, 'running', held=False)
                 listener = self.on_idle(c, self.settle, path, fid)
-                c.send(RESUME if row['stage'] == 'stopped' else row['run'], unattended=True)
+                if not c.busy:
+                    c.send(RESUME if resuming else row['run'], unattended=True)
             except Exception as exc:
                 if listener:
                     c.listeners.remove(listener)
@@ -614,7 +627,7 @@ class Waterfall:
             else:
                 sid = data.get('id')
                 row = next((r for r in self.rows(tree, fid, archived=True) if r['id'] == sid), None)
-                require(row and row['stage'] != 'running', STALE, 409)
+                require(row and (row['stage'] != 'running' or action == 'edit'), STALE, 409)
                 if action in ('pin', 'unpin'):
                     require(row['stage'] == 'prep' and not tree.nodes[sid].get('archived'),
                             'Only prep conversations can be pinned. 只能置顶准备区的对话。', 409)

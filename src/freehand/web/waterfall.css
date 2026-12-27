@@ -168,4 +168,3 @@ textarea.wf-message { width: 100%; min-height: 220px; resize: vertical; font: in
 .wf-task dd.stopped { color: var(--red); }
 .wf-heading { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
 .wf-save { color: var(--muted); font-weight: 400; overflow-wrap: anywhere; }
-.wf-message:read-only { background: var(--fill); }

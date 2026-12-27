@@ -531,7 +531,7 @@ window.freehandWaterfall = (() => {
       const pinned = data.stage === 'pinned';
       body.toggleAttribute('data-pinned', pinned);
       if (pinned) field(tr('Purpose', '用途'), tr('Manual chat only; not queued.', '仅手动聊天，不参与排队'));
-      text.readOnly = pinned || data.stage === 'running';
+      text.readOnly = pinned;
       if (!dirty && !saving && saved !== data.run) text.value = saved = data.run;
     }
     async function save() {

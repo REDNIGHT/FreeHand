@@ -186,6 +186,7 @@ def test_pause_and_manual_turn(board):
     c = board.client.hub.controller(a)
     wait_until(lambda: not c.busy and board.task(a)['stage'] == 'stopped')
     assert board.task(a)['stop']['reason'] == 'paused'
+    board.post('edit', id=a, run='下一次排队的执行消息')
     c.send('manual')
     wait_until(lambda: not c.busy)
     assert board.state()['held'] and len(board.fake.requests) == 2
@@ -193,8 +194,13 @@ def test_pause_and_manual_turn(board):
     wait_until(lambda: not board.state()['active'])
     assert [r['stage'] for r in board.state()['rows']] == ['done', 'done']
     assert len(board.fake.requests) == 4
-    assert board.fake.requests[2]['input'][-1]['content'][-1]['text'] == waterfall.RESUME
+    assert board.fake.requests[2]['input'][-1]['content'][-1]['text'] == '继续执行未完成的任务'
+    assert board.task(a)['run'] == '下一次排队的执行消息'
     assert board.fake.requests[3]['input'][-1]['content'][-1]['text'].endswith(waterfall.RUN)
+    board.queue(a)
+    board.post('start')
+    wait_until(lambda: not board.state()['active'])
+    assert board.fake.requests[4]['input'][-1]['content'][-1]['text'] == '下一次排队的执行消息'
 
 
 def test_busy_can_queue_but_cannot_start(board):
@@ -366,7 +372,80 @@ def test_resume_without_another_queued_task(board):
     assert board.task(sid)['stage'] == 'done' and waterfall.RESUME in str(board.fake.requests[-1])
 
 
-@pytest.mark.parametrize('busy_stage', ['stopped', 'queued', 'done'])
+@pytest.mark.parametrize('interrupt', [False, True])
+def test_resume_follows_the_current_manual_turn_without_resending(board, interrupt):
+    a, b = board.create(), board.create()
+    board.queue(a)
+    board.queue(b)
+    controller = board.client.hub.controller(a)
+    first, manual = threading.Event(), threading.Event()
+    board.fake.script[:] = [lambda body: first.wait(15) and [say('first')],
+                            lambda body: manual.wait(15) and [say('manual')], [say('next')]]
+    try:
+        board.post('start')
+        wait_until(lambda: board.fake.requests)
+        board.post('pause')
+        first.set()
+        wait_until(lambda: not controller.busy)
+        controller.send('按新的方案处理')
+        wait_until(lambda: len(board.fake.requests) == 2)
+        board.post('start')
+        assert board.task(a)['stage'] == 'running' and board.task(b)['stage'] == 'queued'
+        assert controller.state()['waterfall_locked'] and not controller.waiting
+        board.post('edit', id=a, run='下次执行')
+        board.post('move', id=a, stage='prep', status=409)
+        assert board.state()['active'] and not board.state()['held']
+        if interrupt:
+            controller.interrupt()
+    finally:
+        first.set()
+        manual.set()
+    wait_until(lambda: not board.state()['active'])
+    assert board.task(a)['run'] == '下次执行'
+    if interrupt:
+        assert board.state()['held'] and board.task(a)['stop']['reason'] == 'interrupted'
+        assert board.task(b)['stage'] == 'queued' and len(board.fake.requests) == 2
+    else:
+        assert all(row['stage'] == 'done' for row in board.state()['rows'])
+        assert len(board.fake.requests) == 3
+        assert board.fake.requests[2]['input'][-1]['content'][-1]['text'].endswith(waterfall.RUN)
+
+
+def test_resume_rejects_stopping_and_recognizes_a_reply_just_before_idle(board, monkeypatch):
+    a = board.create()
+    board.queue(a)
+    c = board.client.hub.controller(a)
+    stopped, replied, idle = threading.Event(), threading.Event(), threading.Event()
+
+    def turn(text, images):
+        if text == waterfall.RUN:
+            stopped.wait(10)
+            return False
+        c.emit({'type': 'turn_end', 'status': 'replied'})
+        replied.set()
+        idle.wait(10)
+        return True
+
+    monkeypatch.setattr(c, 'turn', turn)
+    try:
+        board.post('start')
+        board.post('pause')
+        assert '停止' in board.post('start', status=409)['error']
+        assert board.state()['held'] and not board.state()['active']
+        stopped.set()
+        wait_until(lambda: not c.busy)
+        c.send('manual')
+        assert replied.wait(5)
+        board.post('start')
+        assert board.task(a)['stage'] == 'running' and not c.waiting
+    finally:
+        stopped.set()
+        idle.set()
+    wait_until(lambda: not board.state()['active'])
+    assert board.task(a)['stage'] == 'done'
+
+
+@pytest.mark.parametrize('busy_stage', ['queued', 'done'])
 def test_pause_unlocks_tasks_and_resume_checks_writable_and_queued_tasks(board, busy_stage):
     a, b, c = board.create(), board.create(), board.create()
     for sid in (a, b, c):
@@ -381,7 +460,7 @@ def test_pause_unlocks_tasks_and_resume_checks_writable_and_queued_tasks(board, 
         release.set()
     wait_until(lambda: not board.client.hub.controller(a).busy)
     assert all(not board.client.hub.controller(sid).state()['waterfall_locked'] for sid in (a, b, c))
-    sid = a if busy_stage == 'stopped' else c
+    sid = c
     if busy_stage == 'done':
         sid = board.create()
         board.post('move', id=sid, stage='done')
