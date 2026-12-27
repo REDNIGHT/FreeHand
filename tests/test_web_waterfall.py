@@ -131,7 +131,7 @@ def test_board_and_details(board, chrome_page):
     assert page.eval(centered)
     original = page.eval(heights)
     prep, queued, running, done = original
-    assert running == 44 and prep == queued == done
+    assert queued > prep == done == running == 44
     assert page.eval("((v) => v.scrollHeight === v.clientHeight)(document.querySelector('.wf-viewport'))")
     assert page.eval("""(() => {
         const queue = document.querySelector('.wf-column [data-stage=queued]');
@@ -232,7 +232,10 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
                 fill_matches_stage: fill !== 'rgba(0, 0, 0, 0)' && stages.every(({area, style}) =>
                     ['pinned', 'queued', 'done'].includes(area.dataset.stage) === (style.backgroundColor === fill)),
                 paint_matches_height: stages.every(({style, box, top, bottom}) =>
-                    parseFloat(style.height) + top + bottom === box.height),
+                    Math.abs(parseFloat(style.height) + top + bottom - box.height) < 0.01),
+                queue_reaches_running: columns.every(col =>
+                    rect(col.querySelector('[data-stage=queued]')).bottom ===
+                    rect(col.querySelector('[data-stage=running]')).top),
                 top_divider_only: stages.every(({top, bottom}) => top === 1 && bottom === 0),
                 footer_controls_stay_in_columns: [...document.querySelectorAll('.wf-controls')].every((group, i) => {
                     const cell = rect(ends[i].querySelector('.wf-cell'));
@@ -272,7 +275,8 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
     page.wait_for("document.querySelectorAll('.wf-dot.prep').length === 9")
     new_main, new_side, new_third, new_fourth = layout()
     for old, new in ((main, new_main), (third, new_third), (fourth, new_fourth)):
-        assert new['prep'] == old['prep'] and new['queued'] == old['queued'] and new['done'] == old['done']
+        assert new['prep'] == old['prep'] and new['done'] == old['done']
+        assert new['queued'][0] == old['queued'][0]
     assert new_side['done'] == side['done']
     assert new_side['prep'][1] > side['prep'][1]
     assert new_side['pinned'] == side['pinned']
@@ -280,6 +284,7 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
     assert new_side['queued'][0] == new_side['prep'][0] + new_side['prep'][1]
     assert new_side['running'][0] > side['running'][0]
     assert {new['running'][0] for new in (new_main, new_side, new_third, new_fourth)} == {end_of_queue}
+    check_visible_layout()
     review_screenshots(page, 'waterfall-independent-columns')
 
 

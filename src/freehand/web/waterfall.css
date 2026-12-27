@@ -48,6 +48,7 @@
 .wf-column:first-child { --wf-stage-start: var(--wf-first-guide); grid-column: span 2; }
 .wf-column:last-child { --wf-stage-end: 0px; }
 .wf-stack { grid-row-start: planning; display: flex; flex-direction: column; }
+.wf-stack > [data-stage=queued] { flex-grow: 1; }
 .wf-column > [data-stage=running] { grid-row-start: executing; }
 .wf-column > [data-stage=done] { grid-row-start: completed; align-self: end; }
 
