@@ -1,7 +1,6 @@
 """Schedule messages on the same controllers as the local Web service."""
 from __future__ import annotations
 
-import sqlite3
 import threading
 
 from freehand.runtime import auth
@@ -46,7 +45,7 @@ class Scheduler:
                     # Local edits signal changed; the cap covers another service's edits and clock jumps.
                     delay = min(30, max(1, due - self.store.now())) if due is not None else 30
                 self.error = ''
-            except (OSError, ValueError, sqlite3.Error):
+            except (OSError, ValueError):
                 self.error = '定时调度失败，请检查数据目录、时区与磁盘空间'
             self.changed.wait(delay)
 

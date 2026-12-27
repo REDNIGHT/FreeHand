@@ -17,6 +17,33 @@ from repl_driver import wait_until
 client = wb.client
 
 
+def test_task_files_with_windows_reparse_tags_are_not_loaded(tmp_path, monkeypatch):
+    from freehand.runtime import osutil
+
+    board = panel.Board(tmp_path)
+    board.add([{'title': 'linked'}, {'title': 'ordinary'}])
+    linked = next(board.directory.glob('linked-*.json'))
+    monkeypatch.setattr(osutil, 'is_link', lambda path: path == linked)
+    board = panel.Board(tmp_path)
+    assert [task['title'] for task in board.items] == ['ordinary']
+    assert linked.name in board.issues[0]['file'] and linked.is_file()
+
+
+def test_archive_link_failure_keeps_the_active_task(tmp_path, monkeypatch):
+    board = panel.Board(tmp_path)
+    board.add([{'title': 'finished', 'status': 'completed'}])
+    source = next(board.directory.glob('*.json'))
+    before = source.read_bytes()
+
+    def unsupported(*args):
+        raise OSError('Hard links unavailable')
+
+    monkeypatch.setattr(os, 'link', unsupported)
+    board.refresh()
+    assert source.read_bytes() == before and not (board.archive / source.name).exists()
+    assert 'Hard links unavailable' in board.issues[0]['reason']
+
+
 def test_refresh_and_lazy_archive(tmp_path, monkeypatch):
     board = panel.Board(tmp_path)
     board.add([{'title': 'First', 'status': 'completed', 'progress': 100},

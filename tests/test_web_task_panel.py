@@ -23,6 +23,20 @@ def open_task_panel(p, sid, client):
            "return origFetch(url,init)};void 0")
 
 
+def test_task_location_uses_server_path_style(client, chrome_page):
+    p = chrome_page
+    open_task_panel(p, web.create(client), client)
+    p.eval("""window.fetch = (url, init) => String(url).endsWith('/task-panel')
+        ? Promise.resolve(Response.json({cwd: view.state.cwd, directories: []})) : origFetch(url, init);
+        window.taskLocation = async cwd => {
+          view.state.cwd = cwd;
+          await freehandTaskPanel.open(tp, view.session);
+          return qp('.tp-location').title;
+        }; void 0""")
+    for cwd, sep in [(r'C:\中文 项目', '\\'), ('/tmp/demo', '/')]:
+        assert p.eval(f'taskLocation({json.dumps(cwd)})').splitlines()[-1] == f'{cwd}{sep}.tasks{sep}'
+
+
 def test_task_panel_manual_only_and_child_confirmation(client, chrome_page, tmp_path):
     p = chrome_page
     fake = FakeResponses([[say('{"tasks":[{"title":"New item"}]}')],

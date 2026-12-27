@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
 from freehand import session
 from freehand.runtime import auth
 
-from .storage import require
+from .storage import check_sid, require
 
 AGREEMENT_ZH = """请在最终回复末尾给出一个调度决定，附简短原因。格式示例：
 <schedule>{"action":"wake","after_minutes":30,"reason":"稍后复查"}</schedule>
@@ -22,7 +21,7 @@ AGREEMENT_EN = (
 
 
 def directory(sid):
-    require(isinstance(sid, str) and re.fullmatch('[a-zA-Z0-9_-]+', sid), '会话编号无效')
+    check_sid(sid)
     d = session.sessions_dir() / sid
     require(d.resolve() == d and d.is_dir() and not (d / session.TRASHED_AT).exists(), '会话不存在')
     return d

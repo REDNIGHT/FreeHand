@@ -16,9 +16,11 @@ def handle(engine, action, data):
         if action == 'run':
             plan = store.get(sid)
             require(plan and plan['revision'] == token, '计划已变更，请刷新')
-            require(plan['state'] != 'unconfirmed', '请编辑计划并确认使用当前对话权限')
             check_project(plan['spec'], folder)
         store.change(sid, action, token)
     if action != 'get':
         engine.changed.set()
-    return {'plan': store.get(sid), 'error': engine.error}
+    warning = ''
+    if sid in store.failed_claims:
+        warning = '定时任务未能启动，请检查计划文件权限和磁盘空间。'
+    return {'plan': store.get(sid), 'error': engine.error or warning}

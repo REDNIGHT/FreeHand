@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import time
 
 import pytest
@@ -158,7 +157,7 @@ def test_a_normal_conversation_still_uses_its_own_scheduled_tasks(client, monkey
     assert "schedule" not in get(client, sid)
 
 
-@pytest.mark.parametrize("error", [sqlite3.OperationalError("database is locked"), ValueError("invalid plan")])
+@pytest.mark.parametrize("error", [OSError("cannot read plan"), ValueError("invalid plan")])
 def test_schedule_error_does_not_break_bot_settings(client, monkeypatch, error):
     def unavailable(sid):
         raise error
