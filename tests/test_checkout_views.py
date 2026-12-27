@@ -236,3 +236,21 @@ def test_occupancy_matches_repeated_folders_once_per_request(tmp_path, isolated_
         for group in groups.values():
             assert {u['id'] for u in group['users']} == {d.name for d in sessions}
             assert group['conversation'] == max((d / 'session.json').stat().st_mtime for d in sessions)
+
+
+def test_git_worktree_paths_use_server_separators(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    def listing(*args, **kwargs):
+        end = '\0' if '-z' in args else '\n'
+        return ''.join(f'worktree {path}{end}branch refs/heads/topic/sub{end}{end}' for path in paths)
+
+    monkeypatch.setattr(workbench, 'git', listing)
+    monkeypatch.setattr(workbench, 'read_git', listing)
+    for sep, paths in [('\\', ['C:/中文 项目', 'D:/work/子目录', '//server/share/tree']), ('/', [r'/tmp/a\b'])]:
+        monkeypatch.setattr(workbench, 'os', SimpleNamespace(sep=sep))
+        expected = [path.replace('/', sep) for path in paths]
+        rows = workbench.registered_worktrees(tmp_path, snapshot=True)
+        assert [row['path'] for row in rows] == expected
+        assert [row['worktree'] for row in workbench.listed_worktrees(tmp_path)] == expected
+        assert all(row['branch'] == 'topic/sub' for row in rows)

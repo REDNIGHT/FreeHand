@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-import sqlite3
 
 from freehand import session, usercommands
 from freehand.extensions import bot_memory
@@ -102,6 +101,6 @@ def operate(c, data: dict, hub) -> dict:
     # The optional shortcut must not turn a successful settings write into a failed request.
     try:
         schedule = hub.scheduler.store.summary(sid) if hub.scheduler else None
-    except (sqlite3.Error, OSError):
+    except (OSError, ValueError):
         schedule = {'unavailable': True}
     return {**config, 'title': title, 'offered': offered, 'schedule': schedule, 'memoryPromptMax': MEMORY_PROMPT_MAX}

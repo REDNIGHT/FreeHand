@@ -11,7 +11,7 @@
   const place = () => (view.session ? { session: view.session }
     : view.cwd ? { folder: view.cwd } : null);
   const placeKey = () => view.session ? `s:${view.session}:${view.state?.cwd || ""}`
-    : view.cwd ? `f:${view.cwd}` : "";
+    : view.projectView ? `p:${view.cwd}` : view.cwd ? `f:${view.cwd}` : "";
   const get = (name, data = {}, signal) => {
     const where = place();
     if (!where) return Promise.reject(new Error(tr("Choose a project first.", "请先选择项目。")));
@@ -44,6 +44,8 @@
     const panelOpen = !$("drawer").hidden;
     panelToggle.disabled = false;
     panelToggle.title = `${panelOpen ? tr("Hide the side panel", "隐藏侧边面板")
+      : view.projectView?.nodeId ? tr("Show the side panel", "显示侧边面板")
+      : view.projectView ? tr("Show project settings", "显示项目设置")
       : tr("Show the side panel: changes, files, Git, preview", "显示侧边面板：改动、文件、Git、预览")} (${MOD}${ALT}B)`;
     panelToggle.setAttribute("aria-label", panelToggle.title);
     panelToggle.setAttribute("aria-pressed", String(panelOpen));
@@ -148,6 +150,7 @@
   let refreshTimer;
   async function refresh({ pr = true, overview, initial = false } = {}) {
     if (!overview) clearTimeout(refreshTimer);
+    if (view.projectView) return;
     const key = placeKey(), id = overview ? summaryReq : ++summaryReq, revision = scriptsRevision;
     if (!key) { summary = null; scripts = []; drawAll(); return; }
     const panel = !overview && checkout(), tab = panel?.tab, cwd = view.state?.cwd;
@@ -159,8 +162,9 @@
     try {
       if (tab === "Worktrees") {
         const data = await get("worktree-snapshot", { cwd });
-        if (!current() || !showing() || data.cwd !== cwd) return;
-        if (!data.repo) return panel.failed(tr("Not a repository.", "不是版本库。"));
+        if (!current() || !showing()) return;
+        if (data.repo === false) return panel.noRepository();
+        if (data.cwd !== cwd) return;
         panel.snapshot(data);
         // A saved list must never supply the live branch for sending or merging.
         if (!summary || summaryFor !== key) void refresh({ pr: false, overview: current });
@@ -214,12 +218,9 @@
     }
     if (!overview) mergeTarget.update(result);
     if (showing()) {
-      if (result.repo && !result.error) {
-        panel.update(result);
-        if (localView && !mergeTarget.panelButton.isConnected) {
-          $('drawer-body').querySelector('.git-content').prepend(mergeTarget.panelButton);
-        }
-      } else panel.failed(result.error || tr("Not a repository.", "不是版本库。"));
+      if (result.error) panel.failed(result.error);
+      else if (result.repo) panel.update(result, mergeTarget.panelButton);
+      else panel.noRepository();
     }
     if (!overview && !result.error) dispatchEvent(new Event("freehand-checkout-refreshed"));
     return result;
@@ -345,8 +346,9 @@
   }
 
   // ---- project scripts ----------------------------------------------------------------------------------------------
-  async function editScripts() {
-    let items = scripts.map((s) => ({ ...s }));
+  async function editScripts(source = scripts) {
+    const key = placeKey();
+    let items = source.map((s) => ({ ...s }));
     const saved = await openDialog((box, done) => {
       const list = el("div", "script-list");
       const draw = () => {
@@ -380,12 +382,15 @@
       if (!items.length) items.push({ name: "", command: "" });
       draw();
     }, "wide scripts");
-    if (!saved) return;
-    scripts = (await post("scripts", { items: saved })).items;
+    if (!saved || key !== placeKey()) return;
+    const result = await post("scripts", { items: saved });
+    if (key !== placeKey()) return;
+    scripts = result.items;
     scriptsRevision++;
     scriptsFor = placeKey();
     drawHeader();
     toast(tr("Scripts saved", "脚本已保存"));
+    return scripts;
   }
   async function runScript(item) {
     if (!view.session && !(await ensureSession())) return;
@@ -420,8 +425,7 @@
       `在 ${tree.path} 继续当前会话？文件不会移动，撤销只影响所选工作树。请先关闭当前会话的终端。`);
     if (!await confirmDialog(title, detail, tr("Switch worktree", "切换工作树")) || view.session !== sid) return;
     try {
-      const { state } = await post("switch-worktree", { from, path: tree.path, branch: tree.branch,
-        snapshot_identity: tree.identity, snapshot_node: tree.node, snapshot_bookmark: tree.bookmark });
+      const { state } = await post("switch-worktree", { from, path: tree.path, snapshot_identity: tree.identity });
       if (view.session === sid && view.state?.cwd === from) setState(state);
     } catch (err) { soon(); throw err; }
   }
@@ -448,6 +452,7 @@
   const TABS = [["changes", "Changes", "改动"], ["files", "Files", "文件"], ["git", "Git", "Git"],
     ["preview", "Preview", "预览"], ["taskPanel", "Task panel", "任务面板"],
     ["scheduler", "Scheduled tasks", "定时任务"], ["bot", "Bot", "Bot"]];
+  const conversationTabs = () => view.state?.waterfall_stage ? [...TABS, ["flow", "Flow", "流"]] : TABS;
   // in the panel's header, in its title's place: the tab says what the panel shows
   const tabs = el("nav", "drawer-tabs");
   tabs.setAttribute("aria-label", tr("Side panel", "侧边面板"));
@@ -458,7 +463,8 @@
   back.addEventListener("click", () => openPanel("files"));
   tabs.before(back);
   function openPanel(key, options) {
-    if (!TABS.some(([tab]) => tab === key) || (key === "changes" && !view.session)) key = "files";
+    if (view.projectView) return window.freehandProject.open(key);
+    if (!conversationTabs().some(([tab]) => tab === key) || (key === "changes" && !view.session)) key = "files";
     return window.freehandTaskPanel.leave(() => {
       keep("freehand.panelTab", key);
       if (key === "changes") return guard(showChanges)();
@@ -469,17 +475,19 @@
     const focused = tabs.contains(document.activeElement) ? document.activeElement.dataset.panel : null;
     // a document open from the list is not the list: the panel goes back to it instead
     const active = kind === "workbench" ? window.freehandWorkbench?.selected() : kind === "files" ? null : kind;
-    tabs.hidden = !TABS.some(([key]) => key === active);
+    const available = active === "flowInfo" ? [["flowInfo", "Flow info", "流信息"]]
+      : view.projectView ? window.freehandProject.tabs() : conversationTabs();
+    tabs.hidden = !available.some(([key]) => key === active);
     back.hidden = kind !== "files";
     $("drawer").classList.toggle("tabbed", !tabs.hidden);
     if (active === "tasks") $("inbox").setAttribute("aria-current", "page");
     else $("inbox").removeAttribute("aria-current");
-    tabs.replaceChildren(...TABS.map(([key, en, cn]) => {
+    tabs.replaceChildren(...available.map(([key, en, cn]) => {
       const title = key === "git" && summary?.vcs === "hg" ? "Hg" : tr(en, cn);
       const b = button(key === active ? "on" : "", "", title);
       b.dataset.panel = key;
       b.setAttribute("aria-current", String(key === active));
-      b.addEventListener("click", () => openPanel(key));
+      if (key !== "flowInfo") b.addEventListener("click", () => openPanel(key));
       return b;
     }));
     if (focused && !tabs.hidden) tabs.querySelector(`[data-panel="${focused}"]`)?.focus({ preventScroll: true });
@@ -487,10 +495,12 @@
   }
   function togglePanel() {
     if (!$("drawer").hidden) { window.freehandTaskPanel.leave(closeDrawer); return; }
+    if (view.projectView) return window.freehandProject.open();
     // what was looked at last, while it still has something to show: a preview only where a site was opened, and
     // changes only in a conversation; else what this conversation changed, if anything, or its files
     const sid = view.session, saved = recall("freehand.panelTab", null);
     const shows = { taskPanel: true, scheduler: true, bot: true, changes: Boolean(sid), files: true,
+      flow: Boolean(view.state?.waterfall_stage),
       git: Boolean(summary?.repo),
       preview: Boolean(sid && recall("freehand.previewURLs", {})[sid]) };
     openPanel(saved && shows[saved] ? saved : sid && view.changes?.files?.length ? "changes" : "files");
@@ -645,6 +655,7 @@
       if (!list.length) hideDock();
     }
     function show() {
+      if (view.projectView) return;
       dock.hidden = false;
       layout();
       if (loading?.version === revision) return loading.promise;
@@ -739,13 +750,17 @@
         else void refresh({ initial: true });
       }
       terminal.sessionChanged();
-    } else if (wasBusy && !busy) soon();
+    } else if (wasBusy && !busy) {
+      // A turn can remove worktrees; leave the visible snapshot alone until a manual refresh.
+      if (checkout()?.tab === "Worktrees") void checkBranch();
+      else soon();
+    }
     wasBusy = busy;
     drawHeader();
   });
   addEventListener("freehand-checkout-invalidated", () => soon());
   window.freehandPanels = { switchWorktree, shareOptions, gitOptions, drawTabs, openPanel, togglePanel,
-    terminal, refresh,
+    terminal, refresh, editScripts, get, button, checkoutPicker: draftBar.picker,
     checkBranch, gitTab: () => checkout()?.tab, scheduleRefresh: soon, summary: () => summary };
   drawAll();
 })();

@@ -4,6 +4,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import time
 from pathlib import Path
 
 from freehand import checkout_guard, conversation_tree, git_worktrees, hgshares, session, vcs, workbench
@@ -15,6 +16,7 @@ UNKNOWN = 'Cannot safely verify the worktree and its conversations.'
 OCCUPIED = 'Switch or delete the other conversations before removing this worktree.'
 BUSY = 'Wait for the conversation, shell commands and checkpoints to finish.'
 TERMINALS = 'Close integrated terminals in this worktree first.'
+RECENT = 'The latest commit is less than seven days old or its date is unavailable.'
 
 
 def _within(raw, target: Path) -> bool:
@@ -28,7 +30,7 @@ def occupants(hub, target: Path, sid: str, users: list[dict]) -> None:
     # controllers: another process can have switched a session while this window still has its old cwd.
     controllers = hub.controllers.copy()
     uncertain = False
-    for folder in session.sessions_dir().iterdir():
+    for folder in session.sessions_dir().iterdir() if session.sessions_dir().exists() else ():
         if folder.name == sid:
             continue
         if folder.is_symlink():
@@ -74,14 +76,19 @@ def _idle(hub, sid: str, target: Path, cwd: Path, *, locked: bool) -> None:
         require(t.process.poll() is not None or (t.owner != sid and not _within(t.cwd, target)), TERMINALS, 409)
 
 
-def _checkout(hub, sid: str, result: dict, *, locked: bool) -> dict | None:
-    folder = session.sessions_dir() / sid
-    require(not folder.is_symlink(), UNKNOWN, 409)
-    info = read_json(folder / 'session.json')
-    cfg = read_json(folder / 'config.json')
-    require(info.get('id') == sid and info.get('interactive') and Path(info['cwd']).is_absolute()
-            and Path(cfg['workdir']).is_absolute(), UNKNOWN, 409)
-    cwd = Path(cfg['workdir']).resolve(strict=True)
+def _checkout(hub, sid: str, result: dict, *, locked: bool, flow: Path | None = None) -> dict | None:
+    if flow is not None:
+        cwd = flow.resolve(strict=True)
+        require(cwd == flow, CHANGED, 409)
+        info = {'cwd': str(cwd)}
+    else:
+        folder = session.sessions_dir() / sid
+        require(not folder.is_symlink(), UNKNOWN, 409)
+        info = read_json(folder / 'session.json')
+        cfg = read_json(folder / 'config.json')
+        require(info.get('id') == sid and info.get('interactive') and Path(info['cwd']).is_absolute()
+                and Path(cfg['workdir']).is_absolute(), UNKNOWN, 409)
+        cwd = Path(cfg['workdir']).resolve(strict=True)
     here = vcs.workspace(cwd)
     if not here.get('worktree'):
         require(not info.get('worktree'), UNKNOWN, 409)
@@ -89,6 +96,7 @@ def _checkout(hub, sid: str, result: dict, *, locked: bool) -> dict | None:
     if here.get('main_worktree') == here['worktree']:
         return None
     target = Path(here['worktree'])
+    require(flow is None or target == flow, CHANGED, 409)
     result.update(path=str(target), vcs=here['vcs'], branch=here.get('branch'), bookmark=here.get('bookmark'))
     if not locked:
         occupants(hub, target, sid, result.setdefault('occupants', []))
@@ -97,7 +105,7 @@ def _checkout(hub, sid: str, result: dict, *, locked: bool) -> dict | None:
     if here['vcs'] == 'git':
         require(here.get('branch') and here['branch'] != '(detached HEAD)',
                 'Switch to a branch before removing this worktree.', 409)
-    _idle(hub, sid, target, cwd, locked=locked)
+    _idle(hub, sid if flow is None else '', target, cwd, locked=locked or flow is not None)
     return here
 
 
@@ -107,11 +115,15 @@ def _consent(sid: str, here: dict, identity, revision) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def preview(hub, sid: str) -> dict:
+def _stale(committed) -> bool:
+    return type(committed) is int and committed <= time.time() - 7 * 24 * 60 * 60
+
+
+def preview(hub, sid: str, *, flow: Path | None = None, cleanup: bool = False) -> dict:
     require(sid and Path(sid).name == sid and sid not in ('.', '..'), UNKNOWN, 409)
     result = {}
     try:
-        here = _checkout(hub, sid, result, locked=False)
+        here = _checkout(hub, sid, result, locked=False, flow=flow)
         if not here:
             return result
         main, target = Path(here['main_worktree']), Path(here['worktree'])
@@ -124,6 +136,13 @@ def preview(hub, sid: str) -> dict:
             require(records.get(str(target), {}).get('managed'), git_worktrees.NOT_MANAGED, 409)
             identity = hgshares.identity(target)
             revision = hgshares.check_removal(hub.workbench, main, target, records, exclude=sid)
+        if cleanup:
+            if here['vcs'] == 'git':
+                stamp = workbench.read_git(target, 'log', '-1', '--format=%ct', revision, '--', names=[]).strip()
+                result.update(node=revision, committed=int(stamp) if stamp.isdigit() else None)
+            else:
+                result.update(node=revision['node'], committed=revision['committed'])
+            require(_stale(result['committed']), RECENT, 409)
         result['confirmation'] = _consent(sid, here, identity, revision)
     except (ControlError, WorkbenchError) as exc:
         result['reason'] = str(exc)
@@ -132,15 +151,47 @@ def preview(hub, sid: str) -> dict:
     return result
 
 
-def _remove_checkout(hub, sid: str, confirmation: str) -> None:
-    here = _checkout(hub, sid, {}, locked=True)
+def _cleanup_target(cwd: Path, raw: object) -> tuple[Path, bool]:
+    """Scope the existing preview/removal checks to a sibling of the requesting conversation."""
+    require(isinstance(raw, str) and raw, UNKNOWN, 409)
+    target = Path(raw)
+    require(target.is_absolute() and target == target.resolve() and target.is_dir()
+            and not checkout_guard.within(cwd, target), CHANGED, 409)
+    if root := vcs.hg_root(cwd):
+        main = hgshares.main_root(root)
+        require(session.trust(main) is True, 'Trust the main working folder first.', 403)
+        hgshares.verified(main, target, read_json(hgshares.registry(main)))
+        return target, True
+    rows = workbench.registered_worktrees(cwd, snapshot=True)
+    require(any(row['path'] == str(target) for row in rows[1:]), CHANGED, 409)
+    return target, False
+
+
+def cleanup_preview(hub, c, cwd: Path, raw: object) -> dict:
+    target, _ = _cleanup_target(cwd, raw)
+    return preview(hub, c.dir.name, flow=target, cleanup=True)
+
+
+def retire_confirmed_share(hub, c, cwd: Path, data: dict) -> dict:
+    target, hg = _cleanup_target(cwd, data.get('path'))
+    confirmation = data.get('cleanup_confirmation')
+    require(hg and data.get('confirm') is True and isinstance(confirmation, str) and confirmation, CHANGED, 409)
+    try:
+        return _remove_checkout(hub, c.dir.name, confirmation, flow=target, cleanup=True)
+    except checkout_guard.Busy:
+        raise WorkbenchError('The worktree is busy. Please try again shortly.', 409) from None
+
+
+def _remove_checkout(hub, sid: str, confirmation: str, *, flow: Path | None = None,
+                     cleanup: bool = False) -> dict:
+    here = _checkout(hub, sid, {}, locked=True, flow=flow)
     require(here, CHANGED, 409)
     main, target = Path(here['main_worktree']), Path(here['worktree'])
     if here['vcs'] == 'git':
         def verify() -> None:
             # The ordinary workbench checks may scan a long session history. Recheck *after* those reads:
             # Git itself would still remove a clean checkout switched to a different branch.
-            require(_checkout(hub, sid, {}, locked=True) == here, CHANGED, 409)
+            require(_checkout(hub, sid, {}, locked=True, flow=flow) == here, CHANGED, 409)
             identity = git_worktrees.verified(main, target)
             revision = git_worktrees.check_clean(target, identity)
             require(_consent(sid, here, identity, revision) == confirmation, CHANGED, 409)
@@ -150,14 +201,16 @@ def _remove_checkout(hub, sid: str, confirmation: str) -> None:
             hub.workbench.remove_git_worktree(main, target, exclude=sid, verify=verify)
             with contextlib.suppress(OSError):  # A stale receipt cannot authorize a replacement directory.
                 git_worktrees.receipt(target).unlink(missing_ok=True)
+        return {}
     else:
         with (hgshares.writing(target, blocking=False) as (root, records),
               checkout_guard.binding(target, blocking=False)):
             occupants(hub, target, sid, [])
             identity = hgshares.identity(target)
             revision = hgshares.check_removal(hub.workbench, root, target, records, exclude=sid)
+            require(not cleanup or _stale(revision['committed']), RECENT, 409)
             require(_consent(sid, here, identity, revision) == confirmation, CHANGED, 409)
-            hgshares.retire(hub.workbench, root, target, records, exclude=sid)
+            return hgshares.retire(hub.workbench, root, target, records, exclude=sid)
 
 
 def remove(hub, c, confirmation) -> None:

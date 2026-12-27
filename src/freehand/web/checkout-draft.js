@@ -139,7 +139,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       const b = button('draft-option', w.path, path, ref, info);
       b.dataset.key = w.path;
       b.tabIndex = -1;
-      b.disabled = !w.identity || w.error || (w.unregistered && !w.selectable && !w.needsTrust);
+      b.disabled = !w.identity || (w.unregistered && !w.selectable && !w.needsTrust);
       const chosen = selected && w === tree;
       b.setAttribute('aria-pressed', String(chosen));
       if (chosen) b.append(icon('check'));
@@ -154,8 +154,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
   function applySnapshot(p, data) {
     // Draft-only reference reads and choices never mutate the shared snapshot.
     const existing = new Map(p.data.worktrees.map(w => [w.path, w]));
-    const visible = data.worktrees.filter(w => !w.bare && !w.prunable &&
-      (w.path === data.root || !data.hidden?.includes(w.path)));
+    const visible = data.worktrees.filter(w => !w.bare && !w.prunable);
     const rows = visible.map(w => {
       const old = existing.get(w.path);
       if (!old || old.identity !== w.identity) return { ...w };
@@ -212,7 +211,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     else if (p.manualBranch) p.edits.branch = p.fields.branch.value;
     const matches = directory ? trees.filter(w => baseName(w.path) === value) : [];
     p.plan = { action: 'use' };
-    if (matches.length === 1 && matches[0].identity && !matches[0].error) {
+    if (matches.length === 1 && matches[0].identity) {
       p.tree = matches[0];
       p.invalidTree = false;
       if (p.hg) mercurial.load(p, p.tree);
@@ -352,7 +351,9 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       // openFolder first clears the previous session, then installs the new overview.
       if (view.opening) await view.opening;
       if (!current(p)) return;
-      const query = view.newParent ? { parent: view.newParent } : {};
+      // A layout-only parent has no checkout to inherit.
+      const parent = view.newParent;
+      const query = parent && !parent.startsWith('empty-') ? { parent } : {};
       const data = await get('worktree-snapshot', query, p.controller.signal);
       if (!current(p)) return;
       if (data.init) {
@@ -399,7 +400,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     init.reset();
     panel.hidden = true;
     detach(old);
-    if (view.session || !view.cwd) return;
+    if (view.session || view.projectView || !view.cwd) return;
     page = { load: sessionLoad, cwd: view.cwd, controller: new AbortController() };
     page.ready = load(page);
   }

@@ -1,7 +1,7 @@
 // Panels owns the checkout data, trust checks and mutations. The bar only renders and routes user choices.
 window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcileMenu,
   switchWorktree, get, post, refresh }) => {
-  const checkoutBar = el("div");
+  const checkoutBar = el("fieldset");
   checkoutBar.id = "checkout-bar";
   const treeChip = button("chip worktree", ""), branchChip = button("chip branch", "");
   treeChip.setAttribute("aria-haspopup", "dialog");
@@ -38,22 +38,26 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
       : branch || (hg ? tr("Hg Share", "Hg 共享目录") : tr("Detached HEAD", "游离 HEAD"));
     return { label, bookmark: hg && !s.error && s.bookmark };
   }
-  let shown, checkId = 0, checkTimer;
+  let shown, checkTimer;
   async function checkBranch() {
-    if (!shown || shown.key !== placeKey() || document.hidden) return;
-    const id = ++checkId;
-    const { key } = shown;
+    const target = shown;
+    if (!target || target.checking || target.key !== placeKey() || document.hidden) return;
+    clearTimeout(checkTimer);
+    target.checking = true;
+    const { key } = target;
     const cwd = view.state?.cwd;
     let data;
     try {
       data = await get("checkout-picker", { picker: "current", ...(view.session ? { cwd } : {}) });
     } catch { return; } // An unavailable repository is not evidence of a different branch.
-    if (id !== checkId || key !== placeKey() || (view.session && data.cwd !== cwd)) return;
+    finally { target.checking = false; }
+    if (target !== shown || key !== placeKey() || (view.session && data.cwd !== cwd)) return;
     if (typeof data.branch !== "string") return;
     if (data.branch_error || shown.branch !== (data.assigned_branch ?? shown.branch)) {
       return refresh({ pr: false, overview: () => key === placeKey() });
     }
-    showMismatch(data.branch);
+    target.actual = data.branch;
+    showMismatch();
   }
   function warningIcon() {
     const warning = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -65,8 +69,8 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
       + '<path d="M10 7v5m0 3v.1" stroke="#382800" stroke-width="2" stroke-linecap="round"/>';
     return warning;
   }
-  function showMismatch(actualBranch) {
-    const { branch, title } = shown;
+  function showMismatch() {
+    const { branch, title, actual: actualBranch } = shown;
     const mark = branchChip.querySelector(".checkout-icon");
     if (actualBranch !== branch) {
       const actual = actualBranch || tr("Detached HEAD", "游离 HEAD");
@@ -90,9 +94,8 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
   branchChip.addEventListener("pointerenter", scheduleCheck);
   branchChip.addEventListener("focus", scheduleCheck);
   branchChip.addEventListener("click", () => clearTimeout(checkTimer));
-  function drawBranch(s = summary()) {
+  function drawBranch(s = summary(), previous) {
     clearTimeout(checkTimer);
-    ++checkId;
     shown = null;
     treeChip.hidden = branchChip.hidden = !s?.repo || !view.session;
     if (!branchChip.hidden) {
@@ -103,9 +106,13 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
         assigned === s.branch && bookmark);
       if (s.branch_error) {
         chip(branchChip, warningIcon(), tr("Invalid branch settings", "分支配置无效"), s.branch_error);
-      } else if (!s.preview && !s.error && typeof s.branch === "string") {
-        shown = { key: placeKey(), branch: assigned, title: branchChip.title };
-        showMismatch(s.branch);
+      } else if (!s.error && typeof s.branch === "string") {
+        // A preview supplies the expected branch only. Relabeling preserves the live check, even in flight.
+        const key = placeKey();
+        shown = previous?.key === key && previous.branch === assigned ? previous
+          : { key, branch: assigned, actual: s.preview ? null : s.branch };
+        shown.title = branchChip.title;
+        if (shown.actual !== null) showMismatch();
       }
     }
     mergeTarget.render(s);
@@ -134,8 +141,9 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
       }
     });
   }
-  function picker(anchor, current, choices, { before = [], after = [], hg = false, footer, reload } = {}) {
-    const trees = anchor === treeChip, kind = trees ? "worktree" : "branch";
+  function picker(anchor, current, choices,
+                  { before = [], after = [], hg = false, footer, reload, trees = anchor === treeChip } = {}) {
+    const kind = trees ? "worktree" : "branch";
     view.menuFrom = anchor;
     anchor.setAttribute("aria-expanded", "true");
     const pop = el("div", `pop checkout-menu ${trees ? "worktrees" : "branches"}-menu`);
@@ -313,7 +321,6 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
         const changes = !hg && s.changes ? ` · ${s.changes} ${tr('changed', '个改动')}` : '';
         heading.append(refLabel(branch + changes));
         if (active) heading.append(refLabel(active, true));
-        heading.append(icon('check'));
       }
       const choice = (name, bookmark) => {
         const label = refLabel(name, bookmark);
@@ -337,7 +344,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     const entries = data => {
       const rows = window.freehandCheckoutActivity.sorted(data.worktrees, data);
       return rows.flatMap(({ tree: w }) => {
-        if (w.path === data.root || data.hidden?.includes(w.path) || w.bare || w.prunable || w.error || !w.identity
+        if (w.path === data.root || w.bare || w.prunable || !w.identity
             || (w.unregistered && !w.selectable && !w.needsTrust)) return [];
         const label = el("span", "menu-label");
         label.append(treePath(w.path), snapshots.count(data, w.path));
@@ -366,7 +373,8 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
       updateEmpty();
     });
   }));
-  new MutationObserver(() => drawBranch()).observe(document.documentElement, { attributeFilter: ["lang"] });
+  new MutationObserver(() => drawBranch(summary(), shown))
+    .observe(document.documentElement, { attributeFilter: ["lang"] });
   const mergeTarget = window.freehandMergeTarget({ tr, button, bar: checkoutBar, chip, picker, refLabel,
     placeKey, reconcileMenu, get, post, refresh, refRefresh });
   return { branchChip, drawBranch, branchMenu, mergeTarget, picker, listKeys, refLabel, checkBranch };

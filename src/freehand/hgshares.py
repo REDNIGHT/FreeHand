@@ -5,15 +5,18 @@ import contextlib
 import hashlib
 import os
 import re
+import sys
 import tempfile
 import threading
 import unicodedata
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from subprocess import DEVNULL, CalledProcessError
+from subprocess import run as run_trash
 
 from freehand import checkout_guard, hgflow, session
-from freehand.runtime import auth
+from freehand.runtime import auth, osutil
 from freehand.vcs import HgError, hg, hg_root
 from freehand.workbench import Workbench, WorkbenchError, all_records, locked, read_json, require
 
@@ -28,7 +31,7 @@ def _same_metadata(path: Path, expected: Path) -> bool:
     if unicodedata.normalize('NFC', str(path)).casefold() != unicodedata.normalize('NFC', str(expected)).casefold():
         return False
     with contextlib.suppress(OSError, ValueError):
-        return not path.is_symlink() and path.samefile(expected)
+        return not osutil.is_link(path) and path.samefile(expected)
     return False
 
 
@@ -91,9 +94,9 @@ def _points_to(target: Path, main: Path) -> bool:
     meta = target / '.hg'
     pointer = meta / 'sharedpath'
     requires = meta / 'requires'
-    if target.is_symlink() or meta.is_symlink() or not pointer.is_file() or pointer.is_symlink():
+    if osutil.is_link(target) or osutil.is_link(meta) or not pointer.is_file() or osutil.is_link(pointer):
         return False
-    if not requires.is_file() or requires.is_symlink() or (target / '.git').exists() or target.resolve() != target:
+    if not requires.is_file() or osutil.is_link(requires) or (target / '.git').exists() or target.resolve() != target:
         return False
     with requires.open('rb') as stream:
         flags = stream.read(4096).splitlines()
@@ -224,7 +227,7 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
     main = main_root(root)
     records = read_json(registry(main))
     if scan and root == main and any(r.get('hidden') for r in records.values()) and session.trust(main) is True:
-        # Keep ownership and integration checks intact across a list-only removal.
+        # Keep ownership intact across a list-only removal.
         with writing(main) as (_, records):
             for path, record in records.items():
                 if record.get('hidden'):
@@ -314,7 +317,6 @@ def create(root: Path, main: Path, records: dict, data: dict, *, prefer_name: bo
     base = data.get('base') or '.'
     require(base != '0' * 40, 'Make a first commit before creating a Share. 请先完成首次提交。')
     node, _ = hgflow.revision(root, base)
-    tip = int(hg(root, 'log', '-r', 'tip', '-T', '{rev}'))
     parent = auth.home().resolve() / 'worktrees/hg'
     require(parent.resolve() == parent and not parent.is_relative_to(main), 'Choose a separate Freehand home.')
     parent.mkdir(parents=True, exist_ok=True)
@@ -337,7 +339,7 @@ def create(root: Path, main: Path, records: dict, data: dict, *, prefer_name: bo
             hg(checkout, 'bookmark', '--', extra)
         require(not os.path.lexists(target), 'That working folder already exists.', 409)
         checkout.rename(target)
-    records[str(target)] = {'managed': True, 'identity': identity(target), 'nodes': [node], 'tip': tip}
+    records[str(target)] = {'managed': True, 'identity': identity(target)}
     session._atomic_write_json(registry(main), records)
     return target
 
@@ -391,10 +393,6 @@ def switch(move, cwd: Path, root: Path, data: dict) -> dict:
                 require(level is not None and level == session.trust(main),
                         'Use a new conversation for working folders with different trust decisions.', 403)
         here = hgflow.current(target)
-        if data.get('snapshot_node'):
-            require((here['node'], here['branch'], here['bookmark']) ==
-                    (data['snapshot_node'], data.get('branch'), data.get('snapshot_bookmark')),
-                    'Share changed. Refresh and try again. 工作树已变化，请刷新后重试。', 409)
         return move(cwd, target, here['bookmark'] or here['branch'])
 
 
@@ -437,21 +435,6 @@ def check_removal(bench: Workbench, main: Path, target: Path, records: dict, *, 
         if Path(directory) == target:
             dirs.remove('.hg')
         require(not {'.git', '.hg'}.intersection(dirs), 'Nested repositories must be moved first.', 409)
-    # A switch must not hide an unintegrated commit. Include local bookmarks as well as recorded parents.
-    nodes = {*record['nodes'], here['node']}
-    nodes.update(hg(target, 'bookmarks', '-T', '{node}\\n').splitlines())
-    require(all(re.fullmatch('[0-9a-f]{40}', n) for n in nodes), 'Invalid Share record.')
-    # Hg has no per-working-copy reflog. Also protect commits made from a terminal and then switched
-    # away from, unless another registered Share explicitly accounts for them.
-    other = {n for path, r in records.items() if path != str(target) for n in r.get('commits', [])}
-    require(all(re.fullmatch('[0-9a-f]{40}', n) for n in other), 'Invalid Share record.')
-    known = ' or '.join(f'id("{n}")' for n in nodes)
-    since = f'({int(record["tip"])}:tip - {int(record["tip"])})'
-    if other:
-        since += ' - ancestors(' + ' or '.join(f'id("{n}")' for n in other) + ')'
-    unmerged = f'(({known}) or ({since})) - ancestors(.)'
-    require(not hg(main, 'log', '-l', '1', '-r', unmerged, '-T', '{node}'),
-            'The Share has unintegrated commits. Merge them first.', 409)
     require(not any(os.path.lexists(p) for p in (target / '.hg/wlock', main / '.hg/store/lock')),
             'Mercurial is busy.', 409)
     return here
@@ -462,18 +445,35 @@ def remove(bench: Workbench, main: Path, target: Path, records: dict) -> dict:
     return retire(bench, main, target, records)
 
 
+def _system_trash(target: Path) -> None:
+    if sys.platform == 'win32':
+        from freehand.hg_trash_windows import recycle
+        recycle(target)
+    elif sys.platform == 'darwin':
+        run_trash(['/usr/bin/trash', '-s', str(target)], stdin=DEVNULL, capture_output=True, check=True)
+    elif sys.platform == 'linux':
+        run_trash(['gio', 'trash', '--', str(target)], stdin=DEVNULL, capture_output=True, check=True)
+    else:
+        raise OSError('System Trash unavailable')
+
+
 def retire(bench: Workbench, main: Path, target: Path, records: dict, *, exclude: str | None = None) -> dict:
-    # Retire by atomic rename, never recursive deletion: even a late external write remains recoverable.
-    retired = auth.home().resolve() / 'retired-hg'
-    retired.mkdir(exist_ok=True)
-    require(retired.resolve() == retired, 'The recovery folder is a link.')
-    dest = retired / uuid.uuid4().hex
     verified(main, target, records)
     idle(bench, target, removing=True, exclude=exclude)
-    target.rename(dest)
+    try:
+        _system_trash(target)
+    except (OSError, CalledProcessError) as exc:
+        message = 'Could not move the Hg Share to the system Trash.'
+        if isinstance(exc, FileNotFoundError):
+            if sys.platform == 'darwin':
+                message = 'Moving an Hg Share to the system Trash requires macOS 15 or later.'
+            elif sys.platform == 'linux':
+                message = 'Moving an Hg Share to the system Trash requires gio.'
+        raise WorkbenchError(message, 409) from None
+    require(not os.path.lexists(target), 'Could not move the Hg Share to the system Trash.', 409)
     del records[str(target)]
     session._atomic_write_json(registry(main), records)
-    return {'retired': str(dest)}
+    return {'trashed': True}
 
 
 def _forget_saved(main: Path, target: Path, *, required: bool) -> None:
@@ -527,15 +527,4 @@ def operate(bench: Workbench, root: Path, data: dict) -> dict:
         record = records.get(str(root), {})
         if record.get('managed') and action in ('switch', 'commit', 'branch-close', 'merge-ref'):
             verified(main, root, records)
-            nodes = record['nodes']
-            before = hgflow.current(root)['node']
-            if before not in nodes:
-                nodes.append(before)
-                session._atomic_write_json(registry(main), records)
-        result = hgflow.operate(root, data)
-        if record.get('managed') and action in ('commit', 'branch-close'):
-            node = result.get('commit') or hgflow.current(root)['node']
-            record.setdefault('commits', []).append(node)
-            record['nodes'].append(node)
-            session._atomic_write_json(registry(main), records)
-        return result
+        return hgflow.operate(root, data)

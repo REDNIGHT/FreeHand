@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import contextlib
+import ntpath
 import re
 import threading
 import unicodedata
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from freehand import session
-from freehand.runtime import auth
+from freehand.runtime import auth, osutil
 
 _lock = threading.Lock()
 
@@ -23,20 +24,24 @@ def exclusive(lock, path: Path, *, blocking: bool):
         raise Busy
     try:
         with path.open('a+') as stream:
-            if session.fcntl:
-                flags = session.fcntl.LOCK_EX | (0 if blocking else session.fcntl.LOCK_NB)
-                try:
-                    session.fcntl.flock(stream, flags)
-                except BlockingIOError:
-                    raise Busy from None
+            try:
+                osutil.lock(stream, blocking=blocking)
+            except BlockingIOError:
+                raise Busy from None
             yield
     finally:
         lock.release()
 
 
 def valid_directory(name: object) -> bool:
-    return (isinstance(name, str) and bool(re.fullmatch(r'[\w.-][\w .-]{0,99}', name))
-            and not name.endswith((' ', '.')) and name.casefold() not in ('.git', '.hg'))
+    if not isinstance(name, str) or not re.fullmatch(r'[\w.-][\w .-]{0,99}', name):
+        return False
+    if name.endswith((' ', '.')) or name.casefold() in ('.git', '.hg'):
+        return False
+    if not osutil.WINDOWS:
+        return True
+    # Python 3.13 moved Windows device name checks from pathlib to ntpath.
+    return not (ntpath.isreserved(name) if hasattr(ntpath, 'isreserved') else PureWindowsPath(name).is_reserved())
 
 
 def within(path: Path, target: Path) -> bool:

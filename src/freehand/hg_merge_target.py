@@ -7,7 +7,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from freehand import conversation_branch, hgflow, hgshares, session
+from freehand import conversation_branch, hgflow, hgshares
 from freehand.control_events import ControlError
 from freehand.merge_target import STALE, MergeBlocked, ai_enabled, handoff, record_merge
 from freehand.vcs import HgError, hg, hg_root
@@ -258,7 +258,7 @@ def _merge_in_temporary_share(main: Path, dest: Path, source: dict, target: dict
         require(staged['node'] == target['node'] and staged['branch'] == target['branch']
                 and not staged['bookmark'], STALE, 409)
         require(target in _refs(dest, 'bookmark' if target['bookmark'] else 'branch'), STALE, 409)
-        reason = _integrate(main, {}, source, staged, scratch)
+        reason = _integrate(source, staged, scratch)
         if not reason and target['bookmark']:
             result = hgflow.current(scratch)['node']
             require(target in _refs(dest, 'bookmark') and hgflow.current(dest) == checkout, STALE, 409)
@@ -266,8 +266,7 @@ def _merge_in_temporary_share(main: Path, dest: Path, source: dict, target: dict
         return reason
 
 
-def _merge(bench, root: Path, dest: Path, data: dict, main: Path, records: dict,
-           target: dict, diverged: bool) -> str | None:
+def _merge(bench, root: Path, dest: Path, data: dict, main: Path, target: dict, diverged: bool) -> str | None:
     incoming = data['action'] == 'merge-from-main'
     check_dest = not incoming and dest != root
     try:
@@ -286,14 +285,14 @@ def _merge(bench, root: Path, dest: Path, data: dict, main: Path, records: dict,
     require(source['node'] == data.get('sourceId') and source['branch'] == data.get('branch')
             and source['bookmark'] == data.get('bookmark'), STALE, 409)
     if incoming:
-        return _integrate(main, records, target, source, root, back=True)
+        return _integrate(target, source, root, back=True)
     exact = _ref(dest, checkout) == data['destination'] and checkout['node'] == target['node']
     if not exact:
         # A private bookmark may be inactive, but never move an active one behind its checkout's back.
         require(not target['bookmark'] or checkout['bookmark'] != target['bookmark'], STALE, 409)
         require(dest == main or target['bookmark'], STALE, 409)
     if diverged:
-        reason = _integrate(main, records, target, source, root)
+        reason = _integrate(target, source, root)
         if reason:
             return reason
         hgshares.idle(bench, root)
@@ -317,10 +316,10 @@ def _merge(bench, root: Path, dest: Path, data: dict, main: Path, records: dict,
                 return ''
     if not exact:
         return _merge_in_temporary_share(main, dest, source, target, checkout)
-    return _integrate(main, records, source, target, dest)
+    return _integrate(source, target, dest)
 
 
-def _integrate(main: Path, records: dict, source: dict, target: dict, dest: Path, *, back=False) -> str | None:
+def _integrate(source: dict, target: dict, dest: Path, *, back=False) -> str | None:
     result = hgflow.integrate(dest, source['node'], target['node'], target=target)
     if result['result'] == 'integrated':
         return None  # Already included: no new merge to show in the conversation.
@@ -334,12 +333,6 @@ def _integrate(main: Path, records: dict, source: dict, target: dict, dest: Path
         return 'Hg 合并冲突，本次合并已撤销。'
     sync_only = back and result['result'] == 'pending'
     hg(dest, 'commit', '-m', SYNC_MESSAGE if sync_only else f"Merge {source['branch']} into {target['branch']}")
-    record = records.get(str(dest), {})
-    if record.get('managed'):
-        node = hgflow.current(dest)['node']
-        record.setdefault('commits', []).append(node)
-        record['nodes'].extend([target['node'], node])
-        session._atomic_write_json(hgshares.registry(main), records)
     return ''
 
 
@@ -375,7 +368,7 @@ def operate(bench, c, root: Path, data: dict) -> dict:
         if not incoming and dest != main and dest != root:
             _check_bound_share(main, here, other)
         try:
-            reason = _merge(bench, root, dest, data, main, records, other, state['incoming'])
+            reason = _merge(bench, root, dest, data, main, other, state['incoming'])
         except MergeBlocked as exc:
             return {'merged': False, 'reason': str(exc)}
         except (HgError, OSError, WorkbenchError, ControlError) as exc:

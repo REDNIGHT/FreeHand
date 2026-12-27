@@ -113,6 +113,28 @@ def branch_view(root: Path) -> dict[str, Any]:
             "branch_dates": dates, "branch_commits": commits, "upstream": upstream, "ahead": ahead, "behind": behind}
 
 
+def cleanup_context(c, cwd: Path) -> dict:
+    from freehand import conversation_branch, merge_target
+
+    root = git_root(cwd)
+    page = branch_view(root)
+    mainline = merge_target.git_target(root, conversation_branch.merge_prefs(c.dir))
+    require(mainline in page['branch_commits'], 'Set a local mainline first. 请先设置本地主线分支。', 409)
+    return {'root': str(root), 'mainline': mainline, 'branch': page['branch'],
+            'branches': {name: page['branch_dates'].get(name) for name in page['branches']},
+            'settings': str(c.dir / conversation_branch.FILE)}
+
+
+def history(root: Path) -> list[dict]:
+    if not _try(root, 'rev-parse', '--verify', 'HEAD'):
+        return []
+    raw = workbench.read_git(root, 'log', '--first-parent', '-30', '-z',
+                             '--format=%H%x00%P%x00%ct%x00%an%x00%B', names=[])
+    fields = raw.split('\0')
+    return [dict(node=node, parents=parents.split(), time=int(stamp), author=author, message=message.strip())
+            for node, parents, stamp, author, message in zip(*[iter(fields)] * 5)]
+
+
 def worktree_view(root: Path) -> dict[str, Any]:
     from freehand import checkout_activity
     view = branch_view(root)
@@ -130,6 +152,9 @@ def summary(cwd: Path, pr: bool = True, *, tab: str = "") -> dict[str, Any]:
     try:
         root = git_root(cwd)
     except WorkbenchError:
+        # A visible tab should report broken installations and damaged checkouts, not hide them as empty.
+        if tab and (not shutil.which(workbench.GIT[0]) or not workbench.outside_repository(cwd)):
+            raise
         return {"repo": False}
     if tab == "Branches":
         return branch_view(root)

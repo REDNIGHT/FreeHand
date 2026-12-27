@@ -1,5 +1,7 @@
 """Target selection does not switch the source branch or consume the draft."""
-from browser_ui import click, review_screenshots
+import pytest
+
+from browser_ui import click, key, review_screenshots
 from freehand import conversation_branch
 import test_web_e2e as e2e
 import test_workbench as wb
@@ -7,6 +9,9 @@ import test_merge_target as targets
 from test_conversation_tree import saved
 from test_merge_target import commit
 from test_web_workbench import start
+from test_workspace_context import model as responses
+
+model = responses
 
 client = wb.client
 checkout = targets.checkout
@@ -37,6 +42,65 @@ def check_arrows(page, forward, reverse):
     }})()""")
 
 
+@pytest.mark.parametrize('stale', [False, True])
+def test_merge_pauses_sending_only_in_originating_chat(client, checkout, chrome_page, stale):
+    c, sent = checkout
+    other = saved(client.hub.cwd, 'Other conversation', 1)
+    commit(client.hub.cwd, 'main change')
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.wait_for("!!document.querySelector('.quick-merge:enabled')")
+    page.eval("freehandLanguage('zh')")
+    page.eval("""(() => {
+      const request = api;
+      api = async (url, ...args) => {
+        if (url.endsWith('/merge-target')) await new Promise(resolve => window.finishMerge = resolve);
+        return request(url, ...args);
+      };
+    })()""")
+    click(page, '.quick-merge')
+    page.wait_for('!!window.finishMerge')
+    click(page, '#input')
+    page.call('Input.insertText', {'text': '合并后继续检查'})
+    assert page.eval("$('send').disabled && $('send').title.includes('正在合并') && !$('attach').disabled")
+    tip = "$('toasts').textContent === '正在合并，请等待合并完成后再发送。'"
+    assert page.eval("!$('toasts').childElementCount")
+    if not stale:
+        x, y = page.eval("(() => { const r = $('send').getBoundingClientRect(); "
+                         "return [r.x + r.width / 2, r.y + r.height / 2]; })()")
+        for kind in ('mousePressed', 'mouseReleased'):
+            page.call('Input.dispatchMouseEvent', {'type': kind, 'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
+        assert page.eval(tip)
+        click(page, '#input')
+    for modifier in (0, 2, 4):
+        key(page, 'Enter', modifier)
+        assert page.eval(tip)
+    assert page.eval("$('input').value === '合并后继续检查' && $('send').disabled")
+    if not stale:
+        review_screenshots(page, 'merge-send-disabled')
+        assert page.eval("""(() => {
+          const tip = $('toasts').getBoundingClientRect(), dock = $('dock').getBoundingClientRect();
+          return tip.bottom <= dock.top;
+        })()""")
+        page.wait_for("!$('toasts').childElementCount")
+    page.eval(f"openSession('{other.name}')")
+    page.wait_for(f"view.session === '{other.name}' && !$('send').disabled")
+    assert page.eval("!$('toasts').childElementCount")
+    page.eval(f"openSession('{c.dir.name}')")
+    page.wait_for(f"view.session === '{c.dir.name}' && $('send').disabled")
+    if stale:
+        commit(client.hub.cwd, 'main advanced')
+    page.eval('finishMerge()')
+    page.wait_for("!$('send').disabled")
+    if stale:
+        page.wait_for("$('notice').textContent.includes('分支已变化')")
+    else:
+        page.wait_for("!!document.querySelector('.merge-success')")
+        review_screenshots(page, 'merge-send-restored')
+    assert page.eval("$('input').value") == '合并后继续检查'
+    assert not sent and not page.exceptions
+
+
 def test_blocked_quick_merge_shows_reason_without_handoff(client, checkout, chrome_page):
     c, sent = checkout
     commit(client.hub.cwd, 'main work')
@@ -47,6 +111,7 @@ def test_blocked_quick_merge_shows_reason_without_handoff(client, checkout, chro
     page.wait_for("!!document.querySelector('.quick-merge:enabled')")
     click(page, '.quick-merge')
     page.wait_for("$('toasts').textContent.includes('当前工作树存在未提交的修改')")
+    assert page.eval("!$('send').disabled")
     review_screenshots(page, 'git-merge-blocked')
     assert not sent and not c.agent.items and (c.cwd / 'a.txt').read_text() == 'local work'
 
@@ -157,6 +222,7 @@ def test_merge_integrates_main_and_records_one_success_on_original_branch(client
     expected = ['合并成功：feature/login → main']
     page.wait_for(f"{notes}.length === 1")
     assert page.eval(notes) == expected
+    assert page.eval("!$('toasts').childElementCount")
     review_screenshots(page, 'arrows-synced')
     assert (c.cwd / 'main-only').read_text() == 'new on main'
     assert wb.git(c.cwd, 'rev-parse', 'HEAD') == wb.git(main, 'rev-parse', 'HEAD') and not sent
@@ -190,12 +256,13 @@ def test_quick_merge_only_when_main_has_incoming_commits(client, checkout, chrom
     page.wait_for("!!document.querySelector('.merge-from-main:enabled')")
     click(page, '.merge-target')
     click(page, '.quick-merge .mainline-icon')
-    page.wait_for("document.querySelector('.merge-success') && document.querySelector('.quick-merge').disabled")
+    page.wait_for("document.querySelector('.merge-success') && document.querySelector('.merge-target:enabled')"
+                  " && document.querySelector('.quick-merge').disabled")
     assert page.eval("document.querySelector('.merge-success').textContent") == '合并成功：main → feature/login'
     assert wb.git(main, 'rev-parse', 'HEAD') == wb.git(c.cwd, 'rev-parse', 'HEAD') == head and not sent
     page.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': 10, 'y': 10})
     page.set_viewport(1280, 773)
-    page.wait_for("!$('toasts').childElementCount")
+    assert page.eval("!$('toasts').childElementCount")
     assert not page.eval("!!document.querySelector('.mainline-gap')")
     review_screenshots(page, 'quick-merged')
 
@@ -221,7 +288,7 @@ def test_main_to_current_leaves_main_unchanged(client, checkout, chrome_page):
     page.wait_for("!!document.querySelector('.merge-target:enabled')")
     assert wb.git(main, 'rev-parse', 'HEAD') == wb.git(c.cwd, 'rev-parse', 'HEAD') == head and not sent
     assert (c.cwd / 'a.txt').read_text() == 'main change'
-    page.wait_for("!$('toasts').childElementCount")
+    assert page.eval("!$('toasts').childElementCount")
     assert page.eval("document.querySelector('.merge-success').textContent") == '合并成功：main → feature/login'
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-from-main:disabled')")
@@ -563,3 +630,25 @@ def test_manual_refresh_preserves_filter_and_rows_on_failure(client, checkout, c
     click(page, '.chip.branch')
     page.wait_for("!!document.querySelector('.branch-list [title=release-next]')")
     assert not sent and not page.exceptions
+
+
+def test_builtin_merge_menu_and_message(client, chrome_page, model):
+    targets.repo(client.hub.cwd)
+    c = targets.worktree_controller(client, 'feature/search')
+    page = chrome_page
+    page.set_viewport(1150, 700)
+    start(page, client, c.dir.name)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("view.commands.some(c => c.name === 'merge' && c.kind === 'builtin')")
+    page.wait_for("document.querySelector('.merge-target .checkout-label')?.textContent === 'main'")
+    click(page, '#input')
+    page.call('Input.insertText', {'text': '/mer'})
+    page.wait_for("$('popup').textContent.includes('/merge')")
+    review_screenshots(page, 'merge-command')
+    click(page, '#popup button')
+    page.call('Input.insertText', {'text': '只同步主线'})
+    click(page, '#send')
+    page.wait_for("log.querySelector('.you .command-chip')?.textContent === '/merge' && !view.state.busy")
+    assert '只同步主线' in page.eval("log.querySelector('.you').textContent")
+    assert '工作树解决冲突' not in page.eval("log.querySelector('.you').textContent")
+    assert len(model.requests) == 1 and not page.exceptions

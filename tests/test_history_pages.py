@@ -254,7 +254,11 @@ def test_desktop_find_in_unloaded_history_and_tool_tail(tmp_path, isolated_home,
         page.eval("openFind(); $('findtext').value='Question 0'; findMatches()")
         page.wait_for("$('findcount').textContent === '1 of 1'", timeout=5)
         assert page.eval("log.querySelectorAll('.you').length") == 8
+        assert not page.eval("performance.getEntriesByType('resource').some(r => r.name.includes('find-tools'))")
         page.eval("$('findtext').value='unique-tail'; findMatches()")
+        page.wait_for("!$('findwork').hidden", timeout=5)
+        assert not page.eval("finder.ranges.length || log.querySelector('.step[open]')")
+        page.eval("$('findwork').click()")
         page.wait_for("$('findcount').textContent === '1 of 8'", timeout=5)
         assert page.eval("log.querySelector('.step[open] .tool-output').textContent.endsWith('unique-tail')")
         assert not page.exceptions
@@ -272,8 +276,8 @@ def test_incremental_journal_matches_full_replay(tmp_path, isolated_home, monkey
         record(d, "assistant", text="cut")
         record(d, "interrupt")
     (d / "images").mkdir(exist_ok=True)
-    for n in range(4):
-        (d / "images" / f"{n}.png").touch()
+    for n in range(1, 5):
+        (d / "images" / f"{n:04d}.png").touch()
     old = control.history_index(d)
     record(d, "rewind", users=9)
     record(d, "user", text="replacement", images=1)
@@ -282,7 +286,7 @@ def test_incremental_journal_matches_full_replay(tmp_path, isolated_home, monkey
     record(d, "tool_result", tool="bash", output=str(path), exit_code=0)
     index = control.history_index(d)
     assert len(old.turns) == 11 and len(index.turns) == 10
-    assert index.question(d, 9)["pictures"] == ["3.png"]
+    assert index.question(d, 9)["pictures"] == ["0004.png"]
     events = [event for i in range(len(index.segments)) for event in index.read(d, i)]
     assert events == control.history(d, lazy=True)
     assert index.recent_text(d) == [e for e in events if e["type"] in ("user", "assistant")][-8:]

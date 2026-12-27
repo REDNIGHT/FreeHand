@@ -88,28 +88,21 @@ def test_branch_and_mainline_share_one_checkout_file(client):
     assert post(client, 'merge-target', sid, action='select', expected_cwd=str(root),
                 branch='main', target='main')[0] == 200
     assert post(client, 'git', sid, action='branch', branch='topic')[0] == 200
-    assert json.loads((folder / 'checkout.json').read_text()) == {
+    assert json.loads((folder / 'worktree.json').read_text()) == {
         'cwd': str(root), 'branch': 'topic', 'merge': {'target': 'main'}}
-    assert not (folder / 'conversation-branch.json').exists() and not (folder / 'merge-target.json').exists()
     client.hub.controllers.pop(sid)
     preview = client.hub.controller(sid).opening_state()['checkoutPreview']
     assert (preview['branch'], preview['target']) == ('topic', 'main')
 
 
-@pytest.mark.parametrize('old', ['conversation-branch.json', 'merge-target.json'])
-def test_old_checkout_files_are_reported_and_left_intact(client, old):
-    root = client.hub.cwd
-    git_repo(root)
-    sid = create(client)
-    folder = client.hub.controllers.pop(sid).dir
-    path = folder / 'checkout.json'
-    path.unlink()
-    (folder / old).write_text('{}')
-    code, data = get(client, 'checkout-picker', sid, cwd=root, picker='targets', summary=1)
-    assert code == 200 and old in data['branch_error'] and 'checkout.json' in data['branch_error']
-    assert post(client, 'merge-target', sid, action='select', expected_cwd=str(root),
-                branch='main', target='main')[0] == 409
-    assert (folder / old).read_text() == '{}' and not path.exists()
+def test_old_checkout_file_is_ignored_and_left_intact(tmp_path):
+    old = tmp_path / 'checkout.json'
+    original = json.dumps({'cwd': str(tmp_path), 'branch': 'old', 'merge': {'target': 'previous'}})
+    old.write_text(original)
+    assert conversation_branch.read(tmp_path, tmp_path) == {}
+    conversation_branch.save(tmp_path, tmp_path, 'chosen')
+    assert conversation_branch.read(tmp_path, tmp_path) == {'cwd': str(tmp_path), 'branch': 'chosen'}
+    assert old.read_text() == original
 
 
 def test_verified_move_does_not_replace_a_peers_target_assignment(tmp_path):
@@ -128,9 +121,10 @@ def test_detached_assignment_is_not_missing(tmp_path):
 
 def test_worktree_selection_replaces_assignment_only_after_success(client):
     root, tree, sid = linked(client)
-    assert switch(client, sid, root, tree, 'wrong')[0] == 409
+    assert switch(client, sid, root, root / 'unregistered')[0] == 409
     assert branches(client, sid) == ('main', 'main')
-    assert switch(client, sid, root, tree)[0] == 200
+    assert switch(client, sid, root, tree, 'stale')[0] == 200
+    assert branches(client, sid) == ('feature/native', 'feature/native')
     git(tree, 'switch', '--detach')
     assert branches(client, sid) == ('feature/native', '')
     assert switch(client, sid, tree, root, 'main')[0] == 200
@@ -167,6 +161,27 @@ def test_queue_is_returned_if_previous_turn_changes_branch(client, monkeypatch):
     assert calls == ['first']
     assert any(event['type'] == 'returned' and event['texts'] == ['keep queued'] for event in c.buffer)
     assert any('outside' in event.get('problem', '') for event in c.buffer)
+
+
+def test_blocked_steer_keeps_composer_order_and_command_spelling(client, monkeypatch):
+    root = client.hub.cwd
+    git_repo(root)
+    c = client.hub.create(root)
+    c.busy = True
+    c.send('first', mode='queue')
+    c.send('expanded', [('image.png', b'\x89PNG\r\n\x1a\nfirst')], display={'text': '/my-command'})
+    c.send('last', mode='queue')
+
+    def turn(text, images):
+        git(root, 'switch', '-c', 'outside')
+        return True
+
+    monkeypatch.setattr(c, 'turn', turn)
+    c.work('first turn', [])
+    returned, = [event for event in c.buffer if event['type'] == 'returned']
+    assert returned['texts'] == ['first', '/my-command', 'last']
+    assert [i['name'] for i in returned['images']] == ['image.png']
+    assert not c.agent.take_pending()
 
 
 def test_repository_created_after_session_is_assigned_once(client):

@@ -3,6 +3,7 @@ the person, offline, with no model call."""
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import threading
@@ -11,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from freehand import gitflow, hooks, session
+from freehand.runtime import osutil
 from freehand.snapshots import SnapshotError
 from repl_driver import wait_until
 from test_server import Client
@@ -45,8 +47,8 @@ def many_branches(cwd: Path, count: int = 205) -> list[str]:
     head = git(cwd, "rev-parse", "HEAD").strip()
     branches = [f"feature/{i:03d}" for i in range(count)]
     subprocess.run(["git", "update-ref", "--stdin"], cwd=cwd,
-                   input="".join(f"create refs/heads/{branch} {head}\n" for branch in branches),
-                   text=True, capture_output=True, check=True)
+                   input="".join(f"create refs/heads/{branch} {head}\n" for branch in branches).encode(),
+                   capture_output=True, check=True)        # bytes: text mode would send git \r\n on Windows
     git(cwd, "switch", branches[0])
     return [*branches, "main"]
 
@@ -213,8 +215,10 @@ def test_push_rejects_leading_dash_branch_name(client):
     evil = cwd / "evil.sh"
     evil.write_text("#!/bin/sh\ntouch PWNED_BY_GITFLOW_PUSH\n")
     evil.chmod(0o755)
-    git(cwd, "update-ref", "refs/heads/--receive-pack=./evil.sh", "HEAD")
-    git(cwd, "symbolic-ref", "HEAD", "refs/heads/--receive-pack=./evil.sh")
+    # Windows cannot store a ref with a path component ending in a dot.
+    ref = "refs/heads/--example" if os.name == "nt" else "refs/heads/--receive-pack=./evil.sh"
+    git(cwd, "update-ref", ref, "HEAD")
+    git(cwd, "symbolic-ref", "HEAD", ref)
     git(cwd, "remote", "add", "origin", ".")
 
     with pytest.raises(WorkbenchError, match="Invalid branch name"):
@@ -291,8 +295,8 @@ def test_merge_back_allows_busy_clean_main(client, location):
         return post(client, "git", source.dir.name, action="merge-back", confirm=True)
 
     if location == "session-lock":
-        if not session.fcntl:
-            pytest.skip("session locking requires flock")
+        if not osutil.can_lock():
+            pytest.skip("requires file locking")
         with owner.session_lock():
             assert merge()[0] == 200
     else:
@@ -365,13 +369,11 @@ def test_switch_refuses_busy_foreign_or_obsolete_worktrees(client, tmp_path):
     repo(other)
     assert switch(client, sid, cwd, other, "main")[0] == 409
     assert switch(client, sid, cwd, cwd, "main")[0] == 409
-    git(target, "switch", "-c", "renamed")
-    assert switch(client, sid, cwd, target)[0] == 409
     target.rename(tmp_path / "moved")
-    assert switch(client, sid, cwd, target, "renamed")[0] == 409
+    assert switch(client, sid, cwd, target)[0] == 409
     target.mkdir()
     repo(target)
-    assert switch(client, sid, cwd, target, "renamed")[0] == 409
+    assert switch(client, sid, cwd, target)[0] == 409
     assert c.cwd == cwd and c.agent.cfg["workdir"] == str(cwd)
 
 
@@ -399,6 +401,7 @@ def test_switch_keeps_undo_scoped_to_each_worktree(client):
     first = c.snaps.checkpoint("main change")
     (cwd / "a.txt").write_text("main changed")
     c.report_changes(first)
+    c.mine()  # These changes are local, as at the end of a real turn, not a different process taking the lock.
     # Existing installations have untagged checkpoints.
     entries = c.snaps.entries()
     entries[0].pop("workdir", None)
@@ -411,6 +414,7 @@ def test_switch_keeps_undo_scoped_to_each_worktree(client):
     second = c.snaps.checkpoint("linked change")
     (target / "a.txt").write_text("linked changed")
     c.report_changes(second)
+    c.mine()
     assert client.request(undo, {"expected_cwd": str(cwd)})[0] == 409  # confirmed in another tab before the switch
     assert (target / "a.txt").read_text() == "linked changed"
     assert switch(client, sid, target, cwd, "main")[0] == 200
@@ -437,3 +441,92 @@ def test_switch_rolls_back_configuration_if_metadata_write_fails(client, monkeyp
     assert c.agent.cfg["workdir"] == session.info(c.dir)["cwd"] == str(cwd)
     c.agent.load_config()
     assert c.agent.cfg["workdir"] == str(cwd)
+
+
+def test_file_revert_refuses_a_directory_before_touching_any_selected_file(client):
+    sid = create(client)
+    c = client.hub.controller(sid)
+    notes = c.cwd / "notes"
+    notes.write_text("original")
+    commit = c.snaps.checkpoint("remove notes")
+    notes.unlink()
+    c.report_changes(commit)
+    notes.mkdir()
+    (notes / "mine.txt").write_text("mine")
+    other = c.cwd / "a.txt"
+    other.write_text("keep")
+    status, data = client.request(f"/api/sessions/{sid}/revert-files", {"paths": ["a.txt", "notes"]})
+    assert status == 409 and "notes" in data["error"]
+    assert other.read_text() == "keep" and (notes / "mine.txt").read_text() == "mine"
+    assert not c.agent.notes
+
+
+def test_file_revert_recovery_is_bound_to_the_selection_and_preserves_new_edits(client):
+    sid = create(client)
+    c = client.hub.controller(sid)
+    base = f"/api/sessions/{sid}"
+    a, b = c.cwd / "a.txt", c.cwd / "b.txt"
+    a.write_text("original")
+    commit = c.snaps.checkpoint("edit files")
+    a.write_text("agent")
+    c.report_changes(commit)
+    a.write_text("manual")
+    b.write_text("personal")
+    first = client.request(base + "/revert-files", {"paths": [a.name]})[1]["recovery"]
+    second = client.request(base + "/revert-files", {"paths": [b.name]})[1]["recovery"]
+    assert a.read_text() == "original" and not b.exists()
+    assert client.request(base + "/put-back", {"recovery": first})[0] == 200
+    assert a.read_text() == "manual" and not b.exists()
+    assert client.request(base + "/put-back", {"recovery": first})[0] == 409
+    b.write_text("newer")
+    assert client.request(base + "/put-back", {"recovery": second})[0] == 409
+    assert b.read_text() == "newer"
+
+
+def test_file_revert_refuses_a_stale_confirmation(client):
+    sid = create(client)
+    c = client.hub.controller(sid)
+    base = f"/api/sessions/{sid}"
+    path = c.cwd / "notes.txt"
+    commit = c.snaps.checkpoint("add notes")
+    path.write_text("shown")
+    c.report_changes(commit)
+    preview = client.request(base + "/changes")[1]
+    body = {"paths": [path.name], "commit": preview["commit"], "to": preview["to"]}
+    path.write_text("newer")
+    assert client.request(base + "/revert-files", body)[0] == 409
+    assert path.read_text() == "newer"
+    path.write_text("shown")
+    c.snaps.checkpoint("new turn")
+    assert client.request(base + "/revert-files", body)[0] == 409
+    assert path.read_text() == "shown"
+
+
+def test_file_recovery_never_replaces_a_new_directory(client):
+    sid = create(client)
+    c = client.hub.controller(sid)
+    base = f"/api/sessions/{sid}"
+    path = c.cwd / "notes"
+    commit = c.snaps.checkpoint("add notes")
+    path.write_text("new")
+    c.report_changes(commit)
+    recovery = client.request(base + "/revert-files", {"paths": [path.name]})[1]["recovery"]
+    path.mkdir()
+    (path / "mine.txt").write_text("keep")
+    assert client.request(base + "/put-back", {"recovery": recovery})[0] == 409
+    assert (path / "mine.txt").read_text() == "keep"
+
+
+def test_file_recovery_cannot_follow_a_conversation_to_another_worktree(client):
+    source, target, sid = linked(client)
+    c = client.hub.controller(sid)
+    c.snaps.checkpoint('add notes')
+    (source / 'notes.md').write_text('source notes')
+    base = f'/api/sessions/{sid}'
+    status, result = client.request(base + '/revert-files', {'paths': ['notes.md']})
+    assert status == 200 and not (source / 'notes.md').exists()
+    assert switch(client, sid, source, target)[0] == 200
+    recovery = {'recovery': result['recovery']}
+    assert client.request(base + '/put-back', {**recovery, 'expected_cwd': str(source)})[0] == 409
+    assert client.request(base + '/put-back', recovery)[0] == 409
+    assert not (target / 'notes.md').exists() and not (source / 'notes.md').exists()

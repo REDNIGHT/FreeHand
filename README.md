@@ -25,7 +25,7 @@ Freehand, not a Microsoft release.
 | [02 History and timeline](#02-history-and-timeline) | Browse the last 64 turns and preview optional cleanup |
 | [03 Worktrees](#03-worktrees) | Switch checkouts and hand off a task |
 | [04 Git and Mercurial](#04-git-and-mercurial) | Switch branches or Hg bookmarks and review changes and history |
-| [05 Scheduled tasks](#05-scheduled-tasks) | Resume later, watch for a file event or authorize the next wake-up |
+| [05 Scheduled tasks](#05-scheduled-tasks) | Resume after a delay or at a set time, with optional AI follow-up |
 | [06 SVG previews](#06-svg-previews) | Zoom into local diagrams, inspect source and download the original |
 
 ## 01 Conversations
@@ -142,18 +142,15 @@ open the chat using that checkout. Times next to branches and bookmarks refer to
 
 In a trusted project, open the schedule editor and enter a wake message. Each conversation can have one plan.
 
-- **Delay or specific time:** reuse the same history, model and checkout. A busy conversation or overlapping
-  working directory skips the trigger by default.
-- **File events on macOS:** a restricted Python check can query existence, size or modification time without
-  reading file contents.
-- **Optional AI follow-up:** authorize the model to schedule another wake-up, pause or finish. It cannot raise its
-  own permissions or budget.
+- **Delay or specific time:** reuse the same history, model and checkout. By default, a busy conversation skips
+  the trigger.
+- **Optional AI follow-up:** authorize the model to schedule another wake-up, pause or finish.
 
-<img src="docs/assets/rednight/schedule-en.png" width="500" alt="Wake message, trigger and file access options">
+<img src="docs/assets/rednight/schedule-en.png" width="500" alt="Wake message and scheduling options">
 
-> **Review permissions before saving.** New plans start with **Allow project file edits** checked. Uncheck it
-> for read-only access. Unattended execution requires **Save and enable**. Scheduled model calls may incur costs,
-> with a limit of 30 per conversation per UTC day. Switching worktrees pauses the plan.
+> **Tasks run directly in the current checkout with the conversation’s permissions.** Scheduling requires the
+> local service. Click **Save and enable** to authorize automatic messages. Model calls may incur costs.
+> There is no separate daily cap for scheduled calls. Switching worktrees pauses the plan.
 > [Scheduling guide in Chinese](https://github.com/REDNIGHT/FreeHand/blob/local-dev/docs/scheduler.zh-CN.md)
 
 ## 06 SVG previews
@@ -202,8 +199,12 @@ For the terminal interface, use `uv run --frozen freehand` instead. Configure yo
 same `FREEHAND_HOME` in new terminals. It separates settings and conversations, **not project files**, and does
 not sandbox commands in ordinary conversations. Only open projects you trust.
 
-The [desktop app](desktop/README.md) targets macOS and Linux x64. Running it from source also requires Node 22.12
-or later and `freehand` on your PATH. Native Windows support is listed as “coming soon” in the desktop guide.
+The [desktop app](desktop/README.md) runs on macOS, Linux x64 and Windows x64 (Preview).
+Running it from source requires Node 22.12 or later and `freehand` on your PATH.
+
+**[Native Windows](docs/windows.md) (Preview, 0.2.0):** Install Git for Windows and uv. For REDNIGHT, run
+`.\install.ps1` in PowerShell from the root of this checkout, then `freehand doctor` to check Git Bash.
+`uv tool install --python 3.12 freehand-ai` installs the Microsoft release, **not** this fork.
 
 | Branch | Purpose |
 | --- | --- |

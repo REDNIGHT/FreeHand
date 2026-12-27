@@ -16,6 +16,7 @@ import unicodedata
 import uuid
 
 from freehand import checkout_guard, safepath, session
+from freehand.runtime import osutil
 
 STATUSES = ('todo', 'in_progress', 'pending_confirmation', 'blocked', 'pending_review', 'completed',
             'paused', 'cancelled')
@@ -52,7 +53,7 @@ def now():
 
 
 def read(path, default=None):
-    require(not path.is_symlink(), f'不支持符号链接：{path.name}')
+    require(not osutil.is_link(path), f'不支持符号链接：{path.name}')
     if not path.exists():
         return default
     require(path.is_file(), f'不是普通文件：{path.name}')
@@ -112,7 +113,7 @@ def matches_id(name, key):
 
 def load_task(path, key=None, *, archived=False):
     try:
-        require(not path.is_symlink(), '不支持符号链接')
+        require(not osutil.is_link(path), '不支持符号链接')
         require(path.exists(), '文件已移动或存在修改冲突，请刷新后重试')
         require(path.is_file(), '不是普通文件')
         raw = path.read_text(encoding='utf-8')
@@ -160,7 +161,7 @@ def archive_entries(root, issues):
     for path in sorted((root / 'completed').glob('*.json')):
         if not _NAMED.fullmatch(path.name):
             issues.append({'file': f'completed/{path.name}', 'reason': '归档文件名无效，须为任务名称-8位短编号.json'})
-        elif path.is_symlink() or not path.is_file():
+        elif osutil.is_link(path) or not path.is_file():
             issues.append({'file': f'completed/{path.name}', 'reason': '不是普通文件或为符号链接'})
         else:
             entries[path.name] = path
@@ -244,7 +245,7 @@ def update_task(root, key, patch, *, expected, execution=False, filename=None):
         session._atomic_write_json(source, updated)
     else:
         target = source.with_name(name)
-        if (name.casefold() == source.name.casefold() and target.is_file() and not target.is_symlink()
+        if (name.casefold() == source.name.casefold() and target.is_file() and not osutil.is_link(target)
                 and source.samefile(target)):
             source.rename(target)
             session._atomic_write_json(target, updated)
@@ -405,19 +406,27 @@ def clear_turn_state(c_dir):
 
 def settings_file(c):
     project = session.project_path(session.info(c.dir)) or str(c.cwd)
+    return project_settings(project)
+
+
+def project_settings(project):
     return session.sessions_dir().parent / 'task-folders' / f'{digest(project)}.json'
 
 
-def location(c):
-    sources = read(settings_file(c), [])
+def location(cwd, settings, update=None):
+    sources = read(settings, [])
     require(isinstance(sources, list) and all(isinstance(s, str) for s in sources),
             '项目资料目录配置无效，应为路径列表，未修改原配置')
-    return {'directories': sources, 'cwd': str(c.cwd)}
+    if update is not None:
+        require(update.get('directories') == sources, '资料目录已更改，请重新打开面板')
+        sources = source_directories(cwd, update.get('directory'), update.get('picked'))
+        session._atomic_write_json(settings, sources)
+    return {'directories': sources, 'cwd': str(cwd)}
 
 
-def folder(c, raw, *, picker=False):
+def folder(cwd, raw, *, picker=False):
     require(isinstance(raw, str) and raw.strip(), '请输入工作树内的相对路径')
-    base = c.cwd.resolve(strict=True)
+    base = cwd.resolve(strict=True)
     path = Path(raw)
     if path.is_absolute():  # Native folder pickers return an absolute path.
         require(picker and path.is_relative_to(base), '请选择当前工作树内的目录')
@@ -429,21 +438,21 @@ def folder(c, raw, *, picker=False):
 
 
 def current_root(c):
-    return folder(c, '.tasks')
+    return folder(c.cwd, '.tasks')
 
 
-def source_directory(c, raw, *, picker=False):
-    relative = folder(c, raw, picker=picker).relative_to(c.cwd.resolve())
+def source_directory(cwd, raw, *, picker=False):
+    relative = folder(cwd, raw, picker=picker).relative_to(cwd.resolve())
     require(relative.parts[0].casefold() != '.tasks', '任务数据目录不能作为资料目录')
     return relative.as_posix()
 
 
-def source_directories(c, text, picked=None):
+def source_directories(cwd, text, picked=None):
     require(isinstance(text, str), '资料目录配置无效')
-    paths = [source_directory(c, part.strip()) for part in re.split('[;；]', text) if part.strip()]
+    paths = [source_directory(cwd, part.strip()) for part in re.split('[;；]', text) if part.strip()]
     if picked:
         require(isinstance(picked, str) and not re.search('[;；]', picked), '资料目录名不能含分号')
-        paths.append(source_directory(c, picked, picker=True))
+        paths.append(source_directory(cwd, picked, picker=True))
     return list(dict.fromkeys(paths))
 
 
@@ -502,15 +511,13 @@ def api(hub, c, data):
     action = data.get('action')
     with c.folder_lock, locked():
         if action == 'binding':
-            return location(c)
+            return location(c.cwd, settings_file(c))
         require(data.get('cwd') == str(c.cwd), '工作树已更改，请重新打开面板')
-        if action in ('bind', 'discover', 'execute'):
-            sources = location(c)['directories']
+        if action == 'bind':
+            return location(c.cwd, settings_file(c), data)
+        if action in ('discover', 'execute'):
+            sources = location(c.cwd, settings_file(c))['directories']
             require(data.get('directories') == sources, '资料目录已更改，请重新打开面板')
-            if action == 'bind':
-                sources = source_directories(c, data.get('directory'), data.get('picked'))
-                session._atomic_write_json(settings_file(c), sources)
-                return location(c)
             require(action != 'discover' or sources, '请先选择资料目录')
         root = current_root(c)
         if action == 'open':
@@ -546,7 +553,7 @@ def api(hub, c, data):
         available, missing = [], []
         for path in sources:
             try:
-                valid = source_directory(c, path) == path and (c.cwd / path).is_dir()
+                valid = source_directory(c.cwd, path) == path and (c.cwd / path).is_dir()
             except (ValueError, OSError):
                 valid = False
             (available if valid else missing).append(path)

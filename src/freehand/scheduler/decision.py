@@ -13,7 +13,7 @@ def unique_keys(pairs):
     return data
 
 
-def decision(reply, now, event):
+def decision(reply, now):
     invalid = 'invalid', None, ''
     if reply.count('<schedule>') != 1 or reply.count('</schedule>') != 1:
         return invalid
@@ -31,8 +31,6 @@ def decision(reply, now, event):
         keys = data.keys() - {'action', 'reason', 'note', 'summary', 'description'}
         if not keys and action in ('complete', 'pause'):
             return action, None, reason
-        if not keys and action == 'wait_event' and event:
-            return action, now + event, reason
         if action != 'wake':
             return invalid
         if keys == {'after_minutes'} and type(data['after_minutes']) is int:

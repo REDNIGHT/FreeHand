@@ -34,9 +34,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, ui, usercommands,
-                      vcs, workbench)
-from freehand import conversation_tree, reading_bookmark, tree_delete
+from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, snapshots, ui,
+                      usercommands, vcs, workbench)
+from freehand import conversation_tree, reading_bookmark, tree_delete, waterfall
 from freehand.control import IMAGES_MAX, ControlError, Controller
 from freehand.commands import trim, wait
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
@@ -78,7 +78,7 @@ MAX_LISTED = 60                                   # projects in the sidebar, and
 PICTURE = re.compile(r"\d{4}\.(png|jpg|gif|webp)")    # an image kept with a session (export.store_image)
 # the page's own slash commands: a command file or skill of the same name does not take their place
 PAGE_COMMANDS = ("new", "model", "effort", "diff", "undo", "rewind", "context", "rename", "export", "copy", "mcp",
-                 "skills", "login", "settings", "help", "pin", "archive")
+                 "skills", "login", "settings", "help", "pin", "archive", "add-dir", "remove-dir")
 SETTINGS = {"show_thinking": (None, "titles", "full", "off"), "web_theme": (None, "system", "light", "dark"),
             "notify": (None, "bell", "system", "off"), "progress_updates": (None, False, True),
             "next_question": (None, False, True)}
@@ -222,10 +222,16 @@ def linked_file_action(path: Path, action: str, *, browser_url: str = "", editor
         apps = {"code": "Visual Studio Code", "cursor": "Cursor", "windsurf": "Windsurf", "zed": "Zed"}
         # GUI installations on macOS need not install the optional shell command.
         args = ["/usr/bin/open", "-a", apps[editor], str(path)] if sys.platform == "darwin" else [editor, str(path)]
+        if sys.platform == "win32":
+            try:
+                args = workbench.windows_editor_command(editor, path)
+            except workbench.WorkbenchError as exc:
+                raise ApiError(exc.status, str(exc)) from None
     elif sys.platform == "darwin":
         args = ["/usr/bin/open", *({"reveal": ["-R"], "preview": ["-a", "Preview"]}.get(action, [])), target]
     elif sys.platform == "win32":
-        args = ["explorer.exe", "/select,", str(path)]
+        # One argument, as Explorer reads it: after "/select, " with a space it opens the Documents folder instead.
+        args = f'explorer.exe /select,"{path}"'
     else:
         args = ["xdg-open", str(path.parent) if action == "reveal" else target]
     try:
@@ -235,7 +241,8 @@ def linked_file_action(path: Path, action: str, *, browser_url: str = "", editor
         # Paths are absolute, separate argv entries: spaces, quotes and shell syntax are just filename characters.
         result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, timeout=10)
-        if result.returncode:
+        # Explorer hands the request to the running shell and exits with 1 whether or not the window opened.
+        if result.returncode and not (sys.platform == "win32" and action == "reveal"):
             raise ApiError(409, "The system could not open this file. Check that a suitable application is installed.")
     except (OSError, subprocess.TimeoutExpired):
         raise ApiError(409, "The system could not open this file. Use Download or Copy path instead.") from None
@@ -257,6 +264,7 @@ class Hub:
         self.active = time.time()                    # the last request: a background server ends once idle
         self.workbench = workbench.Workbench(self)
         self.scheduler = Scheduler(self)
+        self.waterfall = waterfall.Waterfall(self)
         self.html_previews = HTMLPreviews()
         self.on_shutdown: Any = None                 # a background server: how /api/shutdown stops it
 
@@ -314,6 +322,16 @@ class Hub:
             return None
         return self.folder(data.get("cwd"))
 
+    def file_search_location(self, data: dict[str, Any]) -> tuple[Path | None, Path | None]:
+        """A worktree searches its own files but shares the extra folders selected for its project."""
+        sid = data.get("session")
+        if sid:
+            c = self.controller(str(sid))
+            project = session.project_path(session.info(c.dir))
+            return c.cwd, Path(project) if project else None
+        cwd = self.location(data)
+        return cwd, cwd
+
     def controller(self, sid: str) -> Controller:
         with self.lock:
             if sid not in self.controllers:
@@ -321,7 +339,7 @@ class Hub:
                 if "/" in sid or sid in (".", "..") or not (d / "session.json").is_file():
                     raise ApiError(404, "No such session.")
                 self.controllers[sid] = Controller(d, Path(session.info(d).get("cwd") or self.cwd),
-                                                   workbench=self.workbench)
+                                                   workbench=self.workbench, user_input=True)
             return self.controllers[sid]
 
     def listed_sessions(self) -> list[dict[str, Any]]:
@@ -381,6 +399,7 @@ class Hub:
                 "branch": (s.get("worktree") or {}).get("branch") or "",
                 "waiting": bool(c and c.wait_message),
                 "calls": s.get("turns", 0), "busy": bool(c and (c.busy or c.elsewhere)),
+                "question_count": sum(len(q["questions"]) for q in c.questions.snapshot()) if c else 0,
                 "pinned": bool(s.get("pinned")), "archived": bool(s.get("archived"))}
 
     def flag(self, sid: str, name: str, on: bool) -> None:
@@ -446,6 +465,27 @@ class Hub:
         return [{"path": p["path"], "name": p["name"], "count": p["count"]}
                 for p in self.projects(cwd, limit=10**6) if needle in p["name"].lower() and not p["missing"]][:10]
 
+    def sidebar(self, query: dict[str, str]) -> dict[str, Any]:
+        """Page one list independently of the polled overview. Filter before slicing, even for older titles."""
+        kind = query.get("kind")
+        needle = query.get("q", "").strip().casefold()
+        if kind == "projects":
+            projects = self.projects(self.location(query), limit=10**6)
+            rows = [{k: p[k] for k in ("name", "path", "count", "missing", "archived")} for p in projects]
+        elif kind == "conversations" or (kind == "sessions" and query.get("path")):
+            project = query["path"] if kind == "sessions" else None
+            rows = [self.row(s) for s in self.listed_sessions() if s.get("interactive") and not s.get("archived")
+                    and session.project_path(s) == project]
+            rows.sort(key=lambda r: not r["pinned"])
+        else:
+            raise ApiError(400, "Choose a sidebar list.")
+        key = "name" if kind == "projects" else "title"
+        matches = [r for r in rows if needle in r[key].casefold()] if needle else rows
+        offset = int(query["offset"]) if query.get("offset", "").isdecimal() else 0
+        pages = int(query["pages"]) if query.get("pages", "").isdecimal() else 1
+        page = matches[offset:offset + max(pages, 1) * MAX_LISTED]
+        return {"rows": page, "total": len(rows), "matches": len(matches)}
+
     def overview(self, cwd: Path | None, limit: int = MAX_LISTED, every: Any = (), *,
                  tree: bool = False) -> dict[str, Any]:
         found = self.listed_sessions()
@@ -462,15 +502,23 @@ class Hub:
                   and (session.project_path(s) is None or session.project_path(s) in listed)]
         revision = None
         if tree:
+            from freehand import bot_panel
             layout = conversation_tree.layout(found, [p["path"] for p in projects])
             revision = layout.revision
             groups = {p["path"]: p for p in [no_project, *projects]}
             for group in groups.values():
                 group["sessions"] = []
-            for info, parent, _ in layout.walk():
+            for info, parent, _ in layout.walk(include_empty=True):
                 group = groups.get(session.project_path(info))
                 if group:
+                    # Keep layout-only rows out of search, activity and conversation selection.
+                    if info['id'] in layout.empty_nodes:
+                        empty = group.setdefault("empty_nodes", [])
+                        empty.append({**info, "parent": parent, "index": len(group["sessions"]) + len(empty),
+                                      **({"flow": True} if "flow" in layout.empty_nodes[info['id']] else {})})
+                        continue
                     row = self.row(info)
+                    row["bot_enabled"] = bot_panel.load(info["path"])["enabled"]
                     status = "running" if row["busy"] else conversation_tree.status(info)
                     group["sessions"].append({**row, "parent": parent, "busy": status == "running", "status": status})
             projects = [groups[path] for path in layout.projects if path in groups]
@@ -631,7 +679,7 @@ class Hub:
     def sign_in_copilot(self, allow_plaintext: bool = False) -> dict[str, Any]:
         from freehand.runtime import copilot
         if not copilot.available():
-            raise ApiError(400, copilot.INSTALL)
+            raise ApiError(400, copilot.install_hint())
         if not allow_plaintext:
             # Nothing is started: the page asks first, so that no device code is issued for a sign-in that the
             # runtime, its keychain turned off, could then only keep in a file the person never agreed to.
@@ -715,8 +763,8 @@ class Hub:
         with self.lock:
             self.controllers.pop(sid, None)
 
-    def files(self, cwd: Path, q: str) -> list[str]:
-        """Paths in *cwd* that match what was typed after an @, best first: git's own list where there is one."""
+    @staticmethod
+    def _files_in(cwd: Path) -> list[str]:
         try:
             # -z: without it Git quotes and escapes a name with non-ASCII bytes, a quote, a backslash or a tab
             out = subprocess.run([*session.GIT, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
@@ -728,14 +776,26 @@ class Hub:
             names = []
             for root, dirs, found in os.walk(cwd):
                 dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", "__pycache__")]
-                names += [os.path.relpath(os.path.join(root, f), cwd) for f in found]
+                names += [os.path.relpath(os.path.join(root, f), cwd).replace(os.sep, "/") for f in found]  # as git
                 if len(names) > FILES_MAX:
                     break
+        return names[:FILES_MAX]
+
+    def files(self, cwd: Path, q: str, project: Path | None = None) -> list[str]:
+        """Paths matching what was typed after an @, best first: git's own list where there is one."""
         q = q.lower()
-        hits = [n for n in names[:FILES_MAX] if q in n.lower()]
-        hits.sort(key=lambda n: (q not in os.path.basename(n).lower(), not os.path.basename(n).lower().startswith(q),
-                                 len(n)))
-        return hits[:30]
+        absolute = Path(q).is_absolute()
+        names = {}
+        for root in session.file_search_roots(cwd, project):
+            prefix = "" if root == cwd else root.name + "/"
+            for name in self._files_in(root):
+                path = root / name
+                shown = name if root == cwd else path.as_posix()
+                names.setdefault(path, (shown, shown if absolute else prefix + name))
+        hits = [(shown, name) for shown, name in names.values() if q in name.lower()]
+        hits.sort(key=lambda hit: (q not in os.path.basename(hit[1]).lower(),
+                                   not os.path.basename(hit[1]).lower().startswith(q), len(hit[1])))
+        return [shown for shown, _ in hits[:30]]
 
     def commands(self, cwd: Path | None, c: Controller | None) -> list[dict[str, str]]:
         """The slash commands that are messages (usercommands.py), for the page's `/` menu: the project's own only
@@ -764,17 +824,26 @@ class Hub:
             found.append((str(name), path.read_bytes()))
         return found
 
-    def create(self, cwd: Path | None, worktree: Any = None, parent: str | None = None) -> Controller:
+    def create(self, cwd: Path | None, worktree: Any = None, parent: str | None = None, *,
+               flow_task: bool = False) -> Controller:
         """A new session in *cwd*, started as the terminal interface starts one: whether the folder's AGENTS.md and
         skills are loaded follows whether it is trusted, and a folder nobody has decided about is asked about first
         (code "needs_trust")."""
         if self.workbench.config_problem():
             raise ApiError(409, "Fix the invalid configuration in Service health before starting a conversation.")
+        session.sync_catalog_later()                 # a server stays up for days; a start is not often enough
         if cwd is not None and session.trust(cwd) is None:
             raise ApiError(409, "Do you trust the files in this folder?", "needs_trust",
                            project=session.project_key(cwd))
         if parent is not None:
-            conversation_tree.member(parent, str(cwd) if cwd else None)
+            project = str(cwd) if cwd else None
+            if isinstance(parent, str) and parent.startswith('empty-'):
+                tree = conversation_tree.layout()
+                tree.require_empty(parent, project)
+                if not flow_task:
+                    tree.require_ordinary_parent(parent)
+            else:
+                conversation_tree.member(parent, project)
         metadata = conversation_tree.parent_metadata(parent)
         if worktree is not None:
             if not isinstance(worktree, dict) or 'action' not in worktree:
@@ -787,7 +856,8 @@ class Hub:
         if str(cwd) in ((session.load_settings().get("web_projects") or {}).get("hidden") or []):
             self.list_project(cwd, True)              # worked in again: it is a project of the sidebar again
         with self.lock:
-            self.controllers[d.name] = Controller(d, Path(session.info(d)["cwd"]), workbench=self.workbench)
+            self.controllers[d.name] = Controller(d, Path(session.info(d)["cwd"]),
+                                                   workbench=self.workbench, user_input=True)
             return self.controllers[d.name]
 
 
@@ -966,6 +1036,24 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001  (no key, no network, a service without a model list)
                 code, message = connections.discovery_error(exc)
                 raise ApiError(502, message, code="discovery_" + code) from None
+        elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "flow":
+            self.json(hub.waterfall.task_info(parts[2]))
+        elif parts == ["api", "waterfall", "flows"]:
+            self.json(hub.waterfall.snapshot(query.get('path')))
+        elif parts == ["api", "waterfall", "flows", "events"]:
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/x-ndjson')
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.close_connection = True
+            try:
+                for item in hub.waterfall.updates(query.get('path')):
+                    self.wfile.write(((json.dumps(item) if item else '') + '\n').encode())
+                    self.wfile.flush()
+            except OSError:
+                pass
+        elif parts == ["api", "sidebar"]:
+            self.json(hub.sidebar(query))
         elif parts == ["api", "archived"]:            # a project's archived sessions, which the list leaves out
             project = None if query.get("no_project") == "1" else str(query.get("path") or "")
             self.json({"hits": [hub.row(s) for s in session.all_sessions()
@@ -979,8 +1067,11 @@ class Handler(BaseHTTPRequestHandler):
             q = str(query.get("q") or "")[:200]
             self.json({"hits": hub.search(q), "projects": hub.found_projects(q, hub.location(query))})
         elif parts == ["api", "files"]:
-            cwd = hub.location(query)
-            self.json({"files": hub.files(cwd, query.get("q", "")) if cwd else []})
+            cwd, project = hub.file_search_location(query)
+            self.json({"files": hub.files(cwd, query.get("q", ""), project) if cwd else []})
+        elif parts == ["api", "additional-directories"]:
+            _, project = hub.file_search_location(query)
+            self.json({"directories": [str(p) for p in session.additional_directories(project)] if project else []})
         elif len(parts) == 4 and parts[:2] == ["api", "mcp"] and parts[3] == "tools":
             spec = mcp.servers(session.load_settings()).get(parts[2])
             if spec is None:
@@ -1176,12 +1267,30 @@ class Handler(BaseHTTPRequestHandler):
                 if inbox.put in c.listeners:
                     c.listeners.remove(inbox.put)
 
+    def _discard_refused_body(self) -> None:
+        # Closing with pending input can reset the socket on Windows before the client receives the 403.
+        # Reply first, then discard a bounded amount without parsing it or waiting for a slow sender.
+        try:
+            left = min(int(self.headers.get("Content-Length", "0")), 64 * 1024)
+            deadline = time.monotonic() + 0.25
+            while left > 0:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self.connection.settimeout(remaining)
+                chunk = self.rfile.read1(left)
+                if not chunk:
+                    break
+                left -= len(chunk)
+        except (OSError, ValueError):
+            pass  # Invalid length, timeout or peer already gone. This connection will not be reused.
+
     def do_POST(self) -> None:
         self.hub.active = time.time()
         if not self.allowed(changing=True):
-            # the body is not read: the connection cannot carry another request, which would start inside it
             self.close_connection = True
             self.json({"error": "This request did not come from Freehand's own page.", "code": "forbidden"}, 403)
+            self._discard_refused_body()
             return
         try:
             parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
@@ -1212,6 +1321,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _post(self, parts: list[str], data: dict[str, Any]) -> dict[str, Any]:
         hub = self.hub
+        if len(parts) == 4 and parts[:3] == ["api", "waterfall", "flows"]:
+            return hub.waterfall.action(parts[3], data)
         if len(parts) == 3 and parts[:2] == ["api", "scheduler"]:
             try:
                 return hub.scheduler.api(parts[2], data)
@@ -1236,14 +1347,35 @@ class Handler(BaseHTTPRequestHandler):
             hub.on_shutdown()
             return {"ok": True}
         if parts == ["api", "trust"]:
-            session.set_trust(hub.folder(data.get("cwd")), bool(data.get("trusted")))
+            folder = hub.folder(data.get("cwd"))
+            session.set_trust(folder, bool(data.get("trusted")))
+            if data.get("trusted"):
+                snapshots.warm_async(folder)
+            return {"ok": True}
+        if parts == ["api", "warm-snapshot"]:
+            if data.get("cwd"):
+                snapshots.warm_async(hub.folder(data["cwd"]))
             return {"ok": True}
         if parts == ["api", "sessions"]:
             return {"id": hub.create(hub.location(data), data.get("worktree"), data.get("parent")).dir.name}
+        if parts == ["api", "tree", "node"]:
+            return {"created_id": conversation_tree.layout(node=data).created_id}
         if parts == ["api", "tree", "move"]:
             return {"revision": conversation_tree.layout(move=data).revision}
         if parts == ["api", "projects"]:
             return {"path": hub.list_project(data.get("path"), not data.get("remove"))}
+        if parts == ["api", "additional-directories"]:
+            cwd, project = hub.file_search_location(data)
+            if cwd is None or project is None:
+                raise ApiError(400, "Open a project to manage additional folders.")
+            raw, remove = data.get("path"), data.get("remove", False)
+            if not isinstance(raw, str) or not isinstance(remove, bool):
+                raise ApiError(400, "Which folder?")
+            try:
+                directories = session.set_additional_directory(project, cwd, raw, remove=remove)
+            except ValueError as exc:
+                raise ApiError(400, str(exc)) from None
+            return {"directories": [str(p) for p in directories]}
         if parts == ["api", "settings"]:
             key, value = str(data.get("key")), data.get("value")
             if (key not in SETTINGS or value not in SETTINGS[key]
@@ -1275,6 +1407,11 @@ class Handler(BaseHTTPRequestHandler):
             name, raw = str(data.get("name") or ""), session.read_settings().get("mcp_servers")
             raw = raw if isinstance(raw, dict) else {}
             if data.get("remove"):
+                from freehand import mcp_oauth
+                try:
+                    mcp_oauth.forget(name)
+                except mcp_oauth.OAuthError as exc:
+                    raise ApiError(409, str(exc)) from None
                 session.save_setting("mcp_servers", {k: v for k, v in raw.items() if k != name})
                 return hub.settings(hub.location(data))
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
@@ -1365,17 +1502,23 @@ class Handler(BaseHTTPRequestHandler):
                 display = {"text": original.strip(), "command": invocation} if invocation else None
                 if waiting:
                     return {"result": hub.waits.submit(c, data.get("references"), text, images[:IMAGES_MAX], display)}
-                return {"result": c.send(text, images[:IMAGES_MAX], mode=mode, display=display)}
+                with c.lock:
+                    c.check_input()
+                    return {"result": c.send(text, images[:IMAGES_MAX], mode=mode, display=display)}
             if action == "shell":
                 return c.shell(str(data.get("command") or ""), share=data.get("share") is not False)
             if action == "revert-files":
                 paths = data.get("paths")
                 if not (isinstance(paths, list) and paths and all(isinstance(p, str) for p in paths)):
                     raise ApiError(400, "Choose the files to put back.")
-                return c.revert_files(paths)
+                hub.workbench.idle_folder(Path(c.agent.cfg.get("workdir") or c.cwd))
+                to = data.get("to")
+                if to is not None and not (isinstance(to, str) and re.fullmatch(r"[0-9a-f]{40,64}", to)):
+                    raise ApiError(400, "That is not a checkpoint.")
+                return c.revert_files(paths, data.get("commit"), to)
             if action == "put-back":
                 hub.workbench.idle_folder(Path(c.agent.cfg.get("workdir") or c.cwd))
-                return {**c.put_back(), "state": c.state()}
+                return {**c.put_back(str(data["recovery"]) if "recovery" in data else None), "state": c.state()}
             if action == "undo":
                 hub.workbench.idle_folder(Path(c.agent.cfg.get("workdir") or c.cwd))
                 return {**c.undo(), "state": c.state()}
@@ -1409,13 +1552,18 @@ class Handler(BaseHTTPRequestHandler):
             if action == "interrupt":
                 c.interrupt()
                 return {"ok": True}
+            if action == "answer":
+                if "answers" not in data:
+                    raise ControlError("An answer or explicit skip is required.")
+                c.answer(str(data.get("id") or ""), data["answers"])
+                return {"ok": True}
             if action == "unqueue":
                 c.unqueue(str(data.get("text") or ""), queue_id=str(data.get("queue_id") or ""))
                 return {"state": c.state()}
             if action == "suggestion":
                 return c.suggest(str(data.get("turn") or ""), cancel=data.get("cancel") is True)
             if action == "config":
-                c.configure(str(data.get("key")), data.get("value"))
+                c.configure(str(data.get("key")), data.get("value"), data.get("connection"))
                 return {"state": c.state()}
             if action == "title":
                 session.set_title(c.dir, " ".join(str(data.get("title") or "").split())[:200])
@@ -1426,6 +1574,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def make_server(cwd: Path, port: int = 0) -> tuple[ThreadingHTTPServer, Hub]:
     hub = Hub(cwd)
+    session.sync_catalog_later()
     handler = type("FreehandHandler", (Handler,), {"hub": hub})
     httpd = ThreadingHTTPServer(("127.0.0.1", port), handler)
     httpd.daemon_threads = True
@@ -1435,6 +1584,7 @@ def make_server(cwd: Path, port: int = 0) -> tuple[ThreadingHTTPServer, Hub]:
     def close_workbench() -> None:
         hub.waits.stop.set()
         hub.scheduler.close()
+        hub.waterfall.close()
         for controller in list(hub.controllers.values()):
             controller.closed = True
             controller.suggestions.cancel()

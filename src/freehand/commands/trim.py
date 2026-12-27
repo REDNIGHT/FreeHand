@@ -131,11 +131,18 @@ def scan(d: Path) -> Inventory:
                     turns[-1].last = max(turns[-1].last, ts)
             offset += len(line)
     pictures = export.stored_images(d)
-    if len(pictures) != images or any(not PICTURE.fullmatch(p.name) or not stamp(p) for p in pictures):
+    if any(not PICTURE.fullmatch(p.name) or not stamp(p) for p in pictures):
+        raise Refused('附件与历史记录无法一一对应，未裁剪。')
+    # The journal counts original slots, including deleted files; the inventory indexes files still present.
+    prefix = sum(int(p.stem) <= skipped for p in pictures)
+    if (len(pictures) - prefix != images - skipped
+            or any(int(p.stem) != n for n, p in enumerate(pictures[prefix:], skipped + 1))):
         raise Refused('附件与历史记录无法一一对应，未裁剪。')
     if before != version(d):
         raise Refused(CHANGED)
-    return Inventory(turns, pictures, skipped, before)
+    for turn in turns:
+        turn.image_start -= skipped - prefix
+    return Inventory(turns, pictures, prefix, before)
 
 
 def local_output(d: Path, event: dict) -> Path | None:
@@ -236,7 +243,11 @@ def prepare(d: Path, inventory: Inventory, choice: Selection) -> Manifest:
     files = {p: stamp(p) for p in candidates}
     if any(not st for st in files.values()):
         raise Refused(CHANGED)
-    skipped = cut.image_start - sum(p.parent == d / 'images' for p in files)
+    # An empty tail will get the next number after the highest surviving file (export.store_image).
+    if cut.image_start < len(inventory.pictures):
+        skipped = int(inventory.pictures[cut.image_start].stem) - 1
+    else:
+        skipped = max((int(p.stem) for p in inventory.pictures if p not in files), default=0)
     sizes = inventory.version
     saved = sizes[0][-1] - rewrite(d, cut.offset, n, skipped)
     if sizes[1]:

@@ -37,6 +37,21 @@ def test_discovery(repo, monkeypatch):
         hg(repo, 'status')
 
 
+def test_warm_index_obeys_new_hg_ignores_at_send(repo, tmp_path):
+    from freehand import snapshots
+    session.set_trust(repo, True)
+    (repo / 'notes.local').write_text('draft')
+    snapshots.warm_async(repo).join(10)
+    d = tmp_path / 'session'
+    d.mkdir()
+    snaps = Snapshots(d, repo)
+    assert (snaps.git_dir / 'warm-index').exists()
+    (repo / '.hgignore').write_text('syntax: glob\n*.local\n')
+    assert snaps.checkpoint('first')
+    assert set(snaps._git('ls-files').splitlines()) == {'code', '.hgignore'}
+    assert (repo / 'notes.local').read_text() == 'draft'
+
+
 def test_hg_snapshots(repo, tmp_path):
     d = tmp_path / 'session'
     d.mkdir()

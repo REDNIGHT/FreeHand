@@ -1,21 +1,28 @@
 /* Suggestions are not drafts. Only accepting one writes to the editor; nothing here ever sends a message. */
 (() => {
   const hint = $("next-question"), words = $("next-question-text");
-  const placeholder = input.placeholder;
-  let job = null, navigating = false;
+  let job = null, navigating = false, inComposition = false;
 
   const attachments = () => view.images.length || view.files.length || pendingAttachments().length;
   const empty = () => !input.value && !attachments();
   const current = (item) => item?.session === view.session && item?.turn === view.state?.suggestion_turn
     && view.state?.next_question && !atWork(view.state);
-  const restorable = () => job?.accepted && !job.dismissed && current(job) && !attachments();
-  const eligible = () => view.session && view.state?.next_question && view.state?.suggestion_turn
-    && !atWork(view.state) && !view.popupItems.length && !fileSuggestPending && empty();
+  // Editing only hides an already-paid-for suggestion; pending requests still get cancelled.
+  const restorable = () => job?.text && !job.dismissed && current(job) && !attachments();
+  const eligible = () => view.session && !view.state?.input_locked && view.state?.next_question
+    && view.state?.suggestion_turn
+    && !atWork(view.state) && !inComposition && !view.popupItems.length && !fileSuggestPending && empty();
   const matches = (item) => item === job && item.session === view.session
     && item.turn === view.state?.suggestion_turn && eligible();
+  const avoidPlaceholder = () => document.documentElement.lang === "zh-CN"
+    ? "问个问题，或描述你想完成的任务" : "Ask anything, or describe a task";
   const hide = () => {
     hint.hidden = true;
-    input.placeholder = placeholder;
+    if (view.state?.input_locked) input.placeholder = document.documentElement.lang === "zh-CN"
+      ? "已禁止输入，点击下方键盘图标切换模式" : "Input locked. Click the keyboard icon to change modes.";
+    else if (input.placeholder === "已禁止输入，点击下方键盘图标切换模式"
+             || input.placeholder === "Input locked. Click the keyboard icon to change modes.")
+      input.placeholder = avoidPlaceholder();
     input.removeAttribute("aria-describedby");
   };
   const display = (result, item = job) => {
@@ -25,7 +32,6 @@
     words.textContent = result.text;
     words.title = result.text;
     hint.hidden = false;
-    input.placeholder = "";
     input.setAttribute("aria-describedby", "next-question-text");
   };
   const cancel = () => {
@@ -67,11 +73,7 @@
   const resume = () => { navigating = false; sync(); };
   const accept = () => {
     if (hint.hidden || !job?.text || !matches(job) || job.dismissed) return false;
-    const text = job.text;
-    // Acceptance is not dismissal: clearing this draft may restore the same already-paid-for suggestion.
-    job.accepted = true;
-    hide();
-    setInput(text);
+    setInput(job.text);
     grow();
     return true;
   };
@@ -83,7 +85,8 @@
     } else if (!empty()) cancel();
   };
   window.freehandSuggestions = {sync, cancel, accept, display, draftChanged, editing, leave, resume};
-  input.addEventListener("compositionstart", cancel);
+  input.addEventListener("compositionstart", () => { inComposition = true; editing(); });
+  input.addEventListener("compositionend", () => { inComposition = false; draftChanged(); });
   addEventListener("freehand-state", sync);
   addEventListener("pagehide", leave);
   addEventListener("pageshow", resume);

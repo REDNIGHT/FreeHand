@@ -18,6 +18,7 @@ terminal footer; the model never sees it.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tempfile
 import threading
@@ -26,8 +27,10 @@ from pathlib import Path
 from typing import Any, Callable
 
 from freehand import session
+from freehand.extensions import read_only
+from freehand.runtime import osutil
 
-EVENTS = ("on_session_start", "pre_bash", "post_bash", "post_turn")
+EVENTS = ("on_session_start", "on_session_end", "pre_bash", "post_bash", "post_turn")
 DEFAULT_TIMEOUT_S = 15.0
 DEFAULT_FOOTER_TIMEOUT_S = 5.0
 MAX_TIMEOUT_S = 120.0
@@ -116,6 +119,15 @@ def _hook_reason(stderr: Any, stdout: Any) -> str:
 def _run_shell_json(command: str, payload: dict[str, Any], timeout_s: float,
                     cwd: Path | None = None) -> tuple[int, str, str]:
     """Run *command* with *payload* JSON on stdin via temporary files so background children never stall EOF."""
+    # Hooks and the personal footer must use the same shell as the session, not cmd.exe.
+    env = None
+    argv: str | list[str] = command
+    if osutil.WINDOWS:
+        bash = osutil.find_bash()
+        if not bash:
+            raise OSError(osutil.NO_BASH)
+        env = dict(os.environ)
+        argv = osutil.bash_argv(bash, command, env, login=False)
     body = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
     # Files, not pipes: run() waits for EOF on captured pipes, which a background process the hook started
     # keeps open long after the hook itself exited, so the hook would be waited on until its timeout.
@@ -125,7 +137,8 @@ def _run_shell_json(command: str, payload: dict[str, Any], timeout_s: float,
         stdin.write(body)
         stdin.seek(0)
         done = subprocess.run(
-            command, shell=True, stdin=stdin, stdout=stdout, stderr=stderr,
+            argv, shell=not osutil.WINDOWS, env=env, stdin=stdin, stdout=stdout, stderr=stderr,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             timeout=timeout_s, cwd=str(cwd) if cwd and cwd.is_dir() else None,
         )
         return done.returncode, _read_stream(stdout, strip=False), _read_stream(stderr, strip=True)
@@ -275,6 +288,8 @@ def attach(agent: Any, session_dir: Path, cwd: Path, *, starting: bool = True) -
     sid = session_dir.name
 
     def pre_bash(command: str) -> str | None:
+        if agent.cfg.get("read_only") and read_only.blocked(command):
+            return read_only.BLOCKED
         return run_event("pre_bash", {"session": sid, "cwd": str(cwd), "command": command}, cwd=cwd, blocking=True)
 
     def post_bash(command: str, exit_code: int, duration_s: float) -> None:

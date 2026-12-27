@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import time
+
+import pytest
 
 from freehand import bot_panel, session
 import test_workbench as wb
@@ -119,7 +120,7 @@ def test_routine_task_summary_is_read_only_and_follows_scheduler_state(client):
     # A conversation started with the fake server has no trust issue: the project fixture is trusted.
     status, plan = client.request("/api/scheduler/save", {
         "session": sid, "revision": None, "kind": "delay", "interval": 300,
-        "sandbox": True, "prompt": "继续检查", "confirm": True})
+        "prompt": "继续检查", "confirm": "conversation"})
     assert status == 200, plan
     summary = get(client, sid)["schedule"]
     assert summary["due"] > now
@@ -142,7 +143,7 @@ def test_a_normal_conversation_still_uses_its_own_scheduled_tasks(client, monkey
     assert get(client, sid)["enabled"] is False
     status, result = client.request("/api/scheduler/save", {
         "session": sid, "revision": None, "kind": "delay", "interval": 300,
-        "sandbox": True, "prompt": "普通对话也能用", "confirm": True})
+        "prompt": "普通对话也能用", "confirm": "conversation"})
     assert status == 200 and result["plan"]["sid"] == sid
     store = client.hub.scheduler.store
 
@@ -156,9 +157,10 @@ def test_a_normal_conversation_still_uses_its_own_scheduled_tasks(client, monkey
     assert "schedule" not in get(client, sid)
 
 
-def test_schedule_error_does_not_break_bot_settings(client, monkeypatch):
+@pytest.mark.parametrize("error", [OSError("cannot read plan"), ValueError("invalid plan")])
+def test_schedule_error_does_not_break_bot_settings(client, monkeypatch, error):
     def unavailable(sid):
-        raise sqlite3.OperationalError("database is locked")
+        raise error
 
     monkeypatch.setattr(client.hub.scheduler.store, "summary", unavailable)
     sid = enabled(client)

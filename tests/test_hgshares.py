@@ -1,9 +1,12 @@
 """Hg Share isolation, integration and ownership checks. No remote endpoints."""
+import ctypes
 from pathlib import Path
+from subprocess import CalledProcessError
+from types import SimpleNamespace
 
 import pytest
 
-from freehand import hgflow, session, workbench
+from freehand import hg_trash_windows, hgflow, hgshares, session, workbench
 from freehand.snapshots import Snapshots
 from freehand.vcs import hg
 from test_mercurial import client as hg_client, repo as hg_repo
@@ -14,7 +17,6 @@ client = hg_client
 
 
 def share(client, **options):
-    from freehand import hgshares
     folder = hgshares.bind(client.hub.cwd, {'vcs': 'hg', **options})
     c = client.hub.controller(folder.name)
     assert session.project_path(session.info(c.dir)) == str(client.hub.cwd)
@@ -60,7 +62,7 @@ def test_isolated_shares(client, repo):
     assert hgflow.current(repo)['merging']
 
 
-def test_clean_removal_with_ignored_files(client, repo):
+def test_clean_removal_with_ignored_files(client, repo, system_trash):
     (repo / '.hgignore').write_text('syntax: glob\n*.local\n')
     hg(repo, 'add', '.hgignore')
     hg(repo, 'commit', '-m', 'ignore')
@@ -78,8 +80,56 @@ def test_clean_removal_with_ignored_files(client, repo):
     (folder / 'other').unlink()
     status, result = post(client, 'git', sid, **args)
     assert status == 200, result
-    assert not folder.exists() and (Path(result['retired']) / 'notes.local').read_text() == 'keep'
+    assert result == {'trashed': True}
+    assert not folder.exists() and (system_trash / folder.name / 'notes.local').read_text() == 'keep'
     assert (repo / 'code').is_file()
+
+
+def test_windows_rejects_permanent_delete_even_after_recycle_attempt(monkeypatch):
+    # Drive the actual IFileOperationProgressSink callbacks without touching a real Recycle Bin.
+    if not hasattr(ctypes, 'WINFUNCTYPE'):
+        monkeypatch.setattr(ctypes, 'WINFUNCTYPE', ctypes.CFUNCTYPE, raising=False)
+    sink = hg_trash_windows._progress_sink()
+    hg_trash_windows._call(sink, 11, 0x80, None)
+    with pytest.raises(OSError, match='80004004'):
+        hg_trash_windows._call(sink, 11, 0, None)
+
+
+@pytest.mark.parametrize('platform, failure', [
+    ('darwin', 'missing'), ('linux', 'missing'), ('win32', 'error'), ('linux', 'error'), ('darwin', 'error'),
+    ('win32', 'unchanged'),
+])
+def test_trash_failure_keeps_share_and_registration(client, repo, monkeypatch, platform, failure):
+    monkeypatch.setattr(hgshares, 'sys', SimpleNamespace(platform=platform))
+
+    def refuse(args, **kwargs):
+        if platform == 'win32':
+            assert args == target
+            if failure == 'unchanged':
+                return
+            raise OSError('Recycle Bin unavailable')
+        command = ['/usr/bin/trash', '-s'] if platform == 'darwin' else ['gio', 'trash', '--']
+        assert args == [*command, str(target)] and kwargs['check']
+        if failure == 'missing':
+            raise FileNotFoundError(args[0])
+        raise CalledProcessError(1, args)
+
+    monkeypatch.setattr(hgshares, 'run_trash', refuse)
+    monkeypatch.setattr('freehand.hg_trash_windows.recycle', refuse)
+    sid = create(client)
+    code, data = post(client, 'git', sid, action='worktree-add', branch='keep', base='0')
+    assert code == 200, data
+    target = Path(data['share'])
+    index = hgshares.registry(repo)
+    before = index.read_bytes()
+    code, error = post(client, 'git', sid, action='worktree-remove', path=str(target), confirm=True)
+    assert code == 409, error
+    if failure == 'missing':
+        assert ('requires macOS 15' if platform == 'darwin' else 'requires gio') in error['error']
+    else:
+        assert 'Could not move the Hg Share' in error['error']
+    assert (target / 'code').read_text() == 'initial\n' and index.read_bytes() == before
+    assert hgflow.current(target)['bookmark'] == 'keep'
 
 
 def test_external_share_trust_and_forget(client, repo, tmp_path):
@@ -104,7 +154,7 @@ def test_external_share_trust_and_forget(client, repo, tmp_path):
     assert err.value.status == 409
 
 
-def test_no_remove_while_active_dirty_or_unintegrated(client, repo):
+def test_no_remove_while_active_dirty_or_replaced(client, repo):
     sid = create(client)
     c = share(client, mode='folder')
     folder = c.cwd
@@ -119,14 +169,26 @@ def test_no_remove_while_active_dirty_or_unintegrated(client, repo):
     assert folder.exists()
     (folder / 'code').write_text('keep')
     refused('pending')
-    hg(folder, 'commit', '-m', 'independent')
-    refused('unintegrated')
-    hg(folder, 'update', '--check', '-r', '0')
-    refused('unintegrated')
+    hg(folder, 'revert', '--no-backup', 'code')
     original = folder.rename(folder.with_name('moved'))
     folder.symlink_to(original, target_is_directory=True)
     refused('replaced')
     assert (original / 'code').read_text() == 'initial\n'
+
+
+def test_remove_clean_share_after_switching_away_from_unmerged_commit(client, repo, system_trash):
+    sid = create(client)
+    c = share(client, branch='topic')
+    folder = c.cwd
+    client.hub.remove(c.dir.name)
+    (folder / 'code').write_text('independent')
+    hg(folder, 'commit', '-m', 'independent')
+    node = hgflow.current(folder)['node']
+    hg(folder, 'update', '--check', '-r', '0')
+    status, result = post(client, 'git', sid, action='worktree-remove', path=str(folder), confirm=True)
+    assert status == 200, result
+    assert not folder.exists() and (repo / 'code').read_text() == 'initial\n'
+    assert hg(repo, 'cat', '-r', node, 'code') == 'independent'
 
 
 def test_explicit_branch_and_divergent_merge(client, repo):
@@ -414,3 +476,20 @@ def test_failed_creation_leaves_no_share_or_registry(client, repo, monkeypatch):
     assert post(client, 'git', sid, action='worktree-add', mode='bookmark', branch='test')[0] != 200
     assert not hgshares.registry(repo).exists() and not list(parent.iterdir())
     assert (repo / 'code').read_text() == 'initial\n'
+
+
+def test_hg_discovery_excludes_windows_junctions(tmp_path, monkeypatch):
+    from freehand import vcs
+    from freehand.runtime import osutil
+
+    main, share = tmp_path / '主仓库', tmp_path / 'Share 目录'
+    meta = share / '.hg'
+    (main / '.hg').mkdir(parents=True)
+    meta.mkdir(parents=True)
+    (meta / 'requires').write_bytes(b'shared\n')
+    (meta / 'sharedpath').write_text(str(main / '.hg'), encoding='utf-8')
+    assert vcs.hg_root(share) == share and hgshares._points_to(share, main)
+    # Windows junctions are not reported by Path.is_symlink().
+    monkeypatch.setattr(osutil, 'is_link', lambda path: path == meta)
+    assert vcs.hg_root(share) is None
+    assert not hgshares._points_to(share, main)

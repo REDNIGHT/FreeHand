@@ -55,6 +55,7 @@
         await flush(sid);
         const action = toggle ? { action: "set-enabled", enabled: !data.enabled } : { action: "get" };
         data = await api(path(sid), action);
+        if (toggle && view.tree) view.treeUI.botChanged(sid, data.enabled);
         if (live()) draw();
       } catch (e) {
         if (!live()) return;
@@ -253,7 +254,7 @@
       row.append(line);
       if (s?.due) {
         row.append(el("span", "bot-schedule-detail",
-          `${s.trigger === "event" ? tr("Next check", "下次检测") : tr("Next wake", "下次唤醒")} · ${date(s.due)}`));
+          `${tr("Next wake", "下次唤醒")} · ${date(s.due)}`));
       }
       row.title = tr("Open this conversation's Scheduled tasks", "打开当前对话的定时任务");
       row.setAttribute("aria-label", `${tr("Routine task", "例行任务")} · ${label}`);

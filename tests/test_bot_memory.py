@@ -23,7 +23,10 @@ def test_organize_is_a_normal_turn_with_prior_context_and_explicit_apply(client,
     assert bot(client, sid, action='organize', original='') == (200, {'memory': '用中文回复'})
     wait_until(lambda: not c.busy)
     request = model.requests[-1]
-    assert len(model.requests) == 6 and request['tools'] == model.requests[0]['tools']
+    assert len(model.requests) == 6
+    tools = model.requests[0]['tools']
+    assert any(t['name'] == 'request_user_input' for t in tools)
+    assert request['tools'] == [t for t in tools if t['name'] != 'request_user_input']
     assert '历史问题 0' in json.dumps(request['input'], ensure_ascii=False)
     assert '审查' in request['instructions'] and bot_memory.TITLE in request['input'][-1]['content'][0]['text']
     assert c.asked()[-1]['display']['text'] == bot_memory.TITLE and not c.listeners

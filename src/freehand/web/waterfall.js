@@ -1,0 +1,560 @@
+// A project selection here is local to the board. It never replaces the conversation or its draft.
+window.freehandWaterfall = (() => {
+  const tr = (en, zh) => document.documentElement.lang === 'zh-CN' ? zh : en;
+  const {button} = freehandPanels;
+  const board = $('wf-board'), projects = $('wf-projects'), url = '/api/waterfall/flows';
+  const stages = ['prep', 'queued', 'running', 'done'];
+  const label = stage => ({pinned: tr('Pinned', '置顶'), prep: tr('Prep', '准备'), queued: tr('Queue', '排队'),
+    running: tr('Run', '执行中'),
+    done: tr('Done', '结束'), stopped: tr('Stopped', '已停止'), archive: tr('Archive', '归档'),
+    versions: tr('Versions', '版本')})[stage];
+  const stopLabel = stop => ({paused: tr('Paused', '已暂停'), interrupted: tr('Interrupted', '已中断'),
+    failed: tr('Execution failed', '执行失败'), restart: tr('Previous run unfinished', '上次执行未完成')
+  })[stop.reason];
+  const interrupted = () => tr('Processing interrupted. The flow pauses here.', '处理中断，轮到此项时暂停');
+  const group = stage => stage === 'stopped' ? 'running' : stage;
+  const rows = (flow, stage) => stage === 'archive' ? flow.archived : flow.rows.filter(r => group(r.stage) === stage);
+  const name = r => r.title || tr('New conversation', '新对话');
+  const query = path => `?path=${encodeURIComponent(path)}`;
+  let selected = recall('freehand.waterfallSelected', {}), path, lanes = [], expanded = '';
+  let stream, request = 0, dragging, detail, projectList;
+  const scroll = new Map();
+  const refresh = button('icon', tr('Refresh flows', '刷新流'), icon('refresh'));
+  refresh.onclick = guard(() => load(path));
+  $('waterfall').querySelector('.side-tools').append(refresh);
+  const act = (action, data, project = path) => api(`${url}/${action}`, {path: project, ...data});
+  const select = id => {
+    selected = {path, id};
+    keep('freehand.waterfallSelected', selected);
+  };
+  function sync() {
+    if ($('waterfall').hidden) {
+      stream?.abort();
+      if (path) ++request;
+      path = projectList = null;
+      return;
+    }
+    const list = view.overview?.projects;
+    if (!list || list === projectList) return;
+    projectList = list;
+    const current = [path, selected.path, view.cwd].find(p => list.some(item => item.path === p)) || list[0]?.path;
+    projects.replaceChildren(...list.map(p => {
+      const b = button('wf-project raw', p.path, p.name);
+      b.setAttribute('aria-pressed', String(current === p.path));
+      b.onclick = guard(() => load(p.path));
+      return b;
+    }));
+    if (current && path !== current) guard(load)(current);
+    if (!current) board.replaceChildren();
+  }
+  async function load(project) {
+    stream?.abort();
+    const ticket = ++request;
+    if (path !== project) {
+      path = project;
+      expanded = '';
+      lanes = [];
+      board.replaceChildren(el('p', 'empty', tr('Loading…', '加载中…')));
+      for (const b of projects.children) b.setAttribute('aria-pressed', String(b.title === path));
+    }
+    if (!project) return;
+    const data = await api(url + query(path));
+    if (ticket !== request) return;
+    lanes = data.flows;
+    paint();
+    if (expanded === 'versions') await refreshVersions(lanes);
+    if (ticket === request && lanes.some(f => f.watching)) {
+      stream = new AbortController();
+      guard(watch)(stream.signal);
+    }
+  }
+  const refreshVersions = guard(async flows => {
+    const heads = Object.fromEntries(flows.map(f => [f.id, f.versions?.history[0]?.node || null]));
+    const changes = await act('versions', {heads});
+    for (const f of flows) if (changes[f.id]) f.versions = changes[f.id];
+    if (expanded === 'versions' && lanes.includes(flows[0]) && Object.keys(changes).length) paint();
+  });
+  async function watch(signal) {
+    try {
+      const response = await fetch(url + '/events' + query(path), {headers: window.freehandAuthHeaders(), signal});
+      if (!response.ok) return readResponse(response);
+      let buffer = '';
+      for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+        if (signal.aborted) break;
+        const lines = (buffer + chunk).split('\n');
+        buffer = lines.pop();
+        for (const line of lines) if (line) {
+          const update = JSON.parse(line).flows;
+          const finished = [];
+          for (const f of lanes) {
+            const next = update.find(item => item.id === f.id);
+            if (!next) continue;
+            if (next.problem && next.problem !== f.problem) toast(`${f.title}: ${next.problem}`);
+            const running = f.rows.find(r => r.stage === 'running');
+            if (running && !next.rows.some(r => r.id === running.id && r.stage === 'running')) finished.push(f);
+            Object.assign(f, next);
+          }
+          paint();
+          if (expanded === 'versions' && finished.length) await refreshVersions(finished);
+        }
+      }
+    } catch (err) { if (!signal.aborted) throw err; }
+  }
+  async function change(action, data) {
+    const current = path;
+    await act(action, data);
+    if (current === path) await load(current);
+  }
+  const open = guard(async id => {
+    if (view.drawer === 'emptyNode' || view.drawer === 'flowInfo') closeDrawer();
+    if (path) { select(id); paint(); }
+    if (view.session !== id) await openSession(id);
+  });
+  function menu(b, items) {
+    b.oncontextmenu = event => {
+      event.preventDefault();
+      popMenu(b, items(), 'wf-menu', event);
+    };
+  }
+  async function add() {
+    const project = path, data = await act('options', {});
+    const choices = data.worktrees.flatMap(w => {
+      const title = `${baseName(w.path)} / ${w.branch || 'HEAD'}`;
+      const existing = lanes.some(f => f.worktree === w.path);
+      const register = {label: `${tr('Add existing', '添加已有工作树')} · ${title}`, detail: w.path, value: {w}};
+      const create = {label: `${tr('Branch from', '从此处新建')} · ${title}`, detail: w.path, value: {w, create: true}};
+      return existing ? [create] : [register, create];
+    });
+    const choice = await choose(tr('Add flow', '新增流'), '', choices);
+    if (!choice) return;
+    const {w} = choice;
+    const create = async fields => {
+      const result = await act('add', {source: w.path, identity: w.identity, node: w.node, ...fields}, project);
+      await loadOverview();
+      if (path === project) { select(result.id); await load(project); }
+    };
+    if (!choice.create) return create({});
+    await freehandWorktreeForm({tr, button, source: {...w, worktrees: data.worktrees}, hg: data.vcs === 'hg', create});
+  }
+  async function remove(project, flow, title) {
+    const check = el('input'), extra = el('div', 'wf-delete'), wrap = el('label');
+    check.type = 'checkbox';
+    const preview = await act('preview', {flow}, project);
+    check.disabled = !preview.confirmation;
+    wrap.append(check, tr(' Also delete worktree', ' 同时删除工作树'));
+    extra.append(wrap);
+    if (preview.path) extra.append(el('p', 'raw', preview.path));
+    if (preview.reason) extra.append(el('p', 'wb-error', preview.reason));
+    if (!await confirmDialog(tr('Delete flow?', '删除流？'), `${title} · ` + tr('Children move up one level.',
+      '子对话将上移一级。'), tr('Delete', '删除'), {danger: true, extra})) return;
+    await act('delete', {flow, confirmation: check.checked ? preview.confirmation : null}, project);
+    if (view.projectView?.nodeId === flow) clearSession();
+    if (detail?.id === flow && view.drawer === 'flowInfo') closeDrawer();
+    await loadOverview();
+    if (path === project) await load(path);
+  }
+  function plus(f) {
+    const create = guard(async (merge = false) => {
+      const {id} = await act('create', {flow: f.id, merge});
+      await loadOverview();
+      await load(path);
+      await open(id);
+    });
+    const b = button('wf-plus', tr('New conversation', '新建对话') + ` · ${f.title}`, icon('plus'));
+    b.onclick = () => create();
+    menu(b, () => [[tr('New merge conversation', '新建合并对话'), () => create(true)]]);
+    return b;
+  }
+  const move = (flow, id, stage, anchor, after) => change('move', {flow, id, stage, anchor, after});
+  async function archive(id, on) {
+    await flagSession(id, 'archived', on);
+    await load(path);
+  }
+  function conversationMenu(f, row) {
+    const {id, stage} = row;
+    const items = [[tr('Open', '打开'), () => open(id)]];
+    if (expanded && stage !== 'pinned') return items;
+    if (stage === 'prep' || stage === 'pinned') {
+      const pinned = stage === 'pinned';
+      items.push([pinned ? tr('Unpin', '取消置顶') : tr('Pin', '置顶'), guard(async () => {
+        await change(pinned ? 'unpin' : 'pin', {flow: f.id, id});
+        refreshTask();
+      })]);
+    }
+    if (stage !== 'running' && stage !== 'pinned') {
+      const jump = target => guard(() => move(f.id, id, target));
+      if (stage !== 'queued') items.push([stage === 'prep' ? tr('Queue for execution', '排队执行')
+        : tr('Requeue', '重新排队'), jump('queued')]);
+      if (stage !== 'prep') items.push([stage === 'queued' ? tr('Cancel queue', '取消排队')
+        : tr('Back to prep', '回到准备'), jump('prep')]);
+      if (stage !== 'done') items.push([tr('Mark done', '跳到结束'), jump('done')]);
+      const list = rows(f, group(stage)), i = list.indexOf(row);
+      const shift = at => !list[at] || i === at ? null : guard(() => move(f.id, id, stage, list[at].id, i < at));
+      const top = stage === 'queued' ? tr('Move to front of queue', '移到队首') : tr('Move to first', '移到本区第一');
+      items.push('-', [top, shift(0)], [tr('Move up', '上移'), shift(i - 1)],
+        [tr('Move down', '下移'), shift(i + 1)], [tr('Move to bottom', '置底'), shift(list.length - 1)]);
+    }
+    if (stage !== 'running') items.push('-', [tr('Archive', '归档'), guard(() => archive(id, true))]);
+    const thenUpdate = fn => guard(async () => { await fn(id, row.title); await load(path); });
+    items.push([tr('Rename', '重命名'), thenUpdate(renameSession)],
+      [tr('Delete', '删除'), thenUpdate(deleteSession), 'danger']);
+    return items;
+  }
+  function drag(b, row, flow) {
+    b.draggable = true;
+    b.ondragstart = e => {
+      dragging = {row, flow};
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('application/x-freehand-waterfall', row.id);
+    };
+    b.ondragend = () => { dragging = null; clearTarget(); };
+  }
+  function clearTarget() {
+    board.querySelectorAll('.wf-over,.wf-before,.wf-after').forEach(n =>
+      n.classList.remove('wf-over', 'wf-before', 'wf-after'));
+  }
+  function drop(box, stage, flow) {
+    if (stage === 'running' || stage === 'pinned') return;
+    const destination = e => {
+      if (!dragging || (expanded && (dragging.row.stage !== 'archive' || stage !== 'prep'))) return;
+      const {row, flow: from} = dragging;
+      if (stage !== 'archive' && from !== flow) return;
+      const target = e.target.closest('.wf-dot');
+      const anchor = stage === row.stage && target?.dataset.id;
+      if (anchor === row.id) return;
+      e.preventDefault();
+      if (!anchor) return {row};
+      const rect = target.getBoundingClientRect();
+      return {row, target, anchor, after: e.clientY > rect.top + rect.height / 2};
+    };
+    box.ondragover = e => {
+      const dest = destination(e);
+      clearTarget();
+      if (!dest) return;
+      if (dest.anchor) dest.target.classList.add(dest.after ? 'wf-after' : 'wf-before');
+      else box.classList.add('wf-over');
+    };
+    box.ondragleave = clearTarget;
+    box.ondrop = guard(async e => {
+      const dest = destination(e);
+      clearTarget();
+      dragging = null;
+      if (!dest) return;
+      const {row, anchor, after} = dest;
+      if (stage === 'archive') return archive(row.id, true);
+      if (row.stage === 'archive') {
+        await act('move', {flow, id: row.id, stage});
+        return archive(row.id, false);
+      }
+      if (stage !== row.stage || anchor) await move(flow, row.id, stage, anchor, after);
+    });
+  }
+  function circle(f, row, wide) {
+    const title = name(row), face = el('span', wide ? 'wf-pill' : 'raw');
+    if (row.stage === 'pinned' && wide) face.append(icon('pin'));
+    face.append(wide ? el('bdi', 'raw', title) : Array.from(title)[0]);
+    const stop = row.stop;
+    const hint = [title, row.blocked && interrupted(), stop && stopLabel(stop), stop?.detail]
+      .filter(Boolean).join('\n');
+    const b = button(`wf-dot ${row.stage}`, hint, face);
+    if (row.blocked || stop) {
+      const badge = el('b', 'wf-stop', {paused: '⏸', restart: '↻'}[stop?.reason] ?? '!');
+      badge.setAttribute('aria-hidden', 'true');
+      b.append(badge);
+    }
+    b.dataset.id = row.id;
+    b.setAttribute('aria-pressed', String(selected.id === row.id));
+    b.onclick = () => open(row.id);
+    menu(b, () => conversationMenu(f, row));
+    if (row.stage !== 'running' && row.stage !== 'pinned') drag(b, row, f.id);
+    return b;
+  }
+  function drawVersions(cell, versions, timeline, wide) {
+    if (versions?.error) {
+      const warning = el('span', 'wb-error', '⚠');
+      warning.title = versions.error;
+      cell.append(warning);
+    }
+    for (const c of versions?.history || []) {
+      const pin = button('wf-pin', '');
+      const subject = c.message.split('\n')[0];
+      pin.setAttribute('aria-label', `${c.node.slice(0, 7)}  ${subject}`);
+      if (wide) pin.append(el('span', 'wf-ref raw', subject));
+      pin.dataset.node = c.node;
+      if (c.parents[1]) pin.dataset.merge = c.parents[1];
+      const card = el('div', 'wf-commit raw');
+      card.popover = 'auto';
+      card.tabIndex = -1;
+      pin.popoverTargetElement = card;
+      card.onbeforetoggle = event => {
+        if (event.newState === 'closed') return card.replaceChildren();
+        const meta = el('div', 'wf-commit-meta');
+        const date = new Date(c.time * 1000).toLocaleString();
+        meta.append(el('code', '', c.node.slice(0, 12)), ` · ${c.author}`, el('div', '', date));
+        card.append(el('div', 'wf-commit-text', c.message), meta);
+      };
+      cell.append(pin, card);
+      timeline.push({pin, time: c.time});
+    }
+  }
+  function connect(area) {
+    if (!area.isConnected) return;
+    const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('width', area.scrollWidth);
+    svg.setAttribute('height', area.scrollHeight);
+    const position = b => {
+      const rect = b.getBoundingClientRect(), parent = area.getBoundingClientRect();
+      return [rect.left - parent.left + rect.width / 2, rect.top - parent.top + rect.height / 2];
+    };
+    for (const b of area.querySelectorAll('[data-merge]')) {
+      const source = [...area.querySelectorAll('[data-node]')].find(other =>
+        other.dataset.node === b.dataset.merge && other.closest('.wf-cell') !== b.closest('.wf-cell'));
+      if (!source) continue;
+      const [x, y] = position(b), [u, v] = position(source), line = document.createElementNS(ns, 'path');
+      line.setAttribute('d', `M${x} ${y} C${x} ${v},${u} ${y},${u} ${v}`);
+      svg.append(line);
+    }
+    if (svg.childElementCount) area.append(svg);
+  }
+  function paint() {
+    if (!path) return;
+    if (detail?.path === path && detail.body.isConnected) {
+      const lane = lanes.find(f => f.id === detail.id);
+      if (lane) describe(detail.body, lane, lanes);
+    }
+    const track = el('div', 'wf-track'), top = el('div', 'wf-grid wf-top'), bottom = el('div', 'wf-grid wf-bottom');
+    const state = scroll.get(path) || {};
+    scroll.set(path, state);
+    const wide = f => selected.id === f.id || f.rows.some(r => r.id === selected.id) ||
+      (expanded && f.archived.some(r => r.id === selected.id));
+    const widths = lanes.map(f => wide(f) ? '120px' : '39px');
+    track.style.setProperty('--wf-cols', `var(--wf-label-width) ${widths.join(' ')} minmax(32px, 1fr)`);
+    track.classList.toggle('wf-summary', !!expanded);
+    top.append(el('span'));
+    bottom.append(el('span'));
+    for (const f of lanes) {
+      const header = el('div', 'wf-top-cell');
+      header.append(plus(f));
+      top.append(header);
+      const controls = el('div', 'wf-controls');
+      const title = f.active ? tr('Pause', '暂停') : f.held ? tr('Continue', '继续') : tr('Start', '开始');
+      const run = button('wf-control' + (f.held ? ' held' : ''), f.problem ? `${title}\n${f.problem}` : title,
+        f.active ? '⏸' : f.problem ? '⚠' : icon('play'));
+      run.disabled = !f.held && !f.active && !rows(f, 'queued').length;
+      run.onclick = guard(async () => {
+        run.disabled = true;
+        const project = path;
+        try { await act(f.active ? 'pause' : 'start', {flow: f.id}); }
+        finally {
+          run.disabled = false;
+          if (path === project) await load(project);
+        }
+      });
+      const hint = `${tr('Worktree', '工作树')}: ${f.worktree}\n${tr('Branch', '分支')}: ${f.branch || 'HEAD'}`;
+      const b = button('wf-lane', hint, el('bdi', 'raw', f.title));
+      b.dataset.flow = f.id;
+      b.setAttribute('aria-pressed', String(f.id === selected.id));
+      b.onclick = () => freehandTaskPanel.leave(() => {
+        select(f.id);
+        paint();
+        info(path, f.id, lanes);
+      });
+      menu(b, () => [[tr('Delete flow', '删除流'), guard(() => remove(path, f.id, f.title)), 'danger']]);
+      controls.append(run, b);
+      bottom.append(controls);
+    }
+    const addFlow = button('wf-add', tr('Add flow', '新增流'), icon('plus'));
+    addFlow.onclick = guard(add);
+    bottom.append(addFlow);
+    track.append(top);
+    const pinned = lanes.some(f => rows(f, 'pinned').length) ? ['pinned'] : [];
+    const areas = [...pinned, ...stages, ...(expanded ? [expanded] : [])].map(stage => {
+      const area = el('div', 'wf-area wf-grid');
+      area.dataset.stage = stage;
+      area.append(el('span', 'wf-label', label(stage)));
+      const timeline = [];
+      for (const f of lanes) {
+        const cell = el('div', 'wf-cell');
+        cell.dataset.flow = f.id;
+        area.append(cell);
+        if (stage === 'versions') {
+          drawVersions(cell, f.versions, timeline, wide(f));
+          continue;
+        }
+        const items = rows(f, stage);
+        if (expanded && stage !== 'archive' && stage !== 'pinned') {
+          const count = button('wf-count', label(stage), String(items.length));
+          count.disabled = !items.length;
+          const choices = () => items.map(r => [tr('Open', '打开') + ' · ' + name(r), () => open(r.id)]);
+          count.onclick = () => popMenu(count, choices());
+          menu(count, choices);
+          cell.append(count);
+        } else {
+          for (const row of items) {
+            const item = el('div', 'wf-item');
+            item.append(circle(f, row, wide(f)));
+            cell.append(item);
+          }
+        }
+        drop(cell, stage, f.id);
+      }
+      if (stage === 'versions') {
+        // Stable ties keep lane and history order, even for the same commit in multiple worktrees.
+        timeline.sort((a, b) => b.time - a.time).forEach(({pin}, i) => { pin.style.gridRow = i + 1; });
+        area.onkeydown = event => {
+          if (event.key === 'Escape' && area.querySelector(':popover-open')) event.stopPropagation();
+        };
+      }
+      track.append(area);
+      return area;
+    });
+    const footer = el('div', 'wf-footer');
+    const count = lanes.reduce((total, f) => total + f.archived.length, 0);
+    const archive = expanded === 'archive' ? tr('Collapse archive', '收起归档') : tr('Expand archive', '展开归档');
+    const versions = expanded === 'versions' ? tr('Collapse versions', '收起版本') : tr('Expand versions', '展开版本');
+    for (const [stage, title] of [['archive', `${archive} ${count}`], ['versions', versions]]) {
+      const toggle = button(`wf-toggle wf-${stage}`, title);
+      if (stage === 'archive') toggle.innerHTML = glyph('archive');
+      else toggle.append(icon('branch'));
+      toggle.setAttribute('aria-expanded', String(expanded === stage));
+      toggle.onclick = guard(async () => {
+        expanded = expanded === stage ? '' : stage;
+        paint();
+        if (expanded === 'versions') await refreshVersions(lanes);
+      });
+      if (stage === 'archive') drop(toggle, stage);
+      footer.append(toggle);
+    }
+    footer.append(bottom);
+    track.append(footer);
+    const viewport = el('div', 'wf-viewport');
+    viewport.append(track);
+    const position = expanded || 'top';
+    viewport.onscroll = () => {
+      state.left = viewport.scrollLeft;
+      state[position] = viewport.scrollTop;
+    };
+    if (!lanes.length) {
+      const empty = button('wf-empty', '', icon('plus'), tr('Add first flow', '添加第一条流'));
+      empty.onclick = guard(add);
+      track.replaceChildren(empty);
+    }
+    board.replaceChildren(viewport);
+    viewport.scrollLeft = state.left || 0;
+    viewport.scrollTop = state[position] || 0;
+    if (expanded === 'versions') requestAnimationFrame(() => connect(areas.at(-1)));
+  }
+  async function switchMenu(anchor, project, flow) {
+    const result = await act('switch-options', {flow: flow.id}, project);
+    if (!anchor.isConnected) return;
+    const change = guard(async tree => {
+      if (tree.path === flow.worktree) return;
+      const note = tr('All descendant conversations, including archived ones, will move. Files stay in place.',
+        '所有下级对话（含归档）将一起切换，原工作树和文件保留。');
+      const message = `${flow.worktree} → ${tree.path}\n${note}`;
+      if (!await confirmDialog(tr('Switch worktree?', '切换工作树？'), message, tr('Switch', '切换'))) return;
+      await act('switch', {flow: flow.id, source: flow.worktree, target: tree.path,
+        identity: tree.identity}, project);
+      await loadOverview();
+      if (path === project) await load(project);
+      else if (detail.id === flow.id && detail.body.isConnected) await info(project, flow.id);
+    });
+    const items = result.worktrees.map(tree => ({
+      title: tree.path, match: `${tree.path} ${tree.branch}`, selected: tree.path === flow.worktree,
+      label: el('bdi', 'menu-label raw', `${baseName(tree.path)} / ${tree.branch || 'HEAD'}`),
+      run: () => change(tree),
+    }));
+    freehandPanels.checkoutPicker(anchor, tr('Switch worktree', '切换工作树'), items, {trees: true});
+  }
+  function refreshTask() {
+    document.querySelector('.wf-task')?.dispatchEvent(new Event('refresh'));
+  }
+  async function taskPanel(body, sid) {
+    const project = view.state.project;
+    const fields = el('dl', 'project-info'), text = el('textarea', 'wf-message raw');
+    const title = tr('Execution message', '执行消息'), status = el('small', 'wf-save');
+    text.setAttribute('aria-label', title);
+    status.setAttribute('role', 'status');
+    const heading = el('div', 'wf-heading', title);
+    heading.append(status);
+    let flow, saved, timer, saving = false, dirty = false, seq = 0;
+    const field = (key, value, cls = '') => fields.append(el('dt', '', key), el('dd', 'raw ' + cls, value));
+    async function update() {
+      const ticket = ++seq;
+      const data = await api(`/api/sessions/${sid}/flow`);
+      if (ticket !== seq || !body.isConnected || view.session !== sid) return;
+      flow = data.flow;
+      fields.replaceChildren();
+      field(tr('Flow', '所属流'), data.title);
+      field(tr('Stage', '当前阶段'), data.stop ? stopLabel(data.stop) : label(data.stage), data.stage);
+      if (data.stop?.detail) field(tr('Reason', '原因'), data.stop.detail, 'stopped');
+      if (data.blocked) field(tr('Status', '状态'), data.held && data.position === 1
+        ? tr('Get a reply here before continuing.', '处理中断，请在本对话获得正常回复后再继续')
+        : interrupted(), 'blocked');
+      if (data.position) field(tr('Queue position', '排队位置'), tr(`#${data.position}`, `第 ${data.position} 位`));
+      if (data.queued_at) field(tr('Queued at', '排队时间'), new Date(data.queued_at * 1000).toLocaleString());
+      const pinned = data.stage === 'pinned';
+      body.toggleAttribute('data-pinned', pinned);
+      if (pinned) field(tr('Purpose', '用途'), tr('Manual chat only; not queued.', '仅手动聊天，不参与排队'));
+      text.readOnly = pinned || data.stage === 'running';
+      if (!dirty && !saving && saved !== data.run) text.value = saved = data.run;
+    }
+    async function save() {
+      clearTimeout(timer);
+      if (saving || !dirty || text.readOnly) return;
+      const run = text.value.trim();
+      if (!run) { status.textContent = tr('Enter a message', '请填写执行消息'); return; }
+      saving = true;
+      status.textContent = tr('Saving…', '保存中…');
+      try {
+        await act('edit', {id: sid, flow, run}, project);
+        saved = run;
+        dirty = text.value.trim() !== saved;
+        status.textContent = tr('Saved', '已保存');
+      } catch (err) {
+        status.textContent = err.message;
+        if (!body.isConnected) toast(err.message);
+      } finally {
+        saving = false;
+        if (dirty && text.value.trim() !== run) save();
+      }
+    }
+    text.oninput = () => {
+      dirty = text.value.trim() !== saved;
+      status.textContent = dirty ? tr('Unsaved', '未保存') : '';
+      clearTimeout(timer);
+      if (dirty) timer = setTimeout(save, 400);
+    };
+    text.onblur = save;
+    body.classList.add('wf-task');
+    body.addEventListener('refresh', guard(update));
+    await update();
+    body.replaceChildren(fields, heading, text);
+  }
+  function describe(body, f, all) {
+    const main = all.find(lane => lane.worktree === detail.path);
+    const details = el('dl', 'project-info');
+    const field = (key, value) => details.append(el('dt', '', key), el('dd', 'raw', value || '—'));
+    field(tr('Worktree', '工作树'), f.worktree);
+    const project = detail.path;
+    const change = button('icon wf-switch', tr('Switch worktree', '切换工作树'), mainlineIcon());
+    change.onclick = guard(() => switchMenu(change, project, f));
+    details.lastChild.append(change);
+    field(tr('Branch', '分支'), f.branch);
+    field(tr('Mainline', '主线'), main?.branch);
+    if (f.problem) field(tr('Flow stopped', '流已停止'), f.problem);
+    body.replaceChildren(el('h2', 'raw', f.title), details);
+  }
+  async function info(project, id, all) {
+    const body = el('div', 'workbench project-panel wf-info');
+    detail = {path: project, id, body};
+    openDrawer('flowInfo', tr('Flow info', '流信息'), [], [body]);
+    try {
+      const data = all || (await api(url + query(project))).flows;
+      if (detail.body !== body || !body.isConnected) return;
+      const f = data.find(lane => lane.id === id);
+      if (f) describe(body, f, data);
+    } catch (err) { if (body.isConnected) toast(err.message); }
+  }
+  return {sync, info, remove, taskPanel, refreshTask};
+})();

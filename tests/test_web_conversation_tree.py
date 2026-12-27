@@ -114,7 +114,7 @@ def test_project_drag_persists_through_activity_without_changing_list_order(tmp_
         assert not page.eval('view.files.length')
         assert not drag(page, last, '.tree-row')
         assert not drag(page, first, first)
-        page.eval(f"document.querySelector('{last}').click()")
+        ui.click(page, last + ' .fold-mark')
         assert drag(page, last, first, .2)
         page.wait_for(f"document.querySelector('{first}').getAttribute('aria-expanded') === 'false'")
         assert page.eval(order) == regular[::-1]
@@ -209,7 +209,7 @@ def test_list_new_and_project_plus_keep_distinct_parents(tmp_path, page):
         ui.click(page, head + ' .tools button:last-child')
         page.wait_for("document.querySelector('.pop')?.textContent.includes('New conversation here')")
         ui.key(page, 'Escape')
-        ui.click(page, head + ' .tools button:first-child')
+        ui.click(page, head + ' [aria-label^="New conversation in"]')
         page.wait_for('!view.session && !view.opening')
         e2e.send(page, 'project level')
         page.wait_for("document.querySelectorAll('.tree-row').length === 3")
@@ -335,7 +335,7 @@ def test_child_drafts_keep_their_parent_text_and_references_after_reload(tmp_pat
         assert session.info(session.sessions_dir() / page.eval('view.session'))['tree_parent'] == a.name
         child(b)
         assert page.eval('input.value') == 'draft for B'
-        page.eval("document.querySelector('#tree-groups .proj-head .tools button:first-child').click()")
+        page.eval("document.querySelector('#tree-groups .proj-head [aria-label^=\"New conversation in\"]').click()")
         page.wait_for("!view.opening && input.value === 'root draft'")
         child(a)
         assert page.eval('[input.value, view.files.length]') == ['', 0]
@@ -696,5 +696,98 @@ def test_even_tree_projects_get_a_lighter_band_without_touching_list_view(tmp_pa
         assert page.eval("[...document.querySelectorAll('#project-list .proj')]"
                          ".every(group => getComputedStyle(group).backgroundColor === 'rgba(0, 0, 0, 0)')")
         assert not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
+def test_empty_node_create_rename_fold_and_delete_keeps_conversation(tmp_path, page):
+    page.set_viewport(1440, 820)
+    project = tmp_path / 'FreeHand'
+    project.mkdir()
+    child = saved(project, '需求分析', 1)
+    model = FakeResponses([])
+    httpd, hub = e2e.serve(project, model.url, page)
+    try:
+        page.eval("$('tree-view').click(); setInput('keep my draft')")
+        page.wait_for("Boolean(document.querySelector('.tree-add-empty'))")
+        assert page.eval("document.querySelector('.tree-add-empty').nextElementSibling.title").startswith(
+            'New conversation in ')
+        ui.click(page, '#tree-groups .proj-head .fold-mark')
+        assert page.eval("document.querySelector('#tree-groups .tree-children').hidden")
+        page.eval("document.querySelector('.tree-add-empty').click()")
+        page.wait_for("document.querySelector('.tree-empty')?.checkVisibility()")
+        assert page.eval("document.querySelector('.tree-row:last-child .name').textContent") == 'Empty node'
+        ui.click(page, '.tree-empty .name')
+        assert page.eval("!view.session && input.value === 'keep my draft'")
+        assert page.eval("document.activeElement.matches('.tree-empty')")
+        node = page.eval("document.querySelector('.tree-empty').dataset.sid")
+        assert not drop(page, node, '#input')
+        assert page.eval('view.files.length') == 0
+        page.eval("document.querySelector('.tree-empty .name').dispatchEvent(new MouseEvent('dblclick'))")
+        page.eval("$('dialog').querySelector('input').value = '功能开发流程'")
+        ui.click(page, '#dialog .ink')
+        page.wait_for("document.querySelector('.tree-empty .name')?.textContent === '功能开发流程'")
+        assert drop(page, child.name, '.tree-empty')
+        page.wait_for("Boolean(document.querySelector('.tree-empty .tree-fold'))")
+        ui.click(page, '.tree-empty .tree-fold')
+        page.call('Page.reload')
+        page.wait_for("document.querySelector('.tree-empty')?.getAttribute('aria-expanded') === 'false'")
+        assert page.eval("document.querySelector('.tree-empty').title") == '功能开发流程'
+        assert page.eval("!document.querySelector('.tree-empty .tree-status')")
+        ui.click(page, '.tree-empty .tree-fold')
+        ui.click(page, '.tree-empty .name', button='right')
+        menu = "[...document.querySelectorAll('.pop button')].map(b => b.textContent)"
+        assert page.eval(menu) == ['Rename', 'Delete']
+        ui.click(page, '.pop button:last-child')
+        ui.click(page, '#dialog .danger')
+        page.wait_for("!document.querySelector('.tree-empty')")
+        assert page.eval("document.querySelector('.proj > .tree-children > .tree-row').dataset.sid") == child.name
+        page.eval("$('list-view').click()")
+        page.wait_for("Boolean(document.querySelector('#project-list .row'))")
+        assert not page.eval("Boolean(document.querySelector('.tree-add-empty'))")
+        assert len(session.all_sessions()) == 1 and not model.requests and not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
+def test_empty_node_adds_nested_nodes_and_child_draft_in_project(tmp_path, page):
+    from test_gitflow import repo
+
+    page.set_viewport(1440, 820)
+    project = tmp_path / 'FreeHand'
+    project.mkdir()
+    repo(project)
+    model = FakeResponses([[say('child saved')]])
+    httpd, hub = e2e.serve(project, model.url, page)
+    try:
+        page.eval("$('tree-view').click()")
+        page.wait_for("Boolean(document.querySelector('.tree-add-empty'))")
+        page.eval("document.querySelector('.tree-add-empty').click()")
+        page.wait_for("document.querySelector('.tree-empty')?.checkVisibility()")
+        root = '.proj > .tree-children > .tree-empty'
+        nested = root + ' + .tree-children > .tree-empty'
+        ui.click(page, root + ' .name')
+        assert page.eval("document.querySelector('.tree-empty .tree-new-empty + .tree-new + .x')?.checkVisibility()")
+        ui.click(page, root + ' .tree-new-empty')
+        page.wait_for(f"document.querySelector('{nested}')?.checkVisibility()")
+        parent = page.eval(f"document.querySelector('{nested}').dataset.sid")
+        ui.click(page, root + ' .tree-fold')
+        page.wait_for(f"document.querySelector('{root} .tree-new-empty')?.checkVisibility()")
+        ui.click(page, root + ' .tree-new-empty')
+        page.wait_for(f"document.querySelectorAll('{nested}').length === 2")
+        assert not session.all_sessions()
+        ui.click(page, nested + ' .name')
+        ui.click(page, nested + ' .tree-new')
+        e2e._type(page, 'child draft')
+        page.call('Page.reload')
+        page.wait_for("typeof view !== 'undefined' && input.value === 'child draft'")
+        assert page.eval('view.newParent') == parent
+        page.wait_for("!!document.querySelector('.draft-trees button.draft-option')")
+        ui.click(page, '#send')
+        page.wait_for("view.session && !view.busy && document.body.textContent.includes('child saved')")
+        page.wait_for(f"document.querySelector('{nested} + .tree-children > .tree-row.current')?.checkVisibility()")
+        info = session.info(session.sessions_dir() / page.eval('view.session'))
+        assert info['tree_parent'] == parent and info['cwd'] == str(project)
+        assert len(model.requests) == 1 and not page.exceptions
     finally:
         e2e.stop(httpd, model)

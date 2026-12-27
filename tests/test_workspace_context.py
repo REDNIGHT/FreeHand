@@ -184,7 +184,7 @@ def send_turn(c, message):
 def test_plain_folder_has_no_model_worktree_tool(project, model):
     c = project.hub.controller(create(project))
     send_turn(c, 'ordinary folder')
-    assert [tool['name'] for tool in model.requests[0]['tools']] == ['bash']
+    assert [tool['name'] for tool in model.requests[0]['tools']] == ['bash', 'request_user_input']
     assert 'worktree switch PATH' not in ui.user_item_text(model.requests[0]['input'][0])
 
 

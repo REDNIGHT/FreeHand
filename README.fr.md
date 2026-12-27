@@ -22,7 +22,7 @@ communautaire de Microsoft Freehand n’est pas une version officielle de Micros
 | [02 Historique et chronologie](#02-historique-et-chronologie) | Relire les 64 derniers échanges et préparer le tri |
 | [03 Répertoires de travail](#03-répertoires-de-travail) | Changer ou verrouiller le répertoire, déléguer une tâche |
 | [04 Git et Mercurial](#04-git-et-mercurial) | Changer de branche ou de signet Hg et consulter l’historique |
-| [05 Tâches planifiées](#05-tâches-planifiées) | Reprendre à une heure donnée ou selon l’état d’un fichier |
+| [05 Tâches planifiées](#05-tâches-planifiées) | Reprendre après un délai ou à une heure donnée |
 | [06 Aperçu des SVG](#06-aperçu-des-svg) | Agrandir un schéma, examiner le code source et télécharger l’original |
 
 ## 01 Arborescence et références
@@ -150,20 +150,16 @@ Dans un projet déclaré fiable, ouvrez le panneau de planification et saisissez
 conversation ne peut avoir qu’un seul plan.
 
 - **Après un délai ou à heure fixe :** la reprise conserve l’historique, le modèle et la copie de travail. Par défaut,
-  si la conversation est occupée ou si une autre tâche utilise un répertoire qui recoupe le sien, l’exécution est
-  ignorée pour cette fois.
-- **Événements sur les fichiers (macOS uniquement) :** un script Python aux droits restreints peut vérifier
-  l’existence, la taille ou la date de modification d’un fichier, sans en lire le contenu.
+  si la conversation est occupée, l’exécution est ignorée pour cette fois.
 - **Suite confiée à l’IA :** si vous l’y autorisez, le modèle peut planifier la prochaine reprise, suspendre le plan
-  ou y mettre fin. Il ne peut ni élargir ses droits ni augmenter son budget.
+  ou y mettre fin.
 
 <img src="docs/assets/rednight/schedule-en.png" width="500" alt="Message de reprise, déclencheur et droits d’accès">
 
-> **Vérifiez les droits avant d’enregistrer.** Pour tout nouveau plan, la case **Allow project file edits** est cochée :
-> la modification des fichiers du projet est autorisée. Décochez-la pour passer en lecture seule. L’exécution sans
-> surveillance n’est possible qu’après un clic sur **Save and enable** (enregistrer et activer). Les appels planifiés
-> au modèle peuvent être facturés et sont limités à 30 par conversation et par jour (UTC). Changer de répertoire de
-> travail suspend le plan.
+> **Les tâches utilisent les droits de la conversation et son répertoire de travail.** La planification nécessite
+> le service local. Cliquez sur **Save and enable** pour autoriser l’envoi automatique. Les appels planifiés
+> au modèle peuvent être facturés et n’ont pas de plafond quotidien spécifique. Changer de répertoire de travail
+> suspend le plan.
 > [Guide de planification en chinois](https://github.com/REDNIGHT/FreeHand/blob/local-dev/docs/scheduler.zh-CN.md)
 
 ## 06 Aperçu des SVG
@@ -216,9 +212,12 @@ Configurez votre modèle au premier lancement. Redéfinissez `FREEHAND_HOME` ave
 terminal. Cette variable sépare les réglages et les conversations, **pas les fichiers du projet**. Les commandes des
 conversations ordinaires ne s’exécutent pas dans un bac à sable. N’ouvrez que des projets de confiance.
 
-L’[application de bureau](desktop/README.md) cible macOS et Linux x64. Pour la lancer depuis les sources, il faut
-aussi Node 22.12 ou une version ultérieure et la commande `freehand` dans le `PATH`. Une version native pour Windows
-est prévue.
+L’[application de bureau](desktop/README.md) fonctionne sous macOS, Linux x64 et Windows x64 (préversion).
+Pour la lancer depuis les sources, il faut aussi Node 22.12 ou plus récent et `freehand` dans le `PATH`.
+
+**[Windows natif](docs/windows.md) (préversion 0.2.0) :** installez Git for Windows et uv. Pour REDNIGHT,
+lancez `.\install.ps1` dans PowerShell à la racine de ce dépôt, puis `freehand doctor` pour vérifier Git Bash.
+`uv tool install --python 3.12 freehand-ai` installe la version Microsoft, **pas** celle de REDNIGHT.
 
 | Branche | Rôle |
 | --- | --- |

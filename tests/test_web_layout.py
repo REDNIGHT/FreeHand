@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 
 import pytest
 
@@ -134,7 +136,7 @@ def test_menu_focus_is_quiet_for_pointer_and_visible_for_keyboard(client, chrome
                                 "return {outline: s.outlineStyle, color: s.outlineColor, "
                                 "background: s.backgroundColor, border: s.borderTopColor} })()")
 
-    for theme, neutral in [("light", "rgb(113, 113, 122)"), ("dark", "rgb(155, 155, 164)")]:
+    for theme, neutral in [("light", "rgb(92, 92, 101)"), ("dark", "rgb(164, 164, 173)")]:
         chrome_page.eval(f"applyTheme({json.dumps(theme)})")
         click_control(chrome_page, "#input")
         chrome_page.call("Input.insertText", {"text": "draft"})
@@ -299,13 +301,13 @@ def assert_sidebar_controls(page, tree):
       const buttons = [...nav.querySelectorAll('button')], boxes = buttons.map(b => b.getBoundingClientRect());
       const icons = buttons.map(b => b.querySelector('svg.i'));
       const centers = icons.map(i => { const r = i.getBoundingClientRect(); return r.left + r.width / 2; });
-      return buttons.map(b => b.id).join() === 'new,quick,inbox'
+      return buttons.map(b => b.id).join() === 'settings,quick,inbox,new,hide-side'
         && !nav.innerText.trim() && find.parentNode.hidden
-        && logo.width >= 64 && logo.left >= side.left && logo.right <= bounds.left && bounds.left - logo.right <= 8
-        && bounds.right <= hide.left && hide.right <= side.right && nav.scrollWidth <= nav.clientWidth
+        && logo.width >= 60 && logo.left >= side.left && logo.right <= bounds.left
+        && bounds.right === hide.right && side.right - hide.right <= 10 && nav.scrollWidth <= nav.clientWidth
         && [logo, hide].every(r => Math.abs(r.top + r.height / 2 - bounds.top - bounds.height / 2) < 1)
         && $('hide-side').contains(document.elementFromPoint(hide.left + hide.width / 2, hide.top + hide.height / 2))
-        && boxes.every((b, i) => b.width >= (side.width >= 264 ? 36 : 30) && b.height >= 36 && b.top === boxes[0].top
+        && boxes.every((b, i) => b.width >= (side.width >= 264 ? 30 : 25) && b.height >= 36 && b.top === boxes[0].top
           && b.left >= (i ? boxes[i-1].right : bounds.left) && b.right <= bounds.right
           && icons[i].checkVisibility({checkOpacity: true, checkVisibilityCSS: true})
           && Math.abs(centers[i] - b.left - b.width / 2) < 1
@@ -317,18 +319,18 @@ def assert_sidebar_controls(page, tree):
       const buttons = [...head.querySelectorAll('button')], boxes = buttons.map(b => b.getBoundingClientRect());
       const selected = head.querySelector('[aria-pressed=true]'), other = head.querySelector('[aria-pressed=false]');
       return document.querySelectorAll('.session-views').length === 1 && !head.closest('.folded')
-        && buttons.map(b => b.id).join() === 'list-view,tree-view,' + add.id
+        && buttons.map(b => b.id).join() === 'list-view,tree-view,waterfall-view,' + add.id
         && getComputedStyle(selected).backgroundColor !== getComputedStyle(other).backgroundColor
-        && title.width > 0 && title.right <= boxes[0].left && boxes[2].right <= bounds.right
-        && bounds.right - boxes[2].right < 8 && bounds.right <= $('side').getBoundingClientRect().right
+        && title.width > 0 && title.right <= boxes[0].left && boxes[3].right <= bounds.right
+        && bounds.right - boxes[3].right < 8 && bounds.right <= $('side').getBoundingClientRect().right
         && boxes.every((b, i) => buttons[i].offsetWidth >= 24 && buttons[i].offsetHeight >= 24
           && Math.abs(b.top + b.height / 2 - title.top - title.height / 2) < 1
           && (!i || (b.left >= boxes[i-1].right && b.left - boxes[i-1].right <= 8))
           && buttons[i].querySelector('svg.i').checkVisibility({checkOpacity: true, checkVisibilityCSS: true})
           && buttons[i].contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)));
     })()""")
-    assert page.eval("[$('list-view').ariaPressed, $('tree-view').ariaPressed]") == (
-        ["false", "true"] if tree else ["true", "false"])
+    assert page.eval("[...document.querySelectorAll('.session-views [aria-pressed=true]')].map(b => b.id)") == (
+        ["tree-view"] if tree else ["list-view"])
 
 
 @pytest.mark.parametrize("desktop", [False, True])
@@ -339,8 +341,14 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
     sid = wb.create(client)
     start(page, client, sid)
     page.set_viewport(1440, 900)
-    for anchor, names in [("#new", ("quick", "inbox", "hide-side")),
-                          ("#projects .side-head", ("list-view", "tree-view", "add-project"))]:
+    assert page.eval("!$('service') && !document.querySelector('.side-foot')")
+    assert page.eval("$('side').getBoundingClientRect().bottom - $('sessions').getBoundingClientRect().bottom <= 12")
+    click_control(page, '#settings')
+    page.wait_for("dialog.open && dialog.classList.contains('settings')")
+    e2e._press(page, 'Escape', 27)
+    page.wait_for('!dialog.open')
+    for anchor, names in [("#settings", ("quick", "inbox", "new", "hide-side")),
+                          ("#projects .side-head", ("list-view", "tree-view", "waterfall-view", "add-project"))]:
         page.eval(f"document.querySelector('{anchor}').focus()")
         for name in names:
             e2e._press(page, "Tab", 9)
@@ -357,11 +365,13 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
           return [buttons.map(b => b.ariaLabel), buttons.map(b => b.title)];
         })()""")
         if language == "en":
-            assert labels == ["New conversation", "Quick switcher", "Activity", "List", "Tree"]
-            prefixes = ["New conversation", "Search", "Activity", "List", "Tree"]
+            assert labels == ["Settings", "Quick switcher", "Activity", "New conversation", "Hide the sidebar",
+                              "List", "Tree", "Waterfall"]
+            prefixes = ["Settings", "Search", "Activity", "New conversation", "Hide the sidebar",
+                        "List", "Tree", "Waterfall"]
         else:
-            assert labels == ["新建会话", "快速切换", "活动", "对话列表", "对话树"]
-            prefixes = ["新建会话", "搜索", "活动", "对话列表", "对话树"]
+            assert labels == ["设置", "快速切换", "活动", "新建会话", "隐藏侧栏", "对话列表", "对话树", "瀑布流"]
+            prefixes = ["设置", "搜索", "活动", "新建会话", "隐藏侧栏", "对话列表", "对话树", "瀑布流"]
         assert all(hint.startswith(prefix) for hint, prefix in zip(hints, prefixes))
         for tree in (False, True):
             click_control(page, "#tree-view" if tree else "#list-view")
@@ -402,15 +412,50 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
     assert not page.exceptions
 
 
+def test_waterfall_sidebar_remembers_selection(client, chrome_page):
+    page = chrome_page
+    sid = wb.create(client)
+    start(page, client, sid)
+    page.set_viewport(1440, 900)
+    page.eval("input.focus()")
+    page.call("Input.insertText", {"text": "keep my draft"})
+    page.eval("document.querySelector('.resize-side').focus()")
+    e2e._press(page, "Home", 36)
+    for target in ("tree", "list"):
+        page.eval("$('waterfall-view').focus()")
+        press_enter(page)
+        page.wait_for("!$('waterfall').hidden")
+        assert page.eval("document.activeElement.id") == "waterfall-view"
+        assert page.eval("[...$('sessions').children].filter(n => !n.hidden).map(n => n.id)") == ["waterfall"]
+        page.wait_for("!!document.querySelector('#wf-projects button')")
+        assert page.eval("[...document.querySelectorAll('#waterfall .session-views button')]"
+                         ".map(b => [b.id, b.ariaPressed])") == [
+            ["list-view", "false"], ["tree-view", "false"], ["waterfall-view", "true"]]
+        assert page.eval("[view.session, input.value]") == [sid, "keep my draft"]
+        if target == "tree":
+            page.eval("saveDrafts(); freehandStorage.flush()")
+            page.eval("window.beforeReload = true")
+            page.call("Page.reload")
+            page.wait_for("!window.beforeReload && typeof view !== 'undefined' && view.state && !$('waterfall').hidden")
+        click_control(page, f"#{target}-view")
+        page.wait_for("!$('conversation-tree').hidden" if target == "tree" else "!$('projects').hidden")
+        assert page.eval("$('waterfall').hidden")
+        assert_sidebar_controls(page, target == "tree")
+        assert page.eval("[view.session, input.value]") == [sid, "keep my draft"]
+    assert client.hub.controller(sid).agent.meta["model_calls"] == 0
+    assert not page.exceptions
+
+
 def test_empty_narrow_sidebar_switches_by_keyboard_and_adds_projects_in_both_views(client, chrome_page, tmp_path):
     page = chrome_page
     page.navigate(server.address(client.httpd, client.hub))
     page.wait_for("Boolean(view.overview)")
     page.set_viewport(1440, 900)
     page.eval("openFolder(null)")
+    page.wait_for("!loadOverview.pending && !view.overview.projects.length")
     page.eval("document.querySelector('.resize-side').focus()")
     e2e._press(page, "Home", 36)
-    assert page.eval("$('side').offsetWidth === 210 && !view.overview.projects.length")
+    assert page.eval("$('side').offsetWidth") == 210
     assert_sidebar_controls(page, False)
     for tree in (True, False):
         button = "tree-view" if tree else "list-view"
@@ -622,3 +667,42 @@ def test_sidebar_resize_handle_hover_shows_only_a_thin_line(client, chrome_page)
                              "getComputedStyle(h, '::after').width]})()")
     assert style == ["rgba(0, 0, 0, 0)", "1px"]
     assert not chrome_page.exceptions
+
+
+def test_the_composer_keeps_to_the_column_of_the_text_at_every_width(client, chrome_page):
+    start(chrome_page, client, wb.create(client))
+    chrome_page.eval("show({type:'user', n:0, text:'Hi'}); "
+                     "show({type:'text', delta:'## Heading\\n\\n' + 'A reply. '.repeat(60)}); "
+                     "show({type:'turn_end', status:'done'})")
+    chrome_page.wait_for("Boolean(log.querySelector('.say'))")
+    for width in (1440, 900, 390):
+        chrome_page.set_viewport(width, 844)
+        edges = chrome_page.eval("[log.querySelector('.say'), $('composer')].map(n => n.getBoundingClientRect())"
+                                 ".map(b => [Math.round(b.left), Math.round(b.right)])")
+        assert edges[0] == edges[1], width
+        assert edges[1][0] + edges[1][1] == width or width > 760        # a phone's margins are the same on both sides
+    # The heading should follow the chosen reading size, not stay fixed when body text grows.
+    for size in (14, 20):
+        chrome_page.eval(f"document.documentElement.style.setProperty('--user-font-size', '{size}px')")
+        height = chrome_page.eval("parseFloat(getComputedStyle(log.querySelector('.say h2')).fontSize)")
+        assert abs(height - 1.2 * size) < 0.1
+    assert not chrome_page.exceptions
+
+
+def test_grey_words_can_be_read_on_every_surface_of_both_themes():
+    css = (Path(__file__).parents[1] / "src/freehand/web/app.css").read_text(encoding="utf-8")
+
+    def light(colour):
+        parts = [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        r, g, b = [c / 12.92 if c <= .03928 else ((c + .055) / 1.055) ** 2.4 for c in parts]
+        return .2126 * r + .7152 * g + .0722 * b
+
+    blocks = [css[css.index(start):] for start in (":root {", "@media (prefers-color-scheme: dark)",
+                                                   ':root[data-theme="dark"] {')]
+    for block in blocks:
+        colour = {name: re.search(rf"--{name}: (#[0-9a-f]{{6}})", block).group(1)
+                  for name in ("bg", "side", "raised", "muted", "faint")}
+        for words in ("muted", "faint"):
+            for ground in ("bg", "side", "raised"):
+                dim, bright = sorted((light(colour[words]), light(colour[ground])))
+                assert (bright + .05) / (dim + .05) >= 4.5, (words, ground, colour)

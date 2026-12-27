@@ -1,6 +1,7 @@
 """Tree deletion accepts only fresh consent to a verified checkout. All repositories are disposable."""
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -8,12 +9,12 @@ import pytest
 from fakes import FakeResponses, say
 from freehand import checkout_guard, git_worktrees, gitflow, hgflow, hgshares, session, tree_delete, workbench
 from freehand.control_events import ControlError
-from freehand.runtime import auth
+from freehand.runtime import auth, osutil
 from freehand.vcs import hg
 from test_conversation_tree import saved, rows
 from test_gitflow import client as git_client, repo as git_repo, switch, worktree_controller
 from test_hgshares import client as hg_client, repo as hg_repo, share
-from test_workbench import git
+from test_workbench import get, git, post
 
 client = git_client
 mercurial = hg_client
@@ -147,12 +148,12 @@ def test_removal_excludes_send_and_switch_even_with_a_cached_controller(client, 
     assert not d.exists() and target.exists() != with_checkout
 
 
-@pytest.mark.skipif(session.fcntl is None, reason='File locks require fcntl')
+@pytest.mark.skipif(not osutil.can_lock(), reason='Requires file locking')
 def test_busy_binding_file_lock_rejects_cleanup_but_not_plain_delete(client, linked):
     d, target = linked
     consent = review(client, d)['confirmation']
     with ThreadPoolExecutor(1) as pool, (auth.home() / 'checkout-bindings.lock').open('a+') as stream:
-        session.fcntl.flock(stream, session.fcntl.LOCK_EX)
+        osutil.lock(stream)
         code, data = pool.submit(delete, client, d, consent).result(timeout=2)
         assert code == 409 and 'try again' in data['error']
         assert d.exists() and target.exists()
@@ -160,7 +161,7 @@ def test_busy_binding_file_lock_rejects_cleanup_but_not_plain_delete(client, lin
     assert not d.exists() and target.exists()
 
 
-@pytest.mark.skipif(session.fcntl is None, reason='File locks require fcntl')
+@pytest.mark.skipif(not osutil.can_lock(), reason='Requires file locking')
 def test_other_process_checkpoint_prevents_checkout_removal(client, linked):
     d, target = linked
     consent = review(client, d)['confirmation']
@@ -293,7 +294,7 @@ def test_external_git_even_under_managed_parent_and_main_are_never_removed(clien
     assert refused(client, d, consent, target) == git_worktrees.NOT_MANAGED
 
 
-@pytest.mark.skipif(session.fcntl is None, reason='Cross-process session locks require fcntl')
+@pytest.mark.skipif(not osutil.can_lock(), reason='Requires cross-process file locking')
 def test_session_lock_blocks_removal_even_after_precheck_then_allows_retry(client, linked, monkeypatch):
     d, target = linked
     consent = review(client, d)['confirmation']
@@ -323,7 +324,7 @@ def test_terminal_and_operation_failure_never_fall_back_and_release_session_lock
         bench.terminals.clear()
 
     def fail(*args, **kwargs):
-        if session.fcntl:
+        if osutil.can_lock():
             assert workbench.locked(d)
         raise workbench.WorkbenchError('Simulated refusal', 409)
 
@@ -335,7 +336,7 @@ def test_terminal_and_operation_failure_never_fall_back_and_release_session_lock
     assert not d.exists() and not target.exists()
 
 
-def test_hg_occupied_then_dirty_then_retired_with_bookmark(mercurial, repo):
+def test_hg_occupied_then_dirty_then_trashed_with_bookmark(mercurial, repo, system_trash):
     (repo / '.hgignore').write_text('syntax: glob\n*.local\n')
     hg(repo, 'add', '.hgignore')
     hg(repo, 'commit', '-m', 'ignore')
@@ -343,6 +344,9 @@ def test_hg_occupied_then_dirty_then_retired_with_bookmark(mercurial, repo):
     c = share(mercurial, branch='topic')
     target, d = c.cwd, c.dir
     (target / 'notes.local').write_text('ignored')
+    (target / 'code').write_text('not merged')
+    hg(target, 'commit', '-m', 'topic only')
+    node = hgflow.current(target)['node']
     data = review(mercurial, d)
     assert data['bookmark'] == 'topic' and data['path'] == str(target)
     occupant = share(mercurial, path=str(target))
@@ -356,9 +360,11 @@ def test_hg_occupied_then_dirty_then_retired_with_bookmark(mercurial, repo):
     (target / 'loose').unlink()
     assert delete(mercurial, d, review(mercurial, d)['confirmation'])[0] == 200
     assert not d.exists() and not target.exists()
-    retired, = (auth.home() / 'retired-hg').iterdir()
-    assert (retired / 'notes.local').read_text() == 'ignored'
-    assert hgflow.current(retired)['bookmark'] == 'topic' and hgflow.current(repo)['bookmark'] == 'original'
+    trashed = system_trash / target.name
+    assert (trashed / 'notes.local').read_text() == 'ignored'
+    assert hg(repo, 'cat', '-r', node, 'code') == 'not merged'
+    assert (repo / 'code').read_text() == 'initial\n'
+    assert hgflow.current(trashed)['bookmark'] == 'topic' and hgflow.current(repo)['bookmark'] == 'original'
     assert str(target) not in workbench.read_json(hgshares.registry(repo))
 
 
@@ -459,3 +465,68 @@ def test_failed_git_registration_keeps_creation_but_disables_cleanup(client):
     target = gitflow.new_worktree(main, 'unregistered')
     d = saved(target, 'Review', 2)
     assert target.is_dir() and review(client, d)['reason'] == git_worktrees.NOT_MANAGED
+
+
+def cleanup_preview(client, c, target):
+    return get(client, 'worktree-cleanup-preview', c.dir.name, cwd=c.cwd, path=target)
+
+
+def test_ai_cleanup_preview_uses_head_time_and_checks_occupants(client, monkeypatch, tmp_path):
+    root = client.hub.cwd
+    git_repo(root)
+    with monkeypatch.context() as env:
+        env.setenv('GIT_COMMITTER_DATE', '2000-01-01T00:00:00Z')
+        git(root, 'commit', '--allow-empty', '-m', 'old')
+    old = gitflow.new_worktree(root, 'old')
+    git(root, 'commit', '--allow-empty', '-m', 'fresh')
+    fresh = gitflow.new_worktree(root, 'fresh')
+    external = tmp_path / 'external'
+    git(root, 'worktree', 'add', '-b', 'external', str(external), 'old')
+    c = client.hub.create(root)
+    assert cleanup_preview(client, c, root)[0] == 409
+    assert cleanup_preview(client, c, external)[1]['reason'] == git_worktrees.NOT_MANAGED
+    data = cleanup_preview(client, c, fresh)[1]
+    assert data['reason'] == tree_delete.RECENT and 'confirmation' not in data
+    code, data = cleanup_preview(client, c, old)
+    assert code == 200 and data['confirmation'] and data['committed'] == 946684800
+    assert data['node'] == git(old, 'rev-parse', 'HEAD').strip()
+    dirty = old / 'pending'
+    dirty.write_text('keep')
+    assert cleanup_preview(client, c, old)[1]['reason'] == git_worktrees.DIRTY
+    dirty.unlink()
+    archived = session.create(old, interactive=True)
+    session.set_flag(archived, 'archived', True)
+    data = cleanup_preview(client, c, old)[1]
+    assert data['reason'] == tree_delete.OCCUPIED and data['occupants'][0]['id'] == archived.name
+    assert all(path.is_dir() for path in (root, old, fresh, external))
+
+
+def test_ai_cleanup_trashes_hg_share_from_busy_sibling_and_rechecks_revision(mercurial, repo, system_trash):
+    for n in ('one', 'two'):
+        (repo / 'code').write_text(n)
+        hg(repo, 'commit', '-m', n, '--date', '2000-01-01 00:00 +0000')
+    c = share(mercurial, branch='keep')
+    main = mercurial.hub.create(repo)
+    code, data = post(mercurial, 'git', main.dir.name, action='worktree-add', mode='folder', base='1')
+    assert code == 200, data
+    target = Path(data['share'])
+    params = dict(action='worktree-remove', path=str(target), confirm=True, expected_cwd=str(c.cwd))
+    c.busy = True
+    try:
+        code, preview = cleanup_preview(mercurial, c, target)
+        assert code == 200 and preview['confirmation'] and preview['committed'] == 946684800
+        hgflow.update(target, '2')
+        assert post(mercurial, 'git', c.dir.name, **params, cleanup_confirmation=preview['confirmation'])[0] == 409
+        assert target.is_dir()
+        updated = cleanup_preview(mercurial, c, target)[1]
+        assert updated['node'] != preview['node']
+        code, result = post(mercurial, 'git', c.dir.name, **params, cleanup_confirmation=updated['confirmation'])
+        assert code == 200, result
+    finally:
+        c.busy = False
+    assert result == {'trashed': True}
+    trashed = system_trash / target.name
+    assert (trashed / 'code').read_text() == 'two'
+    assert not target.exists() and c.dir.is_dir() and c.cwd.is_dir()
+    assert hg(repo, 'log', '-r', updated['node'], '-T', '{desc}') == 'two'
+    assert str(target) not in workbench.read_json(hgshares.registry(repo))

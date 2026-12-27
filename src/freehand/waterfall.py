@@ -1,0 +1,573 @@
+"""Project waterfall lanes: empty tree nodes own ordering; conversations own execution state."""
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import json
+import queue
+import threading
+import time
+
+from freehand import checkout_draft, checkout_guard, conversation_branch, conversation_tree, gitflow, hgflow, hgshares
+from freehand import project_access, session, tree_delete, vcs, waterfall_checkout, workbench
+from freehand.runtime import auth
+from freehand.workbench import WorkbenchError, require
+
+RUN = '''开始执行。请按本对话中已经确认的方案动手实现，不再重新讨论方案。
+
+要求：
+- 只实现已确认的方案；遇到方案没覆盖或与现状矛盾的地方，先停下说明，不要自行扩大范围。
+- 完成后说明改了什么、怎么验证的；如果有未完成的部分，明确列出。'''
+RESUME = '继续执行未完成的任务。'
+FILE = 'waterfall.json'
+STAGES = {'prep': 0, 'queued': 1, 'running': 2, 'stopped': 2, 'done': 3}
+STALE = 'Flow changed. Refresh and try again. 流已变化，请刷新后重试。'
+
+
+def task_state(row):
+    return {k: row[k] for k in ('stage', 'run', 'queued_at', 'stop', 'awaiting_reply') if k in row}
+
+
+def pin_time(tree, row):
+    # Keep pins out of the execution state and its ordering.
+    return tree.nodes[row['id']].get('flow_pinned_at', 0) if row['stage'] == 'prep' else 0
+
+
+def load_task(folder):
+    try:
+        state = json.loads((folder / FILE).read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        raise WorkbenchError(f'Cannot read {folder / FILE}: {exc}', 409) from exc
+    require(isinstance(state, dict) and isinstance(state.get('stage'), str) and state['stage'] in STAGES
+            and isinstance(state.get('run'), str) and 'queued_at' in state,
+            f'Invalid waterfall.json: {folder.name}', 409)
+    return task_state(state)
+
+
+def queue_reply(c, *, pending):
+    # Keep this under the controller lock: the next dispatch can start as soon as the turn becomes idle.
+    state = load_task(c.dir)
+    require(state, STALE, 409)
+    if pending:
+        state['awaiting_reply'] = True
+    else:
+        state.pop('awaiting_reply', None)
+    session._atomic_write_json(c.dir / FILE, state)
+
+
+def input_locked(c):
+    if c.waterfall_stage == 'queued':
+        return not conversation_tree.task_flow(c.dir.name)['held']
+    return c.waterfall_stage == 'running'
+
+
+def history(flow):
+    root = Path(flow['worktree'])
+    if flow['vcs'] == 'git':
+        return gitflow.history(root)
+    return [dict(node=r['node'], parents=[p for p in r['parents'] if p.strip('0')], time=r['date'][0],
+                 author=r['user'], message=r['desc']) for r in hgflow.history(root, checkout=True)]
+
+
+def head(flow):
+    root = Path(flow['worktree'])
+    if flow['vcs'] == 'hg':
+        return hgflow.current(root)['node'].strip() if root.is_dir() else ''
+    return gitflow._try(root, 'rev-parse', '--verify', 'HEAD')
+
+
+def node_for(tree, fid, path):
+    tree.require_empty(fid, path)
+    node = tree.empty_nodes[fid]
+    require('flow' in node, STALE, 409)
+    return node
+
+
+def options(root):
+    data = checkout_draft.choices(root)
+    require(data.get('repo'), 'Choose a Git or Hg repository. 请选择 Git 或 Hg 仓库。')
+    if data['vcs'] == 'hg':
+        for row in data['worktrees']:
+            if not row.get('unregistered') or row.get('selectable'):
+                row.update(hgflow.current(Path(row['path'])))
+    data['worktrees'] = [r for r in data['worktrees'] if r.get('identity') and 'node' in r]
+    return data
+
+
+def add(root, data):
+    choices = options(root)
+    source = next((r for r in choices['worktrees'] if r['path'] == data.get('source')), None)
+    require(source and source['identity'] == data.get('identity'), checkout_draft.STALE, 409)
+    target = Path(source['path'])
+    name = data.get('directory')
+    branch = source['branch']
+    if name is not None:
+        require(checkout_guard.valid_directory(name), 'Choose a single directory name. 请输入单层目录名。')
+        require(source['node'] == data.get('node'), checkout_draft.STALE, 409)
+        if choices['vcs'] == 'git':
+            target = gitflow.new_worktree(root, data.get('branch'), source['node'], directory=name)
+            branch = data['branch']
+        else:
+            with hgshares.writing(target) as (main, records):
+                target = hgshares.create(target, main, records, data, directory=name)
+            branch = hgflow.current(target)['branch']
+    path = str(root)
+
+    def register(tree):
+        require(all(n.get('flow', {}).get('worktree') != str(target) for n in tree.empty_nodes.values()),
+                'This worktree already has a flow. 该工作树已有流。', 409)
+        tree.edit_empty({'project': path, 'action': 'create'})
+        node = tree.empty_nodes[tree.created_id]
+        node['title'] = target.name
+        node['flow'] = dict(worktree=str(target), branch=branch, vcs=choices['vcs'], created=time.time(),
+                            held=False, order=[])
+
+    return {'id': conversation_tree.layout(projects=[path], edit=register).created_id}
+
+
+class Waterfall:
+    def __init__(self, hub):
+        self.hub = hub
+        self.lock = threading.RLock()
+        self.events = ThreadPoolExecutor(max_workers=1, thread_name_prefix='waterfall')
+        self.active = {}  # Flow -> (scheduled conversation or None while waiting, idle listener).
+        self.pending = set()
+        self.problems = {}  # A scheduling error must remain visible even if writing the tree failed.
+        self.listeners = set()
+        if (auth.home() / 'conversation-tree.json').is_file():
+            self.recover()
+
+    def close(self):
+        self.events.shutdown(wait=True)
+
+    def recover(self):
+        tree = conversation_tree.layout()
+        for fid, node in tree.empty_nodes.items():
+            if 'flow' not in node:
+                continue
+            for row in self.rows(tree, fid, archived=True):
+                if row['stage'] == 'running':
+                    c = self.hub.controller(row['id'])
+                    if not c.locked_elsewhere():
+                        self.change(node['project'], fid, row, 'stopped', held=True, stop={'reason': 'restart'})
+
+    def rows(self, tree, fid, *, archived=False):
+        flow = tree.empty_nodes[fid]['flow']
+        order = {sid: index for index, sid in enumerate(flow['order'])}
+        rows = []
+        for sid in tree.children.get(fid, []):
+            info = tree.nodes.get(sid)
+            if not info or sid in tree.empty_nodes or (info.get('archived') and not archived):
+                continue
+            state = load_task(info['path'])
+            if state is None:
+                continue
+            if state.get('awaiting_reply'):
+                c = self.hub.controllers.get(sid)
+                state['blocked'] = not (c and (c.busy or c.elsewhere) or workbench.locked(info['path']))
+            rows.append(dict(id=sid, title=info.get('title') or '', **state))
+        return sorted(rows, key=lambda r: (STAGES[r['stage']], order.get(r['id'], len(order)),
+                                           tree.nodes[r['id']]['created']))
+
+    def task_info(self, sid):
+        with self.lock:
+            tree = conversation_tree.layout()
+            fid = tree.parents.get(sid)
+            node = tree.empty_nodes.get(fid, {})
+            require('flow' in node, STALE, 409)
+            archived = tree.nodes[sid].get('archived')
+            rows = self.rows(tree, fid, archived=archived)
+            row = next((r for r in rows if r['id'] == sid), None)
+            require(row, STALE, 409)
+            stage = 'archive' if archived else 'pinned' if pin_time(tree, row) else row['stage']
+            result = dict(flow=fid, title=node['title'], stage=stage, run=row['run'], queued_at=row['queued_at'])
+            if stage == 'stopped':
+                result['stop'] = row.get('stop')
+            if stage == 'queued':
+                queue = [r['id'] for r in rows if r['stage'] == 'queued']
+                result['position'] = queue.index(sid) + 1
+                if row.get('blocked'):
+                    result.update(blocked=True, held=node['flow']['held'])
+            return result
+
+    def snapshot(self, path):
+        with self.lock:
+            tree = conversation_tree.layout()
+            flows = []
+            for fid, node in tree.empty_nodes.items():
+                if node['project'] != path or 'flow' not in node:
+                    continue
+                flow = dict(id=fid, title=node['title'], **node['flow'], active=fid in self.active,
+                            problem=self.problems.get(fid), archived=[])
+                try:
+                    rows = self.rows(tree, fid)
+                    rows.sort(key=lambda r: pin_time(tree, r), reverse=True)
+                    flow['rows'] = [dict(r, stage='pinned') if pin_time(tree, r) else r for r in rows]
+                except WorkbenchError as exc:
+                    flow.update(rows=[], problem=str(exc))
+                flow['watching'] = flow['active'] or any(
+                    r['stage'] == 'queued' and (flow['held'] or r.get('blocked') is False) for r in flow['rows'])
+                if flow['problem'] and not flow['active']:
+                    flow['held'] = True
+                for sid in tree.children.get(fid, []):
+                    info = tree.nodes.get(sid)
+                    if info and info.get('archived'):
+                        flow['archived'].append(dict(id=sid, title=info.get('title') or '', stage='archive'))
+                flows.append(flow)
+        flows.sort(key=lambda f: (f['worktree'] != path, f['created']))
+        return {'flows': flows}
+
+    def updates(self, path):
+        # Queued turns can finish before the flow starts or during a manual pause.
+        inbox = queue.Queue()
+        with self.lock:
+            self.listeners.add(inbox)
+        try:
+            while True:
+                data = self.snapshot(path)
+                yield data
+                if not any(f['watching'] for f in data['flows']):
+                    return
+                while True:
+                    try:
+                        if inbox.get(timeout=15) == path:
+                            break
+                    except queue.Empty:
+                        yield None
+        finally:
+            with self.lock:
+                self.listeners.discard(inbox)
+
+    def notify(self, path):
+        for inbox in self.listeners:
+            inbox.put(path)
+
+    def queue_changed(self, c):
+        with self.lock:
+            if c.waterfall_stage == 'queued':
+                c.emit({'type': 'waterfall_queue', 'locked': input_locked(c)})
+                self.notify(session.project_path(session.info(c.dir)))
+
+    def save(self, c, state):
+        with c.lock:
+            # Only the waterfall writes this file. A manual turn must not delay persisting a queue entry or edit.
+            if state is not None:
+                session._atomic_write_json(c.dir / FILE, state)
+            c.waterfall_stage = state['stage'] if state else None
+            self.sync_mode(c)
+            c.emit({'type': 'waterfall', 'stage': c.waterfall_stage, 'locked': input_locked(c)})
+
+    def sync_mode(self, c):
+        stage = c.waterfall_stage
+        readonly = stage in ('prep', 'queued')
+        if stage and bool(c.agent.cfg.get('read_only')) == readonly:
+            return
+        if c.busy or c.elsewhere:
+            if c not in self.pending:
+                self.pending.add(c)
+                self.on_idle(c, self.flush, c)
+        elif stage:
+            c.configure('read_only', readonly)
+        else:
+            with c.session_lock():
+                # A promoted conversation may have no messages to keep it visible yet.
+                session.set_flag(c.dir, 'keep_empty', True)
+                (c.dir / FILE).unlink(missing_ok=True)
+
+    def flush(self, c, listener, result):
+        with self.lock, c.lock:
+            self.pending.remove(c)
+            try:
+                self.sync_mode(c)
+            except Exception as exc:
+                tree = conversation_tree.layout()
+                fid = tree.parents.get(c.dir.name)
+                if 'flow' not in tree.empty_nodes.get(fid, {}):
+                    raise
+                self.fail(tree.empty_nodes[fid]['project'], fid, exc)
+
+    def notify_queue(self, tree, fid):
+        held = tree.empty_nodes[fid]['flow']['held']
+        for sid in tree.children.get(fid, []):
+            c = self.hub.controllers.get(sid)
+            if c and c.waterfall_stage == 'queued' and c.listeners:
+                c.emit({'type': 'waterfall_queue', 'locked': not held})
+
+    def change(self, path, fid, row, stage, *, held=None, stop=None, anchor=None, after=False):
+        sid = row['id']
+        tree = conversation_tree.layout()
+        node_for(tree, fid, path)
+        rows = self.rows(tree, fid, archived=True)
+        if anchor:
+            require(stage == row['stage'] and anchor != sid and any(
+                r['id'] == anchor and STAGES[r['stage']] == STAGES[stage] for r in rows), STALE, 409)
+        elif row['stage'] != stage:
+            state = dict(stage=stage, run=row['run'], queued_at=time.time() if stage == 'queued' else None)
+            if stop:
+                state['stop'] = stop
+            c = self.hub.controller(sid)
+            with c.lock:
+                if stage == 'queued':
+                    require(not (c.stopping or c.elsewhere or c.locked_elsewhere() or c.wait_message
+                                 or c.shell_proc is not None),
+                            'Wait until idle. 仅空闲或正在处理对话时可以排队。', 409)
+                    if c.busy:
+                        state['awaiting_reply'] = True
+                self.save(c, state)
+        ids = [r['id'] for r in rows if r['id'] != sid]
+        if anchor:
+            pos = ids.index(anchor) + int(after)
+        elif STAGES.get(row['stage']) == STAGES[stage] and not tree.nodes[sid].get('archived'):
+            pos = next(i for i, item in enumerate(rows) if item['id'] == sid)
+        else:
+            pos = sum(r['id'] != sid and STAGES[r['stage']] <= STAGES[stage] for r in rows)
+        ids.insert(pos, sid)
+
+        def update(layout):
+            saved = node_for(layout, fid, path)['flow']
+            saved['order'] = ids
+            if held is not None:
+                saved['held'] = held
+            layout.dirty = True
+
+        self.notify_queue(conversation_tree.layout(edit=update), fid)
+
+    def create(self, path, fid, flow, data):
+        root = Path(path)
+        choices = checkout_draft.choices(root)
+        target = next((w for w in choices['worktrees'] if w['path'] == flow['worktree']), None)
+        require(target, checkout_draft.STALE, 409)
+        binding = dict(action='use', path=target['path'], identity=target['identity'], cwd=path,
+                       vcs=flow['vcs'], target='')
+        c = self.hub.create(root, binding, parent=fid, flow_task=True)
+        run = RUN
+        if data.get('merge'):
+            session.set_title(c.dir, '合并对话')
+            run = '请按本对话中已确认的来源、目标与冲突处理方案执行合并。若尚未确认，请先停下说明。不要推送。'
+        self.change(path, fid, dict(id=c.dir.name, stage=None, queued_at=None, run=run), 'prep')
+        return {'id': c.dir.name}
+
+    def on_idle(self, c, callback, *args):
+        # Listeners can run inside Controller.lock. Do not acquire another lock on the turn thread.
+        result = {}
+
+        def listen(event):
+            if event['type'] == 'turn_end' and not result:
+                result.update(status=event.get('status'), summary=str(event.get('summary') or '')[:300])
+            if event['type'] == 'idle' or (event['type'] == 'external' and event['done']):
+                c.listeners.remove(listen)
+                self.events.submit(callback, *args, listen, result)
+
+        c.listeners.append(listen)
+        return listen
+
+    def advance(self, path, fid, *, start=False):
+        tree = conversation_tree.layout()
+        flow = node_for(tree, fid, path)['flow']
+        rows = self.rows(tree, fid)
+        if not start and (flow['held'] or fid not in self.active):
+            return
+        row = next((r for r in rows if r['stage'] == 'stopped'), None)
+        if not row:
+            row = next((r for r in rows if r['stage'] == 'queued'), None)
+        if not row:
+            self.active.pop(fid, None)
+            if flow['held']:
+                self.hold(path, fid, False)
+            return
+        for member in rows:
+            if member['stage'] not in ('queued', 'running', 'stopped') or not start and member != row:
+                continue
+            sid = member['id']
+            c = self.hub.controllers.get(sid)
+            if not c and workbench.locked(session.sessions_dir() / sid):
+                c = self.hub.controller(sid)
+            if c:
+                with c.lock:
+                    busy = f"Conversation busy. 对话正忙，请稍后再试：{member['title'] or sid}"
+                    require(not c.wait_message and c.shell_proc is None, busy, 409)
+                    if c.busy or c.elsewhere or c.locked_elsewhere() or c.waiting:
+                        require(not start, busy, 409)
+                        self.active[fid] = (None, self.on_idle(c, self.settle, path, fid))
+                        return
+        sid = row['id']
+        c = self.hub.controller(sid)
+        with c.lock:
+            require(not c.busy and not c.elsewhere, 'Conversation busy. 对话正忙。', 409)
+            # Never skip an interrupted head. It may have gone idle since the initial queue snapshot.
+            original = load_task(c.dir)
+            if original.get('awaiting_reply'):
+                if not flow['held']:
+                    self.hold(path, fid, True)
+                self.active.pop(fid, None)
+                require(not start, 'Resolve this interrupted task first. 请先处理已中断的排队对话：'
+                        f"{row['title'] or sid}", 409)
+                return
+            try:
+                conversation_branch.check_send(c, flow=flow)
+            except Exception as exc:
+                self.fail(path, fid, exc)
+                raise
+            listener = None
+            try:
+                self.change(path, fid, row, 'running', held=False)
+                listener = self.on_idle(c, self.settle, path, fid)
+                c.send(RESUME if row['stage'] == 'stopped' else row['run'], unattended=True)
+            except Exception as exc:
+                if listener:
+                    c.listeners.remove(listener)
+                # No turn started. Keep the original position, queue timestamp and message for a manual retry.
+                try:
+                    self.save(c, original)
+                finally:
+                    self.fail(path, fid, exc, order=flow['order'])
+                raise
+            self.active[fid] = (sid, listener)
+
+    def settle(self, path, fid, listener, result):
+        with self.lock:
+            # A paused turn can report idle after the same conversation has already resumed.
+            sid, current = self.active.get(fid, (None, None))
+            if current is not listener:
+                return
+            try:
+                if sid:
+                    tree = conversation_tree.layout()
+                    flow = node_for(tree, fid, path)['flow']
+                    row = next((r for r in self.rows(tree, fid, archived=True) if r['id'] == sid), None)
+                    require(row, STALE, 409)
+                    status = result.get('status')
+                    if flow['held'] or status not in ('replied', 'done'):
+                        reason = 'interrupted' if status in (None, 'interrupted', 'cancelled') else 'failed'
+                        stop = dict(reason='paused' if flow['held'] else reason, detail=result.get('summary', ''))
+                        self.change(path, fid, row, 'stopped', held=True, stop=stop)
+                        del self.active[fid]
+                        return
+                    self.change(path, fid, row, 'done')
+                self.advance(path, fid)
+            except Exception as exc:
+                if fid in self.active:
+                    self.fail(path, fid, exc)
+            finally:
+                self.notify(path)
+
+    def fail(self, path, fid, exc, *, order=None):
+        sid, _ = self.active.pop(fid, (None, None))
+        self.problems[fid] = str(exc) or type(exc).__name__
+        try:
+            self.hold(path, fid, True, order=order)
+        except Exception as error:
+            self.problems[fid] += f'\n{error}'
+        if sid:
+            try:
+                c = self.hub.controller(sid)
+                state = load_task(c.dir)
+                if state and state['stage'] == 'running':
+                    state.update(stage='stopped', stop=dict(reason='failed', detail=self.problems[fid]))
+                    self.save(c, state)
+            except Exception as error:
+                self.problems[fid] += f'\n{error}'
+        self.notify(path)
+
+    def hold(self, path, fid, held, *, order=None):
+        def update(tree):
+            flow = node_for(tree, fid, path)['flow']
+            flow['held'] = held
+            if order is not None:
+                flow['order'] = order
+            tree.dirty = True
+        self.notify_queue(conversation_tree.layout(edit=update), fid)
+
+    def action(self, action, data):
+        root = self.hub.folder(data.get('path'))
+        require(project_access.listed(self.hub, root), 'Choose a listed project. 请选择项目。')
+        path = str(root)
+        if action == 'options':
+            return options(root)
+        if action == 'versions':
+            heads = data.get('heads')
+            require(isinstance(heads, dict), STALE)
+            tree = conversation_tree.layout()
+            changes = {}
+            for fid, previous in heads.items():
+                flow = node_for(tree, fid, path)['flow']
+                try:
+                    if not previous or previous != head(flow):
+                        changes[fid] = dict(history=history(flow))
+                except (OSError, WorkbenchError, vcs.HgError) as exc:
+                    changes[fid] = dict(history=[], error=str(exc))
+            return changes
+        if action == 'add':
+            require(session.trust(root) is True, 'Trust this project first. 请先信任该项目。', 409)
+            with self.hub.workbench.lock:
+                return add(root, data)
+        with self.lock:
+            fid = data.get('flow')
+            tree = conversation_tree.layout()
+            flow = node_for(tree, fid, path)['flow']
+            if action == 'create':
+                return self.create(path, fid, flow, data)
+            if action == 'preview':
+                return tree_delete.preview(self.hub, fid, flow=Path(flow['worktree']))
+            if action in ('switch-options', 'switch'):
+                require(fid not in self.active, waterfall_checkout.BUSY, 409)
+                with self.hub.workbench.lock:
+                    choices = options(root)
+                    if action == 'switch-options':
+                        return {'worktrees': waterfall_checkout.available(tree, fid, choices)}
+                    waterfall_checkout.switch(self.hub, tree, fid, flow, root, choices, data)
+            elif action == 'delete':
+                require(fid not in self.active, 'Pause this flow first. 请先暂停本流。', 409)
+                if data.get('confirmation'):
+                    with self.hub.workbench.lock:
+                        tree_delete._remove_checkout(self.hub, fid, data['confirmation'], flow=Path(flow['worktree']))
+                children = self.rows(tree, fid, archived=True)
+                conversation_tree.layout(node=dict(project=path, id=fid, action='delete', revision=tree.revision))
+                self.problems.pop(fid, None)
+                # Promoted children are ordinary conversations. Keep their read-only setting, not the queue lock.
+                for child in children:
+                    self.save(self.hub.controller(child['id']), None)
+            elif action == 'start':
+                require(fid not in self.active, 'Already running. 本流已在运行。', 409)
+                self.advance(path, fid, start=True)
+                self.problems.pop(fid, None)
+            elif action == 'pause':
+                require(fid in self.active, STALE, 409)
+                sid, _ = self.active.pop(fid)
+                if sid:
+                    c = self.hub.controller(sid)
+                    c.interrupt()
+                    row = next(r for r in self.rows(tree, fid, archived=True) if r['id'] == sid)
+                    self.change(path, fid, row, 'stopped', held=True, stop={'reason': 'paused'})
+                else:
+                    self.hold(path, fid, True)
+            else:
+                sid = data.get('id')
+                row = next((r for r in self.rows(tree, fid, archived=True) if r['id'] == sid), None)
+                require(row and row['stage'] != 'running', STALE, 409)
+                if action in ('pin', 'unpin'):
+                    require(row['stage'] == 'prep' and not tree.nodes[sid].get('archived'),
+                            'Only prep conversations can be pinned. 只能置顶准备区的对话。', 409)
+                    require(session.set_flow_pin(tree.nodes[sid]['path'], action == 'pin'), STALE, 409)
+                elif action == 'edit':
+                    require(not pin_time(tree, row), 'Pinned conversations do not run. 置顶对话不参与执行。', 409)
+                    run = data.get('run')
+                    require(isinstance(run, str) and run.strip(), 'Enter a message. 请填写执行消息。')
+                    c = self.hub.controller(sid)
+                    with c.lock:
+                        self.save(c, dict(load_task(c.dir), run=run.strip()))
+                elif action == 'move':
+                    anchor = data.get('anchor')
+                    require(not pin_time(tree, row) and not (isinstance(anchor, str)
+                            and tree.nodes.get(anchor, {}).get('flow_pinned_at')),
+                            'Unpin the conversation before moving it. 请先取消置顶再移动。', 409)
+                    stage = data.get('stage')
+                    require(stage in ('prep', 'queued', 'done') or (stage == 'stopped' and anchor),
+                            'Invalid stage. 不能移到执行中。')
+                    self.change(path, fid, row, stage, anchor=anchor, after=data.get('after') is True)
+                else:
+                    raise WorkbenchError('Unknown waterfall action.')
+            self.notify(path)
+            return {'ok': True}

@@ -9,7 +9,7 @@ from email.utils import formatdate
 
 import pytest
 
-from fakes import load_runtime, make_session
+from fakes import call, load_runtime, make_session, meta, say, transcript
 
 
 @pytest.fixture()
@@ -37,6 +37,56 @@ def runner(tmp_path, monkeypatch):
         monkeypatch.setattr(agent.provider, "send", send)
 
     return mod, agent, waits, events, sends, script
+
+
+@pytest.mark.parametrize("status", [500, 502, 503])
+def test_server_failure_is_not_a_rejection_of_pending_edits(runner, status):
+    mod, agent, _, _, sends, script = runner
+    agent.cfg["request_max_retries"] = 0
+    failure = mod._providers.HTTPStatusError(status, "No tool call found for function call output")
+    script([{"output": [say("ok")]}, failure, {"output": [say("done")]}])
+    agent.submit("first")
+    edit = agent.provider.user([{"type": "input_text", "text": "my edit"}])
+    (agent.h / "transcript.json").write_text(json.dumps({"items": [edit]}))
+    assert agent.submit("next")[0] == "error"
+    assert edit in transcript(agent.h) and meta(agent.h)["transcript_edit_pending"]
+    assert agent.submit("again")[0] == "replied"
+    assert edit in sends[-1] and "transcript_edit_tail" not in meta(agent.h)
+
+
+def test_second_rejected_edit_recovers_the_just_accepted_input_and_its_tool_result(runner):
+    mod, agent, _, _, sends, script = runner
+    path = agent.h / "transcript.json"
+    edit = agent.provider.user([{"type": "input_text", "text": "accepted change"}])
+    script([{"output": [say("ok")]}, {"output": [call("bash", 1, command="edit")]},
+            mod._providers.HTTPStatusError(400, "invalid edit"), {"output": [say("done")]}])
+    agent.submit("first")
+    path.write_text(json.dumps({"items": [edit]}))
+
+    def edit_again(args, k):
+        path.write_text(json.dumps({"items": [{"type": "invalid_edit"}]}))
+        return "completed exactly once"
+
+    agent.tool_bash = edit_again
+    assert agent.submit("next")[0] == "replied"
+    assert sends[-1][:len(sends[1])] == sends[1]
+    assert [i.get("output") for i in sends[-1] if i.get("call_id")] == [None, "completed exactly once"]
+    assert agent.meta["tool_calls"] == 1
+
+
+def test_unpaired_recovery_copy_is_not_promoted_or_sent(runner):
+    mod, agent, _, _, sends, script = runner
+    script([{"output": [say("ok")]}, mod._providers.HTTPStatusError(400, "invalid edit")])
+    agent.submit("first")
+    good = agent.state_dir / "transcript.last_good.json"
+    orphan = {"type": "function_call_output", "call_id": "missing", "output": "result"}
+    good.write_text(json.dumps({"items": [orphan]}))
+    (agent.h / "transcript.json").write_text(json.dumps({"items": [{"type": "invalid_edit"}]}))
+    status, message = agent.submit("next")
+    assert status == "error" and "unmatched" in message
+    assert len(sends) == 2 and orphan not in sends[-1] and orphan not in transcript(agent.h)
+    assert json.loads(good.read_text()) == {"items": [orphan]}
+    assert meta(agent.h)["transcript_edit_pending"]
 
 
 def test_http_retries_end_without_spending_the_stream_budget(runner):

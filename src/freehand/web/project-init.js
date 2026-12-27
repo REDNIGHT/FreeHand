@@ -10,7 +10,7 @@ window.freehandProjectInit = ({ tr, button, current, reload }) => {
     close?.(null);
     close = null;
   }
-  function show(page) {
+  function show(page, host = $('composer-tools')) {
     const { tools } = page.init;
     const label = tools.git && tools.hg ? tr('Set up version control', '创建版本管理')
       : tools.git ? tr('Create Git repository', '创建 Git 仓库') : tr('Create Hg repository', '创建 Hg 仓库');
@@ -19,7 +19,7 @@ window.freehandProjectInit = ({ tr, button, current, reload }) => {
     entry.setAttribute('aria-haspopup', 'dialog');
     entry.replaceChildren('＋', el('span', '', label));
     entry.onclick = guard(() => open(page, label));
-    $('composer-tools').prepend(entry);
+    host.prepend(entry);
   }
   function open(page, label) {
     if (!current(page) || page.creating || view.sending) return;

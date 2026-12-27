@@ -8,7 +8,8 @@ from pathlib import Path
 import sys
 import threading
 import time
-from typing import Any, Iterator
+import uuid
+from typing import Any, Callable, Iterator
 
 from freehand import attachments, export, session, workbench
 from freehand.runtime import auth
@@ -87,6 +88,13 @@ def _valid_layout(data: Any) -> bool:
             siblings.add(sid)
             seen.add(sid)
             stack.append(sid)
+    empty = data.get('empty_nodes', {})
+    if not isinstance(empty, dict):
+        return False
+    for sid, node in empty.items():
+        if (not sid.startswith('empty-') or sid not in seen or not isinstance(node, dict)
+                or node.get('project') not in projects or not isinstance(node.get('title'), str)):
+            return False
     return children.keys() <= seen and promoted.keys() <= seen and '' not in promoted
 
 
@@ -100,11 +108,25 @@ def _load(path: Path) -> dict | None:
     return data if _valid_layout(data) else None
 
 
+def task_flow(sid: str) -> dict:
+    # Checkout checks and session opens only need the saved parent, not a scan of all conversations.
+    data = _load(auth.home() / 'conversation-tree.json')
+    if data:
+        for fid, node in data.get('empty_nodes', {}).items():
+            if 'flow' in node and sid in data['children'].get(fid, []):
+                return node['flow']
+    raise TreeError('Cannot find the parent flow. 找不到所属流，请刷新瀑布流。')
+
+
 class Tree:
     """An ordered forest, with the empty ID standing for the root. Only the first sighting seeds an edge."""
 
     def __init__(self, found: list[dict], projects: list[str], saved: dict):
         self.nodes = {s['id']: s for s in found if s.get('interactive')}
+        self.created_id = None
+        self.empty_nodes = saved.get('empty_nodes', {})
+        for sid, node in self.empty_nodes.items():
+            self.nodes[sid] = {'id': sid, 'project': node['project'], 'title': node['title']}
         self.projects = saved.get('projects', [])
         self.children = saved.get('children', {})
         self.promoted = saved.get('promoted', {})
@@ -162,6 +184,9 @@ class Tree:
             return
         if not missing:
             return
+        self._remove(missing)
+
+    def _remove(self, missing: set[str]) -> None:
         for sid in missing:
             self._lift(sid)
             self.children[self.parents.pop(sid)].remove(sid)
@@ -202,7 +227,7 @@ class Tree:
             self.parents[child] = parent
             self.promoted.setdefault(child, sid)
 
-    def walk(self, archived: bool = False) -> Iterator[tuple[dict, str, int]]:
+    def walk(self, archived: bool = False, *, include_empty: bool = False) -> Iterator[tuple[dict, str, int]]:
         # Invisible parents promote their children in place. Restoring one never undoes a subsequent drag.
         children = self._regroup(True) if archived and self.promoted else self.children
         stack = [(sid, '', 0) for sid in reversed(children.get('', []))]
@@ -213,7 +238,7 @@ class Tree:
                 raise TreeError('Invalid conversation tree.')
             seen.add(sid)
             s = self.nodes.get(sid)
-            if s and (archived or not s.get('archived')):
+            if s and (archived or not s.get('archived')) and (include_empty or sid not in self.empty_nodes):
                 if parent and session.project_path(s) != session.project_path(self.nodes[parent]):
                     parent, depth = '', 0
                 yield s, parent, depth
@@ -221,6 +246,42 @@ class Tree:
             stack.extend((child, parent, depth) for child in reversed(children.get(sid, [])))
         if not self.nodes.keys() <= seen:
             raise TreeError('Invalid conversation tree.')
+
+    def require_empty(self, sid: str, project: str | None) -> None:
+        if not isinstance(sid, str) or sid not in self.empty_nodes or self.empty_nodes[sid]['project'] != project:
+            raise TreeError('Choose an empty node in this project.')
+
+    def require_ordinary_parent(self, parent: str) -> None:
+        if 'flow' in self.empty_nodes.get(parent, {}):
+            raise TreeError('Add tasks from the waterfall panel. 请从瀑布流面板添加流内对话。')
+
+    def edit_empty(self, change: dict) -> None:
+        project, action = change.get('project'), change.get('action')
+        if project not in self.projects:
+            raise TreeError('Choose a project.')
+        if action == 'create':
+            parent = change.get('parent', '')
+            if parent != '':
+                self.require_empty(parent, project)
+            sid = self.created_id = 'empty-' + uuid.uuid4().hex
+            self.empty_nodes[sid] = {'project': project, 'title': ''}
+            self.nodes[sid] = {'id': sid, **self.empty_nodes[sid]}
+            self.children.setdefault(parent, []).append(sid)
+            self.parents[sid] = parent
+        else:
+            sid = change.get('id')
+            self.require_empty(sid, project)
+            if action == 'delete':
+                self._remove({sid})
+                del self.empty_nodes[sid], self.nodes[sid]
+            elif action == 'rename':
+                title = change.get('title')
+                if not isinstance(title, str) or not title.strip():
+                    raise TreeError('Supply a new name.')
+                self.nodes[sid]['title'] = self.empty_nodes[sid]['title'] = ' '.join(title.split())[:200]
+            else:
+                raise TreeError('Invalid node action.')
+        self.dirty = True
 
     def move_project(self, source: str, target: str, placement: str) -> None:
         if (placement not in ('before', 'after') or source == target
@@ -239,8 +300,13 @@ class Tree:
             raise TreeError('Choose a destination.')
         for key in (sid, target) if target else (sid,):
             node = self.nodes.get(key) if isinstance(key, str) else None
-            if not node or node.get('archived') or session.project_path(node) != project:
+            if not node or session.project_path(node) != project or node.get('archived'):
                 raise TreeError('Choose a visible conversation in this project.')
+        source = sid
+        while source:
+            if 'flow' in self.empty_nodes.get(source, {}):
+                raise TreeError('Cannot move flow items in the tree. 对话树中不能拖动流节点和子对话。')
+            source = self.parents.get(source, '')
         check = target
         seen = set()
         while check:
@@ -255,6 +321,8 @@ class Tree:
             while self.parents[target] and not self._visible(self.parents[target]):
                 self._lift(self.parents[target])
         parent = self.parents[target] if relative else target
+        if sid not in self.empty_nodes:
+            self.require_ordinary_parent(parent)
         self.promoted.pop(sid, None)
         self.children[self.parents[sid]].remove(sid)
         siblings = self.children.setdefault(parent, [])
@@ -264,7 +332,10 @@ class Tree:
         self.dirty = True
 
 
-def layout(found: list[dict] | None = None, projects: list[str] | None = None, *, move: dict | None = None) -> Tree:
+def layout(found: list[dict] | None = None, projects: list[str] | None = None, *,
+           move: dict | None = None, node: dict | None = None,
+           edit: Callable[[Tree], None] | None = None) -> Tree:
+    change = node if node is not None else move
     path = auth.home() / 'conversation-tree.json'
     if found is None:
         found = session.all_sessions()
@@ -275,25 +346,30 @@ def layout(found: list[dict] | None = None, projects: list[str] | None = None, *
             if saved is None:
                 path.rename(path.with_name(f'{path.name}.corrupt-{time.time_ns()}'))
         except OSError as exc:
-            if move is not None:
+            if change is not None or edit:
                 raise TreeError('Cannot read the saved conversation tree.') from exc
             return Tree(found, projects or [], {})  # read-only fallback, never overwrite an unreadable original
         tree = Tree(found, projects or [], saved or {})
         if saved is None:
             tree.revision = time.time_ns() // 1000  # invalidate pre-recovery drags even if revision was 1
             tree.dirty = True
-        elif move is not None:
-            if move.get('revision') != tree.revision:
+        elif edit:
+            edit(tree)
+        elif change is not None:
+            if change.get('revision') != tree.revision:
                 raise TreeError('The tree changed. Refresh and try again.')
-            if move.get('kind') == 'project':
+            if node is not None:
+                tree.edit_empty(node)
+            elif move.get('kind') == 'project':
                 tree.move_project(move.get('id'), move.get('target'), move.get('placement'))
             else:
                 tree.move(move.get('id'), move.get('target'), move.get('placement'), move.get('project'))
         if tree.dirty:
             tree.revision += 1
             session._atomic_write_json(path, {'revision': tree.revision, 'projects': tree.projects,
-                                              'children': tree.children, 'promoted': tree.promoted})
-        if saved is None and move is not None:
+                                              'children': tree.children, 'promoted': tree.promoted,
+                                              'empty_nodes': tree.empty_nodes})
+        if saved is None and (change is not None or edit):
             raise TreeError('The tree changed. Refresh and try again.')
     return tree
 

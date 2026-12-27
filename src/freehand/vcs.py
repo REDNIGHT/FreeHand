@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 from freehand.git_executable import WORKTREE_LIST, git_command
+from freehand.runtime import osutil
 
 
 # A repository's own config may specify an executable file monitor, even in an untrusted project.
@@ -23,7 +24,7 @@ def hg_root(cwd: Path) -> Path | None:
     for folder in (cwd, *cwd.parents):
         if (folder / '.git').exists():
             break
-        if (folder / '.hg').is_dir() and not (folder / '.hg').is_symlink():
+        if (folder / '.hg').is_dir() and not osutil.is_link(folder / '.hg'):
             return folder
     return None
 

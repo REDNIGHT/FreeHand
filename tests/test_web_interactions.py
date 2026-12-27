@@ -28,14 +28,20 @@ def ui(client, chrome_page):
     assert not chrome_page.exceptions
 
 
-def click_outside_menu(page):
+def wait_for_menu_animation(page):
     # The opening menu can cover the chosen point between hit-testing the input and pressing the mouse.
     page.wait_for("!document.querySelector('.pop')?.getAnimations().some(a => a.playState === 'running')")
+
+
+def click_outside_menu(page):
+    wait_for_menu_animation(page)
     click(page, "#input")
 
 
 @pytest.mark.parametrize("trigger", ["#more", ".workspace-menu", "#model"])
 def test_menu_pointer_and_escape_contract(ui, trigger):
+    if trigger == "#model":
+        ui.wait_for("!view.modelsLoading")
     for attempt in range(2):
         click(ui, trigger)
         ui.wait_for("Boolean(document.querySelector('.pop'))")
@@ -43,6 +49,7 @@ def test_menu_pointer_and_escape_contract(ui, trigger):
         assert ui.eval(f"document.querySelector({json.dumps(trigger)}).getAttribute('aria-expanded')") == "true"
         if attempt == 0:
             review_screenshots(ui, f"menu-{trigger.lstrip('#.')}")
+        wait_for_menu_animation(ui)
         click(ui, trigger)
         assert ui.eval("!document.querySelector('.pop')")
     click(ui, trigger)
@@ -86,8 +93,13 @@ def test_menu_keyboard_navigation_does_not_type_into_the_draft(ui):
 def test_model_picker_closes_when_keyboard_focus_moves_outside(ui):
     click(ui, "#model")
     ui.wait_for("document.activeElement.matches('.pop.models input')")
+    # Shift+Tab returns to the trigger before leaving the picker.
+    key(ui, "Tab", 8)
+    assert ui.eval("document.activeElement.matches('#model[aria-expanded=true]')")
+    assert ui.eval("Boolean(document.querySelector('.pop.models'))")
     key(ui, "Tab", 8)
     assert ui.eval("!document.querySelector('.pop')")
+    assert ui.eval("document.activeElement !== $('model') && $('model').getAttribute('aria-expanded') === 'false'")
     assert ui.eval("document.activeElement !== document.body && document.activeElement.checkVisibility()")
 
 
@@ -156,6 +168,9 @@ def test_seeded_pointer_sequences_keep_one_popup_and_preserve_the_draft(ui):
         if action in triggers:
             click(ui, action)
             menu = None if menu == action else action
+            if menu == ".workspace-menu":
+                # The workspace menu may need to refresh project actions before it opens.
+                ui.wait_for("Boolean(document.querySelector('.pop.workspace-overview'))")
         elif action == "outside":
             click_outside_menu(ui)
             menu = None

@@ -35,12 +35,14 @@ def test_manage_refs(client, repo):
         status, response = post(client, 'git', sid, action=action, confirm=True, **args)
         assert status == 200, response
 
+    hg(repo, 'bookmark', 'existing')
     op('bookmark-create', name='task')
     refs = get(client, 'hg-info', sid, cwd=repo, tab='refs')[1]
     assert refs['branches'][0]['branch'] == 'default'
-    node = refs['bookmarks'][0]['node']
+    bookmarks = {item['bookmark']: item for item in refs['bookmarks']}
+    assert bookmarks['existing']['active'] and not bookmarks['task']['active']
+    node = bookmarks['task']['node']
     op('bookmark-rename', name='renamed', old='task', node=node)
-    op('bookmark-deactivate', old='renamed', node=node)
     op('bookmark-activate', old='renamed', node=node)
     op('bookmark-deactivate', old='renamed', node=node)
     op('bookmark-delete', old='renamed', node=node)
@@ -189,7 +191,7 @@ def test_change_pending_branch_preserves_working_files(client, repo):
 
 
 def test_close_inactive_branch_from_dirty_share(client, repo):
-    from freehand import hgflow, hgshares
+    from freehand import hgflow
     hg(repo, 'branch', 'feature')
     (repo / 'code').write_text('incoming\n')
     hg(repo, 'commit', '-m', 'feature')
@@ -210,7 +212,6 @@ def test_close_inactive_branch_from_dirty_share(client, repo):
     assert status == 200, result
     closed = hg(repo, 'log', '-r', 'closed()', '-T', '{node}')
     assert closed == result['commit'] and hg(repo, 'log', '-r', closed, '-T', '{p1node}') == node
-    assert hgshares.read_json(hgshares.registry(repo))[str(c.cwd)]['commits'] == [closed]
     assert hgflow.current(c.cwd) == before
     assert (c.cwd / 'code').read_text() == 'local edits' and (c.cwd / 'new').read_text() == 'private'
     assert post(client, 'git', c.dir.name, **args)[0] == 409

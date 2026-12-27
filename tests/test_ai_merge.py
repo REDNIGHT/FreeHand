@@ -2,8 +2,9 @@
 import json
 
 from fakes import call
-from freehand import merge_target, ui
+from freehand import merge_target, ui, usercommands
 from freehand.extensions import auto_merge
+from repl_driver import wait_until
 from test_checkout_draft import proposal, submit
 from test_hg_draft import target
 from freehand.vcs import hg
@@ -50,6 +51,10 @@ def test_each_turn_rechecks_main_and_disabling_overrides_old_instructions(projec
     stages = ['开发前核对', '交付前再次', '只在开发工作树解决冲突', '重新测试', '复核主线', '合入所选主线', '同步回当前分支']
     assert [text.index(s) for s in stages] == sorted(text.index(s) for s in stages)
     assert '用户明确限制优先' in text and '不推送' in text
+    body = usercommands.expand(c.cwd, '/merge')
+    assert text.count(body) == 1 and '解决后继续本次合并' in body
+    assert '开发前' not in body and '交付前' not in body and '讨论' not in body
+    assert '不得在主线上解决冲突' in body and '回同步失败不得重复合入' in body
     git_targets.commit(main, 'new on main')
     note = request(c, model, 'Second task')
     data = json.loads(note.split('\n</ai_merge>')[0].splitlines()[-1])
@@ -81,6 +86,7 @@ def test_hg_context_keeps_both_bookmarks(client, repo, model, task):
     assert toggle(client, c, state, True)[0] == 200
     note = request(c, model, 'Only discuss the task')
     data = json.loads(note.split('\n</ai_merge>')[0].splitlines()[-1])
+    assert usercommands.builtin('merge') in note
     assert data['vcs'] == 'hg' and data['current']['bookmark'] == 'topic'
     assert data['mainline']['bookmark'] == 'stable' and data['mainline']['path'] == str(repo)
     assert not sent
@@ -148,3 +154,50 @@ def test_first_send_cannot_authorize_auto_merge_for_new_hg_share(client, repo):
     state = merge_target.choices(c, c.cwd, menu=False)
     assert c.cwd != repo and not state['aiMerge'] and state['branch'] == 'review'
     assert state['destination']['path'] == str(repo)
+
+
+def send_command(project, c, model, message):
+    code, result = project.request(f'/api/sessions/{c.dir.name}/message', {'text': message})
+    assert code == 200 and result['result'] == 'started'
+    wait_until(lambda: not c.busy, what='command reply')
+    c._wait_snapshot()
+    req = model.requests[-1]
+    return req['instructions'], ui.user_item_text(req['input'][-1])
+
+
+def test_manual_merge_uses_selected_mainline_once_without_changing_auto_setting(project, model):
+    root = project.hub.cwd
+    git_targets.repo(root)
+    git(root, 'branch', 'integration')
+    c = git_targets.worktree_controller(project, 'topic')
+    assert git_targets.submit(project, c, git_targets.status(project, c), 'integration')[0] == 200
+    body = usercommands.builtin('merge')
+    assert body and '$ARGUMENTS' not in body and 'description:' not in body
+    for enabled, prefix in [(False, ''), (True, '/review 检查后\n')]:
+        if enabled:
+            assert toggle(project, c, git_targets.status(project, c), True)[0] == 200
+        prompt, text = send_command(project, c, model, prefix + '/merge 只同步主线')
+        assert text.endswith(body + '\n\n只同步主线')
+        assert auto_merge.MANUAL in prompt and body not in prompt and auto_merge.RULES not in prompt
+        data = json.loads(prompt.split('\n</ai_merge>')[0].splitlines()[-1])
+        assert data['mainline']['branch'] == 'integration' and data['current']['branch'] == 'topic'
+        assert git_targets.status(project, c)['aiMerge'] is enabled
+    assert auto_merge.RULES in request(c, model, 'Next task')
+    assert post(project, 'merge-target', c.dir.name, expected_cwd=str(c.cwd), action='select',
+                branch='topic', target='')[0] == 200
+    prompt, text = send_command(project, c, model, '/merge')
+    assert auto_merge.SKIP in prompt and 'integration' not in prompt and text.endswith(body)
+
+
+def test_auto_merge_never_promotes_overrides_to_instructions(project, model, monkeypatch, tmp_path):
+    git_targets.repo(project.hub.cwd)
+    c = git_targets.worktree_controller(project, 'topic')
+    assert toggle(project, c, git_targets.status(project, c), True)[0] == 200
+    commands = c.cwd / '.freehand' / 'commands'
+    commands.mkdir(parents=True)
+    (commands / 'merge.md').write_text('Project replacement', encoding='utf-8')
+    prompt, text = send_command(project, c, model, '/merge')
+    assert text.endswith('Project replacement') and 'Project replacement' not in prompt
+    assert auto_merge.MANUAL not in prompt and usercommands.builtin('merge') in prompt
+    monkeypatch.setattr(usercommands, 'BUILTIN_DIR', tmp_path / 'missing')
+    assert auto_merge.SKIP in request(c, model, 'No packaged merge')

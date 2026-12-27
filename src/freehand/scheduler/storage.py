@@ -1,37 +1,17 @@
-"""One revocable wake plan per conversation. Consume a deadline and record its attempt in one transaction."""
+"""One atomic JSON snapshot per conversation, with a short lock for read-modify-write only."""
 from __future__ import annotations
 
 import contextlib
 import json
-import sqlite3
+import re
 import time
 import uuid
 from pathlib import Path
 
-from freehand import session
+from freehand import session, workbench
+from freehand.runtime import osutil
 
 from .decision import decision
-
-CONCURRENCY = 2
-GRACE = 90
-BUDGET = 30
-TIMEOUT = 1800
-SCHEMA = '''
-CREATE TABLE IF NOT EXISTS plans (
-    sid TEXT PRIMARY KEY, revision TEXT NOT NULL, spec TEXT NOT NULL, due INTEGER, trigger TEXT,
-    state TEXT NOT NULL, reason TEXT DEFAULT '', checks INTEGER DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS attempts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, sid TEXT NOT NULL REFERENCES plans(sid) ON DELETE CASCADE,
-    revision TEXT NOT NULL, kind TEXT NOT NULL, queued INTEGER NOT NULL, started INTEGER, finished INTEGER,
-    status TEXT NOT NULL, calls INTEGER DEFAULT 0, notified INTEGER DEFAULT 0, pid INTEGER, checking INTEGER,
-    stop INTEGER DEFAULT 0, reason TEXT DEFAULT ''
-);
-CREATE UNIQUE INDEX IF NOT EXISTS single_active ON attempts(sid) WHERE finished IS NULL;
-CREATE INDEX IF NOT EXISTS recent ON attempts(sid,id);
-CREATE INDEX IF NOT EXISTS notices ON attempts(id) WHERE NOT notified;
-CREATE TABLE IF NOT EXISTS debits (sid TEXT, day INTEGER, calls INTEGER, PRIMARY KEY(sid,day));
-'''
 
 
 def require(value, message):
@@ -39,255 +19,268 @@ def require(value, message):
         raise ValueError(message)
 
 
-def overlaps(left: Path, right: Path) -> bool:
-    return left.is_relative_to(right) or right.is_relative_to(left)
-
-
-def conflict(left, right):
-    return 'write' in (left['access'], right['access']) and overlaps(Path(left['project']), Path(right['project']))
+def check_sid(sid):
+    require(isinstance(sid, str) and re.fullmatch('[a-zA-Z0-9_-]+', sid), '会话编号无效')
 
 
 def revision():
     return uuid.uuid4().hex
 
 
+def active(plan):
+    if plan and plan['runs'] and plan['runs'][0]['finished'] is None:
+        return plan['runs'][0]
+
+
 class Store:
     def __init__(self, home: Path, clock=time.time):
         self.home = home.resolve()
-        self.path = self.home / 'scheduler.sqlite'
+        self.path = self.home / 'scheduler'
         self.clock = clock
-        config = session.load_settings().get('scheduler', {})
-        self.budget, self.timeout = BUDGET, TIMEOUT
-        if isinstance(config, dict):
-            calls, timeout = config.get('daily_calls'), config.get('timeout_s')
-            if type(calls) is int and 0 < calls <= 2**31 - 1:
-                self.budget = calls
-            if type(timeout) is int and 0 < timeout <= 86400:
-                self.timeout = timeout
+        self.unsaved = {}
+        self.failed_claims = set()
         self.waiting = False
 
     def now(self):
         return int(self.clock())
 
+    def _file(self, sid):
+        check_sid(sid)
+        path = self.path / f'{sid}.json'
+        require(not osutil.is_link(self.path) and not osutil.is_link(path), '定时任务路径无效')
+        return path
+
+    def _read(self, sid):
+        path = self._file(sid)
+        try:
+            plan = json.loads(osutil.read_text(path))
+            # A copied or renamed file must never send a message to another conversation.
+            spec, state, due = plan['spec'], plan['state'], plan['due']
+            if (spec['session'] != sid or not isinstance(plan['revision'], str) or not plan['revision']
+                    or state not in ('waiting', 'paused', 'complete', 'active') or not plan['trigger']
+                    or not isinstance(plan['runs'], list) or not isinstance(plan['pending'], list)
+                    or (state == 'waiting' or due is not None) and type(due) is not int):
+                raise ValueError
+            if (spec['execution'] != 'conversation' or spec['kind'] not in ('delay', 'once')
+                    or type(spec['auto']) is not bool or type(spec['skip']) is not bool
+                    or not isinstance(spec['prompt'], str) or not spec['prompt'].strip()
+                    or not isinstance(spec['agreement'], str)):
+                raise ValueError
+            if state == 'waiting' and plan['trigger'] not in ('delay', 'once'):
+                raise ValueError
+            interval = spec.get('next_interval', spec.get('interval'))
+            if plan['trigger'] == 'delay' and (type(interval) is not int or interval < 60):
+                raise ValueError
+            run = active(plan)
+            if run and (not isinstance(run['id'], str) or run['status'] not in ('queued', 'running')
+                        or type(run['queued']) is not int or not run['kind'] or state not in ('active', 'paused')):
+                raise ValueError
+            if state == 'active' and (not run or run['id'] != plan['revision']):
+                raise ValueError
+            if any(not isinstance(item, dict) for item in plan['pending']):
+                raise ValueError
+            if run and run['id'] in self.unsaved:
+                run.update(status='unsaved', finished=self.unsaved[run['id']])
+                plan.update(state='paused', due=None, reason='')
+            return plan
+        except FileNotFoundError:
+            return None
+        except (KeyError, TypeError, ValueError, OSError, RecursionError):
+            raise ValueError(f'无法读取定时任务 {path.name}，请检查文件格式和权限') from None
+
     @contextlib.contextmanager
-    def transaction(self, *, write=True):
-        with contextlib.closing(sqlite3.connect(self.path, timeout=8)) as db:
-            db.row_factory = sqlite3.Row
-            db.execute('PRAGMA foreign_keys=ON')
-            if db.execute('PRAGMA user_version').fetchone()[0] < 2:
-                # The previous prototype's independent jobs have no authority to wake a conversation.
-                db.executescript(SCHEMA + 'PRAGMA user_version=2;')
-            with db:
-                db.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
-                yield db
+    def _edit(self, sid):
+        # The JSON inode changes on replace. All writers lock a stable sibling, never the plan itself.
+        path = self._file(sid)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with (self.path / '.write.lock').open('a') as lock:
+            osutil.lock(lock)
+            yield self._read(sid)
+
+    def _write(self, sid, plan):
+        session._atomic_write_json(self._file(sid), plan)
+
+    def _plans(self):
+        if not self.path.exists():
+            return
+        require(not osutil.is_link(self.path), '定时任务目录无效')
+        for path in self.path.glob('*.json'):
+            try:
+                plan = self._read(path.stem)
+            except (OSError, ValueError):
+                # Opening that conversation reports the error. Other conversations can still wake.
+                continue
+            if plan:
+                yield path.stem, plan
 
     def get(self, sid):
-        if not self.path.exists():
-            return None
-        with self.transaction(write=False) as db:
-            plan = db.execute('SELECT * FROM plans WHERE sid=?', (sid,)).fetchone()
-            if not plan:
-                return None
-            runs = db.execute('SELECT * FROM attempts WHERE sid=? ORDER BY id DESC LIMIT 15', (sid,))
-            used = db.execute('SELECT calls FROM debits WHERE sid=? AND day=?', (sid, self.now() // 86400)).fetchone()
-            return {**plan, 'spec': json.loads(plan['spec']), 'runs': [dict(r) for r in runs],
-                    'used': used[0] if used else 0, 'budget': self.budget}
+        plan = self._read(sid)
+        if plan:
+            plan['sid'] = sid
+            del plan['pending']
+        return plan
 
     def summary(self, sid):
-        if not self.path.exists():
-            return None
-        # A single SELECT sees a consistent snapshot without claiming the scheduler's writer lock.
-        with contextlib.closing(sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True, timeout=0)) as db:
-            db.row_factory = sqlite3.Row
-            row = db.execute('''SELECT p.state, p.due, p.trigger, a.status AS active
-                                FROM plans p LEFT JOIN attempts a ON a.sid=p.sid AND a.finished IS NULL
-                                WHERE p.sid=?''', (sid,)).fetchone()
-            return dict(row) if row else None
+        plan = self.get(sid)
+        if plan:
+            run = active(plan)
+            return dict(state=plan['state'], due=plan['due'], trigger=plan['trigger'], active=run and run['status'])
 
     def markers(self):
-        if not self.path.exists():
-            return {}
-        with self.transaction(write=False) as db:
-            return {row['sid']: row['due'] for row in db.execute('SELECT sid,due FROM plans WHERE due IS NOT NULL')}
+        return {sid: p['due'] for sid, p in self._plans() if p['due'] is not None}
+
+    def _deadlines(self):
+        for sid, plan in self._plans():
+            run = active(plan)
+            if run and run['status'] == 'queued':
+                yield run['queued'], sid
+            elif plan['state'] == 'waiting':
+                yield plan['due'], sid
 
     def next_due(self):
-        if not self.path.is_file():
-            return None
-        with self.transaction(write=False) as db:
-            if db.execute('SELECT 1 FROM attempts WHERE finished IS NULL LIMIT 1').fetchone():
-                return self.now()
-            return db.execute('SELECT min(due) FROM plans').fetchone()[0]
+        return min((due for due, _ in self._deadlines()), default=None)
 
     def notices(self):
-        if not self.path.exists():
-            return []
-        with self.transaction(write=False) as db:
-            if not db.execute('SELECT 1 FROM attempts WHERE finished IS NOT NULL AND NOT notified').fetchone():
-                return []
-        with self.transaction() as db:
-            rows = db.execute('''SELECT id,sid,status FROM attempts WHERE finished IS NOT NULL AND NOT notified
-                                 ORDER BY id LIMIT 10''').fetchall()
-            db.executemany('UPDATE attempts SET notified=1 WHERE id=?', [(row['id'],) for row in rows])
-            return [dict(r) for r in rows]
+        notices = []
+        for sid, snapshot in self._plans():
+            if not snapshot['pending']:
+                continue
+            try:
+                with self._edit(sid) as plan:
+                    if not plan or not plan['pending']:
+                        continue
+                    batch = plan['pending'][:10 - len(notices)]
+                    del plan['pending'][:len(batch)]
+                    self._write(sid, plan)
+                    notices.extend(dict(item, sid=sid) for item in batch)
+            except (OSError, ValueError):
+                # Leave these notifications pending without losing another file's acknowledged batch.
+                continue
+            if len(notices) == 10:
+                break
+        return notices
 
-    def change(self, sid, action, expected, spec=None, save_script=None):
-        with self.transaction() as db:
-            plan = db.execute('SELECT * FROM plans WHERE sid=?', (sid,)).fetchone()
-            require((plan['revision'] if plan else None) == expected, '计划已变更，请刷新后重试')
-            active = db.execute('SELECT * FROM attempts WHERE sid=? AND finished IS NULL', (sid,)).fetchone()
-            if action == 'pause':
-                self.pause(db, sid)
-                return
-            if action == 'stop':
-                require(active and active['pid'], '检测已结束')
-                db.execute('UPDATE attempts SET stop=1 WHERE id=?', (active['id'],))
-                return
-            require(not active, '当前计划正在执行')
-            if action == 'save':
-                due = spec['at'] if spec['kind'] == 'once' else self.now() + spec['interval']
-                require(due > self.now(), '请选择未来的时间')
-                if save_script:
-                    save_script()
-                db.execute('''INSERT INTO plans(sid,revision,spec,due,trigger,state) VALUES(?,?,?,?,?,'waiting')
-                              ON CONFLICT(sid) DO UPDATE SET revision=excluded.revision,spec=excluded.spec,
-                              due=excluded.due,trigger=excluded.trigger,state='waiting',reason='',checks=0''',
-                           (sid, revision(), json.dumps(spec), due, spec['kind']))
-            elif action == 'delete' and plan:
-                db.execute('DELETE FROM plans WHERE sid=?', (sid,))
-            elif action == 'run' and plan:
-                self.enqueue(db, plan, 'manual')
+    def change(self, sid, action, expected, spec=None):
+        with self._edit(sid) as plan:
+            if action != 'revoke':
+                require((plan['revision'] if plan else None) == expected, '计划已变更，请刷新后重试')
+            run = active(plan)
+            if action in ('pause', 'revoke'):
+                if not plan:
+                    return
+                plan.update(revision=revision(), state='paused', due=None, reason='')
+                if run and run['status'] == 'queued':
+                    run.update(status='skip', finished=self.now())
             else:
-                raise ValueError('操作无效')
-
-    def pause(self, db, sid):
-        db.execute("UPDATE plans SET revision=?,state='paused',due=NULL,reason='' WHERE sid=?", (revision(), sid))
-        db.execute('''UPDATE attempts SET stop=1 WHERE sid=? AND finished IS NULL''', (sid,))
-        db.execute("""UPDATE attempts SET status='skip',finished=?,notified=1
-                      WHERE sid=? AND status IN ('queued','start')""", (self.now(), sid))
+                require(not run, '当前计划正在执行')
+                if action == 'save':
+                    due = spec['at'] if spec['kind'] == 'once' else self.now() + spec['interval']
+                    require(due > self.now(), '请选择未来的时间')
+                    plan = plan or dict(runs=[], pending=[])
+                    plan.update(revision=revision(), spec=spec, due=due, trigger=spec['kind'],
+                                reason='', state='waiting')
+                elif action == 'delete' and plan:
+                    self._file(sid).unlink()
+                elif action == 'run' and plan:
+                    self.enqueue(plan, 'manual', self.now())
+                else:
+                    raise ValueError('操作无效')
+            if action != 'delete':
+                self._write(sid, plan)
+            self.failed_claims.discard(sid)
+            for item in plan['runs']:
+                self.unsaved.pop(item['id'], None)
 
     def revoke(self, sid):
-        if self.path.exists():
-            with self.transaction() as db:
-                self.pause(db, sid)
+        if self._file(sid).exists():
+            self.change(sid, 'revoke', None)
 
-    def enqueue(self, db, plan, kind):
+    def enqueue(self, plan, kind, now):
         token = revision()
-        # Manual claims reserve the conversation, not its deadline. A busy rejection can still use that deadline.
-        due = plan['due'] if kind == 'manual' else None
-        db.execute("UPDATE plans SET revision=?,due=?,state='active' WHERE sid=?", (token, due, plan['sid']))
-        db.execute("INSERT INTO attempts(sid,revision,kind,queued,status) VALUES(?,?,?,?,'queued')",
-                   (plan['sid'], token, kind, self.now()))
+        # A busy manual attempt can still use the original deadline.
+        due = plan['due'] if kind == 'manual' and plan['state'] == 'waiting' else None
+        plan.update(revision=token, due=due, state='active')
+        run = dict(id=token, kind=kind, queued=now, started=None, finished=None, status='queued', reason='')
+        plan['runs'] = [run, *plan['runs'][:14]]
 
-    def dispatch(self, busy, workers=()):
+    def recover(self):
+        for sid, plan in self._plans():
+            run = active(plan)
+            if run and run['status'] == 'running' and not workbench.locked(session.sessions_dir() / sid):
+                self.finish((sid, run['id']), 'interrupted')
+
+    def dispatch(self):
         now, picked = self.now(), []
-        with self.transaction() as db:
-            # Consume the one pending deadline, not a backlog of missed polls.
-            for plan in db.execute("SELECT * FROM plans WHERE state='waiting' AND due<=? ORDER BY due",
-                                   (now,)).fetchall():
-                self.enqueue(db, plan, plan['trigger'])
-            rows = db.execute('''SELECT a.*,p.spec FROM attempts a JOIN plans p USING(sid)
-                                 WHERE finished IS NULL ORDER BY a.id''').fetchall()
-            taken = []
-            for row in rows:
-                if row['status'] == 'queued':
-                    continue
-                if row['status'] == 'start':
-                    stale = not 0 <= now - row['started'] <= GRACE
-                else:
-                    stale = row['id'] not in workers
-                if stale:
-                    self.end(db, row['id'], 'interrupted')
-                else:
-                    taken.append(json.loads(row['spec']))
-            for row in rows:
-                if row['status'] != 'queued':
-                    continue
-                spec, rid = json.loads(row['spec']), row['id']
-                used = db.execute('SELECT calls FROM debits WHERE sid=? AND day=?',
-                                  (row['sid'], now // 86400)).fetchone()
-                if used and used[0] >= self.budget:
-                    self.end(db, rid, 'budget')
-                elif not 0 <= now - row['queued'] <= 600:
-                    self.end(db, rid, 'busy')
-                elif any(conflict(spec, other) for other in taken) or busy(spec):
-                    if spec['skip']:
-                        self.end(db, rid, 'busy')
-                elif len(taken) < CONCURRENCY:
-                    db.execute("UPDATE attempts SET status='start',started=? WHERE id=?", (now, rid))
-                    taken.append(spec)
-                    picked.append(rid)
-            self.waiting = bool(db.execute("SELECT 1 FROM attempts WHERE status='queued'").fetchone())
+        self.waiting = False
+        for due, sid in sorted(self._deadlines()):
+            if due > now:
+                break
+            try:
+                claim = self._claim(sid, now)
+            except (OSError, ValueError):
+                # Other claims are already durable and must still be sent.
+                self.failed_claims.add(sid)
+                continue
+            self.failed_claims.discard(sid)
+            if claim:
+                picked.append(claim)
         return picked
 
-    def begin(self, rid):
-        with self.transaction() as db:
-            row = db.execute('''SELECT spec,kind,started FROM attempts JOIN plans USING(sid)
-                                WHERE id=? AND status='start' ''', (rid,)).fetchone()
-            if row and 0 <= self.now() - row['started'] <= GRACE:
-                db.execute("UPDATE attempts SET status='running' WHERE id=?", (rid,))
-                return json.loads(row['spec']), row['kind']
-
-    def checking(self, rid, pid):
-        with self.transaction() as db:
-            db.execute('UPDATE attempts SET pid=?,checking=? WHERE id=? AND finished IS NULL',
-                       (pid, self.now() if pid else None, rid))
-            if pid:
-                db.execute('UPDATE plans SET checks=checks+1 WHERE sid=(SELECT sid FROM attempts WHERE id=?)', (rid,))
+    def _claim(self, sid, now):
+        # Recheck under the lock: the scan is a hint, never permission to send.
+        with self._edit(sid) as plan:
+            if not plan:
+                return
+            if plan['state'] == 'waiting' and plan['due'] <= now:
+                self.enqueue(plan, plan['trigger'], now)
+            run = active(plan)
+            if plan['state'] != 'active' or not run or run['status'] != 'queued':
+                return
+            if not 0 <= now - run['queued'] <= 600:
+                self.end(plan, run, 'busy')
+            else:
+                run.update(status='running', started=now)
+            self._write(sid, plan)
+            if run['status'] == 'running':
+                return (sid, run['id']), plan['spec']
 
     def stopped(self, rid):
-        with self.transaction(write=False) as db:
-            return not db.execute('SELECT 1 FROM attempts WHERE id=? AND NOT stop AND finished IS NULL',
-                                  (rid,)).fetchone()
+        sid, token = rid
+        plan = self._read(sid)
+        return not active(plan) or plan['revision'] != token
 
-    def charge(self, rid):
-        with self.transaction() as db:
-            row = db.execute("SELECT sid FROM attempts WHERE id=? AND status='running'", (rid,)).fetchone()
-            if not row:
-                return False
-            updated = db.execute('''INSERT INTO debits VALUES (?,?,1) ON CONFLICT(sid,day)
-                                    DO UPDATE SET calls=calls+1 WHERE calls<?''',
-                                 (row['sid'], self.now() // 86400, self.budget))
-            if updated.rowcount:
-                db.execute('UPDATE attempts SET calls=calls+1 WHERE id=?', (rid,))
-                return True
-            return False
-
-    def end(self, db, rid, status, reply=''):
-        row = db.execute('''SELECT a.*,p.spec,p.revision AS current,p.due,p.trigger,p.reason AS previous
-                            FROM attempts a JOIN plans p USING(sid)
-                            WHERE id=? AND finished IS NULL''', (rid,)).fetchone()
-        if not row:
-            return
-        now, spec = self.now(), json.loads(row['spec'])
-        due, trigger, reason = None, row['kind'], ''
-        if row['revision'] == row['current']:
-            if status == 'busy' and not spec['skip'] and 0 <= now - row['queued'] < 600:
-                db.execute("UPDATE attempts SET status='queued',started=NULL WHERE id=?", (rid,))
+    def end(self, plan, run, status, reply=''):
+        now, spec = self.now(), plan['spec']
+        due, trigger, reason = None, run['kind'], ''
+        if run['id'] == plan['revision']:
+            if status == 'busy' and not spec['skip'] and 0 <= now - run['queued'] < 600:
+                self.waiting = True
+                run.update(status='queued', started=None)
                 return
-            if status == 'busy' and trigger == 'manual' and row['due'] is not None:
-                due, trigger, reason = row['due'], row['trigger'], row['previous']
+            if status == 'busy' and trigger == 'manual' and plan['due'] is not None:
+                due, trigger, reason = plan['due'], plan['trigger'], plan['reason']
             elif status == 'busy' and trigger == 'delay':
                 due = now + spec.get('next_interval', spec.get('interval'))
-            elif status in ('busy', 'waiting') and trigger == 'event':
-                due = now + spec['interval']
             elif status == 'success' and spec['auto']:
-                event = spec['interval'] if spec['kind'] == 'event' else None
-                status, due, reason = decision(reply, now, event)
-                trigger = 'event' if status == 'wait_event' else 'once'
+                status, due, reason = decision(reply, now)
+                trigger = 'once'
                 if status == 'delay':
                     spec['next_interval'] = due - now
                     trigger, status = 'delay', 'wake'
             state = 'waiting' if due else 'complete' if status in ('complete', 'success') else 'paused'
-            db.execute('UPDATE plans SET revision=?,due=?,trigger=?,state=?,reason=?,spec=? WHERE sid=?',
-                       (revision(), due, trigger, state, reason, json.dumps(spec), row['sid']))
-        silent = status in ('waiting', 'busy', 'skip', 'stopped')
-        db.execute('''UPDATE attempts SET finished=?,status=?,reason=?,pid=NULL,checking=NULL,notified=? WHERE id=?''',
-                   (now, status, reason, int(silent), rid))
-        # Polls can be frequent. Keep recent diagnostics without growing one row per minute forever.
-        db.execute('''DELETE FROM attempts WHERE sid=? AND status IN ('waiting','busy') AND id <
-                      (SELECT id FROM attempts WHERE sid=? ORDER BY id DESC LIMIT 1 OFFSET 99)''',
-                   (row['sid'], row['sid']))
+            plan.update(revision=revision(), due=due, trigger=trigger, state=state, reason=reason)
+        run.update(finished=now, status=status, reason=reason)
+        if status not in ('busy', 'skip', 'stopped'):
+            plan['pending'].append(dict(id=run['id'], status=status))
 
     def finish(self, rid, status, reply=''):
-        with self.transaction() as db:
-            self.end(db, rid, status, reply)
+        sid, token = rid
+        try:
+            with self._edit(sid) as plan:
+                run = active(plan)
+                if run and run['id'] == token:
+                    self.end(plan, run, status, reply)
+                    self._write(sid, plan)
+        except (OSError, ValueError):
+            # Controller listeners cannot propagate a write error. Never replay an unsaved turn.
+            self.unsaved[token] = self.now()

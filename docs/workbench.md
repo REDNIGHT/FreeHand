@@ -27,9 +27,9 @@ See [web-ui.md](web-ui.md) for general interface behaviour and keyboard interact
   Finish the running turn and close this conversation’s terminals first. The conversation stays under its original
   project, with the same messages and draft. Files and uncommitted edits do not move. Undo applies only to changes
   recorded in the selected worktree; switch back to undo changes in the previous one. Earlier messages still refer
-  to the original paths. **Remove** only hides a worktree from the list unless you check **Delete worktree**.
-  **Show hidden worktrees** restores hidden entries. Deleting a clean linked worktree removes its folder, not its
-  branch or history. **Merge into…** in the Git menu merges the branch back;
+  to the original paths. **Remove** dismisses the row until refresh. Checking **Delete worktree** removes
+  the clean linked worktree folder from disk, keeping its branch and history.
+  **Merge into…** in the Git menu merges the branch back;
   creating a pull request uses `gh` when installed, otherwise opens GitHub's compare page.
 - **Settings:** one window grouped into General, Appearance, Shortcuts, Models, Context, Tools (MCP servers, Skills),
   Data (Usage, Workspaces, Trash) and Freehand (Advanced, About / Service health).
@@ -70,7 +70,8 @@ See [web-ui.md](web-ui.md) for general interface behaviour and keyboard interact
 - **Worktrees:** worktrees share Git history while keeping working trees and indexes separate. Parallel conversations
   editing the same folder can still conflict; use a worktree for reliable isolation.
 - **Git safety:** write operations use your Git configuration, identity, credentials and hooks. Diff reads disable
-  external diff drivers and `textconv` filters, and pass paths literally. Remote operations run only when explicitly
+  external diff drivers and `textconv` filters, and pass paths literally. Selecting a symbolic link shows its stored
+  target path. Stage, unstage and discard operate on the link itself. Remote operations run only when explicitly
   triggered. A timeout does not guarantee an operation did not finish—check Git status before retrying.
 - **Symlink boundaries:** the file tree does not traverse symlinks outside the workspace, directory exports do not
   follow symlinks to external files, and exports never overwrite existing destinations.
@@ -91,6 +92,11 @@ files untouched:
 - If another conversation overlapped in the same folder, one-click undo is refused because edits cannot be reliably
   attributed; use a worktree when working in parallel.
 - Older snapshots without an end boundary are also refused in the browser; the terminal restores them whole.
+
+**Revert this file…** in Changes is different: it restores the **entire file** to its state before your last
+message. This discards later edits, including your own. For a new file, the confirmation warns that it will be
+deleted. Use **Put them back** in the notification to recover the version just replaced. A file that changed again
+is not overwritten, and a folder is never replaced with a file by this action.
 
 Conversation-only rewind leaves files untouched. Directory snapshots cannot identify arbitrary external editors or
 provide filesystem-level transactions.

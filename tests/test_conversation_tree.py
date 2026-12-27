@@ -42,7 +42,7 @@ def test_cli_resume_fork_keeps_its_source_as_parent(tmp_path, monkeypatch):
     source = session.create(tmp_path, interactive=True)
     opened = []
     monkeypatch.setattr(cli.sys.stdin, 'isatty', lambda: True)
-    monkeypatch.setattr(ui, 'Interactive', lambda d, *a, **kw: SimpleNamespace(run=lambda: opened.append(d) or 0))
+    monkeypatch.setattr(ui.Interactive, 'run', lambda self: opened.append(self.dir) or 0)
     monkeypatch.chdir(tmp_path)
     assert cli.main(['--resume', source.name, '--fork']) == 0
     assert len(opened) == 1 and opened[0] != source
@@ -254,3 +254,34 @@ def test_stale_drop_cannot_overwrite_recovery_and_failed_backup_never_overwrites
             tree.layout(move=op)
     assert tree.layout().revision != op['revision']
     assert rows() == [('A', '', 0), ('B', a.name, 1)]
+
+
+def test_empty_nodes_share_layout_but_not_sessions_or_references(tmp_path):
+    project, other = str(tmp_path), str(tmp_path / 'other')
+    start = tree.layout(projects=[project, other])
+    create = dict(project=project, action='create', revision=start.revision)
+    outer = tree.layout(node=create).created_id
+    with pytest.raises(tree.TreeError, match='changed'):
+        tree.layout(node=create)
+    for invalid in [dict(parent=outer, project=other), dict(parent='empty-missing')]:
+        with pytest.raises(tree.TreeError, match='empty node'):
+            tree.layout(node=dict(create, revision=tree.layout().revision, **invalid))
+    inner = tree.layout(node=dict(create, revision=tree.layout().revision)).created_id
+    assert not session.all_sessions()
+    with pytest.raises(tree.TreeError):
+        tree.references([outer], project)
+    a = saved(tmp_path, 'A', 1)
+    for sid, target in [(inner, outer), (a.name, inner)]:
+        tree.layout(move=dict(id=sid, target=target, project=project, placement='inside',
+                              revision=tree.layout().revision))
+    current = tree.layout()
+    assert [(s['id'], p, d) for s, p, d in current.walk(include_empty=True)] == [
+        (outer, '', 0), (inner, outer, 1), (a.name, inner, 2)]
+    assert rows() == [('A', '', 0)]
+    delete = dict(action='delete', id=inner, project=project, revision=current.revision)
+    for invalid in [dict(project=other), dict(id=a.name), dict(action='rename', title=' ')]:
+        with pytest.raises(tree.TreeError):
+            tree.layout(node=dict(delete, **invalid))
+    tree.layout(node=delete)
+    assert tree.layout().children[outer] == [a.name]
+    assert rows() == [('A', '', 0)]

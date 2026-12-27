@@ -113,7 +113,7 @@ def test_tree_does_not_render_old_rows_while_overview_is_pending(client, chrome_
     sid = create(client)
     record(client.hub.controller(sid).dir, 'Tree row')
     start(page, client, sid)
-    page.eval('view.tree = true; loadOverview()')
+    page.eval("$('tree-view').click()")
     page.wait_for("!!document.querySelector('.tree-row.current')")
     page.eval('''window.previous = document.querySelector('.tree-row.current');
       const originalFetch = window.fetch;
