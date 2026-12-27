@@ -135,9 +135,10 @@ def test_board_and_details(board, chrome_page):
     assert page.eval("((v) => v.scrollHeight === v.clientHeight)(document.querySelector('.wf-viewport'))")
     assert page.eval("""(() => {
         const queue = document.querySelector('.wf-column [data-stage=queued]');
-        const done = getComputedStyle(document.querySelector('.wf-columns'), '::before').backgroundColor;
-        return getComputedStyle(queue, '::before').backgroundColor === done &&
-            getComputedStyle(queue.querySelector('.wf-label')).backgroundColor !== done;
+        const done = document.querySelector('.wf-column [data-stage=done]');
+        const fill = getComputedStyle(done, '::before').backgroundColor;
+        return getComputedStyle(queue, '::before').backgroundColor === fill &&
+            getComputedStyle(queue.querySelector('.wf-label')).backgroundColor !== fill;
     })()""")
     review_screenshots(page, 'waterfall-details')
     click(page, '.wf-toggle')
@@ -203,36 +204,24 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
 
     main, side, third, fourth = layout()
     assert len({col['done'][0] for col in (main, side, third, fourth)}) == 1
-    assert fourth['done'][1] > main['done'][1] > side['done'][1] == third['done'][1]
+    assert fourth['done'][1] > main['done'][1] > side['done'][1] == side['pinned'][1] == third['done'][1] == 44
     aligned = """(() => {
-        const body = document.querySelector('.wf-columns'), band = getComputedStyle(body, '::before');
         const rect = e => e.getBoundingClientRect();
-        const columns = [...body.querySelectorAll('.wf-column')];
+        const columns = [...document.querySelectorAll('.wf-column')];
         const ends = columns.map(col => col.querySelector('[data-stage=done]'));
         const guides = columns.map(col => rect(col).left + parseFloat(getComputedStyle(col, '::before').left));
-        const bandLeft = rect(body).left + parseFloat(band.left);
-        const bandRight = bandLeft + parseFloat(band.width);
-        if (band.content === 'none' || bandLeft !== guides[0] || bandRight !== rect(ends.at(-1)).right ||
-            bandRight > rect(document.querySelector('.wf-add')).left ||
-            parseFloat(band.height) + parseFloat(band.borderTopWidth) !== Math.max(...ends.map(e => rect(e).height)))
-            return false;
-        if (!columns.every((col, i) => {
-            const painted = col.querySelectorAll('[data-stage=pinned], [data-stage=queued], [data-stage=running]');
-            return [...painted].every(area => {
-                const style = getComputedStyle(area, '::before');
-                const left = rect(area).left + parseFloat(style.left);
-                if (left !== guides[i] || left + parseFloat(style.width) !== (guides[i + 1] ?? bandRight)) return false;
-                if (area.dataset.stage === 'pinned') {
-                    const prep = getComputedStyle(area.nextElementSibling, '::before');
-                    return style.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
-                        style.backgroundColor !== band.backgroundColor &&
-                        prep.borderTopWidth === '1px' && prep.borderTopColor === band.borderTopColor;
-                }
-                if (style.borderTopWidth !== '1px' || style.borderTopColor !== band.borderTopColor) return false;
-                return area.dataset.stage === 'queued' ? style.backgroundColor === band.backgroundColor :
-                    style.borderBottomWidth === '1px' && style.borderBottomColor === band.borderTopColor;
-            });
-        })) return false;
+        const right = rect(ends.at(-1)).right;
+        const fill = getComputedStyle(ends[0], '::before').backgroundColor;
+        if (right > rect(document.querySelector('.wf-add')).left || fill === 'rgba(0, 0, 0, 0)') return false;
+        if (!columns.every((col, i) => [...col.querySelectorAll('.wf-area')].every(area => {
+            const style = getComputedStyle(area, '::before');
+            const left = rect(area).left + parseFloat(style.left);
+            const highlighted = ['pinned', 'queued', 'done'].includes(area.dataset.stage);
+            return left === guides[i] && left + parseFloat(style.width) === (guides[i + 1] ?? right) &&
+                parseFloat(style.height) + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth) ===
+                    rect(area).height && style.borderBottomWidth === '1px' &&
+                highlighted === (style.backgroundColor === fill);
+        }))) return false;
         return [...document.querySelectorAll('.wf-controls')].every((group, i) => {
             const cell = rect(ends[i].querySelector('.wf-cell'));
             const lane = rect(group.querySelector('.wf-lane'));
