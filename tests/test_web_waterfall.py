@@ -375,7 +375,7 @@ def test_pause_allows_queue_messages_and_continue_returns_to_the_same_task(board
         wait_until(lambda: len(board.fake.requests) == 1)
         click(page, button)
         page.wait_for("!!document.querySelector('.wf-dot.stopped') && !$('input').disabled")
-        assert page.eval("document.querySelector('.wf-dot.stopped .wf-stop').textContent") == '⏸'
+        assert page.eval("document.querySelector('.wf-stop path').getAttribute('d') === ICONS.pause")
         first.set()
         page.wait_for("!$('hint').textContent && !$('attach').disabled")
         review_screenshots(page, 'waterfall-queue-paused')
@@ -524,6 +524,7 @@ def test_waiting_hourglass_only_on_the_busy_queue_head(board, chrome_page):
         page.wait_for("!!document.querySelector('.wf-dot.done') && !document.querySelector('.wf-dot.running')")
         assert page.eval("[...document.querySelectorAll('.wf-dot:has(.wf-wait)')].map(b => b.dataset.id)") == [b]
         assert page.eval("document.querySelector('.wf-dot.queued:has(.wf-wait)').title").endswith('等待当前对话处理完成')
+        assert page.eval("document.querySelector('.wf-wait path').getAttribute('d') === ICONS.hourglass")
         review_screenshots(page, 'waterfall-waiting-head')
         manual.set()
         page.wait_for(f"document.querySelector('.wf-dot.running')?.dataset.id === '{b}'")
@@ -566,7 +567,8 @@ def test_interrupted_queue_marks_d_and_stops_in_front_of_c_and_b(board, chrome_p
         controller.interrupt()
         manual.set()
         page.wait_for("document.querySelector('.wf-task dd.blocked')?.textContent.includes('轮到此项时暂停')")
-        page.wait_for(f"document.querySelector('.wf-dot.queued[data-id=\"{d}\"] .wf-stop')?.textContent === '!'")
+        badge = f'.wf-dot.queued[data-id="{d}"] .wf-stop path'
+        page.wait_for(f"document.querySelector('{badge}')?.getAttribute('d') === ICONS.exclamation")
         assert page.eval(f"document.querySelector('.wf-dot.running').dataset.id === '{a}'")
         review_screenshots(page, 'waterfall-queue-interrupted')
     finally:
@@ -604,7 +606,7 @@ def test_stopped_turn_shows_reason_and_leaves_next_task_queued(board, chrome_pag
     show(board, page)
     click(page, f'.wf-lane[data-flow="{flow}"]')
     click(page, '.wf-control:enabled')
-    page.wait_for("document.querySelector('.wf-dot.stopped .wf-stop')?.textContent === '!'")
+    page.wait_for("document.querySelector('.wf-dot.stopped .wf-stop path')?.getAttribute('d') === ICONS.exclamation")
     assert page.eval("document.querySelector('.wf-dot.queued').dataset.id") == second
     assert page.eval("document.querySelector('.wf-dot.stopped').title.split('\\n').slice(-2)") == [label, detail]
     click(page, '.wf-dot.stopped')

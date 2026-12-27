@@ -86,9 +86,10 @@
 .wf-dot.done { --dot: var(--ok); }
 .wf-dot.running { --dot: var(--amber); cursor: pointer; }
 .wf-dot.stopped { --dot: var(--red); color: var(--red); position: relative; }
-.wf-stop, .wf-wait { position: absolute; top: -2px; right: 0; border-radius: 50%; width: 13px; line-height: 13px;
-  background: var(--red); color: white; font-size: 10px; text-align: center; box-shadow: 0 0 0 1px var(--side); }
-.wf-wait { background: var(--side); font-size: 11px; }
+.wf-dot .wf-stop, .wf-dot .wf-wait { position: absolute; top: -2px; right: 0; width: 13px; height: 13px;
+  border-radius: 50%; color: white; stroke-width: 3; box-shadow: 0 0 0 1px var(--side); }
+.wf-stop { background: var(--red); }
+.wf-wait { background: #e8750c; }
 .wf-dot span { display: flex; align-items: center; justify-content: center;
   width: var(--wf-dot-size); height: var(--wf-dot-size);
   border-radius: 11px;

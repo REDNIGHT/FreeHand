@@ -268,9 +268,9 @@ window.freehandWaterfall = (() => {
       .filter(Boolean).join('\n');
     const b = button(`wf-dot ${row.stage}`, hint, face);
     if (waiting || row.blocked || stop) {
-      const badge = waiting ? el('b', 'wf-wait', '⏳')
-        : el('b', 'wf-stop', {paused: '⏸', restart: '↻'}[stop?.reason] ?? '!');
-      badge.setAttribute('aria-hidden', 'true');
+      const glyph = waiting ? 'hourglass' : {paused: 'pause', restart: 'refresh'}[stop?.reason] ?? 'exclamation';
+      const badge = icon(glyph);
+      badge.classList.add(waiting ? 'wf-wait' : 'wf-stop');
       b.append(badge);
     }
     b.dataset.id = row.id;

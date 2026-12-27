@@ -14,6 +14,8 @@ const ICONS = {
   menu: "M4 7h16M4 12h16M4 17h16", more: "M5 12h.01M12 12h.01M19 12h.01", send: "M12 19V5M5 12l7-7 7 7",
   moreVertical: "M12 5h.01M12 12h.01M12 19h.01", overview: "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5",
   stop: "M8.5 8.5h7v7h-7z", close: "M6 6l12 12M18 6L6 18", check: "M5 12.5l4.5 4.5L19 7.5",
+  pause: "M8 6v12M16 6v12", exclamation: "M12 5v8M12 18.5h.01",
+  hourglass: "M5 5h14M5 19h14M6 5v3l12 8v3M18 5v3L6 16v3",
   diamond: "M12 7 17 12 12 17 7 12Z",
   treeChat: "M3.4 19.9 4.8 15.5C3.5 14.1 2.6 12.7 2.6 10.6 2.6 6.1 6.6 3 12 3S21.4 6.1 21.4 10.7"
     + " 17.3 18.5 12 18.5C10.7 18.5 9.3 18.3 8.1 17.9ZM7.9 10.8h.2M12 10.8h.2M16.1 10.8h.2",
