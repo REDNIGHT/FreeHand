@@ -51,7 +51,6 @@
 
 .wf-area { position: relative; min-height: var(--stage); background: var(--side); }
 .wf-track > .wf-area:is([data-stage=pinned], :nth-child(even of .wf-area)) { --side: var(--wf-stage-fill); }
-.wf-track > .wf-area + .wf-area { border-top: 1px solid var(--wf-stage-rule); }
 .wf-column .wf-area { display: grid; grid-template-columns: minmax(0, 1fr); background: transparent; }
 .wf-column:first-child .wf-area { grid-template-columns: var(--wf-label-width) minmax(0, 1fr); }
 .wf-column .wf-area:is([data-stage=pinned], [data-stage=queued], [data-stage=done]) {
@@ -59,9 +58,7 @@
 /* Paint only the content-sized area, not the whole grid row. */
 .wf-column .wf-area::before { content: ''; position: absolute; pointer-events: none;
   inset: 0 var(--wf-stage-end) 0 var(--wf-stage-start); background: var(--wf-area-fill, transparent); }
-/* Queue and done already separate running from its neighbors, even when there is space between them. */
-.wf-stack .wf-area::before { border-bottom: 1px solid var(--wf-stage-rule); }
-.wf-column > [data-stage=done]::before { border-block: 1px solid var(--wf-stage-rule); }
+.wf-track > .wf-area, .wf-column .wf-area::before { border-top: 1px solid var(--wf-stage-rule); }
 .wf-area[data-stage=pinned] .wf-label { top: auto; color: var(--accent); }
 .wf-label { color: var(--muted); font-size: 10px; line-height: var(--toggle); place-self: center start;
   writing-mode: vertical-rl; text-orientation: sideways; white-space: nowrap;

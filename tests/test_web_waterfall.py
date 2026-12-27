@@ -144,6 +144,10 @@ def test_board_and_details(board, chrome_page):
     click(page, '.wf-toggle')
     *counts, archive = page.eval(heights)
     assert counts == [44] * 4 and archive > 44
+    assert page.eval("""[...document.querySelectorAll('.wf-track > .wf-area')].every(area => {
+        const style = getComputedStyle(area);
+        return style.borderTopWidth === '1px' && style.borderBottomWidth === '0px';
+    })""")
     assert page.eval(centered)
     assert page.eval("""[...document.querySelectorAll('.wf-cell')].every(cell => {
         const line = getComputedStyle(cell, '::before');
@@ -214,13 +218,12 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
             const right = rect(ends.at(-1)).right;
             const fill = getComputedStyle(ends[0], '::before').backgroundColor;
             const footer = rect(document.querySelector('.wf-footer'));
-            const byFlow = columns.map((col, i) => [...col.querySelectorAll('.wf-area')].map(area => {
+            const stages = columns.flatMap((col, i) => [...col.querySelectorAll('.wf-area')].map(area => {
                 const style = getComputedStyle(area, '::before'), box = rect(area);
                 const left = box.left + parseFloat(style.left);
                 const top = parseFloat(style.borderTopWidth), bottom = parseFloat(style.borderBottomWidth);
                 return {area, style, box, left, top, bottom, start: guides[i], end: guides[i + 1] ?? right};
             }));
-            const stages = byFlow.flat();
             return {
                 done_touches_footer: ends.every(area => rect(area).bottom === footer.top),
                 paint_follows_guides: right <= rect(document.querySelector('.wf-add')).left &&
@@ -230,8 +233,7 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
                     ['pinned', 'queued', 'done'].includes(area.dataset.stage) === (style.backgroundColor === fill)),
                 paint_matches_height: stages.every(({style, box, top, bottom}) =>
                     parseFloat(style.height) + top + bottom === box.height),
-                one_divider_per_gap: byFlow.every(flow => flow.every(({top}, i) =>
-                    i === 0 || flow[i - 1].bottom + top === 1)),
+                top_divider_only: stages.every(({top, bottom}) => top === 1 && bottom === 0),
                 footer_controls_stay_in_columns: [...document.querySelectorAll('.wf-controls')].every((group, i) => {
                     const cell = rect(ends[i].querySelector('.wf-cell'));
                     const lane = rect(group.querySelector('.wf-lane'));
