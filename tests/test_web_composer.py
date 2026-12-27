@@ -680,6 +680,7 @@ def test_text_quote_survives_queue_and_withdrawal(page, queued_session):
     page.eval("send('queue').then(() => true)")
     page.wait_for("!!document.querySelector('#outbox .queue-body .quote-chip')")
     assert queued_session.state()['queued'] == [f'<q>{raw}</q> Explain this']
+    assert page.eval("$('outbox').querySelector('.queue-preview').textContent") == '❝!echo exam…❞ Explain this'
     assert not page.eval("$('outbox').textContent.includes('<q>')")
     ui.click(page, '#outbox .link')
     page.wait_for("!view.waiting.length && !!document.querySelector('#command-marks .quote-chip')")

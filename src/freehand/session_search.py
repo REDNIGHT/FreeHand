@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import contextlib
+import html
 import json
 import logging
 import os
+import re
 import sqlite3
 import threading
 from pathlib import Path
@@ -95,20 +97,48 @@ def _refresh(db: sqlite3.Connection, found: list[Session]) -> None:
         db.execute("DELETE FROM journals WHERE sid=?", (sid,))
 
 
+def _quoted(text: str) -> str:
+    return "<q>" + html.escape(text, quote=False) + "</q>"
+
+
+def _excerpt(body: str, needle: str) -> str:
+    # Keep quote boundaries across line breaks and snippet cuts. The browser owns the label length.
+    parts = re.split(r"<q>([^<]*)</q>", body) if "<q>" in body else [body]
+    for i in range(1, len(parts), 2):
+        parts[i] = html.unescape(parts[i])
+    for i, part in enumerate(parts):
+        for line in part.splitlines():
+            line = line.strip()
+            at = line.lower().find(needle)
+            if at < 0:
+                continue
+            end = at + max(80, len(needle))
+            excerpt = ("…" if at > 40 else "") + line[max(0, at - 40):end]
+            if i % 2:
+                return _quoted(excerpt)
+            if i and at <= 40 and part.lstrip().startswith(line):
+                excerpt = _quoted(parts[i - 1][:80]) + " " + excerpt
+            if i + 1 < len(parts) and end >= len(line) and part.rstrip().endswith(line):
+                excerpt += " " + _quoted(parts[i + 1][:80])
+            return excerpt
+    return ""
+
+
 def _lines(db: sqlite3.Connection, found: list[Session], needle: str, limit: int) -> dict[str, str]:
     # Literal Unicode substrings, including single characters, punctuation and partial words. No tokenizer needed.
     matches = {}
-    query = "SELECT body FROM messages WHERE sid=? AND instr(folded, ?) ORDER BY rowid LIMIT 1"
-    encoded = needle.encode()
+    keys = [needle.encode()]
+    escaped = html.escape(needle, quote=False)
+    if escaped != needle:
+        keys.append(escaped.encode())
+    where = " OR ".join("instr(folded, ?)" for _ in keys)
+    query = f"SELECT body FROM messages WHERE sid=? AND ({where}) ORDER BY rowid"
     for s in found:
-        row = db.execute(query, (s["id"], encoded)).fetchone()
-        if not row:
-            continue
-        for line in row[0].splitlines():
-            line = line.strip()
-            at = line.lower().find(needle)
-            if at >= 0:
-                matches[s["id"]] = ("…" if at > 40 else "") + line[max(0, at - 40):at + 80]
+        # A match in a tag alone is not a visible hit. Try the next matching message in that session.
+        for (body,) in db.execute(query, (s["id"], *keys)):
+            line = _excerpt(body, needle)
+            if line:
+                matches[s["id"]] = line
                 break
         if len(matches) >= limit:
             break

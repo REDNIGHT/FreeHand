@@ -411,6 +411,7 @@ class Hub:
         c = self.controllers.get(s["id"])
         folder = session.project_path(s)
         return {"id": s["id"], "title": s.get("title") or "", "updated": s["updated"], "asked": s["asked"],
+                **({"quoted_title": True} if s.get("quoted_title") else {}),
                 "project": Path(folder).name if folder else "No project",
                 "branch": (s.get("worktree") or {}).get("branch") or "",
                 "waiting": bool(c and c.wait_message),
@@ -442,7 +443,9 @@ class Hub:
             folder = session.project_path(s)
             project = Path(folder).name if folder else "No project"
             line = ""
-            if needle not in (s.get("title") or "").lower() and needle not in project.lower():
+            # A clipped first-message quote is searchable in the full body, not by its markup.
+            title = "" if s.get("quoted_title") else s.get("title") or ""
+            if needle not in title.lower() and needle not in project.lower():
                 line = lines.get(s["id"], "")
                 if not line:
                     continue

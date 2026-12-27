@@ -151,6 +151,7 @@
 | F059 | `web/app.js`、`web/app.css` | 输入补全和帮助列表独立检测溢出；不改变正文、时间轴和两种消息布局 |
 | F060 | `web/timeline-bookmarks.*`、F007、F036 | `freehand.turnBookmarks.<id>`；独立于自动进度 |
 | F061 | `web/text-quotes.js`、`web/command-chips.*`、`usercommands.py` | 草稿和消息保留完整原文；引用内部不展开命令 |
+| F061 预览 | `web/text-quotes.js`、`web/app.js`、`session_search.py` | 首发、排队和搜索共用引用标签；全文匹配后再截取，保留命中高亮 |
 
 F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
 F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。
@@ -535,7 +536,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F058 | `test_web_layout.py`、`test_web_workbench.py`、`test_web_suggestions.py`、`test_export_rewind.py`、`test_tui.py` |
 | F059 | `test_web_polish.py`、`test_web_daily.py`、`test_web_composer.py` |
 | F060 | `test_web_timeline_bookmarks.py`、`test_web_timeline.py`、`test_web_reading_bookmark.py` |
-| F061 | `test_web_text_quotes.py`、`test_web_composer.py`、`test_usercommands.py` |
+| F061 | `test_web_text_quotes.py`、`test_web_composer.py`、`test_usercommands.py`、`test_session_search.py` |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
 

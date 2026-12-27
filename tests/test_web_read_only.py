@@ -61,6 +61,21 @@ def test_first_message_toggle_and_session_switch(client, chrome_page, model):
     assert not page.exceptions
 
 
+def test_welcome_keeps_an_active_mode_accessible_until_reset(client, chrome_page, model):
+    sid = wb.create(client)
+    client.hub.controller(sid).configure('input_locked', True)
+    page = chrome_page
+    start(page, client, sid)
+    page.wait_for("!!document.querySelector('#log > .welcome') && !$('model').hidden && input.disabled")
+    click(page, '#read-only')
+    click(page, '.input-modes .read_only')
+    page.wait_for("view.state.read_only && !$('read-only').disabled")
+    click(page, '#read-only')
+    click(page, '.input-modes .normal')
+    page.wait_for("!view.state.read_only && !input.disabled && !$('read-only').offsetWidth")
+    assert not model.requests and not page.exceptions
+
+
 def test_lock_input_preserves_draft_and_pauses_scheduling(client, chrome_page, model):
     page = chrome_page
     sid = existing_session(client)
