@@ -1266,18 +1266,24 @@ def test_scheduler_chinese_ui(tmp_path, isolated_home, chrome_page, monkeypatch)
         page.eval('window.confirm = () => true')
         click('删除')
         wait('创建定时任务')
-        # Older plans did not authorize sending with the conversation's own permissions.
         store = httpd.RequestHandlerClass.hub.scheduler.store
-        store.change(sid, 'save', None, dict(session=sid, kind='event', prompt='旧计划', interval=600))
-        page.eval("closeDrawer(); freehandPanels.openPanel('scheduler')")
-        wait('请重新确认并启用')
-        assert '立即唤醒' not in page.eval(f'{panel}.textContent')
-        click('编辑')
-        assert page.eval(f"{fields}.prompt.value === '旧计划' && !{fields}.kind.checkValidity()")
-        page.eval(f"{fields}.kind.value = 'delay'; {fields}.kind.onchange()")
+        click('创建定时任务')
+        page.eval(f"{fields}.prompt.value = '再次生成日报'")
         click('保存并启用')
         wait('立即唤醒')
-        assert len(fake.requests) == 2 and store.get(sid)['spec']['kind'] == 'delay'
+        path = store.path / f'{sid}.json'
+        valid = path.read_bytes()
+        plan = json.loads(valid)
+        del plan['spec']['execution']
+        path.write_text(json.dumps(plan), encoding='utf-8')
+        page.eval(f"{panel}.dispatchEvent(new Event('input-mode'))")
+        wait('无法读取定时任务')
+        assert not page.eval(f"{panel}.querySelector('button')")
+        review_screenshots(page, 'scheduler-invalid')
+        path.write_bytes(valid)
+        page.eval(f"{panel}.dispatchEvent(new Event('input-mode'))")
+        wait('立即唤醒')
+        assert len(fake.requests) == 2
         click('立即唤醒')
         page.wait_for("view.state.busy && Boolean(document.querySelector('[data-kind=tool].running'))")
         wait('运行中')

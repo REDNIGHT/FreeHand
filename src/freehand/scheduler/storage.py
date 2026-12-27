@@ -23,11 +23,6 @@ def check_sid(sid):
     require(isinstance(sid, str) and re.fullmatch('[a-zA-Z0-9_-]+', sid), '会话编号无效')
 
 
-def approved(spec):
-    # Only an explicit save in the conversation-permissions form authorizes a native turn.
-    return spec.get('execution') == 'conversation' and spec.get('kind') in ('delay', 'once')
-
-
 def revision():
     return uuid.uuid4().hex
 
@@ -66,12 +61,16 @@ class Store:
                     or not isinstance(plan['runs'], list) or not isinstance(plan['pending'], list)
                     or (state == 'waiting' or due is not None) and type(due) is not int):
                 raise ValueError
-            if approved(spec):
-                if type(spec['auto']) is not bool or type(spec['skip']) is not bool or not spec['prompt']:
-                    raise ValueError
-                interval = spec.get('next_interval', spec.get('interval'))
-                if plan['trigger'] == 'delay' and (type(interval) is not int or interval < 60):
-                    raise ValueError
+            if (spec['execution'] != 'conversation' or spec['kind'] not in ('delay', 'once')
+                    or type(spec['auto']) is not bool or type(spec['skip']) is not bool
+                    or not isinstance(spec['prompt'], str) or not spec['prompt'].strip()
+                    or not isinstance(spec['agreement'], str)):
+                raise ValueError
+            if state == 'waiting' and plan['trigger'] not in ('delay', 'once'):
+                raise ValueError
+            interval = spec.get('next_interval', spec.get('interval'))
+            if plan['trigger'] == 'delay' and (type(interval) is not int or interval < 60):
+                raise ValueError
             run = active(plan)
             if run and (not isinstance(run['id'], str) or run['status'] not in ('queued', 'running')
                         or type(run['queued']) is not int or not run['kind'] or state not in ('active', 'paused')):
@@ -119,8 +118,6 @@ class Store:
         if plan:
             plan['sid'] = sid
             del plan['pending']
-            if not approved(plan['spec']):
-                plan.update(state='unconfirmed', due=None)
         return plan
 
     def summary(self, sid):
@@ -130,7 +127,7 @@ class Store:
             return dict(state=plan['state'], due=plan['due'], trigger=plan['trigger'], active=run and run['status'])
 
     def markers(self):
-        return {sid: p['due'] for sid, p in self._plans() if p['due'] is not None and approved(p['spec'])}
+        return {sid: p['due'] for sid, p in self._plans() if p['due'] is not None}
 
     def _deadlines(self):
         for sid, plan in self._plans():
@@ -239,16 +236,13 @@ class Store:
             run = active(plan)
             if plan['state'] != 'active' or not run or run['status'] != 'queued':
                 return
-            spec = plan['spec']
-            if not approved(spec):
-                self.end(plan, run, 'authorize')
-            elif not 0 <= now - run['queued'] <= 600:
+            if not 0 <= now - run['queued'] <= 600:
                 self.end(plan, run, 'busy')
             else:
                 run.update(status='running', started=now)
             self._write(sid, plan)
             if run['status'] == 'running':
-                return (sid, run['id']), spec
+                return (sid, run['id']), plan['spec']
 
     def stopped(self, rid):
         sid, token = rid

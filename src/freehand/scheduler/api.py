@@ -16,7 +16,6 @@ def handle(engine, action, data):
         if action == 'run':
             plan = store.get(sid)
             require(plan and plan['revision'] == token, '计划已变更，请刷新')
-            require(plan['state'] != 'unconfirmed', '请编辑计划并确认使用当前对话权限')
             check_project(plan['spec'], folder)
         store.change(sid, action, token)
     if action != 'get':

@@ -414,25 +414,30 @@ def test_delete_session_revokes_unstarted_claim(pump):
 
 
 @pytest.mark.parametrize('stage', ['waiting', 'queued'])
-def test_existing_plan_requires_explicit_conversation_permissions(pump, stage):
-    save(pump)
-    if stage != 'waiting':
-        change(pump, 'run')
-    spec = pump.store.get(pump.sid)['spec']
-    del spec['execution']
-    with pump.store._edit(pump.sid) as plan:
-        plan['spec'] = spec
-        pump.store._write(pump.sid, plan)
-    assert not pump.store.markers()
-    assert pump.store.summary(pump.sid)['state'] == 'unconfirmed'
-    with pytest.raises(ValueError, match='确认'):
-        change(pump, 'run')
-    pump.now += 300 if stage == 'waiting' else 0
-    assert not pump.store.dispatch()
-    plan = pump.store.get(pump.sid)
-    assert plan['spec'] == spec and plan['state'] == 'unconfirmed'
-    assert not (pump.d / 'messages.json').exists()
-    assert save(pump, revision=plan['revision'])['state'] == 'waiting'
+@pytest.mark.parametrize('field,value', [('execution', None), ('execution', 'other'), ('kind', 'event')])
+def test_unsupported_plan_is_not_editable_or_dispatchable(pump, stage, field, value):
+    plan = save(pump)
+    if stage == 'queued':
+        plan = change(pump, 'run')
+    store = pump.store
+    path = store.path / f'{pump.sid}.json'
+    data = json.loads(path.read_text(encoding='utf-8'))
+    if value is None:
+        del data['spec'][field]
+    else:
+        data['spec'][field] = value
+    raw = json.dumps(data).encode()
+    path.write_bytes(raw)
+    pump.now += 300
+    assert store.next_due() is None and not store.markers() and not store.dispatch()
+    with pytest.raises(ValueError, match='无法读取定时任务'):
+        store.summary(pump.sid)
+    for action in ('get', 'run', 'delete'):
+        with pytest.raises(ValueError, match='无法读取定时任务'):
+            pump.api(action, {'session': pump.sid, 'revision': plan['revision']})
+    with pytest.raises(ValueError, match='无法读取定时任务'):
+        save(pump, revision=plan['revision'])
+    assert path.read_bytes() == raw and not (pump.d / 'messages.json').exists()
 
 
 def test_only_time_triggers_and_no_background_or_check_commands(pump):
