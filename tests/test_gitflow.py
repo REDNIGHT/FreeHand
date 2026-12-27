@@ -369,13 +369,11 @@ def test_switch_refuses_busy_foreign_or_obsolete_worktrees(client, tmp_path):
     repo(other)
     assert switch(client, sid, cwd, other, "main")[0] == 409
     assert switch(client, sid, cwd, cwd, "main")[0] == 409
-    git(target, "switch", "-c", "renamed")
-    assert switch(client, sid, cwd, target)[0] == 409
     target.rename(tmp_path / "moved")
-    assert switch(client, sid, cwd, target, "renamed")[0] == 409
+    assert switch(client, sid, cwd, target)[0] == 409
     target.mkdir()
     repo(target)
-    assert switch(client, sid, cwd, target, "renamed")[0] == 409
+    assert switch(client, sid, cwd, target)[0] == 409
     assert c.cwd == cwd and c.agent.cfg["workdir"] == str(cwd)
 
 

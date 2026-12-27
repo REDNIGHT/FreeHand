@@ -139,7 +139,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       const b = button('draft-option', w.path, path, ref, info);
       b.dataset.key = w.path;
       b.tabIndex = -1;
-      b.disabled = !w.identity || w.error || (w.unregistered && !w.selectable && !w.needsTrust);
+      b.disabled = !w.identity || (w.unregistered && !w.selectable && !w.needsTrust);
       const chosen = selected && w === tree;
       b.setAttribute('aria-pressed', String(chosen));
       if (chosen) b.append(icon('check'));
@@ -211,7 +211,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     else if (p.manualBranch) p.edits.branch = p.fields.branch.value;
     const matches = directory ? trees.filter(w => baseName(w.path) === value) : [];
     p.plan = { action: 'use' };
-    if (matches.length === 1 && matches[0].identity && !matches[0].error) {
+    if (matches.length === 1 && matches[0].identity) {
       p.tree = matches[0];
       p.invalidTree = false;
       if (p.hg) mercurial.load(p, p.tree);

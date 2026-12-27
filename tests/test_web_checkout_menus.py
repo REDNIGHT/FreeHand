@@ -86,13 +86,54 @@ def test_collect_hg_share_from_worktree_menu(mercurial, repo, chrome_page, tmp_p
     assert not page.exceptions
 
 
+def test_failed_snapshot_row_can_be_selected_again(mercurial, repo, chrome_page, monkeypatch):
+    from freehand import worktree_snapshot
+    from test_hgshares import share
+    target = share(mercurial, branch='review').cwd
+    sid = create(mercurial)
+    info = worktree_snapshot._hg_info
+
+    def unavailable(main, records, row):
+        if row['path'] == str(target):
+            raise OSError('temporary error')
+        return info(main, records, row)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(worktree_snapshot, '_hg_info', unavailable)
+        save_worktrees(mercurial)
+    page = chrome_page
+    start(page, mercurial, sid)
+    page.wait_for("document.querySelector('.chip.worktree')?.checkVisibility()", 35)
+    page.eval('freehandLanguage("zh")')
+    page.eval("freehandWorkbench.open('git', {worktrees:true})")
+    page.wait_for("document.querySelectorAll('.hg-worktree').length === 2")
+    assert page.eval("[...document.querySelectorAll('.hg-worktree')].some(w => w.textContent.includes('更新失败') && "
+                     "[...w.querySelectorAll('button:enabled')].some(b => b.textContent === '切换'))")
+    click(page, '.chip.worktree')
+    page.wait_for("!!document.querySelector('.worktrees-menu .other-tree:enabled')")
+    review_screenshots(page, 'worktree-retry')
+    click(page, '.worktrees-menu .other-tree')
+    page.wait_for('dialog.open')
+    click(page, 'dialog .ink')
+    page.wait_for("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'review'", 35)
+    assert page.eval('view.state.cwd') == str(target)
+    page.eval(f'openFolder({str(repo)!r})')
+    page.wait_for("!!document.querySelector('.draft-message:empty')", 35)
+    click(page, '.draft-trees .draft-option[title*="/review-"]')
+    page.wait_for("document.querySelector('.draft-bookmark')?.textContent === 'review'", 35)
+    assert page.eval('freehandNewSession(true)')['worktree']['path'] == str(target)
+    assert not page.exceptions
+
+
 def test_switch_hg_share_and_bookmark_from_bottom_bar(mercurial, repo, chrome_page):
     from test_hgshares import share
     page = chrome_page
     target = share(mercurial, branch='task-bookmark').cwd
-    hg(target, 'bookmark', 'second')
     sid = create(mercurial)
     save_worktrees(mercurial)
+    hg(target, 'bookmark', 'second')
+    (target / 'code').write_text('after the refresh')
+    hg(target, 'commit', '-m', 'new revision')
     start(page, mercurial, sid)
     page.wait_for("document.querySelector('.chip.branch').textContent.includes('default')", 35)
     page.eval("input.value = 'Keep me'")

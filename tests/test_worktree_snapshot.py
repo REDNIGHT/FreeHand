@@ -79,10 +79,13 @@ def test_failure_keeps_previous_snapshot_and_replacement_is_not_authorized(clien
         patch.setattr(session, '_atomic_write_json', fail)
         assert refresh(client, sid, root)[-1]['stage'] == 'error'
     git(root, 'worktree', 'move', str(other), str(other.parent / 'moved'))
+    selection = {'from': str(root), 'path': str(other), 'snapshot_identity': item['identity']}
+    status, error = post(client, 'switch-worktree', sid, **selection)
+    assert status == 409 and 'folder not found' in error['error']
     git(root, 'worktree', 'add', '-b', 'replacement', str(other))
+    assert post(client, 'switch-worktree', sid, **selection)[0] == 409
     assert post(client, 'git', sid, action='worktree-remove', path=str(other), confirm=True,
-                snapshot_identity=item['identity'], snapshot_node=item['node'],
-                snapshot_branch=item['branch'])[0] == 409
+                snapshot_identity=item['identity'])[0] == 409
     assert other.is_dir() and snapshots.read(root)['worktrees'] == initial['worktrees']
 
 
@@ -148,19 +151,21 @@ def test_later_occupant_still_blocks_deletion(client):
     session.create(target, interactive=True)
     tree = next(w for w in saved['worktrees'] if w['path'] == str(target))
     assert post(client, 'git', sid, action='worktree-remove', path=str(target), confirm=True,
-                snapshot_identity=tree['identity'], snapshot_node=tree['node'],
-                snapshot_branch=tree['branch'])[0] == 409
+                snapshot_identity=tree['identity'])[0] == 409
     assert target.exists() and snapshots.read(root)['occupancy'] == saved['occupancy']
 
 
-def test_old_selection_and_old_commit_cannot_remove_or_switch(client):
+def test_git_switch_and_remove_follow_live_checkout_without_refresh(client):
     root, target, sid = linked(client)
     data = refresh(client, sid, root)[-1]
     tree = next(w for w in data['worktrees'] if w['path'] == str(target))
+    git(target, 'switch', '-c', 'renamed')
     git(target, 'commit', '--allow-empty', '-m', 'another commit')
-    selected = dict(path=str(target), snapshot_node=tree['node'], snapshot_identity=tree['identity'])
-    assert post(client, 'switch-worktree', sid, **{'from': str(root)}, branch=tree['branch'], **selected)[0] == 409
-    assert post(client, 'git', sid, action='worktree-remove', confirm=True,
-                snapshot_branch=tree['branch'], **selected)[0] == 409
-    assert target.is_dir() and client.hub.controller(sid).cwd == root
+    selected = dict(path=str(target), snapshot_identity=tree['identity'])
+    assert post(client, 'switch-worktree', sid, **{'from': str(root)}, **selected)[0] == 200
+    c = client.hub.controller(sid)
+    assert c.cwd == target and session.info(c.dir)['worktree']['branch'] == 'renamed'
+    assert post(client, 'switch-worktree', sid, **{'from': str(target)}, path=str(root))[0] == 200
+    assert post(client, 'git', sid, action='worktree-remove', confirm=True, **selected)[0] == 200
+    assert not target.exists() and git(root, 'log', '-1', '--format=%s', 'renamed').strip() == 'another commit'
     assert snapshots.read(root)['worktrees'] == data['worktrees']

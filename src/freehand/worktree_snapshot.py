@@ -128,13 +128,13 @@ def verify_selection(cwd: Path, data: dict) -> None:
         return
     kind = 'hg' if vcs.hg_root(cwd) else 'git'
     target = Path(str(data.get('path', '')))
-    require(target.is_absolute() and target.resolve() == target and data['snapshot_identity']
-            and data['snapshot_identity'] == _identity(target, kind), STALE, 409)
+    require(target.is_absolute() and target.is_dir(), 'Worktree folder not found. 工作树目录不存在。', 409)
+    require(target.resolve() == target and data['snapshot_identity'] == _identity(target, kind)
+            and data['snapshot_identity'], 'Worktree folder or metadata replaced. 工作树目录或元数据已被替换。', 409)
     if kind == 'git' and data.get('action') == 'worktree-remove':
-        rows = workbench.registered_worktrees(cwd, details=True)
-        row = next((w for w in rows if w['path'] == str(target)), None)
-        require(row and row != rows[0] and row['node'] == data.get('snapshot_node')
-                and row['branch'] == data.get('snapshot_branch') and workbench.same_repository(cwd, target), STALE, 409)
+        rows = workbench.registered_worktrees(cwd)
+        require(any(w['path'] == str(target) for w in rows[1:]) and workbench.same_repository(cwd, target),
+                'Not a linked worktree of this repository. 目标不是当前仓库的附加工作树。', 409)
 
 
 def _paths(root: Path, kind: str, discover: bool) -> dict:

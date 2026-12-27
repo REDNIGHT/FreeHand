@@ -648,6 +648,7 @@ def switch_target(board, target):
 
 
 def test_switch_whole_flow(board, tmp_path):
+    from test_workbench import git
     hub = board.client.hub
     prep, queued, done, archived = [board.create() for _ in range(4)]
     board.queue(queued)
@@ -669,9 +670,11 @@ def test_switch_whole_flow(board, tmp_path):
         assert all(board.config(s)['workdir'] == board.path for s in ids)
     finally:
         hub.controller(nested).busy = False
+    git(dest, 'switch', '-c', 'updated')
+    git(dest, 'commit', '--allow-empty', '-m', 'after opening the switch menu')
     board.post('switch', **change)
     flow = board.state()
-    assert flow['worktree'] == str(dest) and flow['branch'] == 'next' and flow['title'] == 'project'
+    assert flow['worktree'] == str(dest) and flow['branch'] == 'updated' and flow['title'] == 'project'
     assert all(hub.controller(s).cwd == dest and board.config(s)['workdir'] == str(dest) for s in ids)
     assert [board.task(s) for s in ids] == original
     assert session.info(hub.controller(archived).dir)['archived']
