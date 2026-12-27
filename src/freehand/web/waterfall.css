@@ -37,27 +37,30 @@
 .wf-plus { display: grid; place-items: center; margin-left: 13px; width: 22px; height: 22px; color: var(--muted);
   border: 1px solid var(--hair); border-radius: 50%; background: var(--raised); }
 .wf-plus .i, .wf-add .i { width: 14px; height: 14px; }
-/* Center the shared running row in the viewport until the stages above need more space. */
+/* The upper stages grow independently; running and done share rows across flows. */
 .wf-columns { flex: 1;
-  grid-template-rows: minmax(min-content, max(0px, (100% - var(--stage)) / 2))
-    auto minmax(0, 1fr) auto; }
+  grid-template-rows: [planning] minmax(min-content, max(0px, (100% - var(--stage)) / 2))
+    [executing] auto minmax(0, 1fr) [completed] auto; }
 .wf-column { --wf-stage-start: var(--wf-guide-inset); --wf-stage-end: calc(-1 * var(--wf-guide-inset));
-  position: relative; min-width: 0; display: grid; grid-row: span 4; grid-template-rows: subgrid; }
+  position: relative; min-width: 0; display: grid; grid-row: 1 / -1; grid-template-rows: subgrid; }
 .wf-column:first-child { --wf-stage-start: var(--wf-first-guide); grid-column: span 2; }
 .wf-column:last-child { --wf-stage-end: 0px; }
-.wf-stack { display: flex; flex-direction: column; }
+.wf-stack { grid-row-start: planning; display: flex; flex-direction: column; }
+.wf-column > [data-stage=running] { grid-row-start: executing; }
+.wf-column > [data-stage=done] { grid-row-start: completed; align-self: end; }
+
 .wf-area { position: relative; min-height: var(--stage); background: var(--side); }
 .wf-track > .wf-area:is([data-stage=pinned], :nth-child(even of .wf-area)) { --side: var(--wf-stage-fill); }
 .wf-track > .wf-area + .wf-area { border-top: 1px solid var(--wf-stage-rule); }
 .wf-column .wf-area { display: grid; grid-template-columns: minmax(0, 1fr); background: transparent; }
 .wf-column:first-child .wf-area { grid-template-columns: var(--wf-label-width) minmax(0, 1fr); }
-.wf-column > [data-stage=done] { grid-row: 4; align-self: end; }
 .wf-column .wf-area:is([data-stage=pinned], [data-stage=queued], [data-stage=done]) {
   --wf-area-fill: var(--wf-stage-fill); }
-/* Paint only the actual stage between the guides; unused space in a grid row is not a stage. */
+/* Paint the content-sized area, not its grid row. Each stage owns its trailing divider. */
 .wf-column .wf-area::before { content: ''; position: absolute; pointer-events: none;
   inset: 0 var(--wf-stage-end) 0 var(--wf-stage-start); background: var(--wf-area-fill, transparent);
   border-bottom: 1px solid var(--wf-stage-rule); }
+/* Done has its own leading edge after the empty space below running. */
 .wf-column > [data-stage=done]::before { border-top: 1px solid var(--wf-stage-rule); }
 .wf-area[data-stage=pinned] .wf-label { top: auto; color: var(--accent); }
 .wf-label { color: var(--muted); font-size: 10px; line-height: var(--toggle); place-self: center start;

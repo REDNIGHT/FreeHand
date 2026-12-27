@@ -205,46 +205,51 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
     main, side, third, fourth = layout()
     assert len({sum(col['done'][:2]) for col in (main, side, third, fourth)}) == 1
     assert fourth['done'][1] > main['done'][1] > side['done'][1] == side['pinned'][1] == third['done'][1] == 44
-    aligned = """(() => {
-        const rect = e => e.getBoundingClientRect();
-        const columns = [...document.querySelectorAll('.wf-column')];
-        const ends = columns.map(col => col.querySelector('[data-stage=done]'));
-        const guides = columns.map(col => rect(col).left + parseFloat(getComputedStyle(col, '::before').left));
-        const right = rect(ends.at(-1)).right;
-        const fill = getComputedStyle(ends[0], '::before').backgroundColor;
-        const footer = rect(document.querySelector('.wf-footer'));
-        if (right > rect(document.querySelector('.wf-add')).left || fill === 'rgba(0, 0, 0, 0)' ||
-            ends.some(area => rect(area).bottom !== footer.top)) return false;
-        if (!columns.every((col, i) => [...col.querySelectorAll('.wf-area')].every(area => {
-            const style = getComputedStyle(area, '::before');
-            const left = rect(area).left + parseFloat(style.left);
-            const stage = area.dataset.stage, top = stage === 'done' ? '1px' : '0px';
-            const highlighted = ['pinned', 'queued', 'done'].includes(stage);
-            return left === guides[i] && left + parseFloat(style.width) === (guides[i + 1] ?? right) &&
-                parseFloat(style.height) + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth) ===
-                    rect(area).height && style.borderTopWidth === top && style.borderBottomWidth === '1px' &&
-                highlighted === (style.backgroundColor === fill);
-        }))) return false;
-        return [...document.querySelectorAll('.wf-controls')].every((group, i) => {
-            const cell = rect(ends[i].querySelector('.wf-cell'));
-            const lane = rect(group.querySelector('.wf-lane'));
-            const faces = [...ends[i].closest('.wf-column').querySelectorAll('.wf-dot > span')];
-            return rect(group).left === cell.left && rect(group).right === cell.right &&
-                [...group.children].every(button =>
-                    rect(button).left >= cell.left && rect(button).right <= cell.right) &&
-                faces.every(face => rect(face).left === lane.left && rect(face).right === lane.right);
-        });
-    })()"""
-    labels_follow_first = """[...document.querySelectorAll('.wf-column:first-child .wf-label')].every(label => {
-        return label.getBoundingClientRect().left === label.parentElement.getBoundingClientRect().left;
-    })"""
-    assert page.eval(aligned)
-    assert page.eval(labels_follow_first)
+    def check_visible_layout():
+        checks = page.eval("""(() => {
+            const rect = e => e.getBoundingClientRect();
+            const columns = [...document.querySelectorAll('.wf-column')];
+            const ends = columns.map(col => col.querySelector('[data-stage=done]'));
+            const guides = columns.map(col => rect(col).left + parseFloat(getComputedStyle(col, '::before').left));
+            const right = rect(ends.at(-1)).right;
+            const fill = getComputedStyle(ends[0], '::before').backgroundColor;
+            const footer = rect(document.querySelector('.wf-footer'));
+            const stages = columns.flatMap((col, i) => [...col.querySelectorAll('.wf-area')].map(area => {
+                const style = getComputedStyle(area, '::before'), box = rect(area);
+                const left = box.left + parseFloat(style.left);
+                return {area, style, box, left, start: guides[i], end: guides[i + 1] ?? right};
+            }));
+            return {
+                done_touches_footer: ends.every(area => rect(area).bottom === footer.top),
+                paint_follows_guides: right <= rect(document.querySelector('.wf-add')).left &&
+                    stages.every(({style, left, start, end}) => left === start &&
+                        left + parseFloat(style.width) === end),
+                fill_matches_stage: fill !== 'rgba(0, 0, 0, 0)' && stages.every(({area, style}) =>
+                    ['pinned', 'queued', 'done'].includes(area.dataset.stage) === (style.backgroundColor === fill)),
+                dividers_match_boundaries: stages.every(({area, style, box}) => {
+                    const top = area.dataset.stage === 'done' ? 1 : 0;
+                    return parseFloat(style.borderTopWidth) === top && style.borderBottomWidth === '1px' &&
+                        parseFloat(style.height) + top + 1 === box.height;
+                }),
+                footer_controls_stay_in_columns: [...document.querySelectorAll('.wf-controls')].every((group, i) => {
+                    const cell = rect(ends[i].querySelector('.wf-cell'));
+                    const lane = rect(group.querySelector('.wf-lane'));
+                    const faces = [...columns[i].querySelectorAll('.wf-dot > span')];
+                    return rect(group).left === cell.left && rect(group).right === cell.right &&
+                        [...group.children].every(b => rect(b).left >= cell.left && rect(b).right <= cell.right) &&
+                        faces.every(face => rect(face).left === lane.left && rect(face).right === lane.right);
+                }),
+                labels_follow_first_flow: [...columns[0].querySelectorAll('.wf-label')].every(label =>
+                    rect(label).left === rect(label.parentElement).left),
+            };
+        })()""")
+        assert all(checks.values()), checks
+
+    check_visible_layout()
     viewport = "document.querySelector('.wf-viewport')"
     page.eval(f"{viewport}.scrollLeft = {viewport}.scrollWidth")
     assert page.eval(f"{viewport}.scrollLeft > 0")
-    assert page.eval(aligned)
-    assert page.eval(labels_follow_first)
+    check_visible_layout()
     page.eval(f"{viewport}.scrollLeft = 0")
     assert list(main) == ['prep', 'queued', 'running', 'done']
     assert [r[2] for r in main.values()] == ['准备', '排队', '执行中', '结束']
