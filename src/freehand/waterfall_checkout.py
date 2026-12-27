@@ -63,8 +63,7 @@ def switch(hub, tree, fid, flow, root, choices, data):
     source = flow['worktree']
     require(source == data.get('source') and flow['vcs'] == choices['vcs'], checkout_draft.STALE, 409)
     row = next((w for w in choices['worktrees'] if w['path'] == data.get('target')), None)
-    require(row and row['path'] != source and row['identity'] == data.get('identity')
-            and row['node'] == data.get('node') and row['branch'] == data.get('branch'), checkout_draft.STALE, 409)
+    require(row and row['path'] != source and row['identity'] == data.get('identity'), checkout_draft.STALE, 409)
     require(row in available(tree, fid, choices), BOUND, 409)
     target = Path(row['path'])
     require(target.resolve() == target and target.is_dir(), checkout_draft.STALE, 409)
@@ -96,7 +95,7 @@ def switch(hub, tree, fid, flow, root, choices, data):
             if c.cwd != target:
                 changed.append(c)
 
-        def apply(*_):
+        def apply(_source, _target, branch):
             # A controller's normal switch emits immediately. Publish only after the tree write succeeds.
             with ExitStack() as undo:
                 for c in changed:
@@ -109,15 +108,14 @@ def switch(hub, tree, fid, flow, root, choices, data):
                             files[path] = json.loads(path.read_text(encoding='utf-8'))
                             require(isinstance(files[path], dict), f'Invalid {name}. 无法读取对话配置。', 409)
                     undo.callback(_restore, c, c.cwd, c.snaps, files)
-                    c._move_workdir(c.cwd, target, row.get('bookmark') or row['branch'])
+                    c._move_workdir(c.cwd, target, branch)
                 conversation_tree.layout(edit=publish)
                 undo.pop_all()
 
         if flow['vcs'] == 'hg':
-            hgshares.switch(apply, Path(source), Path(source), dict(path=str(target), branch=row['branch'],
-                            snapshot_node=row['node'], snapshot_bookmark=row.get('bookmark')))
+            hgshares.switch(apply, Path(source), Path(source), row)
         else:
-            apply()
+            apply(Path(source), target, row['branch'])
         for c in changed:
             hub.scheduler.revoke(c.dir.name)
             c.emit({'type': 'worktree', 'state': c.state()})

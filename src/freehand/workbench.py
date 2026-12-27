@@ -838,10 +838,8 @@ class Workbench:
             from freehand import hgshares
             state = hgshares.switch(move, cwd, root, data)
         else:
-            rows = registered_worktrees(cwd, details=True) if 'snapshot_identity' in data else registered_worktrees(cwd)
-            row = next((r for r in rows if r["path"] == data.get("path")), None)
-            require(row and row["branch"] == data.get("branch") and row.get('node') == data.get('snapshot_node'),
-                    "The worktree changed. Refresh and try again.", 409)
+            row = next((r for r in registered_worktrees(cwd) if r["path"] == data.get("path")), None)
+            require(row, "Not a registered worktree of this repository. 目标不是当前仓库的有效工作树。", 409)
             target = Path(row["path"])
             require(target == target.resolve() and same_repository(cwd, target),
                     "Choose another registered worktree of this repository.", 409)

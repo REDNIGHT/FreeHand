@@ -425,8 +425,7 @@
       `在 ${tree.path} 继续当前会话？文件不会移动，撤销只影响所选工作树。请先关闭当前会话的终端。`);
     if (!await confirmDialog(title, detail, tr("Switch worktree", "切换工作树")) || view.session !== sid) return;
     try {
-      const { state } = await post("switch-worktree", { from, path: tree.path, branch: tree.branch,
-        snapshot_identity: tree.identity, snapshot_node: tree.node, snapshot_bookmark: tree.bookmark });
+      const { state } = await post("switch-worktree", { from, path: tree.path, snapshot_identity: tree.identity });
       if (view.session === sid && view.state?.cwd === from) setState(state);
     } catch (err) { soon(); throw err; }
   }
