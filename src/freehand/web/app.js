@@ -2650,8 +2650,8 @@ function rememberReading(position = readingPosition()) {
 }
 
 // Keep a character at the same screen height when wrapping changes, not merely the old scrollTop in pixels.
-function readingPosition() {
-  if (nearBottom()) return { bottom: true };
+function readingPosition(explicit = false) {
+  if (!explicit && nearBottom()) return { bottom: true };
   const bounds = log.getBoundingClientRect();
   const x = Math.min(bounds.right - 28, bounds.left + Math.max(50, bounds.width * .4));
   const y = bounds.top + 32;
