@@ -321,7 +321,6 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
         const changes = !hg && s.changes ? ` · ${s.changes} ${tr('changed', '个改动')}` : '';
         heading.append(refLabel(branch + changes));
         if (active) heading.append(refLabel(active, true));
-        heading.append(icon('check'));
       }
       const choice = (name, bookmark) => {
         const label = refLabel(name, bookmark);

@@ -45,8 +45,10 @@ def test_dual_picker_draft_and_cancel(client, chrome_page, tmp_path):
     click(page, '.chip.branch')
     page.wait_for("!!document.querySelector('#branch-list button:enabled')")
     assert not page.eval("!!document.querySelector('.branch-after')")
-    key(page, 'Escape')
+    assert page.eval("document.querySelector('.branches-menu .ref-heading .ref-name').textContent") == 'local'
+    assert not page.eval("!!document.querySelector('.branches-menu .ref-heading > svg')")
     review_screenshots(page, 'checkout-menus-git')
+    key(page, 'Escape')
     for cancel in (True, False):
         click(page, '.chip.worktree')
         page.wait_for("!!document.querySelector('.worktrees-menu .other-tree')")
@@ -147,6 +149,8 @@ def test_switch_hg_share_and_bookmark_from_bottom_bar(mercurial, repo, chrome_pa
     assert page.eval("document.querySelector('.chip.worktree').title") == str(target)
     click(page, '.chip.branch')
     page.wait_for("!!document.querySelector('#branch-list button[title=task-bookmark]')", 35)
+    assert page.eval("document.querySelector('.branches-menu .ref-heading .ref-bookmark').textContent") == 'second'
+    assert not page.eval("!!document.querySelector('.branches-menu .ref-heading > svg')")
     click(page, '#branch-list button[title=task-bookmark]')
     page.wait_for("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'task-bookmark'", 35)
     assert page.eval('input.value') == 'Keep me'
