@@ -6,7 +6,6 @@
   const status = (s) => ({
     queued: tr("Waiting for an idle conversation", "等待对话空闲"),
     running: tr("Running", "运行中"), success: tr("Completed", "已完成"), failed: tr("Failed", "失败"),
-    authorize: tr("Review and save to enable", "请重新确认并启用"),
     interrupted: tr("Interrupted", "已中断"), unsaved: tr("Result not saved", "执行结果保存失败"),
     skip: tr("Skipped", "已跳过"), busy: tr("Busy · skipped", "对话忙碌，已跳过"),
     stopped: tr("Stopped", "已停止"), wake: tr("Next wake scheduled", "已安排下次唤醒"),
@@ -14,7 +13,6 @@
     invalid: tr("Missing or invalid decision", "未给出有效唤醒决定"),
   })[s] || "—";
   function planStatus(plan, active) {
-    if (plan.state === "unconfirmed") return status("authorize");
     if (plan.state === "paused") return tr("Paused", "已暂停");
     if (active) return status(active);
     if (!plan.due) return tr("Completed", "已完成");
@@ -104,7 +102,7 @@
       } catch (e) {
         if (active() && token === seq) {
           error.textContent = e.message;
-          if (!body.contains(error)) body.replaceChildren(error);
+          if (action === "get" || !body.contains(error)) body.replaceChildren(error);
         }
       } finally {
         pending--;
@@ -113,7 +111,6 @@
     }
     function show(locked) {
       const s = plan.spec, latest = plan.runs[0], running = latest && !latest.finished;
-      const unconfirmed = plan.state === "unconfirmed";
       const label = planStatus(plan, running && latest.status);
       const card = el("section", "wake-card");
       card.append(heading(label));
@@ -125,13 +122,11 @@
         el("div", "wake-date", date(plan.due)));
       if (plan.reason) card.append(el("div", "raw", tr("AI decision: ", "AI 判断：") + plan.reason));
       card.append(hint(tr("Wake message", "唤醒消息")), el("div", "raw", s.prompt));
-      if (unconfirmed) card.append(hint(tr("Edit and save before this plan can use the conversation’s permissions.",
-        "此计划尚未授权使用普通对话权限，不会执行。请编辑并重新保存。")));
       body.append(card);
       body.append(hint([s.skip ? tr("Skip if busy", "忙碌时跳过") : tr("Wait if busy", "忙碌时等待"),
         s.auto ? tr("AI scheduling", "AI 自主续行") : tr("One wake", "唤醒一次")].join(" · ")));
       const actions = row();
-      if (!locked && !running && !unconfirmed) {
+      if (!locked && !running) {
         actions.append(button(tr("Wake now", "立即唤醒"), () => load("run"), "ink"));
       }
       if (plan.due || (running && plan.state !== "paused")) {

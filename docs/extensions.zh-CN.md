@@ -119,7 +119,7 @@
 - `scheduler/engine.py` 仅在本地服务运行时检查到期计划。`storage.py` 只扫描 `scheduler/<会话ID>.json`，
   用 `osutil.lock()` 短暂锁定同目录的 `.write.lock`，重读计划并用 `session._atomic_write_json` 原子领取。
   发送消息前释放锁；返回结果核对执行标识和计划版本。重启时只对未完成记录查询原生会话锁。
-  各文件保留最近 15 条调度记录和独立的待领通知。仅提示旧 `scheduler.sqlite` 的存在，不导入旧数据。
+  各文件保留最近 15 条调度记录和独立的待领通知。
 - `scheduler/conversation.py` 通过 `Hub.controller()` 获取原对话，使用 `check_input()` 和
   `send(..., unattended=True)`，不替换 Agent 配置或请求跟踪器。只监听这次发送的首个回合结果，
   避免将用户接着发送的消息误判为调度决定。
@@ -264,6 +264,7 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 
 `conversation-tree.json` 的 `empty_nodes` 和 `children` 管理流定义、顺序及归属。`waterfall.py` 独立读写会话目录的
 `waterfall.json`，存 `stage`、`queued_at`、`run`，停止时另存 `stop` 原因。普通对话不建文件。
+管理对话的 `flow_pinned_at` 存在 `session.json`；内部仍为准备阶段，不参与调度，也不改动流内顺序。
 即使当前回合未结束，排队和消息编辑也立即原子写入任务文件；只读模式切换等到空闲。
 处理中排队或暂停时给排队项发送消息，写入 `awaiting_reply`，正常回复后清除。重启仍未完成则保留原位并阻止派发。
 解除流绑定时移除文件，使用 `session.json` 的 `keep_empty` 保留尚无消息的任务。

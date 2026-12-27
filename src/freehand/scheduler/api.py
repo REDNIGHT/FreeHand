@@ -16,7 +16,6 @@ def handle(engine, action, data):
         if action == 'run':
             plan = store.get(sid)
             require(plan and plan['revision'] == token, '计划已变更，请刷新')
-            require(plan['state'] != 'unconfirmed', '请编辑计划并确认使用当前对话权限')
             check_project(plan['spec'], folder)
         store.change(sid, action, token)
     if action != 'get':
@@ -24,6 +23,4 @@ def handle(engine, action, data):
     warning = ''
     if sid in store.failed_claims:
         warning = '定时任务未能启动，请检查计划文件权限和磁盘空间。'
-    elif (store.home / 'scheduler.sqlite').exists():
-        warning = '检测到旧版 scheduler.sqlite，旧计划未导入且不会执行。如需继续，请核对后重新创建。'
     return {'plan': store.get(sid), 'error': engine.error or warning}

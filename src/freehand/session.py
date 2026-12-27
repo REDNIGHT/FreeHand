@@ -1068,9 +1068,23 @@ def set_flag(d: Path, name: str, on: bool) -> None:
         data[name] = True
         if name == "archived":
             data.pop("pinned", None)
+            data.pop("flow_pinned_at", None)
     else:
         data.pop(name, None)
     _atomic_write_json(path, data)
+
+
+def set_flow_pin(d: Path, on: bool) -> bool:
+    path = d / "session.json"
+    data = json.loads(osutil.read_text(path))
+    if on and data.get("archived"):
+        return False
+    if on and not data.get("flow_pinned_at"):
+        data["flow_pinned_at"] = time.time_ns()
+        _atomic_write_json(path, data)
+    elif not on and data.pop("flow_pinned_at", None):
+        _atomic_write_json(path, data)
+    return True
 
 
 def set_title(d: Path, title: str) -> None:
