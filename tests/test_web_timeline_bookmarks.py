@@ -11,6 +11,11 @@ def test_bookmark_restores_a_line_across_paging_and_sessions(page, tmp_path):
     top = reading.read_paragraph(page)
     dot = '.timeline-mark[data-start="5"]'
     mark = '.timeline-bookmark[data-start="5"]'
+    assert page.eval(f"""(() => {{
+        const dot = document.querySelector('{dot}').getBoundingClientRect();
+        const mark = document.querySelector('{mark}').getBoundingClientRect();
+        return mark.left >= dot.right && mark.top === dot.top && mark.height === dot.height;
+    }})()""")
     timeline.hover(page, dot)
     page.wait_for(f"getComputedStyle(document.querySelector('{mark}')).opacity === '1'")
     click(page, mark)
