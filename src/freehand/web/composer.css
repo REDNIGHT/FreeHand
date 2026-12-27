@@ -28,7 +28,7 @@
 .input-modes .menu-label { flex: 1; }
 .input-modes [aria-checked=true] { background: var(--select); }
 #composer:has(#input:disabled) { background: var(--fill); }
-#log:has(> .welcome) ~ #dock #read-only[data-mode=normal],
+main:has(#log > .welcome) #dock #read-only[data-mode=normal],
 #read-only:has(+ #model[hidden]) { display: none; }
 #dock { container-type: inline-size; }
 @container (max-width: 480px) {
