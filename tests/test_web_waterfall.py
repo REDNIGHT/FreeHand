@@ -302,6 +302,7 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
         });
     })()""")
     assert main['queued'][0] < side['queued'][0]
+    assert main['prep'][0] < side['prep'][0]
     titles = ('搜索建议', '关键词高亮', '历史记录', '搜索快捷键', '最近访问', '结果排序', '空结果提示', '搜索范围')
     for title in titles:
         sid = board.post('create', flow=other)['id']
@@ -400,7 +401,11 @@ def test_create_and_execute(board, chrome_page):
         click(page, '.wf-control')
         page.wait_for("!!document.querySelector('.wf-dot.running') && $('input').disabled")
         page.eval('freehandPanels.openPanel("flow")')
-        page.wait_for("document.querySelector('.wf-message')?.readOnly === true")
+        page.wait_for("document.querySelector('.wf-message')?.readOnly === false")
+        page.eval("document.querySelector('.wf-message').select()")
+        page.call('Input.insertText', {'text': '下次执行时补充搜索示例'})
+        page.wait_for("document.querySelector('.wf-save').textContent === '已保存'")
+        assert page.eval("$('input').disabled && view.state.waterfall_stage === 'running'")
         ring = "getComputedStyle(document.querySelector('.wf-dot.running span'), '::after')"
         assert page.eval(f"{ring}.animationDuration") == '1.5s'
         assert page.eval("""[...document.querySelectorAll('.wf-dot.running span, .wf-dot.running bdi')]
@@ -414,44 +419,195 @@ def test_create_and_execute(board, chrome_page):
     finally:
         release.set()
     page.wait_for("!!document.querySelector('.wf-dot.done') && !$('input').disabled")
-    page.wait_for("document.querySelector('.wf-message')?.readOnly === false")
-    assert len(board.fake.requests) == 1
+    assert page.eval("document.querySelector('.wf-message').value === '下次执行时补充搜索示例'")
+    assert board.state()['rows'][0]['run'] == '下次执行时补充搜索示例'
+    assert len(board.fake.requests) == 1 and '下次执行时补充搜索示例' not in str(board.fake.requests[0])
 
 
 def test_pause_allows_queue_messages_and_continue_returns_to_the_same_task(board, chrome_page):
+    from repl_driver import wait_until
+
     page = chrome_page
     flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
     a, b = [board.post('create', flow=flow)['id'] for _ in range(2)]
     for sid, title in ((a, '优化搜索排序'), (b, '更新搜索说明')):
         session.set_title(board.client.hub.controller(sid).dir, title)
         board.post('move', flow=flow, id=sid, stage='queued')
+    board.post('edit', flow=flow, id=a, run='优化搜索排序，并补充测试。')
     show(board, page)
     click(page, f'.wf-dot[data-id="{b}"]')
     page.wait_for(f"view.session === '{b}' && $('input').disabled")
     button = '.wf-controls:has(.wf-lane[data-flow="' + flow + '"]) .wf-control'
     first, second = threading.Event(), threading.Event()
-    board.fake.script[:] = [lambda body: first.wait(15) and [say('first')],
-                            lambda body: second.wait(15) and [say('second')]]
+    board.fake.script[:] = [lambda body: first.wait(25) and [say('first')],
+                            lambda body: second.wait(25) and [say('second')]]
     try:
         click(page, button)
         page.wait_for("!!document.querySelector('.wf-dot.running')")
         page.wait_for("view.state.waterfall_stage === 'queued' && $('input').disabled")
+        wait_until(lambda: len(board.fake.requests) == 1)
         click(page, button)
         page.wait_for("!!document.querySelector('.wf-dot.stopped') && !$('input').disabled")
-        assert page.eval("document.querySelector('.wf-dot.stopped .wf-stop').textContent") == '⏸'
+        assert page.eval("document.querySelector('.wf-stop path').getAttribute('d') === ICONS.pause")
         first.set()
         page.wait_for("!$('hint').textContent && !$('attach').disabled")
         review_screenshots(page, 'waterfall-queue-paused')
-        page.wait_for("!!document.querySelector('.wf-control.held')")
+        click(page, f'.wf-dot[data-id="{a}"]')
+        page.wait_for(f"view.session === '{a}' && !view.state?.busy && !$('input').disabled")
+        page.eval('freehandPanels.openPanel("flow")')
+        page.wait_for("!!document.querySelector('.wf-task dd.stopped')")
+        page.eval("document.querySelector('.wf-message').select()")
+        page.call('Input.insertText', {'text': '下次执行时补充搜索结果分组测试。'})
+        page.wait_for("document.querySelector('.wf-save').textContent === '已保存'")
+        page.eval("setInput('改为按相关性排序，继续处理。')")
+        click(page, '#send')
+        wait_until(lambda: len(board.fake.requests) == 2)
+        page.wait_for("view.state.busy && !!document.querySelector('.wf-control.held')")
+        review_screenshots(page, 'waterfall-manual-paused')
         click(page, button)
         page.wait_for(f"document.querySelector('.wf-dot.running')?.dataset.id === '{a}' && $('input').disabled")
         assert page.eval(f"document.querySelector('.wf-dot.queued').dataset.id === '{b}'")
+        page.wait_for("!!document.querySelector('.wf-task dd.running')")
+        assert page.eval("!document.querySelector('.wf-message').readOnly && !view.state.queued.length")
         review_screenshots(page, 'waterfall-resumed')
+        click(page, f'.wf-dot[data-id="{b}"]')
+        page.wait_for(f"view.session === '{b}' && $('input').disabled")
     finally:
         first.set()
         second.set()
     page.wait_for("document.querySelectorAll('.wf-dot.done').length === 2 && !$('input').disabled")
+    assert len(board.fake.requests) == 3 and not page.exceptions
+
+
+def test_done_composer_follows_its_flow_without_losing_the_draft(board, chrome_page):
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    running, done = board.create(), board.create()
+    session.set_title(board.client.hub.controller(running).dir, '优化搜索排序')
+    session.set_title(board.client.hub.controller(done).dir, '更新搜索说明')
+    board.post('move', id=done, stage='done')
+    board.queue(running)
+    show(board, page)
+    click(page, f'.wf-dot[data-id="{done}"]')
+    page.wait_for(f"view.session === '{done}' && view.state?.waterfall_stage === 'done' && !$('input').disabled")
+    page.eval("setInput('补充搜索示例')")
+    button = f'.wf-controls:has(.wf-lane[data-flow="{board.flow}"]) .wf-control'
+    first, second = threading.Event(), threading.Event()
+    board.fake.script[:] = [lambda body: first.wait(20) and [say('first')],
+                            lambda body: second.wait(20) and [say('second')]]
+    try:
+        click(page, button)
+        page.wait_for("!!document.querySelector('.wf-dot.running') && $('input').disabled")
+        assert page.eval("$('send').disabled && $('attach').disabled && $('hint').innerText.includes('暂停后')")
+        review_screenshots(page, 'waterfall-done-locked')
+        click(page, button)
+        page.wait_for("!!document.querySelector('.wf-dot.stopped') && !$('input').disabled")
+        first.set()
+        assert page.eval("!$('hint').textContent && !$('send').disabled && !$('attach').disabled")
+        review_screenshots(page, 'waterfall-done-paused')
+        page.wait_for("!!document.querySelector('.wf-control.held')")
+        click(page, button)
+        page.wait_for("!!document.querySelector('.wf-dot.running') && $('input').disabled")
+    finally:
+        first.set()
+        second.set()
+    page.wait_for("document.querySelectorAll('.wf-dot.done').length === 2 && !$('input').disabled")
+    assert page.eval("$('input').value === '补充搜索示例' && !$('send').disabled && !$('hint').textContent")
     assert not page.exceptions
+
+
+def test_queue_runs_from_bottom_and_moves_in_screen_order(board, chrome_page):
+    from test_web_conversation_tree import drag
+
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    a, b, c, d = [board.create() for _ in range(4)]
+    titles = ('A 优化搜索排序', 'B 关键词高亮', 'C 搜索结果分组', 'D 更新搜索说明')
+    for sid, title in zip((a, b, c, d), titles):
+        session.set_title(board.client.hub.controller(sid).dir, title)
+        board.post('edit', id=sid, run='执行 ' + title[0])
+        board.queue(sid)
+    order = "[...document.querySelectorAll('.wf-dot.queued')].map(b => b.title[0]).join('')"
+    head = f'.wf-dot[data-id="{b}"]'
+    tail = f'.wf-dot[data-id="{d}"]'
+
+    def move(label, expected):
+        click(page, head, button='right')
+        page.eval(f"[...document.querySelectorAll('.wf-menu button')].find(b => b.textContent === '{label}').click()")
+        page.wait_for(f"{order} === '{expected}'")
+
+    finish_a = threading.Event()
+    board.fake.script[0] = lambda body: finish_a.wait(30) and [say('A 完成')]
+    try:
+        show(board, page)
+        assert page.eval(order) == 'DCBA'
+        click(page, '.wf-controls:nth-of-type(2) .wf-control')
+        page.wait_for(f"{order} === 'DCB' && document.querySelector('.wf-dot.running')?.title.startsWith('A')")
+        click(page, head)
+        page.wait_for(f"view.session === '{b}' && view.state.waterfall_stage === 'queued'")
+        page.eval('freehandPanels.openPanel("flow")')
+        page.wait_for("document.querySelector('.wf-task')?.textContent.includes('第 1 位')")
+        assert page.eval("""(() => {
+            const queued = [...document.querySelectorAll('.wf-dot.queued')].map(el => el.getBoundingClientRect());
+            const run = document.querySelector('.wf-dot.running').getBoundingClientRect();
+            return queued[0].top < queued[1].top && queued[1].top < queued[2].top &&
+                queued[2].bottom < run.top && run.top - queued[2].bottom < queued[2].height;
+        })()""")
+        review_screenshots(page, 'waterfall-queue-bottom')
+        move('上移', 'DBC')
+        move('下移', 'DCB')
+        move('移到队尾', 'BDC')
+        move('移到队首', 'DCB')
+        assert drag(page, head, tail, .1)
+        page.wait_for(f"{order} === 'BDC'")
+        assert drag(page, head, f'.wf-dot[data-id="{c}"]', .9)
+        page.wait_for(f"{order} === 'DCB'")
+    finally:
+        finish_a.set()
+    page.wait_for("document.querySelectorAll('.wf-dot.done').length === 4")
+    sent = [r['input'][-1]['content'][-1]['text'].splitlines()[-1] for r in board.fake.requests]
+    assert sent == ['执行 A', '执行 B', '执行 C', '执行 D'] and not page.exceptions
+
+
+def test_waiting_hourglass_only_on_the_busy_queue_head(board, chrome_page):
+    from repl_driver import wait_until
+
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    a, b, c = [board.create() for _ in range(3)]
+    for sid, title in ((a, 'A 搜索排序'), (b, 'B 关键词高亮'), (c, 'C 结果分组')):
+        session.set_title(board.client.hub.controller(sid).dir, title)
+    board.queue(a)
+    first, manual, second = threading.Event(), threading.Event(), threading.Event()
+    board.fake.script[:] = [lambda body: first.wait(30) and [say('A 完成')],
+                            lambda body: manual.wait(30) and [say('检查完成')],
+                            lambda body: second.wait(30) and [say('B 完成')], [say('C 完成')]]
+    try:
+        board.post('start')
+        wait_until(lambda: board.fake.requests)
+        board.client.hub.controller(b).send('先检查关键词匹配范围。')
+        wait_until(lambda: len(board.fake.requests) == 2)
+        board.queue(b)
+        board.queue(c)
+        show(board, page)
+        click(page, f'.wf-dot[data-id="{b}"]')
+        page.wait_for(f"view.session === '{b}' && !!document.querySelector('.wf-dot.running')")
+        assert not page.eval("!!document.querySelector('.wf-wait')")
+        first.set()
+        page.wait_for("!!document.querySelector('.wf-dot.done') && !document.querySelector('.wf-dot.running')")
+        assert page.eval("[...document.querySelectorAll('.wf-dot:has(.wf-wait)')].map(b => b.dataset.id)") == [b]
+        assert page.eval("document.querySelector('.wf-dot.queued:has(.wf-wait)').title").endswith('等待当前对话处理完成')
+        assert page.eval("document.querySelector('.wf-wait path').getAttribute('d') === ICONS.hourglass")
+        review_screenshots(page, 'waterfall-waiting-head')
+        manual.set()
+        page.wait_for(f"document.querySelector('.wf-dot.running')?.dataset.id === '{b}'")
+        assert not page.eval("!!document.querySelector('.wf-wait')")
+    finally:
+        first.set()
+        manual.set()
+        second.set()
+    page.wait_for("document.querySelectorAll('.wf-dot.done').length === 3")
+    assert len(board.fake.requests) == 4 and not page.exceptions
 
 
 def test_interrupted_queue_marks_d_and_stops_in_front_of_c_and_b(board, chrome_page):
@@ -484,7 +640,8 @@ def test_interrupted_queue_marks_d_and_stops_in_front_of_c_and_b(board, chrome_p
         controller.interrupt()
         manual.set()
         page.wait_for("document.querySelector('.wf-task dd.blocked')?.textContent.includes('轮到此项时暂停')")
-        page.wait_for(f"document.querySelector('.wf-dot.queued[data-id=\"{d}\"] .wf-stop')?.textContent === '!'")
+        badge = f'.wf-dot.queued[data-id="{d}"] .wf-stop path'
+        page.wait_for(f"document.querySelector('{badge}')?.getAttribute('d') === ICONS.exclamation")
         assert page.eval(f"document.querySelector('.wf-dot.running').dataset.id === '{a}'")
         review_screenshots(page, 'waterfall-queue-interrupted')
     finally:
@@ -493,12 +650,12 @@ def test_interrupted_queue_marks_d_and_stops_in_front_of_c_and_b(board, chrome_p
     page.wait_for("!!document.querySelector('.wf-control.held') && !$('input').disabled")
     page.wait_for("document.querySelector('.wf-task dd.blocked')?.textContent.includes('正常回复')")
     queue = "[...document.querySelectorAll('.wf-dot.queued')].map(b => b.dataset.id)"
-    assert page.eval(queue) == [d, c, b] and len(board.fake.requests) == 2
+    assert page.eval(queue) == [b, c, d] and len(board.fake.requests) == 2
     assert not page.eval("!!document.querySelector('.wf-dot.running, .wf-dot.stopped')")
     review_screenshots(page, 'waterfall-queue-held')
     controller.send('继续检查。')
     page.wait_for("!document.querySelector('.wf-dot.queued .wf-stop, .wf-task dd.blocked')")
-    assert page.eval(queue) == [d, c, b] and page.eval("!!document.querySelector('.wf-control.held')")
+    assert page.eval(queue) == [b, c, d] and page.eval("!!document.querySelector('.wf-control.held')")
     assert not page.exceptions
 
 
@@ -522,7 +679,7 @@ def test_stopped_turn_shows_reason_and_leaves_next_task_queued(board, chrome_pag
     show(board, page)
     click(page, f'.wf-lane[data-flow="{flow}"]')
     click(page, '.wf-control:enabled')
-    page.wait_for("document.querySelector('.wf-dot.stopped .wf-stop')?.textContent === '!'")
+    page.wait_for("document.querySelector('.wf-dot.stopped .wf-stop path')?.getAttribute('d') === ICONS.exclamation")
     assert page.eval("document.querySelector('.wf-dot.queued').dataset.id") == second
     assert page.eval("document.querySelector('.wf-dot.stopped').title.split('\\n').slice(-2)") == [label, detail]
     click(page, '.wf-dot.stopped')
@@ -607,7 +764,34 @@ def test_drag_order_and_restore_archive(board, chrome_page):
     assert not board.fake.requests
 
 
+def test_session_menu_restores_to_prep_before_the_queue_runs(board, chrome_page):
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    a, b, c = [board.create() for _ in range(3)]
+    for sid, title in [(a, 'A 优化搜索排序'), (b, 'B 关键词高亮'), (c, 'C 搜索结果分组')]:
+        session.set_title(board.client.hub.controller(sid).dir, title)
+        board.queue(sid)
+    board.client.hub.flag(a, 'archived', True)
+    show(board, page)
+    click(page, '.wf-toggle')
+    click(page, '.wf-dot.archive')
+    page.wait_for(f"view.session === '{a}' && view.state.archived")
+    page.eval('freehandPanels.openPanel("flow")')
+    page.wait_for("!!document.querySelector('.wf-task dd.archive')")
+    click(page, '#more')
+    page.wait_for("[...document.querySelectorAll('.pop button')].some(b=>b.textContent === '取消归档')")
+    page.eval("[...document.querySelectorAll('.pop button')].find(b => b.textContent === '取消归档').click()")
+    page.wait_for("!view.state.archived && !document.querySelector('.wf-dot.archive')")
+    page.wait_for("!!document.querySelector('.wf-task dd.prep') && !$('input').disabled")
+    click(page, '.wf-toggle')
+    assert page.eval("document.querySelector('.wf-dot.prep').dataset.id") == a
+    assert page.eval("[...document.querySelectorAll('.wf-dot.queued')].map(el => el.dataset.id)") == [c, b]
+    review_screenshots(page, 'waterfall-unarchived')
+    assert not board.fake.requests and not page.exceptions
+
+
 def test_tree_flow_rejects_ordinary_children(board, chrome_page):
+    from freehand import conversation_tree as tree
     from test_conversation_tree import saved
     from test_web_conversation_tree import drop
 
@@ -616,23 +800,58 @@ def test_tree_flow_rejects_ordinary_children(board, chrome_page):
     task = board.post('create', flow=flow)['id']
     session.set_title(board.client.hub.controller(task).dir, '优化搜索排序')
     ordinary = saved(board.client.hub.cwd, '普通对话', 1).name
+    empty = tree.layout(node=dict(action='create', project=board.path, revision=tree.layout().revision)).created_id
     show(board, page)
     click(page, '#tree-view')
-    node, child, plain = (f'.tree-row[data-sid="{sid}"]' for sid in (flow, task, ordinary))
+    node, child, plain, group = (f'.tree-row[data-sid="{sid}"]' for sid in (flow, task, ordinary, empty))
     page.wait_for(f"!!document.querySelector('{child}') && !!document.querySelector('{plain}')")
-    assert not page.eval(f"document.querySelector('{node} .tree-new')")
     assert page.eval(f"!!document.querySelector('{plain} .tree-new')")
+    assert page.eval(f"!!document.querySelector('{group} .tree-new-empty')")
     for selector in (node, child):
+        assert not page.eval(f"!!document.querySelector('{selector}').querySelector('.tree-new, .tree-new-empty')")
         assert not page.eval(f"document.querySelector('{selector}').draggable")
     assert page.eval(f"document.querySelector('{plain}').draggable")
     assert not drop(page, task, plain)
     assert not drop(page, flow, plain)
-    assert not drop(page, ordinary, node)
-    assert not drop(page, ordinary, child, .1)
-    assert not drop(page, ordinary, child, .9)
+    for sid in (ordinary, empty):
+        assert not drop(page, sid, node)
+        for fraction in (.1, .5, .9):
+            assert not drop(page, sid, child, fraction)
     click(page, node + ' .name')
     page.wait_for("document.querySelector('.wf-info h2')?.innerText === 'search'")
     review_screenshots(page, 'waterfall-tree')
+    click(page, child + ' .name', button='right')
+    page.wait_for("document.querySelector('.pop')?.innerText.includes('归档')")
+    assert '新建子对话' not in page.eval("document.querySelector('.pop').innerText")
+    review_screenshots(page, 'waterfall-tree-task-menu')
+    key(page, 'Escape')
+    click(page, child + ' .name')
+    page.wait_for(f"view.state?.id === '{task}' && !!view.state.waterfall_stage")
+    click(page, '#new')
+    assert page.eval('!view.session && !view.newParent')
+    assert not page.exceptions
+
+
+def test_flow_task_has_no_reply_branch_or_task_panel_child_option(board, chrome_page):
+    from freehand import task_panel
+    from test_web_task_panel import open_task_panel
+    from repl_driver import wait_until
+
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    c.send('Plan')
+    wait_until(lambda: not c.busy)
+    task_panel.Board(c.cwd / '.tasks').add([{'title': '检查排序'}])
+    page = chrome_page
+    open_task_panel(page, sid, board.client)
+    page.wait_for("!!document.querySelector('#log .foot .act')")
+    assert page.eval("document.querySelector('#log .foot [data-action=copy]').checkVisibility()")
+    assert not page.eval("document.querySelector('#log .foot [data-action=branch]').checkVisibility()")
+    page.eval("qp('.tp-refresh').click()")
+    page.wait_for("!!qp('.tp-run')")
+    page.eval("qp('.tp-run').click()")
+    page.wait_for("$('dialog').open")
+    assert not page.eval("!!document.querySelector('.tp-child')")
     assert not page.exceptions
 
 
@@ -813,6 +1032,10 @@ def test_switch_flow_from_board_and_tree(board, chrome_page, tmp_path):
     page.wait_for(f"{fields}[1] === 'feature/next'")
     assert page.eval(fields) == [str(target), 'feature/next', 'main']
     assert page.eval("document.querySelector('.wf-info h2').textContent") == 'review'
+    lane = "document.querySelector('.wf-lane[aria-pressed=true]')"
+    assert page.eval(f"{lane}.textContent") == target.name
+    assert page.eval(f"{lane}.title") == f"工作树: {target}\n分支: feature/next"
+    review_screenshots(page, 'waterfall-switched-worktree')
     assert board.config(sid)['workdir'] == str(target)
     click(page, '#tree-view')
     selector = f'.tree-empty[data-sid="{flow}"] .name'

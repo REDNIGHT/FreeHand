@@ -1768,7 +1768,7 @@
             actions.append(done);
           }
         }
-        title.textContent = s.title || tr("(no title)", "（无标题）");
+        title.textContent = titlePreview(s) || tr("(no title)", "（无标题）");
         // where, with what, and how far it has got: one quiet line
         const project = s.project === "No project" ? tr("Conversation", "对话") : s.project;
         const progress = s.busy ? [s.steps ? tr(`${s.steps} steps`, `${s.steps} 步`) : "",
@@ -3479,7 +3479,7 @@
         "输入的内容会随时保存"), button(tr("Flush drafts", "立即保存草稿"), async () => {
         keepDraft(); saveDrafts(); await window.freehandStorage.flush(); toast(tr("Drafts saved", "草稿已保存"));
       }), button(tr("Export current draft", "导出当前草稿"), () => {
-        const blob = new Blob([JSON.stringify({ text: input.value, files: view.files, images: view.images },
+        const blob = new Blob([JSON.stringify({ text: draftText(), files: view.files, images: view.images },
           null, 2)], { type: "application/json" });
         const link = el("a"); link.href = URL.createObjectURL(blob); link.download = "freehand-draft.json";
         link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 5000);

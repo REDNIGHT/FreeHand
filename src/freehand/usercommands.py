@@ -96,6 +96,12 @@ def _template(command: dict[str, str]) -> str | None:
     return body
 
 
+def builtin(name: str) -> str | None:
+    """Only packaged templates may become application instructions, never local overrides."""
+    body = _template({"kind": "builtin", "path": str(BUILTIN_DIR / f"{name}.md")})
+    return _fill(body, "") if body else None
+
+
 def _fill(body: str, args: str) -> str:
     if "$ARGUMENTS" in body:
         body = body.replace("$ARGUMENTS", args)
@@ -117,7 +123,8 @@ def expand_message(cwd: Path, text: str, project: bool, taken: Any, invocation: 
     if "/" not in text:
         return text
     source = text.strip()
-    visible = prose(source)
+    # Quoted transcript text is data, including slash commands and unmatched Markdown fences.
+    visible = prose(re.sub(r"<q>[^<]*</q>", lambda m: "x" * len(m[0]), source))
     if not TOKEN.search(visible):
         return text
     commands = {c["name"]: c for c in available(cwd, project, taken)

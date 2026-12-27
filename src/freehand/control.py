@@ -330,6 +330,7 @@ class Controller:
                 waiting.append(self.wait_message.entry)
             queued = [e["text"] for e in waiting]
         return {"id": self.dir.name, "title": info.get("title") or "", "cwd": str(self.cwd), "busy": self.busy,
+                **({"quoted_title": True} if info.get("quoted_title") else {}),
                 "project": session.project_path(info), "stopping": self.stopping,
                 "retry": self.retry, "transport_notice": self.transport_notice,
                 "elsewhere": bool(self.elsewhere and not self.busy),
@@ -590,7 +591,7 @@ class Controller:
 
     def check_input(self) -> None:
         if waterfall.input_locked(self):
-            raise ControlError("Pause the flow before sending. 排队或执行中，请先暂停本流再发送消息。")
+            raise ControlError("Pause the flow before sending. 请先暂停本流再发送消息。")
         if self.agent.cfg.get("input_locked"):
             raise ControlError("当前对话已禁止输入，请先切换对话模式。")
 
@@ -608,7 +609,7 @@ class Controller:
             text = _CommandText(text, display)
         with self.lock:
             self._check_open()
-            if queue_id:
+            if queue_id or self.waterfall_stage == "done":
                 self.check_input()
             conversation_branch.check_send(self)
             if self.busy:
@@ -935,7 +936,8 @@ class Controller:
 
         base_prompt = self.agent.prompt
         try:
-            self.agent.prompt = base_prompt + turn_prompt.suffix(self, first=bool(prefix))
+            command = _shown(asked).get("command", {})
+            self.agent.prompt = base_prompt + turn_prompt.suffix(self, first=bool(prefix), command=command)
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
             self._said = ""

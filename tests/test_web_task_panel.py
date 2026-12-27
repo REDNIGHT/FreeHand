@@ -45,7 +45,7 @@ def test_task_panel_manual_only_and_child_confirmation(client, chrome_page, tmp_
         session.save_setting('api_base', fake.url)
         sid = web.create(client)
         board = task_panel.Board(client.hub.cwd / '.tasks')
-        board.add([{'title': 'First'}, {'title': 'Done', 'status': 'completed'}])
+        board.add([{'title': 'Earlier'}, {'title': 'Done', 'status': 'completed'}])
         key = board.items[0]['id']
         open_task_panel(p, sid, client)
         assert p.eval("qp('.tp-location').textContent") == '.tasks/'
@@ -75,6 +75,8 @@ def test_task_panel_manual_only_and_child_confirmation(client, chrome_page, tmp_
         p.eval(f"qp('[data-task={key}] .tp-run').click()")
         p.wait_for("$('dialog').open && !!document.querySelector('.tp-child input')")
         assert not p.eval("document.querySelector('.tp-child input').checked")
+        assert p.eval("freehandLanguage('zh'); $('dialog').querySelector('p').textContent") == 'Earlier'
+        review_screenshots(p, 'task-title-confirm')
         assert key not in p.eval("$('dialog').textContent")
         p.eval("document.querySelector('.tp-child input').click(); $('dialog').querySelector('.row button').click()")
         p.wait_for(f"!$('dialog').open && !qp('[data-task={key}] .tp-run').disabled")
@@ -200,7 +202,10 @@ def test_sources_preserve_edit_and_creation_time_sort(client, chrome_page):
     assert p.eval("qp('.tp-card strong').textContent") == 'Later'
     assert p.eval("qp('.tp-time').textContent.startsWith('01-')")
     p.eval("sortBy('time')")
+    p.eval("freehandLanguage('zh')")
     assert p.eval("qp('.tp-card strong').textContent") == 'Earlier'
+    assert p.eval("qp('.tp-card strong').title") == 'Earlier'
+    review_screenshots(p, 'task-title-list')
     assert p.eval("qp('form input').value") == 'draft'
     p.eval("qp('input').value='';qp('input').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}))")
     p.wait_for("qp('.tp-send').disabled && !qp('input').disabled")

@@ -1,3 +1,4 @@
+#log.in-flow .foot [data-action="branch"] { display: none; }
 #waterfall:not([hidden]), #wf-board, .wf-viewport, .wf-track { display: flex; flex-direction: column; }
 #waterfall { height: 100%; font-size: 12px; color: var(--soft); }
 #sessions:has(#waterfall:not([hidden])) { margin-inline: -12px; padding-inline: 0; }
@@ -51,9 +52,11 @@
 .wf-column:first-child { --wf-stage-start: var(--wf-first-guide); grid-column: span 2; }
 .wf-column:last-child { --wf-stage-end: 0px; }
 .wf-stack { display: flex; flex-direction: column; }
+.wf-stack > .wf-area { flex-shrink: 0; }
 .wf-stack > :is([data-stage=queued], [data-stage=done]) { flex-grow: 1; }
 .wf-stack > [data-stage=running] { flex: 0 0 var(--stage); }
-.wf-stack > [data-stage=done] .wf-cell { align-content: end; padding-bottom: 2px; }
+.wf-stack > :is([data-stage=queued], [data-stage=done]) .wf-cell { align-content: end; }
+.wf-stack > [data-stage=done] .wf-cell { padding-bottom: 2px; }
 
 .wf-area { position: relative; min-height: var(--stage); }
 /* Phase names, not row parity: optional pins must never change the running highlight. */
@@ -84,9 +87,11 @@
 .wf-dot.done { --dot: var(--ok); }
 .wf-dot.running { --dot: var(--amber); cursor: pointer; }
 .wf-dot.stopped { --dot: var(--red); color: var(--red); position: relative; }
-.wf-stop { position: absolute; top: -2px; right: 0; border-radius: 50%; width: 13px; line-height: 13px;
-  background: var(--red); color: white; font-size: 10px; text-align: center;
+.wf-dot .wf-stop, .wf-dot .wf-wait { position: absolute; top: -2px; right: 0; width: 13px; height: 13px;
+  border-radius: 50%; color: white; stroke-width: 3;
   box-shadow: 0 0 0 1px var(--wf-area-fill, var(--side)); }
+.wf-stop { background: var(--red); }
+.wf-wait { background: #e8750c; }
 .wf-dot span { display: flex; align-items: center; justify-content: center;
   width: var(--wf-dot-size); height: var(--wf-dot-size);
   border-radius: 11px;
@@ -172,4 +177,3 @@ textarea.wf-message { width: 100%; min-height: 220px; resize: vertical; font: in
 .wf-task dd.stopped { color: var(--red); }
 .wf-heading { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
 .wf-save { color: var(--muted); font-weight: 400; overflow-wrap: anywhere; }
-.wf-message:read-only { background: var(--fill); }

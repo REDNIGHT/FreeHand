@@ -27,8 +27,34 @@ def context_hint() -> str:
             "conversations and messages as needed.")
 
 
-def parent_metadata(parent: str | None) -> dict[str, str]:
-    return {'tree_parent': parent} if parent else {}
+def _parents(children: dict) -> dict[str, str]:
+    return {sid: parent for parent, ids in children.items() for sid in ids}
+
+
+def _in_flow(sid: str, parents: dict, empty_nodes: dict) -> bool:
+    while sid:
+        if 'flow' in empty_nodes.get(sid, {}):
+            return True
+        sid = parents.get(sid, '')
+    return False
+
+
+def _require_ordinary_parent(parent: str, parents: dict, empty_nodes: dict) -> None:
+    if _in_flow(parent, parents, empty_nodes):
+        raise TreeError('Only add tasks from the waterfall panel. 流内不能添加普通对话或空节点。')
+
+
+def parent_metadata(parent: str | None, *, flow_task: bool = False) -> dict[str, str]:
+    if not parent:
+        return {}
+    if not flow_task:
+        # Check the saved edges without scanning sessions or rewriting the tree when forking a conversation.
+        data = _load(auth.home() / 'conversation-tree.json')
+        if data is None:
+            raise TreeError('Cannot read the saved conversation tree.')
+        if data and data.get('empty_nodes'):
+            _require_ordinary_parent(parent, _parents(data['children']), data['empty_nodes'])
+    return {'tree_parent': parent}
 
 
 def child(source: Path, cwd: Path, *, overrides: dict[str, Any] | None = None) -> Path:
@@ -114,7 +140,7 @@ def task_flow(sid: str) -> dict:
     if data:
         for fid, node in data.get('empty_nodes', {}).items():
             if 'flow' in node and sid in data['children'].get(fid, []):
-                return node['flow']
+                return dict(node['flow'], id=fid)
     raise TreeError('Cannot find the parent flow. 找不到所属流，请刷新瀑布流。')
 
 
@@ -133,7 +159,7 @@ class Tree:
         self.revision = saved.get('revision', 0)
         if self.promoted:
             self.children = self._regroup(archived=False)
-        self.parents = {sid: parent for parent, ids in self.children.items() for sid in ids}
+        self.parents = _parents(self.children)
         self.dirty = False
         for sid, original in list(self.promoted.items()):
             if self.parents[sid] == original:
@@ -251,10 +277,6 @@ class Tree:
         if not isinstance(sid, str) or sid not in self.empty_nodes or self.empty_nodes[sid]['project'] != project:
             raise TreeError('Choose an empty node in this project.')
 
-    def require_ordinary_parent(self, parent: str) -> None:
-        if 'flow' in self.empty_nodes.get(parent, {}):
-            raise TreeError('Add tasks from the waterfall panel. 请从瀑布流面板添加流内对话。')
-
     def edit_empty(self, change: dict) -> None:
         project, action = change.get('project'), change.get('action')
         if project not in self.projects:
@@ -263,6 +285,7 @@ class Tree:
             parent = change.get('parent', '')
             if parent != '':
                 self.require_empty(parent, project)
+                _require_ordinary_parent(parent, self.parents, self.empty_nodes)
             sid = self.created_id = 'empty-' + uuid.uuid4().hex
             self.empty_nodes[sid] = {'project': project, 'title': ''}
             self.nodes[sid] = {'id': sid, **self.empty_nodes[sid]}
@@ -272,6 +295,8 @@ class Tree:
             sid = change.get('id')
             self.require_empty(sid, project)
             if action == 'delete':
+                if self.children.get(sid) and _in_flow(self.parents[sid], self.parents, self.empty_nodes):
+                    raise TreeError('Cannot promote children into a flow. 删除会将普通子节点提升到流内，不能删除。')
                 self._remove({sid})
                 del self.empty_nodes[sid], self.nodes[sid]
             elif action == 'rename':
@@ -302,11 +327,8 @@ class Tree:
             node = self.nodes.get(key) if isinstance(key, str) else None
             if not node or session.project_path(node) != project or node.get('archived'):
                 raise TreeError('Choose a visible conversation in this project.')
-        source = sid
-        while source:
-            if 'flow' in self.empty_nodes.get(source, {}):
-                raise TreeError('Cannot move flow items in the tree. 对话树中不能拖动流节点和子对话。')
-            source = self.parents.get(source, '')
+        if _in_flow(sid, self.parents, self.empty_nodes):
+            raise TreeError('Cannot move flow items in the tree. 对话树中不能拖动流节点和子对话。')
         check = target
         seen = set()
         while check:
@@ -321,8 +343,7 @@ class Tree:
             while self.parents[target] and not self._visible(self.parents[target]):
                 self._lift(self.parents[target])
         parent = self.parents[target] if relative else target
-        if sid not in self.empty_nodes:
-            self.require_ordinary_parent(parent)
+        _require_ordinary_parent(parent, self.parents, self.empty_nodes)
         self.promoted.pop(sid, None)
         self.children[self.parents[sid]].remove(sid)
         siblings = self.children.setdefault(parent, [])
@@ -412,7 +433,7 @@ def command(args: argparse.Namespace) -> int:
             _conversation(args, member(args.id, project))
         else:
             _tree(args, project, info.get('id'))
-    except (TreeError, OSError) as exc:
+    except (TreeError, workbench.WorkbenchError, OSError) as exc:
         print(exc, file=sys.stderr)
         return 1
     return 0
@@ -453,7 +474,8 @@ def _conversation(args: argparse.Namespace, info: dict) -> None:
         if args.action == 'archive':
             from freehand.scheduler import revoke
             revoke(path.name)
-        session.set_flag(path, 'archived', args.action == 'archive')
+        from freehand.waterfall import set_archived
+        set_archived(info, args.action == 'archive')
     else:
         if args.last <= 0 or args.skip < 0:
             raise TreeError('Use a positive turn count and a non-negative offset.')

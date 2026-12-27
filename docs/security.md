@@ -35,7 +35,10 @@ boundary around Freehand, and inside it every decision is the model's.
   (sign-in data and saved API keys). On [Windows](windows.md), access depends on the folder's permissions. If you
   set `FREEHAND_HOME`, choose a private folder, not a shared location. Commands run as you and can read these files.
   Sessions in `~/.freehand/sessions/` are plain text and contain everything the model saw, including any secret a
-  command printed.
+  command printed. The browser and desktop search cache (`search.sqlite3` in the same profile) stores unencrypted
+  copies of visible questions and replies, including archived conversations. Treat it as private, too. Index refresh
+  on startup or search removes outdated results after rewinds or moving a session to the trash. It does not change
+  the original sessions.
 - **The browser interface is local.** `freehand web` listens on 127.0.0.1 and answers only requests that carry the
   token in the address it prints. Whoever has that address while it runs can run commands as you.
 - **MCP servers are yours.** They come from your own `config.json` or, in ACP sessions, from the connected client,

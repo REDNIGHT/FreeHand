@@ -26,9 +26,6 @@ def read(folder: Path, cwd: Path | None = None) -> dict:
         saved = json.loads(path.read_text(encoding='utf-8'))
     except FileNotFoundError:
         if not path.is_symlink():
-            for old in ('checkout.json', 'conversation-branch.json', 'merge-target.json'):
-                if (folder / old).exists():
-                    raise ControlError(f'Cannot use {old}. 旧版工作树配置未迁移，请先核对并转换为 {FILE}。')
             return {}
         saved = None
     except (OSError, ValueError):

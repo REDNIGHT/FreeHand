@@ -422,7 +422,9 @@ def test_tree_running_draft_stays_visible_through_actions_and_completion(tmp_pat
         page.eval("$('tree-view').click()")
         page.wait_for("Boolean(document.querySelector('.tree-row'))")
         e2e.send(page, 'Long running turn')
-        page.wait_for("view.state?.busy && document.querySelector('.tree-row.current .running') && !view.sending")
+        # A second overview can still redraw the row after the first one already showed the new session.
+        page.wait_for("view.state?.busy && document.querySelector('.tree-row.current .running') && "
+                      "!view.sending && !loadOverview.waiting.size")
         check_line(page, CURRENT, 'running')
         page.eval("window.activeRow = document.querySelector('.tree-row.current'); window.h = activeRow.offsetHeight")
         e2e._type(page, 'draft')

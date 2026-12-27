@@ -465,7 +465,7 @@ def test_empty_narrow_sidebar_switches_by_keyboard_and_adds_projects_in_both_vie
     page.wait_for("Boolean(view.overview)")
     page.set_viewport(1440, 900)
     page.eval("openFolder(null)")
-    page.wait_for("!loadOverview.pending && !view.overview.projects.length")
+    page.wait_for("view.overview.cwd === null && !view.overview.projects.length")
     page.eval("document.querySelector('.resize-side').focus()")
     e2e._press(page, "Home", 36)
     assert page.eval("$('side').offsetWidth") == 210

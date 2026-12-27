@@ -70,18 +70,58 @@ function mergeExternalPage(page, data, last, reading) {
   return true;
 }
 
+// Only compare the overlapping recent pages. Older pages and any selected text stay in the DOM.
+function appendExternal(page, data) {
+  const previous = page.replayed, history = data.history, busy = atWork(data.state);
+  if (!previous?.length || data.asked || !history.length || page.range) return false;
+  const first = Math.max(previous[0].n, history[0].n);
+  if (!Number.isInteger(first)) return false;
+  const question = ev => ev.type === "user" && !ev.queued && ev.n === first;
+  const from = previous.findIndex(question), start = history.findIndex(question);
+  if (from < 0 || start < 0) return false;
+  const end = start + previous.length - from;
+  if (history.length < end) return false;
+  for (let i = start; i < end - (view.tool ? 1 : 0); i++) {
+    if (JSON.stringify(previous[from + i - start]) !== JSON.stringify(history[i])) return false;
+  }
+  if (view.tool) {
+    const result = history[end - 1];
+    if (result.type !== "tool" || result.name !== previous.at(-1).name) return false;
+    let args = view.tool.args;
+    if (result.detail) {
+      // A completed Bash step carries only the preview from history.page_event, not its full running args.
+      const title = String(args.description || "").trim();
+      args = title ? { description: [...title].slice(0, 120).join("") }
+        : { command: [...String(args.command || "")].slice(0, 160).join("") };
+    }
+    if (JSON.stringify(result.args) !== JSON.stringify(args)) return false;
+    if (!result.done && busy && history.length === end) return true;
+    const open = view.tool.box.open;
+    endTool(view.tool, result);
+    view.tool.box.open ||= open;
+    view.tool = null;
+    view.workDescription = toolDescription(result.args) || view.workDescription;
+    if (result.at) view.clock = result.at * 1000;
+  }
+  replayEvents(history.slice(end), busy);
+  if (busy) { ensureLive(); foldLive(); }
+  return true;
+}
+
 function updateExternalHistory(data) {
   const page = log.timelinePage, last = view.asked;
   const rewind = data.total < page?.total || data.total <= last?.n;
-  if (!nearBottom() && page && Number.isInteger(last?.n) && !rewind) {
+  if (page && Number.isInteger(last?.n) && !rewind) {
     const reading = readingPosition();
-    if (mergeExternalPage(page, data, last, reading)) {
+    if (appendExternal(page, data) || (!nearBottom() && mergeExternalPage(page, data, last, reading))) {
+      page.replayed = data.history.slice();
       advanceHistory(page, data.total);
-      view.unseenContent = true;
+      if (!nearBottom()) view.unseenContent = true;
       finishReading(reading);
+      if (!$("findbar").hidden) findMatches(true, false);
       return;
     }
   }
   // A rewind/replacement invalidates the old cursors. Never put old DOM back into the new generation.
-  drawHistory(data.history, atWork(data.state), data);
+  drawHistory(data.history, atWork(data.state), data, false);
 }

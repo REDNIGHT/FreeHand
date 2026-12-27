@@ -13,7 +13,12 @@ window.freehandWaterfall = (() => {
   })[stop.reason];
   const interrupted = () => tr('Processing interrupted. The flow pauses here.', '处理中断，轮到此项时暂停');
   const group = stage => stage === 'stopped' ? 'running' : stage;
-  const rows = (flow, stage) => stage === 'archive' ? flow.archived : flow.rows.filter(r => group(r.stage) === stage);
+  // The server stores execution order; the first queued task sits nearest the running stage.
+  function rows(flow, stage) {
+    if (stage === 'archive') return flow.archived;
+    const list = flow.rows.filter(r => group(r.stage) === stage);
+    return stage === 'queued' ? list.reverse() : list;
+  }
   const name = r => r.title || tr('New conversation', '新对话');
   const query = path => `?path=${encodeURIComponent(path)}`;
   let selected = recall('freehand.waterfallSelected', {}), path, lanes = [], expanded = '';
@@ -165,10 +170,13 @@ window.freehandWaterfall = (() => {
     menu(b, () => [[tr('New merge conversation', '新建合并对话'), () => create(true)]]);
     return b;
   }
-  const move = (flow, id, stage, anchor, after) => change('move', {flow, id, stage, anchor, after});
-  async function archive(id, on) {
-    await flagSession(id, 'archived', on);
-    await load(path);
+  function move(flow, id, stage, anchor, after) {
+    if (stage === 'queued' && anchor) after = !after;
+    return change('move', {flow, id, stage, anchor, after});
+  }
+  function archiveChanged({id, project}) {
+    if (id === view.session) refreshTask();
+    if (project === path) return load(path);
   }
   function conversationMenu(f, row) {
     const {id, stage} = row;
@@ -190,11 +198,12 @@ window.freehandWaterfall = (() => {
       if (stage !== 'done') items.push([tr('Mark done', '跳到结束'), jump('done')]);
       const list = rows(f, group(stage)), i = list.indexOf(row);
       const shift = at => !list[at] || i === at ? null : guard(() => move(f.id, id, stage, list[at].id, i < at));
-      const top = stage === 'queued' ? tr('Move to front of queue', '移到队首') : tr('Move to first', '移到本区第一');
+      const top = stage === 'queued' ? tr('Move to back of queue', '移到队尾') : tr('Move to first', '移到本区第一');
+      const bottom = stage === 'queued' ? tr('Move to front of queue', '移到队首') : tr('Move to bottom', '置底');
       items.push('-', [top, shift(0)], [tr('Move up', '上移'), shift(i - 1)],
-        [tr('Move down', '下移'), shift(i + 1)], [tr('Move to bottom', '置底'), shift(list.length - 1)]);
+        [tr('Move down', '下移'), shift(i + 1)], [bottom, shift(list.length - 1)]);
     }
-    if (stage !== 'running') items.push('-', [tr('Archive', '归档'), guard(() => archive(id, true))]);
+    if (stage !== 'running') items.push('-', [tr('Archive', '归档'), () => flagSession(id, 'archived', true)]);
     const thenUpdate = fn => guard(async () => { await fn(id, row.title); await load(path); });
     items.push([tr('Rename', '重命名'), thenUpdate(renameSession)],
       [tr('Delete', '删除'), thenUpdate(deleteSession), 'danger']);
@@ -241,10 +250,10 @@ window.freehandWaterfall = (() => {
       dragging = null;
       if (!dest) return;
       const {row, anchor, after} = dest;
-      if (stage === 'archive') return archive(row.id, true);
+      if (stage === 'archive') return flagSession(row.id, 'archived', true);
       if (row.stage === 'archive') {
         await act('move', {flow, id: row.id, stage});
-        return archive(row.id, false);
+        return flagSession(row.id, 'archived', false);
       }
       if (stage !== row.stage || anchor) await move(flow, row.id, stage, anchor, after);
     });
@@ -254,12 +263,14 @@ window.freehandWaterfall = (() => {
     if (row.stage === 'pinned' && wide) face.append(icon('pin'));
     face.append(wide ? el('bdi', 'raw', title) : Array.from(title)[0]);
     const stop = row.stop;
-    const hint = [title, row.blocked && interrupted(), stop && stopLabel(stop), stop?.detail]
+    const waiting = row.waiting && tr('Waiting for the current conversation to finish', '等待当前对话处理完成');
+    const hint = [title, waiting, row.blocked && interrupted(), stop && stopLabel(stop), stop?.detail]
       .filter(Boolean).join('\n');
     const b = button(`wf-dot ${row.stage}`, hint, face);
-    if (row.blocked || stop) {
-      const badge = el('b', 'wf-stop', {paused: '⏸', restart: '↻'}[stop?.reason] ?? '!');
-      badge.setAttribute('aria-hidden', 'true');
+    if (waiting || row.blocked || stop) {
+      const glyph = waiting ? 'hourglass' : {paused: 'pause', restart: 'refresh'}[stop?.reason] ?? 'exclamation';
+      const badge = icon(glyph);
+      badge.classList.add(waiting ? 'wf-wait' : 'wf-stop');
       b.append(badge);
     }
     b.dataset.id = row.id;
@@ -415,7 +426,7 @@ window.freehandWaterfall = (() => {
         }
       });
       const hint = `${tr('Worktree', '工作树')}: ${f.worktree}\n${tr('Branch', '分支')}: ${f.branch || 'HEAD'}`;
-      const b = button('wf-lane', hint, el('bdi', 'raw', f.title));
+      const b = button('wf-lane', hint, el('bdi', 'raw', baseName(f.worktree)));
       b.dataset.flow = f.id;
       b.setAttribute('aria-pressed', String(f.id === selected.id));
       b.onclick = () => freehandTaskPanel.leave(() => {
@@ -523,7 +534,7 @@ window.freehandWaterfall = (() => {
       const pinned = data.stage === 'pinned';
       body.toggleAttribute('data-pinned', pinned);
       if (pinned) field(tr('Purpose', '用途'), tr('Manual chat only; not queued.', '仅手动聊天，不参与排队'));
-      text.readOnly = pinned || data.stage === 'running';
+      text.readOnly = pinned;
       if (!dirty && !saving && saved !== data.run) text.value = saved = data.run;
     }
     async function save() {
@@ -583,5 +594,5 @@ window.freehandWaterfall = (() => {
       if (f) describe(body, f, data);
     } catch (err) { if (body.isConnected) toast(err.message); }
   }
-  return {sync, info, remove, taskPanel, refreshTask};
+  return {sync, info, remove, taskPanel, refreshTask, archiveChanged};
 })();

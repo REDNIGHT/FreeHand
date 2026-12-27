@@ -9,7 +9,7 @@ function conversationTimeline(log, { beforeJump, navigate, summaries, rememberRe
   const rail = make("nav", "timeline");
   rail.setAttribute("aria-label", "Conversation turns");
   const scroller = make("div", "timeline-marks"), marks = make("div", "timeline-dots");
-  const bookmarks = timelineBookmarks(log, { hide, summaries, interrupt: interruptTimeline,
+  const bookmarks = timelineBookmarks(log, { hide, summaries, glide, interrupt: interruptTimeline,
     currentTurn: () => active, turn: n => turns[n] });
   scroller.append(marks, bookmarks.column);
   const history = make("button", "timeline-history");
@@ -94,11 +94,9 @@ function conversationTimeline(log, { beforeJump, navigate, summaries, rememberRe
   }
   // Native smooth scrolling reports the same scroll events as a wheel. Drive the motion here so each
   // frame can commit its own baseline and any movement beyond it belongs to the reader.
-  function scrollToTurn(node, index) {
+  function glide(node, destination, arrive) {
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const page = log.timelinePage;
-    const destination = () => index === firstVisibleTurn(page.total) ? 0
-      : log.scrollTop + node.getBoundingClientRect().top - log.getBoundingClientRect().top - 16;
     const start = log.scrollTop;
     const distance = Math.abs(destination() - start);
     const duration = reduced ? 0 : Math.min(420, 160 + distance / 8);
@@ -122,8 +120,7 @@ function conversationTimeline(log, { beforeJump, navigate, summaries, rememberRe
         frame = requestAnimationFrame(move);
       } else {
         stop();
-        rememberReading({ element: node, top: node.getBoundingClientRect().top });
-        highlight(node);
+        arrive();
         page.observe?.();
       }
     };
@@ -153,7 +150,12 @@ function conversationTimeline(log, { beforeJump, navigate, summaries, rememberRe
     if (mine !== navigation || !node?.isConnected) return;
     node.tabIndex = -1;
     node.focus({ preventScroll: true });
-    scrollToTurn(node, index);
+    const destination = () => index === firstVisibleTurn(log.timelinePage.total) ? 0
+      : log.scrollTop + node.getBoundingClientRect().top - log.getBoundingClientRect().top - 16;
+    glide(node, destination, () => {
+      rememberReading({ element: node, top: node.getBoundingClientRect().top });
+      highlight(node);
+    });
   }
   function show(button, start, end, group) {
     hide();

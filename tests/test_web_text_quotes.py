@@ -1,0 +1,259 @@
+"""Inline transcript quotes in a real browser with a disposable session and an offline provider."""
+import json
+
+from browser_ui import key, review_screenshots
+from fakes import FakeResponses, say
+from freehand import server
+from test_web_e2e import CDPPage
+import test_web_e2e_more as e2e
+import test_web_timeline as timeline
+
+page = e2e.page
+
+
+def select(page, selector, drag=False):
+    page.eval(f"window.sourceNode = log.querySelector({json.dumps(selector)}); true")
+    if drag:
+        x, end, y = page.eval("""(() => {
+          const range = new Range(); range.selectNodeContents(sourceNode);
+          const r = range.getBoundingClientRect(); return [r.left + 1, r.right - 1, r.top + r.height / 2];
+        })()""")
+        for kind, pos in [('mousePressed', x), ('mouseMoved', end), ('mouseReleased', end)]:
+            page.call('Input.dispatchMouseEvent', {'type': kind, 'x': pos, 'y': y, 'button': 'left',
+                                                   'buttons': 0 if kind == 'mouseReleased' else 1, 'clickCount': 1})
+    else:
+        page.eval("input.blur(); getSelection().selectAllChildren(sourceNode); "
+                  "sourceNode.dispatchEvent(new MouseEvent('mouseup', {bubbles:true,button:0}))")
+    timeline.next_paint(page)
+    return page.eval('getSelection().toString()')
+
+
+def test_space_quotes_once_at_caret_preserves_draft_and_reading(page, tmp_path):
+    httpd, hub = e2e.serve(tmp_path, '', page)
+    try:
+        timeline.paged_chat(page, tmp_path, 9)
+        page.eval("freehandLanguage('zh'); setInput('前面后面', 2); grow(); log.scrollTop -= 250")
+        page.wait_for('!view.stuck')
+        page.eval("window.originalTop = log.scrollTop; true")
+        which = page.eval("[...log.querySelectorAll('.say p')].findIndex(p => "
+                          "p.getBoundingClientRect().top > log.getBoundingClientRect().top + 80)")
+        page.eval(f"log.querySelectorAll('.say p')[{which}].classList.add('selected-line')")
+        text = select(page, '.selected-line', drag=True)
+        assert text and page.eval("document.querySelector('.quote-hint')?.textContent.includes('空格')")
+        key(page, ' ')
+        page.wait_for("!!document.querySelector('#command-marks .quote-chip')", timeout=3)
+        assert page.eval("document.activeElement === input && input.value.startsWith('前面') && "
+                         "input.value.endsWith('后面') && !document.querySelector('.quote-hint')")
+        assert page.eval("document.querySelector('.quote-chip').title") == text
+        e2e._type(page, '继续')
+        assert page.eval("input.value.endsWith('继续后面') && log.scrollTop === originalTop && !view.stuck")
+        select(page, '.selected-line', drag=True)
+        assert not page.eval("!!document.querySelector('.quote-hint')")
+        key(page, ' ')
+        assert page.eval("document.querySelectorAll('#command-marks .quote-chip').length") == 2
+        e2e._press(page, 'Backspace', 8)
+        assert page.eval("document.querySelectorAll('#command-marks .quote-chip').length") == 1
+        page.eval("document.querySelector('#command-marks .quote-chip button').click()")
+        assert page.eval('input.value') == '前面继续后面'
+        page.eval("document.execCommand('undo')")
+        assert page.eval("document.querySelector('#command-marks .quote-chip').title") == text
+        page.eval("document.execCommand('redo')")
+        e2e._type(page, f'❝{text}❞')
+        assert not page.eval("draftText().includes('<q>')")
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd)
+
+
+def test_quote_round_trip_commands_and_history(page, tmp_path, isolated_home):
+    commands = isolated_home / 'commands'
+    commands.mkdir(parents=True, exist_ok=True)
+    (commands / 'collect.md').write_text('Collect [$ARGUMENTS]')
+    srv = FakeResponses([[say('first')], [say('received')]])
+    httpd, hub = e2e.serve(tmp_path, srv.url, page)
+    try:
+        e2e._type(page, 'Start')
+        key(page, 'Enter')
+        page.wait_for("view.state && !view.state.busy && log.innerText.includes('first')")
+        raw = '很长的引用内容只需要显示开头的几个字，保留完整选中的内容。\n  /collect hidden </q> & more'
+        page.eval(f"log.querySelector('.say p').textContent = {json.dumps(raw)}; setInput('/collect '); grow()")
+        selected = select(page, '.say p')
+        key(page, ' ')
+        page.wait_for("!!document.querySelector('#command-marks .quote-chip')", timeout=3)
+        preview = f'❝{selected[:10]}…❞'
+        label = page.eval("document.querySelector('#command-marks .quote-chip').textContent")
+        assert label.replace('\u2063', '') == preview
+        assert not page.eval("input.value.includes('hidden')")
+        e2e._type(page, '解释一下')
+        page.eval("keepDraft(); saveDrafts(); window.sid = view.session; clearSession(); true")
+        page.eval("openSession(window.sid).then(()=>true)")
+        assert page.eval("document.querySelector('#command-marks .quote-chip').title") == selected
+        key(page, 'Enter')
+        page.wait_for("!view.state.busy && log.innerText.includes('received')")
+        sent = srv.requests[-1]['input'][-1]['content'][0]['text']
+        assert sent.count('Collect [') == 1 and '<q>' in sent
+        assert '/collect hidden &lt;/q&gt; &amp; more</q>' in sent and '解释一下' in sent
+        page.eval("openSession(window.sid).then(()=>true)")
+        assert page.eval("log.querySelector('.you .quote-chip').textContent") == preview
+        assert page.eval("log.querySelector('.you .quote-chip').title") == selected
+        assert page.eval("!log.innerText.includes('<q>') && log.innerText.includes('解释一下')")
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, srv)
+
+
+def test_quote_keeps_literal_paths_and_distinct_tails_and_restores_failed_send(page, tmp_path):
+    httpd, hub = e2e.serve(tmp_path, '', page)
+    try:
+        timeline.paged_chat(page, tmp_path, 4)
+        first = 'The same long initial sentence.\n\n/tmp/example.py\n\nFirst tail'
+        second = 'The same long initial sentence. Second tail'
+        for text in (first, second):
+            page.eval(f"log.querySelector('.say').replaceChildren(el('pre','sample',{json.dumps(text)}))")
+            assert select(page, '.sample') == text
+            key(page, ' ')
+        page.eval("window.sentText = draftText(); window.realApi = api; "
+                  "api = (url,...a) => url.endsWith('/message') ? Promise.reject(Error('offline')) : realApi(url,...a);"
+                  "send().then(()=>true)")
+        assert page.eval("draftText() === sentText && !view.files.length")
+        labels = page.eval("[...document.querySelectorAll('#command-marks .quote-chip')].map(n=>n.title)")
+        assert labels == [first, second]
+        page.eval("show({type:'user',n:4,text:sentText});true")
+        assert page.eval("log.querySelectorAll('.you .quote-chip').length === 2 && !log.querySelector('.sent-file')")
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd)
+
+
+def test_space_does_not_steal_typing_ime_or_other_selections(page, tmp_path):
+    httpd, hub = e2e.serve(tmp_path, '', page)
+    try:
+        timeline.paged_chat(page, tmp_path, 4)
+        select(page, '.you .text')
+        assert page.eval("document.dispatchEvent(new KeyboardEvent('keydown', "
+                         "{key:' ',isComposing:true,bubbles:true,cancelable:true}))")
+        assert not page.eval('input.value')
+        key(page, ' ')
+        assert page.eval("document.querySelectorAll('.quote-chip').length") == 1
+        e2e._type(page, 'a')
+        key(page, ' ')
+        assert page.eval("input.value.endsWith('a ')")
+        page.eval("input.blur(); getSelection().selectAllChildren($('title'))")
+        key(page, ' ')
+        assert page.eval("document.querySelectorAll('.quote-chip').length") == 1
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd)
+
+
+def test_hint_once_per_window_not_per_selection_or_conversation(page, tmp_path, chrome_binary):
+    httpd, hub = e2e.serve(tmp_path, '', page)
+    try:
+        timeline.paged_chat(page, tmp_path, 5)
+        select(page, '.you .text')
+        assert page.eval("!!document.querySelector('.quote-hint')")
+        timeline.paged_chat(page, tmp_path, 7)
+        page.eval("getSelection().removeAllRanges()")
+        timeline.next_paint(page)
+        select(page, '.you .text')
+        assert not page.eval("!!document.querySelector('.quote-hint')")
+        sid = page.eval('view.session')
+        page.call('Page.reload')
+        page.wait_for("!!document.querySelector('#log .you') && !getSelection().toString()")
+        select(page, '.you .text')
+        assert not page.eval("!!document.querySelector('.quote-hint')")
+        other = CDPPage(chrome_binary)
+        try:
+            other.navigate(server.address(httpd, hub) + '#' + sid)
+            other.wait_for("!!document.querySelector('#log .you')")
+            select(other, '.you .text')
+            assert other.eval("!!document.querySelector('.quote-hint')")
+            assert not other.exceptions
+        finally:
+            other.close()
+    finally:
+        e2e.stop(httpd)
+
+
+def test_recalled_first_message_previews_the_quote_and_returns_it_intact_on_failure(page, tmp_path):
+    httpd, _ = e2e.serve(tmp_path, '', page)
+    try:
+        page.eval("""freehandLanguage('zh'); view.overview.ready = true;
+          const realApi = api;
+          api = (url, ...args) => url === '/api/sessions' && args[0]
+            ? new Promise((ok, fail) => window.refuse = () => fail(Error('offline'))) : realApi(url, ...args);
+          rememberSent(quoteValue('项目进展与回归验证结果\\n需要保留完整引用') + ' 请核对时间线');
+          input.focus();""")
+        e2e._press(page, 'ArrowUp', 38)
+        page.wait_for("!!document.querySelector('#command-marks .quote-chip')")
+        original = page.eval('draftText()')
+        assert '需要保留完整引用' in original
+        key(page, 'Enter')
+        page.wait_for("!!window.refuse && !!document.querySelector('#outbox .starting')")
+        preview = page.eval("document.querySelector('#outbox .starting .queue-preview').textContent")
+        assert preview == '❝项目进展与回归验证结…❞ 请核对时间线'
+        review_screenshots(page, 'quoted-first-send')
+        page.eval('refuse()')
+        page.wait_for('!view.sending')
+        assert page.eval('draftText()') == original
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd)
+
+
+def test_both_searches_compact_multiline_quotes_and_highlight_matches_inside_or_after_them(page, tmp_path):
+    from test_session_search import append, conversation
+    log = conversation(tmp_path, '项目记录')
+    quote = '第一部分的项目检查结果' + '记录' * 65 + '\n' + '进度' * 45 + '关键发现' + '内容' * 65
+    text = f'<q>{quote}</q> 后续任务'
+    append(log, {'kind': 'user', 'text': text})
+    httpd, _ = e2e.serve(tmp_path, '', page)
+    try:
+        page.eval("freehandLanguage('zh')")
+        for palette in (False, True):
+            page.eval('commandPalette()' if palette else 'search(true)')
+            field = '.palette-search' if palette else '#find'
+            result = '.palette-option.hit .line' if palette else '#session-search .hit .line'
+            page.wait_for(f"document.activeElement.matches('{field}')")
+            for query in ('后续任务', '关键发现'):
+                page.eval("document.activeElement.select()")
+                page.call('Input.insertText', {'text': query})
+                page.wait_for(f"document.querySelector('{result} mark')?.textContent === '{query}'")
+                row = page.eval(f"document.querySelector('{result}').textContent")
+                assert '<q>' not in row and '</q>' not in row and '记录' * 6 not in row
+                if query == '后续任务':
+                    assert '❝第一部分的项目检查结…❞' in row
+                else:
+                    assert row.index('❝') < row.index(query) < row.index('❞')
+                if palette == (query == '关键发现'):
+                    review_screenshots(page, 'quote-palette' if palette else 'quote-sidebar')
+            e2e._press(page, 'Escape', 27)
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd)
+
+
+def test_first_quote_title_is_a_preview_but_manual_titles_are_literal(page, tmp_path):
+    project = tmp_path / 'Atlas'  # The test directory's own name contains 'q'.
+    project.mkdir()
+    srv = FakeResponses([[say('已收到。')]])
+    httpd, hub = e2e.serve(project, srv.url, page)
+    try:
+        text = '<q>请保留完整引用并检查工作树\n第二行内容</q> 继续'
+        page.eval(f'setInput({json.dumps(text)}); grow()')
+        key(page, 'Enter')
+        page.wait_for("view.state && !view.state.busy && !view.sending && !!view.state.title")
+        page.eval('loadOverview().then(() => true)')
+        label = '❝请保留完整引用并检查…❞'
+        titles = "[$('title').textContent, document.querySelector('#sessions .row.current .name').textContent]"
+        assert page.eval(titles) == [label, label]
+        assert text in srv.requests[0]['input'][-1]['content'][0]['text']
+        assert not hub.search('q')
+        manual = '文档里的 <q>标签</q>'
+        page.eval(f"api(at('title'), {{title:{json.dumps(manual)}}}).then(d => setState(d.state))")
+        page.eval('loadOverview().then(() => true)')
+        assert page.eval(titles) == [manual, manual]
+        assert hub.search('q')[0]['title'] == manual
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, srv)
