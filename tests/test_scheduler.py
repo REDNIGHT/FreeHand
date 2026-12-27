@@ -591,7 +591,7 @@ def test_json_files_are_independent_and_leave_old_database_untouched(pump, isola
     save(pump, session=other, interval=90)
     assert path.read_bytes() == snapshot and store.next_due() == pump.now + 90
     db.write_bytes(b'old data')
-    assert '旧计划未导入' in pump.api('get', {'session': other})['error']
+    assert not pump.api('get', {'session': other})['error']
     assert change(pump, 'delete') is None
     assert not path.exists() and db.read_bytes() == b'old data'
     assert Store(isolated_home).get(other)['spec']['interval'] == 90

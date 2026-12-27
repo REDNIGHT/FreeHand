@@ -23,6 +23,4 @@ def handle(engine, action, data):
     warning = ''
     if sid in store.failed_claims:
         warning = '定时任务未能启动，请检查计划文件权限和磁盘空间。'
-    elif (store.home / 'scheduler.sqlite').exists():
-        warning = '检测到旧版 scheduler.sqlite，旧计划未导入且不会执行。如需继续，请核对后重新创建。'
     return {'plan': store.get(sid), 'error': engine.error or warning}
