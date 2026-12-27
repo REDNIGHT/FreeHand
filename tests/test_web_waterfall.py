@@ -134,10 +134,10 @@ def test_board_and_details(board, chrome_page):
     assert running == 44 and prep == queued == done
     assert page.eval("((v) => v.scrollHeight === v.clientHeight)(document.querySelector('.wf-viewport'))")
     assert page.eval("""(() => {
-        const colors = [...document.querySelectorAll('.wf-area')].slice(0, 4)
-            .map(area => getComputedStyle(area).backgroundColor);
+        const queue = document.querySelector('.wf-column [data-stage=queued]');
         const done = getComputedStyle(document.querySelector('.wf-columns'), '::before').backgroundColor;
-        return colors[0] !== colors[1] && colors[0] === colors[2] && colors[1] === done && colors[3] === 'rgba(0, 0, 0, 0)';
+        return getComputedStyle(queue, '::before').backgroundColor === done &&
+            getComputedStyle(queue.querySelector('.wf-label')).backgroundColor !== done;
     })()""")
     review_screenshots(page, 'waterfall-details')
     click(page, '.wf-toggle')
@@ -207,13 +207,22 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
     aligned = """(() => {
         const body = document.querySelector('.wf-columns'), band = getComputedStyle(body, '::before');
         const rect = e => e.getBoundingClientRect();
-        const ends = [...body.querySelectorAll('.wf-column > [data-stage=done]')];
+        const columns = [...body.querySelectorAll('.wf-column')];
+        const ends = columns.map(col => col.querySelector('[data-stage=done]'));
+        const guides = columns.map(col => rect(col).left + parseFloat(getComputedStyle(col, '::before').left));
         const bandLeft = rect(body).left + parseFloat(band.left);
         const bandRight = bandLeft + parseFloat(band.width);
-        if (band.content === 'none' || bandLeft !== rect(ends[0]).left || bandRight !== rect(ends.at(-1)).right ||
+        if (band.content === 'none' || bandLeft !== guides[0] || bandRight !== rect(ends.at(-1)).right ||
             bandRight > rect(document.querySelector('.wf-add')).left ||
             parseFloat(band.height) + parseFloat(band.borderTopWidth) !== Math.max(...ends.map(e => rect(e).height)))
             return false;
+        if (!columns.every((col, i) => {
+            const queue = col.querySelector('[data-stage=queued]');
+            const fill = getComputedStyle(queue, '::before');
+            const left = rect(queue).left + parseFloat(fill.left);
+            return fill.backgroundColor === band.backgroundColor && left === guides[i] &&
+                left + parseFloat(fill.width) === (guides[i + 1] ?? bandRight);
+        })) return false;
         return [...document.querySelectorAll('.wf-controls')].every((group, i) => {
             const cell = rect(ends[i].querySelector('.wf-cell'));
             const lane = rect(group.querySelector('.wf-lane'));
