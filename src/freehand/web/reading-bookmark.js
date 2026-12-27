@@ -95,9 +95,9 @@ window.readingBookmark = (() => {
     return go(page.bookmark);
   }
 
-  async function go(value, explicit = false) {
+  async function go(value, glide) {
     const id = view.session, page = log.timelinePage;
-    if (value.bottom || !page.total || (!explicit && value.total > page.total)) return;
+    if (value.bottom || !page.total || (!glide && value.total > page.total)) return;
     const first = firstVisibleTurn(page.total), n = Math.max(first, value.turn);
     const current = () => log.timelinePage === page && page.restoring === value && id === view.session;
     page.restoring = value;
@@ -108,7 +108,7 @@ window.readingBookmark = (() => {
       if (!current() || !ask?.isConnected) return;
       const expired = value.turn < first;
       if (!expired && value.at && Math.round(+ask.dataset.at) !== value.at) {
-        if (explicit) toast('This bookmarked turn has changed.'); else toBottom();
+        if (glide) toast('This bookmarked turn has changed.'); else toBottom();
         return;
       }
       if (expired) {
@@ -144,15 +144,20 @@ window.readingBookmark = (() => {
       const origin = log.getBoundingClientRect().top;
       const position = { element, range, top: origin + (range ? value.line : value.top),
         elementTop: origin + value.top };
+      if (glide) {
+        const destination = () => log.scrollTop + (range || element).getBoundingClientRect().top - position.top;
+        glide(element, destination, () => finishReading(position));
+        return;
+      }
       finishReading(position);
-      if (!explicit) view.unseenContent ||= page.total > value.total || tailSize() > value.tail;
+      view.unseenContent ||= page.total > value.total || tailSize() > value.tail;
       syncLatest();
     } catch (error) {
       if (current()) { toBottom(); toast(error.message); }
     } finally {
       if (current()) {
         page.restoring = false;
-        page.observe?.();
+        if (!page.glide) page.observe?.();
       }
     }
   }
