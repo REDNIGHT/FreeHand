@@ -297,16 +297,14 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
     click(page, ".wf-project[aria-pressed=true]")
     page.wait_for("document.querySelectorAll('.wf-dot.prep').length === 9")
     new_main, new_side, new_third, new_fourth = layout()
-    for old, new in ((main, new_main), (third, new_third), (fourth, new_fourth)):
-        assert new['prep'] == old['prep'] and new['done'] == old['done']
-        assert new['queued'][0] == old['queued'][0]
+    assert (new_main, new_third, new_fourth) == (main, third, fourth)
     assert new_side['done'] == side['done']
     assert new_side['prep'][1] > side['prep'][1]
     assert new_side['pinned'] == side['pinned']
     end_of_queue = sum(new_side['queued'][:2])
     assert new_side['queued'][0] == new_side['prep'][0] + new_side['prep'][1]
     assert new_side['running'][0] > side['running'][0]
-    assert {new['running'][0] for new in (new_main, new_side, new_third, new_fourth)} == {end_of_queue}
+    assert new_side['running'][0] == end_of_queue
     check_visible_layout()
     review_screenshots(page, 'waterfall-independent-columns')
 
@@ -315,6 +313,7 @@ def test_busy_stage_grows_and_board_scrolls(board, chrome_page):
     page = chrome_page
     search = board.post('add', directory='search', branch='search', **board.source)['id']
     board.post('add', directory='docs', branch='docs', **board.source)
+    board.post('add', directory='delivery', branch='delivery', **board.source)
     for title in ['搜索建议', '历史记录', '关键词高亮', '搜索快捷键', '最近访问', '结果排序', '搜索框样式',
                   '空结果提示', '搜索范围', '路径筛选', '全局搜索', '大小写匹配']:
         sid = board.post('create', flow=search)['id']
@@ -334,6 +333,26 @@ def test_busy_stage_grows_and_board_scrolls(board, chrome_page):
             viewport.scrollHeight > viewport.clientHeight &&
             [...document.querySelectorAll('.wf-area')].every(a => a.scrollHeight <= a.clientHeight);
     })()""")
+
+    def check_execution_rows(scrolled):
+        top, bottom, rows = page.eval("""(() => {
+            const rect = element => element.getBoundingClientRect();
+            return [rect(document.querySelector('.wf-top')).bottom, rect(document.querySelector('.wf-footer')).top,
+                [...document.querySelectorAll('.wf-column')].map(column => {
+                    const run = rect(column.querySelector('[data-stage=running] .wf-cell'));
+                    return [(run.top + run.bottom) / 2, rect(column.querySelector('[data-stage=done]')).bottom];
+                })];
+        })()""")
+        for i, (center, end) in enumerate(rows):
+            if i == 1:
+                assert center > (top + bottom) / 2
+                assert (center < bottom) == scrolled
+            else:
+                assert abs(center - (top + bottom) / 2) < 1
+            if i != 1 or scrolled:
+                assert abs(end - bottom) < 1
+
+    check_execution_rows(scrolled=False)
     review_screenshots(page, 'waterfall-overflow')
     controls = ("['.wf-top-cell', '.wf-plus', '.wf-control']"
                 ".map(s => document.querySelector(s).getBoundingClientRect().top)")
@@ -343,6 +362,7 @@ def test_busy_stage_grows_and_board_scrolls(board, chrome_page):
     page.wait_for(f"{scroll_top} > 0")
     offset = page.eval(scroll_top)
     assert all(abs(a - b) < 1 for a, b in zip(before, page.eval(controls)))
+    check_execution_rows(scrolled=True)
     review_screenshots(page, 'waterfall-scrolled')
     click(page, '.wf-toggle')
     assert page.eval(scroll_top) == 0

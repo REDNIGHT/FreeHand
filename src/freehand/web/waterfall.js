@@ -453,8 +453,9 @@ window.freehandWaterfall = (() => {
     }
     footer.append(bottom);
     track.append(footer);
-    const viewport = el('div', 'wf-viewport');
-    viewport.append(track);
+    const viewport = el('div', 'wf-viewport'), frame = el('div', 'wf-frame');
+    frame.append(track);
+    viewport.append(frame);
     const position = expanded || 'top';
     viewport.onscroll = () => {
       state.left = viewport.scrollLeft;

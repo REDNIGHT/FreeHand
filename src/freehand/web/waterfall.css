@@ -18,7 +18,9 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
 }
 #wf-board, .wf-viewport { flex: 1; min-height: 0; }
-.wf-viewport { overflow: auto; container-type: size; scrollbar-color: auto; }
+.wf-viewport { overflow: auto; scrollbar-color: auto; }
+/* Measure the scrollport inside its scrollbars, not the full board or the tallest flow. */
+.wf-frame { flex: none; height: 100%; container-type: size; }
 .wf-viewport::-webkit-scrollbar { width: 6px; height: 6px; }
 .wf-viewport::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--faint) 65%, transparent);
   border-radius: 3px; }
@@ -39,11 +41,13 @@
 .wf-plus { display: grid; place-items: center; margin-left: 13px; width: 22px; height: 22px; color: var(--muted);
   border: 1px solid var(--hair); border-radius: 50%; background: var(--raised); }
 .wf-plus .i, .wf-add .i { width: 14px; height: 14px; }
-/* Both stacks meet at the running row. A long queue moves that row down in all flows. */
-.wf-columns { flex: 1;
-  grid-template-rows: minmax(min-content, max(0px, (100% - var(--stage)) / 2)) minmax(min-content, 1fr); }
+.wf-columns { flex: 1; align-items: start; }
+/* A short flow stays in the viewport while a taller neighbor scrolls past it. */
 .wf-column { --wf-stage-start: var(--wf-guide-inset); --wf-stage-end: calc(-1 * var(--wf-guide-inset));
-  position: relative; min-width: 0; display: grid; grid-row: 1 / -1; grid-template-rows: subgrid; }
+  --flow-height: calc(100cqh - var(--top) - var(--footer));
+  position: sticky; top: var(--top); min-width: 0; height: var(--flow-height); min-height: min-content;
+  display: grid;
+  grid-template-rows: minmax(min-content, max(0px, (var(--flow-height) - var(--stage)) / 2)) minmax(min-content, 1fr); }
 .wf-column:first-child { --wf-stage-start: var(--wf-first-guide); grid-column: span 2; }
 .wf-column:last-child { --wf-stage-end: 0px; }
 .wf-stack { display: flex; flex-direction: column; }
