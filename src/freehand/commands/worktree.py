@@ -115,7 +115,7 @@ def command(args: argparse.Namespace) -> int:
         else:
             check(re.fullmatch('[0-9a-f]{20}', args.task), 'Invalid handoff ID.')
             report(read_receipt(state / (args.task + '.json')))
-    except (HandoffError, model_selection.SelectionError) as exc:
+    except (HandoffError, model_selection.SelectionError, conversation_tree.TreeError) as exc:
         print(exc, file=sys.stderr)
         return 1
     except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -197,9 +197,8 @@ def mainline(root: Path, kind: str, name: str, target: str | None) -> dict | Non
     return {'target': target}
 
 
-def create(root: Path, record: dict, connection: dict, overrides: dict) -> Path:
+def create(root: Path, record: dict, connection: dict, overrides: dict, metadata: dict) -> Path:
     name, base = record['name'], record['base']
-    metadata = conversation_tree.parent_metadata(record['parent'])
     if record['vcs'] == 'hg':
         data = dict(vcs='hg', mode='bookmark' if record['bookmark'] else 'folder', branch=name, base=base)
         return hgshares.bind(root, data, metadata=metadata, prefer_name=True, connection=connection,
@@ -239,6 +238,8 @@ def start(state: Path, args: argparse.Namespace) -> None:
     check(not args.no_child or parent, '--no-child requires an active web or desktop conversation.')
     check(not state.parent.is_relative_to(root), 'Choose a Freehand home outside the repository.')
     check(not args.bookmark or kind == 'hg', '--bookmark requires a Mercurial repository.')
+    if not args.no_child:
+        metadata = conversation_tree.parent_metadata(parent)
     task = request_id(root, name, parent, switch=args.no_child)
     path = state / (task + '.json')
     check_duplicate(path)
@@ -269,7 +270,7 @@ def start(state: Path, args: argparse.Namespace) -> None:
     claim(path, record)
     print('Task ID:', task, file=sys.stderr, flush=True)
     try:
-        folder = create(root, record, connection, overrides)
+        folder = create(root, record, connection, overrides, metadata)
         record['sid'] = folder.name
         prepare(folder, record, connection, overrides, args.effort, selection)
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, KeyboardInterrupt) as exc:

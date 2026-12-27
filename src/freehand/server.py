@@ -841,13 +841,10 @@ class Hub:
         if parent is not None:
             project = str(cwd) if cwd else None
             if isinstance(parent, str) and parent.startswith('empty-'):
-                tree = conversation_tree.layout()
-                tree.require_empty(parent, project)
-                if not flow_task:
-                    tree.require_ordinary_parent(parent)
+                conversation_tree.layout().require_empty(parent, project)
             else:
                 conversation_tree.member(parent, project)
-        metadata = conversation_tree.parent_metadata(parent)
+        metadata = conversation_tree.parent_metadata(parent, flow_task=flow_task)
         if worktree is not None:
             if not isinstance(worktree, dict) or 'action' not in worktree:
                 raise ApiError(400, "Invalid worktree.")

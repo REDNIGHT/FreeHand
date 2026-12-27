@@ -612,6 +612,7 @@ def test_session_menu_restores_to_prep_before_the_queue_runs(board, chrome_page)
 
 
 def test_tree_flow_rejects_ordinary_children(board, chrome_page):
+    from freehand import conversation_tree as tree
     from test_conversation_tree import saved
     from test_web_conversation_tree import drop
 
@@ -620,23 +621,58 @@ def test_tree_flow_rejects_ordinary_children(board, chrome_page):
     task = board.post('create', flow=flow)['id']
     session.set_title(board.client.hub.controller(task).dir, '优化搜索排序')
     ordinary = saved(board.client.hub.cwd, '普通对话', 1).name
+    empty = tree.layout(node=dict(action='create', project=board.path, revision=tree.layout().revision)).created_id
     show(board, page)
     click(page, '#tree-view')
-    node, child, plain = (f'.tree-row[data-sid="{sid}"]' for sid in (flow, task, ordinary))
+    node, child, plain, group = (f'.tree-row[data-sid="{sid}"]' for sid in (flow, task, ordinary, empty))
     page.wait_for(f"!!document.querySelector('{child}') && !!document.querySelector('{plain}')")
-    assert not page.eval(f"document.querySelector('{node} .tree-new')")
     assert page.eval(f"!!document.querySelector('{plain} .tree-new')")
+    assert page.eval(f"!!document.querySelector('{group} .tree-new-empty')")
     for selector in (node, child):
+        assert not page.eval(f"!!document.querySelector('{selector}').querySelector('.tree-new, .tree-new-empty')")
         assert not page.eval(f"document.querySelector('{selector}').draggable")
     assert page.eval(f"document.querySelector('{plain}').draggable")
     assert not drop(page, task, plain)
     assert not drop(page, flow, plain)
-    assert not drop(page, ordinary, node)
-    assert not drop(page, ordinary, child, .1)
-    assert not drop(page, ordinary, child, .9)
+    for sid in (ordinary, empty):
+        assert not drop(page, sid, node)
+        for fraction in (.1, .5, .9):
+            assert not drop(page, sid, child, fraction)
     click(page, node + ' .name')
     page.wait_for("document.querySelector('.wf-info h2')?.innerText === 'search'")
     review_screenshots(page, 'waterfall-tree')
+    click(page, child + ' .name', button='right')
+    page.wait_for("document.querySelector('.pop')?.innerText.includes('归档')")
+    assert '新建子对话' not in page.eval("document.querySelector('.pop').innerText")
+    review_screenshots(page, 'waterfall-tree-task-menu')
+    key(page, 'Escape')
+    click(page, child + ' .name')
+    page.wait_for(f"view.state?.id === '{task}' && !!view.state.waterfall_stage")
+    click(page, '#new')
+    assert page.eval('!view.session && !view.newParent')
+    assert not page.exceptions
+
+
+def test_flow_task_has_no_reply_branch_or_task_panel_child_option(board, chrome_page):
+    from freehand import task_panel
+    from test_web_task_panel import open_task_panel
+    from repl_driver import wait_until
+
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    c.send('Plan')
+    wait_until(lambda: not c.busy)
+    task_panel.Board(c.cwd / '.tasks').add([{'title': '检查排序'}])
+    page = chrome_page
+    open_task_panel(page, sid, board.client)
+    page.wait_for("!!document.querySelector('#log .foot .act')")
+    assert page.eval("document.querySelector('#log .foot [data-action=copy]').checkVisibility()")
+    assert not page.eval("document.querySelector('#log .foot [data-action=branch]').checkVisibility()")
+    page.eval("qp('.tp-refresh').click()")
+    page.wait_for("!!qp('.tp-run')")
+    page.eval("qp('.tp-run').click()")
+    page.wait_for("$('dialog').open")
+    assert not page.eval("!!document.querySelector('.tp-child')")
     assert not page.exceptions
 
 

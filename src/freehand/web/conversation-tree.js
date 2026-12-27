@@ -137,10 +137,13 @@ function initConversationTree() {
       if (folded.has(id) !== (e.key === "ArrowLeft")) toggle(id);
     });
   }
+  function inFlow() {
+    return Boolean(view.state?.waterfall_stage || (view.tree && nodes.get(view.session)?.inFlow));
+  }
   function menu(id, reminder) {
     const node = nodes.get(id);
     if (!node) return [];
-    const items = node.project.missing ? [] : [["New child conversation", () => newChild(node)]];
+    const items = node.project.missing || node.inFlow ? [] : [["New child conversation", () => newChild(node)]];
     if (!node.own.running && !node.own.checkCircle && !node.own.failed) items.push(reminder);
     return items;
   }
@@ -265,13 +268,13 @@ function initConversationTree() {
       fold.setAttribute("aria-expanded", String(!closed));
       row.prepend(fold);
     }
-    if (!project.missing) {
+    if (!project.missing && !node.inFlow) {
       const more = row.querySelector(".x");
       if (s.empty) {
         more.before(button("diamond", "New child empty node", "tree-new-empty",
           guard(() => editEmpty(project, "create", {parent: id}))));
       }
-      if (!s.flow) more.before(button("plus", "New child conversation", "tree-new", () => newChild(node)));
+      more.before(button("plus", "New child conversation", "tree-new", () => newChild(node)));
     }
     dragSource(row, node);
     dropTarget(row, node);
@@ -336,6 +339,7 @@ function initConversationTree() {
         if (!s.empty && !(s.id in seen)) markSeen(s.id, s.updated);
         const own = s.empty ? Object.fromEntries(kinds.map(k => [k, 0])) : states(s);
         const n = {id: s.id, s, project, parent, count: 0, own, total: {...own}, depth: parent.depth + 1};
+        n.inFlow = Boolean(s.flow || parent.inFlow);
         nodes.set(n.id, n);
         ordered.push(n);
         if (n.id === view.session && lastOpened !== n.id) {
@@ -390,7 +394,7 @@ function initConversationTree() {
   }
 
   function dragSource(row, node) {
-    for (let p = node; p; p = p.parent) if (p.s?.flow) return;
+    if (node.inFlow) return;
     row.draggable = true;
     row.ondragstart = e => {
       drag = {node, revision: view.overview.tree_revision};
@@ -440,7 +444,7 @@ function initConversationTree() {
       const placement = !node.s ? (at < .5 ? "before" : "after")
         : !n.s ? "root" : at < .25 ? "before" : at > .75 ? "after" : "inside";
       const parent = placement === "inside" ? n : n.parent;
-      if (node.s && !node.s.empty && parent?.s?.flow) return unhighlight();
+      if (parent?.inFlow) return unhighlight();
       e.preventDefault();
       e.dataTransfer.dropEffect = "move";
       if (row === hover && row.dataset.drop === placement) return;
@@ -595,6 +599,6 @@ function initConversationTree() {
     const sure = await confirmDialog("Delete this session?", `“${title || id}”`, "Delete", {danger: true, extra});
     return sure ? {confirmation} : null;
   }
-  return {render, showDraft, switchTo, placeViewSwitch, menu, attach, chip, chips, split, draftChanged, mergeChanged,
-    botChanged, confirmDelete, underlineLimits, underlines};
+  return {render, showDraft, switchTo, placeViewSwitch, inFlow, menu, attach, chip, chips, split, draftChanged,
+    mergeChanged, botChanged, confirmDelete, underlineLimits, underlines};
 }

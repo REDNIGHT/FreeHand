@@ -236,7 +236,7 @@ class Waterfall:
                     flow['held'] = True
                 for sid in tree.children.get(fid, []):
                     info = tree.nodes.get(sid)
-                    if info and info.get('archived'):
+                    if info and info.get('archived') and (info['path'] / FILE).is_file():
                         flow['archived'].append(dict(id=sid, title=info.get('title') or '', stage='archive'))
                 flows.append(flow)
         flows.sort(key=lambda f: (f['worktree'] != path, f['created']))

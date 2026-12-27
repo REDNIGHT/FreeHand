@@ -280,8 +280,10 @@
         label.append(child, text);
         const extra = el("div", "tp-confirm");
         extra.append(el("p", "", `${tr("Checkout", "当前工作树")} · ${baseName(cwd)}`),
-          el("p", "", `${statuses()[task.status]} · ${percent(task)}　${ratings(task)}`), label,
-          el("p", "", tr("Uses this conversation by default.", "默认在当前对话中执行。")));
+          el("p", "", `${statuses()[task.status]} · ${percent(task)}　${ratings(task)}`));
+        if (!view.treeUI.inFlow()) {
+          extra.append(label, el("p", "", tr("Uses this conversation by default.", "默认在当前对话中执行。")));
+        }
         if (!await confirmDialog(action, task.title, tr("Confirm run", "确认执行"), {extra})) return;
         if (child.checked && !await confirmLeave(body)) return;
       }

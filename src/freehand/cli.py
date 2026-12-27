@@ -765,7 +765,11 @@ def run_interactive(cwd: Path, args: argparse.Namespace, overrides: dict[str, An
     resumed = d is not None
     if d is not None and getattr(args, "fork", False):   # --fork: go on in a copy; the session picked stays as it was
         before = d.name
-        d = conversation_tree.fork(d)
+        try:
+            d = conversation_tree.fork(d)
+        except conversation_tree.TreeError as exc:
+            print(exc, file=sys.stderr)
+            return 1
         print(f"Forked {before} into {d.name}.", file=sys.stderr)
     if d is None:
         if session.trust(cwd) is None and ask_trust(cwd) is None:

@@ -1917,6 +1917,7 @@ function answerFoot(node, n, ended) {
   const foot = el("div", "foot");
   const button = (name, title, act) => {
     const b = el("button", "act");
+    b.dataset.action = name;
     b.type = "button";
     b.title = title;
     b.setAttribute("aria-label", title);
@@ -3535,6 +3536,7 @@ function drawInputMode() {
     button.title = inputModes[mode][1];
   }
   const inFlow = Boolean(view.state?.waterfall_stage);
+  log.classList.toggle("in-flow", view.treeUI.inFlow());
   const checkout = $("checkout-bar");
   if (checkout) checkout.disabled = inFlow;
   if (inFlow && (view.menuFrom === button || checkout?.contains(view.menuFrom))) closeMenus();
@@ -4585,7 +4587,7 @@ function putInInput(text) {
 
 // *loading*: the page has just loaded, and the input is empty because nothing has been brought to it yet, not
 // because the draft of the new session was taken out
-const newFromCurrent = () => clearSession(false, view.session);
+const newFromCurrent = () => clearSession(false, view.treeUI.inFlow() ? null : view.session);
 function clearSession(loading = false, parent = null, folder = undefined, project = null) {
   cancelSessionOpen();
   window.freehandSuggestions?.leave();

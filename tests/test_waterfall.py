@@ -479,20 +479,95 @@ def test_delete_worktree_checks_occupancy_and_cleanliness(board):
     assert conversation_tree.layout().parents[sid] == ''
 
 
-def test_ordinary_conversation_cannot_be_created_or_dropped_directly_in_flow(board):
+def test_tree_rejects_new_children_and_drops_throughout_a_flow(board):
     from test_conversation_tree import saved
 
     task = board.create()
     ordinary = saved(board.client.hub.cwd, 'Ordinary', 1).name
+    empty = conversation_tree.layout(node=dict(action='create', project=board.path,
+                                               revision=conversation_tree.layout().revision)).created_id
     tree = conversation_tree.layout()
-    status, data = board.client.request('/api/sessions', dict(parent=board.flow, flow_task=True))
-    assert status == 409 and 'waterfall panel' in data['error']
-    for target, placement in [(board.flow, 'inside'), (task, 'before'), (task, 'after')]:
-        move = dict(id=ordinary, project=board.path, revision=tree.revision, target=target, placement=placement)
-        status, data = board.client.request('/api/tree/move', move)
+    edit = dict(project=board.path, revision=tree.revision)
+    for parent in (board.flow, task):
+        status, data = board.client.request('/api/sessions', dict(parent=parent, flow_task=True))
         assert status == 409 and 'waterfall panel' in data['error']
+        status, _ = board.client.request('/api/tree/node', dict(edit, action='create', parent=parent))
+        assert status == 409
+    for sid in (ordinary, empty):
+        for target, placement in [(board.flow, 'inside'), (task, 'before'), (task, 'after'), (task, 'inside')]:
+            move = dict(edit, id=sid, target=target, placement=placement)
+            status, data = board.client.request('/api/tree/move', move)
+            assert status == 409 and 'waterfall panel' in data['error']
     assert conversation_tree.layout().parents == tree.parents
-    assert tree.parents[task] == board.flow and tree.parents[ordinary] == ''
+    assert tree.parents[task] == board.flow and tree.parents[ordinary] == tree.parents[empty] == ''
+    assert board.client.request('/api/tree/move', dict(edit, id=empty, target=board.flow, placement='after'))[0] == 200
+
+
+def test_flow_task_cannot_spawn_a_branch_or_task_panel_child(board):
+    from test_task_panel import endpoint, seed
+
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    c.send('plan')
+    wait_until(lambda: not c.busy)
+    before = set(session.sessions_dir().iterdir())
+    status, data = board.client.request(f'/api/sessions/{sid}/branch', dict(n=0))
+    assert status == 409 and 'waterfall panel' in data['error']
+    with pytest.raises(conversation_tree.TreeError, match='waterfall panel'):
+        conversation_tree.fork(c.dir)
+    req = endpoint(board.client, sid)
+    args = req('binding')
+    task = seed(**args, item={'title': 'Child'})
+    result = req('execute', 409, id=task['task']['id'], version=task['version'], child=True, **args)
+    assert 'waterfall panel' in result['error']
+    assert set(session.sessions_dir().iterdir()) == before and len(board.fake.requests) == 1
+
+
+def test_cli_cannot_fork_or_create_a_worktree_child_from_a_flow_task(board, monkeypatch, capsys):
+    import io
+    from freehand import cli
+
+    sid = board.create()
+    monkeypatch.chdir(board.path)
+    monkeypatch.setenv('FREEHAND_SESSION', str(session.sessions_dir() / sid))
+    monkeypatch.setattr(cli.sys.stdin, 'isatty', lambda: True)
+    assert cli.main(['--resume', sid, '--fork']) == 1
+    assert 'waterfall panel' in capsys.readouterr().err
+    monkeypatch.setattr(cli.sys, 'stdin', io.StringIO('Run in a child'))
+    assert cli.main(['worktree', 'start', 'child']) == 1
+    assert 'waterfall panel' in capsys.readouterr().err
+    assert len(board.post('options')['worktrees']) == 1
+    assert not board.fake.requests
+
+
+def existing_nested_node(board):
+    # Seed an already nested empty node without going through the restricted creation path.
+    def seed(tree):
+        tree.edit_empty(dict(action='create', project=board.path))
+        tree.children[''].remove(tree.created_id)
+        tree.children.setdefault(board.flow, []).append(tree.created_id)
+        tree.parents[tree.created_id] = board.flow
+    return conversation_tree.layout(edit=seed).created_id
+
+
+def existing_child(board, parent):
+    folder = session.create(board.client.hub.cwd, interactive=True, metadata={'tree_parent': parent})
+    (folder / 'messages.json').write_text('[{"time": 1}]')
+    return folder
+
+
+def test_deleting_nested_node_cannot_promote_ordinary_children_into_flow(board):
+    inner = existing_nested_node(board)
+    ordinary = existing_child(board, inner).name
+    tree = conversation_tree.layout()
+    edit = dict(project=board.path, revision=tree.revision)
+    for parent in (inner, ordinary):
+        assert board.client.request('/api/sessions', dict(parent=parent))[0] == 409
+    status, data = board.client.request('/api/tree/node', dict(edit, action='delete', id=inner))
+    assert status == 409 and 'promote' in data['error']
+    assert conversation_tree.layout().parents == tree.parents
+    assert tree.parents[ordinary] == inner and tree.parents[inner] == board.flow
+    assert not board.state()['rows']
 
 
 def test_tree_cannot_move_a_flow_or_its_conversations(board):
@@ -801,6 +876,14 @@ def test_archive_excludes_ordinary_conversation_even_in_matching_worktree(board)
     assert session.info(c.dir)['archived']
 
 
+def test_archive_excludes_ordinary_conversation_already_under_a_flow(board):
+    ordinary = existing_child(board, board.flow)
+    session.set_flag(ordinary, 'archived', True)
+    assert conversation_tree.layout().parents[ordinary.name] == board.flow
+    assert not board.state()['archived']
+    assert session.info(ordinary)['archived']
+
+
 def test_archive_hidden_without_matching_flow(board):
     other = board.post('add', directory='other', branch='other', **board.source)['id']
     sid = board.post('create', flow=other)['id']
@@ -829,11 +912,10 @@ def test_switch_whole_flow(board, tmp_path):
     board.queue(queued)
     board.post('move', id=done, stage='done')
     hub.flag(archived, 'archived', True)
-    inner = conversation_tree.layout(node=dict(action='create', parent=board.flow, project=board.path,
-                                               revision=conversation_tree.layout().revision)).created_id
-    plain = hub.create(hub.cwd, parent=inner).dir.name
-    nested = hub.create(hub.cwd, parent=plain).dir.name
-    hidden = hub.create(hub.cwd, parent=archived).dir.name
+    inner = existing_nested_node(board)
+    plain = session.create(hub.cwd, interactive=True, metadata={'tree_parent': inner}).name
+    nested = session.create(hub.cwd, interactive=True, metadata={'tree_parent': plain}).name
+    hidden = session.create(hub.cwd, interactive=True, metadata={'tree_parent': archived}).name
     other = hub.create(hub.cwd).dir.name
     dest = tmp_path / 'next'
     change = switch_target(board, dest)

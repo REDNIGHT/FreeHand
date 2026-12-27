@@ -1893,6 +1893,9 @@ class Interactive:
                 return None
             try:
                 return self.command(stripped)
+            except conversation_tree.TreeError as exc:
+                self.say(str(exc), "err")
+                return None
             except session.SettingsError as exc:      # config.json broke while the session was open
                 self.say(f"Not saved as a default: {exc}", "err")
                 return None

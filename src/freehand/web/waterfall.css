@@ -1,3 +1,4 @@
+#log.in-flow .foot [data-action="branch"] { display: none; }
 #waterfall:not([hidden]), #wf-board, .wf-viewport, .wf-track { display: flex; flex-direction: column; }
 #waterfall { height: 100%; font-size: 12px; color: var(--soft); }
 #sessions:has(#waterfall:not([hidden])) { margin-inline: -12px; padding-inline: 0; }
