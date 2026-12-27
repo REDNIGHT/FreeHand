@@ -300,6 +300,46 @@ def test_queue_waits_for_d_then_only_user_reordering_can_advance_c(board, monkey
     assert board.state()['held'] and board.client.hub.waterfall.task_info(d)['blocked']
 
 
+@pytest.mark.parametrize('change', ['reorder', 'cancel', 'archive'])
+def test_changed_queue_head_runs_before_old_head_replies(board, change):
+    a, d, c = [board.create() for _ in range(3)]
+    controller = board.client.hub.controller(d)
+    finish_a, finish_d, finish_c = threading.Event(), threading.Event(), threading.Event()
+    board.fake.script[:] = [lambda body: finish_a.wait(15) and [say('A')],
+                            lambda body: finish_d.wait(15) and [say('manual D')],
+                            lambda body: finish_c.wait(15) and [say('C')]]
+    board.queue(a)
+    try:
+        board.post('start')
+        wait_until(lambda: board.fake.requests)
+        controller.send('prepare D')
+        wait_until(lambda: len(board.fake.requests) == 2)
+        board.queue(d)
+        board.queue(c)
+        finish_a.set()
+        wait_until(lambda: board.task(a)['stage'] == 'done')
+        assert board.state()['active'] and board.task(c)['stage'] == 'queued'
+        if change == 'reorder':
+            board.post('move', id=c, stage='queued', anchor=d)
+        elif change == 'cancel':
+            board.post('move', id=d, stage='prep')
+        else:
+            board.client.hub.flag(d, 'archived', True)
+        wait_until(lambda: board.task(c)['stage'] == 'running', timeout=3, what='new head C')
+        assert controller.busy
+        finish_d.set()
+        wait_until(lambda: not controller.busy)
+        assert board.task(c)['stage'] == 'running'
+    finally:
+        finish_a.set()
+        finish_d.set()
+        finish_c.set()
+    wait_until(lambda: not board.state()['active'])
+    assert board.task(c)['stage'] == 'done'
+    assert board.task(d)['stage'] == ('done' if change == 'reorder' else 'prep')
+    assert len(board.fake.requests) == (4 if change == 'reorder' else 3)
+
+
 def test_resume_without_another_queued_task(board):
     sid = board.create()
     board.queue(sid)

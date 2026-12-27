@@ -282,11 +282,21 @@ class Waterfall:
             self.sync_mode(c)
             c.emit({'type': 'waterfall', 'stage': c.waterfall_stage, 'locked': input_locked(c)})
 
+    def recheck_waiting(self, path, fid):
+        active = self.active.get(fid)
+        if active and active[0] is None:
+            # A changed head can release the wait just like an idle event. Only the current listener can advance.
+            self.events.submit(self.settle, path, fid, active[1], {})
+
     def archive(self, c, on):
         with self.lock, c.lock:
             info = session.info(c.dir, with_title=False)
+            queued = c.waterfall_stage == 'queued'
             set_archived(info, on, save_task=lambda state: self.save(c, state))
-            self.notify(session.project_path(info))
+            path = session.project_path(info)
+            if on and queued:
+                self.recheck_waiting(path, conversation_tree.layout().parents.get(c.dir.name))
+            self.notify(path)
 
     def sync_mode(self, c):
         stage = c.waterfall_stage
@@ -419,7 +429,8 @@ class Waterfall:
                     require(not c.wait_message and c.shell_proc is None, busy, 409)
                     if c.busy or c.elsewhere or c.locked_elsewhere() or c.waiting:
                         require(not start, busy, 409)
-                        self.active[fid] = (None, self.on_idle(c, self.settle, path, fid))
+                        if self.active[fid][1] not in c.listeners:
+                            self.active[fid] = (None, self.on_idle(c, self.settle, path, fid))
                         return
         sid = row['id']
         c = self.hub.controller(sid)
@@ -603,6 +614,8 @@ class Waterfall:
                     require(stage in ('prep', 'queued', 'done') or (stage == 'stopped' and anchor),
                             'Invalid stage. 不能移到执行中。')
                     self.change(path, fid, row, stage, anchor=anchor, after=data.get('after') is True)
+                    if row['stage'] == 'queued':
+                        self.recheck_waiting(path, fid)
                 else:
                     raise WorkbenchError('Unknown waterfall action.')
             self.notify(path)

@@ -46,9 +46,11 @@
   position: relative; min-width: 0; display: grid; grid-row: span 2; grid-template-rows: subgrid; }
 .wf-column:first-child { --wf-stage-start: var(--wf-first-guide); grid-column: span 2; }
 .wf-column:last-child { --wf-stage-end: 0px; }
-.wf-stack { display: flex; flex-direction: column; }
+.wf-stack, .wf-flank { display: flex; flex-direction: column; }
 /* Balance the running section without shrinking either group or coupling the columns. */
 .wf-flank { flex: 1 0 0px; min-height: min-content; }
+.wf-flank > .wf-area { flex: none; }
+.wf-flank > [data-stage=queued] { margin-top: auto; }
 .wf-area { position: relative; min-height: var(--stage); background: var(--side); }
 .wf-track > .wf-area:nth-child(even of .wf-area),
 .wf-column .wf-area:is([data-stage=queued], [data-stage=done]) > .wf-cell { --side: var(--wf-stage-fill); }

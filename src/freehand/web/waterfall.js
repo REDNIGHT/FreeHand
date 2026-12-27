@@ -13,7 +13,12 @@ window.freehandWaterfall = (() => {
   })[stop.reason];
   const interrupted = () => tr('Processing interrupted. The flow pauses here.', '处理中断，轮到此项时暂停');
   const group = stage => stage === 'stopped' ? 'running' : stage;
-  const rows = (flow, stage) => stage === 'archive' ? flow.archived : flow.rows.filter(r => group(r.stage) === stage);
+  // The server stores execution order; the first queued task sits nearest the running stage.
+  function rows(flow, stage) {
+    if (stage === 'archive') return flow.archived;
+    const list = flow.rows.filter(r => group(r.stage) === stage);
+    return stage === 'queued' ? list.reverse() : list;
+  }
   const name = r => r.title || tr('New conversation', '新对话');
   const query = path => `?path=${encodeURIComponent(path)}`;
   let selected = recall('freehand.waterfallSelected', {}), path, lanes = [], expanded = '';
@@ -165,7 +170,10 @@ window.freehandWaterfall = (() => {
     menu(b, () => [[tr('New merge conversation', '新建合并对话'), () => create(true)]]);
     return b;
   }
-  const move = (flow, id, stage, anchor, after) => change('move', {flow, id, stage, anchor, after});
+  function move(flow, id, stage, anchor, after) {
+    if (stage === 'queued' && anchor) after = !after;
+    return change('move', {flow, id, stage, anchor, after});
+  }
   function archiveChanged({id, project}) {
     if (id === view.session) refreshTask();
     if (project === path) return load(path);
@@ -190,9 +198,10 @@ window.freehandWaterfall = (() => {
       if (stage !== 'done') items.push([tr('Mark done', '跳到结束'), jump('done')]);
       const list = rows(f, group(stage)), i = list.indexOf(row);
       const shift = at => !list[at] || i === at ? null : guard(() => move(f.id, id, stage, list[at].id, i < at));
-      const top = stage === 'queued' ? tr('Move to front of queue', '移到队首') : tr('Move to first', '移到本区第一');
+      const top = stage === 'queued' ? tr('Move to back of queue', '移到队尾') : tr('Move to first', '移到本区第一');
+      const bottom = stage === 'queued' ? tr('Move to front of queue', '移到队首') : tr('Move to bottom', '置底');
       items.push('-', [top, shift(0)], [tr('Move up', '上移'), shift(i - 1)],
-        [tr('Move down', '下移'), shift(i + 1)], [tr('Move to bottom', '置底'), shift(list.length - 1)]);
+        [tr('Move down', '下移'), shift(i + 1)], [bottom, shift(list.length - 1)]);
     }
     if (stage !== 'running') items.push('-', [tr('Archive', '归档'), () => flagSession(id, 'archived', true)]);
     const thenUpdate = fn => guard(async () => { await fn(id, row.title); await load(path); });

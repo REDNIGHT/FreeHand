@@ -252,7 +252,9 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
     for col in (main, side):
         y, height, _ = col['running']
         assert abs(y + height / 2 - center) < 1
-    assert main['queued'][0] < side['queued'][0]
+    assert main['prep'][0] < side['prep'][0]
+    for col in (main, side, third, fourth):
+        assert col['queued'][0] + col['queued'][1] == col['running'][0]
     titles = ('搜索建议', '关键词高亮', '历史记录', '搜索快捷键', '最近访问', '结果排序', '空结果提示', '搜索范围')
     for title in titles:
         sid = board.post('create', flow=other)['id']
@@ -380,6 +382,59 @@ def test_pause_allows_queue_messages_and_continue_returns_to_the_same_task(board
     assert not page.exceptions
 
 
+def test_queue_runs_from_bottom_and_moves_in_screen_order(board, chrome_page):
+    from test_web_conversation_tree import drag
+
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    a, b, c, d = [board.create() for _ in range(4)]
+    titles = ('A 优化搜索排序', 'B 关键词高亮', 'C 搜索结果分组', 'D 更新搜索说明')
+    for sid, title in zip((a, b, c, d), titles):
+        session.set_title(board.client.hub.controller(sid).dir, title)
+        board.post('edit', id=sid, run='执行 ' + title[0])
+        board.queue(sid)
+    order = "[...document.querySelectorAll('.wf-dot.queued')].map(b => b.title[0]).join('')"
+    head = f'.wf-dot[data-id="{b}"]'
+    tail = f'.wf-dot[data-id="{d}"]'
+
+    def move(label, expected):
+        click(page, head, button='right')
+        page.eval(f"[...document.querySelectorAll('.wf-menu button')].find(b => b.textContent === '{label}').click()")
+        page.wait_for(f"{order} === '{expected}'")
+
+    finish_a = threading.Event()
+    board.fake.script[0] = lambda body: finish_a.wait(30) and [say('A 完成')]
+    try:
+        show(board, page)
+        assert page.eval(order) == 'DCBA'
+        click(page, '.wf-controls:nth-of-type(2) .wf-control')
+        page.wait_for(f"{order} === 'DCB' && document.querySelector('.wf-dot.running')?.title.startsWith('A')")
+        click(page, head)
+        page.wait_for(f"view.session === '{b}' && view.state.waterfall_stage === 'queued'")
+        page.eval('freehandPanels.openPanel("flow")')
+        page.wait_for("document.querySelector('.wf-task')?.textContent.includes('第 1 位')")
+        assert page.eval("""(() => {
+            const queued = [...document.querySelectorAll('.wf-dot.queued')].map(el => el.getBoundingClientRect());
+            const run = document.querySelector('.wf-dot.running').getBoundingClientRect();
+            return queued[0].top < queued[1].top && queued[1].top < queued[2].top &&
+                queued[2].bottom < run.top && run.top - queued[2].bottom < queued[2].height;
+        })()""")
+        review_screenshots(page, 'waterfall-queue-bottom')
+        move('上移', 'DBC')
+        move('下移', 'DCB')
+        move('移到队尾', 'BDC')
+        move('移到队首', 'DCB')
+        assert drag(page, head, tail, .1)
+        page.wait_for(f"{order} === 'BDC'")
+        assert drag(page, head, f'.wf-dot[data-id="{c}"]', .9)
+        page.wait_for(f"{order} === 'DCB'")
+    finally:
+        finish_a.set()
+    page.wait_for("document.querySelectorAll('.wf-dot.done').length === 4")
+    sent = [r['input'][-1]['content'][-1]['text'].splitlines()[-1] for r in board.fake.requests]
+    assert sent == ['执行 A', '执行 B', '执行 C', '执行 D'] and not page.exceptions
+
+
 def test_interrupted_queue_marks_d_and_stops_in_front_of_c_and_b(board, chrome_page):
     from repl_driver import wait_until
 
@@ -419,12 +474,12 @@ def test_interrupted_queue_marks_d_and_stops_in_front_of_c_and_b(board, chrome_p
     page.wait_for("!!document.querySelector('.wf-control.held') && !$('input').disabled")
     page.wait_for("document.querySelector('.wf-task dd.blocked')?.textContent.includes('正常回复')")
     queue = "[...document.querySelectorAll('.wf-dot.queued')].map(b => b.dataset.id)"
-    assert page.eval(queue) == [d, c, b] and len(board.fake.requests) == 2
+    assert page.eval(queue) == [b, c, d] and len(board.fake.requests) == 2
     assert not page.eval("!!document.querySelector('.wf-dot.running, .wf-dot.stopped')")
     review_screenshots(page, 'waterfall-queue-held')
     controller.send('继续检查。')
     page.wait_for("!document.querySelector('.wf-dot.queued .wf-stop, .wf-task dd.blocked')")
-    assert page.eval(queue) == [d, c, b] and page.eval("!!document.querySelector('.wf-control.held')")
+    assert page.eval(queue) == [b, c, d] and page.eval("!!document.querySelector('.wf-control.held')")
     assert not page.exceptions
 
 
@@ -551,7 +606,7 @@ def test_session_menu_restores_to_prep_before_the_queue_runs(board, chrome_page)
     page.wait_for("!!document.querySelector('.wf-task dd.prep') && !$('input').disabled")
     click(page, '.wf-toggle')
     assert page.eval("document.querySelector('.wf-dot.prep').dataset.id") == a
-    assert page.eval("[...document.querySelectorAll('.wf-dot.queued')].map(el => el.dataset.id)") == [b, c]
+    assert page.eval("[...document.querySelectorAll('.wf-dot.queued')].map(el => el.dataset.id)") == [c, b]
     review_screenshots(page, 'waterfall-unarchived')
     assert not board.fake.requests and not page.exceptions
 
