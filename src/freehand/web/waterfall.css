@@ -27,7 +27,8 @@
   width: max-content; min-width: 100%; min-height: 100%; flex: none; }
 .wf-grid { display: grid; grid-template-columns: var(--wf-cols); }
 .wf-top, .wf-footer { position: sticky; background: var(--side); z-index: 4; }
-.wf-top { top: 0; height: var(--top); align-items: end; }
+.wf-top { top: 0; height: var(--top); }
+.wf-top-cell { position: relative; display: flex; align-items: end; }
 .wf-footer { bottom: 0; height: var(--footer); }
 .wf-plus { display: grid; place-items: center; margin-left: 13px; width: 22px; height: 22px; color: var(--muted);
   border: 1px solid var(--hair); border-radius: 50%; background: var(--raised); }
@@ -44,7 +45,7 @@
   writing-mode: vertical-rl; text-orientation: sideways; white-space: nowrap;
   position: sticky; left: 0; top: var(--top); background: var(--side); z-index: 3; }
 .wf-cell { position: relative; min-width: 0; padding: 5px 1px 5px 11px; }
-.wf-cell::before, .wf-controls::before { content: ''; position: absolute; inset: 0 auto 0 6px; width: 1px;
+.wf-top-cell::before, .wf-cell::before, .wf-controls::before { content: ''; position: absolute; inset: 0 auto 0 6px; width: 1px;
   background: color-mix(in srgb, var(--muted) 45%, transparent); }
 .wf-item { display: flex; align-items: center; min-height: 29px; position: relative; }
 .wf-dot { --dot: var(--muted); }

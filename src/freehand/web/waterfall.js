@@ -333,7 +333,9 @@ window.freehandWaterfall = (() => {
     top.append(el('span'));
     bottom.append(el('span'));
     for (const f of lanes) {
-      top.append(plus(f));
+      const header = el('div', 'wf-top-cell');
+      header.append(plus(f));
+      top.append(header);
       const controls = el('div', 'wf-controls');
       const title = f.active ? tr('Pause', '暂停') : f.held ? tr('Continue', '继续') : tr('Start', '开始');
       const run = button('wf-control' + (f.held ? ' held' : ''), f.problem ? `${title}\n${f.problem}` : title,

@@ -76,6 +76,17 @@ def test_board_and_details(board, chrome_page):
         if (button.width !== 16 || icon.width !== 14 || icon.left < button.left || icon.right > button.right ||
             icon.top < button.top || icon.bottom > button.bottom) return false;
         const cells = area.querySelectorAll('.wf-cell');
+        const projectsBottom = $('wf-projects').getBoundingClientRect().bottom;
+        const headers = document.querySelectorAll('.wf-top-cell');
+        if (headers.length !== cells.length) return false;
+        for (const [i, header] of headers.entries()) {
+            const box = header.getBoundingClientRect(), line = getComputedStyle(header, '::before');
+            const cell = cells[i].getBoundingClientRect(), sectionLine = getComputedStyle(cells[i], '::before');
+            if (line.content === 'none' || line.width !== '1px' || line.backgroundColor !== sectionLine.backgroundColor ||
+                box.left + parseFloat(line.left) !== cell.left + parseFloat(sectionLine.left) ||
+                box.top + parseFloat(line.top) !== projectsBottom || box.bottom - parseFloat(line.bottom) !== cell.top)
+                return false;
+        }
         const footer = document.querySelector('.wf-footer').getBoundingClientRect();
         if (button.bottom !== footer.bottom) return false;
         let edge = button.right;
@@ -182,7 +193,8 @@ def test_busy_stage_grows_and_board_scrolls(board, chrome_page):
             [...document.querySelectorAll('.wf-area')].every(a => a.scrollHeight <= a.clientHeight);
     })()""")
     review_screenshots(page, 'waterfall-overflow')
-    controls = "['.wf-plus', '.wf-control'].map(s => document.querySelector(s).getBoundingClientRect().top)"
+    controls = ("['.wf-top-cell', '.wf-plus', '.wf-control']"
+                ".map(s => document.querySelector(s).getBoundingClientRect().top)")
     before = page.eval(controls)
     page.eval("document.querySelector('.wf-viewport').scrollTop = 10000")
     scroll_top = "document.querySelector('.wf-viewport').scrollTop"
