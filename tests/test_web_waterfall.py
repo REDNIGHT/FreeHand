@@ -75,15 +75,16 @@ def test_board_and_details(board, chrome_page):
             versions.left !== start || versions.bottom + 2 !== button.top) return false;
         if (button.width !== 16 || icon.width !== 14 || icon.left < button.left || icon.right > button.right ||
             icon.top < button.top || icon.bottom > button.bottom) return false;
-        const cells = area.querySelectorAll('.wf-cell');
+        const columns = [...document.querySelectorAll('.wf-column')];
+        const cells = columns.map(column => column.querySelector('.wf-cell'));
         const projectsBottom = $('wf-projects').getBoundingClientRect().bottom;
         const headers = document.querySelectorAll('.wf-top-cell');
         if (headers.length !== cells.length) return false;
         for (const [i, header] of headers.entries()) {
             const box = header.getBoundingClientRect(), line = getComputedStyle(header, '::before');
-            const cell = cells[i].getBoundingClientRect(), sectionLine = getComputedStyle(cells[i], '::before');
-            if (line.content === 'none' || line.width !== '1px' || line.backgroundColor !== sectionLine.backgroundColor ||
-                box.left + parseFloat(line.left) !== cell.left + parseFloat(sectionLine.left) ||
+            const cell = cells[i].getBoundingClientRect(), guide = getComputedStyle(columns[i], '::before');
+            if (line.content === 'none' || line.width !== '1px' || line.backgroundColor !== guide.backgroundColor ||
+                box.left + parseFloat(line.left) !== columns[i].getBoundingClientRect().left + parseFloat(guide.left) ||
                 box.top + parseFloat(line.top) !== projectsBottom || box.bottom - parseFloat(line.bottom) !== cell.top)
                 return false;
         }
@@ -112,16 +113,15 @@ def test_board_and_details(board, chrome_page):
         if (!long || long.scrollWidth <= long.clientWidth || getComputedStyle(long).textOverflow !== 'ellipsis' ||
             long.textContent !== '搜索建议与关键词高亮优化') return false;
         const buttons = document.querySelectorAll('.wf-plus');
-        return [...document.querySelectorAll('.wf-area')].every(area =>
-            [...area.querySelectorAll('.wf-cell')].every((cell, i) =>
-                [...cell.querySelectorAll('.wf-dot')].every(dot => {
-                    const face = dot.querySelector('span');
-                    if (i === 1) return face.offsetWidth > 90 && face.offsetHeight === 22 &&
-                        dot.textContent === dot.title && face.contains(dot.querySelector('bdi'));
-                    return face.offsetWidth === 22 && center(face) === center(buttons[i]);
-                })));
+        return columns.every((column, i) => [...column.querySelectorAll('.wf-dot')].every(dot => {
+            const face = dot.querySelector('span');
+            if (i === 1) return face.offsetWidth > 90 && face.offsetHeight === 22 &&
+                dot.textContent === dot.title && face.contains(dot.querySelector('bdi'));
+            return face.offsetWidth === 22 && center(face) === center(buttons[i]);
+        }));
     })()""")
-    heights = "[...document.querySelectorAll('.wf-area')].map(area => area.offsetHeight)"
+    heights = ("[...document.querySelectorAll('.wf-column:first-child .wf-area, .wf-track > .wf-area')]"
+               ".map(area => area.offsetHeight)")
     centered = """[...document.querySelectorAll('.wf-label')].every(label => {
         const rect = label.getBoundingClientRect(), area = label.parentElement.getBoundingClientRect();
         const toggle = document.querySelector('.wf-toggle').getBoundingClientRect();
@@ -134,9 +134,10 @@ def test_board_and_details(board, chrome_page):
     assert running == 44 and prep == queued == done
     assert page.eval("((v) => v.scrollHeight === v.clientHeight)(document.querySelector('.wf-viewport'))")
     assert page.eval("""(() => {
-        const colors = [...document.querySelectorAll('.wf-area')].slice(0, 4)
-            .map(area => getComputedStyle(area).backgroundColor);
-        return colors[0] !== colors[1] && colors[0] === colors[2] && colors[1] === colors[3];
+        const queue = document.querySelector('.wf-column [data-stage=queued]');
+        const done = getComputedStyle(document.querySelector('.wf-columns'), '::before').backgroundColor;
+        return getComputedStyle(queue, '::before').backgroundColor === done &&
+            getComputedStyle(queue.querySelector('.wf-label')).backgroundColor !== done;
     })()""")
     review_screenshots(page, 'waterfall-details')
     click(page, '.wf-toggle')
@@ -171,6 +172,104 @@ def test_board_and_details(board, chrome_page):
     assert page.eval("$('read-only').dataset.mode === 'read_only' && $('read-only').disabled")
 
 
+def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, chrome_page):
+    page = chrome_page
+    other = board.post('add', directory='search', branch='search', **board.source)['id']
+    docs = board.post('add', directory='docs', branch='docs', **board.source)['id']
+    delivery = board.post('add', directory='delivery', branch='delivery', **board.source)['id']
+    for flow, count in [(board.flow, 2), (other, 1), (docs, 0), (delivery, 3)]:
+        for i in range(count):
+            sid = board.post('create', flow=flow)['id']
+            session.set_title(board.client.hub.controller(sid).dir, f'完成事项 {i + 1}')
+            board.post('move', flow=flow, id=sid, stage='done')
+    first = board.create()
+    pinned = board.post('create', flow=other)['id']
+    session.set_title(board.client.hub.controller(first).dir, '组件方案评审')
+    session.set_title(board.client.hub.controller(pinned).dir, '搜索流管理')
+    board.post('pin', flow=other, id=pinned)
+    show(board, page)
+    click(page, f'.wf-lane[data-flow="{other}"]')
+    page.wait_for("!!document.querySelector('.wf-info dd')")
+
+    def layout():
+        return page.eval("""[...document.querySelectorAll('.wf-column')].map(column => {
+            const origin = column.getBoundingClientRect().top;
+            return Object.fromEntries([...column.querySelectorAll('.wf-area')].map(area => {
+                const box = area.getBoundingClientRect();
+                const name = area.querySelector('.wf-label')?.textContent;
+                return [area.dataset.stage, [box.top - origin, box.height, name]];
+            }));
+        })""")
+
+    main, side, third, fourth = layout()
+    assert len({col['done'][0] for col in (main, side, third, fourth)}) == 1
+    assert fourth['done'][1] > main['done'][1] > side['done'][1] == third['done'][1]
+    aligned = """(() => {
+        const body = document.querySelector('.wf-columns'), band = getComputedStyle(body, '::before');
+        const rect = e => e.getBoundingClientRect();
+        const columns = [...body.querySelectorAll('.wf-column')];
+        const ends = columns.map(col => col.querySelector('[data-stage=done]'));
+        const guides = columns.map(col => rect(col).left + parseFloat(getComputedStyle(col, '::before').left));
+        const bandLeft = rect(body).left + parseFloat(band.left);
+        const bandRight = bandLeft + parseFloat(band.width);
+        if (band.content === 'none' || bandLeft !== guides[0] || bandRight !== rect(ends.at(-1)).right ||
+            bandRight > rect(document.querySelector('.wf-add')).left ||
+            parseFloat(band.height) + parseFloat(band.borderTopWidth) !== Math.max(...ends.map(e => rect(e).height)))
+            return false;
+        if (!columns.every((col, i) => {
+            const queue = col.querySelector('[data-stage=queued]');
+            const fill = getComputedStyle(queue, '::before');
+            const left = rect(queue).left + parseFloat(fill.left);
+            return fill.backgroundColor === band.backgroundColor && left === guides[i] &&
+                left + parseFloat(fill.width) === (guides[i + 1] ?? bandRight);
+        })) return false;
+        return [...document.querySelectorAll('.wf-controls')].every((group, i) => {
+            const cell = rect(ends[i].querySelector('.wf-cell'));
+            const lane = rect(group.querySelector('.wf-lane'));
+            const faces = [...ends[i].closest('.wf-column').querySelectorAll('.wf-dot > span')];
+            return rect(group).left === cell.left && rect(group).right === cell.right &&
+                [...group.children].every(button =>
+                    rect(button).left >= cell.left && rect(button).right <= cell.right) &&
+                faces.every(face => rect(face).left === lane.left && rect(face).right === lane.right);
+        });
+    })()"""
+    labels_follow_first = """[...document.querySelectorAll('.wf-column:first-child .wf-label')].every(label => {
+        return label.getBoundingClientRect().left === label.parentElement.getBoundingClientRect().left;
+    })"""
+    assert page.eval(aligned)
+    assert page.eval(labels_follow_first)
+    viewport = "document.querySelector('.wf-viewport')"
+    page.eval(f"{viewport}.scrollLeft = {viewport}.scrollWidth")
+    assert page.eval(f"{viewport}.scrollLeft > 0")
+    assert page.eval(aligned)
+    assert page.eval(labels_follow_first)
+    page.eval(f"{viewport}.scrollLeft = 0")
+    assert list(main) == ['prep', 'queued', 'running', 'done']
+    assert [r[2] for r in main.values()] == ['准备', '排队', '执行中', '结束']
+    assert list(side) == ['pinned', 'prep', 'queued', 'running', 'done']
+    assert all(r[2] is None for r in side.values())
+    center = page.eval("document.querySelector('.wf-stack').getBoundingClientRect().height / 2")
+    for col in (main, side):
+        y, height, _ = col['running']
+        assert abs(y + height / 2 - center) < 1
+    assert main['queued'][0] < side['queued'][0]
+    titles = ('搜索建议', '关键词高亮', '历史记录', '搜索快捷键', '最近访问', '结果排序', '空结果提示', '搜索范围')
+    for title in titles:
+        sid = board.post('create', flow=other)['id']
+        session.set_title(board.client.hub.controller(sid).dir, title)
+    click(page, ".wf-project[aria-pressed=true]")
+    page.wait_for("document.querySelectorAll('.wf-dot.prep').length === 9")
+    new_main, new_side, new_third, new_fourth = layout()
+    assert new_third == third and new_fourth == fourth
+    assert new_side['done'] == side['done']
+    assert new_main == main
+    assert new_side['prep'][1] > side['prep'][1]
+    assert new_side['pinned'] == side['pinned']
+    assert new_side['queued'][0] == new_side['prep'][0] + new_side['prep'][1]
+    assert new_side['running'][0] > side['running'][0]
+    review_screenshots(page, 'waterfall-independent-columns')
+
+
 def test_busy_stage_grows_and_board_scrolls(board, chrome_page):
     page = chrome_page
     search = board.post('add', directory='search', branch='search', **board.source)['id']
@@ -180,10 +279,12 @@ def test_busy_stage_grows_and_board_scrolls(board, chrome_page):
         sid = board.post('create', flow=search)['id']
         session.set_title(board.client.hub.controller(sid).dir, title)
     show(board, page)
+    page.set_viewport(1440, 600)
     click(page, f'.wf-lane[data-flow="{search}"]')
     page.wait_for("!!document.querySelector('.wf-info dd')")
-    prep, queued, running, done = page.eval("[...document.querySelectorAll('.wf-area')].map(a => a.offsetHeight)")
-    assert prep > queued == done > running == 44
+    prep, queued, running, done = page.eval("[...document.querySelectorAll('.wf-column:nth-child(2) .wf-area')]"
+                                           ".map(a => a.offsetHeight)")
+    assert prep > queued == done == running == 44
     assert page.eval("""(() => {
         const viewport = document.querySelector('.wf-viewport');
         const edge = viewport.getBoundingClientRect().right;
@@ -385,7 +486,7 @@ def test_pinned_management_area(board, chrome_page):
         page.wait_for(f'!!document.querySelector(`.wf-dot.pinned[data-id="{sid}"]`)')
     assert page.eval("[...document.querySelectorAll('.wf-dot.pinned')].map(b => b.dataset.id)") == [b, a]
     assert page.eval("document.querySelector('[data-stage=pinned]').nextElementSibling.dataset.stage") == 'prep'
-    assert page.eval(f'!document.querySelector(`[data-stage=pinned] [data-flow="{other}"] .wf-dot`)')
+    assert page.eval(f'!document.querySelector(`[data-stage=pinned] [data-flow="{other}"]`)')
     assert page.eval("!document.querySelector('.wf-dot.prep') && !document.querySelector('.wf-dot.pinned').draggable")
     click(page, f'.wf-dot.pinned[data-id="{a}"]')
     page.wait_for(f"view.session === '{a}' && !$('input').disabled")

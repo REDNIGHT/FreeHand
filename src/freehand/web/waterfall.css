@@ -24,6 +24,9 @@
   --lane: 24px; --control: 39px; --play-size: 24px; --stage: 44px;
   --footer: calc(var(--control) + var(--lane));
   --play-center: calc(var(--control) - var(--play-size) / 2);
+  --wf-stage-fill: light-dark(#ffffff, #1e1e24);
+  --wf-guide-inset: 6px; --wf-first-guide: calc(var(--wf-label-width) + var(--wf-guide-inset));
+  --wf-cell-start: 11px; --wf-cell-end: 1px; --wf-dot-pad: 2px; --wf-dot-size: 22px;
   width: max-content; min-width: 100%; min-height: 100%; flex: none; }
 .wf-grid { display: grid; grid-template-columns: var(--wf-cols); }
 .wf-top, .wf-footer { position: sticky; background: var(--side); z-index: 4; }
@@ -33,23 +36,44 @@
 .wf-plus { display: grid; place-items: center; margin-left: 13px; width: 22px; height: 22px; color: var(--muted);
   border: 1px solid var(--hair); border-radius: 50%; background: var(--raised); }
 .wf-plus .i, .wf-add .i { width: 14px; height: 14px; }
+.wf-columns { position: relative; min-height: calc(100cqh - var(--top) - var(--footer));
+  grid-template-rows: minmax(min-content, 1fr) auto; }
+/* Use the visible guide as the start of the stage paint, without moving the drop targets. */
+.wf-columns::before { content: ''; position: absolute; grid-area: 2 / 1 / 3 / flow-end;
+  inset: 0 0 0 var(--wf-first-guide); pointer-events: none;
+  background: var(--wf-stage-fill); border-top: 1px solid var(--hair); }
+.wf-column { --wf-stage-start: var(--wf-guide-inset); --wf-stage-end: calc(-1 * var(--wf-guide-inset));
+  position: relative; min-width: 0; display: grid; grid-row: span 2; grid-template-rows: subgrid; }
+.wf-column:first-child { --wf-stage-start: var(--wf-first-guide); grid-column: span 2; }
+.wf-column:last-child { --wf-stage-end: 0px; }
+.wf-stack { display: flex; flex-direction: column; }
+/* Balance the running section without shrinking either group or coupling the columns. */
+.wf-flank { flex: 1 0 0px; min-height: min-content; }
 .wf-area { position: relative; min-height: var(--stage); background: var(--side); }
-.wf-area:nth-child(even of .wf-area) { --side: light-dark(#ffffff, #1e1e24); }
-.wf-track:not(.wf-summary) .wf-area:not([data-stage=running], [data-stage=pinned]) {
-  min-height: max(var(--stage), (100cqh - var(--top) - var(--footer) - var(--stage)) / 3);
-}
-.wf-area[data-stage=running] { height: var(--stage); }
+.wf-track > .wf-area:nth-child(even of .wf-area),
+.wf-column .wf-area:is([data-stage=queued], [data-stage=done]) > .wf-cell { --side: var(--wf-stage-fill); }
+.wf-column .wf-area { display: grid; grid-template-columns: minmax(0, 1fr); background: transparent; }
+.wf-column:first-child .wf-area { grid-template-columns: var(--wf-label-width) minmax(0, 1fr); }
+.wf-column > [data-stage=done] { align-self: start; padding-top: 1px; }
 .wf-area[data-stage=pinned] .wf-label { top: auto; color: var(--accent); }
 .wf-area + .wf-area { border-top: 1px solid var(--hair); }
+.wf-stack .wf-area:is(.wf-area + .wf-area, [data-stage=running]) { border-top: 1px solid transparent; }
+.wf-stack .wf-area::before { content: ''; position: absolute; pointer-events: none;
+  inset: 0 var(--wf-stage-end) 0 var(--wf-stage-start); }
+.wf-stack .wf-area:is(.wf-area + .wf-area, [data-stage=running])::before {
+  top: -1px; border-top: 1px solid var(--hair); }
+.wf-stack .wf-area[data-stage=queued]::before { background: var(--wf-stage-fill); }
 .wf-label { color: var(--muted); font-size: 10px; line-height: var(--toggle); place-self: center start;
   writing-mode: vertical-rl; text-orientation: sideways; white-space: nowrap;
-  position: sticky; left: 0; top: var(--top); background: var(--side); z-index: 3; }
-.wf-cell { position: relative; min-width: 0; padding: 5px 1px 5px 11px; }
-.wf-top-cell::before, .wf-cell::before, .wf-controls::before { content: ''; position: absolute; inset: 0 auto 0 6px; width: 1px;
+  position: sticky; top: var(--top); background: var(--side); z-index: 3; }
+.wf-cell { position: relative; min-width: 0; padding: 5px var(--wf-cell-end) 5px var(--wf-cell-start); }
+.wf-top-cell::before, .wf-column::before, .wf-grid > .wf-cell::before, .wf-controls::before {
+  content: ''; position: absolute; inset: 0 auto 0 var(--wf-guide-inset); width: 1px;
   background: color-mix(in srgb, var(--muted) 45%, transparent); }
+.wf-column::before { left: var(--wf-stage-start); z-index: 2; pointer-events: none; }
 .wf-item { display: flex; align-items: center; min-height: 29px; position: relative; }
 .wf-dot { --dot: var(--muted); }
-.wf-dot { display: flex; width: 100%; padding: 2px; border-radius: 14px; cursor: grab; z-index: 1; }
+.wf-dot { display: flex; width: 100%; padding: var(--wf-dot-pad); border-radius: 14px; cursor: grab; z-index: 1; }
 .wf-dot:active { cursor: grabbing; }
 .wf-dot.pinned { --dot: var(--accent); cursor: pointer; }
 .wf-dot.pinned .i { width: 13px; height: 13px; flex: none; }
@@ -59,7 +83,8 @@
 .wf-dot.stopped { --dot: var(--red); color: var(--red); position: relative; }
 .wf-stop { position: absolute; top: -2px; right: 0; border-radius: 50%; width: 13px; line-height: 13px;
   background: var(--red); color: white; font-size: 10px; text-align: center; box-shadow: 0 0 0 1px var(--side); }
-.wf-dot span { display: flex; align-items: center; justify-content: center; width: 22px; height: 22px;
+.wf-dot span { display: flex; align-items: center; justify-content: center;
+  width: var(--wf-dot-size); height: var(--wf-dot-size);
   border-radius: 11px;
   background: var(--raised); color: var(--dot); border: 1px solid var(--dot); font-size: 11px; font-weight: 500; }
 .wf-dot .wf-pill { width: 100%; padding: 0 6px; }
@@ -97,11 +122,15 @@
 .wf-bottom { height: 100%; }
 .wf-bottom::before { content: ''; position: absolute; inset: calc(var(--play-center) - .5px) 0 auto var(--toggle);
   border-top: 1px solid var(--hair); pointer-events: none; }
-.wf-controls { position: relative; display: grid; grid-template-rows: var(--control) var(--lane);
-  padding-left: 10px; margin-right: -3px; min-width: 0;
+.wf-controls { --wf-control-inset: 10px; position: relative; display: grid;
+  grid-template-rows: var(--control) var(--lane); padding-left: var(--wf-control-inset); min-width: 0;
   /* Mask the rule behind the icon even when the button itself is translucent. */
   background: linear-gradient(var(--side) 0 0) center top / var(--play-size) var(--control) no-repeat content-box; }
-.wf-lane { min-width: 0; padding: 2px 3px; font-size: 11px; }
+/* Align the painted flow name with the conversation faces, not their wider hit areas. */
+.wf-lane { min-width: 0; padding: 2px 3px; font-size: 11px;
+  margin-inline: calc(var(--wf-cell-start) + var(--wf-dot-pad) - var(--wf-control-inset))
+    calc(var(--wf-cell-end) + var(--wf-dot-pad)); }
+.wf-controls:not(.wf-wide) .wf-lane { width: var(--wf-dot-size); padding-inline: 0; }
 .wf-control { display: grid; place-items: end center; min-width: 0; color: var(--accent);
   font-size: 16.5px; line-height: var(--play-size); }
 .wf-control .i { width: var(--play-size); height: var(--play-size); fill: currentColor; }
@@ -110,7 +139,8 @@
 .wf-project, .wf-ref, .wf-dot bdi, .wf-lane bdi { white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
 .wf-lane bdi { display: block; direction: rtl; text-align: center; line-height: 17px; }
-.wf-add { display: grid; place-items: center; width: var(--lane); height: var(--lane); place-self: end; }
+.wf-add { grid-column: flow-end / -1; display: grid; place-items: center;
+  width: var(--lane); height: var(--lane); place-self: end; }
 .wf-empty { display: flex; align-items: center; gap: 6px; margin: auto; color: var(--accent); padding: 9px; }
 .wf-toggle { position: absolute; left: 0; bottom: 0; z-index: 1;
   display: grid; place-items: center; width: var(--toggle); height: var(--toggle);
