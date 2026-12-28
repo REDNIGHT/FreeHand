@@ -239,6 +239,8 @@ const withCwd = (path) => view.cwd === undefined ? path
   : `${path}${path.includes("?") ? "&" : "?"}${view.cwd === null ? "no_project=1"
     : `cwd=${encodeURIComponent(view.cwd)}`}`;
 const fetchConnectionModels = async (id) => {
+  const saving = modelListSaves.get(id);
+  if (saving) await saving;
   let response;
   try {
     response = await fetch(withCwd(`/api/models?connection=${encodeURIComponent(id)}`),
@@ -1027,6 +1029,10 @@ function addTool(name, args) {
   const summary = el("summary");
   const description = name === "bash" ? toolDescription(args) : "";
   const asked = name === "request_user_input";
+  // Waiting by ID carries no new questions. Use the original titles here and in a later skip.
+  if (asked && args?.request_id && view.asks.has(args.request_id)) {
+    args = { ...args, questions: view.asks.get(args.request_id).map((title) => ({ title })) };
+  }
   const cmd = el("span", description || asked ? "cmd description" : "cmd");
   if (description) cmd.textContent = description;
   else if (name === "bash") cmd.append(icon("prompt"), String(args.command ?? ""));
@@ -1680,26 +1686,32 @@ async function fileAction(sid, path, action) {
 }
 
 async function fileMenu(anchor, sid, path, extra = []) {
+  let info;
   try {
-    const info = await api(`/api/sessions/${sid}/file-info?path=${encodeURIComponent(path)}`);
-    if (view.session !== sid || !anchor.isConnected) return;
-    popMenu(anchor, [
-      info.name,
-      [isImagePath(info.name) || anchor.matches("img.md-img") ? "Preview image" : "Preview in sidebar", () => {
-        if (anchor.matches("img.md-img")) viewPicture({ target: anchor });
-        else previewFile(sid, path);
-      }],
-      ...(info.can_browse ? [["Open in browser", () => fileAction(sid, path, "browser")]] : []),
-      ...(info.can_edit ? [["Open in editor", () => fileAction(sid, path, "editor")]] : []),
-      ...(info.can_open ? [["Open with default app", () => fileAction(sid, path, "open")]] : []),
-      ...(info.can_preview ? [["Open in Preview", () => fileAction(sid, path, "preview")]] : []),
-      [info.reveal_label, () => fileAction(sid, path, "reveal")],
-      ...extra,
-      "-",
-      ["Download", () => { void downloadFile(sid, path, info.name); }],
-      ["Copy path", () => copy(info.path, "file path copied")],
-    ]);
-  } catch (err) { toast(err.message); }
+    info = await api(`/api/sessions/${sid}/file-info?path=${encodeURIComponent(path)}`);
+  } catch (err) {
+    if (!err.location) return toast(err.message);
+    info = { ...err.location, locationOnly: true };
+  }
+  if (view.session !== sid || !anchor.isConnected) return;
+  const reveal = [info.reveal_label, () => fileAction(sid, path, "reveal")];
+  const copyPath = ["Copy path", () => copy(info.path, "file path copied")];
+  popMenu(anchor, info.locationOnly ? [info.name, reveal, copyPath] : [
+    info.name,
+    [isImagePath(info.name) || anchor.matches("img.md-img") ? "Preview image" : "Preview in sidebar", () => {
+      if (anchor.matches("img.md-img")) viewPicture({ target: anchor });
+      else previewFile(sid, path);
+    }],
+    ...(info.can_browse ? [["Open in browser", () => fileAction(sid, path, "browser")]] : []),
+    ...(info.can_edit ? [["Open in editor", () => fileAction(sid, path, "editor")]] : []),
+    ...(info.can_open ? [["Open with default app", () => fileAction(sid, path, "open")]] : []),
+    ...(info.can_preview ? [["Open in Preview", () => fileAction(sid, path, "preview")]] : []),
+    reveal,
+    ...extra,
+    "-",
+    ["Download", () => { void downloadFile(sid, path, info.name); }],
+    copyPath,
+  ]);
 }
 
 function fileClick(event) {
@@ -3295,7 +3307,7 @@ function commandPalette() {
           label: titlePreview(s) || "(no title)", detail: s.project || "No project", line: found ? s.line : "",
           run: () => guard(openSession)(s.id),
         }))],
-        ["Projects", (found ? found.projects : projects.filter((p) => matches(p.name))).filter((p) => !p.missing)
+        ["Projects", (found ? found.projects : projects.filter((p) => projectMatches(p, q))).filter((p) => !p.missing)
           .slice(0, 20).map((p) => ({ label: p.name, detail: short(p.path), run: () => guard(openFolder)(p.path) }))],
         ["Actions", [
           ...(matches("Filter sessions") ? [{ label: "Filter sessions", detail: "Search in the sidebar",
@@ -3549,11 +3561,10 @@ function questionPage(q, index, draft) {
   return { body, read, title: q.title };
 }
 
-function questionForm(request, expanded) {
+function questionForm() {
   const form = el("form", "question-card"), bar = el("div", "question-actions");
-  form.dataset.id = request.id;
   form.autocomplete = "off";
-  const pages = request.questions.map((q, i) => questionPage(q, i, request.draft?.[i])), count = pages.length;
+  const groups = new Map();
   // Open, the question is a heading over its answers and the fold mark is a small button beside the pager: a
   // question drawn as one wide button took the focus ring of a text field. Folded, one line says what is asked
   // and what is picked so far.
@@ -3565,29 +3576,28 @@ function questionForm(request, expanded) {
   toggle.append(el("span", "answer-mark"), brief, preview, icon("down"));
   const pager = el("div", "question-pager"), position = el("span");
   const prev = el("button", "icon"), next = el("button", "icon");
-  if (count > 1) {
-    for (const [button, step, label] of [[prev, -1, "Previous question"], [next, 1, "Go to next question"]]) {
-      button.type = "button";
-      button.title = label;
-      button.setAttribute("aria-label", label);
-      button.append(icon(step < 0 ? "back" : "chev"));
-      button.onclick = () => move(step);
-    }
-    pager.append(position, prev, next);
+  for (const [button, step, label] of [[prev, -1, "Previous question"], [next, 1, "Go to next question"]]) {
+    button.type = "button";
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.append(icon(step < 0 ? "back" : "chev"));
+    button.onclick = () => move(step);
   }
+  pager.append(position, prev, next);
   header.append(kicker, pager, toggle);
-  const note = el("span", "question-label"), skip = el("button", "quiet", count > 1 ? "Skip all" : "Skip");
-  const submit = el("button", "btn ink"), advance = el("span", "", "Next");
-  const sendLabel = el("span", "", count > 1 ? "Send answers" : "Send answer");
+  const note = el("span", "question-label"), skip = el("button", "quiet");
+  const submit = el("button", "btn ink"), advance = el("span", "", "Next"), sendLabel = el("span");
   advance.append(icon("chev"));
   submit.append(advance, sendLabel);
   skip.type = "button";
   submit.type = "submit";
   bar.append(note, skip, submit);
-  form.append(header, title, ...pages.map((p) => p.body), bar);
-  let active = 0, open = expanded;
+  form.append(header, title, bar);
+  let pages, current, open = !matchMedia("(max-width: 600px)").matches;
   function update() {
-    const current = pages[active], last = active === count - 1;
+    const group = current.group, index = pages.indexOf(current), last = current === group.pages.at(-1);
+    const many = group.pages.length > 1, separate = groups.size > 1;
+    form.dataset.id = group.id;
     form.classList.toggle("collapsed", !open);
     bar.hidden = pager.hidden = kicker.hidden = title.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
@@ -3596,22 +3606,29 @@ function questionForm(request, expanded) {
     if (title.textContent !== current.title) title.textContent = brief.textContent = current.title;
     const value = open ? "" : current.read();
     if (preview.textContent !== value) preview.textContent = value;
-    pages.forEach((p, i) => { p.body.hidden = !open || active !== i; });
-    if (count > 1) {
-      position.textContent = `${active + 1} / ${count}`;
-      prev.disabled = skip.disabled || active === 0;
-      next.disabled = skip.disabled || last;
-    }
+    pages.forEach((p) => { p.body.hidden = !open || p !== current; });
+    pager.hidden = !open || pages.length === 1;
+    position.textContent = `${index + 1} / ${pages.length}`;
+    prev.disabled = group.sending || index === 0;
+    next.disabled = group.sending || index === pages.length - 1;
+    skip.disabled = group.sending;
+    skip.textContent = !many ? "Skip" : separate ? "Skip group" : "Skip all";
+    sendLabel.textContent = !many ? "Send answer" : separate ? "Send group" : "Send answers";
     advance.hidden = last;
     sendLabel.hidden = !last;
-    submit.disabled = skip.disabled || !(last ? pages.every((p) => p.read()) : current.read());
-    if (count > 1) note.textContent = "";
-    else if (request.wait) note.textContent = "Waiting for your answer.";
+    submit.disabled = group.sending || !(last ? group.pages.every((p) => p.read()) : current.read());
+    if (separate && many) {
+      const start = pages.indexOf(group.pages[0]) + 1;
+      const range = `${start}–${start + group.pages.length - 1}`;
+      note.textContent = group.wait ? `Waiting for answers ${range}` : `Questions ${range}`;
+    } else if (group.wait) note.textContent = "Waiting for your answer.";
+    else if (many || separate) note.textContent = "";
     else note.textContent = view.state?.busy ? "Still working. Answer when you can." : "Answer to continue from here.";
   }
   function move(step) {
-    if (skip.disabled || !pages[active + step]) return;
-    active += step;
+    const target = pages[pages.indexOf(current) + step];
+    if (skip.disabled || !target) return;
+    current = target;
     update();
     // Never focus an answer field on arrival or open the phone keyboard just to turn a page: the new question
     // takes the focus, so it is read out and Tab goes on to its answers.
@@ -3630,16 +3647,46 @@ function questionForm(request, expanded) {
       toggle.focus();
     }
   };
-  form.refreshQuestion = update;
+  // The server lists blocking requests first. Keep the person's page, controls and order across SSE updates.
+  form.refreshQuestions = (requests) => {
+    for (const [id, group] of groups) {
+      if (requests.some((r) => r.id === id)) continue;
+      group.pages.forEach((p) => p.body.remove());
+      groups.delete(id);
+    }
+    for (const request of requests) {
+      const id = request.id;
+      if (!groups.has(id)) {
+        const group = { id, sending: false };
+        group.pages = request.questions.map((q, i) => ({
+          ...questionPage(q, `${id}-${i}`, request.draft?.[i]), group,
+        }));
+        bar.before(...group.pages.map((p) => p.body));
+        groups.set(id, group);
+      }
+      groups.get(id).wait = request.wait;
+    }
+    pages = [...groups.values()].flatMap((group) => group.pages);
+    if (!pages.includes(current)) current = pages[0];
+    update();
+  };
+  form.reopen = (id) => {
+    current = groups.get(id).pages[0];
+    open = true;
+    update();
+    title.focus({ preventScroll: true });
+  };
   form.oninput = update;
+  form.drafted = () => [...groups.values()].filter((g) => g.sending || g.pages.some((p) => p.read())).map((g) => g.id);
   async function respond(values) {
-    if (skip.disabled) return;
-    const sid = view.session;
-    skip.disabled = submit.disabled = true;
+    const group = current.group, sid = view.session;
+    if (group.sending) return;
+    group.sending = true;
+    update();
     try {
-      await api(at("answer"), { id: request.id, answers: values });
+      await api(at("answer"), { id: group.id, answers: values });
     } catch (err) {
-      skip.disabled = false;
+      group.sending = false;
       update();
       if (view.session === sid) notice(err.message);
     }
@@ -3648,25 +3695,21 @@ function questionForm(request, expanded) {
   form.onsubmit = (event) => {
     event.preventDefault();
     if (submit.disabled || !open) return;
-    if (active < count - 1) move(1);
-    else respond(pages.map((p) => p.read()));
+    if (current !== current.group.pages.at(-1)) move(1);
+    else respond(current.group.pages.map((p) => p.read()));
   };
-  update();
   return form;
 }
 
-// Keep the same controls through SSE updates: a question must not steal focus or replace a draft.
 function syncQuestions(state) {
   const box = $("questions"), requests = state?.questions || [];
   box.hidden = !requests.length;
-  for (const form of [...box.children]) {
-    if (!requests.some((q) => q.id === form.dataset.id)) form.remove();
+  if (!requests.length) {
+    if (box.firstElementChild) box.replaceChildren();
+    return;
   }
-  requests.forEach((request, index) => {
-    const current = box.children[index];
-    if (current?.dataset.id === request.id) current.refreshQuestion();
-    else box.insertBefore(questionForm(request, !index && !matchMedia("(max-width: 600px)").matches), current || null);
-  });
+  if (!box.firstElementChild) box.append(questionForm());
+  box.firstElementChild.refreshQuestions(requests);
 }
 
 function setState(state, opening) {
@@ -3694,13 +3737,39 @@ function setState(state, opening) {
   if (busy && state.since) view.turnStart = state.since * 1000;
   setWorking(busy);
   $("composer").classList.toggle("busy", busy);
-  $("crumb").textContent = state ? (state.project === null ? "No project" : baseName(state.project || state.cwd)) : "";
-  $("crumb").title = state?.cwd || "";
+  drawProjectName();
   drawModel();
   $("more").disabled = !state;
   if (state || view.projectView) $("new").removeAttribute("aria-current");
   else $("new").setAttribute("aria-current", "page");
   if (!state) setChanges(null);
+}
+
+function projectName(path) {
+  const overview = view.overview;
+  if (overview?.project_name && path === overview.cwd) return overview.project_name;
+  return overview?.projects?.find((p) => p.path === path)?.name || baseName(path);
+}
+
+function projectMatches(p, q) {
+  return p.name.toLowerCase().includes(q) || Boolean(p.path && baseName(p.path).toLowerCase().includes(q));
+}
+
+function drawProjectName() {
+  const state = view.state, crumb = $("crumb");
+  const project = view.projectView, name = view.overview?.project_name;
+  if (name && project && !project.nodeId && project.path === view.overview.cwd && project.name !== name) {
+    // A rename must not rebuild project settings: a source path or script can still be in progress.
+    project.name = name;
+    $("title").textContent = name;
+    const label = document.querySelector(".project-info .project-name");
+    if (label) label.textContent = name;
+  }
+  crumb.classList.toggle("raw", Boolean(state && state.project !== null));
+  crumb.textContent = state ? (state.project === null ? "No project" : projectName(state.project || state.cwd)) : "";
+  crumb.title = state?.cwd || "";
+  const label = !view.session && log.querySelector(".welcome .where b");
+  if (label && place()) label.textContent = projectName(place());
 }
 
 // The tab's title: the session's, after a mark while a session works (● ) or one finished unseen (✓ ).
@@ -3954,7 +4023,7 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
     // A changed overview (for example, a turn from a second window) invalidates the open list, not every tick.
     const { kind, group } = view.sidebarPage;
     const summary = (o) => kind === "projects"
-      ? [o.projects_total, o.projects.map((p) => [p.path, p.count, p.archived, p.missing])]
+      ? [o.projects_total, o.projects.map((p) => [p.path, p.name, p.count, p.archived, p.missing])]
       : sessionGroups(o).find((p) => p.path === group.path);
     refreshSidebar = JSON.stringify(summary(view.overview)) !== JSON.stringify(summary(data));
   }
@@ -3967,6 +4036,7 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
   syncModels();
   const moved = view.cwd !== data.cwd;
   view.cwd = data.cwd;
+  drawProjectName();
   if (moved) queueMicrotask(() => dispatchEvent(new Event("freehand-state")));
   if (!view.models) prefetchModels();               // so the model picker opens with its list
   try { localStorage.setItem("freehand.cwd", data.cwd); } catch { /* not kept */ }
@@ -4022,8 +4092,6 @@ async function loadCommands(cwd = view.cwd) {
   drawCommandMarks();
 }
 
-const RECENT = { conversations: 3, sessions: 6, projects: 4 };
-
 // Which sessions the person has seen finished, kept in this browser: a session that ends while they are elsewhere
 // gets a green dot until they open it. One met for the first time counts as seen as it is.
 const seen = (() => { try { return JSON.parse(localStorage.getItem("freehand.seen") || "{}"); } catch { return {}; } })();
@@ -4076,7 +4144,7 @@ function orderSessions(sessions) {
   return [...sessions].sort((a, b) => rank(a) - rank(b) || Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
 }
 
-function sessionRow(s, meta = sessionTime(s), onSelect) {
+function sessionRow(s, meta = sessionTime(s), onSelect, project = false) {
   if (!(s.id in seen) || readingSession(s.id)) markSeen(s.id, s.updated);
   const busy = rowBusy(s), unread = unreadRow(s);
   const drafted = !busy && !unread && hasDraft(s.id);
@@ -4131,7 +4199,7 @@ function sessionRow(s, meta = sessionTime(s), onSelect) {
     info.textContent = many ? `${s.question_count} to answer` : "To answer";
     info.title = many ? `${s.question_count} questions for you` : "1 question for you";
     info.classList.add("asks");
-  }
+  } else if (project && meta !== "No project") info.classList.add("raw");
   row.append(name, info, more);
   const open = () => {
     onSelect?.(s.id);
@@ -4184,6 +4252,38 @@ function drawConversationDot() {
   if (view.sectionsFolded.has("conversations")) addFoldedDot(label, view.overview?.no_project?.sessions || []);
 }
 
+function renameProject(p) {
+  // A sidebar refresh while the menu was open may have replaced its row.
+  const head = document.querySelector(`[data-menu="project:${CSS.escape(p.path)}"]`)?.closest(".proj-head");
+  const label = head?.querySelector(".name");
+  if (!label) return;
+  const field = el("input");
+  field.setAttribute("aria-label", "Project name");
+  field.placeholder = "Use folder name";
+  field.value = p.name;
+  field.addEventListener("click", (event) => event.stopPropagation());
+  field.addEventListener("contextmenu", (event) => event.stopPropagation());
+  field.addEventListener("keydown", (event) => {
+    if (event.key === "F2") event.preventDefault();  // not the session title while editing a project
+    if (composing(event)) return;
+    if (event.key === "Enter" || event.key === "Escape") {
+      event.preventDefault();
+      if (event.key === "Escape") field.value = p.name;
+      head.focus();
+    }
+  });
+  field.addEventListener("blur", guard(async () => {
+    field.replaceWith(label);
+    const name = field.value.trim();
+    if (name === p.name) return;
+    await api("/api/projects/rename", { path: p.path, name });
+    await loadOverview();
+  }), { once: true });
+  label.replaceWith(field);
+  field.focus();
+  field.select();
+}
+
 function projectHead(p, open, toggle = null, browse = false) {
   const head = el("div", "proj-head");
   head.setAttribute("role", "button");
@@ -4203,6 +4303,7 @@ function projectHead(p, open, toggle = null, browse = false) {
   if (!p.missing) tool("plus", `New conversation in ${p.name}`, () => openFolder(p.path));
   const more = tool("more", "Project menu", (button) => popMenu(button, [
     ...(p.missing ? [] : [["New conversation here", () => openFolder(p.path)]]),
+    ...(p.path && !p.missing ? [["Rename…", () => renameProject(p)]] : []),
     ...(p.path ? [["Copy its path", () => copy(p.path, "path copied")]] : []),
     ...(p.archived ? [[`Archived sessions (${p.archived})…`, () => showArchived(p)]] : []),
     ...(p.path ? ["-", ["Remove from the sidebar", () => removeProject(p)]] : []),
@@ -4211,7 +4312,7 @@ function projectHead(p, open, toggle = null, browse = false) {
   // a closed folder for a folded project, an open one for a project whose conversations show
   const mark = icon(open ? "folderOpen" : "folder");
   mark.classList.add("fold-mark");
-  head.append(mark, el("span", "name", p.name), tools);
+  head.append(mark, el("span", "name raw", p.name), tools);
   if (browse) {
     head.classList.add("row", "folder");
     head.classList.toggle("current", open);
@@ -4232,13 +4333,19 @@ function projectHead(p, open, toggle = null, browse = false) {
     more.click();
   });
   head.addEventListener("keydown", (event) => {
-    if ((event.key === "Enter" || event.key === " ") && event.target === head) { event.preventDefault(); select(); }
+    if (event.target !== head || composing(event)) return;
+    if (p.path && !p.missing && event.key === "F2") {
+      event.preventDefault();
+      renameProject(p);
+    } else if (event.key === " " || event.key === "Enter") { event.preventDefault(); select(); }
   });
   return head;
 }
 
 // Keep the selected item in a short list without expanding every row before it.
-function recent(items, limit, selected) {
+const RECENT = { conversations: 3, sessions: 6, projects: 4 };
+function recent(items, kind, selected) {
+  const limit = view.overview?.sidebar_limits?.[kind] ?? RECENT[kind];
   const rows = items.slice(0, limit);
   const current = items.find(selected);
   if (current && !rows.includes(current)) rows[limit - 1] = current;
@@ -4247,7 +4354,7 @@ function recent(items, limit, selected) {
 
 function appendSessions(box, group) {
   const kind = group.path === null ? "conversations" : "sessions";
-  const rows = recent(orderSessions(group.sessions), RECENT[kind], (s) => s.id === view.session);
+  const rows = recent(orderSessions(group.sessions), kind, (s) => s.id === view.session);
   for (const s of rows) box.append(sessionRow(s));
   if (!rows.length) box.append(el("div", "none", group.archived ? `Only archived ${kind}` : `No ${kind} yet`));
   if (group.count > rows.length) box.append(viewAll(kind, group));
@@ -4371,12 +4478,13 @@ function drawSidebarPage(page) {
 function drawSessions() {
   if (view.treeDragging) return;
   const active = document.activeElement, root = $("sessions"), scroll = root.scrollTop;
-  const selector = view.tree ? ".tree-row, .proj-head" : ".row";
+  if (active?.matches(".proj-head input")) return;  // polling must not discard a name being edited
+  const selector = view.tree ? ".tree-row, .proj-head" : ".row, .proj-head";
   const focused = root.contains(active) ? active.closest?.(selector) : null;
   const menu = focused?.querySelector("[data-menu]")?.dataset.menu;
   drawSessionLists();
   view.treeUI.placeViewSwitch(active);
-  if (menu) {
+  if (menu && menu !== view.menuFrom?.dataset.menu) {
     const button = [...root.querySelectorAll("[data-menu]")].find((b) => b.dataset.menu === menu);
     const target = active.tagName === "BUTTON" ? button : button?.closest(selector);
     target?.focus({ preventScroll: true });
@@ -4418,13 +4526,13 @@ function drawSessionLists() {
   const projects = view.overview?.projects || [];
   if (q) {                                            // search spans both lists, including their archived sessions
     const found = view.found && view.found.q === q ? view.found : null;
-    const named = found ? found.projects : projects.filter((p) => p.name.toLowerCase().includes(q) && !p.missing);
+    const named = found ? found.projects : projects.filter((p) => projectMatches(p, q) && !p.missing);
     for (const p of named) {
       const row = el("div", "row project");
       row.setAttribute("role", "button");
       row.tabIndex = 0;
       row.title = short(p.path);
-      row.append(icon("chev"), el("span", "name", p.name), el("span", "meta", plural(p.count || 0, "session")));
+      row.append(icon("chev"), el("span", "name raw", p.name), el("span", "meta", plural(p.count || 0, "session")));
       const go = () => { search(false); openFolder(p.path); };
       row.addEventListener("click", go);
       row.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); go(); } });
@@ -4432,19 +4540,19 @@ function drawSessionLists() {
     }
     const hits = found ? found.hits.map((s) => [s, s.project])
       : sessionGroups(view.overview).flatMap((p) => p.sessions.filter((s) => titlePreview(s).toLowerCase().includes(q)
-        || p.name.toLowerCase().includes(q)).map((s) => [s, p.name])).sort((a, b) => b[0].asked - a[0].asked);
+        || projectMatches(p, q)).map((s) => [s, p.name])).sort((a, b) => b[0].asked - a[0].asked);
     for (const [s, name] of hits) {
-      const row = results.appendChild(sessionRow(s, name));
+      const row = results.appendChild(sessionRow(s, name, null, true));
       if (s.line) { row.classList.add("hit"); row.querySelector(".name").after(hitLine(s.line, q, 12)); }
     }
     if (!hits.length && !named.length) results.append(el("div", "empty", found ? "No session matches." : "Searching…"));
     drawActivity();
     return;
   }
-  for (const s of orderSessions(pinned)) pinnedList.append(sessionRow(s, s.project));
+  for (const s of orderSessions(pinned)) pinnedList.append(sessionRow(s, s.project, null, true));
   if (!none) appendSessions(conversations, loose);
   drawConversationDot();
-  const shown = recent(projects, RECENT.projects, (p) => p.path === place());
+  const shown = recent(projects, "projects", (p) => p.path === place());
   for (const p of shown) {
     const open = !view.folded.has(p.path);
     const box = el("section", "proj" + (open ? " open" : "") + (p.path === place() ? " here" : ""));
@@ -4687,7 +4795,7 @@ function welcome(still = false) {
     where.title = at === null ? "Each conversation has its own local folder" : short(at);
     // no project is just a conversation, not a place to "work in"
     if (at === null) where.append(icon("folder"), el("b", "", "Conversation"), icon("chev"));
-    else where.append(icon("folder"), el("span", "", "Work in"), el("b", "", baseName(at)), icon("chev"));
+    else where.append(icon("folder"), el("span", "", "Work in"), el("b", "raw", projectName(at)), icon("chev"));
     // chosen, and its sessions and state still on their way: the name is already its own, and shows it is coming
     if (view.going) { where.classList.add("loading"); where.setAttribute("aria-busy", "true"); }
     where.addEventListener("click", () => pickProject(where));
@@ -4743,8 +4851,8 @@ function pickProject(anchor) {
       row.setAttribute("aria-selected", String(current));
       row.title = p.path === null ? "Each conversation has its own local folder" : p.path;
       const text = el("span", "project-text");
-      text.append(el("span", "menu-label", p.path === null ? "Conversation" : p.name),
-                  el("span", "overview-hint", p.path === null ? "Its own folder" : short(p.path)));
+      const label = p.path === null ? el("span", "menu-label", "Conversation") : el("span", "menu-label raw", p.name);
+      text.append(label, el("span", "overview-hint", p.path === null ? "Its own folder" : short(p.path)));
       row.append(icon("folder"), text);
       if (current) row.append(icon("check"));
       row.addEventListener("click", () => pick(p));
@@ -5104,6 +5212,14 @@ async function displaySession(id, data, carry, focusStart, onOpen) {
         return;
       }
       const ev = JSON.parse(message.data);
+      if (ev.type === "question_drafts") {
+        // Only the IDs go back to the host. Unsubmitted answers stay in this window.
+        const ids = $("questions").firstElementChild?.drafted() || [];
+        api(at("question-draft"), { check: ev.check, ids }).catch((err) => {
+          if (view.stream === stream) notice(err.message);
+        });
+        return;
+      }
       if (typeof notice === "function" && view.reconnecting) { view.reconnecting = false; notice(""); }
       if (ev.type === "hello") {
         if (ev.snapshot) {
@@ -5744,9 +5860,8 @@ function waitingNode(entry) {
       const reopened = Boolean(answered) && (result.state?.questions || []).some((q) => q.id === answered);
       if (view.session === sid) {
         if (result.state) setState(result.state); else removeWaiting({ text: entry.text, queue_id: entry.id });
-        const card = reopened && [...$("questions").children].find((form) => form.dataset.id === answered);
-        if (card) {
-          card.querySelector(".question-title").focus({ preventScroll: true });
+        if (reopened) {
+          $("questions").firstElementChild.reopen(answered);
           return;
         }
         restoreUserMessage(entry.text);
@@ -6178,14 +6293,29 @@ const fetchModels = () => (view.session ? api(at("models"))
 const modelsScope = () => (view.session ? view.state : view.overview)?.models_scope;
 const modelsContext = () => JSON.stringify([view.session, modelsScope()]);
 
-function syncModels() {
-  const context = modelsContext();
-  if (view.modelsContext === context) return false;
-  view.modelsContext = context;
+function clearModelList() {
   view.models = null;
   view.modelsError = null;
   view.modelsLoading = null;
   view.modelEfforts = {};
+}
+
+// A list edit keeps the connection and any pending model pick, but invalidates even an unfinished discovery.
+const modelListSaves = new Map();
+async function trackModelListSave(id, save) {
+  if (id === pickerConnection()) clearModelList();
+  const done = save.catch(() => {});   // On failure Settings reports the error; the picker reads the unchanged list.
+  modelListSaves.set(id, done);
+  try { await save; } finally {
+    if (modelListSaves.get(id) === done) modelListSaves.delete(id);
+  }
+}
+
+function syncModels() {
+  const context = modelsContext();
+  if (view.modelsContext === context) return false;
+  view.modelsContext = context;
+  clearModelList();
   const pop = document.querySelector(".pop.models");
   // The picker's own activation changes the scope while it stays open. External changes still dismiss it.
   if (pop && (view.session || pop.dataset.activating !== pickerConnection())) closeMenus();
@@ -6198,7 +6328,8 @@ function prefetchModels() {
   const context = view.modelsContext, scope = modelsScope();
   // A response can arrive after switching away and back; only this context's latest request may fill its list.
   const current = () => view.modelsLoading === loading && modelsContext() === context;
-  const loading = fetchModels()
+  const saving = modelListSaves.get(pickerConnection());
+  const loading = (saving ? saving.then(() => current() && fetchModels()) : fetchModels())
     .then((got) => {
       if (!current()) return;
       if (got.models_scope && got.models_scope !== scope) {
@@ -7632,6 +7763,23 @@ async function openSettings(tab = null, adding = null) {
           button.addEventListener("click", () => copy(path, "path copied"));
           const row = card(label, short(path), button);
           row.querySelector(".what span")?.classList.add("mono");
+          if (path === data.paths.config) {
+            const open = el("button", "btn", "Open file");
+            open.type = "button";
+            open.addEventListener("click", async () => {
+              open.disabled = true;
+              try { await api("/api/settings/open", {}); }
+              catch (err) { toast(err.message); }
+              finally { open.disabled = false; }
+            });
+            row.classList.add("config-path");
+            button.before(open);
+            const docs = el("a", "", "Configuration reference");
+            docs.href = "https://github.com/microsoft/FreeHand/blob/main/docs/config.md";
+            docs.target = "_blank";
+            docs.rel = "noopener noreferrer";
+            row.querySelector(".what").append(docs);
+          }
           pane.append(row);
         }
         pane.append(el("p", "lede", "The terminal has the same conversations: freehand -c continues the latest one "

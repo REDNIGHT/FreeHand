@@ -515,6 +515,31 @@ def _listed(d, title, asked):
     (d / "messages.json").write_text(json.dumps([{"items": 0, "commit": None, "text": title, "time": asked}]))
 
 
+def test_sidebar_limits_apply_independently_without_limiting_history(tmp_path, isolated_home, page):
+    srv = FakeResponses([])
+    for i in range(4):
+        folder = tmp_path / f"project-{i}"
+        folder.mkdir()
+        _listed(session.create(None, interactive=True), f"Conversation {i}", 1000 + i)
+        for j in range(3):
+            _listed(session.create(folder, interactive=True), f"Session {j}", 2000 + i * 10 + j)
+    session.save_setting("web_sidebar_limits", {"conversations": 1, "sessions": 2, "projects": 3})
+    httpd, hub = serve(folder, srv.url, page)
+    try:
+        counts = "['#conversation-list .row', '#project-list .here .row', '#project-list .proj']" \
+                 ".map(s => document.querySelectorAll(s).length)"
+        assert page.eval(counts) == [1, 2, 3]
+        page.eval("document.querySelector('#conversation-list .all').click()")
+        page.wait_for("document.querySelectorAll('#history-list .row').length === 4")
+        page.eval("$('history-back').click()")
+        assert page.eval(counts) == [1, 2, 3]
+        session.save_setting("web_sidebar_limits", {"projects": 1, "sessions": 0})
+        page.eval("void loadOverview()")
+        page.wait_for(f"JSON.stringify({counts}) === '[3,3,1]'")
+    finally:
+        stop(httpd, srv)
+
+
 def test_the_sidebar_lists_every_project_and_session_and_search_finds_projects(tmp_path, isolated_home, page):
     srv = FakeResponses([])
     here = (tmp_path / "here").resolve()
@@ -526,7 +551,7 @@ def test_the_sidebar_lists_every_project_and_session_and_search_finds_projects(t
     crowded = (tmp_path / "proj-00").resolve()
     for i in range(server.MAX_LISTED):
         _listed(session.create(crowded, interactive=True), f"more {i}", 500.0 + i)
-    for i in range(7):
+    for i in range(9):
         _listed(session.create(here, interactive=True), f"recent {i}", 3000.0 + i)
     httpd, hub = serve(here, srv.url, page)
     try:
@@ -536,7 +561,7 @@ def test_the_sidebar_lists_every_project_and_session_and_search_finds_projects(t
         assert page.eval("document.querySelectorAll('#project-list .proj.here .row').length") == 6
         assert page.eval("document.querySelectorAll('#project-list .proj .all').length") == 1
         page.eval("document.querySelector('#project-list .proj.here .all').click()")
-        page.wait_for("document.querySelectorAll('#history-list .row').length === 7")
+        page.wait_for("document.querySelectorAll('#history-list .row').length === 9")
         assert page.eval("document.querySelector('#history-list .period').textContent") == "Earlier"
         page.eval("$('history-back').click()")
         page.eval("document.querySelector('#project-list .proj.here .proj-head').click()")

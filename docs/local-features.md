@@ -1,7 +1,7 @@
 # 本地定制功能清单
 
 本表登记 `local-dev` 已集成的功能，不把设计提案、外部用户 Skill 或仅存在于其他工作树的原型当作已交付功能。
-本次核对基线：官方 `v0.2.0` 后至 `05a1ffe`，合并前本地 `1853d45`。上游栏仅描述该官方基线，升级后须复查。
+本次核对基线：官方 `v0.2.0` 后至 `5052c5e`，合并前本地 `3d532e1`。上游栏仅描述该官方基线，升级后须复查。
 开发规则见 [AGENTS.md](../AGENTS.md)，内核例外和升级流程见 [扩展文档](extensions.zh-CN.md)。
 
 ## 功能与来源
@@ -58,7 +58,7 @@
 | F043 | 对话内查找默认只查问答，可包含执行过程 | `sync/upstream-features` | 应用层 | #1037 |
 | F044 | 项目额外目录参与 `@` 文件补全 | `sync/upstream-features` | 应用层 | #968、#1092 |
 | F045 | 模型栏显示当前及下一轮的推理强度 | `sync/upstream-features` | 应用层 | #994 |
-| F046 | 交互提问、异步回答或等待用户回答 | `sync/upstream-features` | 内核 | #971、#983、#1128、#1153 |
+| F046 | 交互提问、异步回答或等待用户回答 | `sync/upstream-features` | 内核 | #971、#983、#1128、#1153、#1156、#1160 |
 | F047 | 可信项目共享快照预热 | `sync/upstream-features` | 应用层 | 部分：#1040、#1098，不采用超时放行 |
 | F048 | 按需启用 Astra Persistent 推理 | `sync/upstream-features` | 内核 | #933 |
 | F049 | 侧栏分页浏览和筛选项目、项目会话及无项目会话 | `sync/upstream-desktop` | 应用层 | #931、#1080、#1086、#1133、#1134、#1136 |
@@ -137,6 +137,7 @@
 | F046 | `questions.py`、`runtime/agent.py`、`control.py`、`ui.py` | 待答状态留在交互宿主内存，自动任务不提供提问工具 |
 | F047 | `snapshots.py`、`gitpaths.py`、`server.py`、`ui.py` | 独立索引预热，发送时重查，等正式检查点记录忽略路径；恢复前规划所有路径 |
 | F048 | `runtime/agent.py`、`runtime/providers.py`、`session.py` | 仅支持的直连 Responses 模型和 API Key，默认不开启 |
+| F049 项目 | `server.py`、`web/app.js`、`web/project-panel.js` | 别名不改变路径，最近列表默认无项目 3、每项目 6、项目 4 |
 | F049 搜索 | `session_search.py`、`export.py`、`server.py` | 配置目录的 `search.sqlite3` 保存问答文本供跨会话搜索，与 F003、F043 分离 |
 | F049 | `server.py`、`session.py`、`web/app.js`、`web/i18n.js`、`web/conversation-tree.js` | 侧栏局部翻译，分页与各视图独立，概览按项目及树模式更新 |
 | F050 | `web/app.js`、`web/app.css` | 提示跟随对话区；仅对当前失败提供重试，继续已保存步骤，不回退重发 |
@@ -529,6 +530,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F047 | `test_snapshots.py`、`test_mercurial.py`、`test_snapshot_stale_lock.py` |
 | F047 预热与等待 | `test_web_snapshot_warm.py`、`test_web_snapshot_wait.py` |
 | F048 | `test_persistent.py`、`test_web_model_picker.py`、`test_model_efforts.py` |
+| F049 别名与数量 | `test_web_project_panel.py`、`test_web_polish.py`、`test_config_schema.py`、`test_web_e2e_more.py` |
 | F049 缓存与搜索 | `test_session_search.py`、`test_web_slow_service.py`、`test_web_ui.py`、`test_web_storage.py` |
 | F049 概览 | `test_server.py`、`test_web_sessions.py`、`test_web_workbench.py`、`test_web_draft_speed.py` |
 | F049 | `test_web_e2e_more.py`、`test_web_no_project.py`、`test_web_server_extras.py`、`test_web_layout.py` |

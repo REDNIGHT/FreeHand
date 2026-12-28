@@ -248,7 +248,8 @@ def test_a_question_left_for_later_skipped_or_from_an_older_service_reads_plainl
     page.wait_for("!$('questions').hidden")
     card = "$('questions').querySelector('form')"
     assert page.eval("backTitle") == "Back to the question, before the model reads it"
-    assert page.eval("calls") == [["unqueue", {"text": late, "queue_id": "q1"}]]
+    # only what taking back sends: the page also reads in the background (the model's icon, the Git summary)
+    assert page.eval("calls.filter(c => c[0] === 'unqueue')") == [["unqueue", {"text": late, "queue_id": "q1"}]]
     assert page.eval(f"({{input: $('input').value, focus: document.activeElement.className, id: {card}.dataset.id,"
                      f" picked: {card}.querySelector('input[type=radio]:checked').value,"
                      f" typed: [...{card}.querySelectorAll('.custom-answer')].map(i => i.value)}})") \
@@ -270,6 +271,16 @@ def test_a_question_left_for_later_skipped_or_from_an_older_service_reads_plainl
     page.eval("drawHistory(" + json.dumps([{"type": "user", "text": "Build Friday", "n": 0}, entry]) + ")")
     look = asked(page)
     assert look["open"] and look["output"] == "Error: provide one to three questions"
+
+
+def test_wait_by_id_and_its_skip_list_the_original_questions(page):
+    titles = [q["title"] for q in QUESTIONS]
+    page.eval("view.asks.set('earlier', " + json.dumps(titles) + ");"
+              "show({type:'user',text:'Continue',n:0}); show({type:'model_call'});"
+              "show({type:'tool_start',name:'request_user_input',args:{wait:true,request_id:'earlier'}})")
+    assert asked(page)["questions"] == titles
+    page.eval("show({type:'tool_end',name:'request_user_input',ok:true,status:'Skipped',output:'Skipped'})")
+    assert reply(page) == {"skipped": True, "bubbles": 1, "pairs": [[title] for title in titles]}
 
 
 def test_waiting_for_an_answer_is_said_in_the_language_of_the_interface(page):

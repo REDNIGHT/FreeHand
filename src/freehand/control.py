@@ -955,6 +955,7 @@ class Controller:
                 self.agent.save_meta()
 
         base_prompt = self.agent.prompt
+        status = ""
         try:
             command = _shown(asked).get("command", {})
             self.agent.prompt = base_prompt + turn_prompt.suffix(self, first=bool(prefix), command=command)
@@ -996,6 +997,7 @@ class Controller:
         finally:
             self.agent.prompt = base_prompt
             self.agent.tools_gate = None
+            self.questions.finish_turn(status in ("replied", "done"))
         if self.agent.meta["tool_calls"] > tools_before:
             ready.wait()
             self.report_changes(snap.get("commit"))

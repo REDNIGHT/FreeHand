@@ -235,7 +235,7 @@ def test_conversations_pagination_pins_archives_search_and_keyboard(tmp_path, ch
 def test_pinned_conversations_activity_and_sticky_section_headings(tmp_path, chrome_page, isolated_home):
     from test_no_project import record
 
-    folders = [tmp_path / f"proj{i}" for i in range(8)]
+    folders = [tmp_path / f"proj{i}" for i in range(9)]
     made = {}
     for i, folder in enumerate(folders):
         folder.mkdir()

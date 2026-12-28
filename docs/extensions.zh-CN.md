@@ -519,10 +519,21 @@ Chrome 暂缓网络响应时已显示 60 行，已读写入 60 → 1 次；连�
 - 保留 Git/Hg 的独立检出栏和当前分支无勾号的标题。长路径优先展示文件名，完整路径保留在提示中；保留选择状态和暂存操作。
 - #1153：终端 F2 打开问答，方向键或 Tab 切题，保留各题输入；等待用户的时间不算模型工作时间。未修改提问工具定义。
 
+### v0.2.0 后第六批第二段：提问、项目与模型列表（`05a1ffe..5052c5e`，本地起点 `3d532e1`）
+
+- #1156、#1157、#1160：本批授权仅限 `questions.py` 的 `request_user_input` 定义与问答流程；`request_id` 配合
+  `wait=true` 等已有组，`append=true` 追加独立问题。Responses 不强制每次都传 ID。成功回合结束时清理未填写的
+  本轮异步问题，任一窗口有草稿则保留该组。窗口只回报请求编号，不上传未提交答案。自动执行不提供提问工具。
+- `2de0397`、#1165：`web_sidebar_limits` 三项独立接受 1～60，默认无项目 3、每项目 6、项目 4。仅影响最近列表，
+  不影响置顶、完整列表、树和搜索。`web_projects.names` 只存目录到显示名的映射，别名和目录名均可查找。
+  已打开的项目面板就地更新名称。`docs/config.schema.json` 反映本地默认值，目录后台同步、终端更新检查默认关闭。
+- #1159：只对明确给出的外部本地路径增加定位和复制菜单，不授予预览、下载、编辑或执行权限。#1164 仅更新 DMG
+  窗口资源和布局。#1167 按连接跟踪模型列表保存，防止旧请求覆盖新选择。未改变系统提示词、运行时或自动更新行为。
+
 以下为检查示例。下次同步时将 `upstream` 换成本次实际合入的官方提交。测试使用隔离目录与模拟服务。
 
 ```bash
-upstream=05a1ffe
+upstream=5052c5e
 git merge-base --is-ancestor "$upstream" HEAD && \
   git diff --stat "$upstream" HEAD -- src/freehand/runtime src/freehand/prompt.md
 uv run pyflakes src tests .github/scripts
