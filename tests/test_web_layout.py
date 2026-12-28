@@ -386,7 +386,7 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
             page.wait_for("dialog.open && document.activeElement.matches('.palette-search')")
             e2e._press(page, "Escape", 27)
             assert page.eval("view.tree") is tree
-    # At the minimum width even the largest count must fit without covering the activity glyph.
+    # At the minimum width even the largest count must fit over only the lower half of the activity glyph.
     assert page.eval("""(() => {
       const pinned = view.overview.pinned;
       const link = $('inbox'), box = link.getBoundingClientRect();
@@ -394,11 +394,11 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
         drawActivity();
         const pulse = link.querySelector('svg path').getBoundingClientRect();
         const counts = link.querySelector('.activity-counts').getBoundingClientRect();
-        if (box.bottom - counts.bottom !== 2) return false;
+        if (box.bottom - counts.bottom !== 7) return false;
         return [...link.querySelectorAll('.badge:not([hidden])')].every(badge => {
           const count = badge.getBoundingClientRect();
           return badge.innerText === '99+' && count.width > 0 && count.left >= box.left && count.right <= box.right
-            && count.top >= pulse.bottom && count.bottom <= box.bottom;
+            && count.top >= pulse.top + pulse.height / 2 && count.bottom <= box.bottom;
         });
       };
       view.overview.pinned = Array.from({length: 100}, (_, id) => ({id, busy: true}));
