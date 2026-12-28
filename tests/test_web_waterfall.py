@@ -1035,7 +1035,7 @@ def test_refresh_after_cli_archive_syncs_open_flow_task(board, chrome_page, monk
     if stage == 'done':
         page.eval("setInput('请补充一个排序示例。')")
     assert cli.main(['conversation', 'archive', sid]) == 0
-    refresh = '#waterfall .side-tools > button.icon'
+    refresh = '#waterfall .side-tools > button[aria-label=刷新流]'
     if stage == 'queued':
         click(page, '.wf-archive')
         click(page, refresh)
@@ -1356,6 +1356,9 @@ def test_add_and_remove_checkout_from_board(board, chrome_page):
     show(board, page)
     resize_board(page, 209)
     page.wait_for("document.querySelector('#waterfall .side-tools .wf-add')?.title === '新增流'")
+    for language, title in [('zh', '刷新流'), ('en', 'Refresh flows'), ('zh', '刷新流')]:
+        page.eval(f"freehandLanguage('{language}')")
+        assert page.eval(f"""document.querySelector('#waterfall [aria-label="{title}"]')?.title""") == title
     assert page.eval("""(() => {
         const tools = document.querySelector('#waterfall .side-tools').getBoundingClientRect();
         return tools.right <= $('side').getBoundingClientRect().right &&
