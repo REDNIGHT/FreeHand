@@ -213,8 +213,99 @@ def test_archiving_and_deleting_clear_flow_pins(board):
     assert [r['id'] for r in board.state()['archived']] == [archived]
     board.post('pin', id=archived, status=409)
     board.client.hub.flag(archived, 'archived', False)
-    assert board.client.request('/api/workbench/restore', {'session': None, 'id': deleted})[0] == 200
+    restore_from_trash(board, deleted)
     assert [(r['id'], r['stage']) for r in board.state()['rows']] == [(archived, 'prep'), (deleted, 'prep')]
+
+
+def restore_from_trash(board, sid, status=200):
+    code, result = board.client.request('/api/workbench/restore', {'id': sid})
+    assert code == status, result
+    return result
+
+
+def test_restore_deleted_queue_member_never_requeues_or_reorders(board):
+    a, b, c = [board.create() for _ in range(3)]
+    for sid, title in zip((a, b, c), 'ABC'):
+        board.post('edit', id=sid, run=title)
+        board.queue(sid)
+    hub = board.client.hub
+    waterfall.queue_reply(hub.controller(b), pending=True)
+    hub.remove(b)
+    restore_from_trash(board, b)
+    assert board.task(b) == dict(stage='prep', run='B', queued_at=None)
+    assert board.config(b)['read_only'] and not hub.controller(b).state()['waterfall_locked']
+    assert [r['id'] for r in board.state()['rows'] if r['stage'] == 'queued'] == [a, c]
+    board.post('start')
+    wait_until(lambda: not board.state()['active'])
+    assert [r['input'][-1]['content'][-1]['text'].splitlines()[-1] for r in board.fake.requests] == ['A', 'C']
+
+
+def test_restore_after_flow_removal_opens_ordinary_conversation(board):
+    sid = board.create()
+    board.post('edit', id=sid, run='保存执行消息')
+    board.queue(sid)
+    board.client.hub.remove(sid)
+    board.post('delete')
+    board.post('add', **board.source)
+    restore_from_trash(board, sid)
+    assert board.client.request(f'/api/sessions/{sid}')[0] == 200
+    assert board.task(sid) is None and not board.state()['rows']
+    assert conversation_tree.layout().parents[sid] == ''
+    info = session.info(session.sessions_dir() / sid)
+    assert not info.get('tree_parent') and info['waterfall_run'] == '保存执行消息'
+    assert not board.client.hub.controller(sid).state()['waterfall_locked'] and not board.fake.requests
+
+
+def test_restore_after_flow_switch_follows_binding_before_requeue(board, tmp_path):
+    from freehand import conversation_branch
+
+    sid = board.create()
+    folder = session.sessions_dir() / sid
+    board.post('edit', id=sid, run='只运行一次')
+    board.queue(sid)
+    board.client.hub.remove(sid)
+    target = tmp_path / 'next'
+    board.post('switch', **switch_target(board, target))
+    restore_from_trash(board, sid)
+    assert session.info(folder)['cwd'] == board.config(sid)['workdir'] == str(target)
+    assert conversation_branch.assigned(folder, target) == 'next'
+    assert session.info(folder)['worktree']['branch'] == 'next'
+    assert board.task(sid) == dict(stage='prep', queued_at=None, run='只运行一次')
+    assert board.config(sid)['read_only'] and not board.fake.requests
+    board.queue(sid)
+    board.post('start')
+    wait_until(lambda: not board.state()['active'])
+    assert board.task(sid)['stage'] == 'done' and len(board.fake.requests) == 1
+
+
+@pytest.mark.parametrize('failure', ['missing', 'branch', 'move'])
+def test_failed_restore_after_switch_keeps_original_in_trash(board, tmp_path, monkeypatch, failure):
+    from test_workbench import git
+
+    sid = board.create()
+    board.queue(sid)
+    board.client.hub.remove(sid)
+    target = tmp_path / 'next'
+    board.post('switch', **switch_target(board, target))
+    trash = session.sessions_dir().parent / 'trash' / sid
+    original = {p: p.read_bytes() for p in trash.glob('*.json')}
+    if failure == 'move':
+        def fail(*args):
+            raise OSError('restore failed')
+
+        monkeypatch.setattr(waterfall.shutil, 'move', fail)
+        with pytest.raises(OSError, match='restore failed'):
+            board.client.hub.workbench.post('restore', dict(id=sid))
+    elif failure == 'branch':
+        git(target, 'switch', '-c', 'changed')
+        assert '分支不一致' in restore_from_trash(board, sid, 409)['error']
+    else:
+        git(board.path, 'worktree', 'remove', str(target))
+        assert restore_from_trash(board, sid, 409)['error']
+        assert not target.exists()
+    assert not (session.sessions_dir() / sid).exists()
+    assert all(p.read_bytes() == data for p, data in original.items())
+    assert not board.fake.requests
 
 
 def test_pause_and_manual_turn(board):
@@ -799,7 +890,8 @@ def test_web_unarchive_after_cli_archive_unlocks_open_task(board, monkeypatch):
     assert c.waterfall_stage == 'prep' and not c.state()['waterfall_locked']
 
 
-def test_unarchive_paused_task_during_next_turn_does_not_resume_it(board):
+@pytest.mark.parametrize('trash', [False, True])
+def test_restore_paused_task_during_next_turn_does_not_resume_it(board, trash):
     a, b, c = [board.create() for _ in range(3)]
     for sid, text in ((a, 'task A'), (b, 'task B'), (c, 'task C')):
         board.post('edit', id=sid, run=text)
@@ -815,10 +907,19 @@ def test_unarchive_paused_task_during_next_turn_does_not_resume_it(board):
         first.set()
         wait_until(lambda: not hub.controller(a).busy)
         assert board.task(a)['stage'] == 'stopped'
-        hub.flag(a, 'archived', True)
+        if trash:
+            snap = hub.controller(a)._last_snap
+            if snap:
+                assert snap.wait(5)
+            hub.remove(a)
+        else:
+            hub.flag(a, 'archived', True)
         board.post('start')
         wait_until(lambda: len(board.fake.requests) == 2)
-        hub.flag(a, 'archived', False)
+        if trash:
+            restore_from_trash(board, a)
+        else:
+            hub.flag(a, 'archived', False)
         assert [(r['id'], r['stage']) for r in board.state()['rows']] == [(a, 'prep'), (c, 'queued'), (b, 'running')]
     finally:
         first.set()
@@ -868,11 +969,17 @@ def test_hg_board(hg_repo):
         assert share['branch'] == 'review'
         sid = board.post('create', flow=share['id'])['id']
         assert board.config(sid)['workdir'] == share['worktree']
+        deleted = board.post('create', flow=share['id'])['id']
+        client.hub.remove(deleted)
         board.post('delete')
         target = next(w for w in board.post('switch-options', flow=share['id'])['worktrees'] if w['main'])
         board.post('switch', flow=share['id'], source=share['worktree'], target=target['path'],
                    identity=target['identity'], node=target['node'], branch=target['branch'])
         assert board.config(sid)['workdir'] == main['worktree']
+        restore_from_trash(board, deleted)
+        assert board.config(deleted)['workdir'] == main['worktree']
+        assert 'worktree' not in session.info(session.sessions_dir() / deleted)
+        assert board.task(deleted)['stage'] == 'prep'
     finally:
         client.close()
 

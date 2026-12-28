@@ -39,6 +39,31 @@ def assert_summary_fills(page):
     })()""")
 
 
+def test_restore_from_trash_shows_preparation_without_manual_refresh(board, chrome_page):
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    restored, queued = board.create(), board.create()
+    for sid, title in ((restored, '搜索结果高亮'), (queued, '优化搜索排序')):
+        session.set_title(board.client.hub.controller(sid).dir, title)
+        board.queue(sid)
+    board.post('edit', id=restored, run='补充搜索结果高亮测试。')
+    board.client.hub.remove(restored)
+    show(board, page)
+    click(page, f'.wf-lane[data-flow="{board.flow}"]')
+    page.eval("void openSettings('trash')")
+    page.wait_for("!!document.querySelector('.workbench[data-section=trash] .card button')")
+    click(page, '.workbench[data-section=trash] .card button')
+    page.wait_for(f"view.state?.id === '{restored}' && view.state.waterfall_stage === 'prep'")
+    if page.eval("!!document.querySelector('dialog.settings[open]')"):
+        key(page, 'Escape')
+    page.wait_for(f"!!document.querySelector('.wf-dot.prep[data-id=\"{restored}\"]')", timeout=4)
+    assert page.eval(f"document.querySelector('.wf-dot.queued')?.dataset.id === '{queued}' && !$('input').disabled")
+    page.eval('freehandPanels.openPanel("flow")')
+    page.wait_for("document.querySelector('.wf-message')?.value === '补充搜索结果高亮测试。'")
+    review_screenshots(page, 'waterfall-trash-prep')
+    assert not board.fake.requests and not page.exceptions
+
+
 def test_board_and_details(board, chrome_page):
     page = chrome_page
     search = board.post('add', directory='search', branch='feature/search', **board.source)['id']

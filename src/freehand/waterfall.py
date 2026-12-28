@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 import json
 import queue
+import shutil
 import threading
 import time
 
@@ -299,6 +301,34 @@ class Waterfall:
         if active and active[0] is None:
             # A changed head can release the wait just like an idle event. Only the current listener can advance.
             self.events.submit(self.settle, path, fid, active[1], {})
+
+    def restore(self, source, target, state):
+        metadata, config = source / 'session.json', source / 'config.json'
+        info, cfg = workbench.read_json(metadata), workbench.read_json(config)
+        require(info.get('cwd') and info['cwd'] == cfg.get('workdir'), checkout_draft.STALE, 409)
+        flow = conversation_tree.flow_for_restore(info)
+        cwd = Path(flow['worktree'] if flow else info['cwd'])
+        task = source / FILE
+        # Do not expose the former queue position or paused turn to the next handoff, even briefly.
+        with checkout_guard.binding(cwd, restore=True), ExitStack() as undo:
+            undo.callback(waterfall_checkout.restore_files, {metadata: info.copy(), config: cfg.copy(), task: state})
+            info.pop('flow_pinned_at', None)
+            info.pop('archived', None)
+            cfg['input_locked'] = False
+            if flow:
+                waterfall_checkout.rebind_restored(source, info, cfg, flow, undo)
+                cfg['read_only'] = True
+                session._atomic_write_json(task, dict(stage='prep', run=state['run'], queued_at=None))
+            else:
+                # Keep the message as history only; a new flow at the same path does not own it.
+                info.pop('tree_parent', None)
+                info.update(keep_empty=True, waterfall_run=state['run'])
+                task.unlink()
+            session._atomic_write_json(config, cfg)
+            session._atomic_write_json(metadata, info)
+            shutil.move(str(source), str(target))
+            undo.pop_all()
+        self.notify(session.project_path(info))
 
     def archive(self, c, on):
         with self.lock, c.lock:
