@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 import json
 import queue
+import shutil
 import threading
 import time
 
@@ -22,6 +24,7 @@ RESUME = '继续执行未完成的任务'
 FILE = 'waterfall.json'
 STAGES = {'prep': 0, 'queued': 1, 'running': 2, 'stopped': 2, 'done': 3}
 STALE = 'Flow changed. Refresh and try again. 流已变化，请刷新后重试。'
+ARCHIVE_BUSY = 'Wait for the conversation to finish or stop it before archiving.'
 
 
 def task_state(row):
@@ -51,22 +54,43 @@ def set_archived(info, on, *, save_task=None):
         return
     folder = info['path']
     state = load_task(folder)
+    if on:
+        if state:
+            require(state['stage'] != 'running' and not workbench.locked(folder), ARCHIVE_BUSY, 409)
+        if not save_task:
+            from freehand.scheduler import revoke
+            revoke(folder.name)
     # Clear scheduling state before making a restored conversation visible to advance().
     if state:
         prep = dict(stage='prep', run=state['run'], queued_at=None)
         if save_task:
-            # The CLI may have cleared the queue on disk while the web controller was open.
             save_task(prep)
-        elif state['stage'] != 'prep':
-            # The conversation CLI has no live controller to apply prep's read-only mode.
+        else:
+            # The conversation CLI has no live controller to switch input modes.
             path = folder / 'config.json'
             config = workbench.read_json(path)
             require(config, f'Cannot read {path}', 409)
-            if not config.get('read_only'):
-                config.update(read_only=True, input_locked=False)
-                session._atomic_write_json(path, config)
+            config.update(read_only=not on, input_locked=on)
+            session._atomic_write_json(path, config)
             session._atomic_write_json(folder / FILE, prep)
     session.set_flag(folder, 'archived', on)
+
+
+def sync_archive(c, info=None):
+    # The CLI can both archive and restore between two web requests. In either case the task is back in prep.
+    if not c.waterfall_stage or c.busy or c.elsewhere or c.waterfall_stage == 'running':
+        return
+    if c.waterfall_stage != 'prep' and (load_task(c.dir) or {}).get('stage') != 'prep':
+        return
+    if info is None:
+        info = workbench.read_json(c.dir / 'session.json')
+    if not info:
+        return
+    archived = bool(info.get('archived'))
+    if c.waterfall_stage != 'prep' or archived != bool(c.agent.cfg.get('input_locked')):
+        c.waterfall_stage = 'prep'
+        c.agent.cfg.update(input_locked=archived, read_only=not archived)
+        c.agent.load_prompt()
 
 
 def queue_reply(c, *, pending):
@@ -300,11 +324,47 @@ class Waterfall:
             # A changed head can release the wait just like an idle event. Only the current listener can advance.
             self.events.submit(self.settle, path, fid, active[1], {})
 
+    def restore(self, source, target, state):
+        metadata, config = source / 'session.json', source / 'config.json'
+        info, cfg = workbench.read_json(metadata), workbench.read_json(config)
+        require(info.get('cwd') and info['cwd'] == cfg.get('workdir'), checkout_draft.STALE, 409)
+        flow = conversation_tree.flow_for_restore(info)
+        cwd = Path(flow['worktree'] if flow else info['cwd'])
+        task = source / FILE
+        # Do not expose the former queue position or paused turn to the next handoff, even briefly.
+        with checkout_guard.binding(cwd, restore=True), ExitStack() as undo:
+            undo.callback(waterfall_checkout.restore_files, {metadata: info.copy(), config: cfg.copy(), task: state})
+            info.pop('flow_pinned_at', None)
+            info.pop('archived', None)
+            cfg['input_locked'] = False
+            if flow:
+                waterfall_checkout.rebind_restored(source, info, cfg, flow, undo)
+                cfg['read_only'] = True
+                session._atomic_write_json(task, dict(stage='prep', run=state['run'], queued_at=None))
+            else:
+                # Keep the message as history only; a new flow at the same path does not own it.
+                info.pop('tree_parent', None)
+                info.update(keep_empty=True, waterfall_run=state['run'])
+                task.unlink()
+            session._atomic_write_json(config, cfg)
+            session._atomic_write_json(metadata, info)
+            shutil.move(str(source), str(target))
+            undo.pop_all()
+        self.notify(session.project_path(info))
+
     def archive(self, c, on):
+        def save_task(state):
+            # Locking input also pauses any scheduled wake, so reject busy turns before changing the mode.
+            if on:
+                require(not (c.busy or c.stopping or c.elsewhere or c.wait_message or c.waiting
+                             or c.shell_proc is not None), ARCHIVE_BUSY, 409)
+            c.configure('input_locked' if on else 'read_only', True)
+            self.save(c, state)
+
         with self.lock, c.lock:
             info = session.info(c.dir, with_title=False)
             queued = c.waterfall_stage == 'queued'
-            set_archived(info, on, save_task=lambda state: self.save(c, state))
+            set_archived(info, on, save_task=save_task)
             path = session.project_path(info)
             if on and queued:
                 self.recheck_waiting(path, conversation_tree.task_flow(c.dir.name)['id'])
@@ -312,6 +372,9 @@ class Waterfall:
 
     def sync_mode(self, c):
         stage = c.waterfall_stage
+        # An archived task keeps its execution message, but editing it must not unlock the conversation.
+        if stage == 'prep' and c.agent.cfg.get('input_locked'):
+            return
         readonly = stage in ('prep', 'queued')
         if stage and bool(c.agent.cfg.get('read_only')) == readonly:
             return
@@ -322,6 +385,8 @@ class Waterfall:
         elif stage:
             c.configure('read_only', readonly)
         else:
+            if c.agent.cfg.get('input_locked'):
+                c.configure('read_only', True)
             with c.session_lock():
                 # A promoted conversation may have no messages to keep it visible yet.
                 session.set_flag(c.dir, 'keep_empty', True)
@@ -502,7 +567,6 @@ class Waterfall:
             self.active[fid] = (sid, listener)
 
     def finish(self, tree, fid, rows, row, stop=None):
-        # The ordinary session menu can archive a task while its last turn is still finishing.
         if row['stage'] == 'running':
             self.change(tree, fid, rows, row, 'stopped' if stop else 'done', held=True if stop else None, stop=stop)
         elif stop:
@@ -647,6 +711,7 @@ class Waterfall:
                             and tree.nodes.get(anchor, {}).get('flow_pinned_at')),
                             'Unpin the conversation before moving it. 请先取消置顶再移动。', 409)
                     stage = data.get('stage')
+                    require(stage == 'prep' or not tree.nodes[sid].get('archived'), STALE, 409)
                     require(stage in ('prep', 'queued', 'done') or (stage == 'stopped' and anchor),
                             'Invalid stage. 不能移到执行中。')
                     self.change(tree, fid, rows, row, stage, anchor=anchor, after=data.get('after') is True)
