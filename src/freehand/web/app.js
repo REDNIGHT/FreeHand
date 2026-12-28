@@ -69,7 +69,7 @@ const ICONS = {
   wrap: "M4 6h16M4 12h12.5a3 3 0 0 1 0 6H13M15 16l-2 2 2 2M4 18h5",
   running: "M21 12a9 9 0 1 1-9-9",
   failed: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M9 15l6-6",
-  waterfall: "M4.5 4V11M19.5 8V16M12 6.8V14M8.5 10.5L12 14L15.5 10.5"
+  waterfall: "M12 6.8V14M8.5 10.5L12 14L15.5 10.5"
     + "M12 1.8a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5zM12 17.2a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z",
   tree: "M5 4v14h5M5 7h5M10 4h10v6H10zM10 15h10v6H10z",
   checkCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12.5l2.5 2.5 4.5-5",
@@ -83,6 +83,12 @@ const icon = (name) => {
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
   path.setAttribute("d", ICONS[name]);
   if (name === "more" || name === "moreVertical") path.setAttribute("stroke-width", "2.6");
+  if (name === "waterfall") {
+    const sides = path.cloneNode();
+    sides.setAttribute("d", "M3 7q1.5 1.75 0 3.5t0 3.5M21 11q1.5 2 0 4t0 4");
+    sides.setAttribute("stroke-width", "2.4");
+    svg.append(sides);
+  }
   svg.append(path);
   return svg;
 };
@@ -3513,6 +3519,7 @@ function drawStopping() {
   // State refreshes must use the same label path as tool events, not overwrite a model-provided description.
   tick();
   drawSendButton();
+  window.freehandTaskPanel?.syncInput();
   const state = view.state;
   $("hint").textContent = state?.waterfall_stage === "queued" && state.waterfall_locked
     ? (document.documentElement.lang === "zh-CN" ? "已排队，等待本流执行" : "Queued, waiting for this flow")
@@ -4640,7 +4647,7 @@ function drawActivity() {
   const link = $("inbox");
   link.classList.toggle("quiet-nav", !running && !unread);
   link.classList.toggle("live", running > 0);
-  link.classList.toggle("stack-counts", running > 0 && unread > 0 && Math.max(running, unread) > 9);
+  link.classList.toggle("compact-counts", running > 0 && unread > 0 && Math.max(running, unread) > 9);
   const badge = (kind, label, count) => {
     const node = link.querySelector(`.badge.${kind}`);
     node.hidden = !count;

@@ -117,6 +117,53 @@ def test_order_and_automatic_execution(board):
     assert all(r['stage'] == 'done' and 'commit' not in r for r in board.state()['rows'])
 
 
+def test_automatic_handoff_reads_one_tree_and_one_task_list(board):
+    from unittest.mock import patch
+
+    a, b = board.create(), board.create()
+    board.queue(a)
+    board.queue(b)
+    finish_a, finish_b = threading.Event(), threading.Event()
+    board.fake.script[:] = [lambda body: finish_a.wait(15) and [say('A')],
+                            lambda body: finish_b.wait(15) and [say('B')]]
+    flow = board.client.hub.waterfall
+    try:
+        board.post('start')
+        wait_until(lambda: len(board.fake.requests) == 1)
+        # Measure only the handoff. Asking the board for a snapshot would itself read the tree.
+        with (patch.object(conversation_tree, 'layout', wraps=conversation_tree.layout) as tree,
+              patch.object(flow, 'rows', wraps=flow.rows) as rows,
+              patch.object(session, 'all_sessions', wraps=session.all_sessions) as full_scan):
+            finish_a.set()
+            wait_until(lambda: len(board.fake.requests) == 2)
+            full_scan.assert_not_called()
+            assert (tree.call_count, rows.call_count) == (1, 1)
+        assert board.task(a)['stage'] == 'done' and board.task(b)['stage'] == 'running'
+        assert board.state()['order'] == [b, a]
+    finally:
+        finish_a.set()
+        finish_b.set()
+    wait_until(lambda: not board.state()['active'])
+    assert board.state()['order'] == [a, b]
+
+
+def test_queue_change_preserves_concurrent_tree_rename(board, monkeypatch):
+    sid = board.create()
+    flow = board.client.hub.waterfall
+    save = flow.save
+
+    def save_and_rename(controller, state):
+        save(controller, state)
+        tree = conversation_tree.layout()
+        conversation_tree.layout(node=dict(action='rename', id=board.flow, project=board.path,
+                                           title='Renamed', revision=tree.revision))
+
+    monkeypatch.setattr(flow, 'save', save_and_rename)
+    board.queue(sid)
+    state = board.state()
+    assert state['title'] == 'Renamed' and state['rows'][0]['stage'] == 'queued'
+
+
 def test_pinned_conversations_chat_but_do_not_enter_the_queue(board):
     first, second, queued = [board.create() for _ in range(3)]
     other = board.post('add', directory='other', branch='other', **board.source)['id']
@@ -166,8 +213,99 @@ def test_archiving_and_deleting_clear_flow_pins(board):
     assert [r['id'] for r in board.state()['archived']] == [archived]
     board.post('pin', id=archived, status=409)
     board.client.hub.flag(archived, 'archived', False)
-    assert board.client.request('/api/workbench/restore', {'session': None, 'id': deleted})[0] == 200
+    restore_from_trash(board, deleted)
     assert [(r['id'], r['stage']) for r in board.state()['rows']] == [(archived, 'prep'), (deleted, 'prep')]
+
+
+def restore_from_trash(board, sid, status=200):
+    code, result = board.client.request('/api/workbench/restore', {'id': sid})
+    assert code == status, result
+    return result
+
+
+def test_restore_deleted_queue_member_never_requeues_or_reorders(board):
+    a, b, c = [board.create() for _ in range(3)]
+    for sid, title in zip((a, b, c), 'ABC'):
+        board.post('edit', id=sid, run=title)
+        board.queue(sid)
+    hub = board.client.hub
+    waterfall.queue_reply(hub.controller(b), pending=True)
+    hub.remove(b)
+    restore_from_trash(board, b)
+    assert board.task(b) == dict(stage='prep', run='B', queued_at=None)
+    assert board.config(b)['read_only'] and not hub.controller(b).state()['waterfall_locked']
+    assert [r['id'] for r in board.state()['rows'] if r['stage'] == 'queued'] == [a, c]
+    board.post('start')
+    wait_until(lambda: not board.state()['active'])
+    assert [r['input'][-1]['content'][-1]['text'].splitlines()[-1] for r in board.fake.requests] == ['A', 'C']
+
+
+def test_restore_after_flow_removal_opens_ordinary_conversation(board):
+    sid = board.create()
+    board.post('edit', id=sid, run='保存执行消息')
+    board.queue(sid)
+    board.client.hub.remove(sid)
+    board.post('delete')
+    board.post('add', **board.source)
+    restore_from_trash(board, sid)
+    assert board.client.request(f'/api/sessions/{sid}')[0] == 200
+    assert board.task(sid) is None and not board.state()['rows']
+    assert conversation_tree.layout().parents[sid] == ''
+    info = session.info(session.sessions_dir() / sid)
+    assert not info.get('tree_parent') and info['waterfall_run'] == '保存执行消息'
+    assert not board.client.hub.controller(sid).state()['waterfall_locked'] and not board.fake.requests
+
+
+def test_restore_after_flow_switch_follows_binding_before_requeue(board, tmp_path):
+    from freehand import conversation_branch
+
+    sid = board.create()
+    folder = session.sessions_dir() / sid
+    board.post('edit', id=sid, run='只运行一次')
+    board.queue(sid)
+    board.client.hub.remove(sid)
+    target = tmp_path / 'next'
+    board.post('switch', **switch_target(board, target))
+    restore_from_trash(board, sid)
+    assert session.info(folder)['cwd'] == board.config(sid)['workdir'] == str(target)
+    assert conversation_branch.assigned(folder, target) == 'next'
+    assert session.info(folder)['worktree']['branch'] == 'next'
+    assert board.task(sid) == dict(stage='prep', queued_at=None, run='只运行一次')
+    assert board.config(sid)['read_only'] and not board.fake.requests
+    board.queue(sid)
+    board.post('start')
+    wait_until(lambda: not board.state()['active'])
+    assert board.task(sid)['stage'] == 'done' and len(board.fake.requests) == 1
+
+
+@pytest.mark.parametrize('failure', ['missing', 'branch', 'move'])
+def test_failed_restore_after_switch_keeps_original_in_trash(board, tmp_path, monkeypatch, failure):
+    from test_workbench import git
+
+    sid = board.create()
+    board.queue(sid)
+    board.client.hub.remove(sid)
+    target = tmp_path / 'next'
+    board.post('switch', **switch_target(board, target))
+    trash = session.sessions_dir().parent / 'trash' / sid
+    original = {p: p.read_bytes() for p in trash.glob('*.json')}
+    if failure == 'move':
+        def fail(*args):
+            raise OSError('restore failed')
+
+        monkeypatch.setattr(waterfall.shutil, 'move', fail)
+        with pytest.raises(OSError, match='restore failed'):
+            board.client.hub.workbench.post('restore', dict(id=sid))
+    elif failure == 'branch':
+        git(target, 'switch', '-c', 'changed')
+        assert '分支不一致' in restore_from_trash(board, sid, 409)['error']
+    else:
+        git(board.path, 'worktree', 'remove', str(target))
+        assert restore_from_trash(board, sid, 409)['error']
+        assert not target.exists()
+    assert not (session.sessions_dir() / sid).exists()
+    assert all(p.read_bytes() == data for p, data in original.items())
+    assert not board.fake.requests
 
 
 def test_pause_and_manual_turn(board):
@@ -306,7 +444,7 @@ def test_queue_waits_for_d_then_only_user_reordering_can_advance_c(board, monkey
     assert board.state()['held'] and board.client.hub.waterfall.task_info(d)['blocked']
 
 
-@pytest.mark.parametrize('change', ['reorder', 'cancel', 'archive'])
+@pytest.mark.parametrize('change', ['reorder', 'cancel'])
 def test_changed_queue_head_runs_before_old_head_replies(board, change):
     a, d, c = [board.create() for _ in range(3)]
     controller = board.client.hub.controller(d)
@@ -329,10 +467,10 @@ def test_changed_queue_head_runs_before_old_head_replies(board, change):
         assert [r['id'] for r in board.state()['rows'] if r.get('waiting')] == [d]
         if change == 'reorder':
             board.post('move', id=c, stage='queued', anchor=d)
-        elif change == 'cancel':
-            board.post('move', id=d, stage='prep')
         else:
-            board.client.hub.flag(d, 'archived', True)
+            assert board.client.request(f'/api/sessions/{d}/flag', dict(name='archived', on=True))[0] == 409
+            assert [r['id'] for r in board.state()['rows'] if r.get('waiting')] == [d]
+            board.post('move', id=d, stage='prep')
         wait_until(lambda: board.task(c)['stage'] == 'running', timeout=3, what='new head C')
         assert controller.busy
         assert not any(r.get('waiting') for r in board.state()['rows'])
@@ -548,12 +686,13 @@ def test_active_flow_locks_done_tasks_only_in_its_own_lane(board):
     assert len(board.fake.requests) == 4
 
 
-def test_queue_rejects_waiting_and_stopping_conversations(board, monkeypatch):
+def test_queue_and_archive_reject_waiting_and_stopping_conversations(board, monkeypatch):
     sid = board.create()
     c = board.client.hub.controller(sid)
     for attr in ('wait_message', 'stopping', 'elsewhere', 'shell_proc'):
         with monkeypatch.context() as patch:
             patch.setattr(c, attr, True)
+            assert board.client.request(f'/api/sessions/{sid}/flag', dict(name='archived', on=True))[0] == 409
             board.post('move', stage='queued', id=sid, status=409)
             assert board.task(sid)['stage'] == 'prep'
 
@@ -718,13 +857,67 @@ def test_archive_restore_and_reject_cross_stage_sort(board):
     assert conversation_tree.layout().parents[b] == board.flow
     assert [r['id'] for r in board.state()['rows']] == [a]
     assert board.task(b) == dict(stage='prep', run=waterfall.RUN, queued_at=None)
-    assert not board.client.hub.controller(b).state()['waterfall_locked']
+    controller = board.client.hub.controller(b)
+    assert controller.state()['input_locked'] and not board.config(b)['read_only']
+    url = f'/api/sessions/{b}'
+    board.post('move', id=b, stage='queued', status=409)
+    board.post('edit', id=b, run='保存执行消息')
+    assert board.config(b)['input_locked']
+    assert board.client.request(url + '/message', {'text': 'blocked'})[0] == 409
+    assert board.client.request(url + '/shell', {'command': 'echo blocked'})[0] == 409
+    assert board.client.request(url + '/config', dict(key='input_locked', value=False))[0] == 409
+    assert not board.fake.requests
     board.client.hub.flag(b, 'archived', False)
+    assert board.task(b)['run'] == '保存执行消息'
+    assert not controller.state()['input_locked'] and board.config(b)['read_only']
     assert conversation_tree.layout().parents[b] == board.flow
     assert [r['stage'] for r in board.state()['rows']] == ['prep', 'prep']
 
 
-@pytest.mark.parametrize('stage', ['queued', 'done'])
+@pytest.mark.parametrize('action', ['execute', 'discover'])
+def test_task_panel_turn_respects_queue_until_paused(board, action):
+    from freehand import task_panel
+    from test_task_panel import endpoint, seed
+
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    panel = endpoint(board.client, sid)
+    (c.cwd / 'docs').mkdir()
+    args = panel('bind', directory='docs', **panel('binding'))
+    if action == 'execute':
+        item = seed(item={'title': '核对排序'}, **args)
+        args.update(id=item['task']['id'], version=item['version'])
+    board.queue(sid)
+    queued = board.task(sid)
+    assert '暂停' in panel(action, 409, **args)['error']
+    assert not board.fake.requests and task_panel.read_turn_state(c.dir) is None
+    assert board.task(sid) == queued
+
+    board.client.hub.waterfall.update_flow(board.path, board.flow, held=True)
+    board.fake.script[0] = [say('{"status":"in_progress"}' if action == 'execute' else '{"tasks":[]}')]
+    assert panel(action, **args)['session'] == sid
+    wait_until(lambda: not c.busy)
+    assert len(board.fake.requests) == 1 and board.task(sid) == queued
+
+
+def test_archived_task_rejects_task_panel_turn_even_during_flow_pause(board, monkeypatch):
+    from freehand import cli
+    from test_task_panel import endpoint, seed
+
+    sid = board.create()
+    board.queue(sid)
+    panel = endpoint(board.client, sid)
+    binding = panel('binding')
+    item = seed(item={'title': '核对排序'}, **binding)
+    monkeypatch.setenv('FREEHAND_SESSION', str(board.client.hub.controller(sid).dir))
+    assert cli.main(['conversation', 'archive', sid]) == 0
+    board.client.hub.waterfall.update_flow(board.path, board.flow, held=True)
+    assert panel('refresh', **binding)['tasks'][0]['title'] == '核对排序'
+    panel('execute', 409, id=item['task']['id'], version=item['version'], **binding)
+    assert not board.fake.requests
+
+
+@pytest.mark.parametrize('stage', ['prep', 'queued', 'done'])
 def test_cli_restore_does_not_requeue_task(board, monkeypatch, stage):
     from freehand import cli
 
@@ -733,7 +926,13 @@ def test_cli_restore_does_not_requeue_task(board, monkeypatch, stage):
     monkeypatch.setenv('FREEHAND_SESSION', str(board.client.hub.controller(sid).dir))
     assert cli.main(['conversation', 'archive', sid]) == 0
     assert board.task(sid)['stage'] == 'prep' and not board.state()['rows']
+    assert board.config(sid)['input_locked'] and not board.config(sid)['read_only']
+    if stage == 'prep':
+        assert board.client.request(f'/api/sessions/{sid}/message', {'text': 'blocked'})[0] == 409
     assert cli.main(['conversation', 'unarchive', sid]) == 0
+    assert not board.config(sid)['input_locked']
+    state = board.client.hub.controller(sid).state()
+    assert state['read_only'] and not state['input_locked'] and state['waterfall_stage'] == 'prep'
     board.post('start')
     assert board.state()['rows'][0]['stage'] == 'prep' and not board.fake.requests
     assert board.config(sid)['read_only']
@@ -752,7 +951,8 @@ def test_web_unarchive_after_cli_archive_unlocks_open_task(board, monkeypatch):
     assert c.waterfall_stage == 'prep' and not c.state()['waterfall_locked']
 
 
-def test_unarchive_paused_task_during_next_turn_does_not_resume_it(board):
+@pytest.mark.parametrize('trash', [False, True])
+def test_restore_paused_task_during_next_turn_does_not_resume_it(board, trash):
     a, b, c = [board.create() for _ in range(3)]
     for sid, text in ((a, 'task A'), (b, 'task B'), (c, 'task C')):
         board.post('edit', id=sid, run=text)
@@ -768,10 +968,19 @@ def test_unarchive_paused_task_during_next_turn_does_not_resume_it(board):
         first.set()
         wait_until(lambda: not hub.controller(a).busy)
         assert board.task(a)['stage'] == 'stopped'
-        hub.flag(a, 'archived', True)
+        if trash:
+            snap = hub.controller(a)._last_snap
+            if snap:
+                assert snap.wait(5)
+            hub.remove(a)
+        else:
+            hub.flag(a, 'archived', True)
         board.post('start')
         wait_until(lambda: len(board.fake.requests) == 2)
-        hub.flag(a, 'archived', False)
+        if trash:
+            restore_from_trash(board, a)
+        else:
+            hub.flag(a, 'archived', False)
         assert [(r['id'], r['stage']) for r in board.state()['rows']] == [(a, 'prep'), (c, 'queued'), (b, 'running')]
     finally:
         first.set()
@@ -784,8 +993,42 @@ def test_unarchive_paused_task_during_next_turn_does_not_resume_it(board):
         'task A', 'task B', 'task C']
 
 
+def test_busy_done_cannot_be_hidden_to_start_a_second_writable_turn(board, monkeypatch):
+    from freehand import cli
+
+    done, queued = board.create(), board.create()
+    board.post('move', id=done, stage='done')
+    board.queue(queued)
+    c = board.client.hub.controller(done)
+    monkeypatch.setenv('FREEHAND_SESSION', str(c.dir))
+    scheduler = board.client.hub.scheduler
+    spec = dict(session=done, prompt='检查', kind='delay', interval=300, confirm='conversation')
+    scheduler.api('save', spec)
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(15) and [say('manual')]
+    try:
+        c.send('manual')
+        wait_until(lambda: board.fake.requests)
+        status, result = board.client.request(f'/api/sessions/{done}/flag', dict(name='archived', on=True))
+        assert status == 409 and result['error'] == waterfall.ARCHIVE_BUSY
+        assert cli.main(['conversation', 'archive', done]) == 1
+        assert scheduler.store.get(done)['state'] == 'waiting'
+        assert c.busy and not c.state()['archived'] and not c.state()['read_only']
+        assert board.task(done)['stage'] == 'done'
+        board.post('start', status=409)
+        assert board.task(queued)['stage'] == 'queued' and len(board.fake.requests) == 1
+    finally:
+        release.set()
+    wait_until(lambda: not c.busy)
+    board.client.hub.flag(done, 'archived', True)
+    assert scheduler.store.get(done)['state'] == 'paused'
+    board.post('start')
+    wait_until(lambda: not board.state()['active'])
+    assert board.task(queued)['stage'] == 'done' and len(board.fake.requests) == 2
+
+
 @pytest.mark.parametrize('pause', [False, True])
-def test_unarchive_during_running_turn_keeps_task_in_prep(board, pause):
+def test_running_turn_rejects_archive_without_interrupting(board, pause):
     a = board.create()
     board.queue(a)
     release = threading.Event()
@@ -794,15 +1037,15 @@ def test_unarchive_during_running_turn_keeps_task_in_prep(board, pause):
     try:
         board.post('start')
         wait_until(lambda: board.fake.requests)
-        hub.flag(a, 'archived', True)
-        hub.flag(a, 'archived', False)
+        assert board.client.request(f'/api/sessions/{a}/flag', dict(name='archived', on=True))[0] == 409
+        assert board.task(a)['stage'] == 'running' and hub.controller(a).busy
         if pause:
             board.post('pause')
     finally:
         release.set()
-    wait_until(lambda: not board.state()['active'] and board.config(a)['read_only'])
+    wait_until(lambda: not board.state()['active'] and not hub.controller(a).busy)
     assert board.state()['held'] is pause
-    assert board.task(a)['stage'] == 'prep' and len(board.fake.requests) == 1
+    assert board.task(a)['stage'] == ('stopped' if pause else 'done') and len(board.fake.requests) == 1
 
 
 def test_hg_board(hg_repo):
@@ -821,11 +1064,17 @@ def test_hg_board(hg_repo):
         assert share['branch'] == 'review'
         sid = board.post('create', flow=share['id'])['id']
         assert board.config(sid)['workdir'] == share['worktree']
+        deleted = board.post('create', flow=share['id'])['id']
+        client.hub.remove(deleted)
         board.post('delete')
         target = next(w for w in board.post('switch-options', flow=share['id'])['worktrees'] if w['main'])
         board.post('switch', flow=share['id'], source=share['worktree'], target=target['path'],
                    identity=target['identity'], node=target['node'], branch=target['branch'])
         assert board.config(sid)['workdir'] == main['worktree']
+        restore_from_trash(board, deleted)
+        assert board.config(deleted)['workdir'] == main['worktree']
+        assert 'worktree' not in session.info(session.sessions_dir() / deleted)
+        assert board.task(deleted)['stage'] == 'prep'
     finally:
         client.close()
 
@@ -1002,7 +1251,7 @@ def test_archive_excludes_ordinary_conversation_even_in_matching_worktree(board)
     assert not board.state()['archived']
     board.post('move', id=sid, stage='prep', status=409)
     assert not conversation_tree.layout().parents[sid] and board.task(sid) is None
-    assert session.info(c.dir)['archived']
+    assert session.info(c.dir)['archived'] and not c.state()['input_locked']
 
 
 def test_archive_excludes_ordinary_conversation_already_under_a_flow(board):
@@ -1022,6 +1271,7 @@ def test_archive_hidden_without_matching_flow(board):
     board.post('move', id=sid, stage='prep', status=409)
     board.post('delete', flow=other)
     assert not board.state()['archived']
+    assert board.task(sid) is None and not board.config(sid)['input_locked']
     code, archived = board.client.request('/api/archived?' + urlencode({'path': board.path}))
     assert code == 200 and [row['id'] for row in archived['hits']] == [sid]
 

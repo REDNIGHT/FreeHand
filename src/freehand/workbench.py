@@ -856,6 +856,10 @@ class Workbench:
     def post(self, action: str, data: dict) -> dict:
         if action in ("state", "endpoint-key", "advanced", "connection", "connection-models", "limits-install"):
             return self._post(action, data)
+        if action == "restore":
+            # Like a flow checkout switch, take the scheduler lock before the workbench lock.
+            with self.hub.waterfall.lock, self.lock:
+                return self._post(action, data)
         with self.lock:
             if action == "git" and data.get("action") in (
                     "switch", "branch", "branch-create", "bookmark-activate", "use-current-branch"):
@@ -893,11 +897,15 @@ class Workbench:
             require(source.is_dir() and (source / "session.json").is_file(), "Not a session.")
             target = session.sessions_dir() / name
             require(not target.exists(), "A session already has this name; nothing was overwritten.", 409)
-            cfg = read_json(source / "config.json")
-            cwd = Path(cfg.get("workdir") or source)
-            with checkout_guard.binding(cwd, restore=True):
-                session.set_flow_pin(source, False)
-                shutil.move(str(source), str(target))
+            from freehand import waterfall
+            task = waterfall.load_task(source)
+            if task:
+                self.hub.waterfall.restore(source, target, task)
+            else:
+                cwd = Path(read_json(source / "config.json").get("workdir") or source)
+                with checkout_guard.binding(cwd, restore=True):
+                    session.set_flow_pin(source, False)
+                    shutil.move(str(source), str(target))
             return {"id": name}
         if action == "cleanup":
             root = auth.home() / "workspaces"
