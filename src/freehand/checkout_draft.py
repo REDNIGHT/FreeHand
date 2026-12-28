@@ -114,8 +114,6 @@ def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
         else:
             require(not row['locked'], 'Worktree locked. 工作树已锁定。', 409)
             bench.idle_folder(tree, terminals=True, tree_action='merge')
-            require(not git(tree, 'status', '--porcelain=v1', '--untracked-files=normal').strip(),
-                    'Commit or move pending changes first. 请先处理未提交改动。', 409)
             git(tree, 'switch', '--no-guess', '--no-overwrite-ignore', '-c', branch)
         require(git(tree, 'branch', '--show-current').strip() == branch, STALE, 409)
     info = None if tree == root else {'project': cwd, 'branch': branch, 'base': row['node']}

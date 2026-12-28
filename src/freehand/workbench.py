@@ -1205,13 +1205,13 @@ class Workbench:
                     git_worktrees.register(target)
                     self.hub.list_project(str(target), True)
                     return {"output": out, "path": str(target)}
-                switch = ['switch', ref]
+                switch = ['switch', '--no-overwrite-ignore', ref]
                 if operation == 'switch' and data.get('candidate'):
                     name = 'refs/heads/' + ref
                     found = read_git(root, 'for-each-ref', '--format=%(refname)', name, names=[])
                     require(name in found.splitlines(),
                             'Branch no longer available. Refresh branches. 分支已失效，请刷新分支。', 409)
-                    switch = ['switch', '--no-guess', ref]
+                    switch.insert(1, '--no-guess')
                 out = git(root, *({"switch": switch, "branch": ["switch", "-c", ref],
                                   "merge": ["merge", "--no-edit", ref]}[operation]), timeout=120)
             elif operation == "worktree-remove":

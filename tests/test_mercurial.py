@@ -121,7 +121,7 @@ def test_hg_workbench(repo, client):
     (repo / 'code').write_text('changed\n')
     assert '+changed' in get(client, 'git-diff', sid, path='code')[1]['patch']
     assert get(client, 'git-diff', sid, path='../outside')[0] != 200
-    assert post(client, 'git', sid, action='switch', branch='0')[0] == 409
+    assert post(client, 'git', sid, action='switch', branch='start')[0] == 200
     assert post(client, 'git', sid, action='stage', paths=['extra'])[0] != 200
     assert post(client, 'git', sid, action='add', paths=['extra'])[0] == 200
     assert post(client, 'git', sid, action='commit', message='updates')[0] == 200
@@ -132,6 +132,37 @@ def test_hg_workbench(repo, client):
     assert (repo / 'code').read_text() == 'initial\n'
     assert post(client, 'git', sid, action='switch', branch='start')[0] == 200
     assert (repo / 'extra').exists()
+
+
+@pytest.mark.parametrize('bookmark', [False, True])
+def test_switch_keeps_nonconflicting_edits_and_refuses_overwrites(repo, client, bookmark):
+    from freehand import hgflow
+    from test_workbench import create, post
+
+    hg(repo, 'branch', 'topic')
+    (repo / 'new').write_text('in topic')
+    hg(repo, 'add', 'new')
+    hg(repo, 'commit', '-m', 'new file')
+    node = hgflow.current(repo)['node']
+    hg(repo, 'bookmark', 'review')
+    hg(repo, 'update', '-r', '0')
+    sid = create(client)
+    args = (dict(action='bookmark-activate', old='review', node=node, confirm=True) if bookmark
+            else dict(action='switch', branch='topic'))
+    (repo / 'code').write_text('local tracked change')
+    (repo / 'extra').write_text('local untracked')
+    (repo / 'new').write_text('must not overwrite')
+    assert post(client, 'git', sid, **args)[0] in (400, 409)
+    assert (repo / 'new').read_text() == 'must not overwrite' and hgflow.current(repo)['branch'] == 'default'
+    (repo / 'new').unlink()
+    status, result = post(client, 'git', sid, **args)
+    assert status == 200, result
+    assert hgflow.current(repo)['node'] == node
+    assert (repo / 'code').read_text() == 'local tracked change'
+    assert (repo / 'extra').read_text() == 'local untracked' and (repo / 'new').read_text() == 'in topic'
+    (repo / 'new').write_text('tracked conflict')
+    assert post(client, 'git', sid, action='switch', branch='0')[0] in (400, 409)
+    assert hgflow.current(repo)['node'] == node and (repo / 'new').read_text() == 'tracked conflict'
 
 
 def test_export_keeps_files_not_mercurial_metadata(repo, client, tmp_path):

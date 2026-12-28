@@ -88,16 +88,25 @@ def diff(root: Path, data: dict, history: bool) -> dict:
     return {'patch': patch[:400_000], 'cut': len(patch) > 400_000}
 
 
-def clean(root: Path) -> dict:
+def switchable(root: Path) -> dict:
     here = current(root)
-    require(not here['merging'] and not here['new_branch'] and not files(root),
+    require(not here['merging'] and not here['new_branch'],
+            'Finish the merge or commit the pending branch first. 请先完成合并或提交待建分支。', 409)
+    return here
+
+
+def clean(root: Path) -> dict:
+    here = switchable(root)
+    require(not files(root),
             'Commit or move pending changes and untracked files first. 请先处理未提交改动及未跟踪文件。', 409)
     return here
 
 
-def update(root: Path, node: str, *, timeout: int = 30) -> str:
+def update(root: Path, node: str, *, timeout: int = 30, switching: bool = False) -> str:
+    # Only explicit switches may keep local edits, and only if Hg would not need to merge them.
+    flags = ['--config', 'commands.update.check=noconflict', 'update'] if switching else ['update', '--check']
     return hg(root, '--config', 'merge.checkignored=abort', '--config', 'merge.checkunknown=abort',
-              'update', '--check', '--rev', node, timeout=timeout)
+              *flags, '--rev', node, timeout=timeout)
 
 
 def integrate(root: Path, node: str, base: str, *, target: dict | None = None) -> dict:
@@ -145,9 +154,9 @@ def operate(root: Path, data: dict) -> dict:
         require(isinstance(message, str) and message.strip() and len(message) <= 10000, 'Write a commit message.')
         out = hg(root, 'commit', '--message', message)
     elif action == 'switch':
-        clean(root)
+        switchable(root)
         node, bookmark = revision(root, data.get('branch'), candidate=data.get('candidate'))
-        out = update(root, bookmark or node)
+        out = update(root, bookmark or node, switching=True)
     else:
         return manage(root, data)
     return {'output': out[-4000:]}
@@ -268,8 +277,8 @@ def manage(root: Path, data: dict) -> dict:
             require(match['active'], 'Select the active bookmark.')
             out = hg(root, 'bookmark', '--inactive')
         else:
-            clean(root)
-            out = update(root, old)
+            switchable(root)
+            out = update(root, old, switching=True)
     else:
         require(False, 'Unknown Mercurial operation.')
     return {'output': out[-4000:]}
