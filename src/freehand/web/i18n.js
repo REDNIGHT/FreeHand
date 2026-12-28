@@ -1,7 +1,7 @@
 // UI chrome only. Messages, code, paths, terminal output and model/provider diagnostics are never translated.
 (() => {
   const zh = {
-    "Waterfall": "瀑布流", "Flow node": "流节点", "Add flow": "新增流",
+    "Waterfall": "瀑布流", "Flow node": "流节点", "Add flow": "新增流", "Refresh flows": "刷新流",
     "List": "对话列表", "Tree": "对话树", "Conversation view": "对话视图", "Add a project": "添加项目",
     "Mark as unread": "标记未读", "Pending merge into main": "待合入主线",
     "New child empty node": "新建子空节点",
@@ -128,6 +128,8 @@
     "New terminal": "新建终端", "Interrupt": "中断", "Clear screen": "清屏", "Close terminal…": "关闭终端…",
     "Terminal input": "终端输入", "Connect / reload": "连接 / 重载", "Open in browser": "在浏览器中打开",
     "Desktop": "桌面", "Mobile": "手机", "Local development server": "本地开发服务器",
+    "Dispatching": "调度中", "Waiting for answer": "待回答", "Queued": "排队中", "Stopping": "正在停止",
+    "Interrupted": "已中断", "Failed": "失败", "Unavailable": "不可用",
     "Running": "运行中", "Failed / interrupted": "失败 / 中断", "Needs review": "待查看", "All": "全部",
     "Mark reviewed": "标记已查看", "Stop": "停止", "Clean up…": "清理…", "Restore": "恢复",
     "Delete permanently…": "永久删除…", "Trash is empty.": "废纸篓为空。", "No managed workspaces yet.": "暂无托管工作空间。",
@@ -651,6 +653,7 @@
     [/^The (.+) API$/, "$1 接口"], [/^New conversation in (.+)$/, "在 $1 中新建会话"],
     [/^(Unsent draft|Finished, unread|Conversation failed|Running) \((\d+)\)$/, (_, label, n) => `${zh[label]}（${n}）`],
     [/^Running: (\d+)$/, "运行中：$1"], [/^Needs review: (\d+)$/, "待查看：$1"],
+    [/^(\d+) conversations?$/, "$1 个对话"],
     [/^(\d+) conversations? working$/, "$1 个会话正在运行"], [/^(\d+) questions for you$/, "$1 个问题等你回答"],
     [/^Questions (\d+–\d+)$/, "第 $1 题"], [/^Waiting for answers (\d+–\d+)$/, "等待回答第 $1 题"],
     [/^(\d+) to answer$/, "$1 个待回答"],
@@ -675,7 +678,7 @@
   // summaries, the footers of replies)
   const excluded = "#log .say,#log .you,#log .step:not(.asked),code,pre,.math,textarea,.file-name,.commit-row,"
     + ".palette-option,.conversation-chip .reference,#title,.terminal-screen,.d-body,.diagnostic,"
-    + ".model-status,#next-question-text,.raw,.receipt .said";
+    + ".model-status,#next-question-text,.raw,.receipt .said,.dispatch-name";
   // Only translate application controls inside messages, never the author's words.
   const inlineControls = ".code-tools:has(> [data-md-view]),#log .pending-first > .starting,#log .asked-skipped";
   const roots = inlineControls + ",#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,"

@@ -53,13 +53,16 @@ class Board:
 
 
 @pytest.fixture
-def board(tmp_path):
-    client = Client(tmp_path / 'project')
+def board(tmp_path, request, monkeypatch):
+    monkeypatch.setattr(waterfall, 'POLL_EVERY_S', 0.05)
+    use_hg = getattr(request, 'param', 'git') == 'hg'
+    client = Client(request.getfixturevalue('hg_repo') if use_hg else tmp_path / 'project')
     fake = FakeResponses([[say('done')], [say('next')]])
     try:
         session.save_setting('api_base', fake.url)
         session.set_trust(client.hub.cwd, True)
-        repo(client.hub.cwd)
+        if not use_hg:
+            repo(client.hub.cwd)
         board = Board(client)
         board.fake = fake
         yield board
@@ -127,14 +130,21 @@ def test_automatic_handoff_reads_one_tree_and_one_task_list(board):
     board.fake.script[:] = [lambda body: finish_a.wait(15) and [say('A')],
                             lambda body: finish_b.wait(15) and [say('B')]]
     flow = board.client.hub.waterfall
+    flow.close()  # Drive the poll explicitly to isolate it from turn completion.
     try:
         board.post('start')
         wait_until(lambda: len(board.fake.requests) == 1)
+        with patch.object(flow, 'rows', wraps=flow.rows) as rows:
+            flow.tick()
+            rows.assert_not_called()
+        finish_a.set()
+        wait_until(lambda: not board.client.hub.controller(a).busy)
+        assert board.task(a)['stage'] == 'running' and board.task(b)['stage'] == 'queued'
         # Measure only the handoff. Asking the board for a snapshot would itself read the tree.
         with (patch.object(conversation_tree, 'layout', wraps=conversation_tree.layout) as tree,
               patch.object(flow, 'rows', wraps=flow.rows) as rows,
               patch.object(session, 'all_sessions', wraps=session.all_sessions) as full_scan):
-            finish_a.set()
+            flow.tick()
             wait_until(lambda: len(board.fake.requests) == 2)
             full_scan.assert_not_called()
             assert (tree.call_count, rows.call_count) == (1, 1)
@@ -143,7 +153,9 @@ def test_automatic_handoff_reads_one_tree_and_one_task_list(board):
     finally:
         finish_a.set()
         finish_b.set()
-    wait_until(lambda: not board.state()['active'])
+    wait_until(lambda: not board.client.hub.controller(b).busy)
+    flow.tick()
+    assert not board.state()['active']
     assert board.state()['order'] == [a, b]
 
 
@@ -369,6 +381,7 @@ def test_busy_can_queue_but_cannot_start(board):
     board.post('move', id=sid, stage='running', status=400)
 
 
+@pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
 def test_interrupted_queue_preserves_dcb_until_d_gets_a_successful_reply(board):
     a, d, c, b = [board.create() for _ in range(4)]
     controller = board.client.hub.controller(d)
@@ -493,9 +506,6 @@ def test_resume_without_another_queued_task(board):
     c = board.client.hub.controller(sid)
     release = threading.Event()
     board.fake.script[0] = lambda body: release.wait(10) and [say('interrupted')]
-    # A quick resume can arrive before the paused turn's idle callback runs.
-    gate = threading.Event()
-    board.client.hub.waterfall.events.submit(gate.wait, 10)
     try:
         board.post('start')
         wait_until(lambda: board.fake.requests)
@@ -507,7 +517,6 @@ def test_resume_without_another_queued_task(board):
         board.post('start')
     finally:
         release.set()
-        gate.set()
     wait_until(lambda: not c.busy and not board.state()['active'])
     assert board.task(sid)['stage'] == 'done' and waterfall.RESUME in str(board.fake.requests[-1])
 
@@ -697,6 +706,7 @@ def test_queue_and_archive_reject_waiting_and_stopping_conversations(board, monk
             assert board.task(sid)['stage'] == 'prep'
 
 
+@pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
 def test_restart_blocks_an_unfinished_queue_head_even_on_repeated_start(board):
     d, c = board.create(), board.create()
     board.queue(d)
@@ -793,7 +803,7 @@ def test_flow_task_cannot_spawn_a_branch_or_task_panel_child(board):
 
 def test_cli_cannot_fork_or_create_a_worktree_child_from_a_flow_task(board, monkeypatch, capsys):
     import io
-    from freehand import cli
+    from freehand import cli, daemon
 
     sid = board.create()
     monkeypatch.chdir(board.path)
@@ -801,6 +811,8 @@ def test_cli_cannot_fork_or_create_a_worktree_child_from_a_flow_task(board, monk
     monkeypatch.setattr(cli.sys.stdin, 'isatty', lambda: True)
     assert cli.main(['--resume', sid, '--fork']) == 1
     assert 'waterfall panel' in capsys.readouterr().err
+    # Reach the flow restriction after the CLI checks the local service.
+    monkeypatch.setattr(daemon, 'read_state', lambda: dict(url=board.client.base, token=board.client.hub.token))
     monkeypatch.setattr(cli.sys, 'stdin', io.StringIO('Run in a child'))
     assert cli.main(['worktree', 'start', 'child']) == 1
     assert 'waterfall panel' in capsys.readouterr().err
@@ -1308,8 +1320,12 @@ def test_archive_hidden_without_matching_flow(board):
 
 
 def switch_target(board, target):
-    from test_workbench import git
-    git(board.path, 'worktree', 'add', '-b', 'next', str(target))
+    if board.state()['vcs'] == 'hg':
+        from test_hgshares import share
+        target = share(board.client, mode='branch', branch='next').cwd
+    else:
+        from test_workbench import git
+        git(board.path, 'worktree', 'add', '-b', 'next', str(target))
     rows = board.post('switch-options')['worktrees']
     row = next(w for w in rows if w['path'] == str(target))
     return dict(source=board.path, target=str(target), identity=row['identity'], node=row['node'], branch=row['branch'])
@@ -1349,9 +1365,17 @@ def test_switch_whole_flow(board, tmp_path):
     board.post('switch', **change, status=409)
 
 
+@pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
 def test_switch_failure_restores_members(board, tmp_path, monkeypatch):
     ids = [board.create(), board.create()]
+    for sid in ids:
+        board.queue(sid)
+    before = board.state()
     change = switch_target(board, tmp_path / 'next')
+    with board.client.hub.controller(ids[-1]).session_lock():
+        assert '被占用' in board.post('switch', **change, status=409)['error']
+    assert board.state() == before
+    assert all(board.config(s)['workdir'] == board.path for s in ids)
     write = session._atomic_write_json
 
     def fail_layout(path, value):
@@ -1363,12 +1387,17 @@ def test_switch_failure_restores_members(board, tmp_path, monkeypatch):
         patch.setattr(session, '_atomic_write_json', fail_layout)
         with pytest.raises(OSError, match='write failed'):
             board.client.hub.waterfall.action('switch', dict(path=board.path, flow=board.flow, **change))
-    assert board.state()['worktree'] == board.path
+    assert board.state() == before
     for sid in ids:
         c = board.client.hub.controller(sid)
         assert c.cwd == c.snaps.workdir == Path(board.path)
         assert session.info(c.dir)['cwd'] == board.config(sid)['workdir'] == board.path
-        assert workbench.read_json(c.dir / 'worktree.json')['branch'] == 'main'
+        assert workbench.read_json(c.dir / 'worktree.json')['branch'] == before['branch']
+    board.post('switch', **change)
+    after = board.state()
+    assert after['worktree'] == change['target'] and after['branch'] == 'next'
+    assert after['order'] == before['order'] and not board.fake.requests
+    assert all(board.config(s)['workdir'] == change['target'] for s in ids)
 
 
 def test_switch_rejects_stale_or_already_bound_target(board, tmp_path):

@@ -185,6 +185,7 @@ class Controller:
         self.busy = False
         self.stopping = False
         self._interrupted_event: dict[str, Any] | None = None
+        self.last_turn: dict[str, Any] | None = None
         self.worker: threading.Thread | None = None
         self.queued: list[str] = []
         self.waiting: list[dict[str, Any]] = []
@@ -253,6 +254,7 @@ class Controller:
                 self._said += event["delta"]
             elif kind == "turn_end":
                 self._said = ""
+                self.last_turn = {"status": event.get("status"), "summary": str(event.get("summary") or "")[:300]}
             self.seq += 1
             event = {**event, "seq": self.seq}
             if kind == "returned":
@@ -316,6 +318,12 @@ class Controller:
                 return None
             return [ev for ev in self.buffer if ev["seq"] > last_seq]
 
+    def dispatch_state(self) -> list[dict]:
+        return [run.panel(key) for key, run in self.dispatches.items()]
+
+    def dispatch_changed(self) -> None:
+        self.emit({"type": "dispatch_changed", "dispatches": self.dispatch_state()})
+
     def opening_state(self) -> dict[str, Any]:
         state = self.state()
         state['checkoutPreview'] = conversation_branch.preview(self.dir, Path(state['cwd']))
@@ -329,6 +337,7 @@ class Controller:
         with self.lock:
             info = session.info(self.dir)
             waterfall.sync_archive(self, info)
+            dispatches = self.dispatch_state()
             waiting = [{**e, **_shown(e["text"])} for e in self.waiting]
             if self.wait_message:
                 waiting.append(self.wait_message.entry)
@@ -360,7 +369,7 @@ class Controller:
                 "steer": bool(hasattr(self.agent.provider, "steerable") and self.agent.provider.steerable(self.agent)),
                 "commands": m.get("bash_calls", 0), "items": len(self.agent.items),
                 "undo_off": self.snaps.disabled, "queued": queued,
-                "questions": self.questions.snapshot(),
+                "questions": self.questions.snapshot(), "dispatches": dispatches,
                 "queued_messages": waiting, "pending": dict(self.pending)}
 
     def questions_changed(self) -> None:
@@ -470,12 +479,17 @@ class Controller:
             size = self._journal_size()
             if size == self.journal_size and not self.elsewhere:
                 continue
-            was = self.elsewhere
-            now = self.locked_elsewhere()
-            if size == self.journal_size and now == was:
-                continue
             with self.lock:
                 if self.busy or self.closed:
+                    continue
+                # A local writer (notably record_merge) can call mine() between the poll and this lock.
+                # Recheck both the journal and the external writer before announcing a new page.
+                size = self._journal_size()
+                was = self.elsewhere
+                if size == self.journal_size and not was:
+                    continue
+                now = self.locked_elsewhere()
+                if size == self.journal_size and now == was:
                     continue
                 try:
                     page = history_page(self.dir)
@@ -485,6 +499,7 @@ class Controller:
                 self.invalidate_suggestion(persist=False)
                 self.journal_size = size
                 self.elsewhere = now
+                self.last_turn = None                      # another process ran a turn: ours is no longer the last
                 if not now:
                     self.agent.sync()
                     self.fresh = self.fresh and not self.agent.items
@@ -745,12 +760,15 @@ class Controller:
             message: str | Resume | None = text
             while message:
                 with self.lock:
+                    self.last_turn = None
                     self.checkout_turn = object()
                 if not self.turn(message, images):
                     break
                 with self.lock:
                     self.checkout_turn = None
-                    self.dispatches.clear()
+                    if self.dispatches:
+                        self.dispatches.clear()
+                        self.dispatch_changed()
                     # Leave follow-ups in their original slots until the chosen route is ready. On failure the
                     # normal checkout cleanup cancels any pending move and returns the unsent text and images.
                     changed = bool(self.pending)

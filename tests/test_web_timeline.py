@@ -880,3 +880,58 @@ def test_old_search_finishing_after_navigation_keeps_the_new_match_count(page):
         page.eval("api = originalApi; release(); pending")
     assert page.eval("$('findcount').textContent") == "1 of 1"
     assert page.eval("finder.ranges.map(r => r.toString())") == ["Question 0"]
+
+
+def jump_to_latest_with_pending_fill(page, tmp_path):
+    page.set_viewport(1300, 680)
+    events = history(30)
+    for event in events[-9:]:
+        if event['type'] == 'assistant':
+            event['text'] = 'Short reply'
+    paged_chat(page, tmp_path, 30, events=events)
+    click(page, turn_target(page, 10))
+    page.wait_for("document.activeElement.dataset.n === '10' && !log.timelinePage.glide")
+    # More reading room (e.g. after closing a large draft) exposes the gap above the live tail.
+    page.set_viewport(1300, 1060)
+    next_paint(page)
+    page.eval("""window.fills = []; window.realRequest = api;
+      api = async (url, ...args) => {
+        const result = await realRequest(url, ...args);
+        if (url.includes('/history?')) {
+          fills.push(url.includes('before=') ? 'before' : 'after');
+          if (!window.releaseFill) await new Promise(done => { window.releaseFill = done; });
+        }
+        return result;
+      }; true""")
+    click(page, turn_target(page, 29))
+    page.wait_for("!!window.releaseFill && !log.timelinePage.glide && fromBottom() < 2", timeout=4)
+
+
+@pytest.mark.parametrize('motion', ['reduce', 'no-preference'])
+def test_latest_dot_stays_at_target_when_a_visible_gap_fills(page, tmp_path, motion):
+    page.call('Emulation.setEmulatedMedia', {'features': [{'name': 'prefers-reduced-motion', 'value': motion}]})
+    jump_to_latest_with_pending_fill(page, tmp_path)
+    page.eval("""window.latestAsk = document.activeElement;
+        window.landedY = latestAsk.getBoundingClientRect().top; releaseFill()""")
+    page.wait_for("!!log.querySelector('.you[data-n=\"24\"]')", timeout=4)
+    next_paint(page)
+    assert page.eval('fills') == ['before']
+    assert page.eval('Math.abs(latestAsk.getBoundingClientRect().top - landedY)') < 2
+    assert page.eval("fromBottom() < 2 && document.activeElement === latestAsk && latestAsk.dataset.n === '29'")
+    assert page.eval("document.querySelector('.timeline-mark[aria-current]').dataset.start") == '29'
+    assert page.eval("[...log.querySelectorAll('.you')].map(n => +n.dataset.n)") == list(range(24, 30))
+
+
+@pytest.mark.parametrize('interrupt', ['wheel', 'jump'])
+def test_latest_dot_pending_fill_yields_to_reader(page, tmp_path, interrupt):
+    jump_to_latest_with_pending_fill(page, tmp_path)
+    if interrupt == 'wheel':
+        wheel(page, -260)
+        page.wait_for('!view.stuck && fromBottom() > 200')
+    else:
+        click(page, turn_target(page, 6))
+        page.wait_for("document.activeElement.dataset.n === '6' && !log.timelinePage.glide")
+    page.eval('window.readAt = log.scrollTop; window.held = document.activeElement; releaseFill()')
+    next_paint(page)
+    assert page.eval('!view.stuck && document.activeElement === held && log.scrollTop === readAt')
+    assert page.eval("!log.querySelector('.you[data-n=\"24\"]') && !log.querySelector('.history-edge button')")

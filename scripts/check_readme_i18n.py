@@ -15,6 +15,20 @@ LANGUAGES = {
     "README.fr.md": "Français",
     "README.es.md": "Español",
 }
+# Check the permissions note, not the delay example or the optional AI follow-up above it.
+SCHEDULE_NOTES = {
+    "README.md": ("conversation’s permissions", "local service", "Save and enable", "may incur costs",
+                  "no separate daily cap", "Switching worktrees pauses"),
+    "README.zh-CN.md": ("普通对话权限", "本地服务", "保存并启用", "可能产生费用", "不另设每日上限", "切换工作树会暂停"),
+    "README.ja.md": ("通常の会話と同じ権限", "ローカルサービス", "Save and enable", "料金がかかる",
+                     "日次上限はありません", "作業ツリーを切り替えると予約は一時停止"),
+    "README.ko.md": ("일반 대화와 같은 권한", "로컬 서비스", "Save and enable", "요금이 발생",
+                     "별도의 일일 한도는 없습니다", "작업 트리를 전환하면 예약이 일시 중지"),
+    "README.fr.md": ("droits de la conversation", "service local", "Save and enable", "peuvent être facturés",
+                     "n’ont pas de plafond quotidien", "Changer de répertoire de travail suspend le plan"),
+    "README.es.md": ("permisos de la conversación", "servicio local", "Save and enable", "pueden tener coste",
+                     "no tienen un límite diario", "cambias de árbol de trabajo, el plan se pausa"),
+}
 # Each module has distinctive artwork, so renumbering a misplaced section cannot hide the move.
 ARTWORK = {
     "01": ("tree", "reference"),
@@ -137,10 +151,10 @@ def check_page(name: str, text: str):
     for command in ("git worktree list", "hg root"):
         if f"`{command}`" not in modules["03"]:
             yield f"03: restore `{command}`"
-    scheduling = modules["05"]
-    warning = " ".join(re.findall(r"^> (.+)", scheduling, re.M))
-    if "macOS" not in scheduling or "UTC" not in warning or not re.search(r"(?<!\d)30(?!\d)", warning):
-        yield "05: document macOS file events and the 30-call UTC budget in the permissions note"
+    warning = " ".join(re.findall(r"^> (.+)", modules["05"], re.M))
+    for phrase in SCHEDULE_NOTES[name]:
+        if phrase not in warning:
+            yield f"05: restore {phrase!r} in the scheduling permissions note"
 
     run = next((section for section in sections if "```bash" in section), "")
     yield from check_run(intro, run)

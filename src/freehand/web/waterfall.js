@@ -30,7 +30,7 @@ window.freehandWaterfall = (() => {
   }).observe(frame);
   const addFlow = button('icon wf-add', 'Add flow', icon('plus'));
   addFlow.onclick = guard(add);
-  const refresh = button('icon', tr('Refresh flows', '刷新流'), icon('refresh'));
+  const refresh = button('icon', 'Refresh flows', icon('refresh'));
   refresh.onclick = guard(() => {
     // CLI archive changes don't emit browser events. Refresh the open task without reloading its history.
     const current = view.state?.waterfall_stage && view.state.project === path;

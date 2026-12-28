@@ -262,3 +262,25 @@ def test_external_next_three_turns_do_not_discard_contiguous_page(page, tmp_path
     append_turns(folder, 33)
     page.wait_for("log.textContent.includes('Answer 34')")
     assert page.eval('view.stuck && fromBottom() < 2 && !requests.length')
+
+
+@pytest.mark.parametrize('pages', [1, 2])
+def test_external_rolling_slice_preserves_preloaded_replies_and_selection(page, tmp_path, pages):
+    folder = timeline.paged_chat(page, tmp_path, 30, long_tail=True)
+    for count in (160, 168)[:pages]:
+        page.eval('log.scrollTop = 0')
+        page.wait_for(f"log.querySelectorAll('.say').length === {count} && !view.stuck")
+    page.eval("""window.beforePage = log.timelinePage; window.beforeEdge = beforePage.before;
+        window.held = [...log.querySelectorAll('.say p')].find(n => n.getBoundingClientRect().top >
+            log.getBoundingClientRect().top + 40);
+        window.y = held.getBoundingClientRect().top; window.selected = held.textContent;
+        getSelection().selectAllChildren(held); performance.clearResourceTimings(); true""")
+    with (folder / 'log/journal.jsonl').open('a') as f:
+        f.write(json.dumps({'kind': 'assistant', 'text': 'External addition'}) + '\n')
+    page.wait_for("log.textContent.includes('External addition')")
+    timeline.next_paint(page)
+    assert page.eval('held.isConnected && Math.abs(held.getBoundingClientRect().top - y) < 2')
+    assert page.eval('getSelection().toString() === selected && !view.stuck && view.unseenContent')
+    assert page.eval('log.timelinePage === beforePage && beforePage.before === beforeEdge')
+    assert page.eval("log.querySelectorAll('.say').length") == count + 1
+    assert not page.eval("performance.getEntriesByType('resource').some(e => e.name.includes('/history?'))")
