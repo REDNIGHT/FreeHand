@@ -258,6 +258,41 @@ def test_trim_is_not_a_cli_subcommand(chat, monkeypatch, args):
     assert content(chat.dir) == before
 
 
+def test_preview_and_confirmation_reuse_scans(chat, tmp_path, monkeypatch):
+    d = chat.dir
+    other = session.create(tmp_path / 'project', interactive=True)
+    reference = other / 'transcript.json'
+    reference.write_text('{}')
+    opened = []
+    original = Path.open
+
+    def track(path, *args, **kwargs):
+        opened.append(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', track)
+    inv = trim.scan(d)
+    plan = trim.prepare(d, inv, CLEAN)
+    # One inventory pass and one retained-tail reference check, no reparsing for the preview.
+    assert opened.count(d / 'log/journal.jsonl') == 2
+    assert opened.count(reference) == 1
+    before = sum(st[-1] for st in inv.version if st) + sum(st[-1] for st in plan.files.values())
+    trim.commit(d, plan)
+    assert opened.count(reference) == 1
+    assert before - sum(st[-1] for st in trim.version(d) if st) == plan.saved
+
+
+def test_changed_reference_source_is_rechecked_before_deletion(chat, tmp_path):
+    other = session.create(tmp_path / 'project', interactive=True)
+    reference = other / 'transcript.json'
+    reference.write_text('{}')
+    plan = propose(chat)
+    reference.write_text(json.dumps({'image': (chat.dir / 'images/0001.png').as_posix()}))
+    before = content(chat.dir)
+    assert '已变化' in send(chat, trim.CONFIRM, plan['plan'])['text']
+    assert content(chat.dir) == before
+
+
 def test_cross_session_reference_created_after_preview_invalidates_plan(chat, tmp_path):
     d = chat.dir
     plan = propose(chat)
