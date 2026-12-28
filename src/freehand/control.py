@@ -467,12 +467,17 @@ class Controller:
             size = self._journal_size()
             if size == self.journal_size and not self.elsewhere:
                 continue
-            was = self.elsewhere
-            now = self.locked_elsewhere()
-            if size == self.journal_size and now == was:
-                continue
             with self.lock:
                 if self.busy or self.closed:
+                    continue
+                # A local writer (notably record_merge) can call mine() between the poll and this lock.
+                # Recheck both the journal and the external writer before announcing a new page.
+                size = self._journal_size()
+                was = self.elsewhere
+                if size == self.journal_size and not was:
+                    continue
+                now = self.locked_elsewhere()
+                if size == self.journal_size and now == was:
                     continue
                 try:
                     page = history_page(self.dir)

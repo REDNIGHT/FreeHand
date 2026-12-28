@@ -2199,7 +2199,10 @@ const CALL_THROUGH = new Set(["reasoning", "text", "tool_start", "assistant", "c
 function show(ev) {
   if (ev.type === "external" && ev.state?.id && ev.state.id !== view.session) return;
   if (!view.replaying && log.timelinePage && !["external", "hello", "idle", "flags", "suggestion"].includes(ev.type)) {
-    log.timelinePage.replayed = null;  // Live events can change the tail independently of the journal.
+    // A merge receipt is already journaled verbatim. Keep it in the overlap for the next external page.
+    if (ev.type === "merge_success") {
+      log.timelinePage.replayed?.push({ type: ev.type, merge: ev.merge, at: ev.at });
+    } else log.timelinePage.replayed = null;  // Other live events can change the tail independently of the journal.
   }
   // A wheel or scrollbar can move the viewport before its scroll event reaches us.
   if (!view.replaying) followScroll();
@@ -2865,7 +2868,7 @@ function drawHistory(history, busy = false, page = {}, arriving = true) {
   resetSentHistory(page);
   stopTimelineMotion();
   log.timelinePage?.dispose?.();
-  log.timelinePage = { total: page.total, replayed: history.slice() };
+  log.timelinePage = { total: page.total, replayed: history.slice(), positions: page.positions };
   // Preserve the first message while the newly created session still has an empty history.
   if (!history.length && view.session && log.querySelector(".you.pending-first")?.dataset.session === view.session) {
     return;
