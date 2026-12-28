@@ -731,6 +731,10 @@ def model_metadata(model: str, *, cache: dict[str, Any] | None = None) -> dict[s
     return modelmetadata.clean(metadata)
 
 
+def interactive_compaction(settings: dict[str, Any]) -> dict[str, Any]:
+    return {"enabled": True, **(settings.get("compaction") or {})}
+
+
 def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None = None,
                connection: dict[str, Any] | None = None) -> dict[str, Any]:
     """The config.json a session started in *cwd* now would get: the settings, the gateway's route, the overrides."""
@@ -765,6 +769,7 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
         config.update(max_turns=None, reasoning_summary="auto")   # no turn cap: the person can interrupt any time
         # Someone is watching: tell them what is happening unless they said no. Headless runs keep the runtime's off.
         config.setdefault("progress_updates", True)
+        config["compaction"] = interactive_compaction(config)
     config["gateway"] = gw
     config["connection_id"] = settings.get("active_connection") or "current"
     config["model_defaults"] = {k: (overrides or {}).get(k, config.get(k)) for k in

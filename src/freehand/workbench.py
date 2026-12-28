@@ -598,6 +598,7 @@ class Workbench:
             return {"model": model, "metadata": session.model_metadata(model)}
         if action == "advanced":
             settings = session.read_settings()
+            settings["compaction"] = session.interactive_compaction(settings)
             # Arbitrary request bodies may contain credentials. Only the routing/knob allowlist is returned.
             return {"values": {k: v for k, v in settings.items() if k in ADVANCED},
                     "defaults": {"models": session.DEFAULT_MODELS,

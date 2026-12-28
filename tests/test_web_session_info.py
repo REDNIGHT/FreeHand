@@ -78,9 +78,10 @@ def test_info_busy_change_is_applied_to_this_conversation_only(client):
     c = client.hub.controller(web.create(client))
     defaults = session.read_settings().get('compaction')
     c.busy = True
-    c.configure('session_compaction', {'enabled': True, 'threshold_tokens': 35000})
-    assert not c.state()['compaction_status']['enabled']
+    c.configure('session_compaction', {'enabled': False, 'threshold_tokens': 35000})
+    assert c.state()['compaction_status']['enabled']
     c.busy = False
     assert c.apply_pending() is None
+    assert not c.state()['compaction_status']['enabled']
     assert c.state()['compaction_status']['threshold_tokens'] == 35000
     assert session.read_settings().get('compaction') == defaults
