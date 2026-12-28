@@ -276,7 +276,10 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 处理中排队或暂停时给排队项发送消息，写入 `awaiting_reply`，正常回复后清除。重启仍未完成则保留原位并阻止派发。
 解除流绑定时移除文件，使用 `session.json` 的 `keep_empty` 保留尚无消息的任务。
 版本区展开时按工作树读取历史，执行结束后仅在对应工作树 HEAD 变化时更新；任务不记录提交。
-核对启动恢复、空任务可见性、归档、删除和工作树切换，运行 `test_waterfall.py`、`test_web_waterfall.py`。
+`commands/flow.py` 通过工作台 `flow` 按需读取当前会话项目的流快照，入口见 `tree --help`，不追加模型提示或其他会话正文。
+操作时先取瀑布流锁再取工作台锁，每次复核当前回合、置顶标记和任务归属。创建与排队复用瀑布流，向管理对话发送
+`waterfall_changed` 刷新面板；发送消息复用空闲检查与普通输入限制。置顶仍只读，不开放通用 `dispatch`。
+核对启动恢复、空任务可见性、归档、删除、工作树切换及跨流权限，运行 `test_waterfall.py`、`test_flow_command.py`、`test_web_waterfall.py`。
 
 ## 内核例外：Responses 工具记录完整性（F001、F014）
 

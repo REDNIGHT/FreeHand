@@ -2325,6 +2325,9 @@ function showEvent(ev) {
         else window.freehandWaterfall.refreshTask();
       }
       break;
+    case "waterfall_changed":
+      if (!view.replaying) guard(window.freehandWaterfall.tasksChanged)(ev);
+      break;
     case "waterfall_queue":
       if (view.state?.waterfall_stage === "queued") {
         view.state.waterfall_locked = ev.locked;
@@ -4722,7 +4725,7 @@ const flagSession = guard(async (id, name, on, undone = false) => {
   const data = await api(`/api/sessions/${id}/flag`, { name, on });
   if (id === view.session) setState(data.state);
   await loadOverview();
-  if (name === "archived" && data.state.waterfall_stage) await window.freehandWaterfall.archiveChanged(data.state);
+  if (name === "archived" && data.state.waterfall_stage) await window.freehandWaterfall.tasksChanged(data.state);
   if (view.found) find.dispatchEvent(new Event("input"));     // a search showing it: found again, as it now is
   // archiving takes the session out of sight: one click brings it back, without a search for it
   toast(name === "pinned" ? (on ? "pinned to the top of the list" : "unpinned")

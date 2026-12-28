@@ -203,7 +203,7 @@ window.freehandWaterfall = (() => {
     const after = stage === 'queued' && anchor ? !belowAnchor : belowAnchor;
     return change('move', {flow, id, stage, anchor, after});
   }
-  function archiveChanged({id, project}) {
+  function tasksChanged({id, project}) {
     if (id === view.session) refreshTask();
     if (project === path) return load(path);
   }
@@ -652,5 +652,5 @@ window.freehandWaterfall = (() => {
       if (f) describe(body, f, data);
     } catch (err) { if (body.isConnected) toast(err.message); }
   }
-  return {sync, info, remove, taskPanel, refreshTask, archiveChanged};
+  return {sync, info, remove, taskPanel, refreshTask, tasksChanged};
 })();
