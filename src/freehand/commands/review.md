@@ -1,8 +1,10 @@
 ---
-description: review the uncommitted changes
-fold: true
+description: 审核代码质量、需求符合度及潜在问题
 ---
 
-Review my uncommitted changes (`git diff` and `git diff --staged`, and new files) as a careful reviewer would:
-bugs, missed cases, and anything that does not do what it seems to mean, most important first, each with the
-file and line. Do not change any file.
+审核指定范围，未指定时默认审核当前未提交的改动，包括新增文件。
+
+分别检查代码质量和需求符合度。只审核，不修改代码。
+按严重程度列出有依据的问题，说明位置、影响及改进建议，不把个人偏好当作问题。
+
+$ARGUMENTS

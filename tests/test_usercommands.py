@@ -22,7 +22,8 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
         "---\nname: deploy\ndescription: ship it\n---\nsteps")
 
     names = {c["name"]: c for c in usercommands.available(project, project=True, taken=["/review"])}
-    assert set(names) == {"init", "fix-issue", "deploy", "merge", "plan", "trim", "worktree"}  # /review stays out
+    assert set(names) == {"init", "fix-issue", "deploy", "merge", "plan", "trim", "worktree",
+                          "simplify", "verify", "acceptance"}  # /review stays out
     assert names["fix-issue"]["description"] == "The project's own"          # the project's replaces the person's
     expected = "# The project's own\nFix it the project's way.\n\n42"
     assert usercommands.expand(project, "/fix-issue 42", project=True) == expected
@@ -31,7 +32,7 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
     assert f"{skill} first" in usercommands.expand(project, "/deploy staging", project=True)
     assert usercommands.expand(project, "/deploy", project=False) is None   # an untrusted folder's skills stay out
     assert usercommands.expand(project, "/init", project=False).startswith("Look through this repository")
-    assert "Do not change any file." in usercommands.expand(project, "/review", project=False)
+    assert usercommands.expand(project, "/review", project=False) == usercommands.builtin("review")
     assert usercommands.expand(project, "/nothing here", project=False) is None
 
 
@@ -50,6 +51,21 @@ def test_message_commands_accept_whitespace_before_multiline_arguments(tmp_path,
         for separator in ("\n", "\r\n", "\t", " \n  "):
             assert usercommands.expand(tmp_path, command + separator + args) == expected
     assert usercommands.expand(tmp_path, " \n\t") is None
+
+
+def test_quality_commands_keep_their_scope_and_distinct_responsibilities(tmp_path, isolated_home):
+    duties = {
+        "review": ("未提交的改动", "新增文件", "需求符合度", "不修改代码", "严重程度"),
+        "simplify": ("外部行为不变", "本次任务", "过度设计", "验证行为未变"),
+        "verify": ("实际执行", "不修改代码", "实际证据", "未验证", "目标环境"),
+        "acceptance": ("原始需求", "不修改代码", "截图", "预期", "实际结果", "证据", "未验证"),
+    }
+    for name, terms in duties.items():
+        body = usercommands.builtin(name)
+        assert all(term in body for term in terms)
+        assert "description:" not in body and "$ARGUMENTS" not in body
+        assert usercommands.expand(tmp_path, f"/{name}") == body
+        assert usercommands.expand(tmp_path, f"/{name} 只看导出功能") == f"{body}\n\n只看导出功能"
 
 
 def test_builtin_plan_is_an_explicit_message_with_optional_requirements(tmp_path, isolated_home):
