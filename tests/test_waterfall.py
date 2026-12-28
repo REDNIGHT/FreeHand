@@ -874,6 +874,32 @@ def test_archive_restore_and_reject_cross_stage_sort(board):
     assert [r['stage'] for r in board.state()['rows']] == ['prep', 'prep']
 
 
+@pytest.mark.parametrize('action', ['execute', 'discover'])
+def test_task_panel_turn_respects_queue_until_paused(board, action):
+    from freehand import task_panel
+    from test_task_panel import endpoint, seed
+
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    panel = endpoint(board.client, sid)
+    (c.cwd / 'docs').mkdir()
+    args = panel('bind', directory='docs', **panel('binding'))
+    if action == 'execute':
+        item = seed(item={'title': '核对排序'}, **args)
+        args.update(id=item['task']['id'], version=item['version'])
+    board.queue(sid)
+    queued = board.task(sid)
+    assert '暂停' in panel(action, 409, **args)['error']
+    assert not board.fake.requests and task_panel.read_turn_state(c.dir) is None
+    assert board.task(sid) == queued
+
+    board.client.hub.waterfall.update_flow(board.path, board.flow, held=True)
+    board.fake.script[0] = [say('{"status":"in_progress"}' if action == 'execute' else '{"tasks":[]}')]
+    assert panel(action, **args)['session'] == sid
+    wait_until(lambda: not c.busy)
+    assert len(board.fake.requests) == 1 and board.task(sid) == queued
+
+
 def test_archived_task_rejects_task_panel_turn_even_during_flow_pause(board, monkeypatch):
     from freehand import cli
     from test_task_panel import endpoint, seed
