@@ -1005,32 +1005,47 @@ def test_quality_commands_keep_separate_scopes_in_one_message(tmp_path, page):
     steps = {'review': '检查导出功能的边界条件', 'simplify': '只简化重复的校验逻辑',
              'refactor': '拆分导出模块的解析与写入职责', 'optimize': '降低大文件导出的峰值内存',
              'verify': '运行导出相关测试', 'acceptance': '按原始需求逐项验收导出结果'}
+    check_command_message(tmp_path, page, steps, ('refactor', 'optimize', 'acceptance'), 'quality-commands')
+
+
+def test_workflow_commands_keep_separate_scopes_in_one_message(tmp_path, page):
+    steps = {'impact': '分析修改导出逻辑的影响', 'debug': '定位并修复空文件导出失败的问题',
+             'test': '补充空文件回归测试', 'commit': '只提交本次修复及测试', 'handoff': '整理交接说明'}
+    check_command_message(tmp_path, page, steps, steps, 'workflow-commands')
+
+
+def test_maintenance_commands_keep_separate_scopes_in_one_message(tmp_path, page):
+    steps = {'explore': '梳理导出功能的调用路径', 'compare': '对比当前分支和主线的导出逻辑',
+             'cleanup': '只检查遗留的临时文件', 'docs': '同步导出功能的使用说明'}
+    check_command_message(tmp_path, page, steps, steps, 'maintenance-commands')
+
+
+def check_command_message(tmp_path, page, steps, complete, group):
     text = '\n'.join(f'/{name} {scope}' for name, scope in steps.items())
-    srv = FakeResponses([[say('已收到代码质量检查任务。')]])
+    srv = FakeResponses([[say('已收到组合命令。')]])
     httpd, _ = serve(tmp_path, srv.url, page)
     try:
         page.set_viewport(1140, 730)
         page.eval("freehandLanguage('zh')")
-        page.wait_for("view.commands.some(c => c.name === 'acceptance' && c.kind === 'builtin')")
+        page.wait_for(f"view.commands.some(c => c.name === '{next(iter(steps))}' && c.kind === 'builtin')")
         remaining = text
-        for name, screenshot in [('refactor', 'refactor-menu'), ('optimize', 'optimize-menu'),
-                                 ('acceptance', 'quality-commands-menu')]:
+        for name in complete:
             before, remaining = remaining.split(f'/{name} ', 1)
-            _type(page, before + '/' + name[:3])
+            _type(page, before + '/' + name[:4])
             page.wait_for(f"view.popupItems.some(i => i.key === '/{name}')")
-            review_screenshots(page, screenshot)
+            review_screenshots(page, f'{group if name == "acceptance" else name}-menu')
             _press(page, 'Tab', 9)
         _type(page, remaining)
         assert page.eval('input.value') == text
         _press(page, 'Enter', 13)
-        page.wait_for("document.body.innerText.includes('已收到代码质量检查任务。') && !view.state.busy")
+        page.wait_for("document.body.innerText.includes('已收到组合命令。') && !view.state.busy")
         assert page.eval("log.querySelector('.you .text').textContent") == text
         chips = page.eval("[...log.querySelectorAll('.you .command-chip')].map(n => n.textContent)")
         assert chips == ['/' + name for name in steps]
         assert len(srv.requests) == 1 and not page.exceptions
         expected = '\n\n'.join(f'{usercommands.builtin(name)}\n\n{scope}' for name, scope in steps.items())
         assert srv.requests[0]['input'][-1]['content'][0]['text'].endswith(expected)
-        review_screenshots(page, 'quality-commands')
+        review_screenshots(page, group)
     finally:
         stop(httpd, srv)
 
