@@ -29,6 +29,7 @@ def test_organize_is_a_normal_turn_with_prior_context_and_explicit_apply(client,
     assert request['tools'] == [t for t in tools if t['name'] != 'request_user_input']
     assert '历史问题 0' in json.dumps(request['input'], ensure_ascii=False)
     assert '审查' in request['instructions'] and bot_memory.TITLE in request['input'][-1]['content'][0]['text']
+    assert '保留原有 /技能名 引用和使用条件' in request['input'][-1]['content'][0]['text']
     assert c.asked()[-1]['display']['text'] == bot_memory.TITLE and not c.listeners
     assert bot_panel.load(c.dir)['memory'] == ''
     assert bot(client, sid, action='apply-memory', original='', text='编辑后的结果')[0] == 200

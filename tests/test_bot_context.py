@@ -58,12 +58,15 @@ def test_bot_only_includes_selected_model_visible_skills(client, isolated_home, 
     project = c.cwd / '.agents' / 'skills' / 'local'
     project.mkdir(parents=True)
     (project / 'SKILL.md').write_text('---\nname: local\ndescription: Local\n---\nProject body')
-    settings(c, skills=['manual', 'missing', 'local', 'visible', 'shadowed'])
+    settings(c, memory='代码 `/visible`，路径 /visible/file 和 /visible.py，网址 https://x/visible')
+    assert 'skills' not in payload(bot_context.prompt_suffix(c))
+    memory = '用 /manual /missing /local，检查时用 /visible。再用 /VISIBLE 和 /shadowed'
+    settings(c, memory=memory)
     assert [s['name'] for s in payload(bot_context.prompt_suffix(c))['skills']] == ['local', 'visible']
     c.agent.cfg['project_instructions'] = False
     assert c.turn('Show the available tools', [])
     c._wait_snapshot()
-    assert payload(model.requests[-1]['instructions']) == {'skills': [
+    assert payload(model.requests[-1]['instructions']) == {'memory': memory, 'skills': [
         {'name': 'visible', 'description': 'Verify', 'path': str(isolated_home / 'skills' / 'visible' / 'SKILL.md')}]}
 
 
@@ -78,6 +81,6 @@ def test_empty_disabled_and_oversize_memory(client, monkeypatch):
     settings(c, memory=memory + '!', duty='Keep this')
     assert payload(bot_context.prompt_suffix(c)) == {'duty': 'Keep this'}
     assert bot_panel.load(c.dir)['memory'] == memory + '!'
-    settings(c, enabled=False, skills=['unused'])
+    settings(c, enabled=False, memory='/unused')
     monkeypatch.delattr(bot_context.usercommands, 'available')
     assert not bot_context.prompt_suffix(c)
