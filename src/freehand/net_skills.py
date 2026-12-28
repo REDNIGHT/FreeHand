@@ -1,6 +1,7 @@
 """GitHub skill libraries. Each project selects its own libraries and skills."""
 from __future__ import annotations
 
+from collections import Counter
 import hashlib
 import json
 from pathlib import Path
@@ -163,6 +164,8 @@ def manage(data: dict, project: str | None = None) -> dict:
     elif action == 'update':
         folder = _library(data.get('id'))
         _sync(folder, _config(folder), False)
+    if action == 'commands':
+        return {'commands': [dict(name=c['name'], description=c['description']) for c in commands()]}
     with _LOCK:
         if action not in ('list', 'add', 'update'):
             folder = _library(data.get('id'))
@@ -196,14 +199,26 @@ def manage(data: dict, project: str | None = None) -> dict:
 
 
 def commands() -> list[dict]:
-    """Explicit slash commands are independent of the project's automatic discovery settings."""
+    """Only qualify ambiguous names. A display name need not itself be a valid command segment."""
     with _LOCK:
-        result = []
+        items = []
         for folder, config in _libraries():
+            library = config['name']
+            prefix = re.sub('[^a-zA-Z0-9_-]+', '-', library).strip('-') or folder.name[:8]
             for skill in session.skills_in(folder / 'skills', 'network'):
-                skill['description'] = f"[{config['name']}] {skill['description']}"
-                result.append(skill)
-        return result
+                name = skill['name'].lower()
+                if re.fullmatch('[a-z0-9][a-z0-9_-]*', name):
+                    items.append((name, prefix, folder.name, skill, library))
+    counts = Counter(name for name, *_ in items)
+    qualified = Counter((prefix.lower(), name) for name, prefix, *_ in items)
+    result = []
+    for name, prefix, key, skill, library in items:
+        if qualified[prefix.lower(), name] > 1:
+            prefix += '-' + key[:8]
+        token = f'{prefix}/{name}' if counts[name] > 1 else name
+        result.append(dict(name=token, kind='skill', path=skill['path'],
+                           description=f"[{library}] {skill['description']}"[:200]))
+    return sorted(result, key=lambda c: c['name'].lower())
 
 
 def indexes(project: str | None) -> list[dict]:

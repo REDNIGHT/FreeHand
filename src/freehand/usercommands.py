@@ -41,7 +41,7 @@ def _files(root: Path, kind: str) -> dict[str, dict[str, str]]:
 
 
 def available(cwd: Path, project: bool = True, taken: Any = (), *,
-              for_model: bool = False, network: bool = False) -> list[dict[str, str]]:
+              for_model: bool = False) -> list[dict[str, str]]:
     """Each command: name (without the /), description, kind ("builtin", "file" or "skill") and, for a file or a
     skill, its path. Names in *taken* (Freehand's own commands) are left out: those keep their meaning."""
     found = _files(BUILTIN_DIR, "builtin")
@@ -52,12 +52,6 @@ def available(cwd: Path, project: bool = True, taken: Any = (), *,
                            "kind": "skill", "path": skill["path"]}
     for root in command_dirs(cwd, project):
         found.update(_files(root, "file"))
-    if network and not for_model:
-        for skill in net_skills.commands():
-            name = skill["name"].lower()
-            if name != "wait" and NAME.fullmatch(name):
-                found.setdefault(name, {"name": name, "description": skill["description"][:200],
-                                        "kind": "skill", "path": skill["path"]})
     gone = {str(t).lstrip("/") for t in taken}
     return sorted((c for c in found.values() if c["name"] not in gone), key=lambda c: c["name"])
 
@@ -121,7 +115,7 @@ def _skill_note(command: dict[str, str]) -> str:
 
 
 # Whole tokens only: paths, punctuation and code examples must not start a new argument list.
-TOKEN = re.compile(r"(?<!\S)/([a-zA-Z0-9][a-zA-Z0-9_-]{0,39})(?=\s|$)")
+TOKEN = re.compile(r"(?<!\S)/((?ai:/(?:[\w-]+/)?[a-z0-9][\w-]*|[a-z0-9][\w-]{0,39}))(?=\s|$)")
 
 
 def expand_message(cwd: Path, text: str, project: bool, taken: Any, invocation: dict[str, Any] | None) -> str:
@@ -131,11 +125,15 @@ def expand_message(cwd: Path, text: str, project: bool, taken: Any, invocation: 
     source = text.strip()
     # Quoted transcript text is data, including slash commands and unmatched Markdown fences.
     visible = prose(re.sub(r"<q>[^<]*</q>", lambda m: "x" * len(m[0]), source))
-    if not TOKEN.search(visible):
+    tokens = list(TOKEN.finditer(visible))
+    if not tokens:
         return text
-    commands = {c["name"]: c for c in available(cwd, project, taken, network=True)
+    commands = {c["name"]: c for c in available(cwd, project, taken)
                 if not (c["kind"] == "builtin" and c["name"] == "trim")}
-    matches = [(m, commands[m[1].lower()]) for m in TOKEN.finditer(visible) if m[1].lower() in commands]
+    # History and chips key on the token minus its first slash, keeping /x and //x distinct.
+    if any(m[1].startswith("/") for m in tokens):
+        commands.update(("/" + c["name"].lower(), c) for c in net_skills.commands())
+    matches = [(m, commands[m[1].lower()]) for m in tokens if m[1].lower() in commands]
     if not matches:
         return text
     parts = [source[:matches[0][0].start()].rstrip()]
@@ -143,7 +141,7 @@ def expand_message(cwd: Path, text: str, project: bool, taken: Any, invocation: 
     kinds = {}
     for i, (match, command) in enumerate(matches):
         name, kind = command["name"], command["kind"]
-        kinds[name] = kind
+        kinds[match[1].lower()] = kind
         end = matches[i + 1][0].start() if i + 1 < len(matches) else len(source)
         args = source[match.end():end].strip()
         if kind == "skill":
@@ -159,8 +157,8 @@ def expand_message(cwd: Path, text: str, project: bool, taken: Any, invocation: 
     if expanded and invocation is not None:
         # All occurrences resolve against one snapshot. History must not need today's command files.
         if len(matches) == 1 and not matches[0][0].start():
-            command = matches[0][1]
-            invocation.update(name=command["name"], kind=command["kind"])
+            match, command = matches[0]
+            invocation.update(name=match[1].lower(), kind=command["kind"])
         else:
             invocation["kinds"] = kinds
     return expanded or text

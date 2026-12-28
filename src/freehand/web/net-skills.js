@@ -52,8 +52,8 @@
       return line;
     });
     if (!lib.id) fields.push(el("p", "", tr(
-      "Only add trusted libraries. Use / for any skill, or enable automatic use per project.",
-      "请只添加信任的技能库。添加后即可用 / 手动调用，AI 自动使用的范围由项目设置决定。")));
+      "Only add trusted libraries. Use // for any skill, or enable automatic use per project.",
+      "请只添加信任的技能库。添加后即可用 // 手动调用，AI 自动使用的范围由项目设置决定。")));
     return editor(lib.id ? tr("Edit library", "编辑技能库") : tr("Add library", "添加网络技能库"), fields,
       lib.id ? tr("Save", "保存") : tr("Add", "添加"), () => request(lib.id ? "edit" : "add", {
         id: lib.id, url: url.value, name: name.value, description: description.value }));
@@ -92,8 +92,8 @@
       count();
     };
     count();
-    const hint = el("p", "", tr("Unchecked skills are still available with /.",
-      "取消勾选只影响 AI 自动选择。你仍可用 / 手动调用这些技能。"));
+    const hint = el("p", "", tr("Unchecked skills are still available with //.",
+      "取消勾选只影响 AI 自动选择。你仍可用 // 手动调用这些技能。"));
     return editor(`${tr("Skills for AI", "AI 自动选择范围")} · ${lib.name}`, [hint, search, bar, list],
       tr("Save", "保存"),
       () => request("select", { folder, id: lib.id,
@@ -108,7 +108,9 @@
       if (!result) return;
       draw(result);
       document.querySelector(".project-panel.net-panel")?.refresh();
-      await loadCommands();
+      pending = null;
+      commands = null;
+      drawCommandMarks();
     }
     function draw({ libraries }) {
       const header = el("div", "net-actions");
@@ -142,8 +144,8 @@
     body.classList.add("net-panel");
     const manage = button(tr("Manage libraries", "管理技能库"), () => openSettings("netSkills"));
     const hint = el("p", "lede", tr(
-      "Choose libraries and skills for AI to use automatically in this project. You can still use / for any skill.",
-      "勾选技能库和技能，供 AI 在本项目的所有对话中按需使用。未勾选的技能也可以用 / 手动调用。"));
+      "Choose libraries and skills for AI to use automatically in this project. You can still use // for any skill.",
+      "勾选技能库和技能，供 AI 在本项目的所有对话中按需使用。未勾选的技能也可以用 // 手动调用。"));
     async function change(save) {
       body.inert = true;
       try {
@@ -173,5 +175,17 @@
     body.refresh = () => request("list", { folder }).then(draw).catch(e => { body.textContent = e.message; });
     return body.refresh();
   }
-  window.freehandNetSkills = { settings, panel };
+  let commands = null, pending = null;
+  function load() {
+    if (!pending) {
+      const current = request("commands").then(data => {
+        if (pending === current) commands = data.commands;
+      }).catch(e => {
+        if (pending === current) { pending = null; toast(e.message); }
+      });
+      pending = current;
+    }
+    return pending;
+  }
+  window.freehandNetSkills = { settings, panel, load, get commands() { return commands; } };
 })();

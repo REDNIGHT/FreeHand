@@ -906,8 +906,7 @@ class Hub:
         where the session (or, before there is one, the folder) is trusted, as for its skills."""
         project = (c.agent.cfg.get("project_instructions", True) is not False if c
                    else cwd is not None and session.trust(cwd) is True)
-        commands = usercommands.available(c.cwd if c else cwd or auth.home(), project, PAGE_COMMANDS,
-                                          network=True)
+        commands = usercommands.available(c.cwd if c else cwd or auth.home(), project, PAGE_COMMANDS)
         # Conversation references exist only in the web composer, not the terminal's Markdown commands.
         if not any(cmd["name"] == "wait" for cmd in commands):
             commands.append(wait.COMMAND)

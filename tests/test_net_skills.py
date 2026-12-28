@@ -112,8 +112,8 @@ def test_manual_skills_global_and_automatic_skills_per_project(client, github, m
 
     no_project = web.create(client, no_project=True)
     for sid in (one, two, worktree, separate, no_project):
-        assert {'net-review', 'web-design'} <= commands(sid)
-        expanded = client.hub.expand(client.hub.controller(sid), '/web-design')
+        assert not {'net-review', 'web-design'} & commands(sid)
+        expanded = client.hub.expand(client.hub.controller(sid), '//web-design')
         assert 'skills/design/SKILL.md' in expanded.replace('\\', '/')
     assert '<net_skills>' not in turn()
     toggle(True)
@@ -122,7 +122,7 @@ def test_manual_skills_global_and_automatic_skills_per_project(client, github, m
     for sid in (separate, no_project):
         assert not turn_prompt._network_skills(client.hub.controller(sid))
     net_skills.manage(dict(action='toggle', id=key, enabled=True), str(other))
-    assert 'skills/net-review/SKILL.md' in client.hub.expand(c, 'Use /net-review here').replace('\\', '/')
+    assert 'skills/net-review/SKILL.md' in client.hub.expand(c, 'Use //net-review here').replace('\\', '/')
     prompt = turn()
     assert 'Design work' in prompt and 'INDEX-' in prompt
     assert 'web-design' not in prompt and 'Private text' not in prompt
@@ -131,14 +131,39 @@ def test_manual_skills_global_and_automatic_skills_per_project(client, github, m
     local.write_text('---\nname: net-review\n---\n')
     assert str(local) in client.hub.expand(c, '/net-review')
     net_skills.manage(dict(action='select', id=key, disabled_skills=['web-design']), project)
-    assert 'web-design' in commands(one) and 'web-design' in commands(worktree)
-    assert 'skills/design/SKILL.md' in client.hub.expand(c, '/web-design').replace('\\', '/')
+    assert 'web-design' not in commands(one) and 'web-design' not in commands(worktree)
+    assert client.hub.expand(c, '/web-design') == '/web-design'
+    mixed = {}
+    result = client.hub.expand(c, '/net-review local //net-review remote', mixed)
+    assert str(local) in result and str(isolated_home / 'net-skills' / key) in result
+    assert mixed == {'kinds': {'net-review': 'skill', '/net-review': 'skill'}}
+    assert 'skills/design/SKILL.md' in client.hub.expand(c, '//web-design').replace('\\', '/')
     assert not turn_prompt._network_skills(client.hub.controller(worktree))
     assert 'web-design' in net_skills._index(isolated_home / 'net-skills' / key, str(other)).read_text()
     assert '<net_skills>' not in turn()
     toggle(False)
     net_skills.manage(dict(action='select', id=key, disabled_skills=[]), project)
     assert '<net_skills>' not in turn()
+
+
+def test_network_skill_qualification_and_literals(client, github, isolated_home):
+    c = client.hub.controller(web.create(client))
+    lib, = net_skills.manage(dict(action='add', url=URL))['libraries']
+    samples = ['https://web-design', 'see `//web-design`', '<q>//web-design</q>', '// web-design',
+               '```js\n//web-design\n```', '///web-design', 'path//web-design', '//web-design/more/path']
+    for text in samples:
+        assert client.hub.expand(c, text) == text
+    invocation = {}
+    assert 'SKILL.md' in client.hub.expand(c, '//web-design here', invocation)
+    assert invocation == {'name': '/web-design', 'kind': 'skill'}
+    net_skills.manage(dict(action='add', name='Other library', url=URL + '/skills'))
+    status, data = client.request('/api/net-skills', dict(action='commands'))
+    assert status == 200 and {cmd['name'] for cmd in data['commands']} == {
+        'ECC/web-design', 'ECC/net-review', 'Other-library/web-design', 'Other-library/net-review'}
+    assert client.hub.expand(c, '//web-design') == '//web-design'
+    first = str(isolated_home / 'net-skills' / lib['id'])
+    assert first in client.hub.expand(c, '//ECC/web-design')
+    assert first not in client.hub.expand(c, '//other-library/web-design')
 
 
 def test_select_skills_then_enable_in_drawer(client, chrome_page, github):
@@ -165,8 +190,8 @@ def test_select_skills_then_enable_in_drawer(client, chrome_page, github):
     p.eval("document.querySelector('.settings-close').click()")
     p.wait_for("!!document.querySelector('.net-manage')")
     assert not p.eval("document.querySelector('.net-panel input').checked")
-    p.wait_for("view.commands.some(c => c.name === 'net-review')")
-    assert p.eval("document.querySelector('.net-panel').textContent.includes('手动调用')")
+    assert p.eval("freehandNetSkills.commands === null")
+    assert p.eval("document.querySelector('.net-panel').textContent.includes('// 手动调用')")
     click(p, '.net-panel input')
     p.wait_for("!document.querySelector('.net-panel').inert")
     p.eval("document.querySelector('.net-manage').click()")
@@ -181,9 +206,21 @@ def test_select_skills_then_enable_in_drawer(client, chrome_page, github):
     assert p.eval("document.querySelector('.net-panel input').checked")
     review_screenshots(p, 'net-skills-project')
     p.eval(f"void openSession('{one}')")
-    p.wait_for(f"view.session === '{one}' && view.commands.some(c => c.name === 'web-design')")
-    p.eval("input.focus(); input.value = '/net-re'; suggest()")
-    p.wait_for("view.popupItems.some(item => item.key === '/net-review')")
+    p.wait_for(f"view.session === '{one}' && view.commands.length > 0")
+    p.eval("input.focus(); input.value = '/'; suggest()")
+    assert p.eval("!view.popupItems.some(i => i.key === '/net-review') && freehandNetSkills.commands === null")
+    p.eval("input.value = '//'; void suggest()")
+    p.wait_for("view.popupItems.some(item => item.key === '//net-review')")
+    assert p.eval("view.popupItems.every(item => item.key.startsWith('//') && item.detail.includes('[ECC]'))")
+    review_screenshots(p, 'net-skills-completion')
+    p.eval("input.value = '使用 //net-re'; suggest()")
+    assert p.eval("view.popupItems.map(item => item.key)") == ['//net-review']
+    p.eval("view.popupPick(view.popupItems[0]); grow()")
+    assert p.eval("input.value === '使用 //net-review ' && !$('command-marks').hidden")
+    assert p.eval("messageText('text', '//net-review', {name:'/net-review',kind:'skill'})"
+                  ".querySelector('.reference').textContent") == '//net-review'
+    p.eval("input.value = 'https://net-re'; suggest()")
+    assert p.eval("$('popup').hidden")
     p.eval("hidePopup(); setInput('')")
     p.eval("freehandPanels.openPanel('sessionInfo')")
     p.wait_for("!!document.querySelector('.session-info')")
