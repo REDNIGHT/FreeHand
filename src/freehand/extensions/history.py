@@ -62,8 +62,11 @@ def display_events(entries: Iterator[dict[str, Any]], lazy: bool, asked: int) ->
             out.append({"type": "interrupt", "at": e.get("ts")})
         elif k == "refusal":
             out.append({"type": "turn_end", "status": "stopped_refusal", "summary": ""})
+        elif k == "turn_resume":
+            out.append({"type": k, "at": e.get("ts")})
         elif k == "turn_end":
-            out.append({"type": "turn_end", "status": e["status"], "summary": e["summary"], "at": e.get("ts")})
+            out.append({"type": k, "status": e["status"], "summary": e["summary"], "at": e.get("ts"),
+                        "turn": e.get("turn")})
         elif k == "merge_success":
             out.append({"type": k, "merge": e["merge"], "at": e["ts"]})
         elif k == "changes":

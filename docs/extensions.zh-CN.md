@@ -500,10 +500,21 @@ Chrome 暂缓网络响应时已显示 60 行，已读写入 60 → 1 次；连�
   Windows 超过 99 显示 `99+`，macOS 保留 Dock 计数，Linux 保留闪烁。计数独立于 `notify`；不采用上游默认开启
   桌面回复卡片的策略，仅显式 `system` 开启。复测 `test_desktop_notifications.py` 和 `test_web_e2e_more.py`。
 
+### v0.2.0 后第五批第二段：请求恢复、首发与回复显示（`42961c8..05b0b5d`，本地起点 `de61a71`）
+
+- #1150：F050 的重试不再先回退再发送。`control.py` 校验输入锁、忙碌状态与失败回合，`runtime/agent.py` 在会话锁内
+  再次核对 `Resume`。`turn_resume` 经 `export.py` 和 `extensions/history.py` 进入本地分页，不追加用户消息。
+  重试有独立文件检查点，仍与原消息共用回退入口。保留 F001 工具配对与附件恢复、F014 回退校验和 F047 等待策略。
+- #1152：`runtime/providers.py` 将 Anthropic 读取中断交给原有重试机制。已启动回合的意外异常只记录异常类型，
+  重开后仍能重试。两项内核改动只在本批授权；未改变提示词、工具定义或请求格式。界面层不能代替会话锁或捕获 SDK 断流。
+- #1151：完成、重开与回到前台时直接展示已收到的内容，后续实时增量继续平滑显示。保留 F008 的分页和外部追加锚点。
+- `05b0b5d`：首发立即显示本地样式的正文、引用和附件，收到服务端回显才登记消息序号。切换或失败时保留草稿归属。
+  `session.py` 按目录文件路径和文件标识复用模型元数据，写入另读副本，后台同步仍需显式开启。
+
 以下为检查示例。下次同步时将 `upstream` 换成本次实际合入的官方提交。测试使用隔离目录与模拟服务。
 
 ```bash
-upstream=42961c8
+upstream=05b0b5d
 git merge-base --is-ancestor "$upstream" HEAD && \
   git diff --stat "$upstream" HEAD -- src/freehand/runtime src/freehand/prompt.md
 uv run pyflakes src tests .github/scripts

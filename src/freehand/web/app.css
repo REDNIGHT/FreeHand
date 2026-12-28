@@ -365,6 +365,7 @@ main:has(#log > .welcome):not(:has(#picture[open])) #dock { margin-bottom: auto;
 .you:first-child { margin-top: 10px; }
 .you.queued { border-style: dashed; }
 .you .tag { display: block; font-size: 12px; color: var(--faint); }
+.you > .starting { display: block; margin-top: 6px; font-size: var(--text-s); }
 .note.queued .pics { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .you .pics img, .note.queued .pics img { height: 84px; max-width: min(240px, 100%); object-fit: cover;
                  object-position: top left;
@@ -1924,9 +1925,6 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
 #outbox .queue-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 #outbox .queue-body { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); padding-left: 18px; }
 #outbox .link { flex-shrink: 0; }
-#outbox .starting { align-items: center; }
-#outbox .starting .queue-preview { flex: 1; min-width: 0; padding-left: 18px; }
-#outbox .starting .shimmer { flex-shrink: 0; font-size: var(--text-s); }
 #outbox .pics img { height: 64px; }
 
 /* Connection explanations need a full line on a phone, not a narrow column beside a fixed-width input. */

@@ -859,38 +859,47 @@ function scheduleRender() {
   });
 }
 
-/* What the model writes is shown at a pace a person can read, not in the bursts it arrives in: a steady flow of a
-   few characters a frame, a little behind the stream. The further behind, the faster it goes (it catches up in about
-   PACE.catchup seconds), within a floor and a ceiling, so a long burst neither crawls nor lands all at once. A block
-   that has ended keeps flowing to its end before it is finished off. Read back, or with reduced motion, it is simply
-   there. */
-const PACE = { min: 45, max: 900, catchup: 1.2 };     // characters a second; seconds
+// Smooth live bursts, but never make a person wait for text that was already there when they arrived.
+const PACE = { min: 45, catchup: 1.5 };              // characters a second; seconds per burst
 let pacer = 0, pacedAt = 0;
 
 function paced(node, draw, end) {
-  const p = { node, draw, end, raw: "", shown: 0, drawn: 0, due: 0, budget: 0, closed: false };
+  const p = { node, draw, end, raw: "", shown: 0, drawn: 0, due: 0, budget: 0, rate: 0, closed: false };
   view.paced.add(p);
   return p;
 }
 
-function feed(p, delta) {
+function feed(p, delta, buffered = false) {
   p.closed = false;
   view.paced.add(p);
+  if (p.shown === p.raw.length) p.rate = 0;
   p.raw += delta;
-  if (view.replaying || calm()) p.shown = p.raw.length;
+  if (buffered || view.replaying || calm()) p.shown = p.raw.length;
   pace();
 }
 
-// *now*: shown in full at once, as when a reply is stopped
-function closePaced(p, now = false) {
-  // block_end may already have finished this Markdown. Don't replace the reader's text nodes again.
-  if (p.closed && !view.paced.has(p)) return;
+function finishPaced(p) {
+  if (!view.paced.delete(p)) return;                 // the block may have finished before the turn
+  p.shown = p.drawn = p.raw.length;
+  p.end();
+}
+
+function closePaced(p) {
   p.closed = true;
-  if (now || view.replaying || calm()) {
-    view.paced.delete(p);
-    p.shown = p.drawn = p.raw.length;
-    p.end();
-  } else pace();
+  if (view.replaying || calm()) finishPaced(p);
+  else pace();
+}
+
+function catchUpReplies() {
+  // A tool or changes receipt may have closed a block that is still flowing, no longer in view.text.
+  for (const p of view.paced) {
+    if (!p.node.isConnected) view.paced.delete(p);
+    else if (p.closed) finishPaced(p);
+    else {                                          // show the backlog next frame, then pace new text
+      p.shown = p.raw.length;
+      p.due = 0;
+    }
+  }
 }
 
 function pace() {
@@ -899,8 +908,7 @@ function pace() {
 
 function paceFrame(now) {
   pacer = 0;
-  // a frame long in coming (a tab in the background) does not turn into a burst
-  const dt = pacedAt ? Math.min(now - pacedAt, 100) : 1000 / 60;
+  const dt = pacedAt ? now - pacedAt : 1000 / 60;
   pacedAt = now;
   followScroll();
   const reading = panelReading;
@@ -910,12 +918,14 @@ function paceFrame(now) {
     if (!p.node.isConnected) { view.paced.delete(p); continue; }
     const behind = p.raw.length - p.shown;
     if (!picked.isCollapsed && p.node.contains(picked.anchorNode)) {
-      more ||= behind > 0 || p.shown !== p.drawn || p.closed;
+      more ||= p.drawn < p.raw.length || p.closed;
       continue;
     }
     if (behind > 0 && (view.replaying || calm() || p.node.closest("details:not([open])"))) p.shown = p.raw.length;
     else if (behind > 0) {
-      p.budget += Math.min(PACE.max, Math.max(PACE.min, behind / PACE.catchup)) * dt / 1000;
+      // Keep the burst's speed until caught up. Slowing as the gap shrinks leaves a long tail.
+      p.rate = Math.max(p.rate, PACE.min, behind / PACE.catchup);
+      p.budget += p.rate * dt / 1000;
       const step = Math.floor(p.budget);
       p.budget -= step;
       let next = Math.min(p.shown + step, p.raw.length);
@@ -923,9 +933,7 @@ function paceFrame(now) {
       p.shown = next;
     }
     if (p.shown >= p.raw.length && p.closed) {
-      view.paced.delete(p);
-      p.drawn = p.shown;
-      p.end();
+      finishPaced(p);
       continue;
     }
     if (p.shown !== p.drawn && now >= p.due) {
@@ -943,10 +951,10 @@ function paceFrame(now) {
   if (more) pace(); else pacedAt = 0;
 }
 
-function closeBlocks(now = false) {
+function closeBlocks() {
   if (view.text) {
     view.text.node.dataset.raw = view.text.raw;       // its copy button has it all while the rest flows in
-    closePaced(view.text, now);
+    closePaced(view.text);
   }
   view.text = null;
 }
@@ -2070,6 +2078,8 @@ function showEvent(ev) {
       break;
     case "user":
       if (!view.replaying) log.querySelector(".welcome")?.remove();
+      const preview = !view.replaying && !ev.queued && log.querySelector(".you.pending-first");
+      if (preview) preview.remove();
       closeBlocks();
       endGroup();
       if (!view.replaying) removeWaiting(ev);
@@ -2080,7 +2090,7 @@ function showEvent(ev) {
         view.turnStart = Date.now();
         setState({ ...view.state, busy: true, stopping: false });
       }
-      if (!ev.queued) {                               // the one "Try again" sends, and only the newest failure has it
+      if (!ev.queued) {
         view.asked = { n: ev.n, text: ev.text, at: ev.at };
         (view.replayRoot || log).querySelectorAll(".again").forEach((b) => b.remove());
         if (!view.replaying) setChanges(null);        // a new message: nothing has changed since it yet
@@ -2088,7 +2098,7 @@ function showEvent(ev) {
       view.sent.push(ev.text);
       const mine = add(userNode(ev));
       mine.dataset.at = view.clock;
-      if (!view.replaying) {                          // just sent: it settles into place; history is simply there
+      if (!view.replaying) {
         mine.liveEcho = true;                       // the event clock is not the eventual journal timestamp
         const page = log.timelinePage;
         if (!ev.queued && page && ev.n >= page.total) {
@@ -2096,8 +2106,10 @@ function showEvent(ev) {
           advanceHistory(page, ev.n + 1);
           if (reading) finishReading(reading);
         }
-        mine.classList.add("fresh");
-        setTimeout(() => mine.classList.remove("fresh"), 400);
+        if (!preview) {
+          mine.classList.add("fresh");
+          setTimeout(() => mine.classList.remove("fresh"), 400);
+        }
       }
       if (view.state && !view.state.title && !$("title").isContentEditable) {
         const title = ev.command ? view.treeUI.split(ev.text).text.replace(/^(\S+)\s+/, "$1 ") : ev.text;
@@ -2170,6 +2182,12 @@ function showEvent(ev) {
       if (nearBottom()) toBottom();
       break;
     }
+    case "turn_resume":
+      (view.replayRoot || log).querySelector(".receipt .again")?.closest(".receipt").remove();
+      if (!view.replaying && view.state && !view.state.busy) {
+        setState({ ...view.state, busy: true, stopping: false });
+      }
+      break;
     case "model_call":
       view.callNodes = new Set();
       view.retry = null;
@@ -2185,9 +2203,9 @@ function showEvent(ev) {
         const node = add(el("div", "say"));
         view.text = paced(node, (raw) => renderMarkdown(node, raw), () => fillSay(node, node.dataset.raw));
         view.callNodes?.add(node);
-        if (!view.replaying) freshly(node);           // it comes in softly, then grows as it is written
+        if (!view.replaying && !ev.buffered) freshly(node);
       }
-      feed(view.text, ev.delta);
+      feed(view.text, ev.delta, ev.buffered);
       working("writing");
       break;
     case "assistant":
@@ -2333,7 +2351,8 @@ function showEvent(ev) {
       if (["error", "stopped_usage_limit", "stopped_refusal", "context_full"].includes(ev.status)) rollbackCall();
       view.callNodes = new Set();
       const cut = ev.status === "interrupted" && view.text && !view.replaying ? view.text.node : null;
-      closeBlocks(Boolean(cut));                      // stopped: what it had is there at once, not still flowing
+      closeBlocks();
+      if (!view.replaying) catchUpReplies();
       if (cut) {                                      // what it had written stays in the conversation, for it too
         cut.classList.add("cut");
         cut.after(el("div", "note", ev.kept ? "Stopped mid-reply: the model has what it wrote so far."
@@ -2361,12 +2380,11 @@ function showEvent(ev) {
           mark.append(icon("alert"));
           receipt.append(mark, withLinks(el("span", "said"), text));
         } else withLinks(receipt, text);
-        if (ev.status === "error" && view.asked) {      // as ChatGPT has it: the same message once more
+        if (ev.status === "error" && Number.isSafeInteger(ev.turn)) {
           const again = el("button", "again", "Try again");
           again.type = "button";
-          again.title = "Rewind the conversation to before your last message and send it again";
-          const { n, text: asked } = view.asked;
-          again.addEventListener("click", () => tryAgain(n, asked));
+          again.title = "Continue from the last saved step";
+          again.addEventListener("click", () => tryAgain(ev.turn, again));
           receipt.append(again);
         }
       }
@@ -2667,6 +2685,10 @@ function drawHistory(history, busy = false, page = {}, arriving = true) {
   stopTimelineMotion();
   log.timelinePage?.dispose?.();
   log.timelinePage = { total: page.total, replayed: history.slice() };
+  // Preserve the first message while the newly created session still has an empty history.
+  if (!history.length && view.session && log.querySelector(".you.pending-first")?.dataset.session === view.session) {
+    return;
+  }
   replayTail(history, busy && history.length > 0, page);
   if (!history.length) { log.append(welcome()); toBottom(); findAgain(); return; }
   toBottom();
@@ -4615,6 +4637,7 @@ function stopListening() {
   view.reconnecting = false;
   if (view.stream) view.stream.close();
   view.stream = null;
+  view.sentPics = null;
   view.sessionProject = null;
   if (sessionReady) sessionReady();                   // close() does not settle a wait for the first event
   return sessionLoad;
@@ -4831,10 +4854,7 @@ function drawOpening(data, opening, opened = false) {
   drawHistory(data.history, atWork(data.state), data);
   setState(data.state, opening);
   if (data.returned?.length) restoreFollowups(data.returned, opened);
-  if (data.said) {                                    // the reply being written: what there is of it is simply there
-    show({ type: "text", delta: data.said });
-    view.text.shown = view.text.raw.length;
-  }
+  if (data.said) show({ type: "text", delta: data.said, buffered: true });
 }
 
 // carry: the session is being made for what is in the input (picking a model, sending): the text and the images
@@ -4897,7 +4917,7 @@ async function displaySession(id, data, carry, focusStart, onOpen) {
       resolve();
     };
     sessionReady = ready;
-    let greeted = false;
+    let greeted = false, bufferedThrough = 0;
     stream.onmessage = (message) => {
       if (view.session !== id || view.stream !== stream) {
         stream.close();
@@ -4917,7 +4937,8 @@ async function displaySession(id, data, carry, focusStart, onOpen) {
           return;
         }
         greeted = true;
-      }
+        bufferedThrough = ev.seq;                    // missed events follow hello, before any live ones
+      } else if (ev.type === "text" && ev.seq <= bufferedThrough) ev.buffered = true;
       show(ev);
       ready();
     };
@@ -5554,16 +5575,6 @@ function waitingNode(entry) {
   return node;
 }
 
-// A message on its way to a conversation that is not made yet, shown with the messages that wait. It is not in a
-// queue of the service's, so there is nothing to take back.
-function startingNode(text, files, images) {
-  const node = el("div", "note queued starting");
-  const preview = queuePreview(text, [...files, ...images]);
-  node.append(el("span", "queue-preview", preview), el("span", "shimmer", "Starting the conversation…"));
-  node.setAttribute("role", "status");
-  return node;
-}
-
 function syncWaiting(state) {
   if (state && !Array.isArray(state.queued_messages) && !Array.isArray(state.queued)) return;
   const entries = state?.queued_messages || (state?.queued || []).map((text) => ({ text }));
@@ -5651,7 +5662,30 @@ async function send(mode = "steer") {
   const folder = place(), parent = view.newParent;
   const images = view.images, files = view.files;
   let key = draftKey();
+  const message = withFiles(text, files.filter(f => !f.conversation));
+  const refs = files.filter(f => f.conversation), pics = images.length ? images.map(i => i.url) : null;
+  // The service's echo owns the turn number and rewind action. Keep the draft's labels until then.
+  let first, delay;
+  if (!view.session) {
+    const kinds = Object.fromEntries(draftCommands(text).map(t => [t.name, t.kind]));
+    first = userNode({ text: message, pics, command: { kinds } });
+    if (refs.length) first.prepend(view.treeUI.chips(refs));
+    first.classList.add("pending-first");
+    log.replaceChildren(first);
+    toBottom();
+    delay = setTimeout(() => {
+      if (!first.isConnected) return;
+      const status = el("span", "starting shimmer", "Starting the conversation…");
+      status.setAttribute("role", "status");
+      first.append(status);
+      if (nearBottom()) toBottom();
+    }, 800);
+  }
   const giveBack = () => {
+    if (first?.isConnected) {
+      first.remove();
+      if (!log.childElementCount) log.append(welcome(true));
+    }
     if (draftKey() === key) {
       view.images.unshift(...images);
       view.files.unshift(...files);
@@ -5672,15 +5706,6 @@ async function send(mode = "steer") {
       ? () => openFolder(folder, parent) : () => guard(openSession)(key);
     toast("Message not sent. It is kept as a draft where you wrote it.", ["Go back", back]);
   };
-  // The first message of a new conversation waits for its project to load and for the conversation to be made. The
-  // input is empty by then and the page is still the welcome, so on a slow service nothing showed it was on its way.
-  const starting = view.session ? null : startingNode(text, files, images);
-  const started = () => {
-    if (!starting) return;
-    const i = view.waiting.indexOf(starting);
-    if (i !== -1) { view.waiting.splice(i, 1); syncOutbox(); }
-  };
-  if (starting) { view.waiting.push(starting); syncOutbox(); }
   input.value = "";
   quoteLabels.clear();
   view.images = [];
@@ -5688,19 +5713,17 @@ async function send(mode = "steer") {
   drawThumbs();
   grow();
   try {
-    const made = await ensureSession(true, (id) => { key = id; });
-    started();
+    const made = await ensureSession(true, (id) => { key = id; first.dataset.session = id; });
     if (!made) { giveBack(); return; }
     log.querySelector(".welcome")?.remove();
-    view.sentPics = images.length ? images.map((i) => i.url) : null;
-    const body = { mode, text: withFiles(text, files.filter(f => !f.conversation)),
-                   images: images.map(({ name, data }) => ({ name, data })) };
-    const references = files.filter(f => f.conversation).map(f => f.conversation);
-    if (references.length) body.references = references;
+    view.sentPics = pics;
+    const body = { mode, text: message, images: images.map(({ name, data }) => ({ name, data })) };
+    if (refs.length) body.references = refs.map(f => f.conversation);
     const sentSession = view.session, sentState = view.state;
     const { result } = await api(at("message"), body);
     if (view.session !== sentSession) return;
     if (result === "queued") {
+      first?.remove();
       view.sentPics = null;
       if (/^\/wait(?:\s|$)/i.test(text)) loadOverview().catch(() => {});
       // New services publish the authoritative queue over SSE, including to other tabs. Never add a
@@ -5724,7 +5747,8 @@ async function send(mode = "steer") {
     notice(err.message);
     if (/freehand login/.test(err.message)) connect("chatgpt");
   } finally {
-    started();
+    clearTimeout(delay);
+    first?.querySelector(".starting")?.remove();
     view.sending = false;
     drawInputMode();
   }
@@ -6922,37 +6946,18 @@ function putBack(id, expected_cwd, recovery) {
   };
 }
 
-// "Try again": the conversation back to before the person's message *n*, and *text* sent in its place with the
-// message's images. Not sent, the words and images go to the input.
-const tryAgain = guard(async (n, text) => {
+const tryAgain = guard(async (turn, button) => {
   if (view.state?.input_locked) { toast("Input locked"); return; }
-  if (view.state && atWork(view.state)) { toast("this waits until the model is done"); return; }
-  const id = view.session, load = sessionLoad;
-  const current = () => view.session === id && sessionLoad === load;
-  const done = await api(at("rewind"), { n, what: "conversation", page: "recent" });
-  if (!current()) return;
-  drawHistory(done.history, false, done);
-  setState(done.state);
-  const pictures = done.pictures || [];
-  view.sentPics = pictures.length ? pictures.map((name) => authURL(`/api/sessions/${view.session}/images/${name}`)) : null;
-  const sentState = view.state;
+  if (atWork(view.state)) { toast("this waits until the model is done"); return; }
+  const load = sessionLoad;
+  button.disabled = true;
   try {
-    const refs = done.command ? view.treeUI.split(text) : {text, items: []};
-    const body = {text: refs.text, pictures};
-    if (refs.items.length) body.references = refs.items.map(ref => ref.conversation);
-    await api(at("message"), body);
-  } catch (err) {
-    if (!current()) return;
-    view.sentPics = null;
-    restoreUserMessage(text);          // rewound but not sent: keep its files out of the editable text
-    await attachStored(pictures);
-    throw err;
+    await api(at("resume"), { turn });
+    if (load === sessionLoad) input.focus();
+  } finally {
+    button.disabled = false;
   }
-  if (!current()) return;
-  view.turnStart = Date.now();
-  if (view.state === sentState) setState({ ...view.state, busy: true, stopping: false });
-  input.focus();
-});
+}, true);
 
 const branch = guard(async (n) => {
   if (view.state && view.state.busy) { toast("this waits until the model is done"); return; }
@@ -7152,7 +7157,9 @@ async function openSettings(tab = null, adding = null) {
         data = await api(path, { ...body, ...settingsLocation });
         if (data?.values) view.notify = data.values.notify;
         draw();
-        loadOverview().then(() => { if (!view.session && !view.projectView) log.replaceChildren(welcome(true)); });
+        loadOverview().then(() => {
+          if (!view.session && !view.projectView && !view.sending) log.replaceChildren(welcome(true));
+        });
         return true;
       } catch (err) {
         toast(err.message);
@@ -7993,7 +8000,8 @@ const openFolder = guard(async (folder, parent = null) => {
   view.going = null;
   if (!failed) desktop?.rememberFolder?.(view.cwd);
   // A failed choice keeps its draft separate. A resolved alias must not replace a word being composed.
-  if (failed || !view.waiting.length) {  // view.sending can still belong to the project just left.
+  const first = log.querySelector(".you.pending-first");  // view.sending can belong to the project just left.
+  if (failed || !first) {
     const here = draftKey();
     if (failed || (here !== key && !hasDraft(key))) bringDraft();
     else if (here !== key) {
@@ -8015,7 +8023,7 @@ const openFolder = guard(async (folder, parent = null) => {
     setState(null);
     if (view.cwd && view.overview?.trust === true) api("/api/warm-snapshot", { cwd: view.cwd }).catch(() => {});
   }
-  log.replaceChildren(welcome(true));
+  if (!first) log.replaceChildren(welcome(true));
   toBottom();
   if (failed) throw failed;
 });
@@ -8355,7 +8363,10 @@ if (desktop && desktop.onCommand) {                   // the application menu's 
 
 // Back to the page: the session open is seen now (the tab's mark goes), and what changed meanwhile is drawn.
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && view.overview) drawSessions();
+  if (document.hidden) return;
+  pacedAt = 0;                                      // new text did not spend the hidden interval waiting
+  catchUpReplies();
+  if (view.overview) drawSessions();
 });
 
 // A session's address pasted into a tab that has the page open, or Back and Forward, change the hash: that session

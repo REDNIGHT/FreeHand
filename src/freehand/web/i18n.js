@@ -111,6 +111,7 @@
     "Scheduled tasks": "定时任务",
     "Files": "文件", "Git": "Git", "Terminal": "终端", "Activity": "活动", "More…": "更多…",
     "Loading…": "加载中…", "Try again": "重试", "Workbench": "工作台", "Working files": "工作文件",
+    "Continue from the last saved step": "从上次保存的进度继续",
     "Conversation data": "会话数据", "All files": "全部文件", "Changed files": "改动文件", "Name": "名称",
     "Recently modified": "最近修改", "Folder": "文件夹", "Editor": "编辑器", "Save as…": "另存为…",
     "Feedback": "反馈", "Review feedback": "评审反馈", "Comment / feedback": "评论 / 反馈",
@@ -657,9 +658,9 @@
   const excluded = "#log .say,#log .you,#log .step,code,pre,.math,textarea,.file-name,.commit-row,"
     + ".palette-option,.conversation-chip .reference,#title,.terminal-screen,.d-body,.diagnostic,"
     + ".model-status,#next-question-text,.raw";
-  // Fenced Markdown has its own toolbar inside the reply. Its contents are still the author's words.
-  const mdTools = ".code-tools:has(> [data-md-view])";
-  const roots = mdTools + ",#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,"
+  // Only translate application controls inside messages, never the author's words.
+  const inlineControls = ".code-tools:has(> [data-md-view]),#log .pending-first > .starting,#log .receipt > .again";
+  const roots = inlineControls + ",#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,"
     + "#log .welcome,"
     + "#log details.work > summary,#log .turn > summary,#log .retry-status,#log .transport-warning,"
     + "#log .history-edge,#log .foot,#log .ctx,#log .tag,#log .chip,#latest,"
@@ -670,11 +671,11 @@
       if (!root.isConnected) continue;
       // A closed drawer keeps its previews mounted. Opening it updates the header and schedules another pass.
       if (root.id === "drawer" && root.hidden) continue;
-      const toolbar = root.matches(mdTools);
+      const control = root.matches(inlineControls);
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const node = walker.currentNode;
-        if (!toolbar && node.parentElement?.closest(excluded)) continue;
+        if (!control && node.parentElement?.closest(excluded)) continue;
         let source = originals.get(node) || node.nodeValue;
         if (node.nodeValue !== source && node.nodeValue !== translate(source)) source = node.nodeValue;
         const translated = translate(source);
@@ -683,8 +684,9 @@
         const value = language === "zh" ? translated : source;
         if (node.nodeValue !== value) node.nodeValue = value;
       }
-      for (const node of root.querySelectorAll("[placeholder],[aria-label],[title]")) {
-        if (!toolbar && node.closest(excluded)) continue;
+      const attrs = root.querySelectorAll("[placeholder],[aria-label],[title]");
+      for (const node of root.matches(".again") ? [root] : attrs) {
+        if (!control && node.closest(excluded)) continue;
         for (const key of ["placeholder", "aria-label", "title"]) {
           const originalKey = "data-i18n-" + key;
           const now = node.getAttribute(key);
