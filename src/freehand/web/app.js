@@ -5190,8 +5190,10 @@ async function displaySession(id, data, carry, focusStart, onOpen) {
   drawSessions();  // A slow or missing folder must not delay the selection.
   // A slow project list must not delay the first live reply. Refreshes meanwhile need the new folder too.
   if (project !== view.cwd) {
-    const target = view.sessionProject = { path: project };
-    loadOverview(project, () => view.sessionProject === target).catch(() => {}).finally(() => {
+    // A new draft in this same project can take over the lookup, even on the fast path without view.opening.
+    const target = view.sessionProject = { path: project, generation: load };
+    target.loading = loadOverview(project, () => target.generation === sessionLoad);
+    target.loading.catch(() => {}).finally(() => {
       if (view.sessionProject === target) view.sessionProject = null;
     });
   }
@@ -8327,19 +8329,21 @@ const openFolder = guard(async (folder, parent = null) => {
   // Already listed paths can restore their own draft immediately. The service still checks every checkout request.
   const known = view.overview && (folder === view.cwd || folder === null ||
     view.overview.projects.some(p => p.path === folder && !p.missing));
+  const pending = view.sessionProject?.path === folder ? view.sessionProject : null;
+  const moved = folder !== view.cwd;
+  if (known) clearSession(false, parent, folder);
+  else clearSession(false, parent, undefined, null, { cwd: folder });
+  const generation = sessionLoad;
+  const current = () => load === folderLoad && generation === sessionLoad;
+  if (pending) pending.generation = generation;
   if (known) {
-    const moved = folder !== view.cwd;
-    clearSession(false, parent, folder);
     if (moved) loadCommands(folder);
     desktop?.rememberFolder?.(folder);
-    const generation = sessionLoad;
-    loadOverview(folder, () => generation === sessionLoad && load === folderLoad).catch(() => {});
+    if (!pending) loadOverview(folder, current).catch(() => {});
     return;
   }
-  clearSession(false, parent, undefined, null, { cwd: folder });
-  const key = draftKey(), generation = sessionLoad;
-  const current = () => load === folderLoad && generation === sessionLoad;
-  const loading = view.opening = loadOverview(folder, current);
+  const key = draftKey();
+  const loading = view.opening = pending?.loading || loadOverview(folder, current);
   let failed = null;
   try { await loading; } catch (error) { failed = error; }
   if (view.opening === loading) view.opening = null;

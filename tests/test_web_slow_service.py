@@ -466,9 +466,89 @@ def test_new_child_uses_the_visible_session_project_while_its_overview_is_pendin
     assert page.eval("view.cwd !== null")
     page.eval("newFromCurrent(); setInput('child draft'); grow()")
     assert page.eval('[view.newParent, view.cwd, draftKey()]') == [sid, None, f'child:{sid}:']
+    assert page.eval('held.length') == 1
     page.eval('release()')
     page.wait_for('!loadOverview.waiting.size')
     assert page.eval('[view.cwd, input.value, view.newParent]') == [None, 'child draft', sid]
+
+
+@pytest.mark.parametrize("project", [True, False], ids=["project", "no-project"])
+def test_new_conversation_uses_the_open_session_project_while_the_sidebar_loads(page, tmp_path, project):
+    folder = page.eval("view.cwd")
+    sid = session.create(tmp_path if project else None, interactive=True).name
+    # New in a session starts its child, distinct from the project's top-level draft.
+    dest = folder if project else None
+    page.eval(f"openFolder({json.dumps(dest)}, '{sid}')")
+    key = page.eval("draftKey()")
+    assert key == f"child:{sid}:{dest or ''}"
+    page.eval("setInput('Keep this draft'); grow(); attach([new File(['notes'], 'sample.txt', {type:'text/plain'})])")
+    page.wait_for("view.files.length === 1")
+    page.eval(f"openFolder({json.dumps(None if project else folder)})")
+    page.eval("setInput('Other draft'); grow()")
+    page.wait_for("!view.opening && !loadOverview.waiting.size")
+
+    page.eval(HOLD % "path.startsWith('/api/state')")
+    page.eval(f"openSession('{sid}')")
+    assert page.eval("held.length") == 1
+    page.eval("$('new').click()")
+    assert page.eval("[draftKey(), input.value]") == [key, "Keep this draft"]
+    assert page.eval("view.files.map(f => f.name)") == ["sample.txt"]
+    assert page.eval("held.length") == 1  # The new conversation reuses the outstanding lookup.
+    page.eval("setInput('Edited while loading'); grow(); release()")
+    page.wait_for("!view.opening && !loadOverview.waiting.size")
+    assert page.eval("[view.cwd, view.overview.cwd]") == [dest, dest]
+    assert page.eval("[draftKey(), input.value, view.files[0].text]") == [key, "Edited while loading", "notes"]
+
+
+@pytest.mark.parametrize("via_session", [True, False], ids=["session", "folder"])
+def test_a_late_project_cannot_take_over_a_newer_draft(page, tmp_path, other, via_session):
+    home = session.create(tmp_path, interactive=True).name
+    page.eval(f"openFolder(view.cwd, '{home}')")
+    page.wait_for("!loadOverview.waiting.size")
+    key = page.eval("setInput('Home draft'); grow(); draftKey()")
+    page.eval(HOLD % PROJECT)
+    if via_session:
+        away = session.create(other, interactive=True).name
+        page.eval(f"openSession('{away}')")
+        page.eval("$('new').click()")
+    else:
+        page.eval(f"void openFolder({json.dumps(other)})")
+    away_key = f"child:{away}:{other}" if via_session else f"new:{other}"
+    assert page.eval("draftKey()") == away_key
+    page.eval("setInput('Away draft'); grow()")
+    assert page.eval("held.length") == 1
+    page.eval(f"openSession('{home}')")
+    page.eval("$('new').click()")
+    assert page.eval("[draftKey(), input.value]") == [key, "Home draft"]
+    page.eval("release()")
+    page.wait_for("!loadOverview.waiting.size && !view.opening")
+    assert page.eval("[draftKey(), input.value]") == [key, "Home draft"]
+    assert page.eval(f"drafts[{json.dumps(away_key)}]") == "Away draft"
+
+
+def test_known_project_can_send_a_child_before_the_reused_overview_returns(page, tmp_path):
+    session.set_trust(tmp_path, True)
+    sid = session.create(tmp_path, interactive=True).name
+    folder = page.eval("view.cwd")
+    page.eval("api('/api/projects', {path:view.cwd})")
+    page.eval("setInput('Project draft'); grow(); openFolder(null)")
+    page.wait_for(f"!loadOverview.waiting.size && view.overview.projects.some(p => p.path === {json.dumps(folder)})")
+    page.eval(HOLD % PROJECT)
+    page.eval(f"openSession('{sid}')")
+    page.eval("$('new').click(); setInput('Child message'); grow()")
+    assert page.eval("[held.length, !!view.opening, view.newParent, view.cwd]") == [1, False, sid, folder]
+    page.eval("""const heldApi = api;
+      api = async (path, body, ...rest) => {
+        if (path === '/api/sessions' && body) { window.created = body; return {id: null}; }
+        return heldApi(path, body, ...rest);
+      }; void send()""")
+    page.wait_for("!!window.created && !view.sending")
+    assert page.eval("[created.cwd, created.parent, input.value]") == [folder, sid, 'Child message']
+    page.eval("release()")
+    page.wait_for("!loadOverview.waiting.size")
+    assert page.eval("[view.overview.cwd, input.value]") == [folder, 'Child message']
+    page.eval("openFolder(view.cwd)")
+    assert page.eval("[view.newParent, input.value]") == [None, 'Project draft']
 
 
 def test_a_slow_command_list_cannot_replace_the_next_sessions_commands(page):

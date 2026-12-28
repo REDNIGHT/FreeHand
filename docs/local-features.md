@@ -1,7 +1,7 @@
 # 本地定制功能清单
 
 本表登记 `local-dev` 已集成的功能，不把设计提案、外部用户 Skill 或仅存在于其他工作树的原型当作已交付功能。
-本次核对基线：官方 `v0.2.0` 后至 `5052c5e`，合并前本地 `3d532e1`。上游栏仅描述该官方基线，升级后须复查。
+本次核对基线：官方 `v0.2.1` Preview（`455669e`），合并前本地 `10af620`。上游栏仅描述该官方基线，升级后须复查。
 开发规则见 [AGENTS.md](../AGENTS.md)，内核例外和升级流程见 [扩展文档](extensions.zh-CN.md)。
 
 ## 功能与来源
@@ -42,7 +42,7 @@
 | F028 | Git/Hg 主线、手动和 AI 自动合并 | `feature/merge-target`、`feature/hg-merge-target`、`feat/ai-merge` | 应用层 | 部分：合并回主工作树 |
 | F028 合并命令 | `/merge` 与 AI 自动合并共用执行规则 | `builtin-merge` | 应用层 | 无 |
 | F029 | [浏览器按钮耗时与 Git/Hg 主线专项](button-perf.md) | `button-perf`、`mainline-perf` | 仅测试 | 功能 E2E 不统计按钮耗时 |
-| F030 | 新对话工作树、分支和主线输入框，子对话配对编号，首发绑定或新建 | `checkout-layout` | 应用层 | 部分：创建独立工作树、#1093、#1114 |
+| F030 | 新对话工作树、分支和主线输入框，子对话配对编号，首发绑定或新建 | `checkout-layout` | 应用层 | 部分：创建独立工作树、#1093、#1114、#1174 |
 | F031 | 新对话为普通项目初始化 Git 或 Hg，可选空提交与初始书签 | `checkout-layout` | 应用层 | 无 |
 | F032 | 对话树按钮双下划线，按结束时间和点击次数独立缩短 | `feature/tree-underlines` | 应用层 | 无 |
 | F033 | Git/Hg 项目工作树快照、手动分段刷新、占用数和对话名单 | `feature/worktree-snapshot` | 应用层 | 无等价实现 |
@@ -58,7 +58,7 @@
 | F043 | 对话内查找默认只查问答，可包含执行过程 | `sync/upstream-features` | 应用层 | #1037 |
 | F044 | 项目额外目录参与 `@` 文件补全 | `sync/upstream-features` | 应用层 | #968、#1092 |
 | F045 | 模型栏显示当前及下一轮的推理强度 | `sync/upstream-features` | 应用层 | #994 |
-| F046 | 交互提问、异步回答或等待用户回答 | `sync/upstream-features` | 内核 | #971、#983、#1128、#1153、#1156、#1160 |
+| F046 | 交互提问、异步回答或等待用户回答 | `sync/upstream-features` | 内核 | #971、#983、#1128、#1153、#1156、#1160、#1176 |
 | F047 | 可信项目共享快照预热 | `sync/upstream-features` | 应用层 | 部分：#1040、#1098，不采用超时放行 |
 | F048 | 按需启用 Astra Persistent 推理 | `sync/upstream-features` | 内核 | #933 |
 | F049 | 侧栏分页浏览和筛选项目、项目会话及无项目会话 | `sync/upstream-desktop` | 应用层 | #931、#1080、#1086、#1133、#1134、#1136 |
@@ -134,7 +134,7 @@
 | F043 | `web/app.js`、`extensions/history.py` | 保留 64 轮窗口、分页和按需工具预览 |
 | F044 | `inputs.py`、`session.py`、`server.py`、`ui.py` | 按项目保存 `additional_directories`，不改变工作目录 |
 | F045 | `web/app.js`、`web/composer.css` | 待生效设置以会话状态为准，兼容紧凑输入区 |
-| F046 | `questions.py`、`runtime/agent.py`、`control.py`、`ui.py` | 待答状态留在交互宿主内存，自动任务不提供提问工具 |
+| F046 | `questions.py`、`runtime/agent.py`、`control.py`、`ui.py` | 交互提问默认开启，`request_user_input: false` 关闭；自动任务不提供提问工具 |
 | F047 | `snapshots.py`、`gitpaths.py`、`server.py`、`ui.py` | 独立索引预热，发送时重查，等正式检查点记录忽略路径；恢复前规划所有路径 |
 | F048 | `runtime/agent.py`、`runtime/providers.py`、`session.py` | 仅支持的直连 Responses 模型和 API Key，默认不开启 |
 | F049 项目 | `server.py`、`web/app.js`、`web/project-panel.js` | 别名不改变路径，最近列表默认无项目 3、每项目 6、项目 4 |
@@ -518,6 +518,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F030 子对话 | `test_web_child_checkout.py`、`test_checkout_draft.py`、F012 和 F033 |
 | F030 释放 | `test_web_draft_cleanup.py`、`test_web_dialogs.py`、`test_web_daily.py`、F031、F033 |
 | F030 首屏 | `test_project_access.py`、`test_web_draft_speed.py`、`test_web_e2e_more.py`、F012、F019 |
+| F030 跨项目草稿 | `test_web_slow_service.py`、`test_web_composer.py`、`test_web_attachments.py` |
 | F030 首发 | `test_web_slow_service.py`、`test_web_child_checkout.py`、`test_web_attachments.py` |
 | F030 | `test_checkout_draft.py`、`test_web_checkout_draft.py`、`test_hg_draft.py`、`test_web_hg_draft.py`、F010、F028 |
 | F031 | `test_project_init.py`、`test_web_project_init.py`、F030 |
