@@ -64,7 +64,7 @@ def _apply(bench, tree: Path, data: dict, here: dict) -> dict:
     hgflow.check_name(tree, name)
     marks = hgflow.refs(tree, 'bookmarks', fields='bookmark')
     require(not any(r['bookmark'] == name for r in marks), 'Name already in use. 名称已被使用。', 409)
-    require(hgflow.clean(tree)['node'] == here['node'], STALE, 409)
+    require(hgflow.switchable(tree)['node'] == here['node'], STALE, 409)
     if action == 'branch':
         if here['bookmark']:
             hg(tree, 'bookmark', '--inactive')

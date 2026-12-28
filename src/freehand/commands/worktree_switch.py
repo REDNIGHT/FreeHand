@@ -8,12 +8,12 @@ from functools import partial
 from pathlib import Path
 from urllib.error import HTTPError
 
-from freehand import checkout_draft, conversation_branch, daemon, git_worktrees, hgflow, hgshares, session
+from freehand import checkout_draft, conversation_branch, daemon, hgflow, session
 from freehand.vcs import hg
 from freehand.commands import worktree
 from freehand.commands.worktree import HandoffError, check
 from freehand.runtime import auth
-from freehand.workbench import WorkbenchError, git, read_json, require
+from freehand.workbench import WorkbenchError, git, require
 
 
 ROUTE = 'worktree-after-turn'
@@ -84,10 +84,8 @@ def queue(bench, c, cwd: Path, data: dict) -> dict:
     name, ref, bookmark = data.get('name'), data.get('base'), data.get('bookmark')
     require(worktree.valid_name(name) and type(bookmark) is bool and (not bookmark or kind == 'hg'), 'Invalid name.')
     require(ref is None or (isinstance(ref, str) and ref.strip()), 'Invalid starting revision.')
-    worktree.check_ref(root, kind, name, bookmark)
     target = data.get('mainline')
     require(target is None or isinstance(target, str), 'Invalid mainline.')
-    selection = worktree.mainline(root, kind, name, target)
     previous = conversation_branch.merge_prefs(c.dir)
     identity = checkout_draft._identity(source, kind)
     require(identity, STALE, 409)
@@ -97,23 +95,16 @@ def queue(bench, c, cwd: Path, data: dict) -> dict:
     conversation_branch.check_send(c)
     task = worktree.request_id(root, name, sid, switch=True)
     path = state / (task + '.json')
-    record = dict(id=task, name=name, main=str(root), base=base, vcs=kind, sid=sid, phase='creating', child=False)
-    if kind == 'hg':
-        record['bookmark'] = name if bookmark else None
-    if target is not None:
-        record['mainline'] = target
-    worktree.claim(path, record)
+    # Workbench.post serializes requests; only this live turn can own a pending switch.
+    worktree.check_duplicate(path, show=False)
+    record, selection = worktree.plan(path, root, kind, name, base, bookmark, target, sid=sid, child=False)
     try:
-        if kind == 'hg':
-            spec = dict(mode='bookmark' if bookmark else 'folder', branch=name, base=base)
-            with hgshares.writing(root) as (main, records):
-                tree = hgshares.create(root, main, records, spec, prefer_name=True)
-        else:
-            tree = worktree.git_checkout(root, name, base)
+        tree = worktree.create(record)
         record['tree'] = str(tree)
-        branch, mark, tip = position(tree, kind)
-        require(tip == base and mark == (name if bookmark else '') and (kind == 'hg' or branch == name), STALE)
-        pending = Pending(path, record, source, identity, original, branch, selection, previous)
+        branch = hgflow.current(tree)['branch'] if kind == 'hg' else name
+        target_id = checkout_draft._identity(tree, kind)
+        require(target_id, STALE, 409)
+        pending = Pending(path, record, source, identity, target_id, original, branch, selection, previous)
         with c.lock:
             require(active(c, cwd) and c.checkout_turn is turn, STALE, 409)
             session._atomic_write_json(path, dict(record, phase='switch_pending'))
@@ -130,6 +121,7 @@ class Pending:
     record: dict
     source: Path
     identity: str
+    target_id: str
     original: tuple
     branch: str
     selection: dict | None
@@ -143,12 +135,6 @@ class Pending:
               and checkout_draft._identity(self.source, kind) == self.identity
               and source_matches(self.source, kind, self.original), 'Source checkout or branch changed. 原工作位置已变化。')
         conversation_branch.check_send(c)
-        if kind == 'git':
-            git_worktrees.verified(root, tree)
-        else:
-            hgshares.verified(root, tree, read_json(hgshares.registry(root)))
-        check(position(tree, kind) == (self.branch, job.get('bookmark') or '', job['base']),
-              'New checkout revision or branch changed. 新副本版本或分支已变化。')
         if self.selection is not None:
             current = conversation_branch.merge_prefs(c.dir)
             keys = ('hg', 'hgRef') if kind == 'hg' else ('target',)
@@ -161,8 +147,10 @@ class Pending:
             else:
                 target = self.selection['target']
             check(worktree.mainline(root, kind, job['name'], target) == self.selection, STALE)
+        check(checkout_draft._identity(tree, kind) == self.target_id and worktree.verify(job) == self.branch,
+              'New checkout, revision or branch changed. 新副本、版本或分支已变化。')
         move = partial(c._switch_locked, selection=self.selection)
-        c.workbench._switch(c, self.source, {'path': str(tree), 'branch': self.branch}, move=move)
+        c.workbench._switch(c, self.source, {'path': str(tree)}, move=move)
 
     def finish(self, c, success: bool) -> str | None:
         # Never strand the controller in a busy state if the checkout disappeared or the turn was stopped.

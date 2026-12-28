@@ -3,6 +3,8 @@ window.freehandWaterfall = (() => {
   const tr = (en, zh) => document.documentElement.lang === 'zh-CN' ? zh : en;
   const {button} = freehandPanels;
   const board = $('wf-board'), projects = $('wf-projects'), url = '/api/waterfall/flows';
+  const viewport = el('div', 'wf-viewport'), frame = el('div', 'wf-frame');
+  viewport.append(frame);
   const stages = ['prep', 'queued', 'running', 'done'];
   const label = stage => ({pinned: tr('Pinned', '置顶'), prep: tr('Prep', '准备'), queued: tr('Queue', '排队'),
     running: tr('Run', '执行中'),
@@ -17,6 +19,17 @@ window.freehandWaterfall = (() => {
   let selected = recall('freehand.waterfallSelected', {}), path, lanes = [], expanded = '';
   let stream, request = 0, dragging, detail, projectList;
   const scroll = new Map();
+  let fittedWidth, wideCount;
+  new ResizeObserver(() => {
+    const width = frame.clientWidth;
+    if (!width || !lanes.length || !path || width === fittedWidth) return;
+    if (columnSizes(width).count !== wideCount) return paint(true);
+    fittedWidth = width;
+    revealSelected();
+    if (expanded === 'versions') connect(frame.querySelector('[data-stage=versions]'));
+  }).observe(frame);
+  const addFlow = button('icon wf-add', 'Add flow', icon('plus'));
+  addFlow.onclick = guard(add);
   const refresh = button('icon', tr('Refresh flows', '刷新流'), icon('refresh'));
   refresh.onclick = guard(() => {
     // CLI archive changes don't emit browser events. Refresh the open task without reloading its history.
@@ -41,13 +54,13 @@ window.freehandWaterfall = (() => {
     projectList = list;
     const current = [path, selected.path, view.cwd].find(p => list.some(item => item.path === p)) || list[0]?.path;
     projects.replaceChildren(...list.map(p => {
-      const b = button('wf-project raw', p.path, p.name);
+      const b = button('wf-project', p.path, icon('folder'), el('bdi', 'raw', p.name));
       b.setAttribute('aria-pressed', String(current === p.path));
       b.onclick = guard(() => load(p.path));
       return b;
     }));
     if (current && path !== current) guard(load)(current);
-    if (!current) board.replaceChildren();
+    if (!current) { addFlow.remove(); board.replaceChildren(); }
   }
   async function load(project, sid) {
     stream?.abort();
@@ -56,6 +69,7 @@ window.freehandWaterfall = (() => {
       path = project;
       expanded = '';
       lanes = [];
+      addFlow.remove();
       board.replaceChildren(el('p', 'empty', tr('Loading…', '加载中…')));
       for (const b of projects.children) b.setAttribute('aria-pressed', String(b.title === path));
     }
@@ -67,6 +81,8 @@ window.freehandWaterfall = (() => {
       refreshTask();
     }
     lanes = data.flows;
+    if (lanes.length) refresh.before(addFlow);
+    else addFlow.remove();
     paint();
     if (expanded === 'versions') await refreshVersions(lanes);
     if (ticket === request && lanes.some(f => f.watching)) {
@@ -113,7 +129,7 @@ window.freehandWaterfall = (() => {
   }
   const open = guard(async id => {
     if (view.drawer === 'emptyNode' || view.drawer === 'flowInfo') closeDrawer();
-    if (path) { select(id); paint(); }
+    if (path) { select(id); paint(true); }
     if (view.session !== id) await openSession(id);
   });
   function menu(b, items) {
@@ -322,7 +338,8 @@ window.freehandWaterfall = (() => {
     }
   }
   function connect(area) {
-    if (!area.isConnected) return;
+    if (!area?.isConnected) return;
+    area.querySelector(':scope > svg')?.remove();
     const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('width', area.scrollWidth);
     svg.setAttribute('height', area.scrollHeight);
@@ -405,12 +422,11 @@ window.freehandWaterfall = (() => {
       return area;
     });
   }
-  function laneControls({flow: f, byStage, wide}) {
+  function laneControls({flow: f, wide}) {
     const controls = el('div', wide ? 'wf-controls wf-wide' : 'wf-controls');
     const title = f.active ? tr('Pause', '暂停') : f.held ? tr('Continue', '继续') : tr('Start', '开始');
     const run = button('wf-control' + (f.held ? ' held' : ''), f.problem ? `${title}\n${f.problem}` : title,
       f.active ? '⏸' : f.problem ? '⚠' : icon('play'));
-    run.disabled = !f.held && !f.active && !byStage.queued.length;
     run.onclick = guard(async () => {
       run.disabled = true;
       const project = path;
@@ -422,18 +438,50 @@ window.freehandWaterfall = (() => {
     });
     const hint = `${tr('Worktree', '工作树')}: ${f.worktree}\n${tr('Branch', '分支')}: ${f.branch || 'HEAD'}`;
     const b = button('wf-lane', hint, el('bdi', 'raw', baseName(f.worktree)));
+    if (wide) b.prepend(icon('treeFlow'));
     b.dataset.flow = f.id;
     b.setAttribute('aria-pressed', String(f.id === selected.id));
     b.onclick = () => freehandTaskPanel.leave(() => {
       select(f.id);
-      paint();
+      paint(true);
       info(path, f.id, lanes);
     });
     menu(b, () => [[tr('Delete flow', '删除流'), guard(() => remove(path, f.id, f.title)), 'danger']]);
     controls.append(run, b);
     return controls;
   }
-  function paint() {
+  function columnSizes(width) {
+    const style = getComputedStyle(board);
+    const px = name => parseFloat(style.getPropertyValue(`--wf-${name}`));
+    const narrow = px('narrow-width'), wide = px('wide-width');
+    const base = px('label-width') + narrow * lanes.length, step = wide - narrow;
+    const count = Math.max(0, Math.min(lanes.length, Math.floor((width - base) / step)));
+    return {count, base, step};
+  }
+  function fitColumns(track, views) {
+    if (!views.length) return;
+    fittedWidth = frame.clientWidth;
+    const {count, base, step} = columnSizes(fittedWidth);
+    wideCount = count;
+    // Reserve the selected flow first, even when this requires horizontal scrolling.
+    const selectedLane = views.find(lane => lane.wide);
+    let remaining = count - (selectedLane ? 1 : 0);
+    const widths = views.map(lane => {
+      if (!lane.wide && remaining > 0) {
+        lane.wide = true;
+        remaining--;
+      }
+      return `calc(var(--wf-${lane.wide ? 'wide' : 'narrow'}-width) + var(--wf-extra))`;
+    });
+    const used = base + step * Math.max(count, selectedLane ? 1 : 0);
+    track.style.setProperty('--wf-extra', `max(0px, (100cqw - ${used}px) / ${views.length})`);
+    track.style.setProperty('--wf-cols', widths.join(' '));
+  }
+  function revealSelected() {
+    if (wideCount) return;
+    frame.querySelector('.wf-controls.wf-wide')?.scrollIntoView({block: 'nearest', inline: 'nearest'});
+  }
+  function paint(reveal = false) {
     if (!path) return;
     if (detail?.path === path && detail.body.isConnected) {
       const lane = lanes.find(f => f.id === detail.id);
@@ -442,9 +490,9 @@ window.freehandWaterfall = (() => {
     const track = el('div', 'wf-track'), top = el('div', 'wf-grid wf-top'), bottom = el('div', 'wf-grid wf-bottom');
     const state = scroll.get(path) || {};
     scroll.set(path, state);
+    if (!viewport.isConnected) board.replaceChildren(viewport);
     const views = lanes.map(laneView);
-    const widths = views.map(v => v.wide ? 'var(--wf-wide-width)' : 'var(--wf-narrow-width)');
-    track.style.setProperty('--wf-cols', widths.join(' '));
+    fitColumns(track, views);
     top.append(el('span'));
     bottom.append(el('span'));
     for (const lane of views) {
@@ -453,9 +501,6 @@ window.freehandWaterfall = (() => {
       top.append(header);
       bottom.append(laneControls(lane));
     }
-    const addFlow = button('wf-add', tr('Add flow', '新增流'), icon('plus'));
-    addFlow.onclick = guard(add);
-    bottom.append(addFlow);
     track.append(top);
     const summary = expanded ? summaries(views) : [];
     if (expanded) track.append(...summary);
@@ -479,9 +524,7 @@ window.freehandWaterfall = (() => {
     }
     footer.append(bottom);
     track.append(footer);
-    const viewport = el('div', 'wf-viewport'), frame = el('div', 'wf-frame');
-    frame.append(track);
-    viewport.append(frame);
+    frame.replaceChildren(track);
     const position = expanded || 'top';
     viewport.onscroll = () => {
       state.left = viewport.scrollLeft;
@@ -492,9 +535,9 @@ window.freehandWaterfall = (() => {
       empty.onclick = guard(add);
       track.replaceChildren(empty);
     }
-    board.replaceChildren(viewport);
     viewport.scrollLeft = state.left || 0;
     viewport.scrollTop = state[position] || 0;
+    if (reveal) revealSelected();
     if (expanded === 'versions') requestAnimationFrame(() => connect(summary.at(-1)));
   }
   async function switchMenu(anchor, project, flow) {

@@ -3,7 +3,7 @@ from freehand import conversation_branch, merge_target, session, workbench
 from freehand.vcs import hg
 from test_gitflow import client as git_client, repo as git_repo
 from test_mercurial import client as hg_client, repo as hg_repo
-from test_workbench import create, get, git
+from test_workbench import create, get, git, post
 
 client = git_client
 mercurial = hg_client
@@ -46,15 +46,43 @@ def test_git_first_send(client):
     assert session.project_path(session.info(c.dir)) == str(root)
 
 
+def test_git_branch_creation_keeps_local_work(client):
+    root = client.hub.cwd
+    git_repo(root)
+    data = proposal(client, action='branch', branch='task')
+    (root / 'extra').write_text('untracked')
+    (root / 'a.txt').write_text('edited')
+    assert submit(client, data)[0] == 200
+    assert git(root, 'branch', '--show-current').strip() == 'task'
+    assert (root / 'extra').read_text() == 'untracked' and (root / 'a.txt').read_text() == 'edited'
+
+
+def test_git_switch_keeps_local_work_and_refuses_ignored_overwrite(client):
+    root = client.hub.cwd
+    git_repo(root)
+    git(root, 'switch', '-c', 'topic')
+    (root / 'new').write_text('from topic')
+    git(root, 'add', 'new')
+    git(root, 'commit', '-m', 'topic file')
+    git(root, 'switch', 'main')
+    sid = create(client)
+    (root / '.gitignore').write_text('new\n')
+    (root / 'new').write_text('local')
+    (root / 'a.txt').write_text('edited')
+    args = dict(action='switch', branch='topic', candidate=True)
+    assert post(client, 'git', sid, **args)[0] in (400, 409)
+    assert git(root, 'branch', '--show-current').strip() == 'main' and (root / 'new').read_text() == 'local'
+    (root / 'new').unlink()
+    assert post(client, 'git', sid, **args)[0] == 200
+    assert (root / 'a.txt').read_text() == 'edited' and (root / 'new').read_text() == 'from topic'
+
+
 def test_protect_branch_creation_and_target(client, tmp_path):
     root = client.hub.cwd
     git_repo(root)
     git(root, 'branch', 'topic')
     assert submit(client, proposal(client, action='switch', branch='topic'))[0] == 400
     data = proposal(client, action='branch', branch='task')
-    (root / 'extra').touch()
-    assert submit(client, data)[0] == 409
-    (root / 'extra').unlink()
     assert submit(client, data | {'target': 'missing'})[0] == 409
     assert submit(client, data | {'cwd': str(tmp_path)})[0] == 409
     c = client.hub.controller(create(client))

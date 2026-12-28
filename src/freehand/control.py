@@ -27,7 +27,7 @@ from freehand.extensions import history as replay
 from freehand.extensions import read_only, reopen_checkout, rewind, turn_prompt
 from freehand.extensions.context import interactive_context
 from freehand.runtime import imagefiles, osutil
-from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
+from freehand.runtime.agent import Agent, Cancelled, Resume, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
 
@@ -513,13 +513,16 @@ class Controller:
             if self.tail:
                 self.tail.set()
             output, ok, status = str(data["result"]), True, ""
+            event: dict[str, Any] = {"type": "tool_end", "name": data["name"]}
             if data["name"] == "bash":
                 output, ok, status = ui.bash_parts(output)
             elif data["name"] == "request_user_input":
+                event["answers"] = questions.answered(output)
+                event["request"] = questions.pending_id(output)
                 status, output = questions.receipt(output)
                 ok = bool(status)
-            self.emit({"type": "tool_end", "name": data["name"], "output": clip(output), "ok": ok, "status": status})
-        elif kind == "compaction_start":
+            self.emit({**event, "output": clip(output), "ok": ok, "status": status})
+        elif kind in ("compaction_start", "turn_resume"):
             self.emit({"type": kind})
         elif kind in ("compaction", "compaction_failed"):
             self.emit({"type": "compaction", "note": ui.compaction_note(data), "state": self.state()})
@@ -602,26 +605,32 @@ class Controller:
         if waterfall.input_locked(self):
             raise ControlError("Pause the flow before sending. 请先暂停本流再发送消息。")
 
-    def send(self, text: str, images: list[tuple[str, bytes]] | None = None, mode: str = "steer",
+    def send(self, text: str | Resume, images: list[tuple[str, bytes]] | None = None, mode: str = "steer",
              *, display: dict[str, Any] | None = None, queue_id: str = "", unattended: bool = False) -> str:
         """Start a turn, steer the running one, or defer a separate turn until it finishes.
         Returns "started" or "queued". Raises ControlError when there is nothing to sign a request with."""
         if mode not in ("steer", "queue"):
             raise ControlError("Message mode must be steer or queue.")
-        text = text.strip()
-        if not text and not images:
-            raise ControlError("The message is empty.")
-        text = text or "(see the image)"
-        if display:
-            text = _CommandText(text, display)
+        if isinstance(text, str):
+            text = text.strip()
+            if not text and not images:
+                raise ControlError("The message is empty.")
+            text = text or "(see the image)"
+            if display:
+                text = _CommandText(text, display)
         with self.lock:
             self._check_open()
-            if queue_id or self.waterfall_stage == "done":
+            if isinstance(text, Resume) or queue_id or self.waterfall_stage == "done":
                 self.check_input()
             elif self.waterfall_stage:
                 self._check_input_mode()
             conversation_branch.check_send(self)
-            if self.busy:
+            if isinstance(text, Resume):
+                self.idle()  # A second click must never be queued as user input.
+                self.agent.sync()
+                if not self.agent.can_resume(text.turn):
+                    raise ControlError("This failed request is no longer current.")
+            elif self.busy:
                 parts = [image_part(data) for _, data in images or []]
                 attachments = self.queue_images(images)
                 self.queued.append(text)
@@ -653,11 +662,12 @@ class Controller:
             self.stopping = False
             self.busy = True
             self.asked_at = time.time()
-        event = {"type": "user", **_shown(text), "images": len(images or []), "n": self.asked_count()}
-        if queue_id:
-            event["queue_id"] = queue_id
-            event["pics"] = [p["image_url"] for _, data in images or [] if (p := image_part(data))]
-        self.emit(event)
+        if isinstance(text, str):
+            event = {"type": "user", **_shown(text), "images": len(images or []), "n": self.asked_count()}
+            if queue_id:
+                event["queue_id"] = queue_id
+                event["pics"] = [p["image_url"] for _, data in images or [] if (p := image_part(data))]
+            self.emit(event)
         self.worker = threading.Thread(target=self.work, args=(text, images or []), name="freehand-turn", daemon=True)
         self.worker.start()
         return "started"
@@ -693,6 +703,7 @@ class Controller:
                     if removed:
                         self.waiting.remove(removed)
                     self.queued.remove(text)
+                    self.questions.reopen(text)             # an answer goes back to its question, not to the input
                     self.emit({"type": "unqueued", **_shown(text), "queue_id": removed["id"] if removed else None,
                                "state": self.state()})
                     return
@@ -703,6 +714,7 @@ class Controller:
             if text not in self.queued or not self.agent.unqueue(text):
                 raise ControlError("The model has read it already.")
             removed = self.forget_waiting(text, "steer", latest=True)
+            self.questions.reopen(text)
             self.emit({"type": "unqueued", **_shown(text), "queue_id": removed["id"] if removed else None,
                        "state": self.state()})
 
@@ -720,13 +732,13 @@ class Controller:
         """How many messages the person sent as turns, without rebuilding the timeline."""
         return len(history_index(self.dir).turns)
 
-    def work(self, text: str, images: list[tuple[str, bytes]]) -> None:
+    def work(self, text: str | Resume, images: list[tuple[str, bytes]]) -> None:
         branch_problem = None
         completed = False
         finished = False
         queued_after = False
         try:
-            message: str | None = text
+            message: str | Resume | None = text
             while message:
                 with self.lock:
                     self.checkout_turn = object()
@@ -867,9 +879,11 @@ class Controller:
                 return str(exc)
         return None
 
-    def turn(self, text: str, images: list[tuple[str, bytes]]) -> bool:
+    def turn(self, text: str | Resume, images: list[tuple[str, bytes]]) -> bool:
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
-        asked, at, sent = text, len(self.agent.items), time.time()
+        resuming = isinstance(text, Resume)
+        asked = text if isinstance(text, str) else "Try again"
+        at, sent = len(self.agent.items), time.time()
         tools_before = self.agent.meta["tool_calls"]
         entry = {"items": at, "commit": None, "text": asked[:4000], "time": sent}
         if isinstance(asked, _CommandText):
@@ -881,14 +895,17 @@ class Controller:
         def record(commit: str | None) -> None:
             with self.lock:
                 snap["commit"] = commit
-                records = self.messages()
+                # A retry has its own file boundary for offline edits, but no new rewindable message.
                 if slot is None:
-                    self.save_messages(records + [{**entry, "commit": commit}])
+                    if not resuming:
+                        self.save_messages(self.messages() + [{**entry, "commit": commit}])
                     return
                 # The reply finished first. Only fill in its own placeholder, never a later message's.
-                if commit and slot < len(records) and records[slot] == entry:
-                    records[slot]["commit"] = commit
-                    self.save_messages(records)
+                if commit and not resuming:
+                    records = self.messages()
+                    if slot < len(records) and records[slot] == entry:
+                        records[slot]["commit"] = commit
+                        self.save_messages(records)
             if commit:
                 self.snaps.finish(commit, commit)
 
@@ -900,7 +917,8 @@ class Controller:
                     # Session ordering and rewind need this message as soon as the reply goes idle.
                     records = self.messages()
                     slot = len(records)
-                    self.save_messages(records + [entry])
+                    if not resuming:
+                        self.save_messages(records + [entry])
                 commit = snap.get("commit")
             if commit:
                 self.snaps.finish(commit, commit)
@@ -914,16 +932,18 @@ class Controller:
         for _, data in images:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
-        trusted = self.agent.cfg.get("project_instructions", True) is not False
-        if not self.fresh and self.mcp_refresh is not None:
-            text = self.mcp_refresh + "\n\n" + text
-        prefix = interactive_context(self.agent, self.cwd, fresh=self.fresh, project=trusted,
-                                     mcp_names=self.mcp_names)
-        text = prefix + text
-        if isinstance(asked, _CommandText):
-            text = _CommandText(text, asked.display)
-        self.fresh = False
-        self.mcp_refresh = None
+        prefix = ""
+        if isinstance(text, str):
+            trusted = self.agent.cfg.get("project_instructions", True) is not False
+            if not self.fresh and self.mcp_refresh is not None:
+                text = self.mcp_refresh + "\n\n" + text
+            prefix = interactive_context(self.agent, self.cwd, fresh=self.fresh, project=trusted,
+                                         mcp_names=self.mcp_names)
+            text = prefix + text
+            if isinstance(asked, _CommandText):
+                text = _CommandText(text, asked.display)
+            self.fresh = False
+            self.mcp_refresh = None
         t0 = time.time()
         kept: dict[str, Any] | None = None
 
@@ -944,9 +964,10 @@ class Controller:
                 self.agent.save_meta()
 
         base_prompt = self.agent.prompt
+        status = ""
         try:
             command = _shown(asked).get("command", {})
-            self.agent.prompt = base_prompt + turn_prompt.suffix(self, first=bool(prefix), command=command)
+            self.agent.prompt = base_prompt + turn_prompt.suffix(self, command=command)
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
             self._said = ""
@@ -972,8 +993,8 @@ class Controller:
             ready.wait()
             # taken by another process just now: the message was not sent, and goes back to the input
             self.elsewhere = True
-            original = _shown(asked)["text"]
-            self.emit({"type": "turn_end", "status": "error", "not_sent": [original], "give_back": [original],
+            unsent = [] if resuming else [_shown(asked)["text"]]
+            self.emit({"type": "turn_end", "status": "error", "not_sent": unsent, "give_back": unsent,
                        "summary": "The model is working on this session in another Freehand window or terminal; "
                                   "your message was not sent."})
             return False
@@ -985,13 +1006,15 @@ class Controller:
         finally:
             self.agent.prompt = base_prompt
             self.agent.tools_gate = None
+            self.questions.finish_turn(status in ("replied", "done"))
         if self.agent.meta["tool_calls"] > tools_before:
             ready.wait()
             self.report_changes(snap.get("commit"))
         else:
             finish_text()
         elapsed_s = round(time.time() - t0, 1)
-        self.emit({"type": "turn_end", "status": status, "summary": summary if status != "replied" else "",
+        self.emit({"type": "turn_end", "status": status, "turn": self.agent.meta["turn"],
+                   "summary": summary if status != "replied" else "",
                    "elapsed_s": elapsed_s})
         hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
                                       "elapsed_s": elapsed_s}, cwd=self.cwd, blocking=False)
@@ -1340,6 +1363,7 @@ class Controller:
                 self.agent.rewind_to(cut)
                 self.agent.meta.pop("workspace", None)
                 self.questions.clear()
+                self.agent.meta.update(status="idle", finish_summary=None)
                 self.agent.journal("rewind", users=n)
                 self.agent.save_meta()
                 self.mine()

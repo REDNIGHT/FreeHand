@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import tempfile
 import threading
 import time
@@ -44,7 +45,9 @@ class Turn:
 @dataclass
 class Inventory:
     turns: list[Turn]
-    pictures: list[Path]
+    pictures: dict[Path, tuple]
+    outputs: dict[Path, tuple[int, tuple]]
+    rewinds: list[tuple[int, int, dict]]
     skipped: int
     version: tuple
 
@@ -62,19 +65,22 @@ class Manifest:
     choice: Selection
     keep: int
     files: dict[Path, tuple]
+    checked: dict[Path, tuple]
+    pictures: dict[Path, tuple]
     skipped: int
     saved: int
     offset: int
 
 
 def stamp(path: Path) -> tuple:
-    if path.is_symlink():
-        raise Refused('会话文件是符号链接，无法安全裁剪。')
-    if not path.exists():
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
         return ()
-    if not path.is_file():
+    if stat.S_ISLNK(st.st_mode):
+        raise Refused('会话文件是符号链接，无法安全裁剪。')
+    if not stat.S_ISREG(st.st_mode):
         raise Refused('会话文件类型异常，无法安全裁剪。')
-    st = path.stat()
     return st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size
 
 
@@ -91,11 +97,20 @@ def count(n: object) -> int:
     return n
 
 
+def picture_stamps(d: Path) -> dict[Path, tuple]:
+    pictures = {p: stamp(p) for p in export.stored_images(d)}
+    if any(not PICTURE.fullmatch(p.name) or not st for p, st in pictures.items()):
+        raise Refused('附件与历史记录无法一一对应，未裁剪。')
+    return pictures
+
+
 def scan(d: Path) -> Inventory:
     before = version(d)
     if not before[0]:
         raise Refused('还没有可裁剪的历史。')
     turns: list[Turn] = []
+    outputs = {}
+    rewinds = []
     images = skipped = 0
     offset = 0
     with (d / 'log/journal.jsonl').open('rb') as stream:
@@ -109,6 +124,7 @@ def scan(d: Path) -> Inventory:
                 if n > len(turns):
                     raise Refused('历史回退位置异常，无法安全裁剪。')
                 del turns[n:]
+                rewinds.append((offset, len(line), event))
             elif kind == 'history_trim':
                 if offset:
                     raise Refused('历史图片位置异常，无法安全裁剪。')
@@ -118,21 +134,24 @@ def scan(d: Path) -> Inventory:
                     question = export.user_text(str(event.get('text') or ''))
                     turns.append(Turn(offset, images, ' '.join(question[:180].split()), 0))
                 images += count(event.get('images', 0))
+            elif kind == 'tool_result' and event.get('output'):
+                if turns:
+                    turns[-1].outputs += 1
+                if event.get('tool') == 'bash':
+                    path = Path(str(event['output']))
+                    if path.parent == d / 'log/outputs' and OUTPUT.fullmatch(path.name) and (info := stamp(path)):
+                        outputs.setdefault(path, (offset, info))
+                        if turns:
+                            turns[-1].output_bytes += info[-1]
             if turns:
                 if kind == 'assistant':
                     turns[-1].reply = ' '.join(str(event.get('text') or '')[-100:].split())
-                if kind == 'tool_result' and event.get('output'):
-                    turns[-1].outputs += 1
-                    output = local_output(d, event)
-                    if output:
-                        turns[-1].output_bytes += output.stat().st_size
                 ts = float(event.get('ts') or 0)
                 if math.isfinite(ts):
                     turns[-1].last = max(turns[-1].last, ts)
             offset += len(line)
-    pictures = export.stored_images(d)
-    if any(not PICTURE.fullmatch(p.name) or not stamp(p) for p in pictures):
-        raise Refused('附件与历史记录无法一一对应，未裁剪。')
+    stamps = picture_stamps(d)
+    pictures = list(stamps)
     # The journal counts original slots, including deleted files; the inventory indexes files still present.
     prefix = sum(int(p.stem) <= skipped for p in pictures)
     if (len(pictures) - prefix != images - skipped
@@ -142,15 +161,7 @@ def scan(d: Path) -> Inventory:
         raise Refused(CHANGED)
     for turn in turns:
         turn.image_start -= skipped - prefix
-    return Inventory(turns, pictures, prefix, before)
-
-
-def local_output(d: Path, event: dict) -> Path | None:
-    if event.get('tool') == 'bash':
-        path = Path(str(event.get('output') or ''))
-        if path.parent == d / 'log/outputs' and OUTPUT.fullmatch(path.name) and stamp(path):
-            return path
-    return None
+    return Inventory(turns, stamps, outputs, rewinds, prefix, before)
 
 
 def sources(d: Path):
@@ -160,7 +171,7 @@ def sources(d: Path):
             yield from (p for p in parent.iterdir() if p != d and not p.is_symlink() and p.is_dir())
 
 
-def protect(candidates: set[Path], d: Path, offset: int) -> None:
+def protect(candidates: dict[Path, tuple], d: Path, offset: int, checked: dict[Path, tuple]) -> None:
     """Forks copy journals, but their output paths can still point into this session (even in trash)."""
     names = {p.name: p for p in candidates}
     session_id = d.name.encode() + b'/'
@@ -172,6 +183,9 @@ def protect(candidates: set[Path], d: Path, offset: int) -> None:
             if not candidates:
                 return
             if not path.is_file() or path.is_symlink():
+                continue
+            info = stamp(path)
+            if checked.get(path) == info:
                 continue
             with path.open('rb') as stream:
                 if folder == d and path == journal:
@@ -187,7 +201,8 @@ def protect(candidates: set[Path], d: Path, offset: int) -> None:
                             continue
                         name = (match[1] or match[2]).decode()
                         if name in names:
-                            candidates.discard(names[name])
+                            candidates.pop(names[name], None)
+            checked[path] = info
 
 
 def records(d: Path, keep: int, total: int) -> bytes | None:
@@ -205,25 +220,24 @@ def line_for(event: dict) -> bytes:
     return (json.dumps(event, ensure_ascii=False) + '\n').encode()
 
 
-def rewrite(d: Path, offset: int, removed: int, skipped: int, target: BinaryIO | None = None) -> int:
-    size = 0
-    with (d / 'log/journal.jsonl').open('rb') as stream:
-        stream.seek(offset)
-        if skipped:
-            header = line_for({'kind': 'history_trim', 'skipped': skipped})
-            size += len(header)
-            if target:
-                target.write(header)
+def header(skipped: int) -> bytes:
+    return line_for({'kind': 'history_trim', 'skipped': skipped}) if skipped else b''
+
+
+def rewind_line(event: dict, removed: int) -> bytes:
+    return line_for({**event, 'users': count(event['users'] - removed)})
+
+
+def rewrite(journal: Path, plan: Manifest, target: BinaryIO) -> None:
+    with journal.open('rb') as stream:
+        stream.seek(plan.offset)
+        target.write(header(plan.skipped))
         for line in stream:
             if b'rewind' in line:
                 event = json.loads(line)
                 if event['kind'] == 'rewind':
-                    event['users'] = count(event['users'] - removed)
-                    line = line_for(event)
-            size += len(line)
-            if target:
-                target.write(line)
-    return size
+                    line = rewind_line(event, plan.choice.remove)
+            target.write(line)
 
 
 def prepare(d: Path, inventory: Inventory, choice: Selection) -> Manifest:
@@ -232,51 +246,52 @@ def prepare(d: Path, inventory: Inventory, choice: Selection) -> Manifest:
         raise Refused(CHANGED)
     cut = inventory.turns[n]
     keep = len(inventory.turns) - n
-    candidates = set(inventory.pictures[inventory.skipped:cut.image_start]) if choice.images else set()
+    pictures = list(inventory.pictures)
+    files = {p: inventory.pictures[p] for p in pictures[inventory.skipped:cut.image_start]} if choice.images else {}
     if choice.outputs:
-        with (d / 'log/journal.jsonl').open('rb') as stream:
-            while stream.tell() < cut.offset:
-                event = json.loads(stream.readline())
-                if event['kind'] == 'tool_result' and (path := local_output(d, event)):
-                    candidates.add(path)
-    protect(candidates, d, cut.offset)
-    files = {p: stamp(p) for p in candidates}
-    if any(not st for st in files.values()):
+        files.update((p, st) for p, (at, st) in inventory.outputs.items() if at < cut.offset)
+    checked = {}
+    protect(files, d, cut.offset, checked)
+    if any(stamp(p) != st for p, st in files.items()):
         raise Refused(CHANGED)
     # An empty tail will get the next number after the highest surviving file (export.store_image).
-    if cut.image_start < len(inventory.pictures):
-        skipped = int(inventory.pictures[cut.image_start].stem) - 1
+    if cut.image_start < len(pictures):
+        skipped = int(pictures[cut.image_start].stem) - 1
     else:
-        skipped = max((int(p.stem) for p in inventory.pictures if p not in files), default=0)
+        skipped = max((int(p.stem) for p in pictures if p not in files), default=0)
     sizes = inventory.version
-    saved = sizes[0][-1] - rewrite(d, cut.offset, n, skipped)
+    saved = cut.offset - len(header(skipped))
+    for at, length, event in inventory.rewinds:
+        if at >= cut.offset:
+            saved += length - len(rewind_line(event, n))
     if sizes[1]:
         saved += sizes[1][-1] - len(records(d, keep, len(inventory.turns)) or b'')
     saved += sum(st[-1] for st in files.values())
-    return Manifest(inventory.version, choice, keep, files, skipped, saved, cut.offset)
+    return Manifest(sizes, choice, keep, files, checked, inventory.pictures, skipped, saved, cut.offset)
 
 
-def commit(d: Path, expected: Manifest) -> bool:
+def commit(d: Path, plan: Manifest) -> bool:
     """Called under the session lock. Return False if committed but backup disposal needs attention."""
     from freehand.extensions import history
 
-    inventory = scan(d)
-    plan = prepare(d, inventory, expected.choice)
-    if plan != expected:
+    if version(d) != plan.version or picture_stamps(d) != plan.pictures:
         raise Refused(CHANGED)
     journal = d / 'log/journal.jsonl'
     messages = d / 'messages.json'
-    rows = records(d, plan.keep, len(inventory.turns))
+    rows = records(d, plan.keep, plan.keep + plan.choice.remove)
     stage = Path(tempfile.mkdtemp(dir=d, prefix='.trim-'))
     backups: dict[Path, Path] = {}
     try:
         with (stage / 'journal').open('wb') as stream:
-            rewrite(d, plan.offset, plan.choice.remove, plan.skipped, stream)
+            rewrite(journal, plan, stream)
         replacements = {journal: stage / 'journal'}
         if rows is not None:
             (stage / 'records').write_bytes(rows)
             replacements[messages] = stage / 'records'
-        if version(d) != plan.version or any(stamp(p) != st for p, st in plan.files.items()):
+        candidates = plan.files.copy()
+        protect(candidates, d, plan.offset, plan.checked)
+        if (candidates != plan.files or version(d) != plan.version
+                or any(stamp(p) != st for p, st in plan.files.items())):
             raise Refused(CHANGED)
         for path, new in replacements.items():
             new.chmod(0o600)
@@ -289,8 +304,9 @@ def commit(d: Path, expected: Manifest) -> bool:
             os.replace(path, backup)
             backups[path] = backup
         after = scan(d)
-        start = inventory.turns[plan.choice.remove].image_start
-        if (len(after.turns) != plan.keep or after.pictures[after.skipped:] != inventory.pictures[start:]
+        retained = {p: st for p, st in plan.pictures.items() if p not in plan.files}
+        if (len(after.turns) != plan.keep or after.pictures != retained
+                or after.skipped != sum(int(p.stem) <= plan.skipped for p in retained)
                 or (rows is not None and messages.read_bytes() != rows) or version(d)[2] != plan.version[2]
                 or len(history.history_index(d).turns) != plan.keep):
             raise Refused('裁剪后完整性检查未通过，已回滚。')
@@ -354,7 +370,7 @@ def review_input(inv: Inventory, intent: str) -> tuple[str, str]:
     if not maximum:
         raise Refused('没有可裁剪的历史：需保留最近一轮和指定范围内的对话。')
     data = {'intent': intent, 'turns': size, 'max_remove': maximum, 'journal_bytes': inv.version[0][-1],
-            'image_bytes': sum(p.stat().st_size for p in inv.pictures),
+            'image_bytes': sum(st[-1] for st in inv.pictures.values()),
             'output_bytes': sum(turn.output_bytes for turn in inv.turns)}
 
     def payload() -> str:

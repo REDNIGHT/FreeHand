@@ -48,7 +48,7 @@ function replaceLastAnswer(page, data, index, reading) {
   replayTail(data.history.slice(index + 1), atWork(data.state));
   // Repeated paragraphs and even entire repeated replies are possible. Match within this turn only.
   if (occurrence && !reading.element.isConnected) {
-    for (let node = boundary.nextElementSibling; node && !node.matches(".you:not(.queued)");
+    for (let node = boundary.nextElementSibling; node && !node.matches(".you[data-n]");
       node = node.nextElementSibling) {
       if (node.dataset.raw === raw && --occurrence === 0) { reading.element = node; break; }
     }
@@ -96,12 +96,11 @@ function appendExternal(page, data) {
     }
     if (JSON.stringify(result.args) !== JSON.stringify(args)) return false;
     if (!result.done && busy && history.length === end) return true;
+    if (result.at) view.clock = result.at * 1000;
     const open = view.tool.box.open;
-    endTool(view.tool, result);
-    view.tool.box.open ||= open;
+    if (!completeTool(view.tool, result)) view.tool.box.open ||= open;
     view.tool = null;
     view.workDescription = toolDescription(result.args) || view.workDescription;
-    if (result.at) view.clock = result.at * 1000;
   }
   replayEvents(history.slice(end), busy);
   if (busy) { ensureLive(); foldLive(); }

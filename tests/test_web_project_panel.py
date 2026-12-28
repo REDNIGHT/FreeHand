@@ -84,6 +84,30 @@ def test_select_project_and_return_to_conversation(client, chrome_page):
     assert not page.exceptions
 
 
+def test_project_alias_updates_the_open_tree_panel_without_changing_its_folder_or_draft(client, chrome_page):
+    root = client.hub.cwd
+    sid = saved(root, '项目说明', 1).name
+    page = chrome_page
+    start(page, client, sid)
+    page.eval("setInput('keep my draft'); keepDraft()")
+    select(page)
+    page.eval("document.querySelector('.project-sources input').value = 'notes;drafts'")
+    page.eval(f"document.querySelector('{head}').focus()")
+    key(page, 'F2')
+    page.wait_for(f"document.activeElement.matches('{head} input')")
+    page.call('Input.insertText', {'text': 'Atlas · 项目别名'})
+    key(page, 'Enter')
+    page.wait_for(f"document.querySelector('{head} .name').textContent === 'Atlas · 项目别名'")
+    assert page.eval("[$('title').textContent,document.querySelector('.project-info dd').textContent]") == [
+        'Atlas · 项目别名', 'Atlas · 项目别名']
+    assert page.eval("[view.projectView.path, view.cwd]") == [str(root), str(root)]
+    assert page.eval("document.querySelector('.project-sources input').value") == 'notes;drafts'
+    review_screenshots(page, 'tree-project-alias')
+    page.eval(f"openSession('{sid}')")
+    assert page.eval("[draftText(),$('crumb').textContent]") == ['keep my draft', 'Atlas · 项目别名']
+    assert not page.exceptions
+
+
 def test_select_empty_nodes_without_project_or_conversation_tabs(client, chrome_page):
     page = chrome_page
     sid = saved(client.hub.cwd, '需求分析', 1).name

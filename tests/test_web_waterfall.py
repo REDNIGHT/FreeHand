@@ -32,7 +32,10 @@ def assert_summary_fills(page):
         const fill = color('prep'), run = color('running');
         const bar = document.querySelector('.wf-bottom');
         const band = getComputedStyle(bar, '::after'), rule = getComputedStyle(bar, '::before');
-        return run !== fill && run !== color('done') && band.backgroundColor === fill && band.top === '0px' &&
+        const right = bar.getBoundingClientRect().right;
+        const last = sections.map(s => [...s.querySelectorAll('.wf-cell')].at(-1));
+        return last.every(cell => Math.abs(cell.getBoundingClientRect().right - right) < .1) &&
+            run !== fill && run !== color('done') && band.backgroundColor === fill && band.top === '0px' &&
             parseFloat(band.height) === parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2 &&
             sections.every(s => ['prep', 'archive', 'versions'].includes(s.dataset.stage) ===
                 (getComputedStyle(s).backgroundColor === fill));
@@ -46,20 +49,36 @@ def assert_board_controls(page):
         const start = box('.wf-area').left;
         const button = box('.wf-archive'), icon = box('.wf-archive svg'), versions = box('.wf-versions');
         const play = box('.wf-control'), glyph = box('.wf-control svg');
-        const footer = box('.wf-footer'), add = box('.wf-add'), lane = box('.wf-lane');
+        const footer = box('.wf-footer'), add = box('#waterfall .side-tools .wf-add'), lane = box('.wf-lane');
         const rule = getComputedStyle(document.querySelector('.wf-bottom'), '::before');
         const ruleCenter = footer.top + parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2;
-        const projectsBottom = rect($('wf-projects')).bottom;
+        const projects = $('wf-projects'), project = projects.querySelector('[aria-pressed=true]');
+        const projectsBottom = rect(projects).bottom + parseFloat(getComputedStyle(projects).marginBottom);
         const columns = [...document.querySelectorAll('.wf-column')];
         const headers = document.querySelectorAll('.wf-top-cell');
         const controls = document.querySelectorAll('.wf-controls');
         const guides = columns.map(col => rect(col).left + parseFloat(getComputedStyle(col, '::before').left));
         return {
+            project_bar: rect(project).top === box('#waterfall .side-head').bottom + 2 &&
+                rect(project).left === guides[0] && getComputedStyle(project).boxShadow !== 'none' &&
+                project.querySelector('svg path')?.getAttribute('d') === ICONS.folder,
+            flow_underline: [...document.querySelectorAll('.wf-lane')].every(button => {
+                const active = button.ariaPressed === 'true';
+                const line = getComputedStyle(button, '::after');
+                return getComputedStyle(button).backgroundColor === 'rgba(0, 0, 0, 0)' &&
+                    (active ? line.height === '2px' && line.bottom === '0px' : line.content === 'none');
+            }),
             label_gutter: start === rect($('side')).left && box('.wf-cell').left - start === 10,
+            add_flow: add.width === 24 && add.height === 24 && add.bottom <= rect(projects).top &&
+                add.right <= box('#waterfall .side-tools .wf-add + button').left,
             archive_button: button.left === start && button.right <= play.left && button.bottom === footer.bottom &&
                 button.width === 16 && icon.width === 14 && icon.left >= button.left && icon.right <= button.right &&
                 icon.top >= button.top && icon.bottom <= button.bottom,
             versions_toggle: versions.left === start && versions.bottom + 2 === button.top,
+            plus_centered: [...headers].every(header => {
+                const button = rect(header.querySelector('.wf-plus')), cell = rect(header);
+                return Math.abs(button.top + button.bottom - cell.top - cell.bottom) < 1;
+            }),
             header_guides: headers.length === columns.length && columns.every((col, i) => {
                 const header = rect(headers[i]), line = getComputedStyle(headers[i], '::before');
                 return line.content !== 'none' && line.width === '1px' &&
@@ -74,11 +93,11 @@ def assert_board_controls(page):
                 return x === guides[i] && x === rect(col.querySelector('.wf-cell')).left + 6 && x >= button.right &&
                     line.width === '1px' && rect(group).top + parseFloat(line.top) === footer.top &&
                     parseFloat(line.height) === footer.height && [...group.children].every(control =>
-                        rect(control).left > x && rect(control).right <= (guides[i + 1] ?? add.left));
+                        rect(control).left > x && rect(control).right <= (guides[i + 1] ?? footer.right));
             }),
             playback_rule: rule.borderTopWidth === '1px' && ruleCenter === (glyph.top + glyph.bottom) / 2,
             control_row: play.height === 26 && play.bottom === lane.top && glyph.bottom === lane.top &&
-                lane.top === add.top && add.right === footer.right && add.width === add.height,
+                Math.abs(rect(controls[controls.length - 1]).right - footer.right) < .1,
         };
     })()""")
     for name, passed in checks.items():
@@ -219,6 +238,103 @@ def test_board_and_details(board, chrome_page):
     assert page.eval("$('read-only').dataset.mode === 'read_only' && $('read-only').disabled")
 
 
+def resize_board(page, width):
+    # Drag the actual sidebar handle. The board width excludes the divider and any vertical scrollbar.
+    x, y, current = page.eval("""(() => {
+        const handle = document.querySelector('.resize-side').getBoundingClientRect();
+        return [handle.left + 2, handle.top + 80, document.querySelector('.wf-frame').clientWidth];
+    })()""")
+    for kind, dx in [('mousePressed', 0), ('mouseMoved', width - current), ('mouseReleased', width - current)]:
+        page.call('Input.dispatchMouseEvent', dict(type=kind, x=x + dx, y=y, button='left', clickCount=1,
+                                                   buttons=0 if kind == 'mouseReleased' else 1))
+    page.wait_for(f"document.querySelector('.wf-frame').clientWidth === {width}")
+    page.eval('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
+
+
+def test_project_segments_fill_available_width_and_scroll_when_narrow(board, chrome_page, tmp_path):
+    for name in ('客户端', '设计系统', '服务端', '帮助中心'):
+        folder = tmp_path / name
+        folder.mkdir()
+        board.client.hub.list_project(str(folder), True)
+    page = chrome_page
+    show(board, page)
+    page.wait_for("document.querySelectorAll('.wf-project').length === 5")
+    assert page.eval("$('wf-projects').scrollWidth > $('wf-projects').clientWidth")
+
+    def widths(width):
+        resize_board(page, width)
+        return page.eval("""(() => {
+            const row = $('wf-projects'), end = row.lastElementChild.getBoundingClientRect().right;
+            const edge = $('waterfall').getBoundingClientRect().right;
+            return [edge - end, ...[...row.children].map(b => b.getBoundingClientRect().width)];
+        })()""")
+
+    gap, *before = widths(560)
+    wider_gap, *after = widths(660)
+    assert 0 <= gap == wider_gap <= 6
+    assert [a - b for a, b in zip(after, before)] == pytest.approx([20] * 5, abs=.02)
+
+
+def test_board_expands_selected_then_leftmost_and_shares_spare_width(board, chrome_page):
+    page = chrome_page
+    flows = [board.flow] + [board.post('add', directory=name, branch=name, **board.source)['id']
+                            for name in ('search', 'docs', 'delivery', 'review')]
+    tasks = []
+    for flow, title in zip(flows, ('组件方案评审', '搜索建议', '更新文档', '发布检查', '代码审查')):
+        sid = board.post('create', flow=flow)['id']
+        session.set_title(board.client.hub.controller(sid).dir, title)
+        tasks.append(sid)
+    show(board, page)
+
+    def check(width, wide):
+        resize_board(page, width)
+        columns = page.eval("""[...document.querySelectorAll('.wf-top-cell')].map((header, i) => {
+            const cell = document.querySelectorAll('.wf-column [data-stage=prep] .wf-cell')[i];
+            const controls = document.querySelectorAll('.wf-controls')[i];
+            return [!!cell.querySelector('.wf-pill'), controls.classList.contains('wf-wide'),
+                ...[header, cell, controls].map(node => node.getBoundingClientRect().width)];
+        })""")
+        assert len(columns) == len(flows)
+        icons = page.eval("""[...document.querySelectorAll('.wf-lane')].map(button =>
+            button.querySelector('svg path')?.getAttribute('d') === ICONS.treeFlow)""")
+        assert icons == [i in wide for i in range(len(flows))]
+        spare = max(0, width - 10 - 39 * len(flows) - 81 * len(wide)) / len(flows)
+        for i, (face, controls, *widths) in enumerate(columns):
+            assert face == controls == (i in wide)
+            expected = (120 if face else 39) + spare
+            assert widths == pytest.approx([expected] * 3, abs=.02)
+        assert page.eval("""[...document.querySelectorAll('.wf-column')].every((col, i) => {
+            const center = node => { const r = node.getBoundingClientRect(); return r.left + r.width / 2; };
+            const face = center(col.querySelector('.wf-dot > span'));
+            return Math.abs(face - center(document.querySelectorAll('.wf-plus')[i])) < .02 &&
+                Math.abs(face - center(document.querySelectorAll('.wf-lane')[i])) < .02;
+        })""")
+
+    check(285, [])
+    check(286, [0])
+    click(page, f'.wf-lane[data-flow="{flows[3]}"]')
+    page.wait_for("!!document.querySelector('.wf-info dd')")
+    check(366, [3])
+    check(367, [0, 3])
+    check(507, [0, 1, 3])
+    review_screenshots(page, 'waterfall-width-selected')
+    click(page, f'.wf-dot[data-id="{tasks[4]}"]')
+    page.wait_for(f"view.session === '{tasks[4]}'")
+    check(510, [0, 1, 4])
+    check(681, [0, 1, 2, 3, 4])
+    review_screenshots(page, 'waterfall-width-all')
+    check(264, [4])
+    assert page.eval("document.querySelector('.wf-viewport').scrollWidth > 264")
+    assert page.eval("document.querySelector('.wf-dot[aria-pressed=true]').dataset.id") == tasks[4]
+    assert page.eval("""(() => {
+        const frame = document.querySelector('.wf-frame').getBoundingClientRect();
+        const selected = document.querySelector('.wf-controls.wf-wide').getBoundingClientRect();
+        const left = document.querySelector('.wf-viewport').getBoundingClientRect().left;
+        return selected.left >= left && selected.right <= left + frame.width;
+    })()""")
+    assert not board.fake.requests and not page.exceptions
+
+
 def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, chrome_page):
     page = chrome_page
     other = board.post('add', directory='search', branch='search', **board.source)['id']
@@ -235,6 +351,7 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
     session.set_title(board.client.hub.controller(pinned).dir, '搜索流管理')
     board.post('pin', flow=other, id=pinned)
     show(board, page)
+    resize_board(page, 240)
     click(page, f'.wf-lane[data-flow="{other}"]')
     page.wait_for("!!document.querySelector('.wf-info dd')")
 
@@ -283,10 +400,10 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
                 footer_fill_below_rule: band.backgroundColor === fill && band.bottom === '0px' &&
                     parseFloat(band.top) === parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2 &&
                     rect(bar).left + parseFloat(band.left) === guides[0] &&
-                    guides[0] + parseFloat(band.width) === right,
+                    Math.abs(guides[0] + parseFloat(band.width) - right) < .1,
                 running_reaches_done: runs.every((run, i) =>
                     rect(run).height === 44 && rect(run).bottom === rect(ends[i]).top),
-                paint_follows_guides: right <= rect(document.querySelector('.wf-add')).left &&
+                paint_follows_guides: Math.abs(right - footer.right) < .1 &&
                     stages.every(({style, left, start, end}) => left === start &&
                         left + parseFloat(style.width) === end),
                 distinct_fills: new Set([fill, running, 'rgba(0, 0, 0, 0)']).size === 3,
@@ -433,6 +550,18 @@ def test_busy_stage_grows_and_board_scrolls(board, chrome_page, prep_count, queu
     click(page, '.wf-toggle')
     assert page.eval(scroll_top) == offset
     assert page.eval(order) == queue[::-1]
+
+
+def test_start_with_empty_queue_leaves_prep_idle(board, chrome_page):
+    sid = board.create()
+    page = chrome_page
+    show(board, page)
+    click(page, '.wf-control')
+    page.wait_for("performance.getEntriesByType('resource').some(e => e.name.endsWith('/api/waterfall/flows/start'))")
+    page.wait_for("!document.querySelector('.wf-control').disabled")
+    assert page.eval("document.querySelector('.wf-control').title") == '开始'
+    assert not board.state()['active'] and board.task(sid)['stage'] == 'prep'
+    assert not board.fake.requests and not page.exceptions
 
 
 def test_create_and_execute(board, chrome_page):
@@ -729,7 +858,7 @@ def test_stopped_turn_shows_reason_and_leaves_next_task_queued(board, chrome_pag
     monkeypatch.setattr(controller, 'turn', fail_turn)
     show(board, page)
     click(page, f'.wf-lane[data-flow="{flow}"]')
-    click(page, '.wf-control:enabled')
+    click(page, f'.wf-controls:has(.wf-lane[data-flow="{flow}"]) .wf-control')
     page.wait_for("document.querySelector('.wf-dot.stopped .wf-stop path')?.getAttribute('d') === ICONS.exclamation")
     assert page.eval("document.querySelector('.wf-dot.queued').dataset.id") == second
     assert page.eval("document.querySelector('.wf-dot.stopped').title.split('\\n').slice(-2)") == [label, detail]
@@ -1064,6 +1193,7 @@ def test_merge_link_and_tree_entry(board, chrome_page, monkeypatch):
     for _ in range(2):
         board.post('move', id=board.create(), stage='done')
     show(board, page)
+    resize_board(page, 240)
     click(page, f'.wf-lane[data-flow="{flow}"]')
     assert page.eval("!document.querySelector('.wf-pin') && document.querySelectorAll('.wf-dot.done').length === 2")
     assert page.eval("document.querySelector('.wf-versions').getBoundingClientRect().bottom < "
@@ -1086,6 +1216,15 @@ def test_merge_link_and_tree_entry(board, chrome_page, monkeypatch):
     })()"""
     assert page.eval(pin_style) == ['9px', '9px', 'none', 'none']
     review_screenshots(page, 'waterfall-versions')
+    link = "document.querySelector('[data-stage=versions] svg path').getAttribute('d')"
+    original = page.eval(link)
+    resize_board(page, 249)
+    assert page.eval(link) != original
+    resize_board(page, 250)
+    assert page.eval("document.querySelectorAll('.wf-ref').length === 6")
+    assert page.eval("document.querySelectorAll('[data-stage=versions] > svg').length === 1")
+    resize_board(page, 240)
+    assert page.eval("document.querySelectorAll('.wf-ref').length === 3")
     click(page, '.wf-ref')
     assert page.eval("document.querySelector('.wf-commit-text').textContent") == 'reviewed\n\nreview notes'
     click(page, '.wf-pin[data-merge]')
@@ -1182,7 +1321,14 @@ def test_version_panel_updates_after_automatic_turn(board, chrome_page):
 def test_add_and_remove_checkout_from_board(board, chrome_page):
     page = chrome_page
     show(board, page)
-    click(page, '.wf-add')
+    resize_board(page, 209)
+    page.wait_for("document.querySelector('#waterfall .side-tools .wf-add')?.title === '新增流'")
+    assert page.eval("""(() => {
+        const tools = document.querySelector('#waterfall .side-tools').getBoundingClientRect();
+        return tools.right <= $('side').getBoundingClientRect().right &&
+            tools.left >= document.querySelector('#waterfall h2').getBoundingClientRect().right;
+    })()""")
+    click(page, '#waterfall .side-tools .wf-add')
     page.wait_for("!!document.querySelector('dialog .choices button')")
     click(page, 'dialog .choices button')
     page.wait_for("!!document.querySelector('.worktree-form')")

@@ -14,7 +14,6 @@ PANEL = "document.querySelector('.workbench[data-section=bot]')"
 SWITCH = f"{PANEL}?.querySelector('.bot-switch')"
 DUTY = "[data-module=duty] textarea"
 MEMORY = "[data-module=memory] textarea"
-SKILLS = "#bot-skills"
 
 
 def bot_tab(page):
@@ -58,10 +57,10 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     # Switching on shows the four modules in order and sends nothing.
     p.eval(f"{SWITCH}.click()")
     p.wait_for(f"{SWITCH}.getAttribute('aria-checked') === 'true'")
-    assert module_names(p) == ["职责", "记忆", "技能", "例行任务"]
+    assert module_names(p) == ["职责", "记忆", "例行任务"]
     assert p.eval("input.value") == "已经写好的草稿"
     assert c1.agent.meta["model_calls"] == 0 and not c1.busy
-    assert p.eval(f"{PANEL}.querySelectorAll('textarea').length") == 3
+    assert p.eval(f"{PANEL}.querySelectorAll('textarea').length") == 2
     assert not p.eval(f"!!{PANEL}.querySelector('.bot-entry,.bot-editor summary')")
     duty = "负责审查本项目的代码改动"
     memory = "第一条记忆\n第二条记忆"
@@ -73,9 +72,10 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     type_into(p, MEMORY, memory)
     assert p.eval("input.value") == "已经写好的草稿"
     assert c1.agent.meta["model_calls"] == 0
-    type_into(p, SKILLS, "/re")
+    type_into(p, MEMORY, memory + " 用 /re")
     p.eval("document.querySelector('.bot-suggestions button').click()")
-    wait_until(lambda: bot_panel.load(c1.dir)["skills"] == ["review"])
+    memory += " 用 /review "
+    wait_until(lambda: bot_panel.load(c1.dir)["memory"] == memory)
     assert p.eval("input.value") == "已经写好的草稿"
     assert bot_panel.load(c1.dir)["memory"] == memory
     assert (skill_dir / "SKILL.md").read_text() == body
@@ -96,7 +96,7 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     assert p.eval(f"{PANEL}.querySelector('{DUTY}').value") == ""
     assert p.eval(f"{PANEL}.querySelector('{MEMORY}').value") == ""
     type_into(p, MEMORY, "只属于第二条对话")
-    assert p.eval("$('bot-skills').value") == ""
+    assert not p.eval("!!$('bot-skills')")
     # back to the first: its own switch, data and draft; a rename reaches the name beside the switch
     p.eval(f"void openSession({json.dumps(one)})")
     p.wait_for(f"view.session === {json.dumps(one)}")
@@ -104,7 +104,6 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     p.wait_for(f"{SWITCH}?.getAttribute('aria-checked') === 'true'")
     assert p.eval(f"{PANEL}.querySelector('{DUTY}').value") == duty
     assert p.eval(f"{PANEL}.querySelector('{MEMORY}').value") == memory
-    assert p.eval("$('bot-skills').value") == "/review"
     assert p.eval("input.value") == "已经写好的草稿"
     p.eval("setState({...view.state, title: '代码审查（改）'})")
     p.wait_for(f"{PANEL}.querySelector('.bot-name').textContent === '代码审查（改）'")
@@ -143,7 +142,10 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     assert not p.exceptions
 
 
-def test_memory_preview_cancel_edit_apply_and_failure(client, chrome_page, model):
+def test_memory_preview_cancel_edit_apply_and_failure(client, chrome_page, model, isolated_home):
+    base = isolated_home / "skills" / "review"
+    base.mkdir(parents=True)
+    (base / "SKILL.md").write_text("---\nname: review\ndescription: Review\n---\nBody\n")
     p = chrome_page
     sid = web.create(client)
     folder = client.hub.controller(sid).dir
@@ -160,9 +162,11 @@ def test_memory_preview_cancel_edit_apply_and_failure(client, chrome_page, model
     p.wait_for("$('bot-memory').value === '简明回复'")
     p.wait_for("$('log').textContent.includes('已合并重复内容') && !view.state.busy")
     assert p.eval("$('log').textContent.includes('整理 Bot 记忆') && input.value === '保留聊天草稿'")
-    assert p.eval("document.querySelector('.bot-memory-row .bot-hint').textContent") == "预览 · 4 → 4 / 2000"
+    assert p.eval("document.querySelector('.bot-memory-row:last-child .bot-hint').textContent") == "预览 · 4 → 4 / 2000"
     p.eval("$('bot-memory').focus()")
-    type_into(p, MEMORY, "预览中编辑")
+    type_into(p, MEMORY, "预览中用 /rev")
+    p.eval("document.querySelector('.bot-suggestions button').click()")
+    assert p.eval("$('bot-memory').value") == "预览中用 /review "
     p.eval("$('bot-memory').blur(); window.dispatchEvent(new Event('pagehide'))")
     p.eval("document.querySelector('.bot-cancel').click()")
     assert p.eval("$('bot-memory').value") == "原始记忆"
@@ -206,39 +210,36 @@ def test_skill_completion_and_removal_only_change_this_conversation(client, chro
     p = chrome_page
     sid = web.create(client)
     c = client.hub.controller(sid)
-    (c.dir / bot_panel.FILE).write_text(json.dumps({"enabled": True, "skills": ["docs"]}))
+    client.request(f"/api/sessions/{sid}/bot", {"action": "set-enabled", "enabled": True})
     web.start(p, client, sid)
     bot_tab(p)
-    assert p.eval("$('bot-skills').value") == "/docs"
-    p.eval("$('bot-skills').focus()")
+    p.eval("$('bot-memory').focus()")
 
     def key(name):
         p.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": name})
         p.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": name})
 
     options = "[...document.querySelectorAll('.bot-suggestions:not([hidden]) .k')].map(n => n.textContent)"
-    type_into(p, SKILLS, "/docs\n/")
-    assert p.eval(options) == ["/review", "/test"]
+    for text in ("https://example.org/", "代码 `/re", "目录 /foo/re", "```\n/re"):
+        type_into(p, MEMORY, text)
+        assert p.eval(options) == []
+    type_into(p, MEMORY, "检查时 /docs 和 /")
+    assert p.eval(options) == ["/docs", "/review", "/test"]
     key("Escape")
-    assert p.eval(options) == [] and p.eval("document.activeElement === $('bot-skills')")
-    type_into(p, SKILLS, "/docs\n/")
+    assert p.eval(options) == [] and p.eval("document.activeElement === $('bot-memory')")
+    type_into(p, MEMORY, "检查时 /docs 和 /")
     key("ArrowDown")
     key("Enter")
-    assert p.eval("$('bot-skills').value") == "/docs\n/test\n"
-    wait_until(lambda: bot_panel.load(c.dir)["skills"] == ["docs", "test"])
-    type_into(p, SKILLS, "/docs\n/re\n/test")
-    p.eval("$('bot-skills').setSelectionRange(9, 9); $('bot-skills').dispatchEvent(new Event('input'))")
-    assert p.eval(options) == ["/review"]
+    assert p.eval("$('bot-memory').value") == "检查时 /docs 和 /review "
+    wait_until(lambda: bot_panel.load(c.dir)["memory"] == "检查时 /docs 和 /review ")
+    type_into(p, MEMORY, "用 /te，保留后文。")
+    p.eval("$('bot-memory').setSelectionRange(5, 5); $('bot-memory').dispatchEvent(new Event('input'))")
+    assert p.eval(options) == ["/test"]
     key("Tab")
-    assert p.eval("$('bot-skills').value") == "/docs\n/review\n/test"
-    wait_until(lambda: bot_panel.load(c.dir)["skills"] == ["docs", "review", "test"])
-    type_into(p, SKILLS, "/review\n/test")
-    wait_until(lambda: bot_panel.load(c.dir)["skills"] == ["review", "test"])
-    type_into(p, SKILLS, "/missing")
-    p.wait_for("!!document.querySelector('[data-module=skills] .bot-error').textContent")
-    assert bot_panel.load(c.dir)["skills"] == ["review", "test"]
-    type_into(p, SKILLS, "")
-    wait_until(lambda: not bot_panel.load(c.dir)["skills"])
+    assert p.eval("$('bot-memory').value") == "用 /test，保留后文。"
+    wait_until(lambda: bot_panel.load(c.dir)["memory"] == "用 /test，保留后文。")
+    type_into(p, MEMORY, "")
+    wait_until(lambda: not bot_panel.load(c.dir)["memory"])
     assert not p.eval("input.value") and c.agent.meta["model_calls"] == 0
     assert not p.exceptions
 

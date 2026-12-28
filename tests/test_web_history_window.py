@@ -40,7 +40,10 @@ def test_live_window_evicts_whole_turn_and_not_the_reading_anchor(page):
     events = timeline.history(64)
     events.insert(1, {'type': 'user', 'text': 'queued in first turn', 'queued': True})
     events.insert(2, {'type': 'tool', 'name': 'bash', 'args': {'command': 'echo old'}, 'output': 'old output'})
+    events.insert(3, {'type': 'tool', 'name': 'request_user_input', 'args': {'questions': [{'title': 'Format?'}]},
+                      'answers': [{'question': 'Format?', 'answer': 'CSV'}], 'done': True, 'status': 'Answered'})
     timeline.draw(page, events)
+    assert page.eval("log.querySelector('.you.reply .asked-answer').textContent") == 'CSV'
     # Initial composer resizing can move the preview between pointer down and release.
     page.wait_for("!log.classList.contains('arriving')")
     click(page, timeline.turn_target(page, 23))
@@ -56,6 +59,24 @@ def test_live_window_evicts_whole_turn_and_not_the_reading_anchor(page):
     timeline.draw(page, timeline.history(12))
     page.wait_for("document.querySelector('.timeline-mark:last-child').dataset.end === '11'")
     assert page.eval(MARKS) == page.eval(QUESTIONS) == list(range(12))
+
+
+def test_external_answer_keeps_one_timeline_target_and_the_existing_question(page):
+    page.eval("""
+      window.question = {type:'user', n:0, text:'Export', at:1};
+      window.ask = {type:'tool', name:'request_user_input', args:{questions:[{title:'Format?'}]}, done:false};
+      drawHistory([question, ask], true, {total:1});
+      window.originalQuestion = log.querySelector('.you');
+      const answer = {...ask, done:true, status:'Answered', at:60, asked_at:10,
+                      answers:[{question:'Format?', answer:'JSON'}]};
+      updateExternalHistory({total:1, history:[question,answer,{type:'assistant',text:'Done',at:63}],
+                             state:{busy:false}});
+    """)
+    assert page.eval("originalQuestion.isConnected && !log.querySelector('.step.asked')")
+    assert page.eval("log.querySelector('.asked-answer')?.textContent") == 'JSON'
+    assert page.eval("view.sent") == ['Export']
+    timeline.next_paint(page)
+    assert page.eval(MARKS) == [0]
 
 
 def test_external_append_and_pending_backward_page_cannot_restore_expired_turns(page, tmp_path):

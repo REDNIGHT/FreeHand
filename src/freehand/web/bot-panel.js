@@ -77,13 +77,12 @@
       area.rows = rows;
       area.placeholder = placeholder;
       const draft = pending.get(id);
-      const skills = key === "skills";
-      area.value = draft?.text ?? (skills ? data.skills.map(name => `/${name}`).join("\n") : data[key]);
+      area.value = draft?.text ?? data[key];
       const warning = el("span", "bot-error", draft?.error || "");
       warning.setAttribute("role", "alert");
       box.append(title, area, warning);
       const previewing = key === "memory" && memoryEditor(box, title, area, warning);
-      const menu = skills && skillMenu(box, area);
+
       area.addEventListener("input", () => {
         if (previewing && previewing()) return;
         const edit = pending.get(id) || { sid, key };
@@ -91,8 +90,6 @@
         edit.text = area.value;
         edit.dirty = true;
         pending.set(id, edit);
-        // A slash prefix is a search, not a failed save. Blur still validates unfinished lines.
-        if (menu && !menu.hidden) return;
         edit.timer = setTimeout(save, 350, edit);
       });
       area.addEventListener("blur", () => save(pending.get(id)));
@@ -100,11 +97,12 @@
     }
 
     function memoryEditor(box, title, area, warning) {
+      skillMenu(box, area);
       const header = el("div", "bot-memory-row");
       const organize = el("button", "quiet bot-organize", tr("Organize with AI", "AI 整理"));
       organize.title = tr("Ask this conversation to organize memory. The request and reply stay in chat.",
         "在当前对话中整理记忆，请求和回复会留在聊天记录中。采用后才会保存。");
-      header.append(title, organize);
+      header.append(title, el("span", "bot-hint", tr("Type / for skills", "输入 / 引用技能")), organize);
       box.prepend(header);
       const footer = el("div", "bot-memory-row");
       const size = el("span", "bot-hint");
@@ -196,16 +194,16 @@
         close();
         if (area.selectionStart !== area.selectionEnd) return;
         const caret = area.selectionStart, text = area.value;
-        const start = text.slice(0, caret).lastIndexOf("\n") + 1;
-        const end = (text + "\n").indexOf("\n", caret);
-        const word = text.slice(start, caret).trimStart().toLowerCase();
-        if (!/^\/[\w-]*$/.test(word)) return;
+        const match = commandProse(text.slice(0, caret)).match(/(?:^|\s)(\/[\w-]*)$/);
+        if (!match || area.readOnly) return;
+        const word = match[1].toLowerCase(), start = caret - word.length;
+        const end = caret + text.slice(caret).match(/^[\w-]*/)[0].length;
+        if (/^[\p{L}\p{N}/.]/u.test(text.slice(end))) return;
         if (caret === end && data.offered.some(s => `/${s.name}` === word)) return;
-        const used = new Set(text.toLowerCase().split("\n").map(line => line.trim()));
         menu.replaceChildren();
         for (const { name, description } of data.offered) {
           const value = `/${name}`;
-          if (!value.startsWith(word) || used.has(value)) continue;
+          if (!value.startsWith(word)) continue;
           const item = el("button", "");
           item.type = "button";
           item.tabIndex = -1;
@@ -214,7 +212,7 @@
           item.append(el("span", "k", value), el("span", "d", description));
           item.addEventListener("mousedown", e => e.preventDefault());
           item.addEventListener("click", () => {
-            area.setRangeText(`${value}\n`, start, Math.min(end + 1, text.length), "end");
+            area.setRangeText(value + (end === text.length ? " " : ""), start, end, "end");
             area.dispatchEvent(new Event("input", { bubbles: true }));
           });
           menu.append(item);
@@ -238,7 +236,6 @@
         }
         event.preventDefault();
       });
-      return menu;
     }
 
     function scheduleModule() {
@@ -287,12 +284,12 @@
         body.replaceChildren(...nodes);
         return;
       }
+      if (data.notice) nodes.push(el("div", "bot-hint", data.notice));
       nodes.push(
         el("div", "bot-hint", tr("Saved duties, memory and eligible skill references are shared with AI each turn.",
           "每轮会向 AI 提供已保存的职责、记忆和可用技能索引。")),
         editor("duty", tr("Duties", "职责"), tr("Responsibilities", "这条对话负责什么？"), 4),
-        editor("memory", tr("Memory", "记忆"), tr("Notes and preferences", "记录偏好和注意事项"), 6),
-        editor("skills", tr("Skills", "技能"), tr("Type / to select a skill, one per line", "输入 / 选择技能，每行一个"), 4),
+        editor("memory", tr("Memory", "记忆"), tr("Notes and preferences · Type / for skills", "记录偏好和注意事项，输入 / 引用技能"), 6),
         scheduleModule());
       body.replaceChildren(...nodes);
     }
