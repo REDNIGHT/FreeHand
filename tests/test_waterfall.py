@@ -53,7 +53,8 @@ class Board:
 
 
 @pytest.fixture
-def board(tmp_path):
+def board(tmp_path, monkeypatch):
+    monkeypatch.setattr(waterfall, 'POLL_EVERY_S', 0.05)
     client = Client(tmp_path / 'project')
     fake = FakeResponses([[say('done')], [say('next')]])
     try:
@@ -127,14 +128,21 @@ def test_automatic_handoff_reads_one_tree_and_one_task_list(board):
     board.fake.script[:] = [lambda body: finish_a.wait(15) and [say('A')],
                             lambda body: finish_b.wait(15) and [say('B')]]
     flow = board.client.hub.waterfall
+    flow.close()  # Drive the poll explicitly to isolate it from turn completion.
     try:
         board.post('start')
         wait_until(lambda: len(board.fake.requests) == 1)
+        with patch.object(flow, 'rows', wraps=flow.rows) as rows:
+            flow.tick()
+            rows.assert_not_called()
+        finish_a.set()
+        wait_until(lambda: not board.client.hub.controller(a).busy)
+        assert board.task(a)['stage'] == 'running' and board.task(b)['stage'] == 'queued'
         # Measure only the handoff. Asking the board for a snapshot would itself read the tree.
         with (patch.object(conversation_tree, 'layout', wraps=conversation_tree.layout) as tree,
               patch.object(flow, 'rows', wraps=flow.rows) as rows,
               patch.object(session, 'all_sessions', wraps=session.all_sessions) as full_scan):
-            finish_a.set()
+            flow.tick()
             wait_until(lambda: len(board.fake.requests) == 2)
             full_scan.assert_not_called()
             assert (tree.call_count, rows.call_count) == (1, 1)
@@ -143,7 +151,9 @@ def test_automatic_handoff_reads_one_tree_and_one_task_list(board):
     finally:
         finish_a.set()
         finish_b.set()
-    wait_until(lambda: not board.state()['active'])
+    wait_until(lambda: not board.client.hub.controller(b).busy)
+    flow.tick()
+    assert not board.state()['active']
     assert board.state()['order'] == [a, b]
 
 
@@ -493,9 +503,6 @@ def test_resume_without_another_queued_task(board):
     c = board.client.hub.controller(sid)
     release = threading.Event()
     board.fake.script[0] = lambda body: release.wait(10) and [say('interrupted')]
-    # A quick resume can arrive before the paused turn's idle callback runs.
-    gate = threading.Event()
-    board.client.hub.waterfall.events.submit(gate.wait, 10)
     try:
         board.post('start')
         wait_until(lambda: board.fake.requests)
@@ -507,7 +514,6 @@ def test_resume_without_another_queued_task(board):
         board.post('start')
     finally:
         release.set()
-        gate.set()
     wait_until(lambda: not c.busy and not board.state()['active'])
     assert board.task(sid)['stage'] == 'done' and waterfall.RESUME in str(board.fake.requests[-1])
 

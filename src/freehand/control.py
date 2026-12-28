@@ -185,6 +185,7 @@ class Controller:
         self.busy = False
         self.stopping = False
         self._interrupted_event: dict[str, Any] | None = None
+        self.last_turn: dict[str, Any] | None = None
         self.worker: threading.Thread | None = None
         self.queued: list[str] = []
         self.waiting: list[dict[str, Any]] = []
@@ -253,6 +254,7 @@ class Controller:
                 self._said += event["delta"]
             elif kind == "turn_end":
                 self._said = ""
+                self.last_turn = {"status": event.get("status"), "summary": str(event.get("summary") or "")[:300]}
             self.seq += 1
             event = {**event, "seq": self.seq}
             if kind == "returned":
@@ -482,6 +484,7 @@ class Controller:
                 self.invalidate_suggestion(persist=False)
                 self.journal_size = size
                 self.elsewhere = now
+                self.last_turn = None                      # another process ran a turn: ours is no longer the last
                 if not now:
                     self.agent.sync()
                     self.fresh = self.fresh and not self.agent.items
@@ -742,6 +745,7 @@ class Controller:
             message: str | Resume | None = text
             while message:
                 with self.lock:
+                    self.last_turn = None
                     self.checkout_turn = object()
                 if not self.turn(message, images):
                     break
