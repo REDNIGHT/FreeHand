@@ -35,7 +35,8 @@ def _config(folder: Path) -> dict:
     path = folder / 'config.json'
     data = json.loads(path.read_text(encoding='utf-8'))
     if (not isinstance(data, dict) or not all(isinstance(data.get(k), str) for k in ('name', 'url', 'description'))
-            or not isinstance(data.get('projects'), dict)):
+            or not isinstance(data.get('projects'), dict) or not isinstance(data.get('disabled_skills', []), list)
+            or not all(isinstance(name, str) for name in data.get('disabled_skills', []))):
         raise session.SettingsError(f'Invalid library settings: {path}')
     return data
 
@@ -98,17 +99,25 @@ def _index(folder: Path, project: str) -> Path:
     return folder / f'INDEX-{hashlib.sha256(project.encode()).hexdigest()[:16]}.md'
 
 
+def _skills(folder: Path, config: dict, *, include_disabled: bool = False):
+    disabled = set() if include_disabled else set(config.get('disabled_skills', []))
+    for skill in session.skills_in(folder / 'skills', 'network'):
+        if skill['name'] not in disabled:
+            yield skill
+
+
 def _save(folder: Path, config: dict, changed: str | None = None) -> None:
     skills = list(session.skills_in(folder / 'skills', 'network'))
     if not skills:
         raise ValueError('No skills found. Choose a folder containing <skill>/SKILL.md.')
+    global_disabled = set(config.get('disabled_skills', []))
     for project, selection in config['projects'].items():
         if changed and project != changed:
             continue
         if not selection['enabled']:
             _index(folder, project).unlink(missing_ok=True)
             continue
-        disabled = set(selection['disabled_skills'])
+        disabled = global_disabled.union(selection['disabled_skills'])
         rows = [f"- {s['name']}: {s['description']} (skills/{Path(s['path']).parent.name}/SKILL.md)\n"
                 for s in skills if s['name'] not in disabled and s['model_invocation']]
         tmp = folder / '.INDEX.tmp'
@@ -144,9 +153,9 @@ def _libraries():
 def _list(project: str | None) -> list[dict]:
     result = []
     for folder, config in _libraries():
-        selection = config['projects'].get(project, {})
+        selection = config['projects'].get(project, {}) if project else config
         disabled = set(selection.get('disabled_skills', []))
-        skills = list(session.skills_in(folder / 'skills', 'network'))
+        skills = list(_skills(folder, config, include_disabled=not project))
         result.append(dict(id=folder.name, name=config['name'], description=config['description'], url=config['url'],
                            selected=selection.get('enabled', False), total=len(skills),
                            enabled=sum(s['name'] not in disabled for s in skills)))
@@ -176,13 +185,15 @@ def manage(data: dict, project: str | None = None) -> dict:
                 config.update(name=str(data.get('name', '')).strip() or _source(config['url'])[2],
                               description=str(data.get('description', '')).strip())
                 session._atomic_write_json(folder / 'config.json', config)
-            elif project and action in ('toggle', 'select', 'skills'):
-                selection = config['projects'].setdefault(project, dict(enabled=False, disabled_skills=[]))
+            elif action in ('select', 'skills') or (project and action == 'toggle'):
+                selection = config
+                if project:
+                    selection = config['projects'].setdefault(project, dict(enabled=False, disabled_skills=[]))
                 if action == 'skills':
-                    disabled = set(selection['disabled_skills'])
+                    disabled = set(selection.get('disabled_skills', []))
                     return {'skills': [dict(name=s['name'], description=s['description'],
                                             enabled=s['name'] not in disabled)
-                                       for s in session.skills_in(folder / 'skills', 'network')]}
+                                       for s in _skills(folder, config, include_disabled=not project)]}
                 if action == 'toggle':
                     if not isinstance(data.get('enabled'), bool):
                         raise ValueError('Invalid library selection.')
@@ -191,7 +202,11 @@ def manage(data: dict, project: str | None = None) -> dict:
                     disabled = data.get('disabled_skills')
                     if not isinstance(disabled, list) or not all(isinstance(s, str) for s in disabled):
                         raise ValueError('Invalid skill selection.')
-                    selection['disabled_skills'] = disabled
+                    if project:
+                        # The project picker omits globally hidden rows. Keep their previous local state.
+                        hidden = set(config.get('disabled_skills', []))
+                        disabled = set(disabled) | hidden.intersection(selection['disabled_skills'])
+                    selection['disabled_skills'] = sorted(disabled)
                 _save(folder, config, project)
             else:
                 raise ValueError('Unknown library action or missing project.')
@@ -205,7 +220,7 @@ def commands() -> list[dict]:
         for folder, config in _libraries():
             library = config['name']
             prefix = re.sub('[^a-zA-Z0-9_-]+', '-', library).strip('-') or folder.name[:8]
-            for skill in session.skills_in(folder / 'skills', 'network'):
+            for skill in _skills(folder, config):
                 name = skill['name'].lower()
                 if re.fullmatch('[a-z0-9][a-z0-9_-]*', name):
                     items.append((name, prefix, folder.name, skill, library))

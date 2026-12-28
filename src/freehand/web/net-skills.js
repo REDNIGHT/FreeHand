@@ -52,8 +52,8 @@
       return line;
     });
     if (!lib.id) fields.push(el("p", "", tr(
-      "Only add trusted libraries. Use // for any skill, or enable automatic use per project.",
-      "请只添加信任的技能库。添加后即可用 // 手动调用，AI 自动使用的范围由项目设置决定。")));
+      "Only add trusted libraries. All skills are selected by default.",
+      "请只添加信任的技能库。添加后默认全选，可在设置中取消勾选。")));
     return editor(lib.id ? tr("Edit library", "编辑技能库") : tr("Add library", "添加网络技能库"), fields,
       lib.id ? tr("Save", "保存") : tr("Add", "添加"), () => request(lib.id ? "edit" : "add", {
         id: lib.id, url: url.value, name: name.value, description: description.value }));
@@ -92,9 +92,13 @@
       count();
     };
     count();
-    const hint = el("p", "", tr("Unchecked skills are still available with //.",
-      "取消勾选只影响 AI 自动选择。你仍可用 // 手动调用这些技能。"));
-    return editor(`${tr("Skills for AI", "AI 自动选择范围")} · ${lib.name}`, [hint, search, bar, list],
+    const title = folder ? tr("Skills for AI", "AI 自动选择范围") : tr("Global skills", "全局技能范围");
+    const hint = el("p", "", folder
+      ? tr("Only globally enabled skills are listed. Unchecking here does not affect //.",
+        "这里只列出全局已启用的技能。取消勾选只影响本项目的 AI 自动选择，不影响 // 手动调用。")
+      : tr("Unchecked skills are removed from // and all projects, including existing ones.",
+        "取消勾选后，不能再用 // 调用该技能，所有项目的 AI 也不再自动选择它。"));
+    return editor(`${title} · ${lib.name}`, [hint, search, bar, list],
       tr("Save", "保存"),
       () => request("select", { folder, id: lib.id,
         disabled_skills: skills.filter(s => !s.enabled).map(s => s.name) }));
@@ -121,14 +125,16 @@
         const card = el("div", "card net-library"), what = el("div", "what"), actions = el("div", "net-actions");
         what.append(el("b", "", lib.name), el("span", "mono", lib.url));
         if (lib.description) what.append(el("span", "", lib.description));
-        what.append(el("span", "", tr(`${lib.total} skills`, `${lib.total} 个技能`)));
+        const count = `${lib.enabled} / ${lib.total}`;
+        what.append(el("span", "", tr(`${count} skills enabled`, `全局已启用 ${count} 个技能`)));
         const update = button(tr("Update", "更新"), async () => {
           update.disabled = true;
           update.textContent = tr("Updating…", "更新中…");
           try { await change(() => request("update", { id: lib.id })); }
           finally { update.disabled = false; update.textContent = tr("Update", "更新"); }
         });
-        actions.append(button(tr("Edit", "编辑"), () => change(() => edit(lib))), update,
+        actions.append(button(tr("Choose skills", "勾选技能"), () => change(() => select(lib)), "net-manage"),
+          button(tr("Edit", "编辑"), () => change(() => edit(lib))), update,
           button(tr("Remove", "移除"), async () => {
             if (await confirmDialog(lib.name, tr("Remove this library and its cache?", "移除这个技能库及其本地缓存？"),
               tr("Remove", "移除"), { danger: true })) await change(() => request("remove", { id: lib.id }));
@@ -144,8 +150,8 @@
     body.classList.add("net-panel");
     const manage = button(tr("Manage libraries", "管理技能库"), () => openSettings("netSkills"));
     const hint = el("p", "lede", tr(
-      "Choose libraries and skills for AI to use automatically in this project. You can still use // for any skill.",
-      "勾选技能库和技能，供 AI 在本项目的所有对话中按需使用。未勾选的技能也可以用 // 手动调用。"));
+      "Choose skills for AI in this project. All globally enabled skills remain available with //.",
+      "从全局已启用的技能中选择本项目 AI 可用的技能。项目勾选不影响 // 手动调用。"));
     async function change(save) {
       body.inert = true;
       try {
@@ -165,8 +171,10 @@
         });
         const actions = el("div", "net-actions");
         const count = `${lib.enabled} / ${lib.total}`;
-        actions.append(el("small", "", tr(`${count} selected`, `已选 ${count} 个技能`)),
-          button(tr("Choose skills", "勾选技能"), () => change(() => select(lib, folder)), "net-manage"));
+        const choose = button(tr("Choose skills", "勾选技能"), () => change(() => select(lib, folder)), "net-manage");
+        choose.disabled = !lib.total;
+        actions.append(el("small", "", lib.total ? tr(`${count} selected`, `已选 ${count} 个技能`)
+          : tr("No skills enabled in Settings", "请先在设置中启用技能")), choose);
         row.append(label, actions);
         body.append(row);
       }
