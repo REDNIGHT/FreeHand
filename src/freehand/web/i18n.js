@@ -99,6 +99,7 @@
     "Skills": "技能", "About": "关于", "Close": "关闭", "Cancel": "取消", "OK": "确定", "Save": "保存",
     "Remove": "移除", "Delete": "删除", "Replace": "替换", "Continue": "继续", "Open": "打开",
     "Refresh local branches": "刷新本地分支",
+    "Copy Markdown": "复制 Markdown", "Wrap lines": "自动换行", "Unwrap lines": "取消自动换行",
     "Copy path": "复制路径", "Refresh": "刷新", "Copy": "复制", "Download": "下载", "Preview": "预览",
     "Open in app": "用应用打开", "File preview": "文件预览", "Rendered": "预览", "Source": "源码",
     "Show in Finder": "在 Finder 中显示", "Show in folder": "显示所在文件夹",
@@ -110,6 +111,7 @@
     "Scheduled tasks": "定时任务",
     "Files": "文件", "Git": "Git", "Terminal": "终端", "Activity": "活动", "More…": "更多…",
     "Loading…": "加载中…", "Try again": "重试", "Workbench": "工作台", "Working files": "工作文件",
+    "Continue from the last saved step": "从上次保存的进度继续",
     "Conversation data": "会话数据", "All files": "全部文件", "Changed files": "改动文件", "Name": "名称",
     "Recently modified": "最近修改", "Folder": "文件夹", "Editor": "编辑器", "Save as…": "另存为…",
     "Feedback": "反馈", "Review feedback": "评审反馈", "Comment / feedback": "评论 / 反馈",
@@ -535,7 +537,8 @@
       "在调用工具前、有重要发现或持续未汇报时简短更新。默认开启。",
     "Asked": "已提问", "Answered": "已回答", "Sent to the conversation": "已发送至对话",
     "Skip": "跳过", "Waiting for your answer": "等待你的回答", "Something else…": "其他回答…",
-    "Questions for you": "待回答问题",
+    "Questions for you": "待回答问题", "1 question for you": "1 个问题等你回答",
+    "To answer": "待回答",
     "Type your answer…": "输入你的回答…", "Send answer": "发送回答", "Send answers": "发送回答",
     "Previous question": "上一题", "Go to next question": "下一题", "Next": "下一题",
     "Skip all": "全部跳过",
@@ -631,7 +634,8 @@
     [/^The (.+) API$/, "$1 接口"], [/^New conversation in (.+)$/, "在 $1 中新建会话"],
     [/^(Unsent draft|Finished, unread|Conversation failed|Running) \((\d+)\)$/, (_, label, n) => `${zh[label]}（${n}）`],
     [/^Running: (\d+)$/, "运行中：$1"], [/^Needs review: (\d+)$/, "待查看：$1"],
-    [/^(\d+) conversations? working$/, "$1 个会话正在运行"],
+    [/^(\d+) conversations? working$/, "$1 个会话正在运行"], [/^(\d+) questions for you$/, "$1 个问题等你回答"],
+    [/^(\d+) to answer$/, "$1 个待回答"],
     [/^(\d+) conversations? finished since you last looked$/, "$1 个会话已完成，尚未查看"],
     // a picker group pick, with the connection's name and the model both captured
     [/^New conversations will use (.+) with (.+)$/, "新会话将使用 $1 的 $2"],
@@ -654,7 +658,10 @@
   const excluded = "#log .say,#log .you,#log .step,code,pre,.math,textarea,.file-name,.commit-row,"
     + ".palette-option,.conversation-chip .reference,#title,.terminal-screen,.d-body,.diagnostic,"
     + ".model-status,#next-question-text,.raw";
-  const roots = "#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,#log .welcome,"
+  // Only translate application controls inside messages, never the author's words.
+  const inlineControls = ".code-tools:has(> [data-md-view]),#log .pending-first > .starting,#log .receipt > .again";
+  const roots = inlineControls + ",#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,"
+    + "#log .welcome,"
     + "#log details.work > summary,#log .turn > summary,#log .retry-status,#log .transport-warning,"
     + "#log .history-edge,#log .foot,#log .ctx,#log .tag,#log .chip,#latest,"
     + ".timeline:has(> .timeline-history:not([hidden])),.timeline-stats";
@@ -664,10 +671,11 @@
       if (!root.isConnected) continue;
       // A closed drawer keeps its previews mounted. Opening it updates the header and schedules another pass.
       if (root.id === "drawer" && root.hidden) continue;
+      const control = root.matches(inlineControls);
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const node = walker.currentNode;
-        if (node.parentElement?.closest(excluded)) continue;
+        if (!control && node.parentElement?.closest(excluded)) continue;
         let source = originals.get(node) || node.nodeValue;
         if (node.nodeValue !== source && node.nodeValue !== translate(source)) source = node.nodeValue;
         const translated = translate(source);
@@ -676,8 +684,9 @@
         const value = language === "zh" ? translated : source;
         if (node.nodeValue !== value) node.nodeValue = value;
       }
-      for (const node of root.querySelectorAll("[placeholder],[aria-label],[title]")) {
-        if (node.closest(excluded)) continue;
+      const attrs = root.querySelectorAll("[placeholder],[aria-label],[title]");
+      for (const node of root.matches(".again") ? [root] : attrs) {
+        if (!control && node.closest(excluded)) continue;
         for (const key of ["placeholder", "aria-label", "title"]) {
           const originalKey = "data-i18n-" + key;
           const now = node.getAttribute(key);

@@ -203,7 +203,8 @@ their saved configuration; Settings → Endpoint & gateway sets defaults for new
 WebSocket failures can fall back to HTTPS; the interface announces the switch. Browser/desktop and terminal
 show retry counts, waits and diagnostics. Browser reconnections restore the live retry state. Failed streamed
 blocks are removed together before a new attempt; completed tool results stay. Final errors keep the provider's
-details. The **Try again** button resends the last user message after rewinding only the conversation; files stay.
+details. **Try again** retries the failed model request with the saved conversation, including completed tool
+results. It does not rewind the conversation or files, resend your message, or add a new one.
 
 ### Reasoning effort
 
@@ -415,11 +416,15 @@ See [Trust and permissions](usage.md#trust-and-permissions).
 | `web_theme` | `dark`, `light`, `system` | `dark` | the colours of `freehand web` and the desktop app |
 | `web_projects` | lists `added`, `hidden` | none | folders added to, and taken off, the page's projects |
 | `context_bar` | `line`, `wide`, `block` | `wide` | the shape of the context bar in the footer |
-| `notify` | `bell`, `system`, `off` | `bell` | what happens when a turn longer than 30 seconds ends |
+| `notify` | `bell`, `system`, `off` | `bell` | reply alerts and terminal bell (see below) |
 | `session_titles` | `auto`, `off` | `auto` | `auto` names a session after its first exchange, with one small call to its model (low effort, not counted in its cost); `off` keeps the first line of your first message. A name you give is never replaced |
 | `model_catalog_auto` | `true`, `false` | `false` | refresh the model catalog in the background |
 | `update_check` | `true`, `false` | `false` | terminal: check for [updates](usage.md#updates) daily |
 | `status_line` | `{"command": "...", "timeout_s": 5, "refresh_s": 30}` | none | user-only shell command whose first stdout line is shown above the footer (ANSI colors kept, clipped to terminal width); runs in the background at session start, after each turn, on `/model` and `/effort`, and every `refresh_s` seconds while idle. `footer_command` is accepted as an alias |
+
+Only `notify: system` enables desktop reply cards or browser notifications. With `notify` unset or set to `bell`,
+only the terminal rings a bell for turns longer than 30 seconds. `off` disables those alerts. The macOS Dock and
+Windows taskbar count background completions independently of `notify`; focusing the window clears the count.
 
 Set `refresh_s` to a positive number to refresh periodically while idle (minimum 1 second). Omit it or set it to
 zero to refresh only on events.

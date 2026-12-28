@@ -1,9 +1,20 @@
 // A selection is tentative until its history arrives. Keep the displayed conversation live in the meantime.
 let pendingSession = null;
 
+function markOpening(request) {
+  pendingSession = request;
+  // A session can be both pinned and listed, and its row can be redrawn while history is loading.
+  for (const button of $("sessions").querySelectorAll('[data-menu^="session:"]')) {
+    const row = button.closest(".row");
+    if (request && button.dataset.menu === `session:${request.id}`) row.setAttribute("aria-busy", "true");
+    else row.removeAttribute("aria-busy");
+  }
+}
+
 function cancelSessionOpen() {
-  pendingSession?.controller.abort();
-  pendingSession = null;
+  if (!pendingSession) return;
+  pendingSession.controller.abort();
+  markOpening(null);
 }
 
 function reloadCurrentSession(id) {
@@ -17,8 +28,8 @@ function openSession(id, carry = false, onOpen) {
   if (pendingSession?.id === id) return pendingSession.promise;
   clearTimeout(changedTimer);  // Cancel the old file refresh without disconnecting the displayed conversation.
   const request = { id, controller: new AbortController(), reload: pendingSession?.reload };
-  cancelSessionOpen();
-  pendingSession = request;
+  pendingSession?.controller.abort();
+  markOpening(request);
   request.promise = fetchSession(request, carry, onOpen);
   return request.promise;
 }
@@ -35,15 +46,18 @@ async function fetchSession(request, carry, onOpen) {
       throw new Error("This page is from a server that does not issue session tickets; reload it.");
     }
     if (data.state?.id !== id || !Array.isArray(data.history)) throw new Error("The request failed.");
+    pendingSession = null;  // displaySession redraws the rows with the new selection.
     return displaySession(id, data, carry, focusStart, onOpen);
   } catch (err) {
     if (pendingSession !== request) return false;
-    pendingSession = null;
+    markOpening(null);
     if (request.reload && request.reload !== id) reloadCurrentSession(request.reload);
-    if (controller.signal.aborted) throw new Error("Opening the conversation timed out. Select it again to retry.");
+    if (controller.signal.aborted) {
+      const error = new Error("Opening the conversation timed out. Select it again to retry.");
+      throw Object.assign(error, { code: "timeout" });
+    }
     throw err;
   } finally {
     clearTimeout(timer);
-    if (pendingSession === request) pendingSession = null;
   }
 }

@@ -144,6 +144,32 @@ window.freehandDesktop = { platform: 'darwin', attention() {}, focus() {},
   onCommand: (fn) => { window.__command = fn; } };"""
 
 
+NOTIFY_SWITCH = """document.querySelector('#dialog .switch[aria-label="Notify when a reply is ready"]')"""
+
+
+@pytest.mark.parametrize("desktop,mode", [(False, None), (True, None), (True, "bell"), (True, "off")])
+def test_background_count_does_not_enable_reply_cards(tmp_path, isolated_home, page, desktop, mode):
+    if mode:
+        session.save_setting("notify", mode)
+    srv = FakeResponses([])
+    httpd, hub = serve(tmp_path, srv.url, page, before=DESKTOP_NOTIFY if desktop else NOTIFY)
+    try:
+        page.wait_for(f"view.notify === {json.dumps(mode)}")
+        if desktop:
+            page.eval("window.count = 0; freehandDesktop.attention = () => count++; true")
+        page.eval("document.hasFocus = () => false; ended('demo', 'Report', 'The model is done.')")
+        assert page.eval("__notes.length") == 0
+        if desktop:
+            assert page.eval("[count, __desk.length]") == [1, 0]
+        page.eval("void openSettings('defaults')")
+        page.wait_for(f"Boolean({NOTIFY_SWITCH})")
+        assert page.eval(f"{NOTIFY_SWITCH}.getAttribute('aria-checked')") == "false"
+        assert session.load_settings().get("notify") == mode
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd, srv)
+
+
 def test_in_the_desktop_app_a_finished_session_notifies_through_the_app(tmp_path, isolated_home, page):
     def slow(body):
         time.sleep(2)
@@ -154,7 +180,7 @@ def test_in_the_desktop_app_a_finished_session_notifies_through_the_app(tmp_path
     try:
         page.eval("void openSettings('defaults')")
         page.wait_for(f"Boolean({pane}) && {pane}.textContent.includes('Notifications')")
-        page.eval("document.querySelector('#dialog .switch[aria-label=\"Notify when a reply is ready\"]').click()")
+        page.eval(f"{NOTIFY_SWITCH}.click()")
         deadline = time.time() + 10
         while session.load_settings().get("notify") != "system" and time.time() < deadline:
             time.sleep(0.05)
@@ -316,7 +342,7 @@ def test_settings_ask_before_removing_or_replacing_and_say_what_they_did(tmp_pat
                                             "origin": base})
         page.eval("void openSettings('defaults')")
         page.wait_for(f"Boolean({pane}) && {pane}.textContent.includes('Notifications')")
-        page.eval("document.querySelector('#dialog .switch[aria-label=\"Notify when a reply is ready\"]').click()")
+        page.eval(f"{NOTIFY_SWITCH}.click()")
         page.wait_for(f"{pane}.textContent.includes('Notifications are blocked for this page')")
         assert session.load_settings().get("notify") is None
         assert not page.exceptions, page.exceptions
@@ -379,8 +405,12 @@ def test_a_reply_stopped_midway_stays_and_the_model_goes_on_from_it(tmp_path, is
     assert "Half of a reply" in json.dumps(srv.requests[1]["input"])
 
 
-def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home, page):
+@pytest.mark.parametrize("after_tool", [False, True])
+def test_try_again_keeps_images_and_completed_steps(tmp_path, isolated_home, page, after_tool, monkeypatch):
     bodies = []
+    answer = "Build #42 passed." if after_tool else "answer 2"
+    if after_tool:
+        monkeypatch.setattr(Agent, "_retry_limit", lambda self, key: 0)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -388,11 +418,18 @@ def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home
 
         def do_POST(self):
             bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-            if len(bodies) == 1:
-                send_json(self, 401, {"error": {"message": "bad key"}})
+            if len(bodies) == (2 if after_tool else 1):
+                if after_tool:
+                    send_json(self, 502, {"error": {"message": "Bad Gateway"}})
+                else:
+                    send_json(self, 401, {"error": {"message": "bad key"}})
                 return
+            output = [say(answer)]
+            if after_tool and len(bodies) == 1:
+                output = [call("bash", 1, command="echo checkpoint-42; echo done >> progress.txt",
+                               description="Check the latest build")]
             send_sse(self, stream_events({"id": "r", "status": "completed", "model": "fake",
-                                          "output": [say(f"answer {len(bodies)}")], "usage": {}}))
+                                          "output": output, "usage": {}}))
     fake = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=fake.serve_forever, daemon=True).start()
     project = tmp_path / "project"
@@ -401,10 +438,26 @@ def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home
     try:
         page.eval(f"view.images.push({{name: 'dot.png', data: {base64.b64encode(PNG).decode()!r}, "
                   "url: 'data:image/png;base64,' + " + repr(base64.b64encode(PNG).decode()) + "}); drawThumbs()")
-        send(page, "what is in it")
+        send(page, "Check the latest build for this change." if after_tool else "what is in it")
         page.wait_for("Boolean(document.querySelector('.receipt.err .again'))", timeout=20)
+        if after_tool:
+            start = page.eval("performance.timeOrigin")
+            page.call("Page.reload")
+            page.wait_for(f"performance.timeOrigin !== {start} && Boolean(document.querySelector('.again'))")
+            review_screenshots(page, "try-again-error")
         page.eval("document.querySelector('.receipt.err .again').click()")
-        page.wait_for(f"{IDLE} && document.body.innerText.includes('answer 2')", timeout=20)
+        page.wait_for(f"{IDLE} && document.body.innerText.includes('{answer}')", timeout=20)
+        if after_tool:
+            review_screenshots(page, "try-again-resumed")
+            assert any(i.get("type") == "function_call_output" and "checkpoint-42" in i["output"]
+                       for i in bodies[-1]["input"])
+            assert (project / "progress.txt").read_text().splitlines() == ["done"]
+            controller = hub.controller(page.eval("view.session"))
+            assert len(controller.messages()) == controller.asked_count() == 1
+            start = page.eval("performance.timeOrigin")
+            page.call("Page.reload")
+            page.wait_for(f"performance.timeOrigin !== {start} && document.body?.innerText.includes('{answer}')")
+            assert not page.eval("Boolean(document.querySelector('.again'))")
         assert page.eval("document.querySelectorAll('.you').length") == 1
         assert page.eval("document.querySelectorAll('.you .pics img').length") == 1
         assert not page.exceptions, page.exceptions
@@ -412,7 +465,9 @@ def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home
         stop(httpd)
         fake.shutdown()
         fake.server_close()
-    assert len(bodies) == 2 and all('"input_image"' in json.dumps(b["input"]) for b in bodies)
+    assert len(bodies) == (3 if after_tool else 2)
+    assert all('"input_image"' in json.dumps(b["input"]) for b in bodies)
+    assert bodies[-1]["input"] == bodies[-2]["input"]
 
 
 def test_text_files_go_with_a_message_and_other_files_are_refused_or_given_as_paths(tmp_path, isolated_home, page):

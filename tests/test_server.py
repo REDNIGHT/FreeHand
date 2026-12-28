@@ -228,6 +228,118 @@ def test_empty_chat_replies_keep_working_or_report_a_persistent_error(project, m
         assert saved["status"] == "error" and saved["summary"] == end["summary"]
 
 
+def test_unexpected_model_failure_survives_history_reload_and_can_resume(project, monkeypatch):
+    srv = FakeResponses([[say("Recovered.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(project.hub.cwd, True)
+        sid = project.request("/api/sessions", {})[1]["id"]
+        at = f"/api/sessions/{sid}"
+        controller = project.hub.controller(sid)
+
+        def fail():
+            raise RuntimeError("private provider diagnostic")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(controller.agent, "call_model", fail)
+            assert project.request(at + "/message", {"text": "check this"})[0] == 200
+            wait_until(lambda: not controller.busy, what="the failed turn")
+        live, = [e for e in controller.buffer if e["type"] == "turn_end"]
+        saved, = [e for e in project.request(at)[1]["history"] if e["type"] == "turn_end"]
+        meta = json.loads((controller.dir / ".state" / "meta.json").read_text())
+        assert saved["status"] == live["status"] == meta["status"] == "error"
+        assert saved["summary"] == live["summary"] == meta["finish_summary"]
+        assert "RuntimeError" in saved["summary"] and "private provider diagnostic" not in saved["summary"]
+        assert saved["turn"] == live["turn"] == meta["turn"] == 1
+        assert project.request(at + "/resume", {"turn": saved["turn"]})[0] == 200
+        wait_until(lambda: not controller.busy, what="recovery")
+        assert len(srv.requests) == 1 and controller.asked_count() == 1
+        assert controller.agent.meta["status"] == "idle"
+    finally:
+        srv.close()
+
+
+def test_resume_only_accepts_the_current_failure_and_never_queues(project, monkeypatch):
+    from freehand.runtime.agent import ModelError
+
+    srv = FakeResponses([[say("Recovered.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(project.hub.cwd, True)
+        sid = project.request("/api/sessions", {})[1]["id"]
+        at = f"/api/sessions/{sid}"
+        controller = project.hub.controller(sid)
+        original = controller.agent.call_model
+        duplicates = []
+
+        def offline():
+            if controller.agent.meta["turn"] == 2:
+                duplicates.append(project.request(at + "/resume", {"turn": 1})[0])
+            raise ModelError(502, "Offline")
+
+        monkeypatch.setattr(controller.agent, "call_model", offline)
+        assert project.request(at + "/resume", {})[0] == 400
+        assert project.request(at + "/resume", {"turn": 0})[0] == 409
+        assert project.request(at + "/message", {"text": "check this"})[0] == 200
+        wait_until(lambda: not controller.busy, what="the first failure")
+        controller.configure("input_locked", True)
+        assert project.request(at + "/resume", {"turn": 1})[0] == 409
+        assert not controller.queued and controller.agent.can_resume(1)
+        controller.configure("input_locked", False)
+        assert project.request(at + "/resume", {"turn": 1}) == (200, {"result": "started"})
+        wait_until(lambda: not controller.busy, what="the second failure")
+        assert duplicates == [409] and not controller.queued
+        assert project.request(at + "/resume", {"turn": 1})[0] == 409
+        monkeypatch.setattr(controller.agent, "call_model", original)
+        assert project.request(at + "/resume", {"turn": 2})[0] == 200
+        wait_until(lambda: not controller.busy, what="recovery")
+        assert project.request(at + "/resume", {"turn": 2})[0] == 409
+        assert len(srv.requests) == 1
+        assert len(controller.messages()) == controller.asked_count() == 1
+        page = project.request(at + "?page=recent")[1]
+        assert page["total"] == 1 and [e["type"] for e in page["history"]].count("turn_resume") == 2
+        assert [e["turn"] for e in page["history"] if e["type"] == "turn_end"] == [1, 2]
+        assert project.request(at + "/rewind", {"n": 0, "what": "conversation"})[1]["history"] == []
+    finally:
+        srv.close()
+
+
+def test_retry_has_its_own_file_boundary_but_only_one_rewind_target(project, monkeypatch):
+    from freehand.runtime.agent import ModelError
+
+    srv = FakeResponses([[call("bash", 1, command="echo done >> first.txt")],
+                         [call("bash", 2, command="echo done >> second.txt")], [say("Finished")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        root = project.hub.cwd
+        session.set_trust(root, True)
+        sid = project.request("/api/sessions", {})[1]["id"]
+        at = f"/api/sessions/{sid}"
+        c = project.hub.controller(sid)
+        original = c.agent.call_model
+
+        def once():
+            if c.agent.meta["turn"] == 2:
+                raise ModelError(502, "Offline")
+            return original()
+
+        monkeypatch.setattr(c.agent, "call_model", once)
+        assert project.request(at + "/message", {"text": "Check both"})[0] == 200
+        wait_until(lambda: not c.busy, what="failure after the first command")
+        (root / "mine.txt").write_text("manual edit")
+        assert project.request(at + "/resume", {"turn": 2})[0] == 200
+        wait_until(lambda: not c.busy, what="the second command")
+        assert len(c.messages()) == c.asked_count() == 1 and len(c.snaps.entries()) == 2
+        assert (root / "first.txt").read_text().splitlines() == ["done"]
+        files = project.request(at + "/rewind-preview?n=0")[1]["files"]
+        assert {f["path"] for f in files} == {"first.txt", "second.txt"}
+        assert project.request(at + "/rewind", {"n": 0, "what": "both"})[0] == 200
+        assert not (root / "first.txt").exists() and not (root / "second.txt").exists()
+        assert (root / "mine.txt").read_text() == "manual edit"
+    finally:
+        srv.close()
+
+
 def test_newly_trusted_folder_can_warm_without_a_conversation(project):
     from freehand import snapshots
     work = project.hub.cwd

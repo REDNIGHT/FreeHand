@@ -178,3 +178,19 @@ def test_export_keeps_files_not_mercurial_metadata(repo, client, tmp_path):
     moved = tmp_path / 'moved'
     assert post(client, 'promote', workspace, move=True, confirm=True, destination=str(moved))[0] == 400
     assert (cwd / '.hg/sharedpath').exists() and not moved.exists()
+
+
+def test_undo_preserves_existing_hg_ignored_files_when_the_rules_change(repo, tmp_path):
+    folder = tmp_path / 'session'
+    folder.mkdir()
+    snaps = Snapshots(folder, repo)
+    (repo / '.hgignore').write_text('syntax: glob\n*.local\n')
+    (repo / 'personal.local').write_text('mine')
+    commit = snaps.checkpoint('change rules')
+    (repo / '.hgignore').write_text('')
+    (repo / 'new.local').write_text('added')
+    snaps.finish(commit, snaps.diff(commit, max_chars=0)['to'])
+    assert {p for _, p in snaps.changes_since(commit)} == {'.hgignore', 'new.local'}
+    snaps.undo(require_end=True)
+    assert (repo / 'personal.local').read_text() == 'mine' and not (repo / 'new.local').exists()
+    assert (repo / '.hgignore').read_text() == 'syntax: glob\n*.local\n'

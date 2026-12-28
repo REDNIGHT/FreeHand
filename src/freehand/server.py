@@ -47,7 +47,7 @@ from freehand.extensions.history import (find_tools, history, history_around, hi
 from freehand.extensions.reopen_checkout import refresh_checkout
 from freehand.html_preview import HTML_FILES, HTMLPreviews
 from freehand.runtime import auth, providers
-from freehand.runtime.agent import plan_signs
+from freehand.runtime.agent import Resume, plan_signs
 from freehand.scheduler import Scheduler
 from freehand.svg_preview import static_svg
 
@@ -1497,6 +1497,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(q, str) or not q:
                     raise ApiError(400, "Missing search text.")
                 return find_tools(c.dir, keys, q.lower())
+            if action == "resume":
+                turn = data.get("turn")
+                if type(turn) is not int:
+                    raise ApiError(400, "Choose a failed request to retry.")
+                return {"result": c.send(Resume(turn))}
             if action == "message":
                 images = []
                 for img in (data.get("images") or [])[:IMAGES_MAX]:

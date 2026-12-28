@@ -92,6 +92,58 @@ def test_table_selection_tolerates_drag_past_first_letter_but_allows_crossing_co
     assert page.eval("getSelection().toString()").split() == ["Microsoft", "Teams", "Example"]
 
 
+def test_markdown_fence_preview_source_and_copy_while_streaming(page):
+    page.call('Emulation.setDeviceMetricsOverride', dict(width=375, height=812, deviceScaleFactor=1, mobile=True))
+    body = '## Release notes\n\nA **change** to `example()` with <tag> & ' + 'details ' * 60
+    start = '```markdown\n' + body
+    page.eval(f"log.replaceChildren(sayNode({json.dumps(start)}, 'say final'))")
+    assert page.eval("log.querySelector('h2')?.innerText") == 'Release notes'
+    assert page.eval("log.querySelector('strong').innerText") == 'change'
+    assert page.eval("[...log.querySelectorAll('.code-bar, .md-preview')].every(n => n.scrollWidth <= n.clientWidth)")
+    assert not page.eval("!!log.querySelector('tag') || log.querySelector('[data-wrap]').checkVisibility()")
+    assert page.eval("findTextRanges('Release notes', 'conversation').length") == 1
+    page.eval("Object.defineProperty(navigator, 'clipboard', {configurable:true, "
+              "value:{writeText: async t => {window.copiedText=t}}})")
+    page.eval("log.querySelector('[data-copy]').click()")
+    assert page.eval('copiedText') == body
+    page.eval("log.querySelector('[data-md-view=source]').click()")
+    assert page.eval("log.querySelector('pre').checkVisibility() && !log.querySelector('h2').checkVisibility()")
+    assert page.eval("log.querySelector('pre').scrollWidth <= log.querySelector('pre').clientWidth")
+    page.eval("log.querySelector('[data-wrap]').click(); log.querySelector('[data-wrap]').focus()")
+    end = '\n\n- Done'
+    finished = start + end + '\n```'
+    page.eval(f"renderMarkdown(log.firstChild, {json.dumps(finished)})")
+    assert page.eval("document.activeElement.hasAttribute('data-wrap')")
+    assert page.eval("log.querySelector('pre').scrollWidth > log.querySelector('pre').clientWidth")
+    assert page.eval("findTextRanges('Release notes', 'conversation').length") == 1
+    page.eval("log.querySelector('[data-copy]').click()")
+    assert page.eval('copiedText') == body + end
+    page.eval("log.querySelector('[data-md-view=preview]').click()")
+    assert page.eval("log.querySelector('li').innerText") == 'Done'
+    assert not page.eval("log.querySelector('pre').checkVisibility()")
+    page.eval("freehandLanguage('zh')")
+    assert page.eval("[...log.querySelectorAll('[data-md-view]')].map(b => b.textContent)") == ['预览', '源码']
+    page.wait_for("log.querySelector('[data-copy]').title === '复制 Markdown'")
+    assert page.eval("log.querySelector('li').innerText") == 'Done'
+    page.eval("log.querySelector('[data-copy]').click()")
+    assert page.eval('copiedText') == body + end
+    page.eval("freehandLanguage('en')")
+    assert page.eval("log.querySelector('[data-md-view=source]').textContent") == 'Source'
+
+
+def test_markdown_preview_keeps_nested_code_independent(page):
+    body = '## Example\n\n```js\nconst x = 1;\n```\n\n```md\n# Literal\n```'
+    source = '````MD\n' + body + '\n````'
+    page.eval(f"log.replaceChildren(sayNode({json.dumps(source)}))")
+    assert page.eval("log.querySelectorAll('[data-md-view=preview]').length") == 1
+    page.eval("log.querySelector('.md-preview [data-wrap]').click()")
+    page.eval(f"renderMarkdown(log.firstChild, {json.dumps(source)} + '\\nmore')")
+    assert page.eval("Array.from(log.querySelectorAll('pre'), p => getComputedStyle(p).whiteSpace)") == [
+        'pre-wrap', 'pre-wrap', 'pre']
+    assert page.eval("log.querySelector('.md-preview .t-k').textContent") == 'const'
+    assert not page.eval("!!log.querySelector('h1')")
+
+
 def test_code_toolbar_preserves_wrap_focus_scroll_selection_and_original_copy(page):
     source = "```python\n" + "print('hello') " * 100 + "\n```\n\n```text\nsecond\n```"
     page.eval(f"log.replaceChildren(sayNode({json.dumps(source)})); window.source = {json.dumps(source)}")
