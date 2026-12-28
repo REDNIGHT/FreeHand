@@ -144,7 +144,6 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--muted); outline-
                      -webkit-app-region: drag; }
 .desktop.mac .primary-nav button { min-height: 36px; }
 .desktop.mac #inbox .badge { line-height: 10px; }
-.desktop.mac #inbox.stack-counts .i { top: 0; }
 .desktop.mac #sessions { margin-top: -2px; }
 .desktop.mac .proj-head { padding-block: 3px; }
 .desktop.mac #head, .desktop.mac #drawer > header { -webkit-app-region: drag; }
@@ -182,12 +181,11 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--muted); outline-
 .nav-action.quiet-nav:not([aria-current]) { color: var(--muted); }
 /* Keep the count out of the row's flow, even at 99+ with the sidebar at its narrowest. */
 #inbox { position: relative; }
-#inbox .activity-counts { position: absolute; bottom: 0; display: flex; justify-content: center; gap: 1px; }
+#inbox .activity-counts { position: absolute; bottom: 7px; z-index: 1;
+  display: flex; justify-content: center; gap: 1px; width: max-content; pointer-events: none; }
 #inbox .badge:not([hidden]) { display: inline-flex; align-items: center; gap: 1px; color: var(--ink);
   font-size: 10px; font-weight: 500; line-height: 12px; font-variant-numeric: tabular-nums; }
-#inbox.stack-counts .activity-counts { flex-direction: column; gap: 0; align-items: center; }
-#inbox.stack-counts .badge { line-height: 11px; }
-#inbox.stack-counts .i { position: absolute; top: 1px; }
+#inbox.compact-counts .activity-counts { transform: scaleX(.64); }
 #inbox.live .i path { stroke: url(#activity-flow); stroke-width: 1.9; }
 #inbox .badge::before { content: ""; flex: none; width: 4px; height: 4px; border-radius: 50%; background: var(--ok); }
 #inbox .badge.running::before { background: linear-gradient(135deg, #ff8a2a, #ff4d8d, #7a4dff, #3a78ff);

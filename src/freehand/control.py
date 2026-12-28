@@ -179,6 +179,7 @@ class Controller:
         self.trim_dialog = trim.Dialogue()
         # A restore may wait on a snapshot whose completion needs self.lock.
         self.folder_lock = threading.Lock()
+        self.dispatches: dict[str, Any] = {}
         self.checkout_turn: object | None = None
         self.pending_checkout = None
         self.busy = False
@@ -323,8 +324,9 @@ class Controller:
     def state(self) -> dict[str, Any]:
         """What an interface shows around the conversation: the model, the context, the cost."""
         cfg, m = self.agent.cfg, self.agent.meta
-        info = session.info(self.dir)
         with self.lock:
+            info = session.info(self.dir)
+            waterfall.sync_archive(self, info)
             waiting = [{**e, **_shown(e["text"])} for e in self.waiting]
             if self.wait_message:
                 waiting.append(self.wait_message.entry)
@@ -592,11 +594,17 @@ class Controller:
         return [{"name": name, "picture": export.store_image(self.dir / ".state" / "queue", data).name}
                 for name, data in images or []]
 
+    def _check_input_mode(self) -> None:
+        waterfall.sync_archive(self)
+        if self.agent.cfg.get("input_locked"):
+            if self.waterfall_stage:
+                raise ControlError("已归档，取消归档后可发送消息。")
+            raise ControlError("当前对话已禁止输入，请先切换对话模式。")
+
     def check_input(self) -> None:
+        self._check_input_mode()
         if waterfall.input_locked(self):
             raise ControlError("Pause the flow before sending. 请先暂停本流再发送消息。")
-        if self.agent.cfg.get("input_locked"):
-            raise ControlError("当前对话已禁止输入，请先切换对话模式。")
 
     def send(self, text: str | Resume, images: list[tuple[str, bytes]] | None = None, mode: str = "steer",
              *, display: dict[str, Any] | None = None, queue_id: str = "", unattended: bool = False) -> str:
@@ -615,6 +623,8 @@ class Controller:
             self._check_open()
             if isinstance(text, Resume) or queue_id or self.waterfall_stage == "done":
                 self.check_input()
+            elif self.waterfall_stage:
+                self._check_input_mode()
             conversation_branch.check_send(self)
             if isinstance(text, Resume):
                 self.idle()  # A second click must never be queued as user input.
@@ -737,6 +747,7 @@ class Controller:
                     break
                 with self.lock:
                     self.checkout_turn = None
+                    self.dispatches.clear()
                     # Leave follow-ups in their original slots until the chosen route is ready. On failure the
                     # normal checkout cleanup cancels any pending move and returns the unsent text and images.
                     changed = bool(self.pending)
@@ -794,6 +805,7 @@ class Controller:
     def _finish_checkout(self, completed: bool, branch_problem: str | None) -> bool:
         with self.lock:
             self.checkout_turn = None
+            self.dispatches.clear()
             move, self.pending_checkout = self.pending_checkout, None
         with ExitStack() as locks:
             if move:

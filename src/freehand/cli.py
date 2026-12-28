@@ -1450,7 +1450,8 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_trace)
     sub.add_parser("skills", help="list the skills a session here is told about").set_defaults(func=cmd_skills)
     from freehand import conversation_tree, task_panel
-    from freehand.commands import worktree
+    from freehand.commands import dispatch, worktree
+    dispatch.register(sub)
     conversation_tree.register(sub)
     task_panel.register(sub)
     worktree.register(sub)

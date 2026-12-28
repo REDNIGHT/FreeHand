@@ -29,7 +29,7 @@
 | F015 | 侧栏顶部靠右：设置、搜索、活动、新建会话、收起侧栏；项目标题行：对话列表、对话树、瀑布流、＋ | `feature/sidebar-icon-row`、`project-view-switch` | 应用层 | 部分：纵向导航 |
 | F016 | 已移除：内置技能与工作树任务 | `refactor/command-handoff` | 应用层 | 交接改用 F018 命令 |
 | F017 | 删除遇忙即退；可选清理独立工作树，列出占用对话 | `feature/tree-delete-worktree`、`fix/session-removal-locks` | 应用层 | 部分：跨进程快照与删除互斥 |
-| F018 | Markdown 内置命令、任务规划与工作树交接 | `feature/builtin-commands`、`plan-cmd` | 应用层 | 部分：内置提示词和个人命令 |
+| F018 | Markdown 内置命令、任务规划、对话调度与工作树交接 | `feature/builtin-commands`、`plan-cmd` | 应用层 | 部分：内置提示词和个人命令 |
 | F019 | Git/Hg 检出与引用提交时间、分页按需刷新 | `refactor/checkout-management`、`branch-speed`、`worktree-speed` | 应用层 | 部分：回合后摘要刷新 |
 | F020 | 已移除：AI 分支锁及默认开关 | `checkout-lock` | — | — |
 | F021 | 发送按钮提示显示发送、排队、换行和引导快捷键 | `local-dev` | 应用层 | 部分：输入框下方常驻提示 |
@@ -178,6 +178,7 @@ F012 父子会话支持父节点按钮和方向键展开收起，按草稿、待
 列表的项目行右侧为新建对话（＋）、更多（···）；对话树在＋左侧增加新建空节点（◇）。
 F012 单击普通空节点后选中该行，主区留空，自动打开无标题、无分页的空白右栏；关闭后再点节点或主区可重开。
 F041 普通面板各流独立居中执行区，置顶、准备和排队超出中线只下推本列；短列不随长列滚动，区名只跟第一列。
+选中流优先展开，其余从左往右按宽度展开，所有流均分余量。
 F041 左下版本按钮与归档互斥展开；按工作树展示最近 30 条提交、合并连线和提交详情，不与对话绑定。
 F041 每条流可将多个准备对话置顶用于管理。仅有置顶对话时在准备区上方显示，按最近置顶排序；可手动聊天，
 不参与排队。取消置顶回到准备，归档或删除后恢复不自动置顶。
@@ -195,6 +196,8 @@ F041 选中附有流的空节点或瀑布流底部流按钮，共用「流信息
 工作树旁可切换至同仓库未绑定其他流的工作树。全量切换嵌套和归档对话；任一成员忙时拒绝，失败回滚，不删除原目录。
 流节点和流内任务在对话树中不可拖动，禁止在其下新建、派生、拖入或提升普通对话和空节点。流任务仅从瀑布流面板创建。
 选中流任务时，顶部「新建」在项目根级创建普通对话。归档区仅展示和恢复直属流的任务。
+流内对话仅空闲时可归档。归档后禁止输入并暂停定时任务，取消归档回到只读准备区，不自动排队或恢复计划。
+废纸篓恢复时跟随原流当前工作树回准备区，绑定失败保留在废纸篓；原流已删除则恢复为普通对话。不自动排队或继续。
 F012 空节点仅存入树布局，不创建会话。悬停普通空节点可新建子空节点（◇）或子对话（＋），子对话使用项目的工作树选项。
 双击名称重命名，支持拖动排序、嵌套和折叠；右键删除后子项原位上移一级。
 回归：`tests/test_conversation_tree.py`、`tests/test_web_conversation_tree.py`。
@@ -219,7 +222,7 @@ F013 每个对话最多绑定一个计划，复用该对话的模型和工作目
 复用服务内 Controller；手动忙碌跳过不丢原计划。开启 AI 自主续行时自动使用内置约定。
 权限、触发及费用见 [定时任务说明](scheduler.zh-CN.md)。
 
-F016 已移除。F018 将 `/init`、`/plan`、`/worktree`、`/merge`、`/review`、`/simplify`、`/refactor`、`/optimize`、
+F016 已移除。F018 将 `/init`、`/plan`、`/dispatch`、`/worktree`、`/merge`、`/review`、`/simplify`、`/refactor`、`/optimize`、
 `/verify`、`/acceptance`、`/debug`、`/test`、`/impact`、`/commit`、`/handoff`、`/cleanup`、`/docs`、`/explore`、`/compare`
 作为内置消息命令，不自动列入新对话的技能列表。
 受信任的项目命令、个人命令、同名技能均可覆盖默认命令。个人版 `commands/worktree.md` 移出后才使用内置版。
@@ -244,6 +247,11 @@ F016 已移除。F018 将 `/init`、`/plan`、`/worktree`、`/merge`、`/review`
 对照需求和现有实现按需拆分可独立验收的任务，按依赖和关键路径安排顺序，权衡并行收益、协调成本及修改冲突后建议分工。
 方案详略按任务规模决定，区分预算和预计耗时；用 `/worktree` 交接时传递完整方案，包括时间预算和退出条件。
 规划、只读调查、时间预算与退出条件都依赖对话中的提示词，不新增持久状态、强制只读、精确定时或自动调度。
+`/dispatch` 由 AI 自行分工、处理阻塞、核实成果。需要隔离时用 `worktree start` 创建子对话，或登记获准复用的同项目对话。
+桌面和网页父回合用 `dispatch start [--budget 秒数]` 获取 ID，`add`、`remove` 管理名单，`status` 立即查询。
+`watch` 由前台 CLI 每 15 秒查询这些成员，变化、无运行成员、父对话有新输入或到时就返回；默认 90 秒，最长 300 秒。
+`send` 从标准输入向空闲成员发送后续指令，不插队、不自动重试。预算按共享实际时间限制等待和追加投递，不是子进程计时器。
+`finish`、父回合结束或服务重启即失效，不中止已启动的子对话，无回调、后台续行或自动验收。
 交接默认从父对话当前工作副本的已提交版本创建，`--base` 优先；无父对话时从主目录当前提交创建。Git 仍使用独立分支。
 交接命名遵循用户指定和项目惯例，支持大写、数字开头和层级分支；`--title` 可另取子对话标题，目录名由任务名派生。
 按项目、发起对话、模式和名称防重。未投递且无遗留资源可以重试；清理后名称可复用，投递未确认时不重发。
@@ -494,6 +502,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F016 | `test_usercommands.py`、`test_setup.py`、`test_web_workbench.py` |
 | F017 | `test_tree_delete.py`、`test_web_tree_delete.py`、`test_gitflow.py`、`test_hgshares.py`、`test_server.py` |
 | F018 | `test_usercommands.py`、`test_tui_fixes.py`、`test_web_server_extras.py`、`test_web_e2e_more.py` |
+| F018 对话调度 | `test_dispatch.py`、`test_web_e2e_more.py` |
 | F018 行内标签 | `test_web_composer.py`、`test_web_e2e_more.py`、`test_web_server_extras.py` |
 | F018 终端 | `test_inputs.py`、`test_interactive.py`、`test_status_line_command.py` |
 | F018 交接 | `test_worktree.py`、`test_web_model_worktree.py`、`test_workspace_context.py`、`test_packaging.py` |
