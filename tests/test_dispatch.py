@@ -12,6 +12,7 @@ from fakes import FakeResponses, say
 from repl_driver import wait_until
 from test_gitflow import repo
 from test_server import Client
+from test_user_input import QUESTIONS, ask, tool_results
 
 
 @pytest.fixture
@@ -49,7 +50,7 @@ def test_worktree_handoff_then_follow_up_in_same_conversation(tmp_path, monkeypa
     root.mkdir()
     repo(root)
     monkeypatch.chdir(root)
-    model = FakeResponses([[say('第一步已完成')], [say('已核实')]])
+    model = FakeResponses([[ask(wait=True)], [say('第一步已完成')], [say('已核实')]])
     session.save_setting('api_base', model.url)
     session.set_trust(root, True)
     client = Client(root)
@@ -72,6 +73,12 @@ def test_worktree_handoff_then_follow_up_in_same_conversation(tmp_path, monkeypa
         child = client.hub.controller(sid)
         assert child.cwd != root
         invoke('dispatch', 'add', key, sid)
+        wait_until(lambda: child.questions.snapshot(), what='member waiting on the question tool')
+        state = invoke('dispatch', 'status', key)['members'][sid]
+        request, = state['questions']
+        assert state['state'] == 'waiting_input' and request['wait'] and request['questions'] == QUESTIONS
+        answered = invoke('dispatch', 'answer', key, sid, request['id'], text='["CSV", "data.csv"]')
+        assert answered == {'id': key, 'sid': sid, 'result': 'answered'}
         wait_until(lambda: not child.busy, what='first reply')
         assert invoke('dispatch', 'status', key)['members'][sid]['state'] == 'idle'
         assert invoke('dispatch', 'send', key, sid, text='继续核实')['result'] == 'started'
@@ -84,7 +91,9 @@ def test_worktree_handoff_then_follow_up_in_same_conversation(tmp_path, monkeypa
         parent.turn = turn
         parent.busy = True
         parent.work('dispatch', [])
-        assert len(model.requests) == 2
+        assert len(model.requests) == 3
+        answer, = tool_results(model.requests[1])
+        assert answer['status'] == 'answered' and [q['answer'] for q in answer['answers']] == ['CSV', 'data.csv']
         assert model.requests[-1]['input'][-1]['content'][0]['text'].endswith('继续核实')
     finally:
         client.close()
@@ -125,9 +134,9 @@ def test_waiting_user_short_turn_and_removed_member(team):
     key = run('start')['id']
     a.busy = b.busy = True
     run('add', key, a.dir.name, b.dir.name)
-    a.questions.pending['ask'] = {'wait': True}
+    a.questions.pending['ask'] = {'id': 'ask', 'wait': True, 'questions': QUESTIONS}
     change = run('watch', key)
-    assert change['members'][a.dir.name]['state'] == 'waiting_input'
+    assert change['members'][a.dir.name] == {'state': 'waiting_input', 'questions': a.questions.snapshot()}
     assert change['members'][b.dir.name]['state'] == 'running'
     assert list(run('remove', key, a.dir.name)['members']) == [b.dir.name]
     b.busy = False
@@ -137,6 +146,75 @@ def test_waiting_user_short_turn_and_removed_member(team):
     session.set_flag(b.dir, 'archived', True)
     assert run('watch', key)['members'][b.dir.name]['state'] == 'unavailable'
     run('send', key, b.dir.name, message='not sent', success=False)
+
+
+def test_all_waiting_keep_polling_and_user_answer_wins(team, monkeypatch):
+    run, _, a, b = team
+    key = run('start')['id']
+    for child in (a, b):
+        child.busy = True
+        child.questions.pending['q'] = {'id': 'q', 'wait': True, 'questions': QUESTIONS}
+    run('add', key, a.dir.name, b.dir.name)
+    sleeps = []
+
+    def advance(seconds):
+        sleeps.append(seconds)
+        assert len(sleeps) == 1
+        a.answer('q', ['JSON', 'chosen.json'])
+
+    monkeypatch.setattr(dispatch, 'time', SimpleNamespace(monotonic=lambda: sum(sleeps), sleep=advance))
+    state = run('watch', key)
+    assert sleeps == [10] and state['changed'] == [a.dir.name]
+    assert state['members'][a.dir.name] == {'state': 'running'}
+    run('answer', key, a.dir.name, 'q', message='["CSV", "other.csv"]', success=False)
+    assert a.questions.waiting['answers'][1]['answer'] == 'chosen.json'
+    assert b.questions.snapshot() and not a.waiting
+
+
+def test_running_member_questions_change_without_leaking_withdrawn_drafts(team):
+    run, _, a, _ = team
+    a.busy = True
+    key = run('start')['id']
+    sid = a.dir.name
+    run('add', key, sid)
+    a.questions({'questions': QUESTIONS}, lambda: None)
+    request, = a.questions.snapshot()
+    first = run('watch', key)['members'][sid]
+    assert first == {'state': 'running', 'questions': [request]}
+    a.answer(request['id'], ['CSV', 'unpublished.csv'])
+    a.unqueue(a.queued[0])
+    assert 'draft' in a.questions.snapshot()[0]
+    assert run('status', key)['members'][sid] == first
+    a.questions({'questions': [{'title': 'New question?'}], 'append': True}, lambda: None)
+    second = run('watch', key)['members'][sid]['questions']
+    assert second[0] == request and len(second) == 2
+    run('answer', key, sid, second[1]['id'], message='["second only"]')
+    assert len(a.queued) == 1 and 'second only' in a.queued[0]
+    assert run('status', key)['members'][sid] == first
+
+
+def test_answer_checks_membership_input_lock_body_and_budget(team, monkeypatch):
+    run, parent, a, _ = team
+    a.busy = True
+    a.questions.pending['q'] = {'id': 'q', 'wait': True, 'questions': QUESTIONS}
+    now = [0]
+    monkeypatch.setattr(dispatch, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+    key = run('start', '--budget', '10')['id']
+    args = 'answer', key, a.dir.name, 'q'
+    valid = '["CSV", "report.csv"]'
+    run(*args, message=valid, success=False)
+    run('add', key, a.dir.name)
+    for invalid in ('not json', 'null', '[]', '["CSV"]', '["CSV", " "]'):
+        run(*args, message=invalid, success=False)
+    a.agent.cfg['input_locked'] = True
+    run(*args, message=valid, success=False)
+    a.agent.cfg['input_locked'] = False
+    parent.waiting.append({'mode': 'steer', 'text': 'wait'})
+    run(*args, message=valid, success=False)
+    parent.waiting.clear()
+    now[0] = 10
+    run(*args, message=valid, success=False)
+    assert a.questions.snapshot() and not a.questions.ready.is_set()
 
 
 def test_watch_defaults_to_five_minutes_without_changes(team, monkeypatch):
@@ -263,6 +341,7 @@ def test_dispatch_template_keeps_local_command_and_user_override(tmp_path, isola
     body = usercommands.expand(tmp_path, '/dispatch ' + scope)
     assert body.endswith(scope) and session.own_command() + ' dispatch' in body
     assert all(t in body for t in ('单向', '局部阻塞', '每 10 秒', '空闲不等于完成', '不重复发送', 'watch D'))
+    assert all(t in body for t in ('授权范围内', '汇总询问', 'answer D S 问题组ID', 'JSON 数组'))
     assert '默认最多 300 秒' in body and '`timeout_s` 设为 330' in body
     assert '$FREEHAND_CLI' not in body and '$ARGUMENTS' not in body
     folder = isolated_home / 'commands'

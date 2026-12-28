@@ -47,8 +47,11 @@ def snapshot(hub, sid: str, project: str) -> dict:
         with child.lock:
             if child.stopping:
                 return {'state': 'stopping'}
-            if any(q['wait'] or not child.busy for q in child.questions.snapshot()):
-                return {'state': 'waiting_input'}
+            if pending := child.questions.snapshot():
+                waiting = not child.busy or any(q['wait'] for q in pending)
+                # A withdrawn reply may carry a private draft. Only expose the original requests.
+                requests = [{k: q[k] for k in ('id', 'wait', 'questions')} for q in pending]
+                return {'state': 'waiting_input' if waiting else 'running', 'questions': requests}
             if child.busy:
                 return {'state': 'running'}
             if child.wait_message:
@@ -97,24 +100,34 @@ def operate(hub, parent, data: dict) -> dict:
         else:
             for sid in ids:
                 run.members.pop(sid, None)
-    elif op == 'send':
-        sid, text = data.get('target'), data.get('text')
+    elif op in ('send', 'answer'):
+        sid = data.get('target')
         require(isinstance(sid, str) and sid in run.members, 'Not a member of this dispatch.', 409)
-        require(isinstance(text, str) and text.strip() and len(text) <= 32000, 'Supply a message on stdin.')
         info = member(sid, run.project)
         require(info and session.trust(Path(run.project)) is True, 'Check the project and conversation.', 409)
         child = hub.controller(sid)
         with parent.lock, child.lock:
             child.check_input()
-            child.idle()
-            require(not child.wait_message and not child.questions.snapshot() and not child.stopping,
-                    'Pending input or queued work. Check the conversation.', 409)
+            require(not child.stopping and not child.closed, 'Check the conversation before continuing.', 409)
             require(info['cwd'] == str(child.cwd) == child.agent.cfg.get('workdir') and child.cwd.is_dir(),
                     'Check the conversation’s working directory.', 409)
             require(not parent.stopping and key in parent.dispatches and not parent.waiting,
                     'Review pending input before dispatching.', 409)
             require(run.deadline is None or time.monotonic() < run.deadline, 'Dispatch budget exhausted.', 409)
-            result = child.send(text)
+            if op == 'answer':
+                request_id, answers = data.get('request_id'), data.get('answers')
+                require(isinstance(answers, list), 'Supply a JSON array of answers on stdin.')
+                require(any(q['id'] == request_id for q in child.questions.snapshot()),
+                        'This question is no longer pending. Check status before continuing.', 409)
+                child.answer(request_id, answers)
+                result = 'answered'
+            else:
+                text = data.get('text')
+                require(isinstance(text, str) and text.strip() and len(text) <= 32000, 'Supply a message on stdin.')
+                child.idle()
+                require(not child.wait_message and not child.questions.snapshot(),
+                        'Pending input or queued work. Check the conversation.', 409)
+                result = child.send(text)
             run.members[sid] = {'state': 'running'}
             return {'id': key, 'sid': sid, 'result': result}
     else:
@@ -139,7 +152,8 @@ def watch(poll, timeout: int) -> dict:
             reason = 'input'
         elif result['changed']:
             reason = 'changed'
-        elif not any(m['state'] in ('running', 'stopping', 'queued') for m in result['members'].values()):
+        elif not any(m['state'] in ('running', 'stopping', 'queued', 'waiting_input')
+                     for m in result['members'].values()):
             reason = 'inactive'
         elif window <= 0:
             reason = 'timeout'
@@ -154,13 +168,16 @@ def register(sub: argparse._SubParsersAction) -> None:
     parser.set_defaults(func=command)
     actions = parser.add_subparsers(dest='operation', required=True)
     actions.add_parser('start').add_argument('--budget', type=int, help='remaining work budget in seconds')
-    for name in ('add', 'remove', 'status', 'watch', 'send', 'finish'):
+    for name in ('add', 'remove', 'status', 'watch', 'send', 'answer', 'finish'):
         action = actions.add_parser(name)
         action.add_argument('id', help='dispatch ID from start')
         if name in ('add', 'remove'):
             action.add_argument('targets', nargs='+', help='conversation IDs')
         elif name == 'send':
             action.add_argument('target', help='idle member to receive the message on stdin')
+        elif name == 'answer':
+            action.add_argument('target', help='conversation ID of a member with pending questions')
+            action.add_argument('request_id', help='pending request ID; supply a JSON array of answers on stdin')
         elif name == 'watch':
             action.add_argument('--timeout', type=int, default=MAX_WATCH_SECONDS,
                                 help=f'poll every {POLL_SECONDS} seconds for 1–{MAX_WATCH_SECONDS} seconds '
@@ -175,11 +192,16 @@ def command(args: argparse.Namespace) -> int:
         server = worktree.local_service()
         op = args.operation
         body = {'session': Path(current).name, 'op': 'status' if op == 'watch' else op}
-        for name in ('id', 'budget', 'targets', 'target'):
+        for name in ('id', 'budget', 'targets', 'target', 'request_id'):
             if hasattr(args, name):
                 body[name] = getattr(args, name)
         if op == 'send':
             body['text'] = sys.stdin.read(32001)
+        elif op == 'answer':
+            try:
+                body['answers'] = json.loads(sys.stdin.read())
+            except ValueError:
+                raise workbench.WorkbenchError('Supply a JSON array of answers on stdin.') from None
 
         def request():
             return daemon._call(server, '/api/workbench/dispatch', body, timeout=10)
