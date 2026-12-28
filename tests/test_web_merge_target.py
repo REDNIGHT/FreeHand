@@ -1,8 +1,11 @@
 """Target selection does not switch the source branch or consume the draft."""
+import threading
+
 import pytest
 
 from browser_ui import click, key, review_screenshots
 from freehand import conversation_branch
+from freehand.extensions.history import history
 import test_web_e2e as e2e
 import test_workbench as wb
 import test_merge_target as targets
@@ -233,6 +236,60 @@ def test_merge_integrates_main_and_records_one_success_on_original_branch(client
     page.wait_for(f"{notes}.length === 1")
     assert page.eval(notes) == expected
     review_screenshots(page, 'merge-chat')
+
+
+def test_merge_during_watch_does_not_replay_the_loaded_reply(client, checkout, chrome_page, monkeypatch):
+    c, sent = checkout
+    commit(client.hub.cwd, 'new on main')
+    c.agent.journal('user', text='Long reply')
+    for i in range(165):
+        c.agent.journal('assistant', text=f'Paragraph {i}')
+    c.mine()
+    page = chrome_page
+    start(page, client, c.dir.name)
+    page.wait_for("!!document.querySelector('.quick-merge:enabled') && view.stream?.readyState === 1")
+    page.eval('log.scrollTop = 0')
+    page.wait_for("log.querySelectorAll('.say').length === 160 && !view.stuck")
+    page.eval("""window.held = log.querySelectorAll('.say')[80];
+        window.y = held.getBoundingClientRect().top;
+        getSelection().selectAllChildren(held.querySelector('p')); true""")
+    # Let the watch thread see this process's write before record_merge marks it as its own.
+    observed, checked = threading.Event(), threading.Event()
+    size, mine = c._journal_size, c.mine
+    events = []
+    c.listeners.append(lambda ev: events.append(ev['type']))
+
+    def watch_size():
+        value = size()
+        if threading.current_thread().name == 'freehand-watch':
+            if value != c.journal_size:
+                observed.set()
+            elif observed.is_set():
+                checked.set()
+        return value
+
+    def mark_own():
+        assert observed.wait(5)
+        mine()
+
+    monkeypatch.setattr(c, '_journal_size', watch_size)
+    monkeypatch.setattr(c, 'mine', mark_own)
+    click(page, '.quick-merge')
+    assert checked.wait(7)
+    page.wait_for("!!log.querySelector('.merge-success')")
+    assert not sent and events.count('merge_success') == 1 and 'external' not in events
+    assert sum(e['type'] == 'merge_success' for e in history(c.dir)) == 1
+    assert page.eval("log.querySelectorAll('.merge-success').length === 1")
+    assert page.eval("log.querySelectorAll('.say').length === 160")
+    assert page.eval("held.isConnected && Math.abs(held.getBoundingClientRect().top - y) < 2 && !view.stuck")
+    assert page.eval("getSelection().toString()") == 'Paragraph 85'
+    # A genuine write immediately afterwards must still come through, without replaying the receipt.
+    c.agent.journal('assistant', text='Paragraph 164')
+    page.wait_for("[...log.querySelectorAll('.say')].filter(n => n.dataset.raw === 'Paragraph 164').length === 2",
+                  timeout=4)
+    assert page.eval("log.querySelectorAll('.merge-success').length === 1 && held.isConnected")
+    assert page.eval("getSelection().toString() === 'Paragraph 85' && "
+                     "Math.abs(held.getBoundingClientRect().top - y) < 2")
 
 
 def test_quick_merge_only_when_main_has_incoming_commits(client, checkout, chrome_page):

@@ -427,6 +427,9 @@ def history_page(d: Path, before: str = "") -> dict[str, Any]:
     index = history_index(d)
     segment = len(index.segments) - 1
     page: list[dict[str, Any]] = []
+    # A rolling page can start mid-reply, with no turn number and even identical repeated paragraphs.
+    # Only recent snapshots need positions for matching their overlap; older pages have a fixed cursor.
+    positions = [] if not before else None
     turns = 0
     cursor = None
     while segment >= 0 or before:
@@ -439,6 +442,8 @@ def history_page(d: Path, before: str = "") -> dict[str, Any]:
         for i in range(end - 1, -1, -1):
             event = events[i]
             page.append(page_event(event, segment, i))
+            if positions is not None:
+                positions.append(f"{segment}:{i}")
             turns += "n" in event
             if len(page) == PAGE_EVENTS or turns == 3:
                 if segment or i:
@@ -461,6 +466,8 @@ def history_page(d: Path, before: str = "") -> dict[str, Any]:
         n = bisect_left(index.turns, index.segments[segment] + 1) - 1
         if n >= 0:
             result["asked"] = index.question(d, n)
+    if positions:
+        result["positions"] = positions[:len(result["history"])][::-1]
     return result
 
 
