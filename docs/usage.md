@@ -67,8 +67,8 @@ input and a footer with the model, context use and cost.
 |---|---|
 | Enter | send; while the model works, the message is delivered at its next step |
 | ↑, ↓ | go through what you sent; past the newest, back to what you were typing |
-| ↑ on an empty input, while the model works | take back the last queued message before the model reads it |
-| F2 | answer without losing your draft; ↑/↓ select or type, Enter confirms, F3 skips, Esc returns |
+| ↑ on empty input while busy | take back the last unread message; an answer returns to its question |
+| F2 | keep draft; ↑/↓ choose or type, ←/→ or Tab switch questions, Enter next or send, F3 skip, Esc return |
 | Ctrl-R | search what you sent (also while the model works); the pick goes in the input |
 | Ctrl-F | find words in the conversation: Enter or `n` older, `N` newer, Esc closes |
 | Alt-↑, Alt-↓ (Ctrl-↑, Ctrl-↓) | go to your previous or next message in the conversation |
@@ -420,6 +420,7 @@ See also the [interface controls guide](web-ui.md) for previews, code wrapping a
   model works sends the message to its next step, or, with a GPT-6 model at OpenAI, steers the response it is
   writing (below). Cmd/Ctrl-Enter queues a separate follow-up until the turn finishes; Shift-Enter adds a new line,
   and Esc stops the model. A queued message can be taken back ("take back") until the model reads it;
+  an answer to the model's questions goes back to its question, open again as you answered it;
   ones a stop left unsent come back into the input. ↑ and ↓ go through what you sent, as in the terminal. What you
   type stays in the input when you pick a model, switch sessions or reload, and anything that comes back to the
   input (a rewound message, a suggestion) goes before it, never in its place, and Cmd+Z takes it back. A failed
@@ -600,7 +601,8 @@ then goes with the command's output, as before. `"mid_turn_steering": false` in 
 
 In the terminal, browser and desktop app the model can call `request_user_input` with up to three questions.
 By default the tool returns immediately so independent work can continue. Answer above the message input, or
-press F2 in the terminal. Choose an option or type your own answer. The reply goes to the model like a steering
+press F2 in the terminal. Choose an option or type your own answer; with several questions you can move between
+them and change an answer until you send. The reply goes to the model like a steering
 message, or starts a new turn if it has already finished. With `wait: true` the tool instead waits for your answer
 or an explicit skip. A regular message never counts as an answer. No option is selected on your behalf.
 

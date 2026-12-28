@@ -1,10 +1,12 @@
 """Native questions are a capability of the front end, not of the provider."""
 import json
+import re
+import time
 
 import pytest
 
 from fakes import FakeResponses, call, say
-from freehand import control, session
+from freehand import control, questions, session
 from repl_driver import Driver, wait_until
 
 
@@ -42,6 +44,10 @@ def test_async_question_does_not_block_and_late_answer_is_a_new_message(tmp_path
         assert [t["name"] for t in srv.requests[0]["tools"]] == ["bash", "request_user_input"]
         request, = ctl.state()["questions"]
         assert result(srv) == {"status": "pending", "request_id": request["id"]}
+        # the page keeps what was asked under this id, for the reply that will name it
+        ended = next(e for e in ctl.buffer if e["type"] == "tool_end")
+        drawn = next(e for e in control.history(ctl.dir) if e["type"] == "tool")
+        assert ended["request"] == drawn["request"] == request["id"]
         ctl.answer(request["id"], ["CSV", "report.csv"])
         ctl.worker.join(5)
         assert ctl.state()["questions"] == []
@@ -51,6 +57,33 @@ def test_async_question_does_not_block_and_late_answer_is_a_new_message(tmp_path
             ctl.answer(request["id"], ["JSON", "report.json"])
         assert len(srv.requests) == 3
     finally:
+        srv.close()
+
+
+def test_an_answer_taken_back_before_the_model_reads_it_opens_its_question_again(tmp_path, isolated_home):
+    srv = FakeResponses([[ask()], [say("Exporter ready.")]])
+    try:
+        ctl = start(tmp_path, srv)
+        ctl.worker.join(5)
+        request, = ctl.state()["questions"]
+        ctl.busy = True                                   # the model works: the reply waits for its next step
+        ctl.answer(request["id"], ["CSV", " report.csv "])
+        reply, = ctl.state()["queued"]
+        assert reply.startswith(f"Reply to {request['id']}:") and ctl.state()["questions"] == []
+        ctl.unqueue(reply)
+        state = next(e for e in reversed(ctl.buffer) if e["type"] == "unqueued")["state"]
+        assert state["queued"] == [] and state["questions"] == [{**request, "draft": ["CSV", "report.csv"]}]
+        ctl.answer(request["id"], ["JSON", "report.json"])            # answered again, under the same id
+        assert ctl.state()["queued"] == [f"Reply to {request['id']}:\nExport format?\nJSON\nFile name?\nreport.json"]
+        ctl.unqueue(ctl.state()["queued"][0])
+        ctl.answer(request["id"], None)                               # a skip taken back holds no answer
+        ctl.unqueue(ctl.state()["queued"][0])
+        assert ctl.state()["questions"] == [{**request, "draft": None}]
+        ctl.send("Also add tests")
+        ctl.unqueue("Also add tests")                                 # a message is still only taken back
+        assert ctl.state()["questions"] == [{**request, "draft": None}] and len(srv.requests) == 2
+    finally:
+        ctl.busy = False
         srv.close()
 
 
@@ -64,12 +97,21 @@ def test_sync_question_waits_for_valid_answer_not_a_queued_message(tmp_path, iso
         with pytest.raises(control.ControlError):
             ctl.answer(request["id"], ["JSON"])
         assert len(srv.requests) == 1
+        answered_at = time.time()
         ctl.answer(request["id"], ["JSON", "demo.json"])
         ctl.worker.join(5)
         assert result(srv)["answers"] == [{"question": "Export format?", "answer": "JSON"},
                                           {"question": "File name?", "answer": "demo.json"}]
         assert "Also add tests" in str(srv.requests[1]["input"])
         assert not ctl.busy and not ctl.state()["questions"]
+        # the page lays the pairs out itself, live and when the conversation is opened again
+        pairs = [{"question": "Export format?", "answer": "JSON"}, {"question": "File name?", "answer": "demo.json"}]
+        ended = next(e for e in ctl.buffer if e["type"] == "tool_end")
+        assert (ended["status"], ended["answers"]) == ("Answered", pairs)
+        drawn = next(e for e in control.history(ctl.dir) if e["type"] == "tool")
+        assert (drawn["status"], drawn["answers"]) == ("Answered", pairs)
+        assert ended["request"] == drawn["request"] == ""       # answered in place: no later reply to match
+        assert 0 < drawn["asked_at"] <= answered_at              # so the wait is not counted as the model's work
     finally:
         srv.close()
 
@@ -88,6 +130,166 @@ def test_terminal_answer_preserves_the_composer(tmp_path, isolated_home):
         assert drv.app.prompt.buffer.text == "my draft"
         assert result(srv)["answers"][0]["answer"] == "CSV"
         drv.send("\x03")
+        drv.quit()
+    finally:
+        srv.close()
+
+
+def answering(tmp_path, srv):
+    """The terminal interface with the two questions open in its answer panel."""
+    session.save_setting("api_base", srv.url)
+    drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+    drv.send("Add export\r")
+    wait_until(lambda: drv.app.questions.snapshot(), timeout=5)
+    drv.send("\x1bOQ")                                     # F2
+    wait_until(lambda: drv.app.prompt.question, timeout=3)
+    return drv
+
+
+def shown(drv, index, text):
+    prompt = drv.app.prompt
+    wait_until(lambda: prompt.question and prompt.at == index and prompt.answer.text == text, timeout=3,
+               what=f"question {index + 1} holding {text!r}")
+
+
+def test_terminal_arrows_and_tab_move_between_questions_and_keep_each_answer(tmp_path, isolated_home):
+    srv = FakeResponses([[ask(wait=True)], [say("Saved.")]])
+    try:
+        drv = answering(tmp_path, srv)
+        drv.send("\x1b[B")                                 # Down picks the first choice
+        shown(drv, 0, "CSV")
+        drv.send("\x1b[C")                                 # Right: a choice is not text to move in
+        shown(drv, 1, "")
+        drv.send("report.csv")
+        shown(drv, 1, "report.csv")
+        drv.send("\x1b[D")                                 # Left moves in what was typed first
+        wait_until(lambda: drv.app.prompt.answer.cursor_position == len("report.cs"), timeout=3)
+        assert drv.app.prompt.at == 1
+        drv.send("\x1b[Z")                                 # Shift+Tab always goes back
+        shown(drv, 0, "CSV")
+        drv.send("\x1b[B")
+        shown(drv, 0, "JSON")
+        drv.send("\t")
+        shown(drv, 1, "report.csv")
+        drv.send("\x1b[H\x1b[D")                           # at the start of the text, Left has nowhere else to go
+        shown(drv, 0, "JSON")
+        assert len(srv.requests) == 1
+        drv.send("\r")                                     # nothing is left unanswered: Enter sends
+        drv.wait_idle(5)
+        assert result(srv)["answers"] == [{"question": "Export format?", "answer": "JSON"},
+                                          {"question": "File name?", "answer": "report.csv"}]
+        drv.quit()
+    finally:
+        srv.close()
+
+
+def test_terminal_enter_goes_to_the_unanswered_question_and_leaving_keeps_what_was_typed(tmp_path, isolated_home):
+    srv = FakeResponses([[ask(wait=True)], [say("Saved.")]])
+    try:
+        drv = answering(tmp_path, srv)
+        drv.send("\x1b[C")
+        shown(drv, 1, "")
+        drv.send("demo.json")
+        shown(drv, 1, "demo.json")
+        drv.send("\x1b")                                   # Esc goes back to the message
+        wait_until(lambda: drv.app.prompt.question is None, timeout=3)
+        drv.send("\x1bOQ")
+        shown(drv, 1, "demo.json")                         # F2 comes back to the same question and its answer
+        drv.send("\r")
+        shown(drv, 0, "")                                  # the first one has no answer yet
+        drv.send("\r")                                     # and an empty answer is not one
+        time.sleep(0.3)
+        assert drv.app.prompt.question and drv.app.prompt.at == 0 and len(srv.requests) == 1
+        drv.send("\x1b[B\r")
+        drv.wait_idle(5)
+        assert result(srv)["answers"] == [{"question": "Export format?", "answer": "CSV"},
+                                          {"question": "File name?", "answer": "demo.json"}]
+        drv.quit()
+    finally:
+        srv.close()
+
+
+def test_terminal_thread_shows_each_answer_under_its_question_and_worked_for_leaves_the_wait_out(
+        tmp_path, isolated_home):
+    srv = FakeResponses([[ask(wait=True)], [say("Saved.")]])
+    try:
+        began = time.time()
+        drv = answering(tmp_path, srv)
+        time.sleep(2)                                      # the person thinks; the model does nothing meanwhile
+        drv.send("\x1b[B\rdemo.json\r")
+        drv.wait_idle(5)
+        total, out = time.time() - began, drv.out
+        assert "Asked 2 questions" in out and "Export format? →" not in out
+        assert re.search(r"Export format\?\s*\n.*› CSV\s*\n.*File name\?\s*\n.*› demo\.json", out)
+        minutes, seconds = re.search(r"Worked for (?:(\d+)m )?(\d+)s", out).groups()
+        assert drv.app.renderer.waited >= 2
+        assert int(minutes or 0) * 60 + int(seconds) <= total - drv.app.renderer.waited + 1
+        directory = drv.app.dir
+        drv.quit()
+        again = Driver(directory, tmp_path)                # the same exchange when the session is opened again
+        assert re.search(r"Asked 2 questions\s*\n.*Export format\?\s*\n.*› CSV", again.out)
+        again.quit()
+    finally:
+        srv.close()
+
+
+def test_terminal_shows_a_late_answer_as_the_persons_reply_and_a_skip_with_its_question(tmp_path, isolated_home):
+    srv = FakeResponses([[ask()], [say("A draft is ready.")], [say("Updated.")],
+                         [ask(wait=True)], [say("Left as it is.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+        drv.turn("Add export")                             # asked without waiting: the turn ends, the question stays
+        request, = drv.app.questions.snapshot()
+        assert re.search(r"Asked 2 questions\s*\n.*Export format\?\s*\n.*File name\?", drv.out)
+        started = drv.app.turns_started
+        drv.send("\x1bOQ")
+        wait_until(lambda: drv.app.prompt.question, timeout=3)
+        drv.send("\x1b[B\rlate.csv\r")
+        wait_until(lambda: drv.app.turns_started > started, timeout=5)
+        drv.wait_idle(5)
+        reply = drv.out[drv.out.index("A draft is ready."):]
+        assert re.search(r"Export format\?\s*\n\s*› CSV\s*\n\s*File name\?\s*\n\s*› late\.csv", reply)
+        assert "Reply to" not in drv.out and request["id"] not in drv.out
+        sent = str(srv.requests[2]["input"][-1])           # the model still gets the message as it always was
+        assert f"Reply to {request['id']}:" in sent and "late.csv" in sent
+
+        started = drv.app.turns_started
+        drv.send("Again\r")
+        wait_until(lambda: drv.app.questions.snapshot(), timeout=5)
+        drv.send("\x1bOQ")
+        wait_until(lambda: drv.app.prompt.question, timeout=3)
+        drv.send("\x1bOR")                                 # F3 skips the request
+        drv.wait_idle(5)
+        skipped = drv.out[drv.out.index("Updated."):]
+        assert re.search(r"Asked 2 questions\s*\n.*Export format\?\s*\n.*File name\?\s*\n.*› Skipped", skipped)
+        drv.quit()
+    finally:
+        srv.close()
+
+
+def test_terminal_up_takes_an_answer_back_to_its_question_not_into_the_input(tmp_path, isolated_home):
+    srv = FakeResponses([[ask()], [say("A draft is ready.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        drv = Driver(session.create(tmp_path, interactive=True), tmp_path)
+        drv.turn("Add export")                             # asked without waiting: the turn ends, the question stays
+        request, = drv.app.questions.snapshot()
+        drv.app.busy = True                                # the model works: an answer waits for its next step
+        drv.send("\x1bOQ")
+        wait_until(lambda: drv.app.prompt.question, timeout=3)
+        drv.send("\x1b[B\rlate.csv\r")
+        wait_until(lambda: drv.app.queued, timeout=3)
+        assert drv.app.queued[0].startswith(f"Reply to {request['id']}:") and not drv.app.questions.snapshot()
+        drv.send("\x1b[A")                                 # ↑ on the empty input takes it back
+        shown(drv, 0, "CSV")                               # the questions again, as they were answered
+        assert drv.app.prompt.answers == ["CSV", "late.csv"]
+        assert drv.app.prompt.buffer.text == "" and not drv.app.queued
+        drv.send("\x1b[B\r")                               # the other choice, then on: nothing is left to answer
+        wait_until(lambda: drv.app.queued, timeout=3)
+        assert drv.app.queued == [f"Reply to {request['id']}:\nExport format?\nJSON\nFile name?\nlate.csv"]
+        assert drv.app.agent.unqueue(drv.app.queued.pop())
+        drv.app.busy = False
         drv.quit()
     finally:
         srv.close()
@@ -175,3 +377,33 @@ def test_unattended_waterfall_does_not_block_and_next_manual_turn_can_ask(tmp_pa
         assert any(e.get("status") == "Asked" for e in control.history(ctl.dir))
     finally:
         srv.close()
+
+
+def test_a_long_answer_wraps_under_itself_not_under_its_question():
+    import io
+
+    from rich.console import Console
+
+    from freehand import ui
+    out = io.StringIO()
+    Console(file=out, width=30, color_system=None).print(ui.Answered(
+        "Asked 1 question", [("Which rounding rule?", "Discount the raw total, then round once")]))
+    assert out.getvalue().splitlines() == [
+        "Asked 1 question", "Which rounding rule?", "› Discount the raw total, then", "  round once"]
+
+
+def test_only_a_request_that_did_not_wait_names_itself_for_a_later_reply():
+    pending_id = questions.pending_id
+    assert pending_id(json.dumps({"status": "pending", "request_id": "0123456789ab"})) == "0123456789ab"
+    assert pending_id(json.dumps({"status": "skipped", "request_id": "0123456789ab"})) == ""
+    assert pending_id(json.dumps({"status": "answered", "request_id": "0123456789ab", "answers": []})) == ""
+    assert pending_id("Error: provide one to three questions") == "" and pending_id("[]") == ""
+
+
+def test_only_an_answered_request_has_pairs_to_lay_out():
+    answered = questions.answered
+    assert answered(json.dumps({"status": "pending", "request_id": "k"})) == []
+    assert answered(json.dumps({"status": "skipped", "request_id": "k"})) == []
+    assert answered("Error: provide one to three questions") == []
+    assert answered(json.dumps({"status": "answered", "answers": [{"question": "Q?", "answer": "A"}]})) \
+        == [{"question": "Q?", "answer": "A"}]

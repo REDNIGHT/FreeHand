@@ -524,6 +524,10 @@
   keys.setAttribute("aria-label", tr("Terminal input", "终端输入"));
   keys.autocapitalize = "off"; keys.spellcheck = false; keys.setAttribute("autocorrect", "off");
   const status = el("div", "term-status");
+  // a long folder is cut at the end of the line: the whole of it is a pointer away
+  status.addEventListener("mouseenter", () => {
+    status.title = status.scrollWidth > status.clientWidth ? status.textContent : "";
+  });
   dock.append(grip, bar, screenNode, keys, status);
   $("dock").after(dock);
 
@@ -547,6 +551,8 @@
         tab.append(pick, close);
         return tab;
       }));
+      // with more terminals than the bar is wide, the one in use is never left out of sight
+      termTabs.querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
     function draw() { T.render(screen, screenNode); }
     function choose(t) {

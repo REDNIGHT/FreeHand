@@ -511,10 +511,18 @@ Chrome 暂缓网络响应时已显示 60 行，已读写入 60 → 1 次；连�
 - `05b0b5d`：首发立即显示本地样式的正文、引用和附件，收到服务端回显才登记消息序号。切换或失败时保留草稿归属。
   `session.py` 按目录文件路径和文件标识复用模型元数据，写入另读副本，后台同步仍需显式开启。
 
+### v0.2.0 后第六批第一段：界面与终端问答（`05b0b5d..05a1ffe`，本地起点 `1853d45`）
+
+- #1128：模型列表按项切换，保留在用模型、筛选和滚动位置；重试计时与错误详情分开，避免连续失败时重复创建提示。
+  F046 的同步回答只作展示，不增加消息序号。`extensions/history.py` 与 `web/history-update.js` 保持分页、重开和跨窗口
+  答复一致；撤回未送达的回答时回到原问题。保留 F023、F024、F026 和本地非气泡布局，不套用全站字号和圆角重置。
+- 保留 Git/Hg 的独立检出栏和当前分支无勾号的标题。长路径优先展示文件名，完整路径保留在提示中；保留选择状态和暂存操作。
+- #1153：终端 F2 打开问答，方向键或 Tab 切题，保留各题输入；等待用户的时间不算模型工作时间。未修改提问工具定义。
+
 以下为检查示例。下次同步时将 `upstream` 换成本次实际合入的官方提交。测试使用隔离目录与模拟服务。
 
 ```bash
-upstream=05b0b5d
+upstream=05a1ffe
 git merge-base --is-ancestor "$upstream" HEAD && \
   git diff --stat "$upstream" HEAD -- src/freehand/runtime src/freehand/prompt.md
 uv run pyflakes src tests .github/scripts

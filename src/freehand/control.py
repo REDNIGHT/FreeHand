@@ -512,12 +512,15 @@ class Controller:
             if self.tail:
                 self.tail.set()
             output, ok, status = str(data["result"]), True, ""
+            event: dict[str, Any] = {"type": "tool_end", "name": data["name"]}
             if data["name"] == "bash":
                 output, ok, status = ui.bash_parts(output)
             elif data["name"] == "request_user_input":
+                event["answers"] = questions.answered(output)
+                event["request"] = questions.pending_id(output)
                 status, output = questions.receipt(output)
                 ok = bool(status)
-            self.emit({"type": "tool_end", "name": data["name"], "output": clip(output), "ok": ok, "status": status})
+            self.emit({**event, "output": clip(output), "ok": ok, "status": status})
         elif kind in ("compaction_start", "turn_resume"):
             self.emit({"type": kind})
         elif kind in ("compaction", "compaction_failed"):
@@ -691,6 +694,7 @@ class Controller:
                     if removed:
                         self.waiting.remove(removed)
                     self.queued.remove(text)
+                    self.questions.reopen(text)             # an answer goes back to its question, not to the input
                     self.emit({"type": "unqueued", **_shown(text), "queue_id": removed["id"] if removed else None,
                                "state": self.state()})
                     return
@@ -701,6 +705,7 @@ class Controller:
             if text not in self.queued or not self.agent.unqueue(text):
                 raise ControlError("The model has read it already.")
             removed = self.forget_waiting(text, "steer", latest=True)
+            self.questions.reopen(text)
             self.emit({"type": "unqueued", **_shown(text), "queue_id": removed["id"] if removed else None,
                        "state": self.state()})
 

@@ -65,6 +65,26 @@ def receipt(result: str) -> tuple[str, str]:
     return "Answered", "\n".join(f"{a['question']} → {a['answer']}" for a in data["answers"])
 
 
+def pending_id(result: str) -> str:
+    """The id of a request that went on without waiting, which the later "Reply to <id>:" message names. Else ""."""
+    try:
+        data = json.loads(result)
+    except ValueError:
+        return ""
+    return str(data.get("request_id") or "") if isinstance(data, dict) and data.get("status") == "pending" else ""
+
+
+def answered(result: str) -> list[dict[str, str]]:
+    """The questions with what the person answered, for a host that lays them out itself. Empty unless answered."""
+    try:
+        data = json.loads(result)
+    except ValueError:
+        return []
+    answers = data.get("answers") if isinstance(data, dict) else None
+    return [{"question": str(a.get("question", "")), "answer": str(a.get("answer", ""))}
+            for a in answers or [] if isinstance(a, dict)]
+
+
 class Questions:
     spec = SPEC
 
@@ -75,6 +95,7 @@ class Questions:
         self.pending: dict[str, dict[str, Any]] = {}
         self.waiting: dict[str, Any] | None = None
         self.ready = threading.Event()
+        self.replied: dict[str, dict[str, Any]] = {}     # answered without the model waiting: see reopen
 
     def snapshot(self) -> list[dict[str, Any]]:
         with self.lock:
@@ -126,7 +147,21 @@ class Questions:
                 except Exception:
                     self.pending[key] = request
                     raise
+                drafts = None if answers is None else [a.strip() for a in answers]
+                self.replied[key] = {**request, "draft": drafts}
             self.changed()
+
+    def reopen(self, text: str) -> bool:
+        """A reply taken back before the model read it is not a message to edit: its questions are open again,
+        holding what was answered."""
+        head = text.split("\n", 1)[0]
+        with self.lock:
+            request = self.replied.pop(head[9:-1], None) if head.startswith("Reply to ") else None
+            if request is None:
+                return False
+            self.pending[request["id"]] = request
+            self.changed()
+            return True
 
     def clear(self) -> None:
         with self.lock:

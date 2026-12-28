@@ -38,6 +38,7 @@ function browser(render = false) {
            querySelector() { return null; }, querySelectorAll() { return []; } },
     welcome: () => "welcome", drawThumbs() {}, grow() {}, setWorking() {}, closeDrawer() {}, hidePopup() {},
     markSeen() {}, drawSessions() {}, refreshChanged() {}, applyTheme() {}, drawModel() {}, drawRetry() {},
+    clearRetry() {},
     atWork: (state) => Boolean(state && (state.busy || state.elsewhere)), URLSearchParams,
     closePicture: null, stopTimelineMotion() {},
     closeBlocks() {}, endGroup() {}, foldTurn() {}, foldPart() {}, toBottom() {}, ensureLive() {}, foldLive() {},

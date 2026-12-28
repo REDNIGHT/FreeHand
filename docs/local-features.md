@@ -1,7 +1,7 @@
 # 本地定制功能清单
 
 本表登记 `local-dev` 已集成的功能，不把设计提案、外部用户 Skill 或仅存在于其他工作树的原型当作已交付功能。
-本次核对基线：官方 `v0.2.0` 后至 `05b0b5d`，合并前本地 `de61a71`。上游栏仅描述该官方基线，升级后须复查。
+本次核对基线：官方 `v0.2.0` 后至 `05a1ffe`，合并前本地 `1853d45`。上游栏仅描述该官方基线，升级后须复查。
 开发规则见 [AGENTS.md](../AGENTS.md)，内核例外和升级流程见 [扩展文档](extensions.zh-CN.md)。
 
 ## 功能与来源
@@ -58,7 +58,7 @@
 | F043 | 对话内查找默认只查问答，可包含执行过程 | `sync/upstream-features` | 应用层 | #1037 |
 | F044 | 项目额外目录参与 `@` 文件补全 | `sync/upstream-features` | 应用层 | #968、#1092 |
 | F045 | 模型栏显示当前及下一轮的推理强度 | `sync/upstream-features` | 应用层 | #994 |
-| F046 | 交互提问、异步回答或等待用户回答 | `sync/upstream-features` | 内核 | #971、#983 |
+| F046 | 交互提问、异步回答或等待用户回答 | `sync/upstream-features` | 内核 | #971、#983、#1128、#1153 |
 | F047 | 可信项目共享快照预热 | `sync/upstream-features` | 应用层 | 部分：#1040、#1098，不采用超时放行 |
 | F048 | 按需启用 Astra Persistent 推理 | `sync/upstream-features` | 内核 | #933 |
 | F049 | 侧栏分页浏览和筛选项目、项目会话及无项目会话 | `sync/upstream-desktop` | 应用层 | #931、#1080、#1086、#1133、#1134、#1136 |
@@ -525,6 +525,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F044 | `test_inputs.py`、`test_server.py`、`test_web_daily.py` |
 | F045 | `test_web_composer.py`、`test_web_model_worktree.py` |
 | F046 | `test_user_input.py`、`test_web_user_input.py`、`test_bot_memory.py`、`test_read_only.py` |
+| F046 回放 | `test_web_tool_titles.py`、`test_web_history_window.py`、`test_terminal.py` |
 | F047 | `test_snapshots.py`、`test_mercurial.py`、`test_snapshot_stale_lock.py` |
 | F047 预热与等待 | `test_web_snapshot_warm.py`、`test_web_snapshot_wait.py` |
 | F048 | `test_persistent.py`、`test_web_model_picker.py`、`test_model_efforts.py` |

@@ -88,6 +88,9 @@ def display_events(entries: Iterator[dict[str, Any]], lazy: bool, asked: int) ->
                                      else f"exit {r.get('exit_code')} · {took}"))
             elif k == "request_user_input" and r:
                 entry["status"], entry["output"] = questions.receipt(r["result"])
+                entry["answers"] = questions.answered(r["result"])
+                entry["request"] = questions.pending_id(r["result"])
+                entry["asked_at"] = e.get("called")
             elif k == "switch_worktree" and r:
                 entry.update(ok=r["ok"], output=r["text"])
             elif not r:

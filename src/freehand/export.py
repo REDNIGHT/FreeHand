@@ -176,7 +176,7 @@ def _timeline(d: Path, pictures: bool = False, *, source: Iterable[dict[str, Any
                 yield {"kind": "finish", "summary": str(args.get("summary", "")), "partial": bool(args.get("_partial")),
                        "ts": ev.get("ts")}
             else:
-                pending = {"kind": str(ev.get("tool")), "args": args, "result": None}
+                pending = {"kind": str(ev.get("tool")), "args": args, "result": None, "called": ev.get("ts")}
         elif kind == "tool_result":
             if pending and pending["kind"] == ev.get("tool"):
                 pending["result"] = ev

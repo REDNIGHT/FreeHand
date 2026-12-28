@@ -117,8 +117,9 @@ let view = {
   label: "", workDescription: "", filter: "",
   editing: null, popupItems: [], popupAt: 0, popupPick: null, drawer: null,
   userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], sidebarPage: null,
-  busyIds: null, changes: null, retry: null, retryTimer: null, callNodes: new Set(), assetTicket: "",
-  assetTimer: null,
+  asks: new Map(),                 // what each request that did not wait asked, by its id: see lateReply
+  busyIds: null, changes: null, retry: null, retryTimer: null, retrySettle: null, callNodes: new Set(),
+  assetTicket: "", assetTimer: null,
 };
 // What only this browser needs to remember (which projects are folded): gone in a private window, and that is fine.
 const recall = (key, fallback) => {
@@ -545,11 +546,19 @@ function popMenu(anchor, rows, cls = "", point = null) {
   for (const row of rows) {
     if (row === "-") { pop.append(el("hr")); continue; }
     if (typeof row === "string") { pop.append(el("div", "sub", row)); continue; }
-    const [label, action, cls, shortcut] = row;
+    // a fifth value makes the row one of a choice: every menu marks the chosen one the same way, a tick at its end
+    const [label, action, cls, shortcut, chosen] = row;
     const button = el("button", cls || "");
     button.append(label);
     if (action === null) button.disabled = true;
     if (shortcut) button.append(el("kbd", "", shortcut));
+    if (typeof chosen === "boolean") {
+      button.setAttribute("role", "menuitemradio");
+      button.setAttribute("aria-checked", String(chosen));
+      const tick = el("span", "menu-tick");
+      if (chosen) tick.append(icon("check"));
+      button.append(tick);
+    }
     button.type = "button";
     button.addEventListener("click", () => {
       if (point) leaveMenu(); else closeMenus();
@@ -559,7 +568,7 @@ function popMenu(anchor, rows, cls = "", point = null) {
   }
   pop.tabIndex = -1;
   pop.setAttribute("role", "menu");
-  pop.querySelectorAll("button").forEach((b) => b.setAttribute("role", "menuitem"));
+  pop.querySelectorAll("button:not([role])").forEach((b) => b.setAttribute("role", "menuitem"));
   let prefix = "", typedAt = 0;
   pop.addEventListener("keydown", (event) => {
     if (composing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -990,9 +999,18 @@ function toolDescription(args) {
   return typeof args?.description === "string" ? args.description.replace(/\s+/g, " ").trim().slice(0, 120) : "";
 }
 
+function waitingForAnswer() {
+  return Boolean(view.state?.questions?.some((q) => q.wait));
+}
+
 function liveDescription() {
-  if (view.state?.questions?.some((q) => q.wait)) return "Waiting for your answer";
+  if (waitingForAnswer()) return "Waiting for your answer";
   return toolDescription(view.tool?.args) || view.workDescription;
+}
+
+// What the model says it is doing is shown as written; the app's own words follow the interface language.
+function liveIsModelText() {
+  return Boolean(liveDescription() && !view.state?.stopping && !waitingForAnswer());
 }
 
 function liveLabel() {
@@ -1008,7 +1026,8 @@ function addTool(name, args) {
   }
   const summary = el("summary");
   const description = name === "bash" ? toolDescription(args) : "";
-  const cmd = el("span", description ? "cmd description" : "cmd");
+  const asked = name === "request_user_input";
+  const cmd = el("span", description || asked ? "cmd description" : "cmd");
   if (description) cmd.textContent = description;
   else if (name === "bash") cmd.append(icon("prompt"), String(args.command ?? ""));
   else if (name === "switch_worktree") {
@@ -1017,12 +1036,23 @@ function addTool(name, args) {
       : (zh ? "切换工作树" : "Switch worktree");
     cmd.textContent = `${action} · ${args.target || ""}`;
   }
-  else if (name === "request_user_input") {
-    cmd.textContent = Array.isArray(args?.questions) ? args.questions.map((q) => q?.title).join(" · ") : "Question";
+  else if (asked) {
+    // The questions are sentences, not a command: the line says how many, and they are listed below it.
+    const count = Array.isArray(args?.questions) ? args.questions.length : 0;
+    cmd.textContent = count > 1 ? `Asked ${count} questions` : "Asked 1 question";
   } else cmd.textContent = `${name} ${JSON.stringify(args)}`;
-  const status = el("span", "status", "running");
+  const status = el("span", "status", asked ? "Waiting" : "running");
   summary.append(cmd, status);
   box.append(summary);
+  if (asked) {
+    // Until the person answers, the step lists what was asked. Their answer is not drawn here: see settleAsked.
+    box.classList.add("asked");
+    const list = el("div", "asked-list");
+    for (const q of Array.isArray(args?.questions) ? args.questions : []) {
+      list.append(el("div", "asked-question raw", String(q?.title ?? "")));
+    }
+    box.append(list);
+  }
   if (description) {
     box.dataset.description = description;
     summary.title = description;
@@ -1036,8 +1066,10 @@ function addTool(name, args) {
   output.tabIndex = 0;
   output.setAttribute("aria-label", "Command output");
   box.append(output);
-  box.open = !description;
-  return { box, output, status, args, command: String(args.command ?? name), started: Date.now(), live: "" };
+  box.open = !description && !asked;       // the questions wait above the composer, not in this line
+  const tool = { box, output, status, args, asked, command: String(args.command ?? name), started: Date.now(),
+    at: view.clock, live: "" };
+  return tool;
 }
 
 function endTool(tool, data) {
@@ -1045,6 +1077,14 @@ function endTool(tool, data) {
   const stopped = data.status === "stopped";
   tool.box.classList.toggle("stopped", stopped);
   tool.box.classList.toggle("failed", data.ok === false && !stopped);
+  if (tool.asked) {
+    // A completed exchange is already in the conversation. Don't repeat the question count.
+    const sentOn = data.status === "Asked";
+    tool.status.textContent = sentOn ? "" : data.status || "";
+    tool.output.textContent = sentOn ? "" : data.output || "";
+    tool.box.open = data.ok === false;
+    return;
+  }
   tool.status.textContent = data.status || "";
   tool.output.textContent = data.output || (data.done === false ? "" : "(no output)");
   tool.box.open = !data.detail && data.ok === false;
@@ -1096,6 +1136,96 @@ function lazyOutput({ box, output }, key) {
     box.removeEventListener("toggle", expand);
     if (box.dataset.detail) read();
   });
+}
+
+// Keep the questions and their answers together, outside the model's folded work.
+function answerBlock(pairs, skipped) {
+  const bubble = el("div", "text asked-reply" + (skipped ? " skipped" : ""));
+  for (const pair of pairs) {
+    const item = el("div", "asked-pair");
+    // Two lines of a long question are enough to say which one this is; the rest is a click away.
+    const q = el("div", "asked-question", pair.question);
+    q.title = pair.question;
+    q.addEventListener("click", () => q.classList.toggle("full"));
+    item.append(q);
+    if (pair.answer) item.append(el("div", "asked-answer", pair.answer));
+    bubble.append(item);
+  }
+  if (skipped) bubble.append(el("div", "asked-skipped", "Skipped"));
+  return bubble;
+}
+
+// The questions of a finished request_user_input with what came back, or null while there is nothing from the
+// person to show (still waiting, sent on without waiting, stopped).
+function askedReply(tool, data) {
+  const answers = Array.isArray(data.answers) ? data.answers.filter((a) => a && a.answer) : [];
+  const skipped = data.status === "Skipped";
+  if (!tool.asked || !answers.length && !skipped) return null;
+  const questions = Array.isArray(tool.args?.questions) ? tool.args.questions : [];
+  return { skipped, pairs: skipped ? questions.map((q) => ({ question: String(q?.title ?? ""), answer: "" }))
+    : answers.map((a) => ({ question: String(a.question ?? ""), answer: String(a.answer) })) };
+}
+
+// The answer stays in sight like a message sent while the model worked, with the work folded in a stretch on
+// each side of it. The stretch before it ends when the question was asked: waiting for the person is not work.
+function settleAsked(tool, reply, askedAt) {
+  const asked = askedAt || tool.at;
+  const run = tool.box.parentNode;
+  tool.box.remove();
+  if (run?.matches(".work") && !run.querySelector(".step")) {
+    if (view.group === run) view.group = null;
+    run.remove();
+  }
+  closeBlocks();
+  endGroup();
+  foldPart(asked);
+  const mine = el("div", "you reply");
+  mine.append(answerBlock(reply.pairs, reply.skipped));
+  add(mine);
+  mine.dataset.at = view.clock;
+  mine.dataset.asked = asked;
+  if (!view.replaying) {
+    mine.classList.add("fresh");
+    setTimeout(() => mine.classList.remove("fresh"), 400);
+  }
+}
+
+// A question that did not wait is answered later in a message the app writes for the model ("Reply to <id>:", then
+// each question over its answer). The model reads it as written; the person sees their answers.
+function lateReply(text) {
+  const found = /^Reply to ([0-9a-f]{12}):\n([\s\S]+)$/.exec(String(text || ""));
+  if (!found) return null;
+  const titles = view.asks.get(found[1]) || [], body = found[2];
+  if (body === "Skipped.") return { pairs: titles.map((question) => ({ question, answer: "" })), skipped: true };
+  // The questions say where each answer starts and ends, so a question or an answer of several lines stays whole.
+  const known = [];
+  let rest = body;
+  for (let i = 0; i < titles.length; i++) {
+    const from = titles[i].length + 1;
+    const end = i + 1 < titles.length ? rest.indexOf("\n" + titles[i + 1] + "\n", from) : rest.length;
+    if (!rest.startsWith(titles[i] + "\n") || end <= from) break;
+    known.push({ question: titles[i], answer: rest.slice(from, end) });
+    rest = rest.slice(end + 1);
+  }
+  if (titles.length && known.length === titles.length) return { pairs: known, skipped: false };
+  // The step that asked is not on the page (an old or cut-down conversation): a line each is the best reading.
+  const lines = body.split("\n");
+  if (lines.length % 2) return null;
+  const pairs = [];
+  for (let i = 0; i < lines.length; i += 2) pairs.push({ question: lines[i], answer: lines[i + 1] });
+  return { pairs, skipped: false };
+}
+
+// The live stream, paged history and an external append can all complete the same kind of question.
+function completeTool(tool, data) {
+  const questions = tool.args?.questions;
+  if (data.request && Array.isArray(questions)) {
+    view.asks.set(data.request, questions.map((q) => String(q?.title ?? "")));
+  }
+  const reply = askedReply(tool, data);
+  if (reply) settleAsked(tool, reply, data.asked_at ? data.asked_at * 1000 : 0);
+  else endTool(tool, data);
+  return reply;
 }
 
 // A turn that is over keeps its answer in sight. Its commands and context edits fold into one line above the
@@ -1160,16 +1290,17 @@ function foldRun(nodes, took, live = false, joined = null) {
     : took >= 1 ? `Worked for ${duration(took)}` : "Worked");
   if (live) {
     label.dataset.label = liveLabel();
-    label.classList.toggle("model-status", Boolean(liveDescription() && !view.state?.stopping));
+    label.classList.toggle("model-status", liveIsModelText());
   }
   head.replaceChildren(label);
+  // cut short when it is long: the whole sentence stays within reach (on the line, which outlives each redraw)
+  head.title = live && liveIsModelText() ? liveLabel() : "";
   const failed = box.querySelectorAll('[data-kind="tool"].failed').length;
   const stopped = box.querySelectorAll('[data-kind="tool"].stopped').length;
   // Failed checks are steps along the way: keep the aggregate quiet until the turn is over.
   if (failed && !live) head.append(el("span", "n", `${failed} failed`));
   if (stopped) head.append(el("span", "n", `${stopped} stopped`));
   if (live) head.append(el("span", "took", view.turnStart ? duration((Date.now() - view.turnStart) / 1000) : ""));
-  if (live) drawRetry();
   return box;
 }
 
@@ -1187,7 +1318,7 @@ function foldLive() {
 }
 
 // A delivered follow-up ends this stretch, not the whole turn. Never fold through a gap in paged history.
-function foldPart() {
+function foldPart(end = view.clock) {
   const nodes = [];
   let n = (view.replayRoot || log).lastElementChild;
   for (; n && !n.matches(".you, .history-edge"); n = n.previousElementSibling) {
@@ -1196,7 +1327,7 @@ function foldPart() {
   }
   const reading = !view.replaying && readingPosition();
   const start = n?.question || n;
-  foldRun(nodes, start ? (view.clock - Number(start.dataset.at)) / 1000 : 0)?.classList.add("part");
+  foldRun(nodes, start ? (end - Number(start.dataset.at)) / 1000 : 0)?.classList.add("part");
   if (!view.replaying) finishReading(reading);
 }
 
@@ -1215,19 +1346,21 @@ function ensureLive() {
 }
 
 // Keep diagnostics outside the folded work so an outage never looks like silent thinking.
+// A retried request that answers and fails again at once (a stream that opens, then reports the provider is
+// overloaded) used to take the box away and bring a new one back each time, too briefly to read. The box now
+// stays where it is until what the model says arrives, the turn ends, or this long passes without another failure.
+const RETRY_SETTLE_MS = 2000;
+
 function drawRetry() {
   clearTimeout(view.retryTimer);
-  const heads = log.querySelectorAll(".turn.live > summary");
-  const head = heads[heads.length - 1];
-  head?.querySelector(".retry")?.remove();
   let box = log.querySelector(".retry-status");
   if (!view.retry) { box?.remove(); return; }
   const r = view.retry;
-  const left = Math.max(0, Math.ceil((r.until - Date.now()) / 1000));
+  // rounded, not rounded up: a wait of a fraction of a second is "now", not "in 1s"
+  const left = Math.max(0, Math.round((r.until - Date.now()) / 1000));
   const label = r.waiting_for_network ? "Waiting for network" : r.layer === "request" ? "Retrying request"
     : r.layer === "empty" ? "Retrying empty reply" : "Reconnecting";
   const count = r.max_retries == null ? "" : ` ${r.attempt}/${r.max_retries}`;
-  if (head) head.append(el("span", "retry", label + count));
   if (!box) {
     box = el("div", "retry-status");
     const title = el("div", "retry-title");
@@ -1243,13 +1376,31 @@ function drawRetry() {
     box.append(title, el("div", "diagnostic"));
     add(box);
   }
-  const name = box.querySelector(".retry-label");
-  if (name.textContent !== label) name.textContent = label;
-  box.querySelector(".retry-count").textContent = count;
-  box.querySelector(".retry-countdown").textContent = left ? `Retrying in ${left}s` : "Retrying now";
+  // Written only when it changes: the same words again would be announced again and would drop a selection.
+  // What was written is remembered, since the text in the page may be its translation.
+  const write = (cls, text) => {
+    const node = box.querySelector(cls);
+    if (node._written !== text) { node._written = text; node.textContent = text; }
+  };
   const reason = r.status ? `HTTP ${r.status}` : r.reason || "";
-  box.querySelector(".diagnostic").textContent = reason + (r.detail && r.detail !== reason ? `: ${r.detail}` : "");
+  write(".retry-label", label);
+  write(".retry-count", count);
+  write(".retry-countdown", left ? `Retrying in ${left}s` : "Retrying now");
+  write(".diagnostic", reason + (r.detail && r.detail !== reason ? `: ${r.detail}` : ""));
   if (left) view.retryTimer = setTimeout(() => { if (view.retry === r) drawRetry(); }, 1000);
+}
+
+function clearRetry() {
+  clearTimeout(view.retrySettle);
+  view.retry = null;
+  drawRetry();
+}
+
+// The retried request has answered, with nothing said yet: keep the box, in case it fails the same way at once.
+function settleRetry() {
+  const r = view.retry;
+  clearTimeout(view.retrySettle);
+  view.retrySettle = setTimeout(() => { if (view.retry === r) clearRetry(); }, RETRY_SETTLE_MS);
 }
 
 function rollbackCall() {
@@ -1261,6 +1412,7 @@ function rollbackCall() {
 }
 
 function retryState(ev) {
+  clearTimeout(view.retrySettle);
   view.retry = { ...ev, attempt: ev.attempt || 1,
     until: ev.retry_at ? ev.retry_at * 1000 : Date.now() + (ev.wait_s || 0) * 1000 };
   ensureLive();
@@ -1324,8 +1476,8 @@ function foldTurn(end = view.clock) {
     }
     last = last || nodes;
     foldRun(nodes, (end - Number(n.dataset.at)) / 1000);
-    if (!n.matches(".queued")) { start = n; break; }
-    end = Number(n.dataset.at);
+    if (!n.matches(".queued") && !n.dataset.asked) { start = n; break; }
+    end = Number(n.dataset.asked || n.dataset.at);    // a question's stretch ends when it was asked
     nodes = [];
   }
   // the turn's answer is what it said last, if nothing came after it (not folded away with the work)
@@ -1357,13 +1509,17 @@ function tick() {
   const title = titles[titles.length - 1];
   if (title && title.dataset.label !== liveLabel()) {
     title.dataset.label = liveLabel();
-    title.classList.toggle("model-status", Boolean(liveDescription() && !view.state?.stopping));
+    title.classList.toggle("model-status", liveIsModelText());
     title.textContent = liveLabel();
+    title.parentNode.title = liveIsModelText() ? liveLabel() : "";
   }
   const boxes = log.querySelectorAll(".turn.live > summary > .took");
   const took = boxes[boxes.length - 1];
   if (took && view.turnStart) took.textContent = duration((Date.now() - view.turnStart) / 1000);
-  if (view.tool) view.tool.status.textContent = `running · ${duration((Date.now() - view.tool.started) / 1000)}`;
+  // a question is not running: it waits, however long the person takes
+  if (view.tool && !view.tool.asked) {
+    view.tool.status.textContent = `running · ${duration((Date.now() - view.tool.started) / 1000)}`;
+  }
 }
 setInterval(tick, 1000);
 const working = (label) => { view.label = label; tick(); };
@@ -1490,7 +1646,9 @@ function userNode(ev) {
   }
   if (message.files.length) node.append(sentFileList(message.files));
   if (message.text && !(hasImages && ev.text === IMAGE_ONLY_TEXT)) {
-    node.append(messageText("text", message.text, ev.command));
+    const late = lateReply(message.text);
+    if (late) node.classList.add("reply");
+    node.append(late ? answerBlock(late.pairs, late.skipped) : messageText("text", message.text, ev.command));
   }
   // under the message, when the pointer is over it: copy it, or rewind to before it
   const actions = el("div", "acts");
@@ -2042,7 +2200,9 @@ function show(ev) {
     view.unseenContent = true;
     syncLatest();
   }
-  if (view.retry && CALL_THROUGH.has(ev.type)) { view.retry = null; drawRetry(); }
+  if (view.retry && CALL_THROUGH.has(ev.type)) {
+    if (ev.type === "retry_end" && !view.replaying) settleRetry(); else clearRetry();
+  }
   showEvent(ev);
   const busy = atWork(view.state);
   if ((ev.type === "user" || ev.type === "model_call") && (busy || ev.type === "model_call")) ensureLive();
@@ -2070,7 +2230,7 @@ function showEvent(ev) {
     case "hello":
     case "idle":
       setState(ev.state);
-      if (!ev.state?.retry) { view.retry = null; drawRetry(); }
+      if (!ev.state?.retry) clearRetry();
       if (ev.state?.retry && atWork(ev.state)) retryState(ev.state.retry);
       if (ev.state?.transport_notice && atWork(ev.state)) transportNotice(ev.state.transport_notice);
       if (ev.type === "idle") { pollOverview(true); refreshChanged(); }
@@ -2190,8 +2350,7 @@ function showEvent(ev) {
       break;
     case "model_call":
       view.callNodes = new Set();
-      view.retry = null;
-      drawRetry();
+      clearRetry();
       // the message is on disk by now (the request is being made), so the sidebar can list and order it
       if (view.relist) { view.relist = false; pollOverview(true); }
       closeBlocks();
@@ -2249,16 +2408,18 @@ function showEvent(ev) {
         if (follow) output.scrollTop = output.scrollHeight;
       }
       break;
-    case "tool_end":
-      if (view.tool) endTool(view.tool, ev);
+    case "tool_end": {
+      const reply = view.tool && completeTool(view.tool, ev);
       view.tool = null;
+      if (reply && atWork(view.state)) ensureLive();   // the turn goes on under the answer
       working("thinking");
       if (!view.replaying) refreshChangedSoon();      // workspace overview follows files changed by commands
       break;
+    }
     case "tool":
       closeBlocks();
       view.workDescription = toolDescription(ev.args) || view.workDescription;
-      endTool(addTool(ev.name, ev.args), ev);
+      completeTool(addTool(ev.name, ev.args), ev);
       break;
     case "compaction_start":
       closeBlocks();
@@ -2637,6 +2798,7 @@ function earlierNodes(page, target, forward = false, continues = false) {
 
 function replayTail(history, busy, page) {
   clearTimeout(view.retryTimer);
+  clearTimeout(view.retrySettle);
   view.retry = null;
   view.callNodes = new Set();
   view.text = view.tool = view.group = view.editing = null;
@@ -2673,6 +2835,7 @@ function replayEvents(history, busy, fragment = null) {
 function resetSentHistory(page) {
   view.userMessages = new Set();
   view.sent = [];
+  view.asks = new Map();
   view.asked = page.asked || null;
   view.clock = 0;
 }
@@ -3351,7 +3514,7 @@ function setStopping(on) {
   view.state = { ...view.state, stopping: Boolean(on && view.state.busy) };
   drawStopping();
 }
-function questionPage(q, index) {
+function questionPage(q, index, draft) {
   const body = el("fieldset", "question-body"), options = q.options || [];
   const custom = el("input", "custom-answer");
   body.append(el("legend", "sr raw", q.title));
@@ -3363,16 +3526,25 @@ function questionPage(q, index) {
     radio.value = text;
     radio.onchange = () => { custom.value = ""; };
     label.title = text;
-    label.append(radio, el("span", "answer-number", i + 1), el("span", "answer-text", text), icon("check"));
+    // Its number until it is chosen, a check after: one mark says both which it is and that it is the pick.
+    const mark = el("span", "answer-number", i + 1);
+    mark.append(icon("check"));
+    label.append(radio, mark, el("span", "answer-text", text));
     body.append(label);
     return radio;
   });
   const other = el("label", "answer-choice custom");
   custom.placeholder = options.length ? "Something else…" : "Type your answer…";
   custom.setAttribute("aria-label", custom.placeholder);
-  other.append(el("span", "answer-number", options.length ? options.length + 1 : ""), custom, icon("check"));
+  const pen = el("span", "answer-number");
+  pen.append(icon("pencil"), icon("check"));
+  other.append(pen, custom);
   body.append(other);
   custom.oninput = () => { for (const radio of radios) radio.checked = false; };
+  // An answer taken back before the model read it: the question opens again as it was answered.
+  const picked = draft && radios.find((radio) => radio.value === draft);
+  if (picked) picked.checked = true;
+  else if (draft) custom.value = draft;
   const read = () => radios.find((radio) => radio.checked)?.value || custom.value.trim();
   return { body, read, title: q.title };
 }
@@ -3381,12 +3553,16 @@ function questionForm(request, expanded) {
   const form = el("form", "question-card"), bar = el("div", "question-actions");
   form.dataset.id = request.id;
   form.autocomplete = "off";
-  const pages = request.questions.map(questionPage), count = pages.length;
+  const pages = request.questions.map((q, i) => questionPage(q, i, request.draft?.[i])), count = pages.length;
+  // Open, the question is a heading over its answers and the fold mark is a small button beside the pager: a
+  // question drawn as one wide button took the focus ring of a text field. Folded, one line says what is asked
+  // and what is picked so far.
   const header = el("div", "question-head"), toggle = el("button", "question-toggle");
-  const title = el("span", "question-title raw"), preview = el("span", "answer-preview raw");
+  const title = el("h3", "question-title raw"), brief = el("span", "question-brief raw");
+  const preview = el("span", "answer-preview raw"), kicker = el("span", "question-kicker", "Question");
+  title.tabIndex = -1;
   toggle.type = "button";
-  toggle.append(el("span", "answer-mark"), title, preview, icon("down"));
-  header.append(toggle);
+  toggle.append(el("span", "answer-mark"), brief, preview, icon("down"));
   const pager = el("div", "question-pager"), position = el("span");
   const prev = el("button", "icon"), next = el("button", "icon");
   if (count > 1) {
@@ -3397,9 +3573,9 @@ function questionForm(request, expanded) {
       button.append(icon(step < 0 ? "back" : "chev"));
       button.onclick = () => move(step);
     }
-    pager.append(prev, position, next);
-    header.append(pager);
+    pager.append(position, prev, next);
   }
+  header.append(kicker, pager, toggle);
   const note = el("span", "question-label"), skip = el("button", "quiet", count > 1 ? "Skip all" : "Skip");
   const submit = el("button", "btn ink"), advance = el("span", "", "Next");
   const sendLabel = el("span", "", count > 1 ? "Send answers" : "Send answer");
@@ -3408,15 +3584,16 @@ function questionForm(request, expanded) {
   skip.type = "button";
   submit.type = "submit";
   bar.append(note, skip, submit);
-  form.append(header, ...pages.map((p) => p.body), bar);
+  form.append(header, title, ...pages.map((p) => p.body), bar);
   let active = 0, open = expanded;
   function update() {
     const current = pages[active], last = active === count - 1;
     form.classList.toggle("collapsed", !open);
-    bar.hidden = pager.hidden = !open;
+    bar.hidden = pager.hidden = kicker.hidden = title.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
     toggle.title = open ? "Hide question" : current.title;
-    if (title.textContent !== current.title) title.textContent = current.title;
+    toggle.setAttribute("aria-label", open ? "Hide question" : "Show question");
+    if (title.textContent !== current.title) title.textContent = brief.textContent = current.title;
     const value = open ? "" : current.read();
     if (preview.textContent !== value) preview.textContent = value;
     pages.forEach((p, i) => { p.body.hidden = !open || active !== i; });
@@ -3436,8 +3613,9 @@ function questionForm(request, expanded) {
     if (skip.disabled || !pages[active + step]) return;
     active += step;
     update();
-    // Never focus an answer field on arrival or open the phone keyboard just to turn a page.
-    toggle.focus({ preventScroll: true });
+    // Never focus an answer field on arrival or open the phone keyboard just to turn a page: the new question
+    // takes the focus, so it is read out and Tab goes on to its answers.
+    title.focus({ preventScroll: true });
     header.scrollIntoView({ block: "nearest" });
   }
   toggle.onclick = () => { open = !open; update(); };
@@ -4798,9 +4976,10 @@ function clearSession(loading = false, parent = null, folder = undefined, projec
   keep("freehand.lastSession", "");
   stopListening();
   clearTimeout(view.retryTimer);
+  clearTimeout(view.retrySettle);
   Object.assign(view, { retry: null, callNodes: new Set(), session: null, stream: null,
     text: null, tool: null, group: null, waiting: [],
-                       userMessages: new Set(), sent: [], workDescription: "" });
+                       userMessages: new Set(), sent: [], workDescription: "", asks: new Map() });
   bringDraft();
   setWorking(false);
   closeDrawer();
@@ -5175,9 +5354,11 @@ function drawThumbs() {
     type.innerHTML = fileIcon(file.name);
     chip.append(type, el("span", "", file.name),
                 el("small", "sub", `Contents · ${file.size ? fileSize(file.size) : file.text.length + " chars"}`));
-    const remove = el("button", "", "×");
+    const remove = el("button", "icon");
     remove.type = "button";
+    remove.title = "Remove";
     remove.setAttribute("aria-label", `Remove ${file.name}`);
+    remove.append(icon("close"));
     remove.addEventListener("click", () => { view.files.splice(i, 1); drawThumbs(); input.focus(); });
     chip.append(remove);
     box.append(chip);
@@ -5211,10 +5392,13 @@ function drawThumbs() {
   });
   for (const read of attachmentReads.filter((r) => r.key === draftKey())) {
     const chip = el("span", "file" + (read.error ? " bad" : " reading"));
+    chip.title = read.name + (read.error ? " · " + read.error : "");
     chip.append(el("span", "", read.name), el("small", "", read.error || "Reading contents…"));
-    const remove = el("button", "", "×");
+    const remove = el("button", "icon");
     remove.type = "button";
+    remove.title = "Remove";
     remove.setAttribute("aria-label", `Remove ${read.name}`);
+    remove.append(icon("close"));
     remove.addEventListener("click", () => {
       read.cancelled = true;
       attachmentReads.splice(attachmentReads.indexOf(read), 1);
@@ -5487,7 +5671,9 @@ function waitingNode(entry) {
   const how = entry.mode === "queue" ? "Queued for after this turn" : "Waiting to be sent";
   const message = messageParts(entry);
   const files = [...message.refs, ...message.files, ...(entry.images || [])];
-  const preview = queuePreview(message.text, files, entry.command);
+  const late = lateReply(message.text);
+  const said = late && (late.skipped ? "Skipped" : late.pairs.map((pair) => pair.answer.split("\n")[0]).join(" · "));
+  const preview = said || queuePreview(message.text, files, entry.command);
   const line = messageText("queue-preview", preview, entry.command);
   summary.append(line);
   const caption = how + ": " + line.textContent;
@@ -5497,7 +5683,7 @@ function waitingNode(entry) {
   });
   details.append(summary);
   const body = el("div", "queue-body");
-  body.append(messageText("", message.text, entry.command));
+  body.append(late ? answerBlock(late.pairs, late.skipped) : messageText("", message.text, entry.command));
   if (message.chips) body.prepend(message.chips);
   if (message.files.length) body.append(sentFileList(message.files));
   if (entry.images?.length) {
@@ -5530,9 +5716,12 @@ function waitingNode(entry) {
     };
   }
   details.append(body);
+  // An answer to a question the model left open is not a message to edit: taken back, its question opens again.
+  const answered = /^Reply to ([0-9a-f]{12}):\n/.exec(entry.text)?.[1];
   const back = el("button", "link", "take back");
   back.type = "button";
-  back.title = "Back into the input, before the model reads it";
+  back.title = answered ? "Back to the question, before the model reads it"
+    : "Back into the input, before the model reads it";
   back.addEventListener("click", guard(async () => {
     back.disabled = true;
     try {
@@ -5552,14 +5741,20 @@ function waitingNode(entry) {
         return { name: image.name, data: url.split(",")[1], url, size: blob.size };
       }));
       const result = await api(`/api/sessions/${sid}/unqueue`, { text: entry.text, queue_id: entry.id });
+      const reopened = Boolean(answered) && (result.state?.questions || []).some((q) => q.id === answered);
       if (view.session === sid) {
         if (result.state) setState(result.state); else removeWaiting({ text: entry.text, queue_id: entry.id });
+        const card = reopened && [...$("questions").children].find((form) => form.dataset.id === answered);
+        if (card) {
+          card.querySelector(".question-title").focus({ preventScroll: true });
+          return;
+        }
         restoreUserMessage(entry.text);
         view.images.push(...images);
         drawThumbs();
         keepDraft();
         input.focus();
-      } else {
+      } else if (!reopened) {
         // A navigation during the request must return input to its own conversation, not discard it.
         const restored = restoredDraft(entry.text, drafts[sid] || "", draftFiles[sid] || []);
         drafts[sid] = restored.text;
@@ -6449,8 +6644,8 @@ function pickEffort(anchor) {
   const offered = effortsFor(modelNow());
   if (!offered.length) { toast(`The reasoning effort of ${modelNow()} is set by the model`); return; }
   popMenu(anchor, ["reasoning effort", ...offered.map((effort) => [
-    effortName(effort, offered).toLowerCase() + (effort === effortNow() ? "  ✓" : ""),
-    guard(async () => { await setEffort(effort); input.focus(); })])]);
+    effortName(effort, offered).toLowerCase(),
+    guard(async () => { await setEffort(effort); input.focus(); }), "", "", effort === effortNow()])]);
 }
 
 // ---- the drawer: changes, context ---------------------------------------------------------------------------------
@@ -6831,15 +7026,19 @@ function confirmRewind(id, n) {
           const mark = el("span", "rewind-file-icon");
           mark.innerHTML = fileIcon(file.path);
           mark.setAttribute("aria-hidden", "true");
-          const name = el("span", "file-name", file.path);
+          // the folders give way before the file's own name does; what happens to the file is a column at the right,
+          // and a word about the person's own changes has a line of its own under the path
+          const name = el("span", "file-name"), cut = file.path.lastIndexOf("/") + 1;
           name.title = file.path;
-          row.append(mark, name);
+          name.append(el("span", "file-dir", file.path.slice(0, cut)), el("span", "file-base", file.path.slice(cut)));
+          const effect = el("span", "rewind-effect");
+          if (file.status === "A") effect.append(el("span", "removed", "Delete"));
+          else if (file.status === "D") effect.append(el("span", "added", "Restore"));
+          else if (file.binary) effect.append(el("span", "", "Restore"));
+          else effect.append(el("span", "added", `+${file.added}`), el("span", "removed", `−${file.deleted}`));
+          row.append(mark, name, effect);
           if (file.conflict) row.append(el("span", "rewind-conflict", "Overwrites your changes"));
           else if (file.kept) row.append(el("span", "rewind-kept", "Keeps your changes"));
-          if (file.status === "A") row.append(el("span", "removed", "Delete"));
-          else if (file.status === "D") row.append(el("span", "added", "Restore"));
-          else if (file.binary) row.append(el("span", "", "Restore"));
-          else row.append(el("span", "added", `+${file.added}`), el("span", "removed", `−${file.deleted}`));
           listing.append(row);
         }
         files.disabled = Boolean(data.off) || !data.files.length;
@@ -8312,14 +8511,10 @@ function setFindScope(includeWork) {
 }
 $("findscope").append(icon("filter"));
 $("findscope").addEventListener("click", () => {
-  const pop = popMenu($("findscope"), [
-    ["Conversation", () => setFindScope(false)],
-    ["Include agent work", () => setFindScope(true)],
+  popMenu($("findscope"), [
+    ["Conversation", () => setFindScope(false), "", "", !finder.includeWork],
+    ["Include agent work", () => setFindScope(true), "", "", Boolean(finder.includeWork)],
   ], "find-scopes");
-  pop?.querySelectorAll("button").forEach((button, i) => {
-    button.setAttribute("role", "menuitemradio");
-    button.setAttribute("aria-checked", String(i === Number(finder.includeWork)));
-  });
 });
 $("findwork").addEventListener("click", () => setFindScope(true));
 $("findprev").append(icon("up"));
