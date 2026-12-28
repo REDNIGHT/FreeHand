@@ -1517,6 +1517,7 @@ function setWorking(on) {
 }
 
 function tick() {
+  dispatchPanel.tick();
   const titles = log.querySelectorAll(".turn.live > summary > .shimmer");
   const title = titles[titles.length - 1];
   if (title && title.dataset.label !== liveLabel()) {
@@ -2197,6 +2198,13 @@ const CALL_THROUGH = new Set(["reasoning", "text", "tool_start", "assistant", "c
   "retry_end", "transport_fallback"]);
 
 function show(ev) {
+  if (ev.type === "dispatch_changed") {
+    if (!view.replaying && view.state) {
+      view.state.dispatches = ev.dispatches;
+      dispatchPanel.sync(ev.dispatches);
+    }
+    return;
+  }
   if (ev.type === "external" && ev.state?.id && ev.state.id !== view.session) return;
   if (!view.replaying && log.timelinePage && !["external", "hello", "idle", "flags", "suggestion"].includes(ev.type)) {
     // A merge receipt is already journaled verbatim. Keep it in the overlap for the next external page.
@@ -3742,6 +3750,7 @@ function setState(state, opening) {
   if (syncModels() && state) prefetchModels();
   syncWaiting(state);
   syncQuestions(state);
+  dispatchPanel.sync(state?.dispatches);
   queueMicrotask(() => dispatchEvent(new Event("freehand-state")));   // workspace tools follow the current session
   const busy = atWork(state);
   // Opening a different conversation already redraws the list with its selection.
