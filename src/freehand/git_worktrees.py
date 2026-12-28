@@ -41,7 +41,7 @@ def register(target: Path) -> None:
         return
 
 
-def verified(main: Path, target: Path) -> dict:
+def verified(main: Path, target: Path, *, expected: tuple[str, str] | None = None) -> dict:
     parent = auth.home().resolve() / 'worktrees'
     record = workbench.read_json(receipt(target))
     require(record and target.is_relative_to(parent) and target != parent and target.resolve() == target
@@ -50,9 +50,11 @@ def verified(main: Path, target: Path) -> dict:
     admin = Path(read_git(target, 'rev-parse', '--absolute-git-dir', names=[]).rstrip('\n'))
     require(record == _identity(target, main, admin) and admin.resolve() == admin
             and workbench.same_repository(main, target), NOT_MANAGED, 409)
-    rows = workbench.registered_worktrees(main)
-    require(rows and rows[0]['path'] == str(main) and any(row['path'] == str(target) for row in rows[1:]),
-            NOT_MANAGED, 409)
+    rows = workbench.registered_worktrees(main, details=expected is not None)
+    row = next((r for r in rows[1:] if r['path'] == str(target)), None)
+    require(row and rows[0]['path'] == str(main), NOT_MANAGED, 409)
+    if expected is not None:
+        require((row['branch'], row['node']) == expected, 'New Git branch or revision changed.', 409)
     return record
 
 

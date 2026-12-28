@@ -9,7 +9,6 @@ import os
 from pathlib import Path
 import re
 import sys
-import threading
 from urllib.parse import urlsplit
 
 from freehand import conversation_branch, conversation_tree, daemon, git_worktrees, gitflow, hgflow, hgshares
@@ -19,9 +18,6 @@ from freehand.commands import model_selection
 from freehand.runtime import auth
 from freehand.vcs import hg, hg_root
 from freehand.workbench import git
-
-
-_claim_lock = threading.Lock()
 
 
 class HandoffError(workbench.WorkbenchError):
@@ -80,7 +76,7 @@ def check_duplicate(path: Path, *, show: bool = True) -> None:
 def claim(path: Path, record: dict) -> None:
     # Lock only the read/replace, never the VCS operation or the network call.
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with checkout_guard.exclusive(_claim_lock, path.parent / '.claims.lock', blocking=True):
+    with checkout_guard.publication():
         check_duplicate(path, show=False)
         session._atomic_write_json(path, record)
 
@@ -172,16 +168,6 @@ def revision(source: Path, kind: str, base: str | None) -> str:
         raise HandoffError('Cannot resolve the starting commit. Check --base and repository history.') from None
 
 
-def check_ref(root: Path, kind: str, name: str, bookmark: bool) -> None:
-    if kind == 'git':
-        try:
-            gitflow.check_new_branch(root, name)
-        except workbench.WorkbenchError as exc:
-            raise HandoffError('Branch already exists.' if exc.status == 409 else 'Invalid Git branch name.') from None
-    elif bookmark:
-        check(name not in hg(root, 'bookmarks', '-T', '{bookmark}\\n').splitlines(), 'Bookmark already exists.')
-
-
 def mainline(root: Path, kind: str, name: str, target: str | None) -> dict | None:
     if target is None:
         return None  # The existing merge menu supplies its normal default.
@@ -197,23 +183,53 @@ def mainline(root: Path, kind: str, name: str, target: str | None) -> dict | Non
     return {'target': target}
 
 
-def create(root: Path, record: dict, connection: dict, overrides: dict, metadata: dict) -> Path:
-    name, base = record['name'], record['base']
+def plan(path: Path, root: Path, kind: str, name: str, base: str, bookmark: bool, target: str | None,
+         **fields) -> tuple[dict, dict | None]:
+    if kind == 'git':
+        try:
+            gitflow.check_new_branch(root, name)
+        except workbench.WorkbenchError as exc:
+            raise HandoffError('Branch already exists.' if exc.status == 409 else 'Invalid Git branch name.') from None
+    elif bookmark:
+        check(name not in hg(root, 'bookmarks', '-T', '{bookmark}\\n').splitlines(), 'Bookmark already exists.')
+    selection = mainline(root, kind, name, target)
+    record = dict(id=path.stem, name=name, main=str(root), vcs=kind, base=base, **fields)
+    if kind == 'hg':
+        record['bookmark'] = name if bookmark else None
+    if target is not None:
+        record['mainline'] = target
+    return record, selection
+
+
+def create(record: dict, **child) -> Path:
+    """Return the new conversation folder, or just the checkout for an after-turn switch."""
+    root, name, base = Path(record['main']), record['name'], record['base']
     if record['vcs'] == 'hg':
-        data = dict(vcs='hg', mode='bookmark' if record['bookmark'] else 'folder', branch=name, base=base)
-        return hgshares.bind(root, data, metadata=metadata, prefer_name=True, connection=connection,
-                             overrides=overrides)
-    tree = git_checkout(root, name, base)
-    record['tree'] = str(tree)
-    return session.create(tree, interactive=True, web=True, metadata=metadata,
-                          connection=connection, overrides=overrides,
-                          worktree=dict(project=root, branch=name, base=base))
-
-
-def git_checkout(root: Path, name: str, base: str) -> Path:
+        spec = dict(vcs='hg', mode='bookmark' if record['bookmark'] else 'folder', branch=name, base=base)
+        if child:
+            return hgshares.bind(root, spec, prefer_name=True, **child)
+        with hgshares.writing(root) as (main, records):
+            return hgshares.create(root, main, records, spec, prefer_name=True)
     tree = gitflow.add_worktree(root, name, base, prefer_name=True)
-    git_worktrees.verified(root, tree)
-    return tree
+    if not child:
+        return tree
+    record['tree'] = str(tree)
+    return session.create(tree, interactive=True, web=True, worktree=dict(project=root, branch=name, base=base),
+                          **child)
+
+
+def verify(record: dict) -> str:
+    """Check the managed checkout at the point of use, not at each intermediate step."""
+    tree, root = Path(record['tree']), Path(record['main'])
+    if record['vcs'] == 'git':
+        git_worktrees.verified(root, tree, expected=(record['name'], record['base']))
+        return record['name']
+    share = hgshares.verified(root, tree, workbench.read_json(hgshares.registry(root)))
+    check(share.get('managed') and tree.parent == auth.home().resolve() / 'worktrees/hg', 'Unexpected Share.')
+    here = hgflow.current(tree)
+    check((here['bookmark'] or None) == record['bookmark'] and here['node'] == record['base'],
+          'New Share bookmark or revision changed.')
+    return here['branch']
 
 
 def valid_name(name: str) -> bool:
@@ -238,8 +254,6 @@ def start(state: Path, args: argparse.Namespace) -> None:
     check(not args.no_child or parent, '--no-child requires an active web or desktop conversation.')
     check(not state.parent.is_relative_to(root), 'Choose a Freehand home outside the repository.')
     check(not args.bookmark or kind == 'hg', '--bookmark requires a Mercurial repository.')
-    if not args.no_child:
-        metadata = conversation_tree.parent_metadata(parent)
     task = request_id(root, name, parent, switch=args.no_child)
     path = state / (task + '.json')
     check_duplicate(path)
@@ -254,23 +268,19 @@ def start(state: Path, args: argparse.Namespace) -> None:
         worktree_switch.request(server, parent, source, task, args)
         report(read_receipt(path))
         return
+    metadata = conversation_tree.parent_metadata(parent)
     # Explicit relative revisions and Hg bookmarks belong to the invoking checkout.
     base = revision(cwd if args.base else source, kind, args.base)
-    record = dict(id=task, name=name, title=title, parent=parent, vcs=kind, main=str(root), base=base, phase='creating')
-    if kind == 'hg':
-        record['bookmark'] = name if args.bookmark else None
-    check_ref(root, kind, name, args.bookmark)
+    record, selection = plan(path, root, kind, name, base, args.bookmark, args.mainline,
+                             title=title, parent=parent, phase='creating')
     connection, overrides = model_selection.select(cwd, args.model, args.effort, manual=args.manual_model,
                                                    connection=args.connection)
     if args.manual_model is not None:
         print('Manual model: availability on this connection is unverified.', file=sys.stderr)
-    selection = mainline(root, kind, name, args.mainline)
-    if selection is not None:
-        record['mainline'] = args.mainline
     claim(path, record)
     print('Task ID:', task, file=sys.stderr, flush=True)
     try:
-        folder = create(root, record, connection, overrides, metadata)
+        folder = create(record, connection=connection, overrides=overrides, metadata=metadata)
         record['sid'] = folder.name
         prepare(folder, record, connection, overrides, args.effort, selection)
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, KeyboardInterrupt) as exc:
@@ -296,30 +306,19 @@ def start(state: Path, args: argparse.Namespace) -> None:
 
 def prepare(folder: Path, record: dict, connection: dict, overrides: dict, requested: str | None,
             selection: dict | None) -> None:
-    name, root, base = record['name'], Path(record['main']), record['base']
     info = session.info(folder)
-    tree = Path(info['cwd'])
-    record.setdefault('tree', str(tree))
+    record.setdefault('tree', info['cwd'])
     config = workbench.read_json(folder / 'config.json')
     check(config.get('connection_id') == connection['connection_id'] and config.get('model') == overrides['model'],
           'New conversation model or connection mismatch. Not sending.')
     effort = config['reasoning_effort'] if session.model_efforts(config) else None
     check(requested is None or requested == effort, 'Reasoning effort changed. Not sending.')
     record.update(connection=config['connection_id'], model=config['model'], effort=effort)
-    check(info.get('tree_parent') == record['parent'] and info['project'] == str(root) and tree != root
-          and tree.is_relative_to(auth.home().resolve() / 'worktrees') and tree.is_dir() and tree.resolve() == tree
-          and info['cwd'] == record['tree'] and info['worktree']['base'] == base,
+    check(info.get('tree_parent') == record['parent'] and info['project'] == record['main']
+          and info['cwd'] == config.get('workdir') == record['tree'] and info['worktree']['base'] == record['base'],
           'New conversation or checkout mismatch. Not sending.')
-    branch = name
-    if record['vcs'] == 'git':
-        check(git(tree, 'branch', '--show-current').strip() == name and git(tree, 'rev-parse', 'HEAD').strip() == base,
-              'The new Git branch or revision changed.')
-    else:
-        here = hgflow.current(tree)
-        check((here['bookmark'] or None) == record['bookmark'] and here['node'] == base,
-              'New Share bookmark or revision mismatch. Not sending.')
-        branch = here['bookmark'] or here['branch']
-    check(info['worktree']['branch'] == branch, 'New conversation branch mismatch. Not sending.')
+    branch = verify(record)
+    check(info['worktree']['branch'] == (record.get('bookmark') or branch), 'New conversation branch mismatch.')
     if selection is not None:
         conversation_branch.save_merge(folder, selection)
     session.set_title(folder, record['title'])
