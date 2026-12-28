@@ -1,7 +1,7 @@
 # 本地定制功能清单
 
 本表登记 `local-dev` 已集成的功能，不把设计提案、外部用户 Skill 或仅存在于其他工作树的原型当作已交付功能。
-本次核对基线：官方 `v0.2.0` 后至 `f65b5a4`，合并前本地 `0b50c74`。上游栏仅描述该官方基线，升级后须复查。
+本次核对基线：官方 `v0.2.1` Preview（`455669e`），合并前本地 `10af620`。上游栏仅描述该官方基线，升级后须复查。
 开发规则见 [AGENTS.md](../AGENTS.md)，内核例外和升级流程见 [扩展文档](extensions.zh-CN.md)。
 
 ## 功能与来源
@@ -42,14 +42,14 @@
 | F028 | Git/Hg 主线、手动和 AI 自动合并 | `feature/merge-target`、`feature/hg-merge-target`、`feat/ai-merge` | 应用层 | 部分：合并回主工作树 |
 | F028 合并命令 | `/merge` 与 AI 自动合并共用执行规则 | `builtin-merge` | 应用层 | 无 |
 | F029 | [浏览器按钮耗时与 Git/Hg 主线专项](button-perf.md) | `button-perf`、`mainline-perf` | 仅测试 | 功能 E2E 不统计按钮耗时 |
-| F030 | 新对话工作树、分支和主线输入框，子对话配对编号，首发绑定或新建 | `checkout-layout` | 应用层 | 部分：创建独立工作树、#1093、#1114 |
+| F030 | 新对话工作树、分支和主线输入框，子对话配对编号，首发绑定或新建 | `checkout-layout` | 应用层 | 部分：创建独立工作树、#1093、#1114、#1174 |
 | F031 | 新对话为普通项目初始化 Git 或 Hg，可选空提交与初始书签 | `checkout-layout` | 应用层 | 无 |
 | F032 | 对话树按钮双下划线，按结束时间和点击次数独立缩短 | `feature/tree-underlines` | 应用层 | 无 |
 | F033 | Git/Hg 项目工作树快照、手动分段刷新、占用数和对话名单 | `feature/worktree-snapshot` | 应用层 | 无等价实现 |
 | F034 | 任务面板：固定任务数据、多个平级资料目录、对话创建、手动刷新归档及确认后执行 | `任务面板`、`任务面板优化` | 适配 | 无等价实现 |
 | F035 | 对话树偶数项目分组显示略亮底色 | `project-divider` | 应用层 | 无等价实现 |
 | F036 | 按会话自动保存阅读位置，切换或重开后恢复 | `feature/user-message-emphasis` | 应用层 | 部分：会话内锚点 |
-| F037 | 对话级 Bot：职责、记忆、技能索引、手动 AI 整理记忆与例行任务只读入口 | `bot-panel`、`bot` | 适配 | 无等价实现 |
+| F037 | 对话级 Bot：职责、记忆内引用技能、手动 AI 整理记忆与例行任务只读入口 | `bot-panel`、`bot` | 适配 | 无等价实现 |
 | F038 | `/wait` 等待引用对话空闲后发送 | `local-dev-wait` | 应用层 | 无 |
 | F039 | 对话模式菜单：正常、只读、禁止输入 | `FreeHand-Waterfall-01` | 适配 | 无 |
 | F040 | 对话树选中项目，空白对话区与项目设置、工作树、只读分支分页 | `FreeHand-Waterfall-03` | 应用层 | 无等价实现 |
@@ -58,11 +58,11 @@
 | F043 | 对话内查找默认只查问答，可包含执行过程 | `sync/upstream-features` | 应用层 | #1037 |
 | F044 | 项目额外目录参与 `@` 文件补全 | `sync/upstream-features` | 应用层 | #968、#1092 |
 | F045 | 模型栏显示当前及下一轮的推理强度 | `sync/upstream-features` | 应用层 | #994 |
-| F046 | 交互提问、异步回答或等待用户回答 | `sync/upstream-features` | 内核 | #971、#983 |
-| F047 | 可信项目共享快照预热 | `sync/upstream-features` | 应用层 | 部分：#1040，不采用超时放行 |
+| F046 | 交互提问、异步回答或等待用户回答 | `sync/upstream-features` | 内核 | #971、#983、#1128、#1153、#1156、#1160、#1176 |
+| F047 | 可信项目共享快照预热 | `sync/upstream-features` | 应用层 | 部分：#1040、#1098，不采用超时放行 |
 | F048 | 按需启用 Astra Persistent 推理 | `sync/upstream-features` | 内核 | #933 |
 | F049 | 侧栏分页浏览和筛选项目、项目会话及无项目会话 | `sync/upstream-desktop` | 应用层 | #931、#1080、#1086、#1133、#1134、#1136 |
-| F050 | 提示避开输入区，区分请求失败、重试和用户停止 | `sync/upstream-desktop` | 应用层 | #1008、#1019 |
+| F050 | 提示避开输入区，区分请求失败、重试和用户停止 | `sync/upstream-desktop` | 应用层 | #1008、#1019、#1150、#1152 |
 | F051 | 交互终端离开会话时触发 `on_session_end` | `sync/upstream-terminal` | 应用层 | #875 |
 | F052 | Print 模式通过 `--fork` 在副本中继续 | `sync/upstream-terminal` | 应用层 | #665 |
 | F053 | 默认配置发现共享个人 Skills，设置中只读展示 | `sync/upstream-terminal` | 应用层 | #1015 |
@@ -96,7 +96,7 @@
 | F011 Git | `git_executable.py`、`vcs.py`、`workbench.py` | 仅进程缓存；检测 macOS 系统 Git 和备选 Git 的工作树能力 |
 | F011 重开 | `extensions/reopen_checkout.py`、`web/reopen-checkout.js` | 只读复核绑定；同目录变化见 F019，核对锁与旧快照隔离 |
 | F012 合并 | `web/merge-target.js`、`web/conversation-tree.js`、`web/state.js` | 仅当前分支待合入主线时显示 F028 双向箭头 |
-| F012 切换 | `web/session-open.js`、`web/app.js`（`fix/session-open`） | 按下时延后重绘，合并重复请求，失败保留原对话连接 |
+| F012 切换 | `web/session-open.js`、`web/app.js`（`fix/session-open`） | 按下时延后重绘，合并重复请求，切换成功前保持连接，慢概览不阻塞消息 |
 | F012 | `conversation_tree.py`、`extensions/context.py`、`web/conversation-tree.js` | `conversation-tree.json`；项目边界与顺序 |
 | F013 | `scheduler/`、`server.py`、`web/scheduler.js` | `scheduler/<会话ID>.json`；计划、最近 15 条记录及待领通知 |
 | F014 | `extensions/rewind.py`、`control.py`、`ui.py` | 会话 `messages.json` 与上下文；两端不切断工具配对 |
@@ -134,12 +134,13 @@
 | F043 | `web/app.js`、`extensions/history.py` | 保留 64 轮窗口、分页和按需工具预览 |
 | F044 | `inputs.py`、`session.py`、`server.py`、`ui.py` | 按项目保存 `additional_directories`，不改变工作目录 |
 | F045 | `web/app.js`、`web/composer.css` | 待生效设置以会话状态为准，兼容紧凑输入区 |
-| F046 | `questions.py`、`runtime/agent.py`、`control.py`、`ui.py` | 待答状态留在交互宿主内存，自动任务不提供提问工具 |
-| F047 | `snapshots.py`、`gitpaths.py`、`server.py`、`ui.py` | 预热使用独立索引，发送时重查，仍等正式检查点；恢复前先规划所有路径 |
+| F046 | `questions.py`、`runtime/agent.py`、`control.py`、`ui.py` | 交互提问默认开启，`request_user_input: false` 关闭；自动任务不提供提问工具 |
+| F047 | `snapshots.py`、`gitpaths.py`、`server.py`、`ui.py` | 独立索引预热，发送时重查，等正式检查点记录忽略路径；恢复前规划所有路径 |
 | F048 | `runtime/agent.py`、`runtime/providers.py`、`session.py` | 仅支持的直连 Responses 模型和 API Key，默认不开启 |
+| F049 项目 | `server.py`、`web/app.js`、`web/project-panel.js` | 别名不改变路径，最近列表默认无项目 3、每项目 6、项目 4 |
 | F049 搜索 | `session_search.py`、`export.py`、`server.py` | 配置目录的 `search.sqlite3` 保存问答文本供跨会话搜索，与 F003、F043 分离 |
 | F049 | `server.py`、`session.py`、`web/app.js`、`web/i18n.js`、`web/conversation-tree.js` | 侧栏局部翻译，分页与各视图独立，概览按项目及树模式更新 |
-| F050 | `web/app.js`、`web/app.css` | 提示跟随对话区，保留停止、重试和诊断操作 |
+| F050 | `web/app.js`、`web/app.css` | 提示跟随对话区；仅对当前失败提供重试，继续已保存步骤，不回退重发 |
 | F051 | `hooks.py`、`ui.py` | 跨目录恢复时先在原目录发送结束事件 |
 | F052 | `cli.py`、`session.py`、`control.py` | 副本分块复制完整日志行，仍共用原工作目录 |
 | F053 | `session.py`、`web/app.js` | 共享目录不进入自定义配置；元数据不完整时只允许手动调用 |
@@ -221,18 +222,35 @@ F013 每个对话最多绑定一个计划，复用该对话的模型和工作目
 复用服务内 Controller；手动忙碌跳过不丢原计划。开启 AI 自主续行时自动使用内置约定。
 权限、触发及费用见 [定时任务说明](scheduler.zh-CN.md)。
 
-F016 已移除。F018 将 `/init`、`/review`、`/plan`、`/worktree`、`/merge` 作为内置消息命令，不自动列入新对话的技能列表。
+F016 已移除。F018 将 `/init`、`/plan`、`/worktree`、`/merge`、`/review`、`/simplify`、`/refactor`、`/optimize`、
+`/verify`、`/acceptance`、`/debug`、`/test`、`/impact`、`/commit`、`/handoff`、`/cleanup`、`/docs`、`/explore`、`/compare`
+作为内置消息命令，不自动列入新对话的技能列表。
 受信任的项目命令、个人命令、同名技能均可覆盖默认命令。个人版 `commands/worktree.md` 移出后才使用内置版。
 消息命令和技能名后可用空格、换行或制表符分隔参数。终端行内补全仅列技能，不把普通 Markdown 命令作为行内技能。
 网页和桌面端允许正文穿插或重复消息命令和技能，在光标处补全，用行内标签展示；引用和附件仍属于整条消息。
 各命令以后一条有效调用为参数边界，按原文顺序展开成一个模型回合，跳过代码、路径、界面命令和内置 `/trim`。
 复制、撤回和回退使用原文。日志保留发送时的命令类型，旧记录不反推命令。
+`/review` 默认只读审核暂存、未暂存及新增文件，也可指定提交、分支或文件。检查需求符合度和代码质量，区分新增与已有问题，按严重程度说明位置、触发条件和影响。
+`/simplify` 只在有明确收益时简化指定代码或本次任务的改动，以可读性和可维护性而非行数为准，验证行为不变。
+`/refactor` 重构指定范围的代码，避免过度设计和夹带功能变更。较大重构分步验证行为不变，性能优化尽可能提供前后实测对比。
+`/optimize` 优先实测定位瓶颈，保持行为不变，在可比条件下报告优化前后数据。无法实测时明确说明。
+区分测量波动与实际收益，确认无效或引发回归时只撤销自身对应的优化改动。
+`/verify` 默认只验证本次改动，以最终改动对应的实测证据区分通过、失败和未验证，不把本地结果当成目标环境结果。
+`/acceptance` 依据已确认需求逐项核对交付证据，检查遗漏、偏差和额外改动，测试通过不等于验收通过。
+审核、验证、验收不主动改代码；这些约定由命令正文表达，不额外调度。
+`/debug` 依据复现和证据定位根因，区分只排查与修复。`/test` 按预期行为补充测试，尽可能验证回归用例修复前失败、修复后通过。
+`/impact` 只读分析依赖和影响范围，区分事实与推测。`/commit` 默认只提交本次任务改动，保留无关暂存状态，不默认推送。
+`/handoff` 只整理可独立使用的交接说明，不默认创建对话、工作树或派发任务。实际交接使用 `/worktree`。
+`/cleanup` 默认只清理本次任务确认无用的遗留项。`/docs` 按实际实现同步相关文档。两者只要求检查时不改文件。
+`/explore` 只读追踪代码和调用关系。`/compare` 只读对比方案、实现或版本，不切换分支或改动工作区。
 首次 `/plan` 开始规划，普通讨论不算开启。规划中再次调用只汇总、不授权执行；明确要求动手后在当前对话组织执行。
+对照需求和现有实现按需拆分可独立验收的任务，按依赖和关键路径安排顺序，权衡并行收益、协调成本及修改冲突后建议分工。
 方案详略按任务规模决定，区分预算和预计耗时；用 `/worktree` 交接时传递完整方案，包括时间预算和退出条件。
 规划、只读调查、时间预算与退出条件都依赖对话中的提示词，不新增持久状态、强制只读、精确定时或自动调度。
 交接默认从父对话当前工作副本的已提交版本创建，`--base` 优先；无父对话时从主目录当前提交创建。Git 仍使用独立分支。
 交接命名遵循用户指定和项目惯例，支持大写、数字开头和层级分支；`--title` 可另取子对话标题，目录名由任务名派生。
 按项目、发起对话、模式和名称防重。未投递且无遗留资源可以重试；清理后名称可复用，投递未确认时不重发。
+两种交接共用创建流程。子对话首发前核对实际工作目录；当前对话只记录待切换和结果，同路径替换也不切换。
 Hg 交接默认只创建同名 Share，沿用起点的命名分支；显式指定 `--bookmark` 才创建同名独立书签。
 `/worktree` 默认沿用发起对话连接；仅用户指定分组或授权跨连接选择时，查询和创建可用 `--connection` 指定 ID 或唯一名称。
 `models --json` 只列连接名称、ID 和所选连接的候选信息。`--model`、`--effort` 首条消息前生效，不改变父对话或全局默认值。
@@ -329,6 +347,7 @@ F028「AI 自动合并」仅在已有对话底栏主线菜单中设置，默认�
 开关按对话保存。开启后底栏显示星标；取消或更换主线清除授权，来源目录、分支或
 活动书签不匹配时不生效。同一目标不能开启。
 由 `extensions/auto_merge.py` 在 Web 每轮开始时读取设置，不干预已启动的回合，不在后台执行合并。
+未开启时普通回合不追加合并提示，也不为自动合并查询版本库。
 本轮合并指令临时附在系统提示词末尾，固定规则在前、仓库数据在后，不写入用户消息或对话历史。
 开启后 AI 判断开发任务及执行时机，开发前按需只同步主线，交付前复用内置 `commands/merge.md` 完整流程。
 `/merge` 可独立调用，默认同步主线、验证、合入并回同步，冲突在开发工作树解决后继续。可限定方向或本次目标。
@@ -436,9 +455,9 @@ AI 批量整理写入中断时，保留已写入任务，报告新增、写入�
 操作按状态区分：已取消提供恢复，待验收提供继续开发和验收（验收仅改状态不发送消息），待确认提供处理，
 已阻塞提供处理阻塞；状态变更与发送消息分开，实际执行需二次确认，子对话选项默认不勾选，取消不发送。
 创建和整理检查活动及归档标题，归档按文件名预筛选；编辑改名检查活动标题。子对话继承当前工作位置。
-执行回合收到提交要求时，提示要求在提交代码前用 `freehand task update` 校验并更新指定任务文件，再随代码
-一起提交（Git/Hg）；预更新后仅核对末尾结果，不再写脏；未预更新时保留回合末导入。命令只更新执行
-字段、保留用户手改及无关字段；不能保证模型一定按提示先更新，也不能自动暂存、提交、合并或推送。
+AI 执行进度只通过 `freehand task update` 更新指定任务的执行字段，校验工作位置、目标和版本，保留用户手改。
+有提交要求时在 Git/Hg 提交前更新任务文件，无提交要求也使用同一命令。执行结束不解析回复或再次写任务文件，
+未调用或命令失败不从回复补写。只有「AI 整理任务」从回复 JSON 导入新增项。面板不自动暂存、提交、合并或推送。
 未保存编辑在搜索、筛选、排序、修改资料目录时保留，刷新、切换分页或关闭面板需要放弃时复用确认弹窗。
 
 F035 对话树中按项目顺序为偶数位置的 `.proj` 分组增加略亮底色：浅色主题 `#ffffff`，深色主题 `#1e1e24`。仅作用于 `#tree-groups > .proj:nth-child(even)`，不改变边距、行高、点击区域、折叠、层级和滚动，列表视图与其他界面不受影响。
@@ -503,6 +522,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F030 子对话 | `test_web_child_checkout.py`、`test_checkout_draft.py`、F012 和 F033 |
 | F030 释放 | `test_web_draft_cleanup.py`、`test_web_dialogs.py`、`test_web_daily.py`、F031、F033 |
 | F030 首屏 | `test_project_access.py`、`test_web_draft_speed.py`、`test_web_e2e_more.py`、F012、F019 |
+| F030 跨项目草稿 | `test_web_slow_service.py`、`test_web_composer.py`、`test_web_attachments.py` |
 | F030 首发 | `test_web_slow_service.py`、`test_web_child_checkout.py`、`test_web_attachments.py` |
 | F030 | `test_checkout_draft.py`、`test_web_checkout_draft.py`、`test_hg_draft.py`、`test_web_hg_draft.py`、F010、F028 |
 | F031 | `test_project_init.py`、`test_web_project_init.py`、F030 |
@@ -523,12 +543,15 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F044 | `test_inputs.py`、`test_server.py`、`test_web_daily.py` |
 | F045 | `test_web_composer.py`、`test_web_model_worktree.py` |
 | F046 | `test_user_input.py`、`test_web_user_input.py`、`test_bot_memory.py`、`test_read_only.py` |
-| F047 | `test_snapshots.py`、`test_mercurial.py`、`test_web_snapshot_warm.py`、`test_snapshot_stale_lock.py` |
+| F046 回放 | `test_web_tool_titles.py`、`test_web_history_window.py`、`test_terminal.py` |
+| F047 | `test_snapshots.py`、`test_mercurial.py`、`test_snapshot_stale_lock.py` |
+| F047 预热与等待 | `test_web_snapshot_warm.py`、`test_web_snapshot_wait.py` |
 | F048 | `test_persistent.py`、`test_web_model_picker.py`、`test_model_efforts.py` |
+| F049 别名与数量 | `test_web_project_panel.py`、`test_web_polish.py`、`test_config_schema.py`、`test_web_e2e_more.py` |
 | F049 缓存与搜索 | `test_session_search.py`、`test_web_slow_service.py`、`test_web_ui.py`、`test_web_storage.py` |
 | F049 概览 | `test_server.py`、`test_web_sessions.py`、`test_web_workbench.py`、`test_web_draft_speed.py` |
 | F049 | `test_web_e2e_more.py`、`test_web_no_project.py`、`test_web_server_extras.py`、`test_web_layout.py` |
-| F050 | `test_web_polish.py`、`test_web_retry.py` |
+| F050 | `test_web_polish.py`、`test_web_retry.py`、`test_web_e2e_more.py`、`test_server.py` |
 | F051 | `test_interactive.py` |
 | F052 | `test_setup.py`、`test_server.py`、`test_history_pages.py` |
 | F053 | `test_shared_skills.py`、`test_skill_disable_model_invocation.py`、`test_web_workbench.py` |
@@ -548,14 +571,13 @@ F037 Bot 是现有对话的一种模式，不是单独的助手或聊天窗口�
 名称、模型、项目、工作位置和运行状态均取原对话，改名后分页同步显示；同名对话按会话 ID 隔离，互不影响。
 开关和编辑本身不发消息、不调用模型、不改变工作树或定时任务，普通对话照常使用定时任务。
 
-职责、记忆和技能各为一个常显多行文本框，可直接编辑或清空，自动保存到当前对话。
-技能按 `/name` 每行一个，输入 `/` 可按前缀筛选本对话可用技能，支持点击或键盘补全，删除整行即可移除。
-原固定技能沿用同一份配置，不修改或删除技能本体。三框均不写入聊天草稿。
-开启时，控制器每轮临时附加已保存的职责、记忆和允许模型使用的所选技能索引（名称、描述、路径）。
+职责和记忆各有一个文本框，自动保存到当前对话，不写入聊天草稿。技能并入记忆，不再单独配置。
+行首或空白后输入 `/` 可用鼠标或键盘补全技能。按正文首次出现顺序提取 `/name`，跳过代码、路径和不可用项。
+开启时，控制器每轮临时附加职责、记忆和可供模型使用的引用索引（名称、描述、路径），不改技能本体。
 记忆限 2,000 个字符，超限提示并保留原文，整段不发送。改动及关闭从下一轮生效，同轮工具续请求复用。
 点击记忆框右上角「AI 整理」在原对话发起普通回合，沿用当前可用上下文和工具权限，忙时提示等待。
 请求和回复留在对话历史。仅解析该次成功回合的最终回复，不注册全局命令，不调用独立模型。
-预览可编辑，不参与自动保存；取消恢复原文，采用前复核原记忆和开关。不自动收集记忆。
+整理提示要求保留已有技能引用和使用条件。预览可编辑、可补全技能，不参与自动保存；取消恢复原文，采用前复核原记忆和开关。不自动收集记忆。
 关闭时不扫描技能、不查计划。开启后例行任务只读当前对话的计划摘要，不申请写锁，状态文案复用定时任务分页。
 排队和启动中不显示为运行中；计划文件不可读时只在该行提示「暂不可用」。整行始终跳到原「定时任务」分页，
 Bot 内不提供管理操作。不做自动学习、隐藏注入或后台执行。

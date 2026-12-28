@@ -99,6 +99,7 @@
     "Skills": "技能", "About": "关于", "Close": "关闭", "Cancel": "取消", "OK": "确定", "Save": "保存",
     "Remove": "移除", "Delete": "删除", "Replace": "替换", "Continue": "继续", "Open": "打开",
     "Refresh local branches": "刷新本地分支",
+    "Copy Markdown": "复制 Markdown", "Wrap lines": "自动换行", "Unwrap lines": "取消自动换行",
     "Copy path": "复制路径", "Refresh": "刷新", "Copy": "复制", "Download": "下载", "Preview": "预览",
     "Open in app": "用应用打开", "File preview": "文件预览", "Rendered": "预览", "Source": "源码",
     "Show in Finder": "在 Finder 中显示", "Show in folder": "显示所在文件夹",
@@ -110,6 +111,7 @@
     "Scheduled tasks": "定时任务",
     "Files": "文件", "Git": "Git", "Terminal": "终端", "Activity": "活动", "More…": "更多…",
     "Loading…": "加载中…", "Try again": "重试", "Workbench": "工作台", "Working files": "工作文件",
+    "Continue from the last saved step": "从上次保存的进度继续",
     "Conversation data": "会话数据", "All files": "全部文件", "Changed files": "改动文件", "Name": "名称",
     "Recently modified": "最近修改", "Folder": "文件夹", "Editor": "编辑器", "Save as…": "另存为…",
     "Feedback": "反馈", "Review feedback": "评审反馈", "Comment / feedback": "评论 / 反馈",
@@ -222,6 +224,7 @@
     "Open in Preview": "在预览中打开",
     "New session here": "在此新建会话",
     "Copy its path": "复制路径",
+    "Project name": "项目名称", "Use folder name": "使用文件夹名",
     "Remove from the sidebar": "从侧栏移除",
     "Export as a web page": "导出为网页",
     "Export as Markdown": "导出为 Markdown",
@@ -351,6 +354,7 @@
       + "未改动任何文件，检查点已保留。请单独还原其他文件，或使用 Git 处理此仓库。"],
     [/^Read only · (.+)$/, "只读 · $1"],
     [/^Retrying in (\d+)s$/, "$1 秒后重试"],
+    [/^Asked (\d+) questions$/, "问了 $1 个问题"],
     [/^Reconnecting (\d+\/\d+)$/, "正在重新连接 $1"],
     [/^Retrying request (\d+\/\d+)$/, "正在重试请求 $1"],
     [/^Retrying empty reply (\d+\/\d+)$/, "正在重试空回复 $1"],
@@ -535,12 +539,22 @@
     "Brief updates before tools, at key findings and when work goes quiet. On by default.":
       "在调用工具前、有重要发现或持续未汇报时简短更新。默认开启。",
     "Asked": "已提问", "Answered": "已回答", "Sent to the conversation": "已发送至对话",
+    "Asked 1 question": "问了 1 个问题", "Waiting": "等待回答", "Skipped": "已跳过", "stopped": "已停止",
+    "no result": "没有结果",
+    ["Another session overlapped this turn in the same folder. Authorship is ambiguous; review the diff and "
+      + "restore individual changes in Git, or use separate worktrees for parallel work."]:
+      "另一个会话在同一目录里与这一轮同时改过文件，无法确定哪些改动属于谁。"
+        + "请查看差异并在 Git 中逐项恢复，或为并行的工作使用独立的工作树。",
     "Skip": "跳过", "Waiting for your answer": "等待你的回答", "Something else…": "其他回答…",
-    "Questions for you": "待回答问题",
+    "Questions for you": "待回答问题", "1 question for you": "1 个问题等你回答",
+    "To answer": "待回答",
     "Type your answer…": "输入你的回答…", "Send answer": "发送回答", "Send answers": "发送回答",
-    "Previous question": "上一题", "Go to next question": "下一题", "Next": "下一题",
-    "Skip all": "全部跳过",
-    "Hide question": "收起问题", "Waiting for your answer.": "正在等待你的回答。",
+    "Previous question": "上一题", "Go to next question": "下一题", "Next": "下一题", "Skip all": "全部跳过",
+    "Hide question": "收起问题", "Show question": "展开问题", "Question": "提问",
+    "Waiting for your answer.": "正在等待你的回答。",
+    "Pending": "待回答", "Questions already pending": "已有待回答的问题",
+    "Not pending": "无需等待", "No longer waiting for this request": "不再等待此问题的回答",
+    "Skip group": "跳过本组", "Send group": "发送本组回答",
     "Still working. Answer when you can.": "任务仍在进行，随时可以回答。",
     "Answer to continue from here.": "回答后将继续此任务。",
     "Next question": "下一问建议", "Enable next-question suggestions?": "开启下一问建议？",
@@ -609,6 +623,11 @@
     "It answers, and offers no tools.": "它有响应，但没有提供工具。",
     "From this project": "来自此项目", "Instructions for every conversation": "每个会话的说明",
     "Where things are": "文件位置",
+    "Configuration reference": "配置参考文档",
+    "Open file": "打开文件",
+    "Could not create config.json. Check the settings folder permissions.":
+      "无法创建 config.json，请检查设置目录权限。",
+    "The settings path is not a regular file.": "设置路径不是常规文件。",
     "The terminal has the same conversations: freehand -c continues the latest one here, freehand --resume picks one.":
       "终端里是同样的会话：freehand -c 继续最近的一个，freehand --resume 选择一个。",
     "No changes yet": "还没有改动", "Nothing changed": "没有改动", "Changes are not tracked here": "这里不跟踪改动",
@@ -632,7 +651,9 @@
     [/^The (.+) API$/, "$1 接口"], [/^New conversation in (.+)$/, "在 $1 中新建会话"],
     [/^(Unsent draft|Finished, unread|Conversation failed|Running) \((\d+)\)$/, (_, label, n) => `${zh[label]}（${n}）`],
     [/^Running: (\d+)$/, "运行中：$1"], [/^Needs review: (\d+)$/, "待查看：$1"],
-    [/^(\d+) conversations? working$/, "$1 个会话正在运行"],
+    [/^(\d+) conversations? working$/, "$1 个会话正在运行"], [/^(\d+) questions for you$/, "$1 个问题等你回答"],
+    [/^Questions (\d+–\d+)$/, "第 $1 题"], [/^Waiting for answers (\d+–\d+)$/, "等待回答第 $1 题"],
+    [/^(\d+) to answer$/, "$1 个待回答"],
     [/^(\d+) conversations? finished since you last looked$/, "$1 个会话已完成，尚未查看"],
     // a picker group pick, with the connection's name and the model both captured
     [/^New conversations will use (.+) with (.+)$/, "新会话将使用 $1 的 $2"],
@@ -652,10 +673,13 @@
   let language = "en", scheduled = false;
   // the conversation itself is never translated, only the chrome around it (the welcome page, the folded work's
   // summaries, the footers of replies)
-  const excluded = "#log .say,#log .you,#log .step,code,pre,.math,textarea,.file-name,.commit-row,"
+  const excluded = "#log .say,#log .you,#log .step:not(.asked),code,pre,.math,textarea,.file-name,.commit-row,"
     + ".palette-option,.conversation-chip .reference,#title,.terminal-screen,.d-body,.diagnostic,"
-    + ".model-status,#next-question-text,.raw";
-  const roots = "#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,#log .welcome,"
+    + ".model-status,#next-question-text,.raw,.receipt .said";
+  // Only translate application controls inside messages, never the author's words.
+  const inlineControls = ".code-tools:has(> [data-md-view]),#log .pending-first > .starting,#log .asked-skipped";
+  const roots = inlineControls + ",#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,"
+    + "#log .welcome,#log .receipt.err,#log .step.asked > summary,"
     + "#log details.work > summary,#log .turn > summary,#log .retry-status,#log .transport-warning,"
     + "#log .history-edge,#log .foot,#log .ctx,#log .tag,#log .chip,#latest,"
     + ".timeline:has(> .timeline-history:not([hidden])),.timeline-stats";
@@ -665,10 +689,11 @@
       if (!root.isConnected) continue;
       // A closed drawer keeps its previews mounted. Opening it updates the header and schedules another pass.
       if (root.id === "drawer" && root.hidden) continue;
+      const control = root.matches(inlineControls);
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const node = walker.currentNode;
-        if (node.parentElement?.closest(excluded)) continue;
+        if (!control && node.parentElement?.closest(excluded)) continue;
         let source = originals.get(node) || node.nodeValue;
         if (node.nodeValue !== source && node.nodeValue !== translate(source)) source = node.nodeValue;
         const translated = translate(source);
@@ -678,7 +703,7 @@
         if (node.nodeValue !== value) node.nodeValue = value;
       }
       for (const node of root.querySelectorAll("[placeholder],[aria-label],[title]")) {
-        if (node.closest(excluded)) continue;
+        if (!control && node.closest(excluded)) continue;
         for (const key of ["placeholder", "aria-label", "title"]) {
           const originalKey = "data-i18n-" + key;
           const now = node.getAttribute(key);

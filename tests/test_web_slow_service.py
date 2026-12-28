@@ -105,12 +105,13 @@ def test_a_first_message_shows_it_is_on_its_way_and_says_when_it_was_not_sent(pa
     session.set_trust(tmp_path, True)
     page.eval(HOLD % "path === '/api/sessions' && body")
     written = page.eval("draftKey()")
-    page.eval("input.value = 'First message'; grow(); void send()")
+    note = "log.querySelector('.starting')"
+    assert page.eval(f"input.value = 'First message'; grow(); void send(); !{note}")
     page.wait_for("held.length === 1")
     assert page.eval("input.value") == ""
-    note = "document.querySelector('#outbox .starting')"
-    assert page.eval(f"!$('outbox').hidden && {note}.querySelector('.queue-preview').textContent") == "First message"
-    assert "Starting the conversation" in page.eval(f"{note}.textContent")
+    assert page.eval("!log.querySelector('.welcome') && $('outbox').hidden")
+    assert page.eval("log.querySelector('.you .text')?.textContent") == "First message"
+    page.wait_for(f"{note}?.textContent.includes('Starting the conversation')")
     page.eval(f"openFolder({json.dumps(other)}).then(() => true)")  # the old send is still pending
     assert where(page) == 'other-project'
     assert page.eval("view.sending && !document.querySelector('.where[aria-busy]')")
@@ -125,6 +126,93 @@ def test_a_first_message_shows_it_is_on_its_way_and_says_when_it_was_not_sent(pa
     page.eval(f"{toast}.querySelector('button').click()")
     page.wait_for("!view.opening && !view.going && input.value === 'First message'")
     assert page.eval("draftKey()") == written
+
+
+@pytest.mark.parametrize("echo_first", [True, False])
+def test_first_message_is_visible_through_opening_and_echoed_only_once(page, tmp_path, echo_first):
+    session.set_trust(tmp_path, True)
+    page.eval(HOLD % "path === '/api/sessions' && body")
+    page.eval("""
+        window.delayed = api;
+        api = async (path, body) => {
+          if (!path.endsWith('/message')) return delayed(path, body);
+          window.firstBody = body;
+          await new Promise(go => window.ack = go);
+          return {result:'started'};
+        };
+        input.value = 'First message'; view.files = [{name:'demo.txt', path:'/tmp/demo.txt'}];
+        const url = document.createElement('canvas').toDataURL();
+        view.images = [{name:'demo.png', data:url.split(',')[1], url}];
+        grow(); void send(); void send();
+        window.bubble = log.querySelector('.you');
+    """)
+    page.wait_for("held.length === 1")
+    assert page.eval("!!bubble && !log.querySelector('.welcome') && $('outbox').hidden")
+    assert page.eval("bubble.querySelector('.text').textContent") == "First message"
+    assert page.eval("bubble.querySelector('.sent-file').textContent") == "demo.txt"
+    assert page.eval("!!bubble.querySelector('.pics img') && !bubble.querySelector('.back')")
+    page.eval("release()")
+    page.wait_for("Boolean(window.ack)")
+    assert page.eval("bubble.isConnected && !log.querySelector('.welcome')")
+    assert page.eval("asked.filter(path => path === '/api/sessions').length") == 1
+    echo = "show({type:'user', n:0, text:firstBody.text, images:1})"
+    if echo_first:
+        page.eval(echo)
+    page.eval("ack()")
+    page.wait_for("!view.sending")
+    assert page.eval("log.querySelectorAll('.you').length") == 1
+    if not echo_first:
+        page.eval(echo)
+    assert page.eval("log.querySelectorAll('.you').length") == 1
+    assert page.eval("!!log.querySelector('.you .back') && !log.querySelector('.starting, .welcome')")
+    assert page.eval("log.querySelectorAll('.you .pics img').length") == 1
+    assert page.eval("view.sent.length") == 1
+
+
+def test_first_preview_keeps_command_and_conversation_labels_out_of_sent_text(page, tmp_path):
+    session.set_trust(tmp_path, True)
+    page.wait_for("view.commands.some(c => c.name === 'plan')")
+    page.eval("""
+        view.overview.ready = true;
+        window.realApi = api;
+        api = (path, body, ...rest) => {
+          if (!path.endsWith('/message')) return realApi(path, body, ...rest);
+          window.posted = body;
+          return new Promise((ok, fail) => window.rejectPost = fail);
+        };
+        view.files = [{conversation:'notes', name:'Notes'}];
+        setInput('/plan check'); drawThumbs(); grow(); void send();
+    """)
+    page.wait_for("!!window.rejectPost")
+    assert page.eval("log.querySelector('.pending-first .command-chip').textContent") == '/plan'
+    assert page.eval("log.querySelector('.pending-first .conversation-refs').textContent") == 'Notes'
+    assert page.eval("[posted.text, posted.references]") == ['/plan check', ['notes']]
+    page.eval("rejectPost(Error('Offline'))")
+    page.wait_for("!view.sending")
+    assert page.eval("[draftText(),view.files.map(f => f.conversation)]") == ['/plan check', ['notes']]
+
+
+@pytest.mark.parametrize("stage", ["create", "send"])
+def test_failed_first_message_restores_the_welcome_message_and_attachments(page, tmp_path, stage):
+    session.set_trust(tmp_path, True)
+    page.eval(f"window.failAt = {json.dumps('/api/sessions' if stage == 'create' else '/message')}")
+    page.eval("""
+        window.realApi = api; view.overview.ready = true;
+        api = (path, body) => path.endsWith(failAt) ? new Promise((_, fail) => window.fail = fail)
+          : realApi(path, body);
+        input.value = 'Try again'; view.files = [{name:'notes.txt', text:'notes'}];
+        const url = document.createElement('canvas').toDataURL();
+        view.images = [{name:'demo.png', data:url.split(',')[1], url}];
+        grow(); void send();
+    """)
+    page.wait_for("Boolean(window.fail)")
+    assert page.eval("!!view.session") == (stage == "send")
+    assert page.eval("!!log.querySelector('.you') && !log.querySelector('.welcome')")
+    page.eval("fail(Error('Could not start'))")
+    page.wait_for("!view.sending")
+    assert page.eval("!!log.querySelector('.welcome') && !log.querySelector('.you, .starting')")
+    assert page.eval("[input.value, view.files[0].name, view.images[0].name]") == ["Try again", "notes.txt", "demo.png"]
+    assert "Could not start" in page.eval("$('notice').textContent")
 
 
 @pytest.mark.parametrize("prefix", ["!", "!!"])
@@ -212,15 +300,16 @@ def test_unsent_child_message_returns_to_its_parent_and_keeps_attachments(page, 
 def test_current_conversation_tracks_the_stream_even_when_the_overview_is_stale(page):
     page.eval("""
         view.session = 'live';
-        const live = {id: 'live', title: 'Draft release notes', updated: 100, busy: false};
+        const live = {id: 'live', title: 'Draft release notes', asked: 90, updated: 100, busy: false};
         view.overview.no_project.sessions = [{id: 'old', title: 'Older', updated: 100}, live];
         view.overview.pinned = [{...live, pinned: true}];
         view.overview.projects = [{path: '/demo', name: 'Demo', sessions: [
             {id: 'other', title: 'Build', updated: 100, busy: true}
         ]}];
         setState({id: 'live', project: null, busy: false}); drawSessions();
-        setState({...view.state, busy: true});
+        setState({...view.state, busy: true, since: Date.now() / 1000 - 135});
     """)
+    assert page.eval("document.querySelector('#conversation-list .current .meta').textContent") == "2m"
     status = """[Boolean(document.querySelector('#conversation-list .row:first-child.current .dot.working')),
                  Boolean(document.querySelector('#pinned-list .current .dot.working')),
                  document.querySelector('#inbox .running').textContent]"""
@@ -233,6 +322,33 @@ def test_current_conversation_tracks_the_stream_even_when_the_overview_is_stale(
     page.eval("setState({...view.state, elsewhere: true}); view.sectionsFolded.add('conversations'); drawSessions()")
     assert page.eval("!!document.querySelector('#conversations .side-head .dot.working')")
     assert page.eval("document.querySelector('#inbox .running').textContent") == '2'
+
+
+def test_sidebar_times_running_turns_from_the_request_not_tool_updates(page):
+    before, after, idle, boundaries = page.eval("""
+        (() => {
+          const now = Date.now() / 1000;
+          const running = {id: 'running', busy: true, asked: now - 530, updated: now - 4};
+          const finished = {id: 'finished', asked: now - 8000, updated: now - 6800};
+          view.overview.no_project.sessions = [running, finished];
+          seen.finished = now - 8000;
+          const labels = () => {
+            drawSessions();
+            return [...document.querySelectorAll('#conversation-list .row')].map(row =>
+              [row.classList.contains('unread'), row.querySelector('.meta').textContent]);
+          };
+          const before = labels();
+          running.updated = now;
+          markSeen(finished.id, finished.updated);
+          const after = labels();
+          running.busy = false;
+          return [before, after, labels(), [59, 60, 119, 3600, 172799].map(s => when(now - s))];
+        })()
+    """)
+    assert before == [[False, "8m"], [True, "1h"]]
+    assert after == [[False, "8m"], [False, "1h"]]
+    assert idle == [[True, "now"], [False, "1h"]]
+    assert boundaries == ["now", "1m", "1m", "1h", "1d"]
 
 
 def test_sidebar_batches_seen_updates_instead_of_saving_the_whole_list_per_row(page):
@@ -302,3 +418,162 @@ def test_switching_views_cancels_search_and_late_same_query_cannot_replace_new_r
     page.eval("requestsHeld[0].resolve({hits:[{id:'old', title:'Outdated notes'}]})")
     timeline.next_paint(page)
     assert page.eval("$('session-search').textContent.includes('Current notes') && !requestsHeld[1].signal.aborted")
+
+
+def test_switch_keeps_the_visible_chat_live_and_cancels_superseded_reads(page):
+    first, slow, last = [timeline.long_session(1) for _ in range(3)]
+    for sid in (first, slow, last):
+        (session.sessions_dir() / sid / "messages.json").write_text('[{"time": 1}]', encoding="utf-8")
+    page.eval(f'openSession("{first}")')
+    page.eval('loadOverview().then(() => true)')
+    page.eval("window.oldStream = view.stream; window.reads = []; window.realFetch = fetch; "
+              "window.fail = null; fetch = (path, options) => { "
+              f"if (!String(path).includes('/{slow}?page=recent')) return realFetch(path, options); "
+              "reads.push(options.signal); return new Promise((resolve, reject) => { "
+              "window.fail = () => reject(Error('offline')); options.signal?.addEventListener('abort', fail); }); }")
+    row = f'''document.querySelector('[data-menu="session:{slow}"]').closest('.row')'''
+    page.eval(f"{row}.click(); drawSessions(); {row}.click(); drawSessions()")
+    assert page.eval("reads.length") == 1
+    assert page.eval(f"{row}.getAttribute('aria-busy')") == "true"
+    assert page.eval("view.stream === oldStream && oldStream.readyState === EventSource.OPEN")
+    page.eval("fail()")
+    page.wait_for("!$('notice').hidden")
+    assert page.eval(f"!{row}.hasAttribute('aria-busy') && view.stream === oldStream")
+    page.eval(f"{row}.click(); openSession('{last}')")
+    assert page.eval("reads[1].aborted && oldStream.readyState === EventSource.CLOSED")
+    assert page.eval("view.session") == last
+    assert page.eval("$('notice').hidden && !document.querySelector('#sessions [aria-busy]')")
+
+
+def test_live_replies_do_not_wait_for_a_project_overview(page):
+    sid = timeline.long_session(1)  # outside the project the page started in
+    page.eval(HOLD % "path.startsWith('/api/state?no_project=')")
+    page.eval(f"void openSession('{sid}')")
+    page.wait_for("held.length === 1")
+    try:
+        page.wait_for("view.stream?.readyState === EventSource.OPEN", timeout=3)
+    finally:
+        page.eval("release()")
+    page.wait_for("view.cwd === null")
+    assert page.eval("asked.filter(p => p.startsWith('/api/commands?')).length") == 1
+
+
+def test_new_child_uses_the_visible_session_project_while_its_overview_is_pending(page):
+    sid = timeline.long_session(1)
+    page.eval(HOLD % "path.startsWith('/api/state?no_project=')")
+    page.eval(f"openSession('{sid}').then(() => true)")
+    page.wait_for("held.length === 1 && view.stream.readyState === EventSource.OPEN")
+    assert page.eval("view.cwd !== null")
+    page.eval("newFromCurrent(); setInput('child draft'); grow()")
+    assert page.eval('[view.newParent, view.cwd, draftKey()]') == [sid, None, f'child:{sid}:']
+    assert page.eval('held.length') == 1
+    page.eval('release()')
+    page.wait_for('!loadOverview.waiting.size')
+    assert page.eval('[view.cwd, input.value, view.newParent]') == [None, 'child draft', sid]
+
+
+@pytest.mark.parametrize("project", [True, False], ids=["project", "no-project"])
+def test_new_conversation_uses_the_open_session_project_while_the_sidebar_loads(page, tmp_path, project):
+    folder = page.eval("view.cwd")
+    sid = session.create(tmp_path if project else None, interactive=True).name
+    # New in a session starts its child, distinct from the project's top-level draft.
+    dest = folder if project else None
+    page.eval(f"openFolder({json.dumps(dest)}, '{sid}')")
+    key = page.eval("draftKey()")
+    assert key == f"child:{sid}:{dest or ''}"
+    page.eval("setInput('Keep this draft'); grow(); attach([new File(['notes'], 'sample.txt', {type:'text/plain'})])")
+    page.wait_for("view.files.length === 1")
+    page.eval(f"openFolder({json.dumps(None if project else folder)})")
+    page.eval("setInput('Other draft'); grow()")
+    page.wait_for("!view.opening && !loadOverview.waiting.size")
+
+    page.eval(HOLD % "path.startsWith('/api/state')")
+    page.eval(f"openSession('{sid}')")
+    assert page.eval("held.length") == 1
+    page.eval("$('new').click()")
+    assert page.eval("[draftKey(), input.value]") == [key, "Keep this draft"]
+    assert page.eval("view.files.map(f => f.name)") == ["sample.txt"]
+    assert page.eval("held.length") == 1  # The new conversation reuses the outstanding lookup.
+    page.eval("setInput('Edited while loading'); grow(); release()")
+    page.wait_for("!view.opening && !loadOverview.waiting.size")
+    assert page.eval("[view.cwd, view.overview.cwd]") == [dest, dest]
+    assert page.eval("[draftKey(), input.value, view.files[0].text]") == [key, "Edited while loading", "notes"]
+
+
+@pytest.mark.parametrize("via_session", [True, False], ids=["session", "folder"])
+def test_a_late_project_cannot_take_over_a_newer_draft(page, tmp_path, other, via_session):
+    home = session.create(tmp_path, interactive=True).name
+    page.eval(f"openFolder(view.cwd, '{home}')")
+    page.wait_for("!loadOverview.waiting.size")
+    key = page.eval("setInput('Home draft'); grow(); draftKey()")
+    page.eval(HOLD % PROJECT)
+    if via_session:
+        away = session.create(other, interactive=True).name
+        page.eval(f"openSession('{away}')")
+        page.eval("$('new').click()")
+    else:
+        page.eval(f"void openFolder({json.dumps(other)})")
+    away_key = f"child:{away}:{other}" if via_session else f"new:{other}"
+    assert page.eval("draftKey()") == away_key
+    page.eval("setInput('Away draft'); grow()")
+    assert page.eval("held.length") == 1
+    page.eval(f"openSession('{home}')")
+    page.eval("$('new').click()")
+    assert page.eval("[draftKey(), input.value]") == [key, "Home draft"]
+    page.eval("release()")
+    page.wait_for("!loadOverview.waiting.size && !view.opening")
+    assert page.eval("[draftKey(), input.value]") == [key, "Home draft"]
+    assert page.eval(f"drafts[{json.dumps(away_key)}]") == "Away draft"
+
+
+def test_known_project_can_send_a_child_before_the_reused_overview_returns(page, tmp_path):
+    session.set_trust(tmp_path, True)
+    sid = session.create(tmp_path, interactive=True).name
+    folder = page.eval("view.cwd")
+    page.eval("api('/api/projects', {path:view.cwd})")
+    page.eval("setInput('Project draft'); grow(); openFolder(null)")
+    page.wait_for(f"!loadOverview.waiting.size && view.overview.projects.some(p => p.path === {json.dumps(folder)})")
+    page.eval(HOLD % PROJECT)
+    page.eval(f"openSession('{sid}')")
+    page.eval("$('new').click(); setInput('Child message'); grow()")
+    assert page.eval("[held.length, !!view.opening, view.newParent, view.cwd]") == [1, False, sid, folder]
+    page.eval("""const heldApi = api;
+      api = async (path, body, ...rest) => {
+        if (path === '/api/sessions' && body) { window.created = body; return {id: null}; }
+        return heldApi(path, body, ...rest);
+      }; void send()""")
+    page.wait_for("!!window.created && !view.sending")
+    assert page.eval("[created.cwd, created.parent, input.value]") == [folder, sid, 'Child message']
+    page.eval("release()")
+    page.wait_for("!loadOverview.waiting.size")
+    assert page.eval("[view.overview.cwd, input.value]") == [folder, 'Child message']
+    page.eval("openFolder(view.cwd)")
+    assert page.eval("[view.newParent, input.value]") == [None, 'Project draft']
+
+
+def test_a_slow_command_list_cannot_replace_the_next_sessions_commands(page):
+    first, last = timeline.long_session(1), timeline.long_session(1)
+    page.eval(HOLD % f"path.startsWith('/api/commands?') && path.includes('{first}')")
+    page.eval("const original = loadCommands; window.lists = []; "
+              "loadCommands = (...args) => { const list = original(...args); lists.push(list); return list; }")
+    page.eval(f"openSession('{first}')")
+    page.wait_for("held.length > 0")
+    page.eval(f"openSession('{last}')")
+    page.eval("lists.at(-1)")
+    page.eval("window.currentList = view.commands; release()")
+    page.eval("Promise.all(lists)")
+    assert page.eval("view.commands === currentList")
+
+
+def test_history_timeout_keeps_the_previous_session_and_allows_retry(page):
+    first, slow = timeline.long_session(1), timeline.long_session(1)
+    page.eval(f"openSession('{first}')")
+    page.eval("window.realTimer = setTimeout; window.realFetch = fetch; "
+              "setTimeout = (fn, ms, ...args) => ms === 30000 ? (window.expire = fn, 0) : realTimer(fn, ms, ...args); "
+              "fetch = (url, options) => !String(url).includes('?page=recent') ? realFetch(url, options) : "
+              "new Promise((resolve, reject) => options.signal.addEventListener('abort', () => reject(Error())));")
+    page.eval(f"const waiting = guard(openSession)('{slow}'); expire(); waiting")
+    assert page.eval("$('notice').textContent.includes('timed out') && !pendingSession")
+    assert page.eval("view.session") == first
+    page.eval(f"setTimeout = realTimer; fetch = realFetch; openSession('{slow}')")
+    assert page.eval("view.session") == slow

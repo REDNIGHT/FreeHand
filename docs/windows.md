@@ -91,10 +91,9 @@ To install from a checkout instead, run `.\install.ps1` in its root.
 - **Hooks** run in Git Bash, so a hook written for macOS or Linux works unchanged.
 - **Editor integration over ACP** (`freehand acp`) is not available natively yet; use WSL2 for it.
 - **Persistent MCP servers** are started for each call instead of being kept running between calls.
-- **Updates:** Windows locks a running `freehand.exe`. Run `freehand update` for the PowerShell command for your
-  installer, then close running sessions before upgrading. For a checkout, pull the changes and repeat
-  `.\install.ps1`. Desktop offers the new installer for download when there is one; close Freehand
-  before running it. If you built Desktop locally, rebuild it.
+- **REDNIGHT updates:** This edition does not use Microsoft's automatic CLI upgrades or desktop background
+  downloads and installation on quit. Terminal version checks are opt-in. Desktop can check for releases, but
+  the upstream installer replaces the customized app. Update a local build from its own source instead.
 
 ## Stopping a command
 

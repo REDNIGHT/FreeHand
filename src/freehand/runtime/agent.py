@@ -42,7 +42,7 @@ import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, NamedTuple
 
 try:                                   # imported as freehand.runtime.agent
     from . import auth as _auth
@@ -68,7 +68,7 @@ StreamFailure, StreamInterrupted = _providers.StreamFailure, _providers.StreamIn
 iter_sse, read_stream = _providers.iter_sse, _providers.read_stream
 image_mime = _providers.image_mime
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 H = Path(os.environ.get("FREEHAND_SESSION", "/freehand"))
 RUNTIME_DIR = Path(__file__).resolve().parent
 RETRY_DELAY_S = 0.2
@@ -697,6 +697,11 @@ class Cancelled(Exception):
     """The person stopped the turn (Agent.cancel from another thread)."""
 
 
+class Resume(NamedTuple):
+    """Retry this failed model call, not a new message from the person."""
+    turn: int
+
+
 class SessionBusy(RuntimeError):
     """Another Freehand process is currently running a turn in this session directory."""
 
@@ -806,9 +811,13 @@ class Agent:
         self._interactive = True
 
     @property
+    def _user_input_enabled(self) -> bool:
+        return self._interactive and self.user_input is not None and self.cfg.get("request_user_input", True) is True
+
+    @property
     def tools(self) -> list[dict[str, Any]]:
         specs = tool_specs(self.user, interactive=self._interactive)
-        if self._interactive and self.user_input is not None:
+        if self._user_input_enabled:
             specs.append(self.user_input.spec)
         return specs
 
@@ -952,8 +961,9 @@ class Agent:
             if not isinstance(data, dict):
                 raise ValueError("config.json must be a JSON object")
             _compaction.validate(data.get("compaction"))
-            if "progress_updates" in data and type(data["progress_updates"]) is not bool:
-                raise ValueError("progress_updates must be true or false")
+            for key in ("progress_updates", "request_user_input"):
+                if key in data and type(data[key]) is not bool:
+                    raise ValueError(f"{key} must be true or false")
         except Exception as exc:  # noqa: BLE001
             self.notes.append(f"[harness] config.json is not valid JSON ({exc}); the previous settings stay in effect.")
             return
@@ -975,7 +985,7 @@ class Agent:
         # the API whose format transcript.json is in.
         self.prompt = (raw.decode("utf-8").replace("{transcript_path}", str(self.h / "transcript.json"))
                        .replace("{image_part}", self.provider.image_part))
-        if self._interactive and self.user_input is not None:
+        if self._user_input_enabled:
             self.prompt = self.prompt.replace("Tool: bash.", "Tools: bash, request_user_input.", 1)
         if self.cfg.get("progress_updates") is True:
             self.prompt += _progress.PROMPT
@@ -1958,25 +1968,37 @@ class Agent:
             if self.edited_pending:
                 self.save_meta()
 
-    def submit(self, text: str, images: list[dict[str, Any]] | None = None, clear_cancel: bool = True,
+    def can_resume(self, turn: int) -> bool:
+        return bool(self.items) and self.meta.get("status") == "error" and self.meta["turn"] == turn
+
+    def submit(self, text: str | Resume, images: list[dict[str, Any]] | None = None, clear_cancel: bool = True,
                on_cancel: Callable[[], None] | None = None, *, interactive: bool = True) -> tuple[str, str]:
-        """Add the person's message (and any images) and run one turn. Returns (status, summary or reply
-        text). A turn the person stops is tidied here (*on_cancel*, by default interrupted()) before Cancelled or
+        """Submit a new message or resume a failed call. Returns (status, summary or reply text).
+        A turn the person stops is tidied here (*on_cancel*, by default interrupted()) before Cancelled or
         KeyboardInterrupt goes on to the caller."""
         with self._session_lock():
+            started = False
             try:
                 self.sync()                 # first, so that a stop before the turn began tidies the session as it is
                 if clear_cancel:
                     self.reset_cancel()
                 self._check_cancel()
                 self.load_transcript_if_edited(when="between turns")    # e.g. edited by the person with /context
+                # Another process may have advanced the session since the button was clicked.
+                if isinstance(text, Resume) and not self.can_resume(text.turn):
+                    raise ValueError("This failed request is no longer current.")
                 self.flush_notes()
-                self._append_user(text, images)
-                self.journal("user", text=text, images=len(images or []))
+                if isinstance(text, Resume):
+                    self.journal("turn_resume")
+                    self.observe("turn_resume")
+                else:
+                    self._append_user(text, images)
+                    self.journal("user", text=text, images=len(images or []))
                 self.meta["status"] = "running"
                 self.save_transcript()
                 if self.edited_pending:
                     self.save_meta()
+                started = True
                 status, summary = self.run_turn(interactive=interactive)
                 if status == "done":  # A headless follow-up still replies within a resumable session.
                     status = "replied"
@@ -1985,6 +2007,11 @@ class Agent:
                 # from here after that would put this process's older transcript over that turn's.
                 (on_cancel or self.interrupted)()
                 raise
+            except Exception as exc:
+                if not started:  # A stale resume or failed setup must not overwrite the previous turn's outcome.
+                    raise
+                # A live error alone disappears on reload. Never persist arbitrary SDK diagnostics in history.
+                status, summary = "error", f"The turn failed unexpectedly ({type(exc).__name__})."
             self.meta["status"] = "idle" if status in ("replied", "done") else status
             self.meta["finish_summary"] = None if status in ("replied", "done") else summary
             if status == "error":
@@ -2230,7 +2257,7 @@ class Agent:
                     try:
                         if name == "bash":
                             result = self.tool_bash(args, k)
-                        elif name == "request_user_input" and interactive and self.user_input is not None:
+                        elif name == "request_user_input" and self._user_input_enabled:
                             result = self.user_input(args, self._check_cancel)
                             self.journal("tool_result", tool=name, result=result)
                         else:

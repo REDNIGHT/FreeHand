@@ -66,7 +66,7 @@ window.freehandProject = (() => {
       details.append(el('dt', '', label), line);
       return line;
     };
-    field(tr('Project name', '项目名称'), project.name);
+    field(tr('Project name', '项目名称'), project.name).classList.add('project-name');
     const path = field(tr('Project folder', '项目目录'), folder);
     const copyPath = button('icon', tr('Copy path', '复制路径'), icon('copy'));
     copyPath.onclick = () => copy(folder, 'path copied');

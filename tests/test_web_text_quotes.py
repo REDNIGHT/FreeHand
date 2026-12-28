@@ -189,8 +189,9 @@ def test_recalled_first_message_previews_the_quote_and_returns_it_intact_on_fail
         original = page.eval('draftText()')
         assert '需要保留完整引用' in original
         key(page, 'Enter')
-        page.wait_for("!!window.refuse && !!document.querySelector('#outbox .starting')")
-        preview = page.eval("document.querySelector('#outbox .starting .queue-preview').textContent")
+        page.wait_for("!!window.refuse && !!log.querySelector('.pending-first .starting')")
+        preview = page.eval("log.querySelector('.pending-first .text').textContent")
+        assert page.eval("log.querySelector('.pending-first .quote-chip').title.includes('需要保留完整引用')")
         assert preview == '❝项目进展与回归验证结…❞ 请核对时间线'
         review_screenshots(page, 'quoted-first-send')
         page.eval('refuse()')

@@ -14,12 +14,13 @@ def prompt_suffix(c) -> str:
         data['duty'] = config['duty']
     if config['memory'] and len(config['memory']) <= bot_panel.MEMORY_PROMPT_MAX:
         data['memory'] = config['memory']
-    if config['skills']:
+    names = usercommands.inline_names(data.get('memory', ''))
+    if names:
         trusted = c.agent.cfg.get('project_instructions', True) is not False
         commands = usercommands.available(c.cwd, trusted, for_model=True)
         skills = {s['name']: s for s in commands if s['kind'] == 'skill'}
         selected = [{key: skills[name][key] for key in ('name', 'description', 'path')}
-                    for name in config['skills'] if name in skills]
+                    for name in names if name in skills]
         if selected:
             data['skills'] = selected
     if not data:

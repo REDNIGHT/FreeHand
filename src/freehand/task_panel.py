@@ -464,7 +464,7 @@ def update_execution_cli(c, key, patch):
                 '当前对话没有在执行该任务，未更新任务文件')
         item, _ = update_task(root, key, patch, expected=state.get('version'), execution=True,
                               filename=state.get('filename'))
-        write_turn_state(c.dir, {**state, 'version': digest(item), 'written': True})
+        write_turn_state(c.dir, {**state, 'version': digest(item)})
         return item
 
 

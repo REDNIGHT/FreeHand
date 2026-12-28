@@ -79,37 +79,35 @@ def test_bot_config_accepts_only_single_text_memory(client):
     assert get(client, sid)["memory"] == ""
     assert json.loads(path.read_text()) == raw
     assert call(client, sid, action="memory", text="一\n二")[0] == 200
-    assert json.loads(path.read_text()) == {"enabled": True, "duty": "职责", "memory": "一\n二", "skills": []}
+    assert json.loads(path.read_text()) == {**raw, "memory": "一\n二"}
 
 
-def test_skill_lines_are_validated_together_without_touching_skill_files(client, isolated_home):
-    base = isolated_home / "skills" / "review"
-    base.mkdir(parents=True)
-    skill = "---\nname: review\ndescription: Review a change\n---\nBody\n"
-    (base / "SKILL.md").write_text(skill)
+def test_inline_skills_are_memory_text_not_separate_settings(client, isolated_home):
+    for name in ("review", "manual"):
+        base = isolated_home / "skills" / name
+        base.mkdir(parents=True)
+        flag = "disable-model-invocation: true\n" if name == "manual" else ""
+        skill = f"---\nname: {name}\ndescription: Review a change\n{flag}---\nBody\n"
+        (base / "SKILL.md").write_text(skill)
     sid = enabled(client)
+    path = client.hub.controller(sid).dir / bot_panel.FILE
     data = get(client, sid)
     assert data["offered"] == [{"name": "review", "description": "Review a change"}]
-    assert data["skills"] == []
-    assert call(client, sid, action="skills", text=" /review \n\n/review")[0] == 200
-    assert get(client, sid)["skills"] == ["review"]
-    for invalid in ("/missing", "/review\n/../review", "/review /review", "review", None):
-        assert call(client, sid, action="skills", text=invalid)[0] == 409
-    assert get(client, sid)["skills"] == ["review"]
-    assert call(client, sid, action="skills", text="")[0] == 200
-    assert get(client, sid)["skills"] == [] and (base / "SKILL.md").read_text() == skill
+    assert "skills" not in data
+    memory = "提交前用 /review 检查。保留 /missing。"
+    assert call(client, sid, action="memory", text=memory)[0] == 200
+    assert json.loads(path.read_text()) == {"enabled": True, "duty": "", "memory": memory}
+    assert call(client, sid, action="skills", text="/review")[0] == 409
+    assert get(client, sid)["memory"] == memory
 
 
-def test_skills_preserve_temporarily_unavailable_names(client, isolated_home):
+def test_retired_skill_list_is_not_used_or_silently_erased(client):
     sid = create(client)
-    folder = client.hub.controller(sid).dir
-    (folder / bot_panel.FILE).write_text(json.dumps({"enabled": True, "skills": ["old"]}))
-    assert get(client, sid)["skills"] == []
-    assert call(client, sid, action="skills", text="")[0] == 200
-    base = isolated_home / "skills" / "old"
-    base.mkdir(parents=True)
-    (base / "SKILL.md").write_text("---\nname: old\ndescription: A skill\n---\nBody\n")
-    assert get(client, sid)["skills"] == ["old"]
+    path = client.hub.controller(sid).dir / bot_panel.FILE
+    path.write_text(json.dumps({"enabled": True, "skills": ["old"]}))
+    assert "独立技能列表已停用" in get(client, sid)["notice"]
+    assert call(client, sid, action="memory", text="新的记忆")[0] == 200
+    assert json.loads(path.read_text())["skills"] == ["old"]
 
 
 def test_routine_task_summary_is_read_only_and_follows_scheduler_state(client):

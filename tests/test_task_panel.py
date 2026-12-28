@@ -245,8 +245,8 @@ def test_corrupt_task_isolated_in_api(client, tmp_path):
 def test_ai_incremental_merge_and_child_turn(client, tmp_path):
     fake = FakeResponses([[say('```json\n{"tasks":[{"title":"Old","status":"completed"},'
                                '{"id":"T-0001","title":"Override"},{"title":"New"}]}\n```')],
-                          [say('Done.\n```json\n{"progress":100,"status":"pending_review"}\n```')],
-                          [say('{"status":"completed","user_note":"changed"}')]])
+                          lambda _: [call('bash', 1, command=update)], [say('实施完成，等待验收。')],
+                          [say('{"status":"in_progress","progress":99}')]])
     try:
         session.save_setting('api_base', fake.url)
         work = tmp_path / 'worktree'
@@ -267,6 +267,7 @@ def test_ai_incremental_merge_and_child_turn(client, tmp_path):
         by_name = {t['title']: t for t in data['tasks']}
         assert len(data['tasks']) == 2 and by_name['Old'] == old, data
         key = by_name['New']['id']
+        update = f'''{session.own_command()} task update {key} --json '{{"progress":100,"status":"pending_review"}}' '''
         child = req('execute', id=key, version=data['versions'][key], child=True, **args)['session']
         assert child != sid and endpoint(client, child)('binding') == args
         c = client.hub.controller(child)
@@ -280,7 +281,8 @@ def test_ai_incremental_merge_and_child_turn(client, tmp_path):
         assert req('execute', id=old['id'], version=data['versions'][old['id']], **args)['session'] == sid
         wait_until(lambda: not parent.busy, what='rejected reply')
         final = req('refresh', **args)
-        assert '未导入' in final['message'] and data['tasks'] == final['tasks']
+        assert data['tasks'] == final['tasks']  # Even valid JSON in a reply is not an update.
+        assert panel.read_turn_state(parent.dir) is None and panel.read_turn_state(c.dir) is None
     finally:
         fake.close()
 
@@ -290,9 +292,10 @@ def test_user_edit_during_execution_wins(client, tmp_path):
 
     def reply(_request):
         resume.wait(10)
-        return [say('{"status":"pending_review","progress":100}')]
+        command = f'''{session.own_command()} task update {key} --json '{{"status":"pending_review"}}' '''
+        return [call('bash', 1, command=command)]
 
-    fake = FakeResponses([reply])
+    fake = FakeResponses([reply, [say('进度更新发生冲突。')]])
     try:
         session.save_setting('api_base', fake.url)
         sid = wb.create(client)
@@ -308,7 +311,7 @@ def test_user_edit_during_execution_wins(client, tmp_path):
         resume.set()
         wait_until(lambda: not client.hub.controller(sid).busy, what='execution result')
         data = req('refresh', **args)
-        assert '未覆盖' in data['message']
+        assert '未覆盖' in json.dumps(fake.requests[1], ensure_ascii=False)
         assert data['tasks'][0]['status'] == 'paused' and data['tasks'][0]['user_note'] == 'wait'
     finally:
         resume.set()
@@ -354,8 +357,8 @@ def test_cli_update_uses_app_validation(client, tmp_path):
     assert refused.returncode == 1
 
 
-@pytest.mark.parametrize('different', [True, False])
-def test_precommit_and_turn_end_no_dirty_git(client, different):
+@pytest.mark.parametrize('reply', ['完成，已提交。', '```json\n{"status":"in_progress","progress":1}\n```'])
+def test_cli_commit_is_final_regardless_of_reply(client, reply):
     cwd = client.hub.cwd
     wb.git(cwd, 'init', '-b', 'main')
     wb.git(cwd, 'config', 'user.name', 'Test')
@@ -369,10 +372,7 @@ def test_precommit_and_turn_end_no_dirty_git(client, different):
     final = {'status': 'pending_review', 'progress': 90, 'summary': 'pre-commit'}
     command = (f'{session.own_command()} task update {key} --json {shlex.quote(json.dumps(final))} '
                f'&& printf code > src.txt && git add src.txt .tasks/active/{filename} && git commit -m work')
-    if different:
-        final['summary'] = 'after commit'
-    fake = FakeResponses([[call('bash', 1, command=command)],
-                          [say('Done.\n```json\n' + json.dumps(final) + '\n```')]])
+    fake = FakeResponses([[call('bash', 1, command=command)], [say(reply)]])
     try:
         session.save_setting('api_base', fake.url)
         sid = wb.create(client)
@@ -386,12 +386,12 @@ def test_precommit_and_turn_end_no_dirty_git(client, different):
     stored = json.loads(wb.git(cwd, 'show', f'HEAD:.tasks/active/{filename}'))
     message = json.dumps(fake.requests[0], ensure_ascii=False)
     assert f'task update {key}' in message and '在提交代码之前' in message
+    assert '无论是否提交' in message and '回复末尾' not in message and '附单个 JSON' not in message
     assert f'active/{filename}' in message.replace('\\\\', '/')
     assert stored['status'] == 'pending_review' and stored['progress'] == 90 and stored['user_note'] == 'keep me'
     assert wb.git(cwd, 'status', '--porcelain').strip() == '', 'turn end dirtied the committed task file'
     after = req('refresh', **args)
-    assert '未重复写入' in after['message']
-    assert ('回复与预更新不同' in after['message']) == different
+    assert after['tasks'] == [stored] and not after['message']
     assert panel.read_turn_state(client.hub.controller(sid).dir) is None
     assert panel.Board(cwd / '.tasks').active[key]['status'] == 'pending_review'
 
@@ -441,7 +441,11 @@ def test_single_target_io_and_opaque_archives(client, monkeypatch):
     assert not source.exists() and 'changed' in archived.read_text()
 
 
-def test_preupdate_conflict_after_user_change_and_invalid_reply(client):
+def test_execution_does_not_reconcile_or_parse_final_reply(client, monkeypatch):
+    from freehand.extensions import task_turn
+
+    monkeypatch.setattr(task_turn, 'result', lambda _: pytest.fail('execution read the final reply'))
+
     def manual(_request):
         item = json.loads(path.read_text())
         item['user_note'] = 'manual'
@@ -460,10 +464,10 @@ def test_preupdate_conflict_after_user_change_and_invalid_reply(client):
         path = client.hub.cwd / '.tasks' / 'active' / start['filename']
         (path.parent / 'T-0001.json').write_text('{broken')
         command = f'''{session.own_command()} task update {key} --json '{{"status":"in_progress","progress":60}}' '''
-        for expected in ('未覆盖', '未导入'):
+        for _ in range(2):
             req('execute', id=key, version=panel.digest(json.loads(path.read_text())), **args)
-            wait_until(lambda: not client.hub.controller(sid).busy, what='pre-update conflict')
-            assert expected in req('refresh', **args)['message']
+            wait_until(lambda: not client.hub.controller(sid).busy, what='execution end')
+            assert not req('refresh', **args)['message']
             stored = json.loads(path.read_text())
             assert stored['progress'] == 60 and stored['user_note'] == 'manual'
             assert panel.read_turn_state(client.hub.controller(sid).dir) is None

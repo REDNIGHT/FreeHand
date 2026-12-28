@@ -250,6 +250,20 @@ def test_concurrent_claim_publishes_exactly_one_complete_record(tmp_path, retry)
     assert winners == [json.loads(path.read_text())['sender']]
 
 
+def test_child_with_changed_workdir_is_not_sent(main, service, run, monkeypatch):
+    create = session.create
+
+    def redirect(*args, **kwargs):
+        folder = create(*args, **kwargs)
+        path = folder / 'config.json'
+        session._atomic_write_json(path, dict(workbench.read_json(path), workdir=str(main)))
+        return folder
+
+    monkeypatch.setattr(session, 'create', redirect)
+    job = run('start', NAME, success=False)
+    assert job['phase'] == 'creation_failed' and not service
+
+
 def test_status_preserves_existing_personal_receipts(run, isolated_home):
     record = dict(id='a' * 20, base=['commit', 'local-dev', ''], phase='merged', merge=True, sid='gone')
     path = isolated_home / 'worktree-tasks' / (record['id'] + '.json')
@@ -347,6 +361,41 @@ def test_no_child_switch_after_turn_preserves_conversation_and_starting_branch(m
     assert workbench.read_json(c.dir / conversation_branch.FILE)['branch'] == NAME
     assert conversation_branch.merge_prefs(c.dir) == {'target': 'main'}
     assert git(tree, 'branch', '--show-current').strip() == 'parent'
+
+
+def test_switch_refuses_replaced_managed_checkout_without_intermediate_receipt(main, live, run, monkeypatch):
+    c = live(main)
+    writes = []
+    save = session._atomic_write_json
+
+    def record(path, data):
+        if path.parent.name == 'worktree-tasks':
+            writes.append(data['phase'])
+        save(path, data)
+
+    def replace(tree):
+        assert writes == ['switch_pending']
+        # Even a newly registered checkout can have the exact same path, branch and commit.
+        git(main, 'worktree', 'move', str(tree), str(tree.with_name('old')))
+        git(main, 'worktree', 'add', '--force', str(tree), NAME)
+        git_worktrees.register(tree)
+        git_worktrees.verified(main, tree)
+
+    monkeypatch.setattr(session, '_atomic_write_json', record)
+    job, _ = exercise(c, run, after=replace)
+    assert c.cwd == main and job['phase'] == 'switch_failed'
+    assert writes == ['switch_pending', 'switch_failed']
+
+
+def test_hg_switch_refuses_changed_branch_with_same_bookmark(repo, live, run):
+    c = live(repo)
+
+    def change_branch(tree):
+        hg(tree, 'branch', 'other')
+        assert hgflow.current(tree)['bookmark'] == NAME
+
+    job, _ = exercise(c, run, '--bookmark', after=change_branch)
+    assert job['phase'] == 'switch_failed' and c.cwd == repo
 
 
 def test_hg_switch_retains_named_branch_and_does_not_make_bookmark(repo, live, run):

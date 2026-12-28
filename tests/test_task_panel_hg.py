@@ -42,7 +42,7 @@ def test_hg_tasks_follow_share(client, repo):
 def test_hg_precommit_update_and_turn_end(client, repo):
     final = {'status': 'pending_review', 'progress': 75, 'summary': 'hg pre-commit'}
     fake = FakeResponses([lambda _: [call('bash', 1, command=command)],
-                          [say('Done.\n```json\n' + json.dumps(final) + '\n```')]])
+                          [say('已提交，等待验收。')]])
     try:
         session.save_setting('api_base', fake.url)
         sid = create(client)
@@ -62,4 +62,4 @@ def test_hg_precommit_update_and_turn_end(client, repo):
     assert head['status'] == 'pending_review' and head['progress'] == 75 and head['user_note'] == 'keep hg'
     assert hg(repo, 'status').strip() == ''
     after = req('refresh', **main)
-    assert '未重复写入' in after['message']
+    assert after['tasks'] == [head] and not after['message']

@@ -23,6 +23,32 @@ One JSON object. Every key is optional. Slash commands write some of them (`/mod
 A file that is not valid JSON stops Freehand at startup with the line and column of the mistake. It is never
 replaced by defaults and never written over.
 
+### Editor completion and validation
+
+In the web or desktop app, go to **Settings → About → Open file** to open your user `config.json` with the default
+app for JSON files on the computer running Freehand. If the file does not exist, Freehand creates it with `{}`.
+**Copy path** and a link to this reference are in the same row.
+
+To get suggestions, descriptions and value checks in an editor such as VS Code, add the optional
+`$schema` key to that file. For example, these settings also customize the [sidebar](#sidebar-lists):
+
+```json
+{
+  "$schema": "./config.schema.json",
+  "web_sidebar_limits": {
+    "conversations": 3,
+    "sessions": 5,
+    "projects": 6
+  }
+}
+```
+
+Copy this edition's [JSON Schema](config.schema.json) next to your user settings for local editor validation.
+Merge the keys into the existing object rather than replacing your settings. The upstream schema may describe
+other defaults.
+Freehand itself does not download the schema or need it to apply your settings. Do not use it for a session's
+own `config.json`.
+
 ### Model and provider
 
 | Key | Values | Default | Meaning |
@@ -203,7 +229,8 @@ their saved configuration; Settings → Endpoint & gateway sets defaults for new
 WebSocket failures can fall back to HTTPS; the interface announces the switch. Browser/desktop and terminal
 show retry counts, waits and diagnostics. Browser reconnections restore the live retry state. Failed streamed
 blocks are removed together before a new attempt; completed tool results stay. Final errors keep the provider's
-details. The **Try again** button resends the last user message after rewinding only the conversation; files stay.
+details. **Try again** retries the failed model request with the saved conversation, including completed tool
+results. It does not rewind the conversation or files, resend your message, or add a new one.
 
 ### Reasoning effort
 
@@ -257,6 +284,13 @@ to Working.
 No extra inference request is needed, and no reasoning summary is required.
 
 When disabled, neither the extra prompt nor new reminders are added; earlier conversation history is left intact.
+
+### Questions from the model
+
+Set `"request_user_input": false` in `~/.freehand/config.json` to turn off
+[structured questions](usage.md#questions-from-the-model) for new terminal, web and desktop sessions.
+For an existing session, edit its own `config.json` before resuming it. The default is `true`.
+When disabled, the model can still ask a question in a normal reply, which ends the turn.
 
 ### Optional next-question suggestions (web and desktop)
 
@@ -413,13 +447,18 @@ See [Trust and permissions](usage.md#trust-and-permissions).
 | `mouse` | `true`, `false` | `true` | `false` leaves selection and scrolling to the terminal; written by `/mouse` |
 | `show_thinking` | `titles`, `full`, `off` | `titles` | terminal only (`/thinking`); ignored by web/desktop |
 | `web_theme` | `dark`, `light`, `system` | `dark` | the colours of `freehand web` and the desktop app |
-| `web_projects` | lists `added`, `hidden` | none | folders added to, and taken off, the page's projects |
+| `web_projects` | object | none | added and hidden folders and custom [project names](#sidebar-lists) |
+| `web_sidebar_limits` | object | 3 / 6 / 4 | recent [sidebar lists](#sidebar-lists) on web and desktop |
 | `context_bar` | `line`, `wide`, `block` | `wide` | the shape of the context bar in the footer |
-| `notify` | `bell`, `system`, `off` | `bell` | what happens when a turn longer than 30 seconds ends |
+| `notify` | `bell`, `system`, `off` | `bell` | reply alerts and terminal bell (see below) |
 | `session_titles` | `auto`, `off` | `auto` | `auto` names a session after its first exchange, with one small call to its model (low effort, not counted in its cost); `off` keeps the first line of your first message. A name you give is never replaced |
 | `model_catalog_auto` | `true`, `false` | `false` | refresh the model catalog in the background |
 | `update_check` | `true`, `false` | `false` | terminal: check for [updates](usage.md#updates) daily |
 | `status_line` | `{"command": "...", "timeout_s": 5, "refresh_s": 30}` | none | user-only shell command whose first stdout line is shown above the footer (ANSI colors kept, clipped to terminal width); runs in the background at session start, after each turn, on `/model` and `/effort`, and every `refresh_s` seconds while idle. `footer_command` is accepted as an alias |
+
+Only `notify: system` enables desktop reply cards or browser notifications. With `notify` unset or set to `bell`,
+only the terminal rings a bell for turns longer than 30 seconds. `off` disables those alerts. The macOS Dock and
+Windows taskbar count background completions independently of `notify`; focusing the window clears the count.
 
 Set `refresh_s` to a positive number to refresh periodically while idle (minimum 1 second). Omit it or set it to
 zero to refresh only on events.
@@ -431,6 +470,26 @@ so their status-line commands work with a small adapter. A non-zero exit, a time
 nothing and never fails a turn. Like `hooks`, it is read from your own `config.json` only, never from a
 repository, and the model never sees its output. The boolean `status_line` of a session's own `config.json`
 (the note the model sees after every turn) is a different setting and is left unchanged.
+
+### Sidebar lists
+
+In the web and desktop sidebar, choose **Rename…** from a project's menu or focus the project and press F2.
+Press Enter to save, Escape to cancel, or clear the name to restore the folder label. Search accepts both the
+custom name and the folder name. `web_projects.names` maps absolute folder paths to display names; renaming
+never moves a folder or changes where a conversation runs. `added` and `hidden` remain lists of folder paths.
+
+`web_sidebar_limits` controls how many recent items the sidebar shows before **View all**:
+
+| Key | Default | List |
+|---|---|---|
+| `conversations` | 3 | Conversations without a project |
+| `sessions` | 6 | Sessions in each expanded project |
+| `projects` | 4 | Projects |
+
+Each key accepts an integer from 1 to 60. A missing or invalid key uses its own default.
+For example, `"web_sidebar_limits": {"sessions": 12}` leaves conversations at 3 and projects at 4. Reload the page
+or reopen the desktop app after editing. The separate **Pinned** section, **View all** and search are not limited by
+these settings. An active item outside the recent list replaces the last row rather than adding one.
 
 ## A session's own `config.json`
 

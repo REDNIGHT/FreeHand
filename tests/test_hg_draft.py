@@ -46,14 +46,22 @@ def test_new_bookmark_preserves_branch(client, repo):
     assert hg(repo, 'log', '-r', 'original', '-T', '{node}') == here['node']
 
 
+@pytest.mark.parametrize('action', ['branch', 'bookmark'])
+def test_new_ref_preserves_unrelated_work(client, repo, action):
+    data = proposal(client, action=action, **{'branch' if action == 'branch' else 'newBookmark': 'topic'})
+    (repo / 'untracked').write_text('mine')
+    (repo / 'code').write_text('edited')
+    assert submit(client, data)[0] == 200
+    assert hgflow.current(repo)[action] == 'topic'
+    assert (repo / 'untracked').read_text() == 'mine' and (repo / 'code').read_text() == 'edited'
+
+
 def test_validate_before_changing_repo(client, repo):
     hg(repo, 'bookmark', 'busy')
     data = proposal(client, action='bookmark', newBookmark='busy')
     assert submit(client, data)[0] == 409
     stale = target(data, 'branch', 'default') | {'node': '0' * 40}
     assert submit(client, data | {'newBookmark': 'unused', 'target': stale})[0] == 409
-    (repo / 'untracked').touch()
-    assert submit(client, data | {'newBookmark': 'unused'})[0] == 409
     assert hgflow.current(repo)['branch'] == 'default' and hgflow.current(repo)['bookmark'] == 'busy'
 
 

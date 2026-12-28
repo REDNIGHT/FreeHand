@@ -49,7 +49,7 @@ function advanceHistory(page, total) {
   while (log.firstElementChild) {
     const node = log.firstElementChild;
     if (node.matches(".you[data-n]") && Number(node.dataset.n) >= first) break;
-    if (node.matches(".you") && node !== edge?.question) removed++;
+    if (node.matches(".you:not([data-asked])") && node !== edge?.question) removed++;
     if (node.dataset.n !== undefined) target.userMessages.delete(`turn:${node.dataset.n}`);
     node.remove();
   }

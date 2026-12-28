@@ -3,7 +3,7 @@
 import json
 
 from browser_ui import review_screenshots
-from fakes import FakeResponses, say
+from fakes import FakeResponses, call, say
 from freehand import session, task_panel
 import test_web_workbench as web
 import test_workbench as wb
@@ -40,13 +40,14 @@ def test_task_location_uses_server_path_style(client, chrome_page):
 def test_task_panel_manual_only_and_child_confirmation(client, chrome_page, tmp_path):
     p = chrome_page
     fake = FakeResponses([[say('{"tasks":[{"title":"New item"}]}')],
-                          [say('{"status":"in_progress","progress":60}')]])
+                          lambda _: [call('bash', 1, command=update)], [say('已记录进度 60%。')]])
     try:
         session.save_setting('api_base', fake.url)
         sid = web.create(client)
         board = task_panel.Board(client.hub.cwd / '.tasks')
         board.add([{'title': 'Earlier'}, {'title': 'Done', 'status': 'completed'}])
         key = board.items[0]['id']
+        update = f'''{session.own_command()} task update {key} --json '{{"progress":60,"status":"in_progress"}}' '''
         open_task_panel(p, sid, client)
         assert p.eval("qp('.tp-location').textContent") == '.tasks/'
         assert p.eval("qp('input').value") == '' and p.eval("qp('.tp-send').disabled")
@@ -87,7 +88,7 @@ def test_task_panel_manual_only_and_child_confirmation(client, chrome_page, tmp_
         assert key not in p.eval("$('dialog').textContent")
         p.eval("document.querySelector('.tp-child input').click(); $('dialog').querySelector('.ink').click()")
         p.wait_for(f"view.session && view.session !== '{sid}' && !view.state.busy "
-                   "&& $('log').textContent.includes('60')")
+                   "&& $('log').textContent.includes('已记录进度 60%')")
         assert task_panel.Board(board.root).active[key]['progress'] == 60
         assert not p.exceptions
     finally:
@@ -332,12 +333,14 @@ def test_filtered_edit_save_keeps_other_editor_and_stale_input(client, chrome_pa
 
 def test_cancelled_only_and_default_run(client, chrome_page):
     p = chrome_page
-    fake = FakeResponses([[say('{"status":"pending_review","progress":100}')]])
+    fake = FakeResponses([lambda _: [call('bash', 1, command=update)], [say('已更新任务进度，等待验收。')]])
     try:
         session.save_setting('api_base', fake.url)
         sid = web.create(client)
         board = task_panel.Board(client.hub.cwd / '.tasks')
         item = board.add([{'title': 'Resume', 'status': 'cancelled'}])[0]
+        update = (f"{session.own_command()} task update {item['id']} --json "
+                  "'{\"status\":\"pending_review\",\"progress\":100}'")
         open_task_panel(p, sid, client)
         p.eval("qp('.tp-refresh').click()")
         p.wait_for("!!qp('.tp-card')")
@@ -348,9 +351,12 @@ def test_cancelled_only_and_default_run(client, chrome_page):
         p.eval("qp('.tp-run').click()")
         p.wait_for("$('dialog').open")
         p.eval("$('dialog').querySelector('.ink').click()")
-        p.wait_for("!view.state.busy && $('log').textContent.includes('pending_review')")
+        p.wait_for("!view.state.busy && $('log').textContent.includes('已更新任务进度，等待验收。')")
         assert p.eval('view.session') == sid and len(session.all_sessions()) == 1
         assert task_panel.Board(board.root).active[item['id']]['progress'] == 100
+        p.eval("qp('.tp-refresh').click()")
+        p.wait_for("qp('.tp-state')?.textContent==='待验收'")
+        review_screenshots(p, 'task-cli-only')
         assert not p.exceptions
     finally:
         fake.close()
