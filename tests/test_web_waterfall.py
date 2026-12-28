@@ -39,6 +39,69 @@ def assert_summary_fills(page):
     })()""")
 
 
+def assert_board_controls(page):
+    checks = page.eval("""(() => {
+        const rect = e => e.getBoundingClientRect();
+        const box = selector => rect(document.querySelector(selector));
+        const start = box('.wf-area').left;
+        const button = box('.wf-archive'), icon = box('.wf-archive svg'), versions = box('.wf-versions');
+        const play = box('.wf-control'), glyph = box('.wf-control svg');
+        const footer = box('.wf-footer'), add = box('.wf-add'), lane = box('.wf-lane');
+        const rule = getComputedStyle(document.querySelector('.wf-bottom'), '::before');
+        const ruleCenter = footer.top + parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2;
+        const projectsBottom = rect($('wf-projects')).bottom;
+        const columns = [...document.querySelectorAll('.wf-column')];
+        const headers = document.querySelectorAll('.wf-top-cell');
+        const controls = document.querySelectorAll('.wf-controls');
+        const guides = columns.map(col => rect(col).left + parseFloat(getComputedStyle(col, '::before').left));
+        return {
+            label_gutter: start === rect($('side')).left && box('.wf-cell').left - start === 10,
+            archive_button: button.left === start && button.right <= play.left && button.bottom === footer.bottom &&
+                button.width === 16 && icon.width === 14 && icon.left >= button.left && icon.right <= button.right &&
+                icon.top >= button.top && icon.bottom <= button.bottom,
+            versions_toggle: versions.left === start && versions.bottom + 2 === button.top,
+            header_guides: headers.length === columns.length && columns.every((col, i) => {
+                const header = rect(headers[i]), line = getComputedStyle(headers[i], '::before');
+                return line.content !== 'none' && line.width === '1px' &&
+                    line.backgroundColor === getComputedStyle(col, '::before').backgroundColor &&
+                    header.left + parseFloat(line.left) === guides[i] &&
+                    header.top + parseFloat(line.top) === projectsBottom &&
+                    header.bottom - parseFloat(line.bottom) === rect(col.querySelector('.wf-cell')).top;
+            }),
+            footer_guides: controls.length === columns.length && columns.every((col, i) => {
+                const group = controls[i], line = getComputedStyle(group, '::before');
+                const x = rect(group).left + parseFloat(line.left);
+                return x === guides[i] && x === rect(col.querySelector('.wf-cell')).left + 6 && x >= button.right &&
+                    line.width === '1px' && rect(group).top + parseFloat(line.top) === footer.top &&
+                    parseFloat(line.height) === footer.height && [...group.children].every(control =>
+                        rect(control).left > x && rect(control).right <= (guides[i + 1] ?? add.left));
+            }),
+            playback_rule: rule.borderTopWidth === '1px' && ruleCenter === (glyph.top + glyph.bottom) / 2,
+            control_row: play.height === 26 && play.bottom === lane.top && glyph.bottom === lane.top &&
+                lane.top === add.top && add.right === footer.right && add.width === add.height,
+        };
+    })()""")
+    for name, passed in checks.items():
+        assert passed, name
+
+
+def assert_conversation_faces(page):
+    assert page.eval("""(() => {
+        const center = el => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
+        const columns = [...document.querySelectorAll('.wf-column')];
+        const long = document.querySelector('.wf-dot.prep bdi');
+        if (!long || long.scrollWidth <= long.clientWidth || getComputedStyle(long).textOverflow !== 'ellipsis' ||
+            long.textContent !== '搜索建议与关键词高亮优化') return false;
+        const buttons = document.querySelectorAll('.wf-plus');
+        return columns.every((column, i) => [...column.querySelectorAll('.wf-dot')].every(dot => {
+            const face = dot.querySelector('span');
+            if (i === 1) return face.offsetWidth > 90 && face.offsetHeight === 22 &&
+                dot.textContent === dot.title && face.contains(dot.querySelector('bdi'));
+            return face.offsetWidth === 22 && center(face) === center(buttons[i]);
+        }));
+    })()""")
+
+
 def test_restore_from_trash_shows_preparation_without_manual_refresh(board, chrome_page):
     page = chrome_page
     board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
@@ -98,67 +161,8 @@ def test_board_and_details(board, chrome_page):
     assert page.eval("""[...document.querySelectorAll('.wf-control')].every(b =>
         b.title === '开始' && !b.textContent && b.querySelector('svg').getBoundingClientRect().width === 24 &&
         getComputedStyle(b).backgroundColor === 'rgba(0, 0, 0, 0)')""")
-    assert page.eval("""(() => {
-        const center = el => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
-        const area = document.querySelector('.wf-area');
-        const start = area.getBoundingClientRect().left;
-        const cell = area.querySelector('.wf-cell');
-        if (start !== $('side').getBoundingClientRect().left || cell.getBoundingClientRect().left - start !== 10)
-            return false;
-        const button = document.querySelector('.wf-toggle').getBoundingClientRect();
-        const icon = document.querySelector('.wf-toggle svg').getBoundingClientRect();
-        const play = document.querySelector('.wf-control').getBoundingClientRect();
-        const glyph = document.querySelector('.wf-control svg').getBoundingClientRect();
-        const versions = document.querySelector('.wf-versions').getBoundingClientRect();
-        if (button.left !== start || button.right > play.left || play.height !== 26 ||
-            versions.left !== start || versions.bottom + 2 !== button.top) return false;
-        if (button.width !== 16 || icon.width !== 14 || icon.left < button.left || icon.right > button.right ||
-            icon.top < button.top || icon.bottom > button.bottom) return false;
-        const columns = [...document.querySelectorAll('.wf-column')];
-        const cells = columns.map(column => column.querySelector('.wf-cell'));
-        const projectsBottom = $('wf-projects').getBoundingClientRect().bottom;
-        const headers = document.querySelectorAll('.wf-top-cell');
-        if (headers.length !== cells.length) return false;
-        for (const [i, header] of headers.entries()) {
-            const box = header.getBoundingClientRect(), line = getComputedStyle(header, '::before');
-            const cell = cells[i].getBoundingClientRect(), guide = getComputedStyle(columns[i], '::before');
-            if (line.content === 'none' || line.width !== '1px' || line.backgroundColor !== guide.backgroundColor ||
-                box.left + parseFloat(line.left) !== columns[i].getBoundingClientRect().left + parseFloat(guide.left) ||
-                box.top + parseFloat(line.top) !== projectsBottom || box.bottom - parseFloat(line.bottom) !== cell.top)
-                return false;
-        }
-        const footer = document.querySelector('.wf-footer').getBoundingClientRect();
-        if (button.bottom !== footer.bottom) return false;
-        let edge = button.right;
-        for (const [i, group] of document.querySelectorAll('.wf-controls').entries()) {
-            const box = group.getBoundingClientRect(), line = getComputedStyle(group, '::before');
-            const x = box.left + parseFloat(line.left);
-            if (x !== cells[i].getBoundingClientRect().left + 6 || x < edge || line.width !== '1px' ||
-                box.top + parseFloat(line.top) !== footer.top || parseFloat(line.height) !== footer.height) return false;
-            for (const control of group.children) {
-                const rect = control.getBoundingClientRect();
-                if (rect.left <= x) return false;
-                edge = Math.max(edge, rect.right);
-            }
-        }
-        const add = document.querySelector('.wf-add').getBoundingClientRect();
-        const rule = getComputedStyle(document.querySelector('.wf-bottom'), '::before');
-        const lane = document.querySelector('.wf-lane').getBoundingClientRect();
-        const ruleCenter = footer.top + parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2;
-        if (rule.borderTopWidth !== '1px' || ruleCenter !== (glyph.top + glyph.bottom) / 2) return false;
-        if (play.bottom !== lane.top || glyph.bottom !== lane.top || lane.top !== add.top) return false;
-        if (add.left < edge || add.right !== footer.right || add.width !== add.height) return false;
-        const long = document.querySelector('.wf-dot.prep bdi');
-        if (!long || long.scrollWidth <= long.clientWidth || getComputedStyle(long).textOverflow !== 'ellipsis' ||
-            long.textContent !== '搜索建议与关键词高亮优化') return false;
-        const buttons = document.querySelectorAll('.wf-plus');
-        return columns.every((column, i) => [...column.querySelectorAll('.wf-dot')].every(dot => {
-            const face = dot.querySelector('span');
-            if (i === 1) return face.offsetWidth > 90 && face.offsetHeight === 22 &&
-                dot.textContent === dot.title && face.contains(dot.querySelector('bdi'));
-            return face.offsetWidth === 22 && center(face) === center(buttons[i]);
-        }));
-    })()""")
+    assert_board_controls(page)
+    assert_conversation_faces(page)
     heights = ("[...document.querySelectorAll('.wf-column:first-child .wf-area, .wf-track > .wf-area')]"
                ".map(area => area.offsetHeight)")
     centered = """[...document.querySelectorAll('.wf-label')].every(label => {
@@ -348,22 +352,34 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
     review_screenshots(page, 'waterfall-independent-columns')
 
 
-def test_busy_stage_grows_and_board_scrolls(board, chrome_page):
+@pytest.mark.parametrize('prep_count, queue_count', [(12, 0), (18, 13)])
+def test_busy_stage_grows_and_board_scrolls(board, chrome_page, prep_count, queue_count):
     page = chrome_page
     search = board.post('add', directory='search', branch='search', **board.source)['id']
     board.post('add', directory='docs', branch='docs', **board.source)
     board.post('add', directory='delivery', branch='delivery', **board.source)
-    for title in ['搜索建议', '历史记录', '关键词高亮', '搜索快捷键', '最近访问', '结果排序', '搜索框样式',
-                  '空结果提示', '搜索范围', '路径筛选', '全局搜索', '大小写匹配']:
+    titles = ('搜索建议', '历史记录', '关键词高亮', '搜索快捷键', '最近访问', '结果排序', '搜索框样式',
+              '空结果提示', '搜索范围', '路径筛选', '全局搜索', '大小写匹配', '语言切换', '拼音匹配',
+              '预览缩略图', '自定义分组', '导出记录', '内容去重')
+    for title in titles[:prep_count]:
         sid = board.post('create', flow=search)['id']
         session.set_title(board.client.hub.controller(sid).dir, title)
+    queue = [board.post('create', flow=search)['id'] for _ in range(queue_count)]
+    for i, sid in enumerate(queue):
+        session.set_title(board.client.hub.controller(sid).dir, f'排队事项 {i + 1}')
+        board.post('move', flow=search, id=sid, stage='queued')
     show(board, page)
     page.set_viewport(1440, 600)
     click(page, f'.wf-lane[data-flow="{search}"]')
     page.wait_for("!!document.querySelector('.wf-info dd')")
     prep, queued, running, done = page.eval("[...document.querySelectorAll('.wf-column:nth-child(2) .wf-area')]"
                                            ".map(a => a.offsetHeight)")
-    assert prep > queued == done == running == 44
+    assert prep > queued >= 44 and done == running == 44
+    assert (queued > 44) == bool(queue)
+    column = '.wf-column:nth-child(2)'
+    assert page.eval(f"document.querySelectorAll('{column} .wf-dot.prep').length") == prep_count
+    order = f"[...document.querySelectorAll('{column} .wf-dot.queued')].map(b => b.dataset.id)"
+    assert page.eval(order) == queue[::-1]
     assert page.eval("""(() => {
         const viewport = document.querySelector('.wf-viewport');
         const edge = viewport.getBoundingClientRect().right;
@@ -392,7 +408,8 @@ def test_busy_stage_grows_and_board_scrolls(board, chrome_page):
                 assert abs(end - bottom) < 1
 
     check_execution_rows(scrolled=False)
-    review_screenshots(page, 'waterfall-overflow')
+    suffix = '-queue' if queue else ''
+    review_screenshots(page, 'waterfall-overflow' + suffix)
     controls = ("['.wf-top-cell', '.wf-plus', '.wf-control']"
                 ".map(s => document.querySelector(s).getBoundingClientRect().top)")
     before = page.eval(controls)
@@ -402,11 +419,20 @@ def test_busy_stage_grows_and_board_scrolls(board, chrome_page):
     offset = page.eval(scroll_top)
     assert all(abs(a - b) < 1 for a, b in zip(before, page.eval(controls)))
     check_execution_rows(scrolled=True)
-    review_screenshots(page, 'waterfall-scrolled')
+    if queue:
+        assert page.eval(f"""(() => {{
+            const lane = document.querySelector('{column}');
+            const head = [...lane.querySelectorAll('.wf-dot.queued')].at(-1);
+            const run = lane.querySelector('[data-stage=running]').getBoundingClientRect();
+            const gap = run.top - head.getBoundingClientRect().bottom;
+            return gap >= 0 && gap < head.offsetHeight;
+        }})()""")
+    review_screenshots(page, 'waterfall-scrolled' + suffix)
     click(page, '.wf-toggle')
     assert page.eval(scroll_top) == 0
     click(page, '.wf-toggle')
     assert page.eval(scroll_top) == offset
+    assert page.eval(order) == queue[::-1]
 
 
 def test_create_and_execute(board, chrome_page):
