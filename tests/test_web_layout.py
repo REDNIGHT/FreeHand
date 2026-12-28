@@ -392,11 +392,13 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
       const link = $('inbox'), box = link.getBoundingClientRect();
       const fits = () => {
         drawActivity();
-        const icon = link.querySelector('svg').getBoundingClientRect();
+        const pulse = link.querySelector('svg path').getBoundingClientRect();
+        const counts = link.querySelector('.activity-counts').getBoundingClientRect();
+        if (box.bottom - counts.bottom !== 2) return false;
         return [...link.querySelectorAll('.badge:not([hidden])')].every(badge => {
           const count = badge.getBoundingClientRect();
           return badge.innerText === '99+' && count.width > 0 && count.left >= box.left && count.right <= box.right
-            && count.top >= icon.bottom && count.bottom <= box.bottom;
+            && count.top >= pulse.bottom && count.bottom <= box.bottom;
         });
       };
       view.overview.pinned = Array.from({length: 100}, (_, id) => ({id, busy: true}));

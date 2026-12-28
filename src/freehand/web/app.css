@@ -156,7 +156,7 @@ svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-widt
 .nav-action.quiet-nav:not([aria-current]) { color: var(--muted); }
 /* Keep the count out of the row's flow, even at 99+ with the sidebar at its narrowest. */
 #inbox { position: relative; }
-#inbox .activity-counts { position: absolute; bottom: 0; display: flex; justify-content: center; gap: 1px; }
+#inbox .activity-counts { position: absolute; bottom: 2px; display: flex; justify-content: center; gap: 1px; }
 #inbox .badge:not([hidden]) { display: inline-flex; align-items: center; gap: 1px; color: var(--ink);
   font-size: 10px; font-weight: 500; line-height: 12px; font-variant-numeric: tabular-nums; }
 #inbox.stack-counts .activity-counts { flex-direction: column; gap: 0; align-items: center; }
