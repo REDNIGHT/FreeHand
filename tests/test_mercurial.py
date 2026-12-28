@@ -52,6 +52,40 @@ def test_warm_index_obeys_new_hg_ignores_at_send(repo, tmp_path):
     assert (repo / 'notes.local').read_text() == 'draft'
 
 
+@pytest.mark.parametrize('warm', [False, True])
+def test_large_hg_first_snapshot_packs_blobs_and_restores_the_send_time_tree(repo, tmp_path, warm):
+    from freehand import snapshots
+
+    session.set_trust(repo, True)
+    snaps = Snapshots(session.create(repo, interactive=True), repo)
+    for i in range(300):
+        (repo / f'item-{i}').write_bytes(f'line {i}\r\n'.encode())
+    (repo / '.hgignore').write_text('syntax: glob\n*.local\ncode\n')
+    (repo / 'private.local').write_text('ignored')
+    (repo / 'large').write_bytes(b'x' * (snapshots.MAX_FILE_BYTES + 1))
+    data = repo / '数据 1.bin'
+    data.write_bytes(b'\x00before')
+    if warm:
+        snapshots.warm_async(repo).join(15)
+        assert (snaps.git_dir / 'warm-index').is_file() and not snaps.entries()
+    data.write_bytes(b'\x00at send\xff')
+    commit = snaps.checkpoint('first')
+    assert commit, snaps.disabled
+    counts = dict(line.split(': ', 1) for line in snaps._git('count-objects', '-v').splitlines())
+    assert int(counts['in-pack']) >= 300
+    assert not snaps._git('config', '--local', '--get', 'core.bigFileThreshold', check=False)
+    paths = set(snaps._git('ls-tree', '-r', '-z', '--name-only', commit).split('\0')[:-1])
+    assert paths == {'code', '.hgignore', data.name, *(f'item-{i}' for i in range(300))}
+    data.unlink()
+    (repo / 'item-42').write_bytes(b'edit')
+    (repo / 'private.local').write_text('still mine')
+    snaps.finish(commit, snaps.diff(commit, max_chars=0)['to'])
+    snaps.undo(require_end=True)
+    assert data.read_bytes() == b'\x00at send\xff'
+    assert (repo / 'item-42').read_bytes() == b'line 42\r\n'
+    assert (repo / 'private.local').read_text() == 'still mine'
+
+
 def test_hg_snapshots(repo, tmp_path):
     d = tmp_path / 'session'
     d.mkdir()
