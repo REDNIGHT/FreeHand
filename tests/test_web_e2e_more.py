@@ -1051,13 +1051,14 @@ def test_dispatch_panel_follows_parent_and_opens_member(tmp_path, page):
         assert page.eval(f"{box}.querySelector('details').open && {box}.innerText.includes('/ 03:00:00')")
         assert 'private text' not in page.eval(f'{box}.textContent')
         assert page.eval("$('dispatch-panel').offsetWidth === $('composer').offsetWidth")
+        member_rows = "new Set([...document.querySelectorAll('.dispatch-member')].map(b => b.offsetTop)).size"
+        assert page.eval(member_rows) == 1
         before = page.eval(f"{box}.querySelector('time').textContent")
         page.wait_for(f"{box}.querySelector('time').textContent !== '{before}'")
         review_screenshots(page, 'dispatch-panel')
         click(page, '#dispatch-panel summary')
         page.wait_for(f"!{box}.querySelector('details').open")
         review_screenshots(page, 'dispatch-collapsed')
-        session.set_title(b.dir, '前端界面开发' * 12)
         b.busy = False
         dispatch('status', id=key)
         page.wait_for(f"{box}.querySelectorAll('[data-state=idle]').length === 2")
@@ -1065,12 +1066,16 @@ def test_dispatch_panel_follows_parent_and_opens_member(tmp_path, page):
         click(page, '#dispatch-panel summary')
         page.set_viewport(390, 760)
         page.wait_for("document.querySelector('#dispatch-panel .dispatch-members').clientWidth < 390")
+        assert 1 < page.eval(member_rows) < len(workers)
+        review_screenshots(page, 'dispatch-mobile')
+        session.set_title(b.dir, '前端界面开发' * 12)
+        dispatch('status', id=key)
+        page.wait_for(f"{box}.querySelectorAll('.dispatch-name')[1].textContent.length > 50")
         assert page.eval('''(() => {
           const panel = $('dispatch-panel'), long = panel.querySelectorAll('.dispatch-name')[1];
           return long.scrollWidth > long.clientWidth && panel.scrollWidth === panel.clientWidth
             && panel.getBoundingClientRect().bottom <= $('composer').getBoundingClientRect().top;
         })()''')
-        review_screenshots(page, 'dispatch-mobile')
         page.set_viewport(1120, 750)
         _type(page, '保留这条补充要求')
         click(page, '#dispatch-panel .dispatch-member')
