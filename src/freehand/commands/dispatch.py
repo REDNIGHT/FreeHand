@@ -23,8 +23,19 @@ MAX_WATCH_SECONDS = 300
 @dataclass
 class Dispatch:
     project: str
-    deadline: float | None
+    budget: int | None
+    started: float = field(default_factory=time.time)
     members: dict[str, dict] = field(default_factory=dict)
+    titles: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self):
+        self.deadline = time.monotonic() + self.budget if self.budget else None
+
+    def panel(self, key: str) -> dict:
+        # Never expose questions or advance the parent's change cursor when a page opens.
+        rows = [{'id': sid, 'title': self.titles.get(sid, ''), 'state': item['state']}
+                for sid, item in self.members.items()]
+        return {'id': key, 'started': self.started, 'budget': self.budget, 'members': rows}
 
 
 def member(sid: str, project: str) -> dict:
@@ -39,9 +50,7 @@ def member(sid: str, project: str) -> dict:
     return {}
 
 
-def snapshot(hub, sid: str, project: str) -> dict:
-    if not member(sid, project):
-        return {'state': 'unavailable'}
+def snapshot(hub, sid: str) -> dict:
     child = hub.controllers.get(sid)
     if child:
         with child.lock:
@@ -81,25 +90,27 @@ def operate(hub, parent, data: dict) -> dict:
             budget = data.get('budget')
             require(budget is None or type(budget) is int and budget > 0, 'Use a positive budget in seconds.')
             key = uuid.uuid4().hex
-            parent.dispatches[key] = Dispatch(project, time.monotonic() + budget if budget else None)
+            parent.dispatches[key] = Dispatch(project, budget)
+            parent.dispatch_changed()
             return {'id': key}
         require(isinstance(key, str) and key in parent.dispatches, 'Unknown dispatch for this turn.', 409)
         run = parent.dispatches[key]
         if op == 'finish':
             del parent.dispatches[key]
+            parent.dispatch_changed()
             return {'id': key, 'finished': True}
 
+    selected = dict.fromkeys(run.members)
     if op in ('add', 'remove'):
         ids = data.get('targets')
         require(isinstance(ids, list) and ids and all(isinstance(s, str) for s in ids), 'Choose conversations.')
         if op == 'add':
             require(all(s != parent.dir.name and member(s, run.project) for s in ids),
                     'Choose other active conversations in this project.', 409)
-            for sid in ids:
-                run.members.setdefault(sid, {})
+            selected.update(dict.fromkeys(ids))
         else:
             for sid in ids:
-                run.members.pop(sid, None)
+                selected.pop(sid, None)
     elif op in ('send', 'answer'):
         sid = data.get('target')
         require(isinstance(sid, str) and sid in run.members, 'Not a member of this dispatch.', 409)
@@ -129,13 +140,21 @@ def operate(hub, parent, data: dict) -> dict:
                         'Pending input or queued work. Check the conversation.', 409)
                 result = child.send(text)
             run.members[sid] = {'state': 'running'}
+            parent.dispatch_changed()
             return {'id': key, 'sid': sid, 'result': result}
     else:
         require(op == 'status', 'Unknown dispatch operation.')
 
-    current = {s: snapshot(hub, s, run.project) for s in run.members}
-    changed = [s for s, value in current.items() if value != run.members[s]]
-    run.members = current
+    current, titles = {}, {}
+    for sid in selected:
+        info = member(sid, run.project)
+        titles[sid] = info.get('title') or ''
+        current[sid] = snapshot(hub, sid) if info else {'state': 'unavailable'}
+    changed = [s for s, value in current.items() if value != run.members.get(s)]
+    with parent.lock:
+        if changed or titles != run.titles:
+            run.members, run.titles = current, titles
+            parent.dispatch_changed()
     remaining = None if run.deadline is None else max(0, run.deadline - time.monotonic())
     return {'id': key, 'members': current, 'changed': changed, 'remaining': remaining, 'input': bool(parent.waiting)}
 

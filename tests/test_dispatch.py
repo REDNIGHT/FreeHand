@@ -100,6 +100,40 @@ def test_worktree_handoff_then_follow_up_in_same_conversation(tmp_path, monkeypa
         model.close()
 
 
+def test_panel_observes_only_public_member_status_without_consuming_changes(team):
+    run, parent, a, b = team
+    events = []
+    parent.listeners.append(events.append)
+    key = run('start', '--budget', '3600')['id']
+    first, = events[-1]['dispatches']
+    assert first['id'] == key and first['budget'] == 3600 and first['members'] == []
+    session.set_title(a.dir, 'Export')
+    a.busy = True
+    a.questions.pending['ask'] = {'id': 'ask', 'wait': True, 'questions': QUESTIONS}
+    run('add', key, a.dir.name, b.dir.name)
+    member = {'id': a.dir.name, 'title': 'Export', 'state': 'waiting_input'}
+    assert events[-1]['dispatches'][0]['members'][0] == member
+    assert 'questions' not in str(events)
+    run('remove', key, b.dir.name)
+    assert events[-1]['dispatches'] == [{**first, 'members': [member]}]
+    before = len(events)
+    run('status', key)
+    assert len(events) == before
+    session.set_title(a.dir, 'Updated title')
+    assert not run('status', key)['changed']
+    assert events[-1]['dispatches'][0]['members'][0]['title'] == 'Updated title'
+    a.questions.pending.clear()
+    assert parent.opening_state()['dispatches'] == events[-1]['dispatches']
+    assert run('watch', key)['changed'] == [a.dir.name]
+    assert events[-1]['dispatches'][0]['members'][0]['state'] == 'running'
+    other = run('start')['id']
+    run('finish', key)
+    last, = events[-1]['dispatches']
+    assert last['id'] == other and last['budget'] is None
+    run('finish', other)
+    assert not events[-1]['dispatches'] and parent.state()['dispatches'] == []
+
+
 def test_watch_only_registered_members_across_two_dispatches(team, monkeypatch):
     run, parent, a, b = team
     one, two = run('start')['id'], run('start')['id']

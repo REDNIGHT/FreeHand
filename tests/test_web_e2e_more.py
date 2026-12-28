@@ -1014,6 +1014,84 @@ def test_workflow_commands_keep_separate_scopes_in_one_message(tmp_path, page):
     check_command_message(tmp_path, page, steps, steps, 'workflow-commands')
 
 
+def test_dispatch_panel_follows_parent_and_opens_member(tmp_path, page):
+    from browser_ui import click
+
+    release = threading.Event()
+
+    def hold(_):
+        release.wait(60)
+        return [say('调度结束。')]
+
+    srv = FakeResponses([hold])
+    httpd, hub = serve(tmp_path, srv.url, page)
+    try:
+        page.set_viewport(1120, 750)
+        page.eval("freehandLanguage('zh')")
+        page.wait_for("view.commands.some(c => c.name === 'dispatch' && c.kind === 'builtin')")
+        send(page, '/dispatch 按计划并行开发，限时 3 小时')
+        page.wait_for("view.state?.busy && $('dispatch-panel').hidden")
+        parent = page.eval('view.session')
+        workers = []
+        for title in ('后端接口开发', '前端界面开发', '数据迁移', '回归测试准备'):
+            folder = session.create(tmp_path, interactive=True, web=True,
+                                    metadata={'title': title, 'tree_parent': parent})
+            workers.append(hub.controller(folder.name))
+        a, b, c, _ = workers
+        a.busy = b.busy = c.busy = True
+        c.questions.pending['q'] = {'id': 'q', 'wait': True, 'questions': [{'title': 'private text'}]}
+
+        def dispatch(op, **data):
+            return hub.workbench.post('dispatch', dict(session=parent, op=op, **data))
+
+        key = dispatch('start', budget=10800)['id']
+        dispatch('add', id=key, targets=[worker.dir.name for worker in workers])
+        box = "$('dispatch-panel')"
+        page.wait_for(f"{box}.innerText.includes('待回答') && {box}.innerText.includes('4 个对话')")
+        assert page.eval(f"{box}.querySelector('details').open && {box}.innerText.includes('/ 03:00:00')")
+        assert 'private text' not in page.eval(f'{box}.textContent')
+        assert page.eval("$('dispatch-panel').offsetWidth === $('composer').offsetWidth")
+        before = page.eval(f"{box}.querySelector('time').textContent")
+        page.wait_for(f"{box}.querySelector('time').textContent !== '{before}'")
+        review_screenshots(page, 'dispatch-panel')
+        click(page, '#dispatch-panel summary')
+        page.wait_for(f"!{box}.querySelector('details').open")
+        review_screenshots(page, 'dispatch-collapsed')
+        session.set_title(b.dir, '前端界面开发' * 12)
+        b.busy = False
+        dispatch('status', id=key)
+        page.wait_for(f"{box}.querySelectorAll('[data-state=idle]').length === 2")
+        assert not page.eval(f"{box}.querySelector('details').open")
+        click(page, '#dispatch-panel summary')
+        page.set_viewport(390, 760)
+        page.wait_for("document.querySelector('#dispatch-panel .dispatch-members').clientWidth < 390")
+        assert page.eval('''(() => {
+          const panel = $('dispatch-panel'), long = panel.querySelectorAll('.dispatch-name')[1];
+          return long.scrollWidth > long.clientWidth && panel.scrollWidth === panel.clientWidth
+            && panel.getBoundingClientRect().bottom <= $('composer').getBoundingClientRect().top;
+        })()''')
+        review_screenshots(page, 'dispatch-mobile')
+        page.set_viewport(1120, 750)
+        _type(page, '保留这条补充要求')
+        click(page, '#dispatch-panel .dispatch-member')
+        page.wait_for(f"view.session === '{a.dir.name}' && {box}.hidden")
+        page.eval(f"openSession('{parent}')")
+        page.wait_for(f"!{box}.hidden && $('input').value === '保留这条补充要求'")
+        page.eval('window.__beforeReload = 1; location.reload()')
+        page.wait_for("!window.__beforeReload && typeof view !== 'undefined' && view.state && "
+                      "document.querySelectorAll('#dispatch-panel .dispatch-member').length === 4")
+        dispatch('finish', id=key)
+        page.wait_for(f'{box}.hidden')
+        dispatch('start')
+        page.wait_for(f"!{box}.hidden && !{box}.querySelector('time').textContent.includes('/')")
+        release.set()
+        page.wait_for(f"!view.state.busy && {box}.hidden")
+        assert len(srv.requests) == 1 and not page.exceptions
+    finally:
+        release.set()
+        stop(httpd, srv)
+
+
 def test_dispatch_command_chips_and_followup_scope(tmp_path, page):
     steps = {'dispatch': '按计划推进导出功能，限时两小时', 'verify': '核实最终导出结果'}
     check_command_message(tmp_path, page, steps, ('dispatch',), 'dispatch-commands')
