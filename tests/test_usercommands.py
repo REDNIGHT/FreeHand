@@ -23,7 +23,7 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
 
     names = {c["name"]: c for c in usercommands.available(project, project=True, taken=["/review"])}
     assert set(names) == {"init", "fix-issue", "deploy", "merge", "plan", "trim", "worktree",
-                          "simplify", "refactor", "verify", "acceptance"}  # /review stays out
+                          "simplify", "refactor", "optimize", "verify", "acceptance"}  # /review stays out
     assert names["fix-issue"]["description"] == "The project's own"          # the project's replaces the person's
     expected = "# The project's own\nFix it the project's way.\n\n42"
     assert usercommands.expand(project, "/fix-issue 42", project=True) == expected
@@ -58,6 +58,7 @@ def test_quality_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
         "review": ("未提交的改动", "新增文件", "需求符合度", "不修改代码", "严重程度"),
         "simplify": ("本次任务", "没有明确收益就不改", "验证功能和外部行为不变"),
         "refactor": ("指定范围", "避免过度设计", "验证原有功能和外部行为不变", "实测对比"),
+        "optimize": ("实际测量定位瓶颈", "行为不变", "可比的条件", "实测数据", "无法实测", "不引入额外复杂度"),
         "verify": ("实际执行", "本次改动", "不修改代码", "未验证", "本地通过不代表目标环境通过"),
         "acceptance": ("原始需求", "不修改代码", "不从现有实现反推需求", "实际证据", "未验证", "截图"),
     }
