@@ -906,9 +906,8 @@ class Hub:
         where the session (or, before there is one, the folder) is trusted, as for its skills."""
         project = (c.agent.cfg.get("project_instructions", True) is not False if c
                    else cwd is not None and session.trust(cwd) is True)
-        folder = session.project_path(session._header(c.dir)) if c else str(cwd) if cwd else None
         commands = usercommands.available(c.cwd if c else cwd or auth.home(), project, PAGE_COMMANDS,
-                                          network_project=folder)
+                                          network=True)
         # Conversation references exist only in the web composer, not the terminal's Markdown commands.
         if not any(cmd["name"] == "wait" for cmd in commands):
             commands.append(wait.COMMAND)
@@ -918,8 +917,7 @@ class Hub:
         project = c.agent.cfg.get("project_instructions", True) is not False
         if trim.builtin(text.strip(), c.cwd, project):
             raise ApiError(400, trim.INTERACTIVE)
-        return usercommands.expand_message(c.cwd, text, project, PAGE_COMMANDS, invocation,
-                                           network_project=session.project_path(session._header(c.dir)))
+        return usercommands.expand_message(c.cwd, text, project, PAGE_COMMANDS, invocation)
 
     def pictures(self, c: Controller, names: Any) -> list[tuple[str, bytes]]:
         """Images kept with the session, by name, to send again (a message tried again or edited)."""

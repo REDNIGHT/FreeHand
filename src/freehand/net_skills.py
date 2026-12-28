@@ -195,26 +195,26 @@ def manage(data: dict, project: str | None = None) -> dict:
         return {'libraries': _list(project)}
 
 
-def _selected(project: str | None):
-    if project:
-        for folder, config in _libraries():
-            selection = config['projects'].get(project)
-            if selection and selection['enabled']:
-                yield folder, config, set(selection['disabled_skills'])
-
-
-def commands(project: str) -> list[dict]:
+def commands() -> list[dict]:
+    """Explicit slash commands are independent of the project's automatic discovery settings."""
     with _LOCK:
         result = []
-        for folder, config, disabled in _selected(project):
-            for s in session.skills_in(folder / 'skills', 'network'):
-                if s['name'] not in disabled:
-                    s['description'] = f"[{config['name']}] {s['description']}"
-                    result.append(s)
+        for folder, config in _libraries():
+            for skill in session.skills_in(folder / 'skills', 'network'):
+                skill['description'] = f"[{config['name']}] {skill['description']}"
+                result.append(skill)
         return result
 
 
 def indexes(project: str | None) -> list[dict]:
+    if not project:
+        return []
     with _LOCK:
-        return [dict(name=config['name'], description=config['description'], index=str(_index(folder, project)))
-                for folder, config, _ in _selected(project) if _index(folder, project).stat().st_size]
+        result = []
+        for folder, config in _libraries():
+            if not config['projects'].get(project, {}).get('enabled'):
+                continue
+            index = _index(folder, project)
+            if index.stat().st_size:
+                result.append(dict(name=config['name'], description=config['description'], index=str(index)))
+        return result

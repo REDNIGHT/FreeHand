@@ -8,6 +8,7 @@ import pytest
 from browser_ui import click, review_screenshots
 from test_web_project_panel import select as select_project
 from freehand import net_skills, session
+from freehand.extensions import turn_prompt
 import test_web_workbench as web
 from test_workspace_context import model as responses
 
@@ -85,7 +86,7 @@ def test_sources_and_safe_extraction(tmp_path):
     assert not (tmp_path / 'outside').exists()
 
 
-def test_manual_and_automatic_invocation_follow_project_not_worktree(client, github, model, isolated_home, tmp_path):
+def test_manual_skills_global_and_automatic_skills_per_project(client, github, model, isolated_home, tmp_path):
     lib, = net_skills.manage(dict(action='add', url=URL + '/skills', description='Design work'))['libraries']
     key = lib['id']
     project = str(client.hub.cwd)
@@ -109,11 +110,17 @@ def test_manual_and_automatic_invocation_follow_project_not_worktree(client, git
         assert c.agent.prompt == before and '<net_skills>' not in json.dumps(model.requests[-1]['input'])
         return model.requests[-1]['instructions']
 
-    assert 'web-design' not in commands(one) and '<net_skills>' not in turn()
+    no_project = web.create(client, no_project=True)
+    for sid in (one, two, worktree, separate, no_project):
+        assert {'net-review', 'web-design'} <= commands(sid)
+        expanded = client.hub.expand(client.hub.controller(sid), '/web-design')
+        assert 'skills/design/SKILL.md' in expanded.replace('\\', '/')
+    assert '<net_skills>' not in turn()
     toggle(True)
     for sid in (one, two, web.create(client), worktree):
-        assert {'net-review', 'web-design'} <= commands(sid)
-    assert 'web-design' not in commands(separate) and 'web-design' not in commands(web.create(client, no_project=True))
+        assert 'Design work' in turn_prompt._network_skills(client.hub.controller(sid))
+    for sid in (separate, no_project):
+        assert not turn_prompt._network_skills(client.hub.controller(sid))
     net_skills.manage(dict(action='toggle', id=key, enabled=True), str(other))
     assert 'skills/net-review/SKILL.md' in client.hub.expand(c, 'Use /net-review here').replace('\\', '/')
     prompt = turn()
@@ -124,8 +131,9 @@ def test_manual_and_automatic_invocation_follow_project_not_worktree(client, git
     local.write_text('---\nname: net-review\n---\n')
     assert str(local) in client.hub.expand(c, '/net-review')
     net_skills.manage(dict(action='select', id=key, disabled_skills=['web-design']), project)
-    assert 'web-design' not in commands(one) and client.hub.expand(c, '/web-design') == '/web-design'
-    assert 'web-design' in commands(separate) and 'web-design' not in commands(worktree)
+    assert 'web-design' in commands(one) and 'web-design' in commands(worktree)
+    assert 'skills/design/SKILL.md' in client.hub.expand(c, '/web-design').replace('\\', '/')
+    assert not turn_prompt._network_skills(client.hub.controller(worktree))
     assert 'web-design' in net_skills._index(isolated_home / 'net-skills' / key, str(other)).read_text()
     assert '<net_skills>' not in turn()
     toggle(False)
@@ -157,8 +165,10 @@ def test_select_skills_then_enable_in_drawer(client, chrome_page, github):
     p.eval("document.querySelector('.settings-close').click()")
     p.wait_for("!!document.querySelector('.net-manage')")
     assert not p.eval("document.querySelector('.net-panel input').checked")
-    click(p, '.net-panel input')
     p.wait_for("view.commands.some(c => c.name === 'net-review')")
+    assert p.eval("document.querySelector('.net-panel').textContent.includes('手动调用')")
+    click(p, '.net-panel input')
+    p.wait_for("!document.querySelector('.net-panel').inert")
     p.eval("document.querySelector('.net-manage').click()")
     p.wait_for("document.querySelectorAll('.net-list label').length === 5")
     p.eval("const searchSkills = document.querySelector('.net-editor input[type=search]');"
@@ -172,7 +182,9 @@ def test_select_skills_then_enable_in_drawer(client, chrome_page, github):
     review_screenshots(p, 'net-skills-project')
     p.eval(f"void openSession('{one}')")
     p.wait_for(f"view.session === '{one}' && view.commands.some(c => c.name === 'web-design')")
-    assert not p.eval("view.commands.some(c => c.name === 'net-review')")
+    p.eval("input.focus(); input.value = '/net-re'; suggest()")
+    p.wait_for("view.popupItems.some(item => item.key === '/net-review')")
+    p.eval("hidePopup(); setInput('')")
     p.eval("freehandPanels.openPanel('sessionInfo')")
     p.wait_for("!!document.querySelector('.session-info')")
     assert not p.eval("!!document.querySelector('.session-info .net-panel')")

@@ -1,4 +1,4 @@
-// Settings choose the available skills; each conversation opts into whole libraries.
+// Project choices only affect automatic discovery, not explicit slash commands.
 "use strict";
 (() => {
   const tr = (en, zh) => document.documentElement.lang === "zh-CN" ? zh : en;
@@ -51,8 +51,9 @@
       line.append(field);
       return line;
     });
-    if (!lib.id) fields.push(el("p", "", tr("Only add libraries you trust. Select skills in each project.",
-      "请只添加信任的技能库。在项目的「网络技能库」分页中勾选需要的技能。")));
+    if (!lib.id) fields.push(el("p", "", tr(
+      "Only add trusted libraries. Use / for any skill, or enable automatic use per project.",
+      "请只添加信任的技能库。添加后即可用 / 手动调用，AI 自动使用的范围由项目设置决定。")));
     return editor(lib.id ? tr("Edit library", "编辑技能库") : tr("Add library", "添加网络技能库"), fields,
       lib.id ? tr("Save", "保存") : tr("Add", "添加"), () => request(lib.id ? "edit" : "add", {
         id: lib.id, url: url.value, name: name.value, description: description.value }));
@@ -91,7 +92,10 @@
       count();
     };
     count();
-    return editor(`${tr("Manage skills", "管理技能")} · ${lib.name}`, [search, bar, list], tr("Save", "保存"),
+    const hint = el("p", "", tr("Unchecked skills are still available with /.",
+      "取消勾选只影响 AI 自动选择。你仍可用 / 手动调用这些技能。"));
+    return editor(`${tr("Skills for AI", "AI 自动选择范围")} · ${lib.name}`, [hint, search, bar, list],
+      tr("Save", "保存"),
       () => request("select", { folder, id: lib.id,
         disabled_skills: skills.filter(s => !s.enabled).map(s => s.name) }));
   }
@@ -137,13 +141,14 @@
   function panel(body, folder) {
     body.classList.add("net-panel");
     const manage = button(tr("Manage libraries", "管理技能库"), () => openSettings("netSkills"));
-    const hint = el("p", "lede", tr("These choices apply to every conversation in this project.",
-      "勾选后，当前项目的所有对话均可使用。"));
+    const hint = el("p", "lede", tr(
+      "Choose libraries and skills for AI to use automatically in this project. You can still use / for any skill.",
+      "勾选技能库和技能，供 AI 在本项目的所有对话中按需使用。未勾选的技能也可以用 / 手动调用。"));
     async function change(save) {
       body.inert = true;
       try {
         const result = await save();
-        if (result) { draw(result); await loadCommands(); }
+        if (result) draw(result);
       } finally { body.inert = false; }
     }
     function draw({ libraries }) {
