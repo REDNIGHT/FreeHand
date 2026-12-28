@@ -28,6 +28,8 @@ window.freehandWaterfall = (() => {
     revealSelected();
     if (expanded === 'versions') connect(frame.querySelector('[data-stage=versions]'));
   }).observe(frame);
+  const addFlow = button('icon wf-add', 'Add flow', icon('plus'));
+  addFlow.onclick = guard(add);
   const refresh = button('icon', tr('Refresh flows', '刷新流'), icon('refresh'));
   refresh.onclick = guard(() => load(path));
   $('waterfall').querySelector('.side-tools').append(refresh);
@@ -54,7 +56,7 @@ window.freehandWaterfall = (() => {
       return b;
     }));
     if (current && path !== current) guard(load)(current);
-    if (!current) board.replaceChildren();
+    if (!current) { addFlow.remove(); board.replaceChildren(); }
   }
   async function load(project) {
     stream?.abort();
@@ -63,6 +65,7 @@ window.freehandWaterfall = (() => {
       path = project;
       expanded = '';
       lanes = [];
+      addFlow.remove();
       board.replaceChildren(el('p', 'empty', tr('Loading…', '加载中…')));
       for (const b of projects.children) b.setAttribute('aria-pressed', String(b.title === path));
     }
@@ -70,6 +73,8 @@ window.freehandWaterfall = (() => {
     const data = await api(url + query(path));
     if (ticket !== request) return;
     lanes = data.flows;
+    if (lanes.length) refresh.before(addFlow);
+    else addFlow.remove();
     paint();
     if (expanded === 'versions') await refreshVersions(lanes);
     if (ticket === request && lanes.some(f => f.watching)) {
@@ -441,8 +446,7 @@ window.freehandWaterfall = (() => {
     const style = getComputedStyle(board);
     const px = name => parseFloat(style.getPropertyValue(`--wf-${name}`));
     const narrow = px('narrow-width'), wide = px('wide-width');
-    const fixed = px('label-width') + px('add-width');
-    const base = fixed + narrow * lanes.length, step = wide - narrow;
+    const base = px('label-width') + narrow * lanes.length, step = wide - narrow;
     const count = Math.max(0, Math.min(lanes.length, Math.floor((width - base) / step)));
     return {count, base, step};
   }
@@ -489,9 +493,6 @@ window.freehandWaterfall = (() => {
       top.append(header);
       bottom.append(laneControls(lane));
     }
-    const addFlow = button('wf-add', tr('Add flow', '新增流'), icon('plus'));
-    addFlow.onclick = guard(add);
-    bottom.append(addFlow);
     track.append(top);
     const summary = expanded ? summaries(views) : [];
     if (expanded) track.append(...summary);

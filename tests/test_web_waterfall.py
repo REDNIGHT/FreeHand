@@ -32,7 +32,10 @@ def assert_summary_fills(page):
         const fill = color('prep'), run = color('running');
         const bar = document.querySelector('.wf-bottom');
         const band = getComputedStyle(bar, '::after'), rule = getComputedStyle(bar, '::before');
-        return run !== fill && run !== color('done') && band.backgroundColor === fill && band.top === '0px' &&
+        const right = bar.getBoundingClientRect().right;
+        const last = sections.map(s => [...s.querySelectorAll('.wf-cell')].at(-1));
+        return last.every(cell => Math.abs(cell.getBoundingClientRect().right - right) < .1) &&
+            run !== fill && run !== color('done') && band.backgroundColor === fill && band.top === '0px' &&
             parseFloat(band.height) === parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2 &&
             sections.every(s => ['prep', 'archive', 'versions'].includes(s.dataset.stage) ===
                 (getComputedStyle(s).backgroundColor === fill));
@@ -46,7 +49,7 @@ def assert_board_controls(page):
         const start = box('.wf-area').left;
         const button = box('.wf-archive'), icon = box('.wf-archive svg'), versions = box('.wf-versions');
         const play = box('.wf-control'), glyph = box('.wf-control svg');
-        const footer = box('.wf-footer'), add = box('.wf-add'), lane = box('.wf-lane');
+        const footer = box('.wf-footer'), add = box('#waterfall .side-tools .wf-add'), lane = box('.wf-lane');
         const rule = getComputedStyle(document.querySelector('.wf-bottom'), '::before');
         const ruleCenter = footer.top + parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2;
         const projects = $('wf-projects'), project = projects.querySelector('[aria-pressed=true]');
@@ -66,6 +69,8 @@ def assert_board_controls(page):
                     (active ? line.height === '2px' && line.bottom === '0px' : line.content === 'none');
             }),
             label_gutter: start === rect($('side')).left && box('.wf-cell').left - start === 10,
+            add_flow: add.width === 24 && add.height === 24 && add.bottom <= rect(projects).top &&
+                add.right <= box('#waterfall .side-tools .wf-add + button').left,
             archive_button: button.left === start && button.right <= play.left && button.bottom === footer.bottom &&
                 button.width === 16 && icon.width === 14 && icon.left >= button.left && icon.right <= button.right &&
                 icon.top >= button.top && icon.bottom <= button.bottom,
@@ -88,11 +93,11 @@ def assert_board_controls(page):
                 return x === guides[i] && x === rect(col.querySelector('.wf-cell')).left + 6 && x >= button.right &&
                     line.width === '1px' && rect(group).top + parseFloat(line.top) === footer.top &&
                     parseFloat(line.height) === footer.height && [...group.children].every(control =>
-                        rect(control).left > x && rect(control).right <= (guides[i + 1] ?? add.left));
+                        rect(control).left > x && rect(control).right <= (guides[i + 1] ?? footer.right));
             }),
             playback_rule: rule.borderTopWidth === '1px' && ruleCenter === (glyph.top + glyph.bottom) / 2,
             control_row: play.height === 26 && play.bottom === lane.top && glyph.bottom === lane.top &&
-                lane.top === add.top && add.right === footer.right && add.width === add.height,
+                Math.abs(rect(controls[controls.length - 1]).right - footer.right) < .1,
         };
     })()""")
     for name, passed in checks.items():
@@ -293,7 +298,7 @@ def test_board_expands_selected_then_leftmost_and_shares_spare_width(board, chro
         icons = page.eval("""[...document.querySelectorAll('.wf-lane')].map(button =>
             button.querySelector('svg path')?.getAttribute('d') === ICONS.treeFlow)""")
         assert icons == [i in wide for i in range(len(flows))]
-        spare = max(0, width - 10 - 24 - 39 * len(flows) - 81 * len(wide)) / len(flows)
+        spare = max(0, width - 10 - 39 * len(flows) - 81 * len(wide)) / len(flows)
         for i, (face, controls, *widths) in enumerate(columns):
             assert face == controls == (i in wide)
             expected = (120 if face else 39) + spare
@@ -305,12 +310,12 @@ def test_board_expands_selected_then_leftmost_and_shares_spare_width(board, chro
                 Math.abs(face - center(document.querySelectorAll('.wf-lane')[i])) < .02;
         })""")
 
-    check(309, [])
-    check(310, [0])
+    check(285, [])
+    check(286, [0])
     click(page, f'.wf-lane[data-flow="{flows[3]}"]')
     page.wait_for("!!document.querySelector('.wf-info dd')")
-    check(390, [3])
-    check(391, [0, 3])
+    check(366, [3])
+    check(367, [0, 3])
     check(507, [0, 1, 3])
     review_screenshots(page, 'waterfall-width-selected')
     click(page, f'.wf-dot[data-id="{tasks[4]}"]')
@@ -346,6 +351,7 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
     session.set_title(board.client.hub.controller(pinned).dir, '搜索流管理')
     board.post('pin', flow=other, id=pinned)
     show(board, page)
+    resize_board(page, 240)
     click(page, f'.wf-lane[data-flow="{other}"]')
     page.wait_for("!!document.querySelector('.wf-info dd')")
 
@@ -394,10 +400,10 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
                 footer_fill_below_rule: band.backgroundColor === fill && band.bottom === '0px' &&
                     parseFloat(band.top) === parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2 &&
                     rect(bar).left + parseFloat(band.left) === guides[0] &&
-                    guides[0] + parseFloat(band.width) === right,
+                    Math.abs(guides[0] + parseFloat(band.width) - right) < .1,
                 running_reaches_done: runs.every((run, i) =>
                     rect(run).height === 44 && rect(run).bottom === rect(ends[i]).top),
-                paint_follows_guides: Math.abs(right - rect(document.querySelector('.wf-add')).left) < .1 &&
+                paint_follows_guides: Math.abs(right - footer.right) < .1 &&
                     stages.every(({style, left, start, end}) => left === start &&
                         left + parseFloat(style.width) === end),
                 distinct_fills: new Set([fill, running, 'rgba(0, 0, 0, 0)']).size === 3,
@@ -1142,6 +1148,7 @@ def test_merge_link_and_tree_entry(board, chrome_page, monkeypatch):
     for _ in range(2):
         board.post('move', id=board.create(), stage='done')
     show(board, page)
+    resize_board(page, 240)
     click(page, f'.wf-lane[data-flow="{flow}"]')
     assert page.eval("!document.querySelector('.wf-pin') && document.querySelectorAll('.wf-dot.done').length === 2")
     assert page.eval("document.querySelector('.wf-versions').getBoundingClientRect().bottom < "
@@ -1166,12 +1173,12 @@ def test_merge_link_and_tree_entry(board, chrome_page, monkeypatch):
     review_screenshots(page, 'waterfall-versions')
     link = "document.querySelector('[data-stage=versions] svg path').getAttribute('d')"
     original = page.eval(link)
-    resize_board(page, 273)
+    resize_board(page, 249)
     assert page.eval(link) != original
-    resize_board(page, 320)
+    resize_board(page, 250)
     assert page.eval("document.querySelectorAll('.wf-ref').length === 6")
     assert page.eval("document.querySelectorAll('[data-stage=versions] > svg').length === 1")
-    resize_board(page, 263)
+    resize_board(page, 240)
     assert page.eval("document.querySelectorAll('.wf-ref').length === 3")
     click(page, '.wf-ref')
     assert page.eval("document.querySelector('.wf-commit-text').textContent") == 'reviewed\n\nreview notes'
@@ -1269,7 +1276,14 @@ def test_version_panel_updates_after_automatic_turn(board, chrome_page):
 def test_add_and_remove_checkout_from_board(board, chrome_page):
     page = chrome_page
     show(board, page)
-    click(page, '.wf-add')
+    resize_board(page, 209)
+    page.wait_for("document.querySelector('#waterfall .side-tools .wf-add')?.title === '新增流'")
+    assert page.eval("""(() => {
+        const tools = document.querySelector('#waterfall .side-tools').getBoundingClientRect();
+        return tools.right <= $('side').getBoundingClientRect().right &&
+            tools.left >= document.querySelector('#waterfall h2').getBoundingClientRect().right;
+    })()""")
+    click(page, '#waterfall .side-tools .wf-add')
     page.wait_for("!!document.querySelector('dialog .choices button')")
     click(page, 'dialog .choices button')
     page.wait_for("!!document.querySelector('.worktree-form')")
