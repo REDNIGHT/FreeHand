@@ -78,6 +78,10 @@ jobs:
           node-version: "22"
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
       - run: uv sync --locked --extra dev --python ${{ matrix.python }}
+      - name: Require Mercurial for checkout tests on every OS
+        run: |
+          uv pip install --only-binary :all: mercurial==7.2.6
+          uv run --no-sync hg --version
       - run: >-
           uv run --no-sync python .github/scripts/ci.py parallel --shards 3 --
           uv run --no-sync python .github/scripts/ci.py retry --
@@ -131,16 +135,18 @@ jobs:
       - name: Install MathML font on Linux
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-lmodern
-      - name: Windows file, terminal and attachment journeys
+      - name: Windows file, terminal, attachment and waterfall journeys
         if: runner.os == 'Windows'
         env:
           FREEHAND_UI_ARTIFACTS: test-results/failures
         run: >-
           uv run --no-sync python .github/scripts/ci.py retry --
           uv run --no-sync pytest -q --suite=browser --require-browser
-          tests/test_web_workbench.py tests/test_web_images.py
+          tests/test_web_workbench.py tests/test_web_images.py tests/test_web_waterfall.py
           -k "test_drive_paths or test_terminal_does_not_send or test_workbench_panels_file_csv_git
-          or test_files_shows_its_folder or test_image_actions_copy"
+          or test_files_shows_its_folder or test_image_actions_copy
+          or test_add_and_remove_checkout_from_board or test_switch_flow_from_board_and_tree
+          or test_interrupted_queue_marks_d or test_pause_allows_queue_messages"
           --junitxml=test-results/browser.xml -o faulthandler_timeout=120
       - name: Browser interactions and journeys
         if: runner.os != 'Windows'
