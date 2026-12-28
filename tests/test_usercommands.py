@@ -23,7 +23,8 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
 
     names = {c["name"]: c for c in usercommands.available(project, project=True, taken=["/review"])}
     assert set(names) == {"init", "fix-issue", "deploy", "merge", "plan", "trim", "worktree",
-                          "simplify", "refactor", "optimize", "verify", "acceptance"}  # /review stays out
+                          "simplify", "refactor", "optimize", "verify", "acceptance",
+                          "debug", "test", "impact", "commit", "handoff"}  # /review stays out
     assert names["fix-issue"]["description"] == "The project's own"          # the project's replaces the person's
     expected = "# The project's own\nFix it the project's way.\n\n42"
     assert usercommands.expand(project, "/fix-issue 42", project=True) == expected
@@ -53,7 +54,7 @@ def test_message_commands_accept_whitespace_before_multiline_arguments(tmp_path,
     assert usercommands.expand(tmp_path, " \n\t") is None
 
 
-def test_quality_commands_keep_their_scope_and_distinct_responsibilities(tmp_path, isolated_home):
+def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_path, isolated_home):
     duties = {
         "review": ("未提交的改动", "新增文件", "需求符合度", "不修改代码", "严重程度",
                    "本次引入的问题和已有问题", "触发条件"),
@@ -65,6 +66,11 @@ def test_quality_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
                    "最终改动对应的实测证据", "子对话的完成声明"),
         "acceptance": ("原始需求", "不修改代码", "不从现有实现反推需求", "实际证据", "未验证", "截图",
                        "需求遗漏", "实现偏差", "未经要求的额外改动", "测试通过不等于验收通过"),
+        "debug": ("优先复现", "实际证据", "根本原因", "只要求排查时不修改代码", "验证原始问题"),
+        "test": ("预期行为", "修复前失败、修复后通过", "削弱断言"),
+        "impact": ("直接和间接影响", "不修改代码", "调用路径", "已确认的影响和推测"),
+        "commit": ("只提交本次任务", "保留无关改动的暂存状态", "改动归属时先询问", "默认不推送"),
+        "handoff": ("无需阅读原对话", "不创建对话或工作树", "不派发任务", "验证结果", "敏感信息"),
     }
     for name, terms in duties.items():
         body = usercommands.builtin(name)
