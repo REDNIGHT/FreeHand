@@ -793,7 +793,7 @@ def test_flow_task_cannot_spawn_a_branch_or_task_panel_child(board):
 
 def test_cli_cannot_fork_or_create_a_worktree_child_from_a_flow_task(board, monkeypatch, capsys):
     import io
-    from freehand import cli
+    from freehand import cli, daemon
 
     sid = board.create()
     monkeypatch.chdir(board.path)
@@ -801,6 +801,8 @@ def test_cli_cannot_fork_or_create_a_worktree_child_from_a_flow_task(board, monk
     monkeypatch.setattr(cli.sys.stdin, 'isatty', lambda: True)
     assert cli.main(['--resume', sid, '--fork']) == 1
     assert 'waterfall panel' in capsys.readouterr().err
+    # Reach the flow restriction after the CLI checks the local service.
+    monkeypatch.setattr(daemon, 'read_state', lambda: dict(url=board.client.base, token=board.client.hub.token))
     monkeypatch.setattr(cli.sys, 'stdin', io.StringIO('Run in a child'))
     assert cli.main(['worktree', 'start', 'child']) == 1
     assert 'waterfall panel' in capsys.readouterr().err

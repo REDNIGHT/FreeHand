@@ -73,11 +73,23 @@ function mergeExternalPage(page, data, last, reading) {
 // Only compare the overlapping recent pages. Older pages and any selected text stay in the DOM.
 function appendExternal(page, data) {
   const previous = page.replayed, history = data.history, busy = atWork(data.state);
-  if (!previous?.length || data.asked || !history.length || page.range) return false;
-  const first = Math.max(previous[0].n, history[0].n);
-  if (!Number.isInteger(first)) return false;
-  const question = ev => ev.type === "user" && !ev.queued && ev.n === first;
-  const from = previous.findIndex(question), start = history.findIndex(question);
+  if (!previous?.length || !history.length) return false;
+  let from, start;
+  if (data.asked) {
+    // Keep the original paging boundary and the mounted prefix. An external append only moves
+    // the start of the server's rolling snapshot, not the start of the reader's history.
+    const last = view.asked;
+    if (data.asked.n !== last?.n || data.asked.text !== last.text || data.asked.at !== last.at) return false;
+    from = page.positions?.indexOf(data.positions?.[0]) ?? -1;
+    start = 0;
+  } else {
+    if (page.range) return false;
+    const first = Math.max(previous[0].n, history[0].n);
+    if (!Number.isInteger(first)) return false;
+    const question = ev => ev.type === "user" && !ev.queued && ev.n === first;
+    from = previous.findIndex(question);
+    start = history.findIndex(question);
+  }
   if (from < 0 || start < 0) return false;
   const end = start + previous.length - from;
   if (history.length < end) return false;
@@ -114,6 +126,7 @@ function updateExternalHistory(data) {
     const reading = readingPosition();
     if (appendExternal(page, data) || (!nearBottom() && mergeExternalPage(page, data, last, reading))) {
       page.replayed = data.history.slice();
+      page.positions = data.positions;
       advanceHistory(page, data.total);
       if (!nearBottom()) view.unseenContent = true;
       finishReading(reading);
