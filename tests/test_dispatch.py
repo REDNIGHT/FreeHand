@@ -111,7 +111,7 @@ def test_watch_only_registered_members_across_two_dispatches(team, monkeypatch):
 
     monkeypatch.setattr(dispatch, 'time', SimpleNamespace(monotonic=lambda: sum(sleeps), sleep=advance))
     result = run('watch', one)
-    assert sleeps == [5, 5] and result['reason'] == 'changed'
+    assert sleeps == [10, 10] and result['reason'] == 'changed'
     assert result['changed'] == [a.dir.name] and list(result['members']) == [a.dir.name]
     assert result['members'][a.dir.name]['state'] == 'failed' and 'private result' not in str(result)
     assert run('watch', two)['changed'] == [b.dir.name]
@@ -139,17 +139,29 @@ def test_waiting_user_short_turn_and_removed_member(team):
     run('send', key, b.dir.name, message='not sent', success=False)
 
 
+def test_watch_defaults_to_five_minutes_without_changes(team, monkeypatch):
+    run, _, a, _ = team
+    sleeps = []
+    monkeypatch.setattr(dispatch, 'time', SimpleNamespace(monotonic=lambda: sum(sleeps), sleep=sleeps.append))
+    key = run('start')['id']
+    a.busy = True
+    run('add', key, a.dir.name)
+    assert run('watch', key)['reason'] == 'timeout'
+    assert sleeps == [10] * 30
+    run('watch', key, '--timeout', '301', success=False)
+
+
 def test_watch_bounds_and_shared_budget(team, monkeypatch):
     run, _, a, b = team
     sleeps = []
     monkeypatch.setattr(dispatch, 'time', SimpleNamespace(monotonic=lambda: sum(sleeps), sleep=sleeps.append))
-    key = run('start', '--budget', '16')['id']
+    key = run('start', '--budget', '26')['id']
     a.busy = b.busy = True
     run('add', key, a.dir.name, b.dir.name)
-    assert run('watch', key, '--timeout', '7')['reason'] == 'timeout'
-    assert sleeps == [5, 2]
+    assert run('watch', key, '--timeout', '12')['reason'] == 'timeout'
+    assert sleeps == [10, 2]
     assert run('watch', key)['reason'] == 'budget'
-    assert sleeps == [5, 2, 5, 4]
+    assert sleeps == [10, 2, 10, 4]
     a.busy = False
     run('send', key, a.dir.name, message='over budget', success=False)
     assert run('finish', key)['finished'] and b.busy
@@ -250,7 +262,8 @@ def test_dispatch_template_keeps_local_command_and_user_override(tmp_path, isola
     scope = '按计划执行，时间 2 小时。'
     body = usercommands.expand(tmp_path, '/dispatch ' + scope)
     assert body.endswith(scope) and session.own_command() + ' dispatch' in body
-    assert all(t in body for t in ('单向', '局部阻塞', '每 5 秒', '空闲不等于完成', '不重复发送', 'watch D'))
+    assert all(t in body for t in ('单向', '局部阻塞', '每 10 秒', '空闲不等于完成', '不重复发送', 'watch D'))
+    assert '默认最多 300 秒' in body and '`timeout_s` 设为 330' in body
     assert '$FREEHAND_CLI' not in body and '$ARGUMENTS' not in body
     folder = isolated_home / 'commands'
     folder.mkdir(exist_ok=True, parents=True)

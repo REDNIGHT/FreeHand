@@ -16,7 +16,8 @@ from freehand import conversation_tree, daemon, session, workbench
 from freehand.commands import worktree
 from freehand.workbench import require
 
-POLL_SECONDS = 5
+POLL_SECONDS = 10
+MAX_WATCH_SECONDS = 300
 
 
 @dataclass
@@ -161,8 +162,9 @@ def register(sub: argparse._SubParsersAction) -> None:
         elif name == 'send':
             action.add_argument('target', help='idle member to receive the message on stdin')
         elif name == 'watch':
-            action.add_argument('--timeout', type=int, default=90,
-                                help=f'poll every {POLL_SECONDS} seconds for up to 1–300 seconds')
+            action.add_argument('--timeout', type=int, default=MAX_WATCH_SECONDS,
+                                help=f'poll every {POLL_SECONDS} seconds for 1–{MAX_WATCH_SECONDS} seconds '
+                                     '(default: %(default)s)')
 
 
 def command(args: argparse.Namespace) -> int:
@@ -183,7 +185,8 @@ def command(args: argparse.Namespace) -> int:
             return daemon._call(server, '/api/workbench/dispatch', body, timeout=10)
 
         if op == 'watch':
-            require(1 <= args.timeout <= 300, 'Use a timeout between 1 and 300 seconds.')
+            require(1 <= args.timeout <= MAX_WATCH_SECONDS,
+                    f'Use a timeout between 1 and {MAX_WATCH_SECONDS} seconds.')
             result = watch(request, args.timeout)
         else:
             result = request()
