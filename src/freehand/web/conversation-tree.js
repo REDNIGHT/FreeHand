@@ -565,8 +565,9 @@ function initConversationTree() {
           panel.append(label, ref, el("code", "", data.path));
           if (data.confirmation) {
             if (!hg) panel.append(el("p", "", "Git-ignored files will be deleted with the worktree."));
-            panel.append(el("p", "",
-              "The branch or bookmark stays. Restoring the conversation won't restore the worktree."));
+            panel.append(el("p", "", hg
+              ? "The Share and its local bookmarks will move to the system Trash. Shared commits stay."
+              : "The branch or bookmark stays. Restoring the conversation won't restore the worktree."));
           }
         }
         if (data.reason) {

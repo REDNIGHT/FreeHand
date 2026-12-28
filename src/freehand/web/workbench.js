@@ -1142,23 +1142,24 @@
           controls.push(openProject);
         }
         if (!data.worktree && !w.main) {
-          const action = w.unregistered ? tr("Remove from list", "从列表移除")
-            : w.managed ? tr("Remove", "移除") : tr("Unregister", "解除登记");
+          const removable = w.managed || w.canTrash;
+          const action = removable ? tr("Remove", "移除") : w.unregistered ? tr("Remove from list", "从列表移除")
+            : tr("Unregister", "解除登记");
           const remove = button(tr("Remove", "移除"), async () => {
             const check = el("input");
             check.type = "checkbox";
-            check.disabled = !w.managed || !w.identity;
+            check.disabled = !removable || !w.identity;
             const option = el("label", "wb-row");
             option.append(check, tr("Delete worktree", "删除工作树"));
-            const note = !w.managed ? tr("Keep all files on disk. External Shares cannot be deleted.",
-              "外部 Share 只能从列表移除，磁盘文件将全部保留。")
+            const note = !removable ? tr("Keep all files on disk. Verify and trust both folders before deleting.",
+              "仅从列表移除，保留所有文件。删除前需核实共享关系并信任主目录和外部 Share。")
               : !w.identity ? tr("Cannot verify this Share. Only the list entry can be removed.",
                 "无法验证此工作树，只能从列表移除。")
               : tr("Leave unchecked to keep all files. Deleting moves a clean Share to the system Trash.",
                 "不勾选仅从列表移除，保留所有文件。勾选后，干净的工作树直接移到系统废纸篓。");
-            const title = w.managed ? tr("Remove worktree?", "移除工作树？") : action;
-            if (!await confirmDialog(title, `${path}\n${note}`, action, { extra: option, danger: w.managed })) return;
-            const operation = w.managed ? (check.checked && !check.disabled ? "worktree-remove" : "worktree-hide")
+            const title = removable ? tr("Remove worktree?", "移除工作树？") : action;
+            if (!await confirmDialog(title, `${path}\n${note}`, action, { extra: option, danger: removable })) return;
+            const operation = check.checked && !check.disabled ? "worktree-remove" : w.managed ? "worktree-hide"
               : w.unregistered ? "worktree-dismiss" : "worktree-forget";
             await op(operation, { path, confirm: true, snapshot_identity: w.identity });
             panel.removeRow(w);

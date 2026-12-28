@@ -172,6 +172,31 @@ def test_checked_change_is_reported_not_downgraded(tmp_path, page):
         e2e.stop(httpd, model)
 
 
+def test_delete_trusted_external_share_with_conversation(repo, page, system_trash):
+    from freehand.vcs import hg
+    target = repo.with_name('external-share')
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(target))
+    session.set_trust(repo, True)
+    session.set_trust(target, True)
+    d = saved(target, '外部工作树', 1, worktree={'project': repo, 'branch': 'default'})
+    model = FakeResponses([])
+    httpd, _ = e2e.serve(repo, model.url, page)
+    try:
+        page.eval("freehandLanguage('zh')")
+        tree(page, d)
+        ask(page, d)
+        assert page.eval(f'!{CHECK}.disabled && !{CHECK}.checked')
+        page.wait_for("dialog.innerText.includes('系统废纸篓')")
+        page.eval(f'{CHECK}.click()')
+        review_screenshots(page, 'external-hg-conversation')
+        page.eval(DELETE)
+        page.wait_for("[...document.querySelectorAll('.toast')].some(t => t.innerText.includes('工作树已删除'))")
+        assert (system_trash / target.name / 'code').exists() and (repo / 'code').exists()
+        assert not d.exists() and not target.exists() and not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
 def test_hg_unmerged_commit_in_another_share_allows_cleanup(repo, page):
     from pathlib import Path
     from freehand import hgshares

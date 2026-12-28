@@ -159,7 +159,10 @@ def _hg_info(main: Path, records: dict, row: dict) -> dict:
         return {}
     if path != main:
         hgshares._selectable(main, path, records)
-    return hgflow.current(path)
+    here = hgflow.current(path)
+    if path != main and not row.get('managed'):
+        here['canTrash'] = row.get('selectable') or hgshares.trusted_native(main, path)
+    return here
 
 
 def _build(bench, project, discover):

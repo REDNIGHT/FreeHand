@@ -371,14 +371,26 @@ def test_hg_occupied_then_dirty_then_trashed_with_bookmark(mercurial, repo, syst
     assert str(target) not in workbench.read_json(hgshares.registry(repo))
 
 
-def test_hg_external_and_main_never_removed(mercurial, repo, tmp_path):
+def test_hg_external_needs_both_trust_decisions_and_fresh_consent(mercurial, repo, tmp_path, system_trash):
     other = tmp_path / 'native'
     hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(other))
     d = session.create(other, interactive=True)
     main = session.create(repo, interactive=True)
     assert review(mercurial, main) == {}
-    assert review(mercurial, d)['reason'] == git_worktrees.NOT_MANAGED
-    refused(mercurial, d, str(other), other)
+    assert 'confirmation' not in review(mercurial, d)
+    session.set_trust(other, True)
+    consent = review(mercurial, d)['confirmation']
+    for folder in (repo, other):
+        session.set_trust(folder, False)
+        assert 'confirmation' not in review(mercurial, d)
+        refused(mercurial, d, consent, other)
+        session.set_trust(folder, True)
+    other.rename(tmp_path / 'original')
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(other))
+    assert refused(mercurial, d, consent, other) == tree_delete.CHANGED
+    assert delete(mercurial, d, review(mercurial, d)['confirmation']) == (200, {'ok': True})
+    assert not d.exists() and not other.exists() and (system_trash / other.name / 'code').exists()
+    assert (repo / 'code').exists() and not hgshares.registry(repo).exists()
 
 
 @pytest.mark.parametrize('external', [False, True])
@@ -510,6 +522,18 @@ def test_ai_cleanup_preview_uses_head_time_and_checks_occupants(client, monkeypa
     data = cleanup_preview(client, c, old)[1]
     assert data['reason'] == tree_delete.OCCUPIED and data['occupants'][0]['id'] == archived.name
     assert all(path.is_dir() for path in (root, old, fresh, external))
+
+
+def test_external_hg_share_manual_only(mercurial, repo, tmp_path):
+    target = tmp_path / 'external'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(target))
+    session.set_trust(target, True)
+    c = mercurial.hub.create(repo)
+    assert post(mercurial, 'git', c.dir.name, action='worktree-register', path=str(target))[0] == 200
+    for data in (tree_delete.preview(mercurial.hub, 'flow', flow=target), cleanup_preview(mercurial, c, target)[1]):
+        assert 'confirmation' not in data and 'Freehand-created' in data['reason']
+    d = session.create(target, interactive=True)
+    assert review(mercurial, d)['confirmation'] and target.is_dir()
 
 
 def test_ai_cleanup_trashes_hg_share_from_busy_sibling_and_rechecks_revision(mercurial, repo, system_trash):

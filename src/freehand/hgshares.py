@@ -424,10 +424,21 @@ def merge(bench: Workbench, main: Path, target: Path, data: dict) -> dict:
     return hgflow.integrate(main, node, destination['node'], target=destination)
 
 
-def check_removal(bench: Workbench, main: Path, target: Path, records: dict, *, exclude: str | None = None) -> dict:
-    record = verified(main, target, records)
-    parent = auth.home().resolve() / 'worktrees/hg'
-    require(record.get('managed') and target.parent == parent, 'Only Freehand-created Shares can be removed.')
+def _removal_target(main: Path, target: Path, records: dict, *, managed: bool) -> None:
+    record = records.get(str(target), {})
+    if record.get('managed') and target.parent == auth.home().resolve() / 'worktrees/hg':
+        verified(main, target, records)
+        return
+    require(not managed, 'Only Freehand-created Shares can be removed.')
+    require(target != main and trusted_native(main, target) and main_root(target) == main,
+            'Verify the shared repository and trust both the main folder and the Hg Share.', 409)
+    if str(target) in records:
+        registered(main, target, records)
+
+
+def check_removal(bench: Workbench, main: Path, target: Path, records: dict, *, managed: bool,
+                  exclude: str | None = None) -> dict:
+    _removal_target(main, target, records, managed=managed)
     idle(bench, target, removing=True, exclude=exclude)
     here = hgflow.clean(target)
     require(not hg(target, 'shelve', '--list', '--quiet'), 'Restore or move the shelves first.', 409)
@@ -441,8 +452,10 @@ def check_removal(bench: Workbench, main: Path, target: Path, records: dict, *, 
 
 
 def remove(bench: Workbench, main: Path, target: Path, records: dict) -> dict:
-    check_removal(bench, main, target, records)
-    return retire(bench, main, target, records)
+    with checkout_guard.binding(target):
+        expected = identity(target)
+        check_removal(bench, main, target, records, managed=False)
+        return retire(bench, main, target, records, expected=expected, managed=False)
 
 
 def _system_trash(target: Path) -> None:
@@ -457,9 +470,11 @@ def _system_trash(target: Path) -> None:
         raise OSError('System Trash unavailable')
 
 
-def retire(bench: Workbench, main: Path, target: Path, records: dict, *, exclude: str | None = None) -> dict:
-    verified(main, target, records)
+def retire(bench: Workbench, main: Path, target: Path, records: dict, *, expected: list[int], managed: bool,
+           exclude: str | None = None) -> dict:
     idle(bench, target, removing=True, exclude=exclude)
+    _removal_target(main, target, records, managed=managed)
+    require(identity(target) == expected, 'The Hg Share changed. Refresh and try again.', 409)
     try:
         _system_trash(target)
     except (OSError, CalledProcessError) as exc:
@@ -471,8 +486,9 @@ def retire(bench: Workbench, main: Path, target: Path, records: dict, *, exclude
                 message = 'Moving an Hg Share to the system Trash requires gio.'
         raise WorkbenchError(message, 409) from None
     require(not os.path.lexists(target), 'Could not move the Hg Share to the system Trash.', 409)
-    del records[str(target)]
-    session._atomic_write_json(registry(main), records)
+    if records.pop(str(target), None) is not None:
+        session._atomic_write_json(registry(main), records)
+    _forget_saved(main, target, required=False)
     return {'trashed': True}
 
 
@@ -515,10 +531,11 @@ def operate(bench: Workbench, root: Path, data: dict) -> dict:
                 verified(main, target, records)
                 return merge(bench, main, target, data)
             else:
-                require(data.get('confirm') is True and str(target) in records, 'Confirm the selected Share.')
+                require(data.get('confirm') is True, 'Confirm the selected Share.')
                 if action == 'worktree-remove':
                     return remove(bench, main, target, records)
-                require(not records[str(target)]['managed'], 'Only external Shares can be unregistered.')
+                require(str(target) in records and not records[str(target)]['managed'],
+                        'Only external Shares can be unregistered.')
                 _forget_saved(main, target, required=False)
                 del records[str(target)]
             session._atomic_write_json(registry(main), records)

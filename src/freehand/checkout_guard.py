@@ -63,8 +63,9 @@ def publication(*, blocking: bool = True):
 def binding(cwd: Path, *, restore: bool = False, blocking: bool = True):
     home = auth.home().resolve()
     path = cwd.resolve()
-    # Linked Git checkouts can live outside Freehand's home, and conversations can bind to a subfolder.
-    if not within(path, home / 'worktrees') and not any((p / '.git').is_file() for p in (path, *path.parents)):
+    # External Git worktrees and Hg Shares can also have conversations bound to subfolders.
+    if not within(path, home / 'worktrees') and not any(
+            (p / '.git').is_file() or (p / '.hg/sharedpath').is_file() for p in (path, *path.parents)):
         yield
         return
     # Hg callers acquire the Share registry lock first. Never wait on that lock while publishing a binding.

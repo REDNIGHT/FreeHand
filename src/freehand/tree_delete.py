@@ -133,9 +133,9 @@ def preview(hub, sid: str, *, flow: Path | None = None, cleanup: bool = False) -
         else:
             main = hgshares.main_root(target)
             records = read_json(hgshares.registry(main))
-            require(records.get(str(target), {}).get('managed'), git_worktrees.NOT_MANAGED, 409)
             identity = hgshares.identity(target)
-            revision = hgshares.check_removal(hub.workbench, main, target, records, exclude=sid)
+            revision = hgshares.check_removal(hub.workbench, main, target, records, exclude=sid,
+                                              managed=flow is not None)
         if cleanup:
             if here['vcs'] == 'git':
                 stamp = workbench.read_git(target, 'log', '-1', '--format=%ct', revision, '--', names=[]).strip()
@@ -207,10 +207,12 @@ def _remove_checkout(hub, sid: str, confirmation: str, *, flow: Path | None = No
               checkout_guard.binding(target, blocking=False)):
             occupants(hub, target, sid, [])
             identity = hgshares.identity(target)
-            revision = hgshares.check_removal(hub.workbench, root, target, records, exclude=sid)
+            revision = hgshares.check_removal(hub.workbench, root, target, records, exclude=sid,
+                                              managed=flow is not None)
             require(not cleanup or _stale(revision['committed']), RECENT, 409)
             require(_consent(sid, here, identity, revision) == confirmation, CHANGED, 409)
-            return hgshares.retire(hub.workbench, root, target, records, exclude=sid)
+            return hgshares.retire(hub.workbench, root, target, records, exclude=sid, expected=identity,
+                                   managed=flow is not None)
 
 
 def remove(hub, c, confirmation) -> None:
