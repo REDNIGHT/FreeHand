@@ -19,7 +19,7 @@ def test_info_threshold_is_local_and_switching_sessions_reloads_it(client, chrom
     defaults = session.read_settings().get("compaction")
     web.start(page, client, one)
     page.eval("freehandLanguage('zh'); freehandPanels.openPanel('files')")
-    page.wait_for("!!document.querySelector('.drawer-tabs [data-panel=sessionInfo]')")
+    page.wait_for("document.querySelector('.drawer-tabs [data-panel=sessionInfo]')?.textContent === '对话'")
     page.eval("document.querySelector('.drawer-tabs [data-panel=sessionInfo]').click()")
     page.wait_for(f"{PANEL}?.textContent.includes('日常杂事')")
     page.eval(f"window.infoBox = {PANEL}")

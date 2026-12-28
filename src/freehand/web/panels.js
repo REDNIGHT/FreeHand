@@ -453,7 +453,7 @@
     ["preview", "Preview", "预览"], ["taskPanel", "Task panel", "任务面板"],
     ["scheduler", "Scheduled tasks", "定时任务"], ["bot", "Bot", "Bot"]];
   const conversationTabs = () => [
-    ...(view.session ? [["sessionInfo", "Info", "信息"]] : []), ...TABS,
+    ...(view.session ? [["sessionInfo", "Conversation", "对话"]] : []), ...TABS,
     ...(view.state?.waterfall_stage ? [["flow", "Flow", "流"]] : []),
   ];
   // in the panel's header, in its title's place: the tab says what the panel shows
