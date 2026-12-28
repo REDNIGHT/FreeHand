@@ -1003,22 +1003,27 @@ def test_the_effort_buttons_are_those_the_picked_model_takes(tmp_path, page, mon
 
 def test_quality_commands_keep_separate_scopes_in_one_message(tmp_path, page):
     steps = {'review': '检查导出功能的边界条件', 'simplify': '只简化重复的校验逻辑',
+             'refactor': '拆分导出模块的解析与写入职责', 'optimize': '降低大文件导出的峰值内存',
              'verify': '运行导出相关测试', 'acceptance': '按原始需求逐项验收导出结果'}
     text = '\n'.join(f'/{name} {scope}' for name, scope in steps.items())
-    srv = FakeResponses([[say('已收到四项任务。')]])
+    srv = FakeResponses([[say('已收到代码质量检查任务。')]])
     httpd, _ = serve(tmp_path, srv.url, page)
     try:
         page.set_viewport(1140, 730)
         page.eval("freehandLanguage('zh')")
         page.wait_for("view.commands.some(c => c.name === 'acceptance' && c.kind === 'builtin')")
-        _type(page, text.rsplit('/acceptance', 1)[0] + '/acc')
-        page.wait_for("view.popupItems.some(i => i.key === '/acceptance')")
-        review_screenshots(page, 'quality-commands-menu')
-        _press(page, 'Tab', 9)
-        _type(page, steps['acceptance'])
+        remaining = text
+        for name, screenshot in [('refactor', 'refactor-menu'), ('optimize', 'optimize-menu'),
+                                 ('acceptance', 'quality-commands-menu')]:
+            before, remaining = remaining.split(f'/{name} ', 1)
+            _type(page, before + '/' + name[:3])
+            page.wait_for(f"view.popupItems.some(i => i.key === '/{name}')")
+            review_screenshots(page, screenshot)
+            _press(page, 'Tab', 9)
+        _type(page, remaining)
         assert page.eval('input.value') == text
         _press(page, 'Enter', 13)
-        page.wait_for("document.body.innerText.includes('已收到四项任务。') && !view.state.busy")
+        page.wait_for("document.body.innerText.includes('已收到代码质量检查任务。') && !view.state.busy")
         assert page.eval("log.querySelector('.you .text').textContent") == text
         chips = page.eval("[...log.querySelectorAll('.you .command-chip')].map(n => n.textContent)")
         assert chips == ['/' + name for name in steps]
