@@ -7,6 +7,7 @@ from fakes import FakeResponses
 from freehand import gitflow, session
 from test_conversation_tree import saved
 from test_gitflow import repo as git_repo
+from test_workbench import git
 from test_mercurial import repo as hg_repo
 import test_web_e2e_more as e2e
 
@@ -78,6 +79,29 @@ def test_tree_only_cancel_default_and_children_survive(tmp_path, page):
         assert not page.eval('view.overview.projects[0].sessions[0].parent')
         assert child.exists() and target.is_dir() and not d.exists()
         assert not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
+def test_confirm_external_git_checkout(tmp_path, page):
+    main, target = tmp_path / 'Project', tmp_path / 'Project-checkout-config'
+    main.mkdir()
+    git_repo(main)
+    git(main, 'worktree', 'add', '-b', 'checkout-config', str(target))
+    d = saved(target, '对话json', 1, worktree={'project': main, 'branch': 'checkout-config'})
+    model = FakeResponses([])
+    httpd, _ = e2e.serve(main, model.url, page)
+    try:
+        tree(page, d)
+        ask(page, d)
+        assert page.eval(f'!{CHECK}.disabled && !{CHECK}.checked')
+        assert str(target) in page.eval('dialog.innerText')
+        page.eval(f'{CHECK}.click(); freehandLanguage("zh")')
+        page.wait_for("dialog.innerText.includes('同时删除关联的工作树')")
+        review_screenshots(page, 'external-git-cleanup')
+        page.eval(DELETE)
+        page.wait_for("[...document.querySelectorAll('.toast')].some(t => t.innerText.includes('工作树已删除'))")
+        assert main.is_dir() and not target.exists() and not d.exists() and not page.exceptions
     finally:
         e2e.stop(httpd, model)
 

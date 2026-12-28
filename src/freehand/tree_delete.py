@@ -128,7 +128,7 @@ def preview(hub, sid: str, *, flow: Path | None = None, cleanup: bool = False) -
             return result
         main, target = Path(here['main_worktree']), Path(here['worktree'])
         if here['vcs'] == 'git':
-            identity = git_worktrees.verified(main, target)
+            identity = git_worktrees.verified(main, target, managed=flow is not None)
             revision = git_worktrees.check_clean(target, identity)
         else:
             main = hgshares.main_root(target)
@@ -192,7 +192,7 @@ def _remove_checkout(hub, sid: str, confirmation: str, *, flow: Path | None = No
             # The ordinary workbench checks may scan a long session history. Recheck *after* those reads:
             # Git itself would still remove a clean checkout switched to a different branch.
             require(_checkout(hub, sid, {}, locked=True, flow=flow) == here, CHANGED, 409)
-            identity = git_worktrees.verified(main, target)
+            identity = git_worktrees.verified(main, target, managed=flow is not None)
             revision = git_worktrees.check_clean(target, identity)
             require(_consent(sid, here, identity, revision) == confirmation, CHANGED, 409)
 

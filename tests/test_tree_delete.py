@@ -276,22 +276,25 @@ def test_dirty_or_uncertain_git_refuses_both_before_and_after_review(client, lin
     assert refused(client, d, consent, target) == data['reason']
 
 
-def test_external_git_even_under_managed_parent_and_main_are_never_removed(client, linked):
+def test_external_git_needs_its_own_confirmation_and_preserves_branch(client, linked):
     d, target = linked
     main = client.hub.cwd
-    outside = target.parent / 'review-copy-123456'
-    git(main, 'worktree', 'add', '-b', 'review/copy', str(outside))
-    hint = {'project': main, 'branch': 'review/copy'}
+    outside = main.with_name('project-checkout-config')
+    git(main, 'worktree', 'add', '-b', 'checkout-config', str(outside))
+    hint = {'project': main, 'branch': 'checkout-config'}
     external = saved(outside, 'External', 2, worktree=hint)
     primary = saved(main, 'Main', 1, worktree=hint)
     assert review(client, primary) == {}
-    assert review(client, external)['reason'] == git_worktrees.NOT_MANAGED
     consent = review(client, d)['confirmation']
     for folder, checkout in ((external, outside), (primary, main)):
         refused(client, folder, consent, checkout)
     refused(client, d, None, target)
-    git_worktrees.receipt(target).unlink()
-    assert refused(client, d, consent, target) == git_worktrees.NOT_MANAGED
+    assert not git_worktrees.receipt(outside).exists()
+    data = review(client, external)
+    assert data['path'] == str(outside) and data['branch'] == 'checkout-config'
+    assert delete(client, external, data['confirmation']) == (200, {'ok': True})
+    assert not outside.exists() and not external.exists() and main.is_dir() and target.is_dir()
+    assert git(main, 'rev-parse', 'checkout-config') == git(main, 'rev-parse', 'main')
 
 
 @pytest.mark.skipif(not osutil.can_lock(), reason='Requires cross-process file locking')
@@ -378,10 +381,17 @@ def test_hg_external_and_main_never_removed(mercurial, repo, tmp_path):
     refused(mercurial, d, str(other), other)
 
 
-def test_creation_cannot_enter_between_occupancy_check_and_removal(client, linked, monkeypatch):
+@pytest.mark.parametrize('external', [False, True])
+def test_creation_cannot_enter_between_occupancy_check_and_removal(client, linked, monkeypatch, external):
     from concurrent.futures import TimeoutError
 
     d, target = linked
+    if external:
+        main = client.hub.cwd
+        outside = main.with_name('external')
+        git(main, 'worktree', 'add', '-b', 'external', str(outside))
+        assert switch(client, d.name, target, outside, 'external')[0] == 200
+        target = outside
     consent = review(client, d)['confirmation']
     bench = client.hub.workbench
     remove = bench.remove_git_worktree
@@ -416,8 +426,8 @@ def test_replaced_git_checkout_at_same_path_is_not_the_confirmed_one(client, lin
     original = target.with_name('original')
     target.rename(original)
     shutil.copytree(original, target)
-    assert review(client, d)['reason'] == git_worktrees.NOT_MANAGED
-    assert refused(client, d, consent, target) == git_worktrees.NOT_MANAGED
+    assert review(client, d)['confirmation'] != consent
+    assert refused(client, d, consent, target) == tree_delete.CHANGED
     assert (original / 'a.txt').is_file()
 
 
@@ -458,13 +468,14 @@ def test_git_rechecks_new_files_against_ignore_rules_before_removal(client, link
         assert late.read_text() == 'keep'
 
 
-def test_failed_git_registration_keeps_creation_but_disables_cleanup(client):
+def test_manual_git_removal_does_not_require_a_creation_receipt(client):
     main = client.hub.cwd
     git_repo(main)
     (auth.home() / 'git-worktrees').write_text('unavailable')
     target = gitflow.new_worktree(main, 'unregistered')
     d = saved(target, 'Review', 2)
-    assert target.is_dir() and review(client, d)['reason'] == git_worktrees.NOT_MANAGED
+    assert delete(client, d, review(client, d)['confirmation']) == (200, {'ok': True})
+    assert not target.exists() and not d.exists()
 
 
 def cleanup_preview(client, c, target):
