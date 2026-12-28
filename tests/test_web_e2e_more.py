@@ -1014,6 +1014,12 @@ def test_workflow_commands_keep_separate_scopes_in_one_message(tmp_path, page):
     check_command_message(tmp_path, page, steps, steps, 'workflow-commands')
 
 
+def test_maintenance_commands_keep_separate_scopes_in_one_message(tmp_path, page):
+    steps = {'explore': '梳理导出功能的调用路径', 'compare': '对比当前分支和主线的导出逻辑',
+             'cleanup': '只检查遗留的临时文件', 'docs': '同步导出功能的使用说明'}
+    check_command_message(tmp_path, page, steps, steps, 'maintenance-commands')
+
+
 def check_command_message(tmp_path, page, steps, complete, group):
     text = '\n'.join(f'/{name} {scope}' for name, scope in steps.items())
     srv = FakeResponses([[say('已收到组合命令。')]])
@@ -1025,7 +1031,7 @@ def check_command_message(tmp_path, page, steps, complete, group):
         remaining = text
         for name in complete:
             before, remaining = remaining.split(f'/{name} ', 1)
-            _type(page, before + '/' + name[:3])
+            _type(page, before + '/' + name[:4])
             page.wait_for(f"view.popupItems.some(i => i.key === '/{name}')")
             review_screenshots(page, f'{group if name == "acceptance" else name}-menu')
             _press(page, 'Tab', 9)

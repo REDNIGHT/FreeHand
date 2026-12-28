@@ -24,7 +24,8 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
     names = {c["name"]: c for c in usercommands.available(project, project=True, taken=["/review"])}
     assert set(names) == {"init", "fix-issue", "deploy", "merge", "plan", "trim", "worktree",
                           "simplify", "refactor", "optimize", "verify", "acceptance",
-                          "debug", "test", "impact", "commit", "handoff"}  # /review stays out
+                          "debug", "test", "impact", "commit", "handoff",
+                          "cleanup", "docs", "explore", "compare"}  # /review stays out
     assert names["fix-issue"]["description"] == "The project's own"          # the project's replaces the person's
     expected = "# The project's own\nFix it the project's way.\n\n42"
     assert usercommands.expand(project, "/fix-issue 42", project=True) == expected
@@ -71,6 +72,10 @@ def test_builtin_commands_keep_their_scope_and_distinct_responsibilities(tmp_pat
         "impact": ("直接和间接影响", "不修改代码", "调用路径", "已确认的影响和推测"),
         "commit": ("只提交本次任务", "保留无关改动的暂存状态", "改动归属时先询问", "默认不推送"),
         "handoff": ("无需阅读原对话", "不创建对话或工作树", "不派发任务", "验证结果", "敏感信息"),
+        "cleanup": ("本次任务", "只要求检查时不删除", "不能仅凭搜索不到引用就删除", "保留并说明", "验证原有功能"),
+        "docs": ("本次改动", "不修改文件", "实际实现", "计划中的功能", "优先更新已有文档"),
+        "explore": ("只读", "主要入口", "调用关系", "关键文件或符号", "推测"),
+        "compare": ("只读", "比较基准", "实际影响和取舍", "无法直接比较", "不为比较而切换当前分支"),
     }
     for name, terms in duties.items():
         body = usercommands.builtin(name)
