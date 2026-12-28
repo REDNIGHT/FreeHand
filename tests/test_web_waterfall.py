@@ -60,6 +60,10 @@ def assert_board_controls(page):
                 button.width === 16 && icon.width === 14 && icon.left >= button.left && icon.right <= button.right &&
                 icon.top >= button.top && icon.bottom <= button.bottom,
             versions_toggle: versions.left === start && versions.bottom + 2 === button.top,
+            plus_centered: [...headers].every(header => {
+                const button = rect(header.querySelector('.wf-plus')), cell = rect(header);
+                return Math.abs(button.top + button.bottom - cell.top - cell.bottom) < 1;
+            }),
             header_guides: headers.length === columns.length && columns.every((col, i) => {
                 const header = rect(headers[i]), line = getComputedStyle(headers[i], '::before');
                 return line.content !== 'none' && line.width === '1px' &&
@@ -480,6 +484,18 @@ def test_busy_stage_grows_and_board_scrolls(board, chrome_page, prep_count, queu
     assert page.eval(order) == queue[::-1]
 
 
+def test_start_with_empty_queue_leaves_prep_idle(board, chrome_page):
+    sid = board.create()
+    page = chrome_page
+    show(board, page)
+    click(page, '.wf-control')
+    page.wait_for("performance.getEntriesByType('resource').some(e => e.name.endsWith('/api/waterfall/flows/start'))")
+    page.wait_for("!document.querySelector('.wf-control').disabled")
+    assert page.eval("document.querySelector('.wf-control').title") == '开始'
+    assert not board.state()['active'] and board.task(sid)['stage'] == 'prep'
+    assert not board.fake.requests and not page.exceptions
+
+
 def test_create_and_execute(board, chrome_page):
     page = chrome_page
     show(board, page)
@@ -774,7 +790,7 @@ def test_stopped_turn_shows_reason_and_leaves_next_task_queued(board, chrome_pag
     monkeypatch.setattr(controller, 'turn', fail_turn)
     show(board, page)
     click(page, f'.wf-lane[data-flow="{flow}"]')
-    click(page, '.wf-control:enabled')
+    click(page, f'.wf-controls:has(.wf-lane[data-flow="{flow}"]) .wf-control')
     page.wait_for("document.querySelector('.wf-dot.stopped .wf-stop path')?.getAttribute('d') === ICONS.exclamation")
     assert page.eval("document.querySelector('.wf-dot.queued').dataset.id") == second
     assert page.eval("document.querySelector('.wf-dot.stopped').title.split('\\n').slice(-2)") == [label, detail]

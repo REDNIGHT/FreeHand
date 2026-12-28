@@ -409,12 +409,11 @@ window.freehandWaterfall = (() => {
       return area;
     });
   }
-  function laneControls({flow: f, byStage, wide}) {
+  function laneControls({flow: f, wide}) {
     const controls = el('div', wide ? 'wf-controls wf-wide' : 'wf-controls');
     const title = f.active ? tr('Pause', '暂停') : f.held ? tr('Continue', '继续') : tr('Start', '开始');
     const run = button('wf-control' + (f.held ? ' held' : ''), f.problem ? `${title}\n${f.problem}` : title,
       f.active ? '⏸' : f.problem ? '⚠' : icon('play'));
-    run.disabled = !f.held && !f.active && !byStage.queued.length;
     run.onclick = guard(async () => {
       run.disabled = true;
       const project = path;

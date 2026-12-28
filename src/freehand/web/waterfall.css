@@ -42,7 +42,7 @@
   grid-template-columns: var(--wf-label-width) var(--wf-cols) [flow-end] minmax(var(--wf-add-width), 1fr); }
 .wf-top, .wf-footer { position: sticky; background: var(--side); z-index: 4; }
 .wf-top { top: 0; height: var(--top); }
-.wf-top-cell { position: relative; display: flex; align-items: end; justify-content: center;
+.wf-top-cell { position: relative; display: flex; align-items: center; justify-content: center;
   padding-inline: var(--wf-face-start) var(--wf-face-end); }
 .wf-footer { bottom: 0; height: var(--footer); }
 .wf-plus { display: grid; place-items: center;
