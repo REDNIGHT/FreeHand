@@ -31,12 +31,11 @@
     return node;
   };
   function busy() {
-    const blocked = atWork(view.state) || (view.state?.waterfall_stage && view.state.input_locked);
+    const blocked = atWork(view.state) || (view.state?.waterfall_stage && $("input").disabled);
     for (const b of document.querySelectorAll(".tp-send")) {
       b.disabled = blocked || b.hasAttribute("data-pending") || b.hasAttribute("data-empty");
     }
   }
-  addEventListener("freehand-state", busy);
 
   const snapshot = form => JSON.stringify([...form.querySelectorAll("input,select,textarea")]
     .map(n => [n.getAttribute("aria-label"), n.value]));
@@ -424,5 +423,5 @@
     }
     draw();
   }
-  window.freehandTaskPanel = {open, leave};
+  window.freehandTaskPanel = {open, leave, syncInput: busy};
 })();

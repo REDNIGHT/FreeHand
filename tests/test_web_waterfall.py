@@ -924,6 +924,57 @@ def test_tree_flow_rejects_ordinary_children(board, chrome_page):
     assert not page.exceptions
 
 
+@pytest.mark.parametrize('stage', ['queued', 'done'])
+def test_task_panel_follows_flow_input_lock(board, chrome_page, stage):
+    from repl_driver import wait_until
+    from test_task_panel import endpoint, seed
+
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    first, sid = board.create(), board.create()
+    session.set_title(board.client.hub.controller(first).dir, '优化搜索排序')
+    c = board.client.hub.controller(sid)
+    session.set_title(c.dir, '更新搜索说明')
+    board.queue(first)
+    (c.cwd / 'docs').mkdir()
+    panel = endpoint(board.client, sid)
+    binding = panel('bind', directory='docs', **panel('binding'))
+    seed(item={'title': '补充搜索示例', 'priority': 'P1'}, **binding)
+    show(board, page)
+    dot = f'.wf-dot[data-id="{sid}"]'
+    click(page, dot)
+    page.wait_for(f"view.session === '{sid}' && view.state?.waterfall_stage === 'prep'")
+    page.eval('freehandPanels.openPanel("taskPanel")')
+    page.wait_for("!!document.querySelector('.tp-refresh')")
+    click(page, '.tp-refresh')
+    enabled = "document.querySelectorAll('.tp-send:enabled').length"
+    page.wait_for(f"{enabled} === 2")
+    click(page, dot, button='right')
+    label = '排队执行' if stage == 'queued' else '跳到结束'
+    page.eval(f"[...document.querySelectorAll('.wf-menu button')].find(b => b.textContent === '{label}').click()")
+    page.wait_for(f"view.state.waterfall_stage === '{stage}'")
+    assert page.eval(enabled) == (0 if stage == 'queued' else 2)
+    button = f'.wf-controls:has(.wf-lane[data-flow="{board.flow}"]) .wf-control'
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(25) and [say('first')]
+    try:
+        click(page, button)
+        wait_until(lambda: board.fake.requests)
+        page.wait_for("!!document.querySelector('.wf-dot.running') && $('input').disabled")
+        assert page.eval("document.querySelectorAll('.tp-send:disabled').length") == 2
+        assert page.eval("!document.querySelector('.tp-refresh').disabled")
+        review_screenshots(page, f'waterfall-panel-{stage}-locked')
+        click(page, '.tp-card .btn:not(.tp-send)')
+        page.eval("document.querySelector('.tp-edit textarea').value = '保留编辑内容'")
+        click(page, button)
+        page.wait_for(f"!$('input').disabled && {enabled} === 2")
+        assert page.eval("document.querySelector('.tp-edit textarea').value") == '保留编辑内容'
+        review_screenshots(page, f'waterfall-panel-{stage}-paused')
+    finally:
+        release.set()
+    assert len(board.fake.requests) == 1 and not page.exceptions
+
+
 def test_flow_task_has_no_reply_branch_or_task_panel_child_option(board, chrome_page):
     from freehand import task_panel
     from test_web_task_panel import open_task_panel
