@@ -55,6 +55,10 @@ def within(path: Path, target: Path) -> bool:
             and prefix.exists() and prefix.samefile(target))
 
 
+def publication(*, blocking: bool = True):
+    return exclusive(_lock, auth.home().resolve() / 'checkout-bindings.lock', blocking=blocking)
+
+
 @contextlib.contextmanager
 def binding(cwd: Path, *, restore: bool = False, blocking: bool = True):
     home = auth.home().resolve()
@@ -63,7 +67,7 @@ def binding(cwd: Path, *, restore: bool = False, blocking: bool = True):
         yield
         return
     # Hg callers acquire the Share registry lock first. Never wait on that lock while publishing a binding.
-    with exclusive(_lock, home / 'checkout-bindings.lock', blocking=blocking):
+    with publication(blocking=blocking):
         if not restore and (not path.is_dir() or cwd.resolve() != path):
             raise session.SettingsError('The working folder changed. Refresh and try again.')
         yield
