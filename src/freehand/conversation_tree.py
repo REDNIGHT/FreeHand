@@ -144,6 +144,27 @@ def task_flow(sid: str) -> dict:
     raise TreeError('Cannot find the parent flow. 找不到所属流，请刷新瀑布流。')
 
 
+def update_flow(project: str, fid: str, *, held: bool | None = None,
+                order: list[str] | None = None) -> tuple[dict, list[str]]:
+    # Scheduling does not change tree edges. Patch the latest layout under the same lock as tree edits.
+    path = auth.home() / 'conversation-tree.json'
+    with _lock, session._settings_lock():
+        data = _load(path)
+        if data is None:
+            raise TreeError('Cannot read the saved conversation tree.')
+        node = data.get('empty_nodes', {}).get(fid)
+        if not node or node['project'] != project or 'flow' not in node:
+            raise TreeError('Cannot find the parent flow. 找不到所属流，请刷新瀑布流。')
+        flow = node['flow']
+        if held is not None:
+            flow['held'] = held
+        if order is not None:
+            flow['order'] = order
+        data['revision'] += 1
+        session._atomic_write_json(path, data)
+        return flow, data['children'].get(fid, [])
+
+
 class Tree:
     """An ordered forest, with the empty ID standing for the root. Only the first sighting seeds an edge."""
 

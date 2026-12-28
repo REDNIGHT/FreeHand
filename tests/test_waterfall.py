@@ -117,6 +117,53 @@ def test_order_and_automatic_execution(board):
     assert all(r['stage'] == 'done' and 'commit' not in r for r in board.state()['rows'])
 
 
+def test_automatic_handoff_reads_one_tree_and_one_task_list(board):
+    from unittest.mock import patch
+
+    a, b = board.create(), board.create()
+    board.queue(a)
+    board.queue(b)
+    finish_a, finish_b = threading.Event(), threading.Event()
+    board.fake.script[:] = [lambda body: finish_a.wait(15) and [say('A')],
+                            lambda body: finish_b.wait(15) and [say('B')]]
+    flow = board.client.hub.waterfall
+    try:
+        board.post('start')
+        wait_until(lambda: len(board.fake.requests) == 1)
+        # Measure only the handoff. Asking the board for a snapshot would itself read the tree.
+        with (patch.object(conversation_tree, 'layout', wraps=conversation_tree.layout) as tree,
+              patch.object(flow, 'rows', wraps=flow.rows) as rows,
+              patch.object(session, 'all_sessions', wraps=session.all_sessions) as full_scan):
+            finish_a.set()
+            wait_until(lambda: len(board.fake.requests) == 2)
+            full_scan.assert_not_called()
+            assert (tree.call_count, rows.call_count) == (1, 1)
+        assert board.task(a)['stage'] == 'done' and board.task(b)['stage'] == 'running'
+        assert board.state()['order'] == [b, a]
+    finally:
+        finish_a.set()
+        finish_b.set()
+    wait_until(lambda: not board.state()['active'])
+    assert board.state()['order'] == [a, b]
+
+
+def test_queue_change_preserves_concurrent_tree_rename(board, monkeypatch):
+    sid = board.create()
+    flow = board.client.hub.waterfall
+    save = flow.save
+
+    def save_and_rename(controller, state):
+        save(controller, state)
+        tree = conversation_tree.layout()
+        conversation_tree.layout(node=dict(action='rename', id=board.flow, project=board.path,
+                                           title='Renamed', revision=tree.revision))
+
+    monkeypatch.setattr(flow, 'save', save_and_rename)
+    board.queue(sid)
+    state = board.state()
+    assert state['title'] == 'Renamed' and state['rows'][0]['stage'] == 'queued'
+
+
 def test_pinned_conversations_chat_but_do_not_enter_the_queue(board):
     first, second, queued = [board.create() for _ in range(3)]
     other = board.post('add', directory='other', branch='other', **board.source)['id']
