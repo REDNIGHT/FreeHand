@@ -276,22 +276,25 @@ def test_dirty_or_uncertain_git_refuses_both_before_and_after_review(client, lin
     assert refused(client, d, consent, target) == data['reason']
 
 
-def test_external_git_even_under_managed_parent_and_main_are_never_removed(client, linked):
+def test_external_git_needs_its_own_confirmation_and_preserves_branch(client, linked):
     d, target = linked
     main = client.hub.cwd
-    outside = target.parent / 'review-copy-123456'
-    git(main, 'worktree', 'add', '-b', 'review/copy', str(outside))
-    hint = {'project': main, 'branch': 'review/copy'}
+    outside = main.with_name('project-checkout-config')
+    git(main, 'worktree', 'add', '-b', 'checkout-config', str(outside))
+    hint = {'project': main, 'branch': 'checkout-config'}
     external = saved(outside, 'External', 2, worktree=hint)
     primary = saved(main, 'Main', 1, worktree=hint)
     assert review(client, primary) == {}
-    assert review(client, external)['reason'] == git_worktrees.NOT_MANAGED
     consent = review(client, d)['confirmation']
     for folder, checkout in ((external, outside), (primary, main)):
         refused(client, folder, consent, checkout)
     refused(client, d, None, target)
-    git_worktrees.receipt(target).unlink()
-    assert refused(client, d, consent, target) == git_worktrees.NOT_MANAGED
+    assert not git_worktrees.receipt(outside).exists()
+    data = review(client, external)
+    assert data['path'] == str(outside) and data['branch'] == 'checkout-config'
+    assert delete(client, external, data['confirmation']) == (200, {'ok': True})
+    assert not outside.exists() and not external.exists() and main.is_dir() and target.is_dir()
+    assert git(main, 'rev-parse', 'checkout-config') == git(main, 'rev-parse', 'main')
 
 
 @pytest.mark.skipif(not osutil.can_lock(), reason='Requires cross-process file locking')
@@ -368,20 +371,39 @@ def test_hg_occupied_then_dirty_then_trashed_with_bookmark(mercurial, repo, syst
     assert str(target) not in workbench.read_json(hgshares.registry(repo))
 
 
-def test_hg_external_and_main_never_removed(mercurial, repo, tmp_path):
+def test_hg_external_needs_both_trust_decisions_and_fresh_consent(mercurial, repo, tmp_path, system_trash):
     other = tmp_path / 'native'
     hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(other))
     d = session.create(other, interactive=True)
     main = session.create(repo, interactive=True)
     assert review(mercurial, main) == {}
-    assert review(mercurial, d)['reason'] == git_worktrees.NOT_MANAGED
-    refused(mercurial, d, str(other), other)
+    assert 'confirmation' not in review(mercurial, d)
+    session.set_trust(other, True)
+    consent = review(mercurial, d)['confirmation']
+    for folder in (repo, other):
+        session.set_trust(folder, False)
+        assert 'confirmation' not in review(mercurial, d)
+        refused(mercurial, d, consent, other)
+        session.set_trust(folder, True)
+    other.rename(tmp_path / 'original')
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(other))
+    assert refused(mercurial, d, consent, other) == tree_delete.CHANGED
+    assert delete(mercurial, d, review(mercurial, d)['confirmation']) == (200, {'ok': True})
+    assert not d.exists() and not other.exists() and (system_trash / other.name / 'code').exists()
+    assert (repo / 'code').exists() and not hgshares.registry(repo).exists()
 
 
-def test_creation_cannot_enter_between_occupancy_check_and_removal(client, linked, monkeypatch):
+@pytest.mark.parametrize('external', [False, True])
+def test_creation_cannot_enter_between_occupancy_check_and_removal(client, linked, monkeypatch, external):
     from concurrent.futures import TimeoutError
 
     d, target = linked
+    if external:
+        main = client.hub.cwd
+        outside = main.with_name('external')
+        git(main, 'worktree', 'add', '-b', 'external', str(outside))
+        assert switch(client, d.name, target, outside, 'external')[0] == 200
+        target = outside
     consent = review(client, d)['confirmation']
     bench = client.hub.workbench
     remove = bench.remove_git_worktree
@@ -416,8 +438,8 @@ def test_replaced_git_checkout_at_same_path_is_not_the_confirmed_one(client, lin
     original = target.with_name('original')
     target.rename(original)
     shutil.copytree(original, target)
-    assert review(client, d)['reason'] == git_worktrees.NOT_MANAGED
-    assert refused(client, d, consent, target) == git_worktrees.NOT_MANAGED
+    assert review(client, d)['confirmation'] != consent
+    assert refused(client, d, consent, target) == tree_delete.CHANGED
     assert (original / 'a.txt').is_file()
 
 
@@ -458,13 +480,14 @@ def test_git_rechecks_new_files_against_ignore_rules_before_removal(client, link
         assert late.read_text() == 'keep'
 
 
-def test_failed_git_registration_keeps_creation_but_disables_cleanup(client):
+def test_manual_git_removal_does_not_require_a_creation_receipt(client):
     main = client.hub.cwd
     git_repo(main)
     (auth.home() / 'git-worktrees').write_text('unavailable')
     target = gitflow.new_worktree(main, 'unregistered')
     d = saved(target, 'Review', 2)
-    assert target.is_dir() and review(client, d)['reason'] == git_worktrees.NOT_MANAGED
+    assert delete(client, d, review(client, d)['confirmation']) == (200, {'ok': True})
+    assert not target.exists() and not d.exists()
 
 
 def cleanup_preview(client, c, target):
@@ -499,6 +522,18 @@ def test_ai_cleanup_preview_uses_head_time_and_checks_occupants(client, monkeypa
     data = cleanup_preview(client, c, old)[1]
     assert data['reason'] == tree_delete.OCCUPIED and data['occupants'][0]['id'] == archived.name
     assert all(path.is_dir() for path in (root, old, fresh, external))
+
+
+def test_external_hg_share_manual_only(mercurial, repo, tmp_path):
+    target = tmp_path / 'external'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(target))
+    session.set_trust(target, True)
+    c = mercurial.hub.create(repo)
+    assert post(mercurial, 'git', c.dir.name, action='worktree-register', path=str(target))[0] == 200
+    for data in (tree_delete.preview(mercurial.hub, 'flow', flow=target), cleanup_preview(mercurial, c, target)[1]):
+        assert 'confirmation' not in data and 'Freehand-created' in data['reason']
+    d = session.create(target, interactive=True)
+    assert review(mercurial, d)['confirmation'] and target.is_dir()
 
 
 def test_ai_cleanup_trashes_hg_share_from_busy_sibling_and_rechecks_revision(mercurial, repo, system_trash):

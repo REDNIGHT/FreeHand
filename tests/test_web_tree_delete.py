@@ -7,6 +7,7 @@ from fakes import FakeResponses
 from freehand import gitflow, session
 from test_conversation_tree import saved
 from test_gitflow import repo as git_repo
+from test_workbench import git
 from test_mercurial import repo as hg_repo
 import test_web_e2e_more as e2e
 
@@ -82,6 +83,29 @@ def test_tree_only_cancel_default_and_children_survive(tmp_path, page):
         e2e.stop(httpd, model)
 
 
+def test_confirm_external_git_checkout(tmp_path, page):
+    main, target = tmp_path / 'Project', tmp_path / 'Project-checkout-config'
+    main.mkdir()
+    git_repo(main)
+    git(main, 'worktree', 'add', '-b', 'checkout-config', str(target))
+    d = saved(target, '对话json', 1, worktree={'project': main, 'branch': 'checkout-config'})
+    model = FakeResponses([])
+    httpd, _ = e2e.serve(main, model.url, page)
+    try:
+        tree(page, d)
+        ask(page, d)
+        assert page.eval(f'!{CHECK}.disabled && !{CHECK}.checked')
+        assert str(target) in page.eval('dialog.innerText')
+        page.eval(f'{CHECK}.click(); freehandLanguage("zh")')
+        page.wait_for("dialog.innerText.includes('同时删除关联的工作树')")
+        review_screenshots(page, 'external-git-cleanup')
+        page.eval(DELETE)
+        page.wait_for("[...document.querySelectorAll('.toast')].some(t => t.innerText.includes('工作树已删除'))")
+        assert main.is_dir() and not target.exists() and not d.exists() and not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
 def test_occupants_scroll_jump_archived_and_recheck(tmp_path, page):
     main, target, d = start(tmp_path)
     titles = ['检索接口联调', '交互细节复核', '搜索空状态', '无障碍检查', '整理变更记录', '移动端适配',
@@ -144,6 +168,31 @@ def test_checked_change_is_reported_not_downgraded(tmp_path, page):
         ask(page, d)
         assert page.eval(f'{CHECK}.disabled') and 'untracked' in page.eval('dialog.innerText')
         assert not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
+def test_delete_trusted_external_share_with_conversation(repo, page, system_trash):
+    from freehand.vcs import hg
+    target = repo.with_name('external-share')
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(target))
+    session.set_trust(repo, True)
+    session.set_trust(target, True)
+    d = saved(target, '外部工作树', 1, worktree={'project': repo, 'branch': 'default'})
+    model = FakeResponses([])
+    httpd, _ = e2e.serve(repo, model.url, page)
+    try:
+        page.eval("freehandLanguage('zh')")
+        tree(page, d)
+        ask(page, d)
+        assert page.eval(f'!{CHECK}.disabled && !{CHECK}.checked')
+        page.wait_for("dialog.innerText.includes('系统废纸篓')")
+        page.eval(f'{CHECK}.click()')
+        review_screenshots(page, 'external-hg-conversation')
+        page.eval(DELETE)
+        page.wait_for("[...document.querySelectorAll('.toast')].some(t => t.innerText.includes('工作树已删除'))")
+        assert (system_trash / target.name / 'code').exists() and (repo / 'code').exists()
+        assert not d.exists() and not target.exists() and not page.exceptions
     finally:
         e2e.stop(httpd, model)
 

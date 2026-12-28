@@ -38,6 +38,11 @@
     "Switch to a branch before removing this worktree.": "请先切换到分支，再删除工作树。",
     "Not all tracked files can be checked safely.": "无法安全检查所有已跟踪文件。",
     "Git-ignored files will be deleted with the worktree.": "Git 忽略的文件会随工作树一起删除。",
+    "The Share and its local bookmarks will move to the system Trash. Shared commits stay.":
+      "整个 Share 和本地书签将移到系统废纸篓，共享仓库中的提交会保留。",
+    "Verify the shared repository and trust both the main folder and the Hg Share.":
+      "请核实共享关系，并信任主目录和 Hg Share。",
+    "The Hg Share changed. Refresh and try again.": "Hg Share 已变化，请刷新后重试。",
     "Could not move the Hg Share to the system Trash.": "无法将 Hg Share 移到系统废纸篓。",
     "Moving an Hg Share to the system Trash requires gio.": "将 Hg Share 移到系统废纸篓需要 gio 命令。",
     "Moving an Hg Share to the system Trash requires macOS 15 or later.":

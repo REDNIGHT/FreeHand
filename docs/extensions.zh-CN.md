@@ -119,10 +119,12 @@
   在两条删除路径进入预检前非阻塞独占官方 `checkpoint.lock`，与后台保存启动前至回调结束的共享锁互斥。
   清理与切换均通过 `Controller.session_lock()` 获取跨进程会话锁，由控制器处理运行时锁冲突。
   预检后再取跨进程会话锁，覆盖最终复核、移除和对话移入废纸篓；排队的发送和切换须在锁内排除已关闭的控制器。
-  `git_worktrees.py` 登记 Git 创建时的目录和管理数据身份；Hg 复用 `hgshares.py` 的登记、检查和退役。
+  对话树手动清理 Git 工作树时，`git_worktrees.py` 核验实时 Git 登记，用目录和管理数据身份绑定确认，不要求创建凭证。
+  `hgshares.py` 统一处理右侧工作树与对话树手动回收：外部 Share 核实双方信任、共享存储和目录身份，
+  已登记的还须符合登记身份。成功后才清理登记和发现记录。AI 清理预检、瀑布流清理和任务交接仍核对托管凭证。
   整个 Share 交给系统回收：macOS 用 `/usr/bin/trash`，Linux 用 `gio trash`，Windows 由 `hg_trash_windows.py`
   调用 `IFileOperation`，拒绝永久删除。仅在回收成功后更新登记。
-  `checkout_guard.py` 保护托管目录绑定与最终占用检查。Hg 先取得 Share 登记锁，再取绑定锁；
+  `checkout_guard.py` 保护托管目录、外部 Git 工作树和 Hg Share 的绑定与最终占用检查。Hg 先取得 Share 登记锁，再取绑定锁；
   仅删除在这两层锁上也采用非阻塞模式。创建、切换或恢复不能在最终检查与移除之间发布新绑定。
 - `scheduler/engine.py` 仅在本地服务运行时检查到期计划。`storage.py` 只扫描 `scheduler/<会话ID>.json`，
   用 `osutil.lock()` 短暂锁定同目录的 `.write.lock`，重读计划并用 `session._atomic_write_json` 原子领取。
