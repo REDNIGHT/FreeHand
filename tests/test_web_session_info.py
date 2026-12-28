@@ -29,6 +29,8 @@ def test_info_threshold_is_local_and_switching_sessions_reloads_it(client, chrom
               "inputLimit.value = '32000'; inputLimit.dispatchEvent(new Event('input')); setState({...view.state,"
               "context_tokens: 16000})")
     page.wait_for("infoBox.textContent.includes('12.5%')")
+    page.wait_for("$('context-usage').position === 0.125")
+    assert page.eval("$('context-usage').title.includes('12.5%')")
     assert page.eval("infoBox.querySelector('input').value") == '32000'
     page.eval("const percent = infoBox.querySelector('.threshold-fields input:last-of-type')")
     assert page.eval("percent.value") == '25'
@@ -49,6 +51,7 @@ def test_info_threshold_is_local_and_switching_sessions_reloads_it(client, chrom
     page.wait_for(f"{PANEL}?.textContent.includes('超限时尝试')")
     assert page.eval(f"{PANEL}.querySelector('input').value") == ''
     assert page.eval(f"{PANEL}.querySelector('.threshold-fields input:last-of-type').disabled")
+    assert page.eval("$('context-usage').hidden")
     assert '日常杂事' not in page.eval(f'{PANEL}.textContent')
     assert not page.exceptions
 
@@ -72,6 +75,27 @@ def test_info_model_threshold_is_capped_and_preserves_other_budgets(client, chro
     saved = c.agent.cfg['compaction']
     assert saved['model_overrides'][key] == {'threshold_tokens': None, 'keep_recent_tokens': 9000}
     assert saved['threshold_tokens'] == 30000
+    assert not page.exceptions
+
+
+def test_context_usage_pins_to_main_panel_edges(client, chrome_page):
+    page = chrome_page
+    sid = web.create(client)
+    client.hub.controller(sid)._save_config({"context_window": 100000})
+    web.start(page, client, sid)
+    page.eval("setState({...view.state, context_tokens: 40000})")
+    pinned = """(() => {
+        const bar = $('context-usage'), r = bar.getBoundingClientRect();
+        const main = document.querySelector('main').getBoundingClientRect();
+        return bar.position === 0.4 && r.height > 0 && r.left === main.left && r.right === main.right
+            && r.bottom === main.bottom;
+    })()"""
+    page.wait_for(pinned)
+    page.eval("freehandPanels.openPanel('sessionInfo')")
+    page.wait_for(f"!!{PANEL}")
+    page.wait_for(pinned)
+    page.set_viewport(920, 720)
+    page.wait_for(pinned)
     assert not page.exceptions
 
 

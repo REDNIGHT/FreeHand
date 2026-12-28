@@ -119,5 +119,17 @@
     };
     body.update();
   };
-  addEventListener("freehand-state", () => $("drawer-body").querySelector(".session-info")?.update());
+  addEventListener("freehand-state", () => {
+    const bar = $("context-usage"), st = view.state;
+    bar.hidden = !st?.context_window;
+    if (!bar.hidden) {
+      bar.max = st.context_window;
+      bar.value = st.context_tokens;
+      const label = tr("Context used", "上下文用量");
+      bar.setAttribute("aria-label", label);
+      const share = (bar.position * 100).toFixed(1);
+      bar.title = `${label} ${share}% · ${st.context_tokens.toLocaleString()} / ${tokens(bar.max)}`;
+    }
+    $("drawer-body").querySelector(".session-info")?.update();
+  });
 })();
