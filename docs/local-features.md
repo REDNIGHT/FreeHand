@@ -130,6 +130,7 @@
 | F039 | `extensions/read_only.py`、`control.py`、`hooks.py`、`web/app.js`、`scheduler/` | 会话 `read_only`、`input_locked` |
 | F040 | `web/project-panel.*`、`workbench.py`、`task_panel.py` | 复用项目脚本、资料目录与 F033 快照；不新建会话 |
 | F041 | `waterfall.py`、`waterfall_checkout.py`、`web/waterfall.*` | `flow` 存顺序与暂停状态；`waterfall.json` 存阶段、排队时间、消息、停止原因与是否等待回复 |
+| F041 流命令 | `commands/flow.py`、`workbench.py` | 按需查询同项目各流，置顶对话在本流建任务、发消息、排队 |
 | F042 | `connections.py`、`control.py`、`ui.py`、`web/app.js` | 按会话更新路由，跨格式转换历史，不切换全局连接 |
 | F043 | `web/app.js`、`extensions/history.py` | 保留 64 轮窗口、分页和按需工具预览 |
 | F044 | `inputs.py`、`session.py`、`server.py`、`ui.py` | 按项目保存 `additional_directories`，不改变工作目录 |
@@ -182,6 +183,10 @@ F041 普通面板各流独立居中执行区，置顶、准备和排队超出中
 F041 左下版本按钮与归档互斥展开；按工作树展示最近 30 条提交、合并连线和提交详情，不与对话绑定。
 F041 每条流可将多个准备对话置顶用于管理。仅有置顶对话时在准备区上方显示，按最近置顶排序；可手动聊天，
 不参与排队。取消置顶回到准备，归档或删除后恢复不自动置顶。
+F041 `freehand flow list` 按需列出同项目流，并返回当前对话所属流和阶段；`flow show [流 ID]` 默认查本流，
+列出任务标题、阶段、状态和执行顺序（队首为 1）。加 `--archived` 包含归档。正文另用 `conversation show/search` 读取。
+桌面或网页的置顶对话可在当前回合按用户要求管理本流：`flow create 标题` 只创建准备任务；`flow send 对话ID`
+从标准输入给允许输入的空闲任务发送消息；`flow queue 对话ID` 将准备任务追加到队尾。排队不启动空闲流，已启动的流会按顺序执行。
 F041 流内对话右栏在 Bot 之后显示「流」分页，展示所属流、阶段、停止原因、排队位置与时间、执行消息。
 准备区可只读聊天；空闲或处理中的对话可排队，排队后立即保存。排队和执行期间禁止手动输入，暂停时解除。
 点击开始或继续时立即调度，之后每 5 秒检查所有已启动的流，暂停后不再推进。
@@ -195,7 +200,7 @@ F041 流内对话右栏在 Bot 之后显示「流」分页，展示所属流、�
 每次调度前核对流、对话与实际工作树和分支。不一致时任务留在原位并停流，禁用的分支按钮仍保留黄色警告。
 F041 选中附有流的空节点或瀑布流底部流按钮，共用「流信息」分页，显示流名称、工作树路径、分支和主线。
 工作树旁可切换至同仓库未绑定其他流的工作树。全量切换嵌套和归档对话；任一成员忙时拒绝，失败回滚，不删除原目录。
-流节点和流内任务在对话树中不可拖动，禁止在其下新建、派生、拖入或提升普通对话和空节点。流任务仅从瀑布流面板创建。
+流节点和流内任务在对话树中不可拖动，禁止在其下新建、派生、拖入或提升普通对话和空节点。流任务通过面板或置顶对话的 `flow create` 创建。
 选中流任务时，顶部「新建」在项目根级创建普通对话。归档区仅展示和恢复直属流的任务。
 流内对话仅空闲时可归档。归档后禁止输入并暂停定时任务，取消归档回到只读准备区，不自动排队或恢复计划。
 废纸篓恢复时跟随原流当前工作树回准备区，绑定失败保留在废纸篓；原流已删除则恢复为普通对话。不自动排队或继续。
@@ -549,7 +554,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F038 | `test_wait.py`、`test_web_wait.py` |
 | F039 | `test_read_only.py`、`test_web_read_only.py`、`test_web_compact_composer.py` |
 | F040 | `test_web_project_panel.py`、`test_web_conversation_tree.py` |
-| F041 | `test_waterfall.py`、`test_web_waterfall.py`、`test_web_layout.py` |
+| F041 | `test_waterfall.py`、`test_flow_command.py`、`test_web_waterfall.py`、`test_web_layout.py` |
 | F042 | `test_session_connection_move.py`、`test_terminal_model_connections.py`、`test_web_model_picker_groups.py` |
 | F043 | `test_web_timeline.py`、`test_web_history_window.py`、`test_history_pages.py` |
 | F044 | `test_inputs.py`、`test_server.py`、`test_web_daily.py` |

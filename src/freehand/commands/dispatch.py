@@ -76,6 +76,14 @@ def snapshot(hub, sid: str) -> dict:
     return {'state': state, 'ended': marker.get('time')}
 
 
+def send_message(child, text: str) -> str:
+    require(isinstance(text, str) and text.strip() and len(text) <= 32000, 'Supply a message on stdin.')
+    child.idle()
+    require(not child.wait_message and not child.questions.snapshot(),
+            'Pending input or queued work. Check the conversation.', 409)
+    return child.send(text)
+
+
 def operate(hub, parent, data: dict) -> dict:
     """Workbench serializes requests; the controller drops all registrations at the end of the turn."""
     op, key = data.get('op'), data.get('id')
@@ -133,12 +141,7 @@ def operate(hub, parent, data: dict) -> dict:
                 child.answer(request_id, answers)
                 result = 'answered'
             else:
-                text = data.get('text')
-                require(isinstance(text, str) and text.strip() and len(text) <= 32000, 'Supply a message on stdin.')
-                child.idle()
-                require(not child.wait_message and not child.questions.snapshot(),
-                        'Pending input or queued work. Check the conversation.', 409)
-                result = child.send(text)
+                result = send_message(child, data.get('text'))
             run.members[sid] = {'state': 'running'}
             parent.dispatch_changed()
             return {'id': key, 'sid': sid, 'result': result}

@@ -2029,7 +2029,7 @@
             const done = await post("restore", { id: s.id });
             await loadOverview();
             await openSession(done.id);
-            if (view.state?.waterfall_stage) await window.freehandWaterfall.archiveChanged(view.state);
+            if (view.state?.waterfall_stage) await window.freehandWaterfall.tasksChanged(view.state);
           }), forget));
       }
       if (!data.items.length) body.append(el("div", "card empty", tr("Trash is empty.", "废纸篓是空的。")));

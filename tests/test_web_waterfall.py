@@ -918,6 +918,39 @@ def test_pinned_management_area(board, chrome_page):
     assert not board.fake.requests and not page.exceptions
 
 
+def test_pinned_flow_commands_refresh_idle_board_without_switching_tasks(board, chrome_page):
+    page, hub = chrome_page, board.client.hub
+    manager = board.create()
+    session.set_title(hub.controller(manager).dir, '任务管理')
+    board.post('pin', id=manager)
+    other = board.post('add', directory='docs', branch='docs', **board.source)['id']
+    session.set_title(hub.controller(board.post('create', flow=other)['id']).dir, '更新文档')
+    show(board, page)
+    click(page, '.wf-dot.pinned')
+    page.wait_for(f"view.session === '{manager}' && !$('input').disabled")
+    started, release = threading.Event(), threading.Event()
+
+    def hold(_):
+        started.set()
+        release.wait(30)
+        return [say('已将「搜索建议」加入本流队尾，尚未启动。')]
+
+    board.fake.script[0] = hold
+    try:
+        page.eval("setInput('在本流新建「搜索建议」并排队，不要启动。'); $('send').click()")
+        assert started.wait(10)
+        task = hub.workbench.post('flow', dict(session=manager, op='create', title='搜索建议'))['id']
+        page.wait_for(f'document.querySelector(`.wf-dot.prep[data-id="{task}"]`)?.title === "搜索建议"')
+        hub.workbench.post('flow', dict(session=manager, op='queue', target=task))
+        page.wait_for(f'!!document.querySelector(`.wf-dot.queued[data-id="{task}"]`)')
+    finally:
+        release.set()
+    page.wait_for('!view.state.busy')
+    assert page.eval(f"view.session === '{manager}' && view.state.read_only")
+    assert len(board.fake.requests) == 1 and not page.exceptions
+    review_screenshots(page, 'waterfall-manager')
+
+
 def test_drag_order_and_restore_archive(board, chrome_page):
     from test_web_conversation_tree import drag
 
