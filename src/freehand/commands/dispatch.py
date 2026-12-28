@@ -16,6 +16,8 @@ from freehand import conversation_tree, daemon, session, workbench
 from freehand.commands import worktree
 from freehand.workbench import require
 
+POLL_SECONDS = 5
+
 
 @dataclass
 class Dispatch:
@@ -141,7 +143,7 @@ def watch(poll, timeout: int) -> dict:
         elif window <= 0:
             reason = 'timeout'
         else:
-            time.sleep(min(15, window, remaining if remaining is not None else 15))
+            time.sleep(min(POLL_SECONDS, window, remaining if remaining is not None else POLL_SECONDS))
             continue
         return dict(result, reason=reason)
 
@@ -159,7 +161,8 @@ def register(sub: argparse._SubParsersAction) -> None:
         elif name == 'send':
             action.add_argument('target', help='idle member to receive the message on stdin')
         elif name == 'watch':
-            action.add_argument('--timeout', type=int, default=90, help='poll every 15 seconds for up to 1–300 seconds')
+            action.add_argument('--timeout', type=int, default=90,
+                                help=f'poll every {POLL_SECONDS} seconds for up to 1–300 seconds')
 
 
 def command(args: argparse.Namespace) -> int:
