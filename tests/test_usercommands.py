@@ -22,7 +22,8 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
         "---\nname: deploy\ndescription: ship it\n---\nsteps")
 
     names = {c["name"]: c for c in usercommands.available(project, project=True, taken=["/review"])}
-    assert set(names) == {"init", "fix-issue", "deploy", "merge", "plan", "trim", "worktree"}  # /review stays out
+    assert set(names) == {"init", "fix-issue", "deploy", "merge", "plan", "trim", "worktree",
+                          "simplify", "verify", "acceptance"}  # /review stays out
     assert names["fix-issue"]["description"] == "The project's own"          # the project's replaces the person's
     expected = "# The project's own\nFix it the project's way.\n\n42"
     assert usercommands.expand(project, "/fix-issue 42", project=True) == expected
@@ -59,6 +60,20 @@ def test_builtin_review_defaults_to_read_only_and_accepts_an_explicit_scope(tmp_
     assert "file and line" in body and "most severe first" in body
     scope = "对比 local-dev 与当前分支，重点检查回归问题"
     assert usercommands.expand(tmp_path, f"/review {scope}") == f"{body}\n\n{scope}"
+
+
+def test_quality_commands_accept_scopes_and_distinguish_checks_from_acceptance(tmp_path, isolated_home):
+    duties = {
+        "simplify": ("保持行为不变", "简化", "不覆盖他人改动"),
+        "verify": ("实际运行", "不修改源码", "未验证", "目标环境"),
+        "acceptance": ("原始需求", "不修改实现", "预期", "实际结果", "证据", "未验证"),
+    }
+    for name, terms in duties.items():
+        body = usercommands.builtin(name)
+        assert all(term in body for term in terms)
+        assert "description:" not in body and "$ARGUMENTS" not in body
+        assert usercommands.expand(tmp_path, f"/{name}") == body
+        assert usercommands.expand(tmp_path, f"/{name} 只看导出功能") == f"{body}\n\n只看导出功能"
 
 
 def test_builtin_plan_is_an_explicit_message_with_optional_requirements(tmp_path, isolated_home):

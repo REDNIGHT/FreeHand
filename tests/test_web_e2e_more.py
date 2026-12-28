@@ -17,7 +17,7 @@ import pytest
 import test_web_e2e as e2e
 from browser_ui import review_screenshots
 from fakes import FakeResponses, call, say, send_json, send_sse, stream_events
-from freehand import server, session
+from freehand import server, session, usercommands
 from freehand.runtime.agent import Agent
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5E"
@@ -917,6 +917,34 @@ def test_the_effort_buttons_are_those_the_picked_model_takes(tmp_path, page, mon
         pick("gpt-other")
         assert offered("gpt-other")[0] == ["Low", "Medium", "High", "Extra high", "Max"]
         assert not page.exceptions, f"JS exceptions: {page.exceptions}"
+    finally:
+        stop(httpd, srv)
+
+
+def test_quality_commands_keep_separate_scopes_in_one_message(tmp_path, page):
+    steps = {'review': '检查导出功能的边界条件', 'simplify': '只简化重复的校验逻辑',
+             'verify': '运行导出相关测试', 'acceptance': '按原始需求逐项验收导出结果'}
+    text = '\n'.join(f'/{name} {scope}' for name, scope in steps.items())
+    srv = FakeResponses([[say('已收到四项任务。')]])
+    httpd, _ = serve(tmp_path, srv.url, page)
+    try:
+        page.set_viewport(1140, 730)
+        page.eval("freehandLanguage('zh')")
+        page.wait_for("view.commands.some(c => c.name === 'acceptance' && c.kind === 'builtin')")
+        _type(page, text.rsplit('/acceptance', 1)[0] + '/acc')
+        page.wait_for("view.popupItems.some(i => i.key === '/acceptance')")
+        _press(page, 'Tab', 9)
+        _type(page, steps['acceptance'])
+        assert page.eval('input.value') == text
+        _press(page, 'Enter', 13)
+        page.wait_for("document.body.innerText.includes('已收到四项任务。') && !view.state.busy")
+        assert page.eval("log.querySelector('.you .text').textContent") == text
+        chips = page.eval("[...log.querySelectorAll('.you .command-chip')].map(n => n.textContent)")
+        assert chips == ['/' + name for name in steps]
+        assert len(srv.requests) == 1 and not page.exceptions
+        expected = '\n\n'.join(f'{usercommands.builtin(name)}\n\n{scope}' for name, scope in steps.items())
+        assert srv.requests[0]['input'][-1]['content'][0]['text'].endswith(expected)
+        review_screenshots(page, 'quality-commands')
     finally:
         stop(httpd, srv)
 
