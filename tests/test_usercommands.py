@@ -52,6 +52,15 @@ def test_message_commands_accept_whitespace_before_multiline_arguments(tmp_path,
     assert usercommands.expand(tmp_path, " \n\t") is None
 
 
+def test_builtin_review_defaults_to_read_only_and_accepts_an_explicit_scope(tmp_path, isolated_home):
+    body = usercommands.expand(tmp_path, "/review")
+    assert "staged, unstaged and new files" in body and "Do not change any file." in body
+    assert "requested behavior" in body and "documented conventions" in body
+    assert "file and line" in body and "most severe first" in body
+    scope = "对比 local-dev 与当前分支，重点检查回归问题"
+    assert usercommands.expand(tmp_path, f"/review {scope}") == f"{body}\n\n{scope}"
+
+
 def test_builtin_plan_is_an_explicit_message_with_optional_requirements(tmp_path, isolated_home):
     plan, = [c for c in usercommands.available(tmp_path, project=False) if c["name"] == "plan"]
     assert plan["kind"] == "builtin" and "规划" in plan["description"]
