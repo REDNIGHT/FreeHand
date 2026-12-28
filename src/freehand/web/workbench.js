@@ -4,6 +4,7 @@
   const sections = [["files", "Files", "文件"], ["git", "Git", "Git"], ["terminal", "Terminal", "终端"],
     ["preview", "Web preview", "网页预览"], ["tasks", "Activity", "活动"], ["workspaces", "Workspaces", "工作空间"],
     ["taskPanel", "Task panel", "任务面板"],
+    ["sessionInfo", "Conversation info", "对话信息"],
     ["scheduler", "Scheduled tasks", "定时任务"], ["bot", "Bot", "Bot"], ["flow", "Flow", "流"],
     ["usage", "Usage", "用量"], ["trash", "Trash", "废纸篓"],
     ["skills", "Skills", "技能管理"], ["appearance", "Appearance", "外观"],
@@ -245,7 +246,7 @@
     }
   }
   async function open(key = selected, options = {}) {
-    if (view.projectView && ["files", "git", "preview", "taskPanel", "scheduler", "bot"].includes(key)) {
+    if (view.projectView && ["files", "git", "preview", "taskPanel", "scheduler", "bot", "sessionInfo"].includes(key)) {
       return window.freehandProject.open(key);
     }
     if (key === "terminal") { window.freehandPanels?.terminal.show(); return; }
@@ -262,7 +263,7 @@
     const body = el("div", "workbench");
     body.dataset.section = key;
     const reload = () => body.checkout ? freehandPanels.refresh() : open(key);
-    const tools = key === "taskPanel" || key === "bot" || key === "flow" ? []
+    const tools = ["taskPanel", "bot", "flow", "sessionInfo"].includes(key) ? []
       : [iconButton("refresh", tr("Refresh", "刷新"), reload, "refresh")];
     openDrawer("workbench", label(key), tools, [body]);
     if (["files", "git", "preview"].includes(key) && !sid) { explainFolder(body); return; }
@@ -1199,6 +1200,7 @@
 
   const panels = {
     taskPanel: (body, sid) => window.freehandTaskPanel.open(body, sid),
+    sessionInfo: (body, sid) => window.freehandSessionInfo(body, sid),
     bot: (body, sid) => window.freehandBotPanel.open(body, sid),
     flow: (body, sid) => window.freehandWaterfall.taskPanel(body, sid),
     scheduler: (body, sid) => window.freehandScheduler.open(body, sid),
