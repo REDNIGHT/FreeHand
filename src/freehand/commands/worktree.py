@@ -238,6 +238,15 @@ def valid_name(name: str) -> bool:
             and checkout_guard.valid_directory(name.replace('/', '-')))
 
 
+def local_service() -> dict:
+    server = daemon.read_state()
+    url = urlsplit(server['url']) if server else None
+    check(url and url.scheme == 'http' and url.hostname == '127.0.0.1' and url.port
+          and url.path in ('', '/') and not url.username and daemon.ping(server),
+          'Open the Freehand desktop app or background service for this instance first.')
+    return server
+
+
 def start(state: Path, args: argparse.Namespace) -> None:
     name = args.name
     title = name if args.title is None else ' '.join(args.title.split())
@@ -257,11 +266,7 @@ def start(state: Path, args: argparse.Namespace) -> None:
     task = request_id(root, name, parent, switch=args.no_child)
     path = state / (task + '.json')
     check_duplicate(path)
-    server = daemon.read_state()
-    url = urlsplit(server['url']) if server else None
-    check(url and url.scheme == 'http' and url.hostname == '127.0.0.1' and url.port
-          and url.path in ('', '/') and not url.username and daemon.ping(server),
-          'Open the Freehand desktop app or background service for this instance first.')
+    server = local_service()
     if args.no_child:
         from freehand.commands import worktree_switch
         print('Task ID:', task, file=sys.stderr, flush=True)

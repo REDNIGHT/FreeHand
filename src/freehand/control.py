@@ -179,6 +179,7 @@ class Controller:
         self.trim_dialog = trim.Dialogue()
         # A restore may wait on a snapshot whose completion needs self.lock.
         self.folder_lock = threading.Lock()
+        self.dispatches: dict[str, Any] = {}
         self.checkout_turn: object | None = None
         self.pending_checkout = None
         self.busy = False
@@ -737,6 +738,7 @@ class Controller:
                     break
                 with self.lock:
                     self.checkout_turn = None
+                    self.dispatches.clear()
                     # Leave follow-ups in their original slots until the chosen route is ready. On failure the
                     # normal checkout cleanup cancels any pending move and returns the unsent text and images.
                     changed = bool(self.pending)
@@ -794,6 +796,7 @@ class Controller:
     def _finish_checkout(self, completed: bool, branch_problem: str | None) -> bool:
         with self.lock:
             self.checkout_turn = None
+            self.dispatches.clear()
             move, self.pending_checkout = self.pending_checkout, None
         with ExitStack() as locks:
             if move:

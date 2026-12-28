@@ -1005,6 +1005,9 @@ class Workbench:
             locations = hgshares.locations(root, scan=True)
             locations["occupancy"] = checkout_activity.occupancy([w["path"] for w in locations["worktrees"]])
             return locations
+        if action == "dispatch":
+            from freehand.commands import dispatch
+            return dispatch.operate(self.hub, c, data)
         if action == "worktree-after-turn":
             from freehand.commands import worktree_switch
             return worktree_switch.queue(self, c, cwd, data)

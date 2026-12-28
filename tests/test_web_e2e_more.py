@@ -1014,6 +1014,11 @@ def test_workflow_commands_keep_separate_scopes_in_one_message(tmp_path, page):
     check_command_message(tmp_path, page, steps, steps, 'workflow-commands')
 
 
+def test_dispatch_command_chips_and_followup_scope(tmp_path, page):
+    steps = {'dispatch': '按计划推进导出功能，限时两小时', 'verify': '核实最终导出结果'}
+    check_command_message(tmp_path, page, steps, ('dispatch',), 'dispatch-commands')
+
+
 def test_maintenance_commands_keep_separate_scopes_in_one_message(tmp_path, page):
     steps = {'explore': '梳理导出功能的调用路径', 'compare': '对比当前分支和主线的导出逻辑',
              'cleanup': '只检查遗留的临时文件', 'docs': '同步导出功能的使用说明'}

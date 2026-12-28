@@ -22,7 +22,7 @@ def test_commands_come_from_files_skills_and_freehand_and_expand_with_their_argu
         "---\nname: deploy\ndescription: ship it\n---\nsteps")
 
     names = {c["name"]: c for c in usercommands.available(project, project=True, taken=["/review"])}
-    assert set(names) == {"init", "fix-issue", "deploy", "merge", "plan", "trim", "worktree",
+    assert set(names) == {"init", "fix-issue", "deploy", "merge", "plan", "dispatch", "trim", "worktree",
                           "simplify", "refactor", "optimize", "verify", "acceptance",
                           "debug", "test", "impact", "commit", "handoff",
                           "cleanup", "docs", "explore", "compare"}  # /review stays out
