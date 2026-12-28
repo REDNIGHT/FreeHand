@@ -172,8 +172,8 @@ const scheduleAssetTicket = (id, expiresIn) => {
 // The ticket the page holds is given more time, not replaced: the URLs already built with it (an image not loaded
 // yet, the event stream when it reconnects) carry it, and a new one would leave them refused once the old ran out.
 const refreshAssetTicket = async (id) => {
-  const held = view.assetTicket, load = sessionLoad;
-  const current = () => view.session === id && load === sessionLoad;
+  const held = view.assetTicket;
+  const current = () => view.session === id && view.assetTicket === held;
   try {
     const scope = encodeURIComponent(`/api/sessions/${id}/`);
     const data = await api(`/api/ticket?scope=${scope}&held=${encodeURIComponent(held)}`);
@@ -436,8 +436,8 @@ function duration(s) {
 
 const when = (ts) => {
   const s = Math.max(Date.now() / 1000 - ts, 0);
-  return s < 90 ? "now" : s < 3600 ? `${Math.round(s / 60)}m` : s < 86400 ? `${Math.round(s / 3600)}h`
-    : s < 7 * 86400 ? `${Math.round(s / 86400)}d`
+  return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h`
+    : s < 7 * 86400 ? `${Math.floor(s / 86400)}d`
       : new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 };
 // Paths come from the server, not the browser's OS. A backslash in a POSIX filename is literal.
@@ -469,6 +469,14 @@ function fitEffort(effort, offered) {
 function applyTheme(theme = "dark") {
   if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
   else delete document.documentElement.dataset.theme;
+  syncTitleBar();
+}
+
+// The desktop app on Windows has no title bar: the window's three buttons are drawn over the page's top right
+// corner, in the colour of the page's text.
+function syncTitleBar() {
+  if (desktop?.platform !== "win32" || !desktop.setTitleBar) return;
+  desktop.setTitleBar(getComputedStyle(document.documentElement).getPropertyValue("--ink").trim());
 }
 
 // Menu rows: [label, action, cls, shortcut], "-" for a rule, a bare string for a heading.
@@ -2683,16 +2691,6 @@ function renderMarkdown(node, text) {
   // Moving a live image into a template's inert document restarts its load, even if its src is unchanged.
   const content = document.adoptNode(template.content);
   const focus = node.contains(document.activeElement) ? document.activeElement : null;
-  const old = [...node.querySelectorAll(".code")];
-  const scrolls = old.map((block) => block.querySelector("pre").scrollLeft);
-  content.querySelectorAll(".code").forEach((block, i) => {
-    const previous = old[i];
-    if (!previous) return;
-    const code = previous.querySelector("code"), next = block.querySelector("code");
-    if (code.innerHTML !== next.innerHTML) code.innerHTML = next.innerHTML;
-    previous.querySelector(".code-bar > span").textContent = block.querySelector(".code-bar > span").textContent;
-    block.replaceWith(previous);
-  });
   const images = new Map();
   const imageKey = (img) => JSON.stringify([img.dataset.path, img.alt ?? img.dataset.alt]);
   for (const img of node.querySelectorAll("img.md-img, code.md-img-error")) {
@@ -2704,6 +2702,23 @@ function renderMarkdown(node, text) {
     // Each occurrence owns a node, including failed loads so each token cannot start another failing request.
     const previous = images.get(imageKey(img))?.shift();
     if (previous) img.replaceWith(previous);
+  });
+  const old = [...node.querySelectorAll(".code")];
+  const scrolls = old.map((block) => block.querySelector("pre").scrollLeft);
+  content.querySelectorAll(".code").forEach((block, i) => {
+    const previous = old[i];
+    if (!previous) return;
+    const preview = block.querySelector(":scope > .md-preview");
+    const oldPreview = previous.querySelector(":scope > .md-preview");
+    if (!!preview !== !!oldPreview) return;  // The language may still be arriving.
+    if (preview) {
+      preview.hidden = oldPreview.hidden;
+      oldPreview.replaceWith(preview);
+    }
+    const code = previous.querySelector("pre > code"), next = block.querySelector("pre > code");
+    if (code.innerHTML !== next.innerHTML) code.innerHTML = next.innerHTML;
+    previous.querySelector(".code-bar > span").textContent = block.querySelector(".code-bar > span").textContent;
+    block.replaceWith(previous);
   });
   const foot = node.querySelector(":scope > .foot"), copyButton = node.querySelector(":scope > .copy-all");
   const changed = node.querySelector(":scope > .note.changed");   // folded in by foldTurn while it still flowed
@@ -3704,7 +3719,9 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
   // settles would make its answer stale and send the first message to the old project.
   while (cwd === undefined && view.opening) await view.opening.catch(() => {});
   const req = (loadOverview.req = (loadOverview.req || 0) + 1);
-  const where = cwd === undefined ? view.cwd : cwd;
+  const target = view.sessionProject;
+  const folder = target ? target.path : view.cwd;
+  const where = cwd === undefined ? folder : cwd;
   const query = new URLSearchParams();
   if (where === null) query.set("no_project", "1");
   else if (where) query.set("cwd", where);
@@ -3728,9 +3745,10 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
   }
   // For the same view show the first response without waiting for the next one, but never roll back (#1083).
   if (req < loadOverview.minReq || !current()) return data;
+  if (cwd === undefined && target && target !== view.sessionProject && where !== view.cwd) return data;
   loadOverview.minReq = req;
   noticeFinished(data);
-  if (view.cwd !== data.cwd) loadCommands(data.cwd);
+  if (view.cwd !== data.cwd && target?.path !== data.cwd) loadCommands(data.cwd);
   const previousName = pickerName();
   if (view.sidebarPage && !refreshSidebar) {
     // A changed overview (for example, a turn from a second window) invalidates the open list, not every tick.
@@ -3793,14 +3811,14 @@ function noticeFinished(data) {
 }
 
 // The slash commands that are messages (the person's own, the project's, the skills), for the / menu.
+let commandRequest = 0;
 async function loadCommands(cwd = view.cwd) {
+  const request = ++commandRequest;
   const query = new URLSearchParams(cwd === null ? { no_project: "1" } : { cwd: cwd || "" });
   if (view.session) query.set("session", view.session);
-  try {
-    view.commands = (await api(`/api/commands?${query}`)).commands || [];
-  } catch {
-    view.commands = [];
-  }
+  const data = await api(`/api/commands?${query}`).catch(() => null);
+  if (request !== commandRequest) return;
+  view.commands = data?.commands || [];
   drawCommandMarks();
 }
 
@@ -3833,7 +3851,16 @@ function unmarkSeen(id, at) {
 const MANUAL_UNREAD = 0;
 const readingSession = (id) => id === view.session && !document.hidden && seen[id] !== MANUAL_UNREAD;
 // A slow overview can arrive on either side of a turn boundary. Only the open session has a live stream.
-const rowBusy = (s) => s.id === view.session && view.state?.id === s.id ? atWork(view.state) : s.busy;
+const liveRow = (s) => s.id === view.session && view.state?.id === s.id;
+const rowBusy = (s) => liveRow(s) ? atWork(view.state) : s.busy;
+
+function sessionTime(s) {
+  if (!rowBusy(s)) return when(s.updated);
+  // Tool updates are not new turns. Either the stream or the saved request can have the newer start.
+  const since = liveRow(s) ? view.state.since : null;
+  return when(Math.max(since || 0, s.asked || 0) || s.updated);
+}
+
 const unreadRow = (s) => !rowBusy(s) && s.id in seen && !readingSession(s.id)
   && (seen[s.id] === MANUAL_UNREAD || s.updated > seen[s.id] + 1);
 
@@ -3849,7 +3876,7 @@ function orderSessions(sessions) {
   return [...sessions].sort((a, b) => rank(a) - rank(b) || Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
 }
 
-function sessionRow(s, meta, onSelect) {
+function sessionRow(s, meta = sessionTime(s), onSelect) {
   if (!(s.id in seen) || readingSession(s.id)) markSeen(s.id, s.updated);
   const busy = rowBusy(s), unread = unreadRow(s);
   const drafted = !busy && !unread && hasDraft(s.id);
@@ -3857,6 +3884,7 @@ function sessionRow(s, meta, onSelect) {
     + (s.pinned ? " pinned" : ""));
   row.setAttribute("role", "button");
   if (s.id === view.session) row.setAttribute("aria-current", "page");
+  if (s.id === pendingSession?.id) row.setAttribute("aria-busy", "true");
   row.classList.toggle("unread", unread);
   row.tabIndex = 0;
   if (busy || unread) {
@@ -3898,18 +3926,18 @@ function sessionRow(s, meta, onSelect) {
   // the dot already says a conversation is working: the row keeps its time rather than repeating it in words
   const info = el("span", "meta", s.archived ? `archived · ${meta}` : meta);
   if (s.question_count && s.id !== view.session) {
-    info.textContent = `${s.question_count} ?`;
-    info.title = "Questions for you";
-    info.classList.add("question-label");
+    // a label in the time's place: the conversation goes nowhere until its questions are answered
+    const many = s.question_count > 1;
+    info.textContent = many ? `${s.question_count} to answer` : "To answer";
+    info.title = many ? `${s.question_count} questions for you` : "1 question for you";
+    info.classList.add("asks");
   }
   row.append(name, info, more);
-  const open = async () => {
+  const open = () => {
     onSelect?.(s.id);
     $("app").classList.remove("nav");
     drawSideButtons();
-    row.setAttribute("aria-busy", "true");
-    try { await guard(openSession)(s.id); }
-    finally { row.removeAttribute("aria-busy"); }
+    guard(openSession)(s.id);
   };
   row.addEventListener("click", open);
   // a right-click (or the keyboard's menu key) opens the row's own menu, where a desktop app has it
@@ -4020,7 +4048,7 @@ function recent(items, limit, selected) {
 function appendSessions(box, group) {
   const kind = group.path === null ? "conversations" : "sessions";
   const rows = recent(orderSessions(group.sessions), RECENT[kind], (s) => s.id === view.session);
-  for (const s of rows) box.append(sessionRow(s, when(s.updated)));
+  for (const s of rows) box.append(sessionRow(s));
   if (!rows.length) box.append(el("div", "none", group.archived ? `Only archived ${kind}` : `No ${kind} yet`));
   if (group.count > rows.length) box.append(viewAll(kind, group));
 }
@@ -4128,7 +4156,7 @@ function drawSidebarPage(page) {
     if (period !== previous) list.append(el("div", "period", period));
     previous = period;
     list.append(kind === "projects" ? projectHead(item, item.path === place(), null, true)
-      : sessionRow(item, when(item.updated)));
+      : sessionRow(item));
   }
   if (page.failed) {
     const retry = el("button", "quiet", "Try again");
@@ -4322,7 +4350,7 @@ const showArchived = guard(async (p) => {
     : `/api/archived?path=${encodeURIComponent(p.path)}`);
   const title = p.path === null ? "Archived conversations" : `Archived in ${p.name}`;
   const id = await choose(title, "Open one, then Unarchive it from its menu to list it again.",
-    hits.map((s) => ({ value: s.id, label: titlePreview(s) || "(no title)", detail: when(s.updated) })));
+    hits.map((s) => ({ value: s.id, label: titlePreview(s) || "(no title)", detail: sessionTime(s) })));
   if (id) await openSession(id);
 });
 
@@ -4587,6 +4615,7 @@ function stopListening() {
   view.reconnecting = false;
   if (view.stream) view.stream.close();
   view.stream = null;
+  view.sessionProject = null;
   if (sessionReady) sessionReady();                   // close() does not settle a wait for the first event
   return sessionLoad;
 }
@@ -4726,7 +4755,12 @@ function putInInput(text) {
 
 // *loading*: the page has just loaded, and the input is empty because nothing has been brought to it yet, not
 // because the draft of the new session was taken out
-const newFromCurrent = () => clearSession(false, view.treeUI.inFlow() ? null : view.session);
+const newFromCurrent = () => {
+  const parent = view.treeUI.inFlow() ? null : view.session;
+  // A cross-project reply is live even while the sidebar still names the old folder.
+  if (view.sessionProject) return openFolder(view.sessionProject.path, parent);
+  clearSession(false, parent);
+};
 function clearSession(loading = false, parent = null, folder = undefined, project = null, going = null) {
   cancelSessionOpen();
   window.freehandSuggestions?.leave();
@@ -4847,8 +4881,13 @@ async function displaySession(id, data, carry, focusStart, onOpen) {
   const project = data.state.project === undefined ? data.state.cwd : data.state.project;
   loadCommands(project);
   drawSessions();  // A slow or missing folder must not delay the selection.
-  if (project !== view.cwd) await loadOverview(project, current).catch(() => {});
-  if (!current()) return false;
+  // A slow project list must not delay the first live reply. Refreshes meanwhile need the new folder too.
+  if (project !== view.cwd) {
+    const target = view.sessionProject = { path: project };
+    loadOverview(project, () => view.sessionProject === target).catch(() => {}).finally(() => {
+      if (view.sessionProject === target) view.sessionProject = null;
+    });
+  }
   refreshChanged();
   await new Promise((resolve) => {                // the stream is listening before anything is sent to the session
     const stream = new EventSource(authURL(`/api/sessions/${id}/events?after=${data.seq}`));
@@ -4860,7 +4899,7 @@ async function displaySession(id, data, carry, focusStart, onOpen) {
     sessionReady = ready;
     let greeted = false;
     stream.onmessage = (message) => {
-      if (!current() || view.session !== id || view.stream !== stream) {
+      if (view.session !== id || view.stream !== stream) {
         stream.close();
         ready();
         return;
@@ -4883,7 +4922,7 @@ async function displaySession(id, data, carry, focusStart, onOpen) {
       ready();
     };
     stream.onerror = () => {
-      if (greeted && current() && view.stream === stream && typeof notice === "function") {
+      if (greeted && view.stream === stream && typeof notice === "function") {
         view.reconnecting = true;
         notice("Connection interrupted — reconnecting…");
         // The browser gives up when the server refuses (it restarted with a new address) and keeps trying while it
@@ -7482,7 +7521,12 @@ $("drawer-close").append(icon("close"));
 $("hide-side").append(icon("side"));
 $("settings").prepend(icon("gear"));
 const NEW_KEY = desktop ? `${MOD}N` : `⇧${MOD}O`;
-if (desktop) document.documentElement.classList.add("desktop", desktop.platform === "darwin" ? "mac" : "other");
+if (desktop) {
+  document.documentElement.classList.add("desktop",
+    { darwin: "mac", win32: "win" }[desktop.platform] || "other");
+  syncTitleBar();
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncTitleBar);   // the theme "system"
+}
 
 // Safari/WebKit can emit keyCode 229 with isComposing === false when confirming an IME candidate.
 const composing = (event) => Boolean(event.isComposing || event.keyCode === 229);
@@ -7838,18 +7882,30 @@ const { stopTimelineMotion, interruptTimeline } = conversationTimeline(log, {
   readerMoved: () => log.scrollTop !== lastScrollTop,
 });
 for (const node of [log, $("drawer-body")]) node.addEventListener("click", (event) => {
-  const button = event.target.closest("[data-copy], [data-wrap]");
+  const button = event.target.closest("[data-copy], [data-wrap], [data-md-view]");
   if (!button) return;
   const block = button.closest(".code");
-  if (button.hasAttribute("data-copy")) copy(block.querySelector("code").textContent, "code copied", button);
-  else {
-    const reading = readingPosition();
+  if (button.hasAttribute("data-copy")) {
+    copy(block.querySelector(":scope > pre > code").textContent, "code copied", button);
+    return;
+  }
+  const reading = readingPosition();
+  if (button.dataset.mdView) {
+    const preview = button.dataset.mdView === "preview";
+    for (const mode of button.parentElement.querySelectorAll("[data-md-view]")) {
+      mode.setAttribute("aria-pressed", String(mode === button));
+    }
+    button.parentElement.querySelector("[data-wrap]").hidden = preview;
+    block.querySelector(":scope > pre").hidden = preview;
+    block.querySelector(":scope > .md-preview").hidden = !preview;
+    if (log.contains(block) && !$("findbar").hidden) findMatches(true, false);
+  } else {
     const wrapped = block.classList.toggle("wrap");
     button.setAttribute("aria-pressed", String(wrapped));
     button.title = wrapped ? "Unwrap lines" : "Wrap lines";
     button.setAttribute("aria-label", button.title);
-    restoreReading(reading);
   }
+  restoreReading(reading);
 });
 $("more").addEventListener("click", () => {
   if (!view.session || !view.state) return;
@@ -8132,7 +8188,7 @@ function findTextRanges(query, scope) {
         text += node.data;
       } else if (node.classList?.contains("history-edge")) {
         flush();
-      } else if (node.matches?.(".web-icon, .foot, .acts, .tag, .changed, .code-bar")) {
+      } else if (node.matches?.(".web-icon, .foot, .acts, .tag, .changed, .code-bar, .code > [hidden]")) {
         continue;  // Exclude decorations and controls, not the code or the link text.
       } else if (inline.has(node.tagName)) {
         visit(node);
@@ -8304,7 +8360,11 @@ document.addEventListener("visibilitychange", () => {
 
 // A session's address pasted into a tab that has the page open, or Back and Forward, change the hash: that session
 // opens. (The page's own pushState fires no hashchange.)
-const missing = () => { clearSession(); notice("That session is not here: deleted, or from another machine."); };
+const missing = (error) => {
+  if (error.code === "timeout") { notice(error.message); return; }
+  clearSession();
+  notice("That session is not here: deleted, or from another machine.");
+};
 window.addEventListener("hashchange", () => {
   const id = location.hash.slice(1);
   if (id && id !== view.session) openSession(id).catch(missing);
