@@ -48,7 +48,7 @@ window.freehandWaterfall = (() => {
     projectList = list;
     const current = [path, selected.path, view.cwd].find(p => list.some(item => item.path === p)) || list[0]?.path;
     projects.replaceChildren(...list.map(p => {
-      const b = button('wf-project raw', p.path, p.name);
+      const b = button('wf-project', p.path, icon('folder'), el('bdi', 'raw', p.name));
       b.setAttribute('aria-pressed', String(current === p.path));
       b.onclick = guard(() => load(p.path));
       return b;
@@ -425,6 +425,7 @@ window.freehandWaterfall = (() => {
     });
     const hint = `${tr('Worktree', '工作树')}: ${f.worktree}\n${tr('Branch', '分支')}: ${f.branch || 'HEAD'}`;
     const b = button('wf-lane', hint, el('bdi', 'raw', baseName(f.worktree)));
+    if (wide) b.prepend(icon('treeFlow'));
     b.dataset.flow = f.id;
     b.setAttribute('aria-pressed', String(f.id === selected.id));
     b.onclick = () => freehandTaskPanel.leave(() => {

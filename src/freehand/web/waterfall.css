@@ -3,17 +3,22 @@
 #waterfall { height: 100%; font-size: 12px; color: var(--soft); }
 #sessions:has(#waterfall:not([hidden])) { margin-inline: -12px; padding-inline: 0; }
 #waterfall .side-head { margin-inline: 12px; }
-#wf-projects { margin-right: 12px; }
-.desktop.mac #wf-projects { padding-top: 4px; }
 /* Keep the resize hit area off the scrollbar without moving the divider. */
 #side:has(#waterfall:not([hidden])) .resize-side { right: -7px; }
 #side:has(#waterfall:not([hidden])) .resize-side::after { left: 0; }
 #sessions:has(#waterfall:not([hidden]))::after { display: none; }
-#wf-projects { display: flex; overflow-x: auto; gap: 5px; padding: 6px 2px 9px; flex: none; scrollbar-width: thin; }
-.wf-project, .wf-lane, .wf-add { background: var(--fill); border-radius: 7px; }
-.wf-project { flex: none; padding: 5px 9px; max-width: 144px; font-weight: 500; }
-#waterfall button:hover:not(:disabled, .wf-control, .wf-pin) { background-color: var(--press); }
-#waterfall .wf-project[aria-pressed=true], #waterfall .wf-lane[aria-pressed=true],
+#wf-projects { display: flex; flex: none; overflow-x: auto; scrollbar-width: thin; gap: 1px;
+  width: max-content; max-width: calc(100% - 26px); margin: 0 12px 11px 14px; padding: 2px;
+  background: light-dark(#e6e6ea, #242428); border-radius: 9px; }
+.desktop.mac #wf-projects { margin-bottom: 9px; }
+.wf-project, .wf-lane { display: flex; align-items: center; justify-content: center; gap: 5px;
+  color: var(--muted); font-weight: 500; }
+.wf-project .i, .wf-lane .i { width: 14px; height: 14px; flex: none; }
+.wf-project { flex: none; padding: 5px 13px; max-width: 144px; border-radius: 7px; }
+#waterfall button:hover:not(:disabled, .wf-control, .wf-pin, .wf-lane, .wf-project[aria-pressed=true]) {
+  background-color: var(--press); }
+.wf-project[aria-pressed=true] { background: light-dark(#fff, #414148); color: var(--ink); font-weight: 600;
+  box-shadow: 0 1px 3px #0002, inset 0 0 0 1px light-dark(#0000000a, #ffffff0e); }
 #waterfall button.wf-toggle[aria-expanded=true] {
   color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
@@ -156,8 +161,12 @@
   /* Mask the rule behind the icon even when the button itself is translucent. */
   background: linear-gradient(var(--side) 0 0) center var(--rule-top) / var(--play-size) 1px no-repeat content-box; }
 /* Align the painted flow name with the conversation faces, not their wider hit areas. */
-.wf-lane { min-width: 0; padding: 2px 3px; font-size: 11px;
+.wf-lane { position: relative; min-width: 0; padding: 2px 3px; font-size: 11px;
   margin-inline: calc(var(--wf-face-start) - var(--wf-control-inset)) var(--wf-face-end); }
+.wf-lane:hover { color: var(--ink); }
+.wf-lane[aria-pressed=true] { color: light-dark(#255fd4, #85adff); font-weight: 600; }
+.wf-lane[aria-pressed=true]::after { content: ''; position: absolute; inset: auto 15% 0; height: 2px;
+  border-radius: 2px; background: var(--accent); }
 .wf-controls:not(.wf-wide) .wf-lane { justify-self: center; margin-inline: 0;
   width: var(--wf-dot-size); padding-inline: 0; }
 .wf-control { display: grid; place-items: end center; min-width: 0; color: var(--accent);
@@ -165,10 +174,10 @@
 .wf-control .i { width: var(--play-size); height: var(--play-size); fill: currentColor; }
 .wf-control.held { color: var(--red); }
 .wf-control:disabled { color: var(--faint); cursor: default; }
-.wf-project, .wf-ref, .wf-dot bdi, .wf-lane bdi { white-space: nowrap; overflow: hidden;
+.wf-project bdi, .wf-ref, .wf-dot bdi, .wf-lane bdi { white-space: nowrap; overflow: hidden;
   text-overflow: ellipsis; }
 .wf-lane bdi { display: block; direction: rtl; text-align: center; line-height: 17px; }
-.wf-add { grid-column: flow-end / -1; display: grid; place-items: center;
+.wf-add { grid-column: flow-end / -1; display: grid; place-items: center; background: var(--fill); border-radius: 7px;
   width: var(--lane); height: var(--lane); place-self: end; }
 .wf-empty { display: flex; align-items: center; gap: 6px; margin: auto; color: var(--accent); padding: 9px; }
 .wf-toggle { position: absolute; left: 0; bottom: 0; z-index: 1;

@@ -49,12 +49,22 @@ def assert_board_controls(page):
         const footer = box('.wf-footer'), add = box('.wf-add'), lane = box('.wf-lane');
         const rule = getComputedStyle(document.querySelector('.wf-bottom'), '::before');
         const ruleCenter = footer.top + parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2;
-        const projectsBottom = rect($('wf-projects')).bottom;
+        const projects = $('wf-projects'), project = projects.querySelector('[aria-pressed=true]');
+        const projectsBottom = rect(projects).bottom + parseFloat(getComputedStyle(projects).marginBottom);
         const columns = [...document.querySelectorAll('.wf-column')];
         const headers = document.querySelectorAll('.wf-top-cell');
         const controls = document.querySelectorAll('.wf-controls');
         const guides = columns.map(col => rect(col).left + parseFloat(getComputedStyle(col, '::before').left));
         return {
+            project_bar: rect(project).top === box('#waterfall .side-head').bottom + 2 &&
+                rect(project).left === guides[0] && getComputedStyle(project).boxShadow !== 'none' &&
+                project.querySelector('svg path')?.getAttribute('d') === ICONS.folder,
+            flow_underline: [...document.querySelectorAll('.wf-lane')].every(button => {
+                const active = button.ariaPressed === 'true';
+                const line = getComputedStyle(button, '::after');
+                return getComputedStyle(button).backgroundColor === 'rgba(0, 0, 0, 0)' &&
+                    (active ? line.height === '2px' && line.bottom === '0px' : line.content === 'none');
+            }),
             label_gutter: start === rect($('side')).left && box('.wf-cell').left - start === 10,
             archive_button: button.left === start && button.right <= play.left && button.bottom === footer.bottom &&
                 button.width === 16 && icon.width === 14 && icon.left >= button.left && icon.right <= button.right &&
@@ -256,6 +266,9 @@ def test_board_expands_selected_then_leftmost_and_shares_spare_width(board, chro
                 ...[header, cell, controls].map(node => node.getBoundingClientRect().width)];
         })""")
         assert len(columns) == len(flows)
+        icons = page.eval("""[...document.querySelectorAll('.wf-lane')].map(button =>
+            button.querySelector('svg path')?.getAttribute('d') === ICONS.treeFlow)""")
+        assert icons == [i in wide for i in range(len(flows))]
         spare = max(0, width - 10 - 32 - 39 * len(flows) - 81 * len(wide)) / len(flows)
         for i, (face, controls, *widths) in enumerate(columns):
             assert face == controls == (i in wide)
