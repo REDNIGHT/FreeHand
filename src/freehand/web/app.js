@@ -2725,8 +2725,15 @@ function watchHistory(page) {
 
 function loadHistoryEdge(page, edge) {
   if (edge.pending) return edge.pending;
-  const forward = edge === page.range?.gap;
-  const cursor = encodeURIComponent(edge.cursor);
+  // The latest dot can land below a visible gap when the live tail is shorter than one screen.
+  // Fill from the live side, keeping the old window on screen until the adjacent page is ready.
+  const gap = edge === page.range?.gap;
+  const target = panelReading?.element;
+  const fromTail = gap && target?.parentElement === log && fromBottom() < 2
+    && (edge.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const boundary = fromTail ? page.range.live : edge;
+  const forward = gap && !fromTail;
+  const cursor = encodeURIComponent(boundary.cursor);
   const route = forward ? `${historyRoute(page.range)}&after=${cursor}` : at(`history?before=${cursor}`);
   const controller = edge.controller = new AbortController();
   const { signal } = controller;
@@ -2737,34 +2744,40 @@ function loadHistoryEdge(page, edge) {
   edge.pending = api(route, undefined, signal).then((data) => {
     if (signal.aborted || !edge.isConnected || page !== log.timelinePage) return;
     if (!forward) data = recentPage(data, firstVisibleTurn(page.total));
-    if (!data.history.length || (forward ? data.after : data.before) === edge.cursor) throw new Error();
+    if (!data.history.length || (forward ? data.after : data.before) === boundary.cursor) throw new Error();
     // Measure on arrival, not at request time: the reader (or the stream) can move in the meantime.
     followScroll();
+    if (fromTail && (panelReading?.element !== target || fromBottom() >= 2)) {
+      edge.replaceChildren();
+      return;
+    }
     const viewport = log.getBoundingClientRect();
     const above = edge.getBoundingClientRect().top < viewport.top;
     // At the beginning of a sliced first turn the question, not the reply below the gap, is in view.
     const first = Number(edge.question?.dataset.n) === firstVisibleTurn(page.total)
       && edge.question.getBoundingClientRect().bottom > viewport.top;
-    const anchor = first ? edge.question : forward && !above ? edge.previousElementSibling : edge.nextElementSibling;
+    const anchor = fromTail ? target : first ? edge.question
+      : forward && !above ? edge.previousElementSibling : edge.nextElementSibling;
     const offset = log.scrollTop, top = anchor?.getBoundingClientRect().top;
     const focused = edge.contains(document.activeElement);
-    const continuation = edge.question && edge.nextElementSibling;
-    const nodes = earlierNodes(data, page.range || view, forward, !!continuation);
+    const nodes = earlierNodes(data, fromTail ? view : page.range || view, forward, !!boundary.question);
     if (forward) {
       appendHistory(page, nodes, data.after);
     } else {
+      if (fromTail) leaveHistoryWindow();
+      const continuation = boundary.question && boundary.nextElementSibling;
       // Keep the pinned question (including its focused rewind button) in place across reply slices.
-      if (edge.question) {
-        const question = nodes.querySelector(`.you[data-n="${edge.question.dataset.n}"]`);
+      if (boundary.question) {
+        const question = nodes.querySelector(`.you[data-n="${boundary.question.dataset.n}"]`);
         if (question) {
-          while (nodes.firstElementChild !== question) edge.question.before(nodes.firstElementChild);
-          if (nodes.beforeEdge?.question === question) nodes.beforeEdge.question = edge.question;
-          else edge.question.dataset.at = question.dataset.at;
+          while (nodes.firstElementChild !== question) boundary.question.before(nodes.firstElementChild);
+          if (nodes.beforeEdge?.question === question) nodes.beforeEdge.question = boundary.question;
+          else boundary.question.dataset.at = question.dataset.at;
           question.remove();
-        } else edge.question.remove();
+        } else boundary.question.remove();
       }
       page.before = nodes.beforeEdge;
-      edge.replaceWith(...nodes.children);
+      boundary.replaceWith(...nodes.children);
       if (continuation) foldPagedTurn(continuation, true);
       else if (page.before?.question) foldPagedTurn(page.before.nextElementSibling);
     }
