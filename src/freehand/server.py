@@ -423,11 +423,11 @@ class Hub:
         """Pin a session to the top of its project, or archive it out of the list (search still finds it). Kept in
         its session.json, as its title is."""
         c = self.controller(sid)
-        if name == "archived" and on:
-            self.scheduler.revoke(sid)
         if name == "archived" and c.waterfall_stage:
             self.waterfall.archive(c, on)
         else:
+            if name == "archived" and on:
+                self.scheduler.revoke(sid)
             session.set_flag(c.dir, name, on)
         c.emit({"type": "flags", "state": c.state()})       # the other tabs
 
@@ -1592,7 +1592,10 @@ class Handler(BaseHTTPRequestHandler):
             if action == "suggestion":
                 return c.suggest(str(data.get("turn") or ""), cancel=data.get("cancel") is True)
             if action == "config":
-                c.configure(str(data.get("key")), data.get("value"), data.get("connection"))
+                key = str(data.get("key"))
+                if key in ("read_only", "input_locked") and c.waterfall_stage:
+                    raise ControlError("The flow controls the input mode. 流内对话的输入模式由流管理。")
+                c.configure(key, data.get("value"), data.get("connection"))
                 return {"state": c.state()}
             if action == "title":
                 session.set_title(c.dir, " ".join(str(data.get("title") or "").split())[:200])

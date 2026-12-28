@@ -31,8 +31,9 @@
     return node;
   };
   function busy() {
+    const blocked = atWork(view.state) || (view.state?.waterfall_stage && view.state.input_locked);
     for (const b of document.querySelectorAll(".tp-send")) {
-      b.disabled = atWork(view.state) || b.hasAttribute("data-pending") || b.hasAttribute("data-empty");
+      b.disabled = blocked || b.hasAttribute("data-pending") || b.hasAttribute("data-empty");
     }
   }
   addEventListener("freehand-state", busy);

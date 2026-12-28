@@ -444,7 +444,7 @@ def test_queue_waits_for_d_then_only_user_reordering_can_advance_c(board, monkey
     assert board.state()['held'] and board.client.hub.waterfall.task_info(d)['blocked']
 
 
-@pytest.mark.parametrize('change', ['reorder', 'cancel', 'archive'])
+@pytest.mark.parametrize('change', ['reorder', 'cancel'])
 def test_changed_queue_head_runs_before_old_head_replies(board, change):
     a, d, c = [board.create() for _ in range(3)]
     controller = board.client.hub.controller(d)
@@ -467,10 +467,10 @@ def test_changed_queue_head_runs_before_old_head_replies(board, change):
         assert [r['id'] for r in board.state()['rows'] if r.get('waiting')] == [d]
         if change == 'reorder':
             board.post('move', id=c, stage='queued', anchor=d)
-        elif change == 'cancel':
-            board.post('move', id=d, stage='prep')
         else:
-            board.client.hub.flag(d, 'archived', True)
+            assert board.client.request(f'/api/sessions/{d}/flag', dict(name='archived', on=True))[0] == 409
+            assert [r['id'] for r in board.state()['rows'] if r.get('waiting')] == [d]
+            board.post('move', id=d, stage='prep')
         wait_until(lambda: board.task(c)['stage'] == 'running', timeout=3, what='new head C')
         assert controller.busy
         assert not any(r.get('waiting') for r in board.state()['rows'])
@@ -686,12 +686,13 @@ def test_active_flow_locks_done_tasks_only_in_its_own_lane(board):
     assert len(board.fake.requests) == 4
 
 
-def test_queue_rejects_waiting_and_stopping_conversations(board, monkeypatch):
+def test_queue_and_archive_reject_waiting_and_stopping_conversations(board, monkeypatch):
     sid = board.create()
     c = board.client.hub.controller(sid)
     for attr in ('wait_message', 'stopping', 'elsewhere', 'shell_proc'):
         with monkeypatch.context() as patch:
             patch.setattr(c, attr, True)
+            assert board.client.request(f'/api/sessions/{sid}/flag', dict(name='archived', on=True))[0] == 409
             board.post('move', stage='queued', id=sid, status=409)
             assert board.task(sid)['stage'] == 'prep'
 
@@ -856,13 +857,41 @@ def test_archive_restore_and_reject_cross_stage_sort(board):
     assert conversation_tree.layout().parents[b] == board.flow
     assert [r['id'] for r in board.state()['rows']] == [a]
     assert board.task(b) == dict(stage='prep', run=waterfall.RUN, queued_at=None)
-    assert not board.client.hub.controller(b).state()['waterfall_locked']
+    controller = board.client.hub.controller(b)
+    assert controller.state()['input_locked'] and not board.config(b)['read_only']
+    url = f'/api/sessions/{b}'
+    board.post('move', id=b, stage='queued', status=409)
+    board.post('edit', id=b, run='保存执行消息')
+    assert board.config(b)['input_locked']
+    assert board.client.request(url + '/message', {'text': 'blocked'})[0] == 409
+    assert board.client.request(url + '/shell', {'command': 'echo blocked'})[0] == 409
+    assert board.client.request(url + '/config', dict(key='input_locked', value=False))[0] == 409
+    assert not board.fake.requests
     board.client.hub.flag(b, 'archived', False)
+    assert board.task(b)['run'] == '保存执行消息'
+    assert not controller.state()['input_locked'] and board.config(b)['read_only']
     assert conversation_tree.layout().parents[b] == board.flow
     assert [r['stage'] for r in board.state()['rows']] == ['prep', 'prep']
 
 
-@pytest.mark.parametrize('stage', ['queued', 'done'])
+def test_archived_task_rejects_task_panel_turn_even_during_flow_pause(board, monkeypatch):
+    from freehand import cli
+    from test_task_panel import endpoint, seed
+
+    sid = board.create()
+    board.queue(sid)
+    panel = endpoint(board.client, sid)
+    binding = panel('binding')
+    item = seed(item={'title': '核对排序'}, **binding)
+    monkeypatch.setenv('FREEHAND_SESSION', str(board.client.hub.controller(sid).dir))
+    assert cli.main(['conversation', 'archive', sid]) == 0
+    board.client.hub.waterfall.update_flow(board.path, board.flow, held=True)
+    assert panel('refresh', **binding)['tasks'][0]['title'] == '核对排序'
+    panel('execute', 409, id=item['task']['id'], version=item['version'], **binding)
+    assert not board.fake.requests
+
+
+@pytest.mark.parametrize('stage', ['prep', 'queued', 'done'])
 def test_cli_restore_does_not_requeue_task(board, monkeypatch, stage):
     from freehand import cli
 
@@ -871,7 +900,13 @@ def test_cli_restore_does_not_requeue_task(board, monkeypatch, stage):
     monkeypatch.setenv('FREEHAND_SESSION', str(board.client.hub.controller(sid).dir))
     assert cli.main(['conversation', 'archive', sid]) == 0
     assert board.task(sid)['stage'] == 'prep' and not board.state()['rows']
+    assert board.config(sid)['input_locked'] and not board.config(sid)['read_only']
+    if stage == 'prep':
+        assert board.client.request(f'/api/sessions/{sid}/message', {'text': 'blocked'})[0] == 409
     assert cli.main(['conversation', 'unarchive', sid]) == 0
+    assert not board.config(sid)['input_locked']
+    state = board.client.hub.controller(sid).state()
+    assert state['read_only'] and not state['input_locked'] and state['waterfall_stage'] == 'prep'
     board.post('start')
     assert board.state()['rows'][0]['stage'] == 'prep' and not board.fake.requests
     assert board.config(sid)['read_only']
@@ -932,8 +967,42 @@ def test_restore_paused_task_during_next_turn_does_not_resume_it(board, trash):
         'task A', 'task B', 'task C']
 
 
+def test_busy_done_cannot_be_hidden_to_start_a_second_writable_turn(board, monkeypatch):
+    from freehand import cli
+
+    done, queued = board.create(), board.create()
+    board.post('move', id=done, stage='done')
+    board.queue(queued)
+    c = board.client.hub.controller(done)
+    monkeypatch.setenv('FREEHAND_SESSION', str(c.dir))
+    scheduler = board.client.hub.scheduler
+    spec = dict(session=done, prompt='检查', kind='delay', interval=300, confirm='conversation')
+    scheduler.api('save', spec)
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(15) and [say('manual')]
+    try:
+        c.send('manual')
+        wait_until(lambda: board.fake.requests)
+        status, result = board.client.request(f'/api/sessions/{done}/flag', dict(name='archived', on=True))
+        assert status == 409 and result['error'] == waterfall.ARCHIVE_BUSY
+        assert cli.main(['conversation', 'archive', done]) == 1
+        assert scheduler.store.get(done)['state'] == 'waiting'
+        assert c.busy and not c.state()['archived'] and not c.state()['read_only']
+        assert board.task(done)['stage'] == 'done'
+        board.post('start', status=409)
+        assert board.task(queued)['stage'] == 'queued' and len(board.fake.requests) == 1
+    finally:
+        release.set()
+    wait_until(lambda: not c.busy)
+    board.client.hub.flag(done, 'archived', True)
+    assert scheduler.store.get(done)['state'] == 'paused'
+    board.post('start')
+    wait_until(lambda: not board.state()['active'])
+    assert board.task(queued)['stage'] == 'done' and len(board.fake.requests) == 2
+
+
 @pytest.mark.parametrize('pause', [False, True])
-def test_unarchive_during_running_turn_keeps_task_in_prep(board, pause):
+def test_running_turn_rejects_archive_without_interrupting(board, pause):
     a = board.create()
     board.queue(a)
     release = threading.Event()
@@ -942,15 +1011,15 @@ def test_unarchive_during_running_turn_keeps_task_in_prep(board, pause):
     try:
         board.post('start')
         wait_until(lambda: board.fake.requests)
-        hub.flag(a, 'archived', True)
-        hub.flag(a, 'archived', False)
+        assert board.client.request(f'/api/sessions/{a}/flag', dict(name='archived', on=True))[0] == 409
+        assert board.task(a)['stage'] == 'running' and hub.controller(a).busy
         if pause:
             board.post('pause')
     finally:
         release.set()
-    wait_until(lambda: not board.state()['active'] and board.config(a)['read_only'])
+    wait_until(lambda: not board.state()['active'] and not hub.controller(a).busy)
     assert board.state()['held'] is pause
-    assert board.task(a)['stage'] == 'prep' and len(board.fake.requests) == 1
+    assert board.task(a)['stage'] == ('stopped' if pause else 'done') and len(board.fake.requests) == 1
 
 
 def test_hg_board(hg_repo):
@@ -1156,7 +1225,7 @@ def test_archive_excludes_ordinary_conversation_even_in_matching_worktree(board)
     assert not board.state()['archived']
     board.post('move', id=sid, stage='prep', status=409)
     assert not conversation_tree.layout().parents[sid] and board.task(sid) is None
-    assert session.info(c.dir)['archived']
+    assert session.info(c.dir)['archived'] and not c.state()['input_locked']
 
 
 def test_archive_excludes_ordinary_conversation_already_under_a_flow(board):
@@ -1176,6 +1245,7 @@ def test_archive_hidden_without_matching_flow(board):
     board.post('move', id=sid, stage='prep', status=409)
     board.post('delete', flow=other)
     assert not board.state()['archived']
+    assert board.task(sid) is None and not board.config(sid)['input_locked']
     code, archived = board.client.request('/api/archived?' + urlencode({'path': board.path}))
     assert code == 200 and [row['id'] for row in archived['hits']] == [sid]
 

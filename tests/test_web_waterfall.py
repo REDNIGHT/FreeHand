@@ -815,6 +815,44 @@ def test_drag_order_and_restore_archive(board, chrome_page):
     assert not board.fake.requests
 
 
+def test_flow_archive_requires_idle_then_locks_the_composer(board, chrome_page):
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    done, queued = board.create(), board.create()
+    session.set_title(board.client.hub.controller(done).dir, '更新搜索说明')
+    session.set_title(board.client.hub.controller(queued).dir, '优化搜索排序')
+    board.post('move', id=done, stage='done')
+    board.queue(queued)
+    show(board, page)
+    click(page, '.wf-dot.done')
+    page.wait_for(f"view.session === '{done}' && !$('input').disabled")
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(20) and [say('已核对搜索说明，示例与实际结果一致。')]
+
+    def archive():
+        click(page, '#more')
+        page.wait_for("[...document.querySelectorAll('.pop button')].some(b => b.textContent === '归档')")
+        page.eval("[...document.querySelectorAll('.pop button')].find(b => b.textContent === '归档').click()")
+
+    try:
+        page.eval("setInput('请核对搜索说明中的示例。')")
+        click(page, '#send')
+        page.wait_for('view.state.busy')
+        archive()
+        page.wait_for("$('notice').textContent.includes('停止后再归档')")
+        assert page.eval("view.state.busy && !view.state.archived && !!document.querySelector('.wf-dot.done')")
+        review_screenshots(page, 'waterfall-archive-busy')
+    finally:
+        release.set()
+    page.wait_for('!view.state.busy')
+    page.eval("setInput('补充排序示例')")
+    archive()
+    page.wait_for('view.state.archived && view.state.input_locked && !document.querySelector(".wf-dot.done")')
+    assert page.eval("$('input').disabled && $('send').disabled && $('attach').disabled && $('read-only').disabled")
+    assert page.eval("$('input').value === '补充排序示例'")
+    assert len(board.fake.requests) == 1 and not page.exceptions
+
+
 def test_session_menu_restores_to_prep_before_the_queue_runs(board, chrome_page):
     page = chrome_page
     board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
@@ -829,11 +867,14 @@ def test_session_menu_restores_to_prep_before_the_queue_runs(board, chrome_page)
     page.wait_for(f"view.session === '{a}' && view.state.archived")
     page.eval('freehandPanels.openPanel("flow")')
     page.wait_for("!!document.querySelector('.wf-task dd.archive')")
+    assert page.eval("$('input').disabled && $('input').placeholder.includes('取消归档') && $('attach').disabled")
+    review_screenshots(page, 'waterfall-archive-locked')
     click(page, '#more')
     page.wait_for("[...document.querySelectorAll('.pop button')].some(b=>b.textContent === '取消归档')")
     page.eval("[...document.querySelectorAll('.pop button')].find(b => b.textContent === '取消归档').click()")
     page.wait_for("!view.state.archived && !document.querySelector('.wf-dot.archive')")
     page.wait_for("!!document.querySelector('.wf-task dd.prep') && !$('input').disabled")
+    assert page.eval("view.state.read_only && !view.state.input_locked && !$('input').placeholder.includes('取消归档')")
     click(page, '.wf-toggle')
     assert page.eval("document.querySelector('.wf-dot.prep').dataset.id") == a
     assert page.eval("[...document.querySelectorAll('.wf-dot.queued')].map(el => el.dataset.id)") == [c, b]
@@ -900,6 +941,11 @@ def test_flow_task_has_no_reply_branch_or_task_panel_child_option(board, chrome_
     assert not page.eval("document.querySelector('#log .foot [data-action=branch]').checkVisibility()")
     page.eval("qp('.tp-refresh').click()")
     page.wait_for("!!qp('.tp-run')")
+    board.client.hub.flag(sid, 'archived', True)
+    page.wait_for("view.state.archived && qp('.tp-run').disabled")
+    assert page.eval("!qp('.tp-refresh').disabled && !!document.querySelector('#log .foot [data-action=copy]')")
+    board.client.hub.flag(sid, 'archived', False)
+    page.wait_for("!view.state.archived && !qp('.tp-run').disabled")
     page.eval("qp('.tp-run').click()")
     page.wait_for("$('dialog').open")
     assert not page.eval("!!document.querySelector('.tp-child')")

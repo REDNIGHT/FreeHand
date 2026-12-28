@@ -506,9 +506,6 @@ def _conversation(args: argparse.Namespace, info: dict) -> None:
     if args.action == 'rename':
         session.set_title(path, ' '.join(value.split())[:200])
     elif args.action in ('archive', 'unarchive'):
-        if args.action == 'archive':
-            from freehand.scheduler import revoke
-            revoke(path.name)
         from freehand.waterfall import set_archived
         set_archived(info, args.action == 'archive')
     else:
