@@ -85,7 +85,7 @@ const icon = (name) => {
   if (name === "more" || name === "moreVertical") path.setAttribute("stroke-width", "2.6");
   if (name === "waterfall") {
     const sides = path.cloneNode();
-    sides.setAttribute("d", "M3 7V14M21 11V19");
+    sides.setAttribute("d", "M3 7q2.5 1.75 0 3.5t0 3.5M21 11q2.5 2 0 4t0 4");
     sides.setAttribute("stroke-width", "2.4");
     svg.append(sides);
   }
