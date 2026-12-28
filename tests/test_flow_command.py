@@ -35,6 +35,32 @@ def flow(board, monkeypatch, capsys):
     return run
 
 
+def test_flow_identity_follows_pinning_without_entering_history(board):
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    command = session.own_command()
+    task = f'\n\n当前对话属于瀑布流，可通过 `{command} flow --help` 查询相关流和对话信息。'
+    manager = f'\n\n当前对话是瀑布流的置顶管理对话，可通过 `{command} flow --help` 查询流信息和管理本流任务。'
+
+    def check_turn(expected):
+        base = c.agent.prompt
+        c.send('继续讨论')
+        wait_until(lambda: not c.busy)
+        request = board.fake.requests[-1]
+        assert request['instructions'] == base + expected
+        assert c.agent.prompt == base and 'flow --help' not in str(request['input'])
+
+    board.client.hub.flag(sid, 'pinned', True)  # Sidebar pinning does not make a flow manager.
+    check_turn(task)
+    board.post('pin', id=sid)
+    check_turn(manager)
+    board.post('unpin', id=sid)
+    check_turn(task)
+    board.post('delete')
+    check_turn('')
+    assert 'flow --help' not in (c.dir / 'transcript.json').read_text(encoding='utf-8')
+
+
 def test_flow_queries_use_project_not_worktree_and_preserve_queue_order(board, flow, tmp_path):
     main = board.create()
     side = board.post('add', directory='docs', branch='docs', **board.source)['id']
@@ -82,7 +108,8 @@ def test_pinned_turn_can_create_send_and_queue_without_starting_the_flow(board, 
         assert flow(sid, 'send', task, text='讨论实现方案')['result'] == 'started'
         wait_until(lambda: not child.busy)
         assert '讨论实现方案' in str(board.fake.requests[0])
-        assert 'flow --help' not in str(board.fake.requests[0])
+        assert 'flow --help' in board.fake.requests[0]['instructions']
+        assert 'flow --help' not in str(board.fake.requests[0]['input'])
         assert '讨论实现方案' not in str(flow(sid, 'show'))
         assert cli.main(['conversation', 'show', task]) == 0
         assert '讨论实现方案' in capsys.readouterr().out
@@ -159,3 +186,4 @@ def test_active_flow_waits_for_a_dispatched_preparation_message(board, flow):
         ready.set()
     wait_until(lambda: not board.state()['active'])
     assert board.task(task)['stage'] == 'done' and len(board.fake.requests) == 3
+    assert '当前对话属于瀑布流' in board.fake.requests[-1]['instructions']
