@@ -853,6 +853,51 @@ def test_flow_archive_requires_idle_then_locks_the_composer(board, chrome_page):
     assert len(board.fake.requests) == 1 and not page.exceptions
 
 
+@pytest.mark.parametrize('stage', ['queued', 'done'])
+def test_refresh_after_cli_archive_syncs_open_flow_task(board, chrome_page, monkeypatch, stage):
+    from freehand import cli
+
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    session.set_title(c.dir, '更新搜索说明')
+    board.post('move', id=sid, stage=stage)
+    board.post('edit', id=sid, run='补充搜索结果高亮测试。')
+    monkeypatch.setenv('FREEHAND_SESSION', str(c.dir))
+    show(board, page)
+    click(page, f'.wf-dot.{stage}')
+    page.wait_for(f"view.session === '{sid}' && view.state?.waterfall_stage === '{stage}'")
+    page.eval('freehandPanels.openPanel("flow")')
+    page.wait_for(f"!!document.querySelector('.wf-task dd.{stage}')")
+    if stage == 'done':
+        page.eval("setInput('请补充一个排序示例。')")
+    assert cli.main(['conversation', 'archive', sid]) == 0
+    refresh = '#waterfall .side-tools > button.icon'
+    if stage == 'queued':
+        click(page, '.wf-archive')
+        click(page, refresh)
+        page.wait_for("!!document.querySelector('.wf-dot.archive')")
+        page.wait_for("view.state.archived && !!document.querySelector('.wf-task dd.archive')", timeout=3)
+        assert page.eval("$('title').classList.contains('archived') && $('input').disabled && "
+                         "$('input').placeholder.includes('取消归档') && $('attach').disabled")
+        assert c.agent.cfg['input_locked'] and c.waterfall_stage == 'prep'
+        review_screenshots(page, 'waterfall-cli-archived')
+        click(page, '.wf-archive')
+    # A complete archive/restore between refreshes must also reset a writable task.
+    assert cli.main(['conversation', 'unarchive', sid]) == 0
+    click(page, refresh)
+    page.wait_for("!!document.querySelector('.wf-dot.prep')")
+    page.wait_for("view.state.waterfall_stage === 'prep' && !!document.querySelector('.wf-task dd.prep')", timeout=3)
+    assert page.eval("view.state.read_only && !view.state.archived && !$('input').disabled && !$('attach').disabled")
+    assert page.eval("document.querySelector('.wf-message').value") == '补充搜索结果高亮测试。'
+    assert c.waterfall_stage == 'prep' and c.agent.cfg['read_only'] and not c.agent.cfg.get('input_locked')
+    if stage == 'done':
+        assert page.eval("$('input').value") == '请补充一个排序示例。'
+    review_screenshots(page, f'waterfall-cli-{stage}-restored')
+    assert not board.fake.requests and not page.exceptions
+
+
 def test_session_menu_restores_to_prep_before_the_queue_runs(board, chrome_page):
     page = chrome_page
     board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']

@@ -1059,7 +1059,11 @@ class Handler(BaseHTTPRequestHandler):
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "flow":
             self.json(hub.waterfall.task_info(parts[2]))
         elif parts == ["api", "waterfall", "flows"]:
-            self.json(hub.waterfall.snapshot(query.get('path')))
+            data = hub.waterfall.snapshot(query.get('path'))
+            current = hub.controllers.get(query.get('session'))
+            if current and current.waterfall_stage:
+                data['state'] = current.state()
+            self.json(data)
         elif parts == ["api", "waterfall", "flows", "events"]:
             self.send_response(200)
             self.send_header('Content-Type', 'application/x-ndjson')

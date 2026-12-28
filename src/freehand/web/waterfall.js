@@ -18,7 +18,11 @@ window.freehandWaterfall = (() => {
   let stream, request = 0, dragging, detail, projectList;
   const scroll = new Map();
   const refresh = button('icon', tr('Refresh flows', '刷新流'), icon('refresh'));
-  refresh.onclick = guard(() => load(path));
+  refresh.onclick = guard(() => {
+    // CLI archive changes don't emit browser events. Refresh the open task without reloading its history.
+    const current = view.state?.waterfall_stage && view.state.project === path;
+    return load(path, current ? view.session : null);
+  });
   $('waterfall').querySelector('.side-tools').append(refresh);
   const act = (action, data, project = path) => api(`${url}/${action}`, {path: project, ...data});
   const select = id => {
@@ -45,7 +49,7 @@ window.freehandWaterfall = (() => {
     if (current && path !== current) guard(load)(current);
     if (!current) board.replaceChildren();
   }
-  async function load(project) {
+  async function load(project, sid) {
     stream?.abort();
     const ticket = ++request;
     if (path !== project) {
@@ -56,8 +60,12 @@ window.freehandWaterfall = (() => {
       for (const b of projects.children) b.setAttribute('aria-pressed', String(b.title === path));
     }
     if (!project) return;
-    const data = await api(url + query(path));
+    const data = await api(url + query(path) + (sid ? `&session=${encodeURIComponent(sid)}` : ''));
     if (ticket !== request) return;
+    if (data.state && data.state.id === view.session) {
+      setState(data.state);
+      refreshTask();
+    }
     lanes = data.flows;
     paint();
     if (expanded === 'versions') await refreshVersions(lanes);
