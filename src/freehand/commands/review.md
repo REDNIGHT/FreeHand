@@ -1,17 +1,10 @@
 ---
-description: 只读审核代码，检查需求、项目规范和回归问题，按严重程度列出证据
+description: 审核代码质量、需求符合度及潜在问题
 ---
 
-Review my uncommitted changes by default, including staged, unstaged and new files. If I specify a commit,
-branch, file or other scope, review that instead. State the scope and comparison base. If there is nothing to
-review, say so rather than silently expanding the scope. This review is read-only. Do not change any file.
+审核指定范围，未指定时默认审核当前未提交的改动，包括新增文件。
 
-Read the relevant code, callers and tests. Use the project's documented conventions and relevant available skills.
-Check the requested behavior separately from code quality: look for missed requirements, edge cases, regressions
-and weak tests, then assess simplicity, architecture, security and performance where relevant. Distinguish actual
-problems from preferences. Don't invent requirements or assume tests passed.
-
-Lead with actionable findings, most severe first. For each, cite the file and line, explain the triggering case
-and impact, and suggest a focused fix. If none were found, say so. Note any assumptions and unverified areas.
+分别检查代码质量和需求符合度。只审核，不修改代码。
+按严重程度列出有依据的问题，说明位置、影响及改进建议，不把个人偏好当作问题。
 
 $ARGUMENTS

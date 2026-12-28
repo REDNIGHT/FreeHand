@@ -933,6 +933,7 @@ def test_quality_commands_keep_separate_scopes_in_one_message(tmp_path, page):
         page.wait_for("view.commands.some(c => c.name === 'acceptance' && c.kind === 'builtin')")
         _type(page, text.rsplit('/acceptance', 1)[0] + '/acc')
         page.wait_for("view.popupItems.some(i => i.key === '/acceptance')")
+        review_screenshots(page, 'quality-commands-menu')
         _press(page, 'Tab', 9)
         _type(page, steps['acceptance'])
         assert page.eval('input.value') == text

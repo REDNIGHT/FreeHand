@@ -12,7 +12,7 @@ import pytest
 
 from fakes import FakeResponses, call, meta, say, transcript
 from repl_driver import Driver, wait_until
-from freehand import cli, session
+from freehand import cli, session, usercommands
 from freehand.runtime import auth, providers
 
 
@@ -258,7 +258,7 @@ def test_print_mode_expands_slash_commands_that_are_messages(tmp_path, monkeypat
         srv.close()
     users = [i["content"][0]["text"] for i in srv.requests[3]["input"] if i.get("role") == "user"]
     assert users[0].endswith("\n\nFix issue 42, with a test.\n") and "/fix-issue" not in users[0]
-    assert "Do not change any file." in users[1] and not users[1].startswith("/review")
+    assert users[1].strip() == usercommands.builtin("review")
     assert users[2] == "/theirs"
     assert users[3].startswith("Fix issue ")
 
