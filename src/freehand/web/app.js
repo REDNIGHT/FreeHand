@@ -1517,6 +1517,7 @@ function setWorking(on) {
 }
 
 function tick() {
+  dispatchPanel.tick();
   const titles = log.querySelectorAll(".turn.live > summary > .shimmer");
   const title = titles[titles.length - 1];
   if (title && title.dataset.label !== liveLabel()) {
@@ -2197,9 +2198,19 @@ const CALL_THROUGH = new Set(["reasoning", "text", "tool_start", "assistant", "c
   "retry_end", "transport_fallback"]);
 
 function show(ev) {
+  if (ev.type === "dispatch_changed") {
+    if (!view.replaying && view.state) {
+      view.state.dispatches = ev.dispatches;
+      dispatchPanel.sync(ev.dispatches);
+    }
+    return;
+  }
   if (ev.type === "external" && ev.state?.id && ev.state.id !== view.session) return;
   if (!view.replaying && log.timelinePage && !["external", "hello", "idle", "flags", "suggestion"].includes(ev.type)) {
-    log.timelinePage.replayed = null;  // Live events can change the tail independently of the journal.
+    // A merge receipt is already journaled verbatim. Keep it in the overlap for the next external page.
+    if (ev.type === "merge_success") {
+      log.timelinePage.replayed?.push({ type: ev.type, merge: ev.merge, at: ev.at });
+    } else log.timelinePage.replayed = null;  // Other live events can change the tail independently of the journal.
   }
   // A wheel or scrollbar can move the viewport before its scroll event reaches us.
   if (!view.replaying) followScroll();
@@ -2722,8 +2733,15 @@ function watchHistory(page) {
 
 function loadHistoryEdge(page, edge) {
   if (edge.pending) return edge.pending;
-  const forward = edge === page.range?.gap;
-  const cursor = encodeURIComponent(edge.cursor);
+  // The latest dot can land below a visible gap when the live tail is shorter than one screen.
+  // Fill from the live side, keeping the old window on screen until the adjacent page is ready.
+  const gap = edge === page.range?.gap;
+  const target = panelReading?.element;
+  const fromTail = gap && target?.parentElement === log && fromBottom() < 2
+    && (edge.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const boundary = fromTail ? page.range.live : edge;
+  const forward = gap && !fromTail;
+  const cursor = encodeURIComponent(boundary.cursor);
   const route = forward ? `${historyRoute(page.range)}&after=${cursor}` : at(`history?before=${cursor}`);
   const controller = edge.controller = new AbortController();
   const { signal } = controller;
@@ -2734,34 +2752,40 @@ function loadHistoryEdge(page, edge) {
   edge.pending = api(route, undefined, signal).then((data) => {
     if (signal.aborted || !edge.isConnected || page !== log.timelinePage) return;
     if (!forward) data = recentPage(data, firstVisibleTurn(page.total));
-    if (!data.history.length || (forward ? data.after : data.before) === edge.cursor) throw new Error();
+    if (!data.history.length || (forward ? data.after : data.before) === boundary.cursor) throw new Error();
     // Measure on arrival, not at request time: the reader (or the stream) can move in the meantime.
     followScroll();
+    if (fromTail && (panelReading?.element !== target || fromBottom() >= 2)) {
+      edge.replaceChildren();
+      return;
+    }
     const viewport = log.getBoundingClientRect();
     const above = edge.getBoundingClientRect().top < viewport.top;
     // At the beginning of a sliced first turn the question, not the reply below the gap, is in view.
     const first = Number(edge.question?.dataset.n) === firstVisibleTurn(page.total)
       && edge.question.getBoundingClientRect().bottom > viewport.top;
-    const anchor = first ? edge.question : forward && !above ? edge.previousElementSibling : edge.nextElementSibling;
+    const anchor = fromTail ? target : first ? edge.question
+      : forward && !above ? edge.previousElementSibling : edge.nextElementSibling;
     const offset = log.scrollTop, top = anchor?.getBoundingClientRect().top;
     const focused = edge.contains(document.activeElement);
-    const continuation = edge.question && edge.nextElementSibling;
-    const nodes = earlierNodes(data, page.range || view, forward, !!continuation);
+    const nodes = earlierNodes(data, fromTail ? view : page.range || view, forward, !!boundary.question);
     if (forward) {
       appendHistory(page, nodes, data.after);
     } else {
+      if (fromTail) leaveHistoryWindow();
+      const continuation = boundary.question && boundary.nextElementSibling;
       // Keep the pinned question (including its focused rewind button) in place across reply slices.
-      if (edge.question) {
-        const question = nodes.querySelector(`.you[data-n="${edge.question.dataset.n}"]`);
+      if (boundary.question) {
+        const question = nodes.querySelector(`.you[data-n="${boundary.question.dataset.n}"]`);
         if (question) {
-          while (nodes.firstElementChild !== question) edge.question.before(nodes.firstElementChild);
-          if (nodes.beforeEdge?.question === question) nodes.beforeEdge.question = edge.question;
-          else edge.question.dataset.at = question.dataset.at;
+          while (nodes.firstElementChild !== question) boundary.question.before(nodes.firstElementChild);
+          if (nodes.beforeEdge?.question === question) nodes.beforeEdge.question = boundary.question;
+          else boundary.question.dataset.at = question.dataset.at;
           question.remove();
-        } else edge.question.remove();
+        } else boundary.question.remove();
       }
       page.before = nodes.beforeEdge;
-      edge.replaceWith(...nodes.children);
+      boundary.replaceWith(...nodes.children);
       if (continuation) foldPagedTurn(continuation, true);
       else if (page.before?.question) foldPagedTurn(page.before.nextElementSibling);
     }
@@ -2865,7 +2889,7 @@ function drawHistory(history, busy = false, page = {}, arriving = true) {
   resetSentHistory(page);
   stopTimelineMotion();
   log.timelinePage?.dispose?.();
-  log.timelinePage = { total: page.total, replayed: history.slice() };
+  log.timelinePage = { total: page.total, replayed: history.slice(), positions: page.positions };
   // Preserve the first message while the newly created session still has an empty history.
   if (!history.length && view.session && log.querySelector(".you.pending-first")?.dataset.session === view.session) {
     return;
@@ -3726,6 +3750,7 @@ function setState(state, opening) {
   if (syncModels() && state) prefetchModels();
   syncWaiting(state);
   syncQuestions(state);
+  dispatchPanel.sync(state?.dispatches);
   queueMicrotask(() => dispatchEvent(new Event("freehand-state")));   // workspace tools follow the current session
   const busy = atWork(state);
   // Opening a different conversation already redraws the list with its selection.

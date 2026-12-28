@@ -1,0 +1,30 @@
+#dispatch-panel { margin-bottom: 8px; max-height: min(25vh, 150px); overflow-y: auto; overscroll-behavior: contain;
+  background: var(--side); border: 1px solid var(--hair); border-radius: var(--radius-l); font-size: var(--text-s); }
+#dispatch-panel details + details { border-top: 1px solid var(--hair); }
+#dispatch-panel summary { display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 5px 10px;
+  position: sticky; top: 0; z-index: 1; background: var(--side); color: var(--muted); }
+#dispatch-panel summary::-webkit-details-marker { display: none; }
+#dispatch-panel summary:hover { background: color-mix(in srgb, var(--ink) 5%, var(--side)); }
+#dispatch-panel summary .i { flex: none; width: 15px; height: 15px; }
+#dispatch-panel summary .i:first-child { color: var(--accent); }
+#dispatch-panel details[open] summary .i:last-child { transform: rotate(180deg); }
+#dispatch-panel strong { color: var(--ink); font-weight: 600; font-size: var(--text-m); }
+#dispatch-panel time { margin-inline-start: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dispatch-members:not(:empty) { display: flex; flex-wrap: wrap; gap: 4px 6px; padding: 0 8px 6px; }
+.dispatch-member { display: flex; align-items: center; gap: 5px; max-width: min(100%, 22em); padding: 4px 7px;
+  line-height: 16px; background: var(--fill); border-radius: var(--radius-s); color: var(--muted);
+  --status: var(--edge); }
+.dispatch-member:hover:enabled { background: var(--fill-strong); }
+.dispatch-member::before { content: ""; flex: none;
+  width: 7px; height: 7px; border-radius: 50%; background: var(--status); }
+.dispatch-name { color: var(--ink); text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.dispatch-status { flex: none; white-space: nowrap; font-size: var(--text-xs); }
+.dispatch-member[data-state=running] { --status: var(--ok); }
+.dispatch-member[data-state=queued] { --status: var(--accent); }
+.dispatch-member[data-state=waiting_input] { --status: var(--amber); color: var(--amber); }
+.dispatch-member:is([data-state=failed], [data-state=interrupted], [data-state=unavailable]) {
+  --status: var(--red); color: var(--red); }
+@container (max-width: 370px) {
+  .dispatch-count { display: none; }
+  #dispatch-panel summary { padding-inline: 8px; gap: 5px; flex-wrap: wrap; }
+}
