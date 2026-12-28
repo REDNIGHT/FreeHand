@@ -194,6 +194,76 @@ def test_board_and_details(board, chrome_page):
     assert page.eval("$('read-only').dataset.mode === 'read_only' && $('read-only').disabled")
 
 
+def resize_board(page, width):
+    # Drag the actual sidebar handle. The board width excludes the divider and any vertical scrollbar.
+    x, y, current = page.eval("""(() => {
+        const handle = document.querySelector('.resize-side').getBoundingClientRect();
+        return [handle.left + 2, handle.top + 80, document.querySelector('.wf-frame').clientWidth];
+    })()""")
+    for kind, dx in [('mousePressed', 0), ('mouseMoved', width - current), ('mouseReleased', width - current)]:
+        page.call('Input.dispatchMouseEvent', dict(type=kind, x=x + dx, y=y, button='left', clickCount=1,
+                                                   buttons=0 if kind == 'mouseReleased' else 1))
+    page.wait_for(f"document.querySelector('.wf-frame').clientWidth === {width}")
+    page.eval('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
+
+
+def test_board_expands_selected_then_leftmost_and_shares_spare_width(board, chrome_page):
+    page = chrome_page
+    flows = [board.flow] + [board.post('add', directory=name, branch=name, **board.source)['id']
+                            for name in ('search', 'docs', 'delivery', 'review')]
+    tasks = []
+    for flow, title in zip(flows, ('组件方案评审', '搜索建议', '更新文档', '发布检查', '代码审查')):
+        sid = board.post('create', flow=flow)['id']
+        session.set_title(board.client.hub.controller(sid).dir, title)
+        tasks.append(sid)
+    show(board, page)
+
+    def check(width, wide):
+        resize_board(page, width)
+        columns = page.eval("""[...document.querySelectorAll('.wf-top-cell')].map((header, i) => {
+            const cell = document.querySelectorAll('.wf-column [data-stage=prep] .wf-cell')[i];
+            const controls = document.querySelectorAll('.wf-controls')[i];
+            return [!!cell.querySelector('.wf-pill'), controls.classList.contains('wf-wide'),
+                ...[header, cell, controls].map(node => node.getBoundingClientRect().width)];
+        })""")
+        assert len(columns) == len(flows)
+        spare = max(0, width - 10 - 32 - 39 * len(flows) - 81 * len(wide)) / len(flows)
+        for i, (face, controls, *widths) in enumerate(columns):
+            assert face == controls == (i in wide)
+            expected = (120 if face else 39) + spare
+            assert widths == pytest.approx([expected] * 3, abs=.02)
+        assert page.eval("""[...document.querySelectorAll('.wf-column')].every((col, i) => {
+            const center = node => { const r = node.getBoundingClientRect(); return r.left + r.width / 2; };
+            const face = center(col.querySelector('.wf-dot > span'));
+            return Math.abs(face - center(document.querySelectorAll('.wf-plus')[i])) < .02 &&
+                Math.abs(face - center(document.querySelectorAll('.wf-lane')[i])) < .02;
+        })""")
+
+    check(317, [])
+    check(318, [0])
+    click(page, f'.wf-lane[data-flow="{flows[3]}"]')
+    page.wait_for("!!document.querySelector('.wf-info dd')")
+    check(398, [3])
+    check(399, [0, 3])
+    check(507, [0, 1, 3])
+    review_screenshots(page, 'waterfall-width-selected')
+    click(page, f'.wf-dot[data-id="{tasks[4]}"]')
+    page.wait_for(f"view.session === '{tasks[4]}'")
+    check(510, [0, 1, 4])
+    check(681, [0, 1, 2, 3, 4])
+    review_screenshots(page, 'waterfall-width-all')
+    check(264, [4])
+    assert page.eval("document.querySelector('.wf-viewport').scrollWidth > 264")
+    assert page.eval("document.querySelector('.wf-dot[aria-pressed=true]').dataset.id") == tasks[4]
+    assert page.eval("""(() => {
+        const frame = document.querySelector('.wf-frame').getBoundingClientRect();
+        const selected = document.querySelector('.wf-controls.wf-wide').getBoundingClientRect();
+        const left = document.querySelector('.wf-viewport').getBoundingClientRect().left;
+        return selected.left >= left && selected.right <= left + frame.width;
+    })()""")
+    assert not board.fake.requests and not page.exceptions
+
+
 def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, chrome_page):
     page = chrome_page
     other = board.post('add', directory='search', branch='search', **board.source)['id']
@@ -919,6 +989,15 @@ def test_merge_link_and_tree_entry(board, chrome_page, monkeypatch):
     })()"""
     assert page.eval(pin_style) == ['9px', '9px', 'none', 'none']
     review_screenshots(page, 'waterfall-versions')
+    link = "document.querySelector('[data-stage=versions] svg path').getAttribute('d')"
+    original = page.eval(link)
+    resize_board(page, 277)
+    assert page.eval(link) != original
+    resize_board(page, 320)
+    assert page.eval("document.querySelectorAll('.wf-ref').length === 6")
+    assert page.eval("document.querySelectorAll('[data-stage=versions] > svg').length === 1")
+    resize_board(page, 263)
+    assert page.eval("document.querySelectorAll('.wf-ref').length === 3")
     click(page, '.wf-ref')
     assert page.eval("document.querySelector('.wf-commit-text').textContent") == 'reviewed\n\nreview notes'
     click(page, '.wf-pin[data-merge]')

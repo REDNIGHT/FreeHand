@@ -26,8 +26,8 @@
 .wf-viewport::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--faint) 65%, transparent);
   border-radius: 3px; }
 
-.wf-track { --wf-label-width: 10px; --wf-narrow-width: 39px; --wf-wide-width: 120px;
-  --top: 29px; --toggle: 16px;
+#wf-board { --wf-label-width: 10px; --wf-narrow-width: 39px; --wf-wide-width: 120px; --wf-add-width: 32px; }
+.wf-track { --top: 29px; --toggle: 16px;
   --lane: 24px; --control: 26px; --play-size: 24px; --stage: 44px;
   --footer: calc(var(--control) + var(--lane));
   --play-center: calc(var(--control) - var(--play-size) / 2);
@@ -39,12 +39,13 @@
   --wf-face-end: calc(var(--wf-cell-end) + var(--wf-dot-pad));
   width: max-content; min-width: 100%; min-height: 100%; flex: none; }
 .wf-grid { display: grid;
-  grid-template-columns: var(--wf-label-width) var(--wf-cols) [flow-end] minmax(32px, 1fr); }
+  grid-template-columns: var(--wf-label-width) var(--wf-cols) [flow-end] minmax(var(--wf-add-width), 1fr); }
 .wf-top, .wf-footer { position: sticky; background: var(--side); z-index: 4; }
 .wf-top { top: 0; height: var(--top); }
-.wf-top-cell { position: relative; display: flex; align-items: end; }
+.wf-top-cell { position: relative; display: flex; align-items: end; justify-content: center;
+  padding-inline: var(--wf-face-start) var(--wf-face-end); }
 .wf-footer { bottom: 0; height: var(--footer); }
-.wf-plus { display: grid; place-items: center; margin-left: var(--wf-face-start);
+.wf-plus { display: grid; place-items: center;
   width: var(--wf-dot-size); height: var(--wf-dot-size); color: var(--muted);
   border: 1px solid var(--hair); border-radius: 50%; background: var(--raised); }
 .wf-plus .i, .wf-add .i { width: 14px; height: 14px; }
@@ -88,7 +89,7 @@
 .wf-cell { position: relative; min-width: 0; padding: 5px var(--wf-cell-end) 5px var(--wf-cell-start); }
 
 .wf-item { display: flex; align-items: center; min-height: 29px; position: relative; }
-.wf-dot { --dot: var(--muted); display: flex; width: 100%; padding: var(--wf-dot-pad);
+.wf-dot { --dot: var(--muted); display: flex; justify-content: center; width: 100%; padding: var(--wf-dot-pad);
   border-radius: 14px; cursor: grab; z-index: 1; }
 .wf-dot:active { cursor: grabbing; }
 .wf-dot.pinned { --dot: var(--accent); cursor: pointer; }
@@ -100,6 +101,7 @@
 .wf-dot .wf-stop, .wf-dot .wf-wait { position: absolute; top: -2px; right: 0; width: 13px; height: 13px;
   border-radius: 50%; color: white; stroke-width: 3;
   box-shadow: 0 0 0 1px var(--wf-area-fill, var(--side)); }
+.wf-dot > .raw + :is(.wf-stop, .wf-wait) { right: calc((100% - var(--wf-dot-size)) / 2 - var(--wf-dot-pad)); }
 .wf-stop { background: var(--red); }
 .wf-wait { background: #e8750c; }
 .wf-dot span { display: flex; align-items: center; justify-content: center;
@@ -124,7 +126,8 @@
   background: var(--soft); }
 .wf-pin:is([data-merge], :has(+ :popover-open))::before { background: var(--accent); }
 .wf-pin:is(:hover, :focus-visible, :has(+ :popover-open))::before { width: 11px; height: 11px; }
-.wf-ref { position: absolute; left: 16px; top: 0; max-width: 104px; color: var(--muted); font-size: 11px;
+.wf-ref { position: absolute; left: 16px; top: 0; max-width: calc(var(--wf-wide-width) + var(--wf-extra) - 16px);
+  color: var(--muted); font-size: 11px;
   line-height: 16px; }
 .wf-commit { position: fixed; inset: auto; position-area: right; position-try-fallbacks: flip-inline, bottom, top;
   margin: 6px; padding: 12px 14px; width: max-content; max-width: min(320px, 100vw - 16px);
@@ -155,7 +158,8 @@
 /* Align the painted flow name with the conversation faces, not their wider hit areas. */
 .wf-lane { min-width: 0; padding: 2px 3px; font-size: 11px;
   margin-inline: calc(var(--wf-face-start) - var(--wf-control-inset)) var(--wf-face-end); }
-.wf-controls:not(.wf-wide) .wf-lane { width: var(--wf-dot-size); padding-inline: 0; }
+.wf-controls:not(.wf-wide) .wf-lane { justify-self: center; margin-inline: 0;
+  width: var(--wf-dot-size); padding-inline: 0; }
 .wf-control { display: grid; place-items: end center; min-width: 0; color: var(--accent);
   font-size: 16.5px; line-height: var(--play-size); }
 .wf-control .i { width: var(--play-size); height: var(--play-size); fill: currentColor; }
