@@ -128,17 +128,16 @@ def test_existing_branch_cannot_switch_and_new_branch_preserves_draft(client, ch
     click(page, '#send')
     page.wait_for("!view.sending && $('notice').innerText.includes('Branch already exists')")
     assert not model.requests and git(root, 'branch', '--show-current').strip() == 'main'
-    edit(page, 'branch', 'created')
-    (root / 'untracked').touch()
-    click(page, '#send')
-    page.wait_for("!view.sending && $('notice').innerText.includes('pending changes')")
     assert page.eval("!view.session && input.value === 'Keep draft' && !$('checkout-draft').hidden")
-    assert not model.requests and git(root, 'branch', '--show-current').strip() == 'main'
-    (root / 'untracked').unlink()
+    edit(page, 'branch', 'created')
+    (root / 'untracked').write_text('keep this too')
+    (root / 'a.txt').write_text('local edit')
     click(page, '#send')
     page.wait_for('!!view.session && !view.sending && !view.state.busy', timeout=20)
     assert git(root, 'branch', '--show-current').strip() == 'created'
     assert len(model.requests) == 1 and not page.exceptions
+    assert (root / 'untracked').read_text() == 'keep this too' and (root / 'a.txt').read_text() == 'local edit'
+    assert 'Keep draft' in model.requests[0]['input'][-1]['content'][0]['text']
 
 
 def test_pending_creation_and_late_project_choices(client, tmp_path, chrome_page, model):

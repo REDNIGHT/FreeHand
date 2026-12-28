@@ -101,6 +101,33 @@ def test_max_turns_limits_each_headless_run_after_resume(tmp_path):
     assert (h / "log" / "outputs" / "t004_c1.txt").exists()
 
 
+def test_resume_after_restart_keeps_delivered_input_without_another_user_message(tmp_path, monkeypatch):
+    srv = FakeResponses([[say("Recovered.")]])
+    try:
+        h = make_session(tmp_path, srv.url)
+        runtime = load_runtime(h)
+        agent = runtime.Agent(h)
+        agent.start()
+        agent.queue_message("include the report")
+
+        def offline():
+            raise runtime.ModelError(502, "Offline")
+
+        monkeypatch.setattr(agent, "call_model", offline)
+        assert agent.submit("check this")[0] == "error"
+        retry = runtime.Resume(agent.meta["turn"])
+        reopened = runtime.Agent(h)
+        reopened.start()
+        assert reopened.submit(retry) == ("replied", "Recovered.")
+        with pytest.raises(ValueError, match="no longer current"):
+            reopened.submit(retry)
+        assert len(srv.requests) == 1
+        users = [i["content"][0]["text"] for i in srv.requests[0]["input"] if i.get("role") == "user"]
+        assert users == ["check this", "include the report"]
+    finally:
+        srv.close()
+
+
 def test_max_turns_resets_for_each_submission_without_restarting(tmp_path):
     srv = FakeResponses([[call("bash", k, command="true")] for k in range(1, 5)] + [[say("done")]])
     try:
@@ -318,7 +345,7 @@ def test_local_pair_rejection_keeps_queued_attachment_after_a_failed_request_and
         srv.close()
 
 
-@pytest.mark.parametrize("resume", [False, True], ids=["same-run", "resumed-edit"])
+@pytest.mark.parametrize("resume", [None, "new", "retry"], ids=["same-run", "resumed-edit", "retry-saved"])
 def test_rejected_edit_keeps_the_new_message_and_attachment(tmp_path, resume):
     requests = []
 
@@ -364,7 +391,8 @@ def test_rejected_edit_keeps_the_new_message_and_attachment(tmp_path, resume):
             agent.add_user_context("context before restart")
             agent = mod.Agent(h)
             agent.start()
-            assert agent.submit("again") == ("replied", "ok")
+            request = mod.Resume(agent.meta["turn"]) if resume == "retry" else "again"
+            assert agent.submit(request) == ("replied", "ok")
         else:
             assert agent.submit("next", [image]) == ("replied", "ok")
     finally:
@@ -375,7 +403,9 @@ def test_rejected_edit_keeps_the_new_message_and_attachment(tmp_path, resume):
     expected = [[{"type": "input_text", "text": "first"}], [{"type": "input_text", "text": "next"}, image]]
     if resume:
         expected.append([{"type": "input_text", "text": "queued"}, image])
-        expected.extend([[{"type": "input_text", "text": text}] for text in ("context before restart", "again")])
+        expected.append([{"type": "input_text", "text": "context before restart"}])
+        if resume == "new":
+            expected.append([{"type": "input_text", "text": "again"}])
     for items in requests[-2:]:
         assert [i["content"] for i in items if i.get("role") == "user"] == expected
     stored = [[snapshot if part == image else part for part in content] for content in expected]

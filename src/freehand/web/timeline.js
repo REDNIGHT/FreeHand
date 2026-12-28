@@ -238,7 +238,7 @@ function conversationTimeline(log, { beforeJump, navigate, summaries, rememberRe
     frame = 0;
     if (dirty) {
       dirty = false;
-      const nodes = [...log.querySelectorAll(":scope > .you:not(.queued)")];
+      const nodes = [...log.querySelectorAll(":scope > .you:not(.queued, [data-asked], .pending-first)")];
       const page = log.timelinePage;
       // A sliced reply may only have its pinned question mounted. Keep journal IDs for navigation.
       const count = Math.max(page?.total || 0, Number(nodes[nodes.length - 1]?.dataset.n ?? nodes.length - 1) + 1);

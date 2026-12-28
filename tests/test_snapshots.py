@@ -318,6 +318,7 @@ def turns(tmp_path, files):
     work.mkdir()
     sess.mkdir(parents=True)
     for path, text in files.items():
+        (work / path).parent.mkdir(parents=True, exist_ok=True)
         (work / path).write_text(text)
     snaps = Snapshots(sess, work)
 
@@ -770,3 +771,95 @@ def test_undo_does_not_remove_a_later_link_inside_an_agent_created_folder(tmp_pa
         snaps.undo(require_end=True, force=True)
     assert link.is_symlink() and (work / "foo" / "generated").read_text() == "agent"
     assert snaps.has_checkpoint(commit)
+
+
+@pytest.mark.parametrize("rules", ["*.log\n", None])
+def test_undo_keeps_files_that_were_ignored_when_the_turn_started(tmp_path, rules):
+    work, snaps, turn = turns(tmp_path, {".gitignore": ".env\nnotes/\n", ".env": "KEY=1\n", "notes/todo.md": "mine\n"})
+    c1 = turn("change the rules", {".gitignore": rules, "new.txt": "agent\n"})
+    assert snaps.changes_since(c1) == [("M" if rules else "D", ".gitignore"), ("A", "new.txt")]
+    assert [f["path"] for f in snaps.preview_restore_to(c1)] == [".gitignore", "new.txt"]
+    snaps.undo(require_end=True)
+    assert (work / ".gitignore").read_text() == ".env\nnotes/\n" and not (work / "new.txt").exists()
+    assert (work / ".env").read_text() == "KEY=1\n" and (work / "notes" / "todo.md").read_text() == "mine\n"
+
+
+def test_going_back_several_turns_restores_a_formerly_ignored_file_as_far_as_it_is_known(tmp_path):
+    work, snaps, turn = turns(tmp_path, {".gitignore": ".env\n", ".env": "KEY=1\n"})
+    c1 = turn("change the rules", {".gitignore": "*.log\n"})
+    turn("remove it", {".env": None})
+    snaps.restore_to(c1, require_end=True)
+    assert (work / ".gitignore").read_text() == ".env\n" and (work / ".env").read_text() == "KEY=1\n"
+
+
+def test_undo_without_a_recorded_turn_end_and_a_single_file_revert_keep_formerly_ignored_files(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    (tmp_path / "session").mkdir()
+    snaps = Snapshots(tmp_path / "session", work)
+    (work / ".gitignore").write_text(".env\n")
+    (work / ".env").write_text("KEY=1\n")
+    commit = snaps.checkpoint("change the rules")
+    (work / ".gitignore").write_text("")
+    snaps.restore_paths(commit, [".env"])
+    assert (work / ".env").read_text() == "KEY=1\n"
+    snaps.undo()
+    assert (work / ".gitignore").read_text() == ".env\n" and (work / ".env").read_text() == "KEY=1\n"
+
+
+def test_undo_still_removes_new_files_beside_ignored_ones(tmp_path):
+    work, snaps, turn = turns(tmp_path, {".gitignore": "*.log\n", "logs/old.log": "mine\n"})
+    turn("add files", {".gitignore": "", "logs/new.txt": "agent\n", "logs/new.log": "agent\n"})
+    snaps.undo(require_end=True)
+    assert [p.name for p in (work / "logs").iterdir()] == ["old.log"]
+    assert (work / "logs" / "old.log").read_text() == "mine\n"
+
+
+def test_undo_keeps_the_files_of_a_repository_without_a_commit_whose_git_folder_was_removed(tmp_path):
+    work, snaps, turn = turns(tmp_path, {"a.txt": "a\n", "inner/work.py": "mine\n"})
+    git(work / "inner", "init", "-q")
+    commit = snaps.checkpoint("remove .git")
+    (work / "inner" / ".git").rename(tmp_path / "removed")
+    snaps.finish(commit, snaps._commit("end"))
+    snaps.undo(require_end=True)
+    assert (work / "inner" / "work.py").read_text() == "mine\n"
+
+
+def test_warm_checkpoint_keeps_ignored_files_after_reopening_and_forced_restore(tmp_path):
+    from freehand import snapshots
+    work = tmp_path / 'project'
+    work.mkdir()
+    session.set_trust(work, True)
+    folder = session.create(work, interactive=True)
+    (work / '.gitignore').write_text('*.local\n')
+    snapshots.warm_async(work).join(10)
+    snaps = Snapshots(folder, work)
+    assert (snaps.git_dir / 'warm-index').is_file()
+    hidden = work / '私人 笔记.local'
+    hidden.write_text('my notes', encoding='utf-8')
+    commit = snaps.checkpoint('start')
+    (work / '.gitignore').write_text('')
+    (work / 'new.txt').write_text('added')
+    snaps.finish(commit, snaps.diff(commit, max_chars=0)['to'])
+    hidden.write_text('later notes', encoding='utf-8')
+    reopened = Snapshots(folder, work)
+    reopened.restore_to(commit, require_end=True, force=True)
+    assert hidden.read_text(encoding='utf-8') == 'later notes'
+    assert (work / '.gitignore').read_text() == '*.local\n' and not (work / 'new.txt').exists()
+
+
+def test_force_rewind_after_unignoring_uses_first_known_version_instead_of_deleting(tmp_path):
+    work, snaps, turn = turns(tmp_path, {'.gitignore': '*.local\n', 'notes.local': 'first known\n'})
+    first = turn('start tracking', {'.gitignore': ''})
+    turn('edit', {'notes.local': 'agent\n'})
+    notes = work / 'notes.local'
+    notes.write_text('manual\n')
+    with pytest.raises(SnapshotConflict):
+        snaps.restore_to(first, require_end=True)
+    assert notes.read_text() == 'manual\n'
+    snaps.restore_to(first, require_end=True, force=True)
+    assert notes.read_text() == 'first known\n'
+    saved, paths = snaps.overwritten
+    assert paths == ['notes.local']
+    snaps.restore_paths(saved, paths)
+    assert notes.read_text() == 'manual\n'

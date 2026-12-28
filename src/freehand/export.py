@@ -176,7 +176,7 @@ def _timeline(d: Path, pictures: bool = False, *, source: Iterable[dict[str, Any
                 yield {"kind": "finish", "summary": str(args.get("summary", "")), "partial": bool(args.get("_partial")),
                        "ts": ev.get("ts")}
             else:
-                pending = {"kind": str(ev.get("tool")), "args": args, "result": None}
+                pending = {"kind": str(ev.get("tool")), "args": args, "result": None, "called": ev.get("ts")}
         elif kind == "tool_result":
             if pending and pending["kind"] == ev.get("tool"):
                 pending["result"] = ev
@@ -203,8 +203,10 @@ def _timeline(d: Path, pictures: bool = False, *, source: Iterable[dict[str, Any
             yield {"kind": "rewind", "users": ev.get("users")}
         elif kind == "refusal":
             yield {"kind": "refusal", "details": ev.get("details")}
+        elif kind == "turn_resume":
+            yield {"kind": kind, "ts": ev.get("ts")}
         elif kind == "turn_end":
-            yield {"kind": "turn_end", "status": ev.get("status"), "summary": ev.get("summary", ""),
+            yield {"kind": kind, "turn": ev.get("turn"), "status": ev.get("status"), "summary": ev.get("summary", ""),
                    "ts": ev.get("ts")}
         elif kind == "model_call":
             yield {"kind": "step", **{k: ev.get(k) for k in ("model", "input_tokens", "cached_tokens", "output_tokens")}}

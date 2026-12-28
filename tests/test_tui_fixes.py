@@ -24,7 +24,7 @@ from rich.console import Console
 from rich.text import Text
 
 from fakes import FakeResponses, call, say
-from freehand import inputs, session, style, tui, ui
+from freehand import inputs, session, style, tui, ui, usercommands
 from freehand.runtime import agent as runtime
 from repl_driver import Driver, wait_until
 
@@ -812,7 +812,7 @@ def test_commands_of_your_own_are_in_the_menu_and_send_their_text(tmp_path):
         assert "Explain main.py to me simply." in json.dumps(srv.requests[0]["input"])
         assert "› /explain main.py" in drv.out
         drv.turn("/review")
-        assert "Review my uncommitted changes" in json.dumps(srv.requests[1]["input"])
+        assert ui.user_item_text(srv.requests[1]["input"][-1]).strip() == usercommands.builtin("review")
         drv.send("/nosuchthing\r")
         said(drv, "No command /nosuchthing")
         drv.send("\x1b\x1b")

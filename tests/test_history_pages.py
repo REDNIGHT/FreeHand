@@ -212,6 +212,10 @@ def test_browser_prepend_keeps_anchor_live_tail_and_lazy_output(tmp_path, isolat
         page.wait_for("log.querySelectorAll('.you').length === 6", timeout=4)
         assert page.eval("Math.abs(anchor.getBoundingClientRect().top - was)") < 3
         assert page.eval("view.text === live && tail.isConnected && log.querySelector('.step[open]') !== null")
+        page.eval("show({type:'text', delta:' still'}); show({type:'block_end'})")
+        assert page.eval("live.raw === 'In progress still' && view.asked.n === 7")
+        assert page.eval("[...log.querySelectorAll('.you')].at(-1).dataset.n === '7' && "
+                         "view.sent.at(-1) === view.asked.text")
         assert not page.exceptions
     finally:
         page.close()
