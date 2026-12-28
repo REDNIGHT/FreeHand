@@ -1464,10 +1464,22 @@ def test_flow_branch_warning(board, chrome_page):
             Number(getComputedStyle(chip.querySelector('.checkout-label')).opacity) < 1;
     }})()""")
     review_screenshots(page, 'waterfall-branch-warning')
+    click(page, '.wf-dot.queued', button='right')
+    page.eval("[...document.querySelectorAll('.wf-menu button')].find(b=>b.textContent==='取消排队').click()")
+    page.wait_for("view.state.waterfall_stage === 'prep' && !input.disabled")
+    page.eval("setInput('请检查搜索结果的排序规则。')")
+    click(page, '#send')
+    page.wait_for("$('notice').textContent.includes('changed') && !view.sending")
+    notice = page.eval("$('notice').textContent")
+    assert '恢复流绑定的分支' in notice and 'feature/search' in notice and '选择分支' not in notice
+    assert page.eval('input.value') == '请检查搜索结果的排序规则。' and not board.fake.requests
+    review_screenshots(page, 'waterfall-branch-send-blocked')
     git(root, 'switch', 'feature/search')
     page.eval("dispatchEvent(new Event('focus'))")
     page.wait_for('!' + WARNING)
-    assert not board.fake.requests and not page.exceptions
+    click(page, '#send')
+    page.wait_for("!view.sending && !view.state.busy && !input.value")
+    assert len(board.fake.requests) == 1 and not page.exceptions
 
 
 def test_flow_locks_composer_controls_until_leaving_flow(board, chrome_page):

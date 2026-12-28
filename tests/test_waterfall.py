@@ -1143,6 +1143,37 @@ def test_automatic_dispatch_failure_keeps_queue_and_requires_manual_restart(boar
     assert len(board.fake.requests) == 3
 
 
+@pytest.mark.parametrize('mismatch', ['worktree', 'branch'])
+def test_manual_and_task_panel_turns_require_the_flow_checkout(board, tmp_path, mismatch):
+    from freehand import conversation_branch, task_panel
+    from test_task_panel import endpoint, seed
+    from test_workbench import git
+
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    # The conversation agrees with the checkout, but neither matches the flow.
+    if mismatch == 'worktree':
+        target = tmp_path / 'next'
+        switch_target(board, target)
+        c.switch_worktree(c.cwd, target, 'next')
+        hint = '恢复流绑定的工作树'
+    else:
+        git(c.cwd, 'switch', '-c', 'changed')
+        conversation_branch.save(c.dir, c.cwd, 'changed')
+        hint = '恢复流绑定的分支'
+    branch = conversation_branch.assigned(c.dir, c.cwd)
+    assert branch == conversation_branch.current(c.cwd)
+    status, error = board.client.request(f'/api/sessions/{sid}/message', {'text': 'manual'})
+    assert status == 409 and hint in error['error']
+    panel = endpoint(board.client, sid)
+    args = panel('binding')
+    item = seed(item={'title': '补充测试'}, **args)
+    error = panel('execute', 409, id=item['task']['id'], version=item['version'], **args)
+    assert hint in error['error'] and task_panel.read_turn_state(c.dir) is None
+    assert conversation_branch.current(c.cwd) == branch and not board.fake.requests
+    assert not c.busy and not board.state()['held'] and board.task(sid)['stage'] == 'prep'
+
+
 @pytest.mark.parametrize('mismatch', ['worktree', 'assigned', 'actual'])
 def test_checkout_mismatch_holds_before_entering_execution(board, mismatch, tmp_path):
     from freehand import conversation_branch
