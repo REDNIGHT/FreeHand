@@ -386,19 +386,24 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
             page.wait_for("dialog.open && document.activeElement.matches('.palette-search')")
             e2e._press(page, "Escape", 27)
             assert page.eval("view.tree") is tree
-    # At the minimum width even the largest count must fit over only the lower half of the activity glyph.
+    # Even two 99+ counts must stay on one line without moving the pulse or covering adjacent icons.
     assert page.eval("""(() => {
       const pinned = view.overview.pinned;
       const link = $('inbox'), box = link.getBoundingClientRect();
+      const icon = link.querySelector('svg'), initial = icon.getBoundingClientRect();
+      const left = $('quick').querySelector('svg').getBoundingClientRect().right;
+      const right = $('new').querySelector('svg').getBoundingClientRect().left;
       const fits = () => {
         drawActivity();
+        const current = icon.getBoundingClientRect();
+        if (current.x !== initial.x || current.y !== initial.y) return false;
         const pulse = link.querySelector('svg path').getBoundingClientRect();
         const counts = link.querySelector('.activity-counts').getBoundingClientRect();
         if (box.bottom - counts.bottom !== 7) return false;
         return [...link.querySelectorAll('.badge:not([hidden])')].every(badge => {
           const count = badge.getBoundingClientRect();
-          return badge.innerText === '99+' && count.width > 0 && count.left >= box.left && count.right <= box.right
-            && count.top >= pulse.top + pulse.height / 2 && count.bottom <= box.bottom;
+          return badge.innerText === '99+' && count.width > 0 && count.left >= left && count.right <= right
+            && count.top === counts.top && count.top >= pulse.top + pulse.height / 2 && count.bottom <= box.bottom;
         });
       };
       view.overview.pinned = Array.from({length: 100}, (_, id) => ({id, busy: true}));

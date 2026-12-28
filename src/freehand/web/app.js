@@ -4304,7 +4304,7 @@ function drawActivity() {
   const link = $("inbox");
   link.classList.toggle("quiet-nav", !running && !unread);
   link.classList.toggle("live", running > 0);
-  link.classList.toggle("stack-counts", running > 0 && unread > 0 && Math.max(running, unread) > 9);
+  link.classList.toggle("compact-counts", running > 0 && unread > 0 && Math.max(running, unread) > 9);
   const badge = (kind, label, count) => {
     const node = link.querySelector(`.badge.${kind}`);
     node.hidden = !count;
