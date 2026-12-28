@@ -56,10 +56,10 @@ def test_message_commands_accept_whitespace_before_multiline_arguments(tmp_path,
 def test_quality_commands_keep_their_scope_and_distinct_responsibilities(tmp_path, isolated_home):
     duties = {
         "review": ("未提交的改动", "新增文件", "需求符合度", "不修改代码", "严重程度"),
-        "simplify": ("外部行为不变", "本次任务", "过度设计", "验证行为未变"),
+        "simplify": ("本次任务", "没有明确收益就不改", "验证功能和外部行为不变"),
         "refactor": ("指定范围", "避免过度设计", "验证原有功能和外部行为不变", "实测对比"),
-        "verify": ("实际执行", "不修改代码", "实际证据", "未验证", "目标环境"),
-        "acceptance": ("原始需求", "不修改代码", "截图", "预期", "实际结果", "证据", "未验证"),
+        "verify": ("实际执行", "本次改动", "不修改代码", "未验证", "本地通过不代表目标环境通过"),
+        "acceptance": ("原始需求", "不修改代码", "不从现有实现反推需求", "实际证据", "未验证", "截图"),
     }
     for name, terms in duties.items():
         body = usercommands.builtin(name)
