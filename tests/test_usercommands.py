@@ -90,7 +90,10 @@ def test_builtin_plan_is_an_explicit_message_with_optional_requirements(tmp_path
     assert plan["kind"] == "builtin" and "规划" in plan["description"]
     body = usercommands.expand(tmp_path, "/plan", project=False)
     assert "/plan" in body and "/worktree" in body
-    assert all(term in body for term in ("只读", "汇总", "预算", "耗时", "退出条件"))
+    assert all(term in body for term in ("只读", "不派发", "汇总", "预算", "耗时", "退出条件", "不重复累计"))
+    planning = body.split("我明确要求执行时")[0]
+    assert all(term in planning for term in ("需求和现有实现", "简单任务不必分项", "独立开发和验收", "必要依赖", "关键路径"))
+    assert all(term in planning for term in ("并行收益", "协调成本", "修改冲突", "串行", "子对话"))
     assert "description:" not in body and "$ARGUMENTS" not in body
     requirements = "为导出增加 CSV 格式，限时 30 分钟。\n保留现有格式。"
     assert usercommands.expand(tmp_path, f"/plan {requirements}") == f"{body}\n\n{requirements}"
