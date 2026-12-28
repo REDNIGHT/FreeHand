@@ -438,13 +438,16 @@ def test_compaction_settings_defaults_validation_and_current_session(client):
     config = {"enabled": True, "threshold_tokens": 100000, "reserve_tokens": 16384, "keep_recent_tokens": 20000,
               "model_overrides": {"anthropic/claude-opus-5-5": {"threshold_tokens": 150000}}}
     initial = client.hub.controller(sid).agent.cfg["compaction"]
-    assert initial == get(client, "advanced")[1]["values"]["compaction"] == {"enabled": True}
+    assert get(client, "advanced")[1]["values"]["compaction"] == {"enabled": True, "threshold_percent": 80}
+    assert initial["threshold_tokens"] == client.hub.controller(sid).agent.cfg["context_window"] * 0.8
     assert "compaction" not in session.new_config(client.hub.cwd, interactive=False)
     assert post(client, "advanced", values={"compaction": config})[0] == 200
     assert get(client, "advanced")[1]["values"]["compaction"] == config
     assert session.new_config(client.hub.cwd, interactive=True)["compaction"] == config
     assert client.hub.controller(sid).agent.cfg["compaction"] == initial
-    for value in (True, {"enabled": "true"}, {"threshold_tokens": -1}, {"model_overrides": {"x": {}}}):
+    for value in (True, {"enabled": "true"}, {"threshold_tokens": -1}, {"model_overrides": {"x": {}}},
+                  {"threshold_percent": 101}, {"threshold_percent": 0},
+                  {"threshold_percent": 80, "threshold_tokens": 1}):
         assert post(client, "advanced", values={"compaction": value})[0] == 400
         assert client.request(f"/api/sessions/{sid}/config", {"key": "compaction", "value": value})[0] == 409
     status, data = client.request(f"/api/sessions/{sid}/config", {"key": "compaction", "value": config})

@@ -70,14 +70,17 @@ def test_terminal_model_picker_moves_a_conversation(tmp_path, services):
         drv.quit()
 
 
-def test_browser_moves_a_conversation_and_back(tmp_path, services):
+def test_browser_moves_a_conversation_and_back(tmp_path, services, monkeypatch):
     source, work, cid = services
+    windows = {"source-model": 100000, "work-model": 200000}
+    monkeypatch.setattr(session, "context_window", lambda model, **kwargs: windows.get(model))
     c = control.Controller(session.create(tmp_path, interactive=True), tmp_path)
     try:
         run(c, "first question")
         settings = session.settings_path().read_bytes()
         c.configure("model", "work-model", cid)
         state = c.state()
+        assert state["compaction_status"]["limit"] == 160000
         assert (state["connection"], state["model"], state["provider"]) == (cid, "work-model", "openai-chat")
         run(c, "second question")
         assert work.requests[0]["model"] == "work-model" and "first question" in sent_text(work.requests[0])
@@ -88,6 +91,7 @@ def test_browser_moves_a_conversation_and_back(tmp_path, services):
         assert bearer(source.headers[1]) == "Bearer fake-source-key"
         assert session.settings_path().read_bytes() == settings
         reopened = control.Controller(c.dir, tmp_path)
+        assert reopened.state()["compaction_status"]["limit"] == 80000
         assert reopened.state()["connection"] == "current" and reopened.agent.provider.name == "openai-responses"
         reopened.closed = True
     finally:

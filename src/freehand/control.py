@@ -26,6 +26,7 @@ from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
 from freehand.extensions import read_only, reopen_checkout, rewind, turn_prompt
 from freehand.extensions.context import interactive_context
+from freehand.extensions import compaction_settings
 from freehand.runtime import compaction, imagefiles, osutil
 from freehand.runtime.agent import Agent, Cancelled, Resume, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
@@ -355,7 +356,7 @@ class Controller:
                 "waterfall_locked": waterfall.input_locked(self),
                 "model": cfg.get("model"), "reasoning_effort": cfg.get("reasoning_effort"),
                 "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
-                "compaction": cfg.get("compaction"), "compaction_status": {**opts, "limit": limit},
+                "compaction": compaction_settings.editable(cfg), "compaction_status": {**opts, "limit": limit},
                 "progress_updates": cfg.get("progress_updates") is True,
                 "next_question": cfg.get("next_question") is True, "suggestion_turn": self.suggestion_turn,
                 "provider": cfg.get("provider") or "openai-responses", "models_scope": ui.models_scope(cfg),
@@ -1557,7 +1558,7 @@ class Controller:
                 raise ControlError(f"{key} must be true or false.")
         elif key in ("compaction", "session_compaction"):
             try:
-                value = compaction.validate(value)
+                value = compaction_settings.validate(value)
             except ValueError as exc:
                 raise ControlError(str(exc)) from None
         elif key not in ("model", "reasoning_effort") or not isinstance(value, str) or not value:
@@ -1590,8 +1591,10 @@ class Controller:
         if connection:
             self.move(connection, value)
             return
-        if key == "session_compaction":
-            self._save_config({"compaction": value})
+        if key in ("compaction", "session_compaction"):
+            self._save_config(compaction_settings.for_window(value, self.agent.cfg.get("context_window")))
+            if key == "compaction":
+                session.save_setting(key, value)
             return
         changes: dict[str, Any] = {key: value}
         if key == "model":

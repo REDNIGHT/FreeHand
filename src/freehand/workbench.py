@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from freehand import (__version__, attachments, checkout_guard, gitpaths, limits, safepath, session, vcs,
                       workbench_state)
 from freehand.git_executable import WORKTREE_LIST, git_command
+from freehand.extensions import compaction_settings
 from freehand.runtime import auth, osutil
 from freehand.terminals import Terminal
 
@@ -392,8 +393,7 @@ def validate_advanced(values: dict) -> None:
         if value is None:
             continue
         if key == "compaction":
-            from freehand.runtime.compaction import validate
-            validate(value)
+            compaction_settings.validate(value)
         elif key == "api_base":
             endpoint(value)
         elif key == "gateway":
@@ -598,7 +598,7 @@ class Workbench:
             return {"model": model, "metadata": session.model_metadata(model)}
         if action == "advanced":
             settings = session.read_settings()
-            settings["compaction"] = session.interactive_compaction(settings)
+            settings["compaction"] = compaction_settings.defaults(settings)
             # Arbitrary request bodies may contain credentials. Only the routing/knob allowlist is returned.
             return {"values": {k: v for k, v in settings.items() if k in ADVANCED},
                     "defaults": {"models": session.DEFAULT_MODELS,

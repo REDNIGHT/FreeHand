@@ -316,8 +316,8 @@ def test_context_settings_default_on_and_save_current_or_new_defaults(client, ch
     chrome_page.wait_for("Boolean(document.querySelector('.workbench[data-section=compaction] input'))")
     enabled = "document.querySelector('.workbench[data-section=compaction] .switch')"
     assert chrome_page.eval(enabled + ".getAttribute('aria-checked')") == "true"
-    assert chrome_page.eval("document.querySelector('[aria-label=\"Start at (tokens)\"]').checkVisibility()")
-    chrome_page.eval("document.querySelector('[aria-label=\"Start at (tokens)\"]').value = '100000'; "
+    assert chrome_page.eval("document.querySelector('[aria-label=\"Start at (tokens or %)\"]').value") == "80%"
+    chrome_page.eval("document.querySelector('[aria-label=\"Start at (tokens or %)\"]').value = '100000'; "
                      "[...document.querySelectorAll('.workbench button')].find(b => "
                      "b.textContent === 'Save').click()")
     chrome_page.wait_for("view.state.compaction?.threshold_tokens === 100000")
