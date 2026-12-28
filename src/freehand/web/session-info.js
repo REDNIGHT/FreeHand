@@ -41,7 +41,7 @@
         opts.limit ? tokens(opts.limit) : tr("On overflow", "超限时尝试")));
       const pending = st.pending.session_compaction || st.pending.compaction;
       const key = `${st.provider}/${st.model}`;
-      const signature = JSON.stringify([key, st.compaction, pending]);
+      const signature = JSON.stringify([key, size, st.compaction, pending]);
       if (last === signature) return;  // Usage updates must not replace an in-progress edit.
       last = signature;
       const saved = pending || st.compaction || {};
@@ -58,7 +58,23 @@
       const title = perModel ? tr("Model threshold (tokens)", "当前模型阈值（tokens）")
         : tr("Trigger threshold (tokens)", "触发阈值（tokens）");
       threshold.setAttribute("aria-label", title);
-      threshold.oninput = update;
+      const fields = el("div", "threshold-fields"), percent = el("input");
+      percent.type = "number";
+      percent.step = "any";
+      percent.disabled = !size;
+      percent.placeholder = size ? threshold.placeholder : "—";
+      percent.setAttribute("aria-label", tr("Threshold (% of context window)", "触发阈值（占上下文窗口百分比）"));
+      if (!size) percent.title = tr("Context window unknown", "上下文窗口未知，无法换算百分比");
+      fields.append(threshold, percent, "%");
+      function syncPercent() {
+        percent.value = size && threshold.value ? Number((threshold.valueAsNumber * 100 / size).toFixed(2)) : "";
+      }
+      syncPercent();
+      threshold.oninput = () => { syncPercent(); update(); };
+      percent.oninput = () => {
+        threshold.value = percent.value ? Math.round(percent.valueAsNumber * size / 100) : "";
+        update();
+      };
       const note = el("p"), enabled = () => auto.getAttribute("aria-checked") === "true";
       function update() {
         save.disabled = enabled() === Boolean(saved.enabled) && threshold.value === String(fixed);
@@ -69,7 +85,7 @@
           "留空使用窗口大小减去预留空间。超过此值时，按此上限触发。");
       }
       update();
-      form.replaceChildren(row(label, auto), row(title, threshold), note,
+      form.replaceChildren(row(label, auto), row(title, fields), note,
         row(tr("Headroom", "预留空间"), tokens(opts.reserve_tokens)),
         row(tr("Keep recent verbatim", "保留最近原文"), tokens(opts.keep_recent_tokens)));
       if (pending) form.append(el("p", "", tr("Changes apply after this turn.", "更改将在本轮结束后生效。")));

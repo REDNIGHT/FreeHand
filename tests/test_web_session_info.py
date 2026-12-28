@@ -30,10 +30,16 @@ def test_info_threshold_is_local_and_switching_sessions_reloads_it(client, chrom
               "context_tokens: 16000})")
     page.wait_for("infoBox.textContent.includes('12.5%')")
     assert page.eval("infoBox.querySelector('input').value") == '32000'
+    page.eval("const percent = infoBox.querySelector('.threshold-fields input:last-of-type')")
+    assert page.eval("percent.value") == '25'
+    page.eval("percent.value = ''; percent.dispatchEvent(new Event('input'))")
+    assert page.eval("inputLimit.value") == ''
+    page.eval("percent.value = '37.5'; percent.dispatchEvent(new Event('input'))")
+    assert page.eval("inputLimit.value") == '48000'
     page.eval("infoBox.querySelector('.btn').click()")
-    page.wait_for("infoBox.textContent.includes('实际触发阈值32,000 tokens')")
+    page.wait_for("infoBox.textContent.includes('实际触发阈值48,000 tokens')")
     assert json.loads((first.dir / 'config.json').read_text())['compaction'] == {
-        'enabled': True, 'threshold_tokens': 32000, 'reserve_tokens': 8000}
+        'enabled': True, 'threshold_tokens': 48000, 'reserve_tokens': 8000}
     assert session.read_settings().get('compaction') == defaults
     assert first.agent.meta['model_calls'] == 0
     page.eval(f"void openSession({json.dumps(two)})")
@@ -41,6 +47,7 @@ def test_info_threshold_is_local_and_switching_sessions_reloads_it(client, chrom
     page.eval("freehandPanels.openPanel('sessionInfo')")
     page.wait_for(f"{PANEL}?.textContent.includes('超限时尝试')")
     assert page.eval(f"{PANEL}.querySelector('input').value") == ''
+    assert page.eval(f"{PANEL}.querySelector('.threshold-fields input:last-of-type').disabled")
     assert '日常杂事' not in page.eval(f'{PANEL}.textContent')
     assert not page.exceptions
 
@@ -57,6 +64,7 @@ def test_info_model_threshold_is_capped_and_preserves_other_budgets(client, chro
     page.eval("freehandPanels.openPanel('sessionInfo')")
     page.wait_for(f"{PANEL}?.textContent.includes('83,616 tokens')")
     assert page.eval(f"{PANEL}.querySelector('input').value") == '120000'
+    assert page.eval(f"{PANEL}.querySelector('.threshold-fields input:last-of-type').value") == '120'
     page.eval(f"const limit = {PANEL}.querySelector('input'); limit.value = '';"
               "limit.dispatchEvent(new Event('input')); limit.form.requestSubmit()")
     page.wait_for("view.state.compaction_status.threshold_tokens === null")
