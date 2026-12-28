@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from freehand import session
+from freehand import net_skills, session
 from freehand.runtime import auth
 
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
@@ -41,7 +41,7 @@ def _files(root: Path, kind: str) -> dict[str, dict[str, str]]:
 
 
 def available(cwd: Path, project: bool = True, taken: Any = (), *,
-              for_model: bool = False) -> list[dict[str, str]]:
+              for_model: bool = False, network_project: str | None = None) -> list[dict[str, str]]:
     """Each command: name (without the /), description, kind ("builtin", "file" or "skill") and, for a file or a
     skill, its path. Names in *taken* (Freehand's own commands) are left out: those keep their meaning."""
     found = _files(BUILTIN_DIR, "builtin")
@@ -52,6 +52,12 @@ def available(cwd: Path, project: bool = True, taken: Any = (), *,
                            "kind": "skill", "path": skill["path"]}
     for root in command_dirs(cwd, project):
         found.update(_files(root, "file"))
+    if network_project:
+        for skill in net_skills.commands(network_project):
+            name = skill["name"].lower()
+            if name != "wait" and NAME.fullmatch(name) and (not for_model or skill["model_invocation"]):
+                found.setdefault(name, {"name": name, "description": skill["description"][:200],
+                                        "kind": "skill", "path": skill["path"]})
     gone = {str(t).lstrip("/") for t in taken}
     return sorted((c for c in found.values() if c["name"] not in gone), key=lambda c: c["name"])
 
@@ -118,7 +124,8 @@ def _skill_note(command: dict[str, str]) -> str:
 TOKEN = re.compile(r"(?<!\S)/([a-zA-Z0-9][a-zA-Z0-9_-]{0,39})(?=\s|$)")
 
 
-def expand_message(cwd: Path, text: str, project: bool, taken: Any, invocation: dict[str, Any] | None) -> str:
+def expand_message(cwd: Path, text: str, project: bool, taken: Any, invocation: dict[str, Any] | None,
+                   *, network_project: str | None = None) -> str:
     """Expand a web message once, in source order. Never scan inserted templates for more commands."""
     if "/" not in text:
         return text
@@ -127,7 +134,7 @@ def expand_message(cwd: Path, text: str, project: bool, taken: Any, invocation: 
     visible = prose(re.sub(r"<q>[^<]*</q>", lambda m: "x" * len(m[0]), source))
     if not TOKEN.search(visible):
         return text
-    commands = {c["name"]: c for c in available(cwd, project, taken)
+    commands = {c["name"]: c for c in available(cwd, project, taken, network_project=network_project)
                 if not (c["kind"] == "builtin" and c["name"] == "trim")}
     matches = [(m, commands[m[1].lower()]) for m in TOKEN.finditer(visible) if m[1].lower() in commands]
     if not matches:

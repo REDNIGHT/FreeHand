@@ -7396,7 +7396,8 @@ const showContext = guard(async () => {
 // ---- settings -----------------------------------------------------------------------------------------------------
 const TABS = [["defaults", "General"], ["appearance", "Appearance"], ["shortcuts", "Shortcuts"],
               ["account", "Models"], ["context", "Context"], ["mcp", "MCP servers"], ["skills", "Skills"],
-              ["usage", "Usage"], ["workspaces", "Workspaces"], ["trash", "Trash"], ["about", "About"]];
+              ["netSkills", "Network skills"], ["usage", "Usage"],
+              ["workspaces", "Workspaces"], ["trash", "Trash"], ["about", "About"]];
 const SETTINGS_GROUPS = { mcp: "Tools", usage: "Data", about: "Freehand" };
 // what each page is for, under its title: one line, in the person's terms
 const SETTINGS_HEADS = {
@@ -7406,6 +7407,7 @@ const SETTINGS_HEADS = {
   account: ["Models", "The model new conversations use, and how Freehand reaches it. Open conversations keep theirs."],
   context: ["Context", "What happens when a long conversation outgrows the model's context window."],
   mcp: ["MCP servers", "Tools from MCP servers. The model reaches them from bash with freehand mcp."],
+  netSkills: ["Network skills", "Manage GitHub sources. Choose skills in each project."],
   skills: ["Skills", "Instructions you keep for particular kinds of task, read by the model when one matches."],
   usage: ["Usage", "What your conversations cost, estimated from the tokens they used."],
   workspaces: ["Workspaces", "Folders Freehand made so a conversation could work apart from your checkout."],
@@ -7767,6 +7769,7 @@ async function openSettings(tab = null, adding = null) {
         });
         pane.append(form);
       },
+      netSkills() { window.freehandNetSkills.settings(pane); },
       skills() {
         const groups = [["shared", "Shared personal skills (read-only)"], ["project", "From this project"]];
         for (const [group, title] of groups) {

@@ -39,7 +39,7 @@ from typing import Any, Callable, Literal
 
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, session_search,
                       snapshots, ui, usercommands, vcs, workbench)
-from freehand import conversation_tree, reading_bookmark, tree_delete, waterfall
+from freehand import conversation_tree, net_skills, reading_bookmark, tree_delete, waterfall
 from freehand.control import IMAGES_MAX, ControlError, Controller
 from freehand.commands import trim, wait
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
@@ -906,7 +906,9 @@ class Hub:
         where the session (or, before there is one, the folder) is trusted, as for its skills."""
         project = (c.agent.cfg.get("project_instructions", True) is not False if c
                    else cwd is not None and session.trust(cwd) is True)
-        commands = usercommands.available(c.cwd if c else cwd or auth.home(), project, PAGE_COMMANDS)
+        folder = session.project_path(session._header(c.dir)) if c else str(cwd) if cwd else None
+        commands = usercommands.available(c.cwd if c else cwd or auth.home(), project, PAGE_COMMANDS,
+                                          network_project=folder)
         # Conversation references exist only in the web composer, not the terminal's Markdown commands.
         if not any(cmd["name"] == "wait" for cmd in commands):
             commands.append(wait.COMMAND)
@@ -916,7 +918,8 @@ class Hub:
         project = c.agent.cfg.get("project_instructions", True) is not False
         if trim.builtin(text.strip(), c.cwd, project):
             raise ApiError(400, trim.INTERACTIVE)
-        return usercommands.expand_message(c.cwd, text, project, PAGE_COMMANDS, invocation)
+        return usercommands.expand_message(c.cwd, text, project, PAGE_COMMANDS, invocation,
+                                           network_project=session.project_path(session._header(c.dir)))
 
     def pictures(self, c: Controller, names: Any) -> list[tuple[str, bytes]]:
         """Images kept with the session, by name, to send again (a message tried again or edited)."""
@@ -1495,6 +1498,12 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 raise ApiError(400, str(exc)) from None
             return {"directories": [str(p) for p in directories]}
+        if parts == ["api", "net-skills"]:
+            try:
+                folder = str(hub.folder(data["folder"])) if data.get("folder") else None
+                return net_skills.manage(data, folder)
+            except (OSError, ValueError) as exc:
+                raise ApiError(400, str(exc)) from None
         if parts == ["api", "settings", "open"]:
             open_settings_file()
             return {"ok": True}

@@ -1493,26 +1493,31 @@ def skills(cwd: Path, project: bool = True) -> list[dict[str, Any]]:
     description. One entry per name; a later directory (the project's) replaces an earlier one (the person's)."""
     found: dict[str, dict[str, Any]] = {}
     for root, source in skill_dirs(cwd, project).items():
+        for skill in skills_in(root, source):
+            found[skill["name"]] = skill
+    return list(found.values())
+
+
+def skills_in(root: Path, source: str) -> Iterator[dict[str, Any]]:
+    try:
+        entries = sorted(root.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        f = entry / "SKILL.md"
         try:
-            entries = sorted(root.iterdir())
+            if not f.is_file():
+                continue
+            with f.open("rb") as stream:
+                meta, complete = _parse_header(_skill_lines(stream))
         except OSError:
             continue
-        for entry in entries:
-            f = entry / "SKILL.md"
-            try:
-                if not f.is_file():
-                    continue
-                with f.open("rb") as stream:
-                    meta, complete = _parse_header(_skill_lines(stream))
-            except OSError:
-                continue
-            name = meta.get("name") or f.parent.name
-            found[name] = {
-                "name": name, "description": " ".join((meta.get("description") or "").split())[:500],
-                "path": str(f), "source": source,
-                "model_invocation": complete and _model_invocation(meta.get("disable-model-invocation")),
-            }
-    return list(found.values())
+        name = meta.get("name") or f.parent.name
+        yield {
+            "name": name, "description": " ".join((meta.get("description") or "").split())[:500],
+            "path": str(f), "source": source,
+            "model_invocation": complete and _model_invocation(meta.get("disable-model-invocation")),
+        }
 
 
 def _model_invocation(value: str | None) -> bool:

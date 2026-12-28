@@ -101,6 +101,8 @@
     "Workspace overview": "工作区总览", "Hide terminal": "隐藏终端",
     "Language": "语言", "Font": "字体", "Density": "密度", "Keyboard shortcuts": "快捷键",
     "Settings": "设置", "Account": "账户", "Defaults": "默认选项", "MCP servers": "MCP 服务",
+    "Network skills": "网络技能库",
+    "Manage GitHub sources. Choose skills in each project.": "管理 GitHub 来源，在各项目中勾选技能库和技能。",
     "Skills": "技能", "About": "关于", "Close": "关闭", "Cancel": "取消", "OK": "确定", "Save": "保存",
     "Remove": "移除", "Delete": "删除", "Replace": "替换", "Continue": "继续", "Open": "打开",
     "Refresh local branches": "刷新本地分支",
