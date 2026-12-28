@@ -1015,7 +1015,8 @@ def test_workflow_commands_keep_separate_scopes_in_one_message(tmp_path, page):
 
 
 def test_maintenance_commands_keep_separate_scopes_in_one_message(tmp_path, page):
-    steps = {'explore': '梳理导出功能的调用路径', 'compare': '对比当前分支和主线的导出逻辑',
+    steps = {'diagnose': '核对导出服务实际加载的配置和依赖版本',
+             'explore': '梳理导出功能的调用路径', 'compare': '对比当前分支和主线的导出逻辑',
              'cleanup': '只检查遗留的临时文件', 'docs': '同步导出功能的使用说明'}
     check_command_message(tmp_path, page, steps, steps, 'maintenance-commands')
 
