@@ -1,7 +1,7 @@
 # 本地定制功能清单
 
 本表登记 `local-dev` 已集成的功能，不把设计提案、外部用户 Skill 或仅存在于其他工作树的原型当作已交付功能。
-本次核对基线：官方 `v0.2.0` 后至 `4ffc5e3`，合并前本地 `a088395`。上游栏仅描述该官方基线，升级后须复查。
+本次核对基线：官方 `v0.2.1` Preview（`455669e`），合并前本地 `10af620`。上游栏仅描述该官方基线，升级后须复查。
 开发规则见 [AGENTS.md](../AGENTS.md)，内核例外和升级流程见 [扩展文档](extensions.zh-CN.md)。
 
 ## 功能与来源
@@ -58,7 +58,7 @@
 | F043 | 对话内查找默认只查问答，可包含执行过程 | `sync/upstream-features` | 应用层 | #1037 |
 | F044 | 项目额外目录参与 `@` 文件补全 | `sync/upstream-features` | 应用层 | #968、#1092 |
 | F045 | 模型栏显示当前及下一轮的推理强度 | `sync/upstream-features` | 应用层 | #994 |
-| F046 | 交互提问、异步回答或等待用户回答 | `sync/upstream-features` | 内核 | #971、#983、#1128、#1153、#1156、#1160 |
+| F046 | 交互提问、异步回答或等待用户回答 | `sync/upstream-features` | 内核 | #971、#983、#1128、#1153、#1156、#1160、#1176 |
 | F047 | 可信项目共享快照预热 | `sync/upstream-features` | 应用层 | 部分：#1040、#1098，不采用超时放行 |
 | F048 | 按需启用 Astra Persistent 推理 | `sync/upstream-features` | 内核 | #933 |
 | F049 | 侧栏分页浏览和筛选项目、项目会话及无项目会话 | `sync/upstream-desktop` | 应用层 | #931、#1080、#1086、#1133、#1134、#1136 |
@@ -134,7 +134,7 @@
 | F043 | `web/app.js`、`extensions/history.py` | 保留 64 轮窗口、分页和按需工具预览 |
 | F044 | `inputs.py`、`session.py`、`server.py`、`ui.py` | 按项目保存 `additional_directories`，不改变工作目录 |
 | F045 | `web/app.js`、`web/composer.css` | 待生效设置以会话状态为准，兼容紧凑输入区 |
-| F046 | `questions.py`、`runtime/agent.py`、`control.py`、`ui.py` | 待答状态留在交互宿主内存，自动任务不提供提问工具 |
+| F046 | `questions.py`、`runtime/agent.py`、`control.py`、`ui.py` | 交互提问默认开启，`request_user_input: false` 关闭；自动任务不提供提问工具 |
 | F047 | `snapshots.py`、`gitpaths.py`、`server.py`、`ui.py` | 独立索引预热，发送时重查，等正式检查点记录忽略路径；恢复前规划所有路径 |
 | F048 | `runtime/agent.py`、`runtime/providers.py`、`session.py` | 仅支持的直连 Responses 模型和 API Key，默认不开启 |
 | F049 项目 | `server.py`、`web/app.js`、`web/project-panel.js` | 别名不改变路径，最近列表默认无项目 3、每项目 6、项目 4 |

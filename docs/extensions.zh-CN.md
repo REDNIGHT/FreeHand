@@ -538,10 +538,18 @@ Chrome 暂缓网络响应时已显示 60 行，已读写入 60 → 1 次；连�
 - #1174：F012、F030 在切换会话后新建草稿时复用同项目仍在途的概览，用切换代次拒绝过期响应。已知项目仍可直接
   首发。保留 `openFolder` 的父会话参数，项目、无项目、子对话的草稿和附件分别归属。复测迟到响应与输入法合成。
 
+### v0.2.1 Preview 发布基线（`4ffc5e3..455669e`，本地起点 `10af620`）
+
+- #1176：本批授权在 `runtime/agent.py` 统一控制提问工具的声明、动态提示与执行，界面隐藏不能阻止工具执行。
+  F046 在交互宿主默认开启，用户配置 `request_user_input: false` 对新会话生效；已有会话由自己的布尔配置控制。
+  关闭后仍可在普通回复中提问，不改历史、提示词文件或其他工具。自动任务、无头运行仍不提供提问工具。
+- #1163：Python 包、独立运行时和桌面包及锁文件统一为 `0.2.1`。保留 F001、F014 以及 #1170、#1171 排除策略。
+  `CHANGELOG.md` 和 [上游发布说明](releases/0.2.1.md) 记录微软原版变化，自动更新和默认通知策略不适用于 REDNIGHT。
+
 以下为检查示例。下次同步时将 `upstream` 换成本次实际合入的官方提交。测试使用隔离目录与模拟服务。
 
 ```bash
-upstream=4ffc5e3
+upstream=455669e
 git merge-base --is-ancestor "$upstream" HEAD && \
   git diff --stat "$upstream" HEAD -- src/freehand/runtime src/freehand/prompt.md
 uv run pyflakes src tests .github/scripts
