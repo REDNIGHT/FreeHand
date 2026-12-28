@@ -246,6 +246,30 @@ def resize_board(page, width):
     page.eval('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
 
 
+def test_project_segments_fill_available_width_and_scroll_when_narrow(board, chrome_page, tmp_path):
+    for name in ('客户端', '设计系统', '服务端', '帮助中心'):
+        folder = tmp_path / name
+        folder.mkdir()
+        board.client.hub.list_project(str(folder), True)
+    page = chrome_page
+    show(board, page)
+    page.wait_for("document.querySelectorAll('.wf-project').length === 5")
+    assert page.eval("$('wf-projects').scrollWidth > $('wf-projects').clientWidth")
+
+    def widths(width):
+        resize_board(page, width)
+        return page.eval("""(() => {
+            const row = $('wf-projects'), end = row.lastElementChild.getBoundingClientRect().right;
+            const edge = $('waterfall').getBoundingClientRect().right;
+            return [edge - end, ...[...row.children].map(b => b.getBoundingClientRect().width)];
+        })()""")
+
+    gap, *before = widths(560)
+    wider_gap, *after = widths(660)
+    assert 0 <= gap == wider_gap <= 6
+    assert [a - b for a, b in zip(after, before)] == pytest.approx([20] * 5, abs=.02)
+
+
 def test_board_expands_selected_then_leftmost_and_shares_spare_width(board, chrome_page):
     page = chrome_page
     flows = [board.flow] + [board.post('add', directory=name, branch=name, **board.source)['id']
@@ -269,7 +293,7 @@ def test_board_expands_selected_then_leftmost_and_shares_spare_width(board, chro
         icons = page.eval("""[...document.querySelectorAll('.wf-lane')].map(button =>
             button.querySelector('svg path')?.getAttribute('d') === ICONS.treeFlow)""")
         assert icons == [i in wide for i in range(len(flows))]
-        spare = max(0, width - 10 - 32 - 39 * len(flows) - 81 * len(wide)) / len(flows)
+        spare = max(0, width - 10 - 24 - 39 * len(flows) - 81 * len(wide)) / len(flows)
         for i, (face, controls, *widths) in enumerate(columns):
             assert face == controls == (i in wide)
             expected = (120 if face else 39) + spare
@@ -281,12 +305,12 @@ def test_board_expands_selected_then_leftmost_and_shares_spare_width(board, chro
                 Math.abs(face - center(document.querySelectorAll('.wf-lane')[i])) < .02;
         })""")
 
-    check(317, [])
-    check(318, [0])
+    check(309, [])
+    check(310, [0])
     click(page, f'.wf-lane[data-flow="{flows[3]}"]')
     page.wait_for("!!document.querySelector('.wf-info dd')")
-    check(398, [3])
-    check(399, [0, 3])
+    check(390, [3])
+    check(391, [0, 3])
     check(507, [0, 1, 3])
     review_screenshots(page, 'waterfall-width-selected')
     click(page, f'.wf-dot[data-id="{tasks[4]}"]')
@@ -373,7 +397,7 @@ def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, ch
                     guides[0] + parseFloat(band.width) === right,
                 running_reaches_done: runs.every((run, i) =>
                     rect(run).height === 44 && rect(run).bottom === rect(ends[i]).top),
-                paint_follows_guides: right <= rect(document.querySelector('.wf-add')).left &&
+                paint_follows_guides: Math.abs(right - rect(document.querySelector('.wf-add')).left) < .1 &&
                     stages.every(({style, left, start, end}) => left === start &&
                         left + parseFloat(style.width) === end),
                 distinct_fills: new Set([fill, running, 'rgba(0, 0, 0, 0)']).size === 3,
@@ -1142,7 +1166,7 @@ def test_merge_link_and_tree_entry(board, chrome_page, monkeypatch):
     review_screenshots(page, 'waterfall-versions')
     link = "document.querySelector('[data-stage=versions] svg path').getAttribute('d')"
     original = page.eval(link)
-    resize_board(page, 277)
+    resize_board(page, 273)
     assert page.eval(link) != original
     resize_board(page, 320)
     assert page.eval("document.querySelectorAll('.wf-ref').length === 6")

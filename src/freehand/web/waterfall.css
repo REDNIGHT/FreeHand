@@ -8,13 +8,13 @@
 #side:has(#waterfall:not([hidden])) .resize-side::after { left: 0; }
 #sessions:has(#waterfall:not([hidden]))::after { display: none; }
 #wf-projects { display: flex; flex: none; overflow-x: auto; scrollbar-width: thin; gap: 1px;
-  width: max-content; max-width: calc(100% - 26px); margin: 0 12px 11px 14px; padding: 2px;
+  margin: 0 4px 11px 14px; padding: 2px;
   background: light-dark(#e6e6ea, #242428); border-radius: 9px; }
 .desktop.mac #wf-projects { margin-bottom: 9px; }
 .wf-project, .wf-lane { display: flex; align-items: center; justify-content: center; gap: 5px;
   color: var(--muted); font-weight: 500; }
 .wf-project .i, .wf-lane .i { width: 14px; height: 14px; flex: none; }
-.wf-project { flex: none; padding: 5px 13px; max-width: 144px; border-radius: 7px; }
+.wf-project { flex: 1 0 auto; padding: 5px 13px; max-width: 100%; border-radius: 7px; }
 #waterfall button:hover:not(:disabled, .wf-control, .wf-pin, .wf-lane, .wf-project[aria-pressed=true]) {
   background-color: var(--press); }
 .wf-project[aria-pressed=true] { background: light-dark(#fff, #414148); color: var(--ink); font-weight: 600;
@@ -31,7 +31,7 @@
 .wf-viewport::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--faint) 65%, transparent);
   border-radius: 3px; }
 
-#wf-board { --wf-label-width: 10px; --wf-narrow-width: 39px; --wf-wide-width: 120px; --wf-add-width: 32px; }
+#wf-board { --wf-label-width: 10px; --wf-narrow-width: 39px; --wf-wide-width: 120px; --wf-add-width: 24px; }
 .wf-track { --top: 29px; --toggle: 16px;
   --lane: 24px; --control: 26px; --play-size: 24px; --stage: 44px;
   --footer: calc(var(--control) + var(--lane));
@@ -178,7 +178,7 @@
   text-overflow: ellipsis; }
 .wf-lane bdi { display: block; direction: rtl; text-align: center; line-height: 17px; }
 .wf-add { grid-column: flow-end / -1; display: grid; place-items: center; background: var(--fill); border-radius: 7px;
-  width: var(--lane); height: var(--lane); place-self: end; }
+  width: var(--wf-add-width); height: var(--lane); place-self: end; }
 .wf-empty { display: flex; align-items: center; gap: 6px; margin: auto; color: var(--accent); padding: 9px; }
 .wf-toggle { position: absolute; left: 0; bottom: 0; z-index: 1;
   display: grid; place-items: center; width: var(--toggle); height: var(--toggle);
