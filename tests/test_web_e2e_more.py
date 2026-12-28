@@ -144,6 +144,32 @@ window.freehandDesktop = { platform: 'darwin', attention() {}, focus() {},
   onCommand: (fn) => { window.__command = fn; } };"""
 
 
+NOTIFY_SWITCH = """document.querySelector('#dialog .switch[aria-label="Notify when a reply is ready"]')"""
+
+
+@pytest.mark.parametrize("desktop,mode", [(False, None), (True, None), (True, "bell"), (True, "off")])
+def test_background_count_does_not_enable_reply_cards(tmp_path, isolated_home, page, desktop, mode):
+    if mode:
+        session.save_setting("notify", mode)
+    srv = FakeResponses([])
+    httpd, hub = serve(tmp_path, srv.url, page, before=DESKTOP_NOTIFY if desktop else NOTIFY)
+    try:
+        page.wait_for(f"view.notify === {json.dumps(mode)}")
+        if desktop:
+            page.eval("window.count = 0; freehandDesktop.attention = () => count++; true")
+        page.eval("document.hasFocus = () => false; ended('demo', 'Report', 'The model is done.')")
+        assert page.eval("__notes.length") == 0
+        if desktop:
+            assert page.eval("[count, __desk.length]") == [1, 0]
+        page.eval("void openSettings('defaults')")
+        page.wait_for(f"Boolean({NOTIFY_SWITCH})")
+        assert page.eval(f"{NOTIFY_SWITCH}.getAttribute('aria-checked')") == "false"
+        assert session.load_settings().get("notify") == mode
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd, srv)
+
+
 def test_in_the_desktop_app_a_finished_session_notifies_through_the_app(tmp_path, isolated_home, page):
     def slow(body):
         time.sleep(2)
@@ -154,7 +180,7 @@ def test_in_the_desktop_app_a_finished_session_notifies_through_the_app(tmp_path
     try:
         page.eval("void openSettings('defaults')")
         page.wait_for(f"Boolean({pane}) && {pane}.textContent.includes('Notifications')")
-        page.eval("document.querySelector('#dialog .switch[aria-label=\"Notify when a reply is ready\"]').click()")
+        page.eval(f"{NOTIFY_SWITCH}.click()")
         deadline = time.time() + 10
         while session.load_settings().get("notify") != "system" and time.time() < deadline:
             time.sleep(0.05)
@@ -316,7 +342,7 @@ def test_settings_ask_before_removing_or_replacing_and_say_what_they_did(tmp_pat
                                             "origin": base})
         page.eval("void openSettings('defaults')")
         page.wait_for(f"Boolean({pane}) && {pane}.textContent.includes('Notifications')")
-        page.eval("document.querySelector('#dialog .switch[aria-label=\"Notify when a reply is ready\"]').click()")
+        page.eval(f"{NOTIFY_SWITCH}.click()")
         page.wait_for(f"{pane}.textContent.includes('Notifications are blocked for this page')")
         assert session.load_settings().get("notify") is None
         assert not page.exceptions, page.exceptions

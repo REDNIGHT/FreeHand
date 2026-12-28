@@ -494,10 +494,16 @@ Chrome 暂缓网络响应时已显示 60 行，已读写入 60 → 1 次；连�
 - #1139、#1141：桌面原生编辑和复制菜单，Windows 顶栏与缩放快捷键。#952 修正 TUI 宽字符拖选。`eeac553` 支持
   Markdown 围栏预览、查看和复制源码，查找只匹配当前视图，翻译不改正文。未改动内核、模型协议、HTML 导出或更新设置。
 
+### v0.2.0 后第五批第一段：Windows 任务栏计数（`7ef5e80..42961c8`，本地起点 `40c9046`）
+
+- #1144：`desktop/preload.js` 绘制后台完成数，`desktop/main.js` 丢弃过期结果，窗口重新获得焦点后清零。
+  Windows 超过 99 显示 `99+`，macOS 保留 Dock 计数，Linux 保留闪烁。计数独立于 `notify`；不采用上游默认开启
+  桌面回复卡片的策略，仅显式 `system` 开启。复测 `test_desktop_notifications.py` 和 `test_web_e2e_more.py`。
+
 以下为检查示例。下次同步时将 `upstream` 换成本次实际合入的官方提交。测试使用隔离目录与模拟服务。
 
 ```bash
-upstream=7ef5e80
+upstream=42961c8
 git merge-base --is-ancestor "$upstream" HEAD && \
   git diff --stat "$upstream" HEAD -- src/freehand/runtime src/freehand/prompt.md
 uv run pyflakes src tests .github/scripts
