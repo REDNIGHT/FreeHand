@@ -1721,15 +1721,18 @@ async function fileMenu(anchor, sid, path, extra = []) {
   ]);
 }
 
-function fileClick(event, extra = []) {
+function handleFileClick(event, extra = []) {
   const target = event.target.closest("[data-file], img.md-img[role=button]");
-  if (!target) return;
+  if (!target) return false;
   event.preventDefault();
-  if (!view.session) { toast("Open a session to use this file."); return; }
   const sid = view.session, path = target.dataset.file || target.dataset.path;
-  if (event.type === "contextmenu" || target.classList.contains("file-more")) void fileMenu(target, sid, path, extra);
+  if (!sid) toast("Open a session to use this file.");
+  else if (event.type === "contextmenu" || target.classList.contains("file-more")) {
+    void fileMenu(target, sid, path, extra);
+  }
   else if (target.matches("img.md-img")) viewPicture(event);
   else previewFile(sid, path);
+  return true;
 }
 
 // Every image entry point shares the same fitted, zoomable viewer; documents keep their side-panel tabs.
@@ -8445,8 +8448,8 @@ find.addEventListener("keydown", (event) => {
   if (event.key === "ArrowDown") { event.preventDefault(); $("sessions").querySelector(".row")?.focus(); }
 });
 find.addEventListener("blur", () => { if (!find.value) search(false); });
-for (const node of [log, $("drawer-body")]) node.addEventListener("click", fileClick);
-$("drawer-body").addEventListener("contextmenu", fileClick);
+for (const node of [log, $("drawer-body")]) node.addEventListener("click", handleFileClick);
+$("drawer-body").addEventListener("contextmenu", handleFileClick);
 // A single temporary range sits above the live messages. Replacing it never detaches the live tail.
 function leaveHistoryWindow() {
   const page = log.timelinePage;

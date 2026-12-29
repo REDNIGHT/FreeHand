@@ -162,22 +162,22 @@ function initTextQuotes() {
         || picked.sel.isCollapsed || picked.sel.getRangeAt(0) !== picked.range) return;
     insert(picked, paths);
   }, true);
-  const add = picked => {
+  const addSelection = picked => {
     if (picked.images.some(img => img.replyQuery)) void quoteReplies(picked);
     else insert(picked, picked.images.map(quoteImagePath));
   };
   log.addEventListener("contextmenu", event => {
     if (event.defaultPrevented || event.target.closest("input, textarea, [contenteditable]")) return;
     const picked = selection();
-    if (!picked) return fileClick(event);
-    const rows = [
+    const rows = picked ? [
       ["Copy", () => document.execCommand("copy"), "", `${MOD}C`],
       quoteMenuItem(() => {
-        if (selection()?.range === picked.range) add(picked);
+        if (selection()?.range === picked.range) addSelection(picked);
       }),
-    ];
-    fileClick(event, rows);
-    if (event.defaultPrevented) return;
+    ] : [];
+    // A file inside a selection gets both sets of actions in one menu.
+    if (handleFileClick(event, rows)) return;
+    if (!picked) return;
     event.preventDefault();
     popMenu(log, rows, "quote-menu", event);
   });
@@ -190,7 +190,7 @@ function initTextQuotes() {
     if (!picked) return;
     e.preventDefault();
     held = true;
-    add(picked);
+    addSelection(picked);
   }, true);
 
   // Keep native caret movement and replacement, but never leave half a quote in the draft.
