@@ -179,8 +179,6 @@ input[type="checkbox"]:focus-visible { outline: 2px solid var(--muted); outline-
   -webkit-mask: radial-gradient(circle, transparent 4px, #000 4.5px);
   mask: radial-gradient(circle, transparent 4px, #000 4.5px); }
 .quota-ring.low { background: conic-gradient(var(--fill-strong) calc((100 - var(--left)) * 1%), var(--red) 0); }
-.logo:has(#service-wrap:not([hidden])) img { width: 70px; }
-.desktop.mac .logo:has(#service-wrap:not([hidden])) img { width: 62px; }
 #service-wrap { position: relative; min-width: 0; display: flex; }
 #service-wrap:not(.fits) { visibility: hidden; overflow: clip; }
 #service .quota-ring { width: 10px; height: 10px; mask: radial-gradient(circle, transparent 2px, #000 3px); }
