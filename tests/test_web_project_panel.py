@@ -40,6 +40,7 @@ def test_select_project_and_return_to_conversation(client, chrome_page):
     select(page)
     assert page.eval("[...document.querySelectorAll('.drawer-tabs button')].map(t => t.dataset.panel)") == [
         'project', 'projectTrees', 'projectBranches', 'projectSkills']
+    assert page.eval("document.querySelector('.drawer-tabs [data-panel=project]').textContent") == '项目'
     assert page.eval("document.querySelector('.project-scripts code').textContent") == 'python -m pytest'
     click(page, '.project-heading button')
     page.eval("document.querySelector('.script-row input').select()")

@@ -1034,6 +1034,7 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
 @keyframes flow { from { background-position: 0% 0%; } to { background-position: 100% 100%; } }
 .turn.live > summary .shimmer { font-size: inherit; }
 .you .pics img { cursor: zoom-in; }
+#log .you .pics img, #log img.md-img { -webkit-user-drag: none; }
 /* The preview shares the transcript's grid cell, leaving the composer outside its shade and hit area. */
 #picture { grid-area: 1 / 1; position: relative; z-index: 5; margin: 0; width: auto; height: auto;
            max-width: none; max-height: none; padding: 16px; overflow: hidden; background: rgba(10, 10, 14, .78);

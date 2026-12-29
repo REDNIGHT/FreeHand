@@ -1,7 +1,7 @@
 // A selected project owns no conversation, terminal, or checkout binding.
 window.freehandProject = (() => {
   const tr = (en, zh) => document.documentElement.lang === 'zh-CN' ? zh : en;
-  const pages = [['project', 'Project settings', '项目设置'], ['projectTrees', 'Worktrees', '工作树'],
+  const pages = [['project', 'Project', '项目'], ['projectTrees', 'Worktrees', '工作树'],
     ['projectBranches', 'Branches', '分支']];
   const tabs = () => view.projectView.nodeId ? [] : [
     ...(view.projectView.vcs ? pages : pages.slice(0, 1)), ['projectSkills', 'Network skills', '网络技能库']];

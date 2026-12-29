@@ -354,7 +354,8 @@ class Controller:
                 "retry": self.retry, "transport_notice": self.transport_notice,
                 "elsewhere": bool(self.elsewhere and not self.busy),
                 "pinned": bool(info.get("pinned")), "archived": bool(info.get("archived")),
-                "image_max_bytes": attachments.budget(cfg),
+                "image_max_bytes": attachments.budget(cfg), "images_dir": str(self.dir / "images"),
+                "workdir": str(cfg.get("workdir") or self.cwd),
                 "read_only": cfg.get("read_only") is True,
                 "input_locked": cfg.get("input_locked") is True,
                 "waterfall_stage": self.waterfall_stage,
@@ -977,10 +978,13 @@ class Controller:
         ready = self.snaps.checkpoint_async(asked.splitlines()[0][:80], record, after=self._last_snap)
         self._last_snap = ready
         self.agent.tools_gate = ready
-        parts = []
+        parts, pictures = [], []
         for _, data in images:
-            export.store_image(self.dir, data)
+            pictures.append(export.store_image(self.dir, data).name)
             parts.append(image_part(data))
+        if pictures:
+            # The live user bubble was shown before these files had names.
+            self.emit({"type": "stored_images", "n": self.asked_count(), "pictures": pictures})
         prefix = ""
         if isinstance(text, str):
             trusted = self.agent.cfg.get("project_instructions", True) is not False
