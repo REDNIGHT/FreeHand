@@ -68,7 +68,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
   let seq = 0, key = '', state, pending, summaryRead, showSummary;
   const name = () => tr('Main branch');
   const none = () => tr('No mainline');
-  const fallback = s => s?.target === '' ? none() : tr('Mainline');
+  const fallback = s => s?.pendingTarget || (s?.target === '' ? none() : tr('Mainline'));
   function inclusionTitle(s) {
     if (!s.target) return fallback(s);
     const lines = [`${name()}: ${s.target}`];
@@ -303,7 +303,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     const live = !!s.cwd && !s.preview;
     const entries = [];
     const hg = s.vcs === 'hg';
-    const selected = s.destination || { branch: s.target, bookmark: s.targetBookmark };
+    const selected = s.destination || { branch: s.target || s.pendingTarget, bookmark: s.targetBookmark };
     function add(ref, checked) {
       const name = ref.bookmark || ref.branch;
       const bound = ref.path && ref.path !== s.mainRoot;
@@ -320,7 +320,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     if (selected.branch || selected.bookmark) add(selected, true);
     if (live) {
       entries.push({ cls: 'no-mainline', title: none(), match: none(), label: none(),
-        selected: !s.target, run: act('select', '') });
+        selected: !selected.branch, run: act('select', '') });
       for (const ref of s.targets || []) {
         if (ref.path !== selected.path || ref.branch !== selected.branch || ref.bookmark !== selected.bookmark) {
           add(ref, false);

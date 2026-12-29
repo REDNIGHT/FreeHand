@@ -9,7 +9,7 @@ from freehand.vcs import hg, hg_root
 from freehand.workbench import require
 
 
-def _ref(tree: Path, ref: dict, *, follow: bool = False) -> dict:
+def _ref(tree: Path, ref: dict, *, follow: bool = False) -> dict | None:
     # A branch and a private bookmark may have the same name. Never pass a name as a revset.
     kind = ref.get('kind')
     require(kind in ('branch', 'bookmark'), STALE, 409)
@@ -18,6 +18,10 @@ def _ref(tree: Path, ref: dict, *, follow: bool = False) -> dict:
     else:
         rows = hgflow.refs(tree, 'branches', fields='branch')
     row = next((r for r in rows if r[kind] == ref.get('name')), None)
+    if not row and follow and kind == 'branch':
+        here = hgflow.current(tree)
+        if here['new_branch'] and here['branch'] == ref.get('name'):
+            return None
     require(row, 'Mainline not found. 所选主线已不存在。', 409)
     require(follow or row['node'] == ref.get('node'), 'Mainline moved. 主线指向已变化。', 409)
     return row
@@ -42,7 +46,7 @@ def _target(root: Path, source: Path | None, ref, *, follow: bool) -> dict:
     row = _ref(dest, ref, follow=follow)
     result['hgRef'] = {key: ref[key] for key in ('kind', 'name', 'path')}
     # A logical target is not permission to switch any folder. Only an exact active match is mergeable.
-    if dest != source and (dest == main or str(dest) in records):
+    if row and dest != source and (dest == main or str(dest) in records):
         here = hgflow.current(dest)
         if (not here['new_branch'] and here['node'] == row['node'] and here['branch'] == row['branch']
                 and (ref['kind'] == 'branch' or here['bookmark'] == ref['name'])):
@@ -89,6 +93,14 @@ def bind(bench, cwd: Path, data: dict, metadata: dict, **session_options) -> Pat
     pinned = action in ('bookmark', 'deactivate')
     target = _target(root, None if creating else path, data.get('target', ''), follow=not pinned)
 
+    if action in ('branch', 'worktree'):
+        main = hgshares.main_root(root)
+        records = workbench.read_json(hgshares.registry(main))
+        branch = data.get('branch')
+        require(isinstance(branch, str) and branch, 'Name the branch. 请填写分支名。')
+        require(branch not in hgshares.working_branches(main, records),
+                'Branch already exists. Choose another name. 分支已存在，请更换名称。', 409)
+
     def prepare(tree):
         here = hgflow.current(tree)
         if action != 'use':
@@ -106,8 +118,6 @@ def bind(bench, cwd: Path, data: dict, metadata: dict, **session_options) -> Pat
         return here
 
     if creating:
-        main = hgshares.main_root(root)
-        records = workbench.read_json(hgshares.registry(main))
         if path not in (root, main):
             hgshares._selectable(main, path, records)
         name = data['directory']
@@ -115,8 +125,6 @@ def bind(bench, cwd: Path, data: dict, metadata: dict, **session_options) -> Pat
         require(name != main.name and all(checkout_guard.worktree_name(base, Path(p)) != name for p in records),
                 'Share name in use. 工作树名称已占用。', 409)
         here = prepare(path)
-        branch = data.get('branch')
-        require(isinstance(branch, str) and branch, 'Name the branch. 请填写分支名。')
         options = dict(vcs='hg', mode='branch', branch=branch, base=here['node'])
         folder = hgshares.bind(cwd, options, metadata=metadata, directory=name, prefer_name=True, **session_options)
     elif path == root:
