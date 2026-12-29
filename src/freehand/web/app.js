@@ -1647,6 +1647,7 @@ function userNode(ev) {
     const pics = el("div", "pics");
     for (const name of ev.pictures) {
       const img = el("img");
+      img.dataset.picture = name;
       img.src = authURL(`/api/sessions/${view.session}/images/${name}`);
       img.alt = "attached image";
       img.loading = "lazy";
@@ -1728,7 +1729,7 @@ function fileClick(event) {
   if (!view.session) { toast("Open a session to use this file."); return; }
   const sid = view.session, path = target.dataset.file || target.dataset.path;
   if (event.type === "contextmenu" || target.classList.contains("file-more")) void fileMenu(target, sid, path);
-  else if (target.matches("img.md-img")) viewPicture({ target });
+  else if (target.matches("img.md-img")) viewPicture(event);
   else previewFile(sid, path);
 }
 
@@ -1760,7 +1761,7 @@ const PICTURES = ".pics > img, .image-preview > img, img.md-img[src], img.md-img
 function viewPicture(event) {
   const source = event.target.closest(".image-preview")?.querySelector("img")
     || (event.target.tagName === "IMG" ? event.target : null);
-  if (!source) return;
+  if (!source || (event.detail && getSelection().containsNode(source))) return;
   let shown = [...(source.closest(".pics, #thumbs, .say")?.querySelectorAll(PICTURES) || [])];
   if (!shown.includes(source)) shown = [source];
   showPictures(shown.map((img) => ({ url: isSVG(img.dataset.path) ? null : img.currentSrc || img.src,
@@ -2109,6 +2110,7 @@ function bindReplyImages(node) {
     img.setAttribute("role", "button");
     img.setAttribute("aria-label", `Preview ${img.alt || baseName(img.dataset.path)}`);
     img.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented) return;
       if (event.key === "Enter" || event.key === " ") { event.preventDefault(); img.click(); }
     });
     img.addEventListener("error", () => {
@@ -2265,6 +2267,11 @@ function showEvent(ev) {
       if (ev.type === "idle") { pollOverview(true); refreshChanged(); }
       if (ev.problem) notice(ev.problem);           // a model chosen mid-turn that could not be set
       break;
+    case "stored_images": {
+      const images = log.querySelectorAll(`.you[data-n="${ev.n}"] .pics img`);
+      images.forEach((img, i) => { img.dataset.picture = ev.pictures[i]; });
+      break;
+    }
     case "user":
       if (!view.replaying) log.querySelector(".welcome")?.remove();
       const preview = !view.replaying && !ev.queued && log.querySelector(".you.pending-first");
