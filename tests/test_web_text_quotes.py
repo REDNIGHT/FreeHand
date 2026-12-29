@@ -256,6 +256,96 @@ def test_space_quotes_selected_images_in_order_as_paths(page, tmp_path):
         e2e.stop(httpd, srv)
 
 
+def test_reply_image_quotes_follow_the_displayed_version_after_deletion_and_reuse(page, tmp_path):
+    from PIL import Image
+
+    source = tmp_path / '预览&图.png'
+    text = f'![预览]({source.name})'
+    srv = FakeResponses([[say(text)], [say(text)], [say('收到')]])
+    httpd, hub = e2e.serve(tmp_path, srv.url, page)
+    try:
+        page.eval("freehandLanguage('zh')")
+        Image.new('RGB', (224, 96), '#5778ce').save(source)
+        original = source.read_bytes()
+        e2e.send(page, '查看第一版')
+        images = "log.querySelectorAll('.say img.md-img')"
+        page.wait_for(f"view.state && !view.state.busy && {images}[0]?.naturalWidth === 224")
+        c = hub.controller(page.eval('view.session'))
+        folder = c.dir / 'image-blobs'
+        [first] = folder.glob('reply-*')
+        assert first.read_bytes() == original
+        source.unlink()
+        page.call('Page.reload')
+        page.wait_for(f"typeof view !== 'undefined' && view.state && {images}[0]?.naturalWidth === 224")
+        select(page, '.say p')
+        key(page, ' ')
+        page.wait_for("!!document.querySelector('#command-marks .quote-chip')")
+        assert page.eval('draftText().trim()') == f'<q>{first}</q>'
+        page.eval("setInput(''); grow()")
+        click(page, '.say img.md-img')
+        page.wait_for("picture.querySelector('img')?.naturalWidth === 224")
+        x, y = page.eval("""(() => { const r = picture.querySelector('img').getBoundingClientRect();
+          return [r.left, r.top]; })()""")
+        drag_between(page, (x + 16, y + 16), (x + 80, y + 80), 'middle')
+        key(page, ' ')
+        page.wait_for("!!document.querySelector('#command-marks .quote-chip')")
+        assert page.eval('draftText()').startswith(f'<q>{first}\n224 × 96 px\n')
+        assert 'x=16, y=16, width=64, height=64' in page.eval('draftText()')
+        key(page, 'Escape')
+        page.eval("setInput(''); grow()")
+
+        Image.new('RGB', (96, 144), '#269677').save(source)
+        e2e.send(page, '更新同一文件')
+        page.wait_for(f"!view.state.busy && {images}[1]?.naturalWidth === 96")
+        [second] = set(folder.glob('reply-*')) - {first}
+        assert first.read_bytes() == original and second.read_bytes() == source.read_bytes()
+        page.eval("setInput('对比两张图：'); grow()")
+        for i in (0, 1):
+            page.eval(f"input.blur(); getSelection().selectAllChildren({images}[{i}].parentElement)")
+            key(page, ' ')
+            page.wait_for(f"document.querySelectorAll('#command-marks .quote-chip').length === {i + 1}")
+        expected = f'对比两张图：<q>{first}</q> <q>{second}</q>'
+        assert page.eval('draftText().trim()') == expected
+        assert page.eval('!closePicture && !view.images.length')
+        assert page.eval("input.value.includes('▧ reply-1-') && input.value.includes('▧ reply-2-')")
+        review_screenshots(page, 'reply-image-quotes')
+        assert page.eval('saveDrafts(); freehandStorage.flush()')
+        page.call('Page.reload')
+        page.wait_for("document.querySelectorAll('#command-marks .quote-chip').length === 2")
+        assert page.eval('draftText().trim()') == expected
+        page.eval('input.focus()')
+        key(page, 'Enter')
+        page.wait_for("!view.state.busy && log.innerText.includes('收到')")
+        parts = srv.requests[-1]['input'][-1]['content']
+        assert len(parts) == 1 and parts[0]['type'] == 'input_text' and expected in parts[0]['text']
+        assert set(folder.glob('reply-*')) == {first, second}
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, srv)
+
+
+def test_missing_reply_copy_does_not_quote_a_replacement_or_change_the_draft(page, tmp_path):
+    source = tmp_path / 'chart.png'
+    source.write_bytes(e2e.PNG)
+    srv = FakeResponses([[say('![Chart](chart.png)')]])
+    httpd, hub = e2e.serve(tmp_path, srv.url, page)
+    try:
+        e2e.send(page, 'Show chart')
+        page.wait_for("view.state && !view.state.busy && log.querySelector('.say img.md-img')?.naturalWidth")
+        folder = hub.controller(page.eval('view.session')).dir / 'image-blobs'
+        [saved] = folder.glob('reply-*')
+        saved.unlink()
+        source.write_bytes(b'replacement')
+        page.eval("freehandLanguage('zh'); setInput('保留输入'); grow()")
+        select(page, '.say p')
+        key(page, ' ')
+        page.wait_for("$('notice').textContent.includes('图片副本不可用')")
+        assert page.eval('draftText()') == '保留输入'
+        assert not saved.exists() and len(srv.requests) == 1 and not page.exceptions
+    finally:
+        e2e.stop(httpd, srv)
+
+
 def test_quote_round_trip_commands_and_history(page, tmp_path, isolated_home):
     commands = isolated_home / 'commands'
     commands.mkdir(parents=True, exist_ok=True)

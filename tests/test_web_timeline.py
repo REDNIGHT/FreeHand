@@ -169,6 +169,20 @@ def test_wheel_interrupts_a_timeline_jump(page):
     assert page.eval("log.scrollTop === interrupted && document.activeElement.getBoundingClientRect().top < 0")
 
 
+def test_language_change_updates_open_timeline_and_keeps_the_original_excerpt(page):
+    draw(page, history(143))
+    page.wait_for("Boolean(document.querySelector('.timeline-mark.group'))")
+    # The most recent 64 of 143 turns start at absolute turn 80.
+    page.wait_for("!log.classList.contains('arriving')")
+    hover(page, '.timeline-mark[data-start="79"]')
+    page.wait_for("!document.querySelector('.timeline-preview').hidden")
+    before = page.eval("document.querySelector('.timeline-title').textContent")
+    page.eval("freehandLanguage('fr')")
+    assert " tours · 80–" in page.eval("document.querySelector('.timeline-meta').textContent")
+    assert page.eval("document.querySelector('.timeline-title').textContent") == before
+    assert page.eval("document.querySelector('.timeline-row').getAttribute('aria-label')").startswith('Tour 80 :')
+
+
 def test_long_chat_groups_preview_list_keyboard_and_mobile(page):
     draw(page, history(143))
     # The initial composer layout can still move the centered rail under the pointer.
