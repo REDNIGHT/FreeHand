@@ -1,6 +1,8 @@
 """Isolated real-browser tests for the new conversation checkout proposal."""
 import json
 
+import pytest
+
 from browser_ui import save_worktrees
 from browser_ui import click, key, review_screenshots
 from freehand import merge_target
@@ -126,7 +128,7 @@ def test_existing_branch_cannot_switch_and_new_branch_preserves_draft(client, ch
     assert page.eval("document.querySelector('.draft-summary [name=branch]').ariaInvalid") == 'true'
     page.eval("setInput('Keep draft'); grow()")
     click(page, '#send')
-    page.wait_for("!view.sending && $('notice').innerText.includes('Branch already exists')")
+    page.wait_for("!view.sending && $('notice').innerText.includes('already exists')")
     assert not model.requests and git(root, 'branch', '--show-current').strip() == 'main'
     assert page.eval("!view.session && input.value === 'Keep draft' && !$('checkout-draft').hidden")
     edit(page, 'branch', 'created')
@@ -236,12 +238,77 @@ def test_first_send_uses_live_branch_of_selected_worktree(client, chrome_page, m
     review_screenshots(page, 'git-live-first-send')
 
 
+def project_plus(client, page):
+    start(page, client, create(client))
+    page.eval('''document.querySelector('.proj button[title^="New conversation in "]').click()''')
+    page.wait_for("!view.session && !!document.querySelector('.draft-summary input')")
+    assert not page.eval('view.newParent')
+
+
+@pytest.mark.parametrize('case', ['switched', 'removed', 'released'])
+def test_project_plus_resolves_names_against_live_repo(client, chrome_page, model, tmp_path, case):
+    from test_web_hg_draft import send
+    root, page = client.hub.cwd, chrome_page
+    repo(root)
+    previous = tmp_path / 'manual'
+    if case == 'removed':
+        source_tree = tmp_path / 'origin'
+        git(root, 'worktree', 'add', '-b', 'source', str(source_tree))
+        git(source_tree, 'commit', '--allow-empty', '-m', 'selected source tip')
+        git(root, 'worktree', 'add', '-b', 'previous', str(previous))
+    if case == 'released':
+        git(root, 'branch', 'feature/manual')
+    save_worktrees(client)
+    if case == 'switched':
+        git(root, 'switch', '-c', 'actual')
+        git(root, 'commit', '--allow-empty', '-m', 'actual tip')
+    if case == 'removed':
+        git(root, 'worktree', 'remove', str(previous))
+    project_plus(client, page)
+    source = 'actual' if case == 'switched' else 'main'
+    assert fields(page) == [root.name, source, source]
+    if case == 'removed':
+        click(page, '.draft-trees [title$="/origin"]')
+    if case == 'released':
+        git(root, 'branch', '-d', 'feature/manual')
+    edit(page, 'directory', 'manual')
+    edit(page, 'branch', 'feature/manual')
+    if case == 'switched':
+        review_screenshots(page, 'checkout-live-source')
+    created = send(page, client).cwd
+    assert created.name == 'manual' and git(created, 'branch', '--show-current').strip() == 'feature/manual'
+    expected = 'source' if case == 'removed' else source
+    assert git(created, 'rev-parse', 'HEAD') == git(root, 'rev-parse', expected)
+    assert git(root, 'branch', '--show-current').strip() == source
+    assert len(model.requests) == 1 and not page.exceptions
+
+
+def test_typed_tree_does_not_adopt_replacement_with_same_name(client, chrome_page, model, tmp_path):
+    root, page = client.hub.cwd, chrome_page
+    repo(root)
+    old = tmp_path / 'linked'
+    git(root, 'worktree', 'add', '-b', 'original', str(old))
+    save_worktrees(client)
+    new_page(client, page)
+    edit(page, 'directory', 'linked')
+    git(root, 'worktree', 'move', str(old), str(tmp_path / 'relocated'))
+    git(root, 'worktree', 'add', '-b', 'replacement', str(old))
+    page.eval("setInput('Keep this'); grow()")
+    click(page, '#send')
+    page.wait_for("!view.sending && !$('notice').hidden")
+    assert 'replaced' in page.eval("$('notice').innerText")
+    assert not model.requests and page.eval("!view.session && input.value === 'Keep this'")
+    assert git(old, 'branch', '--show-current').strip() == 'replacement'
+
+
 def test_manual_worktree_branch_and_mainline(client, chrome_page, model):
     from test_web_hg_draft import send
     root, page = client.hub.cwd, chrome_page
     repo(root)
+    save_worktrees(client)
+    git(root, 'commit', '--allow-empty', '-m', 'after last snapshot')
+    project_plus(client, page)
     git(root, 'branch', 'release')
-    new_page(client, page)
     edit(page, 'directory', 'login')
     edit(page, 'branch', 'feature/login')
     click(page, '.draft-targets [title="No mainline"]')
@@ -252,7 +319,9 @@ def test_manual_worktree_branch_and_mainline(client, chrome_page, model):
     assert fields(page) == ['login', 'feature/login', 'release']
     assert not git(root, 'branch', '--list', 'feature/login')
     review_screenshots(page, 'manual-checkout-inputs')
+    git(root, 'commit', '--allow-empty', '-m', 'after opening draft')
     c = send(page, client)
+    assert git(c.cwd, 'rev-parse', 'HEAD') == git(root, 'rev-parse', 'HEAD')
     assert c.cwd.name == 'login' and git(c.cwd, 'branch', '--show-current').strip() == 'feature/login'
     assert merge_target.choices(c, c.cwd)['target'] == 'release'
     assert git(root, 'branch', '--show-current').strip() == 'main'
@@ -270,7 +339,7 @@ def test_occupied_branch_preserves_fields_and_message(client, chrome_page, model
     page.eval("setInput('Keep this'); grow()")
     click(page, '#send')
     page.wait_for("!view.sending && !$('notice').hidden")
-    assert 'already exists' in page.eval("$('notice').innerText")
+    assert 'already checked out' in page.eval("$('notice').innerText")
     assert fields(page) == ['other', 'main', 'main']
     assert not model.requests and page.eval("!view.session && input.value === 'Keep this'")
     assert git(root, 'worktree', 'list').count('[main]') == 1

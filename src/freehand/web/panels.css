@@ -17,6 +17,9 @@
 .drawer-tabs[hidden] { display: none; }
 .drawer-tabs button { border: 0; background: none; color: var(--soft); font-size: 12.5px; padding: 4px 8px;
                       border-radius: 7px; white-space: nowrap; cursor: pointer; line-height: 1.45; }
+.drawer-tabs [data-panel="sessionInfo"] { position: relative; margin-left: 9px; }
+.drawer-tabs [data-panel="sessionInfo"]::before { content: ""; position: absolute; left: -5px; top: 22%; bottom: 22%;
+  width: 1px; background: var(--edge); pointer-events: none; }
 .drawer-tabs button:hover { color: var(--ink); }
 .drawer-tabs button.on { color: var(--ink); background: var(--thumb); font-weight: 500;
                          box-shadow: 0 1px 2px rgba(0, 0, 0, .1), 0 0 0 .5px rgba(0, 0, 0, .05); }

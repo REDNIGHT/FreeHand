@@ -450,11 +450,10 @@
   const draftSummary = window.freehandCheckoutDraft({ tr: local, button, get, bar: draftBar, trustShare });
 
   // ---- the side panel's tabs ----------------------------------------------------------------------------------------
-  const TABS = [["changes", "Changes", "改动"], ["files", "Files", "文件"], ["git", "Git", "Git"],
-    ["preview", "Preview", "预览"], ["taskPanel", "Task panel", "任务面板"],
-    ["scheduler", "Scheduled tasks", "定时任务"], ["bot", "Bot", "Bot"]];
   const conversationTabs = () => [
-    ...(view.session ? [["sessionInfo", "Conversation", "对话"]] : []), ...TABS,
+    ["changes", "Changes", "改动"], ["files", "Files", "文件"], ["git", "Git", "Git"], ["preview", "Preview", "预览"],
+    ...(view.session ? [["sessionInfo", "Conversation", "对话"]] : []),
+    ["taskPanel", "Task panel", "任务面板"], ["scheduler", "Scheduled tasks", "定时任务"], ["bot", "Bot", "Bot"],
     ...(view.state?.waterfall_stage ? [["flow", "Flow", "流"]] : []),
   ];
   // in the panel's header, in its title's place: the tab says what the panel shows
