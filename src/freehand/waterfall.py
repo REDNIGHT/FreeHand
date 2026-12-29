@@ -295,7 +295,7 @@ class Waterfall:
         with self.lock:
             tree = self.layout(background=True)
             if refresh:
-                self.tick(tree, refresh=path)
+                self._check_flows(tree, project=path, dispatch=False)
             flows = []
             for fid, node in tree.empty_nodes.items():
                 if node['project'] != path or 'flow' not in node:
@@ -595,44 +595,48 @@ class Waterfall:
         self.finish(tree, fid, rows, task_row(rows, sid), stop, pause=pause)
         return rows
 
-    def tick(self, tree=None, *, refresh=None):
-        """A manual refresh settles this project's finished turns but never starts the next one."""
+    def tick(self):
         with self.lock:
-            if not self.active and not self.pending:
-                return
-            tree = tree or self.layout(background=True)
-            for c in list(self.pending):
-                if refresh and session.project_path(tree.nodes.get(c.dir.name, {})) != refresh:
-                    continue
-                if c.busy or c.elsewhere:
-                    continue
-                self.pending.discard(c)
-                with c.lock:
-                    try:
-                        self.sync_mode(c)
-                    except Exception as exc:
-                        fid = tree.parents.get(c.dir.name)
-                        if 'flow' not in tree.empty_nodes.get(fid, {}):
-                            raise
-                        self.fail(tree.empty_nodes[fid]['project'], fid, exc)
-            changed = set()
-            for fid, sid in list(self.active.items()):
-                node = tree.empty_nodes.get(fid)
-                if refresh and (not node or node['project'] != refresh):
-                    continue
-                if not node or 'flow' not in node:
-                    self.active.pop(fid, None)
-                    continue
+            if self.active or self.pending:
+                self._check_flows(self.layout(background=True), dispatch=True)
+
+    def _check_flows(self, tree, *, dispatch, project=None):
+        """The caller holds the board lock. Only the timer may dispatch a successor here."""
+        for c in list(self.pending):
+            if project is not None and session.project_path(tree.nodes.get(c.dir.name, {})) != project:
+                continue
+            if c.busy or c.elsewhere:
+                continue
+            self.pending.discard(c)
+            with c.lock:
                 try:
-                    rows = self.settle(tree, fid, sid) if sid else None
-                    if not refresh and fid in self.active and self.active[fid] is None:
-                        self.advance(tree, fid, rows if sid else self.rows(tree, fid, archived=True))
-                    if fid not in self.active or self.active[fid] != sid:
-                        changed.add(node['project'])
+                    self.sync_mode(c)
                 except Exception as exc:
-                    self.fail(node['project'], fid, exc)
-            for path in changed:
-                self.notify(path)
+                    fid = tree.parents.get(c.dir.name)
+                    if 'flow' not in tree.empty_nodes.get(fid, {}):
+                        raise
+                    self.fail(tree.empty_nodes[fid]['project'], fid, exc)
+        changed = set()
+        for fid, sid in list(self.active.items()):
+            node = tree.empty_nodes.get(fid)
+            if project is not None and (not node or node['project'] != project):
+                continue
+            if not node or 'flow' not in node:
+                self.active.pop(fid, None)
+                continue
+            try:
+                rows = self.settle(tree, fid, sid) if sid else None
+                waiting_for_head = fid in self.active and self.active[fid] is None
+                if dispatch and waiting_for_head:
+                    if rows is None:
+                        rows = self.rows(tree, fid, archived=True)
+                    self.advance(tree, fid, rows)
+                if fid not in self.active or self.active[fid] != sid:
+                    changed.add(node['project'])
+            except Exception as exc:
+                self.fail(node['project'], fid, exc)
+        for path in changed:
+            self.notify(path)
 
     def fail(self, path, fid, exc, *, order=None):
         sid = self.active.pop(fid, None)
