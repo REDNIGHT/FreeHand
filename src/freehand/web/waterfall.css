@@ -8,7 +8,7 @@
 #side:has(#waterfall:not([hidden])) .resize-side::after { left: 0; }
 #sessions:has(#waterfall:not([hidden]))::after { display: none; }
 #wf-projects { display: flex; flex: none; overflow-x: auto; scrollbar-width: thin; gap: 1px;
-  margin: 0 4px 11px 14px; padding: 2px;
+  margin-bottom: 11px; padding-block: 2px;
   background: light-dark(#e6e6ea, #242428); border-radius: 9px; }
 .desktop.mac #wf-projects { margin-bottom: 9px; }
 .wf-project, .wf-lane { display: flex; align-items: center; justify-content: center; gap: 5px;

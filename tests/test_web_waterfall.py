@@ -60,7 +60,8 @@ def assert_board_controls(page):
         const guides = columns.map(col => rect(col).left + parseFloat(getComputedStyle(col, '::before').left));
         return {
             project_bar: rect(project).top === box('#waterfall .side-head').bottom + 2 &&
-                rect(project).left === guides[0] && getComputedStyle(project).boxShadow !== 'none' &&
+                rect(project).left === box('#waterfall').left && rect(project).right === box('#waterfall').right &&
+                getComputedStyle(project).boxShadow !== 'none' &&
                 project.querySelector('svg path')?.getAttribute('d') === ICONS.folder,
             flow_underline: [...document.querySelectorAll('.wf-lane')].every(button => {
                 const active = button.ariaPressed === 'true';
@@ -264,15 +265,17 @@ def test_project_segments_fill_available_width_and_scroll_when_narrow(board, chr
 
     def widths(width):
         resize_board(page, width)
-        return page.eval("""(() => {
-            const row = $('wf-projects'), end = row.lastElementChild.getBoundingClientRect().right;
-            const edge = $('waterfall').getBoundingClientRect().right;
-            return [edge - end, ...[...row.children].map(b => b.getBoundingClientRect().width)];
+        left, right, *sizes = page.eval("""(() => {
+            const panel = $('waterfall').getBoundingClientRect();
+            const buttons = [...$('wf-projects').children].map(b => b.getBoundingClientRect());
+            return [buttons[0].left - panel.left, panel.right - buttons.at(-1).right, ...buttons.map(b => b.width)];
         })()""")
+        assert (left, right) == pytest.approx((0, 0), abs=.1)
+        return sizes
 
-    gap, *before = widths(560)
-    wider_gap, *after = widths(660)
-    assert 0 <= gap == wider_gap <= 6
+    before = widths(560)
+    after = widths(660)
+    review_screenshots(page, 'waterfall-projects')
     assert [a - b for a, b in zip(after, before)] == pytest.approx([20] * 5, abs=.02)
 
 
