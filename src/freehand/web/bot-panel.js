@@ -12,9 +12,9 @@
     while (edit.saving) await edit.saving;
     if (!edit.dirty) return;  // A failed write waits for the next edit, not an unrelated page event.
     edit.dirty = false;
-    const { sid, key, text, target } = edit;
-    const body = JSON.stringify(target ? { ...target.params, action: "memory", text } : { action: key, text });
-    edit.saving = fetch(target?.url || path(sid), {
+    const { sid, key, text, url, params } = edit;
+    const body = JSON.stringify({ ...params, text });
+    edit.saving = fetch(url, {
       method: "POST", headers: { ...window.freehandAuthHeaders(), "Content-Type": "application/json" },
       body, keepalive: new Blob([body]).size < 50000,
     }).then(readResponse).then(() => {
@@ -47,7 +47,8 @@
     return toggle;
   }
 
-  function editor(sid, key, value, label, placeholder, rows, setup, target) {
+  function editor(sid, key, value, label, placeholder, rows, options = {}) {
+    const { setup, url = path(sid), params = { action: key } } = options;
     const id = `${sid}:${key}`;
     const box = el("div", "bot-editor");
     box.dataset.module = key;
@@ -67,7 +68,7 @@
 
     area.addEventListener("input", () => {
       if (previewing?.()) return;
-      const edit = pending.get(id) || { sid, key, target };
+      const edit = pending.get(id) || { sid, key, url, params };
       clearTimeout(edit.timer);
       edit.text = area.value;
       edit.dirty = true;
@@ -306,7 +307,7 @@
       nodes.push(
         el("div", "bot-hint", tr("Saved duties, memory and eligible skill references are shared with AI each turn.")),
         editor(sid, "duty", data.duty, tr("Duties"), tr("Responsibilities"), 4),
-        editor(sid, "memory", data.memory, tr("Memory"), referenceHint(), 6, memoryEditor),
+        editor(sid, "memory", data.memory, tr("Memory"), referenceHint(), 6, { setup: memoryEditor }),
         scheduleModule());
       body.replaceChildren(...nodes);
     }
@@ -322,19 +323,22 @@
   });
 
   function sharedMemory(body, folder, data, flow) {
-    const sid = flow || folder, key = flow ? "flow-memory" : "project-memory";
-    const target = flow ? { url: "/api/waterfall/flows/memory", params: { path: folder, flow } }
-      : { url: "/api/workbench/project-memory", params: { folder } };
+    const { owner, key, url, params, title, hint } = flow ? {
+      owner: flow, key: "flow-memory", url: "/api/waterfall/flows/memory", params: { path: folder, flow },
+      title: tr("Flow memory"), hint: tr("When enabled, AI receives these notes each turn in this flow."),
+    } : {
+      owner: folder, key: "project-memory", url: "/api/workbench/project-memory", params: { folder },
+      title: tr("Project memory"), hint: tr("When enabled, AI receives these notes each turn in this project."),
+    };
+    const loadReferences = flow ? prefix => api(url, { ...params, action: "references", prefix }) : undefined;
     const section = el("section", `bot-panel ${key}`), head = el("div", "project-heading");
-    const title = flow ? tr("Flow memory") : tr("Project memory");
     const toggle = modeSwitch(title, data.enabled, false);
     head.append(el("h3", "", title), toggle);
-    const note = el("div", "bot-hint", flow ? tr("When enabled, AI receives these notes each turn in this flow.")
-      : tr("When enabled, AI receives these notes each turn in this project."));
-    const box = editor(sid, key, data.memory, title, referenceHint(), 6, (box, label, area) => {
+    const note = el("div", "bot-hint", hint);
+
+    function setup(box, label, area) {
       label.hidden = true;
-      skillMenu(box, area, flow ? prefix => api(target.url, { ...target.params, action: "references", prefix })
-        : undefined);
+      skillMenu(box, area, loadReferences);
       const size = el("span", "bot-hint");
       box.append(size);
       const update = () => {
@@ -345,13 +349,17 @@
       };
       area.addEventListener("input", update);
       update();
-    }, target);
+    }
+
+    const box = editor(owner, key, data.memory, title, referenceHint(), 6, {
+      setup, url, params: { ...params, action: "memory" },
+    });
     box.hidden = !data.enabled;
     toggle.onclick = guard(async () => {
       toggle.disabled = true;
       try {
-        await flush(sid);
-        const result = await api(target.url, { ...target.params, action: "set-enabled", enabled: box.hidden });
+        await flush(owner);
+        const result = await api(url, { ...params, action: "set-enabled", enabled: box.hidden });
         toggle.setAttribute("aria-checked", String(result.enabled));
         box.hidden = !result.enabled;
       } finally { toggle.disabled = false; }

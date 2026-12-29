@@ -80,8 +80,10 @@ def resolve_references(c, text: str) -> list[dict]:
     return [available[token] for token in tokens if token in available]
 
 
-def prompt_suffix(c) -> str:
-    project = session.project_path(session._header(c.dir))
+def prompt_suffix(c, *, info: dict | None = None) -> str:
+    if info is None:
+        info = session._header(c.dir)
+    project = session.project_path(info)
     if not project:
         return ''
     return memory_prompt(c, _entry(session.load_settings(), project), 'project_memory', '项目')

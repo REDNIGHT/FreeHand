@@ -15,7 +15,8 @@ def _flow_hint(c, info) -> str:
 def suffix(c, *, command: dict) -> str:
     manual = (command.get('name') == 'merge' and command.get('kind') == 'builtin'
               or command.get('kinds', {}).get('merge') == 'builtin')
-    info = session._header(c.dir) if c.waterfall_stage else {}
-    return (auto_merge.prompt_suffix(c, manual=manual) + project_memory.prompt_suffix(c)
-            + flow_memory.prompt_suffix(c, info.get('tree_parent')) + bot_context.prompt_suffix(c)
-            + _flow_hint(c, info))
+    info = session._header(c.dir)
+    # An ordinary conversation can have a tree parent too.
+    flow_id = info.get('tree_parent') if c.waterfall_stage else None
+    return (auto_merge.prompt_suffix(c, manual=manual) + project_memory.prompt_suffix(c, info=info)
+            + flow_memory.prompt_suffix(c, flow_id) + bot_context.prompt_suffix(c) + _flow_hint(c, info))
