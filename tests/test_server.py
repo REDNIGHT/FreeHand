@@ -437,7 +437,8 @@ def test_a_short_lived_ticket_authorizes_only_asset_routes(client):
     with urllib.request.urlopen(f"{client.base}/api/sessions/{sid}/file?path=dot.png&ticket={ticket}",
                                 timeout=20) as resp:
         assert resp.status == 200 and resp.read().startswith(b"\x89PNG")
-    for path in (f"/api/sessions/{sid}/context", f"/api/sessions/{sid}/export", "/api/state"):
+    for path in (f"/api/sessions/{sid}/context", f"/api/sessions/{sid}/export",
+                 f"/api/sessions/{sid}/reply-image-path", "/api/state"):
         with pytest.raises(urllib.error.HTTPError) as refused:
             urllib.request.urlopen(f"{client.base}{path}?ticket={ticket}", timeout=20)
         assert refused.value.code == 403
@@ -1227,7 +1228,12 @@ def test_reply_images_follow_a_branch_but_not_file_previews_or_other_sessions(pr
     at = f"/api/sessions/{sid}"
     preview = "/file?path=" + urllib.parse.quote(str(source))
     reply = preview + "&reply=1"
+    quote = reply.replace("/file?", "/reply-image-path?")
+    assert project.request(at + quote)[0] == 404  # A lookup alone must not create a copy.
     assert project.raw(at + reply)[1] == image
+    [saved] = (c.dir / control.imagefiles.DIRECTORY).glob("reply-*")
+    assert project.request(at + quote) == (200, {"path": str(saved)})
+    assert project.request(at + quote + "0")[0] == 404
     assert not export.stored_images(c.dir)  # Reply images never change the order of user attachments.
     source.unlink()
     assert project.request(at + preview)[0] == 404
@@ -1237,6 +1243,10 @@ def test_reply_images_follow_a_branch_but_not_file_previews_or_other_sessions(pr
     status, branch = project.request(at + "/branch", {"n": 0})
     assert status == 200
     assert project.raw(f"/api/sessions/{branch['id']}" + reply)[1] == image
+    assert project.request(f"/api/sessions/{other}" + quote)[0] == 404
+    fork = project.hub.controller(branch['id']).dir / control.imagefiles.DIRECTORY / saved.name
+    assert project.request(f"/api/sessions/{branch['id']}" + quote) == (200, {"path": str(fork)})
+    assert fork != saved and fork.read_bytes() == image
 
 
 def test_reply_image_storage_is_optional_and_only_copies_allowed_images(project, monkeypatch):

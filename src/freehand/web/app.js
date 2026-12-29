@@ -2138,7 +2138,11 @@ function bindReplyImages(node) {
     }, { once: true });
     const reply = Number.isSafeInteger(node.replyTurn) ? `&reply=${node.replyTurn}` : "";
     if (isSVG(img.dataset.path)) lazySVG(img, view.session, img.dataset.path);
-    else img.src = authURL(`/api/sessions/${view.session}/file?path=${encodeURIComponent(img.dataset.path)}${reply}`);
+    else {
+      const query = `path=${encodeURIComponent(img.dataset.path)}${reply}`;
+      if (reply) img.replyQuery = query;  // Quote exactly the version this image loaded, without its asset ticket.
+      img.src = authURL(`/api/sessions/${view.session}/file?${query}`);
+    }
   }
 }
 

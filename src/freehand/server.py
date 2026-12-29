@@ -1274,6 +1274,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(404, "No such image.")
             kind = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
             self.reply(200, path.read_bytes(), kind[path.suffix[1:]], {"Cache-Control": "private, max-age=86400"})
+        elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "reply-image-path":
+            # Quoting must never recreate a missing snapshot from a path that may now hold a different image.
+            saved = hub.controller(parts[2]).reply_image_path(query.get("path", ""), query.get("reply", ""))
+            if saved is None or not saved.is_file():
+                raise ApiError(404, "The saved reply image is unavailable.")
+            self.json({"path": str(saved)})
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "file":
             data, kind = hub.controller(parts[2]).reply_image(query.get("path", ""), query.get("reply", ""))
             self.reply(200, data, kind, {"Cache-Control": "no-store"})

@@ -6,6 +6,8 @@ const quoteLabels = new Map();
 const quoteLabel = (raw, query = "") => {
   const limit = 10;
   const text = raw.trim().replace(/\s+/g, " ").replaceAll("❞", "”").replaceAll("❝", "“");
+  const saved = !query && pathKey(text).match(/\/image-blobs\/(reply-\d+)-([a-f0-9]{64})$/);
+  if (saved) return `❝▧ ${saved[1]}-${saved[2].slice(0, 6)}…❞`;
   if (!query && (text.startsWith("/") || windowsPath(text)) && isImagePath(text) && !raw.includes("\n")) {
     return `❝▧ ${baseName(text)}❞`;
   }
@@ -72,7 +74,7 @@ function quoteImagePath(img) {
   return joinPath(view.state.workdir, path);
 }
 
-function selectedQuotes(sel, images) {
+function selectedQuotes(sel, images, paths) {
   if (!images.length) return rememberQuote(sel.toString());
   const parts = [], rest = sel.getRangeAt(0).cloneRange();
   // Read each stretch through Selection, not textContent: preserve visible line breaks and omit hidden UI.
@@ -82,11 +84,11 @@ function selectedQuotes(sel, images) {
     const text = sel.toString();
     if (text.trim()) parts.push(rememberQuote(text));
   };
-  for (const img of images) {
+  for (const [i, img] of images.entries()) {
     const before = rest.cloneRange();
     before.setEndBefore(img);
     addText(before);
-    parts.push(rememberQuote(quoteImagePath(img)));
+    parts.push(rememberQuote(paths[i]));
     rest.setStartAfter(img);
   }
   addText(rest);
@@ -144,6 +146,25 @@ function initTextQuotes() {
   document.addEventListener("selectionchange", () => { if (hint?.isConnected && !selection()) hide(); });
   log.addEventListener("scroll", hide, { passive: true });
   document.addEventListener("keyup", e => { if (e.key === " ") held = false; }, true);
+  const insert = (picked, paths) => {
+    const label = selectedQuotes(picked.sel, picked.images, paths);
+    hide();
+    picked.sel.removeAllRanges();
+    const at = input.selectionEnd;
+    const prefix = /(?:^|\s)\/[\w-]+$/.test(input.value.slice(0, at)) ? " " : "";
+    input.focus({ preventScroll: true });
+    replaceInputRange(at, at, prefix + label + " ");
+    revealLastLine();
+  };
+  const quoteReplies = guard(async picked => {
+    const load = sessionLoad, draft = input.value;
+    const paths = await Promise.all(picked.images.map(img => img.replyQuery
+      ? api(at(`reply-image-path?${img.replyQuery}`)).then(data => data.path) : quoteImagePath(img)));
+    // A late lookup must not insert a quote into a different selection, draft or conversation.
+    if (load !== sessionLoad || input.value !== draft || input.disabled || dialog.open
+        || picked.sel.isCollapsed || picked.sel.getRangeAt(0) !== picked.range) return;
+    insert(picked, paths);
+  }, true);
   document.addEventListener("keydown", e => {
     if (e.key !== " " || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || composing(e)) return;
     if (held && e.repeat) { e.preventDefault(); return; }
@@ -152,14 +173,8 @@ function initTextQuotes() {
     if (!picked) return;
     e.preventDefault();
     held = true;
-    const label = selectedQuotes(picked.sel, picked.images);
-    hide();
-    picked.sel.removeAllRanges();
-    const at = input.selectionEnd;
-    const prefix = /(?:^|\s)\/[\w-]+$/.test(input.value.slice(0, at)) ? " " : "";
-    input.focus({ preventScroll: true });
-    replaceInputRange(at, at, prefix + label + " ");
-    revealLastLine();
+    if (picked.images.some(img => img.replyQuery)) void quoteReplies(picked);
+    else insert(picked, picked.images.map(quoteImagePath));
   }, true);
 
   // Keep native caret movement and replacement, but never leave half a quote in the draft.

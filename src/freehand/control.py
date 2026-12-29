@@ -1507,17 +1507,24 @@ class Controller:
 
     IMAGE_FILE_MAX = 20_000_000
 
-    def reply_image(self, raw: str, turn: str) -> tuple[bytes, str]:
-        """Freeze only inline images actually requested by the page, not file previews or Markdown examples."""
-        from freehand.server import ApiError
+    def reply_image_path(self, raw: str, turn: str) -> Path | None:
         if not turn.isascii() or not turn.isdecimal() or len(turn) > 16:
-            return self.image_file(raw)
+            return None
         # Each model call has its own journal turn. A later chart can reuse the same temporary filename.
         # Keep these with the blobs copied by a fork, never among the numbered user attachments.
         folder = self.dir / imagefiles.DIRECTORY
         saved = folder / f"reply-{turn}-{hashlib.sha256(raw.encode()).hexdigest()}"
+        return None if osutil.is_link(folder) or osutil.is_link(saved) else saved
+
+    def reply_image(self, raw: str, turn: str) -> tuple[bytes, str]:
+        """Freeze only inline images actually requested by the page, not file previews or Markdown examples."""
+        from freehand.server import ApiError
+        saved = self.reply_image_path(raw, turn)
+        if saved is None:
+            return self.image_file(raw)
+        folder = saved.parent
         try:
-            if not osutil.is_link(folder) and not osutil.is_link(saved) and saved.is_file():
+            if saved.is_file():
                 return self.image_file(str(saved))
         except (OSError, ApiError):  # A damaged snapshot can be replaced if the original is still there.
             pass

@@ -1603,6 +1603,7 @@
   // Match preformatted UI labels only. New dynamic labels should use tr(key, ...values) directly.
   // REDNIGHT-specific labels are separate from the shared 16-language catalog.
   const localZh = {
+    "The saved reply image is unavailable.": "无法引用此图片：回复中的图片副本不可用。",
     ["Continue this conversation in $1? Files stay in place. Undo applies only to the selected worktree. "
       + "Close this conversation’s terminals first."]: "在 $1 继续当前会话？文件不会移动，撤销只影响所选工作树。请先关闭当前会话的终端。",
     "Remove quotes before running a shell command.": "请先移除引用，再运行终端命令。",
