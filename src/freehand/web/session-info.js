@@ -107,26 +107,40 @@
         threshold.value = percent.value ? Math.round(percent.valueAsNumber * size / 100) : "";
         update();
       };
+      const budgets = [["reserve_tokens", tr("Headroom")], ["keep_recent_tokens", tr("Keep recent verbatim")]]
+        .map(([name, label]) => {
+          const input = el("input"), unit = el("span", "window-field");
+          Object.assign(input, { type: "number", name, min: 0, required: true, oninput: update });
+          input.defaultValue = override?.[name] ?? saved[name] ?? opts[name];
+          input.setAttribute("aria-label", label);
+          unit.append(input, " tokens");
+          return { input, field: row(label, unit) };
+        });
       const note = el("p"), enabled = () => auto.getAttribute("aria-checked") === "true";
       function update() {
-        save.disabled = enabled() === Boolean(saved.enabled) && threshold.value === String(fixed);
+        save.disabled = enabled() === Boolean(saved.enabled) && threshold.value === String(fixed)
+          && budgets.every(({ input }) => input.value === input.defaultValue);
         note.textContent = !enabled() ? tr(
           "Off: the fixed threshold is ignored. Compaction may still run near the limit.")
           : !size ? tr("Context window unknown") : tr("Saved as tokens. Leave blank for the window minus headroom.");
       }
       update();
-      form.replaceChildren(row(label, auto), row(title, fields), note,
-        row(tr("Headroom"), tokens(opts.reserve_tokens)),
-        row(tr("Keep recent verbatim"), tokens(opts.keep_recent_tokens)));
+      form.replaceChildren(row(label, auto), row(title, fields), note, ...budgets.map(b => b.field));
       if (pending || waiting) form.append(el("p", "", tr("Changes apply after this turn.")));
       form.append(save);
       form.onsubmit = guard(async event => {
         event.preventDefault();
         const value = { ...saved, enabled: enabled() };
-        const next = threshold.value === "" ? null : threshold.valueAsNumber;
-        if (perModel) {
-          value.model_overrides = { ...saved.model_overrides, [key]: { ...override, threshold_tokens: next } };
-        } else value.threshold_tokens = next;
+        // Edit only changed fields at their current scope, leaving inherited defaults alone.
+        const local = { ...override };
+        if (threshold.value !== String(fixed)) {
+          (perModel ? local : value).threshold_tokens = threshold.value === "" ? null : threshold.valueAsNumber;
+        }
+        for (const { input } of budgets) {
+          if (input.value === input.defaultValue) continue;
+          (input.name in local ? local : value)[input.name] = input.valueAsNumber;
+        }
+        if (override) value.model_overrides = { ...saved.model_overrides, [key]: local };
         save.disabled = true;
         try {
           const result = await api(`/api/sessions/${sid}/config`, { key: "session_compaction", value });

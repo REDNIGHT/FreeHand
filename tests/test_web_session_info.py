@@ -83,6 +83,45 @@ def test_info_model_threshold_is_capped_and_preserves_other_budgets(client, chro
     assert not page.exceptions
 
 
+def test_compaction_budgets_are_editable_for_this_conversation_only(client, chrome_page):
+    from browser_ui import click, review_screenshots
+    page = chrome_page
+    sid, other = web.create(client), web.create(client)
+    c = client.hub.controller(sid)
+    session.set_title(c.dir, '压缩设置')
+    defaults = session.read_settings().get('compaction')
+    untouched = client.hub.controller(other).state()['compaction']
+    key = f"{c.state()['provider']}/{c.state()['model']}"
+    c._save_config({'context_window': 100000, 'compaction': {
+        'enabled': True, 'threshold_tokens': 95000, 'keep_recent_tokens': 25000,
+        'model_overrides': {key: {'keep_recent_tokens': 9000}, 'other/model': {'reserve_tokens': 5000}}}})
+    web.start(page, client, sid)
+    page.set_viewport(1440, 960)
+    page.eval("freehandLanguage('zh'); freehandPanels.openPanel('sessionInfo')")
+    page.wait_for(f"{PANEL}?.textContent.includes('83,616 tokens')")
+    reserve = '.session-info input[name=reserve_tokens]'
+    recent = '.session-info input[name=keep_recent_tokens]'
+    for field, initial, new in [(reserve, '16384', '12000'), (recent, '9000', '0')]:
+        click(page, field)
+        assert page.eval('document.activeElement.value') == initial
+        page.eval('document.activeElement.select()')
+        page.call('Input.insertText', {'text': new})
+    assert c.state()['compaction_status']['limit'] == 83616
+    click(page, '.session-info form .btn')
+    page.wait_for(f"{PANEL}?.textContent.includes('88,000 tokens')")
+    assert c.state()['compaction_status']['keep_recent_tokens'] == 0
+    saved = json.loads((c.dir / 'config.json').read_text())['compaction']
+    assert saved == {'enabled': True, 'threshold_tokens': 95000, 'reserve_tokens': 12000, 'keep_recent_tokens': 25000,
+                     'model_overrides': {key: {'keep_recent_tokens': 0}, 'other/model': {'reserve_tokens': 5000}}}
+    assert session.read_settings().get('compaction') == defaults
+    assert client.hub.controller(other).state()['compaction'] == untouched
+    review_screenshots(page, 'conversation-budgets')
+    for field in (reserve, recent):
+        assert page.eval(f"['', '-1', '1.5'].every(n => {{ const f = document.querySelector('{field}');"
+                         "f.value = n; return !f.checkValidity(); })")
+    assert not page.exceptions
+
+
 def test_context_usage_pins_to_main_panel_edges(client, chrome_page):
     page = chrome_page
     sid = web.create(client)
