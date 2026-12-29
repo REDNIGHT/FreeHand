@@ -56,14 +56,12 @@ def _extract(archive: zipfile.ZipFile, directory: str, target: Path) -> None:
     prefix = directory + '/' if directory else ''
     if not prefix and any(name.startswith('skills/') for name in files):
         prefix = 'skills/'
-    packages = {name[len(prefix):].split('/')[0] for name in files if name.startswith(prefix)
-                and name.endswith('/SKILL.md') and name[len(prefix):].count('/') == 1}
     total = 0
     for name, entry in files.items():
         if not name.startswith(prefix):
             continue
         parts = name[len(prefix):].split('/')
-        if parts[0] not in packages:
+        if f'{prefix}{parts[0]}/SKILL.md' not in files:
             continue
         if any(p in ('', '.', '..') or '\\' in p or ':' in p for p in parts):
             raise ValueError('Invalid skill archive path.')
