@@ -2135,7 +2135,6 @@ export default {
   "Let AI schedule the next wake": "Дозволити ШІ запланувати наступний запуск",
   "Library description": "Опис бібліотеки",
   "List": "Список",
-  "Load bookmarks": "Завантаження закладок",
   "Load failed. Retry": "Завантаження не вдалося",
   "Loading branches and bookmarks…": "Гілки і закладки · Завантаження…",
   "Loading branches…": "Гілки · Завантаження…",

@@ -34,15 +34,17 @@
 .draft-prefixes .sub { width: 100%; color: var(--muted); font-size: 12px; }
 #checkout-draft .draft-prefixes button { background: var(--fill); overflow-wrap: anywhere; white-space: normal; }
 #checkout-draft .draft-prefixes button:hover { background: var(--selected); color: var(--violet); }
-#checkout-draft .draft-target, #checkout-draft .hg-load-marks { width: 100%; }
+#checkout-draft .draft-target { width: 100%; }
 .draft-target[aria-pressed=true]::after { content: '✓'; margin-inline-start: auto; }
+.draft-targets .sub { color: var(--muted); font-size: 12px; padding: 4px 7px 2px; }
+.draft-target:has(.hg-target)::after { flex: 0 0 14px; }
+.draft-target[aria-pressed=false]:has(.hg-target)::after { content: ''; }
 .draft-branch-row { display: flex; align-items: center; gap: 6px; padding: 5px 7px; }
 .draft-branch-row small { margin-inline-start: auto; color: var(--muted); white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; }
 #checkout-draft:has(> .draft-summary) { margin-top: 1lh; }
 .draft-summary { display: grid; grid-template-columns: 4fr repeat(3, 7fr); padding-bottom: 8px; color: var(--muted); }
 .draft-summary:has([name=bookmark]) { grid-template-columns: 4fr repeat(4, 6fr); }
-.draft-bookmarks button:disabled { opacity: .55; }
 .draft-summary > * { display: flex; align-items: center; min-width: 0; gap: 6px;
   padding: 5px 8px; border: 1px solid var(--hair); border-radius: 7px; background: var(--fill); }
 .draft-summary > :focus-within { border-color: var(--violet); color: var(--violet); background: var(--bg); }
@@ -60,6 +62,7 @@
 }
 @container (max-width: 480px) {
   .draft-summary > * > .i { display: none; }
+  .draft-summary:has([name=bookmark]) .i:has(+ [name=target]) { display: block; }
 }
 @media (max-height: 560px) {
   main:has(#checkout-draft:not([hidden])) #log:has(> .welcome) { padding-block: 0; }

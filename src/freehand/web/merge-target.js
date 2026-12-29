@@ -51,6 +51,45 @@ function mergeSuccessNote(merge) {
   return note;
 }
 
+// A branch belongs to the store; a bookmark belongs to a particular working folder.
+function hgTargetFolder(path, main, base) {
+  if (path === main) return freehandI18n.tr('Main');
+  const prefix = base + '/';
+  return pathKey(path).startsWith(prefix) ? pathKey(path).slice(prefix.length) : baseName(path);
+}
+
+function hgTargetTitle({ branch, bookmark, path }) {
+  const { tr } = freehandI18n;
+  return [bookmark && `${tr('Bookmark')}: ${bookmark}`, branch && `${tr('Branch')}: ${branch}`,
+    path && `${tr('Worktree')}: ${path}`].filter(Boolean).join('\n');
+}
+
+// The pinned selection can also appear in the candidates. Count distinct folders before filtering.
+function duplicateHgBookmarks(refs) {
+  const folders = new Map(), repeated = new Set();
+  for (const { bookmark, path } of refs) {
+    if (!bookmark || !path) continue;
+    if (folders.has(bookmark) && folders.get(bookmark) !== path) repeated.add(bookmark);
+    folders.set(bookmark, path);
+  }
+  return repeated;
+}
+
+function hgTargetLabel(refLabel, ref, main, base, duplicates) {
+  const { branch, bookmark, path } = ref;
+  const row = el('span', 'hg-target');
+  const name = refLabel(bookmark || branch, !!bookmark);
+  row.append(name);
+  if (path && (bookmark || path !== main)) {
+    name.removeAttribute('title');
+    row.title = hgTargetTitle(ref);
+    if (bookmark && duplicates.has(bookmark)) {
+      row.append(el('bdi', 'raw hg-target-folder', hgTargetFolder(path, main, base)));
+    }
+  }
+  return row;
+}
+
 // Selecting a target never checks it out in the conversation's working folder.
 window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKey, reconcileMenu,
   get, post, refresh, refRefresh }) => {
@@ -66,12 +105,12 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
   anchor.hidden = quick.hidden = true;
   bar.append(quick, anchor);
   let seq = 0, key = '', state, pending, summaryRead, showSummary;
-  const name = () => tr('Main branch');
+  const name = () => state?.vcs === 'hg' ? tr('Mainline') : tr('Main branch');
   const none = () => tr('No mainline');
   const fallback = s => s?.pendingTarget || (s?.target === '' ? none() : tr('Mainline'));
   function inclusionTitle(s) {
     if (!s.target) return fallback(s);
-    const lines = [`${name()}: ${s.target}`];
+    const lines = [`${name()}: ${s.destination?.bookmark || s.target}`];
     if (s.merged != null) lines.push(s.merged
       ? tr('→ Main includes the current branch')
       : tr('→ Main does not yet include the current branch'));
@@ -89,7 +128,8 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     anchor.hidden = quick.hidden = !s?.branch;
     panelButton.disabled = anchor.hidden || anchor.disabled;
     const label = s?.target ? (s.destination ? labelOf(s.destination) : s.target) : fallback(s);
-    panelLabel.textContent = s?.target ? `${tr('Mainline branch')} · ${label}` : label;
+    const title = s?.vcs === 'hg' ? tr('Mainline') : tr('Mainline branch');
+    panelLabel.textContent = s?.target ? `${title} · ${label}` : label;
     panelButton.title = s?.destination ? `${label} · ${s.destination.path}` : label;
     if (anchor.hidden) return;
     chip(anchor, null, s.target || fallback(s), inclusionTitle(s), s.destination?.bookmark || s.targetBookmark);
@@ -142,7 +182,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       draw(s.preview ? preview(s) : { branch: s.branch, bookmark: s.bookmark, vcs: s.vcs });
     } else draw(state);
   }
-  // The Hg badge already has both revisions. Only ask for public choices, never re-read private Shares.
+  // The Hg badge already has both revisions. Load the main repository candidates independently of Shares.
   function read(force) {
     const here = placeKey(), cwd = view.state.cwd;
     if (!force && pending?.here === here) return pending.promise;
@@ -179,6 +219,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     if (apply && !apply(data)) return;
     // Summary responses do not enumerate candidates. Keep the list while its independent refresh runs.
     if (data.mainRoot && data.mainRoot === state?.mainRoot && data.root === state.root) {
+      data.worktreeBase = state.worktreeBase;
       data.targets = state.targets;
       data.refreshed = state.refreshed;
     }
@@ -190,7 +231,8 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     if (toggleMenuClosed(trigger)) return;
     closeMenus();
     const here = placeKey(), footer = el('div', 'merge-footer');
-    const reload = refRefresh(tr('Refresh mainline branches'), () => load(true));
+    let bookmarks = [];
+    const reload = refRefresh(state?.vcs === 'hg' ? tr('Refresh') : tr('Refresh mainline branches'), () => load(true));
     reload.stamp(state);
     const redraw = picker(trigger, name(), [], { footer, reload, hg: state?.vcs === 'hg' });
     const current = () => here === placeKey() && footer.isConnected && !anchor.hidden;
@@ -205,7 +247,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         footer.append(el('div', 'sub', hint));
       }
       const actions = trigger === anchor && (s.target || s.targetBookmark);
-      const rows = entriesFor(s, here, actions ? footer : null, trigger === anchor);
+      const rows = entriesFor(s, here, actions ? footer : null, bookmarks, trigger === anchor);
       footer.hidden = !footer.childElementCount;
       redraw(rows, loading);
     };
@@ -224,10 +266,18 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
           const moved = data.fresh && dest?.path === state.mainRoot && !data.refs.some(ref =>
             ref.branch === dest.branch && ref.bookmark === dest.bookmark && ref.node === state.targetId);
           state.refreshed = data.refreshed;
+          state.worktreeBase = data.worktreeBase;
           state.targets = data.refs.map(({ path, branch, bookmark }) => ({ path, branch, bookmark }));
-          if (check || moved) {
+          const summary = check || (moved && update(state));
+          paint(true);
+          const extra = await get('checkout-picker', { cwd: data.cwd, picker: 'hg-mainline-bookmarks' },
+            AbortSignal.timeout(15000));
+          if (!current()) return;
+          if (extra.mainRoot !== data.mainRoot) throw new Error('Checkout changed');
+          bookmarks = extra.refs;
+          if (summary) {
             paint(true);
-            if (!await (check || update(state)) || !current() || state.mainRoot !== data.mainRoot) {
+            if (!await summary || !current() || state.mainRoot !== data.mainRoot) {
               throw new Error('Stale');
             }
           }
@@ -298,35 +348,36 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       }
     });
   }
-  function entriesFor(s, here, footer, composer) {
+  function entriesFor(s, here, footer, bookmarks, composer) {
     const act = (action, target, destination) => actionFor(s, here, action, target, destination);
     const live = !!s.cwd && !s.preview;
     const entries = [];
     const hg = s.vcs === 'hg';
     const selected = s.destination || { branch: s.target || s.pendingTarget, bookmark: s.targetBookmark };
+    const refs = hg && live ? [...(s.targets || []), ...bookmarks] : [];
+    const duplicates = hg && duplicateHgBookmarks([selected, ...refs]);
     function add(ref, checked) {
       const name = ref.bookmark || ref.branch;
-      const bound = ref.path && ref.path !== s.mainRoot;
-      let label = refLabel(name, !!ref.bookmark);
-      if (hg) {
-        const row = el('span', 'hg-target');
-        row.append(label);
-        if (bound) row.append(el('span', 'raw', baseName(ref.path)));
-        label = row;
-      }
-      entries.push({ title: bound ? ref.path : name, match: name, label, selected: checked, copyValue: composer && name,
+      const label = hg ? hgTargetLabel(refLabel, ref, s.mainRoot, s.worktreeBase, duplicates) : refLabel(name);
+      const group = hg && !checked ? (ref.bookmark ? tr('Bookmarks') : tr('Branches')) : '';
+      entries.push({ title: ref.path && ref.path !== s.mainRoot ? ref.path : name, match: name, label, group,
+        selected: checked, copyValue: composer && name,
         run: checked ? () => {} : act('select', ref.branch, hg ? ref : undefined) });
     }
     const hasTarget = selected.branch || selected.bookmark;
     entries.push({ cls: 'no-mainline', title: none(), match: none(), label: none(), disabled: !live,
       selected: !hasTarget && (live || s.target === ''), run: act('select', '') });
     if (hasTarget) add(selected, true);
-    if (live) {
-      for (const ref of s.targets || []) {
-        if (ref.path !== selected.path || ref.branch !== selected.branch || ref.bookmark !== selected.bookmark) {
-          add(ref, false);
+    if (hg) {
+      for (const marks of [false, true]) {
+        for (const ref of refs) {
+          if (!!ref.bookmark !== marks) continue;
+          const same = marks ? ref.path === selected.path && ref.bookmark === selected.bookmark
+            : !selected.bookmark && ref.branch === selected.branch && ref.path === selected.path;
+          if (!same) add(ref, false);
         }
       }
+    } else if (live) {
       for (const branch of s.branches || []) if (branch !== s.target) add({ branch }, false);
     }
     if (!footer) return entries;

@@ -1873,7 +1873,6 @@ export default {
   "Let AI schedule the next wake": "允許 AI 自主決定下次喚醒",
   "Library description": "技能庫描述",
   "List": "對話列表",
-  "Load bookmarks": "載入書籤",
   "Load failed. Retry": "載入分支失敗，點選重試",
   "Loading branches and bookmarks…": "正在載入其他分支和書籤…",
   "Loading branches…": "正在載入其他分支…",

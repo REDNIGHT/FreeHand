@@ -2172,7 +2172,6 @@ export default {
   "Let AI schedule the next wake": "Nächste Ausführung von KI planen lassen",
   "Library description": "Beschreibung der Bibliothek",
   "List": "Liste",
-  "Load bookmarks": "Lade Lesezeichen ein",
   "Load failed. Retry": "Laden versagt. Retry",
   "Loading branches and bookmarks…": "Branches und Lesezeichen · Wird geladen…",
   "Loading branches…": "Branches · Wird geladen…",
