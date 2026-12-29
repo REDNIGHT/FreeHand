@@ -38,7 +38,8 @@ def test_local_number_formats_and_reworded_heading(pages):
     text = page.read_text(encoding="utf-8")
     text = text.replace("3 520", "3.520").replace("1 600", "1 600").replace("50 000", "50\u00a0000")
     text = text.replace("39,47 s", "39.47 secondes").replace("13,16 Ko", "13.16 KB")
-    text = text.replace("06 Aperçu des SVG", "06 Voir les SVG !").replace("#06-aperçu-des-svg", "#06-voir-les-svg-")
+    text = text.replace("03 Aperçu et annotation des images", "03 Voir les SVG !")
+    text = text.replace("#03-aperçu-et-annotation-des-images", "#03-voir-les-svg-")
     page.write_text(text, encoding="utf-8")
     result = check(pages)
     assert result.returncode == 0, result.stderr
@@ -47,15 +48,22 @@ def test_local_number_formats_and_reworded_heading(pages):
 @pytest.mark.parametrize("name,old,new,hint", [
     ("README.md", "(README.ko.md)", "(README.ja.md)", "language navigation"),
     ("README.ja.md", "**日本語**", "[日本語](README.ja.md)", "language navigation"),
-    ("README.fr.md", "#05-tâches-planifiées", "#05-taches-planifiees", "#05-tâches-planifiées"),
+    ("README.fr.md", "#08-tâches-planifiées", "#08-taches-planifiees", "#08-tâches-planifiées"),
     ("README.es.md", "#cómo-ejecutar-esta-versión", "#run", "launch link"),
     ("README.zh-CN.md", "| [02 ", "| [03 ", "overview table"),
     ("README.ko.md", "## 03 ", "### 03 ", "modules 01"),
-    ("README.md", "#07-waterfall-and-dispatch", "#wrong", "shortcut 07"),
-    ("README.ja.md", "workflow-en.png", "workflow-zh.png", "workflow-en.png"),
+    ("README.md", "#10-waterfall", "#wrong", "shortcut 10"),
+    ("README.ja.md", "board-en.png", "board-zh.png", "board-en.png"),
     ("README.zh-CN.md", "memory-zh.png", "memory-en.png", "memory-zh.png"),
     ("README.fr.md", "region-en.png", "region-zh.png", "region-en.png"),
-    ("README.es.md", "`/wait`", "`/pause`", "/wait"),
+    ("README.es.md", "`//`", "`/`", "restore `//`"),
+    ("README.md", "#other-features", "#other", "additional features"),
+    ("README.ja.md", "flow-notes-en.png", "bot-en.png", "flow-notes-en.png"),
+    ("README.zh-CN.md", "bookmarks-zh.png", "bookmarks-en.png", "bookmarks-zh.png"),
+    ("README.zh-CN.md", "slider-zh.png", "slider-en.png", "slider-zh.png"),
+    ("README.zh-CN.md", "<details>\n<summary>对话模式", "<summary>对话模式", "expandable"),
+    ("README.es.md", "`.tasks/`", "`tasks`", "restore .tasks/"),
+    ("README.fr.md", "AGENTS.md", "AGENT.md", "restore AGENTS.md"),
     ("README.ko.md", "APNG", "PNG", "APNG"),
     ("README.zh-CN.md", "`pr/729-svg-preview`", "`pr/*`", "branch table"),
     ("README.md", "tree-en.png", "tree-zh.png", "tree-en.png"),
@@ -94,13 +102,13 @@ def test_reports_file_and_suggests_repair(pages, name, old, new, hint):
 
 def test_reordered_modules_with_renumbered_headings(pages):
     page = pages / "README.md"
-    before, history = page.read_text(encoding="utf-8").split("## 02 ")
-    history, worktrees = history.split("## 03 ")
-    worktrees, after = worktrees.split("## 04 ")
-    page.write_text(f"{before}## 02 {worktrees}## 03 {history}## 04 {after}", encoding="utf-8")
+    before, history = page.read_text(encoding="utf-8").split("## 01 ")
+    history, worktrees = history.split("## 02 ")
+    worktrees, after = worktrees.split("## 03 ")
+    page.write_text(f"{before}## 01 {worktrees}## 02 {history}## 03 {after}", encoding="utf-8")
     result = check(pages)
     assert result.returncode == 1
-    assert "README.md: 02:" in result.stderr and "timeline-en.gif" in result.stderr
+    assert "README.md: 01:" in result.stderr and "timeline-en.gif" in result.stderr
 
 
 def test_missing_readme_screenshot_and_animation(pages):
@@ -110,8 +118,8 @@ def test_missing_readme_screenshot_and_animation(pages):
     result = check(pages)
     assert result.returncode == 1
     assert "README.ko.md: restore" in result.stderr
-    assert "README.zh-CN.md: 01: restore missing image" in result.stderr
-    assert "README.es.md: 02: restore missing image" in result.stderr
+    assert "README.zh-CN.md: 06: restore missing image" in result.stderr
+    assert "README.es.md: 01: restore missing image" in result.stderr
 
 
 @pytest.mark.parametrize("path", ["/Users/example/code", "/home/example/code", r"C:\Users\example\code", "~/example"])
