@@ -31,16 +31,18 @@ SCHEDULE_NOTES = {
 }
 # Each module has distinctive artwork, so renumbering a misplaced section cannot hide the move.
 ARTWORK = {
-    "01": ("tree", "reference"),
-    "02": ("timeline",),
-    "03": ("worktrees",),
-    "04": ("picker", "git", "hg"),
-    "05": ("schedule",),
-    "06": ("before", "after", "viewer"),
-    "07": ("workflow",),
-    "08": ("memory",),
-    "09": ("region",),
+    "01": ("bookmarks", "timeline"),
+    "02": ("worktrees", "merge", "git", "hg"),
+    "03": ("annotate", "quote", "region", "viewer", "before", "after"),
+    "04": ("memory", "rules"),
+    "05": ("library", "skills"),
+    "06": ("tree", "reference"),
+    "07": ("tasks",),
+    "08": ("schedule",),
+    "09": ("bot",),
+    "10": ("board", "flow-notes"),
 }
+EXTRAS = ("modes", "ask", "prefix", "picker", "budget", "slider")
 FORK = "https://github.com/REDNIGHT/FreeHand"
 UPSTREAM = "https://github.com/microsoft/FreeHand"
 COMMANDS = f'''git clone {FORK}.git
@@ -64,10 +66,10 @@ def check_benchmark(section: str):
     numbers = re.findall(r"\d+(?:\.\d+)?", text)
     for count in ("3520", "1600", "50000", "500"):
         if count not in numbers:
-            yield f"02: restore benchmark count {count} (events, tool calls or switches)"
+            yield f"01: restore benchmark count {count} (events, tool calls or switches)"
 
     if not all(token in section for token in ("Chrome", "Intel", "Mac")):
-        yield "02: specify Chrome on an Intel Mac for the local benchmark"
+        yield "01: specify Chrome on an Intel Mac for the local benchmark"
 
     units = {
         "seconds": "s", "secondes": "s", "segundos": "s", "秒": "s", "초": "s",
@@ -82,10 +84,10 @@ def check_benchmark(section: str):
             values.append(f"{number} {units.get(unit, unit)}")
     expected = ["39.47 s", "174 ms", "40.18 s", "62.5 ms", "11.83 MB", "13.16 KB"]
     if table != expected:
-        yield "02: check benchmark table values and units in order: " + ", ".join(expected)
+        yield "01: check benchmark table values and units in order: " + ", ".join(expected)
     for value in ("39.47 s", "174 ms", "46.7 ms"):
         if value not in notes:
-            yield f"02: restore {value} in the benchmark summary or index result"
+            yield f"01: restore {value} in the benchmark summary or index result"
 
 
 def check_images(section: str, stems: tuple[str, ...], language: str):
@@ -129,8 +131,9 @@ def check_page(name: str, text: str):
     intro, *sections = re.split(r"(?m)^## ", text)
     numbered = [section for section in sections if re.match(r"\d+\b", section)]
     numbers = [section.split()[0] for section in numbered]
-    if numbers != list(ARTWORK):
-        yield "restore modules 01–09 in order: conversations through image quotes"
+    end = 1 + len(ARTWORK)
+    if numbers != list(ARTWORK) or sections[1:end] != numbered:
+        yield "restore modules 01–10 in order: timeline through Waterfall"
         return
 
     image_language = "zh" if name == "README.zh-CN.md" else "en"
@@ -138,7 +141,7 @@ def check_page(name: str, text: str):
     contents = sections[0]
     links = re.findall(r"^\| *\[(\d+) [^\]\n]+\]\(#([^)]+)\)", contents, re.M)
     if [n for n, _ in links] != list(ARTWORK):
-        yield "list all nine modules in order in the overview table"
+        yield "list all ten modules in order in the overview table"
     modules = dict(zip(numbers, numbered))
     for number, section in modules.items():
         title = section.partition("\n")[0]
@@ -147,22 +150,32 @@ def check_page(name: str, text: str):
         for issue in check_images(section, ARTWORK[number], image_language):
             yield f"{number}: {issue}"
 
-    for number, terms in {"07": ("/dispatch", "/wait", ".tasks/"), "08": ("`//`", "Bot"),
-                          "09": ("GIF", "WebP", "APNG")}.items():
+    extras = sections[end] if len(sections) > end else ""
+    title = extras.partition("\n")[0]
+    if not title or f"](#{slug(title)})" not in contents:
+        yield "link to the additional features after module 10"
+    if extras.count("<details>") != len(EXTRAS) or extras.count("</details>") != len(EXTRAS):
+        yield "give each additional feature its own expandable section"
+    for issue in check_images(extras, EXTRAS, image_language):
+        yield f"additional features: {issue}"
+
+    for number in ("03", "05", "07", "09", "10"):
         title = modules[number].partition("\n")[0]
         if f"](#{slug(title)})" not in intro:
             yield f"fix shortcut {number}: use #{slug(title)}"
+    for number, terms in {"03": ("GIF", "WebP", "APNG"), "04": ("AGENTS.md",), "05": ("`//`", "GitHub"),
+                          "07": (".tasks/",), "09": ("Bot",)}.items():
         for term in terms:
             if term not in modules[number]:
                 yield f"{number}: restore {term} in the feature description"
-    yield from check_benchmark(modules["02"])
+    yield from check_benchmark(modules["01"])
     for command in ("git worktree list", "hg root"):
-        if f"`{command}`" not in modules["03"]:
-            yield f"03: restore `{command}`"
-    warning = " ".join(re.findall(r"^> (.+)", modules["05"], re.M))
+        if f"`{command}`" not in modules["02"]:
+            yield f"02: restore `{command}`"
+    warning = " ".join(re.findall(r"^> (.+)", modules["08"], re.M))
     for phrase in SCHEDULE_NOTES[name]:
         if phrase not in warning:
-            yield f"05: restore {phrase!r} in the scheduling permissions note"
+            yield f"08: restore {phrase!r} in the scheduling permissions note"
 
     run = next((section for section in sections if "```bash" in section), "")
     yield from check_run(intro, run)
