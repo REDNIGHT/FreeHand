@@ -40,21 +40,24 @@ def save(project: str, data: dict) -> dict:
     return {'enabled': entry['enabled']}
 
 
-def references(cwd: Path, trusted: bool, network: bool) -> list[dict]:
+def references(cwd: Path, controller, *, network: bool) -> list[dict]:
     if network:
         return net_skills.commands(for_model=True)
+    if controller:
+        trusted = controller.agent.cfg.get('project_instructions', True) is not False
+    else:
+        trusted = session.trust(cwd) is True
     return [cmd for cmd in usercommands.available(cwd, trusted, usercommands.PAGE_COMMANDS, for_model=True)
             if not (cmd['kind'] == 'builtin' and cmd['name'] == 'trim')]
 
 
 def resolve_references(c, text: str) -> list[dict]:
     """Bot and project notes resolve only explicit references in this conversation's checkout."""
-    trusted = c.agent.cfg.get('project_instructions', True) is not False
     tokens = dict.fromkeys(m[0].lower() for m in _REFERENCE.finditer(usercommands.prose(text)))
     available = {}
     for network in {token.startswith('//') for token in tokens}:
         prefix = '//' if network else '/'
-        for cmd in references(c.cwd, trusted, network):
+        for cmd in references(c.cwd, c, network=network):
             token = prefix + cmd['name']
             if token.lower() in tokens:
                 available[token.lower()] = dict(cmd, name=token)

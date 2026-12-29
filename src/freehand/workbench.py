@@ -621,10 +621,7 @@ class Workbench:
             else:
                 require(project and cwd.is_dir(), "Choose a project folder.")
             if action == "project-references":
-                network = data.get('prefix') == '//'
-                trusted = (controller.agent.cfg.get('project_instructions', True) is not False if controller
-                           else not network and session.trust(cwd) is True)
-                items = project_memory.references(cwd, trusted, network)
+                items = project_memory.references(cwd, controller, network=data.get('prefix') == '//')
                 return {'items': [{'name': item['name'], 'description': item['description']} for item in items]}
             if action == "project-branches":
                 if root := vcs.hg_root(cwd):
