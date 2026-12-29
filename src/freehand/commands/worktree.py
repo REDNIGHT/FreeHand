@@ -86,8 +86,8 @@ def register(sub: argparse._SubParsersAction) -> None:
     parser.set_defaults(func=command)
     actions = parser.add_subparsers(dest='operation', required=True)
     new = actions.add_parser('start', help='hand off stdin to a child or switch after this turn')
-    new.add_argument('name', help='conversation, working folder and Git branch name')
-    new.add_argument('--bookmark', action='store_true', help='Hg only: create an independent bookmark with this name')
+    new.add_argument('name', help='conversation, working folder and branch name')
+    new.add_argument('--bookmark', action='store_true', help='Hg: use a private bookmark instead of a named branch')
     new.add_argument('--title', help='override the conversation title')
     new.add_argument('--base', help='starting revision (default: parent checkout commit, otherwise current commit)')
     new.add_argument('--connection', help='saved connection ID or unique name (default: initiating conversation)')
@@ -205,7 +205,7 @@ def create(record: dict, **child) -> Path:
     """Return the new conversation folder, or just the checkout for an after-turn switch."""
     root, name, base = Path(record['main']), record['name'], record['base']
     if record['vcs'] == 'hg':
-        spec = dict(vcs='hg', mode='bookmark' if record['bookmark'] else 'folder', branch=name, base=base)
+        spec = dict(vcs='hg', mode='bookmark' if record['bookmark'] else 'branch', branch=name, base=base)
         if child:
             return hgshares.bind(root, spec, prefer_name=True, **child)
         with hgshares.writing(root) as (main, records):
@@ -227,8 +227,9 @@ def verify(record: dict) -> str:
     share = hgshares.verified(root, tree, workbench.read_json(hgshares.registry(root)))
     check(share.get('managed') and tree.parent == auth.home().resolve() / 'worktrees/hg', 'Unexpected Share.')
     here = hgflow.current(tree)
-    check((here['bookmark'] or None) == record['bookmark'] and here['node'] == record['base'],
-          'New Share bookmark or revision changed.')
+    check((here['bookmark'] or None) == record['bookmark'] and here['node'] == record['base']
+          and (record['bookmark'] or here['branch'] == record['name']),
+          'New Share branch, bookmark or revision changed.')
     return here['branch']
 
 
