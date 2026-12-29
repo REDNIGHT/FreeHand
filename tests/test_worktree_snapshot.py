@@ -191,4 +191,19 @@ def test_git_switch_and_remove_follow_live_checkout_without_refresh(client):
     assert post(client, 'switch-worktree', sid, **{'from': str(target)}, path=str(root))[0] == 200
     assert post(client, 'git', sid, action='worktree-remove', confirm=True, **selected)[0] == 200
     assert not target.exists() and git(root, 'log', '-1', '--format=%s', 'renamed').strip() == 'another commit'
-    assert snapshots.read(root)['worktrees'] == data['worktrees']
+    after = snapshots.read(root)
+    assert after['worktrees'] == [w for w in data['worktrees'] if w['path'] != str(target)]
+    assert str(target) not in after['occupancy'] and after['refreshed'] == data['refreshed']
+
+
+def test_refresh_in_progress_does_not_restore_removed_tree(client):
+    root, target, sid = linked(client)
+    refresh(client, sid, root)
+    job = snapshots.refresh(client.hub.workbench, root)
+    tree = next(w for w in next(job)['worktrees'] if w['path'] == str(target))
+    assert post(client, 'git', sid, action='worktree-remove', path=str(target), confirm=True,
+                snapshot_identity=tree['identity'])[0] == 200
+    final = list(job)[-1]
+    assert [w['path'] for w in final['worktrees']] == [str(root)]
+    assert snapshots.read(root)['worktrees'] == final['worktrees']
+    assert str(target) not in final['occupancy']

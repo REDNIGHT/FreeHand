@@ -53,13 +53,15 @@ def test_remove_two_worktrees_without_reopening(request, chrome_page, kind):
             assert '直接移到系统废纸篓' in page.eval('dialog.textContent')
             if remaining == 2:
                 review_screenshots(page, 'hg-system-trash')
-        assert page.eval("!!dialog.querySelector('input[type=checkbox]:enabled:not(:checked)')")
-        click(page, 'dialog[open] input[type=checkbox]')
-        assert page.eval("dialog.querySelector('input[type=checkbox]').checked")
+        assert page.eval("!dialog.querySelector('input[type=checkbox]')")
         click(page, 'dialog[open] button.danger')
         page.wait_for(count + f' === {remaining}', timeout=35)
         assert page.eval('originalRow.isConnected && snapshotReads === 0')
+        assert target.name in page.eval("$('toasts').innerText")
         targets.remove(target)
+        saved = get(server, 'worktree-snapshot', sid, cwd=root)[1]
+        assert {Path(w['path']) for w in saved['worktrees']} == targets | {root}
+        assert str(target) not in saved['occupancy']
         assert not target.exists() and all(path.exists() for path in targets)
         assert root.is_dir() and page.eval('view.session') == sid
     assert not page.exceptions
@@ -99,7 +101,6 @@ def test_second_remove_click_during_first_refresh(client, chrome_page, delay):
     })()''')
     click(page, '.git-worktree:has(.what[title^=one]) .danger')
     page.wait_for('dialog.open')
-    click(page, 'dialog[open] input[type=checkbox]')
     click(page, 'dialog[open] button.danger')
     page.wait_for('!!window.deletedCount')
     if delay == 'refresh':
@@ -108,6 +109,8 @@ def test_second_remove_click_during_first_refresh(client, chrome_page, delay):
     page.wait_for('!!window.releaseRefresh')
     if delay == 'receipt':
         assert page.eval("document.querySelectorAll('.git-worktree').length") == 3
+        first = "document.querySelector('.git-worktree:has(.what[title^=one]) .danger')"
+        assert page.eval(first + '.innerText') == 'Removing…'
     x, y = page.eval('''(() => {
       const b = remaining().querySelector('.danger');
       const r = b.getBoundingClientRect();
@@ -123,8 +126,6 @@ def test_second_remove_click_during_first_refresh(client, chrome_page, delay):
     page.call('Input.dispatchMouseEvent', dict(point, type='mouseReleased', buttons=0))
     assert page.eval('dialog.open'), 'The second click was dropped while the first removal refreshed the list'
     assert str(second) in page.eval("dialog.querySelector('p').textContent")
-    assert not page.eval("dialog.querySelector('input[type=checkbox]').checked")
-    click(page, 'dialog[open] input[type=checkbox]')
     click(page, 'dialog[open] button.danger')
     page.wait_for('deletedCount === 2')
     page.wait_for("document.querySelectorAll('.git-worktree').length === 1")
@@ -149,7 +150,6 @@ def test_failed_second_removal_keeps_the_row_and_can_retry(client, chrome_page):
     def remove(name):
         click(page, f'.git-worktree:has(.what[title^={name}]) .danger')
         page.wait_for('dialog.open')
-        click(page, 'dialog[open] input[type=checkbox]')
         click(page, 'dialog[open] button.danger')
 
     remove('clean')
@@ -165,6 +165,35 @@ def test_failed_second_removal_keeps_the_row_and_can_retry(client, chrome_page):
     page.wait_for("document.querySelectorAll('.git-worktree').length === 1")
     assert not target.exists() and (root / 'a.txt').is_file()
     assert not page.exceptions
+
+
+def test_snapshot_write_failure_does_not_report_a_failed_deletion(client, chrome_page, monkeypatch):
+    from freehand import session, worktree_snapshot
+
+    root, page = client.hub.cwd, chrome_page
+    init_git(root)
+    sid = create(client)
+    target = root.parent / 'topic'
+    git(root, 'worktree', 'add', '-b', 'topic', str(target))
+    save_worktrees(client)
+    start(page, client, sid)
+    page.eval("freehandWorkbench.open('git', {worktrees:true})")
+    page.wait_for("document.querySelectorAll('.git-worktree').length === 2")
+    path = worktree_snapshot._project(root)[2]
+    write = session._atomic_write_json
+
+    def fail_snapshot(file, data):
+        if file == path:
+            raise OSError('read-only snapshot')
+        write(file, data)
+
+    monkeypatch.setattr(session, '_atomic_write_json', fail_snapshot)
+    click(page, '.git-worktree .danger:not(:disabled)')
+    click(page, 'dialog[open] button.danger')
+    page.wait_for("document.querySelectorAll('.git-worktree').length === 1")
+    messages = page.eval("$('toasts').innerText")
+    assert 'Worktree removed: topic' in messages and 'Click refresh' in messages
+    assert not target.exists() and not page.exceptions
 
 
 def test_filtered_removal_keeps_query_and_cancel_preserves_row(client, chrome_page):
@@ -189,7 +218,7 @@ def test_filtered_removal_keeps_query_and_cancel_preserves_row(client, chrome_pa
     page.wait_for("!!document.querySelector('.worktree-no-match')")
     assert page.eval("document.querySelector('.worktree-tools input').value") == 'only-match'
     assert page.eval("document.querySelectorAll('.git-worktree').length") == 1
-    assert Path(result['path']).is_dir() and not page.exceptions
+    assert not Path(result['path']).exists() and not page.exceptions
 
 
 @pytest.mark.parametrize('kind', ['git', 'hg'])

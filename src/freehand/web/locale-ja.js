@@ -1676,6 +1676,12 @@ export default {
   "Remove remote?": "リモートを削除しますか？",
   "Unable to connect to the local service.": "ローカルサービスに接続できません。",
   "Delete branch": "ブランチを削除",
+  "Removing…": "削除中…",
+  "Worktree removed": "ワークツリーを削除しました",
+  "Removed from list": "一覧から削除しました",
+  "Delete the clean working folder from disk. The branch and history are kept.": "変更のない作業フォルダーを削除します。ブランチと履歴は残ります。",
+  "Move this clean Share to the system Trash.": "変更のない Share をシステムのゴミ箱に移動します。",
+  "Could not update the worktree list. Click refresh.": "ワークツリー一覧の更新に失敗しました。再読み込みしてください。",
   "Remove worktree?": "ワークツリーを削除しますか？",
   "Remove skill?": "スキルを削除しますか？",
   "restored": "復元しました",
@@ -1763,7 +1769,6 @@ export default {
   "Cancelling trim…": "整理をキャンセル中…",
   "Cannot read file: ": "ファイルを読み込めません： ",
   "Cannot safely verify the worktree and its conversations.": "ワークツリーとその会話を安全に確認できません。",
-  "Cannot verify this Share. Only the list entry can be removed.": "この共有を確認できません.リストのエントリのみを削除できます。",
   "Change only this conversation’s branch, not the files": "この会話のブランチのみ変更し、ファイルは変更しません",
   "Changes apply after this turn.": "このターンの終了後に変更を適用します。",
   "Check a library to activate it. Type // in any conversation to use its skills.":
@@ -1846,7 +1851,6 @@ export default {
   "Delete bookmark?": "削除: ブックマーク？",
   "Delete this node?": "このノードを削除する？",
   "Delete this plan and history? The conversation stays.": "このスケジュールと実行履歴を削除しますか？会話は残ります。",
-  "Delete worktree": "ワークツリーを削除",
   "Depends on": "依存する",
   "Description": "説明",
   "Difficulty": "難易度",
@@ -1927,11 +1931,6 @@ export default {
   "Last context usage": "直近のコンテキスト使用量",
   "Last refresh": "前回の更新",
   "Last refresh: ": "前回の更新： ",
-  "Leave unchecked to keep all files. Deleting moves a clean Share to the system Trash.":
-    "チェックを外すとファイルはすべて残ります。削除すると、変更のない Share はシステムのゴミ箱に移動します。",
-  ["Leave unchecked to remove only this row until refresh. Checking deletes the clean working folder "
-    + "from disk but keeps the branch and history."]:
-    "オフの場合は更新までこの行のみを非表示にします。オンにすると変更のない作業フォルダーをディスクから削除し、ブランチと履歴は残します。",
   "Left line: clicks on other conversations": "左の線：他の会話をクリックした回数",
   "Let AI schedule the next wake": "次回の実行を AI に任せる",
   "Library description": "ライブラリの説明",
@@ -2033,7 +2032,6 @@ export default {
   "Only add new tasks": "新しいタスクのみ追加",
   "Only conversations in this project can be referenced": "このプロジェクト内の会話のみを参照できます",
   "Only static SVG images can be previewed.": "静的なSVG画像のみをプレビューできます。",
-  "Only this row is removed. Refresh to show it again.": "この行だけ削除します。再表示するにはリフレッシュします。",
   "Open a conversation to use AI Cleanup": "AI クリーンアップを使用する会話を開きます",
   "Open this conversation's Scheduled tasks": "この会話のスケジュールを開く",
   "Opening the conversation timed out. Select it again to retry.": "会話を開く時間が切れました.もう一度試してみるため,それを選択してください。",

@@ -1173,7 +1173,10 @@ class Workbench:
             self.idle_folder(cwd)
             if root := vcs.hg_root(cwd):
                 from freehand import hgshares
-                return hgshares.operate(self, root, data)
+                result = hgshares.operate(self, root, data)
+                if data.get("action") in ("worktree-remove", "worktree-dismiss", "worktree-forget"):
+                    worktree_snapshot.removed(cwd, data, result)
+                return result
             root = git_root(cwd)
             operation = data.get("action")
             paths = data.get("paths") or []
@@ -1280,7 +1283,9 @@ class Workbench:
                 require(isinstance(raw, str), "Select a worktree.")
                 target = Path(raw).resolve()
                 require(data.get("confirm") is True, "Confirm removing the clean worktree.")
-                out = self.remove_git_worktree(root, target)
+                result = {"output": self.remove_git_worktree(root, target)}
+                worktree_snapshot.removed(cwd, data, result)
+                return result
             elif operation in ("stash", "stash-pop"):
                 out = git(root, "stash", *(["push", "-u"] if operation == "stash" else ["pop"]))
             else:

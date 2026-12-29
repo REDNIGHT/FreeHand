@@ -198,10 +198,20 @@ def test_project_worktree_management_without_session(client, chrome_page):
     refresh_worktrees(page)
     page.wait_for("document.querySelectorAll('.git-worktree').length === 2")
     click(page, '.git-worktree .danger:not(:disabled)')
-    click(page, 'dialog input[type=checkbox]')
+    assert page.eval("!dialog.querySelector('input') && dialog.innerText.includes('保留分支和提交历史')")
+    page.wait_for("!$('toasts').childElementCount")
+    review_screenshots(page, 'project-remove-confirm')
     click(page, 'dialog button.danger')
     page.wait_for("document.querySelectorAll('.git-worktree').length === 1")
     assert git(root, 'worktree', 'list', '--porcelain').count('worktree ') == 1
+    assert '工作树已移除' in page.eval("$('toasts').innerText")
+    review_screenshots(page, 'project-remove-success')
+    click(page, '[data-panel=project]')
+    page.wait_for("!!document.querySelector('.project-info')")
+    click(page, '[data-panel=projectTrees]')
+    page.wait_for("document.querySelectorAll('.git-worktree').length === 1")
+    refresh_worktrees(page)
+    assert page.eval("document.querySelectorAll('.git-worktree').length") == 1
     assert not list(session.sessions_dir().glob('*/session.json'))
     assert not page.exceptions
 
