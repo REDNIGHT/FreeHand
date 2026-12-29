@@ -307,6 +307,24 @@ def fit_effort(effort: Any, efforts: list[str]) -> Any:
     return min(choices, key=lambda e: (abs(levels.index(e) - at), -levels.index(e)))
 
 
+def window_key(config: dict[str, Any], model: str) -> str:
+    return f"{config.get('connection_id') or 'current'}/{model}"
+
+
+def set_window(config: dict[str, Any], value: int | None) -> dict[str, Any]:
+    """A conversation override must not replace the connection's model options or its automatic limits."""
+    model = config["model"]
+    windows = dict(config.get("session_windows") or {})
+    key = window_key(config, model)
+    if value is None:
+        windows.pop(key, None)
+    else:
+        windows[key] = value
+    changes = model_changes({**config, "session_windows": windows}, model)
+    return {"session_windows": windows, "context_window": changes["context_window"],
+            **{k: changes[k] for k in ("compaction", "compaction_percent") if k in changes}}
+
+
 def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
     """Only explicitly configured per-model options override connection defaults. An effort the model does not take
     becomes the nearest one it does."""
@@ -324,6 +342,9 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
         changed.update({k: v for k, v in (options.get(model) or {}).items() if v is not None})
         if not routed and not changed.get("context_window"):
             changed["context_window"] = context_window(model)
+    manual = (config.get("session_windows") or {}).get(window_key(config, model))
+    if manual:
+        changed["context_window"] = manual
     compaction_settings.refit(config, changed)
     effort = changed.get("reasoning_effort", config.get("reasoning_effort"))
     # A deliberate model switch can refit the effort. Reopening the same configuration must not

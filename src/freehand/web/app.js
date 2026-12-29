@@ -5539,7 +5539,7 @@ async function ensureSession(useCheckout = false, { title, onOpen } = {}) {
       setState(result.state);
     }
   }
-  if (chosen.compactPercent) await freehandSessionInfo.setPercent(view.state, chosen.compactPercent);
+  if (chosen.compactThreshold) await freehandSessionInfo.setThreshold(view.state, chosen.compactThreshold);
   return view.session === id;
 }
 

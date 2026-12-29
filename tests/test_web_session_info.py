@@ -27,13 +27,14 @@ def test_info_threshold_is_local_and_switching_sessions_reloads_it(client, chrom
     page.eval(f"window.infoBox = {PANEL}")
     assert page.eval("infoBox.querySelector('.switch').getAttribute('aria-checked')") == 'false'
     assert '兜底阈值120,000 tokens' in page.eval('infoBox.textContent')
-    page.eval("infoBox.querySelector('.switch').click(); const inputLimit = infoBox.querySelector('input');"
+    page.eval("infoBox.querySelector('.switch').click(); "
+              "const inputLimit = infoBox.querySelector('.threshold-fields input');"
               "inputLimit.value = '32000'; inputLimit.dispatchEvent(new Event('input')); setState({...view.state,"
               "context_tokens: 16000})")
     page.wait_for("infoBox.textContent.includes('12.5%')")
     page.wait_for("$('context-usage').position === 0.125")
     assert page.eval("$('context-usage').title.includes('12.5%')")
-    assert page.eval("infoBox.querySelector('input').value") == '32000'
+    assert page.eval("infoBox.querySelector('.threshold-fields input').value") == '32000'
     page.eval("const percent = infoBox.querySelector('.threshold-fields input:last-of-type')")
     assert page.eval("percent.value") == '25'
     page.eval("percent.value = ''; percent.dispatchEvent(new Event('input'))")
@@ -51,8 +52,8 @@ def test_info_threshold_is_local_and_switching_sessions_reloads_it(client, chrom
     page.wait_for(f"view.session === {json.dumps(two)} && view.state?.id === view.session")
     page.eval("freehandPanels.openPanel('sessionInfo')")
     page.wait_for(f"{PANEL}?.textContent.includes('超限时尝试')")
-    assert page.eval(f"{PANEL}.querySelector('input').value") == ''
-    assert page.eval(f"{PANEL}.querySelector('.threshold-fields input:last-of-type').disabled")
+    assert page.eval(f"{PANEL}.querySelector('.threshold-fields input').value") == ''
+    assert page.eval(f"{PANEL}.querySelectorAll('.threshold-fields input').length") == 1
     assert page.eval("$('context-usage').hidden")
     assert '日常杂事' not in page.eval(f'{PANEL}.textContent')
     assert not page.exceptions
@@ -69,9 +70,9 @@ def test_info_model_threshold_is_capped_and_preserves_other_budgets(client, chro
     web.start(page, client, sid)
     page.eval("freehandPanels.openPanel('sessionInfo')")
     page.wait_for(f"{PANEL}?.textContent.includes('83,616 tokens')")
-    assert page.eval(f"{PANEL}.querySelector('input').value") == '120000'
+    assert page.eval(f"{PANEL}.querySelector('.threshold-fields input').value") == '120000'
     assert page.eval(f"{PANEL}.querySelector('.threshold-fields input:last-of-type').value") == '120'
-    page.eval(f"const limit = {PANEL}.querySelector('input'); limit.value = '';"
+    page.eval(f"const limit = {PANEL}.querySelector('.threshold-fields input'); limit.value = '';"
               "limit.dispatchEvent(new Event('input')); limit.form.requestSubmit()")
     page.wait_for("view.state.compaction_status.threshold_tokens === null")
     saved = c.agent.cfg['compaction']
@@ -118,9 +119,9 @@ def test_info_percent_tracks_model_window_until_tokens_are_edited(client, chrome
     assert c.state()['compaction_status']['limit'] == 80000
     web.start(chrome_page, client, sid)
     chrome_page.eval("freehandPanels.openPanel('sessionInfo')")
-    chrome_page.wait_for(f"{PANEL}?.querySelector('input')?.value === '80000'")
+    chrome_page.wait_for(f"{PANEL}?.querySelector('.threshold-fields input')?.value === '80000'")
     assert chrome_page.eval(f"{PANEL}.querySelector('input + input').value") == '80'
-    chrome_page.eval(f"const fixed = {PANEL}.querySelector('input'); fixed.value = '55000';"
+    chrome_page.eval(f"const fixed = {PANEL}.querySelector('.threshold-fields input'); fixed.value = '55000';"
                      "fixed.dispatchEvent(new Event('input')); fixed.form.requestSubmit()")
     chrome_page.wait_for("view.state.compaction.threshold_tokens === 55000")
     c.configure('model', 'large')
@@ -180,7 +181,7 @@ def test_picker_slider_before_first_message_and_after_model_switch(client, chrom
     page.wait_for("!!document.querySelector('.compact-slider input:not(:disabled)')")
     page.eval("window.range = document.querySelector('.compact-slider input'); range.value = 60;"
               "range.dispatchEvent(new Event('change'))")
-    assert page.eval('!view.session && view.next.compactPercent === 60')
+    assert page.eval('!view.session && view.next.compactThreshold.threshold_percent === 60')
     page.wait_for("!!document.querySelector('.model-list button[title=large]')")
     page.eval("document.querySelector('.model-list button[title=large]').click()")
     page.wait_for("range.parentNode.textContent.includes('120,000 / 200,000 tokens')")
@@ -248,3 +249,70 @@ def test_reopened_astra_recovers_unknown_window_and_allows_slider_drag(client, c
     page.wait_for('view.state.compaction.threshold_percent === 60')
     assert page.eval("document.querySelector('.threshold-fields input').value") == '600000'
     assert not page.exceptions
+
+
+def test_unknown_window_fixed_threshold_and_manual_window(client, chrome_page, monkeypatch):
+    from browser_ui import click, key, review_screenshots
+    from freehand import ui
+    page = chrome_page
+    monkeypatch.setattr(ui, 'models_now', lambda cfg: [cfg['model']])
+    session.save_setting('model', 'private-chat')
+    sid = web.create(client)
+    c = client.hub.controller(sid)
+    session.set_title(c.dir, '自定义模型')
+    defaults = session.read_settings()
+    web.start(page, client, sid)
+    page.set_viewport(1440, 960)
+    page.eval("freehandLanguage('zh'); freehandPanels.openPanel('sessionInfo'); pickModelAndEffort()")
+    fixed = '.compact-slider input[type=number]'
+    size = '.window-field input'
+    page.wait_for(f"document.querySelector('{fixed}')?.checkVisibility() && !view.modelsLoading")
+    assert not page.eval("document.querySelector('.compact-slider').textContent.includes('%')")
+    assert page.eval("document.querySelector('.threshold-fields').childElementCount") == 1
+    assert page.eval(f"document.querySelector('{fixed}').placeholder") == '超限时尝试'
+    click(page, fixed)
+    page.call('Input.insertText', {'text': '150000'})
+    key(page, 'Enter')
+    page.wait_for('view.state.compaction_status.limit === 150000')
+    page.wait_for("document.querySelector('.threshold-fields input').value === '150000'")
+    review_screenshots(page, 'fixed-tokens')
+    click(page, size)
+    page.call('Input.insertText', {'text': '500000'})
+    key(page, 'Enter')
+    page.wait_for('view.state.context_window === 500000')
+    page.wait_for("document.querySelector('.threshold-fields input + input')?.value === '30'")
+    page.eval('pickModelAndEffort()')
+    page.wait_for("!view.modelsLoading && "
+                  "document.querySelector('.compact-slider input[type=range]')?.checkVisibility()")
+    assert page.eval("document.querySelector('.compact-slider input[type=range]').value") == '30'
+    review_screenshots(page, 'manual-window')
+    click(page, size)
+    page.eval('document.activeElement.select()')
+    page.call('Input.dispatchKeyEvent', {'type': 'keyDown', 'key': 'Backspace', 'windowsVirtualKeyCode': 8})
+    page.call('Input.dispatchKeyEvent', {'type': 'keyUp', 'key': 'Backspace', 'windowsVirtualKeyCode': 8})
+    key(page, 'Enter')
+    page.wait_for('view.state.context_window === null && view.state.compaction_status.limit === 150000')
+    assert c.state()['compaction']['threshold_tokens'] == 150000
+    assert session.read_settings() == defaults and not page.exceptions
+
+
+def test_unknown_draft_saves_tokens_on_outside_click(client, chrome_page, monkeypatch):
+    from browser_ui import click
+    from freehand import ui
+    page = chrome_page
+    monkeypatch.setattr(ui, 'models_now', lambda cfg: [cfg['model']])
+    session.save_setting('model', 'private-chat')
+    defaults = session.read_settings().get('compaction')
+    web.start(page, client, web.create(client))
+    page.eval('newConversation()')
+    page.wait_for('!view.session && !view.state')
+    page.eval('pickModelAndEffort()')
+    fixed = '.compact-slider input[type=number]'
+    page.wait_for(f"document.querySelector('{fixed}')?.checkVisibility() && !view.modelsLoading")
+    click(page, fixed)
+    page.call('Input.insertText', {'text': '60000'})
+    click(page, '#input')
+    assert page.eval('!view.session && view.next?.compactThreshold?.threshold_tokens === 60000')
+    page.eval('ensureSession()')
+    page.wait_for('view.state?.compaction_status.limit === 60000')
+    assert session.read_settings().get('compaction') == defaults and not page.exceptions

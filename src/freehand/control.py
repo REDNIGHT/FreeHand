@@ -922,7 +922,9 @@ class Controller:
         pending, self.pending = self.pending, {}
         local, self.pending_session_only = self.pending_session_only, set()
         connection = pending.pop("connection", None)
-        for key, value in sorted(pending.items(), key=lambda kv: kv[0] != "model"):    # the effort is the model's
+        # The window belongs to the displayed model; effort and compaction follow the next model.
+        order = {"session_window": 0, "model": 1}
+        for key, value in sorted(pending.items(), key=lambda kv: order.get(kv[0], 2)):
             if key == "reasoning_effort":
                 value = session.fit_effort(value, session.model_efforts(self.agent.cfg))
             try:
@@ -1625,6 +1627,9 @@ class Controller:
         if key in ("read_only", "input_locked"):
             if type(value) is not bool:
                 raise ControlError(f"{key} must be true or false.")
+        elif key == "session_window":
+            if value is not None and (type(value) is not int or not 1 <= value <= 100_000_000):
+                raise ControlError("Invalid context_window token limit.")
         elif key in ("compaction", "session_compaction"):
             try:
                 value = compaction_settings.validate(value)
@@ -1663,6 +1668,9 @@ class Controller:
         self.suggestions.cancel()
         if connection:
             self.move(connection, value)
+            return
+        if key == "session_window":
+            self._save_config(session.set_window(self.agent.cfg, value))
             return
         if key in ("compaction", "session_compaction"):
             self._save_config(compaction_settings.for_window(value, self.agent.cfg.get("context_window")))
