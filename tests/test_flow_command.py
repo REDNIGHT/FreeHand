@@ -221,6 +221,14 @@ def test_flow_creation_uses_pinned_settings_not_new_global_defaults(board, flow,
     assert not board.fake.requests and session.read_settings() == defaults
 
 
+def test_flow_create_rejects_changed_branch_before_creating_task(board, flow, manager):
+    from test_workbench import git
+
+    git(board.path, 'switch', '-c', 'temporary')
+    flow(manager, 'create', '检查排序', error='temporary')
+    assert [r['id'] for r in board.state()['rows']] == [manager]
+
+
 def test_create_and_edit_flow_options(board, flow, manager):
     parent = board.client.hub.controller(manager)
     cfg = parent.agent.cfg

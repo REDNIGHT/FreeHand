@@ -1169,6 +1169,32 @@ def test_tree_flow_rejects_ordinary_children(board, chrome_page):
     assert not page.exceptions
 
 
+def test_bot_organize_button_follows_flow_input_lock(board, chrome_page):
+    from test_web_bot_panel import bot_tab, SWITCH, type_into, MEMORY
+
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    sid = board.create()
+    session.set_title(board.client.hub.controller(sid).dir, '检查搜索排序')
+    show(board, page)
+    click(page, '.wf-dot.prep')
+    page.wait_for(f"view.session === '{sid}' && view.state?.waterfall_stage === 'prep'")
+    bot_tab(page)
+    page.eval(f"{SWITCH}.click()")
+    page.wait_for("!!document.querySelector('.bot-organize:enabled')")
+    board.queue(sid)
+    page.wait_for("$('input').disabled && !!document.querySelector('.bot-organize:disabled')", timeout=4)
+    click(page, '#waterfall .side-tools > button[aria-label=刷新流]')
+    page.wait_for("!!document.querySelector('.wf-dot.queued')")
+    type_into(page, MEMORY, '优先核对搜索排序规则。')
+    assert page.eval("!$('bot-memory').readOnly && !$('bot-duty').disabled")
+    review_screenshots(page, 'waterfall-bot-queued')
+    board.post('move', id=sid, stage='prep')
+    page.wait_for("!$('input').disabled && !!document.querySelector('.bot-organize:enabled')")
+    assert page.eval("$('bot-memory').value") == '优先核对搜索排序规则。'
+    assert not page.exceptions and not board.fake.requests
+
+
 @pytest.mark.parametrize('stage', ['queued', 'done'])
 def test_task_panel_follows_flow_input_lock(board, chrome_page, stage):
     from repl_driver import wait_until

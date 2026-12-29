@@ -919,6 +919,8 @@ class Hub:
             raise ApiError(409, "This session is working in another process. Stop it before deleting it.")
         if any(t.owner == c.dir.name and t.process.poll() is None for t in list(self.workbench.terminals.values())):
             raise ApiError(409, "Close this conversation's integrated terminals before deleting it.")
+        if c.waterfall_stage == "running":
+            self.waterfall.settle_before_removal(c.dir.name)
 
     def trash(self, c: Controller) -> None:
         session._move_to_trash(c.dir)  # Both removal paths already hold the session and checkpoint locks.

@@ -235,6 +235,32 @@ def restore_from_trash(board, sid, status=200):
     return result
 
 
+@pytest.mark.parametrize('next_task', [False, True])
+def test_delete_completed_task_before_poll(board, next_task):
+    hub = board.client.hub
+    hub.waterfall.close()
+    sid = board.create()
+    board.queue(sid)
+    if next_task:
+        second = board.create()
+        board.queue(second)
+    board.post('start')
+    c = hub.controller(sid)
+    wait_until(lambda: not c.busy and (c._last_snap is None or c._last_snap.is_set()))
+    assert board.task(sid)['stage'] == 'running'
+    assert board.client.request(f'/api/sessions/{sid}/delete', {})[0] == 200
+    state = board.state()
+    assert state['active'] is next_task and not state['held'] and not state['problem']
+    assert len(board.fake.requests) == 1 and not c.dir.exists()
+    hub.waterfall.tick()
+    if next_task:
+        wait_until(lambda: not hub.controller(second).busy)
+        assert board.task(second)['stage'] == 'running' and len(board.fake.requests) == 2
+        hub.waterfall.tick()
+    state = board.state()
+    assert not state['active'] and not state['problem'] and not state['held']
+
+
 def test_restore_deleted_queue_member_never_requeues_or_reorders(board):
     a, b, c = [board.create() for _ in range(3)]
     for sid, title in zip((a, b, c), 'ABC'):
@@ -1026,6 +1052,41 @@ def test_archive_restore_and_reject_cross_stage_sort(board):
     assert [r['stage'] for r in board.state()['rows']] == ['prep', 'prep']
 
 
+def test_bot_organize_obeys_flow_input_lock_without_replacing_failures(board, monkeypatch):
+    from test_bot_panel import call as bot
+
+    hub = board.client.hub
+    hub.waterfall.close()
+    sid, b = board.create(), board.create()
+    c = hub.controller(sid)
+    board.queue(sid)
+    board.queue(b)
+    assert bot(board.client, sid, action='set-enabled', enabled=True)[0] == 200
+    assert bot(board.client, sid, action='memory', text='原文')[0] == 200
+    board.fake.script[:] = [[say('```memory\n建议\n```')]]
+
+    def organize():
+        return bot(board.client, sid, action='organize', original='原文')
+
+    assert organize()[0] == 409 and not board.fake.requests
+
+    def failed(*args):
+        c.emit(dict(type='turn_end', status='error', summary='original failure'))
+        return False
+
+    with monkeypatch.context() as patch:
+        patch.setattr(c, 'turn', failed)
+        board.post('start')
+        wait_until(lambda: not c.busy)
+    assert organize()[0] == 409 and not c.listeners and not board.fake.requests
+    hub.waterfall.tick()
+    assert board.task(sid)['stop'] == dict(reason='failed', detail='original failure')
+    assert board.state()['held'] and board.task(b)['stage'] == 'queued'
+    assert organize() == (200, {'memory': '建议'})
+    wait_until(lambda: not c.busy)
+    assert len(board.fake.requests) == 1 and board.state()['held']
+
+
 @pytest.mark.parametrize('action', ['execute', 'discover'])
 def test_task_panel_turn_respects_queue_until_paused(board, action):
     from freehand import task_panel
@@ -1353,6 +1414,24 @@ def test_checkout_mismatch_holds_before_entering_execution(board, mismatch, tmp_
     assert git(c.cwd, 'branch', '--show-current').strip() == ('next' if mismatch == 'worktree' else 'changed')
 
 
+@pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
+def test_create_flow_task_requires_bound_branch(board):
+    from test_workbench import git
+
+    state = board.state()
+    if state['vcs'] == 'git':
+        git(board.path, 'switch', '-c', 'temporary')
+    else:
+        vcs.hg(Path(board.path), 'branch', 'temporary')
+    assert 'temporary' in board.post('create', status=409)['error']
+    assert board.state() == state and not list(session.sessions_dir().glob('*/session.json'))
+    if state['vcs'] == 'git':
+        git(board.path, 'switch', state['branch'])
+    else:
+        vcs.hg(Path(board.path), 'branch', '--clean')
+    assert board.task(board.create())['stage'] == 'prep'
+
+
 def test_branch_change_between_tasks_holds_before_sending_next_message(board):
     from test_workbench import git
 
@@ -1413,6 +1492,33 @@ def test_model_failure_stops_and_keeps_detail_until_stage_changes(board, monkeyp
     assert board.task(b)['stage'] == 'queued'
     board.post('move', id=a, stage='prep')
     assert 'stop' not in board.task(a)
+
+
+def test_delete_flow_checks_all_tasks_before_detaching_any(board):
+    hub = board.client.hub
+    hub.waterfall.close()
+    queued, sid = board.create(), board.create()
+    board.queue(queued)
+    c = hub.controller(sid)
+    session.set_title(c.dir, '准备任务')
+    finish = threading.Event()
+    board.fake.script[0] = lambda body: finish.wait(12) and [say('ready')]
+    try:
+        c.send('prepare')
+        wait_until(lambda: board.fake.requests)
+        state = board.state()
+        assert '准备任务' in board.post('delete', status=409)['error']
+        assert board.state() == state and c.busy and not c.stopping
+        assert hub.controller(queued).state()['waterfall_locked']
+    finally:
+        finish.set()
+    wait_until(lambda: not c.busy and (c._last_snap is None or c._last_snap.is_set()))
+    board.post('delete')
+    assert board.task(queued) is None and board.task(sid) is None
+    board.client.close()
+    board.client = Client(Path(board.path))
+    assert board.client.request(f'/api/sessions/{sid}/message', {'text': 'ordinary'})[0] == 200
+    wait_until(lambda: not board.client.hub.controller(sid).busy)
 
 
 def test_deleting_flow_releases_queued_child(board):
