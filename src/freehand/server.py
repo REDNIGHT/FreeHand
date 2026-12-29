@@ -946,7 +946,7 @@ class Hub:
         return found
 
     def create(self, cwd: Path | None, worktree: Any = None, parent: str | None = None, *,
-               flow_task: bool = False) -> Controller:
+               flow_task: bool = False, session_options: dict | None = None) -> Controller:
         """A new session in *cwd*, started as the terminal interface starts one: whether the folder's AGENTS.md and
         skills are loaded follows whether it is trusted, and a folder nobody has decided about is asked about first
         (code "needs_trust")."""
@@ -968,7 +968,7 @@ class Hub:
                 raise ApiError(400, "Invalid worktree.")
             from freehand import checkout_draft
             with self.workbench.lock:
-                d = checkout_draft.bind(self.workbench, cwd, worktree, metadata)
+                d = checkout_draft.bind(self.workbench, cwd, worktree, metadata, **(session_options or {}))
         else:
             d = session.create(cwd, interactive=True, web=True, metadata=metadata)
         if str(cwd) in ((session.load_settings().get("web_projects") or {}).get("hidden") or []):

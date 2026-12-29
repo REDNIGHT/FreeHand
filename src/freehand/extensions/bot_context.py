@@ -16,9 +16,7 @@ def prompt_suffix(c) -> str:
         data['memory'] = config['memory']
     names = usercommands.inline_names(data.get('memory', ''))
     if names:
-        trusted = c.agent.cfg.get('project_instructions', True) is not False
-        commands = usercommands.available(c.cwd, trusted, for_model=True)
-        skills = {s['name']: s for s in commands if s['kind'] == 'skill'}
+        skills = bot_panel.visible_skills(c)
         selected = [{key: skills[name][key] for key in ('name', 'description', 'path')}
                     for name in names if name in skills]
         if selected:

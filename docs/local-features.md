@@ -43,7 +43,7 @@
 | F028 | Git/Hg 主线、手动和 AI 自动合并 | `feature/merge-target`、`feature/hg-merge-target`、`feat/ai-merge` | 应用层 | 部分：合并回主工作树 |
 | F028 合并命令 | `/merge` 与 AI 自动合并共用执行规则 | `builtin-merge` | 应用层 | 无 |
 | F029 | [浏览器按钮耗时与 Git/Hg 主线专项](button-perf.md) | `button-perf`、`mainline-perf` | 仅测试 | 功能 E2E 不统计按钮耗时 |
-| F030 | 新对话工作树、分支和主线输入框，子对话配对编号，首发绑定或新建 | `checkout-layout` | 应用层 | 部分：创建独立工作树、#1093、#1114、#1174 |
+| F030 | 新对话工作树、分支前缀与名称、主线输入框，子对话配对编号，首发绑定或新建 | `checkout-layout` | 应用层 | 部分：创建独立工作树、#1093、#1114、#1174 |
 | F031 | 新对话为普通项目初始化 Git 或 Hg，可选空提交与初始书签 | `checkout-layout` | 应用层 | 无 |
 | F032 | 对话树按钮双下划线，按结束时间和点击次数独立缩短 | `feature/tree-underlines` | 应用层 | 无 |
 | F033 | Git/Hg 项目工作树快照、手动分段刷新、占用数和对话名单 | `feature/worktree-snapshot` | 应用层 | 无等价实现 |
@@ -136,7 +136,7 @@
 | F039 | `extensions/read_only.py`、`control.py`、`hooks.py`、`web/app.js`、`scheduler/` | 会话 `read_only`、`input_locked` |
 | F040 | `web/project-panel.*`、`workbench.py`、`task_panel.py` | 复用项目脚本、资料目录与 F033 快照；不新建会话 |
 | F041 | `waterfall.py`、`waterfall_checkout.py`、`web/waterfall.*` | `flow` 存顺序与暂停状态；`waterfall.json` 存阶段、排队时间、消息、停止原因与是否等待回复 |
-| F041 流命令 | `commands/flow.py`、`workbench.py` | 按需查询同项目各流，置顶对话在本流建任务、发消息、排队 |
+| F041 流命令 | `commands/flow.py`、`commands/flow_config.py`、`workbench.py` | 查询项目流；置顶对话建任务、配置、发消息、排队 |
 | F042 | `connections.py`、`control.py`、`ui.py`、`web/app.js` | 按会话更新路由，跨格式转换历史，不切换全局连接 |
 | F043 | `web/app.js`、`extensions/history.py` | 保留 64 轮窗口、分页和按需工具预览 |
 | F044 | `inputs.py`、`session.py`、`server.py`、`ui.py` | 按项目保存 `additional_directories`，不改变工作目录 |
@@ -163,6 +163,7 @@
 | F059 | `web/app.js`、`web/app.css` | 输入补全和帮助列表独立检测溢出；不改变正文、时间轴和两种消息布局 |
 | F060 | `web/timeline-bookmarks.*`、F007、F036 | `freehand.turnBookmarks.<id>`；独立于自动进度 |
 | F061 | `web/text-quotes.js`、`web/command-chips.*`、`usercommands.py`、`control.py` | 图文按序引用，保留原文、图片路径及原图像素坐标；引用内不展开命令 |
+| F061 动图 | `web/animation-preview.js`、`web/app.js` | GIF、动态 WebP 和 APNG 播放与定位；框选不改变播放状态，暂停时引用时间点与帧号 |
 | F061 预览 | `web/text-quotes.js`、`web/app.js`、`session_search.py` | 首发、排队和搜索共用引用标签；全文匹配后再截取，保留命中高亮 |
 | F062 | `web/session-info.*`、`web/panels.js`、`web/workbench.js`、`control.py` | 右栏只写当前会话；设置页可改新会话默认值 |
 | F062 阈值 | `extensions/compaction_settings.py`、`session.py`、`connections.py` | 新交互对话默认 80%，切换模型时重算；固定 Token 数不变 |
@@ -202,6 +203,11 @@ F041 `freehand flow list` 按需列出同项目流，并返回当前对话所属
 列出任务标题、阶段、状态和执行顺序（队首为 1）。加 `--archived` 包含归档。正文另用 `conversation show/search` 读取。
 桌面或网页的置顶对话可在当前回合按用户要求管理本流：`flow create 标题` 只创建准备任务；`flow send 对话ID`
 从标准输入给允许输入的空闲任务发送消息；`flow queue 对话ID` 将准备任务追加到队尾。排队不启动空闲流，已启动的流会按顺序执行。
+`flow create` 和 `flow config 对话ID` 支持 `--run`（`-` 从标准输入读）、`--connection`（ID 或唯一名称）、
+`--model`、`--effort`、`--compact`（百分比、Token 数、`auto` 或 `off`）。创建默认继承置顶对话的连接、模型、推理和压缩配置，
+切换连接或模型时使用目标默认值。执行消息默认沿用准备任务模板，不立即发送。
+`flow config` 不加选项时查询当前及待生效配置；只管理本流未置顶、未归档任务。修改只影响目标对话，
+进行中的回合结束后应用模型和压缩设置，执行消息用于下次执行。
 F041 流内对话右栏在 Bot 之后显示「流」分页，展示所属流、阶段、停止原因、排队位置与时间、执行消息。
 准备区可只读聊天；空闲或处理中的对话可排队，排队后立即保存。排队和执行期间禁止手动输入，暂停时解除。
 点击开始或继续时立即调度，之后每 5 秒检查所有已启动的流，暂停后不再推进。
@@ -425,25 +431,30 @@ Hg 未配置时默认主仓的活动书签或命名分支。选择命名分支�
 跨命名分支回合并后，若主线尚未包含的提交全是从主线合回且未改动内容的合并提交，不再提示合入主线。
 两个按钮都提交干净的合并，冲突时仅撤销本次合并后交给对话；旧面板的非快进合并仍需审阅并提交。
 
-F030 新对话在输入框下方用全宽列表显示工作树完整路径、当前分支和对话状态，主工作树置顶。
-可按路径或分支名搜索。已列项目先恢复对应草稿及工作位置，侧栏独立刷新。
+F030 新对话从左到右独立编辑前缀、工作树、分支和主线。聚焦哪个输入框，下方仅显示对应面板，直接按框内文字过滤。
+默认显示工作树全宽列表，主工作树置顶；输入前缀后优先展示对应分组。工作树按路径、分支名和书签过滤，分支面板只读显示占用。
+已列项目先恢复对应草稿及工作位置，侧栏独立刷新。
 关联对话数、忙碌状态和最近使用时间来自 F033；没有快照时仍可在当前目录首发。
 单项目归属校验见 `project_access.py`，复用侧栏会话编号提示但重新核对磁盘记录，不缓存授权或跨项目复用。
-列表上方并排编辑工作树、分支和主线。选择工作树填入目录名与当前分支，不另列分支面板。选择主线只更新主线框，留空表示无主线。
+选择工作树按实际目录与检出分支回填。主线面板直接列出候选，选择主线只更新主线框，留空表示无主线。
 打开草稿时 Git 项目根目录使用实际检出。手输名称时的勾选、新建和冲突提示只作预览，首发按实时登记解析目录并由仓库核验分支。
 手输名称匹配缓存项不改变新建工作树的来源。已移除的名称可以复用；明确选中的目录被替换时须重新选择。
-编辑工作树名时分支名跟随，保留分支前缀；手动改分支后解除跟随。重新从上方选工作树时按实际检出填入。
+前缀默认留空，同时作为新工作树的上级目录和分支前缀；Git 和 Hg 按受管根目录内的相对路径区分同名工作树。
+粘贴完整分支名按最后一个 `/` 拆分。子对话默认保留完整的带编号分支名，填入前缀后替换原分支前缀。
+编辑工作树名时分支名称跟随，改前缀不解除跟随，手动改名称才解除。从列表重选工作树时按实际检出填入。
+`web/branch-prefix.js` 的候选只来自本浏览器新对话成功创建分支的历史和内置常用前缀，按最近使用优先去重。
+不从项目分支提取候选。输入后仅显示不区分大小写的开头匹配项，不限制自定义前缀。
 首发绑定工作树实际检出，或按输入创建新分支和可选的新工作树。禁止切换已有分支，使用已有分支须选择对应工作树。
 子对话默认使用直接父对话的工作树名与分支名，追加相同的 `-01` 起递增编号，任一重名就顺延。默认主线为父工作分支，允许改选。
 父目录按实际路径核对，无法预填时说明原因并允许手选工作树。使用父目录建议时，首发复核父绑定。
 普通对话和子对话均从来源工作树首发时的实际提交创建分支或工作树，不要求快照提交号一致。新工作树不带入未提交改动。
 主线默认沿用项目上次首发选择或主工作树分支，可选「无主线」；允许主线与工作分支相同。选择主线不检出、不合并。
-Hg 先显示工作目录，按选中目录读取分支和书签；主线「更多」可单独加载未访问 Share 的书签。只在当前新对话页面
+Hg 先显示工作目录，按选中目录读取分支和书签；主线面板可单独加载未访问 Share 的书签。只在当前新对话页面
 复用同目录请求和成功结果，不持久化或跨页面复用。重新新建、切换项目后重读，迟到结果不覆盖当前目录。
 项目脚本仅手动运行。
 F030 关闭弹窗时释放表单与取消、键盘回调。离开新对话、首发进入会话或重新新建时，解除旧页面的菜单、快照按压监听，
 取消其未完成的只读请求；保留 F033 共享刷新及已提交的写操作。只在 Chrome 回归测试中主动触发垃圾回收。
-F030 切换主线只更新主线栏与主线输入框。Hg 顶部自动摘要复用本页初次检出，命名分支在本页共享，
+F030 切换主线只更新主线面板与主线输入框。Hg 顶部自动摘要复用本页初次检出，命名分支在本页共享，
 目录状态和私有书签仍分别读取。主线候选按新访问目录补充。占用统计只随工作树快照更新。
 Hg 主线可选命名分支或带目录身份的书签。点击工作树栏的活动书签可取消，
 首发只停用，不删除或移动原书签。仍可首发时基于当前提交新建并激活书签。
@@ -578,7 +589,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F039 | `test_read_only.py`、`test_web_read_only.py`、`test_web_compact_composer.py` |
 | F040 | `test_web_project_panel.py`、`test_web_conversation_tree.py` |
 | F041 | `test_waterfall.py`、`test_web_waterfall.py`、`test_web_layout.py`；[跨平台验收](todo/瀑布流.md#跨平台验收) |
-| F041 流命令 | `test_flow_command.py` |
+| F041 流命令 | `test_flow_command.py`、`test_web_waterfall.py` |
 | F042 | `test_session_connection_move.py`、`test_terminal_model_connections.py`、`test_web_model_picker_groups.py` |
 | F043 | `test_web_timeline.py`、`test_web_history_window.py`、`test_history_pages.py` |
 | F044 | `test_inputs.py`、`test_server.py`、`test_web_daily.py` |
@@ -606,6 +617,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F058 | `test_web_layout.py`、`test_web_workbench.py`、`test_web_suggestions.py`、`test_export_rewind.py`、`test_tui.py` |
 | F059 | `test_web_polish.py`、`test_web_daily.py`、`test_web_composer.py` |
 | F060 | `test_web_timeline_bookmarks.py`、`test_web_timeline.py`、`test_web_reading_bookmark.py` |
+| F061 动图 | `test_web_animation.py` |
 | F061 | `test_web_text_quotes.py`、`test_web_composer.py`、`test_usercommands.py`、`test_session_search.py` |
 | F062 | `test_web_session_info.py`、`test_web_workbench.py`、`test_workbench.py`、`test_session_connection_move.py` |
 | F063 | `test_net_skills.py`、`test_web_project_panel.py`、`test_usercommands.py` |

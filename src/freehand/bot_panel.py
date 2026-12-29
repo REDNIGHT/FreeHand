@@ -33,10 +33,10 @@ def _text(value, label, limit):
     return value
 
 
-def _skills(c) -> list[dict]:
-    trust = c.agent.cfg.get('project_instructions', True) is not False
-    return [{'name': cmd['name'], 'description': cmd['description']}
-            for cmd in usercommands.available(c.cwd, trust, for_model=True) if cmd['kind'] == 'skill']
+def visible_skills(c) -> dict[str, dict[str, str]]:
+    trusted = c.agent.cfg.get('project_instructions', True) is not False
+    commands = usercommands.available(c.cwd, trusted, for_model=True)
+    return {cmd['name']: cmd for cmd in commands if cmd['kind'] == 'skill'}
 
 
 def _check_memory(config, data):
@@ -78,7 +78,7 @@ def operate(c, data: dict, hub) -> dict:
         title = session.info(c.dir).get('title') or ''
         if not config['enabled']:
             return {'enabled': False, 'title': title}
-        offered = _skills(c)
+        offered = [{'name': name, 'description': skill['description']} for name, skill in visible_skills(c).items()]
         if raw.get('skills'):
             config['notice'] = '独立技能列表已停用，原数据保留在 bot.json。请在记忆中使用 /技能名 引用。'
         sid = c.dir.name

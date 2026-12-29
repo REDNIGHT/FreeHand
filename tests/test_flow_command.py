@@ -9,10 +9,11 @@ import pytest
 from fakes import say
 from freehand import cli, daemon, session
 from repl_driver import wait_until
-from test_waterfall import board as board_fixture
+from test_waterfall import board as board_fixture, hg_repo as hg_fixture
 from test_workbench import create
 
 board = board_fixture
+hg_repo = hg_fixture
 
 
 @pytest.fixture
@@ -141,6 +142,8 @@ def test_flow_mutations_require_live_pin_and_same_flow_target(board, flow):
     parent.busy = True
     parent.checkout_turn = object()
     for target in (outside, old, sid):
+        flow(sid, 'config', target, error='in your flow')
+        flow(sid, 'config', target, '--compact', 'off', error='in your flow')
         flow(sid, 'queue', target, error='in your flow')
         flow(sid, 'send', target, text='must not send', error='in your flow')
     code, _ = board.client.request('/api/workbench/flow', dict(session=sid, op='create', flow=other, title='bad'))
@@ -187,3 +190,136 @@ def test_active_flow_waits_for_a_dispatched_preparation_message(board, flow):
     wait_until(lambda: not board.state()['active'])
     assert board.task(task)['stage'] == 'done' and len(board.fake.requests) == 3
     assert '当前对话属于瀑布流' in board.fake.requests[-1]['instructions']
+
+
+@pytest.fixture
+def manager(board):
+    sid = board.create()
+    board.post('pin', id=sid)
+    parent = board.client.hub.controller(sid)
+    parent.busy = True
+    parent.checkout_turn = object()
+    return sid
+
+
+@pytest.mark.parametrize('board', ['git', 'hg'], indirect=True)
+def test_flow_creation_uses_pinned_settings_not_new_global_defaults(board, flow, manager):
+    from freehand import waterfall
+    parent = board.client.hub.controller(manager)
+    parent.configure('session_compaction', dict(enabled=False, threshold_percent=62.5), between_turns=True)
+    cfg = parent.agent.cfg
+    session.save_setting('model', 'different-default')
+    defaults = session.read_settings()
+    task = flow(manager, 'create', '实现搜索')['id']
+    info = flow(manager, 'config', task)
+    assert info['title'] == '实现搜索' and info['run'] == waterfall.RUN
+    assert info['model'] == cfg['model'] and info['connection'] == cfg['connection_id']
+    assert info['effort'] == cfg['reasoning_effort']
+    assert info['compaction'] == dict(enabled=False, threshold_percent=62.5)
+    assert board.config(task)['read_only'] and info['stage'] == 'prep'
+    assert not board.fake.requests and session.read_settings() == defaults
+
+
+def test_create_and_edit_flow_options(board, flow, manager):
+    parent = board.client.hub.controller(manager)
+    cfg = parent.agent.cfg
+    key = f"{cfg['provider']}/{cfg['model']}"
+    budgets = {key: dict(threshold_tokens=1000, reserve_tokens=500)}
+    parent.configure('session_compaction', dict(enabled=False, threshold_tokens=9999, model_overrides=budgets),
+                     between_turns=True)
+    defaults = session.read_settings()
+    message = '按方案实现。\n运行测试。'
+    task = flow(manager, 'create', '实现搜索', '--run', '-', '--compact', '65.5%', text=message)['id']
+    child = board.client.hub.controller(task)
+    assert child.state()['compaction_status']['threshold_tokens'] == int(child.state()['context_window'] * .655 + .5)
+    assert child.state()['compaction_status']['reserve_tokens'] == 500
+    assert flow(manager, 'config', task)['run'] == message
+    flow(manager, 'queue', task)
+    queued = board.task(task)['queued_at']
+    flow(manager, 'config', task, '--compact', '58000', '--run', '按最新方案执行')
+    assert board.task(task)['queued_at'] == queued
+    detail = flow(manager, 'config', task)
+    assert detail['compaction']['threshold_tokens'] == 58000 and 'threshold_percent' not in detail['compaction']
+    assert detail['stage'] == 'queued' and detail['run'] == '按最新方案执行'
+    flow(manager, 'config', task, '--compact', 'off')
+    assert not child.state()['compaction']['enabled']
+    flow(manager, 'config', task, '--compact', 'auto')
+    assert child.state()['compaction']['enabled'] and child.state()['compaction']['threshold_tokens'] is None
+    assert not board.fake.requests and session.read_settings() == defaults
+    assert not parent.state()['compaction']['enabled']
+    board.post('start')
+    wait_until(lambda: board.task(task)['stage'] == 'done')
+    assert '按最新方案执行' in str(board.fake.requests[0]['input'])
+    flow(manager, 'config', task, '--run', '-', text='下次再执行')
+    assert board.task(task)['run'] == '下次再执行'
+
+
+def test_invalid_flow_settings_leave_no_task_or_partial_edit(board, flow, manager):
+    task = board.create()
+    before = board.config(task), board.task(task)
+    for flag, value, error in [('--connection', 'missing-profile', 'not found'), ('--model', 'missing model', 'Model'),
+                               ('--effort', 'invalid', 'effort'), ('--compact', '101%', '100'),
+                               ('--run', ' ', 'non-empty'), ('--compact', '0', 'positive')]:
+        flow(manager, 'create', '无效任务', flag, value, error=error)
+    assert len(board.state()['rows']) == 2
+    flow(manager, 'config', task, '--run', '不应保存', '--compact', 'bad', error='token count')
+    assert (board.config(task), board.task(task)) == before
+    child = board.client.hub.controller(task)
+    child._save_config({'context_window': None})
+    flow(manager, 'config', task, '--compact', '70%', error='Unknown context window')
+    flow(manager, 'config', task, '--compact', '32000')
+    assert board.config(task)['compaction']['threshold_tokens'] == 32000
+    assert not board.fake.requests
+
+
+def test_flow_pending_changes_take_effect_between_turns(board, flow, manager):
+    task = board.create()
+    child = board.client.hub.controller(task)
+    defaults = session.read_settings()
+    before = board.config(task)
+    effort = next(e for e in child.state()['efforts'] if e != before['reasoning_effort'])
+    ready = threading.Event()
+    board.fake.script[0] = lambda _: ready.wait(20) and [say('ok')]
+    try:
+        board.queue(task)
+        board.post('start')
+        wait_until(lambda: board.fake.requests)
+        result = flow(manager, 'config', task, '--effort', effort, '--compact', '32000', '--run', '下次使用')
+        assert result['pending'] and result['stage'] == 'running'
+        info = flow(manager, 'config', task)
+        assert info['pending']['effort'] == effort and info['effort'] == before['reasoning_effort']
+        assert info['pending']['compaction']['threshold_tokens'] == 32000
+        assert '下次使用' not in str(board.fake.requests[0])
+    finally:
+        ready.set()
+    wait_until(lambda: board.task(task)['stage'] == 'done')
+    after = flow(manager, 'config', task)
+    assert 'pending' not in after and after['effort'] == effort and after['run'] == '下次使用'
+    assert after['compaction']['threshold_tokens'] == 32000
+    assert session.read_settings() == defaults
+
+
+def test_flow_selects_saved_connection_by_name_or_id_and_applies_model_defaults(board, flow, manager):
+    settings = session.load_settings()
+    options = dict(small=dict(context_window=80000, reasoning_effort='low'),
+                   large=dict(context_window=160000, reasoning_effort='high'))
+    profile = dict(provider='openai-chat', api_base=board.fake.url, model='small', auth='none', model_options=options)
+    settings.setdefault('connections', {})['dev'] = dict(name='开发', config=profile, models=['small', 'large'])
+    session.write_settings(settings)
+    defaults = session.read_settings()
+    task = flow(manager, 'create', '实现搜索', '--connection', '开发', '--model', 'large', '--effort', 'medium',
+                '--compact', '70%', '--run', '确认后执行')['id']
+    detail = flow(manager, 'config', task)
+    assert detail['connection'] == 'dev' and detail['model'] == 'large' and detail['effort'] == 'medium'
+    assert detail['run'] == '确认后执行' and board.config(task)['compaction']['threshold_tokens'] == 112000
+    assert 'api_base' not in str(detail) and 'model_options' not in str(detail)
+    flow(manager, 'config', task, '--model', 'small')
+    assert board.config(task)['compaction']['threshold_tokens'] == 56000
+    assert flow(manager, 'config', task)['effort'] == 'low'
+    other = board.create()
+    flow(manager, 'config', other, '--connection', 'dev')
+    updated = flow(manager, 'config', other)
+    assert updated['model'] == 'small' and updated['effort'] == 'low' and updated['connection'] == 'dev'
+    flow(manager, 'config', other, '--model', 'large')
+    assert flow(manager, 'config', other)['effort'] == 'high'
+    assert session.read_settings() == defaults and not board.fake.requests

@@ -229,3 +229,27 @@ def test_child_suggestion_recognizes_same_directory_with_different_spelling(clie
     tree = proposal(client, action='worktree', fromParent=True, directory=child['directory'], branch=child['branch'])
     code, result = client.request('/api/sessions', {'cwd': str(root), 'parent': folder.name, 'worktree': tree})
     assert code == 200, result
+
+
+def test_grouped_worktrees_use_relative_paths_and_do_not_nest_checkouts(client, tmp_path):
+    from freehand import checkout_guard
+    root = client.hub.cwd
+    git_repo(root)
+    base = checkout_guard.worktree_base(root, 'git')
+    data = proposal(client, action='worktree', branch='test')
+    for bad in ('../escape', 'team//login', 'team/../escape', 'team/.git/x', '/absolute', 'bad\\path'):
+        assert submit(client, data | {'directory': bad})[0] == 400
+    for name in ('login', 'fix/login', 'team/web/login', 'team/web/sidebar'):
+        code, made = submit(client, data | {'directory': name, 'branch': name})
+        assert code == 200, made
+        tree = client.hub.controller(made['id']).cwd
+        assert tree == base / name and git(tree, 'branch', '--show-current').strip() == name
+    assert submit(client, data | {'directory': 'fix/login'})[0] == 409
+    assert submit(client, data | {'directory': 'fix/login/nested'})[0] == 409
+    assert not (base / 'fix/login/nested').exists()
+    try:
+        (base / 'linked').symlink_to(tmp_path, target_is_directory=True)
+    except OSError:
+        return
+    assert submit(client, data | {'directory': 'linked/outside'})[0] == 409
+    assert not (tmp_path / 'outside').exists()

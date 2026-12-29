@@ -1592,3 +1592,27 @@ def test_tree_types_distinguish_flows_empty_nodes_bots_and_conversations(board, 
     page.wait_for("document.querySelector('.tree-row.current .tree-kind')?.title === '对话'")
     assert page.eval(kinds) == initial
     assert not page.exceptions
+
+
+def test_manager_changes_reach_open_flow_and_conversation_tabs(board, chrome_page):
+    page, hub = chrome_page, board.client.hub
+    manager = board.create()
+    board.post('pin', id=manager)
+    parent = hub.controller(manager)
+    parent.busy = True
+    parent.checkout_turn = object()
+    task = hub.workbench.post('flow', dict(session=manager, op='create', title='搜索建议', run='初始执行消息'))['id']
+    start(page, board.client, task)
+    page.eval("freehandLanguage('zh'); freehandPanels.openPanel('flow')")
+    field = "document.querySelector('.wf-message')"
+    page.wait_for(f"{field}?.value === '初始执行消息'")
+    request = dict(session=manager, op='config', target=task)
+    hub.workbench.post('flow', dict(request, run='按照确认的方案实现搜索建议，完成后运行相关测试。'))
+    page.wait_for(f"{field}.value.includes('运行相关测试')")
+    review_screenshots(page, 'flow-config-message')
+    click(page, '[data-panel=sessionInfo]')
+    page.wait_for("!!document.querySelector('.threshold-fields')")
+    hub.workbench.post('flow', dict(request, compact='75%'))
+    page.wait_for("document.querySelector('.threshold-fields input:last-of-type').value === '75'")
+    review_screenshots(page, 'flow-config-threshold')
+    assert not board.fake.requests and not page.exceptions

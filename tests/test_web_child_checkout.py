@@ -50,16 +50,19 @@ def test_child_uses_paired_names_mainline_and_parent_commit(client, tmp_path, mo
     page.set_viewport(1480, 900)
     page.eval("freehandLanguage('zh'); newFromCurrent()")
     page.wait_for("!!document.querySelector('.draft-summary input')")
-    assert fields(page) == ['login-03', 'feature/login-03', 'feature/login']
+    assert fields(page) == ['', 'login-03', 'feature/login-03', 'feature/login']
     assert not page.eval("document.querySelector('.draft-trees .draft-option[aria-pressed=true]')")
     assert page.eval("[...document.querySelectorAll('.draft-summary small')].map(b=>b.textContent)") == ['新建', '新建', '']
     assert git(root, 'worktree', 'list') == before and not model.requests
     review_screenshots(page, 'child-checkout-inputs')
+    edit(page, 'prefix', 'fix')
+    assert fields(page) == ['fix', 'login-03', 'login-03', 'feature/login']
+    assert page.eval('freehandNewSession(true)')['worktree']['directory'] == 'fix/login-03'
     edit(page, 'directory', 'login-ui')
-    assert fields(page) == ['login-ui', 'feature/login-ui', 'feature/login']
+    assert fields(page) == ['fix', 'login-ui', 'login-ui', 'feature/login']
     edit(page, 'branch', 'custom/example')
     edit(page, 'directory', 'component')
-    assert fields(page) == ['component', 'custom/example', 'feature/login']
+    assert fields(page) == ['custom', 'component', 'example', 'feature/login']
     edit(page, 'directory', 'login-03')
     edit(page, 'branch', 'feature/login-03')
     git(folder, 'commit', '--allow-empty', '-m', 'parent advanced after opening the draft')
@@ -77,13 +80,13 @@ def test_child_does_not_adopt_newly_occupied_suggestion(client, tmp_path, model,
     page.eval('newFromCurrent()')
     page.wait_for("!!document.querySelector('.draft-summary input')")
     names = fields(page)
-    git(root, 'worktree', 'add', '-b', 'unrelated', str(tmp_path / names[0]))
+    git(root, 'worktree', 'add', '-b', 'unrelated', str(tmp_path / names[1]))
     page.eval("setInput('Keep this'); grow()")
     click(page, '#send')
     page.wait_for("!view.sending && !$('notice').hidden")
     assert 'name in use' in page.eval("$('notice').innerText")
     assert fields(page) == names and not model.requests
-    assert not git(root, 'branch', '--list', names[1])
+    assert not git(root, 'branch', '--list', names[2])
 
 
 def test_missing_parent_checkout_still_allows_manual_selection(client, tmp_path, chrome_page, model):
