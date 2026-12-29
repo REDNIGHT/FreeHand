@@ -245,7 +245,7 @@ class _Store:
             raise SnapshotError((out.stderr or out.stdout).strip()[:500])
         return out.stdout
 
-    def _stage(self, *, warm: bool = False) -> list[str]:
+    def _stage(self, *, warm: bool = False, only: list[str] | None = None) -> list[str]:
         """Bring the index up to the files now. Returns skipped repositories and Hg-ignored paths."""
         if not (self.git_dir / "HEAD").exists():
             self._git("init", "-q")
@@ -271,7 +271,16 @@ class _Store:
                 # A failed background scan must not disable the first real checkpoint.
                 prepared.unlink(missing_ok=True)
                 reuse = False
-        if not reuse:
+        scoped = only and not reuse and index.is_file()
+        if scoped:
+            # Capture only paths this restore owns, including tracked deletions. An untracked file may
+            # already be gone: give add the matches, not pathspecs which no longer name anything.
+            scan = ["ls-files", "-t", "--cached", "--others", "--exclude-standard", "-z", "--", *NO_HG]
+            batches = self._batches(scan, [f":(literal){p}" for p in only])
+            rows = [row for args in batches for row in self._git(*args).split("\0") if row]
+            cached = {row[2:] for row in rows if row.startswith("H ")}
+            others = [row[2:] for row in rows if row.startswith("? ")]
+        elif not reuse:
             cached = set() if warm else set(self._git("ls-files", "-z").split("\0"))
             others = self._git("ls-files", "--others", "--exclude-standard", "-z", "--", *NO_HG).split("\0")
         hg_root = vcs.hg_root(self.workdir)
@@ -294,8 +303,13 @@ class _Store:
         # thousands of loose blobs. Scope the threshold to this add, never to diffs or later checkpoints.
         bulk = hg_root and not reuse and len(others) > 256 and not index.exists()
         options = ("-c", "core.bigFileThreshold=0") if bulk else ()
-        self._git(*options, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", warm=warm or reuse,
-                  stdin="\0".join([".", *NO_HG, *excluded, ""]))
+        include = ["."]
+        if scoped:
+            matches = (cached | set(others)) - omitted - set(big) - set(unborn)
+            include = [f":(literal){p.rstrip('/')}" for p in sorted(matches)]
+        if include:
+            self._git(*options, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", warm=warm or reuse,
+                      stdin="\0".join([*include, *NO_HG, *excluded, ""]))
         if reuse:
             osutil.replace(prepared, index)
         return [*unborn, *sorted(omitted)]
@@ -415,12 +429,12 @@ class Snapshots(_Store):
             raise SnapshotError("That file checkpoint is no longer in this session; only the conversation can go back.")
         return at
 
-    def _commit(self, message: str, list_left_out: bool = False) -> str:
+    def _commit(self, message: str, list_left_out: bool = False, *, paths: list[str] | None = None) -> str:
         # Direct restore and diff calls can bypass checkpoint(), including for a relocated old session.
         if any(part.lower() == ".hg" for part in self.workdir.resolve().parts):
             raise SnapshotError("Cannot snapshot or restore Mercurial metadata.")
         with self._locked():
-            skipped = self._stage()
+            skipped = self._stage(only=paths) if paths else self._stage()
             if list_left_out:
                 message += f"\n\n{LEFT_OUT}{json.dumps(self._ignored() + skipped)}"
             self._git("commit", "-q", "--allow-empty", "--no-verify", "-F", "-", stdin=message)
@@ -535,6 +549,10 @@ class Snapshots(_Store):
         if not entries or not all(e.get("end") for e in entries):
             return None  # Older snapshots have no end boundary; their original semantics are retained.
         first, last = entries[0], entries[-1]
+        owned = sorted({p for e in entries if e["commit"] != e["end"] for _, p in self._pairs(self._git(
+            "diff", "--name-status", "--no-renames", "-z", e["commit"], e["end"], "--", *NO_HG))})
+        if not owned:
+            return last["end"], []
         # Checkpoints can overlap across processes. A whole-folder snapshot cannot establish authorship then.
         root = self.index.parent.parent
         folder = str(self.workdir.resolve())
@@ -556,10 +574,8 @@ class Snapshots(_Store):
                     raise SnapshotError("Another session overlapped this turn in the same folder. Authorship is "
                                         "ambiguous; review the diff and restore individual changes in Git, or use "
                                         "separate worktrees for parallel work.")
-        now = self._commit("before safe restore")
-        owned = sorted({p for e in entries for _, p in self._pairs(self._git(
-            "diff", "--name-status", "--no-renames", "-z", e["commit"], e["end"], "--", *NO_HG))
-                        if p not in self._hg_omitted})
+        now = self._commit("before safe restore", paths=owned)
+        owned = [p for p in owned if p not in self._hg_omitted]
         trees = {c: self._tree(c, owned) for c in {now, *(e[k] for e in entries for k in ("commit", "end"))}}
         out = []
         for path in owned:
@@ -728,7 +744,8 @@ class Snapshots(_Store):
             if require_end and planned is None:
                 raise SnapshotError("These checkpoints have no recorded turn end. Use Git to restore reviewed files.")
             changes = self._restore(commit) if planned is None else self._apply(*planned, force=force)
-            self._save(entries[:at])
+            if changes or not require_end:
+                self._save(entries[:at])
         return changes
 
     def _apply(self, now: str, steps: list[tuple[str, str, Any, str]], force: bool = False) -> list[tuple[str, str]]:
