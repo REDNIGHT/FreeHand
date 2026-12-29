@@ -1703,6 +1703,10 @@ export default {
   "AI auto-merge": "AI 自動マージ",
   "AI auto-merge enabled": "AI 自動マージが有効です",
   "AI decision: ": "AI の判断： ",
+  "Model catalog auto-refresh": "モデルカタログの自動更新",
+  "Loaded": "読み込み済み",
+  "Expand": "展開",
+  "Collapse": "折りたたむ",
   "AI project rules": "プロジェクトの AI ルール",
   "AI scheduling": "AI スケジュール",
   "AI syncs before work and again before delivery, tests the result, merges and syncs back.":

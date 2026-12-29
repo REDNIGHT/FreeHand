@@ -1871,6 +1871,10 @@ export default {
   "AI auto-merge": "Hợp nhất tự động bằng AI",
   "AI auto-merge enabled": "Hợp nhất tự động bằng AI ✓",
   "AI decision: ": "Quyết định AI: ",
+  "Model catalog auto-refresh": "Tự động làm mới danh mục mô hình",
+  "Loaded": "Đã tải",
+  "Expand": "Mở rộng",
+  "Collapse": "Thu gọn",
   "AI project rules": "Quy tắc AI của dự án",
   "AI scheduling": "AI lên lịch",
   "AI syncs before work and again before delivery, tests the result, merges and syncs back.":

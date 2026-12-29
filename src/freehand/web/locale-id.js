@@ -1891,6 +1891,10 @@ export default {
   "AI auto-merge": "Gabung otomatis AI",
   "AI auto-merge enabled": "Gabung otomatis AI ✓",
   "AI decision: ": "Keputusan AI: ",
+  "Model catalog auto-refresh": "Pembaruan otomatis katalog model",
+  "Loaded": "Dimuat",
+  "Expand": "Perluas",
+  "Collapse": "Ciutkan",
   "AI project rules": "Aturan AI proyek",
   "AI scheduling": "Penjadwalan AI",
   "AI syncs before work and again before delivery, tests the result, merges and syncs back.":

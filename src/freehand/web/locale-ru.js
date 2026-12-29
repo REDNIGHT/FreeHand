@@ -1884,6 +1884,10 @@ export default {
   "AI auto-merge": "Автослияние с ИИ",
   "AI auto-merge enabled": "Автослияние с ИИ ✓",
   "AI decision: ": "Решение AI: ",
+  "Model catalog auto-refresh": "Автообновление каталога моделей",
+  "Loaded": "Загружен",
+  "Expand": "Развернуть",
+  "Collapse": "Свернуть",
   "AI project rules": "Правила ИИ для проекта",
   "AI scheduling": "Расписание от ИИ",
   "AI syncs before work and again before delivery, tests the result, merges and syncs back.":

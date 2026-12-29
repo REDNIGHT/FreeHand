@@ -1894,6 +1894,10 @@ export default {
   "AI auto-merge": "Autoscalanie z AI",
   "AI auto-merge enabled": "Autoscalanie z AI ✓",
   "AI decision: ": "Decyzja AI: ",
+  "Model catalog auto-refresh": "Automatyczne odświeżanie katalogu modeli",
+  "Loaded": "Wczytano",
+  "Expand": "Rozwiń",
+  "Collapse": "Zwiń",
   "AI project rules": "Reguły AI projektu",
   "AI scheduling": "Planowanie przez AI",
   "AI syncs before work and again before delivery, tests the result, merges and syncs back.":

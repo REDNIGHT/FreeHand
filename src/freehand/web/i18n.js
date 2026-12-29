@@ -1628,6 +1628,10 @@
     "AI auto-merge": "AI 自动合并",
     "AI auto-merge enabled": "AI 自动合并已开启",
     "AI decision: ": "AI 判断： ",
+    "Model catalog auto-refresh": "模型目录自动刷新",
+    "Loaded": "已加载",
+    "Expand": "展开",
+    "Collapse": "收起",
     "AI project rules": "AI 项目规则",
     "AI scheduling": "AI 自主续行",
     "AI syncs before work and again before delivery, tests the result, merges and syncs back.":

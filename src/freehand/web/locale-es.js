@@ -1903,6 +1903,10 @@ export default {
   "AI auto-merge": "Fusión automática con IA",
   "AI auto-merge enabled": "Fusión automática con IA ✓",
   "AI decision: ": "La decisión de: ",
+  "Model catalog auto-refresh": "Actualización automática del catálogo de modelos",
+  "Loaded": "Cargado",
+  "Expand": "Expandir",
+  "Collapse": "Contraer",
   "AI project rules": "Reglas de IA del proyecto",
   "AI scheduling": "Programación con IA",
   "AI syncs before work and again before delivery, tests the result, merges and syncs back.":
