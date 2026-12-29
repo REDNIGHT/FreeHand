@@ -299,7 +299,7 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
 
 def create(root: Path, main: Path, records: dict, data: dict, *, prefer_name: bool = False,
            directory: str | None = None) -> Path:
-    if directory is not None:
+    if directory is not None and not prefer_name:
         require(checkout_guard.valid_directory(directory), 'Choose a single directory name. 请输入单层目录名。')
     if root != main:
         _selectable(main, root, records)
@@ -317,14 +317,14 @@ def create(root: Path, main: Path, records: dict, data: dict, *, prefer_name: bo
     base = data.get('base') or '.'
     require(base != '0' * 40, 'Make a first commit before creating a Share. 请先完成首次提交。')
     node, _ = hgflow.revision(root, base)
-    parent = auth.home().resolve() / 'worktrees/hg'
+    parent = checkout_guard.worktree_base(main, 'hg')
     require(parent.resolve() == parent and not parent.is_relative_to(main), 'Choose a separate Freehand home.')
     parent.mkdir(parents=True, exist_ok=True)
     # Publish only a complete checkout. Never clean up an existing or already published working folder.
     with tempfile.TemporaryDirectory(dir=parent) as staging:
         checkout = Path(staging) / 'checkout'
         leaf = directory or name.replace('/', '-')
-        target = parent / leaf
+        target = checkout_guard.worktree_target(parent, directory) if directory else parent / leaf
         if directory:
             require(not os.path.lexists(target) and str(target) not in records, 'Share directory exists. 目录已存在。', 409)
         elif not prefer_name or os.path.lexists(target) or str(target) in records:
@@ -426,7 +426,7 @@ def merge(bench: Workbench, main: Path, target: Path, data: dict) -> dict:
 
 def _removal_target(main: Path, target: Path, records: dict, *, managed: bool) -> None:
     record = records.get(str(target), {})
-    if record.get('managed') and target.parent == auth.home().resolve() / 'worktrees/hg':
+    if record.get('managed') and target.parent.is_relative_to(checkout_guard.worktree_base(main, 'hg')):
         verified(main, target, records)
         return
     require(not managed, 'Only Freehand-created Shares can be removed.')

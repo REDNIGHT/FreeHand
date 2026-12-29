@@ -209,3 +209,15 @@ def test_child_follows_moving_target_but_rejects_changed_parent_bookmark(client,
     assert code == 200, result
     tree = client.hub.controller(result['id']).cwd
     assert hgflow.current(tree)['node'] == hgflow.current(repo)['node']
+
+
+def test_grouped_shares_have_distinct_registered_paths(client, repo):
+    from freehand import checkout_guard, workbench
+    data = proposal(client, action='worktree')
+    for name in ('fix/login', 'feature/login'):
+        code, made = submit(client, data | {'directory': name, 'branch': name})
+        assert code == 200, made
+        tree = client.hub.controller(made['id']).cwd
+        assert tree == checkout_guard.worktree_base(repo, 'hg') / name
+        assert hgflow.current(tree)['branch'] == name
+        hgshares._removal_target(repo, tree, workbench.read_json(hgshares.registry(repo)), managed=True)

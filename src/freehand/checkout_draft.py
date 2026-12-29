@@ -106,7 +106,9 @@ def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
         gitflow.check_new_branch(root, branch)
         if action == 'worktree':
             name = data['directory']
-            require(not any(Path(r['path']).name == name for r in rows), 'Worktree name in use. 工作树名称已占用。', 409)
+            base = checkout_guard.worktree_base(root, 'git')
+            require(not any(checkout_guard.worktree_name(base, Path(r['path'])) == name for r in rows),
+                    'Worktree name in use. 工作树名称已占用。', 409)
             require(row['node'].strip('0'), 'Make a first commit. 请先完成首次提交。')
             tree = gitflow.add_worktree(root, branch, row['node'], prefer_name=True, directory=name)
             require(same_repository(root, tree), STALE, 409)
@@ -125,7 +127,9 @@ def bind(bench, cwd: Path | None, data: dict, metadata: dict) -> Path:
     require(cwd and str(cwd) == data.get('cwd'), 'Project folder changed. 项目目录已变化。', 409)
     require(data.get('identity'), 'Missing worktree identity. 无法确认工作树目录身份。', 409)
     if data['action'] == 'worktree':
-        require(checkout_guard.valid_directory(data.get('directory')), 'Choose a single directory name. 请输入单层目录名。')
+        name = data.get('directory')
+        require(isinstance(name, str) and all(checkout_guard.valid_directory(part) for part in name.split('/')),
+                'Invalid worktree path. 工作树路径无效。')
         if data.get('fromParent'):
             from freehand import child_checkout
             parent = metadata.get('tree_parent')

@@ -12,8 +12,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from freehand import git_worktrees, workbench
-from freehand.runtime import auth
+from freehand import checkout_guard, git_worktrees, workbench
 from freehand.workbench import (WorkbenchError, filters, git, git_root, push_target, read_git, require, run,
                                 status_rows)
 
@@ -341,13 +340,12 @@ def new_worktree(project: Path, branch: str, base: str = "", *, prefer_name: boo
 def add_worktree(root: Path, branch: str, base: str, *, prefer_name: bool,
                  directory: str | None = None) -> Path:
     """Publish a checkout for an already validated branch and revision. Git -b still refuses a raced creation."""
-    home = auth.home().resolve() if prefer_name else auth.home()
-    parent = home / "worktrees" / (re.sub(r"[^A-Za-z0-9_.-]", "-", root.name) or "repository")
+    parent = checkout_guard.worktree_base(root, 'git')
     if prefer_name:
         require(parent.resolve() == parent and not parent.is_relative_to(root), "Choose a separate Freehand home.")
     parent.mkdir(parents=True, exist_ok=True)
     if prefer_name:
-        target = parent / (directory or branch.replace("/", "-"))
+        target = checkout_guard.worktree_target(parent, directory) if directory else parent / branch.replace('/', '-')
         try:
             target.mkdir()  # Git would otherwise reuse an existing empty directory.
         except FileExistsError:

@@ -10,7 +10,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from freehand import checkout_activity, hgflow, hgshares, session, vcs, workbench
+from freehand import checkout_activity, checkout_guard, hgflow, hgshares, session, vcs, workbench
 from freehand.checkout_draft import _identity
 from freehand.runtime import auth
 from freehand.workbench import require, WorkbenchError
@@ -118,6 +118,7 @@ def draft(cwd: Path) -> dict:
         data['heads'] = heads
     elif 'can_create' not in data:
         here['main'] = data['can_create'] = not (root / '.hg/sharedpath').is_file()
+    data['worktreeBase'] = checkout_guard.worktree_base(root, data['vcs']).as_posix()
     data['here'] = here
     return data
 

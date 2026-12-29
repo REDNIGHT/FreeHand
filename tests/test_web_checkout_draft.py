@@ -23,7 +23,10 @@ def fields(page):
 
 def edit(page, name, value):
     page.eval(f"document.querySelector('.draft-summary [name={name}]').select()")
-    page.call('Input.insertText', {'text': value})
+    if value:
+        page.call('Input.insertText', {'text': value})
+    else:
+        page.eval("document.execCommand('delete')")
 
 
 def new_page(client, page):
@@ -44,7 +47,9 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
     page.set_viewport(1480, 900)
     save_worktrees(client)
     new_page(client, page)
-    assert not page.eval("document.querySelector('.draft-branches')")
+    assert page.eval("[...document.querySelectorAll('#checkout-draft input')].map(i=>i.name)") == [
+        'prefix', 'directory', 'branch', 'target']
+    assert not page.eval("document.querySelector('#checkout-draft input[type=search],.draft-more')")
     single_line = """[...document.querySelectorAll('.draft-trees .draft-option')].every((b, i, rows) => {
       const path = b.querySelector('.draft-path');
       const center = el => el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2;
@@ -63,28 +68,31 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
     click(page, '.draft-trees [title$="/layout"]')
     assert page.eval("document.querySelector('.draft-trees [aria-pressed=true]').title") == str(tmp_path / 'layout')
     click(page, '.draft-trees [title$="/history"]')
-    assert fields(page) == ['history', 'feature/history', 'trunk']
+    assert fields(page) == ['', 'history', 'feature/history', 'trunk']
     assert not page.eval("document.querySelector('.draft-lock, #checkout-lock')")
-    click(page, '.draft-more')
-    page.call('Input.insertText', {'text': 'Integ'})
+    edit(page, 'target', 'Integ')
+    assert page.eval("[...document.querySelectorAll('.draft-target')].map(b=>b.title)") == ['integration']
     key(page, 'Enter')
-    assert fields(page) == ['history', 'feature/history', 'integration']
+    assert fields(page) == ['', 'history', 'feature/history', 'integration']
     assert not page.eval("$('checkout-bar').offsetHeight")
     assert page.eval("$('model').offsetWidth > 0 && $('input').offsetHeight > 0")
     assert page.eval('''(() => {
       const r = sel => document.querySelector(sel).getBoundingClientRect();
-      const l=r('.draft-trees'), c=r('#composer'), t=r('.draft-targets');
+      const l=r('.draft-targets'), c=r('#composer');
       return c.width === 1080 && l.x === c.x && l.right === c.right &&
-        t.y >= l.bottom && t.width === c.width &&
+        !document.querySelector('.draft-trees').checkVisibility() &&
         getComputedStyle(document.querySelector('.draft-summary')).borderTopWidth === '0px' &&
         Math.abs(r('.draft-summary label').top - r('#composer-tools').bottom -
           parseFloat(getComputedStyle($('checkout-draft')).lineHeight)) < 1 &&
-        r('.draft-summary').bottom <= l.top && t.bottom < innerHeight;
+        r('.draft-summary').bottom <= l.top && l.bottom < innerHeight;
     })()''')
     page.eval("freehandLanguage('zh')")
     page.wait_for("document.querySelector('.draft-targets')?.textContent.includes('主线')")
     assert not page.eval("document.querySelector('#checkout-draft .ai-merge-option')")
     assert 'aiMerge' not in page.eval('freehandNewSession(true)')['worktree']
+    review_screenshots(page, 'checkout-targets')
+    edit(page, 'directory', '')
+    click(page, '.draft-trees [title$="/history"]')
     review_screenshots(page, 'new-checkout')
     for width, height in [(390, 680), (820, 410)]:
         page.set_viewport(width, height)
@@ -96,7 +104,7 @@ def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
             style.direction === 'rtl' && style.textOverflow === 'ellipsis' &&
             Math.abs(r('.draft-path bdi').right - r('.draft-path').right) < 1 &&
             r('.draft-summary').bottom <= r('.draft-trees').top &&
-            r('#input').top > 0 && r('.draft-targets').bottom <= innerHeight;
+            r('#input').top > 0 && r('.draft-trees').bottom <= innerHeight;
         })()''')
         if width == 390:
             review_screenshots(page, 'checkout-narrow')
@@ -123,7 +131,7 @@ def test_existing_branch_cannot_switch_and_new_branch_preserves_draft(client, ch
     new_page(client, page)
     edit(page, 'branch', 'other')
     assert not page.eval('dialog.open')
-    assert fields(page) == [root.name, 'other', 'main']
+    assert fields(page) == ['', root.name, 'other', 'main']
     assert git(root, 'branch', '--show-current').strip() == 'main'
     assert page.eval("document.querySelector('.draft-summary [name=branch]').ariaInvalid") == 'true'
     page.eval("setInput('Keep draft'); grow()")
@@ -137,6 +145,7 @@ def test_existing_branch_cannot_switch_and_new_branch_preserves_draft(client, ch
     click(page, '#send')
     page.wait_for('!!view.session && !view.sending && !view.state.busy', timeout=20)
     assert git(root, 'branch', '--show-current').strip() == 'created'
+    assert page.eval("recall('freehand.branchPrefixes', [])") == []
     assert len(model.requests) == 1 and not page.exceptions
     assert (root / 'untracked').read_text() == 'keep this too' and (root / 'a.txt').read_text() == 'local edit'
     assert 'Keep draft' in model.requests[0]['input'][-1]['content'][0]['text']
@@ -183,7 +192,7 @@ def test_new_repository_and_no_implicit_target(client, chrome_page, model):
     root, page = client.hub.cwd, chrome_page
     git(root, 'init', '-b', 'first-branch')
     new_page(client, page)
-    assert fields(page) == [root.name, 'first-branch', '']
+    assert fields(page) == ['', root.name, 'first-branch', '']
     assert page.eval('freehandNewSession(true)')['worktree']['target'] == ''
     assert not page.exceptions and not model.requests
 
@@ -196,11 +205,11 @@ def test_current_can_be_mainline_before_first_send(client, chrome_page, model):
     page.set_viewport(1380, 825)
     new_page(client, page)
     page.eval("freehandLanguage('zh')")
-    page.wait_for("!!document.querySelector('.draft-targets [title=other]')")
+    edit(page, 'target', '')
     click(page, '.draft-targets [title=other]')
-    click(page, '.draft-more')
-    click(page, '.branches-menu button[title=integration]')
-    assert fields(page) == [folder.name, 'integration', 'integration']
+    edit(page, 'target', 'integ')
+    click(page, '.draft-targets [title=integration]')
+    assert fields(page) == ['', folder.name, 'integration', 'integration']
     assert page.eval("document.querySelector('.draft-targets [aria-pressed=true]').title") == 'integration'
     review_screenshots(page, 'same-mainline-draft')
     page.eval("setInput('First message'); grow()")
@@ -266,7 +275,7 @@ def test_project_plus_resolves_names_against_live_repo(client, chrome_page, mode
         git(root, 'worktree', 'remove', str(previous))
     project_plus(client, page)
     source = 'actual' if case == 'switched' else 'main'
-    assert fields(page) == [root.name, source, source]
+    assert fields(page) == ['', root.name, source, source]
     if case == 'removed':
         click(page, '.draft-trees [title$="/origin"]')
     if case == 'released':
@@ -311,18 +320,20 @@ def test_manual_worktree_branch_and_mainline(client, chrome_page, model):
     git(root, 'branch', 'release')
     edit(page, 'directory', 'login')
     edit(page, 'branch', 'feature/login')
+    edit(page, 'target', '')
     click(page, '.draft-targets [title="No mainline"]')
-    assert fields(page) == ['login', 'feature/login', '']
+    assert fields(page) == ['feature', 'login', 'login', '']
     edit(page, 'target', 'release')
     page.eval("freehandLanguage('zh')")
     page.wait_for("document.querySelector('.draft-targets strong').textContent === '主线'")
-    assert fields(page) == ['login', 'feature/login', 'release']
+    assert fields(page) == ['feature', 'login', 'login', 'release']
     assert not git(root, 'branch', '--list', 'feature/login')
     review_screenshots(page, 'manual-checkout-inputs')
     git(root, 'commit', '--allow-empty', '-m', 'after opening draft')
     c = send(page, client)
     assert git(c.cwd, 'rev-parse', 'HEAD') == git(root, 'rev-parse', 'HEAD')
-    assert c.cwd.name == 'login' and git(c.cwd, 'branch', '--show-current').strip() == 'feature/login'
+    assert c.cwd.parts[-2:] == ('feature', 'login')
+    assert git(c.cwd, 'branch', '--show-current').strip() == 'feature/login'
     assert merge_target.choices(c, c.cwd)['target'] == 'release'
     assert git(root, 'branch', '--show-current').strip() == 'main'
 
@@ -332,7 +343,7 @@ def test_occupied_branch_preserves_fields_and_message(client, chrome_page, model
     repo(root)
     new_page(client, page)
     edit(page, 'directory', 'other')
-    assert fields(page) == ['other', 'other', 'main']
+    assert fields(page) == ['', 'other', 'other', 'main']
     edit(page, 'branch', 'main')
     assert page.eval("document.querySelector('.draft-summary [name=branch]').ariaInvalid") == 'true'
     assert page.eval("document.querySelector('.draft-summary [name=branch] + small').textContent") == 'Conflict'
@@ -340,7 +351,7 @@ def test_occupied_branch_preserves_fields_and_message(client, chrome_page, model
     click(page, '#send')
     page.wait_for("!view.sending && !$('notice').hidden")
     assert 'already checked out' in page.eval("$('notice').innerText")
-    assert fields(page) == ['other', 'main', 'main']
+    assert fields(page) == ['', 'other', 'main', 'main']
     assert not model.requests and page.eval("!view.session && input.value === 'Keep this'")
     assert git(root, 'worktree', 'list').count('[main]') == 1
 
@@ -368,12 +379,24 @@ def test_typed_names_update_rows_and_status_without_writes(client, tmp_path, chr
     save_worktrees(client)
     new_page(client, page)
     page.eval("freehandLanguage('zh')")
-    page.wait_for("document.querySelector('.draft-targets strong').textContent === '主线'")
-    click(page, '.draft-trees input')
-    page.call('Input.insertText', {'text': 'project'})
+    page.wait_for("document.querySelector('.draft-header strong').textContent === '工作树'")
+    edit(page, 'directory', 'LoG')
+    assert page.eval("[...document.querySelectorAll('.draft-option')].map(b=>b.title)") == [str(tmp_path / 'login')]
     edit(page, 'directory', 'login')
-    assert fields(page) == ['login', 'feature/login', 'main']
+    assert fields(page) == ['', 'login', 'feature/login', 'main']
     assert page.eval("document.querySelector('.draft-trees [aria-pressed=true]').title").endswith('/login')
+    edit(page, 'branch', 'feature')
+    page.call('Input.insertText', {'text': '/'})
+    page.call('Input.insertText', {'text': 'lo'})
+    assert fields(page) == ['', 'login', 'feature/lo', 'main']
+    assert page.eval("[...document.querySelectorAll('.draft-branches bdi')].map(b=>b.textContent)") == ['feature/login']
+    review_screenshots(page, 'branch-filter')
+    edit(page, 'branch', 'LeA')
+    assert page.eval("[...document.querySelectorAll('.draft-branches bdi')].map(b=>b.textContent)") == ['release']
+    assert not page.eval("document.querySelector('.draft-branches button')")
+    edit(page, 'branch', '')
+    assert page.eval("document.querySelectorAll('.draft-branch-row').length") == 3
+    review_screenshots(page, 'checkout-branches')
     edit(page, 'branch', 'release')
     assert page.eval("document.querySelector('.draft-summary [name=branch]').ariaInvalid") == 'true'
     edit(page, 'branch', 'main')
@@ -383,7 +406,7 @@ def test_typed_names_update_rows_and_status_without_writes(client, tmp_path, chr
     edit(page, 'branch', 'broken..name')
     edit(page, 'directory', '../bad')
     edit(page, 'target', 'missing')
-    assert not page.eval("document.querySelector('#checkout-draft [aria-pressed=true]')")
+    assert not page.eval("document.querySelector('.draft-targets [aria-pressed=true]')")
     assert page.eval("document.querySelectorAll('.draft-summary [aria-invalid=true]').length") == 3
     edit(page, 'directory', 'login-ui')
     edit(page, 'branch', 'main')
@@ -391,11 +414,122 @@ def test_typed_names_update_rows_and_status_without_writes(client, tmp_path, chr
         '新建', '冲突', '无效']
     review_screenshots(page, 'checkout-input-status')
     page.set_viewport(390, 680)
-    assert page.eval('''[...document.querySelectorAll('.draft-summary label')].every(el =>
+    assert page.eval('''[...document.querySelectorAll('.draft-summary > *')].every(el =>
         el.scrollWidth <= el.clientWidth && el.querySelector('input').clientWidth > 0)''')
     page.set_viewport(1280, 800)
+    edit(page, 'directory', '')
     click(page, '.draft-trees [title$="/login"]')
+    edit(page, 'target', '')
     click(page, '.draft-targets [title=main]')
-    assert fields(page) == ['login', 'feature/login', 'main']
+    assert fields(page) == ['', 'login', 'feature/login', 'main']
     assert not page.eval("document.querySelector('.draft-summary small:not(:empty)')")
     assert not model.requests and git(root, 'worktree', 'list') == before and not page.exceptions
+
+
+def test_prefix_panel_filters_only_saved_and_common_prefixes(client, chrome_page, model):
+    root, page = client.hub.cwd, chrome_page
+    repo(root)
+    git(root, 'branch', 'fence/not-a-suggestion')
+    new_page(client, page)
+    page.eval("keep('freehand.branchPrefixes', ['features', 'ui-team']); freehandLanguage('zh')")
+    page.wait_for("document.querySelector('.draft-header strong').textContent === '工作树'")
+    names = "[...document.querySelectorAll('.draft-prefixes button')].map(b=>b.textContent)"
+    headings = "[...document.querySelectorAll('.draft-prefixes .sub')].map(h=>h.textContent)"
+    click(page, '.draft-summary [name=prefix]')
+    assert page.eval(headings) == ['最近使用', '常用前缀']
+    items = page.eval(names)
+    assert items[:2] == ['features', 'ui-team'] and items.count('features') == 1 and 'fence' not in items
+    assert {'feat', 'feature', 'fix', 'bugfix', 'hotfix', 'wip', 'task'} <= set(items)
+    top = page.eval("document.querySelector('.draft-summary').getBoundingClientRect().top")
+    review_screenshots(page, 'prefix-menu')
+    edit(page, 'prefix', 'Fe')
+    assert page.eval(names) == ['features', 'feat', 'feature'] and not page.eval(headings)
+    assert page.eval("document.querySelector('.draft-summary').getBoundingClientRect().top") == top
+    review_screenshots(page, 'prefix-filter')
+    click(page, '.draft-summary [name=branch]')
+    assert not page.eval(names)
+    click(page, '.draft-summary [name=prefix]')
+    assert page.eval(names) == ['features', 'feat', 'feature']
+    click(page, '.draft-prefixes button')
+    assert fields(page) == ['features', root.name, 'main', 'main']
+    request = page.eval('freehandNewSession(true)')['worktree']
+    assert request['action'] == 'worktree' and request['branch'] == 'features/main'
+    assert request['directory'] == 'features/' + root.name
+    edit(page, 'prefix', 'fix')
+    assert page.eval(names) == ['fix']
+    edit(page, 'prefix', '')
+    assert page.eval(names) == items
+    edit(page, 'prefix', 'FE')
+    key(page, 'ArrowDown')
+    key(page, 'ArrowDown')
+    key(page, 'Enter')
+    assert fields(page) == ['feat', root.name, 'main', 'main']
+    edit(page, 'prefix', 'my-team')
+    assert not page.eval(names)
+    edit(page, 'directory', 'login')
+    assert fields(page) == ['my-team', 'login', 'login', 'main']
+    assert page.eval("recall('freehand.branchPrefixes', [])") == ['features', 'ui-team']
+    assert page.eval('freehandNewSession(true)')['worktree']['branch'] == 'my-team/login'
+    assert not model.requests and not page.exceptions
+
+
+def test_prefix_history_only_records_success_and_preserves_nested_names(client, chrome_page, model):
+    from test_web_hg_draft import send
+    root, page = client.hub.cwd, chrome_page
+    repo(root)
+    git(root, 'branch', 'blocked/conflict')
+    new_page(client, page)
+    page.eval("keep('freehand.branchPrefixes', ['fix', 'team/web'])")
+    edit(page, 'branch', 'blocked/conflict')
+    assert fields(page)[:3] == ['blocked', root.name, 'conflict']
+    page.eval("setInput('Keep draft'); grow()")
+    click(page, '#send')
+    page.wait_for("!view.sending && $('notice').innerText.includes('already exists')")
+    assert page.eval("recall('freehand.branchPrefixes', [])") == ['fix', 'team/web']
+    edit(page, 'branch', 'team/web/login')
+    assert fields(page) == ['team/web', root.name, 'login', 'main']
+    edit(page, 'directory', 'ui')
+    assert fields(page) == ['team/web', 'ui', 'login', 'main']
+    edit(page, 'prefix', '')
+    assert page.eval('freehandNewSession(true)')['worktree']['branch'] == 'login'
+    edit(page, 'prefix', 'team/web')
+    request = page.eval('freehandNewSession(true)')['worktree']
+    assert request['branch'] == 'team/web/login' and 'prefix' not in request
+    c = send(page, client)
+    assert c.cwd.parts[-3:] == ('team', 'web', 'ui')
+    assert git(c.cwd, 'branch', '--show-current').strip() == 'team/web/login'
+    assert page.eval("recall('freehand.branchPrefixes', [])") == ['team/web', 'fix']
+    page.eval('newFromCurrent()')
+    page.wait_for("!!document.querySelector('.draft-summary input')")
+    assert fields(page) == ['', 'ui-01', 'team/web/login-01', 'team/web/login']
+    click(page, '.draft-summary [name=prefix]')
+    names = page.eval("[...document.querySelectorAll('.draft-prefixes button')].map(b=>b.textContent)")
+    assert names[:2] == ['team/web', 'fix'] and names.count('fix') == 1
+    assert not page.exceptions and len(model.requests) == 1
+
+
+def test_same_leaf_different_prefixes_and_live_selection(client, chrome_page, model):
+    from freehand import gitflow
+    from test_web_hg_draft import send
+    root, page = client.hub.cwd, chrome_page
+    repo(root)
+    feature = gitflow.new_worktree(root, 'feature/login', directory='feature/login')
+    fix = gitflow.new_worktree(root, 'fix/sidebar', directory='fix/login')
+    save_worktrees(client)
+    new_page(client, page)
+    edit(page, 'directory', 'login')
+    edit(page, 'prefix', 'fix')
+    assert fields(page) == ['fix', 'login', 'sidebar', 'main']
+    click(page, '.draft-summary [name=directory]')
+    assert page.eval("[...document.querySelectorAll('.draft-option')].map(b=>b.title)") == [str(fix), str(feature)]
+    click(page, '.draft-trees [title$="/feature/login"]')
+    assert fields(page) == ['feature', 'login', 'login', 'main']
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("document.querySelector('.draft-header strong').textContent === '工作树'")
+    click(page, '.draft-summary [name=directory]')
+    assert page.eval("document.querySelectorAll('.draft-option').length") == 2
+    review_screenshots(page, 'grouped-trees')
+    edit(page, 'prefix', 'fix')
+    assert page.eval('freehandNewSession(true)')['worktree']['path'] == str(fix)
+    assert send(page, client).cwd == fix and git(fix, 'branch', '--show-current').strip() == 'fix/sidebar'
+    assert len(model.requests) == 1 and not page.exceptions
