@@ -5537,9 +5537,13 @@ async function ensureSession(useCheckout = false, { title, onOpen } = {}) {
       const result = await api(at("config"), { key, value: chosen[key] });
       if (view.session !== id) return false;
       setState(result.state);
+      if (key === "model" && !chosen.compactThreshold) {
+        await freehandSessionInfo.applyDraftBudget(id, chosen.model);
+        if (view.session !== id) return false;
+      }
     }
   }
-  if (chosen.compactPercent) await freehandSessionInfo.setPercent(view.state, chosen.compactPercent);
+  if (chosen.compactThreshold) await freehandSessionInfo.setThreshold(view.state, chosen.compactThreshold);
   return view.session === id;
 }
 

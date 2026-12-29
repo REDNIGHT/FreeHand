@@ -67,7 +67,7 @@ def selection(cwd, cfg, opts):
 
 def create(cwd, parent, opts):
     connection, overrides, target = selection(cwd, parent, opts)
-    saved = compression(compaction_settings.editable(parent), opts.get('compact'), target)
+    saved = compression(parent['compaction'], opts.get('compact'), target)
     overrides['compaction'] = saved
     return dict(connection=connection, overrides=overrides)
 
@@ -78,7 +78,7 @@ def describe(child):
     result = dict(id=child.dir.name, title=session.info(child.dir).get('title'), stage=task['stage'],
                   connection=cfg['connection_id'], model=cfg['model'], run=task['run'],
                   effort=cfg.get('reasoning_effort') if session.model_efforts(cfg) else None,
-                  compaction=compaction_settings.editable(cfg))
+                  compaction=cfg['compaction'])
     pending = child.pending
     changes = {k: pending[k] for k in ('connection', 'model') if k in pending}
     if 'reasoning_effort' in pending:
@@ -103,7 +103,7 @@ def update(board, child, opts):
         target = cfg
         if change_model or requested or 'effort' in opts:
             _, _, target = selection(child.cwd, cfg, {**requested, **opts})
-        saved = pending.get('session_compaction') or pending.get('compaction') or compaction_settings.editable(cfg)
+        saved = pending.get('session_compaction') or pending.get('compaction') or cfg['compaction']
         compact = compression(saved, opts.get('compact'), target)
         if change_model:
             child.configure('model', target['model'], target['connection_id'], session_only=True)

@@ -364,7 +364,7 @@ class Controller:
                 "waterfall_locked": waterfall.input_locked(self),
                 "model": cfg.get("model"), "reasoning_effort": cfg.get("reasoning_effort"),
                 "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
-                "compaction": compaction_settings.editable(cfg), "compaction_status": {**opts, "limit": limit},
+                "compaction": dict(cfg.get("compaction") or {}), "compaction_status": {**opts, "limit": limit},
                 "progress_updates": cfg.get("progress_updates") is True,
                 "request_user_input": cfg.get("request_user_input", True) is True,
                 "next_question": cfg.get("next_question") is True, "suggestion_turn": self.suggestion_turn,
@@ -922,7 +922,9 @@ class Controller:
         pending, self.pending = self.pending, {}
         local, self.pending_session_only = self.pending_session_only, set()
         connection = pending.pop("connection", None)
-        for key, value in sorted(pending.items(), key=lambda kv: kv[0] != "model"):    # the effort is the model's
+        # The window belongs to the displayed model; effort and compaction follow the next model.
+        order = {"session_window": 0, "model": 1}
+        for key, value in sorted(pending.items(), key=lambda kv: order.get(kv[0], 2)):
             if key == "reasoning_effort":
                 value = session.fit_effort(value, session.model_efforts(self.agent.cfg))
             try:
@@ -1582,8 +1584,12 @@ class Controller:
 
     def _save_config(self, changes: dict[str, Any]) -> None:
         cfg = json.loads(osutil.read_text(self.dir / "config.json"))
+        if "compaction" in changes:
+            cfg.pop("compaction_percent", None)
         cfg.update(changes)
         session._atomic_write_json(self.dir / "config.json", cfg)
+        if "compaction" in changes:
+            self.agent.cfg.pop("compaction_percent", None)
         self.agent.cfg.update(changes)
 
     def move(self, connection: Any, model: Any) -> None:
@@ -1625,6 +1631,9 @@ class Controller:
         if key in ("read_only", "input_locked"):
             if type(value) is not bool:
                 raise ControlError(f"{key} must be true or false.")
+        elif key == "session_window":
+            if value is not None and (type(value) is not int or not 1 <= value <= 100_000_000):
+                raise ControlError("Invalid context_window token limit.")
         elif key in ("compaction", "session_compaction"):
             try:
                 value = compaction_settings.validate(value)
@@ -1664,8 +1673,12 @@ class Controller:
         if connection:
             self.move(connection, value)
             return
+        if key == "session_window":
+            self._save_config(session.set_window(self.agent.cfg, value))
+            return
         if key in ("compaction", "session_compaction"):
-            self._save_config(compaction_settings.for_window(value, self.agent.cfg.get("context_window")))
+            native = compaction_settings.for_window(value, self.agent.cfg.get("context_window"))
+            self._save_config({"compaction": native})
             if key == "compaction":
                 session.save_setting(key, value)
             return
