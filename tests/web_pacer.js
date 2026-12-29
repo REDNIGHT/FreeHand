@@ -6,11 +6,12 @@ const vm = require("node:vm");
 const app = fs.readFileSync(process.argv[3], "utf8");
 const FRAME = 1000 / 60;
 
-function page(cost) {
-  const clock = { now: 0, next: null };
+function page(cost, layout = 0) {
+  const clock = { now: 0, next: null, layouts: 0 };
   const context = vm.createContext({
     view: { paced: new Set(), replaying: false },
-    calm: () => false, followScroll() {}, panelReading: null, finishReading() {},
+    calm: () => false, followScroll() {}, panelReading: null,
+    finishReading() { clock.layouts++; clock.now += layout; },
     getSelection: () => ({ isCollapsed: true }),
     performance: { now: () => clock.now },
     requestAnimationFrame: (run) => { clock.next = run; return 1; },
@@ -61,6 +62,22 @@ const cases = {
     assert.ok(p.drawn.length >= 30, "and the text still moves many times a second");
     const lengths = p.drawn.map((d) => d.raw.length);
     assert.deepEqual(lengths, [...lengths].sort((a, b) => a - b), "each draw shows more than the last");
+  },
+
+  expensive_layout() {
+    const p = page(1, 16);
+    p.context.feed(p.text, "word ".repeat(1200));
+    while (p.clock.now < 1000 && p.frame()) {}
+    assert.equal(p.clock.layouts, p.drawn.length, "a skipped draw must not force a layout");
+    assert.ok(p.drawn.length >= 10 && p.drawn.length <= 16, "include layout in the redraw budget");
+  },
+
+  idle_frames() {
+    const p = page(1);
+    p.context.feed(p.text, "one");
+    while (p.frame()) {}
+    assert.equal(p.drawn.at(-1).raw, "one");
+    assert.equal(p.clock.layouts, p.drawn.length, "no scroll write before a character is ready");
   },
 
   slow_draws_end() {

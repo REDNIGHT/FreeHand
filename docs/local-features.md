@@ -79,6 +79,7 @@
 | F063 | 网络技能库：设置管理来源和整库激活状态，输入 `//` 手动调用 | `net-skills` | 适配 | 无 |
 | F064 | 侧栏按项目加载与卸载对话，保留项目页、对话树和草稿 | `FreeHand-项目unload` | 应用层 | 无 |
 | F065 | 项目记忆：按项目共享的自由文本、`/` 命令和技能、`//` 网络技能引用 | `net-skills` | 适配 | 无 |
+| F066 | 对话内静态大图缩略图缓存，点开查看原图 | `long-chat-dev` | 应用层 | 无 |
 
 ## 实现、数据与升级检查
 
@@ -177,7 +178,10 @@
 | F064 | `server.py`、`session.py`、`session_search.py`、`waterfall.py` | 按项目过滤摘要和搜索预热，保留排序 |
 | F064 侧栏 | `web/app.js`、`web/session-open.js`、`web/conversation-tree.js`、`web/waterfall.js` | 未加载时仅保留项目行，主动打开搜索结果时加载 |
 | F065 | `extensions/project_memory.py`、`extensions/turn_prompt.py`、`workbench.py` | `config.json` 按项目保存，默认关闭 |
+| F066 | `thumbnails.py`、`server.py`、`web/app.js` | 会话 `.state/thumbnails/`，按图片内容和展示尺寸缓存，最多 64 项 |
 | F037、F041、F065 编辑 | `web/bot-panel.js`、`extensions/project_memory.py`、`workbench.py` | 共用补全与引用解析，分开存储 |
+
+F066 原图权限与回复快照先于缩略图；缩略图只用于行内显示，不改发送、下载、框选坐标或原图预览。动图和 SVG 保持原流程。
 
 F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
 F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。
@@ -221,7 +225,8 @@ F041 `freehand flow list` 按需列出同项目流，并返回当前对话所属
 F041 未置顶的准备任务在首条消息前可在输入框下编辑执行消息，与右栏自动同步；发送后只保留右栏入口。
 F041 流内对话右栏在 Bot 之后显示「流」分页，展示所属流、阶段、停止原因、排队位置与时间、执行消息。
 准备区可只读聊天；空闲或处理中的对话可排队，排队后立即保存。排队和执行期间禁止手动输入，暂停时解除。
-点击开始或继续时立即调度，之后每 5 秒检查所有已启动的流，暂停后不再推进。
+点击开始或继续时立即调度，之后每 5 秒检查已启动的流。暂停、刷新和重启时核对本次执行结果，不派发下一条。
+移区立即保存阶段；不改变进行中回合的读写模式，新回合发送前按所在阶段核对。
 流运行时（含等待队首）禁止在本流结束区发送消息，暂停或流结束时解除；不影响其他流。
 流等待队首处理完当前消息时，该对话留在排队区并显示沙漏，悬停提示「等待当前对话处理完成」。
 排队和执行中断均显示红色叹号。排队中断不影响前序任务，轮到异常项才停流，不跳项、不改顺序。手动获得正常回复后可继续。
@@ -302,7 +307,7 @@ F016 已移除。F018 将 `/init`、`/plan`、`/dispatch`、`/worktree`、`/merg
 交接命名遵循用户指定和项目惯例，支持大写、数字开头和层级分支；`--title` 可另取子对话标题，目录名由任务名派生。
 按项目、发起对话、模式和名称防重。未投递且无遗留资源可以重试；清理后名称可复用，投递未确认时不重发。
 两种交接共用创建流程。子对话首发前核对实际工作目录；当前对话只记录待切换和结果，同路径替换也不切换。
-Hg 交接默认只创建同名 Share，沿用起点的命名分支；显式指定 `--bookmark` 才创建同名独立书签。
+Hg 交接和 `-s` 默认在新 Share 中创建任务同名的命名分支并绑定对话，不建书签；`--bookmark` 改用独立书签。
 `/worktree` 默认沿用发起对话连接；仅用户指定分组或授权跨连接选择时，查询和创建可用 `--connection` 指定 ID 或唯一名称。
 `models --json` 只列连接名称、ID 和所选连接的候选信息。`--model`、`--effort` 首条消息前生效，不改变父对话或全局默认值。
 `--manual-model` 仅用于用户明确指定的未验证模型。`-s` 不切换连接或模型。
@@ -639,6 +644,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F063 | `test_net_skills.py`、`test_web_project_panel.py`、`test_usercommands.py` |
 | F064 | `test_server.py`、`test_web_project_panel.py`、`test_waterfall.py` |
 | F065 | `test_project_memory.py`、`test_web_bot_panel.py`、`test_web_project_panel.py`、`test_net_skills.py` |
+| F066 | `test_image_thumbnails.py`、`test_web_streamed_images.py`、`test_web_images.py`、F061 回归 |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
 

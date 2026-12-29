@@ -398,3 +398,33 @@ def test_an_open_external_command_keeps_its_lazy_output_on_completion(page, tmp_
     assert page.eval("watchedStep.isConnected && watchedStep.open && watchedStep.closest('.turn').open")
     page.wait_for("watchedStep.querySelector('.tool-output').textContent === 'notes.txt'")
     assert page.eval("performance.getEntriesByType('resource').filter(r => r.name.includes('tool-output')).length") == 1
+
+
+def test_finishing_an_already_drawn_reply_keeps_markdown_nodes(page, tmp_path):
+    page.call('Emulation.setEmulatedMedia', STILL)
+    session(page, tmp_path)
+    page.eval("show({type:'user',n:0,text:'Explain'}); show({type:'text',delta:'A **complete** paragraph.'})")
+    page.wait_for("!!log.querySelector('.say strong')")
+    page.eval("window.heldText = log.querySelector('.say strong'); show({type:'block_end'}); "
+              "show({type:'turn_end',status:'replied'})")
+    assert page.eval("heldText === log.querySelector('.say.final strong') && "
+                     "!!log.querySelector('.say.final .copy-all')")
+    assert page.eval("log.querySelector('.say.final').dataset.raw") == 'A **complete** paragraph.'
+
+
+def test_stream_keeps_unchanged_blocks_but_reparses_an_unfinished_table(page, tmp_path):
+    page.call('Emulation.setEmulatedMedia', STILL)
+    session(page, tmp_path)
+    page.eval(r"""show({type:'user',n:0,text:'Example'});
+        show({type:'text',delta:'Stable **paragraph**\n\n```js\nalert(1);\n```\n\n| A | B |'})""")
+    page.wait_for("log.querySelectorAll('.say p').length === 2")
+    page.eval(r"""window.heldText = log.querySelector('.say strong'); window.heldCode = log.querySelector('.code');
+        window.removedCode = false; new MutationObserver(changes => {
+          if (changes.some(change => [...change.removedNodes].includes(heldCode))) removedCode = true;
+        }).observe(heldCode.parentNode, {childList:true});
+        show({type:'text',delta:'\n|---|---|\n| 1 | 2 |'})""")
+    page.wait_for("log.querySelectorAll('.say td').length === 2")
+    page.eval(r"""show({type:'text', delta:'\n\nFinal line'}); show({type:'turn_end', status:'replied'})""")
+    assert page.eval("heldText === log.querySelector('.say.final strong') && !removedCode")
+    assert page.eval("log.querySelector('.say.final p:last-of-type').textContent") == 'Final line'
+    assert page.eval("log.querySelectorAll('.say.final th').length === 2 && !!log.querySelector('.say.final .foot')")

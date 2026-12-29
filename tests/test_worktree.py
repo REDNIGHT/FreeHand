@@ -139,7 +139,8 @@ def test_hg_parent_share_uses_checked_out_commit_not_branch_tip(repo, service, r
     job = run('start', NAME)
     child = Path(job['tree'])
     assert job['main'] == str(repo) and job['parent'] == parent.name and job['base'] == tip
-    assert hgflow.current(child)['branch'] == 'parent-work' and not hgflow.current(child)['bookmark']
+    here = hgflow.current(child)
+    assert here['branch'] == NAME and here['parent_branch'] == 'parent-work' and not here['bookmark']
     assert (child / 'code').read_text() == 'parent version'
     monkeypatch.chdir(repo)
     assert run('start', 'from-main')['base'] == tip
@@ -177,14 +178,37 @@ def test_hg_share_uses_bookmark_only_on_request(repo, service, run, monkeypatch,
     tree = Path(job['tree'])
     here = hgflow.current(tree)
     assert job['base'] == here['node'] == initial
-    assert tree.name == NAME and here['branch'] == 'default'
+    expected = 'default' if bookmark else NAME
+    assert tree.name == NAME and here['branch'] == expected
+    assert conversation_branch.assigned(service[0][0], tree) == expected
     assert (here['bookmark'] or None) == job['bookmark'] == (NAME if bookmark else None)
     assert hg(tree, 'bookmarks', '-T', '{bookmark}') == (NAME if bookmark else '')
-    assert session.info(service[0][0])['worktree']['branch'] == (NAME if bookmark else 'default')
+    assert session.info(service[0][0])['worktree']['branch'] == NAME
     assert (tree / 'code').read_text() == 'initial\n' and (repo / 'code').read_text() == 'uncommitted'
     assert hgflow.current(repo) == before and service[0][1] == MESSAGE
     records = workbench.read_json(hgshares.registry(repo))
     assert list(records) == [str(tree)] and hgshares.verified(repo, tree, records)['managed']
+
+
+def test_hg_task_binds_named_branch_before_first_commit(repo, service, run, monkeypatch):
+    monkeypatch.chdir(repo)
+    session.set_trust(repo, True)
+    hg(repo, 'branch', 'main')
+    hg(repo, 'commit', '-m', 'main branch')
+    before = hgflow.current(repo)
+    parent = session.create(repo, interactive=True)
+    monkeypatch.setenv('FREEHAND_SESSION', str(parent))
+    job = run('start', NAME, '--mainline', 'main')
+    tree = Path(job['tree'])
+    child = service[0][0]
+    assert conversation_branch.assigned(child, tree) == hgflow.current(tree)['branch'] == NAME
+    assert conversation_branch.merge_prefs(child)['hg']['branch'] == 'main'
+    assert job['base'] == hgflow.current(tree)['node'] == before['node']
+    (tree / 'code').write_text('task change')
+    hg(tree, 'commit', '-m', 'task work')
+    assert hg(tree, 'log', '-r', '.', '-T', '{branch}') == NAME
+    assert hgflow.current(repo) == before and conversation_branch.assigned(parent, repo) == 'main'
+    assert (repo / 'code').read_text() == 'initial\n'
 
 
 def test_failed_preflight_does_not_create_checkout_or_claim(main, service, run, monkeypatch, tmp_path, isolated_home):
@@ -296,6 +320,7 @@ def test_hg_child_mainline_by_bookmark_and_ambiguous_branch(repo, service, run, 
     assert job['mainline'] == 'stable' and not job['bookmark']
     target = conversation_branch.merge_prefs(service[0][0])['hg']
     assert target == dict(path=str(repo), branch='default', bookmark='stable')
+    hgshares.bind(repo, dict(vcs='hg', mode='folder'))
     run('start', 'more', '--mainline', 'default', success=False)
     run('start', 'more', '--mainline', str(repo))
     assert conversation_branch.merge_prefs(service[1][0])['hg'] == target
@@ -398,15 +423,16 @@ def test_hg_switch_refuses_changed_branch_with_same_bookmark(repo, live, run):
     assert job['phase'] == 'switch_failed' and c.cwd == repo
 
 
-def test_hg_switch_retains_named_branch_and_does_not_make_bookmark(repo, live, run):
+def test_hg_switch_binds_task_branch_and_does_not_make_bookmark(repo, live, run):
     hg(repo, 'bookmark', 'stable')
     c = live(repo)
     old = {'kind': 'bookmark', 'name': 'old', 'path': str(repo)}
     conversation_branch.save_merge(c.dir, {'hgRef': old, 'hg': {}})
     job, events = exercise(c, run, '--mainline', 'default')
     assert job['phase'] == 'switched' and c.cwd.name == NAME
-    assert not hgflow.current(c.cwd)['bookmark']
-    assert workbench.read_json(c.dir / conversation_branch.FILE)['branch'] == 'default'
+    here = hgflow.current(c.cwd)
+    assert not here['bookmark'] and here['branch'] == NAME
+    assert conversation_branch.assigned(c.dir, c.cwd) == NAME
     saved = conversation_branch.merge_prefs(c.dir)
     assert saved['hg']['bookmark'] == 'stable' and 'hgRef' not in saved
     assert len(list(session.sessions_dir().iterdir())) == 1

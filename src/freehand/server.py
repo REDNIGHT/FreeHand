@@ -40,7 +40,7 @@ from typing import Any, Callable, Literal
 
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, session_search,
                       snapshots, ui, usercommands, vcs, workbench)
-from freehand import conversation_tree, net_skills, reading_bookmark, tree_delete, waterfall
+from freehand import conversation_tree, net_skills, reading_bookmark, thumbnails, tree_delete, waterfall
 from freehand.control import IMAGES_MAX, ControlError, Controller
 from freehand.commands import trim, wait
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
@@ -401,7 +401,7 @@ class Hub:
         sid = data.get("session")
         if sid:
             c = self.controller(str(sid))
-            project = session.project_path(session.info(c.dir))
+            project = session.project_path(session.info(c.dir, with_title=False))
             return c.cwd, Path(project) if project else None
         cwd = self.location(data)
         return cwd, cwd
@@ -412,8 +412,8 @@ class Hub:
                 d = session.sessions_dir() / sid
                 if "/" in sid or sid in (".", "..") or not (d / "session.json").is_file():
                     raise ApiError(404, "No such session.")
-                self.controllers[sid] = Controller(d, Path(session.info(d).get("cwd") or self.cwd),
-                                                   workbench=self.workbench, user_input=True)
+                cwd = session.info(d, with_title=False).get("cwd") or self.cwd
+                self.controllers[sid] = Controller(d, Path(cwd), workbench=self.workbench, user_input=True)
             return self.controllers[sid]
 
     def listed_sessions(self, include: Callable[[dict[str, Any]], bool] | None = None) -> list[dict[str, Any]]:
@@ -1032,7 +1032,7 @@ class Hub:
         if str(cwd) in ((session.load_settings().get("web_projects") or {}).get("hidden") or []):
             self.list_project(cwd, True)              # worked in again: it is a project of the sidebar again
         with self.lock:
-            self.controllers[d.name] = Controller(d, Path(session.info(d)["cwd"]),
+            self.controllers[d.name] = Controller(d, Path(session.info(d, with_title=False)["cwd"]),
                                                    workbench=self.workbench, user_input=True)
             return self.controllers[d.name]
 
@@ -1226,11 +1226,7 @@ class Handler(BaseHTTPRequestHandler):
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "flow":
             self.json(hub.waterfall.task_info(parts[2]))
         elif parts == ["api", "waterfall", "flows"]:
-            data = hub.waterfall.snapshot(query.get('path'))
-            current = hub.controllers.get(query.get('session'))
-            if current and current.waterfall_stage:
-                data['state'] = current.state()
-            self.json(data)
+            self.json(hub.waterfall.snapshot(query.get('path'), current=query.get('session')))
         elif parts == ["api", "waterfall", "flows", "events"]:
             self.send_response(200)
             self.send_header('Content-Type', 'application/x-ndjson')
@@ -1337,14 +1333,16 @@ class Handler(BaseHTTPRequestHandler):
         elif len(parts) == 5 and parts[:2] == ["api", "sessions"] and parts[3] in ("images", "queued-images"):
             if not PICTURE.fullmatch(parts[4]):
                 raise ApiError(404, "No such image.")
-            folder = hub.controller(parts[2]).dir
-            if parts[3] == "queued-images":
-                folder = folder / ".state" / "queue"
+            owner = hub.controller(parts[2]).dir
+            folder = owner / ".state" / "queue" if parts[3] == "queued-images" else owner
             path = folder / "images" / parts[4]
             if not path.is_file():
                 raise ApiError(404, "No such image.")
             kind = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
-            self.reply(200, path.read_bytes(), kind[path.suffix[1:]], {"Cache-Control": "private, max-age=86400"})
+            data, mime = path.read_bytes(), kind[path.suffix[1:]]
+            if query.get("thumbnail") == "1":
+                data, mime = thumbnails.thumbnail(owner, data, mime, attachment=True)
+            self.reply(200, data, mime, {"Cache-Control": "private, max-age=86400"})
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "reply-image-path":
             # Quoting must never recreate a missing snapshot from a path that may now hold a different image.
             saved = hub.controller(parts[2]).reply_image_path(query.get("path", ""), query.get("reply", ""))
@@ -1352,7 +1350,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(404, "The saved reply image is unavailable.")
             self.json({"path": str(saved)})
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "file":
-            data, kind = hub.controller(parts[2]).reply_image(query.get("path", ""), query.get("reply", ""))
+            c = hub.controller(parts[2])
+            data, kind = c.reply_image(query.get("path", ""), query.get("reply", ""))
+            if query.get("thumbnail") == "1":
+                data, kind = thumbnails.thumbnail(c.dir, data, kind)
             self.reply(200, data, kind, {"Cache-Control": "no-store"})
         elif (len(parts) == 4 and parts[:2] == ["api", "sessions"]
               and parts[3] in ("file-info", "file-preview", "download")):
@@ -1733,7 +1734,7 @@ class Handler(BaseHTTPRequestHandler):
                         kinds[invocation["name"]] = invocation["kind"]
                     invocation = {"kinds": {"wait": "builtin", **kinds}}
                 if data.get("references"):
-                    project = session.project_path(session.info(c.dir))
+                    project = session.project_path(session.info(c.dir, with_title=False))
                     refs = conversation_tree.references(data["references"], project)
                     text = f"{text}\n\n{refs}" if text else refs
                     original = f"{original}\n\n{refs}" if original else refs

@@ -898,8 +898,11 @@ function feed(p, delta, buffered = false) {
 
 function finishPaced(p) {
   if (!view.paced.delete(p)) return;                 // the block may have finished before the turn
+  const needsRender = p.drawn !== p.raw.length;
   p.shown = p.drawn = p.raw.length;
-  p.end();
+  p.end(needsRender);
+  // Reduced motion and catch-up can finish a block synchronously before its scheduled frame.
+  if (!view.replaying) view.pacedChanged = true;
 }
 
 function closePaced(p) {
@@ -932,6 +935,8 @@ function paceFrame(now) {
   const reading = panelReading;
   const picked = getSelection();
   let more = false;
+  const drawn = [];
+  const began = performance.now();
   for (const p of [...view.paced]) {
     if (!p.node.isConnected) { view.paced.delete(p); continue; }
     const behind = p.raw.length - p.shown;
@@ -955,17 +960,20 @@ function paceFrame(now) {
       continue;
     }
     if (p.shown !== p.drawn && now >= p.due) {
-      const began = performance.now();
       p.drawn = p.shown;
       p.draw(p.raw.slice(0, p.shown));
-      // A draw goes over all of the text so far, so on a long reply or a slow machine it would fill every frame and
-      // leave none for scrolling or typing: it waits three times as long as it took, a quarter of the time at most.
-      const ended = performance.now();
-      p.due = ended + 3 * (ended - began);
+      drawn.push(p);
     }
     more ||= p.shown < p.raw.length || p.shown !== p.drawn;
   }
-  finishReading(reading);
+  if (view.pacedChanged || drawn.length) {
+    view.pacedChanged = false;
+    // Reading the new height can cost more than Markdown itself. Include that layout in the
+    // quarter-frame budget, and never scroll just because a pacing frame went by.
+    finishReading(reading);
+    const ended = performance.now();
+    for (const p of drawn) p.due = ended + 3 * (ended - began);
+  }
   if (more) pace(); else pacedAt = 0;
 }
 
@@ -1647,9 +1655,8 @@ function userNode(ev) {
     for (const name of ev.pictures) {
       const img = el("img");
       img.dataset.picture = name;
-      img.src = authURL(`/api/sessions/${view.session}/images/${name}`);
+      inlinePicture(img, `/api/sessions/${view.session}/images/${name}`);
       img.alt = "attached image";
-      img.loading = "lazy";
       pics.append(img);
     }
     pics.addEventListener("click", viewPicture);
@@ -1758,6 +1765,14 @@ function lazySVG(img, sid, path) {
   observer.observe(img);
 }
 
+// Only the inline surface uses the small copy. The viewer, clipboard and downloads use the original.
+function inlinePicture(img, path) {
+  img.loading = "lazy";
+  img.decoding = "async";
+  img.originalURL = authURL(path);
+  img.src = authURL(`${path}${path.includes("?") ? "&" : "?"}thumbnail=1`);
+}
+
 // Pictures shown together are stepped through together: one message's attachments, the composer's, one reply's.
 const PICTURES = ".pics > img, .image-preview > img, img.md-img[src], img.md-img[data-svg]";
 function viewPicture(event) {
@@ -1767,7 +1782,7 @@ function viewPicture(event) {
   let shown = [...(source.closest(".pics, #thumbs, .say")?.querySelectorAll(PICTURES) || [])];
   if (!shown.includes(source)) shown = [source];
   showPictures(shown.map((img) => ({
-    url: isSVG(img.dataset.path) ? null : img.currentSrc || img.src,
+    url: isSVG(img.dataset.path) ? null : img.originalURL || img.currentSrc || img.src,
     title: img.alt, path: img.dataset.path, thumbnail: img,
   })), shown.indexOf(source));
 }
@@ -2170,13 +2185,14 @@ function bindReplyImages(node) {
     else {
       const query = `path=${encodeURIComponent(img.dataset.path)}${reply}`;
       if (reply) img.replyQuery = query;  // Quote exactly the version this image loaded, without its asset ticket.
-      img.src = authURL(`/api/sessions/${view.session}/file?${query}`);
+      inlinePicture(img, `/api/sessions/${view.session}/file?${query}`);
     }
   }
 }
 
-function fillSay(node, text) {
-  renderMarkdown(node, text);
+function fillSay(node, text, needsRender = true) {
+  if (needsRender) renderMarkdown(node, text);
+  node._streamBlocks = null;
   node.dataset.raw = text;
   node.querySelector(":scope > .copy-all")?.remove();
   const button = el("button", "copy-all act");
@@ -2448,7 +2464,8 @@ function showEvent(ev) {
         endGroup();
         const node = add(el("div", "say"));
         node.replyTurn = view.replyTurn;
-        view.text = paced(node, (raw) => renderMarkdown(node, raw), () => fillSay(node, node.dataset.raw));
+        view.text = paced(node, raw => renderMarkdown(node, raw, true),
+          needsRender => fillSay(node, node.dataset.raw, needsRender));
         view.callNodes?.add(node);
         if (!view.replaying && !ev.buffered) freshly(node);
       }
@@ -2964,7 +2981,7 @@ function drawHistory(history, busy = false, page = {}, arriving = true) {
 }
 
 // Toolbars and images have state of their own: keep focus, loaded pixels and pending requests as tokens arrive.
-function renderMarkdown(node, text) {
+function renderMarkdown(node, text, streaming = false) {
   const selected = getSelection();
   if (!selected.isCollapsed && node.contains(selected.anchorNode)) {
     clearTimeout(node._renderTimer);
@@ -2972,14 +2989,25 @@ function renderMarkdown(node, text) {
     return;
   }
   clearTimeout(node._renderTimer);
+  // Keep parsing the whole source: a later line can turn an earlier paragraph into a table or math.
+  // Only identical top-level output can stay mounted, including its code controls and decoded images.
+  const blocks = markdownBlocks(text), previousBlocks = node._streamBlocks;
+  if (streaming) node._streamBlocks = blocks;
+  let same = 0;
+  while (same < blocks.length && previousBlocks?.[same] === blocks[same]) same++;
+  if (same && same === blocks.length && same === previousBlocks.length) return;
+  const copyButton = node.querySelector(":scope > .copy-all");
+  const kept = same ? node.children[same - 1 + Number(!!copyButton)] : null;
+  const tail = selector => [...node.querySelectorAll(selector)].filter(n =>
+    !kept || kept.compareDocumentPosition(n) === Node.DOCUMENT_POSITION_FOLLOWING);
   const template = document.createElement("template");
-  template.innerHTML = markdown(text);
+  template.innerHTML = kept ? (same < blocks.length ? "\n" : "") + blocks.slice(same).join("\n") : blocks.join("\n");
   // Moving a live image into a template's inert document restarts its load, even if its src is unchanged.
   const content = document.adoptNode(template.content);
   const focus = node.contains(document.activeElement) ? document.activeElement : null;
   const images = new Map();
   const imageKey = (img) => JSON.stringify([img.dataset.path, img.alt ?? img.dataset.alt]);
-  for (const img of node.querySelectorAll("img.md-img, code.md-img-error")) {
+  for (const img of tail("img.md-img, code.md-img-error")) {
     const key = imageKey(img), matches = images.get(key) || [];
     matches.push(img);
     images.set(key, matches);
@@ -2989,7 +3017,7 @@ function renderMarkdown(node, text) {
     const previous = images.get(imageKey(img))?.shift();
     if (previous) img.replaceWith(previous);
   });
-  const old = [...node.querySelectorAll(".code")];
+  const old = tail(".code");
   const scrolls = old.map((block) => block.querySelector("pre").scrollLeft);
   content.querySelectorAll(".code").forEach((block, i) => {
     const previous = old[i];
@@ -3006,11 +3034,14 @@ function renderMarkdown(node, text) {
     previous.querySelector(".code-bar > span").textContent = block.querySelector(".code-bar > span").textContent;
     block.replaceWith(previous);
   });
-  const foot = node.querySelector(":scope > .foot"), copyButton = node.querySelector(":scope > .copy-all");
+  const foot = node.querySelector(":scope > .foot");
   const changed = node.querySelector(":scope > .note.changed");   // folded in by foldTurn while it still flowed
-  node.replaceChildren(content);
-  old.forEach((block, i) => { block.querySelector("pre").scrollLeft = scrolls[i]; });
-  if (copyButton) node.prepend(copyButton);
+  if (kept) {
+    while (kept.nextSibling) kept.nextSibling.remove();
+    node.append(content);
+  } else node.replaceChildren(content);
+  old.forEach((block, i) => { if (scrolls[i]) block.querySelector("pre").scrollLeft = scrolls[i]; });
+  if (copyButton && !copyButton.parentNode) node.prepend(copyButton);
   if (changed) node.append(changed);
   if (foot) node.append(foot);
   if (focus?.isConnected) focus.focus({ preventScroll: true });
@@ -6052,7 +6083,8 @@ function waitingNode(entry) {
     const pics = el("div", "pics");
     for (const image of entry.images) {
       const img = el("img");
-      img.src = image.url || authURL(`/api/sessions/${sid}/queued-images/${image.picture}`);
+      if (image.url) img.src = image.url;
+      else inlinePicture(img, `/api/sessions/${sid}/queued-images/${image.picture}`);
       img.alt = image.name;
       pics.append(img);
     }
