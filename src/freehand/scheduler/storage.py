@@ -186,20 +186,20 @@ class Store:
                 plan.update(revision=revision(), state='paused', due=None, reason='')
                 if run and run['status'] == 'queued':
                     run.update(status='skip', finished=self.now())
+            elif run:
+                raise ValueError('当前计划正在执行')
+            elif action == 'save':
+                due = spec['at'] if spec['kind'] == 'once' else self.now() + spec['interval']
+                require(due > self.now(), '请选择未来的时间')
+                plan = plan or dict(runs=[], pending=[])
+                plan.update(revision=revision(), spec=spec, due=due, trigger=spec['kind'],
+                            reason='', state='waiting')
+            elif action == 'delete' and plan:
+                self._file(sid).unlink()
+            elif action == 'run' and plan:
+                self.enqueue(plan, 'manual', self.now())
             else:
-                require(not run, '当前计划正在执行')
-                if action == 'save':
-                    due = spec['at'] if spec['kind'] == 'once' else self.now() + spec['interval']
-                    require(due > self.now(), '请选择未来的时间')
-                    plan = plan or dict(runs=[], pending=[])
-                    plan.update(revision=revision(), spec=spec, due=due, trigger=spec['kind'],
-                                reason='', state='waiting')
-                elif action == 'delete' and plan:
-                    self._file(sid).unlink()
-                elif action == 'run' and plan:
-                    self.enqueue(plan, 'manual', self.now())
-                else:
-                    raise ValueError('操作无效')
+                raise ValueError('操作无效')
             if action != 'delete':
                 self._write(sid, plan)
             self.failed_claims.discard(sid)
@@ -282,7 +282,12 @@ class Store:
                 if status == 'delay':
                     spec['next_interval'] = due - now
                     trigger, status = 'delay', 'wake'
-            state = 'waiting' if due else 'complete' if status in ('complete', 'success') else 'paused'
+            if due:
+                state = 'waiting'
+            elif status in ('complete', 'success'):
+                state = 'complete'
+            else:
+                state = 'paused'
             plan.update(revision=revision(), due=due, trigger=trigger, state=state, reason=reason)
         run.update(finished=now, status=status, reason=reason)
         if status not in ('busy', 'skip', 'stopped'):
