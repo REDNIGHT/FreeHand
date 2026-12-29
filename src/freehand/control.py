@@ -175,6 +175,7 @@ class Controller:
         self.agent.steerable = True                # someone types here: a message can steer a running response
         hooks.attach(self.agent, session_dir, cwd)
         resumed = bool(self.agent.start())
+        session.fill_missing_window(self.agent.cfg)
         self.waterfall_stage = (waterfall.load_task(self.dir) or {}).get("stage")
         session.apply_conversation_settings(self.agent)
         self.fresh = not resumed or not self.agent.items

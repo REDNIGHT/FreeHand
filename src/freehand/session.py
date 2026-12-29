@@ -336,6 +336,18 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
     return changed
 
 
+def fill_missing_window(config: dict[str, Any]) -> None:
+    """Resolve a previously unknown window in memory without reapplying unrelated model defaults."""
+    model = config.get("model")
+    if config.get("context_window") is not None or not model:
+        return
+    changes = model_changes(config, model)
+    if changes.get("context_window"):
+        config["context_window"] = changes["context_window"]
+        if "compaction" in changes:
+            config["compaction"] = changes["compaction"]
+
+
 def apply_run_overrides(config: dict[str, Any], overrides: dict[str, Any]) -> None:
     """Apply --model and --effort to a resumed session's config for this run. A new model brings its own context
     window and output limits, as /model and a new session give it, so the context meter and compaction follow the

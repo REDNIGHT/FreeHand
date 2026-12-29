@@ -218,3 +218,33 @@ def test_picker_slider_follows_disabled_and_pending_settings(client, chrome_page
         c.busy = False
     assert not c.apply_pending() and c.state()['compaction']['threshold_percent'] == 95
     assert not page.exceptions
+
+
+def test_reopened_astra_recovers_unknown_window_and_allows_slider_drag(client, chrome_page, monkeypatch):
+    from browser_ui import review_screenshots
+    from freehand import ui
+    page = chrome_page
+    monkeypatch.setattr(ui, 'models_now', lambda cfg: [cfg['model']])
+    folder = session.create(client.hub.cwd, interactive=True, web=True,
+                            overrides={'model': 'gpt-6.3-astra', 'context_window': None})
+    session.set_title(folder, '上下文窗口测试')
+    config = folder / 'config.json'
+    before = config.read_bytes()
+    assert json.loads(before)['context_window'] is None
+    web.start(page, client, folder.name)
+    page.set_viewport(1440, 960)
+    page.eval("freehandLanguage('zh'); freehandPanels.openPanel('sessionInfo'); pickModelAndEffort()")
+    page.wait_for("!view.modelsLoading && "
+                  "document.querySelector('.compact-slider input:not(:disabled)')?.value === '80'")
+    page.wait_for("document.querySelector('.threshold-fields input:last-of-type:not(:disabled)')?.value === '80'")
+    assert page.eval('view.state.context_window === 1000000 && view.state.compaction_status.limit === 800000')
+    assert config.read_bytes() == before
+    review_screenshots(page, 'astra-window')
+    x, y, width = page.eval("(() => {const r = document.querySelector('.compact-slider input').getBoundingClientRect();"
+                            "return [r.left, r.top + r.height / 2, r.width]})()")
+    for event, value in [('mousePressed', 80), ('mouseMoved', 70), ('mouseMoved', 60), ('mouseReleased', 60)]:
+        page.call('Input.dispatchMouseEvent', dict(type=event, button='left', buttons=int(event != 'mouseReleased'),
+                  x=x + 8 + (width - 16) * (value - 1) / 99, y=y, clickCount=1))
+    page.wait_for('view.state.compaction.threshold_percent === 60')
+    assert page.eval("document.querySelector('.threshold-fields input').value") == '600000'
+    assert not page.exceptions
