@@ -7,6 +7,7 @@ import time
 import pytest
 
 from freehand import bot_panel, session
+from freehand.extensions import project_memory
 import test_workbench as wb
 from test_workbench import create
 
@@ -92,7 +93,12 @@ def test_inline_skills_are_memory_text_not_separate_settings(client, isolated_ho
     sid = enabled(client)
     path = client.hub.controller(sid).dir / bot_panel.FILE
     data = get(client, sid)
-    assert data["offered"] == [{"name": "review", "description": "Review a change"}]
+    assert "offered" not in data
+    status, result = wb.get(client, "project-references", sid, prefix="/")
+    assert status == 200
+    items = {item["name"]: item for item in result["items"]}
+    assert items["review"] == {"name": "review", "description": "Review a change"}
+    assert "manual" not in items and "trim" not in items and "plan" in items
     assert "skills" not in data
     memory = "提交前用 /review 检查。保留 /missing。"
     assert call(client, sid, action="memory", text=memory)[0] == 200
@@ -145,12 +151,12 @@ def test_a_normal_conversation_still_uses_its_own_scheduled_tasks(client, monkey
     assert status == 200 and result["plan"]["sid"] == sid
     store = client.hub.scheduler.store
 
-    def unexpected_lookup(_):
+    def unexpected_lookup(*args):
         raise AssertionError("Disabled Bot must not load optional modules")
 
     assert call(client, sid, action="set-enabled", enabled=True)[0] == 200
     monkeypatch.setattr(store, "summary", unexpected_lookup)
-    monkeypatch.setattr(bot_panel, "visible_skills", unexpected_lookup)
+    monkeypatch.setattr(project_memory, "references", unexpected_lookup)
     assert call(client, sid, action="set-enabled", enabled=False)[0] == 200
     assert "schedule" not in get(client, sid)
 

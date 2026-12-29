@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from freehand import session, usercommands
+from freehand import session
 from freehand.extensions import bot_memory
 from freehand.workbench import read_json
 
@@ -31,12 +31,6 @@ def _text(value, label, limit):
     if len(value) > limit:
         raise ValueError(f'{label} is longer than {limit} characters.')
     return value
-
-
-def visible_skills(c) -> dict[str, dict[str, str]]:
-    trusted = c.agent.cfg.get('project_instructions', True) is not False
-    commands = usercommands.available(c.cwd, trusted, for_model=True)
-    return {cmd['name']: cmd for cmd in commands if cmd['kind'] == 'skill'}
 
 
 def _check_memory(config, data):
@@ -78,7 +72,6 @@ def operate(c, data: dict, hub) -> dict:
         title = session.info(c.dir).get('title') or ''
         if not config['enabled']:
             return {'enabled': False, 'title': title}
-        offered = [{'name': name, 'description': skill['description']} for name, skill in visible_skills(c).items()]
         if raw.get('skills'):
             config['notice'] = '独立技能列表已停用，原数据保留在 bot.json。请在记忆中使用 /技能名 引用。'
         sid = c.dir.name
@@ -88,4 +81,4 @@ def operate(c, data: dict, hub) -> dict:
         schedule = hub.scheduler.store.summary(sid) if hub.scheduler else None
     except (OSError, ValueError):
         schedule = {'unavailable': True}
-    return {**config, 'title': title, 'offered': offered, 'schedule': schedule, 'memoryPromptMax': MEMORY_PROMPT_MAX}
+    return {**config, 'title': title, 'schedule': schedule, 'memoryPromptMax': MEMORY_PROMPT_MAX}
