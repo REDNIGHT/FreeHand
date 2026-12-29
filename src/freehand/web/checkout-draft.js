@@ -56,7 +56,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     }
     delete p.edits.prefix;
     delete p.edits.branch;
-    p.tree = tree;
+    p.source = p.tree = tree;
     p.plan = { action: 'use', ...plan };
     if (p.hg) mercurial.load(p, tree);
     reveal(p);
@@ -171,7 +171,9 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       delete old.error;
       return Object.assign(old, w);
     });
-    if (!rows.some(w => w.path === data.root)) rows.unshift(p.data.here);
+    const root = rows.find(w => w.path === data.root);
+    if (!root) rows.unshift(p.data.here);
+    else if (data.here && !p.hg) Object.assign(root, data.here);
     const recent = w => Math.max(0, ...(data.occupancy[w.path]?.users || []).map(u => u.updated));
     rows.sort((a, b) => Number(!!b.main) - Number(!!a.main) || recent(b) - recent(a));
     p.data.worktrees = rows;
@@ -179,11 +181,15 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     p.data.invalidSnapshot = data.invalidSnapshot;
     p.data.refreshed = data.refreshed;
     p.data.main = data.main;
-    p.root = rows.find(w => w.path === data.root);
-    if (!p.tree) p.tree = p.root;
-    if (!rows.includes(p.tree)) {
+    p.root = root || p.data.here;
+    // Typing a name can preview a cached match, but never changes the source of a new worktree.
+    if (!p.tree) p.source = p.tree = p.root;
+    if (!rows.includes(p.source)) {
       p.invalidTree = true;
-      p.tree = p.root;
+      p.source = p.root;
+    }
+    if (!rows.includes(p.tree)) {
+      p.tree = p.source;
       p.plan = { action: 'use' };
     }
     if (p.trees) {
@@ -237,7 +243,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
         delete p.edits.prefix;
         delete p.edits.branch;
       } else {
-        const source = p.fromParent ? p.data.child.source : p.tree;
+        const source = p.fromParent ? p.data.child.source : p.source;
         const { branch } = splitBranch(source.branch || '');
         const stem = baseName(source.path);
         p.edits.branch = value.startsWith(stem + '-') && branch ? branch + value.slice(stem.length) : value;
@@ -318,7 +324,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
 
   function draw(p, change = 'selection') {
     const { tree, hg } = p;
-    const branch = tree.branch || '';
+    const branch = (p.edits.branch === undefined ? tree : p.source).branch || '';
     const target = p.target;
     if (change === 'selection') drawTrees(p);
     if (hg && change !== 'target') mercurial.controls(p);
@@ -452,45 +458,36 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     let { tree, plan } = p;
     const directory = fields.directory.value.trim();
     if (!directory) throw new Error(tr('Name the worktree.', '请填写工作树名称。'));
-    const changed = directory !== baseName(tree.path);
-    if (!firstSend && (changed || tree !== p.root || plan.action !== 'use' || p.edits.branch !== undefined)) {
+    const typed = p.edits.directory !== undefined;
+    if (!firstSend && (typed || tree !== p.root || plan.action !== 'use' || p.edits.branch !== undefined)) {
       throw new Error(tr('Send a first message to use this checkout.', '请先发送首条消息以使用所选工作位置。'));
     }
     let creating = p.fromParent && directory === data.child.directory;
-    if (changed && !creating) {
-      let matches = data.worktrees.filter(w => baseName(w.path) === directory);
-      if (!matches.length) {
-        // The manual snapshot may not include a folder typed by name. Never create over an existing checkout.
-        const live = await get('checkout-picker', { picker: 'draft' }, p.controller.signal);
-        if (!current(p)) return null;
-        matches = live.worktrees.filter(w => baseName(w.path) === directory);
-      }
+    if (typed && !creating) {
+      const live = await get('checkout-picker', { picker: 'draft' }, p.controller.signal);
+      if (!current(p) || plan !== p.plan) return null;
+      const matches = live.worktrees.filter(w => baseName(w.path) === directory);
       if (matches.length > 1) throw new Error(tr('Select a worktree from the list.', '有同名工作树，请从列表选择。'));
       creating = !matches.length;
-      if (!creating) tree = matches[0];
+      // Keep a previewed path and identity for the server to check, even if its name was reused.
+      if (creating) tree = p.source;
+      else if (directory !== baseName(tree.path)) tree = matches[0];
     }
     if (tree.needsTrust && (!await ask(p, trustShare, tree) || !current(p))) return null;
     if (hg) {
-      await mercurial.ready(p, p.tree);
+      await mercurial.ready(p, tree);
       if (!current(p) || plan !== p.plan) return null;
-      if (tree !== p.tree) await mercurial.read(p, tree);
-      if (!current(p)) return null;
       if (tree.failed) throw new Error(tree.failed);
     }
     const branch = fullBranch(fields);
-    if (changed || p.edits.branch !== undefined) {
+    if (creating || p.manualBranch || p.edits.prefix !== undefined) {
       if (!fields.branch.value.trim()) throw new Error(tr('Name the branch.', '请填写分支名称。'));
-      if (!creating && branch === tree.branch) plan = { action: 'use' };
-      else {
-        if (hg ? p.branches.some(b => b.branch === branch) : p.names.includes(branch)) {
-          throw new Error(tr('Branch already exists. Select its worktree.', '分支已存在，请选择对应工作树。'));
-        }
-        if (creating && p.fromParent) tree = data.child.source;
-        plan = creating ? { action: 'worktree', directory, branch, fromParent: p.fromParent }
-          : { action: 'branch', branch };
-      }
+      if (creating) {
+        if (p.fromParent) tree = data.child.source;
+        plan = { action: 'worktree', directory, branch, fromParent: p.fromParent };
+      } else if (branch !== tree.branch) plan = { action: 'branch', branch };
     }
-    const key = p.target;
+    const key = p.target === null && !hg ? fields.target.value.trim() : p.target;
     if (key === null) throw new Error(tr('Choose an existing mainline.', '请选择已有主线。'));
     p.submittedTarget = key;
     const target = hg ? p.hgTargets.get(key)?.ref || '' : key;

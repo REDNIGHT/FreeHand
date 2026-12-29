@@ -182,5 +182,5 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
       setTimeout(() => name.select());
     });
   }
-  return { targets, branchKey, add, title, load, read, controls, folders, ready };
+  return { targets, branchKey, add, title, load, controls, folders, ready };
 };

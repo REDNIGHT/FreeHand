@@ -54,7 +54,10 @@ def test_optional_bookmarks_and_mainline(client, repo, chrome_page, model):
     assert selected(page) == ['default', 'review']
     edit(page, 'branch', 'release')
     assert page.eval("document.querySelector('.draft-summary [name=branch]').ariaInvalid") == 'true'
-    assert 'already exists' in page.eval('freehandNewSession(true).catch(e=>e.message)')
+    page.eval("setInput('Keep draft'); grow()")
+    click(page, '#send')
+    page.wait_for("!view.sending && $('notice').innerText.includes('already exists')", timeout=30)
+    assert page.eval("!view.session && input.value === 'Keep draft'")
     click(page, '.draft-trees .draft-option')
     click(page, '.draft-more')
     page.call('Input.insertText', {'text': 'TrUnK'})
