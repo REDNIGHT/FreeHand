@@ -151,6 +151,8 @@ def test_target_menu_search_merge_and_handoff(client, checkout, chrome_page):
     assert page.eval("[...document.querySelectorAll('.merge-footer .sub')].every(n => !n.textContent.includes('→'))")
     assert not page.eval("document.querySelector('.mainline-gap, .merge-from-main[data-count]')")
     assert page.eval("document.querySelector('.merge-now').dataset.count") == '1'
+    rows = page.eval("[...document.querySelectorAll('.targets-menu [role=menuitem]')].map(b => b.title)")
+    assert rows[:2] == ['无主线', 'main']
     review_screenshots(page, 'merge-target')
     page.call('Input.insertText', {'text': 'RELE'})
     assert page.eval("document.querySelector('.targets-menu .branch-list').textContent") == 'release'
@@ -365,7 +367,7 @@ def test_no_mainline_persists_until_reselected(client, checkout, chrome_page):
     assert targets.status(client, c)['target'] == ''
     assert page.eval("document.querySelector('.quick-merge').disabled")
     click(page, '.merge-target')
-    page.wait_for("!!document.querySelector('.no-mainline .i')")
+    page.wait_for("!!document.querySelector('.no-mainline:first-child:enabled .i')")
     assert not page.eval("document.querySelector('.merge-actions, .mainline-gap, .merge-sync, "
                          ".merge-target[data-status=merged]')")
     assert page.eval("document.querySelector('.no-mainline').textContent") == '无主线'
@@ -598,7 +600,8 @@ def test_first_paint_shows_saved_labels_before_checkout_and_without_lists(client
                      "coldReads[0].includes('summary=1') && !document.querySelector('.merge-target').dataset.status")
     review_screenshots(page, 'checkout-first-paint')
     click(page, '.merge-target')
-    assert page.eval("!!document.querySelector('.targets-menu button:first-child[title=release] > .i')")
+    assert page.eval("!!document.querySelector('.targets-menu .no-mainline:first-child:disabled')")
+    assert page.eval("!!document.querySelector('.targets-menu [title=release] > .i')")
     assert page.eval("document.querySelectorAll('.merge-actions button:disabled').length === 2")
     assert page.eval("document.querySelector('.ai-merge-option input').disabled")
     click(page, '.merge-target')

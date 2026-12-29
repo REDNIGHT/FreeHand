@@ -317,10 +317,11 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       entries.push({ title: bound ? ref.path : name, match: name, label, selected: checked, copyValue: composer && name,
         run: checked ? () => {} : act('select', ref.branch, hg ? ref : undefined) });
     }
-    if (selected.branch || selected.bookmark) add(selected, true);
+    const hasTarget = selected.branch || selected.bookmark;
+    entries.push({ cls: 'no-mainline', title: none(), match: none(), label: none(), disabled: !live,
+      selected: !hasTarget && (live || s.target === ''), run: act('select', '') });
+    if (hasTarget) add(selected, true);
     if (live) {
-      entries.push({ cls: 'no-mainline', title: none(), match: none(), label: none(),
-        selected: !selected.branch, run: act('select', '') });
       for (const ref of s.targets || []) {
         if (ref.path !== selected.path || ref.branch !== selected.branch || ref.bookmark !== selected.bookmark) {
           add(ref, false);

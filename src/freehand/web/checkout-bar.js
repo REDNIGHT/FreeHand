@@ -212,6 +212,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
         if (!item.match.toLowerCase().includes(q)) continue;
         const b = button(item.cls || "", "", item.label);
         b.title = item.title;
+        if (item.disabled) b.disabled = true;
         if (item.selected) b.append(icon("check"));
         if (item.description) b.setAttribute("aria-label", item.description);
         b.tabIndex = -1;

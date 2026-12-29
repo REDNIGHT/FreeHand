@@ -53,7 +53,8 @@ def test_hg_mainline_labels_before_live_summary(client, repo, task, chrome_page,
     assert page.eval("document.querySelector('.merge-target .ref-bookmark').textContent") == expected
     if not explicit:
         page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .merge-from-main:enabled')", 35)
-        assert page.eval("document.querySelector('.targets-menu .branch-list button:first-child').title") == expected
+        rows = page.eval("[...document.querySelectorAll('.targets-menu [role=menuitem]')].map(b => b.title)")
+        assert rows[:2] == ['无主线', expected]
         review_screenshots(page, 'hg-mainline-refreshed')
     assert not sent and not page.exceptions
 
@@ -96,7 +97,8 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     click(page, '.merge-target')
     page.wait_for('!!window.resumeChoices')
     assert page.eval("!!document.querySelector('.targets-menu[aria-busy=true] .merge-now:enabled')")
-    assert page.eval("document.querySelector('.targets-menu .branch-list button:first-child').title") == 'stable'
+    assert page.eval("[...document.querySelectorAll('.targets-menu [role=menuitem]')].map(b => b.title)") == [
+        '无主线', 'stable']
     assert page.eval("document.querySelector('.ai-merge-option input:enabled').checked") is False
     assert page.eval("document.querySelector('.merge-now').dataset.count") == '1'
     review_screenshots(page, 'hg-mainline-first')
@@ -235,7 +237,7 @@ def test_hg_no_mainline_rejects_old_merge(client, repo, task, chrome_page):
     click(page, '.targets-menu .no-mainline')
     page.wait_for("document.querySelector('.merge-target').textContent === '无主线'", 35)
     click(page, '.merge-target')
-    page.wait_for("!!document.querySelector('.no-mainline .i')", 35)
+    page.wait_for("!!document.querySelector('.no-mainline:first-child:enabled .i')", 35)
     assert not page.eval("document.querySelector('.merge-target .ref-bookmark, .merge-actions, .merge-sync')")
     assert page.eval("document.querySelector('.chip.branch .ref-bookmark').textContent") == 'topic'
     review_screenshots(page, 'hg-no-mainline')
