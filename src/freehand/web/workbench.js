@@ -732,6 +732,17 @@
     return { bar, filter, add, reload };
   }
 
+  function worktreeRemoval(data, tree) {
+    if (data.vcs === "hg" && !tree.managed && !tree.canTrash) {
+      const note = tr("Keep all files on disk. Verify and trust both folders before deleting.");
+      if (tree.unregistered) return { operation: "worktree-dismiss", label: tr("Remove from list"), note };
+      return { operation: "worktree-forget", label: tr("Unregister"), note };
+    }
+    const note = data.vcs === "hg" ? tr("Move this clean Share to the system Trash.")
+      : tr("Delete the clean working folder from disk. The branch and history are kept.");
+    return { operation: "worktree-remove", label: tr("Remove"), note };
+  }
+
   // The drawer owns the selected tab. A read updates this instance, never opens another drawer.
   function checkoutPanel(body, sid, tab, snapshot) {
     const current = data => active(body) && view.session === sid
@@ -777,7 +788,8 @@
         if (!draw) body.replaceChildren(text(message, "wb-error"));
         else { panel.tab = previous; toast(message); }
       },
-      removeButton(data, tree, operation, note, label) {
+      removeButton(data, tree) {
+        const { operation, label, note } = worktreeRemoval(data, tree);
         const deleting = operation === "worktree-remove";
         const title = deleting ? tr("Remove worktree?") : label;
         const remove = button(label, async () => {
@@ -1167,12 +1179,7 @@
           controls.push(openProject);
         }
         if (!data.worktree && !w.main) {
-          const removable = w.managed || w.canTrash;
-          const operation = removable ? "worktree-remove" : w.unregistered ? "worktree-dismiss" : "worktree-forget";
-          const label = removable ? tr("Remove") : w.unregistered ? tr("Remove from list") : tr("Unregister");
-          const note = removable ? tr("Move this clean Share to the system Trash.")
-            : tr("Keep all files on disk. Verify and trust both folders before deleting.");
-          const remove = panel.removeButton(data, w, operation, note, label);
+          const remove = panel.removeButton(data, w);
           remove.disabled = !w.identity;
           controls.push(remove);
         }
@@ -1574,8 +1581,7 @@
             const change = button(current ? tr("Current") : tr("Switch"),
               () => window.freehandPanels.switchWorktree(w, data.cwd));
             change.disabled = current || !view.state?.project || "bare" in w || "prunable" in w;
-            const remove = panel.removeButton(data, w, "worktree-remove",
-              tr("Delete the clean working folder from disk. The branch and history are kept."), tr("Remove"));
+            const remove = panel.removeButton(data, w);
             remove.disabled = current || path === main || "bare" in w || "prunable" in w || !w.identity;
             const entry = card(branch || tr("Detached HEAD"), path, ...(sid ? [change] : []),
               button("Open project", () => addProject(path)), remove);
