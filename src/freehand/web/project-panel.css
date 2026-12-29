@@ -63,3 +63,5 @@
   border-radius: 8px; color: var(--ink); background: var(--raised); border: 1px solid var(--hair);
   box-shadow: var(--shadow); font-size: 12px; }
 .commit-tip strong { color: var(--accent); margin-left: 10px; }
+.commit-filter { display: flex; align-items: center; gap: 8px; align-self: flex-start; color: var(--muted);
+  font-size: 13px; cursor: pointer; }

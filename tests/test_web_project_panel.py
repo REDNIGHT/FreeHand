@@ -549,14 +549,15 @@ def test_project_commit_stats_are_on_demand_and_independent_of_conversations(cli
     client.hub.set_project_loaded(str(root), False)
     calls = []
 
-    def timestamps(cwd, start, end):
+    def commits(cwd, start, end):
         calls.append(cwd)
         for i in range(168):
             stamp = int((datetime.now() - timedelta(days=i)).timestamp())
             if start <= stamp <= end:
-                yield from [stamp] * ((i * 7 + i // 4 * 3 + 5) % 13)
+                for j in range((i * 7 + i // 4 * 3 + 5) % 13):
+                    yield stamp, j % 4 == 0
 
-    monkeypatch.setattr(commit_stats, '_timestamps', timestamps)
+    monkeypatch.setattr(commit_stats, '_commits', commits)
     page = chrome_page
     page.navigate(server.address(client.httpd, client.hub))
     page.wait_for('!!view.overview && !view.cwd')
@@ -569,7 +570,16 @@ def test_project_commit_stats_are_on_demand_and_independent_of_conversations(cli
     assert initial[0] == '5' and len(initial) == 3
     assert page.eval("[...document.querySelectorAll('.commit-units button')].map(b => b.textContent)") == ['天', '周']
     assert page.eval("document.querySelector('.commit-range button:last-child').disabled")
+    checked = "document.querySelector('.commit-filter input').checked"
+    total = "Number(document.querySelector('.commit-trend strong').textContent)"
+    assert not page.eval(checked)
+    all_commits = page.eval(total)
     review_screenshots(page, 'commit-stats-day')
+    click(page, '.commit-filter')
+    assert page.eval(summary)[0] == '3' and page.eval(total) < all_commits
+    review_screenshots(page, 'commit-stats-exclude-merges')
+    click(page, '.commit-filter input')
+    assert page.eval(summary) == initial and page.eval(total) == all_commits
     click(page, '.commit-units button:last-child')
     page.wait_for("document.querySelector('.commit-trend').textContent.includes('周均提交')")
     assert calls == [root]
@@ -580,11 +590,23 @@ def test_project_commit_stats_are_on_demand_and_independent_of_conversations(cli
     review_screenshots(page, 'commit-stats-week')
     click(page, '.commit-range button')
     page.wait_for("!document.querySelector('.commit-range button:last-child').disabled")
-    assert page.eval("document.querySelector('.commit-range span').textContent") != week
-    assert page.eval(summary) == initial
+    prior = page.eval("document.querySelector('.commit-range span').textContent")
+    assert prior != week and page.eval(summary) == initial
+    prior_total = page.eval(total)
+    click(page, '.commit-filter')
+    assert page.eval("document.querySelector('.commit-range span').textContent") == prior
+    assert page.eval(summary)[0] == '3' and page.eval(total) < prior_total
+    assert calls == [root] * 2
     click(page, '.commit-range button:last-child')
     click(page, '#drawer-tools .refresh')
     page.wait_for("!document.querySelector('#drawer-tools .refresh').disabled")
     assert page.eval("document.querySelector('.commit-range span').textContent") == week
-    assert calls == [root] * 3
+    assert calls == [root] * 3 and page.eval(checked)
+    page.call('Page.reload')
+    page.wait_for(f"!!document.querySelector('{head} .name')")
+    click(page, head + ' .name')
+    page.wait_for("!!document.querySelector('[data-panel=projectCommits]')")
+    click(page, '[data-panel=projectCommits]')
+    page.wait_for("!!document.querySelector('.commit-filter')")
+    assert page.eval(checked) and page.eval(summary)[0] == '3'
     assert str(root) in session.unloaded_projects() and not client.hub.controllers and not page.exceptions

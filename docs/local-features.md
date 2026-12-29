@@ -180,7 +180,7 @@
 | F064 侧栏 | `web/app.js`、`web/session-open.js`、`web/conversation-tree.js`、`web/waterfall.js` | 未加载时仅保留项目行，主动打开搜索结果时加载 |
 | F065 | `extensions/project_memory.py`、`extensions/turn_prompt.py`、`workbench.py` | `config.json` 按项目保存，默认关闭 |
 | F066 | `thumbnails.py`、`server.py`、`web/app.js` | 会话 `.state/thumbnails/`，按图片内容和展示尺寸缓存，最多 64 项 |
-| F067 | `commit_stats.py`、`workbench.py`、`web/commit-stats.js`、`web/project-panel.*` | 按需统计本地 Git/Hg 提交，包含合并，不加载对话 |
+| F067 | `commit_stats.py`、`workbench.py`、`web/commit-stats.js`、`web/project-panel.*` | 按需统计本地 Git/Hg 提交，可排除合并，不加载对话 |
 | F037、F041、F065 编辑 | `web/bot-panel.js`、`extensions/project_memory.py`、`workbench.py` | 共用补全与引用解析，分开存储 |
 
 F066 原图权限与回复快照先于缩略图；缩略图只用于行内显示，不改发送、下载、框选坐标或原图预览。动图和 SVG 保持原流程。

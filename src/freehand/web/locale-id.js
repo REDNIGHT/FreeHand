@@ -2513,4 +2513,5 @@ export default {
   "Daily peak": "Puncak harian",
   "Weekly average": "Rata-rata mingguan",
   "Weekly peak": "Puncak mingguan",
+  "Exclude merge commits": "Kecualikan commit penggabungan",
 };

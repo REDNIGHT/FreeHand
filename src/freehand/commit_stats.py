@@ -11,24 +11,28 @@ from freehand import vcs, workbench
 DAY = timedelta(days=1)
 
 
-def _timestamps(cwd: Path, start: int, end: int):
+def _commits(cwd: Path, start: int, end: int):
     if root := vcs.hg_root(cwd):
-        log = vcs.hg(root, 'log', '-d', f'{start} 0 to {end} 0', '-T', '{date|hgdate}\\n')
+        log = vcs.hg(root, 'log', '-d', f'{start} 0 to {end} 0', '-T', '{date|hgdate} {p2rev}\\n')
         for line in log.splitlines():
-            yield int(line.split()[0])
+            stamp, _, second_parent = line.split()
+            yield int(stamp), int(second_parent) >= 0
         return
 
     # A single revision walk counts shared ancestors once. Detached worktrees have no branch ref.
     detached = [row['node'] for row in workbench.registered_worktrees(cwd, details=True)
                 if not row['branch'] and row['node']]
-    # Keep each batch of timestamps below the workbench's output limit.
-    batch = 50_000
+    # Include the parent IDs in the same walk. Allow room for both SHA-256 parents of a merge.
+    batch = 5_000
     skip = 0
     while True:
-        log = workbench.read_git(cwd, 'log', '--format=%ct', f'--since-as-filter=@{start}', f'--until=@{end}',
+        log = workbench.read_git(cwd, 'log', '--format=%ct %P', f'--since-as-filter=@{start}', f'--until=@{end}',
                                  f'--max-count={batch}', f'--skip={skip}', '--branches', *detached, '--', names=[])
         lines = log.splitlines()
-        yield from map(int, lines)
+        workbench.require(len(log) < 1_000_000, 'Commit history output was truncated.', 409)
+        for line in lines:
+            stamp, *parents = line.split()
+            yield int(stamp), len(parents) > 1
         if len(lines) < batch:
             return
         skip += batch
@@ -51,9 +55,14 @@ def read(cwd: Path, query: dict) -> dict:
     workbench.require(start.year >= 1970, 'Invalid commit range.')
     since = int(datetime.combine(start, datetime.min.time()).timestamp())
     until = int(datetime.combine(stop, datetime.min.time()).timestamp()) - 1 if page else int(now.timestamp())
-    counts = Counter(date.fromtimestamp(t) for t in _timestamps(cwd, since, until))
+    counts, ordinary = Counter(), Counter()
+    for stamp, merge in _commits(cwd, since, until):
+        day = date.fromtimestamp(stamp)
+        counts[day] += 1
+        if not merge:
+            ordinary[day] += 1
 
-    def series(first: date, size: int, stride: int) -> list[dict]:
+    def series(counts: Counter, first: date, size: int, stride: int) -> list[dict]:
         points = []
         for i in range(size):
             day = first + i * stride * DAY
@@ -62,12 +71,15 @@ def read(cwd: Path, query: dict) -> dict:
                            'count': total})
         return points
 
-    result = {}
-    if not page or unit == 'day':
-        result['day'] = series(day_start, 30, 1)
-    if weekly:
-        result['week'] = series(week_start, 12, 7)
-    if not page:
-        result['summary'] = [counts[today], result['week'][-1]['count'],
-                             sum(n for day, n in counts.items() if day >= today.replace(day=1))]
-    return result
+    def aggregate(counts: Counter) -> dict:
+        result = {}
+        if not page or unit == 'day':
+            result['day'] = series(counts, day_start, 30, 1)
+        if weekly:
+            result['week'] = series(counts, week_start, 12, 7)
+        if not page:
+            result['summary'] = [counts[today], result['week'][-1]['count'],
+                                 sum(n for day, n in counts.items() if day >= today.replace(day=1))]
+        return result
+
+    return {**aggregate(counts), 'without_merges': aggregate(ordinary)}

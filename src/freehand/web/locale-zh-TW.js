@@ -2220,4 +2220,5 @@ export default {
   "Daily peak": "單日最高",
   "Weekly average": "週均提交",
   "Weekly peak": "單週最高",
+  "Exclude merge commits": "排除合併提交",
 };

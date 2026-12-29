@@ -23,9 +23,17 @@ window.freehandCommitStats = (body, latest, reload) => {
   navigation.append(interval, previous, next);
   const trend = el('div', 'commit-trend');
   const error = el('div', 'wb-error');
-  body.append(summary, heading, navigation, trend, error);
+  const filter = el('label', 'commit-filter'), exclude = el('input');
+  exclude.type = 'checkbox';
+  exclude.checked = recall('freehand.excludeMergeCommits', false);
+  filter.append(exclude, tr('Exclude merge commits'));
+  body.append(summary, heading, navigation, trend, error, filter);
 
-  let unit = 'day', page = 0;
+  let unit = 'day', page = 0, current = latest;
+  exclude.onchange = () => {
+    keep('freehand.excludeMergeCommits', exclude.checked);
+    draw();
+  };
   const day = button('', '', tr('Day')), week = button('', '', tr('Week'));
   units.append(day, week);
   day.onclick = () => show('day', 0);
@@ -44,22 +52,28 @@ window.freehandCommitStats = (body, latest, reload) => {
       if (!body.isConnected) return;
       unit = mode;
       page = index;
-      const points = data[unit], daily = unit === 'day';
-      summary.querySelectorAll('strong').forEach((node, i) => { node.textContent = latest.summary[i]; });
-      day.setAttribute('aria-pressed', String(daily));
-      week.setAttribute('aria-pressed', String(!daily));
-      interval.textContent = range(points[0].start, points.at(-1).end);
-      const values = points.map(p => p.count), total = values.reduce((sum, n) => sum + n, 0);
-      const peak = Math.max(...values);
-      const labels = daily ? [tr('Period total'), tr('Daily average'), tr('Daily peak')]
-        : [tr('Period total'), tr('Weekly average'), tr('Weekly peak')];
-      trend.replaceChildren(chart(points, peak), numbers(labels, [total, (total / points.length).toFixed(1), peak]));
+      current = data;
+      draw();
     } catch (err) {
       error.textContent = err.message;
     } finally {
       day.disabled = week.disabled = previous.disabled = reload.disabled = false;
       next.disabled = !page;
     }
+  }
+
+  function draw() {
+    const selected = data => exclude.checked ? data.without_merges : data;
+    const points = selected(current)[unit], daily = unit === 'day';
+    summary.querySelectorAll('strong').forEach((node, i) => { node.textContent = selected(latest).summary[i]; });
+    day.setAttribute('aria-pressed', String(daily));
+    week.setAttribute('aria-pressed', String(!daily));
+    interval.textContent = range(points[0].start, points.at(-1).end);
+    const values = points.map(p => p.count), total = values.reduce((sum, n) => sum + n, 0);
+    const peak = Math.max(...values);
+    const labels = daily ? [tr('Period total'), tr('Daily average'), tr('Daily peak')]
+      : [tr('Period total'), tr('Weekly average'), tr('Weekly peak')];
+    trend.replaceChildren(chart(points, peak), numbers(labels, [total, (total / points.length).toFixed(1), peak]));
   }
 
   function chart(points, peak) {

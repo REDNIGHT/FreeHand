@@ -2509,4 +2509,5 @@ export default {
   "Daily peak": "Максимум за день",
   "Weekly average": "У середньому за тиждень",
   "Weekly peak": "Максимум за тиждень",
+  "Exclude merge commits": "Виключити коміти злиття",
 };

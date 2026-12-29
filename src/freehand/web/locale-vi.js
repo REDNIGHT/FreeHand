@@ -2500,4 +2500,5 @@ export default {
   "Daily peak": "Cao nhất theo ngày",
   "Weekly average": "Trung bình tuần",
   "Weekly peak": "Cao nhất theo tuần",
+  "Exclude merge commits": "Loại trừ các commit hợp nhất",
 };

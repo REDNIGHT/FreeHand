@@ -2494,4 +2494,5 @@ export default {
   "Daily peak": "Günlük en yüksek",
   "Weekly average": "Haftalık ortalama",
   "Weekly peak": "Haftalık en yüksek",
+  "Exclude merge commits": "Birleştirme commitlerini hariç tut",
 };

@@ -2205,6 +2205,7 @@
     "Daily peak": "单日最高",
     "Weekly average": "周均提交",
     "Weekly peak": "单周最高",
+    "Exclude merge commits": "排除合并提交",
   };
   // Waterfall controls still ship in English and Simplified Chinese only.
   const localZh = {

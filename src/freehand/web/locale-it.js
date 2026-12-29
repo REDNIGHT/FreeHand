@@ -2555,4 +2555,5 @@ export default {
   "Daily peak": "Massimo giornaliero",
   "Weekly average": "Media settimanale",
   "Weekly peak": "Massimo settimanale",
+  "Exclude merge commits": "Escludi i commit di merge",
 };

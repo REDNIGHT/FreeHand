@@ -2287,4 +2287,5 @@ export default {
   "Daily peak": "日別最大",
   "Weekly average": "週平均",
   "Weekly peak": "週別最大",
+  "Exclude merge commits": "マージコミットを除外",
 };
