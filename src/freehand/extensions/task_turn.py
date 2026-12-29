@@ -37,7 +37,7 @@ def message(root, item, task_path, sources):
             'acceptance、completed、remaining、dependencies、references（工作树相对路径）均为文本数组。')
 
 
-def result(c):
+def _discovery_tasks(c):
     # Some providers don't stream text. Read only the last model call, not the whole conversation.
     text = ''
     with (c.dir / 'log' / 'journal.jsonl').open('rb') as stream:
@@ -49,7 +49,7 @@ def result(c):
     blocks = re.findall(r'```(?:json)?\s*(\{.*?\})\s*```', text, re.S | re.I)
     payload = json.loads(blocks[-1] if blocks else text)
     panel.require(isinstance(payload, dict), '缺少任务结果对象')
-    return payload
+    return payload.get('tasks')
 
 
 def finish_discovery(c, root, event):
@@ -58,8 +58,8 @@ def finish_discovery(c, root, event):
             return
         try:
             panel.require(event.get('status') in ('replied', 'done'), '回合未完成')
-            payload = result(c)
-            added = panel.Board(root).add(payload.get('tasks'), discover=True)
+            tasks = _discovery_tasks(c)
+            added = panel.Board(root).add(tasks, discover=True)
             note = f'上次整理新增 {len(added)} 项任务'
         except panel.ImportWriteError as exc:
             note = str(exc)
