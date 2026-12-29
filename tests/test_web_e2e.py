@@ -53,7 +53,8 @@ class CDPPage:
         self.user_dir = tempfile.mkdtemp(prefix="freehand-cdp-")
         args = [chrome, "--headless=new", "--remote-debugging-port=0", "--remote-allow-origins=*",
                 f"--user-data-dir={self.user_dir}", "--no-first-run", "--no-default-browser-check",
-                "--disable-gpu", "--disable-extensions", "--window-size=1280,860",
+                # The app follows the browser on first visit. Tests for other languages override this explicitly.
+                "--accept-lang=en-US", "--disable-gpu", "--disable-extensions", "--window-size=1280,860",
                 # Linux headless runners have no pointer device and default to (hover: none); emulate desktop pointer
                 # unless a test explicitly enables touch emulation.
                 "--blink-settings=primaryHoverType=2,availableHoverTypes=2,"

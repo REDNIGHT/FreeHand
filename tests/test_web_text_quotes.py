@@ -1,7 +1,8 @@
 """Inline transcript quotes in a real browser with a disposable session and an offline provider."""
+import base64
 import json
 
-from browser_ui import key, review_screenshots
+from browser_ui import click, key, review_screenshots
 from fakes import FakeResponses, say
 from freehand import server
 from test_web_e2e import CDPPage
@@ -11,6 +12,21 @@ import test_web_timeline as timeline
 page = e2e.page
 
 
+def drag_between(page, start, end, button='left', modifiers=0):
+    buttons = 4 if button == 'middle' else 1
+    for kind, (x, y) in [('mousePressed', start), ('mouseMoved', end), ('mouseReleased', end)]:
+        page.call('Input.dispatchMouseEvent', {'type': kind, 'x': x, 'y': y, 'button': button,
+                                               'buttons': 0 if kind == 'mouseReleased' else buttons,
+                                               'modifiers': modifiers, 'clickCount': 1})
+
+
+def image_edges(page, selector):
+    return page.eval(f"""(() => {{
+      const r = log.querySelector({json.dumps(selector)}).getBoundingClientRect();
+      return [[r.left + 4, r.y + r.height / 2], [r.right - 4, r.y + r.height / 2]];
+    }})()""")
+
+
 def select(page, selector, drag=False):
     page.eval(f"window.sourceNode = log.querySelector({json.dumps(selector)}); true")
     if drag:
@@ -18,9 +34,7 @@ def select(page, selector, drag=False):
           const range = new Range(); range.selectNodeContents(sourceNode);
           const r = range.getBoundingClientRect(); return [r.left + 1, r.right - 1, r.top + r.height / 2];
         })()""")
-        for kind, pos in [('mousePressed', x), ('mouseMoved', end), ('mouseReleased', end)]:
-            page.call('Input.dispatchMouseEvent', {'type': kind, 'x': pos, 'y': y, 'button': 'left',
-                                                   'buttons': 0 if kind == 'mouseReleased' else 1, 'clickCount': 1})
+        drag_between(page, (x, y), (end, y))
     else:
         page.eval("input.blur(); getSelection().selectAllChildren(sourceNode); "
                   "sourceNode.dispatchEvent(new MouseEvent('mouseup', {bubbles:true,button:0}))")
@@ -63,6 +77,287 @@ def test_space_quotes_once_at_caret_preserves_draft_and_reading(page, tmp_path):
         assert not page.exceptions
     finally:
         e2e.stop(httpd)
+
+
+def image_pair(tmp_path):
+    diagram = tmp_path / 'design.svg'
+    diagram.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="96">'
+                       '<rect width="240" height="96" fill="#e9efff"/>'
+                       '<circle cx="48" cy="48" r="27" fill="#496be5"/>'
+                       '<path d="M96 36h120M96 60h80" stroke="#7484ba" stroke-width="10"/></svg>')
+    other = tmp_path / 'variant.svg'
+    other.write_text(diagram.read_text().replace('496be5', '16a085').replace('e9efff', 'e2f6f0'))
+    return diagram, other
+
+
+def test_middle_and_alt_drag_quote_one_region_in_original_pixels(page, tmp_path):
+    diagram, _ = image_pair(tmp_path)
+    srv = FakeResponses([[say('![设计稿](design.svg) ![对照图](variant.svg)')], [say('收到')]])
+    httpd, _ = e2e.serve(tmp_path, srv.url, page)
+    try:
+        page.eval("freehandLanguage('zh')")
+        e2e.send(page, '请展示设计稿')
+        page.wait_for("view.state && !view.state.busy && !!log.querySelector('.say img.md-img')?.naturalWidth")
+        click(page, '.say img.md-img')
+        page.wait_for("picture.querySelector('.quote-hint')?.textContent.includes(MOD === '⌘' ? '⌥ Option' : 'Alt')")
+        review_screenshots(page, 'region-hint')
+        area = """(() => {
+          const r = picture.querySelector('.picture-stage img').getBoundingClientRect();
+          const b = picture.querySelector('.picture-region').getBoundingClientRect();
+          return [(b.left-r.left)/r.width*240, (b.top-r.top)/r.height*96,
+                  b.width/r.width*240, b.height/r.height*96].map(Math.round);
+        })()"""
+        points = page.eval("""(() => {
+          const r = picture.querySelector('.picture-stage img').getBoundingClientRect();
+          return [[16,16], [80,80], [90,24], [222,72]].map(([x,y]) => [r.x+x*r.width/240, r.y+y*r.height/96]);
+        })()""")
+        a, b, c, d = points
+        drag_between(page, a, b, 'middle')
+        assert page.eval(area) == [16, 16, 64, 64]
+        click(page, '.picture-stage img', button='middle')
+        assert not page.eval("!!picture.querySelector('.picture-region')")
+        drag_between(page, c, (0, 0), 'middle')
+        assert page.eval(area) == [0, 0, 90, 24]
+        drag_between(page, b, a, 'middle')
+        assert page.eval("picture.querySelectorAll('.picture-region').length") == 1
+        assert page.eval(area) == [16, 16, 64, 64]
+        review_screenshots(page, 'region-selected')
+        key(page, '+')
+        position = "picture.querySelector('img').getBoundingClientRect().left"
+        before = page.eval(position)
+        drag_between(page, c, d, modifiers=1)
+        assert page.eval(position) == before and page.eval("!!picture.querySelector('.picture-region')")
+        drag_between(page, c, c, modifiers=1)  # CDP Alt / Option
+        assert not page.eval("!!picture.querySelector('.picture-region')")
+        zoomed = page.eval("""(() => {
+          const r = picture.querySelector('img').getBoundingClientRect();
+          return [80, 16].map(n => [r.x+n*r.width/240, r.y+n*r.height/96]);
+        })()""")
+        drag_between(page, *zoomed, modifiers=1)
+        assert page.eval(position) == before and page.eval(area) == [16, 16, 64, 64]
+        review_screenshots(page, 'option-region')
+        drag_between(page, c, b)
+        assert page.eval(position) != before
+        assert page.eval(area) == [16, 16, 64, 64]
+        key(page, ' ')
+        assert page.eval("picture.open && !picture.querySelector('.picture-region') && !view.images.length")
+        assert page.eval("document.querySelectorAll('#command-marks .quote-chip').length") == 1
+        assert page.eval("input.value.includes('design.svg · 框选区域')")
+        raw = f'{diagram}\n240 × 96 px\n框选区域 (像素，左上角为原点): x=16, y=16, width=64, height=64'
+        assert page.eval('draftText().trim()') == f'<q>{raw}</q>'
+        key(page, '0')
+        drag_between(page, c, d, 'middle')
+        review_screenshots(page, 'region-quote')
+        key(page, ' ')
+        assert page.eval("document.querySelectorAll('#command-marks .quote-chip').length") == 2
+        assert page.eval('draftText()').endswith('x=90, y=24, width=132, height=48</q> ')
+        drag_between(page, a, b, 'middle')
+        key(page, 'ArrowRight')
+        assert not page.eval("!!picture.querySelector('.picture-region')")
+        key(page, 'Escape')
+        click(page, '#input')
+        key(page, 'Enter')
+        page.wait_for("!view.state.busy && log.innerText.includes('收到')")
+        parts = srv.requests[-1]['input'][-1]['content']
+        assert len(parts) == 1 and parts[0]['type'] == 'input_text' and f'<q>{raw}</q>' in parts[0]['text']
+        assert page.eval("log.querySelector('.you .quote-chip').title") == raw
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, srv)
+
+
+def test_space_quotes_current_preview_without_closing_or_stealing_typing(page, tmp_path):
+    diagram, other = image_pair(tmp_path)
+    srv = FakeResponses([[say('![设计稿](design.svg) ![对照图](variant.svg)')]])
+    httpd, hub = e2e.serve(tmp_path, srv.url, page)
+    try:
+        page.eval("freehandLanguage('zh')")
+        e2e.send(page, '请展示两张设计稿')
+        page.wait_for("view.state && !view.state.busy && log.querySelectorAll('.say img.md-img').length === 2 "
+                      "&& [...log.querySelectorAll('.say img.md-img')].every(img => img.naturalWidth)")
+        page.eval("setInput('对比差异', 2); grow()")
+        click(page, '.say img.md-img')
+        page.wait_for("picture.querySelector('.quote-hint')?.textContent.includes('空格')")
+        review_screenshots(page, 'preview-quote-hint')
+        key(page, ' ')
+        assert page.eval('draftText()') == f'对比<q>{diagram}</q> 差异'
+        assert page.eval("picture.open && document.activeElement === picture && !picture.querySelector('.quote-hint')")
+        page.eval("picture.dispatchEvent(new KeyboardEvent('keydown', {key:' ', repeat:true, bubbles:true}))")
+        key(page, 'ArrowRight')
+        page.wait_for("picture.querySelector('.picture-name').textContent === '对照图' && "
+                      "!picture.querySelector('.picture-copy').disabled")
+        assert not page.eval("!!picture.querySelector('.quote-hint')")
+        key(page, ' ')
+        expected = f'对比<q>{diagram}</q> <q>{other}</q> 差异'
+        assert page.eval('draftText()') == expected
+        assert page.eval('picture.open && !view.images.length')
+        review_screenshots(page, 'preview-quotes')
+        key(page, 'Escape')
+        assert not page.eval('picture.open') and page.eval('draftText()') == expected
+        click(page, '.say img.md-img')
+        page.wait_for("!picture.querySelector('.picture-copy').disabled")
+        assert not page.eval("!!picture.querySelector('.quote-hint')")
+        click(page, '#input')
+        page.eval('input.setSelectionRange(input.value.length, input.value.length)')
+        key(page, ' ')
+        assert page.eval('draftText()') == expected + ' '
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, srv)
+
+
+def test_space_quotes_selected_images_in_order_as_paths(page, tmp_path):
+    diagram, other = image_pair(tmp_path)
+    srv = FakeResponses([[say('设计稿 ![卡片](design.svg) 对照图 ![原图](variant.svg) 请确认')], [say('收到')]])
+    httpd, hub = e2e.serve(tmp_path, srv.url, page)
+    try:
+        data = base64.b64encode(e2e.PNG).decode()
+        page.eval(f"freehandLanguage('zh'); attach([new File([Uint8Array.from(atob('{data}'), c => c.charCodeAt(0))], "
+                  "'shot.png', {type: 'image/png'})])")
+        page.wait_for('view.images.length === 1')
+        e2e.send(page, '请给出设计稿')
+        page.wait_for("view.state && !view.state.busy && log.querySelectorAll('.say img.md-img').length === 2 "
+                      "&& [...log.querySelectorAll('.say img.md-img')].every(img => img.naturalWidth)")
+        stored = hub.controller(page.eval('view.session')).dir / 'images' / '0001.png'
+        assert stored.exists()
+        click(page, '.you .pics img')
+        page.wait_for("picture.open && !picture.querySelector('.picture-copy').disabled")
+        key(page, ' ')
+        assert page.eval('draftText().trim()') == f'<q>{stored}</q>'
+        key(page, 'Escape')
+        page.eval("setInput(''); grow()")
+        drag_between(page, *image_edges(page, '.you .pics img'))
+        assert page.eval("document.querySelector('.quote-hint')?.textContent.includes('空格')")
+        review_screenshots(page, 'image-quote-hint')
+        key(page, ' ')
+        assert page.eval('draftText().trim()') == f'<q>{stored}</q>'
+        page.call('Page.reload')
+        page.wait_for("!!document.querySelector('#command-marks .quote-chip') && "
+                      "!!log.querySelector('.you .pics img')?.naturalWidth && "
+                      "!!log.querySelector('.say img.md-img')?.naturalWidth")
+        assert page.eval("document.querySelector('#command-marks .quote-chip').title") == str(stored)
+        e2e._press(page, 'Backspace', 8)
+        select(page, '.you .pics')
+        key(page, ' ')
+        assert page.eval('draftText().trim()') == f'<q>{stored}</q>'
+        page.eval("setInput('请参考'); grow()")
+        left, right = image_edges(page, '.say img.md-img')
+        drag_between(page, left, right)
+        assert page.eval("getSelection().containsNode(log.querySelector('.say img.md-img'))")
+        assert page.eval("!closePicture && !document.querySelector('.quote-hint')")
+        key(page, ' ')
+        assert page.eval('draftText().trim()') == f'请参考<q>{diagram}</q>'
+        assert page.eval('!closePicture')
+        page.eval("setInput(''); grow()")
+        _, second = image_edges(page, '.say img.md-img:last-of-type')
+        drag_between(page, second, left)
+        key(page, ' ')
+        assert page.eval("[...document.querySelectorAll('#command-marks .quote-chip')].map(n => n.title.trim())") == [
+            str(diagram), '对照图', str(other)]
+        page.eval("setInput('请参考'); grow()")
+        select(page, '.say p')
+        key(page, ' ')
+        titles = page.eval("[...document.querySelectorAll('#command-marks .quote-chip')].map(n => n.title.trim())")
+        assert titles == ['设计稿', str(diagram), '对照图', str(other), '请确认']
+        assert page.eval("input.value.includes('▧ design.svg') && !view.images.length")
+        review_screenshots(page, 'image-quotes')
+        key(page, 'Enter')
+        page.wait_for("!view.state.busy && log.innerText.includes('收到')")
+        parts = srv.requests[-1]['input'][-1]['content']
+        assert len(parts) == 1 and parts[0]['type'] == 'input_text' and str(diagram) in parts[0]['text']
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, srv)
+
+
+def test_reply_image_quotes_follow_the_displayed_version_after_deletion_and_reuse(page, tmp_path):
+    from PIL import Image
+
+    source = tmp_path / '预览&图.png'
+    text = f'![预览]({source.name})'
+    srv = FakeResponses([[say(text)], [say(text)], [say('收到')]])
+    httpd, hub = e2e.serve(tmp_path, srv.url, page)
+    try:
+        page.eval("freehandLanguage('zh')")
+        Image.new('RGB', (224, 96), '#5778ce').save(source)
+        original = source.read_bytes()
+        e2e.send(page, '查看第一版')
+        images = "log.querySelectorAll('.say img.md-img')"
+        page.wait_for(f"view.state && !view.state.busy && {images}[0]?.naturalWidth === 224")
+        c = hub.controller(page.eval('view.session'))
+        folder = c.dir / 'image-blobs'
+        [first] = folder.glob('reply-*')
+        assert first.read_bytes() == original
+        source.unlink()
+        page.call('Page.reload')
+        page.wait_for(f"typeof view !== 'undefined' && view.state && {images}[0]?.naturalWidth === 224")
+        select(page, '.say p')
+        key(page, ' ')
+        page.wait_for("!!document.querySelector('#command-marks .quote-chip')")
+        assert page.eval('draftText().trim()') == f'<q>{first}</q>'
+        page.eval("setInput(''); grow()")
+        click(page, '.say img.md-img')
+        page.wait_for("picture.querySelector('img')?.naturalWidth === 224")
+        x, y = page.eval("""(() => { const r = picture.querySelector('img').getBoundingClientRect();
+          return [r.left, r.top]; })()""")
+        drag_between(page, (x + 16, y + 16), (x + 80, y + 80), 'middle')
+        key(page, ' ')
+        page.wait_for("!!document.querySelector('#command-marks .quote-chip')")
+        assert page.eval('draftText()').startswith(f'<q>{first}\n224 × 96 px\n')
+        assert 'x=16, y=16, width=64, height=64' in page.eval('draftText()')
+        key(page, 'Escape')
+        page.eval("setInput(''); grow()")
+
+        Image.new('RGB', (96, 144), '#269677').save(source)
+        e2e.send(page, '更新同一文件')
+        page.wait_for(f"!view.state.busy && {images}[1]?.naturalWidth === 96")
+        [second] = set(folder.glob('reply-*')) - {first}
+        assert first.read_bytes() == original and second.read_bytes() == source.read_bytes()
+        page.eval("setInput('对比两张图：'); grow()")
+        for i in (0, 1):
+            page.eval(f"input.blur(); getSelection().selectAllChildren({images}[{i}].parentElement)")
+            key(page, ' ')
+            page.wait_for(f"document.querySelectorAll('#command-marks .quote-chip').length === {i + 1}")
+        expected = f'对比两张图：<q>{first}</q> <q>{second}</q>'
+        assert page.eval('draftText().trim()') == expected
+        assert page.eval('!closePicture && !view.images.length')
+        assert page.eval("input.value.includes('▧ reply-1-') && input.value.includes('▧ reply-2-')")
+        review_screenshots(page, 'reply-image-quotes')
+        assert page.eval('saveDrafts(); freehandStorage.flush()')
+        page.call('Page.reload')
+        page.wait_for("document.querySelectorAll('#command-marks .quote-chip').length === 2")
+        assert page.eval('draftText().trim()') == expected
+        page.eval('input.focus()')
+        key(page, 'Enter')
+        page.wait_for("!view.state.busy && log.innerText.includes('收到')")
+        parts = srv.requests[-1]['input'][-1]['content']
+        assert len(parts) == 1 and parts[0]['type'] == 'input_text' and expected in parts[0]['text']
+        assert set(folder.glob('reply-*')) == {first, second}
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, srv)
+
+
+def test_missing_reply_copy_does_not_quote_a_replacement_or_change_the_draft(page, tmp_path):
+    source = tmp_path / 'chart.png'
+    source.write_bytes(e2e.PNG)
+    srv = FakeResponses([[say('![Chart](chart.png)')]])
+    httpd, hub = e2e.serve(tmp_path, srv.url, page)
+    try:
+        e2e.send(page, 'Show chart')
+        page.wait_for("view.state && !view.state.busy && log.querySelector('.say img.md-img')?.naturalWidth")
+        folder = hub.controller(page.eval('view.session')).dir / 'image-blobs'
+        [saved] = folder.glob('reply-*')
+        saved.unlink()
+        source.write_bytes(b'replacement')
+        page.eval("freehandLanguage('zh'); setInput('保留输入'); grow()")
+        select(page, '.say p')
+        key(page, ' ')
+        page.wait_for("$('notice').textContent.includes('图片副本不可用')")
+        assert page.eval('draftText()') == '保留输入'
+        assert not saved.exists() and len(srv.requests) == 1 and not page.exceptions
+    finally:
+        e2e.stop(httpd, srv)
 
 
 def test_quote_round_trip_commands_and_history(page, tmp_path, isolated_home):

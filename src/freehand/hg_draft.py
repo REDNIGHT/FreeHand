@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from freehand import conversation_branch, hgflow, hgshares, session, workbench
-from freehand.checkout_draft import STALE, _identity
+from freehand import checkout_guard, conversation_branch, hgflow, hgshares, session, workbench
+from freehand.checkout_draft import BRANCH_CHANGED, REPLACED, STALE, _identity
 from freehand.vcs import hg, hg_root
 from freehand.workbench import require
 
@@ -18,7 +18,8 @@ def _ref(tree: Path, ref: dict, *, follow: bool = False) -> dict:
     else:
         rows = hgflow.refs(tree, 'branches', fields='branch')
     row = next((r for r in rows if r[kind] == ref.get('name')), None)
-    require(row and (follow or row['node'] == ref.get('node')), STALE, 409)
+    require(row, 'Mainline not found. 所选主线已不存在。', 409)
+    require(follow or row['node'] == ref.get('node'), 'Mainline moved. 主线指向已变化。', 409)
     return row
 
 
@@ -82,20 +83,19 @@ def bind(bench, cwd: Path, data: dict, metadata: dict, **session_options) -> Pat
     action = data['action']
     require(root and action in ('use', 'deactivate', 'bookmark', 'branch', 'worktree'), STALE, 409)
     path = Path(str(data.get('path')))
-    require(path.is_absolute() and path.resolve() == path and data['identity'] == _identity(path, 'hg'), STALE, 409)
+    require(path.is_absolute() and path.resolve() == path and data['identity'] == _identity(path, 'hg'), REPLACED, 409)
     creating = action == 'worktree'
-    follow_parent = creating and data.get('fromParent') is True
-    mainline = data.get('target', '')
-    # The default mainline is the same named branch as the parent, even across Shares.
-    parent_target = (follow_parent and isinstance(mainline, dict) and mainline.get('kind') == 'branch'
-                     and mainline.get('name') == data.get('expected'))
-    target = _target(root, None if creating else path, mainline, follow=action == 'use' or parent_target)
+    # Only explicit bookmark operations are tied to a particular revision.
+    pinned = action in ('bookmark', 'deactivate')
+    target = _target(root, None if creating else path, data.get('target', ''), follow=not pinned)
 
     def prepare(tree):
         here = hgflow.current(tree)
         if action != 'use':
-            require((here['branch'], here['bookmark']) == (data.get('expected'), data.get('bookmark')), STALE, 409)
-            require(follow_parent or here['node'] == data.get('node'), STALE, 409)
+            require(here['branch'] == data.get('expected'), BRANCH_CHANGED, 409)
+            require(here['bookmark'] == data.get('bookmark'), 'Active bookmark changed. 活动书签已切换。', 409)
+            if pinned:
+                require(here['node'] == data.get('node'), 'Bookmark start changed. 书签起点已变化。', 409)
             if creating:
                 return here
             here = _apply(bench, tree, data, here)
@@ -111,13 +111,14 @@ def bind(bench, cwd: Path, data: dict, metadata: dict, **session_options) -> Pat
         if path not in (root, main):
             hgshares._selectable(main, path, records)
         name = data['directory']
-        require(name != main.name and all(Path(p).name != name for p in records),
+        base = checkout_guard.worktree_base(main, 'hg')
+        require(name != main.name and all(checkout_guard.worktree_name(base, Path(p)) != name for p in records),
                 'Share name in use. 工作树名称已占用。', 409)
         here = prepare(path)
         branch = data.get('branch')
         require(isinstance(branch, str) and branch, 'Name the branch. 请填写分支名。')
         options = dict(vcs='hg', mode='branch', branch=branch, base=here['node'])
-        folder = hgshares.bind(cwd, options, metadata=metadata, directory=name, **session_options)
+        folder = hgshares.bind(cwd, options, metadata=metadata, directory=name, prefer_name=True, **session_options)
     elif path == root:
         here = prepare(root)
         folder = session.create(cwd, interactive=True, web=True, metadata=metadata,

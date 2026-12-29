@@ -28,7 +28,12 @@ function conversationTimeline(log, { beforeJump, navigate, summaries, rememberRe
   let turns = {}, total = 0, active = -1, anchor = null, frame = 0, closeTimer = 0, dirty = true;
   let mounted = [], generation = null, previewTimer, navigation = 0;
   const RECENT = 16, GROUP_SIZE = 16;
-  const date = (turn, options) => turn.at ? new Date(turn.at).toLocaleString(undefined, options) : "";
+  const date = (turn, options) => turn.at
+    ? new Date(turn.at).toLocaleString(freehandI18n.dateLocale(), options) : "";
+  const message = (key, ...args) => window.freehandI18n.tr(key, ...args);
+  const description = (start, end, group = false) => !group
+    ? message("Turn $1: $2", start + 1, turns[start]?.text || "")
+    : message("Turns $1–$2: $3", start + 1, end + 1, turns[start]?.text || "");
   const time = (turn) => date(turn, { hour: "numeric", minute: "2-digit" });
   const engaged = () => rail.matches(":hover") || preview.matches(":hover")
     || rail.contains(document.activeElement) || preview.contains(document.activeElement);
@@ -179,13 +184,13 @@ function conversationTimeline(log, { beforeJump, navigate, summaries, rememberRe
     preview.replaceChildren(make("div", "timeline-title", first.text || "…"));
     const meta = make("div", "timeline-meta");
     if (!group) {
-      meta.append(make("span", "", `${start + 1} of ${total}`), make("span", "", date(first)));
+      meta.append(make("span", "", message("$1 of $2", start + 1, total)), make("span", "", date(first)));
     } else {
       const day = date(first, { month: "short", day: "numeric" });
       const lastDay = date(last, { month: "short", day: "numeric" });
       const range = first.at && last.at ? `${day}, ${time(first)} – `
         + `${day === lastDay ? "" : lastDay + ", "}${time(last)} · ` : "";
-      meta.textContent = `${range}${count} ${count === 1 ? "turn" : "turns"} · ${start + 1}–${end + 1} of ${total}`;
+      meta.textContent = range + message("$1 turns · $2–$3 of $4", count, start + 1, end + 1, total);
     }
     preview.append(meta);
     if (group && !missing) {
@@ -195,7 +200,7 @@ function conversationTimeline(log, { beforeJump, navigate, summaries, rememberRe
         row.type = "button";
         row.append(make("span", "timeline-time", time(turns[i]) || `${i + 1}`),
           make("span", "timeline-excerpt", turns[i].text));
-        row.setAttribute("aria-label", `Turn ${i + 1}: ${turns[i].text}`);
+        row.setAttribute("aria-label", description(i, i));
         row.addEventListener("click", () => jump(i));
         const entry = make("div", "timeline-entry");
         entry.append(row, bookmarks.button(i));
@@ -211,8 +216,7 @@ function conversationTimeline(log, { beforeJump, navigate, summaries, rememberRe
     button.type = "button";
     button.dataset.start = start;
     button.dataset.end = end;
-    button.setAttribute("aria-label", !group ? `Turn ${start + 1}: ${turns[start]?.text || ""}`
-      : `Turns ${start + 1}–${end + 1}: ${turns[start]?.text || ""}`);
+    button.setAttribute("aria-label", description(start, end, group));
     button.setAttribute("aria-controls", preview.id);
     button.setAttribute("aria-expanded", "false");
     button.addEventListener("mouseenter", () => show(button, start, end, group));
@@ -321,6 +325,16 @@ function conversationTimeline(log, { beforeJump, navigate, summaries, rememberRe
   });
   scroller.addEventListener("scroll", placePreview, { passive: true });
   log.addEventListener("scroll", schedule, { passive: true });
+  window.addEventListener("freehand-language", () => {
+    rail.setAttribute("aria-label", freehandI18n.translate("Conversation turns"));
+    preview.setAttribute("aria-label", freehandI18n.translate("Conversation preview"));
+    for (const button of marks.children) {
+      const start = Number(button.dataset.start), end = Number(button.dataset.end);
+      const group = button.classList.contains("group");
+      button.setAttribute("aria-label", description(start, end, group));
+      if (button === anchor) show(button, start, end, group);
+    }
+  });
   window.addEventListener("resize", schedule);
   new ResizeObserver(schedule).observe(log);
   new MutationObserver((changes) => {

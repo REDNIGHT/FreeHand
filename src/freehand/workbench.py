@@ -635,7 +635,10 @@ class Workbench:
             result = worktree_snapshot.draft(cwd)
             if data.get('parent') and result['repo']:
                 from freehand import child_checkout
-                result['child'] = child_checkout.suggestion(cwd, data['parent'], result)
+                try:
+                    result['child'] = child_checkout.suggestion(cwd, data['parent'], result)
+                except (WorkbenchError, vcs.HgError, OSError) as exc:
+                    result['child'] = {'error': str(exc)}
             return result
         if action == "checkout-picker":
             from freehand import checkout_picker, conversation_branch

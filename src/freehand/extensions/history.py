@@ -44,7 +44,7 @@ def display_events(entries: Iterator[dict[str, Any]], lazy: bool, asked: int) ->
         elif k == "shared":
             out.append({"type": "shared", "text": clip(e["text"])})
         elif k == "assistant":
-            out.append({"type": "assistant", "text": e["text"], "at": e.get("ts")})
+            out.append({"type": "assistant", "text": e["text"], "at": e.get("ts"), "turn": e.get("turn")})
         elif k == "reasoning":
             out.append({"type": "thought", "text": e["text"], "at": e.get("ts")})
         elif k == "finish":

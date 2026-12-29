@@ -44,6 +44,10 @@
       <span class="logo">
         <img class="on-light" src="logo-on-light.svg" alt="Freehand">
         <img class="on-dark" src="logo-on-dark.svg" alt="Freehand">
+        <span id="service-wrap" hidden>
+          <button id="service" class="quiet" type="button" aria-describedby="service-card"></button>
+          <span id="service-card" role="tooltip" hidden></span>
+        </span>
       </span>
       <nav class="primary-nav" aria-label="Navigation">
         <button id="settings" class="nav-action" type="button" title="Settings" aria-label="Settings"></button>
@@ -51,6 +55,7 @@
         <button id="inbox" class="nav-action" type="button" title="Activity: running, failed and unread conversations"
                 aria-label="Activity">
           <span class="activity-counts">
+            <span class="badge asks" role="img" hidden></span>
             <span class="badge running" role="img" hidden></span>
             <span class="badge unread" role="img" hidden></span>
           </span>
@@ -220,6 +225,7 @@
 <script src="/hg-draft.js"></script>
 <script src="/project-init.js"></script>
 <script src="/worktree-form.js"></script>
+<script src="/branch-prefix.js"></script>
 <script src="/checkout-draft.js"></script>
 <script src="/panels.js"></script>
 <script src="/project-panel.js"></script>

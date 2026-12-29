@@ -798,6 +798,7 @@ class Agent:
         self._last_cache_tokens = 0
         self._keepalive_off = False
         self.observer: Callable[[str, dict[str, Any]], Any] | None = None   # a display: model calls, tools, edits, logs
+        self.headless_checkpoint: Callable[[str, int], Any] | None = None
         self.pre_bash_hook: Callable[[str], str | None] | None = None
         self.post_bash_hook: Callable[[str, int, float], Any] | None = None
         self.log_to_stderr = True
@@ -1243,13 +1244,15 @@ class Agent:
         if not p.exists():
             return bool(meta)
         raw = _osutil.read_bytes(p)
+        good = self.state_dir / "transcript.last_good.json"
         try:
             self.items = self._transcript_items(raw)
             self.transcript_sha = sha(raw)
         except (ValueError, KeyError):
-            good = self.state_dir / "transcript.last_good.json"
-            self.items = self._transcript_items(_osutil.read_bytes(good))
+            raw = _osutil.read_bytes(good)
+            self.items = self._transcript_items(raw)
             self.transcript_sha = ""
+        self.saved_bytes = len(raw)
         self.saved_len = len(self.items)
         # A crash can leave the conversation on disk before its counters. Missing spend isn't zero spend.
         if self.items and "cost_usd" not in meta:
@@ -1405,7 +1408,9 @@ class Agent:
             return (f"{host} does not know the model {self.cfg.get('model')!s} or the address (HTTP 404): {detail} "
                     "Pick another model with /model, or check api_base.")
         if status == 413:
-            return f"The request is too large for {host} (HTTP 413): {detail}"
+            return (f"The request is too large for {host} (HTTP 413): {detail} "
+                    "Earlier images count toward the size limit. Try fewer or smaller attachments, "
+                    "or start a new conversation.")
         if status == 429:
             return f"{host} is limiting requests from this account (HTTP 429){retried}: {detail}"
         if status >= 500:
@@ -1917,14 +1922,23 @@ class Agent:
         self.load_prompt()
         self.meta["src_hash"] = src_hash(RUNTIME_DIR)   # the code running now is what is on disk
         if resumed:
-            # An offline edit has no in-memory prefix. Recover it only from the exact prior accepted version.
-            if self.transcript_sha != self.meta.get("transcript_sha") and not self.valid_pairs(self.items):
-                good = self.state_dir / "transcript.last_good.json"
-                if good.is_file() and sha(_osutil.read_bytes(good)) == self.meta.get("transcript_sha"):
-                    self.archive_unpaired(self.items, "Rejected offline context edit")
-                    self.items = read_json(good, {})["items"]
-                    self.save_transcript()
-                    self.save_meta()
+            # Only the exact accepted prefix may stand in for an offline edit. Otherwise a stale or
+            # unpaired backup could be repaired and written over the valid file before the first turn.
+            saved_sha = self.meta.get("transcript_sha")
+            good = self.state_dir / "transcript.last_good.json"
+            if saved_sha and self.transcript_sha != saved_sha and good.is_file():
+                accepted = _osutil.read_bytes(good)
+                if sha(accepted) == saved_sha:
+                    unpaired = not self.valid_pairs(self.items)
+                    if unpaired:
+                        self.archive_unpaired(self.items, "Rejected offline context edit")
+                    # Valid edits stay on disk for the normal between-turn validation and rejection path.
+                    self.items = self._transcript_items(accepted)
+                    self.transcript_sha = saved_sha
+                    self.saved_len, self.saved_bytes = len(self.items), len(accepted)
+                    if unpaired:
+                        self.save_transcript()
+                        self.save_meta()
             self.repair_tool_pairs()
         return resumed
 
@@ -1936,12 +1950,16 @@ class Agent:
                 tf = self.h / "task.md"
                 task = tf.read_text(encoding="utf-8") if tf.exists() else "No task given."
                 self.items = [self.provider.user([{"type": "input_text", "text": task}])]
-                self.save_transcript()
-                self.log(f"start: model={self.cfg['model']} effort={self.cfg['reasoning_effort']} "
-                         f"api={self.cfg['api_base']}")
             else:
                 self.log(f"resumed at turn {self.meta['turn']} ({len(self.items)} items)")
-            status, summary = self.run_turn(interactive=False)
+            checkpoint = self.headless_checkpoint if not resumed else None
+            with checkpoint(task, 0) if checkpoint else contextlib.nullcontext():
+                if not resumed:
+                    self.journal("user", text=task)
+                    self.save_transcript()
+                    self.log(f"start: model={self.cfg['model']} effort={self.cfg['reasoning_effort']} "
+                             f"api={self.cfg['api_base']}")
+                status, summary = self.run_turn(interactive=False)
             self.finish(status, summary)
             return 1 if status in ("error", "stopped_usage_limit") else 0
 
@@ -1987,19 +2005,21 @@ class Agent:
                 # Another process may have advanced the session since the button was clicked.
                 if isinstance(text, Resume) and not self.can_resume(text.turn):
                     raise ValueError("This failed request is no longer current.")
-                self.flush_notes()
-                if isinstance(text, Resume):
-                    self.journal("turn_resume")
-                    self.observe("turn_resume")
-                else:
-                    self._append_user(text, images)
-                    self.journal("user", text=text, images=len(images or []))
-                self.meta["status"] = "running"
-                self.save_transcript()
-                if self.edited_pending:
-                    self.save_meta()
-                started = True
-                status, summary = self.run_turn(interactive=interactive)
+                checkpoint = self.headless_checkpoint if not interactive and isinstance(text, str) else None
+                with checkpoint(text, len(self.items)) if checkpoint else contextlib.nullcontext():
+                    self.flush_notes()
+                    if isinstance(text, Resume):
+                        self.journal("turn_resume")
+                        self.observe("turn_resume")
+                    else:
+                        self._append_user(text, images)
+                        self.journal("user", text=text, images=len(images or []))
+                    self.meta["status"] = "running"
+                    self.save_transcript()
+                    if self.edited_pending:
+                        self.save_meta()
+                    started = True
+                    status, summary = self.run_turn(interactive=interactive)
                 if status == "done":  # A headless follow-up still replies within a resumable session.
                     status = "replied"
             except (Cancelled, KeyboardInterrupt):
@@ -2112,6 +2132,8 @@ class Agent:
                     window = f" of {int(self.cfg['context_window']):,}" if self.cfg.get("context_window") else ""
                     return "context_full", (f"the context no longer fits the model's window{window} tokens "
                                             f"(last request: {m['last_context_tokens']:,} tokens before this turn)")
+                if exc.status == 413:
+                    return "error", self.failure_text(exc)
                 last_good = self.state_dir / "transcript.last_good.json"
                 # Only a manual edit should revert immediately. A compacted tail may just need the same
                 # image, tool-pair or reasoning repair as an ordinary request, without paying for a new summary.

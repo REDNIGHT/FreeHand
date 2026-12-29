@@ -390,18 +390,24 @@ def test_disabled_questions_are_neither_advertised_nor_executed(tmp_path, isolat
         srv.close()
 
 
-def test_session_can_reenable_questions(tmp_path, isolated_home):
+def test_global_questions_override_legacy_session_preference(tmp_path, isolated_home):
     session.save_setting("request_user_input", False)
     directory = session.create(tmp_path, interactive=True, overrides={"request_user_input": True})
     ctl = control.Controller(directory, tmp_path, user_input=True)
+    assert "request_user_input" not in ctl.agent.prompt
+    assert "request_user_input" not in [t["name"] for t in ctl.agent.tools]
+    assert session.read_settings()["request_user_input"] is False
+    session.save_setting("request_user_input", True)
+    ctl.refresh_conversation_settings()
     assert "request_user_input" in ctl.agent.prompt
     assert "request_user_input" in [t["name"] for t in ctl.agent.tools]
-    assert session.read_settings()["request_user_input"] is False
+    assert session.read_settings()["request_user_input"] is True
 
 
 @pytest.mark.parametrize("invalid", ["false", 0, None])
 def test_question_switch_rejects_non_boolean_and_keeps_previous_setting(tmp_path, isolated_home, invalid):
-    directory = session.create(tmp_path, interactive=True, overrides={"request_user_input": False})
+    session.save_setting("request_user_input", False)
+    directory = session.create(tmp_path, interactive=True)
     agent = control.Controller(directory, tmp_path, user_input=True).agent
     config = directory / "config.json"
     data = json.loads(config.read_text(encoding="utf-8"))
