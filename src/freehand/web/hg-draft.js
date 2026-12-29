@@ -137,26 +137,25 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
     const { tree, fields, edits } = p;
     // A Share has private bookmarks. Only the current branch can activate one without switching branches.
     const usingBranch = !fresh && branch === tree.branch;
-    p.bookmarks = new Map();
-    if (!fresh) {
-      for (const mark of tree.refs?.bookmarks || []) {
-        // On a pending branch the active bookmark still points to the parent revision.
-        const owner = mark.bookmark === tree.bookmark ? tree.branch : mark.branch;
-        p.bookmarks.set(mark.bookmark, usingBranch && owner === branch ? '' : owner);
-      }
-    }
     const field = fields.bookmark;
     const value = edits.bookmark ?? (usingBranch ? tree.bookmark || '' : '');
     if (field.value !== value) field.value = value;
     const name = value.trim();
     field.title = name || tr('No bookmark');
-    if (!name) return status(field, '');
-    if (p.bookmarks.has(name)) {
-      const owner = p.bookmarks.get(name);
-      if (owner) {
-        return status(field, 'conflict', `${tr('Name already in use.')} ${tr('Branch')}: ${owner}`);
+
+    p.availableBookmarks = new Set();
+    let conflictBranch;
+    if (!fresh) {
+      for (const mark of tree.refs?.bookmarks || []) {
+        // On a pending branch the active bookmark still points to the parent revision.
+        const owner = mark.bookmark === tree.bookmark ? tree.branch : mark.branch;
+        if (usingBranch && owner === branch) p.availableBookmarks.add(mark.bookmark);
+        else if (mark.bookmark === name) conflictBranch = owner;
       }
-      return status(field, '');
+    }
+    if (!name || p.availableBookmarks.has(name)) return status(field, '');
+    if (conflictBranch) {
+      return status(field, 'conflict', `${tr('Name already in use.')} ${tr('Branch')}: ${conflictBranch}`);
     }
     if (branch === name || p.branches?.some(b => b.branch === name)) {
       return status(field, 'conflict', tr('Choose different names for the branch and bookmark.'));
@@ -179,8 +178,8 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
       };
       list.append(row);
     }
-    for (const [name, otherBranch] of p.bookmarks) {
-      if (!otherBranch && name.toLowerCase().includes(query)) add(name);
+    for (const name of p.availableBookmarks) {
+      if (name.toLowerCase().includes(query)) add(name);
     }
     if (!query) add('');
     if (!list.childElementCount && field.parentNode.dataset.state === 'new') {
