@@ -537,10 +537,20 @@ See the [security model](security.md).
 Before each of your messages the files are snapshotted into a private repository for the folder, shared by its
 sessions, in `~/.freehand/snapshots/` (in a git repository it reads the project's own objects instead of copying
 them, and never writes to your repository, index or branches); `/undo` restores them, one turn at a time. Files your `.gitignore` excludes are not
-snapshotted, nor are files over 1 MB (data, media, archives) or folders that can be made again (`node_modules`,
+snapshotted, nor are files over 10 MiB, partial downloads (`.part`, `.crdownload`, `.download`), or folders
+that can be made again (`node_modules`,
 `.venv`, `venv`, `__pycache__`, tool caches); a file left out once stays out for the session. The snapshot is taken
 while the model is first called, so it does not hold the model up; the model's first command waits for it. Undo
-is off when the working directory is your home directory.
+is off when the working directory is your home directory. A snapshot needs at least 512 MiB free in the
+snapshot store. If space is low the checkpoint reports that undo is unavailable and retries on the next turn.
+There is no 100 MiB turn budget, checkpoint count limit or automatic expiry of recorded undo history.
+
+Use `freehand gc --snapshots` to **preview only**. To remove unused private snapshot references and stale Git
+object temporaries, run `freehand gc --snapshots --yes`. Add `--days N` to either command to set the minimum age
+(default 30 days, minimum one day); `--dry-run` always wins. This mode does not empty the trash, delete session
+records or touch project repositories. It keeps active checkpoints, including those in other worktrees, forks
+and the trash. Git compacts eligible stores; an older snapshot chain, a shared object or an index can still retain
+space. This operation never rewrites older snapshot history.
 
 ## Files
 

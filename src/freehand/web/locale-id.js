@@ -306,6 +306,8 @@ export default {
   "Close terminal…": "Tutup terminal…",
   "Close the sidebar": "Tutup bilah samping",
   "Close this terminal": "Tutup terminal ini",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Menutup jendela menyembunyikan Freehand di baki sistem. Keluar juga menghentikan layanan lokal.",
   "Codex CLI was not installed.": "Codex CLI tidak terinstal.",
   "Collapse queued message": "Ciutkan pesan dalam antrean",
   "Comfortable": "Nyaman",
@@ -1024,6 +1026,7 @@ export default {
   "Quick switcher": "Beralih cepat",
   "Quick switcher results": "Hasil pengalih cepat",
   "Quiet": "Senyap",
+  "Quit Freehand completely": "Keluar sepenuhnya dari Freehand",
   "Ran $1 command": "Menjalankan $1 perintah",
   "Ran $1 commands": "Menjalankan $1 perintah",
   "Read only · $1": "Hanya baca · $1",

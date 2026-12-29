@@ -60,7 +60,7 @@
 | F044 | 项目额外目录参与 `@` 文件补全 | `sync/upstream-features` | 应用层 | #968、#1092 |
 | F045 | 模型栏显示当前及下一轮的推理强度 | `sync/upstream-features` | 应用层 | #994 |
 | F046 | 交互提问、异步回答或等待用户回答 | `sync/upstream-features` | 内核 | #971、#983、#1128、#1153、#1156、#1160、#1176、#1218、#1220 |
-| F047 | 可信项目共享快照预热 | `sync/upstream-features` | 应用层 | 部分：#1040、#1098，不采用超时放行或 #1200 容量、过期回收策略 |
+| F047 | 可信项目共享快照预热 | `sync/upstream-features` | 应用层 | 部分：#1040、#1098、#1200；不采用超时放行、整轮上限或自动过期 |
 | F048 | 按需启用 Astra Persistent 推理 | `sync/upstream-features` | 内核 | #933 |
 | F049 | 侧栏分页浏览和筛选项目、项目会话及无项目会话 | `sync/upstream-desktop` | 应用层 | #931、#1080、#1086、#1133、#1134、#1136 |
 | F050 | 提示避开输入区，区分请求失败、重试和用户停止 | `sync/upstream-desktop` | 应用层 | #1008、#1019、#1150、#1152 |
@@ -143,12 +143,13 @@
 | F044 | `inputs.py`、`session.py`、`server.py`、`ui.py` | 按项目保存 `additional_directories`，不改变工作目录 |
 | F045 | `web/app.js`、`web/composer.css` | 待生效设置以会话状态为准，兼容紧凑输入区 |
 | F046 | `questions.py`、`runtime/agent.py`、`control.py`、`ui.py` | `request_user_input: false` 全局关闭，轮间生效；自动任务不提问 |
+| F047 回收 | `snapshot_gc.py`、`snapshots.py`、`cli.py` | 单文件 10 MiB；`gc --snapshots` 预览，显式 `--yes` 仅清理未用数据 |
 | F047 | `snapshots.py`、`gitpaths.py`、`server.py`、`ui.py` | 独立索引预热，发送时重查，等正式检查点记录忽略路径；恢复前规划所有路径 |
 | F048 缓存 | `runtime/providers.py` | #1203 仅 OpenAI 直连 GPT-6.3 Astra 自动调整固定指令的请求位置；非 Persistent、非压缩请求，保存记录不变 |
 | F048 | `runtime/agent.py`、`runtime/providers.py`、`session.py` | 仅支持的直连 Responses 模型和 API Key，默认不开启 |
 | F049 项目 | `server.py`、`web/app.js`、`web/project-panel.js` | 别名不改变路径，最近列表默认无项目 3、每项目 6、项目 4 |
 | F049 搜索 | `session_search.py`、`export.py`、`server.py` | 配置目录的 `search.sqlite3` 保存问答文本供跨会话搜索，与 F003、F043 分离 |
-| F049 | `server.py`、`session.py`、`web/app.js`、`web/i18n.js`、`web/conversation-tree.js` | 状态优先、跨页活动与待答、最后提问时间 |
+| F049 | `server.py`、`session.py`、`web/app.js`、`web/i18n.js`、`web/conversation-tree.js` | 列表按提问时间稳定显示，跨页活动与待答，树顺序独立 |
 | F050 | `web/app.js`、`web/app.css` | 提示跟随对话区；仅对当前失败提供重试，继续已保存步骤，不回退重发 |
 | F051 | `hooks.py`、`ui.py` | 跨目录恢复时先在原目录发送结束事件 |
 | F052 | `cli.py`、`session.py`、`control.py` | 副本分块复制完整日志行，仍共用原工作目录 |
@@ -157,6 +158,7 @@
 | F055 | `cli.py`、`session.py`、`ui.py` | `-p --json` 启动失败带错误码，中断返回 130 |
 | F056 | `ui.py`、`session.py` | 菜单仅读取内置价格和本地目录；后台目录刷新默认关闭 |
 | F057 | `mcp_oauth.py`、`mcp.py`、`cli.py`、`server.py` | 按配置目录、服务名和 URL 隔离；手动授权头优先，ACP 临时服务不复用个人登录 |
+| F058 Windows | `desktop/main.js`、`desktop/preload.js`、`server.py` | #1224 托盘、保存草稿后完全退出；不接入自动安装 |
 | F058 语言 | `web/i18n.js`、`web/locale-*.js`、`scripts/web_locales.py` | 官方通用界面 16 种语言；定制部分保留本地中英文，名称、路径、代码和正文不参与翻译 |
 | F058 | `web/app.*`、`web/workbench.*`、`web/panels.css`、`export.py`、`ui.py` | 保留 F023、F024，导出复用原始附件编号 |
 | F059 | `web/app.js`、`web/app.css` | 输入补全和帮助列表独立检测溢出；不改变正文、时间轴和两种消息布局 |
@@ -229,7 +231,8 @@ F012 空节点仅存入树布局，不创建会话。悬停普通空节点可新
 回归：`tests/test_conversation_tree.py`、`tests/test_web_conversation_tree.py`。
 对话树当前选中行仅在鼠标悬停时显示右侧新建子对话和更多按钮，移开即隐藏；右键菜单与状态图标保留。
 F015 侧栏取消底部服务网址按钮，列表与树占满剩余高度。瀑布流（F041）是左侧独立面板，隐藏添加项目按钮，记住选中视图；切换不改变当前对话和草稿。
-F012、F015 列表与树共用手动未读状态。活动按会话 ID 去重，分开显示运行和未读；重开或标为已查看后消除未读。
+F012、F015 列表与树共用手动未读状态。活动按会话 ID 去重，分开显示待答、运行和未读；重开或标为已查看后消除未读。
+普通列表和置顶区保留服务端顺序，运行、完成、已读或草稿变化只更新标记。置顶与对话树的层级顺序不变。
 F018、F024、F030 发送失败或首发中途切换时，原文、图片、文件和对话引用回到所属草稿，排在后续输入之前。
 F014 已撤销或不属于当前目录的快照不可恢复文件；保留仅回退对话的选项。索引在快照锁内更新并原子替换。
 
@@ -595,7 +598,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F046 | `test_user_input.py`、`test_web_user_input.py`、`test_bot_memory.py`、`test_read_only.py` |
 | F046 全局设置 | `test_question_settings.py`、`test_progress_settings.py`、`test_web_suggestions.py` |
 | F046 回放 | `test_web_tool_titles.py`、`test_web_history_window.py`、`test_terminal.py` |
-| F047 | `test_snapshots.py`、`test_mercurial.py`、`test_snapshot_stale_lock.py` |
+| F047 | `test_snapshot_limits.py`、`test_snapshots.py`、`test_mercurial.py`、`test_snapshot_stale_lock.py` |
 | F047 预热与等待 | `test_web_snapshot_warm.py`、`test_web_snapshot_wait.py` |
 | F048 | `test_persistent.py`、`test_web_model_picker.py`、`test_model_efforts.py` |
 | F049 别名与数量 | `test_web_project_panel.py`、`test_web_polish.py`、`test_config_schema.py`、`test_web_e2e_more.py` |
@@ -610,6 +613,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F055 | `test_setup.py`、`test_terminal_startup_cleanup.py` |
 | F056 | `test_terminal_model_connections.py`、`test_tui.py` |
 | F057 | `test_mcp_oauth.py`、`test_mcp.py`、`test_mcp_redirect.py`、`test_acp_mcp.py`、`test_server.py` |
+| F058 Windows | `test_desktop_service_ui.py`、`test_desktop_notifications.py`、`test_desktop_window_chrome.py`、`test_server.py` |
 | F058 语言 | `test_web_locales.py`、`test_web_languages.py`、`test_web_branch_picker.py`、`test_web_model_settings.py` |
 | F058 | `test_web_layout.py`、`test_web_workbench.py`、`test_web_suggestions.py`、`test_export_rewind.py`、`test_tui.py` |
 | F059 | `test_web_polish.py`、`test_web_daily.py`、`test_web_composer.py` |

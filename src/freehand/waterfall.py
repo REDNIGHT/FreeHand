@@ -32,6 +32,12 @@ def task_state(row):
     return {k: row[k] for k in ('stage', 'run', 'queued_at', 'stop', 'awaiting_reply') if k in row}
 
 
+def task_row(rows, sid):
+    row = next((r for r in rows if r['id'] == sid), None)
+    require(row, STALE, 409)
+    return row
+
+
 def pin_time(tree, row):
     # Keep pins out of the execution state and its ordering.
     return tree.nodes[row['id']].get('flow_pinned_at', 0) if row['stage'] == 'prep' else 0
@@ -245,8 +251,7 @@ class Waterfall:
             require('flow' in node, STALE, 409)
             archived = tree.nodes[sid].get('archived')
             rows = self.rows(tree, fid, archived=archived)
-            row = next((r for r in rows if r['id'] == sid), None)
-            require(row, STALE, 409)
+            row = task_row(rows, sid)
             stage = 'archive' if archived else 'pinned' if pin_time(tree, row) else row['stage']
             result = dict(flow=fid, title=node['title'], stage=stage, run=row['run'], queued_at=row['queued_at'])
             if stage == 'stopped':
@@ -456,6 +461,28 @@ class Waterfall:
         self.layout(edit=register)
         return {'id': c.dir.name}
 
+    def ready(self, member, *, start, resuming):
+        sid = member['id']
+        c = self.hub.controllers.get(sid)
+        # A writable turn moved back to prep stays writable until it becomes idle.
+        if member['stage'] == 'prep' and c not in self.pending:
+            return True
+        if not c:
+            if not workbench.locked(session.sessions_dir() / sid):
+                return True
+            c = self.hub.controller(sid)
+        with c.lock:
+            if member['stage'] in ('prep', 'done') and c.agent.cfg.get('read_only'):
+                return True
+            busy = f"Conversation busy. 对话正忙，请稍后再试：{member['title'] or sid}"
+            require(not c.wait_message and c.shell_proc is None, busy, 409)
+            if resuming and c.busy:
+                return True
+            if c.busy or c.elsewhere or c.locked_elsewhere() or c.waiting:
+                require(not start, busy, 409)
+                return False
+            return True
+
     def advance(self, tree, fid, rows, *, start=False):
         node = tree.empty_nodes[fid]
         path, flow = node['project'], node['flow']
@@ -473,26 +500,11 @@ class Waterfall:
                 self.notify_inputs(fid, tree.children.get(fid, []), flow['held'])
             return
         resuming = row['stage'] == 'stopped'
+        # Starting checks the whole flow; an automatic handoff only waits for the next task.
         for member in visible if start else (row,):
-            sid = member['id']
-            c = self.hub.controllers.get(sid)
-            # A writable turn moved back to prep stays writable until it becomes idle.
-            if member['stage'] == 'prep' and c not in self.pending:
-                continue
-            if not c and workbench.locked(session.sessions_dir() / sid):
-                c = self.hub.controller(sid)
-            if c:
-                with c.lock:
-                    if member['stage'] in ('prep', 'done') and c.agent.cfg.get('read_only'):
-                        continue
-                    busy = f"Conversation busy. 对话正忙，请稍后再试：{member['title'] or sid}"
-                    require(not c.wait_message and c.shell_proc is None, busy, 409)
-                    if resuming and member is row and c.busy:
-                        continue
-                    if c.busy or c.elsewhere or c.locked_elsewhere() or c.waiting:
-                        require(not start, busy, 409)
-                        self.active[fid] = None
-                        return
+            if not self.ready(member, start=start, resuming=resuming and member is row):
+                self.active[fid] = None
+                return
         sid = row['id']
         c = self.hub.controller(sid)
         with c.lock:
@@ -540,8 +552,7 @@ class Waterfall:
                 result = c.last_turn or {}
         rows = self.rows(tree, fid, archived=True)
         if sid:
-            row = next((r for r in rows if r['id'] == sid), None)
-            require(row, STALE, 409)
+            row = task_row(rows, sid)
             status = result.get('status')
             if status not in ('replied', 'done'):
                 reason = 'interrupted' if status in (None, 'interrupted', 'cancelled') else 'failed'
@@ -601,6 +612,35 @@ class Waterfall:
             except Exception as error:
                 self.problems[fid] += f'\n{error}'
         self.notify(path)
+
+    def task_action(self, tree, fid, action, data):
+        sid = data.get('id')
+        rows = self.rows(tree, fid, archived=True)
+        row = task_row(rows, sid)
+        require(row['stage'] != 'running' or action == 'edit', STALE, 409)
+        if action in ('pin', 'unpin'):
+            require(row['stage'] == 'prep' and not tree.nodes[sid].get('archived'),
+                    'Only prep conversations can be pinned. 只能置顶准备区的对话。', 409)
+            require(session.set_flow_pin(tree.nodes[sid]['path'], action == 'pin'), STALE, 409)
+        elif action == 'edit':
+            require(not pin_time(tree, row), 'Pinned conversations do not run. 置顶对话不参与执行。', 409)
+            run = data.get('run')
+            require(isinstance(run, str) and run.strip(), 'Enter a message. 请填写执行消息。')
+            c = self.hub.controller(sid)
+            with c.lock:
+                self.save(c, dict(load_task(c.dir), run=run.strip()))
+        elif action == 'move':
+            anchor = data.get('anchor')
+            require(not pin_time(tree, row) and not (isinstance(anchor, str)
+                    and tree.nodes.get(anchor, {}).get('flow_pinned_at')),
+                    'Unpin the conversation before moving it. 请先取消置顶再移动。', 409)
+            stage = data.get('stage')
+            require(stage == 'prep' or not tree.nodes[sid].get('archived'), STALE, 409)
+            require(stage in ('prep', 'queued', 'done') or (stage == 'stopped' and anchor),
+                    'Invalid stage. 不能移到执行中。')
+            self.change(tree, fid, rows, row, stage, anchor=anchor, after=data.get('after') is True)
+        else:
+            raise WorkbenchError('Unknown waterfall action.')
 
     def action(self, action, data):
         root = self.hub.folder(data.get('path'))
@@ -675,32 +715,6 @@ class Waterfall:
                 else:
                     self.update_flow(path, fid, held=True)
             else:
-                sid = data.get('id')
-                rows = self.rows(tree, fid, archived=True)
-                row = next((r for r in rows if r['id'] == sid), None)
-                require(row and (row['stage'] != 'running' or action == 'edit'), STALE, 409)
-                if action in ('pin', 'unpin'):
-                    require(row['stage'] == 'prep' and not tree.nodes[sid].get('archived'),
-                            'Only prep conversations can be pinned. 只能置顶准备区的对话。', 409)
-                    require(session.set_flow_pin(tree.nodes[sid]['path'], action == 'pin'), STALE, 409)
-                elif action == 'edit':
-                    require(not pin_time(tree, row), 'Pinned conversations do not run. 置顶对话不参与执行。', 409)
-                    run = data.get('run')
-                    require(isinstance(run, str) and run.strip(), 'Enter a message. 请填写执行消息。')
-                    c = self.hub.controller(sid)
-                    with c.lock:
-                        self.save(c, dict(load_task(c.dir), run=run.strip()))
-                elif action == 'move':
-                    anchor = data.get('anchor')
-                    require(not pin_time(tree, row) and not (isinstance(anchor, str)
-                            and tree.nodes.get(anchor, {}).get('flow_pinned_at')),
-                            'Unpin the conversation before moving it. 请先取消置顶再移动。', 409)
-                    stage = data.get('stage')
-                    require(stage == 'prep' or not tree.nodes[sid].get('archived'), STALE, 409)
-                    require(stage in ('prep', 'queued', 'done') or (stage == 'stopped' and anchor),
-                            'Invalid stage. 不能移到执行中。')
-                    self.change(tree, fid, rows, row, stage, anchor=anchor, after=data.get('after') is True)
-                else:
-                    raise WorkbenchError('Unknown waterfall action.')
+                self.task_action(tree, fid, action, data)
             self.notify(path)
             return {'ok': True}

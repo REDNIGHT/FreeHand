@@ -307,6 +307,8 @@ export default {
   "Close terminal…": "Đóng thiết bị đầu cuối…",
   "Close the sidebar": "Đóng thanh bên",
   "Close this terminal": "Đóng thiết bị đầu cuối này",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Khi đóng cửa sổ, Freehand vẫn chạy trong khay hệ thống. Khi thoát, dịch vụ cục bộ cũng dừng.",
   "Codex CLI was not installed.": "Codex CLI chưa được cài đặt.",
   "Collapse queued message": "Thu gọn tin nhắn đang chờ gửi",
   "Comfortable": "Thoáng",
@@ -1021,6 +1023,7 @@ export default {
   "Quick switcher": "Chuyển nhanh",
   "Quick switcher results": "Kết quả trong công cụ chuyển nhanh",
   "Quiet": "Yên lặng",
+  "Quit Freehand completely": "Thoát hẳn Freehand",
   "Ran $1 command": "Đã chạy $1 lệnh",
   "Ran $1 commands": "Đã chạy $1 lệnh",
   "Read only · $1": "Chỉ đọc · $1",

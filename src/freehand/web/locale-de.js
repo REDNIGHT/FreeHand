@@ -316,6 +316,8 @@ export default {
   "Close terminal…": "Terminal schließen…",
   "Close the sidebar": "Seitenleiste schließen",
   "Close this terminal": "Dieses Terminal schließen",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Beim Schließen bleibt Freehand im Infobereich. Beim Beenden wird auch der lokale Dienst gestoppt.",
   "Codex CLI was not installed.": "Codex CLI wurde nicht installiert.",
   "Collapse queued message": "Nachricht in der Warteschlange einklappen",
   "Comfortable": "Geräumig",
@@ -1046,6 +1048,7 @@ export default {
   "Quick switcher": "Schnellwechsel",
   "Quick switcher results": "Ergebnisse der Schnellauswahl",
   "Quiet": "Still",
+  "Quit Freehand completely": "Freehand vollständig beenden",
   "Ran $1 command": "$1 Befehl ausgeführt",
   "Ran $1 commands": "Ausgeführte Befehle: $1",
   "Read only · $1": "Schreibgeschützt · $1",
