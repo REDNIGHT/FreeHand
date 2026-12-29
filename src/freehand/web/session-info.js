@@ -10,6 +10,29 @@
     return line;
   };
 
+  const draftSettings = model => api(withCwd(`/api/compaction?model=${encodeURIComponent(model || "")}`));
+
+  async function saveSetting(sid, key, value) {
+    const result = await api(`/api/sessions/${sid}/config`, { key, value });
+    if (view.session === sid) setState(result.state);
+  }
+
+  // Pending edits take precedence. A model-specific null threshold means automatic, not inheritance.
+  function compactionFor(st) {
+    const pending = st.pending?.session_compaction || st.pending?.compaction;
+    let saved = pending || st.compaction || {};
+    if (pending?.threshold_percent) {
+      const { threshold_percent, ...value } = pending;
+      value.threshold_tokens = st.context_window ? Math.max(1, Math.round(st.context_window * threshold_percent / 100))
+        : null;
+      saved = value;
+    }
+    const key = `${st.provider}/${st.model}`;
+    const override = saved.model_overrides?.[key];
+    const perModel = override && "threshold_tokens" in override;
+    return { key, pending, saved, override, perModel, current: perModel ? override : saved };
+  }
+
   function numberField(label, save) {
     const input = el("input");
     input.type = "number";
@@ -34,10 +57,7 @@
     const usedText = el("span"), caption = el("span"), limit = el("span"), meter = el("progress");
     const share = el("span"), meterRow = row(meter, share);
     meter.setAttribute("aria-label", tr("Context used"));
-    const windowField = numberField(tr("Context window"), async value => {
-      const result = await api(`/api/sessions/${sid}/config`, { key: "session_window", value });
-      if (view.session === sid) setState(result.state);
-    });
+    const windowField = numberField(tr("Context window"), value => saveSetting(sid, "session_window", value));
     windowField.max = 100000000;
     windowField.title = tr("Override context_window");
     const windowBox = el("span", "window-field");
@@ -72,15 +92,11 @@
         windowField.value = (waiting ? st.pending.session_window : size) ?? "";
         windowField.placeholder = waiting ? tr("Auto") : tr("Unknown");
       }
-      const pending = st.pending.session_compaction || st.pending.compaction;
-      const key = `${st.provider}/${st.model}`;
+      const { key, pending, saved, override, perModel, current } = compactionFor(st);
       const signature = JSON.stringify([key, size, st.compaction, pending, waiting]);
       if (last === signature) return;  // Usage updates must not replace an in-progress edit.
       last = signature;
-      const saved = settings(st);
-      const override = saved.model_overrides?.[key];
-      const perModel = override && "threshold_tokens" in override;
-      const fixed = (perModel ? override : saved).threshold_tokens ?? "";
+      const fixed = current.threshold_tokens ?? "";
       const threshold = el("input"), save = el("button", "btn ink", tr("Save to this conversation"));
       const label = tr("Automatic compaction");
       const auto = toggle(saved.enabled, update, label);
@@ -142,35 +158,32 @@
         }
         if (override) value.model_overrides = { ...saved.model_overrides, [key]: local };
         save.disabled = true;
-        try {
-          const result = await api(`/api/sessions/${sid}/config`, { key: "session_compaction", value });
-          if (view.session === sid) setState(result.state);
-        } finally { update(); }
+        try { await saveSetting(sid, "session_compaction", value); }
+        finally { update(); }
       });
     };
     body.update();
   };
-  function settings(st) {
-    const pending = st.pending?.session_compaction || st.pending?.compaction;
-    if (!pending?.threshold_percent) return pending || st.compaction || {};
-    const { threshold_percent, ...value } = pending;
-    value.threshold_tokens = st.context_window ? Math.max(1, Math.round(st.context_window * threshold_percent / 100))
-      : null;
-    return value;
-  }
-  freehandSessionInfo.setThreshold = async (st, threshold) => {
-    const value = { ...settings(st), ...threshold };
+
+  // A draft's model is applied after creation, so its initial token budget may differ from the default model's.
+  freehandSessionInfo.applyDraftBudget = async (sid, model) => {
+    const { compaction } = await draftSettings(model);
+    if (view.session === sid && compaction.threshold_tokens !== view.state.compaction.threshold_tokens) {
+      await saveSetting(sid, "session_compaction", compaction);
+    }
+  };
+
+  freehandSessionInfo.setThreshold = (st, threshold) => {
+    const { key, saved, override, perModel } = compactionFor(st);
+    const value = { ...saved, ...threshold };
     if ("threshold_percent" in threshold) delete value.threshold_tokens;
     else delete value.threshold_percent;
-    const key = `${st.provider}/${st.model}`;
-    const override = value.model_overrides?.[key];
-    if (override && "threshold_tokens" in override) {
+    if (perModel) {
       const local = { ...override };
       delete local.threshold_tokens;
-      value.model_overrides = { ...value.model_overrides, [key]: local };
+      value.model_overrides = { ...saved.model_overrides, [key]: local };
     }
-    const result = await api(`/api/sessions/${st.id}/config`, { key: "session_compaction", value });
-    if (view.session === st.id) setState(result.state);
+    return saveSetting(st.id, "session_compaction", value);
   };
 
   freehandSessionInfo.slider = () => {
@@ -198,31 +211,30 @@
         if (draft?.scope !== scope) {
           last = null;
           fixed.disabled = slider.disabled = true;
-          draft = { scope, data: api(withCwd(`/api/compaction?model=${encodeURIComponent(model || "")}`)) };
+          draft = { scope, data: draftSettings(model) };
         }
         st = await draft.data;
         if (!box.isConnected || draft.scope !== scope) return;
       }
       if (!st) return;
-      const saved = settings(st), size = st.context_window, opts = st.compaction_status;
+      const { key, saved, override, current } = compactionFor(st);
+      const size = st.context_window, opts = st.compaction_status;
       const picked = !view.session && view.next?.compactThreshold;
-      const key = `${st.provider}/${st.model}`;
       const signature = JSON.stringify([key, saved, size, picked]);
       if (last === signature) return;
       last = signature;
-      const override = saved.model_overrides?.[key];
-      const current = picked || (override && "threshold_tokens" in override ? override : saved);
+      const threshold = picked || current;
       fixed.hidden = Boolean(size);
       slider.hidden = !size;
       fixed.disabled = slider.disabled = !saved.enabled;
       if (!size) {
         percent.textContent = "tokens";
-        fixed.value = current.threshold_tokens ?? "";
+        fixed.value = threshold.threshold_tokens ?? "";
         detail.textContent = saved.enabled ? tr("Context window unknown") : tr("Automatic compaction is off");
         return;
       }
       const limit = Math.max(1, size - (override?.reserve_tokens ?? opts.reserve_tokens));
-      const ratio = current.threshold_percent || (current.threshold_tokens ?? limit) * 100 / size;
+      const ratio = threshold.threshold_percent || (threshold.threshold_tokens ?? limit) * 100 / size;
       slider.value = Math.round(ratio || 1);
       function preview(n) {
         percent.textContent = n ? `${Number(n.toFixed(2))}%` : "—";
