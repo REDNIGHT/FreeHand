@@ -80,17 +80,27 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       list.append(option);
     }
 
-    const names = p.savedLabel && !p.names.includes(p.saved) ? [p.saved, ...p.names] : p.names;
-    for (const name of names) {
-      const item = p.hgTargets?.get(name);
-      const saved = name && name === p.saved && p.savedLabel;
-      const label = item?.label || saved || name;
-      if (!label.toLowerCase().includes(query)) continue;
-      const mark = item ? item.ref.kind === 'bookmark' : saved;
-      add(name, label, icon(mark ? 'bookmark' : 'gitbranch'), el('bdi', 'raw', label));
+    if (p.hg) {
+      if (!query) add('', none(), none());
+      for (const marks of [false, true]) {
+        let heading = true;
+        for (const [id, ref] of p.hgTargets) {
+          if (!!ref.bookmark !== marks) continue;
+          const name = ref.bookmark || ref.branch;
+          if (!name.toLowerCase().includes(query)) continue;
+          if (heading) list.append(el('div', 'sub', marks ? tr('Bookmarks') : tr('Branches')));
+          heading = false;
+          const label = hgTargetLabel(bar.refLabel, ref, p.mainTree.path, p.data.worktreeBase);
+          add(id, marks ? hgTargetTitle(ref) : name, label);
+        }
+      }
+      mercurial.folders(p, list, query);
+      return;
+    }
+    for (const name of p.names) {
+      if (name.toLowerCase().includes(query)) add(name, name, icon('gitbranch'), el('bdi', 'raw', name));
     }
     if (!query) add('', none(), none());
-    if (p.hg) mercurial.folders(p, list, query);
   }
 
   function branches(p, list, query) {
@@ -139,7 +149,6 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       mercurial.bookmarks(p, list, query);
     } else {
       options.className = 'draft-options draft-targets';
-      if (p.hg) p.heading.textContent = tr('Mainline branch');
       targets(p, list, query);
     }
     if (!list.childElementCount) list.append(el('p', '', tr('No matches')));
@@ -238,8 +247,9 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
 
   function typedTarget(p, value) {
     if (!value) return '';
-    const matches = p.names.filter(n => (p.hgTargets?.get(n)?.label || n) === value);
-    return matches.length === 1 ? matches[0] : null;
+    if (!p.hg) return p.names.includes(value) ? value : null;
+    const matches = [...p.hgTargets].filter(([, ref]) => (ref.bookmark || ref.branch) === value);
+    return matches.length === 1 ? matches[0][0] : null;
   }
 
   function splitName(name) {
@@ -280,7 +290,6 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     const raw = fields[key].value;
     if (key === 'target') {
       edits.target = raw;
-      p.target = typedTarget(p, raw.trim());
       return draw(p, 'target');
     }
     p.plan = { action: 'use' };
@@ -381,19 +390,27 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
   }
 
   function draw(p, change = 'selection') {
-    const { tree, hg, target } = p;
+    const { tree, hg } = p;
+    // Lazy bookmark reads can make a typed name ambiguous. An explicit selection keeps its exact identity.
+    if (p.edits.target !== undefined) p.target = typedTarget(p, p.edits.target.trim());
+    const target = p.target;
     if (hg && change !== 'target') mercurial.controls(p);
-    const saved = hg && target && target === p.saved && p.savedLabel;
+    const ref = p.hgTargets?.get(target);
     const { prefix, leaf: directory } = splitName(treeName(p, tree));
     const branch = tree.branch || '';
     const defaults = { directory, prefix, branch: prefix && branch.startsWith(prefix + '/')
       ? branch.slice(prefix.length + 1) : branch,
-      target: p.hgTargets?.get(target)?.label || saved || target || '' };
+      target: ref?.bookmark || ref?.branch || target || '' };
     for (const [key, field] of Object.entries(p.fields)) {
       if (key === 'bookmark') continue;
       const value = p.edits[key] ?? defaults[key];
       if (field.value !== value) field.value = value;
       field.title = key === 'directory' && value === defaults.directory ? tree.path : value;
+    }
+    if (hg) {
+      const field = p.fields.target;
+      field.previousElementSibling.replaceWith(icon(ref?.bookmark ? 'bookmark' : ref ? 'gitbranch' : 'gitmerge'));
+      if (ref?.bookmark) field.title = hgTargetTitle(ref);
     }
     showStatus(p);
     drawPanel(p);

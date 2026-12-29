@@ -36,6 +36,9 @@
 #checkout-draft .draft-prefixes button:hover { background: var(--selected); color: var(--violet); }
 #checkout-draft .draft-target, #checkout-draft .hg-load-marks { width: 100%; }
 .draft-target[aria-pressed=true]::after { content: '✓'; margin-inline-start: auto; }
+.draft-targets .sub { color: var(--muted); font-size: 12px; padding: 4px 7px 2px; }
+.draft-target:has(.hg-target)::after { flex: 0 0 14px; }
+.draft-target[aria-pressed=false]:has(.hg-target)::after { content: ''; }
 .draft-branch-row { display: flex; align-items: center; gap: 6px; padding: 5px 7px; }
 .draft-branch-row small { margin-inline-start: auto; color: var(--muted); white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; }
@@ -60,6 +63,7 @@
 }
 @container (max-width: 480px) {
   .draft-summary > * > .i { display: none; }
+  .draft-summary:has([name=bookmark]) .i:has(+ [name=target]) { display: block; }
 }
 @media (max-height: 560px) {
   main:has(#checkout-draft:not([hidden])) #log:has(> .welcome) { padding-block: 0; }

@@ -513,3 +513,32 @@ def test_candidates_only_read_main_refs(client, repo, task, monkeypatch):
     assert [r['bookmark'] or r['branch'] for r in data['refs']] == ['default', 'release', 'stable']
     assert all(r['path'] == str(repo) and r['node'] for r in data['refs'])
     assert 'sourceId' not in data and 'destination' not in data
+
+
+def test_explicit_private_bookmark_is_loaded_on_demand_and_follows_its_name(client, repo, task, tmp_path):
+    c, sent = task
+    private = share(client, branch='active').cwd
+    hg(private, 'bookmark', '-i', 'stable')
+    params = dict(cwd=c.cwd, picker='targets', candidates='1', mainRoot=str(repo))
+    code, menu = get(client, 'checkout-picker', c.dir.name, **params)
+    assert code == 200 and str(private) in menu['shares']
+    assert all(r['path'] == str(repo) for r in menu['refs'])
+    assert get(client, 'checkout-picker', c.dir.name, **params, share=tmp_path)[0] == 409
+    code, result = get(client, 'checkout-picker', c.dir.name, **params, share=private)
+    assert code == 200 and {r['bookmark'] for r in result['refs']} == {'stable', 'active'}
+    assert all(r['path'] == str(private) for r in result['refs'])
+    ref = next(r for r in result['refs'] if r['bookmark'] == 'stable')
+    assert ref == {'branch': 'default', 'bookmark': 'stable', 'path': str(private)}
+    before = [hgflow.current(folder) for folder in (repo, c.cwd, private)]
+    assert submit(client, c, info(client, c), ref)[0] == 200
+    assert [hgflow.current(folder) for folder in (repo, c.cwd, private)] == before
+    assert conversation_branch.merge_prefs(c.dir)['hgRef'] == {
+        'path': str(private), 'kind': 'bookmark', 'name': 'stable'}
+    edit(c.cwd, 'feature')
+    hg(private, 'bookmark', '-i', '-r', hgflow.current(c.cwd)['node'], 'stable')
+    state = info(client, c)
+    assert state['destination'] == ref and state['targetId'] == hgflow.current(c.cwd)['node']
+    assert hgflow.current(private) == before[2] and hgflow.current(repo) == before[0]
+    hg(private, 'bookmark', '-d', 'stable')
+    assert not info(client, c)['target'] and submit(client, c, state, ref)[0] == 409
+    assert not sent

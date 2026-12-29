@@ -114,6 +114,12 @@
     padding-inline: 2px; }
   #checkout-bar:has(.merge-target:not([hidden])) .chip > :not(.checkout-icon, .merge-target > .i) { display: none; }
 }
-.targets-menu .hg-target { min-width: 0; display: flex; align-items: center; gap: 8px; }
-.targets-menu .hg-target > .raw:not(.picker-ref) { color: var(--muted); font-size: 12px; white-space: nowrap;
-  overflow: hidden; text-overflow: ellipsis; }
+/* Reserve the checkmark gutter in both pickers so bookmark names, branches and folders line up. */
+.hg-target { display: grid; min-width: 0; flex: 1; gap: 8px; align-items: center;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, .85fr); }
+.hg-target > :only-child { grid-column: 1 / -1; }
+.hg-target .picker-ref .i { flex: none; width: 14px; height: 14px; }
+.hg-target > :not(:first-child) { color: var(--muted); font-size: 12px; }
+.hg-target-folder { grid-column: 3; text-align: end; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.targets-menu button:has(.hg-target) > .i { flex: none; width: 15px; }
+.targets-menu button:has(.hg-target):not(:has(> .i))::after { content: ''; flex: 0 0 15px; }

@@ -671,7 +671,8 @@ class Workbench:
                 from freehand.control_events import ControlError
                 if data.get('candidates') == '1':
                     from freehand import hg_merge_target
-                    return hg_merge_target.candidates(cwd, data.get('mainRoot', ''), refresh=data.get('refresh') == '1')
+                    return hg_merge_target.candidates(cwd, data.get('mainRoot', ''), share=data.get('share', ''),
+                                                      refresh=data.get('refresh') == '1')
                 summary = data.get('summary') == '1'
                 try:
                     if not summary and data.get('snapshot') == '1' and not vcs.hg_root(cwd):

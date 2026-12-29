@@ -58,14 +58,16 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
   function folders(p, list, query) {
     for (const w of p.data.worktrees) {
       if (w.refs || w.reading || !w.identity || w.unregistered || !p.data.main) continue;
-      const label = tr('Load bookmarks') + ` · ${baseName(w.path)}`;
+      const label = tr('Load bookmarks') + ` · ${hgTargetFolder(w.path, p.mainTree.path, p.data.worktreeBase)}`;
       if (!label.toLowerCase().includes(query)) continue;
       const load = button('hg-load-marks', w.path, label);
       load.tabIndex = -1;
       load.onclick = guard(async () => {
         load.disabled = true;
         load.textContent = tr('Loading…');
-        await read(p, w);
+        const reading = read(p, w);
+        p.fields.target.focus({ preventScroll: true });
+        await reading;
         if (!current(p)) return;
         draw(p, 'target');
         if (w.failed) toast(w.failed);
@@ -84,10 +86,10 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
       if (!current(p) || p.tree !== tree) return;
       if (p.target === undefined) throw new Error(tr('Choose a mainline or “No mainline”.'));
     }
-    if (p.target && !p.hgTargets.has(p.target)) {
+    if (p.target && !p.hgTargets.get(p.target)?.ref) {
       const source = p.savedSource;
       if (source) await read(p, source);
-      if (!p.hgTargets.has(p.target)) throw new Error(tr('Select the mainline again.'));
+      if (!p.hgTargets.get(p.target)?.ref) throw new Error(tr('Select the mainline again.'));
     }
   }
 
@@ -99,12 +101,10 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
       return;
     }
     const refs = p.hgTargets;
-    const add = (kind, name, node, { path, identity } = loaded) => {
-      const mark = kind === 'bookmark';
-      const label = mark && loaded !== p.mainTree ? `${name} · ${baseName(path)}` : name;
-      const id = key(kind, name, mark ? path : '');
-      if (!refs.has(id)) p.names.push(id);
-      refs.set(id, { label, ref: { kind, name, node, path, identity } });
+    const add = (kind, name, node, { path, identity } = loaded, branch = name) => {
+      const bookmark = kind === 'bookmark' ? name : '';
+      const id = key(kind, name, bookmark ? path : '');
+      refs.set(id, { branch, bookmark, path, ref: { kind, name, node, path, identity } });
     };
     if (loaded === p.mainTree || (loaded === p.root && !p.mainTree.refs)) {
       for (const b of p.branches) if (!b.closed) add('branch', b.branch, b.node);
@@ -114,7 +114,7 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
       p.main = key('branch', loaded.branch);
     }
     if (loaded === p.root || (!loaded.unregistered && p.data.main)) {
-      for (const b of loaded.refs.bookmarks) add('bookmark', b.bookmark, b.node);
+      for (const b of loaded.refs.bookmarks) add('bookmark', b.bookmark, b.node, loaded, b.branch);
     }
     if (p.target === undefined && p.root.refs) {
       p.target = refs.has(p.saved) || p.saved === '' ? p.saved : refs.has(p.main) ? p.main : '';
@@ -126,7 +126,7 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
         const source = p.data.worktrees.find(w => w.path === saved[2] && !w.unregistered && !w.refs);
         if (source) {
           p.savedSource = source;
-          p.savedLabel = `${saved[1]} · ${baseName(source.path)}`;
+          refs.set(p.saved, { bookmark: saved[1], path: source.path });
           p.target = p.saved;
         }
       }
