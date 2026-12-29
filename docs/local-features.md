@@ -148,7 +148,7 @@
 | F048 | `runtime/agent.py`、`runtime/providers.py`、`session.py` | 仅支持的直连 Responses 模型和 API Key，默认不开启 |
 | F049 项目 | `server.py`、`web/app.js`、`web/project-panel.js` | 别名不改变路径，最近列表默认无项目 3、每项目 6、项目 4 |
 | F049 搜索 | `session_search.py`、`export.py`、`server.py` | 配置目录的 `search.sqlite3` 保存问答文本供跨会话搜索，与 F003、F043 分离 |
-| F049 | `server.py`、`session.py`、`web/app.js`、`web/i18n.js`、`web/conversation-tree.js` | 状态优先、跨页活动与待答、最后提问时间 |
+| F049 | `server.py`、`session.py`、`web/app.js`、`web/i18n.js`、`web/conversation-tree.js` | 列表按提问时间稳定显示，跨页活动与待答，树顺序独立 |
 | F050 | `web/app.js`、`web/app.css` | 提示跟随对话区；仅对当前失败提供重试，继续已保存步骤，不回退重发 |
 | F051 | `hooks.py`、`ui.py` | 跨目录恢复时先在原目录发送结束事件 |
 | F052 | `cli.py`、`session.py`、`control.py` | 副本分块复制完整日志行，仍共用原工作目录 |
@@ -224,7 +224,8 @@ F012 空节点仅存入树布局，不创建会话。悬停普通空节点可新
 回归：`tests/test_conversation_tree.py`、`tests/test_web_conversation_tree.py`。
 对话树当前选中行仅在鼠标悬停时显示右侧新建子对话和更多按钮，移开即隐藏；右键菜单与状态图标保留。
 F015 侧栏取消底部服务网址按钮，列表与树占满剩余高度。瀑布流（F041）是左侧独立面板，隐藏添加项目按钮，记住选中视图；切换不改变当前对话和草稿。
-F012、F015 列表与树共用手动未读状态。活动按会话 ID 去重，分开显示运行和未读；重开或标为已查看后消除未读。
+F012、F015 列表与树共用手动未读状态。活动按会话 ID 去重，分开显示待答、运行和未读；重开或标为已查看后消除未读。
+普通列表和置顶区保留服务端顺序，运行、完成、已读或草稿变化只更新标记。置顶与对话树的层级顺序不变。
 F018、F024、F030 发送失败或首发中途切换时，原文、图片、文件和对话引用回到所属草稿，排在后续输入之前。
 F014 已撤销或不属于当前目录的快照不可恢复文件；保留仅回退对话的选项。索引在快照锁内更新并原子替换。
 
