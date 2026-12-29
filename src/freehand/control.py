@@ -364,7 +364,7 @@ class Controller:
                 "waterfall_locked": waterfall.input_locked(self),
                 "model": cfg.get("model"), "reasoning_effort": cfg.get("reasoning_effort"),
                 "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
-                "compaction": compaction_settings.editable(cfg), "compaction_status": {**opts, "limit": limit},
+                "compaction": dict(cfg.get("compaction") or {}), "compaction_status": {**opts, "limit": limit},
                 "progress_updates": cfg.get("progress_updates") is True,
                 "request_user_input": cfg.get("request_user_input", True) is True,
                 "next_question": cfg.get("next_question") is True, "suggestion_turn": self.suggestion_turn,
@@ -1584,8 +1584,12 @@ class Controller:
 
     def _save_config(self, changes: dict[str, Any]) -> None:
         cfg = json.loads(osutil.read_text(self.dir / "config.json"))
+        if "compaction" in changes:
+            cfg.pop("compaction_percent", None)
         cfg.update(changes)
         session._atomic_write_json(self.dir / "config.json", cfg)
+        if "compaction" in changes:
+            self.agent.cfg.pop("compaction_percent", None)
         self.agent.cfg.update(changes)
 
     def move(self, connection: Any, model: Any) -> None:
@@ -1673,7 +1677,8 @@ class Controller:
             self._save_config(session.set_window(self.agent.cfg, value))
             return
         if key in ("compaction", "session_compaction"):
-            self._save_config(compaction_settings.for_window(value, self.agent.cfg.get("context_window")))
+            native = compaction_settings.for_window(value, self.agent.cfg.get("context_window"))
+            self._save_config({"compaction": native})
             if key == "compaction":
                 session.save_setting(key, value)
             return

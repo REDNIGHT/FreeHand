@@ -170,7 +170,7 @@
 | F062 | `web/session-info.*`、`web/panels.js`、`web/workbench.js`、`control.py` | 右栏只写当前会话；设置页可改新会话默认值 |
 | F062 滑块 | `web/session-info.*`、`web/app.js`、`server.py` | 模型面板按百分比设阈值；窗口未知时填固定 Token 数，支持新对话预设 |
 | F062 窗口 | `web/session-info.*`、`control.py`、`session.py`、`connections.py` | 右栏手填窗口仅用于本对话当前连接和模型，清空恢复自动识别 |
-| F062 阈值 | `extensions/compaction_settings.py`、`session.py`、`connections.py` | 新交互对话默认 80%，切换模型时重算；固定 Token 数不变 |
+| F062 阈值 | `extensions/compaction_settings.py`、`session.py`、`control.py` | 全局默认 80%，对话只保存 Token 阈值；百分比按当前窗口显示 |
 | F063 | `net_skills.py`、`web/net-skills.*`、`usercommands.py` | 每库独立缓存，按需补全，不向模型自动提供入口 |
 | F064 | `server.py`、`session.py`、`session_search.py`、`waterfall.py` | 按项目过滤摘要和搜索预热，保留排序 |
 | F064 侧栏 | `web/app.js`、`web/session-open.js`、`web/conversation-tree.js`、`web/waterfall.js` | 未加载时仅保留项目行，主动打开搜索结果时加载 |

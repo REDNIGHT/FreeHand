@@ -321,8 +321,7 @@ def set_window(config: dict[str, Any], value: int | None) -> dict[str, Any]:
     else:
         windows[key] = value
     changes = model_changes({**config, "session_windows": windows}, model)
-    return {"session_windows": windows, "context_window": changes["context_window"],
-            **{k: changes[k] for k in ("compaction", "compaction_percent") if k in changes}}
+    return {"session_windows": windows, "context_window": changes["context_window"]}
 
 
 def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
@@ -345,7 +344,6 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
     manual = (config.get("session_windows") or {}).get(window_key(config, model))
     if manual:
         changed["context_window"] = manual
-    compaction_settings.refit(config, changed)
     effort = changed.get("reasoning_effort", config.get("reasoning_effort"))
     # A deliberate model switch can refit the effort. Reopening the same configuration must not
     # silently downgrade Persistent if the connection no longer supports it.
@@ -365,8 +363,6 @@ def fill_missing_window(config: dict[str, Any]) -> None:
     changes = model_changes(config, model)
     if changes.get("context_window"):
         config["context_window"] = changes["context_window"]
-        if "compaction" in changes:
-            config["compaction"] = changes["compaction"]
 
 
 def apply_run_overrides(config: dict[str, Any], overrides: dict[str, Any]) -> None:
@@ -833,7 +829,7 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
     if config.get("reasoning_effort") != "persistent":
         config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
     if "threshold_percent" in (config.get("compaction") or {}):
-        config.update(compaction_settings.for_window(config["compaction"], config.get("context_window")))
+        config["compaction"] = compaction_settings.for_window(config["compaction"], config.get("context_window"))
     # Last, once the address is settled: the provider's own key only goes to the provider's own address.
     config["api_key_env"] = providers.key_env(config, providers.get(config.get("provider")))
     return config

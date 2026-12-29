@@ -433,6 +433,22 @@ def test_active_terminal_keeps_its_session_and_workspace(client, tmp_path):
     assert client.request(f"/api/sessions/{sid}/delete", {})[0] == 200
 
 
+def test_percent_saved_for_new_sessions_only_and_replaced_with_tokens_on_edit(client):
+    sid = create(client)
+    controller = client.hub.controller(sid)
+    path = controller.dir / "config.json"
+    controller._save_config({"context_window": 200000, "compaction_percent": 80})
+    percent = {"enabled": True, "threshold_percent": 65}
+    status, data = client.request(f"/api/sessions/{sid}/config", {"key": "compaction", "value": percent})
+    assert status == 200 and session.read_settings()["compaction"] == percent
+    saved = json.loads(path.read_text())
+    assert "compaction_percent" not in saved and "compaction_percent" not in controller.agent.cfg
+    assert saved["compaction"] == data["state"]["compaction"] == {"enabled": True, "threshold_tokens": 130000}
+    controller.configure("session_window", 400000)
+    assert json.loads(path.read_text())["compaction"] == saved["compaction"]
+    assert controller.state()["compaction_status"]["limit"] == 130000
+
+
 def test_compaction_settings_defaults_validation_and_current_session(client):
     sid = create(client)
     config = {"enabled": True, "threshold_tokens": 100000, "reserve_tokens": 16384, "keep_recent_tokens": 20000,

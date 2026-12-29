@@ -11,7 +11,6 @@ import uuid
 import urllib.error
 
 from freehand import session
-from freehand.extensions import compaction_settings
 from freehand.runtime import auth, osutil, providers
 from freehand.workbench import WorkbenchError, endpoint, require, validate_advanced
 
@@ -394,7 +393,6 @@ def move_session(agent: Any, changes: dict, removed: list[str]) -> bool:
         changes["context_window"] = window
         if "context_window" in removed:
             removed.remove("context_window")
-    compaction_settings.refit(agent.cfg, changes)
     before, provider = agent.cfg.get("connection_id"), changes["provider"]
     converted = provider != agent.provider.name
     if converted:

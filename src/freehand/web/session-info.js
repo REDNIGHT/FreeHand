@@ -77,11 +77,9 @@
       const signature = JSON.stringify([key, size, st.compaction, pending, waiting]);
       if (last === signature) return;  // Usage updates must not replace an in-progress edit.
       last = signature;
-      const saved = pending || st.compaction || {};
+      const saved = settings(st);
       const override = saved.model_overrides?.[key];
       const perModel = override && "threshold_tokens" in override;
-      const initialPercent = perModel ? null : saved.threshold_percent ?? null;
-      let ratio = initialPercent;
       const fixed = (perModel ? override : saved).threshold_tokens ?? "";
       const threshold = el("input"), save = el("button", "btn ink", tr("Save to this conversation"));
       const label = tr("Automatic compaction");
@@ -89,7 +87,7 @@
       threshold.type = "number";
       threshold.min = "1";
       threshold.placeholder = tr("Auto");
-      threshold.value = ratio === null ? fixed : size ? Math.max(1, Math.round(size * ratio / 100)) : "";
+      threshold.value = fixed;
       const title = perModel ? tr("Model threshold (tokens)")
         : tr("Trigger threshold (tokens)");
       threshold.setAttribute("aria-label", title);
@@ -103,23 +101,18 @@
       function syncPercent() {
         percent.value = size && threshold.value ? Number((threshold.valueAsNumber * 100 / size).toFixed(2)) : "";
       }
-      if (ratio === null) syncPercent();
-      else percent.value = ratio;
-      threshold.oninput = () => { ratio = null; syncPercent(); update(); };
+      syncPercent();
+      threshold.oninput = () => { syncPercent(); update(); };
       percent.oninput = () => {
-        ratio = percent.value && !perModel ? percent.valueAsNumber : null;
         threshold.value = percent.value ? Math.round(percent.valueAsNumber * size / 100) : "";
         update();
       };
       const note = el("p"), enabled = () => auto.getAttribute("aria-checked") === "true";
       function update() {
-        save.disabled = enabled() === Boolean(saved.enabled) && ratio === initialPercent
-          && (ratio !== null || threshold.value === String(fixed));
+        save.disabled = enabled() === Boolean(saved.enabled) && threshold.value === String(fixed);
         note.textContent = !enabled() ? tr(
           "Off: the fixed threshold is ignored. Compaction may still run near the limit.")
-          : !size ? tr("Context window unknown") : ratio !== null ? tr(
-          "Saved as a percentage. Recalculated on model switch if the window is known, capped by headroom.") : tr(
-          "Saved as tokens. Leave blank for the window minus headroom.");
+          : !size ? tr("Context window unknown") : tr("Saved as tokens. Leave blank for the window minus headroom.");
       }
       update();
       form.replaceChildren(row(label, auto), row(title, fields), note,
@@ -133,13 +126,7 @@
         const next = threshold.value === "" ? null : threshold.valueAsNumber;
         if (perModel) {
           value.model_overrides = { ...saved.model_overrides, [key]: { ...override, threshold_tokens: next } };
-        } else if (ratio !== null) {
-          delete value.threshold_tokens;
-          value.threshold_percent = ratio;
-        } else {
-          delete value.threshold_percent;
-          value.threshold_tokens = next;
-        }
+        } else value.threshold_tokens = next;
         save.disabled = true;
         try {
           const result = await api(`/api/sessions/${sid}/config`, { key: "session_compaction", value });
@@ -149,7 +136,14 @@
     };
     body.update();
   };
-  const settings = st => st.pending?.session_compaction || st.pending?.compaction || st.compaction;
+  function settings(st) {
+    const pending = st.pending?.session_compaction || st.pending?.compaction;
+    if (!pending?.threshold_percent) return pending || st.compaction || {};
+    const { threshold_percent, ...value } = pending;
+    value.threshold_tokens = st.context_window ? Math.max(1, Math.round(st.context_window * threshold_percent / 100))
+      : null;
+    return value;
+  }
   freehandSessionInfo.setThreshold = async (st, threshold) => {
     const value = { ...settings(st), ...threshold };
     if ("threshold_percent" in threshold) delete value.threshold_tokens;

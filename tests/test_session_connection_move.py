@@ -80,7 +80,7 @@ def test_browser_moves_a_conversation_and_back(tmp_path, services, monkeypatch):
         settings = session.settings_path().read_bytes()
         c.configure("model", "work-model", cid)
         state = c.state()
-        assert state["compaction_status"]["limit"] == 160000
+        assert state["compaction_status"]["limit"] == 80000
         assert (state["connection"], state["model"], state["provider"]) == (cid, "work-model", "openai-chat")
         run(c, "second question")
         assert work.requests[0]["model"] == "work-model" and "first question" in sent_text(work.requests[0])
@@ -274,7 +274,7 @@ def test_session_window_scoped_to_connection_and_model(tmp_path, services, monke
             with pytest.raises(control.ControlError):
                 c.configure('session_window', invalid)
         c.configure('session_window', 500000)
-        assert c.state()['compaction_status']['limit'] == 400000
+        assert c.state()['compaction_status']['limit'] == 500000 - 16384
         c.configure('model', 'source-model', cid)
         assert c.state()['context_window'] is None
         c.configure('session_window', 300000)
@@ -294,6 +294,6 @@ def test_session_window_scoped_to_connection_and_model(tmp_path, services, monke
         assert c.state()['context_window'] == 200000
         monkeypatch.setattr(session, 'context_window', lambda model: 800000)
         c.configure('session_window', None)
-        assert c.state()['context_window'] == 800000 and c.state()['compaction_status']['limit'] == 640000
+        assert c.state()['context_window'] == 800000 and c.state()['compaction_status']['limit'] == 800000 - 16384
     finally:
         c.closed = True

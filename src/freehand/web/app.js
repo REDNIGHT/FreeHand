@@ -5537,6 +5537,16 @@ async function ensureSession(useCheckout = false, { title, onOpen } = {}) {
       const result = await api(at("config"), { key, value: chosen[key] });
       if (view.session !== id) return false;
       setState(result.state);
+      // The draft model is applied after creation. Resolve its starting budget before the first message.
+      if (key === "model" && !chosen.compactThreshold) {
+        const { compaction } = await api(withCwd(`/api/compaction?model=${encodeURIComponent(chosen.model)}`));
+        if (view.session !== id) return false;
+        if (compaction.threshold_tokens !== view.state.compaction.threshold_tokens) {
+          const saved = await api(at("config"), { key: "session_compaction", value: compaction });
+          if (view.session !== id) return false;
+          setState(saved.state);
+        }
+      }
     }
   }
   if (chosen.compactThreshold) await freehandSessionInfo.setThreshold(view.state, chosen.compactThreshold);

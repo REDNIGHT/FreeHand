@@ -215,7 +215,8 @@ def test_flow_creation_uses_pinned_settings_not_new_global_defaults(board, flow,
     assert info['title'] == '实现搜索' and info['run'] == waterfall.RUN
     assert info['model'] == cfg['model'] and info['connection'] == cfg['connection_id']
     assert info['effort'] == cfg['reasoning_effort']
-    assert info['compaction'] == dict(enabled=False, threshold_percent=62.5)
+    assert info['compaction'] == dict(enabled=False, threshold_tokens=round(cfg['context_window'] * .625))
+    assert 'compaction_percent' not in board.config(task)
     assert board.config(task)['read_only'] and info['stage'] == 'prep'
     assert not board.fake.requests and session.read_settings() == defaults
 
@@ -314,7 +315,8 @@ def test_flow_selects_saved_connection_by_name_or_id_and_applies_model_defaults(
     assert detail['run'] == '确认后执行' and board.config(task)['compaction']['threshold_tokens'] == 112000
     assert 'api_base' not in str(detail) and 'model_options' not in str(detail)
     flow(manager, 'config', task, '--model', 'small')
-    assert board.config(task)['compaction']['threshold_tokens'] == 56000
+    assert board.config(task)['compaction']['threshold_tokens'] == 112000
+    assert 'compaction_percent' not in board.config(task)
     assert flow(manager, 'config', task)['effort'] == 'low'
     other = board.create()
     flow(manager, 'config', other, '--connection', 'dev')

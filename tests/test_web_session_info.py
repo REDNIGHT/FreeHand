@@ -1,6 +1,8 @@
 """The conversation drawer shows the runtime budgets and changes only the open conversation."""
 import json
 
+import pytest
+
 from freehand import session
 import test_web_workbench as web
 
@@ -14,8 +16,8 @@ def test_info_threshold_is_local_and_switching_sessions_reloads_it(client, chrom
     one, two = web.create(client), web.create(client)
     first, second = client.hub.controller(one), client.hub.controller(two)
     session.set_title(first.dir, "日常杂事")
-    first._save_config({"context_window": 128000, "compaction_percent": None, "compaction": {"reserve_tokens": 8000}})
-    second._save_config({"context_window": None, "compaction_percent": None, "compaction": {}})
+    first._save_config({"context_window": 128000, "compaction": {"reserve_tokens": 8000}})
+    second._save_config({"context_window": None, "compaction": {}})
     defaults = session.read_settings().get("compaction")
     web.start(page, client, one)
     page.eval("freehandLanguage('zh'); freehandPanels.openPanel('files')")
@@ -45,7 +47,7 @@ def test_info_threshold_is_local_and_switching_sessions_reloads_it(client, chrom
     page.wait_for("infoBox.textContent.includes('实际触发阈值48,000 tokens')")
     assert json.loads((first.dir / 'config.json').read_text())['compaction'] == {
         'enabled': True, 'threshold_tokens': 48000, 'reserve_tokens': 8000}
-    assert first.agent.cfg['compaction_percent'] == 37.5
+    assert 'compaction_percent' not in json.loads((first.dir / 'config.json').read_text())
     assert session.read_settings().get('compaction') == defaults
     assert first.agent.meta['model_calls'] == 0
     page.eval(f"void openSession({json.dumps(two)})")
@@ -64,7 +66,7 @@ def test_info_model_threshold_is_capped_and_preserves_other_budgets(client, chro
     sid = web.create(client)
     c = client.hub.controller(sid)
     key = f"{c.state()['provider']}/{c.state()['model']}"
-    c._save_config({'context_window': 100000, 'compaction_percent': None, 'compaction': {
+    c._save_config({'context_window': 100000, 'compaction': {
         'enabled': True, 'threshold_tokens': 30000,
         'model_overrides': {key: {'threshold_tokens': 120000, 'keep_recent_tokens': 9000}}}})
     web.start(page, client, sid)
@@ -104,7 +106,7 @@ def test_context_usage_pins_to_main_panel_edges(client, chrome_page):
     assert not page.exceptions
 
 
-def test_info_percent_tracks_model_window_until_tokens_are_edited(client, chrome_page, monkeypatch):
+def test_info_percent_is_derived_from_fixed_tokens_after_a_model_switch(client, chrome_page, monkeypatch):
     windows = {"small": 100000, "large": 200000}
     monkeypatch.setattr(session, 'context_window', lambda model, **kwargs: windows.get(model))
     session.save_setting('model', 'small')
@@ -112,19 +114,21 @@ def test_info_percent_tracks_model_window_until_tokens_are_edited(client, chrome
     c = client.hub.controller(sid)
     assert c.state()['compaction_status']['limit'] == 80000
     c.configure('model', 'large')
-    assert c.state()['compaction_status']['limit'] == 160000
+    assert c.state()['compaction_status']['limit'] == 80000
     c.configure('model', 'unknown')
-    assert c.state()['compaction_status']['limit'] is None
-    c.configure('model', 'small')
+    assert c.state()['compaction_status']['limit'] == 80000
+    c.configure('model', 'large')
     assert c.state()['compaction_status']['limit'] == 80000
     web.start(chrome_page, client, sid)
-    chrome_page.eval("freehandPanels.openPanel('sessionInfo')")
+    chrome_page.eval("freehandLanguage('zh'); freehandPanels.openPanel('sessionInfo')")
     chrome_page.wait_for(f"{PANEL}?.querySelector('.threshold-fields input')?.value === '80000'")
-    assert chrome_page.eval(f"{PANEL}.querySelector('input + input').value") == '80'
+    assert chrome_page.eval(f"{PANEL}.querySelector('input + input').value") == '40'
+    from browser_ui import review_screenshots
+    review_screenshots(chrome_page, 'fixed-after-model-change')
     chrome_page.eval(f"const fixed = {PANEL}.querySelector('.threshold-fields input'); fixed.value = '55000';"
                      "fixed.dispatchEvent(new Event('input')); fixed.form.requestSubmit()")
     chrome_page.wait_for("view.state.compaction.threshold_tokens === 55000")
-    c.configure('model', 'large')
+    c.configure('model', 'small')
     assert c.state()['compaction_status']['limit'] == 55000
     assert not chrome_page.exceptions
 
@@ -157,17 +161,20 @@ def test_picker_slider_changes_session_not_defaults_and_syncs_drawer(client, chr
     page.eval("window.range = document.querySelector('.compact-slider input'); range.value = 75;"
               "range.dispatchEvent(new Event('input'))")
     assert page.eval("range.parentNode.textContent.includes('375,000 / 500,000 tokens')")
-    assert c.state()['compaction']['threshold_percent'] == 80
+    assert c.state()['compaction']['threshold_tokens'] == 400000
     page.eval("range.dispatchEvent(new Event('change'))")
     page.wait_for("document.querySelector('.threshold-fields input:last-of-type')?.value === '75'")
-    assert c.state()['compaction']['threshold_percent'] == 75
+    saved = json.loads((c.dir / 'config.json').read_text())
+    assert saved['compaction'] == {'enabled': True, 'threshold_tokens': 375000}
+    assert 'compaction_percent' not in saved
     page.eval("closeMenus(); closeDrawer(); pickModelAndEffort()")
     page.wait_for("!view.modelsLoading && document.querySelector('.compact-slider input')?.value === '75'")
     review_screenshots(page, 'model-compression')
     assert not page.exceptions and session.read_settings().get('compaction') == defaults
 
 
-def test_picker_slider_before_first_message_and_after_model_switch(client, chrome_page, monkeypatch):
+@pytest.mark.parametrize('picked', [False, True])
+def test_picker_slider_before_first_message_and_after_model_switch(client, chrome_page, monkeypatch, picked):
     from freehand import ui
     page = chrome_page
     monkeypatch.setattr(ui, 'models_now', lambda cfg: ['small', 'large'])
@@ -179,15 +186,17 @@ def test_picker_slider_before_first_message_and_after_model_switch(client, chrom
     page.wait_for('!view.session && !view.state')
     page.eval('pickModelAndEffort()')
     page.wait_for("!!document.querySelector('.compact-slider input:not(:disabled)')")
-    page.eval("window.range = document.querySelector('.compact-slider input'); range.value = 60;"
-              "range.dispatchEvent(new Event('change'))")
-    assert page.eval('!view.session && view.next.compactThreshold.threshold_percent === 60')
+    page.eval("window.range = document.querySelector('.compact-slider input')")
+    if picked:
+        page.eval("range.value = 60; range.dispatchEvent(new Event('change'))")
+        assert page.eval('!view.session && view.next.compactThreshold.threshold_percent === 60')
     page.wait_for("!!document.querySelector('.model-list button[title=large]')")
     page.eval("document.querySelector('.model-list button[title=large]').click()")
-    page.wait_for("range.parentNode.textContent.includes('120,000 / 200,000 tokens')")
+    expected = 120000 if picked else 160000
+    page.wait_for(f"range.parentNode.textContent.includes('{expected:,} / 200,000 tokens')")
     page.eval('closeMenus(); ensureSession()')
-    page.wait_for('view.state?.compaction.threshold_percent === 60')
-    assert page.eval('view.state.compaction_status.threshold_tokens') == 120000
+    page.wait_for(f'view.state?.compaction.threshold_tokens === {expected}')
+    assert page.eval('view.state.compaction_status.threshold_tokens') == expected
     assert not page.exceptions and session.read_settings().get('compaction') == defaults
 
 
@@ -197,7 +206,7 @@ def test_picker_slider_follows_disabled_and_pending_settings(client, chrome_page
     monkeypatch.setattr(ui, 'models_now', lambda cfg: [cfg['model']])
     sid = web.create(client)
     c = client.hub.controller(sid)
-    c._save_config(dict(context_window=100000, compaction_percent=None,
+    c._save_config(dict(context_window=100000,
                         compaction=dict(enabled=False, threshold_tokens=45000, reserve_tokens=10000)))
     web.start(page, client, sid)
     page.eval('pickModelAndEffort()')
@@ -217,7 +226,7 @@ def test_picker_slider_follows_disabled_and_pending_settings(client, chrome_page
         assert c.state()['compaction']['threshold_tokens'] == 45000
     finally:
         c.busy = False
-    assert not c.apply_pending() and c.state()['compaction']['threshold_percent'] == 95
+    assert not c.apply_pending() and c.state()['compaction']['threshold_tokens'] == 95000
     assert not page.exceptions
 
 
@@ -232,6 +241,11 @@ def test_reopened_astra_recovers_unknown_window_and_allows_slider_drag(client, c
     config = folder / 'config.json'
     before = config.read_bytes()
     assert json.loads(before)['context_window'] is None
+    assert json.loads(before)['compaction']['threshold_tokens'] is None
+    c = client.hub.controller(folder.name)
+    assert c.state()["context_window"] == 1000000
+    assert config.read_bytes() == before
+    c.configure("session_compaction", {"enabled": True, "threshold_tokens": 800000})
     web.start(page, client, folder.name)
     page.set_viewport(1440, 960)
     page.eval("freehandLanguage('zh'); freehandPanels.openPanel('sessionInfo'); pickModelAndEffort()")
@@ -239,14 +253,13 @@ def test_reopened_astra_recovers_unknown_window_and_allows_slider_drag(client, c
                   "document.querySelector('.compact-slider input:not(:disabled)')?.value === '80'")
     page.wait_for("document.querySelector('.threshold-fields input:last-of-type:not(:disabled)')?.value === '80'")
     assert page.eval('view.state.context_window === 1000000 && view.state.compaction_status.limit === 800000')
-    assert config.read_bytes() == before
     review_screenshots(page, 'astra-window')
     x, y, width = page.eval("(() => {const r = document.querySelector('.compact-slider input').getBoundingClientRect();"
                             "return [r.left, r.top + r.height / 2, r.width]})()")
     for event, value in [('mousePressed', 80), ('mouseMoved', 70), ('mouseMoved', 60), ('mouseReleased', 60)]:
         page.call('Input.dispatchMouseEvent', dict(type=event, button='left', buttons=int(event != 'mouseReleased'),
                   x=x + 8 + (width - 16) * (value - 1) / 99, y=y, clickCount=1))
-    page.wait_for('view.state.compaction.threshold_percent === 60')
+    page.wait_for('view.state.compaction.threshold_tokens === 600000')
     assert page.eval("document.querySelector('.threshold-fields input').value") == '600000'
     assert not page.exceptions
 

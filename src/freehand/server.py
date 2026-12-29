@@ -43,7 +43,6 @@ from freehand import (__version__, attachments, connections, export, mcp, modeli
 from freehand import conversation_tree, net_skills, reading_bookmark, tree_delete, waterfall
 from freehand.control import IMAGES_MAX, ControlError, Controller
 from freehand.commands import trim, wait
-from freehand.extensions import compaction_settings
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
                                          turn_previews)
 from freehand.extensions.reopen_checkout import refresh_checkout
@@ -1213,7 +1212,7 @@ class Handler(BaseHTTPRequestHandler):
             cfg = session.new_config(hub.location(query) or hub.cwd, interactive=True,
                                      overrides={"model": model} if model else None)
             self.json({"model": cfg.get("model"), "provider": cfg.get("provider"),
-                       "context_window": cfg.get("context_window"), "compaction": compaction_settings.editable(cfg),
+                       "context_window": cfg.get("context_window"), "compaction": cfg["compaction"],
                        "compaction_status": compaction.settings(cfg)})
         elif parts == ["api", "models"]:              # before there is a session: what one started here could use
             cid = query.get("connection")

@@ -1,4 +1,4 @@
-"""Keep the percentage in the app; the runtime receives only its native token budget."""
+"""Resolve percentage inputs once; conversations store only native token budgets."""
 from __future__ import annotations
 
 from typing import Any
@@ -31,17 +31,4 @@ def for_window(value: dict[str, Any], window: int | None) -> dict[str, Any]:
     percent = native.pop("threshold_percent", None)
     if percent is not None:
         native["threshold_tokens"] = max(1, int(window * percent / 100 + 0.5)) if window else None
-    return {"compaction": native, "compaction_percent": percent}
-
-
-def editable(cfg: dict[str, Any]) -> dict[str, Any]:
-    value = dict(cfg.get("compaction") or {})
-    if cfg.get("compaction_percent") is not None:
-        value.pop("threshold_tokens", None)
-        value["threshold_percent"] = cfg["compaction_percent"]
-    return value
-
-
-def refit(cfg: dict[str, Any], changes: dict[str, Any]) -> None:
-    if cfg.get("compaction_percent") is not None:
-        changes.update(for_window(editable(cfg), changes.get("context_window")))
+    return native
