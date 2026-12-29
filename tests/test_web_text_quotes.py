@@ -4,8 +4,6 @@ import json
 
 from browser_ui import click, key, review_screenshots
 from fakes import FakeResponses, say
-from freehand import server
-from test_web_e2e import CDPPage
 import test_web_e2e_more as e2e
 import test_web_timeline as timeline
 
@@ -53,7 +51,7 @@ def test_space_quotes_once_at_caret_preserves_draft_and_reading(page, tmp_path):
                           "p.getBoundingClientRect().top > log.getBoundingClientRect().top + 80)")
         page.eval(f"log.querySelectorAll('.say p')[{which}].classList.add('selected-line')")
         text = select(page, '.selected-line', drag=True)
-        assert text and page.eval("document.querySelector('.quote-hint')?.textContent.includes('空格')")
+        assert text and not page.eval("!!document.querySelector('.quote-hint')")
         key(page, ' ')
         page.wait_for("!!document.querySelector('#command-marks .quote-chip')", timeout=3)
         assert page.eval("document.activeElement === input && input.value.startsWith('前面') && "
@@ -99,8 +97,8 @@ def test_middle_and_alt_drag_quote_one_region_in_original_pixels(page, tmp_path)
         e2e.send(page, '请展示设计稿')
         page.wait_for("view.state && !view.state.busy && !!log.querySelector('.say img.md-img')?.naturalWidth")
         click(page, '.say img.md-img')
-        page.wait_for("picture.querySelector('.quote-hint')?.textContent.includes(MOD === '⌘' ? '⌥ Option' : 'Alt')")
-        review_screenshots(page, 'region-hint')
+        page.wait_for("picture.open && !picture.querySelector('.picture-copy').disabled")
+        assert not page.eval("!!picture.querySelector('.quote-hint')")
         area = """(() => {
           const r = picture.querySelector('.picture-stage img').getBoundingClientRect();
           const b = picture.querySelector('.picture-region').getBoundingClientRect();
@@ -147,8 +145,10 @@ def test_middle_and_alt_drag_quote_one_region_in_original_pixels(page, tmp_path)
         assert page.eval('draftText().trim()') == f'<q>{raw}</q>'
         key(page, '0')
         drag_between(page, c, d, 'middle')
+        click(page, '.picture-stage img', button='right')
+        page.wait_for("picture.querySelector('.add-quote')?.firstChild.textContent === '添加引用'")
         review_screenshots(page, 'region-quote')
-        key(page, ' ')
+        click(page, '.picture-menu .add-quote')
         assert page.eval("document.querySelectorAll('#command-marks .quote-chip').length") == 2
         assert page.eval('draftText()').endswith('x=90, y=24, width=132, height=48</q> ')
         drag_between(page, a, b, 'middle')
@@ -177,8 +177,8 @@ def test_space_quotes_current_preview_without_closing_or_stealing_typing(page, t
                       "&& [...log.querySelectorAll('.say img.md-img')].every(img => img.naturalWidth)")
         page.eval("setInput('对比差异', 2); grow()")
         click(page, '.say img.md-img')
-        page.wait_for("picture.querySelector('.quote-hint')?.textContent.includes('空格')")
-        review_screenshots(page, 'preview-quote-hint')
+        page.wait_for("picture.open && !picture.querySelector('.picture-copy').disabled")
+        assert not page.eval("!!picture.querySelector('.quote-hint')")
         key(page, ' ')
         assert page.eval('draftText()') == f'对比<q>{diagram}</q> 差异'
         assert page.eval("picture.open && document.activeElement === picture && !picture.querySelector('.quote-hint')")
@@ -227,8 +227,7 @@ def test_space_quotes_selected_images_in_order_as_paths(page, tmp_path):
         key(page, 'Escape')
         page.eval("setInput(''); grow()")
         drag_between(page, *image_edges(page, '.you .pics img'))
-        assert page.eval("document.querySelector('.quote-hint')?.textContent.includes('空格')")
-        review_screenshots(page, 'image-quote-hint')
+        assert not page.eval("!!document.querySelector('.quote-hint')")
         key(page, ' ')
         assert page.eval('draftText().trim()') == f'<q>{stored}</q>'
         page.call('Page.reload')
@@ -256,7 +255,9 @@ def test_space_quotes_selected_images_in_order_as_paths(page, tmp_path):
             str(diagram), '对照图', str(other)]
         page.eval("setInput('请参考'); grow()")
         select(page, '.say p')
-        key(page, ' ')
+        click(page, '.say img.md-img', button='right')
+        page.wait_for("!!document.querySelector('.pop .add-quote')")
+        click(page, '.pop .add-quote')
         titles = page.eval("[...document.querySelectorAll('#command-marks .quote-chip')].map(n => n.title.trim())")
         assert titles == ['设计稿', str(diagram), '对照图', str(other), '请确认']
         assert page.eval("input.value.includes('▧ design.svg') && !view.images.length")
@@ -297,7 +298,8 @@ def test_reply_image_quotes_follow_the_displayed_version_after_deletion_and_reus
         assert page.eval('draftText().trim()') == f'<q>{first}</q>'
         page.eval("setInput(''); grow()")
         click(page, '.say img.md-img')
-        page.wait_for("picture.querySelector('img')?.naturalWidth === 224")
+        page.wait_for("picture.querySelector('img')?.naturalWidth === 224 && "
+                      "!picture.querySelector('.picture-copy').disabled")
         x, y = page.eval("""(() => { const r = picture.querySelector('img').getBoundingClientRect();
           return [r.left, r.top]; })()""")
         drag_between(page, (x + 16, y + 16), (x + 80, y + 80), 'middle')
@@ -441,33 +443,36 @@ def test_space_does_not_steal_typing_ime_or_other_selections(page, tmp_path):
         e2e.stop(httpd)
 
 
-def test_hint_once_per_window_not_per_selection_or_conversation(page, tmp_path, chrome_binary):
-    httpd, hub = e2e.serve(tmp_path, '', page)
+def test_selection_menu_quotes_at_caret_and_keeps_copy_and_normal_right_click(page, tmp_path):
+    srv = FakeResponses([[say('选中**这段文字**，右键就可以添加引用。')]])
+    httpd, _ = e2e.serve(tmp_path, srv.url, page)
     try:
-        timeline.paged_chat(page, tmp_path, 5)
-        select(page, '.you .text')
-        assert page.eval("!!document.querySelector('.quote-hint')")
-        timeline.paged_chat(page, tmp_path, 7)
-        page.eval("getSelection().removeAllRanges()")
-        timeline.next_paint(page)
-        select(page, '.you .text')
-        assert not page.eval("!!document.querySelector('.quote-hint')")
-        sid = page.eval('view.session')
-        page.call('Page.reload')
-        page.wait_for("!!document.querySelector('#log .you') && !getSelection().toString()")
-        select(page, '.you .text')
-        assert not page.eval("!!document.querySelector('.quote-hint')")
-        other = CDPPage(chrome_binary)
-        try:
-            other.navigate(server.address(httpd, hub) + '#' + sid)
-            other.wait_for("!!document.querySelector('#log .you')")
-            select(other, '.you .text')
-            assert other.eval("!!document.querySelector('.quote-hint')")
-            assert not other.exceptions
-        finally:
-            other.close()
+        page.eval("freehandLanguage('zh')")
+        e2e.send(page, '如何引用对话中的内容？')
+        page.wait_for("view.state && !view.state.busy && log.querySelector('.say p')?.textContent.endsWith('。')")
+        page.eval("setInput('请解释一下', 3); grow()")
+        text = select(page, '.say strong', drag=True)
+        assert text and not page.eval("!!document.querySelector('.quote-hint')")
+        page.eval("document.addEventListener('copy', e => { e.preventDefault(); "
+                  "window.copied = getSelection().toString(); }, {once:true})")
+        click(page, '.say strong', button='right')
+        page.wait_for("document.querySelector('.quote-menu .add-quote')?.firstChild.textContent === '添加引用'")
+        assert page.eval("document.querySelector('.quote-menu .add-quote kbd').textContent") == '空格'
+        review_screenshots(page, 'selection-quote-menu')
+        click(page, '.quote-menu button:first-child')
+        assert page.eval('window.copied') == text
+        assert page.eval('input.value') == '请解释一下'
+        assert page.eval('getSelection().toString()') == text
+        click(page, '.say strong', button='right')
+        click(page, '.quote-menu .add-quote')
+        assert page.eval('draftText()') == f'请解释<q>{text}</q> 一下'
+        assert page.eval('document.activeElement === input && getSelection().isCollapsed')
+        review_screenshots(page, 'selection-quote-inserted')
+        assert page.eval("sourceNode.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true}))")
+        assert not page.eval("!!document.querySelector('.quote-menu')")
+        assert not page.exceptions
     finally:
-        e2e.stop(httpd)
+        e2e.stop(httpd, srv)
 
 
 def test_recalled_first_message_previews_the_quote_and_returns_it_intact_on_failure(page, tmp_path):

@@ -2091,7 +2091,6 @@ export default {
   "Hg unavailable": "Hg: Недоступно",
   "History includes return merges. No merge into main needed.":
     "У історії є повернення злиття. Не потрібно зливання в основне.",
-  "Hold $1 and drag to select a region. ": "Утримуйте $1 і перетягніть, щоб вибрати область. ",
   "Image background": "Фон зображення",
   "Import to AGENTS.md": "Імпортувати → AGENTS.md",
   "Import with AI": "Імпортувати з ШІ",
@@ -2261,7 +2260,8 @@ export default {
   "Play": "Відтворити",
   "Playback position": "Позиція відтворення",
   "Prefix": "Префікс",
-  "Press Space to add to the message": "Натисніть \" Простор \" для додавання до повідомлення",
+  "Add quote": "Додати цитату",
+  "Space": "Пробіл",
   "Priority": "Пріоритет",
   "Progress %": "Виконано (%)",
   "Progress updates saved": "Оновлення прогресу збережені",
