@@ -7,10 +7,8 @@ import json
 import os
 import re
 import shutil
-import stat
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -357,37 +355,6 @@ def parse_mcp(command: str, pairs: str) -> tuple[list[str], dict[str, str]]:
     return argv, dict(item.split("=", 1) for item in entries)
 
 
-def project_agents(path: Path) -> str | None:
-    try:
-        info = path.lstat()
-    except FileNotFoundError:
-        return None
-    require(stat.S_ISREG(info.st_mode), "AGENTS.md is not a regular file.")
-    require(info.st_size <= 1_000_000, "AGENTS.md is larger than 1 MB.")
-    return path.read_bytes().decode("utf-8")
-
-
-def save_project_agents(path: Path, data: dict) -> str:
-    text = data.get("text")
-    require(isinstance(text, str) and "previous" in data, "Missing AGENTS.md content.")
-    old = project_agents(path)
-    require(old == data["previous"], "AGENTS.md changed. Refresh the project before saving.", 409)
-    if old and "\r\n" in old:
-        text = text.replace("\r\n", "\n").replace("\n", "\r\n")
-    raw = text.encode("utf-8")
-    require(len(raw) <= 1_000_000, "AGENTS.md is larger than 1 MB.")
-    tmp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
-    try:
-        with tmp:
-            tmp.write(raw)
-        if old is not None:
-            os.chmod(tmp.name, stat.S_IMODE(path.stat().st_mode) & 0o777)
-        osutil.replace(tmp.name, path)
-    finally:
-        Path(tmp.name).unlink(missing_ok=True)
-    return text
-
-
 def scripts(project: str | None) -> list[dict]:
     """The person's own commands for a project (Run in the header), from their config.json, never from the
     repository: opening a folder runs nothing from it."""
@@ -645,19 +612,26 @@ class Workbench:
                     continue
                 rows.append({"name": path.parent.name, "text": path.read_text(encoding="utf-8"), "path": str(path)})
             return {"items": rows}
-        if action in ("project-info", "project-branches"):
-            from freehand import gitflow, hgflow, task_panel, worktree_snapshot
+        if action in ("project-info", "project-branches", "project-agents"):
+            from freehand import gitflow, hgflow, project_rules, task_panel, worktree_snapshot
             controller, cwd, project = self.place(data)
             require(not controller and project and cwd.is_dir(), "Choose a project folder.")
             if action == "project-branches":
                 if root := vcs.hg_root(cwd):
                     return {"root": str(root), **hgflow.branch_view(root)}
                 return gitflow.branch_view(git_root(cwd))
+            if action == "project-agents":
+                try:
+                    return {"text": project_rules.read(cwd, data.get("name"))}
+                except (UnicodeError, OSError) as exc:
+                    raise WorkbenchError(str(exc)) from None
             info = worktree_snapshot.project_info(cwd)
             try:
-                info["agents"] = project_agents(cwd / "AGENTS.md")
+                info["rules"] = rules = project_rules.catalog(cwd)
+                if rules["files"]:
+                    rules["text"] = project_rules.read(cwd, rules["files"][0])
             except (ValueError, OSError) as exc:
-                info["agents_error"] = str(exc)
+                info.setdefault("rules", {})["error"] = str(exc)
             try:
                 info.update(task_panel.location(cwd, task_panel.project_settings(project)))
             except (ValueError, OSError) as exc:
@@ -1033,8 +1007,9 @@ class Workbench:
             controller, cwd, project = self.place(data)
             require(not controller and project and cwd.is_dir(), "Choose a project folder.")
             if action == "project-agents":
+                from freehand import project_rules
                 try:
-                    return {"agents": save_project_agents(cwd / "AGENTS.md", data)}
+                    return {"text": project_rules.save(cwd, data)}
                 except OSError as exc:
                     raise WorkbenchError(str(exc)) from None
             with task_panel.locked():

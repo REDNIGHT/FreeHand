@@ -210,7 +210,7 @@ def test_project_agents_preview_edit_and_refresh(client, chrome_page):
     page.wait_for('!!view.overview && !!view.cwd')
     select(page)
     section = "document.querySelector('.project-agents')"
-    assert '暂无 AGENTS.md' in page.eval(f'{section}.innerText')
+    assert '暂无 AI 项目规则' in page.eval(f'{section}.innerText')
     click(page, '.project-agents .btn')
     rules = '# 项目开发规范\n\n- 修改前阅读项目文档。\n- 提交前运行 `pytest`。\n'
     page.call('Input.insertText', {'text': rules})
@@ -219,7 +219,7 @@ def test_project_agents_preview_edit_and_refresh(client, chrome_page):
     assert path.read_bytes().decode() == rules
     assert page.eval(f"{section}.querySelector('li code').textContent") == 'pytest'
     page.eval("navigator.clipboard.writeText = async text => { window.copied = text; }")
-    click(page, '.project-agents .icon')
+    click(page, '.project-agents .rule-copy')
     assert page.eval('window.copied') == rules
     click(page, '.project-agents .btn')
     assert page.eval(f"{section}.querySelector('textarea').value") == rules
@@ -241,7 +241,7 @@ def test_project_agents_preview_edit_and_refresh(client, chrome_page):
 
 def test_project_agents_preserve_external_changes_and_unreadable_files(client, tmp_path):
     path = client.hub.cwd / 'AGENTS.md'
-    args = dict(folder=str(path.parent), previous=None, text='updated\n')
+    args = dict(folder=str(path.parent), name='AGENTS.md', previous=None, text='updated\n')
     assert post(client, 'project-agents', folder=str(tmp_path), previous=None, text='other')[0] == 404
     path.write_bytes(b'new\r\n')
     assert post(client, 'project-agents', **args)[0] == 409
@@ -251,7 +251,8 @@ def test_project_agents_preserve_external_changes_and_unreadable_files(client, t
     assert path.read_bytes() == b'updated\r\n'
     path.write_bytes(b'\xff')
     info = get(client, 'project-info', folder=args['folder'])[1]
-    assert info['agents_error'] and 'agents' not in info
+    assert info['rules']['error'] and 'text' not in info['rules']
+    assert get(client, 'project-agents', folder=args['folder'], name='AGENTS.md')[0] == 400
     assert post(client, 'project-agents', **args)[0] == 400
     assert path.read_bytes() == b'\xff'
 
@@ -264,3 +265,127 @@ def test_project_scope(client, tmp_path):
     assert post(client, 'project-sources', **data)[0] == 200
     assert post(client, 'project-sources', **data)[0] == 400
     assert get(client, 'project-info', folder=folder)[1]['directories'] == ['docs']
+
+
+def choose_rule(page, name):
+    page.eval(f"""(() => {{ const s = document.querySelector('.rule-tools select');
+        s.value = '{name}'; s.dispatchEvent(new Event('change')); }})()""")
+
+
+def test_rule_import_confirmation_and_current_conversation(client, chrome_page):
+    root = client.hub.cwd
+    git_repo(root)
+    target, source = root / 'AGENTS.md', root / 'CLAUDE.md'
+    target.write_bytes(b'# Original\r\n')
+    raw = '# 开发规范\n\n- 提交前运行 `pytest`。\n- 只修改当前任务相关的文件。\n'.encode()
+    source.write_bytes(raw)
+    sid = saved(root, '整理项目规则', 1).name
+    page = chrome_page
+    start(page, client, sid)
+    page.eval("setInput('请用中文回复。'); keepDraft()")
+    select(page)
+    choose_rule(page, 'CLAUDE.md')
+    page.wait_for("!!document.querySelector('.rule-import')")
+    review_screenshots(page, 'rules-import')
+    click(page, '.rule-import')
+    assert '覆盖 AGENTS.md' in page.eval("document.querySelector('dialog h2').innerText")
+    click(page, 'dialog .row .btn:not(.danger)')
+    assert target.read_bytes() == b'# Original\r\n'
+    click(page, '.rule-import')
+    review_screenshots(page, 'rules-confirm')
+    click(page, 'dialog .danger')
+    page.wait_for("document.querySelector('.rule-tools select').value === 'AGENTS.md'")
+    assert target.read_bytes() == source.read_bytes() == raw
+    choose_rule(page, 'CLAUDE.md')
+    page.wait_for("!!document.querySelector('.rule-import')")
+    click(page, '.rule-ai')
+    page.wait_for(f"view.session === '{sid}' && input.value.includes('CLAUDE.md')")
+    assert page.eval("input.value.startsWith('请用中文回复。\\n\\n') && input.value.includes('等我确认')")
+    assert page.eval('drafts[view.session] === input.value && !view.working')
+    review_screenshots(page, 'rules-draft')
+    assert not page.exceptions
+
+
+def test_rule_create_switch_and_new_draft(client, chrome_page):
+    root = client.hub.cwd
+    (root / 'GEMINI.md').write_text('# Gemini', encoding='utf-8')
+    page = chrome_page
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for('!!view.overview && !!view.cwd')
+    page.eval("setInput('已有草稿'); keepDraft()")
+    select(page)
+    assert page.eval("document.querySelector('.rule-tools select').value") == 'GEMINI.md'
+    click(page, '.rule-new')
+    page.eval("[...dialog.querySelectorAll('.choices button')].find(b => b.textContent.includes('.cursor/')).click()")
+    page.wait_for('!!dialog.querySelector("input")')
+    page.eval("dialog.querySelector('input').value = 'review'")
+    click(page, 'dialog .ink')
+    raw = '---\nglobs: *.py\n---\n# Review\n'
+    page.call('Input.insertText', {'text': raw})
+    choose_rule(page, 'GEMINI.md')
+    click(page, 'dialog .row .btn:not(.danger)')
+    assert page.eval("document.querySelector('.project-agents textarea').value") == raw
+    click(page, '.rule-tools .ink')
+    page.wait_for("!!document.querySelector('.rule-meta')")
+    assert (root / '.cursor/rules/review.mdc').read_bytes() == raw.encode()
+    assert page.eval("document.querySelector('.project-agents h1').textContent") == 'Review'
+    choose_rule(page, 'GEMINI.md')
+    page.wait_for("document.querySelector('.project-agents h1')?.textContent === 'Gemini'")
+    click(page, '.rule-import')
+    click(page, 'dialog .ink')
+    page.wait_for("document.querySelector('.rule-tools select').value === 'AGENTS.md'")
+    assert (root / 'AGENTS.md').read_bytes() == b'# Gemini'
+    click(page, '.rule-ai')
+    page.wait_for("!view.projectView && input.value.includes('AGENTS.md')")
+    assert page.eval("!view.session && input.value.startsWith('已有草稿') && drafts[draftKey()] === input.value")
+    assert not page.exceptions
+
+
+def test_rule_catalog_scope_and_import_conflicts(client):
+    root = client.hub.cwd
+    folder = str(root)
+    paths = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'AGENTS.override.md', '.claude/CLAUDE.md', 'CLAUDE.local.md',
+             '.github/copilot-instructions.md', '.claude/rules/test.md', '.cursor/rules/review.mdc',
+             '.github/instructions/doc.instructions.md']
+    for name in paths + ['sub/AGENTS.md', '.cursor/rules/other.md', '.github/instructions/readme.md']:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(name, encoding='utf-8')
+    rules = get(client, 'project-info', folder=folder)[1]['rules']
+    assert rules['files'] == paths
+    for name in ['unknown.md', 'sub/AGENTS.md', '.cursor/rules/../escape.mdc', '.claude/rules/..\\escape.md']:
+        assert post(client, 'project-agents', folder=folder, name=name, previous=None, text='x')[0] == 400
+        assert get(client, 'project-agents', folder=folder, name=name)[0] == 400
+    data = dict(folder=folder, name='AGENTS.md', source='CLAUDE.md', previous='AGENTS.md', text='outdated')
+    assert post(client, 'project-agents', **data)[0] == 409
+    data.update(text='CLAUDE.md', previous='outdated')
+    assert post(client, 'project-agents', **data)[0] == 409
+    assert (root / 'AGENTS.md').read_bytes() == b'AGENTS.md'
+
+
+def test_rule_link_stays_outside_catalog_and_cannot_be_written(client, tmp_path):
+    root = client.hub.cwd
+    (root / '.claude').symlink_to(tmp_path, target_is_directory=True)
+    (tmp_path / 'CLAUDE.md').write_bytes(b'private')
+    assert not get(client, 'project-info', folder=str(root))[1]['rules']['files']
+    name = '.claude/rules/new.md'
+    assert post(client, 'project-agents', folder=str(root), name=name, previous=None, text='rule')[0] == 400
+    assert not (tmp_path / 'rules').exists()
+
+
+def test_rule_ai_does_not_reuse_another_projects_conversation(client, chrome_page, tmp_path):
+    other = tmp_path / 'other'
+    other.mkdir()
+    (other / 'CLAUDE.md').write_bytes(b'# Instructions')
+    saved(other, 'Other', 1)
+    sid = saved(client.hub.cwd, 'Current', 2).name
+    page = chrome_page
+    start(page, client, sid)
+    page.eval("setInput('original'); keepDraft(); $('tree-view').click()")
+    page.wait_for("view.overview?.projects.some(p => p.name === 'other')")
+    page.eval("freehandProject.select(view.overview.projects.find(p => p.name === 'other'))")
+    page.wait_for("!!document.querySelector('.rule-ai')")
+    click(page, '.rule-ai')
+    page.wait_for("!view.projectView && input.value.includes('CLAUDE.md')")
+    assert page.eval('view.cwd') == str(other)
+    assert page.eval(f"!view.session && !input.value.includes('original') && drafts['{sid}'] === 'original'")
+    assert not page.exceptions
