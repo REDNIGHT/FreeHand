@@ -3745,6 +3745,36 @@ class JsonEvents:
 JSON_SCHEMA = 1          # of the events `-p --json` prints; raised when an event changes its meaning or loses a field
 
 
+class _HeadlessHistoryError(ValueError):
+    pass
+
+
+def _headless_record(snaps: Snapshots, path: Path, text: str, at: int) -> str | None:
+    """Read the rewind history under the session lock before recording a new turn."""
+    try:
+        records = json.loads(osutil.read_text(path))
+    except FileNotFoundError:
+        records = []
+    except (OSError, ValueError) as exc:
+        raise _HeadlessHistoryError(f"Cannot read messages.json: {exc}") from None
+    if not isinstance(records, list):
+        raise _HeadlessHistoryError("Cannot read messages.json: expected a list of messages.")
+    label = (export.user_text(text).strip().splitlines() or ["headless task"])[0][:80]
+    commit = snaps.checkpoint(label)
+    records.append({"items": at, "commit": commit, "text": export.user_text(text)[:4000], "time": time.time()})
+    session._atomic_write_json(path, records)
+    return commit
+
+
+def _headless_finish(snaps: Snapshots, commit: str | None) -> None:
+    if not commit:
+        return
+    try:
+        snaps.finish(commit, snaps.diff(commit, max_chars=0)["to"])
+    except SnapshotError:
+        pass
+
+
 def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, message: str | None = None,
                  overrides: dict[str, Any] | None = None) -> tuple[int, str]:
     """Run a session without the interface. A new one works on its task.md; with *message* an earlier one gets that
@@ -3783,6 +3813,17 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
         agent.interrupted()
         agent.finish("interrupted", "interrupted by the user")
 
+    @contextlib.contextmanager
+    def checkpoint(text: str, at: int):
+        # Only a turn that acquired the session lock owns a place in the rewind history.
+        snaps = Snapshots(session_dir, workdir)
+        commit = _headless_record(snaps, session_dir / "messages.json", text, at)
+        try:
+            yield
+        finally:
+            _headless_finish(snaps, commit)
+
+    agent.headless_checkpoint = checkpoint
     try:
         if message is None:
             rc = agent.run()
@@ -3804,6 +3845,8 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
     except SessionBusy as exc:
         return startup_error(str(exc), "session_busy")
+    except _HeadlessHistoryError as exc:
+        return startup_error(str(exc), "message_history")
     except KeyboardInterrupt:
         if not tidied:
             stopped()
