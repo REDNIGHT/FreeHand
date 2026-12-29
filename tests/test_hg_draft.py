@@ -175,7 +175,24 @@ def test_typed_hg_branch_and_share_on_first_send(client, repo):
     assert hgflow.current(repo)['branch'] == 'trial'
 
 
-def test_child_rejects_moved_explicit_bookmark_and_changed_parent_bookmark(client, repo):
+@pytest.mark.parametrize('action', ['branch', 'worktree'])
+def test_creation_uses_current_hg_revision(client, repo, action):
+    data = proposal(client, action=action, directory='review-files', branch='review')
+    data['target'] = target(data, 'branch', 'default')
+    (repo / 'code').write_text('new revision')
+    hg(repo, 'commit', '-m', 'advance after opening draft')
+    tip = hgflow.current(repo)['node']
+    assert tip != data['node']
+    code, result = submit(client, data)
+    assert code == 200, result
+    c = client.hub.controller(result['id'])
+    here = hgflow.current(c.cwd)
+    assert here['node'] == tip and here['branch'] == 'review'
+    assert (c.cwd / 'code').read_text() == 'new revision'
+    assert conversation_branch.merge_prefs(c.dir)['hgRef']['name'] == 'default'
+
+
+def test_child_follows_moving_target_but_rejects_changed_parent_bookmark(client, repo):
     hg(repo, 'bookmark', 'work')
     parent = create(client)
     data = proposal(client, action='worktree', directory='review', branch='review', fromParent=True)
@@ -183,8 +200,12 @@ def test_child_rejects_moved_explicit_bookmark_and_changed_parent_bookmark(clien
     data['target'] = target(data, 'bookmark', 'work')
     (repo / 'code').write_text('parent change')
     hg(repo, 'commit', '-m', 'advance bookmark')
-    assert client.request('/api/sessions', request)[0] == 409
-    data['target'] = target(data, 'branch', 'default')
     hg(repo, 'bookmark', 'other')
-    assert client.request('/api/sessions', request)[0] == 409
+    code, result = client.request('/api/sessions', request)
+    assert code == 409 and 'Active bookmark changed' in result['error']
     assert not hgshares.registry(repo).exists()
+    hg(repo, 'update', 'work')
+    code, result = client.request('/api/sessions', request)
+    assert code == 200, result
+    tree = client.hub.controller(result['id']).cwd
+    assert hgflow.current(tree)['node'] == hgflow.current(repo)['node']
