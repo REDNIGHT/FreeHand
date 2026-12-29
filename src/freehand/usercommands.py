@@ -12,6 +12,9 @@ from typing import Any
 from freehand import net_skills, session
 from freehand.runtime import auth
 
+# the page's own slash commands: a command file or skill of the same name does not take their place
+PAGE_COMMANDS = ("new", "model", "effort", "diff", "undo", "rewind", "context", "rename", "export", "copy", "mcp",
+                 "skills", "login", "settings", "help", "pin", "archive", "add-dir", "remove-dir")
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 BUILTIN_DIR = Path(__file__).resolve().with_name("commands")
 
@@ -115,7 +118,8 @@ def _skill_note(command: dict[str, str]) -> str:
 
 
 # Whole tokens only: paths, punctuation and code examples must not start a new argument list.
-TOKEN = re.compile(r"(?<!\S)/((?ai:/(?:[\w-]+/)?[a-z0-9][\w-]*|[a-z0-9][\w-]{0,39}))(?=\s|$)")
+COMMAND_NAME = r"(?ai:/(?:[\w-]+/)?[a-z0-9][\w-]*|[a-z0-9][\w-]{0,39})"
+TOKEN = re.compile(rf"(?<!\S)/({COMMAND_NAME})(?=\s|$)")
 
 
 def expand_message(cwd: Path, text: str, project: bool, taken: Any, invocation: dict[str, Any] | None) -> str:

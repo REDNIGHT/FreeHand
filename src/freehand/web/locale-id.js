@@ -997,6 +997,11 @@ export default {
   "Progress updates": "Pembaruan progres",
   "Project": "Proyek",
   "Project name": "Nama proyek",
+  "Project memory": "Memori proyek",
+  "Type / for commands and skills, // for network skills":
+    "Ketik / untuk perintah dan keahlian, // untuk keahlian daring",
+  "When enabled, AI receives these notes each turn in this project.":
+    "Jika aktif, AI menerima catatan ini di setiap giliran dalam proyek ini.",
   "Project scripts": "Skrip proyek",
   "Project scripts…": "Skrip proyek…",
   "Projects": "Proyek",
@@ -1891,6 +1896,8 @@ export default {
   "AI auto-merge": "Gabung otomatis AI",
   "AI auto-merge enabled": "Gabung otomatis AI ✓",
   "AI decision: ": "Keputusan AI: ",
+  "Expand": "Perluas",
+  "Collapse": "Ciutkan",
   "AI project rules": "Aturan AI proyek",
   "AI scheduling": "Penjadwalan AI",
   "AI syncs before work and again before delivery, tests the result, merges and syncs back.":
@@ -2260,6 +2267,9 @@ export default {
   "Progress %": "Kemajuan (%)",
   "Progress updates saved": "Perbaruian kemajuan disimpan",
   "Project changed.": "Proyek berubah.",
+  "Trust status": "Status kepercayaan",
+  "Trusted": "Dipercaya",
+  "Not trusted": "Tidak dipercaya",
   "Project folder": "Folder proyek",
   "Public GitHub URL": "URL GitHub publik",
   "Queued": "Dalam antrean",

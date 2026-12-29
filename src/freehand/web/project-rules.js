@@ -1,22 +1,47 @@
 // Project rule management never changes which instructions a session loads.
-window.freehandProjectRules = (body, project, rules, current, tr) => {
+window.freehandProjectRules = (body, project, current, tr) => {
+  const { button, get } = freehandPanels;
+  const heading = el('div', 'project-heading');
+  const toggle = button('btn rule-toggle', '', tr('Expand'), icon('chev'));
+  const controls = el('div', 'wb-row');
+  const section = el('section', 'project-agents');
+  controls.append(toggle);
+  heading.append(el('h3', '', tr('AI project rules')), controls);
+  body.append(heading, section);
+  section.hidden = true;
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.onclick = guard(async () => {
+    const expand = section.hidden;
+    if (expand && !section.childElementCount) {
+      toggle.disabled = true;
+      try {
+        const rules = await get('project-agents');
+        if (!current()) return;
+        renderRules(section, controls, project, rules, current, tr);
+      } finally { toggle.disabled = false; }
+    }
+    project.rulesExpanded = expand;
+    section.hidden = !expand;
+    toggle.setAttribute('aria-expanded', String(expand));
+    toggle.replaceChildren(expand ? tr('Collapse') : tr('Expand'), icon('chev'));
+  });
+  if (project.rulesExpanded) toggle.click();
+};
+
+function renderRules(section, controls, project, rules, current, tr) {
   const { button, get } = freehandPanels;
   const folder = project.path, target = 'AGENTS.md';
-  const section = el('section', 'project-agents');
-  const heading = el('div', 'project-heading');
   const add = button('icon rule-new', tr('New rule file'), icon('plus'));
-  heading.append(el('h3', '', tr('AI project rules')), add);
   const tools = el('div', 'rule-tools');
   const actions = el('div', 'wb-row');
   const content = el('div');
-  section.append(heading, tools, actions, content);
-  body.append(section);
+  section.append(tools, actions, content);
   const { files, templates } = rules;
   if (!files) {
-    add.remove();
     content.append(el('p', 'wb-error', rules.error));
     return;
   }
+  controls.prepend(add);
   let name, text, error;
   // Keep the import target snapshot while viewing another file. null means absent, undefined means unreadable.
   let targetText = null;
@@ -173,4 +198,4 @@ window.freehandProjectRules = (body, project, rules, current, tr) => {
     bindReplyImages(content);
   }
   show(files[0], rules.text, rules.error);
-};
+}

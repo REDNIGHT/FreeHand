@@ -1,6 +1,6 @@
 """Compose application instructions once per controller turn, in a stable order."""
 from freehand import session
-from freehand.extensions import auto_merge, bot_context
+from freehand.extensions import auto_merge, bot_context, project_memory
 
 
 def _flow_hint(c) -> str:
@@ -15,4 +15,5 @@ def _flow_hint(c) -> str:
 def suffix(c, *, command: dict) -> str:
     manual = (command.get('name') == 'merge' and command.get('kind') == 'builtin'
               or command.get('kinds', {}).get('merge') == 'builtin')
-    return auto_merge.prompt_suffix(c, manual=manual) + bot_context.prompt_suffix(c) + _flow_hint(c)
+    return (auto_merge.prompt_suffix(c, manual=manual) + project_memory.prompt_suffix(c)
+            + bot_context.prompt_suffix(c) + _flow_hint(c))

@@ -128,8 +128,28 @@ def _list() -> list[dict]:
     return sorted(result, key=lambda lib: lib['name'].casefold())
 
 
+def _change_library(action: str, data: dict) -> None:
+    folder = _library(data.get('id'))
+    config = _config(folder)
+    if action == 'remove':
+        shutil.rmtree(folder)
+        return
+    if action == 'activate':
+        if not isinstance(data.get('enabled'), bool):
+            raise ValueError('Invalid library activation state.')
+        config['enabled'] = data['enabled']
+    elif action == 'edit':
+        config.update(name=str(data.get('name', '')).strip() or _source(config['url'])[2],
+                      description=str(data.get('description', '')).strip())
+    else:
+        raise ValueError('Unknown library action.')
+    session._atomic_write_json(folder / 'config.json', config)
+
+
 def manage(data: dict) -> dict:
     action = data.get('action')
+    if action == 'commands':
+        return {'commands': [dict(name=c['name'], description=c['description']) for c in commands()]}
     if action == 'add':
         url = str(data.get('url', '')).strip()
         _, _, repo = _source(url)
@@ -139,29 +159,13 @@ def manage(data: dict) -> dict:
     elif action == 'update':
         folder = _library(data.get('id'))
         _sync(folder, _config(folder), False)
-    if action == 'commands':
-        return {'commands': [dict(name=c['name'], description=c['description']) for c in commands()]}
     with _LOCK:
         if action not in ('list', 'add', 'update'):
-            folder = _library(data.get('id'))
-            config = _config(folder)
-            if action == 'remove':
-                shutil.rmtree(folder)
-            elif action == 'activate':
-                if not isinstance(data.get('enabled'), bool):
-                    raise ValueError('Invalid library activation state.')
-                config['enabled'] = data['enabled']
-                session._atomic_write_json(folder / 'config.json', config)
-            elif action == 'edit':
-                config.update(name=str(data.get('name', '')).strip() or _source(config['url'])[2],
-                              description=str(data.get('description', '')).strip())
-                session._atomic_write_json(folder / 'config.json', config)
-            else:
-                raise ValueError('Unknown library action.')
+            _change_library(action, data)
         return {'libraries': _list()}
 
 
-def commands() -> list[dict]:
+def commands(*, for_model: bool = False) -> list[dict]:
     """Only qualify ambiguous names. A display name need not itself be a valid command segment."""
     with _LOCK:
         items = []
@@ -178,6 +182,9 @@ def commands() -> list[dict]:
     qualified = Counter((prefix.lower(), name) for name, prefix, *_ in items)
     result = []
     for name, prefix, key, skill, library in items:
+        # Resolve collisions before filtering so references keep the same names as the composer.
+        if for_model and not skill['model_invocation']:
+            continue
         if qualified[prefix.lower(), name] > 1:
             prefix += '-' + key[:8]
         token = f'{prefix}/{name}' if counts[name] > 1 else name

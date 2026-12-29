@@ -1005,6 +1005,11 @@ export default {
   "Progress updates": "Informacje o postępach",
   "Project": "Projekt",
   "Project name": "Nazwa projektu",
+  "Project memory": "Pamięć projektu",
+  "Type / for commands and skills, // for network skills":
+    "Wpisz / dla poleceń i umiejętności, // dla umiejętności online",
+  "When enabled, AI receives these notes each turn in this project.":
+    "Po włączeniu AI otrzymuje te notatki w każdej turze projektu.",
   "Project scripts": "Skrypty projektu",
   "Project scripts…": "Skrypty projektu…",
   "Projects": "Projekty",
@@ -1894,6 +1899,8 @@ export default {
   "AI auto-merge": "Autoscalanie z AI",
   "AI auto-merge enabled": "Autoscalanie z AI ✓",
   "AI decision: ": "Decyzja AI: ",
+  "Expand": "Rozwiń",
+  "Collapse": "Zwiń",
   "AI project rules": "Reguły AI projektu",
   "AI scheduling": "Planowanie przez AI",
   "AI syncs before work and again before delivery, tests the result, merges and syncs back.":
@@ -2261,6 +2268,9 @@ export default {
   "Progress %": "Postęp (%)",
   "Progress updates saved": "Uaktualnienia przebiegu zapisane",
   "Project changed.": "Projekt się zmienił.",
+  "Trust status": "Stan zaufania",
+  "Trusted": "Zaufany",
+  "Not trusted": "Niezaufany",
   "Project folder": "Folder projektu",
   "Public GitHub URL": "Publikacja GitHub URL",
   "Queued": "W kolejce",

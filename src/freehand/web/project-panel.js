@@ -46,6 +46,8 @@ window.freehandProject = (() => {
     body.append(el('p', 'lede', tr('Loading…')));
     const action = { project: 'project-info', projectTrees: 'worktree-snapshot', projectBranches: 'project-branches' };
     try {
+      if (kind === 'project') await freehandBotPanel.flush(project.path);
+      if (!current()) return;
       const data = await get(action[kind]);
       if (!current()) return;
       body.replaceChildren();
@@ -76,6 +78,7 @@ window.freehandProject = (() => {
     const vcs = { hg: 'Hg', git: 'Git' };
     field(tr('Version control'), vcs[data.vcs] || tr('None'));
     if (data.main) field(tr('Main worktree'), data.main);
+    field(tr('Trust status'), data.trusted === null ? tr('Not set') : data.trusted ? tr('Trusted') : tr('Not trusted'));
     body.append(details);
     if (data.init) {
       const box = el('div');
@@ -96,9 +99,28 @@ window.freehandProject = (() => {
       if (saved && current()) { data.scripts = saved; draw(); }
     });
     draw();
-    body.append(heading, list, el('h3', '', tr('Task source folders')));
+    body.append(heading, list);
+    additionalFolders(body, data.additional_directories, current);
+    body.append(el('h3', '', tr('Task source folders')));
     sources(body, folder, data, current);
-    freehandProjectRules(body, project, data.rules, current, tr);
+    freehandBotPanel.projectMemory(body, folder, data.memory);
+    freehandProjectRules(body, project, current, tr);
+  }
+  function additionalFolders(body, paths, current) {
+    const heading = el('div', 'project-heading');
+    const edit = button('btn', '', tr('Edit'));
+    const list = el('div', 'project-folders');
+    heading.append(el('h3', '', tr('Additional folders')), edit);
+    const draw = directories => {
+      list.replaceChildren(...directories.map(path => el('div', 'raw', path)));
+      if (!directories.length) list.append(el('p', 'lede', tr('No additional folders.')));
+    };
+    edit.onclick = async () => {
+      const directories = await additionalDirectories('manage');
+      if (directories && current()) draw(directories);
+    };
+    draw(paths);
+    body.append(heading, list);
   }
   function sources(body, folder, data, current) {
     if (data.directory_error) { body.append(el('p', 'wb-error', data.directory_error)); return; }

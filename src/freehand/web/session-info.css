@@ -1,4 +1,4 @@
-#context-usage { position: absolute; inset: auto 0 0; width: 100%; height: 4px; appearance: none;
+#context-usage { position: absolute; inset: auto 0 0; width: 100%; height: 2px; appearance: none;
   border: 0; background: var(--fill); color: var(--accent); }
 #context-usage::-webkit-progress-bar { background: var(--fill); }
 #context-usage::-webkit-progress-value { background: var(--accent); }

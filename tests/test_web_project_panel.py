@@ -202,6 +202,78 @@ def test_project_worktree_management_without_session(client, chrome_page):
     assert not page.exceptions
 
 
+def test_project_trust_and_additional_folders(client, chrome_page):
+    root, page = client.hub.cwd, chrome_page
+    git_repo(root)
+    reference = root.parent / 'reference'
+    reference.mkdir()
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for('!!view.overview && !!view.cwd')
+    select(page)
+    trust = "document.querySelector('.project-info dd:last-child')?.textContent"
+    assert page.eval(trust) == '已信任'
+    edit = '.project-heading:has(+ .project-folders) button'
+    folders = "document.querySelector('.project-folders')?.innerText"
+    assert page.eval(folders) == '没有额外文件夹。'
+    page.eval("document.querySelector('.project-sources input').value = 'docs'")
+    click(page, edit)
+    page.wait_for("!!dialog.querySelector('.choices button')")
+    click(page, 'dialog .choices button')
+    page.wait_for("!!dialog.querySelector('form input')")
+    page.eval("dialog.querySelector('form input').select()")
+    page.call('Input.insertText', {'text': '../reference'})
+    click(page, 'dialog form .ink')
+    page.wait_for(f"{folders}?.includes('reference')")
+    assert page.eval(folders) == str(reference)
+    assert page.eval("document.querySelector('.project-sources input').value") == 'docs'
+    assert session.additional_directories(root) == [reference]
+    click(page, '#drawer-tools .refresh')
+    page.wait_for(f"{folders}?.includes('reference') && !$('toasts').childElementCount")
+    review_screenshots(page, 'project-trust-folders')
+    click(page, edit)
+    page.wait_for("dialog.querySelectorAll('.choices button').length === 2")
+    click(page, 'dialog .choices button:last-child')
+    page.wait_for(f"{folders} === '没有额外文件夹。'")
+    assert session.additional_directories(root) == [] and reference.is_dir()
+    assert session.trust(root) is True
+    session.set_trust(root, False)
+    click(page, '#drawer-tools .refresh')
+    page.wait_for(f"{trust} === '未信任'")
+    session.save_setting('projects', {})
+    click(page, '#drawer-tools .refresh')
+    page.wait_for(f"{trust} === '未设置'")
+    assert not page.exceptions
+
+
+def test_project_hides_global_settings_and_loads_rules_on_demand(client, chrome_page):
+    root, page = client.hub.cwd, chrome_page
+    git_repo(root)
+    assert 'preferences' not in get(client, 'project-info', folder=str(root))[1]
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for('!!view.overview && !!view.cwd')
+    select(page)
+    assert 'config.json' not in page.eval("document.querySelector('.project-panel').innerText")
+    assert page.eval("!!document.querySelector('.project-memory')")
+    requests = "performance.getEntriesByType('resource').filter(e => e.name.includes('/workbench/project-agents'))"
+    assert page.eval(f'{requests}.length') == 0
+    review_screenshots(page, 'project-collapsed')
+    (root / 'AGENTS.md').write_text('# 项目规范\n\n只修改与当前任务相关的文件。', encoding='utf-8')
+    expand_rules(page)
+    assert page.eval("document.querySelector('.project-agents h1').textContent") == '项目规范'
+    assert page.eval(f'{requests}.length') == 1
+    page.eval("document.querySelector('.project-agents').scrollIntoView({block: 'end'})")
+    review_screenshots(page, 'project-expanded')
+    assert not page.exceptions
+
+
+def expand_rules(page):
+    page.wait_for("!!document.querySelector('.rule-toggle')")
+    assert page.eval("!document.querySelector('.rule-tools') && "
+                     "!document.querySelector('.project-agents').checkVisibility()")
+    click(page, '.rule-toggle')
+    page.wait_for("!!document.querySelector('.rule-tools')")
+
+
 def test_project_agents_preview_edit_and_refresh(client, chrome_page):
     page = chrome_page
     git_repo(client.hub.cwd)
@@ -209,6 +281,7 @@ def test_project_agents_preview_edit_and_refresh(client, chrome_page):
     page.navigate(server.address(client.httpd, client.hub))
     page.wait_for('!!view.overview && !!view.cwd')
     select(page)
+    expand_rules(page)
     section = "document.querySelector('.project-agents')"
     assert '暂无 AI 项目规则' in page.eval(f'{section}.innerText')
     click(page, '.project-agents .btn')
@@ -224,6 +297,10 @@ def test_project_agents_preview_edit_and_refresh(client, chrome_page):
     click(page, '.project-agents .btn')
     assert page.eval(f"{section}.querySelector('textarea').value") == rules
     page.call('Input.insertText', {'text': '待取消'})
+    click(page, '.rule-toggle')
+    assert not page.eval(f'{section}.checkVisibility()')
+    click(page, '.rule-toggle')
+    assert '待取消' in page.eval(f"{section}.querySelector('textarea').value")
     click(page, '.project-agents .btn:not(.ink)')
     assert path.read_bytes().decode() == rules
     click(page, '.project-agents .btn')
@@ -251,7 +328,9 @@ def test_project_agents_preserve_external_changes_and_unreadable_files(client, t
     assert path.read_bytes() == b'updated\r\n'
     path.write_bytes(b'\xff')
     info = get(client, 'project-info', folder=args['folder'])[1]
-    assert info['rules']['error'] and 'text' not in info['rules']
+    assert 'rules' not in info
+    rules = get(client, 'project-agents', folder=args['folder'])[1]
+    assert rules['error'] and 'text' not in rules
     assert get(client, 'project-agents', folder=args['folder'], name='AGENTS.md')[0] == 400
     assert post(client, 'project-agents', **args)[0] == 400
     assert path.read_bytes() == b'\xff'
@@ -284,6 +363,7 @@ def test_rule_import_confirmation_and_current_conversation(client, chrome_page):
     start(page, client, sid)
     page.eval("setInput('请用中文回复。'); keepDraft()")
     select(page)
+    expand_rules(page)
     choose_rule(page, 'CLAUDE.md')
     page.wait_for("!!document.querySelector('.rule-import')")
     review_screenshots(page, 'rules-import')
@@ -314,6 +394,7 @@ def test_rule_create_switch_and_new_draft(client, chrome_page):
     page.wait_for('!!view.overview && !!view.cwd')
     page.eval("setInput('已有草稿'); keepDraft()")
     select(page)
+    expand_rules(page)
     assert page.eval("document.querySelector('.rule-tools select').value") == 'GEMINI.md'
     click(page, '.rule-new')
     page.eval("[...dialog.querySelectorAll('.choices button')].find(b => b.textContent.includes('.cursor/')).click()")
@@ -350,7 +431,7 @@ def test_rule_catalog_scope_and_import_conflicts(client):
     for name in paths + ['sub/AGENTS.md', '.cursor/rules/other.md', '.github/instructions/readme.md']:
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(name, encoding='utf-8')
-    rules = get(client, 'project-info', folder=folder)[1]['rules']
+    rules = get(client, 'project-agents', folder=folder)[1]
     assert rules['files'] == paths
     for name in ['unknown.md', 'sub/AGENTS.md', '.cursor/rules/../escape.mdc', '.claude/rules/..\\escape.md']:
         assert post(client, 'project-agents', folder=folder, name=name, previous=None, text='x')[0] == 400
@@ -366,7 +447,7 @@ def test_rule_link_stays_outside_catalog_and_cannot_be_written(client, tmp_path)
     root = client.hub.cwd
     (root / '.claude').symlink_to(tmp_path, target_is_directory=True)
     (tmp_path / 'CLAUDE.md').write_bytes(b'private')
-    assert not get(client, 'project-info', folder=str(root))[1]['rules']['files']
+    assert not get(client, 'project-agents', folder=str(root))[1]['files']
     name = '.claude/rules/new.md'
     assert post(client, 'project-agents', folder=str(root), name=name, previous=None, text='rule')[0] == 400
     assert not (tmp_path / 'rules').exists()
@@ -383,6 +464,7 @@ def test_rule_ai_does_not_reuse_another_projects_conversation(client, chrome_pag
     page.eval("setInput('original'); keepDraft(); $('tree-view').click()")
     page.wait_for("view.overview?.projects.some(p => p.name === 'other')")
     page.eval("freehandProject.select(view.overview.projects.find(p => p.name === 'other'))")
+    expand_rules(page)
     page.wait_for("!!document.querySelector('.rule-ai')")
     click(page, '.rule-ai')
     page.wait_for("!view.projectView && input.value.includes('CLAUDE.md')")
