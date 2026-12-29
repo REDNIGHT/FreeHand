@@ -157,25 +157,25 @@ window.freehandProject = (() => {
     search.placeholder = data.refs ? tr('Search branches and bookmarks')
       : tr('Search branches');
     const list = el('div', 'project-refs');
-    const draw = () => {
+    const branches = data.refs ? data.refs.branches
+      : data.branches.map(branch => ({ branch, date: [data.branch_dates[branch]] }));
+    function group(title, items, key, query) {
+      const found = items.filter(item => item[key].toLowerCase().includes(query));
+      if (!found.length) return;
+      if (title) list.append(el('h3', '', title));
+      for (const item of found) {
+        const name = el('code', 'file-name', item[key]);
+        name.title = item[key];
+        list.append(freehandCheckoutActivity.ref(name, item.date?.[0], key === 'bookmark'));
+      }
+    }
+    function draw() {
       list.replaceChildren();
       const query = search.value.trim().toLowerCase();
-      const group = (title, items, key) => {
-        const found = items.filter(item => item[key].toLowerCase().includes(query));
-        if (!found.length) return;
-        if (title) list.append(el('h3', '', title));
-        for (const item of found) {
-          const name = el('code', 'file-name', item[key]);
-          name.title = item[key];
-          list.append(freehandCheckoutActivity.ref(name, item.date?.[0], key === 'bookmark'));
-        }
-      };
-      if (data.refs) {
-        group(tr('Named branches'), data.refs.branches, 'branch');
-        group(tr('Bookmarks · ') + data.root, data.refs.bookmarks, 'bookmark');
-      } else group('', data.branches.map(branch => ({ branch, date: [data.branch_dates[branch]] })), 'branch');
+      group(data.refs ? tr('Named branches') : '', branches, 'branch', query);
+      if (data.refs) group(tr('Bookmarks · ') + data.root, data.refs.bookmarks, 'bookmark', query);
       if (!list.childElementCount) list.append(el('p', 'lede', tr('No branches found')));
-    };
+    }
     search.oninput = draw;
     body.append(freehandWorkbench.branchHeader(search, reload), list);
     draw();

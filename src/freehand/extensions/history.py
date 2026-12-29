@@ -219,6 +219,8 @@ class TurnHistoryIndex:
         return {"history": display_events(entries, False, first), "previews": previews, "older": older}
 
 
+STALE_HISTORY = "This conversation changed. Reopen it to load the current history."
+PAGE_TURNS = 3
 PAGE_EVENTS = 80
 OUTPUT_BYTES = 64 * 1024
 
@@ -317,7 +319,7 @@ class HistoryIndex:
 
     def read(self, d: Path, segment: int) -> list[dict[str, Any]]:
         if not 0 <= segment < len(self.segments):
-            raise ControlError("This conversation changed. Reopen it to load the current history.")
+            raise ControlError(STALE_HISTORY)
         asked = bisect_left(self.turns, self.segments[segment])
         with (d / "log" / "journal.jsonl").open("rb") as f:
             entries = export._timeline(d, True, source=self.records(f, segment), image_start=self.images[segment])
@@ -362,12 +364,12 @@ def locate(d: Path, index: HistoryIndex, key: str, loaded: dict) -> tuple[int, i
         events = loaded[segment]
         if i < len(events) and event_key(segment, i, events[i]) == key:
             return segment, i, events
-    raise ControlError("This conversation changed. Reopen it to load the current history.")
+    raise ControlError(STALE_HISTORY)
 
 
 def turn_segment(index: HistoryIndex, n: int) -> int:
     if not 0 <= n < len(index.turns):
-        raise ControlError("This conversation changed. Reopen it to load the current history.")
+        raise ControlError(STALE_HISTORY)
     return bisect_left(index.segments, index.turns[n])
 
 
@@ -408,7 +410,7 @@ def history_around(d: Path, n: int, until: int, after: str = "", boundary: str =
     if boundary:
         last, offset, _ = locate(d, index, boundary, {})
         if last < stop or (until + 1 < len(index.turns) and last >= turn_segment(index, until + 1)):
-            raise ControlError("This conversation changed. Reopen it to load the current history.")
+            raise ControlError(STALE_HISTORY)
         end = (last, offset)
     i = 0
     if after:
@@ -421,7 +423,7 @@ def history_around(d: Path, n: int, until: int, after: str = "", boundary: str =
     while (segment, i) < end:
         for j in range(i, end[1] if segment == end[0] else len(events)):
             event = events[j]
-            if len(result["history"]) >= PAGE_EVENTS or ("n" in event and turns >= 3):
+            if len(result["history"]) >= PAGE_EVENTS or ("n" in event and turns >= PAGE_TURNS):
                 result["after"] = event_key(segment, j, event)
                 return result
             result["history"].append(page_event(event, segment, j))
@@ -455,7 +457,7 @@ def history_page(d: Path, before: str = "") -> dict[str, Any]:
             if positions is not None:
                 positions.append(f"{segment}:{i}")
             turns += "n" in event
-            if len(page) == PAGE_EVENTS or turns == 3:
+            if len(page) == PAGE_EVENTS or turns == PAGE_TURNS:
                 if segment or i:
                     cursor = event_key(segment, i, events[i])
                 break
@@ -470,7 +472,7 @@ def history_page(d: Path, before: str = "") -> dict[str, Any]:
         first = next(i for i, event in enumerate(page) if "n" in event)
         result["history"] = page[first:]
         user = page[first]
-        start = bisect_left(index.segments, index.turns[user["n"]])
+        start = turn_segment(index, user["n"])
         result["before"] = event_key(start, 0, user)
     elif cursor and not turns:
         n = bisect_left(index.turns, index.segments[segment] + 1) - 1
