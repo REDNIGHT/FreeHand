@@ -8725,8 +8725,9 @@ const additionalDirectories = guard(async (action, raw = "") => {
       : await askText("Add a folder", "Include files from this folder in @ completion.", cwd, { action: "Add" });
     if (!path) return;
   }
-  await api("/api/additional-directories", { ...location, path, remove });
+  const { directories } = await api("/api/additional-directories", { ...location, path, remove });
   toast(remove ? "Additional folder removed" : "Additional folder added");
+  return directories;
 });
 const removeProject = guard(async (p) => {
   await api("/api/projects", { path: p.path, remove: true });

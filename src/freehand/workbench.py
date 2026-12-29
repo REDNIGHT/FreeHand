@@ -635,6 +635,8 @@ class Workbench:
                 except (UnicodeError, OSError) as exc:
                     raise WorkbenchError(str(exc)) from None
             info = worktree_snapshot.project_info(cwd)
+            info["trusted"] = session.trust(cwd)
+            info["additional_directories"] = [str(path) for path in session.additional_directories(cwd)]
             try:
                 info.update(task_panel.location(cwd, task_panel.project_settings(project)))
             except (ValueError, OSError) as exc:

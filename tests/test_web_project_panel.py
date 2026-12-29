@@ -202,6 +202,49 @@ def test_project_worktree_management_without_session(client, chrome_page):
     assert not page.exceptions
 
 
+def test_project_trust_and_additional_folders(client, chrome_page):
+    root, page = client.hub.cwd, chrome_page
+    git_repo(root)
+    reference = root.parent / 'reference'
+    reference.mkdir()
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for('!!view.overview && !!view.cwd')
+    select(page)
+    trust = "document.querySelector('.project-info dd:last-child')?.textContent"
+    assert page.eval(trust) == '已信任'
+    edit = '.project-heading:has(+ .project-folders) button'
+    folders = "document.querySelector('.project-folders')?.innerText"
+    assert page.eval(folders) == '没有额外文件夹。'
+    page.eval("document.querySelector('.project-sources input').value = 'docs'")
+    click(page, edit)
+    page.wait_for("!!dialog.querySelector('.choices button')")
+    click(page, 'dialog .choices button')
+    page.wait_for("!!dialog.querySelector('form input')")
+    page.eval("dialog.querySelector('form input').select()")
+    page.call('Input.insertText', {'text': '../reference'})
+    click(page, 'dialog form .ink')
+    page.wait_for(f"{folders}?.includes('reference')")
+    assert page.eval(folders) == str(reference)
+    assert page.eval("document.querySelector('.project-sources input').value") == 'docs'
+    assert session.additional_directories(root) == [reference]
+    click(page, '#drawer-tools .refresh')
+    page.wait_for(f"{folders}?.includes('reference') && !$('toasts').childElementCount")
+    review_screenshots(page, 'project-trust-folders')
+    click(page, edit)
+    page.wait_for("dialog.querySelectorAll('.choices button').length === 2")
+    click(page, 'dialog .choices button:last-child')
+    page.wait_for(f"{folders} === '没有额外文件夹。'")
+    assert session.additional_directories(root) == [] and reference.is_dir()
+    assert session.trust(root) is True
+    session.set_trust(root, False)
+    click(page, '#drawer-tools .refresh')
+    page.wait_for(f"{trust} === '未信任'")
+    session.save_setting('projects', {})
+    click(page, '#drawer-tools .refresh')
+    page.wait_for(f"{trust} === '未设置'")
+    assert not page.exceptions
+
+
 def test_project_hides_global_settings_and_loads_rules_on_demand(client, chrome_page):
     root, page = client.hub.cwd, chrome_page
     git_repo(root)
