@@ -12,9 +12,25 @@
 
   const draftSettings = model => api(withCwd(`/api/compaction?model=${encodeURIComponent(model || "")}`));
 
-  async function saveSetting(sid, key, value) {
-    const result = await api(`/api/sessions/${sid}/config`, { key, value });
-    if (view.session === sid) setState(result.state);
+  // Each request replaces the whole compaction object. Apply rapid edits to the preceding save's result.
+  const writes = new Map();
+  async function saveSetting(st, key, edit) {
+    const sid = st.id;
+    const previous = writes.get(sid) || Promise.resolve(st);
+    const request = previous.catch(() => st).then(async state => {
+      const value = edit(state);
+      const result = await api(`/api/sessions/${sid}/config`, { key, value });
+      if (view.session === sid) setState(result.state);
+      return result.state;
+    });
+    writes.set(sid, request);
+    try { await request; }
+    finally {
+      if (writes.get(sid) === request) {
+        writes.delete(sid);
+        if (view.session === sid) $("drawer-body").querySelector(".session-info")?.update();
+      }
+    }
   }
 
   // Pending edits take precedence. A model-specific null threshold means automatic, not inheritance.
@@ -57,17 +73,59 @@
     const usedText = el("span"), caption = el("span"), limit = el("span"), meter = el("progress");
     const share = el("span"), meterRow = row(meter, share);
     meter.setAttribute("aria-label", tr("Context used"));
-    const windowField = numberField(tr("Context window"), value => saveSetting(sid, "session_window", value));
+    const windowField = numberField(tr("Context window"), value => {
+      if (view.session === sid) return saveSetting(view.state, "session_window", () => value);
+    });
     windowField.max = 100000000;
     windowField.title = tr("Override context_window");
     const windowBox = el("span", "window-field");
     windowBox.append(windowField, " tokens");
     usage.append(row(tr("Last context usage"), usedText), row(tr("Context window"), windowBox),
       meterRow, row(caption, limit));
-    const form = el("form", "info-box");
+    function change(name, next) {
+      if (view.session !== sid) return;
+      return saveSetting(view.state, "session_compaction", state => {
+        const { key, saved, override } = compactionFor(state);
+        if (override && name in override) {
+          const local = { ...override, [name]: next };
+          return { ...saved, model_overrides: { ...saved.model_overrides, [key]: local } };
+        }
+        return { ...saved, [name]: next };
+      });
+    }
+    const label = tr("Automatic compaction");
+    const auto = toggle(false, guard(on => change("enabled", on)), label);
+    const title = el("span"), fields = el("div", "threshold-fields");
+    const setThreshold = n => change("threshold_tokens", n);
+    const threshold = numberField(tr("Trigger threshold (tokens)"), setThreshold);
+    const percent = numberField(tr("Threshold (% of context window)"), () => {
+      if (threshold.reportValidity()) return setThreshold(threshold.value === "" ? null : threshold.valueAsNumber);
+    });
+    percent.step = "any";
+    percent.min = 0;
+    threshold.placeholder = percent.placeholder = tr("Auto");
+    const suffix = el("span", "", "%");
+    fields.append(threshold, percent, suffix);
+    function syncPercent() {
+      const size = view.state.context_window;
+      percent.value = size && threshold.value ? Number((threshold.valueAsNumber * 100 / size).toFixed(2)) : "";
+    }
+    threshold.oninput = syncPercent;
+    percent.oninput = () => {
+      threshold.value = percent.value ? Math.round(percent.valueAsNumber * view.state.context_window / 100) : "";
+    };
+    const note = el("p"), waitingNote = el("p", "", tr("Changes apply after this turn."));
+    const budgets = [["reserve_tokens", tr("Headroom")], ["keep_recent_tokens", tr("Keep recent verbatim")]]
+      .map(([name, label]) => {
+        const input = numberField(label, n => change(name, n)), unit = el("span", "window-field");
+        Object.assign(input, { name, min: 0, required: true });
+        unit.append(input, " tokens");
+        return { input, field: row(label, unit) };
+      });
+    const settings = el("div", "info-box");
+    settings.append(row(label, auto), row(title, fields), note, ...budgets.map(b => b.field), waitingNote);
     body.replaceChildren(name, basic, el("h3", "", tr("Context")), usage,
-      el("h3", "", tr("Compaction")), form);
-    let last;
+      el("h3", "", tr("Compaction")), settings);
     body.update = () => {
       const st = view.state;
       if (st?.id !== sid) return;
@@ -87,80 +145,29 @@
       }
       caption.textContent = opts.enabled ? tr("Effective threshold") : tr("Fallback threshold");
       limit.textContent = opts.limit ? tokens(opts.limit) : tr("On overflow");
+      if (writes.has(sid)) return;
       const waiting = "session_window" in st.pending;
       if (document.activeElement !== windowField) {
         windowField.value = (waiting ? st.pending.session_window : size) ?? "";
         windowField.placeholder = waiting ? tr("Auto") : tr("Unknown");
       }
-      const { key, pending, saved, override, perModel, current } = compactionFor(st);
-      const signature = JSON.stringify([key, size, st.compaction, pending, waiting]);
-      if (last === signature) return;  // Usage updates must not replace an in-progress edit.
-      last = signature;
-      const fixed = current.threshold_tokens ?? "";
-      const threshold = el("input"), save = el("button", "btn ink", tr("Save to this conversation"));
-      const label = tr("Automatic compaction");
-      const auto = toggle(saved.enabled, update, label);
-      threshold.type = "number";
-      threshold.min = "1";
-      threshold.placeholder = tr("Auto");
-      threshold.value = fixed;
-      const title = perModel ? tr("Model threshold (tokens)")
-        : tr("Trigger threshold (tokens)");
-      threshold.setAttribute("aria-label", title);
-      const fields = el("div", "threshold-fields"), percent = el("input");
-      percent.type = "number";
-      percent.step = "any";
-      percent.placeholder = threshold.placeholder;
-      percent.setAttribute("aria-label", tr("Threshold (% of context window)"));
-      fields.append(threshold);
-      if (size) fields.append(percent, "%");
-      function syncPercent() {
-        percent.value = size && threshold.value ? Number((threshold.valueAsNumber * 100 / size).toFixed(2)) : "";
+      const { pending, saved, override, perModel, current } = compactionFor(st);
+      auto.setAttribute("aria-checked", String(Boolean(saved.enabled)));
+      title.textContent = perModel ? tr("Model threshold (tokens)") : tr("Trigger threshold (tokens)");
+      threshold.setAttribute("aria-label", title.textContent);
+      percent.hidden = suffix.hidden = !size;
+      if (!fields.contains(document.activeElement)) {
+        threshold.value = current.threshold_tokens ?? "";
+        syncPercent();
       }
-      syncPercent();
-      threshold.oninput = () => { syncPercent(); update(); };
-      percent.oninput = () => {
-        threshold.value = percent.value ? Math.round(percent.valueAsNumber * size / 100) : "";
-        update();
-      };
-      const budgets = [["reserve_tokens", tr("Headroom")], ["keep_recent_tokens", tr("Keep recent verbatim")]]
-        .map(([name, label]) => {
-          const input = el("input"), unit = el("span", "window-field");
-          Object.assign(input, { type: "number", name, min: 0, required: true, oninput: update });
-          input.defaultValue = override?.[name] ?? saved[name] ?? opts[name];
-          input.setAttribute("aria-label", label);
-          unit.append(input, " tokens");
-          return { input, field: row(label, unit) };
-        });
-      const note = el("p"), enabled = () => auto.getAttribute("aria-checked") === "true";
-      function update() {
-        save.disabled = enabled() === Boolean(saved.enabled) && threshold.value === String(fixed)
-          && budgets.every(({ input }) => input.value === input.defaultValue);
-        note.textContent = !enabled() ? tr(
-          "Off: the fixed threshold is ignored. Compaction may still run near the limit.")
-          : !size ? tr("Context window unknown") : tr("Saved as tokens. Leave blank for the window minus headroom.");
+      for (const { input } of budgets) {
+        if (document.activeElement === input) continue;
+        input.value = override?.[input.name] ?? saved[input.name] ?? opts[input.name];
       }
-      update();
-      form.replaceChildren(row(label, auto), row(title, fields), note, ...budgets.map(b => b.field));
-      if (pending || waiting) form.append(el("p", "", tr("Changes apply after this turn.")));
-      form.append(save);
-      form.onsubmit = guard(async event => {
-        event.preventDefault();
-        const value = { ...saved, enabled: enabled() };
-        // Edit only changed fields at their current scope, leaving inherited defaults alone.
-        const local = { ...override };
-        if (threshold.value !== String(fixed)) {
-          (perModel ? local : value).threshold_tokens = threshold.value === "" ? null : threshold.valueAsNumber;
-        }
-        for (const { input } of budgets) {
-          if (input.value === input.defaultValue) continue;
-          (input.name in local ? local : value)[input.name] = input.valueAsNumber;
-        }
-        if (override) value.model_overrides = { ...saved.model_overrides, [key]: local };
-        save.disabled = true;
-        try { await saveSetting(sid, "session_compaction", value); }
-        finally { update(); }
-      });
+      note.textContent = !saved.enabled ? tr(
+        "Off: the fixed threshold is ignored. Compaction may still run near the limit.")
+        : !size ? tr("Context window unknown") : tr("Saved as tokens. Leave blank for the window minus headroom.");
+      waitingNote.hidden = !pending && !waiting;
     };
     body.update();
   };
@@ -169,12 +176,12 @@
   freehandSessionInfo.applyDraftBudget = async (sid, model) => {
     const { compaction } = await draftSettings(model);
     if (view.session === sid && compaction.threshold_tokens !== view.state.compaction.threshold_tokens) {
-      await saveSetting(sid, "session_compaction", compaction);
+      await saveSetting(view.state, "session_compaction", () => compaction);
     }
   };
 
-  freehandSessionInfo.setThreshold = (st, threshold) => {
-    const { key, saved, override, perModel } = compactionFor(st);
+  freehandSessionInfo.setThreshold = (st, threshold) => saveSetting(st, "session_compaction", state => {
+    const { key, saved, override, perModel } = compactionFor(state);
     const value = { ...saved, ...threshold };
     if ("threshold_percent" in threshold) delete value.threshold_tokens;
     else delete value.threshold_percent;
@@ -183,8 +190,8 @@
       delete local.threshold_tokens;
       value.model_overrides = { ...saved.model_overrides, [key]: local };
     }
-    return saveSetting(st.id, "session_compaction", value);
-  };
+    return value;
+  });
 
   freehandSessionInfo.slider = () => {
     const box = el("div", "compact-slider"), slider = el("input"), percent = el("b"), detail = el("div", "sub");
