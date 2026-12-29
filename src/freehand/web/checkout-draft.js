@@ -13,7 +13,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
   } });
   const targetKey = p => `freehand.${p.hg ? 'hgTarget' : 'mergeTarget'}:${p.cwd}`;
   const prefixes = window.freehandBranchPrefix({ tr, button });
-  const mercurial = window.freehandHgDraft({ tr, button, select, current, get, draw, trustShare, ask });
+  const mercurial = window.freehandHgDraft({ tr, button, current, get, draw, trustShare, ask, status });
   const mainLabel = () => tr('Mainline');
   const none = () => tr('No mainline');
   const treeLabel = hg => hg ? 'Hg Share' : tr('Worktrees');
@@ -49,18 +49,17 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     return { box, header, list };
   }
 
-  function select(p, tree, plan = {}) {
+  function select(p, tree) {
     if (!current(p)) return;
     p.invalidTree = false;
     p.manualBranch = false;
-    if (!plan.action || tree !== p.tree) {
-      delete p.edits.directory;
-      p.fromParent = false;
-    }
+    p.fromParent = false;
+    delete p.edits.directory;
     delete p.edits.prefix;
     delete p.edits.branch;
+    delete p.edits.bookmark;
     p.source = p.tree = tree;
-    p.plan = { action: 'use', ...plan };
+    p.plan = { action: 'use' };
     if (p.hg) mercurial.load(p, tree);
     p.active = null;
     draw(p);
@@ -135,6 +134,9 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     } else if (active === 'branch') {
       options.className = 'draft-options draft-branches';
       branches(p, list, query);
+    } else if (active === 'bookmark') {
+      options.className = 'draft-options draft-bookmarks';
+      mercurial.bookmarks(p, list, query);
     } else {
       options.className = 'draft-options draft-targets';
       if (p.hg) p.heading.textContent = tr('Mainline branch');
@@ -282,6 +284,10 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       return draw(p, 'target');
     }
     p.plan = { action: 'use' };
+    if (key === 'bookmark') {
+      edits.bookmark = raw;
+      return draw(p);
+    }
     if (key === 'branch') {
       p.manualBranch = true;
       edits.branch = raw;
@@ -323,7 +329,8 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     } else status(directory, fresh ? 'new' : '');
 
     const exists = p.hg ? p.branches?.some(b => b.branch === ref) : p.names.includes(ref);
-    if (!fresh && (ref === p.tree.branch || p.edits.branch === undefined)) {
+    const usingBranch = !fresh && (ref === p.tree.branch || p.edits.branch === undefined);
+    if (usingBranch) {
       status(branch, '');
     } else if (exists || (ref && trees.some(w => w.branch === ref))) {
       status(branch, 'conflict', tr('Branch already exists. Select its worktree.'));
@@ -332,12 +339,13 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     } else if (p.hg && !fresh && p.tree.refs?.bookmarks.some(b => b.bookmark === ref)) {
       status(branch, 'conflict', tr('Name already in use.'));
     } else {
-      const valid = p.hg ? /^[\p{L}\p{N}_][\p{L}\p{N}_. /-]{0,79}$/u.test(ref) && !/^(\d+|tip|null|wdir)$/.test(ref)
+      const valid = p.hg ? mercurial.validName(ref)
         : ref && ref.length <= 200 && !/^-|^HEAD$|[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{|\/\//.test(ref)
           && !/(^|\/)\.|\.lock(\/|$)|[./]$|^\//.test(ref);
       if (valid) status(branch, 'new');
       else status(branch, 'invalid', tr('Invalid branch name.'));
     }
+    if (p.hg) mercurial.showBookmark(p, fresh, usingBranch ? p.tree.branch : ref);
     if (p.target === null) status(target, 'invalid', tr('Choose an existing mainline.'));
     else status(target, '');
   }
@@ -367,6 +375,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     input('prefix', tr('Prefix'));
     input('directory', tr('Worktree'), 'folder');
     input('branch', tr('Branch'), 'gitbranch');
+    if (p.hg) input('bookmark', tr('Bookmark'), 'bookmark');
     input('target', mainLabel(), 'gitmerge');
     return box;
   }
@@ -381,13 +390,14 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       ? branch.slice(prefix.length + 1) : branch,
       target: p.hgTargets?.get(target)?.label || saved || target || '' };
     for (const [key, field] of Object.entries(p.fields)) {
+      if (key === 'bookmark') continue;
       const value = p.edits[key] ?? defaults[key];
       if (field.value !== value) field.value = value;
       field.title = key === 'directory' && value === defaults.directory ? tree.path : value;
     }
     showStatus(p);
     drawPanel(p);
-    const mark = hg && p.plan.action !== 'deactivate' && p.bookmark.textContent;
+    const mark = p.fields.bookmark?.value.trim();
     p.hint.title = [fullName(p.fields, 'directory'), fullName(p.fields, 'branch'), mark].filter(Boolean).join(' · ')
       + ` → ${p.fields.target.value || none()}`;
   }
@@ -407,10 +417,6 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       if (current(p)) applySnapshot(p, next);
     });
     if (hg) {
-      p.bookmark = button('draft-bookmark', '');
-      p.addBookmark = button('draft-add', mercurial.title(), '＋', icon('bookmark'), el('span', '', mercurial.title()));
-      p.addBookmark.onclick = guard(() => ask(p, mercurial.add, p));
-      p.trees.header.append(p.bookmark, p.addBookmark);
       p.message = el('div', 'draft-message');
       p.trees.box.append(p.message);
     }
@@ -513,7 +519,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     const directory = fullName(fields, 'directory');
     if (!fields.directory.value.trim()) throw new Error(tr('Name the worktree.'));
     const typed = p.edits.directory !== undefined;
-    if (!firstSend && (typed || tree !== p.root || plan.action !== 'use' || p.edits.branch !== undefined)) {
+    if (!firstSend && (typed || tree !== p.root || p.edits.bookmark !== undefined || p.edits.branch !== undefined)) {
       throw new Error(tr('Send a first message to use this checkout.'));
     }
     let creating = p.fromParent && directory === data.child.directory;
@@ -541,6 +547,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
         plan = { action: 'worktree', directory, branch, fromParent: p.fromParent };
       } else if (branch !== tree.branch) plan = { action: 'branch', branch };
     }
+    if (hg) plan = mercurial.bookmarkPlan(p, tree, plan);
     const key = p.target === null && !hg ? fields.target.value.trim() : p.target;
     if (key === null) throw new Error(tr('Choose an existing mainline.'));
     p.submittedTarget = key;
