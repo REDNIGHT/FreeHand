@@ -77,6 +77,11 @@ own `config.json`.
 `model`, `api_base`, `api_key_env`, `auth`, `request_extra` and `service_tier` belong to the `provider` in the same
 file; a session started with another `--provider` does not take them.
 
+When you use `gpt-6.3-astra` directly through OpenAI's Responses API (ChatGPT sign-in or API key), Freehand sends
+fixed instructions as the first developer message so later requests can reuse the cached prefix. This is automatic
+and does not change the saved transcript or status messages. Other models, gateways, Persistent mode and compaction
+requests keep the original instruction order.
+
 ### Models settings (web and desktop)
 
 **Settings → Models** manages named connections, each with its own protocol, endpoint, authentication,
