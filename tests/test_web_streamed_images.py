@@ -178,3 +178,17 @@ def test_large_reply_displays_thumbnail_but_opens_the_original(page, tmp_path, r
     click(page, '.say img.md-img')
     assert_fitted(page)
     assert page.eval("picture.querySelector('.picture-stage img').naturalWidth") == 2400
+
+
+def test_appending_the_same_picture_keeps_the_first_occurrence_mounted(page, reply_images):
+    text = f'![Chart]({IMAGE})'
+    stream(page, text)
+    page.wait_for("!!log.querySelector('img.md-img')?.naturalWidth")
+    page.eval("window.firstParagraph = log.querySelector('.say p'); "
+              "window.firstPicture = firstParagraph.querySelector('img'); firstPicture.focus()")
+    stream(page, '\n\n' + text)
+    page.wait_for("log.querySelectorAll('.say img.md-img').length === 2")
+    assert page.eval("firstParagraph.isConnected && firstPicture === log.querySelector('.say img.md-img') "
+                     "&& document.activeElement === firstPicture")
+    page.eval("show({type:'turn_end',status:'done'})")
+    assert page.eval("!view.paced.size && !firstParagraph.parentElement._streamBlocks")
