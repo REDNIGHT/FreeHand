@@ -18,10 +18,14 @@ import hashlib
 import itertools
 import json
 import os
+import re
+import shutil
+import stat
 import subprocess
 import tempfile
 import threading
 import time
+import uuid
 from collections.abc import Iterable
 from pathlib import Path, PurePath, PurePosixPath
 from typing import Any
@@ -35,7 +39,10 @@ TIMEOUT_S = 30
 # Left out of snapshots: a file larger than this (data, media, archives: rarely what a turn edits, and copying them
 # into every session cost seconds before the first model call and hundreds of megabytes per session), and what
 # can be made again. A file once left out stays out for the session, so undo never mistakes it for a new file.
-MAX_FILE_BYTES = 1024 * 1024
+MAX_FILE_BYTES = 10 * 1024**2
+MIN_FREE_BYTES = 512 * 1024**2
+DOWNLOAD_SUFFIXES = (".part", ".crdownload", ".download")
+PIN = "refs/freehand/"
 ALWAYS_LEFT_OUT = ["node_modules/", ".venv/", "venv/", "__pycache__/", "*.pyc", ".mypy_cache/", ".pytest_cache/",
                    ".ruff_cache/", ".tox/", ".DS_Store"]
 # The project's own .git/config is read by rev-parse here, and core.fsmonitor there would run a command it names.
@@ -168,7 +175,7 @@ class _Store:
             pass
 
     @contextlib.contextmanager
-    def _locked(self, *, blocking: bool = True) -> Any:
+    def _locked(self, *, blocking: bool = True, cleanup: bool = True) -> Any:
         """One git at a time in the repository: across threads (the lock) and across processes (a file lock, as the
         terminal and the browser may work in the same folder at once)."""
         with self.lock:
@@ -192,7 +199,7 @@ class _Store:
                 self._held = 1
                 self._flocked = flocked
                 try:
-                    if flocked:
+                    if flocked and cleanup:
                         self._clear_stale_index_lock()
                     yield
                 finally:
@@ -247,6 +254,11 @@ class _Store:
 
     def _stage(self, *, warm: bool = False, only: list[str] | None = None) -> list[str]:
         """Bring the index up to the files now. Returns skipped repositories and Hg-ignored paths."""
+        try:
+            if shutil.disk_usage(self.git_dir).free < MIN_FREE_BYTES:
+                raise SnapshotError("Not enough disk space for a file snapshot (512 MiB reserve).")
+        except OSError as exc:
+            raise SnapshotError(f"Cannot check free space for a file snapshot: {exc}") from None
         if not (self.git_dir / "HEAD").exists():
             self._git("init", "-q")
             (self.git_dir / "info").mkdir(exist_ok=True)
@@ -275,17 +287,20 @@ class _Store:
         if scoped:
             # Capture only paths this restore owns, including tracked deletions. An untracked file may
             # already be gone: give add the matches, not pathspecs which no longer name anything.
-            scan = ["ls-files", "-t", "--cached", "--others", "--exclude-standard", "-z", "--", *NO_HG]
+            scan = ["ls-files", "-t", "--cached", "--modified", "--others", "--exclude-standard", "-z", "--", *NO_HG]
             batches = self._batches(scan, [f":(literal){p}" for p in only])
             rows = [row for args in batches for row in self._git(*args).split("\0") if row]
             cached = {row[2:] for row in rows if row.startswith("H ")}
-            others = [row[2:] for row in rows if row.startswith("? ")]
+            others = [row[2:] for row in rows if row.startswith(("C ", "? "))]
         elif not reuse:
             cached = set() if warm else set(self._git("ls-files", "-z").split("\0"))
-            others = self._git("ls-files", "--others", "--exclude-standard", "-z", "--", *NO_HG).split("\0")
+            others = self._git("ls-files", "--modified", "--others", "--exclude-standard", "-z", "--",
+                               *NO_HG).split("\0")[:-1]
         hg_root = vcs.hg_root(self.workdir)
-        omitted = self._hg_exclusions(itertools.chain(cached, others), hg_root)
-        big, nested = self._large_and_nested(others)
+        omitted = self._hg_exclusions(itertools.chain(cached, others), hg_root).copy()
+        oversized, nested = self._large_and_nested(others)
+        # Include partial downloads already tracked before this rule was introduced.
+        big = set(oversized) | {p for p in cached if p.lower().endswith(DOWNLOAD_SUFFIXES)}
         if big and not warm:
             # Only the size at send time counts towards the permanent exclusions for this store.
             with open(self.git_dir / "info" / "exclude", "a", encoding="utf-8", newline="\n") as f:
@@ -293,7 +308,7 @@ class _Store:
             self.left_out = getattr(self, "left_out", 0) + len(big)
         elif warm:
             omitted.update(big)
-        if stale := cached & (omitted | ignored | set(big)):
+        if stale := cached & (omitted | ignored | big):
             self._git("update-index", "--force-remove", "-z", "--stdin", stdin="\0".join(stale) + "\0", warm=reuse)
         # A nested repository without a commit cannot yet be a gitlink.
         unborn = [p for p in nested if not self._has_commit(p)]
@@ -305,14 +320,19 @@ class _Store:
         options = ("-c", "core.bigFileThreshold=0") if bulk else ()
         include = ["."]
         if scoped:
-            matches = (cached | set(others)) - omitted - set(big) - set(unborn)
+            matches = (cached | set(others)) - omitted - big - set(unborn)
             include = [f":(literal){p.rstrip('/')}" for p in sorted(matches)]
         if include:
             self._git(*options, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", warm=warm or reuse,
                       stdin="\0".join([*include, *NO_HG, *excluded, ""]))
         if reuse:
             osutil.replace(prepared, index)
-        return [*unborn, *sorted(omitted)]
+        # A permanently excluded file no longer appears in ls-files. Keep marking it at later
+        # boundaries too, so a growing file is never a candidate for a forced restore.
+        exclude = self.git_dir / "info" / "exclude"
+        rules = osutil.read_text(exclude).splitlines() if exclude.is_file() else []
+        left_out = {re.sub(r"\\(.)", r"\1", rule[1:]) for rule in rules if rule.startswith("/")}
+        return [*unborn, *sorted(omitted | left_out | big)]
 
     def _hg_exclusions(self, paths: Iterable[str], root: Path | None) -> set[str]:
         # Old private indexes can already track metadata. Never remove anything from the actual work tree.
@@ -376,7 +396,9 @@ class _Store:
                 nested.append(path)
                 continue
             try:
-                if path and (self.workdir / path).stat().st_size > MAX_FILE_BYTES:
+                info = (self.workdir / path).lstat()
+                if stat.S_ISREG(info.st_mode) and (info.st_size > MAX_FILE_BYTES
+                                                   or path.lower().endswith(DOWNLOAD_SUFFIXES)):
                     big.append(path)
             except OSError:
                 continue
@@ -435,10 +457,17 @@ class Snapshots(_Store):
             raise SnapshotError("Cannot snapshot or restore Mercurial metadata.")
         with self._locked():
             skipped = self._stage(only=paths) if paths else self._stage()
-            if list_left_out:
-                message += f"\n\n{LEFT_OUT}{json.dumps(self._ignored() + skipped)}"
-            self._git("commit", "-q", "--allow-empty", "--no-verify", "-F", "-", stdin=message)
-            return self._git("rev-parse", "HEAD").strip()
+            if list_left_out or skipped:
+                ignored = self._ignored() if list_left_out else []
+                message += f"\n\n{LEFT_OUT}{json.dumps(ignored + skipped)}"
+            # Parentless pins let manual GC collect unused snapshots without rewriting older history.
+            # Even identical checkpoints in the same second need unique IDs.
+            tree = self._git("write-tree").strip()
+            commit = self._git("commit-tree", tree, stdin=f"{uuid.uuid4().hex} {message}\n").strip()
+            # Put-back handles are kept in memory, not in snapshots.json. Retain them for their session.
+            owner = _folder_key(self.index.parent) + "/" if message.startswith("before ") else ""
+            self._git("update-ref", PIN + owner + commit, commit)
+            return commit
 
     def _ignored(self) -> list[str]:
         """The ignored files, and as "name/" the folders ignored as a whole. Unlike `ls-files --directory`, this does
@@ -582,6 +611,10 @@ class Snapshots(_Store):
         trees = {c: self._tree(c, owned) for c in {now, *(e[k] for e in entries for k in ("commit", "end"))}}
         out = []
         for path in owned:
+            if (path not in trees[now] and self._was_left_out(now, path)) or any(
+                    path in trees[e["commit"]] and path not in trees[e["end"]] and self._was_left_out(e["end"], path)
+                    for e in entries):
+                continue  # Growing past the file limit is not a deletion, even for a forced rewind.
             result: Any = trees[now].get(path)
             how, source = "restore", now
             for entry in reversed(entries):
@@ -654,7 +687,8 @@ class Snapshots(_Store):
         now = now or self._commit("now")
         out = self._git("diff", "--name-status", "--no-renames", "-z", commit, now, "--", *NO_HG)
         return [(s, p) for s, p in self._pairs(out)
-                if p not in self._hg_omitted and (s != "A" or not self._was_left_out(commit, p))]
+                if p not in self._hg_omitted and (s != "A" or not self._was_left_out(commit, p))
+                and (s != "D" or not self._was_left_out(now, p))]
 
     def diff(self, commit: str, to: str | None = None, max_chars: int = 400_000, path: str = "",
              paths: list[str] | None = None) -> dict[str, Any]:
@@ -665,6 +699,10 @@ class Snapshots(_Store):
             to = to or self._commit("now")
             status = dict(reversed(pair) for pair in self._pairs(
                 self._git("diff", "--name-status", "--no-renames", "-z", commit, to, *spec)))
+            excluded = [p for p, kind in status.items() if kind == "D" and self._was_left_out(to, p)]
+            for omitted in excluded:
+                del status[omitted]
+                spec.append(f":(exclude,literal){omitted}")
             # Git Bash often writes LF into a CRLF checkout. Show the edited lines, not a rewrite of the file.
             # If ignoring CR would hide a changed file entirely, keep the exact diff instead.
             for options in (("--ignore-cr-at-eol",), ()):

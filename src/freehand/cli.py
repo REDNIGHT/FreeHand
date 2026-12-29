@@ -1213,6 +1213,12 @@ def cmd_gc(args: argparse.Namespace) -> int:
             except (safepath.OutsideRoot, OSError) as exc:
                 actions.append(f"  could not remove {label}: {exc}")
 
+    if args.yes and not args.snapshots:
+        print("--yes requires --snapshots.", file=sys.stderr)
+        return 2
+    if args.snapshots:
+        from freehand import snapshot_gc
+        return snapshot_gc.run(home, days=args.days, apply=args.yes and not dry)
     # 1. Trash entries older than --days
     trash = home / "trash"
     trashed_ids: set[str] = set()
@@ -1511,6 +1517,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--days", type=float, default=30,
                    help="clean trash and outputs older than this many days (default 30)")
     p.add_argument("--dry-run", action="store_true", help="show what would be removed without deleting anything")
+    p.add_argument("--snapshots", action="store_true", help="only preview unused private snapshot data")
+    p.add_argument("--yes", action="store_true", help="with --snapshots, reclaim the previewed kinds of data")
     p.set_defaults(func=cmd_gc)
     sub.add_parser("update", help="upgrade Freehand with the tool that installed it (uv, pipx or pip)").set_defaults(
         func=cmd_update)

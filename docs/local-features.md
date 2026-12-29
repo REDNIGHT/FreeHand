@@ -60,7 +60,7 @@
 | F044 | 项目额外目录参与 `@` 文件补全 | `sync/upstream-features` | 应用层 | #968、#1092 |
 | F045 | 模型栏显示当前及下一轮的推理强度 | `sync/upstream-features` | 应用层 | #994 |
 | F046 | 交互提问、异步回答或等待用户回答 | `sync/upstream-features` | 内核 | #971、#983、#1128、#1153、#1156、#1160、#1176、#1218、#1220 |
-| F047 | 可信项目共享快照预热 | `sync/upstream-features` | 应用层 | 部分：#1040、#1098，不采用超时放行或 #1200 容量、过期回收策略 |
+| F047 | 可信项目共享快照预热 | `sync/upstream-features` | 应用层 | 部分：#1040、#1098、#1200；不采用超时放行、整轮上限或自动过期 |
 | F048 | 按需启用 Astra Persistent 推理 | `sync/upstream-features` | 内核 | #933 |
 | F049 | 侧栏分页浏览和筛选项目、项目会话及无项目会话 | `sync/upstream-desktop` | 应用层 | #931、#1080、#1086、#1133、#1134、#1136 |
 | F050 | 提示避开输入区，区分请求失败、重试和用户停止 | `sync/upstream-desktop` | 应用层 | #1008、#1019、#1150、#1152 |
@@ -142,6 +142,7 @@
 | F044 | `inputs.py`、`session.py`、`server.py`、`ui.py` | 按项目保存 `additional_directories`，不改变工作目录 |
 | F045 | `web/app.js`、`web/composer.css` | 待生效设置以会话状态为准，兼容紧凑输入区 |
 | F046 | `questions.py`、`runtime/agent.py`、`control.py`、`ui.py` | `request_user_input: false` 全局关闭，轮间生效；自动任务不提问 |
+| F047 回收 | `snapshot_gc.py`、`snapshots.py`、`cli.py` | 单文件 10 MiB；`gc --snapshots` 预览，显式 `--yes` 仅清理未用数据 |
 | F047 | `snapshots.py`、`gitpaths.py`、`server.py`、`ui.py` | 独立索引预热，发送时重查，等正式检查点记录忽略路径；恢复前规划所有路径 |
 | F048 缓存 | `runtime/providers.py` | #1203 仅 OpenAI 直连 GPT-6.3 Astra 自动调整固定指令的请求位置；非 Persistent、非压缩请求，保存记录不变 |
 | F048 | `runtime/agent.py`、`runtime/providers.py`、`session.py` | 仅支持的直连 Responses 模型和 API Key，默认不开启 |
@@ -583,7 +584,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F046 | `test_user_input.py`、`test_web_user_input.py`、`test_bot_memory.py`、`test_read_only.py` |
 | F046 全局设置 | `test_question_settings.py`、`test_progress_settings.py`、`test_web_suggestions.py` |
 | F046 回放 | `test_web_tool_titles.py`、`test_web_history_window.py`、`test_terminal.py` |
-| F047 | `test_snapshots.py`、`test_mercurial.py`、`test_snapshot_stale_lock.py` |
+| F047 | `test_snapshot_limits.py`、`test_snapshots.py`、`test_mercurial.py`、`test_snapshot_stale_lock.py` |
 | F047 预热与等待 | `test_web_snapshot_warm.py`、`test_web_snapshot_wait.py` |
 | F048 | `test_persistent.py`、`test_web_model_picker.py`、`test_model_efforts.py` |
 | F049 别名与数量 | `test_web_project_panel.py`、`test_web_polish.py`、`test_config_schema.py`、`test_web_e2e_more.py` |
