@@ -629,7 +629,7 @@ class Workbench:
                     continue
                 rows.append({"name": path.parent.name, "text": path.read_text(encoding="utf-8"), "path": str(path)})
             return {"items": rows}
-        if action in ("project-info", "project-branches", "project-agents", "project-references"):
+        if action in ("project-info", "project-branches", "project-commits", "project-agents", "project-references"):
             from freehand.extensions import project_memory
             from freehand import gitflow, hgflow, project_rules, task_panel, worktree_snapshot
             controller, cwd, project = self.place(data)
@@ -639,6 +639,9 @@ class Workbench:
                 require(project and cwd.is_dir(), "Choose a project folder.")
             if action == "project-references":
                 return project_memory.suggestions(cwd, controller, data.get('prefix'))
+            if action == "project-commits":
+                from freehand import commit_stats
+                return commit_stats.read(cwd, data)
             if action == "project-branches":
                 if root := vcs.hg_root(cwd):
                     return {"root": str(root), **hgflow.branch_view(root)}

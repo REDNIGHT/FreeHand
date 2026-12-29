@@ -2566,4 +2566,18 @@ export default {
   "→ Main does not yet include the current branch":
     "→ La branche principale ne contient pas encore la branche actuelle",
   "→ Main includes the current branch": "→ La branche principale contient la branche actuelle",
+  "Commit stats": "Statistiques des commits",
+  "Today’s commits": "Commits du jour",
+  "This week’s commits": "Cette semaine",
+  "This month’s commits": "Ce mois-ci",
+  "Commit trend": "Évolution des commits",
+  "Previous period": "Période précédente",
+  "Next period": "Période suivante",
+  "Day": "Jour",
+  "Week": "Semaine",
+  "Period total": "Total de la période",
+  "Daily average": "Moyenne par jour",
+  "Daily peak": "Maximum par jour",
+  "Weekly average": "Moyenne par semaine",
+  "Weekly peak": "Maximum par semaine",
 };

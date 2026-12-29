@@ -39,7 +39,7 @@ def test_select_project_and_return_to_conversation(client, chrome_page):
     page.eval("setInput('unfinished'); keepDraft()")
     select(page)
     assert page.eval("[...document.querySelectorAll('.drawer-tabs button')].map(t => t.dataset.panel)") == [
-        'project', 'projectTrees', 'projectBranches']
+        'project', 'projectTrees', 'projectBranches', 'projectCommits']
     assert page.eval("document.querySelector('.drawer-tabs [data-panel=project]').textContent") == '项目'
     assert page.eval("document.querySelector('.project-scripts code').textContent") == 'python -m pytest'
     click(page, '.project-heading button')
@@ -528,3 +528,53 @@ def test_unloaded_project_skips_restore_but_opens_from_search(client, chrome_pag
     click(page, '#session-search .row')
     page.wait_for(f"view.session === '{folder.name}' && !view.overview.unloaded.length")
     assert not session.unloaded_projects()
+
+
+def test_project_commit_stats_are_on_demand_and_independent_of_conversations(client, chrome_page, monkeypatch):
+    from datetime import datetime, timedelta
+    from freehand import commit_stats
+
+    root = client.hub.cwd
+    git_repo(root)
+    client.hub.set_project_loaded(str(root), False)
+    calls = []
+
+    def timestamps(cwd, start, end):
+        calls.append(cwd)
+        for i in range(168):
+            stamp = int((datetime.now() - timedelta(days=i)).timestamp())
+            if start <= stamp <= end:
+                yield from [stamp] * ((i * 7 + i // 4 * 3 + 5) % 13)
+
+    monkeypatch.setattr(commit_stats, '_timestamps', timestamps)
+    page = chrome_page
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for('!!view.overview && !view.cwd')
+    select(page)
+    assert not calls
+    click(page, '[data-panel=projectCommits]')
+    page.wait_for("!!document.querySelector('.commit-plot')")
+    summary = "[...document.querySelectorAll('.project-panel > .commit-numbers strong')].map(n => n.textContent)"
+    initial = page.eval(summary)
+    assert initial[0] == '5' and len(initial) == 3
+    assert page.eval("[...document.querySelectorAll('.commit-units button')].map(b => b.textContent)") == ['天', '周']
+    assert page.eval("document.querySelector('.commit-range button:last-child').disabled")
+    review_screenshots(page, 'commit-stats-day')
+    click(page, '.commit-units button:last-child')
+    page.wait_for("document.querySelector('.commit-trend').textContent.includes('周均提交')")
+    assert calls == [root]
+    week = page.eval("document.querySelector('.commit-range span').textContent")
+    click(page, '.commit-plot svg')
+    page.wait_for("document.querySelector('.commit-tip')?.checkVisibility()")
+    assert ' – ' in page.eval("document.querySelector('.commit-tip').textContent")
+    review_screenshots(page, 'commit-stats-week')
+    click(page, '.commit-range button')
+    page.wait_for("!document.querySelector('.commit-range button:last-child').disabled")
+    assert page.eval("document.querySelector('.commit-range span').textContent") != week
+    assert page.eval(summary) == initial
+    click(page, '.commit-range button:last-child')
+    click(page, '#drawer-tools .refresh')
+    page.wait_for("!document.querySelector('#drawer-tools .refresh').disabled")
+    assert page.eval("document.querySelector('.commit-range span').textContent") == week
+    assert calls == [root] * 3
+    assert str(root) in session.unloaded_projects() and not client.hub.controllers and not page.exceptions

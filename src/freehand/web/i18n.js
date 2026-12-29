@@ -2193,6 +2193,20 @@
     "← The current branch includes main": "← 当前分支已包含主线",
     "→ Main does not yet include the current branch": "→ 主线尚未包含当前分支",
     "→ Main includes the current branch": "→ 主线已包含当前分支",
+    "Commit stats": "提交统计",
+    "Today’s commits": "今日提交",
+    "This week’s commits": "本周提交",
+    "This month’s commits": "本月提交",
+    "Commit trend": "提交趋势",
+    "Previous period": "上一时段",
+    "Next period": "下一时段",
+    "Day": "天",
+    "Week": "周",
+    "Period total": "区间提交",
+    "Daily average": "日均提交",
+    "Daily peak": "单日最高",
+    "Weekly average": "周均提交",
+    "Weekly peak": "单周最高",
   };
   // Waterfall controls still ship in English and Simplified Chinese only.
   const localZh = {
