@@ -849,10 +849,6 @@ function add(node, where) {
 // of cut in the middle of one until the server's comes.
 function clipTitle(text, limit = 80) {
   const line = quotePreview(String(text || "")).trim().split("\n")[0];
-  if (line.startsWith("<conversation_references>")) {
-    const refs = view.treeUI.split(line);
-    if (refs.items.length) return refs.items.map(r => r.name).join(" · ");
-  }
   if (line.length <= limit) return line;
   const cut = line.slice(0, limit - 1), space = cut.lastIndexOf(" ");
   return (space > limit / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:!?-]+$/, "") + "…";
@@ -1590,7 +1586,7 @@ function splitMessageFiles(text) {
   let fence = null;
   for (let i = 0; i < chunks.length; i += 2) {
     const block = chunks[i], inCode = Boolean(fence);
-    for (const line of block.replace(quoteMarkup, "quoted").split(/\r?\n/)) {
+    for (const line of block.replace(quoteMarkup, "quoted").replace(referenceMarkup, "ref").split(/\r?\n/)) {
       const m = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
       if (!m) continue;
       if (!fence) fence = m[1];
@@ -1641,8 +1637,7 @@ const IMAGE_ONLY_TEXT = "(see the image)";
 function userNode(ev) {
   const node = el("div", "you" + (ev.queued ? " queued" : ""));
   if (ev.queued) node.append(el("span", "tag", "Sent while the model worked"));
-  const message = messageParts(ev);
-  if (message.chips) node.append(message.chips);
+  const message = splitMessageFiles(ev.text);
   const hasImages = ev.pics?.length || ev.pictures?.length || ev.images;
   if (message.files.length || hasImages) node.classList.add("has-attachments");
   if (ev.pics && ev.pics.length) {
@@ -2370,7 +2365,7 @@ function showEvent(ev) {
         }
       }
       if (view.state && !view.state.title && !$("title").isContentEditable) {
-        const title = ev.command ? view.treeUI.split(ev.text).text.replace(/^(\S+)\s+/, "$1 ") : ev.text;
+        const title = ev.command ? ev.text.replace(/^(\S+)\s+/, "$1 ") : ev.text;
         $("title").textContent = clipTitle(title);
       }
       break;
@@ -5649,7 +5644,7 @@ async function olderInputs(browse) {
 }
 // What the page puts in the input, through the editing commands, so Cmd+Z takes it back.
 function setInput(text, caret = text.length) {
-  if (text.includes("<q>")) {
+  if (text.includes("<q>") || text.includes("<conversation_references>")) {
     caret = compactQuotes(text.slice(0, caret)).length;
     text = compactQuotes(text);
   }
@@ -5713,7 +5708,6 @@ function drawThumbs() {
   box.replaceChildren();
   box.hidden = !view.images.length && !view.files.length && !attachmentReads.some((r) => r.key === draftKey());
   view.files.forEach((file, i) => {
-    if (file.conversation) { box.append(view.treeUI.chip(file, i)); return; }
     if (file.path) { box.append(localFileCard(file, i)); return; }
     const chip = el("span", "file");
     chip.dataset.characters = file.text.length;
@@ -6062,8 +6056,8 @@ function waitingNode(entry) {
   if (entry.id) node.dataset.id = entry.id;
   const details = el("details"), summary = el("summary");
   const how = entry.mode === "queue" ? "Queued for after this turn" : "Waiting to be sent";
-  const message = messageParts(entry);
-  const files = [...message.refs, ...message.files, ...(entry.images || [])];
+  const message = splitMessageFiles(entry.text);
+  const files = [...message.files, ...(entry.images || [])];
   const late = lateReply(message.text);
   const said = late && (late.skipped ? "Skipped" : late.pairs.map((pair) => pair.answer.split("\n")[0]).join(" · "));
   const preview = said || queuePreview(message.text, files, entry.command);
@@ -6077,7 +6071,6 @@ function waitingNode(entry) {
   details.append(summary);
   const body = el("div", "queue-body");
   body.append(late ? answerBlock(late.pairs, late.skipped) : messageText("", message.text, entry.command));
-  if (message.chips) body.prepend(message.chips);
   if (message.files.length) body.append(sentFileList(message.files));
   if (entry.images?.length) {
     const pics = el("div", "pics");
@@ -6093,7 +6086,8 @@ function waitingNode(entry) {
   }
   if (entry.mode === "wait") {
     details.open = true;
-    const count = message.refs.length;
+    const refs = body.querySelectorAll(".conversation-chip[data-conversation]");
+    const count = new Set([...refs].map(ref => ref.dataset.conversation)).size;
     const status = el("div", "wait-status");
     status.append(icon("waiting"), el("span"));
     body.prepend(status);
@@ -6104,8 +6098,9 @@ function waitingNode(entry) {
       status.lastChild.textContent = current.error || `${label} (${count - busy.size}/${count})`;
       status.classList.toggle("error", Boolean(current.error));
       line.textContent = status.textContent;
-      message.chips.querySelectorAll(".reference").forEach((button, i) => {
-        const running = busy.has(message.refs[i].conversation);
+      refs.forEach(ref => {
+        const button = ref.querySelector(".reference");
+        const running = busy.has(ref.dataset.conversation);
         button.firstChild.replaceWith(icon(current.error ? "tree" : running ? "waiting" : "check"));
       });
     };
@@ -6273,14 +6268,15 @@ async function send(mode = "steer") {
   const folder = place(), parent = view.newParent;
   const images = view.images, files = view.files;
   let key = draftKey();
-  const message = withFiles(text, files.filter(f => !f.conversation));
-  const refs = files.filter(f => f.conversation), pics = images.length ? images.map(i => i.url) : null;
+  const message = withFiles(text, files);
+  const payload = referencePayload(text);
+  payload.text += message.slice(text.length);
+  const pics = images.length ? images.map(i => i.url) : null;
   // The service's echo owns the turn number and rewind action. Keep the draft's labels until then.
   let first, delay;
   if (!view.session) {
-    const kinds = Object.fromEntries(draftCommands(text).map(t => [t.name, t.kind]));
+    const kinds = Object.fromEntries(draftTokens().filter(t => t.name).map(t => [t.name, t.kind]));
     first = userNode({ text: message, pics, command: { kinds } });
-    if (refs.length) first.prepend(view.treeUI.chips(refs));
     first.classList.add("pending-first");
     log.replaceChildren(first);
     toBottom();
@@ -6318,7 +6314,7 @@ async function send(mode = "steer") {
       ? () => openFolder(folder, parent) : () => guard(openSession)(key);
     toast("Message not sent. It is kept as a draft where you wrote it.", ["Go back", back]);
   };
-  if (first && (images.length || files.length)) {
+  if (first && (images.length || files.length || payload.references)) {
     // The draft key moves from the welcome page to the new session as soon as it opens.
     firstSendDraft = { get key() { return key; }, text: typed, images, files };
   }
@@ -6338,8 +6334,7 @@ async function send(mode = "steer") {
     if (!made) { giveBack(); return; }
     log.querySelector(".welcome")?.remove();
     view.sentPics = pics;
-    const body = { mode, text: message, images: images.map(({ name, data }) => ({ name, data })) };
-    if (refs.length) body.references = refs.map(f => f.conversation);
+    const body = { mode, ...payload, images: images.map(({ name, data }) => ({ name, data })) };
     const sentSession = view.session, sentState = view.state;
     const { result } = await api(at("message"), body);
     if (view.session !== sentSession) return;
@@ -6350,7 +6345,7 @@ async function send(mode = "steer") {
       // New services publish the authoritative queue over SSE, including to other tabs. Never add a
       // receipt from a late HTTP acknowledgement: the model may already have consumed that message.
       if (!Array.isArray(view.state?.queued_messages)) {
-        const entry = { text: body.text || IMAGE_ONLY_TEXT, mode, images };
+        const entry = { text: message || IMAGE_ONLY_TEXT, mode, images };
         view.waiting.push(waitingNode(entry));
         syncOutbox();
       }
@@ -7565,11 +7560,7 @@ function confirmRewind(id, n) {
 }
 
 function restoredDraft(text, typed, files) {
-  const refs = view.treeUI.split(text);
-  const message = splitMessageFiles(refs.text);
-  for (const ref of refs.items) {
-    if (!files.some(f => f.conversation === ref.conversation)) files.push(ref);
-  }
+  const message = splitMessageFiles(text);
   for (const file of message.files) {
     if (!files.some(f => f.path === file.path)) files.push(file);
   }

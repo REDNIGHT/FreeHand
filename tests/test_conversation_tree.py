@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from freehand import cli, conversation_tree as tree, session
+from freehand import attachments, cli, conversation_tree as tree, session
 
 
 def saved(cwd, name, at, parent=None, worktree=None):
@@ -127,6 +127,22 @@ def test_tree_scopes_moves_and_references_to_the_project(tmp_path):
     info = session.info(fork)
     assert session.project_path(info) == str(tmp_path) and info['tree_parent'] == checkout.name
     assert session.info(tree.fork(a))['tree_parent'] == a.name
+
+
+def test_inline_references_use_project_members_and_unicode_positions(tmp_path):
+    a = saved(tmp_path, 'A <first>', 1)
+    b = saved(tmp_path, 'B', 2)
+    scope = str(tmp_path)
+    text = '🔍比较和。'
+    result = tree.insert_references(text, [a.name, b.name], [3, 4], scope)
+    assert result == '🔍比较' + tree.references([a.name], scope) + '和' + tree.references([b.name], scope) + '。'
+    assert attachments.reference_titles(result) == '🔍比较A <first>和B。'
+    for bad in ([-1, 2], [1], [3, 2], [1, 6], [1, False]):
+        with pytest.raises(tree.TreeError):
+            tree.insert_references(text, [a.name, b.name], bad, scope)
+    other = saved(None, 'Other project', 3)
+    with pytest.raises(tree.TreeError):
+        tree.insert_references(text, [other.name], [0], scope)
 
 
 def test_cli_current_session_scoping_and_management(tmp_path, monkeypatch, capsys):

@@ -2,7 +2,47 @@
 
 // Short labels are for display only. Draft storage, recall and delivery use the same complete message.
 const quoteMarkup = /<q>([^<]*)<\/q>/g;
+const referenceMarkup = /<conversation_references>(\[[^<]*\])<\/conversation_references>/g;
 const quoteLabels = new Map();
+
+function conversationRefs(text) {
+  const refs = [];
+  for (const match of text.matchAll(referenceMarkup)) {
+    let items;
+    try { items = JSON.parse(match[1]); } catch { continue; }
+    if (!items.length || !items.every(r => typeof r?.id === "string" && /^[\w-]+$/.test(r.id)
+        && typeof r.title === "string")) continue;
+    refs.push({start: match.index, end: match.index + match[0].length, items});
+  }
+  return refs;
+}
+
+function replaceRefs(text, render) {
+  let result = "", offset = 0;
+  for (const ref of conversationRefs(text)) {
+    result += text.slice(offset, ref.start) + ref.items.map(render).join(" ");
+    offset = ref.end;
+  }
+  return result + text.slice(offset);
+}
+
+// The service resolves titles against the current project. Positions count Unicode characters, not UTF-16 units.
+function referencePayload(text) {
+  const references = [], offsets = [];
+  let position = 0, last = 0, plain = "";
+  for (const ref of conversationRefs(text)) {
+    const part = text.slice(last, ref.start);
+    plain += part;
+    position += Array.from(part).length;
+    for (const item of ref.items) {
+      references.push(item.id);
+      offsets.push(position);
+    }
+    last = ref.end;
+  }
+  return references.length ? {text: plain + text.slice(last), references, reference_offsets: offsets} : {text};
+}
+
 const quoteLabel = (raw, query = "") => {
   const region = !query && raw.match(/^(.+)\n\d+ × \d+ px\n(?:框选区域|Region) \(/);
   const frame = !query && raw.match(/\n@ \d+:\d\d\.\d{3} · (?:第|Frame )(\d+)\/\d+/);
@@ -37,32 +77,38 @@ function quoteSource(escaped) {
   return escaped.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 }
 function quotePreview(text, query) {
-  return text.replace(quoteMarkup, (_, raw) => quoteLabel(quoteSource(raw), query));
+  const quoted = text.replace(quoteMarkup, (_, raw) => quoteLabel(quoteSource(raw), query));
+  return replaceRefs(quoted, ref => ref.title || ref.id);
 }
 // A title derived from the first message may end on the first line, inside a quote.
 function titlePreview(session) {
   const title = session?.title || "";
   return session?.quoted_title ? quotePreview(title.replace(/<q>[^<]*$/, "$&</q>")) : title;
 }
-function rememberQuote(raw) {
-  // Invisible separators distinguish a real chip from typed punctuation, even after undo or when
-  // several excerpts have the same first line. Only the in-memory textarea uses them.
-  const preview = quoteLabel(raw).slice(1);
+function rememberQuote(raw, conversation) {
+  // Keep same-named conversations distinct without putting their IDs into the editable label.
+  const preview = (conversation ? "💬 " : "") + quoteLabel(raw).slice(1);
+  const value = conversation ? conversationTag(conversation, raw) : quoteValue(raw);
   let prefix = "❝\u2063";
-  while (quoteLabels.has(prefix + preview) && quoteLabels.get(prefix + preview) !== raw) prefix += "\u2063";
+  while (quoteLabels.has(prefix + preview) && quoteLabels.get(prefix + preview).value !== value) prefix += "\u2063";
   const label = prefix + preview;
-  quoteLabels.set(label, raw);
+  quoteLabels.set(label, {raw, value, conversation});
   return label;
 }
+function conversationTag(id, title) {
+  const data = JSON.stringify([{id, title}]).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
+  return `<conversation_references>${data}</conversation_references>`;
+}
 function compactQuotes(text) {
-  return text.replace(quoteMarkup, (_, escaped) => rememberQuote(quoteSource(escaped)));
+  const quoted = text.replace(quoteMarkup, (_, escaped) => rememberQuote(quoteSource(escaped)));
+  return replaceRefs(quoted, ref => rememberQuote(ref.title || ref.id, ref.id));
 }
 function draftQuotes(text) {
   if (!quoteLabels.size) return [];
   const result = [];
   for (const match of text.matchAll(/❝\u2063+[^❝❞\n]*❞/g)) {
-    const raw = quoteLabels.get(match[0]);
-    if (raw) result.push({start: match.index, end: match.index + match[0].length, raw, kind: "quote-chip"});
+    const quote = quoteLabels.get(match[0]);
+    if (quote) result.push({start: match.index, end: match.index + match[0].length, ...quote, kind: "quote-chip"});
   }
   return result;
 }
@@ -70,7 +116,7 @@ function draftText() {
   const text = input.value;
   let result = "", offset = 0;
   for (const token of draftQuotes(text)) {
-    result += text.slice(offset, token.start) + quoteValue(token.raw);
+    result += text.slice(offset, token.start) + token.value;
     offset = token.end;
   }
   return result + text.slice(offset);

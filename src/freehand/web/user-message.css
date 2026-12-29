@@ -15,7 +15,7 @@
   border-radius: 14px;
   padding: 14px clamp(12px, 3vw, 18px);
 }
-#log > .you:not(.has-attachments):has(> .conversation-refs) {
+#log > .you:not(.has-attachments):has(> .text > [data-conversation]) {
   padding-inline: clamp(12px, 3vw, 16px);
 }
 #log > .you > .text {

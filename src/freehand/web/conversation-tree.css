@@ -65,10 +65,8 @@
 .conversation-chip .reference:hover { color: var(--ink); }
 .conversation-chip .reference span { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .conversation-chip .reference .i { width: 15px; height: 15px; color: var(--accent); flex: none; }
-.conversation-chip .icon { width: 20px; height: 20px; }
-.conversation-refs { display: flex; flex-wrap: wrap; gap: 6px; align-self: stretch; }
-.you .conversation-refs + .text { display: block; margin-top: 8px; }
-.queue-body .conversation-refs { margin-bottom: 6px; }
+.conversation-chip[data-conversation] { padding: 1px 5px; vertical-align: text-bottom; }
+.conversation-chip[data-conversation] + .conversation-chip[data-conversation] { margin-inline-start: 5px; }
 .queue-preview .command-chip { padding-block: 0; line-height: 18px; }
 .tree-cleanup:not(:empty) { border-top: 1px solid var(--hair); margin-top: 14px; padding-top: 12px; font-size: 13px; }
 .tree-cleanup label, .tree-ref, .tree-usage, .tree-occupants button { display: flex; align-items: center; gap: 8px; }

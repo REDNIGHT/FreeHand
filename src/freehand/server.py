@@ -1722,10 +1722,14 @@ class Handler(BaseHTTPRequestHandler):
                 if mode not in ("steer", "queue"):
                     raise ApiError(400, "Message mode must be steer or queue.")
                 original = str(data.get("text") or "")
+                if "references" in data or "reference_offsets" in data:
+                    project = session.project_path(session.info(c.dir, with_title=False))
+                    original = conversation_tree.insert_references(
+                        original, data.get("references"), data.get("reference_offsets"), project)
                 invocation: dict[str, Any] = {}
                 waiting = re.match(r"^/wait(?:\s|$)", original, re.I) and wait.COMMAND in hub.commands(c.cwd, c)
                 body = original[5:].strip() if waiting else original
-                if waiting and not body:
+                if waiting and not attachments.REFERENCE.sub("", body).strip():
                     raise ControlError("请在 /wait 后填写要执行的内容。")
                 text = hub.expand(c, body, invocation)
                 if waiting:
@@ -1733,11 +1737,6 @@ class Handler(BaseHTTPRequestHandler):
                     if "name" in invocation:
                         kinds[invocation["name"]] = invocation["kind"]
                     invocation = {"kinds": {"wait": "builtin", **kinds}}
-                if data.get("references"):
-                    project = session.project_path(session.info(c.dir, with_title=False))
-                    refs = conversation_tree.references(data["references"], project)
-                    text = f"{text}\n\n{refs}" if text else refs
-                    original = f"{original}\n\n{refs}" if original else refs
                 display = {"text": original.strip(), "command": invocation} if invocation else None
                 if waiting:
                     return {"result": hub.waits.submit(c, data.get("references"), text, images[:IMAGES_MAX], display)}
