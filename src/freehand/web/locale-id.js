@@ -2136,7 +2136,6 @@ export default {
   "Let AI schedule the next wake": "Izinkan AI menjadwalkan eksekusi berikutnya",
   "Library description": "Deskripsi perpustakaan",
   "List": "Daftar",
-  "Load bookmarks": "Pemuatan bookmark",
   "Load failed. Retry": "Pemuatan gagal",
   "Loading branches and bookmarks…": "Branch dan markah · Memuat…",
   "Loading branches…": "Branch · Memuat…",

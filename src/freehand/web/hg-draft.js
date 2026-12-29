@@ -55,26 +55,23 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
     p.message.append(status);
   }
 
-  function folders(p, list, query) {
-    for (const w of p.data.worktrees) {
-      if (w.refs || w.reading || !w.identity || w.unregistered || !p.data.main) continue;
-      const label = tr('Load bookmarks') + ` · ${baseName(w.path)}`;
-      if (!label.toLowerCase().includes(query)) continue;
-      const load = button('hg-load-marks', w.path, label);
-      load.tabIndex = -1;
-      load.onclick = guard(async () => {
-        load.disabled = true;
-        load.textContent = tr('Loading…');
-        await read(p, w);
-        if (!current(p)) return;
-        draw(p, 'target');
-        if (w.failed) toast(w.failed);
-      });
-      list.append(load);
-    }
+  function loadMainlines(p) {
+    if (p.mainlineRead) return;
+    p.loadingMarks = true;
+    p.mainlineRead = get('checkout-picker', { picker: 'hg-mainline-bookmarks' }, p.controller.signal).then(data => {
+      if (!current(p)) return;
+      p.mainPath = data.mainRoot;
+      for (const row of data.refs) addTarget(p, row);
+    }).catch(err => {
+      if (current(p)) toast(err.message);
+    }).finally(() => {
+      p.loadingMarks = false;
+      if (current(p) && (p.active === 'target' || p.edits.target !== undefined)) draw(p, 'target');
+    });
   }
 
   async function ready(p, tree) {
+    if (p.edits.target?.trim()) await p.mainlineRead;
     if (!tree.refs && !tree.failed) await read(p, tree);
     if (!current(p) || p.tree !== tree) return;
     if (tree.failed) throw new Error(tree.failed);
@@ -84,37 +81,40 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
       if (!current(p) || p.tree !== tree) return;
       if (p.target === undefined) throw new Error(tr('Choose a mainline or “No mainline”.'));
     }
-    if (p.target && !p.hgTargets.has(p.target)) {
+    if (p.target && !p.hgTargets.get(p.target)?.ref) {
       const source = p.savedSource;
       if (source) await read(p, source);
-      if (!p.hgTargets.has(p.target)) throw new Error(tr('Select the mainline again.'));
+      if (!p.hgTargets.get(p.target)?.ref) throw new Error(tr('Select the mainline again.'));
     }
+  }
+
+  function addTarget(p, row, { path, identity } = row) {
+    const { branch, bookmark = '', node } = row;
+    const kind = bookmark ? 'bookmark' : 'branch', name = bookmark || branch;
+    const id = key(kind, name, bookmark ? path : '');
+    p.hgTargets.set(id, { branch, bookmark, path, ref: { kind, name, node, path, identity } });
   }
 
   function targets(p, loaded) {
     if (!loaded) {
       p.hgTargets = new Map();
       p.mainTree = p.data.worktrees.find(w => w.main && !w.unregistered) || p.root;
+      p.mainPath = p.mainTree.path;
       p.main = '';
       return;
     }
     const refs = p.hgTargets;
-    const add = (kind, name, node, { path, identity } = loaded) => {
-      const mark = kind === 'bookmark';
-      const label = mark && loaded !== p.mainTree ? `${name} · ${baseName(path)}` : name;
-      const id = key(kind, name, mark ? path : '');
-      if (!refs.has(id)) p.names.push(id);
-      refs.set(id, { label, ref: { kind, name, node, path, identity } });
-    };
     if (loaded === p.mainTree || (loaded === p.root && !p.mainTree.refs)) {
-      for (const b of p.branches) if (!b.closed) add('branch', b.branch, b.node);
+      for (const b of p.branches) if (!b.closed) addTarget(p, b, loaded);
       // A new parent branch has a name and a working folder, but no changeset yet.
       const child = p.data.child;
-      if (child?.target && !refs.has(branchKey(child.target))) add('branch', child.target, null, child.source);
+      if (child?.target && !refs.has(branchKey(child.target))) {
+        addTarget(p, { branch: child.target, node: null }, child.source);
+      }
       p.main = key('branch', loaded.branch);
     }
     if (loaded === p.root || (!loaded.unregistered && p.data.main)) {
-      for (const b of loaded.refs.bookmarks) add('bookmark', b.bookmark, b.node);
+      for (const b of loaded.refs.bookmarks) addTarget(p, b, loaded);
     }
     if (p.target === undefined && p.root.refs) {
       p.target = refs.has(p.saved) || p.saved === '' ? p.saved : refs.has(p.main) ? p.main : '';
@@ -126,7 +126,7 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
         const source = p.data.worktrees.find(w => w.path === saved[2] && !w.unregistered && !w.refs);
         if (source) {
           p.savedSource = source;
-          p.savedLabel = `${saved[1]} · ${baseName(source.path)}`;
+          refs.set(p.saved, { bookmark: saved[1], path: source.path });
           p.target = p.saved;
         }
       }
@@ -137,26 +137,25 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
     const { tree, fields, edits } = p;
     // A Share has private bookmarks. Only the current branch can activate one without switching branches.
     const usingBranch = !fresh && branch === tree.branch;
-    p.bookmarks = new Map();
-    if (!fresh) {
-      for (const mark of tree.refs?.bookmarks || []) {
-        // On a pending branch the active bookmark still points to the parent revision.
-        const owner = mark.bookmark === tree.bookmark ? tree.branch : mark.branch;
-        p.bookmarks.set(mark.bookmark, usingBranch && owner === branch ? '' : owner);
-      }
-    }
     const field = fields.bookmark;
     const value = edits.bookmark ?? (usingBranch ? tree.bookmark || '' : '');
     if (field.value !== value) field.value = value;
     const name = value.trim();
     field.title = name || tr('No bookmark');
-    if (!name) return status(field, '');
-    if (p.bookmarks.has(name)) {
-      const owner = p.bookmarks.get(name);
-      if (owner) {
-        return status(field, 'conflict', `${tr('Name already in use.')} ${tr('Branch')}: ${owner}`);
+
+    p.availableBookmarks = new Set();
+    let conflictBranch;
+    if (!fresh) {
+      for (const mark of tree.refs?.bookmarks || []) {
+        // On a pending branch the active bookmark still points to the parent revision.
+        const owner = mark.bookmark === tree.bookmark ? tree.branch : mark.branch;
+        if (usingBranch && owner === branch) p.availableBookmarks.add(mark.bookmark);
+        else if (mark.bookmark === name) conflictBranch = owner;
       }
-      return status(field, '');
+    }
+    if (!name || p.availableBookmarks.has(name)) return status(field, '');
+    if (conflictBranch) {
+      return status(field, 'conflict', `${tr('Name already in use.')} ${tr('Branch')}: ${conflictBranch}`);
     }
     if (branch === name || p.branches?.some(b => b.branch === name)) {
       return status(field, 'conflict', tr('Choose different names for the branch and bookmark.'));
@@ -167,15 +166,11 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
 
   function bookmarks(p, list, query) {
     const field = p.fields.bookmark;
-    function add(name, otherBranch) {
+    function add(name) {
       const row = button('draft-target', name || tr('No bookmark'), icon('bookmark'),
         name ? el('bdi', 'raw', name) : tr('No bookmark'));
       row.tabIndex = -1;
       row.setAttribute('aria-pressed', String(field.value.trim() === name));
-      if (otherBranch) {
-        row.append(icon('gitbranch'), el('bdi', 'raw', otherBranch));
-        row.disabled = true;
-      }
       row.onclick = () => {
         field.value = name;
         field.dispatchEvent(new Event('input'));
@@ -183,8 +178,8 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
       };
       list.append(row);
     }
-    for (const [name, otherBranch] of p.bookmarks) {
-      if (name.toLowerCase().includes(query)) add(name, otherBranch);
+    for (const name of p.availableBookmarks) {
+      if (name.toLowerCase().includes(query)) add(name);
     }
     if (!query) add('');
     if (!list.childElementCount && field.parentNode.dataset.state === 'new') {
@@ -205,5 +200,5 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
     return mark ? { action: 'activate', activateBookmark: name, bookmarkNode: mark.node, node }
       : { action: 'bookmark', newBookmark: name, node };
   }
-  return { targets, branchKey, validName, showBookmark, bookmarks, bookmarkPlan, load, controls, folders, ready };
+  return { targets, branchKey, validName, showBookmark, bookmarks, bookmarkPlan, load, controls, loadMainlines, ready };
 };

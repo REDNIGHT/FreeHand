@@ -2119,7 +2119,6 @@ export default {
   "Let AI schedule the next wake": "Cho phép AI lên lịch chạy tiếp theo",
   "Library description": "Mô tả thư viện",
   "List": "Danh sách",
-  "Load bookmarks": "Đặt dấu trang",
   "Load failed. Retry": "Không tải được. Thử lại",
   "Loading branches and bookmarks…": "Các nhánh và dấu trang · Đang tải…",
   "Loading branches…": "Các nhánh · Đang tải…",

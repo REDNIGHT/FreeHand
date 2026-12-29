@@ -149,7 +149,12 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
       const key = event.key;
       if (key === "Enter" && event.target === search) {
         event.preventDefault();
-        list.querySelector(selectable)?.click();
+        // Identical Hg names can belong to different Shares. Enter must not pick an arbitrary owner.
+        const text = search.value.trim().toLowerCase();
+        const exact = [...list.querySelectorAll(".hg-target")].filter(row =>
+          row.querySelector(".ref-name").textContent.toLowerCase() === text);
+        if (exact.length > 1) exact[0].parentNode.focus();
+        else (exact[0]?.parentNode || list.querySelector(selectable))?.click();
         return;
       }
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) return;
@@ -208,8 +213,11 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     const draw = () => {
       const q = search.value.trim().toLowerCase();
       list.replaceChildren();
+      let group;
       for (const item of choices) {
         if (!item.match.toLowerCase().includes(q)) continue;
+        if (item.group && item.group !== group) list.append(el("div", "sub", item.group));
+        group = item.group;
         const b = button(item.cls || "", "", item.label);
         b.title = item.title;
         if (item.disabled) b.disabled = true;
@@ -217,7 +225,10 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
         if (item.description) b.setAttribute("aria-label", item.description);
         b.tabIndex = -1;
         b.setAttribute("role", "menuitem");
-        b.addEventListener("click", () => { closeMenus(); item.run(); });
+        b.addEventListener("click", () => {
+          closeMenus();
+          item.run();
+        });
         if (item.copyValue) {
           const row = el('div', 'checkout-option');
           row.append(b, shortcuts(item.copyValue, trees));
