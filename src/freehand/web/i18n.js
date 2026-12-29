@@ -1730,6 +1730,8 @@
     "Nested repositories must be moved first.": "请先移走嵌套仓库。",
     "Network skills": "网络技能库",
     "New": "新建",
+    "Create a conversation using this text as the title, without sending a message": "将输入内容作为对话名称，新建但不发送消息",
+    "Untitled conversation": "未命名对话",
     "New Hg Share…": "新建 Hg Share…",
     "New bookmark": "新建书签",
     "New child conversation": "新建子对话",
@@ -2130,7 +2132,7 @@
     document.documentElement.lang = code === "zh" ? "zh-CN" : code;
     const title = $("title");
     if (!title.isContentEditable) {
-      title.textContent = titlePreview(view.state) || view.projectView?.name || translate("New conversation");
+      title.textContent = conversationHeading();
     }
     if (view.state?.input_locked) window.freehandSuggestions?.sync();
     title.dataset.archived = pack ? translate("Archived") : "archived";

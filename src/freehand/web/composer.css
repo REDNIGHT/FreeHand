@@ -4,7 +4,8 @@
   padding-inline: calc(var(--composer-gutter) + 6px); }
 #composer-row { display: flex; align-items: flex-end; gap: var(--composer-gap); }
 #composer-row > button { width: var(--composer-button); height: var(--composer-button); margin-bottom: 5px; }
-#attach { margin-inline-start: calc(-1 * var(--composer-gutter)); }
+#create-session, #attach { margin-inline-start: calc(-1 * var(--composer-gutter)); }
+#create-session { color: var(--violet); font-size: 12px; font-weight: 500; white-space: nowrap; }
 #send { margin-inline-end: calc(-1 * var(--composer-gutter)); }
 #composer { flex: 1; min-width: 0; }
 

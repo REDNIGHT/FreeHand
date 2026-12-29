@@ -73,6 +73,34 @@ def test_child_uses_paired_names_mainline_and_parent_commit(client, tmp_path, mo
     assert merge_target.choices(child, child.cwd)['target'] == 'feature/login'
 
 
+def test_create_empty_child_keeps_parent_and_allows_auto_title(client, chrome_page, model, monkeypatch):
+    monkeypatch.setattr(session, 'auto_titles', lambda: True)
+    page = chrome_page
+    git_repo(client.hub.cwd)
+    parent = create(client)
+    start(page, client, parent)
+    page.eval("freehandLanguage('zh'); newFromCurrent()")
+    page.wait_for("!!document.querySelector('.draft-summary input')")
+    _, directory, branch, target = fields(page)
+    click(page, '#create-session')
+    page.wait_for("view.session && !view.sending && $('title').textContent === '未命名对话'")
+    page.wait_for("$('side').innerText.includes('未命名对话')")
+    child = client.hub.controller(page.eval('view.session'))
+    info = session.info(child.dir)
+    assert info['tree_parent'] == parent and not info['title'] and not model.requests
+    assert child.cwd.name == directory and git(child.cwd, 'branch', '--show-current').strip() == branch
+    assert merge_target.choices(child, child.cwd)['target'] == target == 'main'
+    start(page, client, child.dir.name)
+    page.wait_for("$('side').querySelector('.current .name')?.innerText === "
+                  "freehandI18n.translate('Untitled conversation')")
+    click(page, '#title')
+    click(page, '#input')
+    assert not model.requests and not session.info(child.dir)['title']
+    assert send(page, client) is child
+    page.wait_for("$('title').textContent === 'OK'")
+    assert len(model.requests) == 2 and session.info(child.dir)['title'] == 'OK'
+
+
 def test_child_does_not_adopt_newly_occupied_suggestion(client, tmp_path, model, chrome_page):
     root, page = client.hub.cwd, chrome_page
     git_repo(root)
@@ -82,10 +110,12 @@ def test_child_does_not_adopt_newly_occupied_suggestion(client, tmp_path, model,
     names = fields(page)
     git(root, 'worktree', 'add', '-b', 'unrelated', str(tmp_path / names[1]))
     page.eval("setInput('Keep this'); grow()")
-    click(page, '#send')
-    page.wait_for("!view.sending && !$('notice').hidden")
-    assert 'name in use' in page.eval("$('notice').innerText")
-    assert fields(page) == names and not model.requests
+    for button in ('#create-session', '#send'):
+        click(page, button)
+        page.wait_for("!view.sending && !$('notice').hidden")
+        assert 'name in use' in page.eval("$('notice').innerText")
+        assert not page.eval('view.session') and page.eval('input.value') == 'Keep this'
+        assert fields(page) == names and not model.requests
     assert not git(root, 'branch', '--list', names[2])
 
 
