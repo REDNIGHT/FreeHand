@@ -232,6 +232,7 @@ class Controller:
         self.suggestion_turn = (marker.get("turn_id") if isinstance(marker, dict)
                                 and marker.get("outcome") in ("replied", "done") else None)
         conversation_branch.initialize(self.dir, self.cwd)
+        waterfall.sync_read_only(self)  # A deferred move may have outlived the previous service.
         threading.Thread(target=self.watch, name="freehand-watch", daemon=True).start()
 
     # ---- what listeners get --------------------------------------------------------------------------------------- #
@@ -693,6 +694,7 @@ class Controller:
             problem = session.credentials_problem(self.agent.cfg)
             if problem:
                 raise ControlError(problem)
+            waterfall.sync_read_only(self)
             if self.waterfall_stage == "queued":
                 waterfall.queue_reply(self, pending=True)
             self.invalidate_suggestion()
@@ -703,6 +705,7 @@ class Controller:
                 self.agent.load_prompt()
             self.agent.reset_cancel()
             self.stopping = False
+            self.last_turn = None  # A pause may arrive before the new worker starts.
             self.busy = True
             self.asked_at = time.time()
         if isinstance(text, str):

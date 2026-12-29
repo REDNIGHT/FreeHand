@@ -320,6 +320,90 @@ def test_failed_restore_after_switch_keeps_original_in_trash(board, tmp_path, mo
     assert not board.fake.requests
 
 
+@pytest.mark.parametrize('action', ['pause', 'refresh', 'restart'])
+def test_completed_turn_before_next_poll_never_resumes(board, action):
+    hub = board.client.hub
+    hub.waterfall.close()  # Keep the interval between reply and poll open for the whole operation.
+    a, b = board.create(), board.create()
+    board.queue(a)
+    board.queue(b)
+    board.post('edit', id=b, run='execute B')
+    board.post('start')
+    wait_until(lambda: not hub.controller(a).busy)
+    assert board.task(a)['stage'] == 'running'
+    board.post('edit', id=a, run='next time only')
+    if action == 'restart':
+        board.client.close()
+        board.client = Client(Path(board.path))
+    else:
+        board.post(action)
+    state = board.state()
+    assert board.task(a) == dict(stage='done', queued_at=None, run='next time only')
+    assert board.task(b)['stage'] == 'queued' and len(board.fake.requests) == 1
+    if action == 'refresh':
+        assert state['active'] and not state['held']
+        board.post('refresh')
+        assert len(board.fake.requests) == 1
+        hub.waterfall.tick()
+    else:
+        assert state['held'] and not state['active']
+        board.post('start')
+    wait_until(lambda: len(board.fake.requests) == 2 and not board.client.hub.controller(b).busy)
+    assert board.fake.requests[1]['input'][-1]['content'][-1]['text'].endswith('execute B')
+
+
+def test_pause_after_final_reply_does_not_leave_a_stopped_task(board):
+    hub = board.client.hub
+    hub.waterfall.close()
+    a = board.create()
+    board.queue(a)
+    board.post('start')
+    wait_until(lambda: not hub.controller(a).busy)
+    board.post('pause')
+    state = board.state()
+    assert board.task(a)['stage'] == 'done' and not state['held'] and not state['active']
+    assert not hub.controller(a).state()['waterfall_locked']
+    board.post('start')
+    assert len(board.fake.requests) == 1
+
+
+@pytest.mark.parametrize('status,reason', [('error', 'failed'), ('interrupted', 'interrupted')])
+def test_pause_after_unsuccessful_turn_preserves_cause(board, monkeypatch, status, reason):
+    hub = board.client.hub
+    hub.waterfall.close()
+    sid = board.create()
+    c = hub.controller(sid)
+
+    def failed(*args):
+        c.emit(dict(type='turn_end', status=status, summary='original reason'))
+        return False
+
+    monkeypatch.setattr(c, 'turn', failed)
+    board.queue(sid)
+    board.post('start')
+    wait_until(lambda: not c.busy)
+    board.post('pause')
+    assert board.state()['held'] and board.task(sid)['stop'] == dict(reason=reason, detail='original reason')
+
+
+def test_restart_does_not_reuse_a_previous_reply(board):
+    hub = board.client.hub
+    hub.waterfall.close()
+    sid = board.create()
+    c = hub.controller(sid)
+    c.send('previous chat')
+    wait_until(lambda: not c.busy)
+    board.queue(sid)
+    # The new dispatch is persisted, but its own reply was never recorded.
+    tree = hub.waterfall.layout()
+    rows = hub.waterfall.rows(tree, board.flow)
+    hub.waterfall.change(tree, board.flow, rows, rows[0], 'running')
+    board.client.close()
+    board.client = Client(Path(board.path))
+    assert board.task(sid)['stop'] == {'reason': 'restart'} and board.state()['held']
+    assert len(board.fake.requests) == 1
+
+
 def test_pause_and_manual_turn(board):
     release = threading.Event()
     board.fake.script[0] = lambda body: release.wait(5) and [say('slow')]
@@ -661,6 +745,62 @@ def test_start_and_advance_allow_read_only_prep_but_wait_for_writable_done(board
         release.set()
         finish.set()
     wait_until(lambda: not any(board.client.hub.controller(s).busy for s in (prep, done)))
+
+
+@pytest.mark.parametrize('action', ['start', 'refresh', 'send', 'restart'])
+def test_move_from_writable_done_enforces_prep_mode_before_poll(board, action):
+    hub = board.client.hub
+    hub.waterfall.close()
+    sid, queued = board.create(), board.create()
+    board.post('move', id=sid, stage='done')
+    board.queue(queued)
+    c = hub.controller(sid)
+    finish = threading.Event()
+    board.fake.script[0] = lambda body: finish.wait(10) and [say('ok')]
+    try:
+        c.send('write')
+        wait_until(lambda: board.fake.requests)
+        board.post('move', id=sid, stage='prep')
+        assert board.task(sid)['stage'] == 'prep' and c.busy and not c.agent.cfg.get('read_only')
+        board.post('start', status=409)
+    finally:
+        finish.set()
+    wait_until(lambda: not c.busy)
+    if action == 'restart':
+        board.client.close()
+        board.client = Client(Path(board.path))
+        c = board.client.hub.controller(sid)
+        assert c.opening_state()['read_only']
+    if action in ('send', 'restart'):
+        assert board.client.request(f'/api/sessions/{sid}/message', {'text': 'read'})[0] == 200
+        wait_until(lambda: not c.busy)
+    else:
+        board.post(action)
+    assert c.state()['read_only'] and board.config(sid)['read_only']
+    if action == 'start':
+        wait_until(lambda: not hub.controller(queued).busy)
+    else:
+        assert board.task(queued)['stage'] == 'queued'
+
+
+def test_send_after_moving_a_busy_prep_task_to_done_uses_writable_mode(board):
+    hub = board.client.hub
+    hub.waterfall.close()
+    sid = board.create()
+    c = hub.controller(sid)
+    finish = threading.Event()
+    board.fake.script[0] = lambda body: finish.wait(10) and [say('ready')]
+    try:
+        c.send('prepare')
+        wait_until(lambda: board.fake.requests)
+        board.post('move', id=sid, stage='done')
+        assert c.busy and c.agent.cfg['read_only']
+    finally:
+        finish.set()
+    wait_until(lambda: not c.busy)
+    c.send('write')
+    wait_until(lambda: not c.busy)
+    assert not c.state()['read_only'] and not board.config(sid)['read_only']
 
 
 def test_active_flow_locks_done_tasks_only_in_its_own_lane(board):
