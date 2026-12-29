@@ -1063,6 +1063,16 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
 .picture-stage { grid-area: 2 / 1; position: relative; display: flex; align-items: center; justify-content: center;
                  min-width: 0; min-height: 0; overflow: hidden; touch-action: none; user-select: none;
                  overscroll-behavior: contain; }
+.animation-source { opacity: 0; }
+.animation-frame { position: absolute; pointer-events: none; border-radius: 8px; }
+.animation-controls { grid-area: 3 / 1; min-width: 0; gap: 10px; }
+.animation-toggle { font: bold 15px sans-serif; }
+.animation-seek { flex: 1; min-width: 0; accent-color: #fff; cursor: pointer; }
+.animation-clock { display: flex; gap: 10px; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+@container (max-width: 420px) {
+  .animation-clock { flex-direction: column; text-align: right; gap: 0; line-height: 16px; }
+}
+#picture:has(.animation-controls) .quote-hint { bottom: 64px; }
 .picture-region { position: absolute; pointer-events: none; box-shadow: inset 0 0 0 2px #ff3b30; }
 .picture-stage img { display: block; flex: none; max-width: 100%; max-height: 100%;
                      object-fit: contain; border-radius: 8px; cursor: default; }
@@ -1088,7 +1098,7 @@ dialog.rewind-dialog { width: min(580px, calc(100vw - 32px)); padding: 22px 24px
 .picture-stage.pannable, .picture-stage.pannable img { cursor: grab; }
 .picture-stage.dragging, .picture-stage.dragging img { cursor: grabbing; }
 @container (max-width: 628px) {
-  .picture-controls { grid-row: 2; grid-column: 1 / -1; justify-content: center; }
+  .picture-header .picture-controls { grid-row: 2; grid-column: 1 / -1; justify-content: center; }
   .picture-actions { grid-row: 1; grid-column: 2 / 4; border: 0; padding: 0; }
   .picture-close { grid-row: 1; grid-column: 4; }
 }

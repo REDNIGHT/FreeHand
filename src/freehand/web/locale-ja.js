@@ -278,6 +278,8 @@ export default {
   "Close terminal…": "ターミナルを閉じる…",
   "Close the sidebar": "サイドバーを閉じる",
   "Close this terminal": "このターミナルを閉じる",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "ウィンドウを閉じると Freehand はトレイに格納されます。完全に終了するとローカルサービスも停止します。",
   "Codex CLI was not installed.": "Codex CLI はインストールされませんでした。",
   "Collapse queued message": "キュー内のメッセージを折りたたむ",
   "Comfortable": "ゆったり",
@@ -936,6 +938,7 @@ export default {
   "Quick switcher": "クイック切り替え",
   "Quick switcher results": "クイックスイッチャーの検索結果",
   "Quiet": "控えめ",
+  "Quit Freehand completely": "Freehand を完全に終了",
   "Ran $1 command": "コマンドを $1 件実行しました",
   "Ran $1 commands": "$1 件のコマンドを実行しました",
   "Read only · $1": "読み取り専用 · $1",

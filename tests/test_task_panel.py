@@ -242,6 +242,10 @@ def test_corrupt_task_isolated_in_api(client, tmp_path):
     req('edit', 409, id=first['task']['id'], version=first['version'], item={'title': 'Stale'}, **args)
 
 
+def update_command(key, **fields):
+    return f'{session.own_command()} task update {key} --json {shlex.quote(json.dumps(fields))}'
+
+
 def test_ai_incremental_merge_and_child_turn(client, tmp_path):
     fake = FakeResponses([[say('```json\n{"tasks":[{"title":"Old","status":"completed"},'
                                '{"id":"T-0001","title":"Override"},{"title":"New"}]}\n```')],
@@ -267,7 +271,7 @@ def test_ai_incremental_merge_and_child_turn(client, tmp_path):
         by_name = {t['title']: t for t in data['tasks']}
         assert len(data['tasks']) == 2 and by_name['Old'] == old, data
         key = by_name['New']['id']
-        update = f'''{session.own_command()} task update {key} --json '{{"progress":100,"status":"pending_review"}}' '''
+        update = update_command(key, status='pending_review', progress=100)
         child = req('execute', id=key, version=data['versions'][key], child=True, **args)['session']
         assert child != sid and endpoint(client, child)('binding') == args
         c = client.hub.controller(child)
@@ -292,7 +296,7 @@ def test_user_edit_during_execution_wins(client, tmp_path):
 
     def reply(_request):
         resume.wait(10)
-        command = f'''{session.own_command()} task update {key} --json '{{"status":"pending_review"}}' '''
+        command = update_command(key, status='pending_review')
         return [call('bash', 1, command=command)]
 
     fake = FakeResponses([reply, [say('进度更新发生冲突。')]])
@@ -369,9 +373,8 @@ def test_cli_commit_is_final_regardless_of_reply(client, reply):
     filename = board.names[key]
     wb.git(cwd, 'add', '.tasks')
     wb.git(cwd, 'commit', '-m', 'initial')
-    final = {'status': 'pending_review', 'progress': 90, 'summary': 'pre-commit'}
-    command = (f'{session.own_command()} task update {key} --json {shlex.quote(json.dumps(final))} '
-               f'&& printf code > src.txt && git add src.txt .tasks/active/{filename} && git commit -m work')
+    update = update_command(key, status='pending_review', progress=90, summary='pre-commit')
+    command = f'{update} && printf code > src.txt && git add src.txt .tasks/active/{filename} && git commit -m work'
     fake = FakeResponses([[call('bash', 1, command=command)], [say(reply)]])
     try:
         session.save_setting('api_base', fake.url)
@@ -444,7 +447,7 @@ def test_single_target_io_and_opaque_archives(client, monkeypatch):
 def test_execution_does_not_reconcile_or_parse_final_reply(client, monkeypatch):
     from freehand.extensions import task_turn
 
-    monkeypatch.setattr(task_turn, 'result', lambda _: pytest.fail('execution read the final reply'))
+    monkeypatch.setattr(task_turn, '_discovery_tasks', lambda _: pytest.fail('execution read the final reply'))
 
     def manual(_request):
         item = json.loads(path.read_text())
@@ -463,7 +466,7 @@ def test_execution_does_not_reconcile_or_parse_final_reply(client, monkeypatch):
         key = start['task']['id']
         path = client.hub.cwd / '.tasks' / 'active' / start['filename']
         (path.parent / 'T-0001.json').write_text('{broken')
-        command = f'''{session.own_command()} task update {key} --json '{{"status":"in_progress","progress":60}}' '''
+        command = update_command(key, status='in_progress', progress=60)
         for _ in range(2):
             req('execute', id=key, version=panel.digest(json.loads(path.read_text())), **args)
             wait_until(lambda: not client.hub.controller(sid).busy, what='execution end')

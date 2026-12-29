@@ -1,6 +1,5 @@
 """A project-relative folder follows Mercurial shares without leaking stale writes across checkouts."""
 import json
-import shlex
 
 from fakes import FakeResponses, call, say
 from freehand import session, task_panel
@@ -8,7 +7,7 @@ from repl_driver import wait_until
 from freehand.vcs import hg
 from test_hgshares import share
 from test_mercurial import client as hg_client, repo as hg_repo
-from test_task_panel import endpoint, seed
+from test_task_panel import endpoint, seed, update_command
 from test_workbench import create, post
 
 repo = hg_repo
@@ -40,7 +39,6 @@ def test_hg_tasks_follow_share(client, repo):
 
 
 def test_hg_precommit_update_and_turn_end(client, repo):
-    final = {'status': 'pending_review', 'progress': 75, 'summary': 'hg pre-commit'}
     fake = FakeResponses([lambda _: [call('bash', 1, command=command)],
                           [say('已提交，等待验收。')]])
     try:
@@ -52,8 +50,8 @@ def test_hg_precommit_update_and_turn_end(client, repo):
         key, version = data['task']['id'], data['version']
         hg(repo, 'add', '.tasks')
         hg(repo, 'commit', '-m', 'initial tasks')
-        command = (f'{session.own_command()} task update {key} --json {shlex.quote(json.dumps(final))} '
-                   '&& printf code > hgcode.txt && hg add hgcode.txt && hg commit -m work')
+        update = update_command(key, status='pending_review', progress=75, summary='hg pre-commit')
+        command = f'{update} && printf code > hgcode.txt && hg add hgcode.txt && hg commit -m work'
         req('execute', id=key, version=version, **main)
         wait_until(lambda: not client.hub.controller(sid).busy, what='hg precommit turn')
     finally:

@@ -394,7 +394,7 @@ def test_current_conversation_tracks_the_stream_even_when_the_overview_is_stale(
         setState({...view.state, busy: true, since: Date.now() / 1000 - 135});
     """)
     assert page.eval("document.querySelector('#conversation-list .current .meta').textContent") == "2m"
-    status = """[Boolean(document.querySelector('#conversation-list .row:first-child.current .dot.working')),
+    status = """[Boolean(document.querySelector('#conversation-list .row:nth-child(2).current .dot.working')),
                  Boolean(document.querySelector('#pinned-list .current .dot.working')),
                  document.querySelector('#inbox .running').textContent]"""
     assert page.eval(status) == [True, True, '2']

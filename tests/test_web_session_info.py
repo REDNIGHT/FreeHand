@@ -83,9 +83,11 @@ def test_info_model_threshold_is_capped_and_preserves_other_budgets(client, chro
 def test_context_usage_pins_to_main_panel_edges(client, chrome_page):
     page = chrome_page
     sid = web.create(client)
-    client.hub.controller(sid)._save_config({"context_window": 100000})
+    # Both the initial response and the live stream must report the same usage.
+    controller = client.hub.controller(sid)
+    controller._save_config({"context_window": 100000})
+    controller.agent.meta["last_context_tokens"] = 40000
     web.start(page, client, sid)
-    page.eval("setState({...view.state, context_tokens: 40000})")
     pinned = """(() => {
         const bar = $('context-usage'), r = bar.getBoundingClientRect();
         const main = document.querySelector('main').getBoundingClientRect();

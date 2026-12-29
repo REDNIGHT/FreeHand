@@ -1779,7 +1779,7 @@ async function copyPicture(img) {
     const canvas = el("canvas");
     canvas.width = img.naturalWidth;
     canvas.height = img.naturalHeight;
-    canvas.getContext("2d").drawImage(img, 0, 0);
+    canvas.getContext("2d").drawImage(img.parentElement.querySelector(".animation-frame") || img, 0, 0);
     const png = new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
     await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
     toast("Image copied");
@@ -1882,14 +1882,16 @@ function showPictures(pictures, at) {
     const quoteCurrent = guard(async () => {
       const current = img, draft = input.value, load = sessionLoad;
       const source = pictures[at].thumbnail || pictures[at];
+      const frame = animation?.pausedFrame();
       const path = await quoteImagePath(source);
       if (!alive || current !== img || draft !== input.value || load !== sessionLoad || !canQuote()) return;
       box.querySelector(".quote-hint")?.remove();
-      insertQuote(rememberQuote(region?.quote(path) || path));
+      const reference = region?.quote(path) || path;
+      insertQuote(rememberQuote(frame ? `${reference}\n@ ${frame}` : reference));
       region?.clear();
       box.focus({ preventScroll: true });
     }, true);
-    let img = null, region = null;
+    let img = null, region = null, animation = null;
     let scale = 1, x = 0, y = 0, fitted = true, loaded = false, alive = true, pinched = false, swipe = null;
     const pointers = new Map();
     // The picture follows the finger toward a neighbour; past either end there is none, so it only gives a little.
@@ -1911,6 +1913,7 @@ function showPictures(pictures, at) {
       img.style.width = `${width}px`;
       img.style.height = `${height}px`;
       img.style.transform = `translate(${x + pull()}px, ${y}px)`;
+      animation?.paint();
       region?.paint();
       stage.classList.toggle("pannable", maxX > 0 || maxY > 0);
       percent.textContent = `${Math.max(1, Math.round(scale * 100))}%`;
@@ -2039,7 +2042,8 @@ function showPictures(pictures, at) {
       pointers.clear();
       stage.classList.remove("pannable", "dragging");
       percent.textContent = "—";
-      region = null;
+      animation?.close();
+      animation = region = null;
       const picture = img = el("img");
       picture.alt = title;
       picture.draggable = false;
@@ -2051,6 +2055,7 @@ function showPictures(pictures, at) {
           picture.dispatchEvent(new Event("error")); return;
         }
         loaded = true; paint();
+        if (!svg && window.ImageDecoder && !/\.jpe?g$/i.test(path)) animation = animationPreview(box, picture);
         if (canQuote()) {
           region = pictureRegion(box, stage, picture);
           previewQuoteHint(box);
@@ -2092,6 +2097,7 @@ function showPictures(pictures, at) {
         if (event.key === "Escape") { event.preventDefault(); leaveMenu(); }
         return;
       }
+      if (event.target.matches(".animation-seek") && event.key.startsWith("Arrow")) return;
       const sideways = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
       // Left and right pan a picture larger than the window; one that fits has nowhere to go but its neighbours,
       // and those stay reachable past a picture that is still loading or failed to.
@@ -2116,6 +2122,7 @@ function showPictures(pictures, at) {
     show(at);
     return () => {
       alive = false; resize.disconnect(); pointers.clear();
+      animation?.close();
       source.textContent = "";
       if (img?.dataset.svg !== undefined) img.removeAttribute("src");
       if (box.querySelector(".picture-menu")) closeMenus();
@@ -4288,13 +4295,6 @@ function hasDraft(id) {
   return Boolean((drafts[id] || "").trim() || draftImages[id]?.length || draftFiles[id]?.length);
 }
 
-// Status takes precedence over recency, so a finished or reviewed session cannot split the working ones.
-// Within each status, keep pinned sessions first and otherwise retain the server's order.
-function orderSessions(sessions) {
-  const rank = (s) => rowBusy(s) ? 0 : unreadRow(s) ? 1 : hasDraft(s.id) ? 2 : 3;
-  return [...sessions].sort((a, b) => rank(a) - rank(b) || Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
-}
-
 function sessionRow(s, meta = sessionTime(s), onSelect, project = false) {
   if (!(s.id in seen) || readingSession(s.id)) markSeen(s.id, s.updated);
   const busy = rowBusy(s), unread = unreadRow(s);
@@ -4505,7 +4505,7 @@ function recent(items, kind, selected) {
 
 function appendSessions(box, group) {
   const kind = group.path === null ? "conversations" : "sessions";
-  const rows = recent(orderSessions(group.sessions), kind, (s) => s.id === view.session);
+  const rows = recent(group.sessions, kind, (s) => s.id === view.session);
   for (const s of rows) box.append(sessionRow(s));
   if (!rows.length) box.append(el("div", "none", group.archived ? `Only archived ${kind}` : `No ${kind} yet`));
   if (group.count > rows.length) box.append(viewAll(kind, group));
@@ -4700,7 +4700,7 @@ function drawSessionLists() {
     drawActivity();
     return;
   }
-  for (const s of orderSessions(pinned)) pinnedList.append(sessionRow(s, s.project, null, true));
+  for (const s of pinned) pinnedList.append(sessionRow(s, s.project, null, true));
   if (!none) appendSessions(conversations, loose);
   drawConversationDot();
   const shown = recent(projects, "projects", (p) => p.path === place());

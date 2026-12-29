@@ -29,7 +29,7 @@ boundary around Freehand, and inside it every decision is the model's.
   `shell_environment_policy` in `config.json` leaves them out (`{"ignore_default_excludes": false}` drops every
   `*KEY*`, `*SECRET*` and `*TOKEN*` variable).
 - **Undo is a convenience, not a backup.** `/undo` restores files in the working directory from per-turn snapshots.
-  Files your `.gitignore` excludes, files over 1 MB, dependency and cache folders (`node_modules`, `.venv`, ...),
+  Files your `.gitignore` excludes, files over 10 MiB, partial downloads, dependency and cache folders,
   anything outside the working directory and anything sent over the network are not covered.
 - **Local files.** On macOS and Linux, Freehand uses mode `0700` for `~/.freehand` and `0600` for `auth.json`
   (sign-in data and saved API keys). On [Windows](windows.md), access depends on the folder's permissions. If you

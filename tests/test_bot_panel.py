@@ -150,7 +150,7 @@ def test_a_normal_conversation_still_uses_its_own_scheduled_tasks(client, monkey
 
     assert call(client, sid, action="set-enabled", enabled=True)[0] == 200
     monkeypatch.setattr(store, "summary", unexpected_lookup)
-    monkeypatch.setattr(bot_panel, "_skills", unexpected_lookup)
+    monkeypatch.setattr(bot_panel, "visible_skills", unexpected_lookup)
     assert call(client, sid, action="set-enabled", enabled=False)[0] == 200
     assert "schedule" not in get(client, sid)
 

@@ -310,6 +310,8 @@ export default {
   "Close terminal…": "Fechar terminal…",
   "Close the sidebar": "Fechar a barra lateral",
   "Close this terminal": "Fechar este terminal",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Ao fechar a janela, o Freehand fica na bandeja do sistema. Ao sair, o serviço local também é encerrado.",
   "Codex CLI was not installed.": "O Codex CLI não foi instalado.",
   "Collapse queued message": "Recolher mensagem na fila",
   "Comfortable": "Confortável",
@@ -1031,6 +1033,7 @@ export default {
   "Quick switcher": "Troca rápida",
   "Quick switcher results": "Resultados do seletor rápido",
   "Quiet": "Silencioso",
+  "Quit Freehand completely": "Sair completamente do Freehand",
   "Ran $1 command": "$1 comando executado",
   "Ran $1 commands": "Comandos executados: $1",
   "Read only · $1": "Somente leitura · $1",
