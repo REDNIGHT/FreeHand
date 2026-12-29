@@ -77,7 +77,7 @@ def _apply(bench, tree: Path, data: dict, here: dict) -> dict:
     return final
 
 
-def bind(bench, cwd: Path, data: dict, metadata: dict) -> Path:
+def bind(bench, cwd: Path, data: dict, metadata: dict, **session_options) -> Path:
     root = hg_root(cwd)
     action = data['action']
     require(root and action in ('use', 'deactivate', 'bookmark', 'branch', 'worktree'), STALE, 409)
@@ -117,11 +117,12 @@ def bind(bench, cwd: Path, data: dict, metadata: dict) -> Path:
         branch = data.get('branch')
         require(isinstance(branch, str) and branch, 'Name the branch. 请填写分支名。')
         options = dict(vcs='hg', mode='branch', branch=branch, base=here['node'])
-        folder = hgshares.bind(cwd, options, metadata=metadata, directory=name)
+        folder = hgshares.bind(cwd, options, metadata=metadata, directory=name, **session_options)
     elif path == root:
         here = prepare(root)
-        folder = session.create(cwd, interactive=True, web=True, metadata=metadata, hg_branch=here['branch'])
+        folder = session.create(cwd, interactive=True, web=True, metadata=metadata,
+                                hg_branch=here['branch'], **session_options)
     else:
-        folder = hgshares.bind(cwd, data, metadata=metadata, prepare=prepare)
+        folder = hgshares.bind(cwd, data, metadata=metadata, prepare=prepare, **session_options)
     conversation_branch.save_merge(folder, target)
     return folder

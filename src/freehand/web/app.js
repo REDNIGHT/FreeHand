@@ -2338,6 +2338,7 @@ function showEvent(ev) {
     case "input_mode":
       applyInputMode(ev);
       break;
+    case "config_changed":
     case "questions_changed":
     case "queue_changed":
       if (!view.replaying) setState(ev.state);

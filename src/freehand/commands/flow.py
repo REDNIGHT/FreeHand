@@ -10,7 +10,7 @@ import sys
 from urllib.error import HTTPError
 
 from freehand import daemon, project_access, session, waterfall, workbench
-from freehand.commands import dispatch, worktree
+from freehand.commands import dispatch, flow_config, worktree
 from freehand.workbench import require
 
 
@@ -57,7 +57,7 @@ def operate(hub, parent, data):
     require(project and info.get('interactive'), 'Choose a project conversation.', 409)
     if op in ('list', 'show'):
         return inspect(hub, project, sid, data)
-    require(op in ('create', 'send', 'queue'), 'Unknown flow operation.')
+    require(op in ('create', 'config', 'send', 'queue'), 'Unknown flow operation.')
     require(session.trust(Path(project)) is True and project_access.listed(hub, Path(project), sid),
             'Choose a trusted project.', 409)
     board = hub.waterfall
@@ -73,7 +73,10 @@ def operate(hub, parent, data):
         if op == 'create':
             title = data.get('title')
             require(isinstance(title, str) and title.strip() and len(title) <= 200, 'Supply a task title.')
-            task = board.create(project, fid, flow, {})['id']
+            opts = flow_config.options(data)
+            settings = flow_config.create(Path(flow['worktree']), parent.agent.cfg, opts)
+            task = board.create(project, fid, flow, {}, session_options=settings,
+                                run=opts.get('run', waterfall.RUN))['id']
             session.set_title(session.sessions_dir() / task, ' '.join(title.split()))
         else:
             task = data.get('target')
@@ -81,9 +84,11 @@ def operate(hub, parent, data):
             row = next((r for r in rows if r['id'] == task), None)
             require(row and not tree.nodes[task].get('archived') and not waterfall.pin_time(tree, row),
                     'Choose an unpinned, non-archived task in your flow.', 409)
-            if op == 'send':
+            if op in ('send', 'config'):
                 child = hub.controller(task)
                 with child.lock:
+                    if op == 'config':
+                        return flow_config.update(board, child, flow_config.options(data))
                     child.check_input()
                     require(not child.stopping, 'Wait for the task to stop.', 409)
                     return dict(id=task, result=dispatch.send_message(child, data.get('text')))
@@ -96,7 +101,7 @@ def operate(hub, parent, data):
 
 def register(sub: argparse._SubParsersAction) -> None:
     parser = sub.add_parser('flow', help='inspect project flows or manage tasks from a pinned conversation',
-                            description='Use conversation show/search for messages. Only create, send or queue on '
+                            description='Use conversation show/search for messages. Only manage tasks on '
                                         'explicit request, from a pinned conversation in the same flow.')
     parser.set_defaults(func=command)
     actions = parser.add_subparsers(dest='operation', required=True)
@@ -104,7 +109,20 @@ def register(sub: argparse._SubParsersAction) -> None:
     show = actions.add_parser('show', help='show tasks and queue positions in a flow (default: current)')
     show.add_argument('flow', nargs='?', help='flow ID from list')
     show.add_argument('--archived', action='store_true', help='include archived tasks')
-    actions.add_parser('create', help='create a preparation task without starting it').add_argument('title')
+    create = actions.add_parser('create', help='create a preparation task without starting it',
+                                description='Defaults to the pinned conversation’s connection, model, effort and '
+                                            'compaction settings. A new connection uses its own defaults.')
+    create.add_argument('title')
+    config = actions.add_parser('config', help='inspect or change a task in this flow',
+                                description='No options: show configuration. Changes affect only this task. '
+                                            'Model and compaction edits during a turn take effect after it.')
+    config.add_argument('target', metavar='TASK')
+    for command_parser in (create, config):
+        command_parser.add_argument('--run', help='execution message for the next run; use - to read stdin')
+        command_parser.add_argument('--connection', help='saved connection ID or unique name')
+        command_parser.add_argument('--model', help='candidate on that connection (see freehand models --json)')
+        command_parser.add_argument('--effort', help='reasoning level supported by the selected model')
+        command_parser.add_argument('--compact', help='compaction threshold: tokens, percentage, auto or off')
     actions.add_parser('send', help='send stdin to an idle task now').add_argument('target', metavar='TASK')
     actions.add_parser('queue', help='append a preparation task; a running flow may execute it').add_argument(
         'target', metavar='TASK')
@@ -119,6 +137,10 @@ def command(args: argparse.Namespace) -> int:
         for key in ('flow', 'archived', 'title', 'target'):
             if hasattr(args, key):
                 body[key] = getattr(args, key)
+        if args.operation in ('create', 'config'):
+            body.update({key: getattr(args, key) for key in flow_config.OPTIONS if getattr(args, key) is not None})
+            if body.get('run') == '-':
+                body['run'] = sys.stdin.read()
         if args.operation == 'send':
             body['text'] = sys.stdin.read(32001)
         result = daemon._call(worktree.local_service(), '/api/workbench/flow', body, timeout=30)
