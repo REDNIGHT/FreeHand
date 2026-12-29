@@ -27,20 +27,21 @@ function replaceRefs(text, render) {
 }
 
 // The service resolves titles against the current project. Positions count Unicode characters, not UTF-16 units.
-function referencePayload(text) {
+function referencePayload(message, refs) {
+  if (!refs.length) return {text: message};
   const references = [], offsets = [];
-  let position = 0, last = 0, plain = "";
-  for (const ref of conversationRefs(text)) {
-    const part = text.slice(last, ref.start);
-    plain += part;
-    position += Array.from(part).length;
+  let text = "", start = 0, characters = 0;
+  for (const ref of refs) {
+    const part = message.slice(start, ref.start);
+    text += part;
+    characters += Array.from(part).length;
     for (const item of ref.items) {
       references.push(item.id);
-      offsets.push(position);
+      offsets.push(characters);
     }
-    last = ref.end;
+    start = ref.end;
   }
-  return references.length ? {text: plain + text.slice(last), references, reference_offsets: offsets} : {text};
+  return {text: text + message.slice(start), references, reference_offsets: offsets};
 }
 
 const quoteLabel = (raw, query = "") => {

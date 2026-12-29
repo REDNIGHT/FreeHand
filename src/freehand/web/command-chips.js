@@ -74,29 +74,25 @@ function messageText(cls, text, command) {
   const kinds = new Map(Object.entries(command.kinds || {}));
   if (command.name) kinds.set(command.name, command.kind);
   for (const name of command.inline || []) kinds.set(name, "skill");
+  const commands = commandTokens(maskQuotes(text, quotes), kinds)
+    .filter(t => !command.name || !t.start || command.inline?.includes(t.name));
   let offset = 0;
-  const commands = commandTokens(maskQuotes(text, quotes), kinds);
   for (const token of [...quotes, ...commands].sort((a, b) => a.start - b.start)) {
+    node.append(text.slice(offset, token.start));
     if (token.items) {
-      node.append(text.slice(offset, token.start));
       for (const item of token.items) node.append(view.treeUI.chip(item));
-      offset = token.end;
-      continue;
-    }
-    if (token.raw !== undefined) {
+    } else if (token.raw !== undefined) {
       const quote = el("span", "quote-chip raw", quoteLabel(token.raw));
       quote.title = token.raw;
-      node.append(text.slice(offset, token.start), quote);
-      offset = token.end;
-      continue;
+      node.append(quote);
+    } else {
+      const chip = el("span", "conversation-chip command-chip");
+      const label = el("span", "reference"), skill = token.kind === "skill";
+      label.append(icon(skill ? "skill" : "terminal"), el("span", "", text.slice(token.start, token.end)));
+      chip.title = skill ? "Skill" : token.kind === "builtin" ? "Built-in command" : "Command";
+      chip.append(label);
+      node.append(chip);
     }
-    if (command.name && token.start && !command.inline?.includes(token.name)) continue;
-    const chip = el("span", "conversation-chip command-chip");
-    const label = el("span", "reference"), skill = token.kind === "skill";
-    label.append(icon(skill ? "skill" : "terminal"), el("span", "", text.slice(token.start, token.end)));
-    chip.title = skill ? "Skill" : token.kind === "builtin" ? "Built-in command" : "Command";
-    chip.append(label);
-    node.append(text.slice(offset, token.start), chip);
     offset = token.end;
   }
   node.append(text.slice(offset));

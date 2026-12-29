@@ -6269,8 +6269,8 @@ async function send(mode = "steer") {
   const images = view.images, files = view.files;
   let key = draftKey();
   const message = withFiles(text, files);
-  const payload = referencePayload(text);
-  payload.text += message.slice(text.length);
+  // Only the draft contains active references. Attached files can include literal reference markup.
+  const payload = referencePayload(message, conversationRefs(text));
   const pics = images.length ? images.map(i => i.url) : null;
   // The service's echo owns the turn number and rewind action. Keep the draft's labels until then.
   let first, delay;
