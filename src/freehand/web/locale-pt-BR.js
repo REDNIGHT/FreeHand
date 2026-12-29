@@ -1004,6 +1004,11 @@ export default {
   "Progress updates": "Atualizações de progresso",
   "Project": "Projeto",
   "Project name": "Nome do projeto",
+  "Project memory": "Memória do projeto",
+  "Type / for commands and skills, // for network skills":
+    "Digite / para comandos e habilidades, // para habilidades online",
+  "When enabled, AI receives these notes each turn in this project.":
+    "Quando ativada, a IA recebe estas notas a cada turno do projeto.",
   "Project scripts": "Scripts do projeto",
   "Project scripts…": "Scripts do projeto…",
   "Projects": "Projetos",

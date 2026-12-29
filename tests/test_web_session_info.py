@@ -91,7 +91,7 @@ def test_context_usage_pins_to_main_panel_edges(client, chrome_page):
     pinned = """(() => {
         const bar = $('context-usage'), r = bar.getBoundingClientRect();
         const main = document.querySelector('main').getBoundingClientRect();
-        return bar.position === 0.4 && r.height > 0 && r.left === main.left && r.right === main.right
+        return bar.position === 0.4 && r.height === 2 && r.left === main.left && r.right === main.right
             && r.bottom === main.bottom;
     })()"""
     page.wait_for(pinned)

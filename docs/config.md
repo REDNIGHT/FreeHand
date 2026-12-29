@@ -450,6 +450,7 @@ See [Trust and permissions](usage.md#trust-and-permissions).
 | `mouse` | `true`, `false` | `true` | `false` leaves selection and scrolling to the terminal; written by `/mouse` |
 | `show_thinking` | `titles`, `full`, `off` | `titles` | terminal only (`/thinking`); ignored by web/desktop |
 | `web_theme` | `dark`, `light`, `system` | `dark` | the colours of `freehand web` and the desktop app |
+| `project_memory` | object | none | optional project notes (`enabled`, `memory`) by absolute project path |
 | `web_projects` | object | none | added, hidden and unloaded folders and custom [project names](#sidebar-lists) |
 | `web_sidebar_limits` | object | 3 / 6 / 4 | recent [sidebar lists](#sidebar-lists) on web and desktop |
 | `context_bar` | `line`, `wide`, `block` | `wide` | the shape of the context bar in the footer |
