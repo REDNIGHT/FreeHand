@@ -574,6 +574,9 @@ class Snapshots(_Store):
                     raise SnapshotError("Another session overlapped this turn in the same folder. Authorship is "
                                         "ambiguous; review the diff and restore individual changes in Git, or use "
                                         "separate worktrees for parallel work.")
+        # Validate before Git resolves literal pathspecs, and recheck immediately before applying the plan.
+        for path in owned:
+            self._check_restore_path(path)
         now = self._commit("before safe restore", paths=owned)
         owned = [p for p in owned if p not in self._hg_omitted]
         trees = {c: self._tree(c, owned) for c in {now, *(e[k] for e in entries for k in ("commit", "end"))}}
@@ -794,6 +797,17 @@ class Snapshots(_Store):
         with self._locked():
             return self._restore(commit)
 
+    def _check_restore_path(self, path: str) -> None:
+        if ".hg" in path.lower().split("/"):
+            raise SnapshotError(f"Cannot restore a protected path: {path}")
+        # Every path is checked before anything changes: a link on the way would carry the restore out of
+        # the working folder, so the whole restore is refused rather than done in part.
+        try:
+            safepath.check_within(self.workdir, self.workdir / path)
+        except safepath.OutsideRoot:
+            raise SnapshotError(f"Cannot restore files: {path} is reached through a link or lies outside "
+                                f"{self.workdir}. No files were changed; checkpoints were kept.") from None
+
     def _check_restore(self, changes: list[tuple[str, str]], *, planned: bool = False) -> set[str]:
         """Reject unprotected content before writing anything. Empty obstructions require confirmation."""
         def check(directory: Path) -> None:
@@ -819,15 +833,7 @@ class Snapshots(_Store):
         try:
             for status, path in changes:
                 target = self.workdir / path
-                if ".hg" in path.lower().split("/"):
-                    raise SnapshotError(f"Cannot restore a protected path: {path}")
-                # Every path is checked before anything changes: a link on the way would carry the restore out of
-                # the working folder, so the whole restore is refused rather than done in part.
-                try:
-                    safepath.check_within(self.workdir, target)
-                except safepath.OutsideRoot:
-                    raise SnapshotError(f"Cannot restore files: {path} is reached through a link or lies outside "
-                                        f"{self.workdir}. No files were changed; checkpoints were kept.") from None
+                self._check_restore_path(path)
                 # Old file paths can now be inside a repository, even when that repository is not selected.
                 for parent in target.parents:
                     if parent == self.workdir or parent in checked:
