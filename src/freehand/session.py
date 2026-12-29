@@ -980,7 +980,10 @@ def _fallback_title(d: Path, stamp: tuple[int, ...]) -> str:
             else:
                 text = ""
             text = text.rsplit("</context>", 1)[-1].strip()
-            return attachments.message_title(text) or (clip_title(text.splitlines()[0]) if text else "")
+            title = attachments.message_title(text)
+            if title or not text:
+                return title
+            return clip_title(attachments.reference_titles(text).splitlines()[0])
     return ""
 
 

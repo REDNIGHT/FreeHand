@@ -480,7 +480,8 @@ function initConversationTree() {
   }
 
   function attach(ref) {
-    if (!view.files.some(file => file.conversation === ref.conversation)) view.files.push(ref);
+    if (draftQuotes(input.value).some(token => token.conversation === ref.conversation)) return;
+    insertQuote(rememberQuote(ref.name, ref.conversation));
   }
   composer.addEventListener("dragover", e => {
     if (!drag?.node.s || drag.node.s.empty) return;
@@ -499,43 +500,17 @@ function initConversationTree() {
     endDrag();
     if (input.disabled) return;
     if (view.cwd !== node.project.path) return toast("Only conversations in this project can be referenced");
-    attach({conversation: node.id, name: node.s.title || node.id});
-    drawThumbs();
-    input.focus();
+    attach({conversation: node.id, name: titlePreview(node.s) || node.id});
   });
-  function chip(ref, index) {
+  function chip(ref) {
     const box = el("span", "conversation-chip"), open = el("button", "reference");
+    box.dataset.conversation = ref.id;
     open.type = "button";
-    open.title = ref.name;
-    open.append(icon("tree"), el("span", "", ref.name));
-    open.onclick = guard(() => openSession(ref.conversation));
+    open.title = ref.title || ref.id;
+    open.append(icon("tree"), el("span", "raw", open.title));
+    open.onclick = guard(() => openSession(ref.id));
     box.append(open);
-    if (index !== undefined) {
-      box.append(button("close", "Remove reference", "", () => {
-        view.files.splice(index, 1);
-        drawThumbs();
-        input.focus();
-      }));
-    }
     return box;
-  }
-  function chips(items) {
-    const group = el("div", "conversation-refs");
-    for (const item of items) group.append(chip(item));
-    return group;
-  }
-  function split(text) {
-    const match = /(?:^|\n\n)<conversation_references>(\[[^<]*\])<\/conversation_references>$/.exec(text);
-    if (match) {
-      try {
-        const refs = JSON.parse(match[1]);
-        if (refs.length && refs.every(r => /^[\w-]+$/.test(r.id) && typeof r.title === "string")) {
-          const items = refs.map(r => ({conversation: r.id, name: r.title || r.id}));
-          return {text: text.slice(0, match.index), items};
-        }
-      } catch { /* ordinary text */ }
-    }
-    return {text, items: []};
   }
   async function confirmDelete(id, title) {
     let confirmation = null;
@@ -601,6 +576,6 @@ function initConversationTree() {
     const sure = await confirmDialog("Delete this session?", `“${title || id}”`, "Delete", {danger: true, extra});
     return sure ? {confirmation} : null;
   }
-  return {render, showDraft, switchTo, placeViewSwitch, inFlow, menu, attach, chip, chips, split, draftChanged,
+  return {render, showDraft, switchTo, placeViewSwitch, inFlow, menu, attach, chip, draftChanged,
     mergeChanged, botChanged, confirmDelete, underlineLimits, underlines};
 }

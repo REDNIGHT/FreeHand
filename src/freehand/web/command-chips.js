@@ -62,40 +62,37 @@ function draftTokens() {
   return [...quotes, ...commands].sort((a, b) => a.start - b.start);
 }
 
-function messageParts(entry) {
-  const refs = view.treeUI.split(entry.text);
-  return {...splitMessageFiles(refs.text), refs: refs.items,
-    chips: refs.items.length ? view.treeUI.chips(refs.items) : null};
-}
-
 function messageText(cls, text, command) {
   const node = el("span", cls);
-  if (!command && !text.includes("<q>")) { node.textContent = text; return node; }
+  const refs = conversationRefs(text);
+  if (!command && !refs.length && !text.includes("<q>")) { node.textContent = text; return node; }
   const quotes = Array.from(text.matchAll(quoteMarkup), m => ({
     start: m.index, end: m.index + m[0].length, raw: quoteSource(m[1]),
-  }));
+  })).concat(refs).sort((a, b) => a.start - b.start);
   command ||= {};
   // Older journals recorded only the leading command and the names of additional skills.
   const kinds = new Map(Object.entries(command.kinds || {}));
   if (command.name) kinds.set(command.name, command.kind);
   for (const name of command.inline || []) kinds.set(name, "skill");
+  const commands = commandTokens(maskQuotes(text, quotes), kinds)
+    .filter(t => !command.name || !t.start || command.inline?.includes(t.name));
   let offset = 0;
-  const commands = commandTokens(maskQuotes(text, quotes), kinds);
   for (const token of [...quotes, ...commands].sort((a, b) => a.start - b.start)) {
-    if (token.raw !== undefined) {
+    node.append(text.slice(offset, token.start));
+    if (token.items) {
+      for (const item of token.items) node.append(view.treeUI.chip(item));
+    } else if (token.raw !== undefined) {
       const quote = el("span", "quote-chip raw", quoteLabel(token.raw));
       quote.title = token.raw;
-      node.append(text.slice(offset, token.start), quote);
-      offset = token.end;
-      continue;
+      node.append(quote);
+    } else {
+      const chip = el("span", "conversation-chip command-chip");
+      const label = el("span", "reference"), skill = token.kind === "skill";
+      label.append(icon(skill ? "skill" : "terminal"), el("span", "", text.slice(token.start, token.end)));
+      chip.title = skill ? "Skill" : token.kind === "builtin" ? "Built-in command" : "Command";
+      chip.append(label);
+      node.append(chip);
     }
-    if (command.name && token.start && !command.inline?.includes(token.name)) continue;
-    const chip = el("span", "conversation-chip command-chip");
-    const label = el("span", "reference"), skill = token.kind === "skill";
-    label.append(icon(skill ? "skill" : "terminal"), el("span", "", text.slice(token.start, token.end)));
-    chip.title = skill ? "Skill" : token.kind === "builtin" ? "Built-in command" : "Command";
-    chip.append(label);
-    node.append(text.slice(offset, token.start), chip);
     offset = token.end;
   }
   node.append(text.slice(offset));
@@ -121,6 +118,7 @@ function drawCommandMarks() {
     const mark = el("span", "command-chip " + token.kind, name);
     if (token.raw) {
       mark.title = token.raw;
+      if (token.conversation) mark.dataset.conversation = token.conversation;
       mark.onmousedown = event => {
         event.preventDefault();
         input.focus({ preventScroll: true });
