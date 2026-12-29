@@ -101,33 +101,7 @@ window.freehandProject = (() => {
     body.append(heading, list, el('h3', '', tr('Task source folders')));
     sources(body, folder, data, current);
     freehandBotPanel.projectMemory(body, folder, data.memory);
-    preferences(body, data.preferences);
     freehandProjectRules(body, project, current, tr);
-  }
-  function preferences(body, data) {
-    const list = el('dl', 'project-info project-preferences');
-    const row = (label, key, value) => {
-      const term = el('dt', '', label);
-      term.append(el('code', 'raw', key));
-      const line = el('dd', 'raw', value);
-      list.append(term, line);
-      return line;
-    };
-    const onOff = value => value ? tr('On') : tr('Off');
-    row(tr('Proactive questions'), 'request_user_input', onOff(data.request_user_input));
-    row(tr('Model catalog auto-refresh'), 'model_catalog_auto', onOff(data.model_catalog_auto));
-    row(tr('Project'), 'web_projects.unloaded', data.unloaded ? tr('Unloaded') : tr('Loaded'));
-    const icons = row(tr('Connection icon'), 'connections.*.icon', data.icons.length ? '' : tr('Default'));
-    for (const { name, icon } of data.icons) {
-      const mark = brandTile([], name, icon);
-      mark.title = name;
-      icons.append(mark);
-    }
-    const { enabled, threshold_percent: percent, threshold_tokens: tokens } = data.compaction;
-    const threshold = percent != null ? `${percent}%` : tokens != null ? `${tokens} tokens` : tr('Auto');
-    row(tr('Compaction threshold'), percent != null ? 'compaction.threshold_percent' : 'compaction.threshold_tokens',
-      enabled ? threshold : tr('Off'));
-    body.append(el('h3', 'raw', 'config.json'), list);
   }
   function sources(body, folder, data, current) {
     if (data.directory_error) { body.append(el('p', 'wb-error', data.directory_error)); return; }

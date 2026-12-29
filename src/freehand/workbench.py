@@ -355,21 +355,6 @@ def parse_mcp(command: str, pairs: str) -> tuple[list[str], dict[str, str]]:
     return argv, dict(item.split("=", 1) for item in entries)
 
 
-def project_preferences(project: str) -> dict:
-    from freehand.connections import valid_icon
-
-    settings = session.read_settings()
-    limit = compaction_settings.defaults(settings)
-    profiles = (settings.get("connections") or {}).values()
-    return {
-        "request_user_input": settings.get("request_user_input", session.CONVERSATION_DEFAULTS["request_user_input"]),
-        "model_catalog_auto": settings.get("model_catalog_auto") is True,
-        "unloaded": project in ((settings.get("web_projects") or {}).get("unloaded") or {}),
-        "icons": [{"name": p["name"], "icon": p["icon"]} for p in profiles if valid_icon(p.get("icon"))],
-        "compaction": {k: limit[k] for k in ("enabled", "threshold_percent", "threshold_tokens") if k in limit},
-    }
-
-
 def scripts(project: str | None) -> list[dict]:
     """The person's own commands for a project (Run in the header), from their config.json, never from the
     repository: opening a folder runs nothing from it."""
@@ -652,8 +637,7 @@ class Workbench:
                 info.update(task_panel.location(cwd, task_panel.project_settings(project)))
             except (ValueError, OSError) as exc:
                 info["directory_error"] = str(exc)
-            return {**info, "scripts": scripts(project), "memory": project_memory.read(project),
-                    "preferences": project_preferences(project)}
+            return {**info, "scripts": scripts(project), "memory": project_memory.read(project)}
         if action == "worktree-snapshot":
             from freehand import worktree_snapshot
             controller, cwd, _ = self.place(data)

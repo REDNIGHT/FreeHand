@@ -202,27 +202,18 @@ def test_project_worktree_management_without_session(client, chrome_page):
     assert not page.exceptions
 
 
-def test_project_preferences_and_lazy_rules(client, chrome_page):
+def test_project_hides_global_settings_and_loads_rules_on_demand(client, chrome_page):
     root, page = client.hub.cwd, chrome_page
     git_repo(root)
-    defaults = get(client, 'project-info', folder=str(root))[1]['preferences']
-    assert defaults == dict(request_user_input=True, model_catalog_auto=False, unloaded=False, icons=[],
-                            compaction=dict(enabled=True, threshold_percent=80))
-    session.save_setting('request_user_input', False)
-    session.save_setting('model_catalog_auto', True)
-    session.save_setting('compaction', {'enabled': True, 'threshold_percent': 75})
-    icon = {'text': 'FH', 'color': '#2563eb'}
-    session.save_setting('connections', {'demo': {'name': 'Demo', 'icon': icon, 'config': {'model': 'demo'}}})
-    session.save_setting('active_connection', 'demo')
-    assert get(client, 'project-info', folder=str(root))[1]['preferences']['icons'] == [{'name': 'Demo', 'icon': icon}]
+    assert 'preferences' not in get(client, 'project-info', folder=str(root))[1]
     page.navigate(server.address(client.httpd, client.hub))
     page.wait_for('!!view.overview && !!view.cwd')
     select(page)
-    assert page.eval("[...document.querySelectorAll('.project-preferences dd')].map(d => d.textContent)") == [
-        '关闭', '开启', '已加载', 'FH', '75%']
+    assert 'config.json' not in page.eval("document.querySelector('.project-panel').innerText")
+    assert page.eval("!!document.querySelector('.project-memory')")
     requests = "performance.getEntriesByType('resource').filter(e => e.name.includes('/workbench/project-agents'))"
     assert page.eval(f'{requests}.length') == 0
-    review_screenshots(page, 'project-preferences')
+    review_screenshots(page, 'project-collapsed')
     (root / 'AGENTS.md').write_text('# 项目规范\n\n只修改与当前任务相关的文件。', encoding='utf-8')
     expand_rules(page)
     assert page.eval("document.querySelector('.project-agents h1').textContent") == '项目规范'

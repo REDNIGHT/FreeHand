@@ -1925,8 +1925,6 @@ export default {
   "AI auto-merge": "KI-Auto-Merge",
   "AI auto-merge enabled": "KI-Auto-Merge ✓",
   "AI decision: ": "Entscheidung der AI: ",
-  "Model catalog auto-refresh": "Modellkatalog automatisch aktualisieren",
-  "Loaded": "Geladen",
   "Expand": "Ausklappen",
   "Collapse": "Einklappen",
   "AI project rules": "KI-Projektregeln",

@@ -1650,8 +1650,6 @@ export default {
   "AI auto-merge": "AI 自動合併",
   "AI auto-merge enabled": "AI 自動合併已開啟",
   "AI decision: ": "AI 判斷： ",
-  "Model catalog auto-refresh": "自動重新整理模型目錄",
-  "Loaded": "已載入",
   "Expand": "展開",
   "Collapse": "收合",
   "AI project rules": "AI 專案規則",

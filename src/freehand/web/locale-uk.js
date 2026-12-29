@@ -1893,8 +1893,6 @@ export default {
   "AI auto-merge": "Автозлиття з ШІ",
   "AI auto-merge enabled": "Автозлиття з ШІ ✓",
   "AI decision: ": "Рішення AI: ",
-  "Model catalog auto-refresh": "Автооновлення каталогу моделей",
-  "Loaded": "Завантажено",
   "Expand": "Розгорнути",
   "Collapse": "Згорнути",
   "AI project rules": "Правила ШІ для проєкту",

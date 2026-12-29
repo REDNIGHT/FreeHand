@@ -1879,8 +1879,6 @@ export default {
   "AI auto-merge": "YZ ile otomatik birleştirme",
   "AI auto-merge enabled": "YZ ile otomatik birleştirme ✓",
   "AI decision: ": "AI kararı: ",
-  "Model catalog auto-refresh": "Model kataloğunu otomatik yenile",
-  "Loaded": "Yüklendi",
   "Expand": "Genişlet",
   "Collapse": "Daralt",
   "AI project rules": "Proje YZ kuralları",

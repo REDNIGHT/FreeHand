@@ -1710,8 +1710,6 @@ export default {
   "AI auto-merge": "AI 자동 병합",
   "AI auto-merge enabled": "AI 자동 병합 ✓",
   "AI decision: ": "AI 결정: ",
-  "Model catalog auto-refresh": "모델 카탈로그 자동 새로고침",
-  "Loaded": "로드됨",
   "Expand": "펼치기",
   "Collapse": "접기",
   "AI project rules": "프로젝트 AI 규칙",

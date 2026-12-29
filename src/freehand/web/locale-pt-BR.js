@@ -1896,8 +1896,6 @@ export default {
   "AI auto-merge": "Merge automático com IA",
   "AI auto-merge enabled": "Merge automático com IA ✓",
   "AI decision: ": "Decisão da AI: ",
-  "Model catalog auto-refresh": "Atualização automática do catálogo de modelos",
-  "Loaded": "Carregado",
   "Expand": "Expandir",
   "Collapse": "Recolher",
   "AI project rules": "Regras de IA do projeto",
