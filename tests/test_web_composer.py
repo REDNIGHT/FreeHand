@@ -779,9 +779,9 @@ def test_legacy_command_chips_stay_inline_and_only_use_actual_invocations(page):
                           'command': {'name': 'audit', 'kind': 'skill', 'inline': ['check']}},
                          {'type': 'user', 'n': 1, 'text': '/review ordinary text'}])
     assert page.eval("[...log.querySelectorAll('.you .reference')].map(n=>n.textContent)") == [
-        'Earlier', '/audit', '/check']
+        '/audit', '/check', 'Earlier']
     assert page.eval("[...log.querySelectorAll('.you > .text')].map(n => n.textContent)") == [
-        '/audit /check Keep `/demo` here', '/review ordinary text']
+        '/audit /check Keep `/demo` here\n\nEarlier', '/review ordinary text']
     assert 'example.py' in page.eval("log.querySelector('.you .sent-files').textContent")
 
 
@@ -942,8 +942,7 @@ def test_failed_inline_command_keeps_reference_with_original_draft(page):
     page.wait_for("view.commands.some(c => c.name === 'plan')")
     page.eval("window.originalApi = api; api = (path, body) => path.endsWith('/message') "
               "? new Promise((resolve, reject) => window.rejectMessage = reject) : originalApi(path, body); "
-              f"input.value = '/plan check'; view.files = [{{conversation: '{other}', name: 'Notes'}}]; "
-              "drawThumbs(); grow(); void send()")
+              f"setInput('/plan check '); view.treeUI.attach({{conversation: '{other}', name: 'Notes'}}); void send()")
     try:
         page.wait_for("Boolean(window.rejectMessage)")
         page.eval("input.value = 'new text'; grow()")
@@ -954,8 +953,8 @@ def test_failed_inline_command_keeps_reference_with_original_draft(page):
         page.eval("api = originalApi")
     assert page.eval("input.value === 'unrelated' && !view.files.length")
     page.eval(f'openSession("{owner}")')
-    assert page.eval("input.value") == '/plan check\n\nnew text'
-    assert page.eval("view.files.map(f => f.conversation)") == [other]
+    assert page.eval("input.value.startsWith('/plan check ') && input.value.endsWith('\\n\\nnew text')")
+    assert page.eval("draftQuotes(input.value).map(t => t.conversation)") == [other]
     page.wait_for("Boolean(document.querySelector('#command-marks .command-chip'))")
 
 

@@ -201,7 +201,7 @@ def test_failed_snapshot_row_can_be_selected_again(mercurial, repo, chrome_page,
     page.eval(f'openFolder({str(repo)!r})')
     page.wait_for("!!document.querySelector('.draft-message:empty')", 35)
     click(page, '.draft-trees .draft-option[title*="/review-"]')
-    page.wait_for("document.querySelector('.draft-bookmark')?.textContent === 'review'", 35)
+    page.wait_for("document.querySelector('.draft-summary [name=bookmark]')?.value === 'review'", 35)
     assert page.eval('freehandNewSession(true)')['worktree']['path'] == str(target)
     assert not page.exceptions
 

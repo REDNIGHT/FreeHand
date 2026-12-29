@@ -1,8 +1,8 @@
 // A named branch and an optional active bookmark describe one Hg checkout, not two competing locations.
-window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, ask }) => {
+window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, status }) => {
   const key = (kind, name, path = '') => JSON.stringify([kind, name, path]);
   const branchKey = name => key('branch', name);
-  const title = () => tr('New bookmark');
+  const validName = name => /^[\p{L}\p{N}_][\p{L}\p{N}_. /-]{0,79}$/u.test(name) && !/^(\d+|tip|null|wdir)$/.test(name);
   // The rows belong to one draft page. Reuse both successful reads and requests still in flight.
   function read(p, tree) {
     if (tree.refs) return Promise.resolve();
@@ -30,15 +30,8 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
   }
 
   function controls(p) {
-    const { tree, plan } = p;
-    const editing = p.edits.branch !== undefined || p.edits.directory !== undefined;
-    const mark = plan.newBookmark || tree.bookmark;
-    p.bookmark.hidden = editing || !mark;
-    p.bookmark.textContent = p.bookmark.hidden ? '' : mark;
-    p.bookmark.title = plan.action === 'deactivate' ? tr('Keep bookmark') : tr('No bookmark');
-    p.bookmark.setAttribute('aria-pressed', String(plan.action !== 'deactivate'));
-    p.bookmark.onclick = () => select(p, tree, plan.action === 'use' ? { action: 'deactivate', node: tree.node } : {});
-    p.addBookmark.disabled = editing || tree.rev < 0 || !tree.refs;
+    const { tree } = p;
+    p.fields.bookmark.disabled = !tree.refs || tree.rev < 0;
     p.message.replaceChildren();
     if (tree.refs) return;
     const pending = tr('Loading branches and bookmarks…');
@@ -140,46 +133,77 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
     }
   }
 
-  function add(p) {
-    const { tree } = p;
-    return openDialog((box, done) => {
-      const form = el('form', 'hg-share-form hg-draft-form');
-      const field = (label, input) => {
-        const wrap = el('label', '', label);
-        wrap.append(input);
-        form.append(wrap);
-      };
-      const name = el('input');
-      name.type = 'text';
-      name.maxLength = 80;
-      name.name = 'name';
-      const words = input.value.toLowerCase().match(/[a-z0-9]+/g) || [];
-      const slug = words.slice(0, 5).join('-').slice(0, 40);
-      name.value = `freehand/${slug || new Date().toISOString().slice(0, 10)}`;
-      name.required = true;
-      form.append(el('h2', '', title()), el('p', 'raw', tree.path));
-      field(tr('Bookmark name'), name);
-      form.append(el('p', '', tr('Activate on first send without creating a branch.')));
-      const error = el('p', 'wb-error'), actions = el('div', 'row');
-      const cancel = button('btn', '', tr('Cancel'));
-      cancel.onclick = () => done(null);
-      actions.append(cancel, el('button', 'btn ink', tr('Choose')));
-      form.append(error, actions);
-      form.onsubmit = event => {
-        event.preventDefault();
-        const newBookmark = name.value.trim();
-        if (!newBookmark) return;
-        if (tree.refs.branches.some(b => b.branch === newBookmark) ||
-            tree.refs.bookmarks.some(b => b.bookmark === newBookmark)) {
-          error.textContent = tr('Name already in use.');
-          return;
-        }
-        select(p, tree, { action: 'bookmark', newBookmark, node: tree.node });
-        done(null);
-      };
-      box.append(form);
-      setTimeout(() => name.select());
-    });
+  function showBookmark(p, fresh, branch) {
+    const { tree, fields, edits } = p;
+    // A Share has private bookmarks. Only the current branch can activate one without switching branches.
+    const usingBranch = !fresh && branch === tree.branch;
+    p.bookmarks = new Map();
+    if (!fresh) {
+      for (const mark of tree.refs?.bookmarks || []) {
+        // On a pending branch the active bookmark still points to the parent revision.
+        const owner = mark.bookmark === tree.bookmark ? tree.branch : mark.branch;
+        p.bookmarks.set(mark.bookmark, usingBranch && owner === branch ? '' : owner);
+      }
+    }
+    const field = fields.bookmark;
+    const value = edits.bookmark ?? (usingBranch ? tree.bookmark || '' : '');
+    if (field.value !== value) field.value = value;
+    const name = value.trim();
+    field.title = name || tr('No bookmark');
+    if (!name) return status(field, '');
+    if (p.bookmarks.has(name)) {
+      const owner = p.bookmarks.get(name);
+      if (owner) {
+        return status(field, 'conflict', `${tr('Name already in use.')} ${tr('Branch')}: ${owner}`);
+      }
+      return status(field, '');
+    }
+    if (branch === name || p.branches?.some(b => b.branch === name)) {
+      return status(field, 'conflict', tr('Choose different names for the branch and bookmark.'));
+    }
+    if (validName(name)) status(field, 'new');
+    else status(field, 'invalid', `${tr('Bookmark name')}: ${tr('Invalid')}`);
   }
-  return { targets, branchKey, add, title, load, controls, folders, ready };
+
+  function bookmarks(p, list, query) {
+    const field = p.fields.bookmark;
+    function add(name, otherBranch) {
+      const row = button('draft-target', name || tr('No bookmark'), icon('bookmark'),
+        name ? el('bdi', 'raw', name) : tr('No bookmark'));
+      row.tabIndex = -1;
+      row.setAttribute('aria-pressed', String(field.value.trim() === name));
+      if (otherBranch) {
+        row.append(icon('gitbranch'), el('bdi', 'raw', otherBranch));
+        row.disabled = true;
+      }
+      row.onclick = () => {
+        field.value = name;
+        field.dispatchEvent(new Event('input'));
+        field.focus();
+      };
+      list.append(row);
+    }
+    for (const [name, otherBranch] of p.bookmarks) {
+      if (name.toLowerCase().includes(query)) add(name, otherBranch);
+    }
+    if (!query) add('');
+    if (!list.childElementCount && field.parentNode.dataset.state === 'new') {
+      const row = el('div', 'draft-branch-row');
+      row.append(icon('bookmark'), el('bdi', 'raw', field.value.trim()), el('small', '', tr('New bookmark')));
+      list.append(row);
+    }
+  }
+
+  function bookmarkPlan(p, tree, plan) {
+    const name = p.edits.bookmark?.trim();
+    if (name === undefined) return plan;
+    if (plan.action !== 'use') return name ? { ...plan, newBookmark: name } : plan;
+    if (name === tree.bookmark) return plan;
+    const node = tree.node;
+    if (!name) return { action: 'deactivate', node };
+    const mark = tree.refs.bookmarks.find(b => b.bookmark === name);
+    return mark ? { action: 'activate', activateBookmark: name, bookmarkNode: mark.node, node }
+      : { action: 'bookmark', newBookmark: name, node };
+  }
+  return { targets, branchKey, validName, showBookmark, bookmarks, bookmarkPlan, load, controls, folders, ready };
 };
