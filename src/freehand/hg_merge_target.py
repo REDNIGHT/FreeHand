@@ -200,6 +200,17 @@ def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: 
     other, state['targets'] = _lookup(main, root, records, here, prefs, menu=menu)
     state['mainRoot'] = str(main)
     if not other or here['rev'] < 0:
+        # A pending mainline is a label only. Never use the parent commit as its merge destination.
+        ref = prefs.get('hgRef')
+        if ref and ref['kind'] == 'branch':
+            folder = Path(ref['path'])
+            try:
+                _check(main, folder, records)
+                branch = hgflow.current(folder)
+                if branch['new_branch'] and branch['branch'] == ref['name']:
+                    state['pendingTarget'] = ref['name']
+            except (WorkbenchError, HgError, OSError):
+                pass
         return state
     ref = _ref(Path(other['path']), other)
     state['aiMerge'] = ref != _ref(root, here) and ai_enabled(prefs, root, here['branch'], here['bookmark'])

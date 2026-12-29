@@ -454,3 +454,48 @@ def test_hg_child_overrides_private_mainline_without_snapshot(client, repo, chro
     assert not chrome_page.eval("document.querySelector('.draft-trees .draft-option[aria-pressed=true]')")
     child = send(chrome_page, client)
     assert conversation_branch.merge_prefs(child.dir)['hgRef']['name'] == 'default'
+
+
+def test_hg_new_child_keeps_pending_parent_mainline(client, repo, chrome_page, model):
+    from test_web_checkout_draft import fields
+    page = chrome_page
+    page.set_viewport(1380, 850)
+    open_new(page, client)
+    page.eval("freehandLanguage('zh')")
+    edit(page, 'prefix', 'feature')
+    edit(page, 'directory', 'login')
+    page.eval("setInput('登录页面优化'); grow()")
+    click(page, '#create-session')
+    page.wait_for('!!view.session && !view.sending', timeout=45)
+    parent = client.hub.controller(page.eval('view.session'))
+    assert parent.cwd.parts[-2:] == ('feature', 'login') and hgflow.current(parent.cwd)['new_branch']
+    hgshares.bind(repo, dict(vcs='hg', mode='branch', branch='feature/login-01'), prefer_name=True)
+    page.eval('newFromCurrent()')
+    page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=45)
+    assert fields(page) == ['', 'login-02', 'feature/login-02', 'feature/login']
+    click(page, '.draft-summary [name=target]')
+    assert page.eval("document.querySelector('.draft-target[aria-pressed=true]').title") == 'feature/login'
+    page.eval("setInput('登录页布局'); grow()")
+    review_screenshots(page, 'hg-pending-parent-draft')
+    click(page, '#create-session')
+    page.wait_for('!!view.session && !view.sending', timeout=45)
+    child = client.hub.controller(page.eval('view.session'))
+    assert session.info(child.dir)['tree_parent'] == parent.dir.name and not model.requests
+    assert child.cwd.name == 'login-02' and hgflow.current(child.cwd)['branch'] == 'feature/login-02'
+    assert conversation_branch.merge_prefs(child.dir)['hgRef']['name'] == 'feature/login'
+    assert 'targetId' not in merge_target.choices(child, child.cwd, menu=False)
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false]')", timeout=35)
+    assert page.eval("document.querySelector('.merge-target .checkout-label').textContent") == 'feature/login'
+    assert not page.eval("document.querySelector('.merge-actions button:enabled, .quick-merge:enabled')")
+    review_screenshots(page, 'hg-pending-parent-created')
+    assert hgflow.current(parent.cwd)['new_branch'] and hgflow.current(repo)['rev'] == 0
+    (parent.cwd / 'code').write_text('first parent change')
+    hg(parent.cwd, 'commit', '-m', 'first parent commit')
+    state = merge_target.choices(child, child.cwd, menu=False)
+    assert state['target'] == 'feature/login' and state['targetId'] == hgflow.current(parent.cwd)['node']
+    click(page, '.targets-menu .ref-refresh')
+    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .merge-from-main:enabled')", 35)
+    assert page.eval("document.querySelector('.merge-target .checkout-label').textContent") == 'feature/login'
+    review_screenshots(page, 'hg-parent-first-commit')
+    assert not page.exceptions

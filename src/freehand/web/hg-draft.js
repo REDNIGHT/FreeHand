@@ -106,8 +106,7 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
       return;
     }
     const refs = p.hgTargets;
-    const add = (kind, name, node) => {
-      const { path, identity } = loaded;
+    const add = (kind, name, node, { path, identity } = loaded) => {
       const mark = kind === 'bookmark';
       const label = mark && loaded !== p.mainTree ? `${name} · ${baseName(path)}` : name;
       const id = key(kind, name, mark ? path : '');
@@ -116,6 +115,9 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
     };
     if (loaded === p.mainTree || (loaded === p.root && !p.mainTree.refs)) {
       for (const b of p.branches) if (!b.closed) add('branch', b.branch, b.node);
+      // A new parent branch has a name and a working folder, but no changeset yet.
+      const child = p.data.child;
+      if (child?.target && !refs.has(branchKey(child.target))) add('branch', child.target, null, child.source);
       p.main = key('branch', loaded.branch);
     }
     if (loaded === p.root || (!loaded.unregistered && p.data.main)) {

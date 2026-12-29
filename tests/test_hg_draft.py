@@ -221,3 +221,17 @@ def test_grouped_shares_have_distinct_registered_paths(client, repo):
         assert tree == checkout_guard.worktree_base(repo, 'hg') / name
         assert hgflow.current(tree)['branch'] == name
         hgshares._removal_target(repo, tree, workbench.read_json(hgshares.registry(repo)), managed=True)
+
+
+@pytest.mark.parametrize('action', ['branch', 'worktree'])
+def test_draft_checks_pending_branch_in_another_share_at_creation(client, repo, action):
+    data = proposal(client, action=action, directory='another', branch='feature/login')
+    other = hgshares.bind(repo, dict(vcs='hg', mode='branch', branch='feature/login'), prefer_name=True)
+    tree = client.hub.controller(other.name).cwd
+    code, result = submit(client, data)
+    assert code == 409 and 'Branch already exists' in result['error']
+    assert hgflow.current(repo)['branch'] == 'default' and hgflow.current(tree)['new_branch']
+    hg(tree, 'branch', '--clean')
+    code, result = submit(client, data)
+    assert code == 200, result
+    assert hgflow.current(client.hub.controller(result['id']).cwd)['branch'] == 'feature/login'

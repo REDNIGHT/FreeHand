@@ -31,7 +31,8 @@ def suggestion(cwd: Path, parent: str, data: dict) -> dict:
         here = hgflow.current(tree)
         names = {checkout_guard.worktree_name(base, Path(path)) for path in records} | {main.name}
         branches = {b['branch'] for b in hgflow.refs(tree, 'branches', '--closed', fields='branch')}
-        target = here['branch'] if not here['new_branch'] else ''
+        branches.update(hgshares.working_branches(main, records))
+        target = here['branch']
     else:
         rows = workbench.registered_worktrees(root, details=True)
         here = next((w for w in rows if w['path'] == str(tree)), None)
