@@ -1,7 +1,10 @@
 .net-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .net-settings > .net-actions { margin-bottom: 14px; }
 dialog.settings .card.net-library { flex-direction: column; align-items: stretch; gap: 14px; overflow-wrap: anywhere; }
+.net-toggle { display: flex; align-items: center; gap: 9px; width: fit-content; cursor: pointer; }
+.net-library .what > span, .net-library .net-actions { margin-left: 25px; }
 .net-library .net-actions { justify-content: flex-start; }
+.net-library:has(.net-toggle input:not(:checked)) .what :is(b, span) { opacity: .65; }
 .net-editor { width: min(560px, calc(100vw - 32px)); font-size: 13px; overflow-wrap: anywhere; }
 .net-editor[open] { display: flex; flex-direction: column; gap: 14px; }
 .net-editor .net-field { display: grid; gap: 6px; }

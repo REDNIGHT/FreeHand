@@ -67,7 +67,17 @@
       if (!libraries.length) root.append(el("div", "card empty", tr("No libraries yet.", "尚未添加技能库。")));
       for (const lib of libraries) {
         const card = el("div", "card net-library"), what = el("div", "what"), actions = el("div", "net-actions");
-        what.append(el("b", "", lib.name), el("span", "mono", lib.url));
+        const toggle = el("label", "net-toggle"), active = el("input");
+        active.type = "checkbox";
+        active.checked = lib.enabled;
+        active.setAttribute("aria-label", tr(`Activate ${lib.name}`, `激活 ${lib.name}`));
+        active.onchange = guard(async () => {
+          active.disabled = true;
+          try { await change(() => request("activate", { id: lib.id, enabled: active.checked })); }
+          catch (e) { active.checked = lib.enabled; active.disabled = false; throw e; }
+        });
+        toggle.append(active, el("b", "", lib.name));
+        what.append(toggle, el("span", "mono", lib.url));
         if (lib.description) what.append(el("span", "", lib.description));
         what.append(el("span", "", tr(`${lib.total} skills`, `${lib.total} 个技能`)));
         const update = button(tr("Update", "更新"), async () => {

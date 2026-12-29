@@ -5,7 +5,7 @@ import zipfile
 
 import pytest
 
-from browser_ui import review_screenshots
+from browser_ui import click, review_screenshots
 from test_web_project_panel import select as select_project
 from freehand import net_skills, session
 import test_web_workbench as web
@@ -47,21 +47,28 @@ def test_library_lifecycle_and_failed_sync_preserves_cache(client, isolated_home
         return body
 
     library, = manage('add', url=URL)['libraries']
-    assert library['name'] == 'ECC' and library['total'] == 2
+    assert library['name'] == 'ECC' and library['total'] == 2 and library['enabled']
     key = library['id']
     root = isolated_home / 'net-skills' / key
     assert (root / 'skills/design/scripts/sample.txt').read_text() == 'assets'
     assert not (root / 'docs').exists() and not session.skills(client.hub.cwd)
-    assert json.loads((root / 'config.json').read_text()) == dict(name='ECC', url=URL, description='')
+    assert json.loads((root / 'config.json').read_text()) == dict(name='ECC', url=URL, description='', enabled=True)
     for action in ('toggle', 'skills', 'select'):
         manage(action, id=key, folder=str(client.hub.cwd), status=400)
+    manage('activate', id=key, enabled='false', status=400)
+    manage('activate', id=key, enabled=False)
+    assert not manage('commands')['commands']
+    assert not json.loads((root / 'config.json').read_text())['enabled']
+    assert (root / 'skills/design/scripts/sample.txt').read_text() == 'assets'
     manage('edit', id=key, name='Edited', description='Library')
     github['skills/python/SKILL.md'] = '---\ndescription: Test Python\n---\n'
     updated, = manage('update', id=key)['libraries']
-    assert updated == dict(id=key, name='Edited', description='Library', total=3, url=URL)
+    assert updated == dict(id=key, name='Edited', description='Library', total=3, url=URL, enabled=False)
     assert not list(root.glob('INDEX*'))
     github.clear()
     manage('update', id=key, status=400)
+    assert not manage('commands')['commands']
+    manage('activate', id=key, enabled=True)
     assert {s['name'] for s in manage('commands')['commands']} == {'net-review', 'web-design', 'python'}
     manage('remove', id='../outside', status=400)
     assert not manage('remove', id=key)['libraries'] and not root.exists()
@@ -138,6 +145,11 @@ def test_network_skill_qualification_and_literals(client, github, isolated_home)
     first = str(isolated_home / 'net-skills' / lib['id'])
     assert first in client.hub.expand(c, '//ECC/web-design')
     assert first not in client.hub.expand(c, '//other-library/web-design')
+    net_skills.manage(dict(action='activate', id=lib['id'], enabled=False))
+    assert client.hub.expand(c, '//ECC/web-design') == '//ECC/web-design'
+    assert {cmd['name'] for cmd in net_skills.commands()} == {'web-design', 'net-review'}
+    expanded = client.hub.expand(c, '//web-design')
+    assert 'SKILL.md' in expanded and first not in expanded
 
 
 def test_library_settings_and_double_slash_without_project_controls(client, chrome_page, github):
@@ -162,6 +174,28 @@ def test_library_settings_and_double_slash_without_project_controls(client, chro
     assert p.eval("document.querySelector('.net-library').textContent.includes('5 个技能')")
     assert p.eval("[...document.querySelectorAll('.net-library button')].map(b => b.textContent)") == [
         '编辑', '更新', '移除']
+    assert p.eval("document.querySelector('.net-toggle input').checked")
+    p.eval("freehandNetSkills.load()")
+    p.wait_for("freehandNetSkills.commands?.length === 5")
+    click(p, '.net-toggle input')
+    p.wait_for("!!document.querySelector('.net-toggle input:not(:checked):enabled')")
+    assert p.eval("freehandNetSkills.commands === null")
+    p.eval("freehandNetSkills.load()")
+    p.wait_for("freehandNetSkills.commands?.length === 0")
+    assert client.hub.expand(client.hub.controller(one), '//web-design') == '//web-design'
+    click(p, '.net-toggle input')
+    p.wait_for("!!document.querySelector('.net-toggle input:checked:enabled')")
+    github.clear()
+    github['skills/layout/SKILL.md'] = '---\ndescription: Layout\n---\n'
+    click(p, '.net-add')
+    p.eval(f"document.querySelector('.net-editor input').value = '{URL}/skills';"
+           "document.querySelectorAll('.net-editor input')[1].value = 'UI Design';"
+           "document.querySelector('.net-editor textarea').value = '界面布局与排版';"
+           "document.querySelector('.net-editor .ink').click()")
+    p.wait_for("document.querySelectorAll('.net-toggle input:checked').length === 2")
+    click(p, '.net-library:last-child .net-toggle input')
+    p.wait_for("!!document.querySelector('.net-library:last-child input:not(:checked):enabled')")
+    assert p.eval("document.querySelectorAll('.net-library:last-child button:enabled').length === 3")
     review_screenshots(p, 'net-skills-settings')
     p.eval("document.querySelector('.settings-close').click()")
     p.eval(f"void openSession('{one}')")

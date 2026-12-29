@@ -1644,7 +1644,8 @@
     "Choose a conversation in this project.": "请在当前项目内选择对话。",
     "Choose an empty node in this project.": "请选择此项目中的空节点。",
     "Choose another project to reorder.": "请选择另一个项目来调整顺序。",
-    "Type // in a conversation to use a network skill.": "在对话中输入 // 手动调用网络技能。",
+    "Check a library to activate it. Type // in any conversation to use its skills.":
+      "勾选激活技能库后，可在任意对话中输入 // 手动调用。",
     "Clean working folder": "工作目录干净",
     "Click decay": "点击衰减次数",
     "Close branch": "关闭分支",

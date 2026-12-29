@@ -33,7 +33,8 @@ def _library(key: str) -> Path:
 def _config(folder: Path) -> dict:
     path = folder / 'config.json'
     data = json.loads(path.read_text(encoding='utf-8'))
-    if not isinstance(data, dict) or not all(isinstance(data.get(k), str) for k in ('name', 'url', 'description')):
+    if (not isinstance(data, dict) or not all(isinstance(data.get(k), str) for k in ('name', 'url', 'description'))
+            or not isinstance(data.get('enabled', True), bool)):
         raise session.SettingsError(f'Invalid library settings: {path}')
     return data
 
@@ -123,7 +124,7 @@ def _list() -> list[dict]:
     for folder, config in _libraries():
         total = sum(1 for _ in session.skills_in(folder / 'skills', 'network'))
         result.append(dict(id=folder.name, name=config['name'], description=config['description'], url=config['url'],
-                           total=total))
+                           total=total, enabled=config.get('enabled', True)))
     return sorted(result, key=lambda lib: lib['name'].casefold())
 
 
@@ -133,7 +134,7 @@ def manage(data: dict) -> dict:
         url = str(data.get('url', '')).strip()
         _, _, repo = _source(url)
         config = dict(name=str(data.get('name', '')).strip() or repo, url=url,
-                      description=str(data.get('description', '')).strip())
+                      description=str(data.get('description', '')).strip(), enabled=True)
         _sync(_library(uuid.uuid4().hex), config, True)
     elif action == 'update':
         folder = _library(data.get('id'))
@@ -146,6 +147,11 @@ def manage(data: dict) -> dict:
             config = _config(folder)
             if action == 'remove':
                 shutil.rmtree(folder)
+            elif action == 'activate':
+                if not isinstance(data.get('enabled'), bool):
+                    raise ValueError('Invalid library activation state.')
+                config['enabled'] = data['enabled']
+                session._atomic_write_json(folder / 'config.json', config)
             elif action == 'edit':
                 config.update(name=str(data.get('name', '')).strip() or _source(config['url'])[2],
                               description=str(data.get('description', '')).strip())
@@ -160,6 +166,8 @@ def commands() -> list[dict]:
     with _LOCK:
         items = []
         for folder, config in _libraries():
+            if not config.get('enabled', True):
+                continue
             library = config['name']
             prefix = re.sub('[^a-zA-Z0-9_-]+', '-', library).strip('-') or folder.name[:8]
             for skill in session.skills_in(folder / 'skills', 'network'):
