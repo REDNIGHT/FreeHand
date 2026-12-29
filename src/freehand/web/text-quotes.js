@@ -4,6 +4,11 @@
 const quoteMarkup = /<q>([^<]*)<\/q>/g;
 const quoteLabels = new Map();
 const quoteLabel = (raw, query = "") => {
+  const region = !query && raw.match(/^(.+)\n\d+ × \d+ px\n(?:框选区域|Region) \(/);
+  if (region) {
+    const name = baseName(region[1]).replaceAll("❞", "”").replaceAll("❝", "“");
+    return `❝▣ ${name} · ${document.documentElement.lang === "zh-CN" ? "框选区域" : "Region"}❞`;
+  }
   const limit = 10;
   const text = raw.trim().replace(/\s+/g, " ").replaceAll("❞", "”").replaceAll("❝", "“");
   if (!query && (text.startsWith("/") || windowsPath(text)) && isImagePath(text) && !raw.includes("\n")) {
@@ -102,9 +107,11 @@ function insertQuote(label) {
   revealLastLine();
 }
 
-function quoteHint() {
-  const hint = el("div", "quote-hint", document.documentElement.lang === "zh-CN"
-    ? "按空格键添加到输入框" : "Press Space to add to the message");
+function quoteHint(preview = false) {
+  const zh = document.documentElement.lang === "zh-CN";
+  const drag = zh ? "按住鼠标中键拖动框选，" : "Middle-drag to select a region. ";
+  const space = zh ? "按空格键添加到输入框" : "Press Space to add to the message";
+  const hint = el("div", "quote-hint", (preview ? drag : "") + space);
   hint.setAttribute("role", "status");
   setTimeout(() => hint.remove(), 3000);
   return hint;
@@ -119,7 +126,7 @@ function previewQuoteHint(box) {
     if (sessionStorage.getItem(key)) return;
     sessionStorage.setItem(key, "1");
   } catch { /* private window */ }
-  box.append(quoteHint());
+  box.append(quoteHint(true));
 }
 
 function initTextQuotes() {
@@ -198,4 +205,56 @@ function initTextQuotes() {
     }
     if (start !== input.selectionStart || end !== input.selectionEnd) input.setSelectionRange(start, end);
   });
+}
+
+// Keep the selection in original image pixels, independent of the viewer's zoom and pan.
+function pictureRegion(box, stage, img) {
+  const frame = el("div", "picture-region");
+  const { naturalWidth: w, naturalHeight: h } = img;
+  let start, rect;
+  const point = e => {
+    const r = img.getBoundingClientRect();
+    return {
+      x: Math.round(w * Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))),
+      y: Math.round(h * Math.max(0, Math.min(1, (e.clientY - r.top) / r.height))),
+    };
+  };
+  const paint = () => {
+    if (!rect) return;
+    const r = img.getBoundingClientRect(), s = stage.getBoundingClientRect();
+    frame.style.left = `${r.left - s.left + rect.x * r.width / w}px`;
+    frame.style.top = `${r.top - s.top + rect.y * r.height / h}px`;
+    frame.style.width = `${rect.width * r.width / w}px`;
+    frame.style.height = `${rect.height * r.height / h}px`;
+    if (!frame.isConnected) stage.append(frame);
+  };
+  const clear = () => { start = rect = null; frame.remove(); };
+  img.addEventListener("pointerdown", e => {
+    if (e.button !== 1) return;
+    e.preventDefault();
+    box.focus({ preventScroll: true });
+    clear();
+    start = point(e);
+    img.setPointerCapture(e.pointerId);
+  });
+  const update = e => {
+    if (!start || !img.hasPointerCapture(e.pointerId)) return;
+    const { x, y } = point(e);
+    const width = Math.abs(x - start.x), height = Math.abs(y - start.y);
+    if (width && height) {
+      rect = { x: Math.min(x, start.x), y: Math.min(y, start.y), width, height };
+      paint();
+    } else { rect = null; frame.remove(); }
+  };
+  img.addEventListener("pointermove", update);
+  img.addEventListener("pointerup", e => { update(e); start = null; });
+  img.addEventListener("lostpointercapture", () => { if (start) clear(); });
+  const quote = path => {
+    if (!rect) return path;
+    const { x, y, width, height } = rect;
+    const title = document.documentElement.lang === "zh-CN"
+      ? "框选区域 (像素，左上角为原点)" : "Region (px, top-left origin)";
+    return `${path}\n${w} × ${h} px\n${title}: x=${x}, y=${y}, width=${width}, height=${height}`;
+  };
+  return { paint, clear, quote };
 }

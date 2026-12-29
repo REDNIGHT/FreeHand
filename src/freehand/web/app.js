@@ -1880,7 +1880,7 @@ function showPictures(pictures, at) {
 
     const currentQuotePath = () => !input.disabled && sid === view.session
       && quoteImagePath(pictures[at].data || pictures[at]);
-    let img = null;
+    let img = null, region = null;
     let scale = 1, x = 0, y = 0, fitted = true, loaded = false, alive = true, pinched = false, swipe = null;
     const pointers = new Map();
     // The picture follows the finger toward a neighbour; past either end there is none, so it only gives a little.
@@ -1902,6 +1902,7 @@ function showPictures(pictures, at) {
       img.style.width = `${width}px`;
       img.style.height = `${height}px`;
       img.style.transform = `translate(${x + pull()}px, ${y}px)`;
+      region?.paint();
       stage.classList.toggle("pannable", maxX > 0 || maxY > 0);
       percent.textContent = `${Math.max(1, Math.round(scale * 100))}%`;
       less.disabled = scale <= minScale();
@@ -2029,6 +2030,7 @@ function showPictures(pictures, at) {
       pointers.clear();
       stage.classList.remove("pannable", "dragging");
       percent.textContent = "—";
+      region = null;
       const picture = img = el("img");
       picture.alt = title;
       picture.draggable = false;
@@ -2040,7 +2042,10 @@ function showPictures(pictures, at) {
           picture.dispatchEvent(new Event("error")); return;
         }
         loaded = true; paint();
-        if (currentQuotePath()) previewQuoteHint(box);
+        if (currentQuotePath()) {
+          region = pictureRegion(box, stage, picture);
+          previewQuoteHint(box);
+        }
       }, { once: true });
       picture.addEventListener("error", () => {
         if (alive && img === picture) stage.replaceChildren(el("p", "picture-error", "Could not load this image."));
@@ -2088,7 +2093,8 @@ function showPictures(pictures, at) {
         if (!path) return;
         if (!event.repeat) {
           box.querySelector(".quote-hint")?.remove();
-          insertQuote(rememberQuote(path));
+          insertQuote(rememberQuote(region?.quote(path) || path));
+          region?.clear();
           box.focus({ preventScroll: true });
         }
       } else if (["+", "="].includes(event.key)) zoom(scale * 1.25);

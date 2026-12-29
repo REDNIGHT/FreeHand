@@ -12,10 +12,12 @@ import test_web_timeline as timeline
 page = e2e.page
 
 
-def drag_between(page, start, end):
+def drag_between(page, start, end, button='left'):
+    buttons = 4 if button == 'middle' else 1
     for kind, (x, y) in [('mousePressed', start), ('mouseMoved', end), ('mouseReleased', end)]:
-        page.call('Input.dispatchMouseEvent', {'type': kind, 'x': x, 'y': y, 'button': 'left',
-                                               'buttons': 0 if kind == 'mouseReleased' else 1, 'clickCount': 1})
+        page.call('Input.dispatchMouseEvent', {'type': kind, 'x': x, 'y': y, 'button': button,
+                                               'buttons': 0 if kind == 'mouseReleased' else buttons,
+                                               'clickCount': 1})
 
 
 def image_edges(page, selector):
@@ -86,6 +88,68 @@ def image_pair(tmp_path):
     other = tmp_path / 'variant.svg'
     other.write_text(diagram.read_text().replace('496be5', '16a085').replace('e9efff', 'e2f6f0'))
     return diagram, other
+
+
+def test_middle_drag_quotes_one_region_in_original_pixels(page, tmp_path):
+    diagram, _ = image_pair(tmp_path)
+    srv = FakeResponses([[say('![设计稿](design.svg) ![对照图](variant.svg)')], [say('收到')]])
+    httpd, _ = e2e.serve(tmp_path, srv.url, page)
+    try:
+        page.eval("freehandLanguage('zh')")
+        e2e.send(page, '请展示设计稿')
+        page.wait_for("view.state && !view.state.busy && !!log.querySelector('.say img.md-img')?.naturalWidth")
+        click(page, '.say img.md-img')
+        page.wait_for("picture.querySelector('.quote-hint')?.textContent.includes('中键')")
+        review_screenshots(page, 'region-hint')
+        area = """(() => {
+          const r = picture.querySelector('.picture-stage img').getBoundingClientRect();
+          const b = picture.querySelector('.picture-region').getBoundingClientRect();
+          return [(b.left-r.left)/r.width*240, (b.top-r.top)/r.height*96,
+                  b.width/r.width*240, b.height/r.height*96].map(Math.round);
+        })()"""
+        points = page.eval("""(() => {
+          const r = picture.querySelector('.picture-stage img').getBoundingClientRect();
+          return [[16,16], [80,80], [90,24], [222,72]].map(([x,y]) => [r.x+x*r.width/240, r.y+y*r.height/96]);
+        })()""")
+        a, b, c, d = points
+        drag_between(page, a, b, 'middle')
+        assert page.eval(area) == [16, 16, 64, 64]
+        click(page, '.picture-stage img', button='middle')
+        assert not page.eval("!!picture.querySelector('.picture-region')")
+        drag_between(page, c, (0, 0), 'middle')
+        assert page.eval(area) == [0, 0, 90, 24]
+        drag_between(page, b, a, 'middle')
+        assert page.eval("picture.querySelectorAll('.picture-region').length") == 1
+        assert page.eval(area) == [16, 16, 64, 64]
+        review_screenshots(page, 'region-selected')
+        key(page, '+')
+        drag_between(page, c, b)
+        assert page.eval(area) == [16, 16, 64, 64]
+        key(page, ' ')
+        assert page.eval("picture.open && !picture.querySelector('.picture-region') && !view.images.length")
+        assert page.eval("document.querySelectorAll('#command-marks .quote-chip').length") == 1
+        assert page.eval("input.value.includes('design.svg · 框选区域')")
+        raw = f'{diagram}\n240 × 96 px\n框选区域 (像素，左上角为原点): x=16, y=16, width=64, height=64'
+        assert page.eval('draftText().trim()') == f'<q>{raw}</q>'
+        key(page, '0')
+        drag_between(page, c, d, 'middle')
+        review_screenshots(page, 'region-quote')
+        key(page, ' ')
+        assert page.eval("document.querySelectorAll('#command-marks .quote-chip').length") == 2
+        assert page.eval('draftText()').endswith('x=90, y=24, width=132, height=48</q> ')
+        drag_between(page, a, b, 'middle')
+        key(page, 'ArrowRight')
+        assert not page.eval("!!picture.querySelector('.picture-region')")
+        key(page, 'Escape')
+        click(page, '#input')
+        key(page, 'Enter')
+        page.wait_for("!view.state.busy && log.innerText.includes('收到')")
+        parts = srv.requests[-1]['input'][-1]['content']
+        assert len(parts) == 1 and parts[0]['type'] == 'input_text' and f'<q>{raw}</q>' in parts[0]['text']
+        assert page.eval("log.querySelector('.you .quote-chip').title") == raw
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, srv)
 
 
 def test_space_quotes_current_preview_without_closing_or_stealing_typing(page, tmp_path):
