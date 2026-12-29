@@ -1647,9 +1647,8 @@ function userNode(ev) {
     for (const name of ev.pictures) {
       const img = el("img");
       img.dataset.picture = name;
-      img.src = authURL(`/api/sessions/${view.session}/images/${name}`);
+      inlinePicture(img, `/api/sessions/${view.session}/images/${name}`);
       img.alt = "attached image";
-      img.loading = "lazy";
       pics.append(img);
     }
     pics.addEventListener("click", viewPicture);
@@ -1758,6 +1757,14 @@ function lazySVG(img, sid, path) {
   observer.observe(img);
 }
 
+// Only the inline surface uses the small copy. The viewer, clipboard and downloads use the original.
+function inlinePicture(img, path) {
+  img.loading = "lazy";
+  img.decoding = "async";
+  img.originalURL = authURL(path);
+  img.src = authURL(`${path}${path.includes("?") ? "&" : "?"}thumbnail=1`);
+}
+
 // Pictures shown together are stepped through together: one message's attachments, the composer's, one reply's.
 const PICTURES = ".pics > img, .image-preview > img, img.md-img[src], img.md-img[data-svg]";
 function viewPicture(event) {
@@ -1767,7 +1774,7 @@ function viewPicture(event) {
   let shown = [...(source.closest(".pics, #thumbs, .say")?.querySelectorAll(PICTURES) || [])];
   if (!shown.includes(source)) shown = [source];
   showPictures(shown.map((img) => ({
-    url: isSVG(img.dataset.path) ? null : img.currentSrc || img.src,
+    url: isSVG(img.dataset.path) ? null : img.originalURL || img.currentSrc || img.src,
     title: img.alt, path: img.dataset.path, thumbnail: img,
   })), shown.indexOf(source));
 }
@@ -2170,7 +2177,7 @@ function bindReplyImages(node) {
     else {
       const query = `path=${encodeURIComponent(img.dataset.path)}${reply}`;
       if (reply) img.replyQuery = query;  // Quote exactly the version this image loaded, without its asset ticket.
-      img.src = authURL(`/api/sessions/${view.session}/file?${query}`);
+      inlinePicture(img, `/api/sessions/${view.session}/file?${query}`);
     }
   }
 }
@@ -6052,7 +6059,8 @@ function waitingNode(entry) {
     const pics = el("div", "pics");
     for (const image of entry.images) {
       const img = el("img");
-      img.src = image.url || authURL(`/api/sessions/${sid}/queued-images/${image.picture}`);
+      if (image.url) img.src = image.url;
+      else inlinePicture(img, `/api/sessions/${sid}/queued-images/${image.picture}`);
       img.alt = image.name;
       pics.append(img);
     }

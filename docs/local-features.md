@@ -79,6 +79,7 @@
 | F063 | 网络技能库：设置管理来源和整库激活状态，输入 `//` 手动调用 | `net-skills` | 适配 | 无 |
 | F064 | 侧栏按项目加载与卸载对话，保留项目页、对话树和草稿 | `FreeHand-项目unload` | 应用层 | 无 |
 | F065 | 项目记忆：按项目共享的自由文本、`/` 命令和技能、`//` 网络技能引用 | `net-skills` | 适配 | 无 |
+| F066 | 对话内静态大图缩略图缓存，点开查看原图 | `long-chat-dev` | 应用层 | 无 |
 
 ## 实现、数据与升级检查
 
@@ -177,7 +178,10 @@
 | F064 | `server.py`、`session.py`、`session_search.py`、`waterfall.py` | 按项目过滤摘要和搜索预热，保留排序 |
 | F064 侧栏 | `web/app.js`、`web/session-open.js`、`web/conversation-tree.js`、`web/waterfall.js` | 未加载时仅保留项目行，主动打开搜索结果时加载 |
 | F065 | `extensions/project_memory.py`、`extensions/turn_prompt.py`、`workbench.py` | `config.json` 按项目保存，默认关闭 |
+| F066 | `thumbnails.py`、`server.py`、`web/app.js` | 会话 `.state/thumbnails/`，按图片内容和展示尺寸缓存，最多 64 项 |
 | F037、F041、F065 编辑 | `web/bot-panel.js`、`extensions/project_memory.py`、`workbench.py` | 共用补全与引用解析，分开存储 |
+
+F066 原图权限与回复快照先于缩略图；缩略图只用于行内显示，不改发送、下载、框选坐标或原图预览。动图和 SVG 保持原流程。
 
 F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
 F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。
@@ -639,6 +643,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F063 | `test_net_skills.py`、`test_web_project_panel.py`、`test_usercommands.py` |
 | F064 | `test_server.py`、`test_web_project_panel.py`、`test_waterfall.py` |
 | F065 | `test_project_memory.py`、`test_web_bot_panel.py`、`test_web_project_panel.py`、`test_net_skills.py` |
+| F066 | `test_image_thumbnails.py`、`test_web_streamed_images.py`、`test_web_images.py`、F061 回归 |
 
 新增功能时分配新编号，补齐以上三表。变更时更新对应行；移除时保留编号和替代说明，避免旧记录指向其他功能。
 
