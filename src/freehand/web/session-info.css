@@ -20,7 +20,7 @@
 .session-info .btn { justify-self: end; }
 
 .pop.models .compact-slider { padding: 7px 10px; border-top: 1px solid var(--hair); font-size: 13px; }
-.compact-slider .info-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.compact-slider .info-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .compact-slider .info-row .sub { margin-inline-start: auto; text-align: end; }
 .pop.models .compact-slider input[type=range] { display: block; width: 100%; padding: 0; margin: 6px 0;
   accent-color: var(--accent); cursor: pointer; }
