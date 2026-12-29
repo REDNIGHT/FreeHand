@@ -227,6 +227,8 @@
       fixed.hidden = Boolean(size);
       slider.hidden = !size;
       fixed.disabled = slider.disabled = !saved.enabled;
+      if (size && saved.enabled) percent.before(detail);
+      else fixed.after(detail);
       if (!size) {
         percent.textContent = "tokens";
         fixed.value = threshold.threshold_tokens ?? "";

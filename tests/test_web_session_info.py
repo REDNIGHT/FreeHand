@@ -199,7 +199,14 @@ def test_picker_slider_changes_session_not_defaults_and_syncs_drawer(client, chr
     page.wait_for("!!document.querySelector('.compact-slider input:not(:disabled)')")
     page.eval("window.range = document.querySelector('.compact-slider input'); range.value = 75;"
               "range.dispatchEvent(new Event('input'))")
-    assert page.eval("range.parentNode.textContent.includes('375,000 / 500,000 tokens')")
+    assert page.eval("""(() => {
+        const row = range.parentNode.querySelector('.info-row');
+        const detail = row.querySelector('.sub'), percent = row.querySelector('b').getBoundingClientRect();
+        const count = detail.getBoundingClientRect();
+        return detail.textContent === '375,000 / 500,000 tokens' && count.right < percent.left
+            && count.top < percent.bottom && count.bottom > percent.top
+            && getComputedStyle(row).alignItems === 'baseline';
+    })()""")
     assert c.state()['compaction']['threshold_tokens'] == 400000
     page.eval("range.dispatchEvent(new Event('change'))")
     page.wait_for("document.querySelector('.threshold-fields input:last-of-type')?.value === '75'")
