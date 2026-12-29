@@ -523,10 +523,15 @@ def test_bookmark_field_filters_and_activates_only_on_create(client, repo, chrom
     open_new(page, client)
     page.eval("freehandLanguage('zh')")
     assert fields(page)[3] == 'work'
+    options = "[...document.querySelectorAll('.draft-bookmarks button')].map(b=>b.title)"
+    edit(page, 'bookmark', '')
+    assert page.eval(options) == ['review/login', 'work', '无书签']
+    review_screenshots(page, 'hg-available-bookmarks')
+    edit(page, 'bookmark', 'review/release')
+    assert not page.eval(options)
+    assert page.eval("document.querySelector('[name=bookmark]').parentNode.dataset.state") == 'conflict'
     edit(page, 'bookmark', 'ReV')
-    assert page.eval("[...document.querySelectorAll('.draft-bookmarks button')].map(b=>b.title)") == [
-        'review/login', 'review/release']
-    assert page.eval("document.querySelector('.draft-bookmarks button:disabled').title") == 'review/release'
+    assert page.eval(options) == ['review/login']
     review_screenshots(page, 'hg-bookmark-filter')
     key(page, 'Enter')
     assert selected(page) == ['default', 'review/login']

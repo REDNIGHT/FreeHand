@@ -167,15 +167,11 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
 
   function bookmarks(p, list, query) {
     const field = p.fields.bookmark;
-    function add(name, otherBranch) {
+    function add(name) {
       const row = button('draft-target', name || tr('No bookmark'), icon('bookmark'),
         name ? el('bdi', 'raw', name) : tr('No bookmark'));
       row.tabIndex = -1;
       row.setAttribute('aria-pressed', String(field.value.trim() === name));
-      if (otherBranch) {
-        row.append(icon('gitbranch'), el('bdi', 'raw', otherBranch));
-        row.disabled = true;
-      }
       row.onclick = () => {
         field.value = name;
         field.dispatchEvent(new Event('input'));
@@ -184,7 +180,7 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
       list.append(row);
     }
     for (const [name, otherBranch] of p.bookmarks) {
-      if (name.toLowerCase().includes(query)) add(name, otherBranch);
+      if (!otherBranch && name.toLowerCase().includes(query)) add(name);
     }
     if (!query) add('');
     if (!list.childElementCount && field.parentNode.dataset.state === 'new') {

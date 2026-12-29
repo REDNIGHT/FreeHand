@@ -45,7 +45,6 @@
 #checkout-draft:has(> .draft-summary) { margin-top: 1lh; }
 .draft-summary { display: grid; grid-template-columns: 4fr repeat(3, 7fr); padding-bottom: 8px; color: var(--muted); }
 .draft-summary:has([name=bookmark]) { grid-template-columns: 4fr repeat(4, 6fr); }
-.draft-bookmarks button:disabled { opacity: .55; }
 .draft-summary > * { display: flex; align-items: center; min-width: 0; gap: 6px;
   padding: 5px 8px; border: 1px solid var(--hair); border-radius: 7px; background: var(--fill); }
 .draft-summary > :focus-within { border-color: var(--violet); color: var(--violet); background: var(--bg); }
