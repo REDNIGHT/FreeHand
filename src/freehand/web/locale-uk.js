@@ -1861,6 +1861,13 @@ export default {
   "Unable to connect to the local service.": "Не вдалося підключитися до локального сервісу.",
   "Delete branch": "Видалити гілку",
   "Merge $1 into $2?": "Злити $1 з $2?",
+  "Removing…": "Видалення…",
+  "Worktree removed": "Робоче дерево видалено",
+  "Removed from list": "Видалено зі списку",
+  "Delete the clean working folder from disk. The branch and history are kept.":
+    "Видалити чисту робочу теку з диска. Гілка та історія збережуться.",
+  "Move this clean Share to the system Trash.": "Перемістити чистий Share до системного кошика.",
+  "Could not update the worktree list. Click refresh.": "Не вдалося оновити список. Натисніть «Оновити».",
   "Remove worktree?": "Видалити робоче дерево?",
   "Remove skill?": "Видалити навичку?",
   "restored": "Відновлено",
@@ -1952,8 +1959,6 @@ export default {
   "Cannot read file: ": "Не можна прочитати файл: ",
   "Cannot safely verify the worktree and its conversations.":
     "Не можна безпечно перевірити дерево роботи та його розмови.",
-  "Cannot verify this Share. Only the list entry can be removed.":
-    "Не можна перевірити цей розділ. Можна видалити тільки запис списку.",
   "Change only this conversation’s branch, not the files": "Змінить тільки цю розмову, а не файли",
   "Changes apply after this turn.": "Зміни застосовуються після цього повороту.",
   "Check a library to activate it. Type // in any conversation to use its skills.":
@@ -2040,7 +2045,6 @@ export default {
   "Delete bookmark?": "Видалити: Закладка?",
   "Delete this node?": "Зминути цей вузол?",
   "Delete this plan and history? The conversation stays.": "Видалити розклад та історію запусків? Розмова залишиться.",
-  "Delete worktree": "Видалити робоче дерево",
   "Depends on": "Залежно від",
   "Description": "Опис",
   "Difficulty": "Складність",
@@ -2127,12 +2131,6 @@ export default {
   "Last context usage": "Останнє використання контексту",
   "Last refresh": "Останнє оновлення",
   "Last refresh: ": "Останнє оновлення: ",
-  "Leave unchecked to keep all files. Deleting moves a clean Share to the system Trash.":
-    "Не позначайте, щоб зберегти всі файли. Видалення переміщує Share без змін до системного кошика.",
-  ["Leave unchecked to remove only this row until refresh. Checking deletes the clean working folder "
-    + "from disk but keeps the branch and history."]:
-    "Без позначки рядок зникне до оновлення. З позначкою робочу теку без змін буде видалено з диска. "
-      + "Гілка й історія збережуться.",
   "Left line: clicks on other conversations": "Ліва рядка: клик на інші розмови",
   "Let AI schedule the next wake": "Дозволити ШІ запланувати наступний запуск",
   "Library description": "Опис бібліотеки",
@@ -2238,8 +2236,6 @@ export default {
   "Only add new tasks": "Додавати тільки нові завдання",
   "Only conversations in this project can be referenced": "Тільки розмови в цьому проекті можуть бути посиланнями",
   "Only static SVG images can be previewed.": "Ви можете переглядати тільки статичні зображення SVG.",
-  "Only this row is removed. Refresh to show it again.":
-    "Тільки ця рядка видаляється. відновлюйте, щоб показати її знову.",
   "Open a conversation to use AI Cleanup": "Відкрити діалог для використання AI Cleanup",
   "Open this conversation's Scheduled tasks": "Відкрити заплановані завдання цієї розмови",
   "Opening the conversation timed out. Select it again to retry.":

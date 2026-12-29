@@ -17,7 +17,15 @@ from freehand.workbench import require, WorkbenchError
 
 STALE = 'Worktree changed. Refresh and try again. 工作树已变化，请刷新后重试。'
 _VERSION = 2
-_active: dict[Path, Future] = {}
+
+
+class _Refresh(Future):
+    def __init__(self):
+        super().__init__()
+        self.removed = []
+
+
+_active: dict[Path, _Refresh] = {}
 _lock = threading.Lock()
 
 
@@ -138,6 +146,36 @@ def verify_selection(cwd: Path, data: dict) -> None:
                 'Not a linked worktree of this repository. 目标不是当前仓库的附加工作树。', 409)
 
 
+def _drop(data: dict, target: str, identity: str) -> bool:
+    for row in data['worktrees']:
+        if row['path'] == target and row.get('identity') == identity:
+            data['worktrees'].remove(row)
+            data['occupancy'].pop(target, None)
+            return True
+    return False
+
+
+def removed(cwd: Path, selection: dict, result: dict) -> None:
+    if 'snapshot_identity' not in selection:
+        return
+    target, identity = selection['path'], selection['snapshot_identity']
+    try:
+        project = _project(cwd)
+        if not project:
+            return
+        path = project[2]
+        with _lock:
+            # A manual refresh already in flight may still have the old row in memory.
+            if path in _active:
+                _active[path].removed.append((target, identity))
+            data = _read(path)
+            if _drop(data, target, identity):
+                session._atomic_write_json(path, data)
+    except (OSError, ValueError):
+        # Do not report a failed deletion or invite a retry after a successful checkout operation.
+        result['snapshot_error'] = True
+
+
 def _paths(root: Path, kind: str, discover: bool) -> dict:
     if kind == 'git':
         rows = workbench.registered_worktrees(root, details=True, snapshot=True)
@@ -215,7 +253,10 @@ def _build(bench, project, discover):
                 yield 'ref', row
     require(_project(root) == project, STALE, 409)
     data['refreshed'] = time.time()
-    session._atomic_write_json(path, data)
+    with _lock:
+        for target, identity in _active[path].removed:
+            _drop(data, target, identity)
+        session._atomic_write_json(path, data)
     yield 'done', data
 
 
@@ -226,7 +267,7 @@ def refresh(bench, cwd: Path, discover: bool = False):
     require(not discover or kind == 'hg', STALE, 409)
     with _lock:
         owner = path not in _active
-        job = _active.setdefault(path, Future())
+        job = _active.setdefault(path, _Refresh())
     if not owner:
         job.result()
         yield {'stage': 'done', **read(cwd)}

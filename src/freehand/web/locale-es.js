@@ -1875,6 +1875,13 @@ export default {
   "Remove remote?": "¿Eliminar el remoto?",
   "Unable to connect to the local service.": "No se puede conectar con el servicio local.",
   "Delete branch": "Eliminar rama",
+  "Removing…": "Quitando…",
+  "Worktree removed": "Árbol de trabajo eliminado",
+  "Removed from list": "Quitado de la lista",
+  "Delete the clean working folder from disk. The branch and history are kept.":
+    "Eliminar la carpeta de trabajo limpia. Se conservan la rama y el historial.",
+  "Move this clean Share to the system Trash.": "Mover este Share limpio a la papelera del sistema.",
+  "Could not update the worktree list. Click refresh.": "No se pudo actualizar la lista. Pulsa Actualizar.",
   "Remove worktree?": "¿Eliminar el árbol de trabajo?",
   "Remove skill?": "¿Eliminar la habilidad?",
   "restored": "Restaurado",
@@ -1969,8 +1976,6 @@ export default {
   "Cannot read file: ": "No se puede leer el archivo: ",
   "Cannot safely verify the worktree and its conversations.":
     "No puede verificar de forma segura el árbol de trabajo y sus conversaciones.",
-  "Cannot verify this Share. Only the list entry can be removed.":
-    "No se puede verificar este Compartir. Sólo se puede eliminar la entrada de la lista.",
   "Change only this conversation’s branch, not the files": "Cambiar sólo la rama de esta conversación, no los archivos",
   "Changes apply after this turn.": "Los cambios se aplican después de este turno.",
   "Check a library to activate it. Type // in any conversation to use its skills.":
@@ -2058,7 +2063,6 @@ export default {
   "Delete this node?": "¿Eliminar este nodo?",
   "Delete this plan and history? The conversation stays.":
     "¿Eliminar este plan y su historial? La conversación se conservará.",
-  "Delete worktree": "Eliminar árbol de trabajo",
   "Depends on": "Depende de la",
   "Description": "Descripción",
   "Difficulty": "Dificultad",
@@ -2144,13 +2148,6 @@ export default {
   "Last context usage": "Último uso del contexto",
   "Last refresh": "Última actualización",
   "Last refresh: ": "Última actualización: ",
-  "Leave unchecked to keep all files. Deleting moves a clean Share to the system Trash.":
-    "No marques la casilla para conservar los archivos. La eliminación mueve el Share sin cambios a la "
-      + "papelera del sistema.",
-  ["Leave unchecked to remove only this row until refresh. Checking deletes the clean working folder "
-    + "from disk but keeps the branch and history."]:
-    "Sin marcar, solo se oculta esta fila hasta actualizar. Al marcar, se borra del disco la carpeta de "
-      + "trabajo sin cambios, pero se conservan la rama y el historial.",
   "Left line: clicks on other conversations": "Línea izquierda: clics en otras conversaciones",
   "Let AI schedule the next wake": "Dejar que la IA programe la próxima ejecución",
   "Library description": "Descripción de la biblioteca",
@@ -2258,8 +2255,6 @@ export default {
   "Only conversations in this project can be referenced":
     "Sólo se pueden hacer referencias a las conversaciones de este proyecto",
   "Only static SVG images can be previewed.": "Solo se pueden ver imágenes SVG estáticas.",
-  "Only this row is removed. Refresh to show it again.":
-    "Sólo esta fila se elimina. Reactualizar para mostrarlo de nuevo.",
   "Open a conversation to use AI Cleanup": "Abrir una conversación para usar AI Cleanup",
   "Open this conversation's Scheduled tasks": "Abre las tareas programadas de esta conversación",
   "Opening the conversation timed out. Select it again to retry.":

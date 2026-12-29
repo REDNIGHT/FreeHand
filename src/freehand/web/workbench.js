@@ -523,7 +523,7 @@
     box.append(figure, legend);
     return box;
   }
-  const hgWorktreeName = (path) => baseName(path.startsWith("/") ? path : path.replaceAll("\\", "/"));
+  const worktreeName = (path) => baseName(path.startsWith("/") ? path : path.replaceAll("\\", "/"));
 
   const activity = window.freehandCheckoutActivity;
 
@@ -777,13 +777,32 @@
         if (!draw) body.replaceChildren(text(message, "wb-error"));
         else { panel.tab = previous; toast(message); }
       },
+      removeButton(data, tree, operation, note, label) {
+        const deleting = operation === "worktree-remove";
+        const title = deleting ? tr("Remove worktree?") : label;
+        const remove = button(label, async () => {
+          const { path, identity } = tree;
+          if (!await confirmDialog(title, `${path}\n${note}`, label, { danger: deleting }) || !current(data)) return;
+          remove.textContent = tr("Removing…");
+          try {
+            const result = await worktreeAction(sid, data, operation,
+              { path, confirm: true, snapshot_identity: identity });
+            const message = result.trashed ? tr("Share moved to the system Trash")
+              : deleting ? tr("Worktree removed") : tr("Removed from list");
+            toast(`${message}: ${worktreeName(path)}`);
+            if (result.snapshot_error) toast(tr("Could not update the worktree list. Click refresh."));
+            panel.removeRow(tree);
+          } finally { remove.textContent = label; }
+        }, data.vcs === "hg" ? "hg-remove danger" : "danger");
+        return remove;
+      },
       removeRow(tree) {
         // Don't move the next row under a pressed pointer. A manual refresh may have replaced its DOM node.
         if (pressed) { removed.push(tree); return; }
         for (const row of body.querySelectorAll(".git-worktree, .hg-worktree")) {
           if (row.tree.path === tree.path && row.tree.identity === tree.identity) {
             row.remove();
-            signature = null; // A refresh can restore a dismissed row even when the snapshot is unchanged.
+            signature = null;
             tools?.filter();
             break;
           }
@@ -879,8 +898,7 @@
         if (["pending", "diverged", "conflict"].includes(result.result)) panel.tab = "Changes";
       }
       if (result.total) toast(tr("Synchronized $1 changesets", result.total));
-      if (result.trashed) toast(tr("Share moved to the system Trash"));
-      if (result.share) toast(tr("Worktree created: ") + hgWorktreeName(result.share));
+      if (result.share) toast(tr("Worktree created: ") + worktreeName(result.share));
       if (!action.startsWith("worktree-")) await freehandPanels.refresh();
     };
     const info = el("span", "git-branch hg-revision");
@@ -1150,25 +1168,12 @@
         }
         if (!data.worktree && !w.main) {
           const removable = w.managed || w.canTrash;
-          const action = removable ? tr("Remove") : w.unregistered ? tr("Remove from list")
-            : tr("Unregister");
-          const remove = button(tr("Remove"), async () => {
-            const check = el("input");
-            check.type = "checkbox";
-            check.disabled = !removable || !w.identity;
-            const option = el("label", "wb-row");
-            option.append(check, tr("Delete worktree"));
-            const note = !removable ? tr("Keep all files on disk. Verify and trust both folders before deleting.")
-              : !w.identity ? tr("Cannot verify this Share. Only the list entry can be removed.")
-              : tr("Leave unchecked to keep all files. Deleting moves a clean Share to the system Trash.");
-            const title = removable ? tr("Remove worktree?") : action;
-            if (!await confirmDialog(title, `${path}\n${note}`, action, { extra: option, danger: removable })) return;
-            const operation = check.checked && !check.disabled ? "worktree-remove" : w.managed ? "worktree-hide"
-              : w.unregistered ? "worktree-dismiss" : "worktree-forget";
-            await op(operation, { path, confirm: true, snapshot_identity: w.identity });
-            panel.removeRow(w);
-          }, "hg-remove danger");
-          remove.title = action;
+          const operation = removable ? "worktree-remove" : w.unregistered ? "worktree-dismiss" : "worktree-forget";
+          const label = removable ? tr("Remove") : w.unregistered ? tr("Remove from list") : tr("Unregister");
+          const note = removable ? tr("Move this clean Share to the system Trash.")
+            : tr("Keep all files on disk. Verify and trust both folders before deleting.");
+          const remove = panel.removeButton(data, w, operation, note, label);
+          remove.disabled = !w.identity;
           controls.push(remove);
         }
         const title = state || tr("Branch unavailable");
@@ -1569,23 +1574,9 @@
             const change = button(current ? tr("Current") : tr("Switch"),
               () => window.freehandPanels.switchWorktree(w, data.cwd));
             change.disabled = current || !view.state?.project || "bare" in w || "prunable" in w;
-            const remove = button(tr("Remove"), async () => {
-              const check = el("input");
-              check.type = "checkbox";
-              check.disabled = path === main || "bare" in w || "prunable" in w;
-              const option = el("label", "wb-row");
-              option.append(check, tr("Delete worktree"));
-              const note = check.disabled ? tr("Only this row is removed. Refresh to show it again.")
-                : tr("Leave unchecked to remove only this row until refresh. Checking deletes the clean working "
-                  + "folder from disk but keeps the branch and history.");
-              if (!await confirmDialog(tr("Remove worktree?"), `${path}\n${note}`,
-                tr("Remove"), { extra: option, danger: true }) || !active(body)) return;
-              if (check.checked && !check.disabled) {
-                await op("worktree-remove", { path, confirm: true, snapshot_identity: w.identity });
-              }
-              panel.removeRow(w);
-            }, "danger");
-            remove.disabled = current;
+            const remove = panel.removeButton(data, w, "worktree-remove",
+              tr("Delete the clean working folder from disk. The branch and history are kept."), tr("Remove"));
+            remove.disabled = current || path === main || "bare" in w || "prunable" in w || !w.identity;
             const entry = card(branch || tr("Detached HEAD"), path, ...(sid ? [change] : []),
               button("Open project", () => addProject(path)), remove);
             entry.classList.add("git-worktree");
