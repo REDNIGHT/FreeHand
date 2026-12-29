@@ -5,6 +5,7 @@ import json
 import re
 
 from freehand import conversation_tree, session, task_panel as panel
+from freehand.extensions.history import assistant_records
 
 
 def message(root, item, task_path, sources):
@@ -38,14 +39,9 @@ def message(root, item, task_path, sources):
 
 
 def _discovery_tasks(c):
-    # Some providers don't stream text. Read only the last model call, not the whole conversation.
     text = ''
-    with (c.dir / 'log' / 'journal.jsonl').open('rb') as stream:
-        stream.seek(c._reply_start)
-        for line in stream:
-            record = json.loads(line)
-            if record.get('kind') == 'assistant':
-                text = record.get('text', '')
+    for record in assistant_records(c):
+        text = record.get('text', '')
     blocks = re.findall(r'```(?:json)?\s*(\{.*?\})\s*```', text, re.S | re.I)
     payload = json.loads(blocks[-1] if blocks else text)
     panel.require(isinstance(payload, dict), '缺少任务结果对象')

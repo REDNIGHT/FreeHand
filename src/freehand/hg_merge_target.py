@@ -9,7 +9,7 @@ from pathlib import Path
 
 from freehand import conversation_branch, hgflow, hgshares
 from freehand.control_events import ControlError
-from freehand.merge_target import STALE, MergeBlocked, ai_enabled, handoff, record_merge
+from freehand.merge_target import STALE, MergeBlocked, ai_enabled, confirmed_incoming, handoff, record_merge
 from freehand.vcs import HgError, hg, hg_root
 from freehand.workbench import WorkbenchError, read_json, require
 
@@ -355,8 +355,7 @@ def operate(bench, c, root: Path, data: dict) -> dict:
                 ref = _ref(dest, checkout)
             require(all(isinstance(ref.get(k), str) for k in ('branch', 'bookmark')), STALE, 409)
             return _save(c, Path(data['expected_cwd']), root, main, records, here, ref)
-        incoming = data.get('action') == 'merge-from-main'
-        require((incoming or data.get('action') == 'merge') and data.get('confirm') is True, 'Confirm the merge.')
+        incoming = confirmed_incoming(data)
         prefs = conversation_branch.merge_prefs(c.dir)
         state = _state(root, root, main, records, here, prefs, menu=False)
         require(state.get('destination') == ref and data.get('target') == ref['branch']

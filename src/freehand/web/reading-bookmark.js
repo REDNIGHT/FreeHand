@@ -95,6 +95,21 @@ window.readingBookmark = (() => {
     return go(page.bookmark);
   }
 
+  function locateBlock(page, ask, index) {
+    const blocks = [];
+    let node = ask.nextElementSibling;
+    if (node && node === page.before) node = node.nextElementSibling;
+    while (node && !node.matches(`${question}, .history-edge`)) {
+      blocks.push(node);
+      node = node.nextElementSibling;
+    }
+    // Positive positions count from the start, negative ones from the end of a sliced reply.
+    const block = blocks.at(index > 0 ? index - 1 : index);
+    if (node && node === page.range?.gap && (!block || index < 0)) return { block, edge: node };
+    if (page.before?.question === ask && (!block || index > 0)) return { block, edge: page.before };
+    return { block };
+  }
+
   async function go(value, glide) {
     const id = view.session, page = log.timelinePage;
     if (value.bottom || !page.total || (!glide && value.total > page.total)) return;
@@ -119,26 +134,13 @@ window.readingBookmark = (() => {
         return;
       }
       let element = ask;
-      if (value.block) {
-        while (current()) {
-          const blocks = [];
-          let node = ask.nextElementSibling;
-          if (node && node === page.before) node = node.nextElementSibling;
-          while (node && !node.matches(`${question}, .history-edge`)) {
-            blocks.push(node);
-            node = node.nextElementSibling;
-          }
-          const forward = node && node === page.range?.gap;
-          const block = blocks.at(value.block > 0 ? value.block - 1 : value.block);
-          // Slices can be joined from either end. Load only as far as the saved block.
-          const edge = forward && (!block || value.block < 0) ? node
-            : page.before?.question === ask && (!block || value.block > 0) ? page.before : null;
-          if (!edge || edge.failed) { element = block || ask; break; }
-          // Inserting the jump window can trigger native scroll anchoring before the next page.
-          rememberReading(null);
-          await loadHistoryEdge(page, edge);
-          if (!current() || !ask.isConnected) return;
-        }
+      while (value.block && current()) {
+        const { block, edge } = locateBlock(page, ask, value.block);
+        if (!edge || edge.failed) { element = block || ask; break; }
+        // Inserting the jump window can trigger native scroll anchoring before the next page.
+        rememberReading(null);
+        await loadHistoryEdge(page, edge);
+        if (!current() || !ask.isConnected) return;
       }
       const range = character(element, value.offset);
       const origin = log.getBoundingClientRect().top;

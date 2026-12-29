@@ -2075,7 +2075,6 @@ export default {
   "Hg unavailable": "Hg: Không khả dụng",
   "History includes return merges. No merge into main needed.":
     "Lịch sử bao gồm các hợp nhất trả về. Không cần hợp nhất vào chính.",
-  "Hold $1 and drag to select a region. ": "Giữ $1 và kéo để chọn vùng. ",
   "Image background": "Hình ảnh nền",
   "Import to AGENTS.md": "Nhập → AGENTS.md",
   "Import with AI": "Nhập bằng AI",
@@ -2247,7 +2246,8 @@ export default {
   "Play": "Phát",
   "Playback position": "Vị trí phát lại",
   "Prefix": "Tiền tố",
-  "Press Space to add to the message": "Nhấn Space để thêm vào thông điệp",
+  "Add quote": "Thêm trích dẫn",
+  "Space": "Phím cách",
   "Priority": "Mức ưu tiên",
   "Progress %": "Tiến độ (%)",
   "Progress updates saved": "Cập nhật tiến trình được lưu",

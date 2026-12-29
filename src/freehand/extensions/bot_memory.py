@@ -5,6 +5,8 @@ from concurrent.futures import Future
 import json
 import re
 
+from freehand.extensions.history import assistant_records
+
 
 TITLE = '请根据当前对话整理 Bot 记忆，生成一份供我确认的建议。'
 
@@ -25,14 +27,9 @@ def message(memory: str, limit: int) -> str:
 
 
 def proposal(c, limit: int) -> str:
-    # Read the final model call, not streamed fragments, intermediate tool calls or earlier suggestions.
     reply = ''
-    with (c.dir / 'log' / 'journal.jsonl').open('rb') as journal:
-        journal.seek(c._reply_start)
-        for line in journal:
-            entry = json.loads(line)
-            if entry.get('kind') == 'assistant':
-                reply = entry['text']
+    for record in assistant_records(c):
+        reply = record['text']
     blocks = re.findall(r'^```memory[ \t]*\r?\n(.*?)^```[ \t]*\r?$', reply, re.M | re.S)
     memory = blocks[0].strip() if len(blocks) == 1 else ''
     if not memory or len(memory) > limit:

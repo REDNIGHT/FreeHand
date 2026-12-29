@@ -2092,7 +2092,6 @@ export default {
   "Hg unavailable": "Hg: Tidak tersedia",
   "History includes return merges. No merge into main needed.":
     "Sejarah termasuk penggabungan kembali. Tidak perlu penggabongan ke utama.",
-  "Hold $1 and drag to select a region. ": "Tahan $1 dan seret untuk memilih area. ",
   "Image background": "Latar belakang gambar",
   "Import to AGENTS.md": "Impor → AGENTS.md",
   "Import with AI": "Impor dengan AI",
@@ -2262,7 +2261,8 @@ export default {
   "Play": "Putar",
   "Playback position": "Posisi pemutaran",
   "Prefix": "Awalan",
-  "Press Space to add to the message": "Tekan Space untuk menambahkan ke pesan",
+  "Add quote": "Tambahkan kutipan",
+  "Space": "Spasi",
   "Priority": "Prioritas",
   "Progress %": "Kemajuan (%)",
   "Progress updates saved": "Perbaruian kemajuan disimpan",

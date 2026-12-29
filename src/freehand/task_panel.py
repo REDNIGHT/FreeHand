@@ -171,8 +171,6 @@ def archive_entries(root, issues):
 def collect(paths, issues, *, archived=False):
     items, names, duplicates = {}, {}, set()
     for path in paths:
-        if not path:
-            continue
         try:
             item = load_task(path, archived=archived)
             key = item['id']
@@ -329,19 +327,23 @@ class Board:
                       if k in self.suspects or name in self.files]
         return {**snapshot(self.items, self.files, self.issues, self.names), 'duplicates': duplicates}
 
+    def _matching_archive_titles(self, rows):
+        # Filenames are only a prefilter: sanitizing or truncating a title can lose information.
+        candidates = {title_hint(row['title']) for row in rows
+                      if isinstance(row, dict) and isinstance(row.get('title'), str)}
+        if not candidates:
+            return
+        for path in self.files.values():
+            title = _NAMED.fullmatch(path.name)[1]
+            if not title.endswith('…') and title_hint(title) not in candidates:
+                continue
+            with contextlib.suppress(ValueError):
+                yield title_key(load_task(path, archived=True)['title'])
+
     def add(self, rows, *, discover=False):
         require(isinstance(rows, list), '需要任务数组')
         titles = self.titles()
-        # File stems are only a prefilter. A sanitized title is not itself an identity.
-        candidates = {title_hint(row['title']) for row in rows
-                      if isinstance(row, dict) and isinstance(row.get('title'), str)}
-        for path in self.files.values() if candidates else ():
-            named = _NAMED.fullmatch(path.name)
-            if not named[1].endswith('…'):
-                if title_hint(named[1]) not in candidates:
-                    continue
-            with contextlib.suppress(ValueError):
-                titles.add(title_key(load_task(path, archived=True)['title']))
+        titles.update(self._matching_archive_titles(rows))
         pending = {}
         fields = EDIT | PROGRESS | DETAILS
         if discover:

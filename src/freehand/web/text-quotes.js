@@ -116,35 +116,11 @@ function insertQuote(label) {
   revealLastLine();
 }
 
-function quoteHint(preview = false) {
-  const key = MOD === "⌘" ? "⌥ Option" : "Alt";
-  const drag = freehandI18n.tr("Hold $1 and drag to select a region. ", key);
-  const space = freehandI18n.tr("Press Space to add to the message");
-  const hint = el("div", "quote-hint", (preview ? drag : "") + space);
-  hint.setAttribute("role", "status");
-  setTimeout(() => hint.remove(), 3000);
-  return hint;
-}
-
-let previewHinted = false;
-function previewQuoteHint(box) {
-  if (previewHinted) return;
-  previewHinted = true;
-  const key = "freehand.previewQuoteHintSeen";
-  try {
-    if (sessionStorage.getItem(key)) return;
-    sessionStorage.setItem(key, "1");
-  } catch { /* private window */ }
-  box.append(quoteHint(true));
-}
+const quoteMenuItem = action => ["Add quote", action, "add-quote", "Space"];
 
 function initTextQuotes() {
   const picture = "img.md-img[data-path], img[data-picture]";
-  let hint, held = false, drag;
-  const hintKey = "freehand.quoteHintSeen";
-  let hinted = false;
-  try { hinted = sessionStorage.getItem(hintKey) === "1"; } catch { /* private window */ }
-  const hide = () => hint?.remove();
+  let held = false, drag;
   const selection = () => {
     const sel = getSelection();
     if (input.disabled || dialog.open || sel.isCollapsed || log.querySelector(".welcome")) return null;
@@ -171,24 +147,10 @@ function initTextQuotes() {
       getSelection().removeAllRanges();
       getSelection().addRange(range);
     }
-    if (hinted) return;
-    const picked = selection();
-    if (!picked) return;
-    hinted = true;
-    try { sessionStorage.setItem(hintKey, "1"); } catch { /* this page still remembers */ }
-    const rect = picked.range.getBoundingClientRect();
-    hint = quoteHint();
-    document.body.append(hint);
-    const left = (rect.left + rect.right - hint.offsetWidth) / 2;
-    hint.style.left = `${Math.max(8, Math.min(left, innerWidth - hint.offsetWidth - 8))}px`;
-    hint.style.top = `${Math.max(8, rect.top - hint.offsetHeight - 6)}px`;
   });
-  document.addEventListener("selectionchange", () => { if (hint?.isConnected && !selection()) hide(); });
-  log.addEventListener("scroll", hide, { passive: true });
   document.addEventListener("keyup", e => { if (e.key === " ") held = false; }, true);
   const insert = (picked, paths) => {
     const label = selectedQuotes(picked.sel, picked.images, paths);
-    hide();
     picked.sel.removeAllRanges();
     insertQuote(label);
   };
@@ -200,6 +162,25 @@ function initTextQuotes() {
         || picked.sel.isCollapsed || picked.sel.getRangeAt(0) !== picked.range) return;
     insert(picked, paths);
   }, true);
+  const addSelection = picked => {
+    if (picked.images.some(img => img.replyQuery)) void quoteReplies(picked);
+    else insert(picked, picked.images.map(quoteImagePath));
+  };
+  log.addEventListener("contextmenu", event => {
+    if (event.defaultPrevented || event.target.closest("input, textarea, [contenteditable]")) return;
+    const picked = selection();
+    const rows = picked ? [
+      ["Copy", () => document.execCommand("copy"), "", `${MOD}C`],
+      quoteMenuItem(() => {
+        if (selection()?.range === picked.range) addSelection(picked);
+      }),
+    ] : [];
+    // A file inside a selection gets both sets of actions in one menu.
+    if (handleFileClick(event, rows)) return;
+    if (!picked) return;
+    event.preventDefault();
+    popMenu(log, rows, "quote-menu", event);
+  });
   document.addEventListener("keydown", e => {
     if (e.key !== " " || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || composing(e)) return;
     if (held && e.repeat) { e.preventDefault(); return; }
@@ -209,8 +190,7 @@ function initTextQuotes() {
     if (!picked) return;
     e.preventDefault();
     held = true;
-    if (picked.images.some(img => img.replyQuery)) void quoteReplies(picked);
-    else insert(picked, picked.images.map(quoteImagePath));
+    addSelection(picked);
   }, true);
 
   // Keep native caret movement and replacement, but never leave half a quote in the draft.

@@ -80,6 +80,10 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
     assert page.eval("document.activeElement.title") == "feature/001"
     key(page, "End")
     assert page.eval("document.activeElement.title") == "main"
+    key(page, "ArrowDown")
+    assert page.eval("document.activeElement.title") == "feature/001"
+    key(page, "ArrowUp")
+    assert page.eval("document.activeElement.title") == "main"
     search(page, "URE/20")
     assert page.eval("[...document.querySelectorAll('.branch-list button')].map(b => b.title)") == branches[200:205]
     search(page, "")

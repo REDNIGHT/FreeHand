@@ -2092,7 +2092,6 @@ export default {
   "Hg unavailable": "Hg: Indisponível",
   "History includes return merges. No merge into main needed.":
     "Histórico inclui fusões de retorno. Não é necessária fusão em principal.",
-  "Hold $1 and drag to select a region. ": "Segure $1 e arraste para selecionar uma região. ",
   "Image background": "Fundo da imagem",
   "Import to AGENTS.md": "Importar → AGENTS.md",
   "Import with AI": "Importar com IA",
@@ -2260,7 +2259,8 @@ export default {
   "Play": "Reproduzir",
   "Playback position": "Posição de reprodução",
   "Prefix": "Prefixo",
-  "Press Space to add to the message": "Pressione Espaço para adicionar à mensagem",
+  "Add quote": "Adicionar citação",
+  "Space": "Espaço",
   "Priority": "Prioridade",
   "Progress %": "Progresso (%)",
   "Progress updates saved": "Atualizações de progresso salvas",
