@@ -424,7 +424,7 @@ def test_hg_child_uses_parent_branch_instead_of_main_bookmark(client, repo, chro
     start(page, client, folder.name)
     page.eval('newFromCurrent()')
     page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=45)
-    assert fields(page) == ['login-01', 'default-01', 'default']
+    assert fields(page) == ['login-01', '', 'default-01', 'default']
     assert not (parent.cwd.parent / 'login-01').exists()
     (parent.cwd / 'code').write_text('parent change')
     hg(parent.cwd, 'commit', '-m', 'parent')
@@ -443,7 +443,7 @@ def test_hg_child_overrides_private_mainline_without_snapshot(client, repo, chro
     start(chrome_page, client, d.name)
     chrome_page.eval('newFromCurrent()')
     chrome_page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=45)
-    assert fields(chrome_page) == ['review-01', 'default-01', 'default']
+    assert fields(chrome_page) == ['review-01', '', 'default-01', 'default']
     assert not chrome_page.eval("document.querySelector('.draft-trees .draft-option[aria-pressed=true]')")
     child = send(chrome_page, client)
     assert conversation_branch.merge_prefs(child.dir)['hgRef']['name'] == 'default'

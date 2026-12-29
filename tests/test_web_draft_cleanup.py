@@ -101,6 +101,19 @@ def test_git_menu_and_pressed_row_release_on_navigation(project, chrome_page):
     assert_released(page)
 
 
+def test_prefix_menu_released_on_navigation(project, chrome_page):
+    from test_gitflow import repo
+    page = chrome_page
+    repo(project.hub.cwd)
+    watch(page, project)
+    open_draft(page, project)
+    click(page, '.prefix-toggle')
+    page.eval("watchDraft('prefix', document.querySelector('.draft-prefix-menu'))")
+    page.eval('openFolder(null)')
+    page.wait_for('view.cwd === null && !document.querySelector(".draft-prefix-menu")')
+    assert_released(page)
+
+
 def test_navigation_cancels_only_draft_reads(client, repo, chrome_page):
     page = chrome_page
     watch(page, client)

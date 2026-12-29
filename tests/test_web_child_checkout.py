@@ -1,5 +1,5 @@
 """New child conversations can select an existing checkout without creating one."""
-from browser_ui import click, review_screenshots, save_worktrees
+from browser_ui import click, key, review_screenshots, save_worktrees
 from freehand import conversation_branch, merge_target, session
 from test_gitflow import client as git_client, repo as git_repo
 from test_web_checkout_draft import edit, fields
@@ -50,16 +50,18 @@ def test_child_uses_paired_names_mainline_and_parent_commit(client, tmp_path, mo
     page.set_viewport(1480, 900)
     page.eval("freehandLanguage('zh'); newFromCurrent()")
     page.wait_for("!!document.querySelector('.draft-summary input')")
-    assert fields(page) == ['login-03', 'feature/login-03', 'feature/login']
+    assert fields(page) == ['login-03', 'feature', 'login-03', 'feature/login']
     assert not page.eval("document.querySelector('.draft-trees .draft-option[aria-pressed=true]')")
     assert page.eval("[...document.querySelectorAll('.draft-summary small')].map(b=>b.textContent)") == ['新建', '新建', '']
     assert git(root, 'worktree', 'list') == before and not model.requests
     review_screenshots(page, 'child-checkout-inputs')
+    edit(page, 'prefix', 'fix')
+    key(page, 'Escape')
     edit(page, 'directory', 'login-ui')
-    assert fields(page) == ['login-ui', 'feature/login-ui', 'feature/login']
+    assert fields(page) == ['login-ui', 'fix', 'login-ui', 'feature/login']
     edit(page, 'branch', 'custom/example')
     edit(page, 'directory', 'component')
-    assert fields(page) == ['component', 'custom/example', 'feature/login']
+    assert fields(page) == ['component', 'custom', 'example', 'feature/login']
     edit(page, 'directory', 'login-03')
     edit(page, 'branch', 'feature/login-03')
     git(folder, 'commit', '--allow-empty', '-m', 'parent advanced after opening the draft')

@@ -42,17 +42,23 @@
 #checkout-draft .draft-more { margin-inline-start: auto; color: var(--muted); }
 #checkout-draft:has(> .draft-summary) { margin-top: 1lh; }
 .draft-summary { padding-bottom: 8px; color: var(--muted); }
-.draft-summary label { display: flex; flex: 1; align-items: center; min-width: 0; gap: 6px;
+.draft-summary > * { display: flex; flex: 29; align-items: center; min-width: 0; gap: 6px;
   padding: 5px 8px; border: 1px solid var(--hair); border-radius: 7px; background: var(--fill); }
-.draft-summary label:focus-within { border-color: var(--violet); color: var(--violet); background: var(--bg); }
+.draft-summary > :focus-within { border-color: var(--violet); color: var(--violet); background: var(--bg); }
 .draft-summary input { width: 100%; min-width: 0; padding: 0; border: 0; outline: none; font: inherit;
   background: transparent; color: var(--ink); text-overflow: ellipsis; }
+.draft-summary > .draft-branch { flex: 46; }
+.draft-summary > :last-child { flex: 25; }
+.draft-prefix { display: flex; align-items: center; flex: 0 0 32%; min-width: 0; }
+#checkout-draft .prefix-toggle { flex: none; padding: 1px; }
+.draft-slash { color: var(--muted); }
+.draft-prefix-menu [aria-selected=true] { background: var(--press); }
 .draft-summary small { flex: none; font-size: 11px; font-weight: 500; color: var(--red); }
 .draft-summary small:empty { display: none; }
 .draft-summary [data-state=new] small { color: var(--ok); }
-.draft-summary label:has([aria-invalid=true]) { border-color: var(--red); }
+.draft-summary > :has([aria-invalid=true]) { border-color: var(--red); }
 @container (max-width: 620px) {
-  .draft-summary label { gap: 3px; padding-inline: 4px; }
+  .draft-summary > * { gap: 3px; padding-inline: 4px; }
   .draft-list { column-gap: 3px; }
   #checkout-draft .draft-option { padding-inline: 5px; }
   .draft-header, .draft-targets, .draft-summary { gap: 3px; }
@@ -62,6 +68,11 @@
   #checkout-draft .draft-target:nth-last-child(n+3):not(:first-of-type) { display: none; }
   #checkout-draft .draft-target { max-width: 33%; padding-inline: 4px; }
   #checkout-draft .draft-more { padding-inline: 3px; }
+}
+@container (max-width: 480px) {
+  .draft-summary > * > .i { display: none; }
+  .draft-prefix { flex-basis: 40%; }
+  #checkout-draft .prefix-toggle { padding: 0; }
 }
 @container (max-width: 330px) {
   #checkout-draft .draft-targets > .i, .draft-more .i { display: none; }

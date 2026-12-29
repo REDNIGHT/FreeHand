@@ -12,6 +12,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     window.freehandPanels.refresh({ pr: false, initial: true });
   } });
   const targetKey = p => `freehand.${p.hg ? 'hgTarget' : 'mergeTarget'}:${p.cwd}`;
+  const prefixes = window.freehandBranchPrefix({ tr, button });
   const mercurial = window.freehandHgDraft({ tr, button, select, current, get, draw, trustShare, ask });
   const mainLabel = () => tr('Mainline', '主线');
   const none = () => tr('No mainline', '无主线');
@@ -53,6 +54,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       delete p.edits.directory;
       p.fromParent = false;
     }
+    delete p.edits.prefix;
     delete p.edits.branch;
     p.tree = tree;
     p.plan = { action: 'use', ...plan };
@@ -201,14 +203,28 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     return matches.length === 1 ? matches[0] : null;
   }
 
+  function splitBranch(name) {
+    const slash = name.lastIndexOf('/');
+    return slash > 0 ? { prefix: name.slice(0, slash), branch: name.slice(slash + 1) } : { prefix: '', branch: name };
+  }
+
+  function fullBranch(fields) {
+    const prefix = fields.prefix.value.trim(), name = fields.branch.value.trim();
+    return prefix ? `${prefix}/${name}` : name;
+  }
+
   function edit(p, key, raw) {
     p.edits[key] = raw;
     const value = raw.trim();
     if (key === 'target') return setTarget(p, typedTarget(p, value));
     const trees = p.data.worktrees;
     const directory = key === 'directory';
-    if (!directory) p.manualBranch = true;
-    else if (p.manualBranch) p.edits.branch = p.fields.branch.value;
+    if (key === 'prefix') p.edits.branch ??= p.fields.branch.value;
+    if (key === 'branch') {
+      p.manualBranch = true;
+      if (raw.includes('/')) Object.assign(p.edits, splitBranch(raw));
+      else p.edits.prefix ??= p.fields.prefix.value;
+    }
     const matches = directory ? trees.filter(w => baseName(w.path) === value) : [];
     p.plan = { action: 'use' };
     if (matches.length === 1 && matches[0].identity) {
@@ -217,13 +233,14 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       if (p.hg) mercurial.load(p, p.tree);
     }
     if (directory && !p.manualBranch) {
-      if (matches.length) delete p.edits.branch;
-      else {
+      if (matches.length) {
+        delete p.edits.prefix;
+        delete p.edits.branch;
+      } else {
         const source = p.fromParent ? p.data.child.source : p.tree;
-        const branch = source.branch || '';
+        const { branch } = splitBranch(source.branch || '');
         const stem = baseName(source.path);
-        p.edits.branch = value.startsWith(stem + '-') && branch ? branch + value.slice(stem.length)
-          : branch.slice(0, branch.lastIndexOf('/') + 1) + value;
+        p.edits.branch = value.startsWith(stem + '-') && branch ? branch + value.slice(stem.length) : value;
       }
     }
     if (directory) reveal(p);
@@ -242,7 +259,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
 
   function showStatus(p) {
     const { directory, branch, target } = p.fields;
-    const name = directory.value.trim(), ref = branch.value.trim();
+    const name = directory.value.trim(), ref = fullBranch(p.fields);
     const trees = p.data.worktrees;
     const matches = trees.filter(w => baseName(w.path) === name);
     const fresh = !matches.length;
@@ -276,12 +293,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
   function fields(p) {
     const box = el('div', 'draft-summary');
     p.fields = {};
-    for (const [key, glyph, title] of [
-      ['directory', 'folder', tr('Worktree', '工作树')],
-      ['branch', 'gitbranch', tr('Branch', '分支')],
-      ['target', 'gitmerge', mainLabel()],
-    ]) {
-      const label = el('label');
+    function input(key, title) {
       const field = el('input');
       field.name = key;
       field.setAttribute('aria-label', title);
@@ -290,9 +302,17 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       field.spellcheck = false;
       field.oninput = () => edit(p, key, field.value);
       p.fields[key] = field;
-      label.append(icon(glyph), field, el('small'));
-      box.append(label);
+      return field;
     }
+    const directory = el('label');
+    directory.append(icon('folder'), input('directory', tr('Worktree', '工作树')), el('small'));
+    const branch = el('div', 'draft-branch');
+    const prefix = input('prefix', tr('Prefix', '前缀'));
+    branch.append(icon('gitbranch'), prefixes.attach(prefix, name => edit(p, 'prefix', name)),
+      el('span', 'draft-slash', '/'), input('branch', tr('Branch', '分支')), el('small'));
+    const target = el('label');
+    target.append(icon('gitmerge'), input('target', mainLabel()), el('small'));
+    box.append(directory, branch, target);
     return box;
   }
 
@@ -304,7 +324,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     if (hg && change !== 'target') mercurial.controls(p);
     targets(p, target);
     const saved = hg && target && target === p.saved && p.savedLabel;
-    const defaults = { directory: baseName(tree.path), branch,
+    const defaults = { directory: baseName(tree.path), ...splitBranch(branch),
       target: p.hgTargets?.get(target)?.label || saved || target || '' };
     for (const [key, field] of Object.entries(p.fields)) {
       const value = p.edits[key] ?? defaults[key];
@@ -313,7 +333,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     }
     showStatus(p);
     const mark = hg && p.plan.action !== 'deactivate' && p.bookmark.textContent;
-    p.hint.title = [p.fields.directory.value, p.fields.branch.value, mark].filter(Boolean).join(' · ')
+    p.hint.title = [p.fields.directory.value, fullBranch(p.fields), mark].filter(Boolean).join(' · ')
       + ` → ${p.fields.target.value || none()}`;
   }
 
@@ -374,7 +394,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       }
       if (data.child?.source) {
         const { directory, branch, target } = data.child;
-        p.edits = { directory, branch };
+        p.edits = { directory, ...splitBranch(branch) };
         p.fromParent = true;
         saved = p.hg && target ? mercurial.branchKey(target) : target;
       }
@@ -414,6 +434,9 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
   }).observe(document.documentElement, { attributeFilter: ['lang'] });
   addEventListener('freehand-session-created', ({ detail: { worktree } }) => {
     if (worktree && page) keep(targetKey(page), page.submittedTarget);
+    if (worktree?.action === 'branch' || worktree?.action === 'worktree') {
+      prefixes.remember(splitBranch(worktree.branch).prefix);
+    }
   });
   window.freehandNewSession = async firstSend => {
     sync();
@@ -454,9 +477,9 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       if (!current(p)) return null;
       if (tree.failed) throw new Error(tree.failed);
     }
-    const branch = fields.branch.value.trim();
+    const branch = fullBranch(fields);
     if (changed || p.edits.branch !== undefined) {
-      if (!branch) throw new Error(tr('Name the branch.', '请填写分支名称。'));
+      if (!fields.branch.value.trim()) throw new Error(tr('Name the branch.', '请填写分支名称。'));
       if (!creating && branch === tree.branch) plan = { action: 'use' };
       else {
         if (hg ? p.branches.some(b => b.branch === branch) : p.names.includes(branch)) {
