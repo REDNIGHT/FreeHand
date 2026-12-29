@@ -209,12 +209,14 @@ class Waterfall:
             except Exception:
                 logging.exception('Waterfall poll failed')
 
-    def layout(self, **changes):
-        found = self.hub.sidebar_index.read(lambda s: s.get('interactive'))
+    def layout(self, *, background=False, **changes):
+        # Explicit edits must never mistake filtered-out tasks for an empty flow.
+        unloaded = session.unloaded_projects() if background else {}
+        found = self.hub.sidebar_index.read(lambda s: s.get('interactive') and session.project_path(s) not in unloaded)
         return conversation_tree.layout(found, **changes)
 
     def recover(self):
-        tree = self.layout()
+        tree = self.layout(background=True)
         for fid, node in tree.empty_nodes.items():
             if 'flow' not in node:
                 continue
@@ -265,7 +267,7 @@ class Waterfall:
 
     def snapshot(self, path):
         with self.lock:
-            tree = self.layout()
+            tree = self.layout(background=True)
             flows = []
             for fid, node in tree.empty_nodes.items():
                 if node['project'] != path or 'flow' not in node:
@@ -567,7 +569,7 @@ class Waterfall:
         with self.lock:
             if not self.active and not self.pending:
                 return
-            tree = self.layout()
+            tree = self.layout(background=True)
             for c in list(self.pending):
                 if c.busy or c.elsewhere:
                     continue

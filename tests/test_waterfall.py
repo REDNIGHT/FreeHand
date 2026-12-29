@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 import pytest
 
 from fakes import FakeResponses, say
-from freehand import conversation_tree, session, vcs, waterfall, workbench
+from freehand import conversation_tree, server, session, vcs, waterfall, workbench
 from repl_driver import wait_until
 from test_gitflow import repo
 from test_mercurial import repo as mercurial
@@ -1442,3 +1442,25 @@ def test_edit_only_writes_the_task_file(board):
     task.write_text('{', encoding='utf-8')
     result = board.post('edit', id=sid, run='不可覆盖', status=409)
     assert waterfall.FILE in result['error'] and task.read_text() == '{'
+
+
+def test_started_flow_blocks_project_unload_even_while_waiting(board):
+    hub = board.client.hub
+    with hub.waterfall.lock:
+        hub.waterfall.active[board.flow] = None
+        try:
+            with pytest.raises(server.ApiError, match='flow is running'):
+                hub.set_project_loaded(board.path, False)
+            assert not session.unloaded_projects()
+        finally:
+            hub.waterfall.active.clear()
+
+
+def test_unloaded_flow_keeps_tasks_for_explicit_edits_and_reload(board):
+    sid = board.create()
+    hub = board.client.hub
+    hub.set_project_loaded(board.path, False)
+    assert sid not in hub.waterfall.layout(background=True).nodes
+    assert hub.waterfall.layout().parents[sid] == board.flow
+    hub.set_project_loaded(board.path, True)
+    assert board.state()['rows'][0]['id'] == sid

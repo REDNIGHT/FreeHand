@@ -389,3 +389,56 @@ def test_rule_ai_does_not_reuse_another_projects_conversation(client, chrome_pag
     assert page.eval('view.cwd') == str(other)
     assert page.eval(f"!view.session && !input.value.includes('original') && drafts['{sid}'] === 'original'")
     assert not page.exceptions
+
+
+def test_unload_project_keeps_project_page_and_restores_tree_and_draft(client, chrome_page):
+    root = client.hub.cwd
+    other = root.parent / 'Atlas'
+    other.mkdir()
+    saved(other, '整理文档', 1)
+    parent = saved(root, '设计讨论', 3)
+    child = saved(root, '界面调整', 2, parent.name)
+    page = chrome_page
+    page.set_viewport(1560, 820)
+    start(page, client, child.name)
+    page.eval("freehandLanguage('zh'); setInput('保留的草稿'); $('tree-view').click()")
+    page.wait_for("document.querySelectorAll('.tree-row').length === 3")
+    review_screenshots(page, 'project-loaded')
+    page.eval("document.querySelector('#tree-groups .proj-head .tools [data-menu]').click()")
+    page.wait_for("[...document.querySelectorAll('.pop button')].some(b => b.textContent === '卸载项目')")
+    review_screenshots(page, 'project-unload-menu')
+    page.eval("[...document.querySelectorAll('.pop button')].find(b => b.textContent === '卸载项目').click()")
+    page.wait_for("!view.session && !view.cwd && document.querySelectorAll('#tree-groups .tree-row').length === 1")
+    assert not page.eval("!!document.querySelector('#tree-groups .unloaded[aria-expanded], .unloaded .tree-add-empty')")
+    page.call('Page.reload')
+    page.wait_for("!!document.querySelector('#tree-groups .load-project')")
+    page.eval("freehandLanguage('zh')")
+    click(page, '#tree-groups .unloaded .name')
+    page.wait_for("!!document.querySelector('.project-info')")
+    assert page.eval('view.overview.projects[0].unloaded && !view.session')
+    review_screenshots(page, 'project-unloaded')
+    page.eval("$('waterfall-view').click()")
+    page.wait_for("$('wf-projects').children.length === 1 && $('wf-projects').textContent === 'Atlas'")
+    page.eval("$('list-view').click()")
+    page.wait_for("document.querySelector('#projects .load-project')?.checkVisibility()")
+    click(page, '#projects .load-project')
+    page.wait_for('!view.overview.unloaded.length')
+    page.eval("$('tree-view').click()")
+    row = f'#tree-groups .tree-children .tree-children [data-sid="{child.name}"]'
+    page.wait_for(f"!!document.querySelector('{row}')")
+    click(page, row)
+    page.wait_for(f"view.session === '{child.name}' && draftText() === '保留的草稿'")
+
+
+def test_unloaded_project_skips_restore_but_opens_from_search(client, chrome_page):
+    folder = saved(client.hub.cwd, 'Design notes', 1)
+    client.hub.set_project_loaded(str(client.hub.cwd), False)
+    page = chrome_page
+    page.navigate(server.address(client.httpd, client.hub) + '#' + folder.name)
+    page.wait_for("!location.hash && !!document.querySelector('#projects .load-project')")
+    assert folder.name not in client.hub.controllers
+    page.eval("search(true); find.value = 'Design notes'; find.dispatchEvent(new Event('input'))")
+    page.wait_for("!!document.querySelector('#session-search .row')")
+    click(page, '#session-search .row')
+    page.wait_for(f"view.session === '{folder.name}' && !view.overview.unloaded.length")
+    assert not session.unloaded_projects()
