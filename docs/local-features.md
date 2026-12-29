@@ -168,6 +168,7 @@
 | F061 动图 | `web/animation-preview.js`、`web/app.js` | GIF、动态 WebP 和 APNG 播放与定位；框选不改变播放状态，暂停时引用时间点与帧号 |
 | F061 预览 | `web/text-quotes.js`、`web/app.js`、`session_search.py` | 首发、排队和搜索共用引用标签；全文匹配后再截取，保留命中高亮 |
 | F062 | `web/session-info.*`、`web/panels.js`、`web/workbench.js`、`control.py` | 右栏只写当前会话；设置页可改新会话默认值 |
+| F062 滑块 | `web/session-info.*`、`web/app.js`、`server.py` | 模型面板设置当前对话阈值；新对话创建前按所选模型预览 |
 | F062 阈值 | `extensions/compaction_settings.py`、`session.py`、`connections.py` | 新交互对话默认 80%，切换模型时重算；固定 Token 数不变 |
 | F063 | `net_skills.py`、`web/net-skills.*`、`usercommands.py`、`extensions/turn_prompt.py` | 每库独立缓存与项目选择；工作树按项目共享 |
 | F064 | `server.py`、`session.py`、`session_search.py`、`waterfall.py` | 按项目过滤摘要和搜索预热，保留排序 |
@@ -212,6 +213,7 @@ F041 `freehand flow list` 按需列出同项目流，并返回当前对话所属
 切换连接或模型时使用目标默认值。执行消息默认沿用准备任务模板，不立即发送。
 `flow config` 不加选项时查询当前及待生效配置；只管理本流未置顶、未归档任务。修改只影响目标对话，
 进行中的回合结束后应用模型和压缩设置，执行消息用于下次执行。
+F041 未置顶的准备任务在首条消息前可在输入框下编辑执行消息，与右栏自动同步；发送后只保留右栏入口。
 F041 流内对话右栏在 Bot 之后显示「流」分页，展示所属流、阶段、停止原因、排队位置与时间、执行消息。
 准备区可只读聊天；空闲或处理中的对话可排队，排队后立即保存。排队和执行期间禁止手动输入，暂停时解除。
 点击开始或继续时立即调度，之后每 5 秒检查所有已启动的流，暂停后不再推进。

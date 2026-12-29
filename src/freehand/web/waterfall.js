@@ -584,11 +584,24 @@ window.freehandWaterfall = (() => {
     freehandPanels.checkoutPicker(anchor, tr('Switch worktree', '切换工作树'), items, {trees: true});
   }
   function refreshTask() {
-    document.querySelector('.wf-task')?.dispatchEvent(new Event('refresh'));
+    document.querySelectorAll('.wf-task, .wf-composer').forEach(node => node.dispatchEvent(new Event('refresh')));
   }
-  async function taskPanel(body, sid) {
+  function syncComposer() {
+    const st = view.state, current = document.querySelector('.wf-composer');
+    const sid = st?.waterfall_stage === 'prep' && !st.archived && log.querySelector('.welcome') ? st.id : null;
+    if (current && current.dataset.sid !== sid) current.remove();
+    if (!sid || current?.dataset.sid === sid) return;
+    const body = el('div', 'wf-composer');
+    body.dataset.sid = sid;
+    body.hidden = true;
+    $('dock').append(body);
+    guard(taskPanel)(body, sid, true);
+  }
+  addEventListener('freehand-state', syncComposer);
+  async function taskPanel(body, sid, inline = false) {
     const project = view.state.project;
-    const fields = el('dl', 'project-info'), text = el('textarea', 'wf-message raw');
+    const fields = el('dl', 'project-info'), text = el('textarea', inline ? 'raw' : 'wf-message raw');
+    if (inline) text.rows = 3;
     const title = tr('Execution message', '执行消息'), status = el('small', 'wf-save');
     text.setAttribute('aria-label', title);
     status.setAttribute('role', 'status');
@@ -601,6 +614,13 @@ window.freehandWaterfall = (() => {
       const data = await api(`/api/sessions/${sid}/flow`);
       if (ticket !== seq || !body.isConnected || view.session !== sid) return;
       flow = data.flow;
+      const pinned = data.stage === 'pinned';
+      text.readOnly = pinned;
+      if (!dirty && !saving && saved !== data.run) text.value = saved = data.run;
+      if (inline) {
+        body.hidden = data.stage !== 'prep';
+        return;
+      }
       fields.replaceChildren();
       field(tr('Flow', '所属流'), data.title);
       field(tr('Stage', '当前阶段'), data.stop ? stopLabel(data.stop) : label(data.stage), data.stage);
@@ -610,11 +630,8 @@ window.freehandWaterfall = (() => {
         : interrupted(), 'blocked');
       if (data.position) field(tr('Queue position', '排队位置'), tr(`#${data.position}`, `第 ${data.position} 位`));
       if (data.queued_at) field(tr('Queued at', '排队时间'), new Date(data.queued_at * 1000).toLocaleString());
-      const pinned = data.stage === 'pinned';
       body.toggleAttribute('data-pinned', pinned);
       if (pinned) field(tr('Purpose', '用途'), tr('Manual chat only; not queued.', '仅手动聊天，不参与排队'));
-      text.readOnly = pinned;
-      if (!dirty && !saving && saved !== data.run) text.value = saved = data.run;
     }
     async function save() {
       clearTimeout(timer);
@@ -643,10 +660,11 @@ window.freehandWaterfall = (() => {
       if (dirty) timer = setTimeout(save, 400);
     };
     text.onblur = save;
-    body.classList.add('wf-task');
+    if (!inline) body.classList.add('wf-task');
     body.addEventListener('refresh', guard(update));
     await update();
-    body.replaceChildren(fields, heading, text);
+    if (inline) body.replaceChildren(heading, text);
+    else body.replaceChildren(fields, heading, text);
   }
   function describe(body, f, all) {
     const main = all.find(lane => lane.worktree === detail.path);

@@ -43,11 +43,12 @@ from freehand import (__version__, attachments, connections, export, mcp, modeli
 from freehand import conversation_tree, net_skills, reading_bookmark, tree_delete, waterfall
 from freehand.control import IMAGES_MAX, ControlError, Controller
 from freehand.commands import trim, wait
+from freehand.extensions import compaction_settings
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
                                          turn_previews)
 from freehand.extensions.reopen_checkout import refresh_checkout
 from freehand.html_preview import HTML_FILES, HTMLPreviews
-from freehand.runtime import auth, providers
+from freehand.runtime import auth, compaction, providers
 from freehand.runtime.agent import Resume, plan_signs
 from freehand.scheduler import Scheduler
 from freehand.svg_preview import static_svg
@@ -1199,6 +1200,14 @@ class Handler(BaseHTTPRequestHandler):
             if query.get("all_no_project") == "1":
                 every.append(None)
             self.json(hub.overview(hub.location(query), limit, every, tree=query.get("tree") == "1"))
+        elif parts == ["api", "compaction"]:
+            # Preview a draft's model without starting a session or asking a provider for its catalog.
+            model = query.get("model")
+            cfg = session.new_config(hub.location(query) or hub.cwd, interactive=True,
+                                     overrides={"model": model} if model else None)
+            self.json({"model": cfg.get("model"), "provider": cfg.get("provider"),
+                       "context_window": cfg.get("context_window"), "compaction": compaction_settings.editable(cfg),
+                       "compaction_status": compaction.settings(cfg)})
         elif parts == ["api", "models"]:              # before there is a session: what one started here could use
             cid = query.get("connection")
             if cid:                                   # another saved connection's models, grouped in the picker
