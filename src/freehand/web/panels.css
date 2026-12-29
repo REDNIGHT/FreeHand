@@ -12,7 +12,7 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The side panel's tabs, in its header where a title would be: one segmented control, as the window's own */
-.drawer-tabs { display: inline-flex; gap: 0; padding: 2px; border-radius: 9px; background: var(--fill);
+.drawer-tabs { display: inline-flex; flex-wrap: wrap; gap: 0; padding: 2px; border-radius: 9px; background: var(--fill);
                min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .drawer-tabs[hidden] { display: none; }
 .drawer-tabs button { border: 0; background: none; color: var(--soft); font-size: 12.5px; padding: 4px 8px;

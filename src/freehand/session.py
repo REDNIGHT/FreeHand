@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Callable, Iterator
 
 from freehand import attachments, modelmetadata, safepath, vcs
+from freehand.extensions import compaction_settings
 from freehand.runtime import auth, imagefiles, osutil, providers
 from freehand.runtime.agent import DEFAULT_CONFIG, base_model, supports_persistent
 
@@ -174,9 +175,8 @@ def read_settings() -> dict[str, Any]:
     if not isinstance(data, dict):
         raise SettingsError(f"{path} must hold a JSON object ({{...}}), not {type(data).__name__}. Fix it, or move "
                             "the file away to start from the defaults.")
-    from freehand.runtime.compaction import validate
     try:
-        validate(data.get("compaction"))
+        compaction_settings.validate(data.get("compaction"))
     except ValueError as exc:
         raise SettingsError(f"{path}: {exc}") from None
     return data
@@ -304,6 +304,7 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
         changed.update({k: v for k, v in (options.get(model) or {}).items() if v is not None})
         if not routed and not changed.get("context_window"):
             changed["context_window"] = context_window(model)
+    compaction_settings.refit(config, changed)
     effort = changed.get("reasoning_effort", config.get("reasoning_effort"))
     # A deliberate model switch can refit the effort. Reopening the same configuration must not
     # silently downgrade Persistent if the connection no longer supports it.
@@ -765,6 +766,7 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
         config.update(max_turns=None, reasoning_summary="auto")   # no turn cap: the person can interrupt any time
         # Someone is watching: tell them what is happening unless they said no. Headless runs keep the runtime's off.
         config.setdefault("progress_updates", True)
+        config["compaction"] = compaction_settings.defaults(config)
     config["gateway"] = gw
     config["connection_id"] = settings.get("active_connection") or "current"
     config["model_defaults"] = {k: (overrides or {}).get(k, config.get(k)) for k in
@@ -777,6 +779,8 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
         config["context_window"] = context_window(str(config["model"])) if config.get("model") else None
     if config.get("reasoning_effort") != "persistent":
         config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
+    if "threshold_percent" in (config.get("compaction") or {}):
+        config.update(compaction_settings.for_window(config["compaction"], config.get("context_window")))
     # Last, once the address is settled: the provider's own key only goes to the provider's own address.
     config["api_key_env"] = providers.key_env(config, providers.get(config.get("provider")))
     return config
@@ -1489,26 +1493,31 @@ def skills(cwd: Path, project: bool = True) -> list[dict[str, Any]]:
     description. One entry per name; a later directory (the project's) replaces an earlier one (the person's)."""
     found: dict[str, dict[str, Any]] = {}
     for root, source in skill_dirs(cwd, project).items():
+        for skill in skills_in(root, source):
+            found[skill["name"]] = skill
+    return list(found.values())
+
+
+def skills_in(root: Path, source: str) -> Iterator[dict[str, Any]]:
+    try:
+        entries = sorted(root.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        f = entry / "SKILL.md"
         try:
-            entries = sorted(root.iterdir())
+            if not f.is_file():
+                continue
+            with f.open("rb") as stream:
+                meta, complete = _parse_header(_skill_lines(stream))
         except OSError:
             continue
-        for entry in entries:
-            f = entry / "SKILL.md"
-            try:
-                if not f.is_file():
-                    continue
-                with f.open("rb") as stream:
-                    meta, complete = _parse_header(_skill_lines(stream))
-            except OSError:
-                continue
-            name = meta.get("name") or f.parent.name
-            found[name] = {
-                "name": name, "description": " ".join((meta.get("description") or "").split())[:500],
-                "path": str(f), "source": source,
-                "model_invocation": complete and _model_invocation(meta.get("disable-model-invocation")),
-            }
-    return list(found.values())
+        name = meta.get("name") or f.parent.name
+        yield {
+            "name": name, "description": " ".join((meta.get("description") or "").split())[:500],
+            "path": str(f), "source": source,
+            "model_invocation": complete and _model_invocation(meta.get("disable-model-invocation")),
+        }
 
 
 def _model_invocation(value: str | None) -> bool:

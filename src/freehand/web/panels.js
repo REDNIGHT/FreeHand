@@ -452,7 +452,10 @@
   const TABS = [["changes", "Changes", "改动"], ["files", "Files", "文件"], ["git", "Git", "Git"],
     ["preview", "Preview", "预览"], ["taskPanel", "Task panel", "任务面板"],
     ["scheduler", "Scheduled tasks", "定时任务"], ["bot", "Bot", "Bot"]];
-  const conversationTabs = () => view.state?.waterfall_stage ? [...TABS, ["flow", "Flow", "流"]] : TABS;
+  const conversationTabs = () => [
+    ...(view.session ? [["sessionInfo", "Conversation", "对话"]] : []), ...TABS,
+    ...(view.state?.waterfall_stage ? [["flow", "Flow", "流"]] : []),
+  ];
   // in the panel's header, in its title's place: the tab says what the panel shows
   const tabs = el("nav", "drawer-tabs");
   tabs.setAttribute("aria-label", tr("Side panel", "侧边面板"));
@@ -499,7 +502,8 @@
     // what was looked at last, while it still has something to show: a preview only where a site was opened, and
     // changes only in a conversation; else what this conversation changed, if anything, or its files
     const sid = view.session, saved = recall("freehand.panelTab", null);
-    const shows = { taskPanel: true, scheduler: true, bot: true, changes: Boolean(sid), files: true,
+    const shows = { sessionInfo: Boolean(sid), taskPanel: true, scheduler: true, bot: true,
+      changes: Boolean(sid), files: true,
       flow: Boolean(view.state?.waterfall_stage),
       git: Boolean(summary?.repo),
       preview: Boolean(sid && recall("freehand.previewURLs", {})[sid]) };

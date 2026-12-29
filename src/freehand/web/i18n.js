@@ -1,7 +1,7 @@
 // UI chrome only. Messages, code, paths, terminal output and model/provider diagnostics are never translated.
 (() => {
   const zh = {
-    "Waterfall": "瀑布流", "Flow node": "流节点", "Add flow": "新增流",
+    "Waterfall": "瀑布流", "Flow node": "流节点", "Add flow": "新增流", "Refresh flows": "刷新流",
     "List": "对话列表", "Tree": "对话树", "Conversation view": "对话视图", "Add a project": "添加项目",
     "Mark as unread": "标记未读", "Pending merge into main": "待合入主线",
     "New child empty node": "新建子空节点",
@@ -38,6 +38,11 @@
     "Switch to a branch before removing this worktree.": "请先切换到分支，再删除工作树。",
     "Not all tracked files can be checked safely.": "无法安全检查所有已跟踪文件。",
     "Git-ignored files will be deleted with the worktree.": "Git 忽略的文件会随工作树一起删除。",
+    "The Share and its local bookmarks will move to the system Trash. Shared commits stay.":
+      "整个 Share 和本地书签将移到系统废纸篓，共享仓库中的提交会保留。",
+    "Verify the shared repository and trust both the main folder and the Hg Share.":
+      "请核实共享关系，并信任主目录和 Hg Share。",
+    "The Hg Share changed. Refresh and try again.": "Hg Share 已变化，请刷新后重试。",
     "Could not move the Hg Share to the system Trash.": "无法将 Hg Share 移到系统废纸篓。",
     "Moving an Hg Share to the system Trash requires gio.": "将 Hg Share 移到系统废纸篓需要 gio 命令。",
     "Moving an Hg Share to the system Trash requires macOS 15 or later.":
@@ -96,6 +101,8 @@
     "Workspace overview": "工作区总览", "Hide terminal": "隐藏终端",
     "Language": "语言", "Font": "字体", "Density": "密度", "Keyboard shortcuts": "快捷键",
     "Settings": "设置", "Account": "账户", "Defaults": "默认选项", "MCP servers": "MCP 服务",
+    "Network skills": "网络技能库",
+    "Choose which skills are available to // and projects.": "全局勾选的技能可用 // 手动调用，也可在项目中选择供 AI 自动使用。",
     "Skills": "技能", "About": "关于", "Close": "关闭", "Cancel": "取消", "OK": "确定", "Save": "保存",
     "Remove": "移除", "Delete": "删除", "Replace": "替换", "Continue": "继续", "Open": "打开",
     "Refresh local branches": "刷新本地分支",

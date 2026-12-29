@@ -918,6 +918,39 @@ def test_pinned_management_area(board, chrome_page):
     assert not board.fake.requests and not page.exceptions
 
 
+def test_pinned_flow_commands_refresh_idle_board_without_switching_tasks(board, chrome_page):
+    page, hub = chrome_page, board.client.hub
+    manager = board.create()
+    session.set_title(hub.controller(manager).dir, '任务管理')
+    board.post('pin', id=manager)
+    other = board.post('add', directory='docs', branch='docs', **board.source)['id']
+    session.set_title(hub.controller(board.post('create', flow=other)['id']).dir, '更新文档')
+    show(board, page)
+    click(page, '.wf-dot.pinned')
+    page.wait_for(f"view.session === '{manager}' && !$('input').disabled")
+    started, release = threading.Event(), threading.Event()
+
+    def hold(_):
+        started.set()
+        release.wait(30)
+        return [say('已将「搜索建议」加入本流队尾，尚未启动。')]
+
+    board.fake.script[0] = hold
+    try:
+        page.eval("setInput('在本流新建「搜索建议」并排队，不要启动。'); $('send').click()")
+        assert started.wait(10)
+        task = hub.workbench.post('flow', dict(session=manager, op='create', title='搜索建议'))['id']
+        page.wait_for(f'document.querySelector(`.wf-dot.prep[data-id="{task}"]`)?.title === "搜索建议"')
+        hub.workbench.post('flow', dict(session=manager, op='queue', target=task))
+        page.wait_for(f'!!document.querySelector(`.wf-dot.queued[data-id="{task}"]`)')
+    finally:
+        release.set()
+    page.wait_for('!view.state.busy')
+    assert page.eval(f"view.session === '{manager}' && view.state.read_only")
+    assert len(board.fake.requests) == 1 and not page.exceptions
+    review_screenshots(page, 'waterfall-manager')
+
+
 def test_drag_order_and_restore_archive(board, chrome_page):
     from test_web_conversation_tree import drag
 
@@ -1002,7 +1035,7 @@ def test_refresh_after_cli_archive_syncs_open_flow_task(board, chrome_page, monk
     if stage == 'done':
         page.eval("setInput('请补充一个排序示例。')")
     assert cli.main(['conversation', 'archive', sid]) == 0
-    refresh = '#waterfall .side-tools > button.icon'
+    refresh = '#waterfall .side-tools > button[aria-label=刷新流]'
     if stage == 'queued':
         click(page, '.wf-archive')
         click(page, refresh)
@@ -1323,6 +1356,9 @@ def test_add_and_remove_checkout_from_board(board, chrome_page):
     show(board, page)
     resize_board(page, 209)
     page.wait_for("document.querySelector('#waterfall .side-tools .wf-add')?.title === '新增流'")
+    for language, title in [('zh', '刷新流'), ('en', 'Refresh flows'), ('zh', '刷新流')]:
+        page.eval(f"freehandLanguage('{language}')")
+        assert page.eval(f"""document.querySelector('#waterfall [aria-label="{title}"]')?.title""") == title
     assert page.eval("""(() => {
         const tools = document.querySelector('#waterfall .side-tools').getBoundingClientRect();
         return tools.right <= $('side').getBoundingClientRect().right &&
@@ -1464,10 +1500,22 @@ def test_flow_branch_warning(board, chrome_page):
             Number(getComputedStyle(chip.querySelector('.checkout-label')).opacity) < 1;
     }})()""")
     review_screenshots(page, 'waterfall-branch-warning')
+    click(page, '.wf-dot.queued', button='right')
+    page.eval("[...document.querySelectorAll('.wf-menu button')].find(b=>b.textContent==='取消排队').click()")
+    page.wait_for("view.state.waterfall_stage === 'prep' && !input.disabled")
+    page.eval("setInput('请检查搜索结果的排序规则。')")
+    click(page, '#send')
+    page.wait_for("$('notice').textContent.includes('changed') && !view.sending")
+    notice = page.eval("$('notice').textContent")
+    assert '恢复流绑定的分支' in notice and 'feature/search' in notice and '选择分支' not in notice
+    assert page.eval('input.value') == '请检查搜索结果的排序规则。' and not board.fake.requests
+    review_screenshots(page, 'waterfall-branch-send-blocked')
     git(root, 'switch', 'feature/search')
     page.eval("dispatchEvent(new Event('focus'))")
     page.wait_for('!' + WARNING)
-    assert not board.fake.requests and not page.exceptions
+    click(page, '#send')
+    page.wait_for("!view.sending && !view.state.busy && !input.value")
+    assert len(board.fake.requests) == 1 and not page.exceptions
 
 
 def test_flow_locks_composer_controls_until_leaving_flow(board, chrome_page):

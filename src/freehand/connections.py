@@ -11,6 +11,7 @@ import uuid
 import urllib.error
 
 from freehand import session
+from freehand.extensions import compaction_settings
 from freehand.runtime import auth, osutil, providers
 from freehand.workbench import WorkbenchError, endpoint, require, validate_advanced
 
@@ -369,6 +370,7 @@ def move_session(agent: Any, changes: dict, removed: list[str]) -> bool:
     """Point a running session at another saved connection, between turns. Another API format converts the
     transcript, as a gateway's /model switch does. The same format only changes where requests go: reasoning the new
     service rejects is removed by the runtime's own recovery. Returns whether the transcript was converted."""
+    compaction_settings.refit(agent.cfg, changes)
     before, provider = agent.cfg.get("connection_id"), changes["provider"]
     converted = provider != agent.provider.name
     if converted:

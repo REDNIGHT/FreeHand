@@ -1,10 +1,10 @@
 """Project waterfall lanes: empty tree nodes own ordering; conversations own execution state."""
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
 import json
+import logging
 import queue
 import shutil
 import threading
@@ -24,6 +24,7 @@ RESUME = '继续执行未完成的任务'
 FILE = 'waterfall.json'
 STAGES = {'prep': 0, 'queued': 1, 'running': 2, 'stopped': 2, 'done': 3}
 STALE = 'Flow changed. Refresh and try again. 流已变化，请刷新后重试。'
+POLL_EVERY_S = 5
 ARCHIVE_BUSY = 'Wait for the conversation to finish or stop it before archiving.'
 
 
@@ -181,16 +182,26 @@ class Waterfall:
     def __init__(self, hub):
         self.hub = hub
         self.lock = threading.RLock()
-        self.events = ThreadPoolExecutor(max_workers=1, thread_name_prefix='waterfall')
-        self.active = {}  # Flow -> (scheduled conversation or None while waiting, idle listener).
+        self.active = {}  # Started flow -> the conversation it runs (None while it waits for its queue head).
         self.pending = set()
         self.problems = {}  # A scheduling error must remain visible even if writing the tree failed.
         self.listeners = set()
         if (auth.home() / 'conversation-tree.json').is_file():
             self.recover()
+        self.stop = threading.Event()
+        self.thread = threading.Thread(target=self.loop, name='freehand-waterfall', daemon=True)
+        self.thread.start()
 
     def close(self):
-        self.events.shutdown(wait=True)
+        self.stop.set()
+        self.thread.join(timeout=2)
+
+    def loop(self):
+        while not self.stop.wait(POLL_EVERY_S):
+            try:
+                self.tick()
+            except Exception:
+                logging.exception('Waterfall poll failed')
 
     def layout(self, **changes):
         found = self.hub.sidebar_index.read(lambda s: s.get('interactive'))
@@ -258,7 +269,7 @@ class Waterfall:
                             problem=self.problems.get(fid), archived=[])
                 try:
                     rows = self.rows(tree, fid)
-                    if flow['active'] and self.active[fid][0] is None:
+                    if flow['active'] and self.active[fid] is None:
                         head = next((r for r in rows if r['stage'] == 'queued'), None)
                         if head and head.get('blocked') is False:
                             head['waiting'] = True
@@ -318,12 +329,6 @@ class Waterfall:
             self.sync_mode(c)
             c.emit({'type': 'waterfall', 'stage': c.waterfall_stage, 'locked': input_locked(c)})
 
-    def recheck_waiting(self, path, fid):
-        active = self.active.get(fid)
-        if active and active[0] is None:
-            # A changed head can release the wait just like an idle event. Only the current listener can advance.
-            self.events.submit(self.settle, path, fid, active[1], {})
-
     def restore(self, source, target, state):
         metadata, config = source / 'session.json', source / 'config.json'
         info, cfg = workbench.read_json(metadata), workbench.read_json(config)
@@ -363,12 +368,8 @@ class Waterfall:
 
         with self.lock, c.lock:
             info = session.info(c.dir, with_title=False)
-            queued = c.waterfall_stage == 'queued'
             set_archived(info, on, save_task=save_task)
-            path = session.project_path(info)
-            if on and queued:
-                self.recheck_waiting(path, conversation_tree.task_flow(c.dir.name)['id'])
-            self.notify(path)
+            self.notify(session.project_path(info))
 
     def sync_mode(self, c):
         stage = c.waterfall_stage
@@ -379,9 +380,7 @@ class Waterfall:
         if stage and bool(c.agent.cfg.get('read_only')) == readonly:
             return
         if c.busy or c.elsewhere:
-            if c not in self.pending:
-                self.pending.add(c)
-                self.on_idle(c, self.flush, c)
+            self.pending.add(c)                      # the next poll switches the mode once the turn is over
         elif stage:
             c.configure('read_only', readonly)
         else:
@@ -391,18 +390,6 @@ class Waterfall:
                 # A promoted conversation may have no messages to keep it visible yet.
                 session.set_flag(c.dir, 'keep_empty', True)
                 (c.dir / FILE).unlink(missing_ok=True)
-
-    def flush(self, c, listener, result):
-        with self.lock, c.lock:
-            self.pending.remove(c)
-            try:
-                self.sync_mode(c)
-            except Exception as exc:
-                tree = self.layout()
-                fid = tree.parents.get(c.dir.name)
-                if 'flow' not in tree.empty_nodes.get(fid, {}):
-                    raise
-                self.fail(tree.empty_nodes[fid]['project'], fid, exc)
 
     def update_flow(self, path, fid, *, held=None, order=None):
         flow, children = conversation_tree.update_flow(path, fid, held=held, order=order)
@@ -437,7 +424,7 @@ class Waterfall:
                     if c.busy:
                         state['awaiting_reply'] = True
                 self.save(c, state)
-        # Keep the order current for the next dispatch in this same completion event.
+        # Keep the order current for the next dispatch in the same poll.
         pos = rows.index(row)
         rows.pop(pos)
         if anchor:
@@ -469,28 +456,6 @@ class Waterfall:
 
         self.layout(edit=register)
         return {'id': c.dir.name}
-
-    def on_idle(self, c, callback, *args):
-        # Listeners can run inside Controller.lock. Do not acquire another lock on the turn thread.
-        result = {}
-
-        def listen(event):
-            if event['type'] == 'turn_end':
-                result.update(status=event.get('status'), summary=str(event.get('summary') or '')[:300])
-            if event['type'] == 'idle' or (event['type'] == 'external' and event['done']):
-                c.listeners.remove(listen)
-                self.events.submit(callback, *args, listen, result)
-
-        # A manual reply may have emitted turn_end just before we take over, but not yet reached idle.
-        if c.busy and c.waterfall_stage == 'running':
-            for event in reversed(c.buffer):
-                if event['type'] in ('user', 'idle'):
-                    break
-                if event['type'] == 'turn_end':
-                    listen(event)
-                    break
-        c.listeners.append(listen)
-        return listen
 
     def advance(self, tree, fid, rows, *, start=False):
         node = tree.empty_nodes[fid]
@@ -527,8 +492,7 @@ class Waterfall:
                         continue
                     if c.busy or c.elsewhere or c.locked_elsewhere() or c.waiting:
                         require(not start, busy, 409)
-                        if self.active[fid][1] not in c.listeners:
-                            self.active[fid] = (None, self.on_idle(c, self.settle, path, fid))
+                        self.active[fid] = None
                         return
         sid = row['id']
         c = self.hub.controller(sid)
@@ -549,22 +513,18 @@ class Waterfall:
             except Exception as exc:
                 self.fail(path, fid, exc)
                 raise
-            listener = None
             try:
                 self.change(tree, fid, rows, row, 'running', held=False)
-                listener = self.on_idle(c, self.settle, path, fid)
                 if not c.busy:
                     c.send(RESUME if resuming else row['run'], unattended=True)
             except Exception as exc:
-                if listener:
-                    c.listeners.remove(listener)
                 # No turn started. Keep the original position, queue timestamp and message for a manual retry.
                 try:
                     self.save(c, original)
                 finally:
                     self.fail(path, fid, exc, order=flow['order'])
                 raise
-            self.active[fid] = (sid, listener)
+            self.active[fid] = sid
 
     def finish(self, tree, fid, rows, row, stop=None):
         if row['stage'] == 'running':
@@ -572,36 +532,61 @@ class Waterfall:
         elif stop:
             self.update_flow(tree.empty_nodes[fid]['project'], fid, held=True)
 
-    def settle(self, path, fid, listener, result):
-        with self.lock:
-            # A paused turn can report idle after the same conversation has already resumed.
-            sid, current = self.active.get(fid, (None, None))
-            if current is not listener:
+    def step(self, tree, fid, sid):
+        if sid:
+            c = self.hub.controller(sid)
+            with c.lock:
+                if c.busy or c.elsewhere or c.locked_elsewhere():
+                    return
+                result = c.last_turn or {}
+        rows = self.rows(tree, fid, archived=True)
+        if sid:
+            row = next((r for r in rows if r['id'] == sid), None)
+            require(row, STALE, 409)
+            status = result.get('status')
+            if status not in ('replied', 'done'):
+                reason = 'interrupted' if status in (None, 'interrupted', 'cancelled') else 'failed'
+                self.finish(tree, fid, rows, row, dict(reason=reason, detail=result.get('summary', '')))
+                del self.active[fid]
                 return
-            try:
-                tree = self.layout()
-                flow = node_for(tree, fid, path)['flow']
-                rows = self.rows(tree, fid, archived=True)
-                if sid:
-                    row = next((r for r in rows if r['id'] == sid), None)
-                    require(row, STALE, 409)
-                    status = result.get('status')
-                    if flow['held'] or status not in ('replied', 'done'):
-                        reason = 'interrupted' if status in (None, 'interrupted', 'cancelled') else 'failed'
-                        stop = dict(reason='paused' if flow['held'] else reason, detail=result.get('summary', ''))
-                        self.finish(tree, fid, rows, row, stop)
-                        del self.active[fid]
-                        return
-                    self.finish(tree, fid, rows, row)
-                self.advance(tree, fid, rows)
-            except Exception as exc:
-                if fid in self.active:
-                    self.fail(path, fid, exc)
-            finally:
+            self.finish(tree, fid, rows, row)
+        self.advance(tree, fid, rows)
+
+    def tick(self):
+        """One poll of every started flow and of the conversations waiting to switch their input mode."""
+        with self.lock:
+            if not self.active and not self.pending:
+                return
+            tree = self.layout()
+            for c in list(self.pending):
+                if c.busy or c.elsewhere:
+                    continue
+                self.pending.discard(c)
+                with c.lock:
+                    try:
+                        self.sync_mode(c)
+                    except Exception as exc:
+                        fid = tree.parents.get(c.dir.name)
+                        if 'flow' not in tree.empty_nodes.get(fid, {}):
+                            raise
+                        self.fail(tree.empty_nodes[fid]['project'], fid, exc)
+            changed = set()
+            for fid, sid in list(self.active.items()):
+                node = tree.empty_nodes.get(fid)
+                if not node or 'flow' not in node:
+                    self.active.pop(fid, None)
+                    continue
+                try:
+                    self.step(tree, fid, sid)
+                    if fid not in self.active or self.active[fid] != sid:
+                        changed.add(node['project'])
+                except Exception as exc:
+                    self.fail(node['project'], fid, exc)
+            for path in changed:
                 self.notify(path)
 
     def fail(self, path, fid, exc, *, order=None):
-        sid, _ = self.active.pop(fid, (None, None))
+        sid = self.active.pop(fid, None)
         self.problems[fid] = str(exc) or type(exc).__name__
         try:
             self.update_flow(path, fid, held=True, order=order)
@@ -670,17 +655,18 @@ class Waterfall:
             elif action == 'start':
                 require(fid not in self.active, 'Already running. 本流已在运行。', 409)
                 # Reserve before checking controllers: a concurrent send must either see the lock or be seen busy.
-                self.active[fid] = (None, None)
+                self.active[fid] = None
                 try:
                     self.advance(tree, fid, self.rows(tree, fid, archived=True), start=True)
                 except Exception:
-                    if self.active.pop(fid, None):
+                    if fid in self.active:
+                        del self.active[fid]
                         self.notify_inputs(fid, tree.children.get(fid, []), flow['held'])
                     raise
                 self.problems.pop(fid, None)
             elif action == 'pause':
                 require(fid in self.active, STALE, 409)
-                sid, _ = self.active.pop(fid)
+                sid = self.active.pop(fid)
                 if sid:
                     c = self.hub.controller(sid)
                     c.interrupt()
@@ -715,8 +701,6 @@ class Waterfall:
                     require(stage in ('prep', 'queued', 'done') or (stage == 'stopped' and anchor),
                             'Invalid stage. 不能移到执行中。')
                     self.change(tree, fid, rows, row, stage, anchor=anchor, after=data.get('after') is True)
-                    if row['stage'] == 'queued':
-                        self.recheck_waiting(path, fid)
                 else:
                     raise WorkbenchError('Unknown waterfall action.')
             self.notify(path)

@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from freehand import (__version__, attachments, checkout_guard, gitpaths, limits, safepath, session, vcs,
                       workbench_state)
 from freehand.git_executable import WORKTREE_LIST, git_command
+from freehand.extensions import compaction_settings
 from freehand.runtime import auth, osutil
 from freehand.terminals import Terminal
 
@@ -392,8 +393,7 @@ def validate_advanced(values: dict) -> None:
         if value is None:
             continue
         if key == "compaction":
-            from freehand.runtime.compaction import validate
-            validate(value)
+            compaction_settings.validate(value)
         elif key == "api_base":
             endpoint(value)
         elif key == "gateway":
@@ -598,6 +598,7 @@ class Workbench:
             return {"model": model, "metadata": session.model_metadata(model)}
         if action == "advanced":
             settings = session.read_settings()
+            settings["compaction"] = compaction_settings.defaults(settings)
             # Arbitrary request bodies may contain credentials. Only the routing/knob allowlist is returned.
             return {"values": {k: v for k, v in settings.items() if k in ADVANCED},
                     "defaults": {"models": session.DEFAULT_MODELS,
@@ -856,7 +857,7 @@ class Workbench:
     def post(self, action: str, data: dict) -> dict:
         if action in ("state", "endpoint-key", "advanced", "connection", "connection-models", "limits-install"):
             return self._post(action, data)
-        if action == "restore":
+        if action in ("restore", "flow"):
             # Like a flow checkout switch, take the scheduler lock before the workbench lock.
             with self.hub.waterfall.lock, self.lock:
                 return self._post(action, data)
@@ -1013,6 +1014,9 @@ class Workbench:
             locations = hgshares.locations(root, scan=True)
             locations["occupancy"] = checkout_activity.occupancy([w["path"] for w in locations["worktrees"]])
             return locations
+        if action == "flow":
+            from freehand.commands import flow
+            return flow.operate(self.hub, c, data)
         if action == "dispatch":
             from freehand.commands import dispatch
             return dispatch.operate(self.hub, c, data)

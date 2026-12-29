@@ -42,10 +42,7 @@
 .bot-schedule-detail { display: block; padding: 0 12px 9px 34px; color: var(--muted); font-size: 12px;
   font-variant-numeric: tabular-nums; }
 
-/* Seven tabs share a narrow drawer: tighten the button padding, then let the tabs wrap on a second line before any
-   tab (the new Bot tab included) is pushed out of view. Wide drawers never wrap: they have the room in one line. */
 @media (max-width: 1320px) {
-  .drawer-tabs { flex-wrap: wrap; }
   .drawer-tabs button { padding-left: 6px; padding-right: 6px; }
 }
 @media (max-width: 1000px) {

@@ -4,6 +4,7 @@
   const sections = [["files", "Files", "文件"], ["git", "Git", "Git"], ["terminal", "Terminal", "终端"],
     ["preview", "Web preview", "网页预览"], ["tasks", "Activity", "活动"], ["workspaces", "Workspaces", "工作空间"],
     ["taskPanel", "Task panel", "任务面板"],
+    ["sessionInfo", "Conversation info", "对话信息"],
     ["scheduler", "Scheduled tasks", "定时任务"], ["bot", "Bot", "Bot"], ["flow", "Flow", "流"],
     ["usage", "Usage", "用量"], ["trash", "Trash", "废纸篓"],
     ["skills", "Skills", "技能管理"], ["appearance", "Appearance", "外观"],
@@ -245,7 +246,7 @@
     }
   }
   async function open(key = selected, options = {}) {
-    if (view.projectView && ["files", "git", "preview", "taskPanel", "scheduler", "bot"].includes(key)) {
+    if (view.projectView && ["files", "git", "preview", "taskPanel", "scheduler", "bot", "sessionInfo"].includes(key)) {
       return window.freehandProject.open(key);
     }
     if (key === "terminal") { window.freehandPanels?.terminal.show(); return; }
@@ -262,7 +263,7 @@
     const body = el("div", "workbench");
     body.dataset.section = key;
     const reload = () => body.checkout ? freehandPanels.refresh() : open(key);
-    const tools = key === "taskPanel" || key === "bot" || key === "flow" ? []
+    const tools = ["taskPanel", "bot", "flow", "sessionInfo"].includes(key) ? []
       : [iconButton("refresh", tr("Refresh", "刷新"), reload, "refresh")];
     openDrawer("workbench", label(key), tools, [body]);
     if (["files", "git", "preview"].includes(key) && !sid) { explainFolder(body); return; }
@@ -1142,23 +1143,24 @@
           controls.push(openProject);
         }
         if (!data.worktree && !w.main) {
-          const action = w.unregistered ? tr("Remove from list", "从列表移除")
-            : w.managed ? tr("Remove", "移除") : tr("Unregister", "解除登记");
+          const removable = w.managed || w.canTrash;
+          const action = removable ? tr("Remove", "移除") : w.unregistered ? tr("Remove from list", "从列表移除")
+            : tr("Unregister", "解除登记");
           const remove = button(tr("Remove", "移除"), async () => {
             const check = el("input");
             check.type = "checkbox";
-            check.disabled = !w.managed || !w.identity;
+            check.disabled = !removable || !w.identity;
             const option = el("label", "wb-row");
             option.append(check, tr("Delete worktree", "删除工作树"));
-            const note = !w.managed ? tr("Keep all files on disk. External Shares cannot be deleted.",
-              "外部 Share 只能从列表移除，磁盘文件将全部保留。")
+            const note = !removable ? tr("Keep all files on disk. Verify and trust both folders before deleting.",
+              "仅从列表移除，保留所有文件。删除前需核实共享关系并信任主目录和外部 Share。")
               : !w.identity ? tr("Cannot verify this Share. Only the list entry can be removed.",
                 "无法验证此工作树，只能从列表移除。")
               : tr("Leave unchecked to keep all files. Deleting moves a clean Share to the system Trash.",
                 "不勾选仅从列表移除，保留所有文件。勾选后，干净的工作树直接移到系统废纸篓。");
-            const title = w.managed ? tr("Remove worktree?", "移除工作树？") : action;
-            if (!await confirmDialog(title, `${path}\n${note}`, action, { extra: option, danger: w.managed })) return;
-            const operation = w.managed ? (check.checked && !check.disabled ? "worktree-remove" : "worktree-hide")
+            const title = removable ? tr("Remove worktree?", "移除工作树？") : action;
+            if (!await confirmDialog(title, `${path}\n${note}`, action, { extra: option, danger: removable })) return;
+            const operation = check.checked && !check.disabled ? "worktree-remove" : w.managed ? "worktree-hide"
               : w.unregistered ? "worktree-dismiss" : "worktree-forget";
             await op(operation, { path, confirm: true, snapshot_identity: w.identity });
             panel.removeRow(w);
@@ -1199,6 +1201,7 @@
 
   const panels = {
     taskPanel: (body, sid) => window.freehandTaskPanel.open(body, sid),
+    sessionInfo: (body, sid) => window.freehandSessionInfo(body, sid),
     bot: (body, sid) => window.freehandBotPanel.open(body, sid),
     flow: (body, sid) => window.freehandWaterfall.taskPanel(body, sid),
     scheduler: (body, sid) => window.freehandScheduler.open(body, sid),
@@ -2029,7 +2032,7 @@
             const done = await post("restore", { id: s.id });
             await loadOverview();
             await openSession(done.id);
-            if (view.state?.waterfall_stage) await window.freehandWaterfall.archiveChanged(view.state);
+            if (view.state?.waterfall_stage) await window.freehandWaterfall.tasksChanged(view.state);
           }), forget));
       }
       if (!data.items.length) body.append(el("div", "card empty", tr("Trash is empty.", "废纸篓是空的。")));
@@ -2046,12 +2049,12 @@
         const current = scope === "current";
         const saved = current ? view.state.compaction || {} : defaults;
         let enabled = Boolean(saved.enabled);
-        const threshold = textBox(saved.threshold_tokens ?? "", "number", tr("Auto", "自动"));
+        const start = saved.threshold_percent == null ? saved.threshold_tokens ?? "" : `${saved.threshold_percent}%`;
+        const threshold = textBox(start, "text", tr("Auto", "自动"));
         const reserve = textBox(saved.reserve_tokens ?? 16384, "number");
         const recent = textBox(saved.keep_recent_tokens ?? 20000, "number");
-        threshold.min = "1";
         reserve.min = recent.min = "0";
-        threshold.setAttribute("aria-label", tr("Start at (tokens)", "触发阈值（tokens）"));
+        threshold.setAttribute("aria-label", tr("Start at (tokens or %)", "触发阈值（tokens 或 %）"));
         reserve.setAttribute("aria-label", tr("Headroom (tokens)", "预留空间（tokens）"));
         recent.setAttribute("aria-label", tr("Keep recent (tokens)", "保留最近（tokens）"));
         const overrides = field(tr("Per-model overrides (JSON)", "按模型覆盖（JSON）"),
@@ -2059,8 +2062,8 @@
         overrides.input.placeholder = '{ "model-name": { "threshold_tokens": 150000 } }';
         const tuning = el("div", "settings-block");
         tuning.append(el("h3", "", tr("When to summarize", "何时压缩")),
-          card(tr("Start at", "触发阈值"), tr("Tokens in context. Empty: the window, less the headroom",
-            "上下文中的 tokens。留空：窗口减去预留空间"), unit(threshold, "tokens")),
+          card(tr("Start at", "触发阈值"), tr("Enter 80% or a token count. Empty: window minus headroom.",
+            "输入百分比（如 80%）或固定 Token 数。留空：窗口减去预留空间。"), threshold),
           card(tr("Headroom", "预留空间"), tr("Kept free for the model's reply", "为模型回复预留"),
             unit(reserve, "tokens")),
           card(tr("Keep recent", "保留最近"), tr("The newest messages, kept word for word", "最新消息原样保留"),
@@ -2072,8 +2075,11 @@
         (v) => { scope = v; draw(); });
         target.setAttribute("aria-label", tr("Apply to", "应用于"));
         const save = button(tr("Save", "保存"), async () => {
-          const next = { enabled, threshold_tokens: threshold.value.trim() ? Number(threshold.value) : null,
-            reserve_tokens: Number(reserve.value), keep_recent_tokens: Number(recent.value) };
+          const input = threshold.value.trim();
+          const next = { enabled, reserve_tokens: Number(reserve.value), keep_recent_tokens: Number(recent.value) };
+          if (input.endsWith("%")) next.threshold_percent = Number(input.slice(0, -1));
+          else if (!input || Number.isSafeInteger(Number(input))) next.threshold_tokens = input ? Number(input) : null;
+          else throw new Error(tr("Enter a token count or a percentage.", "请输入整数 Token 数或百分比。"));
           if (overrides.input.value.trim()) next.model_overrides = JSON.parse(overrides.input.value);
           if (current) {
             const result = await api(`/api/sessions/${sid}/config`, { key: "compaction", value: next });

@@ -465,6 +465,30 @@ def test_remove_discovered_share_from_list(client, repo, tmp_path, chrome_page):
     assert not page.exceptions
 
 
+def test_trash_trusted_external_share_from_panel(client, repo, tmp_path, chrome_page, system_trash):
+    from freehand import hgshares, session, workbench
+    target = tmp_path / 'native-share'
+    hg(repo, '--config', 'extensions.share=', 'share', str(repo), str(target))
+    session.set_trust(target, True)
+    page = chrome_page
+    start(page, client, create(client))
+    page.eval("freehandLanguage('zh'); freehandWorkbench.open('git', {worktrees:true})")
+    page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)
+    refresh_worktrees(page, '.hg-discover')
+    page.eval("document.querySelector('.hg-remove').click()")
+    page.wait_for('dialog.open')
+    checkbox = "dialog.querySelector('input[type=checkbox]')"
+    assert page.eval(f'!{checkbox}.disabled && !{checkbox}.checked')
+    assert str(target) in page.eval('dialog.innerText') and '系统废纸篓' in page.eval('dialog.innerText')
+    page.eval(checkbox + '.click()')
+    review_screenshots(page, 'external-hg-panel')
+    page.eval("dialog.querySelector('.danger').click()")
+    page.wait_for("document.querySelectorAll('.hg-worktree').length === 1", timeout=30)
+    assert (system_trash / target.name / 'code').exists() and not target.exists()
+    assert not hgshares.registry(repo).exists() and not page.exceptions
+    assert str(target) not in workbench.read_json(hgshares.registry(repo).with_suffix('.discovered.json'))
+
+
 def test_remove_managed_worktree_requires_explicit_delete(client, repo, chrome_page):
     from pathlib import Path
     from test_workbench import post

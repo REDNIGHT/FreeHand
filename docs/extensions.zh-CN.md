@@ -39,9 +39,14 @@
   除 F028 显式授权外，续聊不查询检出身份或写入工作区提示。
   Web、终端与无头执行使用原生 Git/Hg 命令；不提供回合内切换会话的
   专用 CLI 或通信桥。用户通过工作台切换会话目录；仍兼容旧的多目录快照。F018 的单独任务交接不受影响。
-- `extensions/turn_prompt.py`（F028、F037）是 `Controller.turn` 追加系统提示词的唯一组合入口。
-  依次组合自动合并和 Bot，两者独立开关。每轮开始生成一次，工具续请求复用，退出时在 `finally` 恢复原提示词。
+- `extensions/turn_prompt.py`（F028、F037、F041、F063）是 `Controller.turn` 追加系统提示词的唯一组合入口。
+  依次组合自动合并、Bot、流身份和网络技能库提示。每轮开始生成一次，工具续请求复用，退出时在 `finally` 恢复原提示词。
   Web、桌面及经该控制器唤醒的定时轮次使用同一路径；不改变终端首条消息，不把附加段写入用户消息或历史。
+- F063：`net_skills.py` 在配置目录的 `net-skills/<库 ID>/` 缓存技能包和本库 `config.json`，不注册为个人技能。
+  全局勾选限定 `//` 和项目可选技能，保存后刷新已有项目索引，保留各项目原有选择。
+  项目勾选只控制 AI 自主发现。回合提示按 `session.project_path` 取所属项目，工作树共享。
+  每轮只提供库名、简介和项目专属索引路径；未勾选、无项目或无可自主调用技能时不提供。
+  `usercommands.py` 的网页和桌面 `//` 补全与手动调用只读取全局启用的技能，不受项目勾选限制，不改变勾选状态。
 - `extensions/auto_merge.py`（F028）：固定规则在前，仓库数据在后。
   开启后读取 Git / Hg 当前检出和主线，按目录、分支、活动书签复核授权，引用值仅作 JSON 数据。
   自动路径只复用打包的 `commands/merge.md` 正文，项目和个人覆盖不得进入系统指令。显式调用内置 `/merge`
@@ -119,10 +124,12 @@
   在两条删除路径进入预检前非阻塞独占官方 `checkpoint.lock`，与后台保存启动前至回调结束的共享锁互斥。
   清理与切换均通过 `Controller.session_lock()` 获取跨进程会话锁，由控制器处理运行时锁冲突。
   预检后再取跨进程会话锁，覆盖最终复核、移除和对话移入废纸篓；排队的发送和切换须在锁内排除已关闭的控制器。
-  `git_worktrees.py` 登记 Git 创建时的目录和管理数据身份；Hg 复用 `hgshares.py` 的登记、检查和退役。
+  对话树手动清理 Git 工作树时，`git_worktrees.py` 核验实时 Git 登记，用目录和管理数据身份绑定确认，不要求创建凭证。
+  `hgshares.py` 统一处理右侧工作树与对话树手动回收：外部 Share 核实双方信任、共享存储和目录身份，
+  已登记的还须符合登记身份。成功后才清理登记和发现记录。AI 清理预检、瀑布流清理和任务交接仍核对托管凭证。
   整个 Share 交给系统回收：macOS 用 `/usr/bin/trash`，Linux 用 `gio trash`，Windows 由 `hg_trash_windows.py`
   调用 `IFileOperation`，拒绝永久删除。仅在回收成功后更新登记。
-  `checkout_guard.py` 保护托管目录绑定与最终占用检查。Hg 先取得 Share 登记锁，再取绑定锁；
+  `checkout_guard.py` 保护托管目录、外部 Git 工作树和 Hg Share 的绑定与最终占用检查。Hg 先取得 Share 登记锁，再取绑定锁；
   仅删除在这两层锁上也采用非阻塞模式。创建、切换或恢复不能在最终检查与移除之间发布新绑定。
 - `scheduler/engine.py` 仅在本地服务运行时检查到期计划。`storage.py` 只扫描 `scheduler/<会话ID>.json`，
   用 `osutil.lock()` 短暂锁定同目录的 `.write.lock`，重读计划并用 `session._atomic_write_json` 原子领取。
@@ -271,11 +278,16 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 `conversation-tree.json` 的 `empty_nodes` 和 `children` 管理流定义、顺序及归属。`waterfall.py` 独立读写会话目录的
 `waterfall.json`，存 `stage`、`queued_at`、`run`，停止时另存 `stop` 原因。普通对话不建文件。
 管理对话的 `flow_pinned_at` 存在 `session.json`；内部仍为准备阶段，不参与调度，也不改动流内顺序。
+`Waterfall.tick()` 每 5 秒检查已启动的流。对话空闲后读取 `Controller.last_turn` 判定结果，不依赖结束回调推进。
 即使当前回合未结束，排队和消息编辑也立即原子写入任务文件；只读模式切换等到空闲。
 处理中排队或暂停时给排队项发送消息，写入 `awaiting_reply`，正常回复后清除。重启仍未完成则保留原位并阻止派发。
 解除流绑定时移除文件，使用 `session.json` 的 `keep_empty` 保留尚无消息的任务。
 版本区展开时按工作树读取历史，执行结束后仅在对应工作树 HEAD 变化时更新；任务不记录提交。
-核对启动恢复、空任务可见性、归档、删除和工作树切换，运行 `test_waterfall.py`、`test_web_waterfall.py`。
+`extensions/turn_prompt.py` 仅在流内提示身份和 `flow --help`，仅准备阶段读取本会话的 `flow_pinned_at` 区分置顶管理对话。
+`commands/flow.py` 通过工作台 `flow` 按需读取当前会话项目的流快照，不自动注入流名、阶段或其他对话正文。
+操作时先取瀑布流锁再取工作台锁，每次复核当前回合、置顶标记和任务归属。创建与排队复用瀑布流，向管理对话发送
+`waterfall_changed` 刷新面板；发送消息复用空闲检查与普通输入限制。置顶仍只读，不开放通用 `dispatch`。
+核对启动恢复、空任务可见性、归档、删除、工作树切换及跨流权限，运行 `test_waterfall.py`、`test_flow_command.py`、`test_web_waterfall.py`。
 
 ## 内核例外：Responses 工具记录完整性（F001、F014）
 

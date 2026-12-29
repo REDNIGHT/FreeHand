@@ -26,7 +26,8 @@ from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
 from freehand.extensions import read_only, reopen_checkout, rewind, turn_prompt
 from freehand.extensions.context import interactive_context
-from freehand.runtime import imagefiles, osutil
+from freehand.extensions import compaction_settings
+from freehand.runtime import compaction, imagefiles, osutil
 from freehand.runtime.agent import Agent, Cancelled, Resume, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
@@ -185,6 +186,7 @@ class Controller:
         self.busy = False
         self.stopping = False
         self._interrupted_event: dict[str, Any] | None = None
+        self.last_turn: dict[str, Any] | None = None
         self.worker: threading.Thread | None = None
         self.queued: list[str] = []
         self.waiting: list[dict[str, Any]] = []
@@ -253,6 +255,7 @@ class Controller:
                 self._said += event["delta"]
             elif kind == "turn_end":
                 self._said = ""
+                self.last_turn = {"status": event.get("status"), "summary": str(event.get("summary") or "")[:300]}
             self.seq += 1
             event = {**event, "seq": self.seq}
             if kind == "returned":
@@ -330,6 +333,8 @@ class Controller:
     def state(self) -> dict[str, Any]:
         """What an interface shows around the conversation: the model, the context, the cost."""
         cfg, m = self.agent.cfg, self.agent.meta
+        opts = compaction.settings(cfg)
+        limit = compaction.threshold(cfg, opts if opts["enabled"] else {**opts, "threshold_tokens": None})
         with self.lock:
             info = session.info(self.dir)
             waterfall.sync_archive(self, info)
@@ -351,7 +356,8 @@ class Controller:
                 "waterfall_locked": waterfall.input_locked(self),
                 "model": cfg.get("model"), "reasoning_effort": cfg.get("reasoning_effort"),
                 "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
-                "compaction": cfg.get("compaction"), "progress_updates": cfg.get("progress_updates") is True,
+                "compaction": compaction_settings.editable(cfg), "compaction_status": {**opts, "limit": limit},
+                "progress_updates": cfg.get("progress_updates") is True,
                 "next_question": cfg.get("next_question") is True, "suggestion_turn": self.suggestion_turn,
                 "provider": cfg.get("provider") or "openai-responses", "models_scope": ui.models_scope(cfg),
                 # which saved connection it runs on: the picker keeps recent and favorite models per connection
@@ -494,6 +500,7 @@ class Controller:
                 self.invalidate_suggestion(persist=False)
                 self.journal_size = size
                 self.elsewhere = now
+                self.last_turn = None                      # another process ran a turn: ours is no longer the last
                 if not now:
                     self.agent.sync()
                     self.fresh = self.fresh and not self.agent.items
@@ -754,6 +761,7 @@ class Controller:
             message: str | Resume | None = text
             while message:
                 with self.lock:
+                    self.last_turn = None
                     self.checkout_turn = object()
                 if not self.turn(message, images):
                     break
@@ -1548,10 +1556,9 @@ class Controller:
         if key in ("progress_updates", "next_question", "read_only", "input_locked"):
             if type(value) is not bool:
                 raise ControlError(f"{key} must be true or false.")
-        elif key == "compaction":
-            from freehand.runtime.compaction import validate
+        elif key in ("compaction", "session_compaction"):
             try:
-                value = validate(value)
+                value = compaction_settings.validate(value)
             except ValueError as exc:
                 raise ControlError(str(exc)) from None
         elif key not in ("model", "reasoning_effort") or not isinstance(value, str) or not value:
@@ -1571,6 +1578,9 @@ class Controller:
                 self.emit({"type": "input_mode", **modes})
                 return
             if self.busy and not between_turns:
+                if key in ("compaction", "session_compaction"):
+                    # Both controls edit the same setting; the last choice also determines its scope.
+                    self.pending.pop("compaction" if key == "session_compaction" else "session_compaction", None)
                 self.pending[key] = value
                 if key == "model":                   # the connection belongs to the model chosen last
                     self.pending.pop("connection", None)
@@ -1580,6 +1590,11 @@ class Controller:
         self.suggestions.cancel()
         if connection:
             self.move(connection, value)
+            return
+        if key in ("compaction", "session_compaction"):
+            self._save_config(compaction_settings.for_window(value, self.agent.cfg.get("context_window")))
+            if key == "compaction":
+                session.save_setting(key, value)
             return
         changes: dict[str, Any] = {key: value}
         if key == "model":

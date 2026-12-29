@@ -1,4 +1,4 @@
-"""Creation receipts for linked Git checkouts. A name or location alone never grants removal rights."""
+"""Live Git checkout identities and creation receipts for operations requiring Freehand ownership."""
 from __future__ import annotations
 
 import hashlib
@@ -29,8 +29,7 @@ def _identity(target: Path, main: Path, admin: Path) -> dict:
 
 
 def register(target: Path) -> None:
-    # Git has already created the branch and checkout. A failed receipt must disable cleanup, not strand them
-    # by reporting the creation itself as failed.
+    # A missing receipt disables managed operations, not explicit removal of a verified Git checkout.
     try:
         target = target.resolve()
         paths = read_git(target, 'rev-parse', '--absolute-git-dir', '--git-common-dir', names=[])
@@ -41,15 +40,16 @@ def register(target: Path) -> None:
         return
 
 
-def verified(main: Path, target: Path, *, expected: tuple[str, str] | None = None) -> dict:
-    parent = auth.home().resolve() / 'worktrees'
-    record = workbench.read_json(receipt(target))
-    require(record and target.is_relative_to(parent) and target != parent and target.resolve() == target
-            and (target / '.git').is_file() and not (target / '.git').is_symlink()
+def verified(main: Path, target: Path, *, managed: bool = True, expected: tuple[str, str] | None = None) -> dict:
+    require(target.resolve() == target and (target / '.git').is_file() and not (target / '.git').is_symlink()
             and main != target and main.resolve() == main and not main.is_relative_to(target), NOT_MANAGED, 409)
     admin = Path(read_git(target, 'rev-parse', '--absolute-git-dir', names=[]).rstrip('\n'))
-    require(record == _identity(target, main, admin) and admin.resolve() == admin
-            and workbench.same_repository(main, target), NOT_MANAGED, 409)
+    record = _identity(target, main, admin)
+    if managed:
+        parent = auth.home().resolve() / 'worktrees'
+        require(target.is_relative_to(parent) and target != parent and workbench.read_json(receipt(target)) == record,
+                NOT_MANAGED, 409)
+    require(admin.resolve() == admin and workbench.same_repository(main, target), NOT_MANAGED, 409)
     rows = workbench.registered_worktrees(main, details=expected is not None)
     row = next((r for r in rows[1:] if r['path'] == str(target)), None)
     require(row and rows[0]['path'] == str(main), NOT_MANAGED, 409)

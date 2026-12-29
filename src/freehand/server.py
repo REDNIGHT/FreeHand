@@ -39,7 +39,7 @@ from typing import Any, Callable, Literal
 
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, session, session_search,
                       snapshots, ui, usercommands, vcs, workbench)
-from freehand import conversation_tree, reading_bookmark, tree_delete, waterfall
+from freehand import conversation_tree, net_skills, reading_bookmark, tree_delete, waterfall
 from freehand.control import IMAGES_MAX, ControlError, Controller
 from freehand.commands import trim, wait
 from freehand.extensions.history import (find_tools, history, history_around, history_index, history_page, tool_detail,
@@ -1495,6 +1495,12 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 raise ApiError(400, str(exc)) from None
             return {"directories": [str(p) for p in directories]}
+        if parts == ["api", "net-skills"]:
+            try:
+                folder = str(hub.folder(data["folder"])) if data.get("folder") else None
+                return net_skills.manage(data, folder)
+            except (OSError, ValueError) as exc:
+                raise ApiError(400, str(exc)) from None
         if parts == ["api", "settings", "open"]:
             open_settings_file()
             return {"ok": True}

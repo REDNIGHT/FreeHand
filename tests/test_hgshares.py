@@ -154,6 +154,27 @@ def test_external_share_trust_and_forget(client, repo, tmp_path):
     assert err.value.status == 409
 
 
+def test_remove_registered_external_share_requires_live_trust_and_idle(client, repo, tmp_path, system_trash):
+    target = tmp_path / 'external'
+    hg(repo, '--config', 'extensions.share=', 'share', '--relative', str(repo), str(target))
+    session.set_trust(target, True)
+    sid = create(client)
+    assert post(client, 'git', sid, action='worktree-register', path=str(target))[0] == 200
+    args = dict(action='worktree-remove', path=str(target), confirm=True)
+    session.set_trust(target, False)
+    assert post(client, 'git', sid, **args)[0] != 200
+    session.set_trust(target, True)
+    occupied = session.create(target, interactive=True)
+    assert post(client, 'git', sid, **args)[0] == 409
+    client.hub.remove(occupied.name)
+    (target / 'code').write_text('keep edits')
+    assert post(client, 'git', sid, **args)[0] == 409
+    hg(target, 'revert', '--no-backup', 'code')
+    assert post(client, 'git', sid, **args) == (200, {'trashed': True})
+    assert (system_trash / target.name / 'code').exists() and (repo / 'code').exists()
+    assert str(target) not in workbench.read_json(hgshares.registry(repo))
+
+
 def test_no_remove_while_active_dirty_or_replaced(client, repo):
     sid = create(client)
     c = share(client, mode='folder')

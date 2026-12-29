@@ -41,7 +41,8 @@ def _in_flow(sid: str, parents: dict, empty_nodes: dict) -> bool:
 
 def _require_ordinary_parent(parent: str, parents: dict, empty_nodes: dict) -> None:
     if _in_flow(parent, parents, empty_nodes):
-        raise TreeError('Only add tasks from the waterfall panel. 流内不能添加普通对话或空节点。')
+        raise TreeError('Use the waterfall panel or flow create from a pinned conversation. '
+                        '流内不能添加普通对话或空节点。')
 
 
 def parent_metadata(parent: str | None, *, flow_task: bool = False) -> dict[str, str]:
@@ -433,6 +434,7 @@ def layout(found: list[dict] | None = None, projects: list[str] | None = None, *
 def register(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser('tree', help='inspect this project’s conversation tree',
                        description='List IDs and parents. Use freehand conversation --help for messages. '
+                       'Use freehand flow --help for waterfall stages and queues. '
                        'Only change the tree at the user’s explicit request.')
     p.set_defaults(func=command)
     focus = p.add_mutually_exclusive_group()
