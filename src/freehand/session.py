@@ -860,6 +860,10 @@ def create_like(source: Path, cwd: Path, **kwargs: Any) -> Path:
     return create(cwd, project=project is not None, worktree=worktree, **kwargs)
 
 
+def unloaded_projects() -> dict[str, float]:
+    return (load_settings().get("web_projects") or {}).get("unloaded") or {}
+
+
 def project_path(info: dict[str, Any]) -> str | None:
     """The selected folder, not the working directory; older sessions were always started in a project."""
     return info.get("project", info.get("cwd"))
@@ -1001,6 +1005,14 @@ class SidebarIndex:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._entries: dict[Path, _SidebarEntry] = {}
+
+    def unload(self, project: str) -> None:
+        # Keep the headers needed for filtering, but release the cached conversation summaries.
+        with self._lock:
+            for entry in self._entries.values():
+                if project_path(entry.header) == project:
+                    entry.summary = {}
+                    entry.files = ()
 
     def read(self, include: Callable[[dict[str, Any]], bool]) -> list[dict[str, Any]]:
         root = sessions_dir()

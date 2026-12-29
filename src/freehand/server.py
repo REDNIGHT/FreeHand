@@ -328,7 +328,7 @@ class Hub:
         self.controllers: dict[str, Controller] = {}
         self.waits = wait.Waits(self.controllers)
         self.sidebar_index = session.SidebarIndex()
-        self.search_index = session_search.Index(lambda: self.listed_sessions(_interactive))
+        self.search_index = session_search.Index(self.search_sessions)
         self.lock = threading.Lock()
         self._signin_lock = threading.Lock()
         self.signin: dict[str, Any] = {}             # the ChatGPT sign-in under way, if any: its address, how it ended
@@ -427,6 +427,10 @@ class Hub:
         found.sort(key=lambda s: s["asked"], reverse=True)
         return found
 
+    def search_sessions(self, warm: bool) -> list[dict[str, Any]]:
+        unloaded = session.unloaded_projects() if warm else {}
+        return self.listed_sessions(lambda s: _interactive(s) and session.project_path(s) not in unloaded)
+
     def projects(self, cwd: Path | None, limit: int = MAX_LISTED, every: Any = (),
                  found: list[dict[str, Any]] | None = None, *, sessions: bool = True) -> list[dict[str, Any]]:
         """The sidebar's projects, each a folder with its sessions: every folder an interactive session was started
@@ -436,29 +440,41 @@ class Hub:
         first MAX_LISTED sessions, or all of them for a folder in *every* (the page asked for them); pinned sessions
         come first in their project, and archived ones are left out (search finds them)."""
         saved = session.load_settings().get("web_projects") or {}
+        unloaded = saved.get("unloaded") or {}
         rows: dict[str, list[dict[str, Any]]] = {}
         if found is None:
-            found = self.listed_sessions(lambda s: _interactive(s) and bool(session.project_path(s)))
+            found = self.listed_sessions(lambda s: _interactive(s) and bool(session.project_path(s))
+                                         and session.project_path(s) not in unloaded)
+        # Keep unloaded projects in recency order without reading their messages on each poll.
+        last = dict(unloaded)
         archived: dict[str, int] = {}
         for s in found:
             folder = session.project_path(s)
             if s.get("interactive") and folder:          # a worktree's conversations are listed under its project
+                if unloaded:
+                    last.setdefault(folder, s["asked"])
                 if s.get("archived"):
                     archived[folder] = archived.get(folder, 0) + 1
                     rows.setdefault(folder, [])
                     continue
                 rows.setdefault(folder, []).append(s)
+        for path, asked in unloaded.items():
+            if asked:
+                rows.setdefault(path, [])
         fresh = [p for p in dict.fromkeys(([str(cwd)] if cwd else []) + list(reversed(saved.get("added") or [])))
                  if p not in rows and Path(p).is_dir()]
         hidden = set(saved.get("hidden") or []) - {str(cwd)}
         every = set(every)
-        shown = [p for p in list(rows) + fresh if p not in hidden]
+        ordered = sorted(rows, key=last.get, reverse=True) if unloaded else list(rows)
+        shown = [p for p in ordered + fresh if p not in hidden]
         names = project_names(shown, saved.get("names") or {})
         projects = []
         for p in shown[:max(limit, 1)]:
             listed = rows.get(p, [])
             project = {"path": p, "name": names[p], "missing": not Path(p).is_dir(),
                        "count": len(listed), "archived": archived.get(p, 0)}
+            if p in unloaded:
+                project["unloaded"] = True
             if sessions:
                 listed.sort(key=lambda s: not s.get("pinned"))  # stable: pinned first, each part newest first
                 page = listed if p in every else listed[:MAX_LISTED]
@@ -528,11 +544,39 @@ class Hub:
         with session._settings_lock():
             settings = session.read_settings()
             saved = settings.setdefault("web_projects", {})
+            (saved.get("unloaded") or {}).pop(path, None)
             for key in ("added", "hidden"):
                 saved[key] = [p for p in saved.get(key) or [] if p != path]
             saved["added" if listed else "hidden"].append(path)
             session.write_settings(settings)
         return path
+
+    def set_project_loaded(self, path: Any, loaded: Any) -> None:
+        if not isinstance(path, str) or not Path(path).is_absolute() or not isinstance(loaded, bool):
+            raise ApiError(400, "Choose a project and loading state.")
+        with self.waterfall.lock:
+            if not loaded:
+                if self.waterfall.active:
+                    nodes = self.waterfall.layout(background=True).empty_nodes
+                    if any(nodes.get(fid, {}).get("project") == path for fid in self.waterfall.active):
+                        raise ApiError(409, "A flow is running in this project.")
+                rows = self.listed_sessions(lambda s: _interactive(s) and session.project_path(s) == path)
+                if any(self.row(s)["busy"] or workbench.locked(s["path"]) for s in rows):
+                    raise ApiError(409, "A conversation is running in this project.")
+            with session._settings_lock():
+                settings = session.read_settings()
+                saved = settings.setdefault("web_projects", {})
+                unloaded = saved.setdefault("unloaded", {})
+                if loaded:
+                    unloaded.pop(path, None)
+                else:
+                    unloaded[path] = rows[0]["asked"] if rows else 0
+                    # The launch folder may be listed only because it's the current folder.
+                    if not rows and path not in saved.get("added", []):
+                        saved.setdefault("added", []).insert(0, path)
+                session.write_settings(settings)
+            if not loaded:
+                self.sidebar_index.unload(path)
 
     def rename_project(self, raw: Any, name: Any) -> None:
         """Only the sidebar settings change: a project's identity is still its folder."""
@@ -568,7 +612,7 @@ class Hub:
             matches = [r for r in rows if project_matches(r["name"], r["path"], needle)] if needle else rows
         elif kind == "conversations" or (kind == "sessions" and query.get("path")):
             project = query["path"] if kind == "sessions" else None
-            rows = self.listed_sessions(
+            rows = [] if project in session.unloaded_projects() else self.listed_sessions(
                 lambda s: _interactive(s) and not s.get("archived") and session.project_path(s) == project)
             rows.sort(key=lambda s: not s.get("pinned"))
             matches = [r for r in rows if needle in r["title"].casefold()] if needle else rows
@@ -583,7 +627,8 @@ class Hub:
 
     def overview(self, cwd: Path | None, limit: int = MAX_LISTED, every: Any = (), *,
                  tree: bool = False) -> dict[str, Any]:
-        found = self.listed_sessions(_interactive)
+        unloaded = session.unloaded_projects()
+        found = self.listed_sessions(lambda s: _interactive(s) and session.project_path(s) not in unloaded)
         projects = self.projects(cwd, limit=10**6, every=every, found=found, sessions=not tree)
         names = {p["path"]: p["name"] for p in projects}
         loose = [s for s in found if s.get("interactive") and session.project_path(s) is None]
@@ -607,7 +652,7 @@ class Hub:
                 project["sessions"] = []
             for info, parent, _ in layout.walk(include_empty=True):
                 group = groups.get(session.project_path(info))
-                if group:
+                if group and not group.get("unloaded"):
                     # Keep layout-only rows out of search, activity and conversation selection.
                     if info['id'] in layout.empty_nodes:
                         empty = group.setdefault("empty_nodes", [])
@@ -644,6 +689,7 @@ class Hub:
                 # An open conversation can still use a different connection from the new-session default.
                 "connection_names": {cid: profile["name"] for cid, profile in settings.get("connections", {}).items()
                                      if isinstance(profile, dict) and isinstance(profile.get("name"), str)},
+                "unloaded": list(unloaded),
                 "projects": projects, "projects_total": total, "pinned": pinned, "activity": activity,
                 **({"tree_revision": revision} if tree else {}),
                 "project_name": names.get(str(cwd)),
@@ -1217,6 +1263,11 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"tools": [{"name": t["name"], "description": str(t.get("description") or "").strip()[:400]}
                                  for t in tools]})
         elif len(parts) == 3 and parts[:2] == ["api", "sessions"]:
+            if query.get("restore") and re.fullmatch(r"[A-Za-z0-9_-]+", parts[2]):
+                header = workbench.read_json(session.sessions_dir() / parts[2] / "session.json")
+                if session.project_path(header) in session.unloaded_projects():
+                    self.json({"unloaded": True})
+                    return
             c = hub.controller(parts[2])
             refresh_checkout(hub.workbench, c)
             mode = query.get("history")
@@ -1504,6 +1555,9 @@ class Handler(BaseHTTPRequestHandler):
             return {"created_id": conversation_tree.layout(node=data).created_id}
         if parts == ["api", "tree", "move"]:
             return {"revision": conversation_tree.layout(move=data).revision}
+        if parts == ["api", "projects", "load"]:
+            hub.set_project_loaded(data.get("path"), data.get("loaded"))
+            return {"ok": True}
         if parts == ["api", "projects", "rename"]:
             hub.rename_project(data.get("path"), data.get("name"))
             return {"ok": True}

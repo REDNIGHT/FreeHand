@@ -4177,7 +4177,7 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
     // A changed overview (for example, a turn from a second window) invalidates the open list, not every tick.
     const { kind, group } = view.sidebarPage;
     const summary = (o) => kind === "projects"
-      ? [o.projects_total, o.projects.map((p) => [p.path, p.name, p.count, p.archived, p.missing])]
+      ? [o.projects_total, o.projects.map((p) => [p.path, p.name, p.count, p.archived, p.missing, p.unloaded])]
       : sessionGroups(o).find((p) => p.path === group.path);
     refreshSidebar = JSON.stringify(summary(view.overview)) !== JSON.stringify(summary(data));
   }
@@ -4435,6 +4435,12 @@ function renameProject(p) {
   field.select();
 }
 
+async function setProjectLoaded(path, loaded) {
+  await api("/api/projects/load", { path, loaded });
+  if (!loaded && (view.state?.project ?? place()) === path) return openFolder(null);
+  await loadOverview();
+}
+
 function projectHead(p, open, toggle = null, browse = false) {
   const head = el("div", "proj-head");
   head.setAttribute("role", "button");
@@ -4451,24 +4457,35 @@ function projectHead(p, open, toggle = null, browse = false) {
     tools.append(button);
     return button;
   };
-  if (!p.missing) tool("plus", `New conversation in ${p.name}`, () => openFolder(p.path));
+  const toggleLoad = guard(() => setProjectLoaded(p.path, Boolean(p.unloaded)));
+  if (!p.missing && !p.unloaded) tool("plus", `New conversation in ${p.name}`, () => openFolder(p.path));
   const more = tool("more", "Project menu", (button) => popMenu(button, [
-    ...(p.missing ? [] : [["New conversation here", () => openFolder(p.path)]]),
+    ...(p.unloaded ? [["Load project", toggleLoad]] : []),
+    ...(p.missing || p.unloaded ? [] : [["New conversation here", () => openFolder(p.path)]]),
     ...(p.path && !p.missing ? [["Rename…", () => renameProject(p)]] : []),
     ...(p.path ? [["Copy its path", () => copy(p.path, "path copied")]] : []),
     ...(p.archived ? [[`Archived sessions (${p.archived})…`, () => showArchived(p)]] : []),
-    ...(p.path ? ["-", ["Remove from the sidebar", () => removeProject(p)]] : []),
+    ...(p.path && !p.unloaded ? ["-", ["Unload project", toggleLoad]] : []),
+    ...(p.path ? [["Remove from the sidebar", () => removeProject(p)]] : []),
   ]));
   more.dataset.menu = `project:${p.path}`;
   // a closed folder for a folded project, an open one for a project whose conversations show
-  const mark = icon(open ? "folderOpen" : "folder");
+  const mark = icon(open && !p.unloaded ? "folderOpen" : "folder");
   mark.classList.add("fold-mark");
   head.append(mark, el("span", "name raw", p.name), tools);
   if (browse) {
     head.classList.add("row", "folder");
     head.classList.toggle("current", open);
-    tools.before(el("span", "meta", plural(p.count, "session")));
+    if (!p.unloaded) tools.before(el("span", "meta", plural(p.count, "session")));
   } else if (!open && !toggle) addFoldedDot(head.querySelector(".name"), p.sessions);
+  if (p.unloaded) {
+    head.classList.add("unloaded");
+    const load = el("button", "load-project", "Unloaded");
+    load.type = "button";
+    load.title = "Load project";
+    load.onclick = event => { event.stopPropagation(); toggleLoad(); };
+    tools.before(load);
+  }
   const fold = () => {
     if (browse) { browseSidebar("sessions", p); return; }
     if (toggle) return toggle();
@@ -4476,8 +4493,11 @@ function projectHead(p, open, toggle = null, browse = false) {
     keep("folded", [...view.folded]);
     drawSessions();
   };
-  const select = toggle && p.path && !p.missing ? () => window.freehandProject.select(p) : fold;
-  head.addEventListener("click", event => event.target.closest(".fold-mark") ? fold() : select());
+  const select = () => {
+    if ((toggle || p.unloaded) && p.path && !p.missing) return window.freehandProject.select(p);
+    if (!p.unloaded) fold();
+  };
+  head.addEventListener("click", event => !p.unloaded && event.target.closest(".fold-mark") ? fold() : select());
   head.addEventListener("contextmenu", (event) => {
     event.preventDefault();
     closeMenus();
@@ -4705,7 +4725,7 @@ function drawSessionLists() {
   drawConversationDot();
   const shown = recent(projects, "projects", (p) => p.path === place());
   for (const p of shown) {
-    const open = !view.folded.has(p.path);
+    const open = !p.unloaded && !view.folded.has(p.path);
     const box = el("section", "proj" + (open ? " open" : "") + (p.path === place() ? " here" : ""));
     box.append(projectHead(p, open));
     if (open) appendSessions(box, p);
@@ -8566,6 +8586,10 @@ $("title").addEventListener("click", () => {
 let folderLoad = 0;
 const openFolder = guard(async (folder, parent = null) => {
   const load = ++folderLoad;
+  if (view.overview?.unloaded?.includes(folder)) {
+    await setProjectLoaded(folder, true);
+    if (load !== folderLoad) return;
+  }
   // Already listed paths can restore their own draft immediately. The service still checks every checkout request.
   const known = view.overview && (folder === view.cwd || folder === null ||
     view.overview.projects.some(p => p.path === folder && !p.missing));
@@ -8656,7 +8680,7 @@ const additionalDirectories = guard(async (action, raw = "") => {
 });
 const removeProject = guard(async (p) => {
   await api("/api/projects", { path: p.path, remove: true });
-  const next = sessionGroups(view.overview).find((other) => other.path !== p.path && !other.missing);
+  const next = sessionGroups(view.overview).find((other) => other.path !== p.path && !other.missing && !other.unloaded);
   if (p.path !== view.cwd) await loadOverview();
   else if (next) await openFolder(next.path);
   else { toast("this is the folder Freehand was opened in: it stays"); return; }
@@ -8987,7 +9011,8 @@ view.treeUI = initConversationTree();
     await loadOverview(folder).catch(() => loadOverview(desktop ? null : undefined));
     if (sessionLoad !== initialLoad || view.session || pendingSession) {
       // Navigation may still be loading; startup must not cancel the person's selection.
-    } else if (wanted) await openSession(wanted).catch(missing);
+    } else if (wanted) await openSession(wanted, false, null, true).catch(missing);
+    else if (view.overview.unloaded?.includes(view.cwd)) await openFolder(null);
     else clearSession(true, child && child.cwd === view.cwd ? child.parent : null);
     // The overview makes the controls usable; a slow settings response must not reset them afterwards.
     const initialNotify = (await api(withCwd("/api/settings")).catch(() => ({ values: {} }))).values.notify;

@@ -49,9 +49,9 @@ window.freehandWaterfall = (() => {
       path = projectList = null;
       return;
     }
-    const list = view.overview?.projects;
-    if (!list || list === projectList) return;
-    projectList = list;
+    if (!view.overview || view.overview.projects === projectList) return;
+    projectList = view.overview.projects;
+    const list = projectList.filter(p => !p.unloaded);
     const current = [path, selected.path, view.cwd].find(p => list.some(item => item.path === p)) || list[0]?.path;
     projects.replaceChildren(...list.map(p => {
       const b = button('wf-project', p.path, icon('folder'), el('bdi', 'raw', p.name));
@@ -60,7 +60,14 @@ window.freehandWaterfall = (() => {
       return b;
     }));
     if (current && path !== current) guard(load)(current);
-    if (!current) { addFlow.remove(); board.replaceChildren(); }
+    if (!current) {
+      stream?.abort();
+      ++request;
+      path = null;
+      lanes = [];
+      addFlow.remove();
+      board.replaceChildren();
+    }
   }
   async function load(project, sid) {
     stream?.abort();
