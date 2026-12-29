@@ -4,8 +4,16 @@
 const quoteMarkup = /<q>([^<]*)<\/q>/g;
 const quoteLabels = new Map();
 const quoteLabel = (raw, query = "") => {
+  const region = !query && raw.match(/^(.+)\n\d+ × \d+ px\n(?:框选区域|Region) \(/);
+  if (region) {
+    const name = baseName(region[1]).replace(/^(reply-\d+-[a-f0-9]{6})[a-f0-9]{58}$/, "$1…")
+      .replaceAll("❞", "”").replaceAll("❝", "“");
+    return `❝▣ ${name} · ${document.documentElement.lang === "zh-CN" ? "框选区域" : "Region"}❞`;
+  }
   const limit = 10;
   const text = raw.trim().replace(/\s+/g, " ").replaceAll("❞", "”").replaceAll("❝", "“");
+  const saved = !query && pathKey(text).match(/\/image-blobs\/(reply-\d+)-([a-f0-9]{64})$/);
+  if (saved) return `❝▧ ${saved[1]}-${saved[2].slice(0, 6)}…❞`;
   if (!query && (text.startsWith("/") || windowsPath(text)) && isImagePath(text) && !raw.includes("\n")) {
     return `❝▧ ${baseName(text)}❞`;
   }
@@ -65,14 +73,17 @@ function draftText() {
 }
 
 function quoteImagePath(img) {
-  if (img.dataset.picture) return joinPath(view.state.images_dir, img.dataset.picture);
-  const path = img.dataset.path.replace(/^file:\/\//, "");
+  if (img.replyQuery) return api(at(`reply-image-path?${img.replyQuery}`)).then(data => data.path);
+  let { picture, path } = img.dataset || img;
+  if (picture) return joinPath(view.state.images_dir, picture);
+  if (!path) return null;
+  path = path.replace(/^file:\/\//, "");
   if (path.startsWith("/") || windowsPath(path)) return path;
   if (path.startsWith("~/")) return joinPath(view.overview.home, path.slice(2));
   return joinPath(view.state.workdir, path);
 }
 
-function selectedQuotes(sel, images) {
+function selectedQuotes(sel, images, paths) {
   if (!images.length) return rememberQuote(sel.toString());
   const parts = [], rest = sel.getRangeAt(0).cloneRange();
   // Read each stretch through Selection, not textContent: preserve visible line breaks and omit hidden UI.
@@ -82,15 +93,46 @@ function selectedQuotes(sel, images) {
     const text = sel.toString();
     if (text.trim()) parts.push(rememberQuote(text));
   };
-  for (const img of images) {
+  for (const [i, img] of images.entries()) {
     const before = rest.cloneRange();
     before.setEndBefore(img);
     addText(before);
-    parts.push(rememberQuote(quoteImagePath(img)));
+    parts.push(rememberQuote(paths[i]));
     rest.setStartAfter(img);
   }
   addText(rest);
   return parts.join(" ");
+}
+
+function insertQuote(label) {
+  const at = input.selectionEnd;
+  const prefix = /(?:^|\s)\/[\w-]+$/.test(input.value.slice(0, at)) ? " " : "";
+  input.focus({ preventScroll: true });
+  replaceInputRange(at, at, prefix + label + " ");
+  revealLastLine();
+}
+
+function quoteHint(preview = false) {
+  const zh = document.documentElement.lang === "zh-CN";
+  const key = MOD === "⌘" ? "⌥ Option" : "Alt";
+  const drag = zh ? `按住 ${key} 拖动框选，` : `Hold ${key} and drag to select a region. `;
+  const space = zh ? "按空格键添加到输入框" : "Press Space to add to the message";
+  const hint = el("div", "quote-hint", (preview ? drag : "") + space);
+  hint.setAttribute("role", "status");
+  setTimeout(() => hint.remove(), 3000);
+  return hint;
+}
+
+let previewHinted = false;
+function previewQuoteHint(box) {
+  if (previewHinted) return;
+  previewHinted = true;
+  const key = "freehand.previewQuoteHintSeen";
+  try {
+    if (sessionStorage.getItem(key)) return;
+    sessionStorage.setItem(key, "1");
+  } catch { /* private window */ }
+  box.append(quoteHint(true));
 }
 
 function initTextQuotes() {
@@ -132,34 +174,40 @@ function initTextQuotes() {
     hinted = true;
     try { sessionStorage.setItem(hintKey, "1"); } catch { /* this page still remembers */ }
     const rect = picked.range.getBoundingClientRect();
-    hint = el("div", "quote-hint", document.documentElement.lang === "zh-CN"
-      ? "按空格键添加到输入框" : "Press Space to add to the message");
-    hint.setAttribute("role", "status");
+    hint = quoteHint();
     document.body.append(hint);
     const left = (rect.left + rect.right - hint.offsetWidth) / 2;
     hint.style.left = `${Math.max(8, Math.min(left, innerWidth - hint.offsetWidth - 8))}px`;
     hint.style.top = `${Math.max(8, rect.top - hint.offsetHeight - 6)}px`;
-    setTimeout(hide, 3000);
   });
   document.addEventListener("selectionchange", () => { if (hint?.isConnected && !selection()) hide(); });
   log.addEventListener("scroll", hide, { passive: true });
   document.addEventListener("keyup", e => { if (e.key === " ") held = false; }, true);
+  const insert = (picked, paths) => {
+    const label = selectedQuotes(picked.sel, picked.images, paths);
+    hide();
+    picked.sel.removeAllRanges();
+    insertQuote(label);
+  };
+  const quoteReplies = guard(async picked => {
+    const load = sessionLoad, draft = input.value;
+    const paths = await Promise.all(picked.images.map(quoteImagePath));
+    // A late lookup must not insert a quote into a different selection, draft or conversation.
+    if (load !== sessionLoad || input.value !== draft || input.disabled || dialog.open
+        || picked.sel.isCollapsed || picked.sel.getRangeAt(0) !== picked.range) return;
+    insert(picked, paths);
+  }, true);
   document.addEventListener("keydown", e => {
     if (e.key !== " " || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || composing(e)) return;
     if (held && e.repeat) { e.preventDefault(); return; }
+    if (e.target.closest?.("#picture")) return;
     if (e.repeat || takesKeys(document.activeElement) || document.querySelector(".pop")) return;
     const picked = selection();
     if (!picked) return;
     e.preventDefault();
     held = true;
-    const label = selectedQuotes(picked.sel, picked.images);
-    hide();
-    picked.sel.removeAllRanges();
-    const at = input.selectionEnd;
-    const prefix = /(?:^|\s)\/[\w-]+$/.test(input.value.slice(0, at)) ? " " : "";
-    input.focus({ preventScroll: true });
-    replaceInputRange(at, at, prefix + label + " ");
-    revealLastLine();
+    if (picked.images.some(img => img.replyQuery)) void quoteReplies(picked);
+    else insert(picked, picked.images.map(quoteImagePath));
   }, true);
 
   // Keep native caret movement and replacement, but never leave half a quote in the draft.
@@ -175,4 +223,57 @@ function initTextQuotes() {
     }
     if (start !== input.selectionStart || end !== input.selectionEnd) input.setSelectionRange(start, end);
   });
+}
+
+// Keep the selection in original image pixels, independent of the viewer's zoom and pan.
+function pictureRegion(box, stage, img) {
+  const frame = el("div", "picture-region");
+  const { naturalWidth: w, naturalHeight: h } = img;
+  let start, rect;
+  const point = e => {
+    const r = img.getBoundingClientRect();
+    return {
+      x: Math.round(w * Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))),
+      y: Math.round(h * Math.max(0, Math.min(1, (e.clientY - r.top) / r.height))),
+    };
+  };
+  const paint = () => {
+    if (!rect) return;
+    const r = img.getBoundingClientRect(), s = stage.getBoundingClientRect();
+    frame.style.left = `${r.left - s.left + rect.x * r.width / w}px`;
+    frame.style.top = `${r.top - s.top + rect.y * r.height / h}px`;
+    frame.style.width = `${rect.width * r.width / w}px`;
+    frame.style.height = `${rect.height * r.height / h}px`;
+    if (!frame.isConnected) stage.append(frame);
+  };
+  const clear = () => { start = rect = null; frame.remove(); };
+  img.addEventListener("pointerdown", e => {
+    if (e.button !== 1 && !(e.button === 0 && e.altKey)) return;
+    e.preventDefault();
+    e.stopPropagation(); // The stage would otherwise pan a zoomed image during Alt-drag.
+    box.focus({ preventScroll: true });
+    clear();
+    start = point(e);
+    img.setPointerCapture(e.pointerId);
+  });
+  const update = e => {
+    if (!start || !img.hasPointerCapture(e.pointerId)) return;
+    const { x, y } = point(e);
+    const width = Math.abs(x - start.x), height = Math.abs(y - start.y);
+    if (width && height) {
+      rect = { x: Math.min(x, start.x), y: Math.min(y, start.y), width, height };
+      paint();
+    } else { rect = null; frame.remove(); }
+  };
+  img.addEventListener("pointermove", update);
+  img.addEventListener("pointerup", e => { update(e); start = null; });
+  img.addEventListener("lostpointercapture", () => { if (start) clear(); });
+  const quote = path => {
+    if (!rect) return path;
+    const { x, y, width, height } = rect;
+    const title = document.documentElement.lang === "zh-CN"
+      ? "框选区域 (像素，左上角为原点)" : "Region (px, top-left origin)";
+    return `${path}\n${w} × ${h} px\n${title}: x=${x}, y=${y}, width=${width}, height=${height}`;
+  };
+  return { paint, clear, quote };
 }

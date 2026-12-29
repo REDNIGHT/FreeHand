@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import base64
 import codecs
+import hashlib
 import json
 import os
 import shutil
+import tempfile
 import threading
 import time
 import uuid
@@ -174,6 +176,7 @@ class Controller:
         hooks.attach(self.agent, session_dir, cwd)
         resumed = bool(self.agent.start())
         self.waterfall_stage = (waterfall.load_task(self.dir) or {}).get("stage")
+        session.apply_conversation_settings(self.agent)
         self.fresh = not resumed or not self.agent.items
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
         self.listeners: list[Callable[[dict[str, Any]], Any]] = []
@@ -209,6 +212,7 @@ class Controller:
         self.titling = False
         self.asked_at = 0.0                               # when the person last sent a message that started a turn
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
+        self._said_turn: int | None = None
         self._reply_start = 0                             # journal offset before the current call
         # Another Freehand process (the terminal, a second server) may run a turn of this session: it holds the
         # session's lock, and what it does goes into the journal. A watcher follows it for the page.
@@ -301,11 +305,12 @@ class Controller:
                 return None
             with self.lock:
                 said, start, seq = self._said, self._reply_start, self.seq
+                turn = self._said_turn
                 returned = list(self.pending_returns.values())
             if said and self._reply_written(start, size):
                 said = ""
             if size == self._journal_size():
-                return {**page, "said": said, "seq": seq, "returned": returned}
+                return {**page, "said": said, "said_turn": turn, "seq": seq, "returned": returned}
         return None
 
     def replay_after(self, last_seq: int) -> list[dict[str, Any]] | None:
@@ -359,6 +364,7 @@ class Controller:
                 "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
                 "compaction": compaction_settings.editable(cfg), "compaction_status": {**opts, "limit": limit},
                 "progress_updates": cfg.get("progress_updates") is True,
+                "request_user_input": cfg.get("request_user_input", True) is True,
                 "next_question": cfg.get("next_question") is True, "suggestion_turn": self.suggestion_turn,
                 "provider": cfg.get("provider") or "openai-responses", "models_scope": ui.models_scope(cfg),
                 # which saved connection it runs on: the picker keeps recent and favorite models per connection
@@ -401,6 +407,17 @@ class Controller:
         except (OSError, ValueError):
             pass
 
+    def refresh_conversation_settings(self) -> None:
+        with self.lock:
+            if self.closed or self.busy:
+                return
+            was_enabled = self.agent.cfg.get("next_question") is True
+            if session.apply_conversation_settings(self.agent):
+                if was_enabled and not self.agent.cfg.get("next_question"):
+                    self.suggestions.cancel()
+                if self.listeners:
+                    self.emit({"type": "flags", "state": self.state()})
+
     def suggest(self, turn: str, *, cancel: bool = False) -> dict[str, Any]:
         with self.lock:
             if not turn or turn != self.suggestion_turn:
@@ -408,6 +425,8 @@ class Controller:
             if cancel:
                 self.suggestions.cancel(turn)
                 return {"turn": turn, "status": "cancelled", "text": ""}
+            # Another local service may have disabled suggestions since this tab opened.
+            self.refresh_conversation_settings()
             if self.closed or self.busy or self.elsewhere or self.agent.cfg.get("next_question") is not True:
                 return {"turn": turn, "status": "disabled", "text": ""}
             return self.suggestions.request(turn, self.agent.cfg, history_index(self.dir).recent_text(self.dir))
@@ -514,6 +533,7 @@ class Controller:
             start = self._journal_size()
             with self.lock:
                 self._said, self._said_at = "", len(self.agent.items)
+                self._said_turn = data.get("turn")
                 self._reply_start = start
             self.emit({"type": "model_call", "turn": data.get("turn")})
         elif kind == "stream":
@@ -771,6 +791,8 @@ class Controller:
                     if self.dispatches:
                         self.dispatches.clear()
                         self.dispatch_changed()
+                    if self.stopping:
+                        break                        # Stop came while the finished turn's file changes were compared
                     # Leave follow-ups in their original slots until the chosen route is ready. On failure the
                     # normal checkout cleanup cancels any pending move and returns the unsent text and images.
                     changed = bool(self.pending)
@@ -894,6 +916,7 @@ class Controller:
 
     def apply_pending(self) -> str | None:
         """The model or effort chosen while the turn ran, set now that it is over (what could not be, said)."""
+        session.apply_conversation_settings(self.agent)
         pending, self.pending = self.pending, {}
         connection = pending.pop("connection", None)
         for key, value in sorted(pending.items(), key=lambda kv: kv[0] != "model"):    # the effort is the model's
@@ -907,6 +930,7 @@ class Controller:
 
     def turn(self, text: str | Resume, images: list[tuple[str, bytes]]) -> bool:
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
+        session.apply_conversation_settings(self.agent)
         resuming = isinstance(text, Resume)
         asked = text if isinstance(text, str) else "Try again"
         at, sent = len(self.agent.items), time.time()
@@ -1350,10 +1374,12 @@ class Controller:
     def rewind(self, n: int, what: str, force: bool = False) -> dict[str, Any]:
         """Back to before the person's message number *n*: the "conversation", the "code", or "both". Returns the
         message's text, for the input, and the files whose changes by someone else *force* overwrote (put_back()
-        restores them). The notes to the model are the terminal interface's."""
+        restores them)."""
         self.idle()
         self.invalidate_suggestion()
-        self._wait_snapshot()
+        code, talk = what in ("code", "both"), what in ("conversation", "both")
+        if code:
+            self._wait_snapshot()
         shown = self.asked()
         if not 0 <= n < len(shown) or what not in ("conversation", "code", "both"):
             raise ControlError("There is no such message to go back to.")
@@ -1365,28 +1391,18 @@ class Controller:
         self.agent.prepare_rewind()
         cut = self.cut_point(record, text, sum(1 for f in firsts[:n] if f == firsts[n]))
         changes: list[tuple[str, str]] = []
-        if (record and record.get("commit") and not self.snaps.disabled
-                and self.snaps.has_checkpoint(record["commit"])):
-            try:
-                changes = self.snaps.changes_since(record["commit"])
-            except SnapshotError:
-                changes = []
-        code, talk = what in ("code", "both"), what in ("conversation", "both")
         if talk and cut is None:
             raise ControlError("A context edit took this message out of the transcript; only the files can go back.")
-        if code and not talk and not changes:
-            raise ControlError("The files have not changed since this message.")
-        more = f" and {len(changes) - 20} more" if len(changes) > 20 else ""
-        listing = ", ".join(p for _, p in changes[:20]) + more
         overwritten: list[str] = []
-        if code and record and changes:
+        if (code and record and record.get("commit") and not self.snaps.disabled
+                and self.snaps.has_checkpoint(record["commit"])):
             try:
                 changes = self.snaps.restore_to(record["commit"], require_end=True, force=force)
                 overwritten = self.snaps.overwritten[1] if self.snaps.overwritten else []
-                more = f" and {len(changes) - 20} more" if len(changes) > 20 else ""
-                listing = ", ".join(p for _, p in changes[:20]) + more
             except SnapshotError as exc:
                 raise ControlError(f"The files could not be restored: {exc}") from None
+        if not talk and not changes:
+            raise ControlError("The files have not changed since this message.")
         if talk and cut is not None:
             with self.lock:
                 self.agent.rewind_to(cut)
@@ -1396,12 +1412,13 @@ class Controller:
                 self.agent.journal("rewind", users=n)
                 self.agent.save_meta()
                 self.mine()
-            self.save_messages(records[:max(n - offset, 0)])
+                # A background checkpoint may just have filled in an earlier message's placeholder. Keep it,
+                # and truncate under the same lock as record() so a late callback cannot restore withdrawn rows.
+                self.save_messages(self.messages()[:max(n - offset, 0)])
             self.fresh = self.fresh or cut == 0
-            if not code and changes:
-                self.agent.notes.append("[harness] the user rewound the conversation to before one of their messages; "
-                                        f"the files kept the changes made after it: {listing}.")
         elif code and changes:
+            more = f" and {len(changes) - 20} more" if len(changes) > 20 else ""
+            listing = ", ".join(p for _, p in changes[:20]) + more
             self.agent.notes.append(f"[harness] the user put the files back as they were before their message "
                                     f"“{firsts[n][:80]}”: {listing}.")
         restored = shown[n].get("display") or {"text": text}
@@ -1490,11 +1507,47 @@ class Controller:
 
     IMAGE_FILE_MAX = 20_000_000
 
+    def reply_image_path(self, raw: str, turn: str) -> Path | None:
+        if not turn.isascii() or not turn.isdecimal() or len(turn) > 16:
+            return None
+        # Each model call has its own journal turn. A later chart can reuse the same temporary filename.
+        # Keep these with the blobs copied by a fork, never among the numbered user attachments.
+        folder = self.dir / imagefiles.DIRECTORY
+        saved = folder / f"reply-{turn}-{hashlib.sha256(raw.encode()).hexdigest()}"
+        return None if osutil.is_link(folder) or osutil.is_link(saved) else saved
+
+    def reply_image(self, raw: str, turn: str) -> tuple[bytes, str]:
+        """Freeze only inline images actually requested by the page, not file previews or Markdown examples."""
+        from freehand.server import ApiError
+        saved = self.reply_image_path(raw, turn)
+        if saved is None:
+            return self.image_file(raw)
+        folder = saved.parent
+        try:
+            if saved.is_file():
+                return self.image_file(str(saved))
+        except (OSError, ApiError):  # A damaged snapshot can be replaced if the original is still there.
+            pass
+        data, kind = self.image_file(raw)
+        try:
+            folder.mkdir(mode=0o700, exist_ok=True)
+            if osutil.is_link(folder):
+                return data, kind
+            file = tempfile.NamedTemporaryFile(dir=folder, delete=False)
+            try:
+                with file:
+                    file.write(data)
+                osutil.replace(file.name, saved)
+            finally:
+                Path(file.name).unlink(missing_ok=True)
+        except OSError:
+            pass  # A read-only session must still display the original image.
+        return data, kind
+
     def image_file(self, raw: str) -> tuple[bytes, str]:
         """An image the model shows in a reply (`![...](path)`): read for the page, but only an image (by its bytes),
         and only from the working directory, its Git worktrees, the session or the temp directories, so a reply
         cannot put an unrelated file of the machine on the page."""
-        import tempfile
         from freehand import workbench
         from freehand.runtime.agent import image_mime
         from freehand.server import ApiError
@@ -1557,7 +1610,13 @@ class Controller:
             if value not in offered:
                 raise ControlError(f"{model} takes the effort {ui.efforts_text(offered)}." if offered
                                    else f"The reasoning effort of {model} cannot be set.")
-        if key in ("progress_updates", "next_question", "read_only", "input_locked"):
+        if key in session.CONVERSATION_DEFAULTS:
+            if type(value) is not bool:
+                raise ControlError(f"{key} must be true or false.")
+            session.save_setting(key, value)
+            self.refresh_conversation_settings()
+            return
+        if key in ("read_only", "input_locked"):
             if type(value) is not bool:
                 raise ControlError(f"{key} must be true or false.")
         elif key in ("compaction", "session_compaction"):
@@ -1612,8 +1671,6 @@ class Controller:
                 changes.update(route)
             changes.update(session.model_changes(self.agent.cfg, value))
         self._save_config(changes)
-        if key == "progress_updates":
-            self.agent.load_prompt()
         self.mine()                                  # a switch of API is journaled
         if key in ("model", "reasoning_effort"):
             session.save_session_setting(self.agent.cfg, key, value)

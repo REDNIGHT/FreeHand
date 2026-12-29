@@ -70,18 +70,32 @@ def test_image_tiles_are_compact_wrap_and_preserve_the_draft(page):
     for width, height in [(1440, 900), (390, 700), (320, 620)]:
         page.set_viewport(width, height)
         assert page.eval("""(() => {
-          const box = $('thumbs').getBoundingClientRect();
+          const strip = $('thumbs'), box = strip.getBoundingClientRect(), style = getComputedStyle(strip);
+          // The compact composer reserves both button gutters; allow 6px for the tile's border and padding.
+          const available = strip.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 6;
           return [...document.querySelectorAll('.image-thumb')].every(tile => {
             const r = tile.getBoundingClientRect();
-            return r.width === 76 && r.height === 76 && r.left >= box.left && r.right <= box.right + 1
-              && getComputedStyle(tile.querySelector('img')).objectFit === 'contain';
-          }) && document.documentElement.scrollWidth <= innerWidth
+            const img = tile.querySelector('img'), i = img.getBoundingClientRect();
+            const scale = Math.min(1, Math.min(220, available) / img.naturalWidth, 70 / img.naturalHeight);
+            return Math.abs(i.width - img.naturalWidth * scale) < 1
+              && Math.abs(i.height - img.naturalHeight * scale) < 1
+              && Math.abs(r.width - Math.max(36, i.width + 6)) < 1
+              && Math.abs(r.height - Math.max(36, i.height + 6)) < 1
+              && r.left >= box.left && r.right <= box.right + 1 && getComputedStyle(img).objectFit === 'contain';
+          }) && $('thumbs').scrollWidth <= $('thumbs').clientWidth
+            && document.documentElement.scrollWidth <= innerWidth
             && $('composer').getBoundingClientRect().bottom <= innerHeight;
         })()""")
         titles = page.eval("[...document.querySelectorAll('.image-preview')].map(b => b.title)")
         assert any(title.startswith(name + ' · ') for title in titles)
         assert not page.eval("$('thumbs').querySelector('figcaption')")
         review_screenshots(page, f'image-attachments-{width}')
+    assert page.eval("""(() => {
+      const box = $('thumbs');
+      box.scrollTop = box.scrollHeight;
+      const last = box.lastElementChild.getBoundingClientRect();
+      return box.scrollTop > 0 && last.bottom <= box.getBoundingClientRect().bottom;
+    })()""")
     page.eval("document.querySelector('.image-preview').focus()")
     key(page, 'Enter')
     assert_fitted(page)
