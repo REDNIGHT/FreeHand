@@ -74,7 +74,7 @@
 | F058 | 对话、文件、Git 和设置的视觉适配，HTML 导出折叠与代码着色 | `sync/upstream-stability` | 应用层 | 部分：#1060、#1206、#1215、#1223 |
 | F059 | 补全弹窗和快捷键帮助按滚动方向显示边缘渐隐 | `sync/upstream-stability` | 应用层 | #1020 |
 | F060 | 对话时间轴手动书签、正文定位、悬停摘要与右键删除 | `feature/tree-underlines` | 应用层 | 无 |
-| F061 | 选中图文或预览图片时按空格引用，支持中键或 Alt（⌥ Option）+ 左键框选区域 | `long-chat-dev` | 应用层 | 无 |
+| F061 | 选中图文或预览图片时按空格或右键添加引用，支持中键或 Alt（⌥ Option）+ 左键框选区域 | `long-chat-dev` | 应用层 | 无 |
 | F062 | 对话底部上下文进度条、右栏对话信息及独立压缩设置 | `FreeHand-Waterfall-08` | 应用层 | 部分：当前及新会话共用设置 |
 | F063 | 网络技能库：设置管理来源和整库激活状态，输入 `//` 手动调用 | `net-skills` | 适配 | 无 |
 | F064 | 侧栏按项目加载与卸载对话，保留项目页、对话树和草稿 | `FreeHand-项目unload` | 应用层 | 无 |
@@ -169,7 +169,7 @@
 | F061 | `web/text-quotes.js`、`web/command-chips.*`、`usercommands.py`、`control.py` | 图文按序引用，保留原文、图片路径及原图像素坐标；引用内不展开命令 |
 | F061 动图 | `web/animation-preview.js`、`web/app.js` | GIF、动态 WebP 和 APNG 播放与定位；框选不改变播放状态，暂停时引用时间点与帧号 |
 | F061 预览 | `web/text-quotes.js`、`web/app.js`、`session_search.py` | 首发、排队和搜索共用引用标签；全文匹配后再截取，保留命中高亮 |
-| F062 | `web/session-info.*`、`web/panels.js`、`web/workbench.js`、`control.py` | 右栏可改本对话预留空间和保留最近原文；设置页可改全局默认值 |
+| F062 | `web/session-info.*`、`web/panels.js`、`web/workbench.js`、`control.py` | 右栏开关即时保存，数值回车或失焦仅保存到当前对话；设置页可改全局默认值 |
 | F062 滑块 | `web/session-info.*`、`web/app.js`、`server.py` | 模型面板按百分比设阈值；窗口未知时填固定 Token 数，支持新对话预设 |
 | F062 窗口 | `web/session-info.*`、`control.py`、`session.py`、`connections.py` | 右栏手填窗口仅用于本对话当前连接和模型，清空恢复自动识别 |
 | F062 阈值 | `extensions/compaction_settings.py`、`session.py`、`control.py` | 全局默认 80%，对话只保存 Token 阈值；百分比按当前窗口显示 |

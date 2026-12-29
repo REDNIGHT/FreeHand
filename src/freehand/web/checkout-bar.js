@@ -126,18 +126,24 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     pop.addEventListener("keydown", (event) => {
       if (composing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.target !== search && !list.contains(event.target)) return;
-      const items = [...list.querySelectorAll("button:enabled")], at = items.indexOf(document.activeElement);
-      if (event.key === "Enter" && event.target === search) {
+      const key = event.key;
+      if (key === "Enter" && event.target === search) {
         event.preventDefault();
-        items[0]?.click();
-      } else if (["ArrowDown", "ArrowUp"].includes(event.key)
-          || (at >= 0 && ["Home", "End"].includes(event.key))) {
-        event.preventDefault();
-        const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
-          : (at + (event.key === "ArrowDown" ? 1 : items.length - 1)
-             + (at < 0 && event.key === "ArrowUp" ? 1 : 0)) % items.length;
-        items[next]?.focus();
+        list.querySelector("button:enabled")?.click();
+        return;
       }
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) return;
+      const items = [...list.querySelectorAll("button:enabled")];
+      const at = items.indexOf(document.activeElement);
+      // Home and End belong to the text field until a result has focus.
+      if (at < 0 && (key === "Home" || key === "End")) return;
+      event.preventDefault();
+      let next;
+      if (key === "Home") next = items[0];
+      if (key === "End") next = items.at(-1);
+      if (key === "ArrowDown") next = items[at + 1] || items[0];
+      if (key === "ArrowUp") next = items[at - 1] || items.at(-1);
+      next?.focus();
     });
   }
   function picker(anchor, current, choices,

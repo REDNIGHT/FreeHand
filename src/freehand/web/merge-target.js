@@ -250,6 +250,12 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     }
     await load();
   }
+  function setActionsBusy(busy) {
+    // A refresh can change which actions are available while a request is in flight.
+    anchor.disabled = busy;
+    panelButton.disabled = busy || anchor.hidden;
+    quick.disabled = busy || !quick.onclick;
+  }
   function actionFor(s, here, action, target, destination) {
     return guard(async () => {
       if (here !== placeKey() || anchor.disabled) return;
@@ -260,7 +266,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       }
       pending = null;
       ++seq;
-      anchor.disabled = panelButton.disabled = quick.disabled = true;
+      setActionsBusy(true);
       try {
         const result = await post('merge-target', { action, target, expected_cwd: s.cwd, branch: s.branch,
           bookmark: s.bookmark, destination,
@@ -283,9 +289,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         } else toast(result.reason);
         if (result.retained) notice(tr('Worktree retained: ') + result.retained);
       } finally {
-        anchor.disabled = false;
-        quick.disabled = !quick.onclick;
-        panelButton.disabled = anchor.hidden;
+        setActionsBusy(false);
         if (action !== 'select') {
           view.mergingSession = null;
           drawSendButton();
@@ -354,7 +358,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     const same = s.branch === s.target && (!dest || (dest.path === s.root && s.bookmark === dest.bookmark));
     footer.append(aiMergeOption(tr, s.aiMerge, !live || same, async enabled => {
       if (here !== placeKey() || anchor.disabled) throw new Error(tr('Reopen the menu.'));
-      anchor.disabled = panelButton.disabled = quick.disabled = true;
+      setActionsBusy(true);
       try {
         await post('merge-target', { action: 'ai-merge', aiMerge: enabled, expected_cwd: s.cwd,
           branch: s.branch, bookmark: s.bookmark, target: s.target, destination: dest });
@@ -365,9 +369,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         const option = footer.querySelector('.ai-merge-option input');
         if (option) option.checked = enabled;
       } finally {
-        anchor.disabled = false;
-        quick.disabled = !quick.onclick;
-        panelButton.disabled = anchor.hidden;
+        setActionsBusy(false);
       }
     }));
     const buttons = el('div', 'merge-actions');

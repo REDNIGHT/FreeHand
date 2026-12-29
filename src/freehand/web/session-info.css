@@ -17,7 +17,6 @@
 .session-info input { min-width: 0; width: 112px; font: inherit; text-align: right; border: 1px solid var(--hair);
   border-radius: 7px; padding: 6px 8px; background: var(--bg); color: var(--ink); }
 .session-info .window-field { white-space: nowrap; color: var(--soft); }
-.session-info .btn { justify-self: end; }
 
 .pop.models .compact-slider { padding: 7px 10px; border-top: 1px solid var(--hair); font-size: 13px; }
 .compact-slider .info-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }

@@ -249,13 +249,14 @@ def local_service() -> dict:
 
 def start(state: Path, args: argparse.Namespace) -> None:
     name = args.name
-    title = name if args.title is None else ' '.join(args.title.split())
-    check(not args.no_child or args.title is None, '--title only applies to a new conversation.')
-    check(not args.no_child or all(v is None for v in (args.connection, args.model, args.manual_model, args.effort)),
-          'Connection, model and effort options only apply to a new conversation.')
-    message = '' if args.no_child else sys.stdin.read(32001)
-    check(args.no_child or (message.strip() and len(message) <= 32000 and 0 < len(title) <= 100),
-          'Supply a valid message and title.')
+    if args.no_child:
+        check(args.title is None, '--title only applies to a new conversation.')
+        check(all(v is None for v in (args.connection, args.model, args.manual_model, args.effort)),
+              'Connection, model and effort options only apply to a new conversation.')
+    else:
+        title = name if args.title is None else ' '.join(args.title.split())
+        message = sys.stdin.read(32001)
+        check(message.strip() and len(message) <= 32000 and 0 < len(title) <= 100, 'Supply a valid message and title.')
     check(valid_name(name), 'Choose a valid checkout name, for example JIRA-123 or feature/history.')
     check(args.base is None or args.base.strip(), 'Choose a revision or omit --base.')
     cwd = Path.cwd()

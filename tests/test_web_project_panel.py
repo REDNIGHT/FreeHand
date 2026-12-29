@@ -172,6 +172,10 @@ def test_hg_project(hg_client, repo, chrome_page):
     click(page, '[data-panel=projectBranches]')
     page.wait_for("document.querySelector('.project-refs')?.textContent.includes('testing')")
     assert str(repo) in page.eval("document.querySelector('.project-refs').textContent")
+    page.eval("const filter = document.querySelector('.project-panel .wb-filter'); "
+              "filter.value = ' TEST '; filter.oninput()")
+    assert page.eval("[...document.querySelectorAll('.project-refs code')].map(n => n.textContent)") == ['testing']
+    assert page.eval("document.querySelectorAll('.project-refs h3').length") == 1
     click(page, '[data-panel=projectTrees]')
     refresh_worktrees(page)
     page.wait_for("!!document.querySelector('.hg-worktree')")

@@ -282,6 +282,20 @@ def test_preview_and_confirmation_reuse_scans(chat, tmp_path, monkeypatch):
     assert before - sum(st[-1] for st in trim.version(d) if st) == plan.saved
 
 
+def test_cross_session_reference_across_read_boundary_protects_only_its_target(chat, tmp_path):
+    other = session.create(tmp_path / 'project', interactive=True)
+    image = chat.dir / 'images/0001.png'
+    unrelated = other / 'images/0002.png'
+    # Split the image filename across blocks, with the matching session ID in the first block.
+    path = other / 'transcript.json'
+    data = json.dumps([image.as_posix(), 'y' * 160, unrelated.as_posix()], ensure_ascii=False).encode()
+    split = data.index(b'0001.png') + 4
+    path.write_bytes(b' ' * (256 * 1024 - split) + data)
+    plan = trim.prepare(chat.dir, trim.scan(chat.dir), CLEAN)
+    assert image not in plan.files
+    assert chat.dir / 'images/0002.png' in plan.files
+
+
 def test_changed_reference_source_is_rechecked_before_deletion(chat, tmp_path):
     other = session.create(tmp_path / 'project', interactive=True)
     reference = other / 'transcript.json'

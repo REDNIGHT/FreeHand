@@ -219,31 +219,41 @@ def record_merge(c, data: dict, *, destination: dict | None = None) -> None:
             raise WorkbenchError('合并已成功，但未能确认 AI 历史已保存，请勿重复合并。', 409) from exc
 
 
+def confirmed_incoming(data: dict) -> bool:
+    action = data.get('action')
+    require(action in ('merge', 'merge-from-main') and data.get('confirm') is True, 'Confirm the merge.')
+    return action == 'merge-from-main'
+
+
+def _set_ai_merge(c, cwd: Path, data: dict) -> dict:
+    enabled = data.get('aiMerge')
+    require(isinstance(enabled, bool), 'Choose whether AI may merge.')
+    prefs = conversation_branch.merge_prefs(c.dir)
+    if enabled:
+        state = choices(c, cwd, menu=False)
+        keys = ('branch', 'bookmark', 'target', 'destination')
+        require(state['branch'] and state['target'] and all(state.get(k) == data.get(k) for k in keys), STALE, 409)
+        dest = state.get('destination')
+        if dest:
+            source = {'branch': state['branch'], 'bookmark': state['bookmark'], 'path': state['root']}
+            require(dest != source, STALE, 409)
+            if not prefs.get('hgRef') and not prefs.get('hg'):
+                prefs['hg'] = dest
+        else:
+            require(state['branch'] != state['target'], STALE, 409)
+            prefs['target'] = state['target']
+        prefs['aiSource'] = [state['root'], state['branch'], state.get('bookmark', '')]
+    else:
+        prefs.pop('aiSource', None)
+    prefs['aiMerge'] = enabled
+    conversation_branch.save_merge(c.dir, prefs)
+    return {'aiMerge': enabled}
+
+
 def operate(bench, c, cwd: Path, data: dict) -> dict:
     require(data.get('expected_cwd') == str(cwd), STALE, 409)
     if data.get('action') == 'ai-merge':
-        enabled = data.get('aiMerge')
-        require(isinstance(enabled, bool), 'Choose whether AI may merge.')
-        prefs = conversation_branch.merge_prefs(c.dir)
-        if enabled:
-            state = choices(c, cwd, menu=False)
-            keys = ('branch', 'bookmark', 'target', 'destination')
-            require(state['branch'] and state['target'] and all(state.get(k) == data.get(k) for k in keys), STALE, 409)
-            dest = state.get('destination')
-            if dest:
-                source = {'branch': state['branch'], 'bookmark': state['bookmark'], 'path': state['root']}
-                require(dest != source, STALE, 409)
-                if not prefs.get('hgRef') and not prefs.get('hg'):
-                    prefs['hg'] = dest
-            else:
-                require(state['branch'] != state['target'], STALE, 409)
-                prefs['target'] = state['target']
-            prefs['aiSource'] = [state['root'], state['branch'], state.get('bookmark', '')]
-        else:
-            prefs.pop('aiSource', None)
-        prefs['aiMerge'] = enabled
-        conversation_branch.save_merge(c.dir, prefs)
-        return {'aiMerge': enabled}
+        return _set_ai_merge(c, cwd, data)
     if root := vcs.hg_root(cwd):
         from freehand import hg_merge_target
         if data.get('action') == 'select' and data.get('target') == '':
@@ -267,8 +277,7 @@ def operate(bench, c, cwd: Path, data: dict) -> dict:
     source = state.get('branch')
     require(source and source == data.get('branch') and target != source
             and state['sourceId'] and state['targetId'], STALE, 409)
-    incoming = data.get('action') == 'merge-from-main'
-    require((incoming or data.get('action') == 'merge') and data.get('confirm') is True, 'Confirm the merge.')
+    incoming = confirmed_incoming(data)
     require(all(state[k] == data.get(k) for k in ('target', 'sourceId', 'targetId')), STALE, 409)
     if (incoming and not state['incoming']) or (not incoming and state['merged']):
         return {'merged': True}
