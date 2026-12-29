@@ -77,7 +77,7 @@ def test_space_quotes_once_at_caret_preserves_draft_and_reading(page, tmp_path):
         e2e.stop(httpd)
 
 
-def test_space_quotes_selected_images_in_order_as_paths(page, tmp_path):
+def image_pair(tmp_path):
     diagram = tmp_path / 'design.svg'
     diagram.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="96">'
                        '<rect width="240" height="96" fill="#e9efff"/>'
@@ -85,6 +85,51 @@ def test_space_quotes_selected_images_in_order_as_paths(page, tmp_path):
                        '<path d="M96 36h120M96 60h80" stroke="#7484ba" stroke-width="10"/></svg>')
     other = tmp_path / 'variant.svg'
     other.write_text(diagram.read_text().replace('496be5', '16a085').replace('e9efff', 'e2f6f0'))
+    return diagram, other
+
+
+def test_space_quotes_current_preview_without_closing_or_stealing_typing(page, tmp_path):
+    diagram, other = image_pair(tmp_path)
+    srv = FakeResponses([[say('![设计稿](design.svg) ![对照图](variant.svg)')]])
+    httpd, hub = e2e.serve(tmp_path, srv.url, page)
+    try:
+        page.eval("freehandLanguage('zh')")
+        e2e.send(page, '请展示两张设计稿')
+        page.wait_for("view.state && !view.state.busy && log.querySelectorAll('.say img.md-img').length === 2 "
+                      "&& [...log.querySelectorAll('.say img.md-img')].every(img => img.naturalWidth)")
+        page.eval("setInput('对比差异', 2); grow()")
+        click(page, '.say img.md-img')
+        page.wait_for("picture.querySelector('.quote-hint')?.textContent.includes('空格')")
+        review_screenshots(page, 'preview-quote-hint')
+        key(page, ' ')
+        assert page.eval('draftText()') == f'对比<q>{diagram}</q> 差异'
+        assert page.eval("picture.open && document.activeElement === picture && !picture.querySelector('.quote-hint')")
+        page.eval("picture.dispatchEvent(new KeyboardEvent('keydown', {key:' ', repeat:true, bubbles:true}))")
+        key(page, 'ArrowRight')
+        page.wait_for("picture.querySelector('.picture-name').textContent === '对照图' && "
+                      "!picture.querySelector('.picture-copy').disabled")
+        assert not page.eval("!!picture.querySelector('.quote-hint')")
+        key(page, ' ')
+        expected = f'对比<q>{diagram}</q> <q>{other}</q> 差异'
+        assert page.eval('draftText()') == expected
+        assert page.eval('picture.open && !view.images.length')
+        review_screenshots(page, 'preview-quotes')
+        key(page, 'Escape')
+        assert not page.eval('picture.open') and page.eval('draftText()') == expected
+        click(page, '.say img.md-img')
+        page.wait_for("!picture.querySelector('.picture-copy').disabled")
+        assert not page.eval("!!picture.querySelector('.quote-hint')")
+        click(page, '#input')
+        page.eval('input.setSelectionRange(input.value.length, input.value.length)')
+        key(page, ' ')
+        assert page.eval('draftText()') == expected + ' '
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, srv)
+
+
+def test_space_quotes_selected_images_in_order_as_paths(page, tmp_path):
+    diagram, other = image_pair(tmp_path)
     srv = FakeResponses([[say('设计稿 ![卡片](design.svg) 对照图 ![原图](variant.svg) 请确认')], [say('收到')]])
     httpd, hub = e2e.serve(tmp_path, srv.url, page)
     try:
@@ -98,8 +143,11 @@ def test_space_quotes_selected_images_in_order_as_paths(page, tmp_path):
         stored = hub.controller(page.eval('view.session')).dir / 'images' / '0001.png'
         assert stored.exists()
         click(page, '.you .pics img')
-        page.wait_for('!!closePicture')
+        page.wait_for("picture.open && !picture.querySelector('.picture-copy').disabled")
+        key(page, ' ')
+        assert page.eval('draftText().trim()') == f'<q>{stored}</q>'
         key(page, 'Escape')
+        page.eval("setInput(''); grow()")
         drag_between(page, *image_edges(page, '.you .pics img'))
         assert page.eval("document.querySelector('.quote-hint')?.textContent.includes('空格')")
         review_screenshots(page, 'image-quote-hint')

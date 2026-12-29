@@ -1764,8 +1764,10 @@ function viewPicture(event) {
   if (!source || (event.detail && getSelection().containsNode(source))) return;
   let shown = [...(source.closest(".pics, #thumbs, .say")?.querySelectorAll(PICTURES) || [])];
   if (!shown.includes(source)) shown = [source];
-  showPictures(shown.map((img) => ({ url: isSVG(img.dataset.path) ? null : img.currentSrc || img.src,
-                                     title: img.alt, path: img.dataset.path })), shown.indexOf(source));
+  showPictures(shown.map((img) => ({
+    url: isSVG(img.dataset.path) ? null : img.currentSrc || img.src,
+    title: img.alt, path: img.dataset.path, data: img.dataset,
+  })), shown.indexOf(source));
 }
 
 async function copyPicture(img) {
@@ -1876,6 +1878,8 @@ function showPictures(pictures, at) {
     const later = step("picture-next", "chev", "Next image", 1);
     if (pictures.length > 1) { heading.append(count); box.append(earlier, later); }
 
+    const currentQuotePath = () => !input.disabled && sid === view.session
+      && quoteImagePath(pictures[at].data || pictures[at]);
     let img = null;
     let scale = 1, x = 0, y = 0, fitted = true, loaded = false, alive = true, pinched = false, swipe = null;
     const pointers = new Map();
@@ -2036,6 +2040,7 @@ function showPictures(pictures, at) {
           picture.dispatchEvent(new Event("error")); return;
         }
         loaded = true; paint();
+        if (currentQuotePath()) previewQuoteHint(box);
       }, { once: true });
       picture.addEventListener("error", () => {
         if (alive && img === picture) stage.replaceChildren(el("p", "picture-error", "Could not load this image."));
@@ -2078,7 +2083,15 @@ function showPictures(pictures, at) {
       // and those stay reachable past a picture that is still loading or failed to.
       if (sideways && pictures.length > 1 && !stage.classList.contains("pannable")) show(at + sideways);
       else if (!loaded) return;
-      else if (["+", "="].includes(event.key)) zoom(scale * 1.25);
+      else if (event.key === " " && !event.shiftKey) {
+        const path = currentQuotePath();
+        if (!path) return;
+        if (!event.repeat) {
+          box.querySelector(".quote-hint")?.remove();
+          insertQuote(rememberQuote(path));
+          box.focus({ preventScroll: true });
+        }
+      } else if (["+", "="].includes(event.key)) zoom(scale * 1.25);
       else if (event.key === "-") zoom(scale / 1.25);
       else if (event.key === "0") { fitted = true; x = y = 0; paint(); }
       else if (event.key === "1") zoom(1);

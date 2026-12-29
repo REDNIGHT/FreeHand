@@ -64,9 +64,10 @@ function draftText() {
   return result + text.slice(offset);
 }
 
-function quoteImagePath(img) {
-  if (img.dataset.picture) return joinPath(view.state.images_dir, img.dataset.picture);
-  const path = img.dataset.path.replace(/^file:\/\//, "");
+function quoteImagePath({ picture, path }) {
+  if (picture) return joinPath(view.state.images_dir, picture);
+  if (!path) return null;
+  path = path.replace(/^file:\/\//, "");
   if (path.startsWith("/") || windowsPath(path)) return path;
   if (path.startsWith("~/")) return joinPath(view.overview.home, path.slice(2));
   return joinPath(view.state.workdir, path);
@@ -86,11 +87,39 @@ function selectedQuotes(sel, images) {
     const before = rest.cloneRange();
     before.setEndBefore(img);
     addText(before);
-    parts.push(rememberQuote(quoteImagePath(img)));
+    parts.push(rememberQuote(quoteImagePath(img.dataset)));
     rest.setStartAfter(img);
   }
   addText(rest);
   return parts.join(" ");
+}
+
+function insertQuote(label) {
+  const at = input.selectionEnd;
+  const prefix = /(?:^|\s)\/[\w-]+$/.test(input.value.slice(0, at)) ? " " : "";
+  input.focus({ preventScroll: true });
+  replaceInputRange(at, at, prefix + label + " ");
+  revealLastLine();
+}
+
+function quoteHint() {
+  const hint = el("div", "quote-hint", document.documentElement.lang === "zh-CN"
+    ? "按空格键添加到输入框" : "Press Space to add to the message");
+  hint.setAttribute("role", "status");
+  setTimeout(() => hint.remove(), 3000);
+  return hint;
+}
+
+let previewHinted = false;
+function previewQuoteHint(box) {
+  if (previewHinted) return;
+  previewHinted = true;
+  const key = "freehand.previewQuoteHintSeen";
+  try {
+    if (sessionStorage.getItem(key)) return;
+    sessionStorage.setItem(key, "1");
+  } catch { /* private window */ }
+  box.append(quoteHint());
 }
 
 function initTextQuotes() {
@@ -132,14 +161,11 @@ function initTextQuotes() {
     hinted = true;
     try { sessionStorage.setItem(hintKey, "1"); } catch { /* this page still remembers */ }
     const rect = picked.range.getBoundingClientRect();
-    hint = el("div", "quote-hint", document.documentElement.lang === "zh-CN"
-      ? "按空格键添加到输入框" : "Press Space to add to the message");
-    hint.setAttribute("role", "status");
+    hint = quoteHint();
     document.body.append(hint);
     const left = (rect.left + rect.right - hint.offsetWidth) / 2;
     hint.style.left = `${Math.max(8, Math.min(left, innerWidth - hint.offsetWidth - 8))}px`;
     hint.style.top = `${Math.max(8, rect.top - hint.offsetHeight - 6)}px`;
-    setTimeout(hide, 3000);
   });
   document.addEventListener("selectionchange", () => { if (hint?.isConnected && !selection()) hide(); });
   log.addEventListener("scroll", hide, { passive: true });
@@ -147,6 +173,7 @@ function initTextQuotes() {
   document.addEventListener("keydown", e => {
     if (e.key !== " " || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || composing(e)) return;
     if (held && e.repeat) { e.preventDefault(); return; }
+    if (e.target.closest?.("#picture")) return;
     if (e.repeat || takesKeys(document.activeElement) || document.querySelector(".pop")) return;
     const picked = selection();
     if (!picked) return;
@@ -155,11 +182,7 @@ function initTextQuotes() {
     const label = selectedQuotes(picked.sel, picked.images);
     hide();
     picked.sel.removeAllRanges();
-    const at = input.selectionEnd;
-    const prefix = /(?:^|\s)\/[\w-]+$/.test(input.value.slice(0, at)) ? " " : "";
-    input.focus({ preventScroll: true });
-    replaceInputRange(at, at, prefix + label + " ");
-    revealLastLine();
+    insertQuote(label);
   }, true);
 
   // Keep native caret movement and replacement, but never leave half a quote in the draft.
