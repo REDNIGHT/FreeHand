@@ -6219,15 +6219,25 @@ async function suggest() {
   const mine = ++fileQuery, draft = draftKey();
   fileSuggestPending = false;
   const before = input.value.slice(0, input.selectionStart);
-  const slash = before.match(/(?<!\S)\/[\w-]*$/);
+  const slash = before.match(/(?<!\S)\/(?:\/(?:[\w-]+\/)?)?[\w-]*$/);
   if (slash && !before.trimStart().startsWith("!") && (!slash.index || !isTrimCommand(before.trimStart()))
       && commandProse(before).endsWith(slash[0])) {
     const word = slash[0].toLowerCase(), first = slash.index === 0;
-    const items = first ? COMMANDS.filter(c => c[0].startsWith(word))
+    const network = word.startsWith("//");
+    if (network && !window.freehandNetSkills.commands) {
+      showPopup([], null);
+      await window.freehandNetSkills.load();
+      if (mine !== fileQuery || draft !== draftKey() || document.activeElement !== input
+          || input.value.slice(0, input.selectionStart) !== before) return;
+    }
+    const items = first && !network ? COMMANDS.filter(c => c[0].startsWith(word))
       .map(([key, detail, run]) => ({ key, detail, run })) : [];
-    for (const c of view.commands) {
+    for (const c of network ? window.freehandNetSkills.commands || [] : view.commands) {
       if (!first && ["trim", "wait"].includes(c.name) && c.kind === "builtin") continue;
-      if (`/${c.name}`.startsWith(word)) items.push({key: `/${c.name}`, detail: c.description, message: true});
+      const key = (network ? "//" : "/") + c.name;
+      if (key.toLowerCase().startsWith(word) || (network && c.name.split("/").at(-1).startsWith(word.slice(2)))) {
+        items.push({key, detail: c.description, message: true});
+      }
     }
     showPopup(items, (item) => {
       hidePopup();
@@ -7396,7 +7406,8 @@ const showContext = guard(async () => {
 // ---- settings -----------------------------------------------------------------------------------------------------
 const TABS = [["defaults", "General"], ["appearance", "Appearance"], ["shortcuts", "Shortcuts"],
               ["account", "Models"], ["context", "Context"], ["mcp", "MCP servers"], ["skills", "Skills"],
-              ["usage", "Usage"], ["workspaces", "Workspaces"], ["trash", "Trash"], ["about", "About"]];
+              ["netSkills", "Network skills"], ["usage", "Usage"],
+              ["workspaces", "Workspaces"], ["trash", "Trash"], ["about", "About"]];
 const SETTINGS_GROUPS = { mcp: "Tools", usage: "Data", about: "Freehand" };
 // what each page is for, under its title: one line, in the person's terms
 const SETTINGS_HEADS = {
@@ -7406,6 +7417,7 @@ const SETTINGS_HEADS = {
   account: ["Models", "The model new conversations use, and how Freehand reaches it. Open conversations keep theirs."],
   context: ["Context", "What happens when a long conversation outgrows the model's context window."],
   mcp: ["MCP servers", "Tools from MCP servers. The model reaches them from bash with freehand mcp."],
+  netSkills: ["Network skills", "Choose which skills are available to // and projects."],
   skills: ["Skills", "Instructions you keep for particular kinds of task, read by the model when one matches."],
   usage: ["Usage", "What your conversations cost, estimated from the tokens they used."],
   workspaces: ["Workspaces", "Folders Freehand made so a conversation could work apart from your checkout."],
@@ -7767,6 +7779,7 @@ async function openSettings(tab = null, adding = null) {
         });
         pane.append(form);
       },
+      netSkills() { window.freehandNetSkills.settings(pane); },
       skills() {
         const groups = [["shared", "Shared personal skills (read-only)"], ["project", "From this project"]];
         for (const [group, title] of groups) {

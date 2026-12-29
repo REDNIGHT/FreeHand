@@ -2,6 +2,21 @@
 from button_perf import NEW, STOP, report, stats
 
 
+def test_tree_probes_use_the_live_fold_and_conversation_controls(tmp_path, monkeypatch, chrome_binary):
+    from contextlib import closing
+    import button_perf as perf
+    from browser_ui import click
+    from test_web_e2e import CDPPage
+
+    with closing(CDPPage(chrome_binary)) as page, perf.scenario(tmp_path / 'tree', monkeypatch, 3) as scene:
+        for button in (perf.FOLD_PROJECT, perf.EXPAND_PROJECT, perf.PLUS, perf.PROJECT_PLUS):
+            perf.prepare(page, button, *scene)
+            assert not perf.ready_now(page, button)
+            click(page, button.selector)
+            page.wait_for(f'({perf.PROBE})(null, null, null, {perf.check(button.done)})')
+        assert not page.exceptions
+
+
 def test_nearest_rank_excludes_missing_but_keeps_zero():
     assert stats([None, *reversed(range(20))]) == '20 / 9.5 / 18.0 / 19.0'
     assert stats([None, 3]) == '1 / 3.0 / 3.0 / 3.0'

@@ -22,6 +22,7 @@ from test_gitflow import many_branches
 from test_server import Client
 import test_web_e2e as e2e
 from test_web_e2e_more import _listed
+from test_web_timeline import hover
 from test_web_workbench import start
 from test_workbench import create, git
 
@@ -239,12 +240,14 @@ COMPOSER = (*PICKERS, PICK_TARGET, EFFORT, PICK_MODEL)
 PARENT = '.tree-row[title=Source]'
 CHILD = '.tree-row[title=Target]'
 HEAD = '#tree-groups .proj.here .proj-head'
+PROJECT_FOLD = HEAD + ' .fold-mark'
 OPEN_TREE = Button('切换到对话树', '#tree-view', f"ready('{CHILD} .name')", "visible('#tree-view[aria-pressed=true]')")
 OPEN_LIST = Button('切回对话列表', '#list-view', "ready('#project-list .row.current .name')",
                    "visible('#list-view[aria-pressed=true]')")
-FOLD_PROJECT = Button('树·收起项目', HEAD,
+FOLD_PROJECT = Button('树·收起项目', PROJECT_FOLD,
                       f"visible('{HEAD}[aria-expanded=false]') && !visible('{PARENT}')")
-EXPAND_PROJECT = Button('树·展开项目', HEAD, f"ready('{PARENT} .name')", f"visible('{HEAD}[aria-expanded=true]')")
+EXPAND_PROJECT = Button('树·展开项目', PROJECT_FOLD, f"ready('{PARENT} .name')",
+                        f"visible('{HEAD}[aria-expanded=true]')")
 FOLD = Button('树·收起子对话', PARENT + ' .tree-fold',
               f"visible('{PARENT}[aria-expanded=false]') && !visible('{CHILD}')")
 EXPAND = Button('树·展开子对话', PARENT + ' .tree-fold',
@@ -252,8 +255,8 @@ EXPAND = Button('树·展开子对话', PARENT + ' .tree-fold',
 TREE_SWITCH = Button('树·打开子对话', CHILD + ' .name', SWITCH.done, f"visible('{CHILD}.current')")
 DRAFT = "ready('.welcome .where') && ready('#input') && !view.session"
 PLUS = Button('树·新建子对话', PARENT + ' .tree-new', DRAFT + f" && view.newParent === q('{PARENT}').dataset.sid")
-PROJECT_PLUS = Button('树·项目新建对话', HEAD + ' .tools button:not([data-menu])', DRAFT + ' && !view.opening',
-                      "visible('.welcome')")
+PROJECT_PLUS = Button('树·项目新建对话', HEAD + ' [aria-label^="New conversation in"]',
+                      DRAFT + ' && !view.opening && !view.newParent', "visible('.welcome')")
 ADD_PROJECT = Button('树·添加项目', '#tree-add', "ready('#dialog[open] input')", "visible('#dialog[open]')")
 PROJECT_MENU = Button('树·项目更多菜单', HEAD + ' .tools button[data-menu]',
                       "ready('.pop button') && q('.pop').textContent.includes('New conversation here')",
@@ -294,14 +297,17 @@ def prepare_tree(page, button):
         expanded = page.eval(f"document.querySelector('{control}').ariaExpanded === 'true'")
         want_open = button != expanding
         if expanded != want_open:
-            click(page, control)
+            click(page, PROJECT_FOLD if control == HEAD else control)
         if button == expanding:
             return
     if button in MENU_ITEMS:
         click(page, CHILD, button='right')
         assert page.eval(f"document.querySelector('{button.selector}')?.textContent") == MENU_ITEMS[button]
-    elif button in (PLUS, MORE, PROJECT_MENU, PROJECT_PLUS):
-        row = PARENT if button == PLUS else CHILD if button == MORE else HEAD
+    elif button == PLUS:
+        # The active row shows its add buttons on hover, not on keyboard focus alone.
+        hover(page, PARENT + ' .name')
+    elif button in (MORE, PROJECT_MENU, PROJECT_PLUS):
+        row = CHILD if button == MORE else HEAD
         page.eval(f"document.querySelector('{row}').focus()")
 
 

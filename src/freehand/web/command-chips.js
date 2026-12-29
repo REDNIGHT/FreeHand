@@ -26,7 +26,8 @@ function commandProse(text) {
 
 function commandTokens(text, kinds) {
   const tokens = [];
-  for (const match of commandProse(text).matchAll(/(?<!\S)\/([a-z0-9][a-z0-9_-]{0,39})(?=\s|$)/gi)) {
+  const pattern = /(?<!\S)\/(\/(?:[\w-]+\/)?[a-z0-9][\w-]*|[a-z0-9][\w-]{0,39})(?=\s|$)/gi;
+  for (const match of commandProse(text).matchAll(pattern)) {
     const name = match[1].toLowerCase(), kind = kinds.get(name);
     if (kind) tokens.push({name, kind, start: match.index, end: match.index + match[0].length});
   }
@@ -39,6 +40,9 @@ function draftCommands(text) {
   }
   const kinds = new Map(view.commands.filter(c => !(c.name === "trim" && c.kind === "builtin"))
     .map(c => [c.name, c.kind]));
+  if (text.includes("//")) {
+    for (const c of window.freehandNetSkills.commands || []) kinds.set("/" + c.name.toLowerCase(), "skill");
+  }
   return commandTokens(text, kinds).filter(t => t.name !== "wait" || t.kind !== "builtin" || !t.start);
 }
 
@@ -100,6 +104,9 @@ function messageText(cls, text, command) {
 
 // The textarea owns the selection, clipboard, IME and undo stack. Only paint backgrounds over its tokens.
 function drawCommandMarks() {
+  if (/(?<!\S)\/\/[\w-]/.test(input.value) && !window.freehandNetSkills.commands) {
+    window.freehandNetSkills.load().then(() => { if (window.freehandNetSkills.commands) drawCommandMarks(); });
+  }
   const marks = $("command-marks"), tokens = draftTokens();
   marks.hidden = !tokens.length;
   marks.replaceChildren();

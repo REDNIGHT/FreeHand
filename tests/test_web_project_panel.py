@@ -39,7 +39,7 @@ def test_select_project_and_return_to_conversation(client, chrome_page):
     page.eval("setInput('unfinished'); keepDraft()")
     select(page)
     assert page.eval("[...document.querySelectorAll('.drawer-tabs button')].map(t => t.dataset.panel)") == [
-        'project', 'projectTrees', 'projectBranches']
+        'project', 'projectTrees', 'projectBranches', 'projectSkills']
     assert page.eval("document.querySelector('.project-scripts code').textContent") == 'python -m pytest'
     click(page, '.project-heading button')
     page.eval("document.querySelector('.script-row input').select()")
@@ -151,7 +151,7 @@ def test_blank_project_and_new_draft(client, chrome_page):
     page.wait_for('!!view.overview && !!view.cwd')
     page.eval("setInput('draft'); keepDraft()")
     select(page)
-    assert page.eval("document.querySelectorAll('.drawer-tabs button').length") == 1
+    assert page.eval("document.querySelectorAll('.drawer-tabs button').length") == 2
     click(page, '#project-init')
     click(page, '.init-form .ink')
     page.wait_for("!!document.querySelector('[data-panel=projectTrees]')")

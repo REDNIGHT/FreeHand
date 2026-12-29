@@ -274,7 +274,8 @@ class _Store:
         if not reuse:
             cached = set() if warm else set(self._git("ls-files", "-z").split("\0"))
             others = self._git("ls-files", "--others", "--exclude-standard", "-z", "--", *NO_HG).split("\0")
-        omitted = self._hg_exclusions(itertools.chain(cached, others))
+        hg_root = vcs.hg_root(self.workdir)
+        omitted = self._hg_exclusions(itertools.chain(cached, others), hg_root)
         big, nested = self._large_and_nested(others)
         if big and not warm:
             # Only the size at send time counts towards the permanent exclusions for this store.
@@ -289,19 +290,20 @@ class _Store:
         unborn = [p for p in nested if not self._has_commit(p)]
         excluded = [f":(exclude,literal){p.rstrip('/')}" for p in [*unborn, *omitted]
                     if ".hg" not in p.lower().split("/")]
-        self._git("add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", warm=warm or reuse,
+        # Hg has no Git objects to borrow. Stream the first large import into a pack instead of writing
+        # thousands of loose blobs. Scope the threshold to this add, never to diffs or later checkpoints.
+        bulk = hg_root and not reuse and len(others) > 256 and not index.exists()
+        options = ("-c", "core.bigFileThreshold=0") if bulk else ()
+        self._git(*options, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul", warm=warm or reuse,
                   stdin="\0".join([".", *NO_HG, *excluded, ""]))
         if reuse:
             osutil.replace(prepared, index)
         return [*unborn, *sorted(omitted)]
 
-    def _hg_exclusions(self, paths: Iterable[str]) -> set[str]:
+    def _hg_exclusions(self, paths: Iterable[str], root: Path | None) -> set[str]:
         # Old private indexes can already track metadata. Never remove anything from the actual work tree.
         omitted: set[str] = set()
-        roots: set[Path] = set()
-        root = vcs.hg_root(self.workdir)
-        if root:
-            roots.add(root)
+        roots = {root} if root else set()
         for path in paths:
             if ".hg" not in path.lower():
                 continue
