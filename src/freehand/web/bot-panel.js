@@ -1,7 +1,7 @@
 // Text edits stay in this conversation's settings. They never change the message draft.
 "use strict";
 (() => {
-  const tr = (en, zh) => document.documentElement.lang === "zh-CN" ? (zh || en) : en;
+  const { tr } = window.freehandI18n;
   const path = sid => `/api/sessions/${sid}/bot`;
   const pending = new Map();
 
@@ -21,7 +21,7 @@
       if (!edit.dirty) pending.delete(`${sid}:${key}`);
       edit.error = "";
     }).catch(e => {
-      edit.error = tr("Not saved: ", "未保存：") + e.message;
+      edit.error = tr("Not saved: ") + e.message;
     }).finally(() => { edit.saving = null; });
     await edit.saving;
     const warning = document.querySelector(`[data-module="${key}"].bot-editor .bot-error`);
@@ -39,9 +39,8 @@
   async function open(body, sid) {
     body.classList.add("bot-panel");
     if (!sid) {
-      body.replaceChildren(panelEmpty("skill", tr("No conversation yet", "尚未开始对话"),
-        tr("Start a conversation first, then turn on Bot mode for it here.",
-          "先开始一条对话，再在这里为它开启 Bot 模式。")));
+      body.replaceChildren(panelEmpty("skill", tr("No conversation started"),
+        tr("Start a conversation first, then turn on Bot mode for it here.")));
       return;
     }
     const live = () => body.isConnected && view.session === sid;
@@ -99,15 +98,14 @@
     function memoryEditor(box, title, area, warning) {
       skillMenu(box, area);
       const header = el("div", "bot-memory-row");
-      const organize = el("button", "quiet bot-organize", tr("Organize with AI", "AI 整理"));
-      organize.title = tr("Ask this conversation to organize memory. The request and reply stay in chat.",
-        "在当前对话中整理记忆，请求和回复会留在聊天记录中。采用后才会保存。");
-      header.append(title, el("span", "bot-hint", tr("Type / for skills", "输入 / 引用技能")), organize);
+      const organize = el("button", "quiet bot-organize", tr("Organize with AI"));
+      organize.title = tr("Ask this conversation to organize memory. The request and reply stay in chat.");
+      header.append(title, el("span", "bot-hint", tr("Type / for skills")), organize);
       box.prepend(header);
       const footer = el("div", "bot-memory-row");
       const size = el("span", "bot-hint");
-      const cancel = el("button", "quiet bot-cancel", tr("Cancel", "取消"));
-      const apply = el("button", "btn ink bot-apply", tr("Apply", "采用"));
+      const cancel = el("button", "quiet bot-cancel", tr("Cancel"));
+      const apply = el("button", "btn ink bot-apply", tr("Apply"));
       footer.append(size, cancel, apply);
       box.append(footer);
       let original = null;
@@ -119,13 +117,13 @@
         cancel.hidden = apply.hidden = !preview;
         apply.disabled = over || !area.value.trim();
         size.className = over ? "bot-error" : "bot-hint";
-        size.textContent = (preview ? `${tr("Preview", "预览")} · ${count(original)} → ` : "")
+        size.textContent = (preview ? `${tr("Preview")} · ${count(original)} → ` : "")
           + `${n} / ${data.memoryPromptMax}` + (over && !preview
-            ? tr(" · Over limit. Memory is stored but not sent.", " · 已超限，仍可保存，但整段记忆不会发送。") : "");
+            ? tr(" · Over limit. Memory is stored but not sent.") : "");
       }
       organize.onclick = async () => {
         organize.disabled = area.readOnly = true;
-        organize.textContent = tr("Organizing in chat…", "对话整理中…");
+        organize.textContent = tr("Organizing in chat…");
         try {
           await Promise.all([save(pending.get(`${sid}:memory`)), save(pending.get(`${sid}:duty`))]);
           if (!live() || !box.isConnected || pending.has(`${sid}:memory`) || pending.has(`${sid}:duty`)) return;
@@ -138,7 +136,7 @@
         } catch (e) { warning.textContent = e.message; }
         finally {
           organize.disabled = area.readOnly = false;
-          organize.textContent = tr("Organize with AI", "AI 整理");
+          organize.textContent = tr("Organize with AI");
         }
       };
       cancel.onclick = () => {
@@ -240,21 +238,21 @@
 
     function scheduleModule() {
       const s = data.schedule;
-      const label = !s ? tr("Not set", "未设置") : s.unavailable ? tr("Unavailable", "暂不可用")
+      const label = !s ? tr("Not set") : s.unavailable ? tr("Temporarily unavailable")
         : window.freehandScheduler.planStatus(s, s.active);
       const row = el("button", "bot-module bot-schedule");
       row.type = "button";
       row.dataset.module = "schedule";
       const line = el("span", "bot-schedule-line");
-      line.append(el("span", "bot-module-name", tr("Routine task", "例行任务")),
+      line.append(el("span", "bot-module-name", tr("Routine task")),
         el("span", "bot-module-meta", label), icon("chev"));
       row.append(line);
       if (s?.due) {
         row.append(el("span", "bot-schedule-detail",
-          `${tr("Next wake", "下次唤醒")} · ${date(s.due)}`));
+          `${tr("Next wake")} · ${date(s.due)}`));
       }
-      row.title = tr("Open this conversation's Scheduled tasks", "打开当前对话的定时任务");
-      row.setAttribute("aria-label", `${tr("Routine task", "例行任务")} · ${label}`);
+      row.title = tr("Open this conversation's Scheduled tasks");
+      row.setAttribute("aria-label", `${tr("Routine task")} · ${label}`);
       row.addEventListener("click", () => window.freehandPanels.openPanel("scheduler"));
       return row;
     }
@@ -262,39 +260,38 @@
     function draw() {
       error.textContent = "";
       const { enabled } = data;
-      const title = data.title || view.state?.title || tr("New conversation", "新建会话");
+      const title = data.title || view.state?.title || tr("New conversation");
       const head = el("div", "bot-head");
-      const name = el("strong", "bot-name", title);
+      const name = el("strong", "bot-name raw", title);
       name.title = title;
       const toggle = el("button", "bot-switch");
       toggle.type = "button";
       toggle.setAttribute("role", "switch");
       toggle.setAttribute("aria-checked", String(enabled));
-      toggle.setAttribute("aria-label", tr("Bot mode", "Bot 模式"));
+      toggle.setAttribute("aria-label", tr("Bot mode"));
       const track = el("span", "bot-switch-track");
       track.append(el("span", "bot-switch-knob"));
-      toggle.append(el("span", "bot-switch-label", tr("Bot mode", "Bot 模式")), track);
+      toggle.append(el("span", "bot-switch-label", tr("Bot mode")), track);
       toggle.addEventListener("click", () => refresh(toggle));
       head.append(name, toggle);
       const nodes = [error, head];
       if (!enabled) {
         nodes.push(el("p", "bot-entry", tr(
-          "Bot mode is off. Turn it on to share saved duties, memory and eligible skill references with AI each turn.",
-          "当前对话未开启 Bot 模式。开启后，每轮会向 AI 提供已保存的职责、记忆和可用技能索引。")));
+          "Bot mode is off. Turn it on to share saved duties, memory and eligible skill references "
+          + "with AI each turn.")));
         body.replaceChildren(...nodes);
         return;
       }
       if (data.notice) nodes.push(el("div", "bot-hint", data.notice));
       nodes.push(
-        el("div", "bot-hint", tr("Saved duties, memory and eligible skill references are shared with AI each turn.",
-          "每轮会向 AI 提供已保存的职责、记忆和可用技能索引。")),
-        editor("duty", tr("Duties", "职责"), tr("Responsibilities", "这条对话负责什么？"), 4),
-        editor("memory", tr("Memory", "记忆"), tr("Notes and preferences · Type / for skills", "记录偏好和注意事项，输入 / 引用技能"), 6),
+        el("div", "bot-hint", tr("Saved duties, memory and eligible skill references are shared with AI each turn.")),
+        editor("duty", tr("Duties"), tr("Responsibilities"), 4),
+        editor("memory", tr("Memory"), tr("Notes and preferences · Type / for skills"), 6),
         scheduleModule());
       body.replaceChildren(...nodes);
     }
 
-    body.replaceChildren(el("p", "bot-hint", tr("Loading…", "加载中…")));
+    body.replaceChildren(el("p", "bot-hint", tr("Loading…")));
     await refresh();
   }
 

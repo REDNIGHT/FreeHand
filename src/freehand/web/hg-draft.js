@@ -2,7 +2,7 @@
 window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, ask }) => {
   const key = (kind, name, path = '') => JSON.stringify([kind, name, path]);
   const branchKey = name => key('branch', name);
-  const title = () => tr('New bookmark', '新建书签');
+  const title = () => tr('New bookmark');
   // The rows belong to one draft page. Reuse both successful reads and requests still in flight.
   function read(p, tree) {
     if (tree.refs) return Promise.resolve();
@@ -35,19 +35,19 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
     const mark = plan.newBookmark || tree.bookmark;
     p.bookmark.hidden = editing || !mark;
     p.bookmark.textContent = p.bookmark.hidden ? '' : mark;
-    p.bookmark.title = plan.action === 'deactivate' ? tr('Keep bookmark', '保留书签') : tr('No bookmark', '不使用书签');
+    p.bookmark.title = plan.action === 'deactivate' ? tr('Keep bookmark') : tr('No bookmark');
     p.bookmark.setAttribute('aria-pressed', String(plan.action !== 'deactivate'));
     p.bookmark.onclick = () => select(p, tree, plan.action === 'use' ? { action: 'deactivate', node: tree.node } : {});
     p.addBookmark.disabled = editing || tree.rev < 0 || !tree.refs;
     p.message.replaceChildren();
     if (tree.refs) return;
-    const pending = tr('Loading branches and bookmarks…', '正在加载分支和书签…');
-    const trust = tr('Trust this Share to read its references', '信任此 Share 后可读取分支和书签');
+    const pending = tr('Loading branches and bookmarks…');
+    const trust = tr('Trust this Share to read its references');
     const message = tree.needsTrust ? trust : tree.failed || pending;
     const status = el('p', '', message);
     status.setAttribute('role', 'status');
     if (tree.failed || tree.needsTrust) {
-      const retry = button('draft-add', '', tree.needsTrust ? tr('Trust…', '信任…') : tr('Retry', '重试'));
+      const retry = button('draft-add', '', tree.needsTrust ? tr('Trust…') : tr('Retry'));
       retry.onclick = guard(async () => {
         if (tree.needsTrust) {
           if (!await ask(p, trustShare, tree) || !current(p) || tree !== p.tree) return;
@@ -65,13 +65,13 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
   function folders(p, list, query) {
     for (const w of p.data.worktrees) {
       if (w.refs || w.reading || !w.identity || w.unregistered || !p.data.main) continue;
-      const label = tr('Load bookmarks', '加载书签') + ` · ${baseName(w.path)}`;
+      const label = tr('Load bookmarks') + ` · ${baseName(w.path)}`;
       if (!label.toLowerCase().includes(query)) continue;
       const load = button('hg-load-marks', w.path, label);
       load.tabIndex = -1;
       load.onclick = guard(async () => {
         load.disabled = true;
-        load.textContent = tr('Loading…', '加载中…');
+        load.textContent = tr('Loading…');
         await read(p, w);
         if (!current(p)) return;
         draw(p, 'target');
@@ -89,12 +89,12 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
     if (p.target === undefined) {
       await p.root.reading;
       if (!current(p) || p.tree !== tree) return;
-      if (p.target === undefined) throw new Error(tr('Choose a mainline or “No mainline”.', '请选择主线或「无主线」。'));
+      if (p.target === undefined) throw new Error(tr('Choose a mainline or “No mainline”.'));
     }
     if (p.target && !p.hgTargets.has(p.target)) {
       const source = p.savedSource;
       if (source) await read(p, source);
-      if (!p.hgTargets.has(p.target)) throw new Error(tr('Select the mainline again.', '请重新选择主线。'));
+      if (!p.hgTargets.has(p.target)) throw new Error(tr('Select the mainline again.'));
     }
   }
 
@@ -156,13 +156,12 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
       name.value = `freehand/${slug || new Date().toISOString().slice(0, 10)}`;
       name.required = true;
       form.append(el('h2', '', title()), el('p', 'raw', tree.path));
-      field(tr('Bookmark name', '书签名'), name);
-      form.append(el('p', '', tr('Activate on first send without creating a branch.',
-        '首发时创建并激活书签，不新建命名分支。')));
+      field(tr('Bookmark name'), name);
+      form.append(el('p', '', tr('Activate on first send without creating a branch.')));
       const error = el('p', 'wb-error'), actions = el('div', 'row');
-      const cancel = button('btn', '', tr('Cancel', '取消'));
+      const cancel = button('btn', '', tr('Cancel'));
       cancel.onclick = () => done(null);
-      actions.append(cancel, el('button', 'btn ink', tr('Choose', '确定')));
+      actions.append(cancel, el('button', 'btn ink', tr('Choose')));
       form.append(error, actions);
       form.onsubmit = event => {
         event.preventDefault();
@@ -170,7 +169,7 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
         if (!newBookmark) return;
         if (tree.refs.branches.some(b => b.branch === newBookmark) ||
             tree.refs.bookmarks.some(b => b.bookmark === newBookmark)) {
-          error.textContent = tr('Name already in use.', '名称已被使用，请更换。');
+          error.textContent = tr('Name already in use.');
           return;
         }
         select(p, tree, { action: 'bookmark', newBookmark, node: tree.node });

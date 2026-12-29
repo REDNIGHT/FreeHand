@@ -2205,3 +2205,70 @@ def test_opening_before_the_assistant_record_is_written_keeps_the_stream(project
     saved = project.request(path)[1]
     assert not saved["said"]
     assert [e["text"] for e in saved["history"] if e["type"] == "assistant"] == [answer]
+
+
+def test_project_unload_skips_details_and_preserves_search_and_tree(client, monkeypatch):
+    from test_conversation_tree import saved
+    from freehand import conversation_tree
+
+    root = client.hub.cwd
+    other = root / 'other'
+    other.mkdir()
+    parent = saved(root, 'Notes', 4)
+    child = saved(root, 'Follow up', 2, parent.name)
+    saved(other, 'Keep loaded', 3)
+    saved(None, 'Loose', 1)
+    session.set_flag(parent, 'pinned', True)
+    before = client.hub.overview(root, tree=True)
+    node = conversation_tree.layout(node=dict(action='create', project=str(root),
+                                              revision=before['tree_revision'])).created_id
+    payload = {'path': str(root), 'loaded': False}
+    api = '/api/projects/load'
+    c = client.hub.controller(child.name)
+    c.busy = True
+    try:
+        assert client.request(api, payload)[0] == 409
+        assert not session.unloaded_projects()
+    finally:
+        c.busy = False
+    assert client.request(api, payload)[0] == 200
+    assert client.request(f'/api/sessions/{parent.name}?page=recent&restore=1')[1] == {'unloaded': True}
+    assert parent.name not in client.hub.controllers
+    reads = []
+    details = session._details
+
+    def record(d, *args, **kwargs):
+        reads.append(d)
+        return details(d, *args, **kwargs)
+
+    monkeypatch.setattr(session, '_details', record)
+    restarted = Client(root)
+    try:
+        hub = restarted.hub
+        hub.search_index.worker.join()
+        for tree in (True, False):
+            state = hub.overview(root, tree=tree)
+            project, active = state['projects']
+            assert project['path'] == str(root) and project['unloaded']
+            assert not project['sessions'] and not project.get('empty_nodes') and not state['pinned']
+            assert not state['activity'] and state['no_project']['sessions'][0]['title'] == 'Loose'
+            assert active['sessions'][0]['title'] == 'Keep loaded'
+        assert not hub.sidebar({'kind': 'sessions', 'path': str(root)})['rows']
+        assert hub.sidebar({'kind': 'projects'})['rows'][0]['unloaded']
+        assert parent not in reads and child not in reads
+        assert hub.search('follow up')[0]['id'] == child.name
+        assert restarted.request(api, dict(payload, loaded=True))[0] == 200
+        state = hub.overview(root, tree=True)
+        project = state['projects'][0]
+        assert project['sessions'] == before['projects'][0]['sessions']
+        assert project['empty_nodes'][0]['id'] == node and state['pinned'][0]['id'] == parent.name
+    finally:
+        restarted.close()
+
+
+def test_unload_empty_launch_project_keeps_it_listed(client):
+    root = str(client.hub.cwd)
+    for loaded in (False, True):
+        assert client.request('/api/projects/load', {'path': root, 'loaded': loaded})[0] == 200
+        project, = client.hub.overview(None)['projects']
+        assert project['path'] == root and bool(project.get('unloaded')) != loaded

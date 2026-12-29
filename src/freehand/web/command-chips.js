@@ -129,7 +129,7 @@ function drawCommandMarks() {
     }
     const remove = el("button", "icon");
     remove.type = "button";
-    remove.title = token.raw && document.documentElement.lang === "zh-CN" ? "移除引用" : `Remove ${name}`;
+    remove.title = token.raw ? freehandI18n.tr("Remove reference") : freehandI18n.tr("Remove $1", name);
     remove.setAttribute("aria-label", remove.title);
     remove.append(icon("close"));
     remove.onmousedown = e => e.preventDefault();

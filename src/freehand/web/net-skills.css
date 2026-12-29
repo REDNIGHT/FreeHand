@@ -1,25 +1,14 @@
 .net-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .net-settings > .net-actions { margin-bottom: 14px; }
 dialog.settings .card.net-library { flex-direction: column; align-items: stretch; gap: 14px; overflow-wrap: anywhere; }
+.net-toggle { display: flex; align-items: center; gap: 9px; width: fit-content; cursor: pointer; }
+.net-library .what > span, .net-library .net-actions { margin-left: 25px; }
 .net-library .net-actions { justify-content: flex-start; }
+.net-library:has(.net-toggle input:not(:checked)) .what :is(b, span) { opacity: .65; }
 .net-editor { width: min(560px, calc(100vw - 32px)); font-size: 13px; overflow-wrap: anywhere; }
 .net-editor[open] { display: flex; flex-direction: column; gap: 14px; }
 .net-editor .net-field { display: grid; gap: 6px; }
-.net-editor :is(input:not([type=checkbox]), textarea) { width: 100%; border: 1px solid var(--hair); border-radius: 8px;
+.net-editor :is(input, textarea) { width: 100%; border: 1px solid var(--hair); border-radius: 8px;
   padding: 9px 11px; font: inherit; background: var(--bg); color: var(--ink); resize: vertical; }
 .net-editor .net-error { color: var(--bad); }
 .net-error:empty { display: none; }
-.net-list { height: min(46vh, 460px); overflow-y: auto; border-block: 1px solid var(--hair); }
-.net-list .net-choice { padding: 10px 6px; border-radius: 8px; }
-.net-list .net-choice:hover { background: var(--fill); }
-.net-choice:not([hidden]) { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; line-height: 1.5; }
-.net-choice b { font-weight: 500; }
-.net-choice span { min-width: 0; flex: 1; }
-.net-choice small { display: block; font-size: 12px; color: var(--muted); }
-.net-choice input[type=checkbox] { appearance: auto; accent-color: var(--accent); width: 15px; height: 15px;
-  flex: none; margin: 2px 0 0; padding: 0; cursor: pointer; }
-.net-source { padding: 14px; border: 1px solid var(--hair); border-radius: 12px; background: var(--raised);
-  font-size: 13px; overflow-wrap: anywhere; }
-.net-source .net-actions { margin-top: 12px; justify-content: space-between; }
-.net-source small { font-size: 12px; color: var(--muted); }
-.net-panel > button { align-self: flex-end; }

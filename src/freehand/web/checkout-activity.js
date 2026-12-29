@@ -1,11 +1,10 @@
 // Only the visible checkout panel needs these dates. Sorting must not change Git's primary checkout at index zero.
 window.freehandCheckoutActivity = (() => {
-  const zh = () => document.documentElement.lang === "zh-CN";
-  const tr = (en, cn) => zh() ? cn : en;
+  const { tr } = window.freehandI18n;
   const units = [[31536000, "year"], [2592000, "month"], [86400, "day"], [3600, "hour"], [60, "minute"]];
   const formats = new Map();
   function formatters() {
-    const lang = zh() ? "zh-CN" : "en";
+    const lang = document.documentElement.lang;
     if (!formats.has(lang)) formats.set(lang, {
       relative: new Intl.RelativeTimeFormat(lang, { style: "short" }),
       full: new Intl.DateTimeFormat(lang, { dateStyle: "medium", timeStyle: "medium" }),
@@ -27,13 +26,13 @@ window.freehandCheckoutActivity = (() => {
   function show(node) {
     const delta = Number(node.dataset.stamp) - Date.now() / 1000;
     const unit = units.find(([seconds]) => Math.abs(delta) >= seconds);
-    const text = unit ? formatters().relative.format(Math.trunc(delta / unit[0]), unit[1]) : tr("Just now", "刚刚");
+    const text = unit ? formatters().relative.format(Math.trunc(delta / unit[0]), unit[1]) : tr("Just now");
     if (node.textContent !== text) node.textContent = text;
   }
   function ref(label, stamp, bookmark = false) {
     if (!valid(stamp)) return label;
     const wrap = el("div", "checkout-ref");
-    const source = bookmark ? tr("Bookmark target commit", "书签指向的提交") : tr("Branch tip commit", "分支最新提交");
+    const source = bookmark ? tr("Bookmark target commit") : tr("Branch tip commit");
     wrap.append(label, time(stamp, `${source}: ${formatters().full.format(stamp * 1000)}`));
     return wrap;
   }
@@ -49,7 +48,7 @@ window.freehandCheckoutActivity = (() => {
       const path = tree.path ?? tree.worktree;
       const stamp = tree.committed;
       const date = valid(stamp) ? time(stamp,
-        `${tr("Checked-out commit", "当前版本提交")}: ${formatters().full.format(stamp * 1000)}`) : null;
+        `${tr("Checked-out commit")}: ${formatters().full.format(stamp * 1000)}`) : null;
       const current = path === (data.projectView ? data.main : data.root);
       return { tree, date, stamp: date ? stamp : -Infinity, current };
     });
@@ -59,10 +58,10 @@ window.freehandCheckoutActivity = (() => {
     const users = occupancy?.[path]?.users;
     if (!users?.length) return;
     const info = el("div", "checkout-users"), tags = el("div", "checkout-tags");
-    const label = count ? tr(`In use (${users.length}):`, `占用（${users.length}）：`) : tr("In use:", "占用：");
+    const label = count ? tr("In use ($1):", users.length) : tr("In use:");
     info.append(el("div", "checkout-label", label), tags);
     for (const user of users) {
-      const jump = el("a", "", user.title);
+      const jump = el("a", "raw", user.title);
       jump.href = `#${encodeURIComponent(user.id)}`;
       jump.title = `${user.title}\n${user.id}`;
       jump.addEventListener("click", guard(event => {

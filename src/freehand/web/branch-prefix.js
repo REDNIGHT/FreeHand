@@ -21,8 +21,8 @@ window.freehandBranchPrefix = ({ tr, button }) => {
         list.append(option);
       }
     };
-    group(tr('Recently used', '最近使用'), recent);
-    group(tr('Common prefixes', '常用前缀'), common.filter(name => !recent.includes(name)));
+    group(tr('Recently used'), recent);
+    group(tr('Common prefixes'), common.filter(name => !recent.includes(name)));
   }
 
   return { choices, remember };

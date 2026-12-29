@@ -7,6 +7,7 @@ import re
 import runpy
 import zlib
 
+from browser_ui import review_screenshots
 from freehand import server
 import test_web_e2e as e2e
 import test_workbench as wb
@@ -234,3 +235,56 @@ def test_invalid_connection_region_shows_localized_example(client, chrome_page):
     }})()""")
     page.wait_for("$('notice').textContent.includes('Gib eine Region wie us-east-1 ein.')")
     assert page.eval(f"{region}.value") == 'nowhere'
+
+
+def test_local_panels_follow_language_without_replacing_drafts(client, chrome_page):
+    page = chrome_page
+    sid = wb.create(client)
+    start(page, client, sid)
+    page.eval("freehandLanguage('ja')")
+    page.eval("void freehandPanels.openPanel('scheduler')")
+    page.wait_for("!!document.querySelector('.wake-panel button.ink')")
+    page.eval("document.querySelector('.wake-panel button.ink').click()")
+    page.wait_for("!!document.querySelector('.wake-form textarea')")
+    page.eval("window.draft = document.querySelector('.wake-form textarea'); draft.value = 'Task panel $1'")
+    for lang, tasks, save in [('ja', 'タスク', '保存して有効化'), ('fr', 'Tâches', 'Enregistrer et activer'),
+                              ('zh-TW', '任務面板', '儲存並啟用'), ('en', 'Task panel', 'Save and enable')]:
+        page.eval(f"freehandLanguage('{lang}')")
+        assert page.eval("document.querySelector('[data-panel=taskPanel]').textContent") == tasks
+        assert page.eval("document.querySelector('.wake-form button[type=submit]').textContent") == save
+        assert page.eval("draft.form.scrollWidth <= draft.form.clientWidth + 1")
+        assert page.eval("draft.isConnected && draft.value === 'Task panel $1' && "
+                         "draft.placeholder === freehandI18n.tr('Continue the previous work…')")
+        assert page.eval("freehandI18n.tr('Merge $1 into $2', 'hotfix-$2', 'main')").count('hotfix-$2') == 1
+        assert page.eval("freehandI18n.tr('Waterfall')") == 'Waterfall'
+        if lang == 'fr':
+            review_screenshots(page, 'localized-scheduler')
+    assert client.hub.controller(sid).agent.meta['model_calls'] == 0
+    assert not page.exceptions
+
+
+def test_localized_controls_keep_task_and_branch_names(client, chrome_page):
+    from freehand import task_panel
+
+    page = chrome_page
+    sid = wb.create(client)
+    task_panel.Board(client.hub.cwd / '.tasks').add([{'title': 'Run', 'description': 'Task panel',
+                                                     'summary': 'Scheduled tasks'}])
+    start(page, client, sid)
+    page.eval("freehandLanguage('ja')")
+    page.eval("void freehandPanels.openPanel('taskPanel')")
+    page.wait_for("!!document.querySelector('.tp-refresh')")
+    page.eval("document.querySelector('.tp-refresh').click()")
+    page.wait_for("!!document.querySelector('.tp-card .tp-send')")
+    page.eval("window.taskCard = document.querySelector('.tp-card'); taskCard.querySelector('details').open = true")
+    for lang, run in [('ja', '実行'), ('fr', 'Exécuter'), ('en', 'Run')]:
+        page.eval(f"freehandLanguage('{lang}')")
+        assert page.eval("taskCard.querySelector('.tp-send').textContent") == run
+        assert page.eval("taskCard.scrollWidth <= taskCard.clientWidth + 1")
+        assert page.eval("taskCard.querySelector('strong').textContent") == 'Run'
+        assert page.eval("taskCard.querySelector('dd').textContent") == 'Task panel'
+        assert page.eval("taskCard.querySelector('.tp-summary').textContent") == 'Scheduled tasks'
+        assert page.eval("freehandI18n.tr('Merge $1 into $2', 'Run', 'Task panel').includes('Task panel')")
+        if lang == 'ja':
+            review_screenshots(page, 'localized-tasks')
+    assert not page.exceptions

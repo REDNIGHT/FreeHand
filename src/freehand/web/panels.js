@@ -2,7 +2,7 @@
 // Only the explicit merge action can hand a failure to the conversation.
 (() => {
   const T = window.FreehandTerminal;
-  const { tr, local } = window.freehandI18n;
+  const { tr } = window.freehandI18n;
   let summary = null, summaryFor = "", summaryReq = 0, scripts = [], scriptsFor = "";
   let scriptsRevision = 0, overviewDirty = false, loadingScripts;
 
@@ -402,7 +402,7 @@
 
   // ---- checkout controls -----------------------------------------------------------------------------------------
   const draftBar = window.freehandCheckoutBar({
-    tr: local, button, summary: () => summaryFor === placeKey() ? summary : null, placeKey, forMenu, reconcileMenu,
+    tr, button, summary: () => summaryFor === placeKey() ? summary : null, placeKey, forMenu, reconcileMenu,
     switchWorktree, get, post, refresh,
   });
   const { branchChip, drawBranch, branchMenu, mergeTarget, checkBranch } = draftBar;
@@ -431,10 +431,10 @@
     } catch (err) { soon(); throw err; }
   }
   function gitOptions(source, create) {
-    return window.freehandWorktreeForm({ tr: local, button, source, create });
+    return window.freehandWorktreeForm({ tr, button, source, create });
   }
   function shareOptions(source, create) {
-    return window.freehandWorktreeForm({ tr: local, button, source, create, hg: true });
+    return window.freehandWorktreeForm({ tr, button, source, create, hg: true });
   }
   async function switchBranch(s, branch, candidate) {
     if (!branch?.trim() || summaryFor !== placeKey() || s.cwd !== view.state?.cwd) return;
@@ -447,14 +447,14 @@
     const s = await forMenu(branchChip, "branches");
     if (s?.repo && summaryFor === placeKey()) branchMenu(s, switchBranch);
   }));
-  const draftSummary = window.freehandCheckoutDraft({ tr: local, button, get, bar: draftBar, trustShare });
+  const draftSummary = window.freehandCheckoutDraft({ tr, button, get, bar: draftBar, trustShare });
 
   // ---- the side panel's tabs ----------------------------------------------------------------------------------------
   const conversationTabs = () => [
-    ["changes", "Changes", "改动"], ["files", "Files", "文件"], ["git", "Git", "Git"], ["preview", "Preview", "预览"],
-    ...(view.session ? [["sessionInfo", "Conversation", "对话"]] : []),
-    ["taskPanel", "Task panel", "任务面板"], ["scheduler", "Scheduled tasks", "定时任务"], ["bot", "Bot", "Bot"],
-    ...(view.state?.waterfall_stage ? [["flow", "Flow", "流"]] : []),
+    ["changes", "Changes"], ["files", "Files"], ["git", "Git"], ["preview", "Preview"],
+    ...(view.session ? [["sessionInfo", "Conversation"]] : []),
+    ["taskPanel", "Task panel"], ["scheduler", "Scheduled tasks"], ["bot", "Bot"],
+    ...(view.state?.waterfall_stage ? [["flow", "Flow"]] : []),
   ];
   // in the panel's header, in its title's place: the tab says what the panel shows
   const tabs = el("nav", "drawer-tabs");
@@ -478,15 +478,15 @@
     const focused = tabs.contains(document.activeElement) ? document.activeElement.dataset.panel : null;
     // a document open from the list is not the list: the panel goes back to it instead
     const active = kind === "workbench" ? window.freehandWorkbench?.selected() : kind === "files" ? null : kind;
-    const available = active === "flowInfo" ? [["flowInfo", "Flow info", "流信息"]]
+    const available = active === "flowInfo" ? [["flowInfo", "Flow info"]]
       : view.projectView ? window.freehandProject.tabs() : conversationTabs();
     tabs.hidden = !available.some(([key]) => key === active);
     back.hidden = kind !== "files";
     $("drawer").classList.toggle("tabbed", !tabs.hidden);
     if (active === "tasks") $("inbox").setAttribute("aria-current", "page");
     else $("inbox").removeAttribute("aria-current");
-    tabs.replaceChildren(...available.map(([key, en, cn]) => {
-      const title = key === "git" && summary?.vcs === "hg" ? "Hg" : local(en, cn);
+    tabs.replaceChildren(...available.map(([key, en]) => {
+      const title = key === "git" && summary?.vcs === "hg" ? "Hg" : tr(en);
       const b = button(key === active ? "on" : "", "", title);
       b.dataset.panel = key;
       b.setAttribute("aria-current", String(key === active));

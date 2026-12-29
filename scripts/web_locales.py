@@ -84,43 +84,44 @@ def check(web=WEB):
     yield from issues('zh', source, source)
     for path in sorted(web.glob('locale-*.js')):
         yield from issues(path.name, source, catalog(path))
-    # Only the common UI ships in every pack. The REDNIGHT extensions own their bilingual controls.
+    # Waterfall is the only extension with a bilingual catalog.
     registered = set(source)
     if '  const localZh = {' in (web / 'i18n.js').read_text(encoding='utf-8'):
         local = catalog(web / 'i18n.js', 'localZh')
         yield from issues('localZh', local, local)
         registered.update(local)
-    extensions = {
-        'bot-panel', 'checkout-activity', 'checkout-bar', 'checkout-draft', 'command-chips', 'conversation-tree',
-        'hg-draft', 'merge-target', 'net-skills', 'project-init', 'project-panel', 'scheduler', 'session-info',
-        'suggestions', 'task-panel', 'text-quotes', 'timeline-bookmarks', 'trim', 'waterfall', 'worktree-form',
-        'worktree-snapshot',
-    }
     for path in sorted(web.glob('*.js')):
-        if path.name.startswith('locale-') or path.stem in extensions:
+        if path.name.startswith('locale-') or path.name == 'waterfall.js':
             continue
         code = path.read_text(encoding='utf-8')
         if path.name == 'i18n.js':
             code = code.split('\n  };', 1)[1]
             code = re.sub(r'  const localZh = .*?(?=  const patterns = )', '', code, flags=re.S)
             code = re.sub(r'const languages = new Map\(\[.*?\]\);', '', code, flags=re.S)
-        # Cleanup drafts and explicit bilingual labels are not entries in the shared message catalog.
+        # Drafts, persisted image quotes and command syntax are not UI labels.
         if path.name == 'workbench.js':
             code = re.sub(r'  function \w+CleanupDraft\(.*?\n  }', '', code, flags=re.S)
+        elif path.name == 'project-rules.js':
+            code = re.sub(r'    const textFor = .*?(?=    if \(project.origin\))', '', code, flags=re.S)
+        elif path.name == 'animation-preview.js':
+            code = re.sub(r'  const pausedFrame = .*?\n  };', '', code, flags=re.S)
+        elif path.name == 'text-quotes.js':
+            code = re.sub(r'  const (?:region|frame) = !query && raw\.match.*', '', code)
+            code = re.sub(r'    const title = document.documentElement.lang .*?\n.*?;', '', code)
+        if path.name in ('app.js', 'trim.js'):
+            code = code.replace('"确认裁剪"', '""').replace('"取消裁剪"', '""')
         # These helpers take a UI label first. Other button helpers take a CSS class instead.
         helpers = 'tr|translate|fileLabel|danger|confirmDialog|askText|notice|toast|message'
         if path.name == 'workbench.js':
             helpers += '|button'
-        for match in re.finditer(rf'\b(?:{helpers})\(\s*({EXPR})\s*[,)]', code):
-            key = decode(match[1])
+        if path.name == 'timeline-bookmarks.js':
+            helpers += '|label'
+        literal = rf"({EXPR})|'((?:[^'\\]|\\.)*)'"
+        for match in re.finditer(rf'\b(?:{helpers})\(\s*(?:{literal})\s*[,)]', code):
+            key = decode(match[1]) if match[1] else match[2].replace("\\'", "'")
             if key and key not in registered:
                 yield f'{path.name}: unregistered UI key {key!r}'
         for line in code.splitlines():
-            if path.name in ('panels.js', 'workbench.js') and ('local(' in line or re.search(
-                    r'\["[^"\n]+", "[^"\n]+", "[一-鿿]', line)):
-                continue
-            if path.name == 'app.js' and ('isTrimCommand(text)' in line or 'const label = busy.size' in line):
-                continue  # Command literals and /wait status, not the application's translated labels.
             if re.search('[一-鿿]', line) and not line.lstrip().startswith('//'):
                 yield f'{path.name}: put translations in the source catalog: {line.strip()}'
 

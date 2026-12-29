@@ -8,7 +8,6 @@ import pytest
 from browser_ui import click, review_screenshots
 from test_web_project_panel import select as select_project
 from freehand import net_skills, session
-from freehand.extensions import turn_prompt
 import test_web_workbench as web
 from test_workspace_context import model as responses
 
@@ -41,72 +40,38 @@ def github(monkeypatch):
     return files
 
 
-def test_library_lifecycle_and_failed_sync_preserves_selection(client, isolated_home, github):
+def test_library_lifecycle_and_failed_sync_preserves_cache(client, isolated_home, github):
     def manage(action, status=200, **data):
         actual, body = client.request('/api/net-skills', dict(action=action, **data))
         assert actual == status, body
         return body
 
     library, = manage('add', url=URL)['libraries']
-    assert library['name'] == 'ECC' and library['enabled'] == library['total'] == 2
+    assert library['name'] == 'ECC' and library['total'] == 2 and library['enabled']
     key = library['id']
     root = isolated_home / 'net-skills' / key
     assert (root / 'skills/design/scripts/sample.txt').read_text() == 'assets'
-    project = str(client.hub.cwd)
-    manage('toggle', id=key, enabled=True, status=400)
-    manage('toggle', folder=project, id=key, enabled=True)
-    index = net_skills._index(root, project)
-    assert index.read_text() == '- web-design: Design interfaces (skills/design/SKILL.md)\n'
     assert not (root / 'docs').exists() and not session.skills(client.hub.cwd)
+    assert json.loads((root / 'config.json').read_text()) == dict(name='ECC', url=URL, description='', enabled=True)
+    for action in ('toggle', 'skills', 'select'):
+        manage(action, id=key, folder=str(client.hub.cwd), status=400)
+    manage('activate', id=key, enabled='false', status=400)
+    manage('activate', id=key, enabled=False)
+    assert not manage('commands')['commands']
+    assert not json.loads((root / 'config.json').read_text())['enabled']
+    assert (root / 'skills/design/scripts/sample.txt').read_text() == 'assets'
     manage('edit', id=key, name='Edited', description='Library')
-    manage('select', folder=project, id=key, disabled_skills=['web-design'])
-    assert not index.read_text()
     github['skills/python/SKILL.md'] = '---\ndescription: Test Python\n---\n'
-    manage('update', id=key)
-    updated, = manage('list', folder=project)['libraries']
-    assert updated['enabled'] == 2 and updated['total'] == 3 and updated['name'] == 'Edited'
-    assert json.loads((root / 'config.json').read_text())['projects'][project]['disabled_skills'] == ['web-design']
-    assert 'Test Python' in index.read_text() and 'web-design' not in index.read_text()
+    updated, = manage('update', id=key)['libraries']
+    assert updated == dict(id=key, name='Edited', description='Library', total=3, url=URL, enabled=False)
+    assert not list(root.glob('INDEX*'))
     github.clear()
     manage('update', id=key, status=400)
-    assert 'Test Python' in index.read_text()
+    assert not manage('commands')['commands']
+    manage('activate', id=key, enabled=True)
+    assert {s['name'] for s in manage('commands')['commands']} == {'net-review', 'web-design', 'python'}
     manage('remove', id='../outside', status=400)
     assert not manage('remove', id=key)['libraries'] and not root.exists()
-
-
-def test_global_selection_limits_existing_projects_and_manual_calls(client, github, isolated_home, tmp_path):
-    lib, = net_skills.manage(dict(action='add', url=URL))['libraries']
-    key = lib['id']
-    folder = isolated_home / 'net-skills' / key
-    c = client.hub.controller(web.create(client))
-    a, b = str(client.hub.cwd), str(tmp_path / 'other')
-
-    def manage(action, project=None, **data):
-        return net_skills.manage(dict(action=action, id=key, **data), project)
-
-    for project in (a, b):
-        manage('toggle', project, enabled=True)
-        assert net_skills.indexes(project)
-    manage('select', a, disabled_skills=['web-design'])
-    lib, = manage('select', disabled_skills=['web-design'])['libraries']
-    assert (lib['enabled'], lib['total']) == (1, 2)
-    assert [s['name'] for s in manage('commands')['commands']] == ['net-review']
-    assert client.hub.expand(c, '//web-design') == '//web-design'
-    assert 'SKILL.md' in client.hub.expand(c, '//net-review')
-    for project in (a, b):
-        assert not net_skills.indexes(project) and not net_skills._index(folder, project).read_text()
-        assert [s['name'] for s in manage('skills', project)['skills']] == ['net-review']
-        lib, = manage('list', project)['libraries']
-        assert lib['selected'] and lib['total'] == lib['enabled'] == 1
-    manage('select', a, disabled_skills=[])
-    manage('select', disabled_skills=['web-design', 'net-review'])
-    manage('update')
-    assert not manage('skills', b)['skills'] and not manage('commands')['commands']
-    assert len(manage('skills')['skills']) == 2
-    assert not any(s['enabled'] for s in manage('skills')['skills'])
-    manage('select', disabled_skills=[])
-    assert not net_skills.indexes(a) and net_skills.indexes(b)
-    assert 'SKILL.md' in client.hub.expand(c, '//web-design')
 
 
 def test_sources_and_safe_extraction(tmp_path):
@@ -121,7 +86,7 @@ def test_sources_and_safe_extraction(tmp_path):
     assert not (tmp_path / 'outside').exists()
 
 
-def test_manual_skills_global_and_automatic_skills_per_project(client, github, model, isolated_home, tmp_path):
+def test_network_skills_only_enter_requests_when_invoked(client, github, model, isolated_home, tmp_path):
     lib, = net_skills.manage(dict(action='add', url=URL + '/skills', description='Design work'))['libraries']
     key = lib['id']
     project = str(client.hub.cwd)
@@ -132,40 +97,27 @@ def test_manual_skills_global_and_automatic_skills_per_project(client, github, m
     separate = session.create(other, interactive=True, web=True).name
     worktree = session.create(other, interactive=True, web=True, worktree={'project': project, 'branch': 'dev'}).name
 
-    def toggle(enabled):
-        net_skills.manage(dict(action='toggle', id=key, enabled=enabled), project)
-
     def commands(sid):
         return {x['name'] for x in client.request(f'/api/commands?session={sid}')[1]['commands']}
-
-    def turn():
-        before = c.agent.prompt
-        assert c.turn('Continue', [])
-        c._wait_snapshot()
-        assert c.agent.prompt == before and '<net_skills>' not in json.dumps(model.requests[-1]['input'])
-        return model.requests[-1]['instructions']
 
     no_project = web.create(client, no_project=True)
     for sid in (one, two, worktree, separate, no_project):
         assert not {'net-review', 'web-design'} & commands(sid)
         expanded = client.hub.expand(client.hub.controller(sid), '//web-design')
         assert 'skills/design/SKILL.md' in expanded.replace('\\', '/')
-    assert '<net_skills>' not in turn()
-    toggle(True)
-    for sid in (one, two, web.create(client), worktree):
-        assert 'Design work' in turn_prompt._network_skills(client.hub.controller(sid))
-    for sid in (separate, no_project):
-        assert not turn_prompt._network_skills(client.hub.controller(sid))
-    net_skills.manage(dict(action='toggle', id=key, enabled=True), str(other))
-    assert 'skills/net-review/SKILL.md' in client.hub.expand(c, 'Use //net-review here').replace('\\', '/')
-    prompt = turn()
-    assert 'Design work' in prompt and 'INDEX-' in prompt
-    assert 'web-design' not in prompt and 'Private text' not in prompt
+    assert c.turn('Continue', [])
+    c._wait_snapshot()
+    ordinary = json.dumps(model.requests[-1])
+    assert all(word not in ordinary for word in ('<net_skills>', 'Design work', 'web-design', key))
+    assert c.turn(client.hub.expand(c, 'Use //net-review here'), [])
+    c._wait_snapshot()
+    manual = model.requests[-1]
+    assert 'skills/net-review/SKILL.md' in json.dumps(manual['input']).replace('\\', '/')
+    assert '<net_skills>' not in manual['instructions'] and 'Design work' not in manual['instructions']
     local = isolated_home / 'skills' / 'net-review' / 'SKILL.md'
     local.parent.mkdir(parents=True)
     local.write_text('---\nname: net-review\n---\n')
     assert str(local) in client.hub.expand(c, '/net-review')
-    net_skills.manage(dict(action='select', id=key, disabled_skills=['web-design']), project)
     assert 'web-design' not in commands(one) and 'web-design' not in commands(worktree)
     assert client.hub.expand(c, '/web-design') == '/web-design'
     mixed = {}
@@ -173,12 +125,6 @@ def test_manual_skills_global_and_automatic_skills_per_project(client, github, m
     assert str(local) in result and str(isolated_home / 'net-skills' / key) in result
     assert mixed == {'kinds': {'net-review': 'skill', '/net-review': 'skill'}}
     assert 'skills/design/SKILL.md' in client.hub.expand(c, '//web-design').replace('\\', '/')
-    assert not turn_prompt._network_skills(client.hub.controller(worktree))
-    assert 'web-design' in net_skills._index(isolated_home / 'net-skills' / key, str(other)).read_text()
-    assert '<net_skills>' not in turn()
-    toggle(False)
-    net_skills.manage(dict(action='select', id=key, disabled_skills=[]), project)
-    assert '<net_skills>' not in turn()
 
 
 def test_network_skill_qualification_and_literals(client, github, isolated_home):
@@ -199,9 +145,14 @@ def test_network_skill_qualification_and_literals(client, github, isolated_home)
     first = str(isolated_home / 'net-skills' / lib['id'])
     assert first in client.hub.expand(c, '//ECC/web-design')
     assert first not in client.hub.expand(c, '//other-library/web-design')
+    net_skills.manage(dict(action='activate', id=lib['id'], enabled=False))
+    assert client.hub.expand(c, '//ECC/web-design') == '//ECC/web-design'
+    assert {cmd['name'] for cmd in net_skills.commands()} == {'web-design', 'net-review'}
+    expanded = client.hub.expand(c, '//web-design')
+    assert 'SKILL.md' in expanded and first not in expanded
 
 
-def test_select_skills_then_enable_in_drawer(client, chrome_page, github):
+def test_library_settings_and_double_slash_without_project_controls(client, chrome_page, github):
     p = chrome_page
     one = web.create(client)
     session.set_title(client.hub.controller(one).dir, '界面设计与开发')
@@ -211,44 +162,42 @@ def test_select_skills_then_enable_in_drawer(client, chrome_page, github):
         github[f'skills/{name}/SKILL.md'] = f'---\ndescription: {description}\n---\n'
     web.start(p, client, one)
     select_project(p)
-    click(p, '[data-panel=projectSkills]')
-    p.wait_for("!!document.querySelector('.net-panel > button')")
-    click(p, '.net-panel > button')
+    assert not p.eval("!!document.querySelector('[data-panel=projectSkills]')")
+    review_screenshots(p, 'project')
+    p.eval("void openSettings('netSkills')")
     p.wait_for("!!document.querySelector('.net-add')")
     p.eval("document.querySelector('.net-add').click()")
     p.eval(f"document.querySelector('.net-editor input').value = '{URL}';"
            "document.querySelector('.net-editor textarea').value = '前端设计、接口开发、代码审查和自动化测试';"
            "document.querySelector('.net-editor .ink').click()")
     p.wait_for("!!document.querySelector('.net-library')")
+    assert p.eval("document.querySelector('.net-library').textContent.includes('5 个技能')")
+    assert p.eval("[...document.querySelectorAll('.net-library button')].map(b => b.textContent)") == [
+        '编辑', '更新', '移除']
+    assert p.eval("document.querySelector('.net-toggle input').checked")
     p.eval("freehandNetSkills.load()")
     p.wait_for("freehandNetSkills.commands?.length === 5")
-    click(p, '.net-library .net-manage')
-    p.wait_for("document.querySelectorAll('.net-list label').length === 5")
-    p.eval("[...document.querySelectorAll('.net-list label')].find(l => l.textContent.includes('api-design'))"
-           ".querySelector('input').click()")
-    review_screenshots(p, 'net-skills-global-picker')
-    click(p, '.net-editor .ink')
-    p.wait_for("document.querySelector('.net-library')?.textContent.includes('4 / 5')")
+    click(p, '.net-toggle input')
+    p.wait_for("!!document.querySelector('.net-toggle input:not(:checked):enabled')")
+    assert p.eval("freehandNetSkills.commands === null")
+    p.eval("freehandNetSkills.load()")
+    p.wait_for("freehandNetSkills.commands?.length === 0")
+    assert client.hub.expand(client.hub.controller(one), '//web-design') == '//web-design'
+    click(p, '.net-toggle input')
+    p.wait_for("!!document.querySelector('.net-toggle input:checked:enabled')")
+    github.clear()
+    github['skills/layout/SKILL.md'] = '---\ndescription: Layout\n---\n'
+    click(p, '.net-add')
+    p.eval(f"document.querySelector('.net-editor input').value = '{URL}/skills';"
+           "document.querySelectorAll('.net-editor input')[1].value = 'UI Design';"
+           "document.querySelector('.net-editor textarea').value = '界面布局与排版';"
+           "document.querySelector('.net-editor .ink').click()")
+    p.wait_for("document.querySelectorAll('.net-toggle input:checked').length === 2")
+    click(p, '.net-library:last-child .net-toggle input')
+    p.wait_for("!!document.querySelector('.net-library:last-child input:not(:checked):enabled')")
+    assert p.eval("document.querySelectorAll('.net-library:last-child button:enabled').length === 3")
     review_screenshots(p, 'net-skills-settings')
     p.eval("document.querySelector('.settings-close').click()")
-    p.wait_for("document.querySelector('.net-panel')?.textContent.includes('4 / 4')")
-    assert not p.eval("document.querySelector('.net-panel input').checked")
-    assert p.eval("freehandNetSkills.commands === null")
-    assert p.eval("document.querySelector('.net-panel').textContent.includes('// 手动调用')")
-    click(p, '.net-panel input')
-    p.wait_for("!document.querySelector('.net-panel').inert")
-    p.eval("document.querySelector('.net-manage').click()")
-    p.wait_for("document.querySelectorAll('.net-list label').length === 4")
-    assert not p.eval("document.querySelector('.net-list').textContent.includes('api-design')")
-    p.eval("const searchSkills = document.querySelector('.net-editor input[type=search]');"
-           "searchSkills.value = 'net-review'; searchSkills.dispatchEvent(new Event('input'));"
-           "document.querySelector('.net-editor input[type=checkbox]').click();"
-           "searchSkills.value = ''; searchSkills.dispatchEvent(new Event('input'))")
-    review_screenshots(p, 'net-skills-picker')
-    p.eval("document.querySelector('.net-editor .ink').click()")
-    p.wait_for("document.querySelector('.net-panel')?.textContent.includes('3 / 4')")
-    assert p.eval("document.querySelector('.net-panel input').checked")
-    review_screenshots(p, 'net-skills-project')
     p.eval(f"void openSession('{one}')")
     p.wait_for(f"view.session === '{one}' && view.commands.length > 0")
     p.eval("input.focus(); input.value = '/'; suggest()")
@@ -256,7 +205,7 @@ def test_select_skills_then_enable_in_drawer(client, chrome_page, github):
     p.eval("input.value = '//'; void suggest()")
     p.wait_for("view.popupItems.some(item => item.key === '//net-review')")
     assert p.eval("view.popupItems.every(item => item.key.startsWith('//') && item.detail.includes('[ECC]'))")
-    assert p.eval("view.popupItems.length === 4 && !view.popupItems.some(item => item.key === '//api-design')")
+    assert p.eval("view.popupItems.length === 5 && view.popupItems.some(item => item.key === '//api-design')")
     review_screenshots(p, 'net-skills-completion')
     p.eval("input.value = '使用 //net-re'; suggest()")
     assert p.eval("view.popupItems.map(item => item.key)") == ['//net-review']

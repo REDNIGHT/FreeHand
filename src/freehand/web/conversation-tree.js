@@ -51,7 +51,7 @@ function initConversationTree() {
   $("tree-add").onclick = () => $("add-project").click();
 
   const labels = {pencil: "Unsent draft", mergePending: "Pending merge into main", checkCircle: "Finished, unread",
-    failed: "Conversation failed", waiting: "等待对话空闲", running: "Running"};
+    failed: "Conversation failed", waiting: "Waiting for conversation to finish", running: "Running"};
   const statusOrder = Object.keys(labels);
   // Sync belongs to this conversation's branch, never to its folded descendants.
   const kinds = statusOrder.filter(kind => kind !== "mergePending");
@@ -355,15 +355,15 @@ function initConversationTree() {
         n.parent.count += n.count + 1;
         for (const k of kinds) n.parent.total[k] += n.total[k];
       }
-      const open = !folded.has(id);
+      const open = !project.unloaded && !folded.has(id);
       const box = el("section", "proj" + (project.path === view.cwd ? " here" : "") + (open ? " open" : ""));
       box.projectPath = project.path;
       const head = projectHead(project, open, () => toggle(id));
-      if (project.path && !project.missing) {
+      if (project.path && !project.missing && !project.unloaded) {
         head.querySelector(".tools").prepend(button("diamond", "New empty node", "tree-add-empty",
           guard(() => editEmpty(project, "create"))));
       }
-      bindFolding(head, id);
+      if (!project.unloaded) bindFolding(head, id);
       top.row = head;
       if (!open && top.count) showStatus(top);
       box.append(head);

@@ -1,24 +1,24 @@
 // Human-operated workbench. Nothing here runs an agent turn or silently adds text to the model's context.
 "use strict";
 (() => {
-  const sections = [["files", "Files", "文件"], ["git", "Git", "Git"], ["terminal", "Terminal", "终端"],
-    ["preview", "Web preview", "网页预览"], ["tasks", "Activity", "活动"], ["workspaces", "Workspaces", "工作空间"],
-    ["taskPanel", "Task panel", "任务面板"],
-    ["sessionInfo", "Conversation info", "对话信息"],
-    ["scheduler", "Scheduled tasks", "定时任务"], ["bot", "Bot", "Bot"], ["flow", "Flow", "流"],
-    ["usage", "Usage", "用量"], ["trash", "Trash", "废纸篓"],
-    ["skills", "Skills", "技能管理"], ["appearance", "Appearance", "外观"],
-    ["health", "About", "关于"], ["compaction", "Context", "上下文"], ["shortcuts", "Shortcuts", "快捷键"]];
+  const sections = [["files", "Files"], ["git", "Git"], ["terminal", "Terminal"],
+    ["preview", "Web preview"], ["tasks", "Activity"], ["workspaces", "Workspaces"],
+    ["taskPanel", "Task panel"],
+    ["sessionInfo", "Conversation info"],
+    ["scheduler", "Scheduled tasks"], ["bot", "Bot"], ["flow", "Flow"],
+    ["usage", "Usage"], ["trash", "Trash"],
+    ["skills", "Skills"], ["appearance", "Appearance"],
+    ["health", "About"], ["compaction", "Context"], ["shortcuts", "Shortcuts"]];
   const prefs = recall("freehand.appearance", { font: "system", size: 14, density: "comfortable" });
   prefs.language ??= window.freehandI18n.browserLanguage();
-  const { languages, tr, local } = window.freehandI18n;
+  const { languages, tr } = window.freehandI18n;
   if (!languages.has(prefs.language)) prefs.language = "en";
   const defaultWidth = 1080;
   const widths = [680, 760, 900, defaultWidth, 1280];
   const validWidth = (n) => Number.isInteger(n) && n >= 320 && n <= 4096;
   const conversationWidth = () => prefs.conversationWidth === "full" || validWidth(prefs.conversationWidth)
     ? prefs.conversationWidth : defaultWidth;
-  const label = (key) => { const s = sections.find((s) => s[0] === key); return local(s[1], s[2]); };
+  const label = (key) => tr(sections.find(s => s[0] === key)[1]);
   const defaultKeys = { new: "Mod+N", switcher: "Mod+K", settings: "Mod+,", sidebar: "Mod+B",
     files: "Alt+1", git: "Alt+2", terminal: "Mod+J", tasks: "Alt+4", health: "Alt+5", panel: "Mod+Alt+B" };
   let recordingKey = false;
@@ -878,7 +878,7 @@
         toast(messages[result.result]);
         if (["pending", "diverged", "conflict"].includes(result.result)) panel.tab = "Changes";
       }
-      if (result.total) toast(local(`Synchronized ${result.total} changesets`, `已同步 ${result.total} 个变更集`));
+      if (result.total) toast(tr("Synchronized $1 changesets", result.total));
       if (result.trashed) toast(tr("Share moved to the system Trash"));
       if (result.share) toast(tr("Worktree created: ") + hgWorktreeName(result.share));
       if (!action.startsWith("worktree-")) await freehandPanels.refresh();
@@ -941,7 +941,7 @@
         list.append(r);
       }
       if (data.merging) list.prepend(text(tr("Merge in progress. Resolve any conflicts before committing.")));
-      else if (data.new_branch) list.prepend(text(local(`First commit on ${data.branch}.`, `提交后，命名分支 ${data.branch} 将写入历史。`)));
+      else if (data.new_branch) list.prepend(text(tr("First commit on $1.", data.branch)));
       else if (!data.files.length) list.append(text(tr("Clean working folder")));
     };
     tab("Changes", tr("Changes"), () => {
@@ -1025,7 +1025,7 @@
         const args = { name, node };
         if (pending) {
           if (name === branch) return;
-          const detail = local(`${branch} has no commits yet. Replace it with ${name}? Your files stay in place.`, `${branch} 尚未提交。将分支名更换为 ${name}？文件改动会保留。`);
+          const detail = tr("$1 has no commits yet. Replace it with $2? Your files stay in place.", branch, name);
           if (!await confirmDialog(tr("Replace pending branch name?"), detail,
             tr("Replace")) || !stillHere(cwd)) return;
           args.replace = branch;
@@ -1107,12 +1107,12 @@
       if (data.scan) {
         const { parents, other, skipped, limited } = data.scan;
         const count = data.worktrees.filter(w => !w.error && w.path !== data.root).length;
-        const lines = [count ? local(`Other worktrees: ${count}.`, `找到 ${count} 个其他工作树。`)
+        const lines = [count ? tr("Other worktrees: $1.", count)
           : tr("No other Hg Shares found.")];
         if (!count && parents.length) lines.push(tr("Searched neighbours and one level inside groups in:"), parents.join(", "));
-        if (other) lines.push(local(`${other} other Hg folders did not match this store.`, `另有 ${other} 个 Hg 目录未匹配此共享存储。`));
+        if (other) lines.push(tr("$1 other Hg folders did not match this store.", other));
         if (!count) lines.push(tr("Independent clones are not Shares."));
-        if (skipped) lines.push(local(`Could not read ${skipped} locations.`, `${skipped} 处无法读取。`));
+        if (skipped) lines.push(tr("Could not read $1 locations.", skipped));
         if (limited) lines.push(tr("Search limit reached."));
         const result = text(lines.join(" "), "lede hg-scan-result");
         result.setAttribute("role", "status");

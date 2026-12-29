@@ -3574,16 +3574,19 @@ function showMergeSendTip() {
 function drawSendButton() {
   const busy = Boolean(view.state && view.state.busy);
   const stopping = Boolean(busy && view.state && view.state.stopping);
-  const typed = Boolean($("input").value.trim() || view.images.length || view.files.length
-                        || pendingAttachments().length);
+  const reading = Boolean(pendingAttachments().length);
+  const typed = Boolean($("input").value.trim() || view.images.length || view.files.length || reading);
   const locked = view.state?.input_locked || view.state?.waterfall_locked;
   const stop = busy && (!typed || locked);
   const send = $("send");
+  $("create-session").hidden = Boolean(view.session);
+  $("create-session").disabled = reading;
+  $("attach").hidden = !view.session;
   $("input").disabled = $("attach").disabled = locked;
   $("thumbs").inert = Boolean(locked);
   const merging = !stop && mergingHere();
   if (!merging) mergeSendTip?.remove();
-  send.disabled = stop ? stopping : locked || merging || view.savingMode || Boolean(pendingAttachments().length);
+  send.disabled = stop ? stopping : locked || merging || view.savingMode || reading;
   send.classList.toggle("stopping", stop && stopping);
   send.classList.toggle("empty", !busy && !typed);
   if (send.classList.contains("stop") !== stop || !send.firstChild) {
@@ -3802,6 +3805,11 @@ function syncQuestions(state) {
   box.firstElementChild.refreshQuestions(requests);
 }
 
+function conversationHeading() {
+  return titlePreview(view.state) || view.projectView?.name
+    || window.freehandI18n.translate(view.session ? "Untitled conversation" : "New conversation");
+}
+
 function setState(state, opening) {
   const previous = view.state;
   view.state = state;
@@ -3820,8 +3828,7 @@ function setState(state, opening) {
     drawActivity();
   }
   if (!$("title").isContentEditable) {                // being renamed: what the person types stays
-    $("title").textContent = titlePreview(state) || view.projectView?.name
-      || window.freehandI18n.translate("New conversation");
+    $("title").textContent = conversationHeading();
   }
   $("title").classList.toggle("archived", Boolean(state && state.archived));
   drawTitle();
@@ -3975,6 +3982,14 @@ function modelName(name, text) {
 // The service beside Settings. Where it reports what is left of a plan (/api/workbench/limits), a ring shows its
 // shortest limit and hovering lists them all; a service that reports nothing is a name only.
 const serviceLimits = { name: null, item: null, at: 0, asking: false, drawn: "" };
+// Keep the full button measurable when hidden: either the sidebar or the connection label can change size.
+const serviceFit = new ResizeObserver(() => {
+  const slot = $("service-wrap");
+  const width = $("service").getBoundingClientRect().width;
+  slot.classList.toggle("fits", width > 0 && width <= slot.getBoundingClientRect().width);
+});
+serviceFit.observe($("service-wrap"));
+serviceFit.observe($("service"));
 function limitName(w) {
   return w.minutes >= 10080 ? "Weekly limit" : w.minutes >= 1440 ? `${Math.round(w.minutes / 1440)}-day limit`
     : w.minutes ? `${Math.round(w.minutes / 60)}h limit` : "Limit";
@@ -4177,7 +4192,7 @@ async function loadOverview(cwd, current = () => true, refreshSidebar = true) {
     // A changed overview (for example, a turn from a second window) invalidates the open list, not every tick.
     const { kind, group } = view.sidebarPage;
     const summary = (o) => kind === "projects"
-      ? [o.projects_total, o.projects.map((p) => [p.path, p.name, p.count, p.archived, p.missing])]
+      ? [o.projects_total, o.projects.map((p) => [p.path, p.name, p.count, p.archived, p.missing, p.unloaded])]
       : sessionGroups(o).find((p) => p.path === group.path);
     refreshSidebar = JSON.stringify(summary(view.overview)) !== JSON.stringify(summary(data));
   }
@@ -4334,7 +4349,7 @@ function sessionRow(s, meta = sessionTime(s), onSelect, project = false) {
     event.stopPropagation();
     popMenu(more, sessionMenu(s.id, s.title, s, more));
   });
-  const name = el("span", title ? "name raw" : "name", title || "(no title)");
+  const name = el("span", title ? "name raw" : "name", title || "Untitled conversation");
   window.freehandScheduler?.mark(name, s.id);
   if (s.pinned) {
     const pin = icon("pin");
@@ -4435,6 +4450,12 @@ function renameProject(p) {
   field.select();
 }
 
+async function setProjectLoaded(path, loaded) {
+  await api("/api/projects/load", { path, loaded });
+  if (!loaded && (view.state?.project ?? place()) === path) return openFolder(null);
+  await loadOverview();
+}
+
 function projectHead(p, open, toggle = null, browse = false) {
   const head = el("div", "proj-head");
   head.setAttribute("role", "button");
@@ -4451,24 +4472,35 @@ function projectHead(p, open, toggle = null, browse = false) {
     tools.append(button);
     return button;
   };
-  if (!p.missing) tool("plus", `New conversation in ${p.name}`, () => openFolder(p.path));
+  const toggleLoad = guard(() => setProjectLoaded(p.path, Boolean(p.unloaded)));
+  if (!p.missing && !p.unloaded) tool("plus", `New conversation in ${p.name}`, () => openFolder(p.path));
   const more = tool("more", "Project menu", (button) => popMenu(button, [
-    ...(p.missing ? [] : [["New conversation here", () => openFolder(p.path)]]),
+    ...(p.unloaded ? [["Load project", toggleLoad]] : []),
+    ...(p.missing || p.unloaded ? [] : [["New conversation here", () => openFolder(p.path)]]),
     ...(p.path && !p.missing ? [["Rename…", () => renameProject(p)]] : []),
     ...(p.path ? [["Copy its path", () => copy(p.path, "path copied")]] : []),
     ...(p.archived ? [[`Archived sessions (${p.archived})…`, () => showArchived(p)]] : []),
-    ...(p.path ? ["-", ["Remove from the sidebar", () => removeProject(p)]] : []),
+    ...(p.path && !p.unloaded ? ["-", ["Unload project", toggleLoad]] : []),
+    ...(p.path ? [["Remove from the sidebar", () => removeProject(p)]] : []),
   ]));
   more.dataset.menu = `project:${p.path}`;
   // a closed folder for a folded project, an open one for a project whose conversations show
-  const mark = icon(open ? "folderOpen" : "folder");
+  const mark = icon(open && !p.unloaded ? "folderOpen" : "folder");
   mark.classList.add("fold-mark");
   head.append(mark, el("span", "name raw", p.name), tools);
   if (browse) {
     head.classList.add("row", "folder");
     head.classList.toggle("current", open);
-    tools.before(el("span", "meta", plural(p.count, "session")));
+    if (!p.unloaded) tools.before(el("span", "meta", plural(p.count, "session")));
   } else if (!open && !toggle) addFoldedDot(head.querySelector(".name"), p.sessions);
+  if (p.unloaded) {
+    head.classList.add("unloaded");
+    const load = el("button", "load-project", "Unloaded");
+    load.type = "button";
+    load.title = "Load project";
+    load.onclick = event => { event.stopPropagation(); toggleLoad(); };
+    tools.before(load);
+  }
   const fold = () => {
     if (browse) { browseSidebar("sessions", p); return; }
     if (toggle) return toggle();
@@ -4476,8 +4508,11 @@ function projectHead(p, open, toggle = null, browse = false) {
     keep("folded", [...view.folded]);
     drawSessions();
   };
-  const select = toggle && p.path && !p.missing ? () => window.freehandProject.select(p) : fold;
-  head.addEventListener("click", event => event.target.closest(".fold-mark") ? fold() : select());
+  const select = () => {
+    if ((toggle || p.unloaded) && p.path && !p.missing) return window.freehandProject.select(p);
+    if (!p.unloaded) fold();
+  };
+  head.addEventListener("click", event => !p.unloaded && event.target.closest(".fold-mark") ? fold() : select());
   head.addEventListener("contextmenu", (event) => {
     event.preventDefault();
     closeMenus();
@@ -4705,7 +4740,7 @@ function drawSessionLists() {
   drawConversationDot();
   const shown = recent(projects, "projects", (p) => p.path === place());
   for (const p of shown) {
-    const open = !view.folded.has(p.path);
+    const open = !p.unloaded && !view.folded.has(p.path);
     const box = el("section", "proj" + (open ? " open" : "") + (p.path === place() ? " here" : ""));
     box.append(projectHead(p, open));
     if (open) appendSessions(box, p);
@@ -5450,19 +5485,16 @@ function watchServer(id, stream) {
   setTimeout(check, 1000);
 }
 
-async function createSession(firstSend) {
+async function createSession(useCheckout, title) {
   const load = sessionLoad, cwd = view.cwd, location = locationBody();
   const current = () => load === sessionLoad && cwd === view.cwd && !view.session && !pendingSession;
-  const extra = await window.freehandNewSession(firstSend);
+  const extra = await window.freehandNewSession(useCheckout);
   if (!extra || !current()) return null;
   if (view.newParent) extra.parent = view.newParent;
-  const made = (id) => {
-    if (!current()) return null;
-    dispatchEvent(new CustomEvent("freehand-session-created", { detail: { id, ...extra } }));
-    return id;
-  };
+  const request = { ...location, ...extra, title };
+  let created;
   try {
-    return made((await api("/api/sessions", { ...location, ...extra })).id);
+    created = await api("/api/sessions", request);
   } catch (err) {
     if (err.code !== "needs_trust") throw err;
     if (!current()) return null;
@@ -5479,17 +5511,21 @@ async function createSession(firstSend) {
     if (trusted === null || !current()) return null;
     await api("/api/trust", { cwd, trusted });
     if (!current()) return null;
-    return made((await api("/api/sessions", { ...location, ...extra })).id);
+    created = await api("/api/sessions", request);
   }
+  if (!current()) return null;
+  const { id } = created;
+  dispatchEvent(new CustomEvent("freehand-session-created", { detail: { id, ...extra } }));
+  return id;
 }
 
-async function ensureSession(firstSend = false, onOpen) {
+async function ensureSession(useCheckout = false, { title, onOpen } = {}) {
   if (view.projectView) return false;
   if (view.session) return true;
   const load = sessionLoad;
   if (view.opening && !(await view.opening.then(() => true, () => false))) return false;
   if (sessionLoad !== load) return false;
-  const id = await createSession(firstSend);
+  const id = await createSession(useCheckout, title);
   if (!id || load !== sessionLoad) return false;
   if (!(await openSession(id, true, onOpen))) return false;
   const chosen = view.next || {};                     // picked on the new-session page: now the session's
@@ -6028,8 +6064,9 @@ function waitingNode(entry) {
     body.prepend(status);
     node.updateWait = current => {
       const busy = new Set(current.busy);
-      const label = busy.size ? "等待引用的对话空闲" : "等待当前对话空闲";
-      status.lastChild.textContent = current.error || `${label}（${count - busy.size}/${count}）`;
+      const label = busy.size ? freehandI18n.tr("Waiting for referenced conversations to finish")
+        : freehandI18n.tr("Waiting for this conversation to finish");
+      status.lastChild.textContent = current.error || `${label} (${count - busy.size}/${count})`;
       status.classList.toggle("error", Boolean(current.error));
       line.textContent = status.textContent;
       message.chips.querySelectorAll(".reference").forEach((button, i) => {
@@ -6103,6 +6140,29 @@ function syncWaiting(state) {
     return node;
   });
   syncOutbox();
+}
+
+async function createWithoutSending() {
+  if (view.session || view.sending || input.disabled) return;
+  const title = input.value;
+  const onOpen = () => {
+    // Attachments and edits made during creation stay in the new conversation's draft.
+    if (input.value === title) {
+      input.value = "";
+      quoteLabels.clear();
+      grow();
+    }
+    pollOverview(true);
+  };
+  view.sending = true;
+  notice("");
+  hidePopup();
+  try {
+    await ensureSession(true, { title, onOpen });
+  } finally {
+    view.sending = false;
+    drawInputMode();
+  }
 }
 
 async function send(mode = "steer") {
@@ -6234,7 +6294,12 @@ async function send(mode = "steer") {
   drawThumbs();
   grow();
   try {
-    const made = await ensureSession(true, (id) => { key = id; first.dataset.session = id; });
+    const made = await ensureSession(true, {
+      onOpen(id) {
+        key = id;
+        first.dataset.session = id;
+      },
+    });
     if (!made) { giveBack(); return; }
     log.querySelector(".welcome")?.remove();
     view.sentPics = pics;
@@ -7623,7 +7688,7 @@ const SETTINGS_HEADS = {
   account: ["Models", "The model new conversations use, and how Freehand reaches it. Open conversations keep theirs."],
   context: ["Context", "What happens when a long conversation outgrows the model's context window."],
   mcp: ["MCP servers", "Tools from MCP servers. The model reaches them from bash with freehand mcp."],
-  netSkills: ["Network skills", "Choose which skills are available to // and projects."],
+  netSkills: ["Network skills", "Check a library to activate it. Type // in any conversation to use its skills."],
   skills: ["Skills", "Instructions you keep for particular kinds of task, read by the model when one matches."],
   usage: ["Usage", "What your conversations cost, estimated from the tokens they used."],
   workspaces: ["Workspaces", "Folders Freehand made so a conversation could work apart from your checkout."],
@@ -8183,6 +8248,7 @@ input.addEventListener("paste", (event) => {
   if (files.length) { event.preventDefault(); attach(files); }
 });
 input.addEventListener("blur", () => setTimeout(hidePopup, 150));
+$("create-session").addEventListener("click", guard(createWithoutSending, true));
 $("attach").addEventListener("click", () => $("file").click());
 $("file").addEventListener("change", (event) => { attach([...event.target.files]); event.target.value = ""; });
 // Files dropped anywhere on the window attach to the message (the input lights up while they are over it).
@@ -8534,6 +8600,7 @@ $("title").addEventListener("click", () => {
   const title = $("title");
   if (!view.session || title.isContentEditable) return;
   title.contentEditable = "true";
+  if (!titlePreview(view.state)) title.textContent = "";
   title.focus();
   document.getSelection().selectAllChildren(title);
   const finish = guard(async (save) => {
@@ -8541,7 +8608,7 @@ $("title").addEventListener("click", () => {
     title.removeEventListener("keydown", keys);
     const cur = titlePreview(view.state);
     const name = title.textContent.trim();
-    if (!save || !view.session || !name || name === cur) { title.textContent = cur || "New conversation"; return; }
+    if (!save || !view.session || !name || name === cur) { title.textContent = conversationHeading(); return; }
     setState((await api(at("title"), { title: name })).state);
     loadOverview();
   });
@@ -8569,6 +8636,10 @@ $("title").addEventListener("click", () => {
 let folderLoad = 0;
 const openFolder = guard(async (folder, parent = null) => {
   const load = ++folderLoad;
+  if (view.overview?.unloaded?.includes(folder)) {
+    await setProjectLoaded(folder, true);
+    if (load !== folderLoad) return;
+  }
   // Already listed paths can restore their own draft immediately. The service still checks every checkout request.
   const known = view.overview && (folder === view.cwd || folder === null ||
     view.overview.projects.some(p => p.path === folder && !p.missing));
@@ -8659,7 +8730,7 @@ const additionalDirectories = guard(async (action, raw = "") => {
 });
 const removeProject = guard(async (p) => {
   await api("/api/projects", { path: p.path, remove: true });
-  const next = sessionGroups(view.overview).find((other) => other.path !== p.path && !other.missing);
+  const next = sessionGroups(view.overview).find((other) => other.path !== p.path && !other.missing && !other.unloaded);
   if (p.path !== view.cwd) await loadOverview();
   else if (next) await openFolder(next.path);
   else { toast("this is the folder Freehand was opened in: it stays"); return; }
@@ -8990,7 +9061,8 @@ view.treeUI = initConversationTree();
     await loadOverview(folder).catch(() => loadOverview(desktop ? null : undefined));
     if (sessionLoad !== initialLoad || view.session || pendingSession) {
       // Navigation may still be loading; startup must not cancel the person's selection.
-    } else if (wanted) await openSession(wanted).catch(missing);
+    } else if (wanted) await openSession(wanted, false, null, true).catch(missing);
+    else if (view.overview.unloaded?.includes(view.cwd)) await openFolder(null);
     else clearSession(true, child && child.cwd === view.cwd ? child.parent : null);
     // The overview makes the controls usable; a slow settings response must not reset them afterwards.
     const initialNotify = (await api(withCwd("/api/settings")).catch(() => ({ values: {} }))).values.notify;

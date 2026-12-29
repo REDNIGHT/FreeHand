@@ -2,7 +2,7 @@
 function timelineBookmarks(log, { hide, summaries, glide, interrupt, currentTurn, turn }) {
   const column = el("div", "timeline-bookmarks");
   let key, saved;
-  const label = (en, zh) => document.documentElement.lang === "zh-CN" ? zh : en;
+  const label = key => freehandI18n.tr(key);
 
   function reset() {
     column.replaceChildren();
@@ -13,9 +13,9 @@ function timelineBookmarks(log, { hide, summaries, glide, interrupt, currentTurn
     const start = +button.dataset.start, end = +button.dataset.end;
     const marked = Object.keys(saved).filter(n => n >= start && n <= end);
     const group = button.classList.contains("group");
-    const action = group ? label("Show turns", "查看分组") : marked.length
-      ? label("Jump to bookmark · Right-click to delete", "跳转到书签 · 右键删除")
-      : label("Add bookmark", "添加书签");
+    const action = group ? label("Show turns") : marked.length
+      ? label("Jump to bookmark · Right-click to delete")
+      : label("Add bookmark");
     const excerpt = marked.map(n => saved[n].excerpt).filter(Boolean).join("\n");
     button.classList.toggle("saved", !!marked.length);
     button.title = excerpt ? `${action}\n${excerpt}` : action;

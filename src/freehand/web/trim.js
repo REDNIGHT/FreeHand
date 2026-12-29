@@ -23,16 +23,19 @@ function showTrimOffer({ text, plan }) {
 
 async function trimCommand(text) {
   if (view.sending) return;
+  const { tr } = freehandI18n;
   const id = view.session;
-  if (!id) { trimNote("当前没有可裁剪的对话。"); return; }
-  if (view.images.length || view.files.length) { trimNote("请先移除输入框的附件，再单独发送裁剪命令。"); return; }
+  if (!id) { trimNote(tr("No conversation to trim.")); return; }
+  if (view.images.length || view.files.length) {
+    trimNote(tr("Remove attachments before sending /trim.")); return;
+  }
   const analyze = isTrimCommand(text);
   const plan = trimPreview?.session === id && trimPreview.node.isConnected ? trimPreview.plan : null;
   trimPreview = null;
-  if (!analyze && !plan) { trimNote("没有匹配的待确认方案，请重新输入 /trim。"); return; }
+  if (!analyze && !plan) { trimNote(tr("No matching preview. Run /trim again.")); return; }
   view.sending = true;
-  const progress = analyze ? "正在独立分析历史和文件占用…"
-    : text === "确认裁剪" ? "正在复核方案并验证裁剪结果…" : "正在取消裁剪…";
+  const progress = analyze ? tr("Analyzing history and file usage…")
+    : text === "确认裁剪" ? tr("Checking the plan and verifying the result…") : tr("Cancelling trim…");
   const node = trimNote(`${text}\n${progress}`);
   try {
     const result = await api(at("trim"), analyze ? { text } : { text, plan });
