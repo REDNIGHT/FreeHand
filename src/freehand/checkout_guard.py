@@ -44,6 +44,28 @@ def valid_directory(name: object) -> bool:
     return not (ntpath.isreserved(name) if hasattr(ntpath, 'isreserved') else PureWindowsPath(name).is_reserved())
 
 
+def worktree_base(root: Path, kind: str) -> Path:
+    name = 'hg' if kind == 'hg' else re.sub(r'[^A-Za-z0-9_.-]', '-', root.name) or 'repository'
+    return auth.home().resolve() / 'worktrees' / name
+
+
+def worktree_name(base: Path, path: Path) -> str:
+    return path.relative_to(base).as_posix() if path.is_relative_to(base) else path.name
+
+
+def worktree_target(base: Path, directory: str) -> Path:
+    from freehand.workbench import require
+    parts = directory.split('/')
+    # Prefixes are grouping folders, never links or the contents of another checkout.
+    parent = base
+    for part in parts[:-1]:
+        parent /= part
+        require(parent.resolve() == parent and not (parent / '.git').exists() and not (parent / '.hg').exists(),
+                'Choose a separate prefix folder. 前缀不能指向链接或已有工作树。', 409)
+        parent.mkdir(exist_ok=True)
+    return parent / parts[-1]
+
+
 def within(path: Path, target: Path) -> bool:
     if path.is_relative_to(target):
         return True

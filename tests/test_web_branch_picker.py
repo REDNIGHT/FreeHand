@@ -10,6 +10,7 @@ from browser_ui import click, key, review_screenshots
 from test_gitflow import many_branches, repo
 import test_web_e2e as e2e
 import test_workbench as wb
+from test_web_checkout_draft import edit
 from test_web_workbench import start
 
 client = wb.client
@@ -48,10 +49,10 @@ def test_all_branches_can_be_searched_and_main_selected(client, chrome_page, exi
     click(page, "#input")
     page.call("Input.insertText", {"text": "Keep this draft"})
     if not existing:
-        page.wait_for("!!document.querySelector('.draft-more')")
-        click(page, '.draft-more')
-        names = "[...document.querySelectorAll('.branches-menu .branch-list button')].map(b => b.title)"
-        assert page.eval(names) == branches
+        page.wait_for("!!document.querySelector('.draft-summary')")
+        edit(page, 'target', '')
+        names = "[...document.querySelectorAll('.draft-target')].map(b => b.title)"
+        assert page.eval(names) == [*branches, 'No mainline']
         page.call('Input.insertText', {'text': ' MaIN '})
         assert page.eval(names) == ['main']
         key(page, 'Enter')
@@ -139,8 +140,13 @@ def test_branch_picker_dismissal_search_reset_and_small_viewports(client, chrome
             if existing:
                 open_picker(page)
             else:
-                page.wait_for("!!document.querySelector('.draft-more')")
-                click(page, '.draft-more')
+                page.wait_for("!!document.querySelector('.draft-summary')")
+                edit(page, 'target', 'main')
+                key(page, 'ArrowUp')
+                assert page.eval("document.activeElement.title") == 'main'
+                assert page.eval("document.querySelector('.draft-options').getBoundingClientRect().right <= innerWidth")
+                review_screenshots(page, f"branches-{existing}-{width}")
+                continue
             assert in_view(page)
             key(page, "ArrowUp")
             assert page.eval("document.activeElement.title") == "main"

@@ -62,25 +62,23 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
     p.message.append(status);
   }
 
-  function folders(p, more) {
-    const unseen = w => !w.refs && !w.reading && w.identity && !w.unregistered && p.data.main;
-    return p.data.worktrees.filter(unseen).map(w => {
+  function folders(p, list, query) {
+    for (const w of p.data.worktrees) {
+      if (w.refs || w.reading || !w.identity || w.unregistered || !p.data.main) continue;
       const label = tr('Load bookmarks', '加载书签') + ` · ${baseName(w.path)}`;
-      return { cls: 'hg-load-marks', title: w.path, match: `${label} ${w.path}`, label,
-        run: guard(async () => {
-          if (!current(p)) return;
-          const content = [...more.childNodes];
-          more.disabled = true;
-          more.textContent = tr('Loading…', '加载中…');
-          await read(p, w);
-          if (!current(p) || !more.isConnected) return;
-          more.disabled = false;
-          more.replaceChildren(...content);
-          draw(p, 'target');
-          if (w.failed) return toast(w.failed);
-          if (!view.menuFrom && !dialog.open) p.bottom.querySelector('.draft-more').click();
-        }) };
-    });
+      if (!label.toLowerCase().includes(query)) continue;
+      const load = button('hg-load-marks', w.path, label);
+      load.tabIndex = -1;
+      load.onclick = guard(async () => {
+        load.disabled = true;
+        load.textContent = tr('Loading…', '加载中…');
+        await read(p, w);
+        if (!current(p)) return;
+        draw(p, 'target');
+        if (w.failed) toast(w.failed);
+      });
+      list.append(load);
+    }
   }
 
   async function ready(p, tree) {

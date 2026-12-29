@@ -41,7 +41,7 @@ def open_draft(page, client):
     page.eval(f'void openFolder({json.dumps(str(client.hub.cwd))})')
     page.wait_for("!!document.querySelector('.draft-trees .draft-option') && "
                   "!document.querySelector('.draft-message p')", timeout=40)
-    page.eval('''for (const name of ['trees', 'targets', 'summary']) {
+    page.eval('''for (const name of ['trees', 'options', 'summary']) {
         watchDraft(name, document.querySelector('.draft-' + name));
       }''')
 
@@ -81,15 +81,15 @@ def test_hg_form_cancel_and_submit_release_whole_draft(client, repo, chrome_page
     assert len(model.requests) == 2
 
 
-def test_git_menu_and_pressed_row_release_on_navigation(project, chrome_page):
+def test_mainline_panel_and_pressed_row_release_on_navigation(project, chrome_page):
     page = chrome_page
     many_branches(project.hub.cwd, 200)
     watch(page, project)
     open_draft(page, project)
     assert page.eval("watched.some(([name])=>name==='heads')")
-    click(page, '.draft-more')
-    page.eval("watchDraft('menu', document.querySelector('.pop'))")
-    key(page, 'Escape')
+    click(page, '.draft-summary [name=target]')
+    page.eval("watchDraft('targets', document.querySelector('.draft-targets'))")
+    click(page, '.draft-summary [name=directory]')
     page.eval('''(() => {
       const host = document.querySelector('.draft-trees');
       host.querySelector('.draft-option').dispatchEvent(new PointerEvent('pointerdown',
@@ -101,16 +101,16 @@ def test_git_menu_and_pressed_row_release_on_navigation(project, chrome_page):
     assert_released(page)
 
 
-def test_prefix_menu_released_on_navigation(project, chrome_page):
+def test_prefix_panel_released_on_navigation(project, chrome_page):
     from test_gitflow import repo
     page = chrome_page
     repo(project.hub.cwd)
     watch(page, project)
     open_draft(page, project)
-    click(page, '.prefix-toggle')
-    page.eval("watchDraft('prefix', document.querySelector('.draft-prefix-menu'))")
+    click(page, '.draft-summary [name=prefix]')
+    page.eval("watchDraft('prefix', document.querySelector('.draft-prefixes'))")
     page.eval('openFolder(null)')
-    page.wait_for('view.cwd === null && !document.querySelector(".draft-prefix-menu")')
+    page.wait_for('view.cwd === null && !document.querySelector(".draft-prefixes")')
     assert_released(page)
 
 

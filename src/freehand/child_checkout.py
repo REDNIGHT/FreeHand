@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from freehand import conversation_tree, hgflow, hgshares, vcs, workbench
+from freehand import checkout_guard, conversation_tree, hgflow, hgshares, vcs, workbench
 from freehand.checkout_draft import _identity
 from freehand.workbench import require
 
@@ -20,6 +20,7 @@ def parent_tree(cwd: Path, parent: str) -> Path:
 def suggestion(cwd: Path, parent: str, data: dict) -> dict:
     tree = parent_tree(cwd, parent)
     root = Path(data['root'])
+    base = checkout_guard.worktree_base(root, data['vcs'])
     if data['vcs'] == 'hg':
         main = hgshares.main_root(root)
         records = workbench.read_json(hgshares.registry(main))
@@ -28,7 +29,7 @@ def suggestion(cwd: Path, parent: str, data: dict) -> dict:
         if tree not in (root, main):
             hgshares._selectable(main, tree, records)
         here = hgflow.current(tree)
-        names = {Path(path).name for path in records} | {main.name}
+        names = {checkout_guard.worktree_name(base, Path(path)) for path in records} | {main.name}
         branches = {b['branch'] for b in hgflow.refs(tree, 'branches', '--closed', fields='branch')}
         target = here['branch'] if not here['new_branch'] else ''
     else:
@@ -36,7 +37,7 @@ def suggestion(cwd: Path, parent: str, data: dict) -> dict:
         here = next((w for w in rows if w['path'] == str(tree)), None)
         require(here and (tree == root or workbench.same_repository(root, tree)),
                 'Parent worktree is not in this repository. 父对话工作树不属于当前仓库。', 409)
-        names = {Path(w['path']).name for w in rows}
+        names = {checkout_guard.worktree_name(base, Path(w['path'])) for w in rows}
         branches = data['heads']
         target = here['branch'] if here['branch'] in branches else ''
     if not here['node'].strip('0'):
