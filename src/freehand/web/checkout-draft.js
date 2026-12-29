@@ -81,7 +81,9 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     }
 
     if (p.hg) {
+      mercurial.loadMainlines(p);
       if (!query) add('', none(), none());
+      const duplicates = duplicateHgBookmarks(p.hgTargets.values());
       for (const marks of [false, true]) {
         let heading = true;
         for (const [id, ref] of p.hgTargets) {
@@ -90,11 +92,11 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
           if (!name.toLowerCase().includes(query)) continue;
           if (heading) list.append(el('div', 'sub', marks ? tr('Bookmarks') : tr('Branches')));
           heading = false;
-          const label = hgTargetLabel(bar.refLabel, ref, p.mainTree.path, p.data.worktreeBase);
+          const label = hgTargetLabel(bar.refLabel, ref, p.mainPath, p.data.worktreeBase, duplicates);
           add(id, marks ? hgTargetTitle(ref) : name, label);
         }
       }
-      mercurial.folders(p, list, query);
+      if (p.loadingMarks) list.append(el('p', '', tr('Loading…')));
       return;
     }
     for (const name of p.names) {

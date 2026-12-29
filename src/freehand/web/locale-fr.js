@@ -2193,7 +2193,6 @@ export default {
   "Let AI schedule the next wake": "Laisser l’IA planifier la prochaine exécution",
   "Library description": "Description de la bibliothèque",
   "List": "Liste",
-  "Load bookmarks": "Chargement des signets",
   "Load failed. Retry": "Le retour a échoué.Retry",
   "Loading branches and bookmarks…": "Branches et signets · Chargement…",
   "Loading branches…": "Chargement des branches…",

@@ -1936,7 +1936,6 @@ export default {
   "Let AI schedule the next wake": "次回の実行を AI に任せる",
   "Library description": "ライブラリの説明",
   "List": "リスト",
-  "Load bookmarks": "ブックマークを読み込む",
   "Load failed. Retry": "読み込み失敗。再試行",
   "Loading branches and bookmarks…": "ブランチとブックマークを読み込み中…",
   "Loading branches…": "ブランチを読み込み中…",

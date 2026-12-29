@@ -226,10 +226,6 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
         b.tabIndex = -1;
         b.setAttribute("role", "menuitem");
         b.addEventListener("click", () => {
-          if (item.keepOpen) {
-            search.focus({ preventScroll: true });
-            return item.run(b);
-          }
           closeMenus();
           item.run();
         });

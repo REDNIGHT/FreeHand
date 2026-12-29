@@ -1940,7 +1940,6 @@ export default {
   "Let AI schedule the next wake": "다음 실행을 AI가 예약하도록 허용",
   "Library description": "도서관 설명",
   "List": "목록",
-  "Load bookmarks": "북마크를 로드합니다",
   "Load failed. Retry": "로딩 실패 다시 시도해봐",
   "Loading branches and bookmarks…": "브랜치 및 북마크 · 불러오는 중…",
   "Loading branches…": "브랜치 · 불러오는 중…",

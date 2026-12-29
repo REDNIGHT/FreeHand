@@ -64,20 +64,28 @@ function hgTargetTitle({ branch, bookmark, path }) {
     path && `${tr('Worktree')}: ${path}`].filter(Boolean).join('\n');
 }
 
-function hgTargetLabel(refLabel, ref, main, base) {
+// The pinned selection can also appear in the candidates. Count distinct folders before filtering.
+function duplicateHgBookmarks(refs) {
+  const folders = new Map(), repeated = new Set();
+  for (const { bookmark, path } of refs) {
+    if (!bookmark || !path) continue;
+    if (folders.has(bookmark) && folders.get(bookmark) !== path) repeated.add(bookmark);
+    folders.set(bookmark, path);
+  }
+  return repeated;
+}
+
+function hgTargetLabel(refLabel, ref, main, base, duplicates) {
   const { branch, bookmark, path } = ref;
   const row = el('span', 'hg-target');
   const name = refLabel(bookmark || branch, !!bookmark);
   row.append(name);
-  if (bookmark && branch) {
-    const owner = refLabel(branch);
-    owner.removeAttribute('title');
-    row.append(owner);
-  }
   if (path && (bookmark || path !== main)) {
-    row.append(el('bdi', 'raw hg-target-folder', hgTargetFolder(path, main, base)));
     name.removeAttribute('title');
     row.title = hgTargetTitle(ref);
+    if (bookmark && duplicates.has(bookmark)) {
+      row.append(el('bdi', 'raw hg-target-folder', hgTargetFolder(path, main, base)));
+    }
   }
   return row;
 }
@@ -174,7 +182,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       draw(s.preview ? preview(s) : { branch: s.branch, bookmark: s.bookmark, vcs: s.vcs });
     } else draw(state);
   }
-  // The Hg badge already has both revisions. Only ask for public choices, never re-read private Shares.
+  // The Hg badge already has both revisions. Load the main repository candidates independently of Shares.
   function read(force) {
     const here = placeKey(), cwd = view.state.cwd;
     if (!force && pending?.here === here) return pending.promise;
@@ -223,7 +231,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     if (toggleMenuClosed(trigger)) return;
     closeMenus();
     const here = placeKey(), footer = el('div', 'merge-footer');
-    const shares = new Map();
+    let bookmarks = [];
     const reload = refRefresh(state?.vcs === 'hg' ? tr('Refresh') : tr('Refresh mainline branches'), () => load(true));
     reload.stamp(state);
     const redraw = picker(trigger, name(), [], { footer, reload, hg: state?.vcs === 'hg' });
@@ -239,36 +247,12 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         footer.append(el('div', 'sub', hint));
       }
       const actions = trigger === anchor && (s.target || s.targetBookmark);
-      const rows = entriesFor(s, here, actions ? footer : null, shares, trigger === anchor);
-      for (const [path, refs] of shares) {
-        if (refs) continue;
-        const folder = hgTargetFolder(path, s.mainRoot, s.worktreeBase);
-        const label = `${tr('Load bookmarks')} · ${folder}`;
-        rows.push({ cls: 'hg-load-marks', group: tr('Bookmarks'), title: path, match: label, label,
-          keepOpen: true, run: guard(b => loadBookmarks(path, b), true) });
-      }
+      const rows = entriesFor(s, here, actions ? footer : null, bookmarks, trigger === anchor);
       footer.hidden = !footer.childElementCount;
       redraw(rows, loading);
     };
-    async function loadBookmarks(path, button) {
-      const label = button.textContent;
-      button.disabled = true;
-      button.textContent = tr('Loading…');
-      try {
-        const data = await get('checkout-picker', { cwd: state.cwd, picker: 'targets', candidates: '1',
-          mainRoot: state.mainRoot, share: path }, AbortSignal.timeout(15000));
-        if (current() && shares.has(path)) {
-          shares.set(path, data.refs);
-          paint();
-        }
-      } finally {
-        button.disabled = false;
-        button.textContent = label;
-      }
-    }
     async function load(force = false) {
       reload.disabled = true;
-      shares.clear();
       const repaint = () => paint(true);
       showSummary = repaint;
       repaint();
@@ -283,11 +267,17 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
             ref.branch === dest.branch && ref.bookmark === dest.bookmark && ref.node === state.targetId);
           state.refreshed = data.refreshed;
           state.worktreeBase = data.worktreeBase;
-          for (const path of data.shares) shares.set(path, null);
           state.targets = data.refs.map(({ path, branch, bookmark }) => ({ path, branch, bookmark }));
-          if (check || moved) {
+          const summary = check || (moved && update(state));
+          paint(true);
+          const extra = await get('checkout-picker', { cwd: data.cwd, picker: 'hg-mainline-bookmarks' },
+            AbortSignal.timeout(15000));
+          if (!current()) return;
+          if (extra.mainRoot !== data.mainRoot) throw new Error('Checkout changed');
+          bookmarks = extra.refs;
+          if (summary) {
             paint(true);
-            if (!await (check || update(state)) || !current() || state.mainRoot !== data.mainRoot) {
+            if (!await summary || !current() || state.mainRoot !== data.mainRoot) {
               throw new Error('Stale');
             }
           }
@@ -358,15 +348,17 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       }
     });
   }
-  function entriesFor(s, here, footer, shares, composer) {
+  function entriesFor(s, here, footer, bookmarks, composer) {
     const act = (action, target, destination) => actionFor(s, here, action, target, destination);
     const live = !!s.cwd && !s.preview;
     const entries = [];
     const hg = s.vcs === 'hg';
     const selected = s.destination || { branch: s.target || s.pendingTarget, bookmark: s.targetBookmark };
+    const refs = hg && live ? [...(s.targets || []), ...bookmarks] : [];
+    const duplicates = hg && duplicateHgBookmarks([selected, ...refs]);
     function add(ref, checked) {
       const name = ref.bookmark || ref.branch;
-      const label = hg ? hgTargetLabel(refLabel, ref, s.mainRoot, s.worktreeBase) : refLabel(name);
+      const label = hg ? hgTargetLabel(refLabel, ref, s.mainRoot, s.worktreeBase, duplicates) : refLabel(name);
       const group = hg && !checked ? (ref.bookmark ? tr('Bookmarks') : tr('Branches')) : '';
       entries.push({ title: ref.path && ref.path !== s.mainRoot ? ref.path : name, match: name, label, group,
         selected: checked, copyValue: composer && name,
@@ -377,8 +369,6 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       selected: !hasTarget && (live || s.target === ''), run: act('select', '') });
     if (hasTarget) add(selected, true);
     if (hg) {
-      const refs = live ? [...(s.targets || [])] : [];
-      for (const loaded of shares.values()) if (loaded) refs.push(...loaded);
       for (const marks of [false, true]) {
         for (const ref of refs) {
           if (!!ref.bookmark !== marks) continue;

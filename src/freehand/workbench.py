@@ -676,6 +676,9 @@ class Workbench:
             from freehand import checkout_picker, conversation_branch
             controller, cwd, project = self.place(data)
             require(not controller or data.get("cwd") == str(cwd), "The working folder changed.", 409)
+            if data.get('picker') == 'hg-mainline-bookmarks':
+                from freehand import hg_merge_target
+                return hg_merge_target.mainline_bookmarks(cwd, draft=not controller)
             if not controller and data.get('picker') in ('draft', 'hg-refs', 'draft-activity'):
                 from freehand import checkout_draft
                 if data['picker'] == 'hg-refs':
@@ -688,8 +691,7 @@ class Workbench:
                 from freehand.control_events import ControlError
                 if data.get('candidates') == '1':
                     from freehand import hg_merge_target
-                    return hg_merge_target.candidates(cwd, data.get('mainRoot', ''), share=data.get('share', ''),
-                                                      refresh=data.get('refresh') == '1')
+                    return hg_merge_target.candidates(cwd, data.get('mainRoot', ''), refresh=data.get('refresh') == '1')
                 summary = data.get('summary') == '1'
                 try:
                     if not summary and data.get('snapshot') == '1' and not vcs.hg_root(cwd):

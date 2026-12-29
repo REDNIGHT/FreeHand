@@ -95,7 +95,7 @@ def test_share_bookmark_layout(client, repo, chrome_page, model):
     assert page.eval("[...document.querySelectorAll('.draft-summary input')].map(i=>i.name)") == [
         'prefix', 'directory', 'branch', 'bookmark', 'target']
     edit(page, 'target', 'trunk')
-    click(page, '.draft-targets .hg-load-marks[title$="/trunk"]')
+    assert not page.eval("document.querySelector('.hg-load-marks')")
     page.wait_for("document.querySelectorAll('.draft-targets .draft-target').length === 2", timeout=30)
     assert page.eval("document.querySelector('[name=target]').ariaInvalid") == 'true'
     assert not page.eval("document.querySelector('.draft-targets [aria-pressed=true]')")
@@ -602,17 +602,21 @@ def test_grouped_share_bookmark_uses_actual_branch_until_edited(client, repo, ch
 def test_draft_mainline_groups_same_bookmark_in_two_folders(client, repo, chrome_page, model):
     page = chrome_page
     hg(repo, 'bookmark', 'stable')
-    private = hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': 'review'}, prefer_name=True)
+    private = hgshares.bind(repo, {'vcs': 'hg', 'branch': 'release'}, directory='worktree-01')
     folder = client.hub.controller(private.name).cwd
     hg(folder, 'bookmark', '-i', 'stable')
-    save_worktrees(client)
     page.set_viewport(1380, 870)
     open_new(page, client)
     page.eval("freehandLanguage('zh')")
     page.wait_for("document.querySelector('.draft-summary [name=target]')?.ariaLabel === '主线'")
+    reads = "performance.getEntriesByType('resource').filter(e=>e.name.includes('picker=hg-mainline-bookmarks')).length"
+    assert not page.eval(reads)
     edit(page, 'target', '')
-    click(page, '.hg-load-marks[title$="/review"]')
     page.wait_for("document.querySelectorAll('.draft-targets .ref-bookmark').length === 3", 30)
+    assert not page.eval("document.querySelector('.hg-load-marks, .hg-target:has(.ref-bookmark) .ref-branch')")
+    assert page.eval("[...document.querySelectorAll('.draft-targets .hg-target-folder')].map(e=>e.innerText)") == [
+        '主工作树', folder.name]
+    assert page.eval("document.querySelector('.draft-targets .hg-target-folder').parentNode.title").endswith(str(repo))
     groups = page.eval("[...document.querySelectorAll('.draft-targets .sub')].map(e=>e.innerText)")
     assert groups == ['分支', '书签']
     assert page.eval("document.querySelector('.draft-targets [aria-pressed=true]').title") == '无主线'
@@ -624,9 +628,10 @@ def test_draft_mainline_groups_same_bookmark_in_two_folders(client, repo, chrome
     assert not page.eval("document.querySelector('.draft-targets [aria-pressed=true]')")
     key(page, 'ArrowDown')
     key(page, 'Enter')
+    assert page.eval(reads) == 1
     assert fields(page)[3:] == ['stable', 'stable']
     assert page.eval("document.querySelector('.draft-targets [aria-pressed=true] .hg-target-folder').innerText") == (
-        'review')
+        folder.name)
     review_screenshots(page, 'hg-draft-private')
     page.set_viewport(390, 730)
     assert page.eval("document.querySelector('.draft-choices').scrollWidth <= $('checkout-draft').clientWidth")
@@ -638,5 +643,5 @@ def test_draft_mainline_groups_same_bookmark_in_two_folders(client, repo, chrome
     c = client.hub.controller(page.eval('view.session'))
     assert conversation_branch.merge_prefs(c.dir)['hgRef'] == {
         'kind': 'bookmark', 'path': str(folder), 'name': 'stable'}
-    assert hgflow.current(repo)['bookmark'] == 'stable' and hgflow.current(folder)['bookmark'] == 'review'
+    assert hgflow.current(repo)['bookmark'] == 'stable' and hgflow.current(folder)['bookmark'] == 'release'
     assert not page.exceptions and not model.requests

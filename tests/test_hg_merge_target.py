@@ -305,6 +305,11 @@ def test_native_source_retains_registered_mainline(client, repo, native_source):
 
 def test_native_source_does_not_bypass_destination_or_registered_identity(client, repo, native_source):
     c, dest = native_source
+    hg(c.cwd, 'bookmark', '-i', 'native-only')
+    hg(dest, 'bookmark', '-i', 'registered')
+    assert not hg_merge_target.mainline_bookmarks(c.cwd, draft=True)['refs']
+    marks = hg_merge_target.mainline_bookmarks(repo, draft=True)['refs']
+    assert [(row['path'], row['bookmark']) for row in marks] == [(str(dest), 'registered')]
     other = share(client, path=str(dest))
     assert submit(client, other, info(client, other), {'path': str(c.cwd)})[0] == 409
     registry = hgshares.registry(repo)
@@ -515,20 +520,23 @@ def test_candidates_only_read_main_refs(client, repo, task, monkeypatch):
     assert 'sourceId' not in data and 'destination' not in data
 
 
-def test_explicit_private_bookmark_is_loaded_on_demand_and_follows_its_name(client, repo, task, tmp_path):
+def test_mainline_bookmarks_follow_their_folder_and_name(client, repo, task):
     c, sent = task
     private = share(client, branch='active').cwd
     hg(private, 'bookmark', '-i', 'stable')
-    params = dict(cwd=c.cwd, picker='targets', candidates='1', mainRoot=str(repo))
-    code, menu = get(client, 'checkout-picker', c.dir.name, **params)
-    assert code == 200 and str(private) in menu['shares']
-    assert all(r['path'] == str(repo) for r in menu['refs'])
-    assert get(client, 'checkout-picker', c.dir.name, **params, share=tmp_path)[0] == 409
-    code, result = get(client, 'checkout-picker', c.dir.name, **params, share=private)
-    assert code == 200 and {r['bookmark'] for r in result['refs']} == {'stable', 'active'}
-    assert all(r['path'] == str(private) for r in result['refs'])
+    gone = share(client, branch='gone').cwd
+    gone.rename(gone.with_name('moved'))
+    query = dict(picker='hg-mainline-bookmarks')
+    code, result = get(client, 'checkout-picker', c.dir.name, cwd=c.cwd, **query)
+    assert code == 200
+    assert {(r['path'], r['bookmark']) for r in result['refs']} == {
+        (str(private), 'stable'), (str(private), 'active'), (str(c.cwd), 'topic')}
     ref = next(r for r in result['refs'] if r['bookmark'] == 'stable')
     assert ref == {'branch': 'default', 'bookmark': 'stable', 'path': str(private)}
+    code, draft = get(client, 'checkout-picker', folder=repo, **query)
+    assert code == 200 and all(r['identity'] and r['node'] for r in draft['refs'])
+    assert {(r['path'], r['bookmark']) for r in draft['refs']} == {
+        (r['path'], r['bookmark']) for r in result['refs']}
     before = [hgflow.current(folder) for folder in (repo, c.cwd, private)]
     assert submit(client, c, info(client, c), ref)[0] == 200
     assert [hgflow.current(folder) for folder in (repo, c.cwd, private)] == before

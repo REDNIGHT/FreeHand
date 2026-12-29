@@ -96,8 +96,7 @@ def _menu_rows(main: Path) -> list[dict]:
         return [r for rows in pool.map(lambda kind: _refs(main, kind), ('branch', 'bookmark')) for r in rows]
 
 
-def candidates(cwd: Path, expected_main: str = "", *, refresh=False, share: str = '') -> dict:
-    # List registered paths with the main refs, but read private bookmarks only on request.
+def candidates(cwd: Path, expected_main: str = "", *, refresh=False) -> dict:
     root = hg_root(cwd)
     require(root is not None, STALE, 409)
     # A previous summary is only a hint: check the local Share pointer before reusing its main directory.
@@ -107,19 +106,44 @@ def candidates(cwd: Path, expected_main: str = "", *, refresh=False, share: str 
     records = read_json(hgshares.registry(main))
     _check_source(main, root, records)
     _check(main, main, records)
-    if share:
-        dest = Path(share)
-        require(share in records, STALE, 409)
-        _check(main, dest, records)
-        return {'refs': [_ref(dest, row) for row in _refs(dest, 'bookmark')]}
     from freehand import branch_snapshot
     snapshot = branch_snapshot.hg(main, refresh)
     refs = [dict(path=str(main), branch=r['branch'], bookmark=r['bookmark'], node=r['node'])
             for rows in snapshot['refs'].values() for r in rows]
     return {'cwd': str(cwd), 'root': str(root), 'mainRoot': str(main), 'refs': refs,
-            'shares': [path for path, record in records.items() if not record.get('hidden')],
             'worktreeBase': checkout_guard.worktree_base(main, 'hg').as_posix(),
             'refreshed': snapshot['refreshed'], 'fresh': snapshot['fresh']}
+
+
+def mainline_bookmarks(cwd: Path, *, draft: bool) -> dict:
+    """Only the open mainline picker needs bookmarks outside its initial folder."""
+    from freehand.checkout_draft import _identity
+    root = hg_root(cwd)
+    require(root is not None, STALE, 409)
+    main = hgshares.main_root(root)
+    records = read_json(hgshares.registry(main))
+    if draft and root != main and str(root) not in records:
+        # A native Share can start a draft with its own refs, not select other directories.
+        return {'mainRoot': str(root), 'refs': []}
+    _check_source(main, root, records)
+    initial = root if draft else main
+    paths = [main, *(Path(path) for path, record in records.items() if not record.get('hidden'))]
+
+    def bookmarks(path):
+        try:
+            _check(main, path, records)
+            rows = _refs(path, 'bookmark')
+        except (WorkbenchError, HgError, OSError):
+            # One unavailable Share must not hide the remaining folders' bookmarks.
+            return []
+        if not draft:
+            return [_ref(path, row) for row in rows]
+        identity = _identity(path, 'hg')
+        return [dict(row, identity=identity) for row in rows]
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        groups = pool.map(bookmarks, (path for path in paths if path != initial))
+        return {'mainRoot': str(main), 'refs': [row for group in groups for row in group]}
 
 
 def _lookup(main: Path, root: Path, records: dict, here: dict, prefs: dict, *, menu: bool):

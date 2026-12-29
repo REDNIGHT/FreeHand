@@ -2142,7 +2142,6 @@ export default {
   "Let AI schedule the next wake": "Pozwól AI zaplanować następne uruchomienie",
   "Library description": "Opis biblioteki",
   "List": "Lista",
-  "Load bookmarks": "Ładowanie zakładek",
   "Load failed. Retry": "/Odrzucenie ładunku",
   "Loading branches and bookmarks…": "Gałęzie i zakładki · Wczytywanie…",
   "Loading branches…": "Gałęzie · Wczytywanie…",

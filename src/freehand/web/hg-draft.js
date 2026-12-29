@@ -55,28 +55,23 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
     p.message.append(status);
   }
 
-  function folders(p, list, query) {
-    for (const w of p.data.worktrees) {
-      if (w.refs || w.reading || !w.identity || w.unregistered || !p.data.main) continue;
-      const label = tr('Load bookmarks') + ` · ${hgTargetFolder(w.path, p.mainTree.path, p.data.worktreeBase)}`;
-      if (!label.toLowerCase().includes(query)) continue;
-      const load = button('hg-load-marks', w.path, label);
-      load.tabIndex = -1;
-      load.onclick = guard(async () => {
-        load.disabled = true;
-        load.textContent = tr('Loading…');
-        const reading = read(p, w);
-        p.fields.target.focus({ preventScroll: true });
-        await reading;
-        if (!current(p)) return;
-        draw(p, 'target');
-        if (w.failed) toast(w.failed);
-      });
-      list.append(load);
-    }
+  function loadMainlines(p) {
+    if (p.mainlineRead) return;
+    p.loadingMarks = true;
+    p.mainlineRead = get('checkout-picker', { picker: 'hg-mainline-bookmarks' }, p.controller.signal).then(data => {
+      if (!current(p)) return;
+      p.mainPath = data.mainRoot;
+      for (const row of data.refs) addTarget(p, row);
+    }).catch(err => {
+      if (current(p)) toast(err.message);
+    }).finally(() => {
+      p.loadingMarks = false;
+      if (current(p) && (p.active === 'target' || p.edits.target !== undefined)) draw(p, 'target');
+    });
   }
 
   async function ready(p, tree) {
+    if (p.edits.target?.trim()) await p.mainlineRead;
     if (!tree.refs && !tree.failed) await read(p, tree);
     if (!current(p) || p.tree !== tree) return;
     if (tree.failed) throw new Error(tree.failed);
@@ -93,28 +88,33 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
     }
   }
 
+  function addTarget(p, row, { path, identity } = row) {
+    const { branch, bookmark = '', node } = row;
+    const kind = bookmark ? 'bookmark' : 'branch', name = bookmark || branch;
+    const id = key(kind, name, bookmark ? path : '');
+    p.hgTargets.set(id, { branch, bookmark, path, ref: { kind, name, node, path, identity } });
+  }
+
   function targets(p, loaded) {
     if (!loaded) {
       p.hgTargets = new Map();
       p.mainTree = p.data.worktrees.find(w => w.main && !w.unregistered) || p.root;
+      p.mainPath = p.mainTree.path;
       p.main = '';
       return;
     }
     const refs = p.hgTargets;
-    const add = (kind, name, node, { path, identity } = loaded, branch = name) => {
-      const bookmark = kind === 'bookmark' ? name : '';
-      const id = key(kind, name, bookmark ? path : '');
-      refs.set(id, { branch, bookmark, path, ref: { kind, name, node, path, identity } });
-    };
     if (loaded === p.mainTree || (loaded === p.root && !p.mainTree.refs)) {
-      for (const b of p.branches) if (!b.closed) add('branch', b.branch, b.node);
+      for (const b of p.branches) if (!b.closed) addTarget(p, b, loaded);
       // A new parent branch has a name and a working folder, but no changeset yet.
       const child = p.data.child;
-      if (child?.target && !refs.has(branchKey(child.target))) add('branch', child.target, null, child.source);
+      if (child?.target && !refs.has(branchKey(child.target))) {
+        addTarget(p, { branch: child.target, node: null }, child.source);
+      }
       p.main = key('branch', loaded.branch);
     }
     if (loaded === p.root || (!loaded.unregistered && p.data.main)) {
-      for (const b of loaded.refs.bookmarks) add('bookmark', b.bookmark, b.node, loaded, b.branch);
+      for (const b of loaded.refs.bookmarks) addTarget(p, b, loaded);
     }
     if (p.target === undefined && p.root.refs) {
       p.target = refs.has(p.saved) || p.saved === '' ? p.saved : refs.has(p.main) ? p.main : '';
@@ -205,5 +205,5 @@ window.freehandHgDraft = ({ tr, button, current, get, draw, trustShare, ask, sta
     return mark ? { action: 'activate', activateBookmark: name, bookmarkNode: mark.node, node }
       : { action: 'bookmark', newBookmark: name, node };
   }
-  return { targets, branchKey, validName, showBookmark, bookmarks, bookmarkPlan, load, controls, folders, ready };
+  return { targets, branchKey, validName, showBookmark, bookmarks, bookmarkPlan, load, controls, loadMainlines, ready };
 };

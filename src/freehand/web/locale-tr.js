@@ -2120,7 +2120,6 @@ export default {
   "Let AI schedule the next wake": "Sonraki çalıştırmayı YZ planlasın",
   "Library description": "Kütüphane açıklaması",
   "List": "Liste",
-  "Load bookmarks": "Yer imlerini yükle",
   "Load failed. Retry": "Yükleme başarısız oldu",
   "Loading branches and bookmarks…": "Dallar ve yer imleri · Yükleniyor…",
   "Loading branches…": "Dallar · Yükleniyor…",

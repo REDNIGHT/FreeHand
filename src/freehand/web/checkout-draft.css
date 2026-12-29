@@ -34,7 +34,7 @@
 .draft-prefixes .sub { width: 100%; color: var(--muted); font-size: 12px; }
 #checkout-draft .draft-prefixes button { background: var(--fill); overflow-wrap: anywhere; white-space: normal; }
 #checkout-draft .draft-prefixes button:hover { background: var(--selected); color: var(--violet); }
-#checkout-draft .draft-target, #checkout-draft .hg-load-marks { width: 100%; }
+#checkout-draft .draft-target { width: 100%; }
 .draft-target[aria-pressed=true]::after { content: '✓'; margin-inline-start: auto; }
 .draft-targets .sub { color: var(--muted); font-size: 12px; padding: 4px 7px 2px; }
 .draft-target:has(.hg-target)::after { flex: 0 0 14px; }

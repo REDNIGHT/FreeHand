@@ -1858,7 +1858,6 @@
     "Let AI schedule the next wake": "允许 AI 自主决定下次唤醒",
     "Library description": "技能库描述",
     "List": "对话列表",
-    "Load bookmarks": "加载书签",
     "Load failed. Retry": "加载分支失败，点击重试",
     "Loading branches and bookmarks…": "正在加载其他分支和书签…",
     "Loading branches…": "正在加载其他分支…",

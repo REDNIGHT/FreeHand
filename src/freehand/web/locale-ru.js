@@ -2133,7 +2133,6 @@ export default {
   "Let AI schedule the next wake": "Поручить ИИ планирование следующего запуска",
   "Library description": "Описание библиотеки",
   "List": "Список",
-  "Load bookmarks": "Загрузить закладки",
   "Load failed. Retry": "Загрузка не удалась",
   "Loading branches and bookmarks…": "Ветки и закладки · Загрузка…",
   "Loading branches…": "Ветки · Загрузка…",

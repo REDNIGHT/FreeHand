@@ -2155,7 +2155,6 @@ export default {
   "Let AI schedule the next wake": "Dejar que la IA programe la próxima ejecución",
   "Library description": "Descripción de la biblioteca",
   "List": "Lista",
-  "Load bookmarks": "Cargar marcadores",
   "Load failed. Retry": "El cargamento falló",
   "Loading branches and bookmarks…": "Ramas y marcadores · Cargando…",
   "Loading branches…": "Ramas · Cargando…",
