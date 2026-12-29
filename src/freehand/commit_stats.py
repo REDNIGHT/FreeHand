@@ -28,8 +28,8 @@ def _commits(cwd: Path, start: int, end: int):
     while True:
         log = workbench.read_git(cwd, 'log', '--format=%ct %P', f'--since-as-filter=@{start}', f'--until=@{end}',
                                  f'--max-count={batch}', f'--skip={skip}', '--branches', *detached, '--', names=[])
-        lines = log.splitlines()
         workbench.require(len(log) < 1_000_000, 'Commit history output was truncated.', 409)
+        lines = log.splitlines()
         for line in lines:
             stamp, *parents = line.split()
             yield int(stamp), len(parents) > 1
@@ -55,12 +55,13 @@ def read(cwd: Path, query: dict) -> dict:
     workbench.require(start.year >= 1970, 'Invalid commit range.')
     since = int(datetime.combine(start, datetime.min.time()).timestamp())
     until = int(datetime.combine(stop, datetime.min.time()).timestamp()) - 1 if page else int(now.timestamp())
-    counts, ordinary = Counter(), Counter()
-    for stamp, merge in _commits(cwd, since, until):
+    month_start = today.replace(day=1)
+    all_commits, non_merges = Counter(), Counter()
+    for stamp, is_merge in _commits(cwd, since, until):
         day = date.fromtimestamp(stamp)
-        counts[day] += 1
-        if not merge:
-            ordinary[day] += 1
+        all_commits[day] += 1
+        if not is_merge:
+            non_merges[day] += 1
 
     def series(counts: Counter, first: date, size: int, stride: int) -> list[dict]:
         points = []
@@ -78,8 +79,8 @@ def read(cwd: Path, query: dict) -> dict:
         if weekly:
             result['week'] = series(counts, week_start, 12, 7)
         if not page:
-            result['summary'] = [counts[today], result['week'][-1]['count'],
-                                 sum(n for day, n in counts.items() if day >= today.replace(day=1))]
+            month_total = sum(n for day, n in counts.items() if day >= month_start)
+            result['summary'] = [counts[today], result['week'][-1]['count'], month_total]
         return result
 
-    return {**aggregate(counts), 'without_merges': aggregate(ordinary)}
+    return {**aggregate(all_commits), 'without_merges': aggregate(non_merges)}
