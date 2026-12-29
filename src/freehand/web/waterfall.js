@@ -573,7 +573,7 @@ window.freehandWaterfall = (() => {
     const body = el('div', 'wf-composer');
     body.dataset.sid = sid;
     body.hidden = true;
-    $('composer-row').after(body);
+    $('dock').append(body);
     guard(taskPanel)(body, sid, true);
   }
   addEventListener('freehand-state', syncComposer);

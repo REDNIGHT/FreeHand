@@ -1628,6 +1628,9 @@ def test_empty_flow_task_edits_execution_message_below_composer(board, chrome_pa
     click(page, f'.wf-dot[data-id="{sid}"]')
     field = "document.querySelector('.wf-composer textarea')"
     page.wait_for(f"{field}?.checkVisibility() && {field}.value.includes('开始执行')")
+    assert page.eval("$('dock').lastElementChild.matches('.wf-composer') && "
+                     "$('dock').lastElementChild.getBoundingClientRect().top >= "
+                     "$('composer-tools').getBoundingClientRect().bottom")
     page.eval(f"{field}.select()")
     page.call('Input.insertText', {'text': '按确认的方案实现搜索建议。'})
     key(page, 'Enter')
