@@ -1882,12 +1882,12 @@ function showPictures(pictures, at) {
     const quoteCurrent = guard(async () => {
       const current = img, draft = input.value, load = sessionLoad;
       const source = pictures[at].thumbnail || pictures[at];
-      const time = animation?.time;
+      const frame = animation?.pausedFrame();
       const path = await quoteImagePath(source);
       if (!alive || current !== img || draft !== input.value || load !== sessionLoad || !canQuote()) return;
       box.querySelector(".quote-hint")?.remove();
       const reference = region?.quote(path) || path;
-      insertQuote(rememberQuote(time ? `${reference}\n@ ${time}` : reference));
+      insertQuote(rememberQuote(frame ? `${reference}\n@ ${frame}` : reference));
       region?.clear();
       box.focus({ preventScroll: true });
     }, true);
@@ -2057,7 +2057,7 @@ function showPictures(pictures, at) {
         loaded = true; paint();
         if (!svg && window.ImageDecoder && !/\.jpe?g$/i.test(path)) animation = animationPreview(box, picture);
         if (canQuote()) {
-          region = pictureRegion(box, stage, picture, () => animation?.pause());
+          region = pictureRegion(box, stage, picture);
           previewQuoteHint(box);
         }
       }, { once: true });

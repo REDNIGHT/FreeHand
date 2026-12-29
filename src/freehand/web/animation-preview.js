@@ -31,16 +31,22 @@ function animationPreview(box, img) {
     canvas.remove();
     img.classList.remove("animation-source");
   };
+  const frameLabel = () => zh ? `第${frame + 1}/${count}帧` : `Frame ${frame + 1}/${count}`;
+  const showClock = () => {
+    clock.textContent = `${animationTime(position)} / ${animationTime(duration)}`;
+    if (!playing) clock.append(el("span", "animation-count", frameLabel()));
+  };
   const update = ms => {
     position = ms;
     seek.value = ms;
-    clock.textContent = `${animationTime(ms)} / ${animationTime(duration)}`;
+    showClock();
   };
   const pause = () => {
     if (!playing) return;
     request++;
     playing = false;
     cancelAnimationFrame(tick);
+    showClock();
     toggle.textContent = "▶";
     toggle.title = zh ? "播放" : "Play";
     toggle.setAttribute("aria-label", toggle.title);
@@ -86,6 +92,7 @@ function animationPreview(box, img) {
   };
   const play = () => {
     playing = true;
+    showClock();
     toggle.textContent = "Ⅱ";
     toggle.title = zh ? "暂停" : "Pause";
     toggle.setAttribute("aria-label", toggle.title);
@@ -128,5 +135,10 @@ function animationPreview(box, img) {
     play();
   }
   open().catch(close);
-  return { close, paint, pause, get time() { return bar.isConnected ? animationTime(seek.valueAsNumber) : null; } };
+  const pausedFrame = () => {
+    if (playing || !bar.isConnected) return null;
+    // A pending seek can put the slider ahead of the frame actually on screen.
+    return `${animationTime(position)} · ${frameLabel()}${zh ? "（从1开始）" : " (1-based)"}`;
+  };
+  return { close, paint, pausedFrame };
 }

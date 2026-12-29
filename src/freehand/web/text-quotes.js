@@ -5,12 +5,15 @@ const quoteMarkup = /<q>([^<]*)<\/q>/g;
 const quoteLabels = new Map();
 const quoteLabel = (raw, query = "") => {
   const region = !query && raw.match(/^(.+)\n\d+ × \d+ px\n(?:框选区域|Region) \(/);
-  const time = !query && raw.match(/\n@ (\d+:\d\d\.\d{3})$/);
-  if (region || time) {
+  const frame = !query && raw.match(/\n@ \d+:\d\d\.\d{3} · (?:第|Frame )(\d+)\/\d+/);
+  if (region || frame) {
     const name = baseName(raw.split("\n", 1)[0]).replace(/^(reply-\d+-[a-f0-9]{6})[a-f0-9]{58}$/, "$1…")
       .replaceAll("❞", "”").replaceAll("❝", "“");
-    const area = document.documentElement.lang === "zh-CN" ? "框选区域" : "Region";
-    return `❝${region ? "▣" : "▶"} ${name}${time ? ` · ${time[1]}` : ""}${region ? ` · ${area}` : ""}❞`;
+    const zh = document.documentElement.lang === "zh-CN";
+    const parts = [name];
+    if (frame) parts.push(zh ? `第${frame[1]}帧` : `Frame ${frame[1]}`);
+    if (region) parts.push(zh ? "框选区域" : "Region");
+    return `❝${region ? "▣" : "▶"} ${parts.join(" · ")}❞`;
   }
   const limit = 10;
   const text = raw.trim().replace(/\s+/g, " ").replaceAll("❞", "”").replaceAll("❝", "“");
@@ -228,7 +231,7 @@ function initTextQuotes() {
 }
 
 // Keep the selection in original image pixels, independent of the viewer's zoom and pan.
-function pictureRegion(box, stage, img, pause) {
+function pictureRegion(box, stage, img) {
   const frame = el("div", "picture-region");
   const { naturalWidth: w, naturalHeight: h } = img;
   let start, rect;
@@ -252,7 +255,6 @@ function pictureRegion(box, stage, img, pause) {
   img.addEventListener("pointerdown", e => {
     if (e.button !== 1 && !(e.button === 0 && e.altKey)) return;
     e.preventDefault();
-    pause();
     e.stopPropagation(); // The stage would otherwise pan a zoomed image during Alt-drag.
     box.focus({ preventScroll: true });
     clear();

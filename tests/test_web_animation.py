@@ -36,8 +36,12 @@ def test_timed_preview_and_region_quote(page, tmp_path, fmt):
         page.wait_for("view.state && !view.state.busy && !!log.querySelector('.say img')?.naturalWidth")
         click(page, '.say img')
         page.wait_for("picture.querySelector('.animation-seek')?.valueAsNumber > 0", timeout=5)
+        assert not page.eval("!!picture.querySelector('.animation-count')")
+        key(page, ' ')
+        page.wait_for('draftQuotes(input.value).length === 1')
         click(page, '.animation-toggle')
         assert page.eval("picture.querySelector('.animation-toggle').title") == '播放'
+        assert page.eval("!!picture.querySelector('.animation-count')")
         assert page.eval("picture.querySelector('.animation-seek').max") == '2200'
         page.eval("""const slider = picture.querySelector('.animation-seek');
           for (const t of [1050, 50, 1900, 625]) { slider.value = t; slider.dispatchEvent(new Event('input')); }
@@ -46,21 +50,32 @@ def test_timed_preview_and_region_quote(page, tmp_path, fmt):
         pixel = "picture.querySelector('canvas').getContext('2d').getImageData(10,10,1,1).data"
         assert page.eval(f'{pixel}[1] > 130 && {pixel}[0] < 60')
         key(page, ' ')
-        page.wait_for("input.value.includes('00:00.625')")
+        page.wait_for("input.value.includes('第2帧')")
+        assert page.eval("picture.querySelector('.animation-count').textContent") == '第2/3帧'
         assert page.eval("picture.open && !view.images.length")
         click(page, '.animation-toggle')
         page.wait_for('slider.valueAsNumber !== 625')
         x, y = page.eval("""(() => { const r = picture.querySelector('img').getBoundingClientRect();
           return [r.left, r.top]; })()""")
-        drag_between(page, (x + 180, y + 60), (x + 300, y + 180), modifiers=1)
-        assert page.eval("picture.querySelector('.animation-toggle').title") == '播放'
-        page.eval("slider.value = 750; slider.dispatchEvent(new Event('input')); true")
-        page.wait_for("picture.querySelector('.animation-clock').textContent.includes('00:00.750')")
+        start, end = (x + 180, y + 60), (x + 300, y + 180)
+        drag_between(page, start, end, modifiers=1)
+        assert page.eval("picture.querySelector('.animation-toggle').title") == '暂停'
+        assert not page.eval("!!picture.querySelector('.animation-count')")
+        page.wait_for(f"slider.valueAsNumber !== {page.eval('slider.valueAsNumber')}")
         if fmt == 'GIF':
-            review_screenshots(page, 'animation-quote')
+            review_screenshots(page, 'animation-playing-region')
         key(page, ' ')
-        page.wait_for("input.value.includes('00:00.750')")
+        page.wait_for('draftQuotes(input.value).length === 3')
         assert page.eval("!picture.querySelector('.picture-region') && picture.open")
+        page.eval("slider.value = 1500; slider.dispatchEvent(new Event('input')); true")
+        page.wait_for("picture.querySelector('.animation-clock').textContent.includes('00:01.500')")
+        drag_between(page, start, end, 'middle')
+        assert page.eval("picture.querySelector('.animation-count').textContent") == '第3/3帧'
+        if fmt == 'GIF':
+            review_screenshots(page, 'animation-paused-region')
+        key(page, ' ')
+        page.wait_for("input.value.includes('第3帧 · 框选区域')")
+        assert page.eval("!picture.querySelector('.picture-region') && picture.open && slider.valueAsNumber === 1500")
         if fmt == 'GIF':
             page.set_viewport(390, 700)
             page.wait_for("""(() => {
@@ -74,7 +89,7 @@ def test_timed_preview_and_region_quote(page, tmp_path, fmt):
               return [r.left + 12, r.top + r.height / 2, r.right - 12];
             })()""")
             drag_between(page, (x, y), (end, y))
-            page.wait_for(f'{pixel}[2] > 190 && {pixel}[1] < 120')
+            page.wait_for(f'{pixel}[2] > 190 && {pixel}[1] < 120 && slider.valueAsNumber > 1500')
             assert page.eval('slider.valueAsNumber > 1500')
             review_screenshots(page, 'animation-mobile')
             click(page, '.picture-next')
@@ -90,8 +105,11 @@ def test_timed_preview_and_region_quote(page, tmp_path, fmt):
         folder = hub.controller(page.eval('view.session')).dir / 'image-blobs'
         saved = next(f for f in folder.glob('reply-1-*') if f.read_bytes() == (tmp_path / name).read_bytes())
         text = srv.requests[-1]['input'][-1]['content'][0]['text']
-        assert '@ 00:00.625</q>' in text and '@ 00:00.750</q>' in text
-        assert 'x=180, y=60, width=120, height=120' in text and text.count(str(saved)) == 2
+        area = 'x=180, y=60, width=120, height=120'
+        assert f'<q>{saved}</q>' in text
+        assert f'<q>{saved}\n@ 00:00.625 · 第2/3帧（从1开始）</q>' in text
+        assert f'{area}</q>' in text and f'{area}\n@ 00:01.500 · 第3/3帧（从1开始）</q>' in text
+        assert text.count(str(saved)) == 4 and text.count('\n@ ') == 2
         assert not page.exceptions
     finally:
         e2e.stop(httpd, srv)
