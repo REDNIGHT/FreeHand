@@ -242,6 +242,14 @@
       "description": "Additional folders for file completion by project path.", "type": "object",
       "additionalProperties": { "$ref": "#/definitions/strings" }
     },
+    "project_memory": {
+      "description": "Optional notes shared each turn by conversations in a project, keyed by project path.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object", "required": ["enabled", "memory"],
+        "properties": {"enabled": {"type": "boolean"}, "memory": {"type": "string"}}
+      }
+    },
     "project_scripts": {
       "description": "Saved Run menu commands by project path.", "type": "object",
       "additionalProperties": {

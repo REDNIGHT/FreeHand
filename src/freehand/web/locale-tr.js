@@ -994,6 +994,10 @@ export default {
   "Progress updates": "İlerleme güncellemeleri",
   "Project": "Proje",
   "Project name": "Proje adı",
+  "Project memory": "Proje belleği",
+  "Type / for commands and skills, // for network skills": "Komutlar ve beceriler için /, ağ becerileri için // yazın",
+  "When enabled, AI receives these notes each turn in this project.":
+    "Etkinse yapay zekâ bu notları projenin her turunda alır.",
   "Project scripts": "Proje betikleri",
   "Project scripts…": "Proje betikleri…",
   "Projects": "Projeler",

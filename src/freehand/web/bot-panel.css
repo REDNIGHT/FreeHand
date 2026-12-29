@@ -33,7 +33,7 @@
   border-radius: 9px; background: var(--raised); color: var(--ink); font: inherit; padding: 9px 11px;
   line-height: 1.6; resize: vertical; min-height: 64px; }
 .bot-panel .bot-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-.bot-editor[data-module="memory"] { position: relative; }
+.bot-editor[data-module="memory"], .project-memory .bot-editor { position: relative; }
 .bot-suggestions.menu { left: 0; right: 0; bottom: calc(100% - 25px); max-height: min(200px, 30vh); }
 .bot-suggestions .k { overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; max-width: 65%; }
 .bot-schedule { display: block; width: 100%; text-align: left; border: 0; padding: 0; color: inherit;

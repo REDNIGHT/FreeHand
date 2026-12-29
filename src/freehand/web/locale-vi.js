@@ -994,6 +994,10 @@ export default {
   "Progress updates": "Cập nhật tiến độ",
   "Project": "Dự án",
   "Project name": "Tên dự án",
+  "Project memory": "Bộ nhớ dự án",
+  "Type / for commands and skills, // for network skills": "Nhập / cho lệnh và kỹ năng, // cho kỹ năng trực tuyến",
+  "When enabled, AI receives these notes each turn in this project.":
+    "Khi bật, AI nhận các ghi chú này ở mỗi lượt trong dự án.",
   "Project scripts": "Tập lệnh dự án",
   "Project scripts…": "Tập lệnh dự án…",
   "Projects": "Dự án",

@@ -46,6 +46,8 @@ window.freehandProject = (() => {
     body.append(el('p', 'lede', tr('Loading…')));
     const action = { project: 'project-info', projectTrees: 'worktree-snapshot', projectBranches: 'project-branches' };
     try {
+      if (kind === 'project') await freehandBotPanel.flush(project.path);
+      if (!current()) return;
       const data = await get(action[kind]);
       if (!current()) return;
       body.replaceChildren();
@@ -98,6 +100,7 @@ window.freehandProject = (() => {
     draw();
     body.append(heading, list, el('h3', '', tr('Task source folders')));
     sources(body, folder, data, current);
+    freehandBotPanel.projectMemory(body, folder, data.memory);
     freehandProjectRules(body, project, data.rules, current, tr);
   }
   function sources(body, folder, data, current) {

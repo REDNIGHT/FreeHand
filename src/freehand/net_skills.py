@@ -165,7 +165,7 @@ def manage(data: dict) -> dict:
         return {'libraries': _list()}
 
 
-def commands() -> list[dict]:
+def commands(*, for_model: bool = False) -> list[dict]:
     """Only qualify ambiguous names. A display name need not itself be a valid command segment."""
     with _LOCK:
         items = []
@@ -182,6 +182,9 @@ def commands() -> list[dict]:
     qualified = Counter((prefix.lower(), name) for name, prefix, *_ in items)
     result = []
     for name, prefix, key, skill, library in items:
+        # Resolve collisions before filtering so references keep the same names as the composer.
+        if for_model and not skill['model_invocation']:
+            continue
         if qualified[prefix.lower(), name] > 1:
             prefix += '-' + key[:8]
         token = f'{prefix}/{name}' if counts[name] > 1 else name

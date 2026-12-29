@@ -1003,6 +1003,10 @@ export default {
   "Progress updates": "Повідомлення про перебіг виконання",
   "Project": "Проєкт",
   "Project name": "Назва проєкту",
+  "Project memory": "Пам’ять проєкту",
+  "Type / for commands and skills, // for network skills": "Введіть / для команд і навичок, // для мережевих навичок",
+  "When enabled, AI receives these notes each turn in this project.":
+    "Якщо ввімкнено, ШІ отримує ці нотатки на кожному кроці в проєкті.",
   "Project scripts": "Скрипти проєкту",
   "Project scripts…": "Скрипти проєкту…",
   "Projects": "Проєкти",

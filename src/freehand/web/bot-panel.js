@@ -1,8 +1,9 @@
-// Text edits stay in this conversation's settings. They never change the message draft.
+// Bot and project notes share editing controls, never the message draft.
 "use strict";
 (() => {
   const { tr } = window.freehandI18n;
   const path = sid => `/api/sessions/${sid}/bot`;
+  const projectPath = "/api/workbench/project-memory";
   const pending = new Map();
 
   // Keep edits, not elements: the drawer may have been replaced by the time a request finishes.
@@ -13,8 +14,9 @@
     if (!edit.dirty) return;  // A failed write waits for the next edit, not an unrelated page event.
     edit.dirty = false;
     const { sid, key, text } = edit;
-    const body = JSON.stringify({ action: key, text });
-    edit.saving = fetch(path(sid), {
+    const project = key === "project-memory";
+    const body = JSON.stringify(project ? { folder: sid, action: "memory", text } : { action: key, text });
+    edit.saving = fetch(project ? projectPath : path(sid), {
       method: "POST", headers: { ...window.freehandAuthHeaders(), "Content-Type": "application/json" },
       body, keepalive: new Blob([body]).size < 50000,
     }).then(readResponse).then(() => {
@@ -25,7 +27,7 @@
     }).finally(() => { edit.saving = null; });
     await edit.saving;
     const warning = document.querySelector(`[data-module="${key}"].bot-editor .bot-error`);
-    if (warning && view.session === sid) warning.textContent = edit.error;
+    if (warning && (project ? view.projectView?.path : view.session) === sid) warning.textContent = edit.error;
   }
 
   function flush(sid) {
@@ -33,6 +35,137 @@
   }
   addEventListener("pagehide", () => flush());
   document.addEventListener("visibilitychange", () => { if (document.hidden) flush(); });
+
+  function modeSwitch(label, enabled, showLabel = true) {
+    const toggle = el("button", "bot-switch");
+    toggle.type = "button";
+    toggle.setAttribute("role", "switch");
+    toggle.setAttribute("aria-checked", String(enabled));
+    toggle.setAttribute("aria-label", label);
+    const track = el("span", "bot-switch-track");
+    track.append(el("span", "bot-switch-knob"));
+    if (showLabel) toggle.append(el("span", "bot-switch-label", label));
+    toggle.append(track);
+    return toggle;
+  }
+
+  function editor(sid, key, value, label, placeholder, rows, setup) {
+    const id = `${sid}:${key}`;
+    const box = el("div", "bot-editor");
+    box.dataset.module = key;
+    const title = el("label", "bot-module-name", label);
+    title.htmlFor = `bot-${key}`;
+    const area = el("textarea", "bot-input");
+    area.id = title.htmlFor;
+    area.rows = rows;
+    area.placeholder = placeholder;
+    const draft = pending.get(id);
+    area.value = draft?.text ?? value;
+    const warning = el("span", "bot-error", draft?.error || "");
+    warning.setAttribute("role", "alert");
+    box.append(title, area, warning);
+    const previewing = setup?.(box, title, area, warning);
+
+    area.addEventListener("input", () => {
+      if (previewing?.()) return;
+      const edit = pending.get(id) || { sid, key };
+      clearTimeout(edit.timer);
+      edit.text = area.value;
+      edit.dirty = true;
+      pending.set(id, edit);
+      edit.timer = setTimeout(save, 350, edit);
+    });
+    area.addEventListener("blur", () => save(pending.get(id)));
+    return box;
+  }
+
+  function skillMenu(box, area, offered) {
+    const menu = el("div", "menu bot-suggestions");
+    menu.id = offered ? "bot-skill-options" : "project-memory-options";
+    menu.setAttribute("role", "listbox");
+    area.setAttribute("aria-controls", menu.id);
+    area.setAttribute("aria-autocomplete", "list");
+    area.spellcheck = false;
+    box.append(menu);
+    let selected = 0, request = 0;
+    const lists = {};
+    const close = () => {
+      ++request;
+      menu.hidden = true;
+      area.removeAttribute("aria-activedescendant");
+    };
+    close();
+    function highlight(index) {
+      const n = menu.children.length;
+      selected = (index + n) % n;
+      for (const item of menu.children) {
+        const on = item === menu.children[selected];
+        item.classList.toggle("on", on);
+        item.setAttribute("aria-selected", String(on));
+      }
+      const item = menu.children[selected];
+      area.setAttribute("aria-activedescendant", item.id);
+      item.scrollIntoView({ block: "nearest" });
+    }
+    async function suggest() {
+      close();
+      if (area.selectionStart !== area.selectionEnd) return;
+      const caret = area.selectionStart, text = area.value;
+      const match = commandProse(text.slice(0, caret)).match(/(?:^|\s)(\/(?:\/(?:[\w-]+\/)?)?[\w-]*)$/);
+      if (!match || area.readOnly) return;
+      const word = match[1].toLowerCase(), start = caret - word.length;
+      const prefix = word.startsWith("//") ? "//" : "/";
+      if (offered && prefix === "//") return;
+      const end = caret + text.slice(caret).match(/^[\w-]*/)[0].length;
+      if (/^[\p{L}\p{N}/.]/u.test(text.slice(end))) return;
+      let choices = offered;
+      if (!choices) {
+        const id = request;
+        try {
+          lists[prefix] ??= freehandPanels.get("project-references", { prefix }).then(data => data.items);
+          choices = await lists[prefix];
+        } catch (e) { delete lists[prefix]; toast(e.message); return; }
+        if (request !== id || !area.isConnected || area.selectionStart !== caret) return;
+      }
+      if (caret === end && choices.some(s => prefix + s.name.toLowerCase() === word)) return;
+      menu.replaceChildren();
+      for (const { name, description } of choices) {
+        const value = prefix + name;
+        const bySkill = prefix === "//" && name.split("/").at(-1).startsWith(word.slice(2));
+        if (!value.toLowerCase().startsWith(word) && !bySkill) continue;
+        const item = el("button", "");
+        item.type = "button";
+        item.tabIndex = -1;
+        item.id = `bot-option-${name}`;
+        item.setAttribute("role", "option");
+        item.append(el("span", "k", value), el("span", "d", description));
+        item.addEventListener("mousedown", e => e.preventDefault());
+        item.addEventListener("click", () => {
+          area.setRangeText(value + (end === text.length ? " " : ""), start, end, "end");
+          area.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        menu.append(item);
+      }
+      if (!menu.childElementCount) return;
+      menu.hidden = false;
+      highlight(0);
+    }
+    area.addEventListener("input", suggest);
+    area.addEventListener("click", suggest);
+    area.addEventListener("blur", close);
+    area.addEventListener("keydown", event => {
+      if (menu.hidden || composing(event)) return;
+      const key = event.key;
+      if (key === "ArrowDown" || key === "ArrowUp") highlight(selected + (key === "ArrowDown" ? 1 : -1));
+      else if (key === "Tab" || (key === "Enter" && !event.shiftKey)) menu.children[selected].click();
+      else if (key === "Escape") close();
+      else {
+        if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(key)) close();
+        return;
+      }
+      event.preventDefault();
+    });
+  }
 
   const date = (stamp) => stamp ? new Date(stamp * 1000).toLocaleString(document.documentElement.lang) : "—";
 
@@ -65,38 +198,8 @@
       }
     }
 
-    function editor(key, label, placeholder, rows) {
-      const id = `${sid}:${key}`;
-      const box = el("div", "bot-editor");
-      box.dataset.module = key;
-      const title = el("label", "bot-module-name", label);
-      title.htmlFor = `bot-${key}`;
-      const area = el("textarea", "bot-input");
-      area.id = title.htmlFor;
-      area.rows = rows;
-      area.placeholder = placeholder;
-      const draft = pending.get(id);
-      area.value = draft?.text ?? data[key];
-      const warning = el("span", "bot-error", draft?.error || "");
-      warning.setAttribute("role", "alert");
-      box.append(title, area, warning);
-      const previewing = key === "memory" && memoryEditor(box, title, area, warning);
-
-      area.addEventListener("input", () => {
-        if (previewing && previewing()) return;
-        const edit = pending.get(id) || { sid, key };
-        clearTimeout(edit.timer);
-        edit.text = area.value;
-        edit.dirty = true;
-        pending.set(id, edit);
-        edit.timer = setTimeout(save, 350, edit);
-      });
-      area.addEventListener("blur", () => save(pending.get(id)));
-      return box;
-    }
-
     function memoryEditor(box, title, area, warning) {
-      skillMenu(box, area);
+      skillMenu(box, area, data.offered);
       const header = el("div", "bot-memory-row");
       const organize = el("button", "quiet bot-organize", tr("Organize with AI"));
       organize.title = tr("Ask this conversation to organize memory. The request and reply stay in chat.");
@@ -162,80 +265,6 @@
       return () => original !== null;
     }
 
-    function skillMenu(box, area) {
-      const menu = el("div", "menu bot-suggestions");
-      menu.id = "bot-skill-options";
-      menu.setAttribute("role", "listbox");
-      area.setAttribute("aria-controls", menu.id);
-      area.setAttribute("aria-autocomplete", "list");
-      area.spellcheck = false;
-      box.append(menu);
-      let selected = 0;
-      const close = () => {
-        menu.hidden = true;
-        area.removeAttribute("aria-activedescendant");
-      };
-      close();
-      function highlight(index) {
-        const n = menu.children.length;
-        selected = (index + n) % n;
-        for (const item of menu.children) {
-          const on = item === menu.children[selected];
-          item.classList.toggle("on", on);
-          item.setAttribute("aria-selected", String(on));
-        }
-        const item = menu.children[selected];
-        area.setAttribute("aria-activedescendant", item.id);
-        item.scrollIntoView({ block: "nearest" });
-      }
-      function suggest() {
-        close();
-        if (area.selectionStart !== area.selectionEnd) return;
-        const caret = area.selectionStart, text = area.value;
-        const match = commandProse(text.slice(0, caret)).match(/(?:^|\s)(\/[\w-]*)$/);
-        if (!match || area.readOnly) return;
-        const word = match[1].toLowerCase(), start = caret - word.length;
-        const end = caret + text.slice(caret).match(/^[\w-]*/)[0].length;
-        if (/^[\p{L}\p{N}/.]/u.test(text.slice(end))) return;
-        if (caret === end && data.offered.some(s => `/${s.name}` === word)) return;
-        menu.replaceChildren();
-        for (const { name, description } of data.offered) {
-          const value = `/${name}`;
-          if (!value.startsWith(word)) continue;
-          const item = el("button", "");
-          item.type = "button";
-          item.tabIndex = -1;
-          item.id = `bot-option-${name}`;
-          item.setAttribute("role", "option");
-          item.append(el("span", "k", value), el("span", "d", description));
-          item.addEventListener("mousedown", e => e.preventDefault());
-          item.addEventListener("click", () => {
-            area.setRangeText(value + (end === text.length ? " " : ""), start, end, "end");
-            area.dispatchEvent(new Event("input", { bubbles: true }));
-          });
-          menu.append(item);
-        }
-        if (!menu.childElementCount) return;
-        menu.hidden = false;
-        highlight(0);
-      }
-      area.addEventListener("input", suggest);
-      area.addEventListener("click", suggest);
-      area.addEventListener("blur", close);
-      area.addEventListener("keydown", event => {
-        if (menu.hidden || composing(event)) return;
-        const key = event.key;
-        if (key === "ArrowDown" || key === "ArrowUp") highlight(selected + (key === "ArrowDown" ? 1 : -1));
-        else if (key === "Tab" || (key === "Enter" && !event.shiftKey)) menu.children[selected].click();
-        else if (key === "Escape") close();
-        else {
-          if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(key)) close();
-          return;
-        }
-        event.preventDefault();
-      });
-    }
-
     function scheduleModule() {
       const s = data.schedule;
       const label = !s ? tr("Not set") : s.unavailable ? tr("Temporarily unavailable")
@@ -264,14 +293,7 @@
       const head = el("div", "bot-head");
       const name = el("strong", "bot-name raw", title);
       name.title = title;
-      const toggle = el("button", "bot-switch");
-      toggle.type = "button";
-      toggle.setAttribute("role", "switch");
-      toggle.setAttribute("aria-checked", String(enabled));
-      toggle.setAttribute("aria-label", tr("Bot mode"));
-      const track = el("span", "bot-switch-track");
-      track.append(el("span", "bot-switch-knob"));
-      toggle.append(el("span", "bot-switch-label", tr("Bot mode")), track);
+      const toggle = modeSwitch(tr("Bot mode"), enabled);
       toggle.addEventListener("click", () => refresh(toggle));
       head.append(name, toggle);
       const nodes = [error, head];
@@ -285,8 +307,9 @@
       if (data.notice) nodes.push(el("div", "bot-hint", data.notice));
       nodes.push(
         el("div", "bot-hint", tr("Saved duties, memory and eligible skill references are shared with AI each turn.")),
-        editor("duty", tr("Duties"), tr("Responsibilities"), 4),
-        editor("memory", tr("Memory"), tr("Notes and preferences · Type / for skills"), 6),
+        editor(sid, "duty", data.duty, tr("Duties"), tr("Responsibilities"), 4),
+        editor(sid, "memory", data.memory, tr("Memory"), tr("Notes and preferences · Type / for skills"),
+          6, memoryEditor),
         scheduleModule());
       body.replaceChildren(...nodes);
     }
@@ -301,5 +324,39 @@
     name.textContent = name.title = view.state?.title || name.textContent;
   });
 
-  window.freehandBotPanel = { open };
+  function projectMemory(body, folder, data) {
+    const section = el("section", "bot-panel project-memory"), head = el("div", "project-heading");
+    const title = tr("Project memory"), label = tr("Type / for commands and skills, // for network skills");
+    const toggle = modeSwitch(title, data.enabled, false);
+    head.append(el("h3", "", title), toggle);
+    const note = el("div", "bot-hint", tr("When enabled, AI receives these notes each turn in this project."));
+    const box = editor(folder, "project-memory", data.memory, label, "", 6, (box, title, area) => {
+      title.className = "bot-hint";
+      skillMenu(box, area);
+      const size = el("span", "bot-hint");
+      box.append(size);
+      const update = () => {
+        const n = Array.from(area.value).length, over = n > data.memoryPromptMax;
+        size.className = over ? "bot-error" : "bot-hint";
+        size.textContent = `${n} / ${data.memoryPromptMax}`
+          + (over ? tr(" · Over limit. Memory is stored but not sent.") : "");
+      };
+      area.addEventListener("input", update);
+      update();
+    });
+    box.hidden = !data.enabled;
+    toggle.onclick = guard(async () => {
+      toggle.disabled = true;
+      try {
+        await flush(folder);
+        const result = await api(projectPath, { action: "set-enabled", folder, enabled: box.hidden });
+        toggle.setAttribute("aria-checked", String(result.enabled));
+        box.hidden = !result.enabled;
+      } finally { toggle.disabled = false; }
+    });
+    section.append(head, note, box);
+    body.append(section);
+  }
+
+  window.freehandBotPanel = { open, projectMemory, flush };
 })();

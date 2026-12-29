@@ -612,10 +612,15 @@ class Workbench:
                     continue
                 rows.append({"name": path.parent.name, "text": path.read_text(encoding="utf-8"), "path": str(path)})
             return {"items": rows}
-        if action in ("project-info", "project-branches", "project-agents"):
+        if action in ("project-info", "project-branches", "project-agents", "project-references"):
+            from freehand.extensions import project_memory
             from freehand import gitflow, hgflow, project_rules, task_panel, worktree_snapshot
             controller, cwd, project = self.place(data)
             require(not controller and project and cwd.is_dir(), "Choose a project folder.")
+            if action == "project-references":
+                network = data.get('prefix') == '//'
+                items = project_memory.references(cwd, not network and session.trust(cwd) is True, network)
+                return {'items': [{'name': item['name'], 'description': item['description']} for item in items]}
             if action == "project-branches":
                 if root := vcs.hg_root(cwd):
                     return {"root": str(root), **hgflow.branch_view(root)}
@@ -631,7 +636,7 @@ class Workbench:
                 info.update(task_panel.location(cwd, task_panel.project_settings(project)))
             except (ValueError, OSError) as exc:
                 info["directory_error"] = str(exc)
-            return {**info, "scripts": scripts(project)}
+            return {**info, "scripts": scripts(project), "memory": project_memory.read(project)}
         if action == "worktree-snapshot":
             from freehand import worktree_snapshot
             controller, cwd, _ = self.place(data)
@@ -997,10 +1002,13 @@ class Workbench:
             _, _, project = self.place(data)
             require(project, "Project scripts belong to a project; this conversation has none.", 409)
             return {"items": save_scripts(project, data.get("items"))}
-        if action in ("project-sources", "project-agents"):
+        if action in ("project-sources", "project-agents", "project-memory"):
             from freehand import task_panel
             controller, cwd, project = self.place(data)
             require(not controller and project and cwd.is_dir(), "Choose a project folder.")
+            if action == "project-memory":
+                from freehand.extensions import project_memory
+                return project_memory.save(project, data)
             if action == "project-agents":
                 from freehand import project_rules
                 try:
