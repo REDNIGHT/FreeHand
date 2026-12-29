@@ -12,12 +12,12 @@ import test_web_timeline as timeline
 page = e2e.page
 
 
-def drag_between(page, start, end, button='left'):
+def drag_between(page, start, end, button='left', modifiers=0):
     buttons = 4 if button == 'middle' else 1
     for kind, (x, y) in [('mousePressed', start), ('mouseMoved', end), ('mouseReleased', end)]:
         page.call('Input.dispatchMouseEvent', {'type': kind, 'x': x, 'y': y, 'button': button,
                                                'buttons': 0 if kind == 'mouseReleased' else buttons,
-                                               'clickCount': 1})
+                                               'modifiers': modifiers, 'clickCount': 1})
 
 
 def image_edges(page, selector):
@@ -90,7 +90,7 @@ def image_pair(tmp_path):
     return diagram, other
 
 
-def test_middle_drag_quotes_one_region_in_original_pixels(page, tmp_path):
+def test_middle_and_alt_drag_quote_one_region_in_original_pixels(page, tmp_path):
     diagram, _ = image_pair(tmp_path)
     srv = FakeResponses([[say('![设计稿](design.svg) ![对照图](variant.svg)')], [say('收到')]])
     httpd, _ = e2e.serve(tmp_path, srv.url, page)
@@ -99,7 +99,7 @@ def test_middle_drag_quotes_one_region_in_original_pixels(page, tmp_path):
         e2e.send(page, '请展示设计稿')
         page.wait_for("view.state && !view.state.busy && !!log.querySelector('.say img.md-img')?.naturalWidth")
         click(page, '.say img.md-img')
-        page.wait_for("picture.querySelector('.quote-hint')?.textContent.includes('中键')")
+        page.wait_for("picture.querySelector('.quote-hint')?.textContent.includes(MOD === '⌘' ? '⌥ Option' : 'Alt')")
         review_screenshots(page, 'region-hint')
         area = """(() => {
           const r = picture.querySelector('.picture-stage img').getBoundingClientRect();
@@ -123,7 +123,21 @@ def test_middle_drag_quotes_one_region_in_original_pixels(page, tmp_path):
         assert page.eval(area) == [16, 16, 64, 64]
         review_screenshots(page, 'region-selected')
         key(page, '+')
+        position = "picture.querySelector('img').getBoundingClientRect().left"
+        before = page.eval(position)
+        drag_between(page, c, d, modifiers=1)
+        assert page.eval(position) == before and page.eval("!!picture.querySelector('.picture-region')")
+        drag_between(page, c, c, modifiers=1)  # CDP Alt / Option
+        assert not page.eval("!!picture.querySelector('.picture-region')")
+        zoomed = page.eval("""(() => {
+          const r = picture.querySelector('img').getBoundingClientRect();
+          return [80, 16].map(n => [r.x+n*r.width/240, r.y+n*r.height/96]);
+        })()""")
+        drag_between(page, *zoomed, modifiers=1)
+        assert page.eval(position) == before and page.eval(area) == [16, 16, 64, 64]
+        review_screenshots(page, 'option-region')
         drag_between(page, c, b)
+        assert page.eval(position) != before
         assert page.eval(area) == [16, 16, 64, 64]
         key(page, ' ')
         assert page.eval("picture.open && !picture.querySelector('.picture-region') && !view.images.length")

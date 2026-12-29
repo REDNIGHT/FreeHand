@@ -114,7 +114,8 @@ function insertQuote(label) {
 
 function quoteHint(preview = false) {
   const zh = document.documentElement.lang === "zh-CN";
-  const drag = zh ? "按住鼠标中键拖动框选，" : "Middle-drag to select a region. ";
+  const key = MOD === "⌘" ? "⌥ Option" : "Alt";
+  const drag = zh ? `按住 ${key} 拖动框选，` : `Hold ${key} and drag to select a region. `;
   const space = zh ? "按空格键添加到输入框" : "Press Space to add to the message";
   const hint = el("div", "quote-hint", (preview ? drag : "") + space);
   hint.setAttribute("role", "status");
@@ -247,8 +248,9 @@ function pictureRegion(box, stage, img) {
   };
   const clear = () => { start = rect = null; frame.remove(); };
   img.addEventListener("pointerdown", e => {
-    if (e.button !== 1) return;
+    if (e.button !== 1 && !(e.button === 0 && e.altKey)) return;
     e.preventDefault();
+    e.stopPropagation(); // The stage would otherwise pan a zoomed image during Alt-drag.
     box.focus({ preventScroll: true });
     clear();
     start = point(e);
