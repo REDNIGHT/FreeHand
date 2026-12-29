@@ -37,6 +37,9 @@ ARTWORK = {
     "04": ("picker", "git", "hg"),
     "05": ("schedule",),
     "06": ("before", "after", "viewer"),
+    "07": ("workflow",),
+    "08": ("memory",),
+    "09": ("region",),
 }
 FORK = "https://github.com/REDNIGHT/FreeHand"
 UPSTREAM = "https://github.com/microsoft/FreeHand"
@@ -107,12 +110,9 @@ def check_run(intro: str, run: str):
     note = " ".join(re.findall(r"^> (.+)", intro, re.M))
     if re.findall(r"`([^`]+)`", note) != ["local-dev"]:
         yield "identify `local-dev` as the default branch in the introduction"
-    for token in ("`main`", f"[`local-dev`]({FORK}/tree/local-dev)"):
+    for token in ("`main`", f"[`local-dev`]({FORK}/tree/local-dev)", "`pr/729-svg-preview`"):
         if f"| {token} |" not in run:
             yield f"explain {token} in the branch table"
-    for token in ("`feature/*`", "`fix/*`", "`refactor/*`", "`pr/*`"):
-        if token not in run:
-            yield f"restore {token} in the branch table"
 
 
 def check_page(name: str, text: str):
@@ -130,7 +130,7 @@ def check_page(name: str, text: str):
     numbered = [section for section in sections if re.match(r"\d+\b", section)]
     numbers = [section.split()[0] for section in numbered]
     if numbers != list(ARTWORK):
-        yield "restore modules 01–06 in order: conversations, history, worktrees, Git/Hg, schedules, SVG"
+        yield "restore modules 01–09 in order: conversations through image quotes"
         return
 
     image_language = "zh" if name == "README.zh-CN.md" else "en"
@@ -138,7 +138,7 @@ def check_page(name: str, text: str):
     contents = sections[0]
     links = re.findall(r"^\| *\[(\d+) [^\]\n]+\]\(#([^)]+)\)", contents, re.M)
     if [n for n, _ in links] != list(ARTWORK):
-        yield "list all six modules in order in the overview table"
+        yield "list all nine modules in order in the overview table"
     modules = dict(zip(numbers, numbered))
     for number, section in modules.items():
         title = section.partition("\n")[0]
@@ -147,6 +147,14 @@ def check_page(name: str, text: str):
         for issue in check_images(section, ARTWORK[number], image_language):
             yield f"{number}: {issue}"
 
+    for number, terms in {"07": ("/dispatch", "/wait", ".tasks/"), "08": ("`//`", "Bot"),
+                          "09": ("GIF", "WebP", "APNG")}.items():
+        title = modules[number].partition("\n")[0]
+        if f"](#{slug(title)})" not in intro:
+            yield f"fix shortcut {number}: use #{slug(title)}"
+        for term in terms:
+            if term not in modules[number]:
+                yield f"{number}: restore {term} in the feature description"
     yield from check_benchmark(modules["02"])
     for command in ("git worktree list", "hg root"):
         if f"`{command}`" not in modules["03"]:
@@ -165,7 +173,7 @@ def check_page(name: str, text: str):
     for url in (
         UPSTREAM, f"{UPSTREAM}/blob/main/{name}", "https://microsoft.github.io/FreeHand/", "LICENSE",
         f"{FORK}/blob/local-dev/docs/scheduler.zh-CN.md", f"{FORK}/branches/all",
-        f"{UPSTREAM}/pull/758",
+        f"{UPSTREAM}/pull/758", "docs/local-features.md", "docs/usage.md#undo",
     ):
         if f"]({url})" not in text:
             yield f"restore link to {url}"
