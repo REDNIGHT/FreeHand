@@ -70,11 +70,13 @@ def test_image_tiles_are_compact_wrap_and_preserve_the_draft(page):
     for width, height in [(1440, 900), (390, 700), (320, 620)]:
         page.set_viewport(width, height)
         assert page.eval("""(() => {
-          const box = $('thumbs').getBoundingClientRect();
+          const strip = $('thumbs'), box = strip.getBoundingClientRect(), style = getComputedStyle(strip);
+          // The compact composer reserves both button gutters; allow 6px for the tile's border and padding.
+          const available = strip.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 6;
           return [...document.querySelectorAll('.image-thumb')].every(tile => {
             const r = tile.getBoundingClientRect();
             const img = tile.querySelector('img'), i = img.getBoundingClientRect();
-            const scale = Math.min(1, 220 / img.naturalWidth, 70 / img.naturalHeight);
+            const scale = Math.min(1, Math.min(220, available) / img.naturalWidth, 70 / img.naturalHeight);
             return Math.abs(i.width - img.naturalWidth * scale) < 1
               && Math.abs(i.height - img.naturalHeight * scale) < 1
               && Math.abs(r.width - Math.max(36, i.width + 6)) < 1

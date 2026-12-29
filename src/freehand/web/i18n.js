@@ -2074,7 +2074,7 @@
       for (const node of root.querySelectorAll("[placeholder],[aria-label],[title]")) {
         if (node.closest(excluded) && !node.closest(controls)) continue;
         for (const key of ["placeholder", "aria-label", "title"]) {
-          if (key === "title" && node.matches("#sessions .row, .proj-head")) continue;
+          if (key === "title" && node.matches("#sessions .row, .proj-head, .checkout-list button")) continue;
           localize(node, key, node.getAttribute(key));
         }
       }
