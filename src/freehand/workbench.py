@@ -195,6 +195,23 @@ def same_repository(cwd: Path, root: Path) -> bool:
     return bool(source and root != source[0] and identity(root) == (root, source[1]))
 
 
+def worktree_folder(cwd: Path, raw: str) -> Path:
+    require(isinstance(raw, str), "Select a worktree.")
+    target = Path(raw)
+    require(target.is_absolute() and target.is_dir() and target.resolve() == target,
+            'Worktree folder not found. 工作树目录不存在。', 409)
+    if root := vcs.hg_root(cwd):
+        from freehand import hgshares
+        main = hgshares.main_root(root)
+        # Opening a discovered Share must not execute Mercurial in an untrusted directory.
+        valid = target == main or hgshares._points_to(target, main)
+    else:
+        valid = any(w['path'] == raw for w in registered_worktrees(cwd)) and (
+            git_root(cwd) == target or same_repository(cwd, target))
+    require(valid, 'Not a worktree of this repository. 目标不属于当前仓库。', 409)
+    return target
+
+
 def in_related_worktree(cwd: Path, path: Path) -> bool:
     """Allow a resolved reply file only in another live, registered worktree of cwd's repository."""
     try:
@@ -1083,6 +1100,8 @@ class Workbench:
                 raise WorkbenchError("Unknown terminal operation.")
             return {"ok": True}
         if action == "open-folder":
+            if "worktree" in data:
+                cwd = worktree_folder(cwd, data["worktree"])
             if osutil.WINDOWS:
                 try:
                     os.startfile(str(cwd))

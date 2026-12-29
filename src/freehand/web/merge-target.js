@@ -205,7 +205,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         footer.append(el('div', 'sub', hint));
       }
       const actions = trigger === anchor && (s.target || s.targetBookmark);
-      const rows = entriesFor(s, here, actions ? footer : null);
+      const rows = entriesFor(s, here, actions ? footer : null, trigger === anchor);
       footer.hidden = !footer.childElementCount;
       redraw(rows, loading);
     };
@@ -298,7 +298,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       }
     });
   }
-  function entriesFor(s, here, footer) {
+  function entriesFor(s, here, footer, composer) {
     const act = (action, target, destination) => actionFor(s, here, action, target, destination);
     const live = !!s.cwd && !s.preview;
     const entries = [];
@@ -314,7 +314,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         if (bound) row.append(el('span', 'raw', baseName(ref.path)));
         label = row;
       }
-      entries.push({ title: bound ? ref.path : name, match: name, label, selected: checked,
+      entries.push({ title: bound ? ref.path : name, match: name, label, selected: checked, copyValue: composer && name,
         run: checked ? () => {} : act('select', ref.branch, hg ? ref : undefined) });
     }
     if (selected.branch || selected.bookmark) add(selected, true);

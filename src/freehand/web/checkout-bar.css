@@ -53,7 +53,26 @@
 /* Fit the longest path up to the viewport limit; only oversized paths need horizontal scrolling. */
 .pop.worktrees-menu { width: max-content; min-width: min(320px, calc(100vw - 16px)); }
 .worktrees-menu .checkout-current { overflow-x: auto; }
-.worktree-list button { min-width: max-content; }
+.worktree-list [role=menuitem], .worktree-list .checkout-option { min-width: max-content; }
+.worktree-list .checkout-tools { position: sticky; right: 4px; background: var(--raised); border-radius: 6px; }
+.worktree-list .checkout-option:hover .checkout-tools { background: linear-gradient(var(--hover), var(--hover)),
+  var(--raised); }
+.checkout-option { display: flex; align-items: center; border-radius: 6px; }
+.checkout-option > [role=menuitem] { flex: 1; }
+.branches-menu .checkout-option > [role=menuitem] { min-width: 0; }
+.checkout-option:hover { background: var(--hover); }
+.pop .checkout-option > button:hover { background: none; }
+.checkout-tools { display: inline-flex; flex: none; opacity: 0; pointer-events: none; }
+.checkout-option > .checkout-tools { visibility: hidden; margin-inline-end: 4px; }
+.checkout-option:is(:hover, :focus-within) .checkout-tools,
+.checkout-current :is(.picker-ref, .branch-pair):is(:hover, :focus-within) .checkout-tools,
+.worktrees-menu .checkout-current:is(:hover, :focus-within) .checkout-tools {
+  visibility: visible; opacity: 1; pointer-events: auto; }
+.pop.checkout-menu .checkout-tools .icon { width: 24px; height: 24px; min-width: 0; padding: 4px; flex: none;
+  background: none; justify-content: center; color: var(--muted); }
+.pop.checkout-menu .checkout-tools .icon:hover { background: var(--press); color: var(--ink); }
+.pop.checkout-menu .checkout-tools .icon.copied { color: var(--ok); }
+.checkout-tools .icon:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .checkout-menu .checkout-current, .worktree-list .menu-label { display: flex; min-width: 0; gap: 5px;
   white-space: nowrap; }
 .picker-ref { display: inline-flex; align-items: center; min-width: 0; gap: 5px; overflow: hidden; }
@@ -86,7 +105,7 @@
 .mainline-icon .i + .i { position: absolute; inset: 0; }
 .mainline-icon [data-included=true] { opacity: .2; }
 .mainline-icon [data-included=false] { color: var(--ink); }
-.targets-menu .branch-list button > .i { margin-left: auto; color: var(--accent); }
+.targets-menu .branch-list [role=menuitem] > .i { margin-left: auto; color: var(--accent); }
 .targets-menu .merge-footer { border-top: 1px solid var(--hair); }
 #checkout-bar .quick-merge .mainline-gap { align-self: center; margin-inline: 3px 4px; color: var(--accent);
   font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; }

@@ -107,7 +107,7 @@ def test_hg_target_menu(client, repo, task, chrome_page):
     page.eval("document.activeElement.value = ''; document.activeElement.dispatchEvent(new Event('input'))")
     assert page.eval("[...document.querySelectorAll('.hg-target')].map(b => b.textContent)") == [
         'stable', 'default', 'release']
-    assert page.eval("document.querySelectorAll('.targets-menu .branch-list button > .i').length") == 1
+    assert page.eval("document.querySelectorAll('.targets-menu [role=menuitem] > .i').length") == 1
     assert page.eval("document.querySelector('.targets-menu input').placeholder") == '搜索分支或书签'
     assert page.eval("document.querySelectorAll('.merge-footer input[type=checkbox]').length") == 1
     assert page.eval("document.querySelector('.ai-merge-option input').checked") is False

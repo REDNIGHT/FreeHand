@@ -23,6 +23,29 @@ def refresh(client, sid, root, **extra):
         return [json.loads(line) for line in response]
 
 
+@pytest.mark.parametrize('kind', ['git', 'hg'])
+def test_open_folder_checks_live_worktree_membership(request, kind, tmp_path):
+    if kind == 'git':
+        main, target, _ = linked(request.getfixturevalue('client'))
+        git(target, 'switch', '-c', 'renamed')
+    else:
+        from freehand.vcs import hg
+        main = request.getfixturevalue('repo')
+        target = tmp_path / 'share'
+        hg(main, '--config', 'extensions.share=', 'share', str(main), str(target))
+    assert workbench.worktree_folder(main, str(target)) == target
+    assert workbench.worktree_folder(target, str(main)) == main
+    assert workbench.worktree_folder(main, str(main)) == main
+    with pytest.raises(workbench.WorkbenchError):
+        workbench.worktree_folder(main, str(tmp_path))
+    target.rename(tmp_path / 'moved')
+    with pytest.raises(workbench.WorkbenchError):
+        workbench.worktree_folder(main, str(target))
+    target.mkdir()
+    with pytest.raises(workbench.WorkbenchError):
+        workbench.worktree_folder(main, str(target))
+
+
 def test_shared_snapshot_only_changes_on_manual_refresh(client, isolated_home, monkeypatch):
     root, other, sid = linked(client)
     empty = get(client, 'worktree-snapshot', sid, cwd=root)[1]
