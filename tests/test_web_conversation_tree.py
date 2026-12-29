@@ -684,13 +684,23 @@ def test_even_tree_projects_get_a_lighter_band_without_touching_list_view(tmp_pa
     try:
         page.eval("$('tree-view').click()")
         page.wait_for("document.querySelectorAll('#tree-groups > .proj').length === 4")
-        for theme, expected in [('light', 'rgb(255, 255, 255)'), ('dark', 'rgb(30, 30, 36)')]:
+        for theme, expected in [('light', 'rgb(255, 255, 255)'), ('dark', 'rgb(36, 36, 42)')]:
             page.eval(f"applyTheme('{theme}')")
             expected_side = 'rgb(20, 20, 23)' if theme == 'dark' else 'rgb(247, 247, 248)'
             page.wait_for(f"getComputedStyle($('side')).backgroundColor === {expected_side!r}")
             colors = page.eval("[...document.querySelectorAll('#tree-groups > .proj')]"
                                ".map(group => getComputedStyle(group).backgroundColor)")
             assert colors == ['rgba(0, 0, 0, 0)', expected, 'rgba(0, 0, 0, 0)', expected]
+            assert page.eval("""(() => {
+              const side = $('side'), scroll = $('sessions'), left = side.getBoundingClientRect().left;
+              return scroll.scrollWidth === scroll.clientWidth &&
+                [...document.querySelectorAll('#tree-groups > .proj:nth-child(even)')].every(group => {
+                  const band = group.getBoundingClientRect();
+                  const head = group.querySelector('.proj-head').getBoundingClientRect();
+                  return band.left === left && band.right === left + side.clientWidth &&
+                    head.left === left + 12 && head.right === band.right - 12;
+                });
+            })()""")
             assert page.eval("""[...document.querySelectorAll('#tree-groups > .proj:nth-child(even) .tree-row')].every(
               row => {
                 const r = row.getBoundingClientRect(), g = row.closest('.proj').getBoundingClientRect();
