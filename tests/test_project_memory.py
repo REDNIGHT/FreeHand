@@ -101,6 +101,10 @@ def test_project_editor_and_completion(client, chrome_page, github, isolated_hom
     assert not p.eval("$('bot-project-memory').checkVisibility()")
     click(p, toggle)
     p.wait_for("$('bot-project-memory').checkVisibility()")
+    placeholder = "$('bot-project-memory').matches(':placeholder-shown')"
+    assert p.eval(placeholder) and p.eval("$('bot-project-memory').placeholder") == '输入 / 引用命令和技能，// 引用网络技能'
+    assert '输入 /' not in p.eval("document.querySelector('.project-memory').innerText")
+    review_screenshots(p, 'project-memory-empty')
     click(p, area)
 
     def enter(text):
@@ -108,6 +112,9 @@ def test_project_editor_and_completion(client, chrome_page, github, isolated_hom
 
     enter('本项目使用原生 JavaScript，界面文案使用中文。\n界面验收使用 /ego')
     p.wait_for(f"{options}.includes('/ego-browser')")
+    assert not p.eval(placeholder)
+    assert p.eval("$('project-memory-options').getBoundingClientRect().bottom <= "
+                  "$('bot-project-memory').getBoundingClientRect().top")
     key(p, 'Tab')
     enter('\n完成后用 /rev')
     p.wait_for(f"{options}.includes('/review')")
@@ -129,6 +136,8 @@ def test_project_editor_and_completion(client, chrome_page, github, isolated_hom
     click(p, '.project-panel .project-memory .bot-switch')
     p.wait_for("$('bot-project-memory').checkVisibility()")
     p.eval("$('bot-project-memory').select()")
+    p.call('Input.dispatchKeyEvent', {'type': 'keyDown', 'key': 'Backspace', 'windowsVirtualKeyCode': 8})
+    assert p.eval("$('bot-project-memory').value === ''") and p.eval(placeholder)
     enter('新内容')
     click(p, toggle)
     p.wait_for("!$('bot-project-memory').checkVisibility()")

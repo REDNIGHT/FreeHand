@@ -326,12 +326,12 @@
 
   function projectMemory(body, folder, data) {
     const section = el("section", "bot-panel project-memory"), head = el("div", "project-heading");
-    const title = tr("Project memory"), label = tr("Type / for commands and skills, // for network skills");
+    const title = tr("Project memory"), hint = tr("Type / for commands and skills, // for network skills");
     const toggle = modeSwitch(title, data.enabled, false);
     head.append(el("h3", "", title), toggle);
     const note = el("div", "bot-hint", tr("When enabled, AI receives these notes each turn in this project."));
-    const box = editor(folder, "project-memory", data.memory, label, "", 6, (box, title, area) => {
-      title.className = "bot-hint";
+    const box = editor(folder, "project-memory", data.memory, title, hint, 6, (box, label, area) => {
+      label.hidden = true;
       skillMenu(box, area);
       const size = el("span", "bot-hint");
       box.append(size);
