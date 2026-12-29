@@ -37,7 +37,7 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
     p.bookmark.textContent = p.bookmark.hidden ? '' : mark;
     p.bookmark.title = plan.action === 'deactivate' ? tr('Keep bookmark', '保留书签') : tr('No bookmark', '不使用书签');
     p.bookmark.setAttribute('aria-pressed', String(plan.action !== 'deactivate'));
-    p.bookmark.onclick = () => select(p, tree, { action: plan.action === 'use' ? 'deactivate' : 'use' });
+    p.bookmark.onclick = () => select(p, tree, plan.action === 'use' ? { action: 'deactivate', node: tree.node } : {});
     p.addBookmark.disabled = editing || tree.rev < 0 || !tree.refs;
     p.message.replaceChildren();
     if (tree.refs) return;
@@ -175,7 +175,7 @@ window.freehandHgDraft = ({ tr, button, select, current, get, draw, trustShare, 
           error.textContent = tr('Name already in use.', '名称已被使用，请更换。');
           return;
         }
-        select(p, tree, { action: 'bookmark', newBookmark });
+        select(p, tree, { action: 'bookmark', newBookmark, node: tree.node });
         done(null);
       };
       box.append(form);

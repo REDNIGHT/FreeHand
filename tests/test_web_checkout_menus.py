@@ -17,6 +17,30 @@ mercurial = hg_client
 repo = hg_repo
 
 
+def test_refresh_at_right_of_all_checkout_menus(client, chrome_page, tmp_path):
+    page, main = chrome_page, client.hub.cwd
+    git_repo(main)
+    git(main, 'worktree', 'add', '-b', 'feature', str(tmp_path / 'feature-worktree'))
+    sid = create(client)
+    save_worktrees(client)
+    start(page, client, sid)
+    page.eval('freehandLanguage("zh")')
+    for chip in ('worktree', 'branch', 'merge-target'):
+        page.wait_for(f"document.querySelector('.chip.{chip}')?.checkVisibility()")
+        click(page, f'.chip.{chip}')
+        page.wait_for("!!document.querySelector('.checkout-current :is(.tree-refresh,.ref-refresh):enabled')")
+        assert page.eval("""(() => {
+          const heading = document.querySelector('.checkout-current');
+          const right = el => el.getBoundingClientRect().right;
+          const edge = right(document.querySelector('.checkout-menu input[type=search]'));
+          const inset = parseFloat(getComputedStyle(heading).paddingRight);
+          return Math.abs(edge - right(heading.lastElementChild) - inset) < 1;
+        })()"""), chip
+        review_screenshots(page, f'checkout-refresh-{chip}')
+        key(page, 'Escape')
+    assert not page.exceptions
+
+
 def test_dual_picker_draft_and_cancel(client, chrome_page, tmp_path):
     page, main = chrome_page, client.hub.cwd
     git_repo(main)
