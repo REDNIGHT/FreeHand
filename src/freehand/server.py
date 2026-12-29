@@ -315,6 +315,10 @@ def open_settings_file() -> None:
     linked_file_action(path.resolve(), "open")
 
 
+def _session_title(value: Any) -> str:
+    return " ".join(str(value or "").split())[:200]
+
+
 def _interactive(s: dict[str, Any]) -> bool:
     return bool(s.get("interactive"))
 
@@ -947,7 +951,7 @@ class Hub:
         return found
 
     def create(self, cwd: Path | None, worktree: Any = None, parent: str | None = None, *,
-               flow_task: bool = False, session_options: dict | None = None) -> Controller:
+               flow_task: bool = False, session_options: dict | None = None, title: str | None = None) -> Controller:
         """A new session in *cwd*, started as the terminal interface starts one: whether the folder's AGENTS.md and
         skills are loaded follows whether it is trusted, and a folder nobody has decided about is asked about first
         (code "needs_trust")."""
@@ -964,6 +968,9 @@ class Hub:
             else:
                 conversation_tree.member(parent, project)
         metadata = conversation_tree.parent_metadata(parent, flow_task=flow_task)
+        # An explicit creation stays in the sidebar even when its optional title is blank.
+        if title is not None:
+            metadata = {**metadata, "keep_empty": True, "title": _session_title(title)}
         if worktree is not None:
             if not isinstance(worktree, dict) or 'action' not in worktree:
                 raise ApiError(400, "Invalid worktree.")
@@ -1508,7 +1515,8 @@ class Handler(BaseHTTPRequestHandler):
                 snapshots.warm_async(hub.folder(data["cwd"]))
             return {"ok": True}
         if parts == ["api", "sessions"]:
-            return {"id": hub.create(hub.location(data), data.get("worktree"), data.get("parent")).dir.name}
+            created = hub.create(hub.location(data), data.get("worktree"), data.get("parent"), title=data.get("title"))
+            return {"id": created.dir.name}
         if parts == ["api", "tree", "node"]:
             return {"created_id": conversation_tree.layout(node=data).created_id}
         if parts == ["api", "tree", "move"]:
@@ -1750,7 +1758,7 @@ class Handler(BaseHTTPRequestHandler):
                     hub.refresh_conversation_settings()
                 return {"state": c.state()}
             if action == "title":
-                session.set_title(c.dir, " ".join(str(data.get("title") or "").split())[:200])
+                session.set_title(c.dir, _session_title(data.get("title")))
                 c.emit({"type": "title", "title": c.state().get("title") or ""})   # the other tabs
                 return {"state": c.state()}
         raise ApiError(404, "Not found.")

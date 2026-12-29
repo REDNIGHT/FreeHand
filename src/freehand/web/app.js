@@ -3574,16 +3574,19 @@ function showMergeSendTip() {
 function drawSendButton() {
   const busy = Boolean(view.state && view.state.busy);
   const stopping = Boolean(busy && view.state && view.state.stopping);
-  const typed = Boolean($("input").value.trim() || view.images.length || view.files.length
-                        || pendingAttachments().length);
+  const reading = Boolean(pendingAttachments().length);
+  const typed = Boolean($("input").value.trim() || view.images.length || view.files.length || reading);
   const locked = view.state?.input_locked || view.state?.waterfall_locked;
   const stop = busy && (!typed || locked);
   const send = $("send");
+  $("create-session").hidden = Boolean(view.session);
+  $("create-session").disabled = reading;
+  $("attach").hidden = !view.session;
   $("input").disabled = $("attach").disabled = locked;
   $("thumbs").inert = Boolean(locked);
   const merging = !stop && mergingHere();
   if (!merging) mergeSendTip?.remove();
-  send.disabled = stop ? stopping : locked || merging || view.savingMode || Boolean(pendingAttachments().length);
+  send.disabled = stop ? stopping : locked || merging || view.savingMode || reading;
   send.classList.toggle("stopping", stop && stopping);
   send.classList.toggle("empty", !busy && !typed);
   if (send.classList.contains("stop") !== stop || !send.firstChild) {
@@ -3802,6 +3805,11 @@ function syncQuestions(state) {
   box.firstElementChild.refreshQuestions(requests);
 }
 
+function conversationHeading() {
+  return titlePreview(view.state) || view.projectView?.name
+    || window.freehandI18n.translate(view.session ? "Untitled conversation" : "New conversation");
+}
+
 function setState(state, opening) {
   const previous = view.state;
   view.state = state;
@@ -3820,8 +3828,7 @@ function setState(state, opening) {
     drawActivity();
   }
   if (!$("title").isContentEditable) {                // being renamed: what the person types stays
-    $("title").textContent = titlePreview(state) || view.projectView?.name
-      || window.freehandI18n.translate("New conversation");
+    $("title").textContent = conversationHeading();
   }
   $("title").classList.toggle("archived", Boolean(state && state.archived));
   drawTitle();
@@ -4334,7 +4341,7 @@ function sessionRow(s, meta = sessionTime(s), onSelect, project = false) {
     event.stopPropagation();
     popMenu(more, sessionMenu(s.id, s.title, s, more));
   });
-  const name = el("span", title ? "name raw" : "name", title || "(no title)");
+  const name = el("span", title ? "name raw" : "name", title || "Untitled conversation");
   window.freehandScheduler?.mark(name, s.id);
   if (s.pinned) {
     const pin = icon("pin");
@@ -5450,19 +5457,20 @@ function watchServer(id, stream) {
   setTimeout(check, 1000);
 }
 
-async function createSession(firstSend) {
+async function createSession(useCheckout, title) {
   const load = sessionLoad, cwd = view.cwd, location = locationBody();
   const current = () => load === sessionLoad && cwd === view.cwd && !view.session && !pendingSession;
-  const extra = await window.freehandNewSession(firstSend);
+  const extra = await window.freehandNewSession(useCheckout);
   if (!extra || !current()) return null;
   if (view.newParent) extra.parent = view.newParent;
+  const request = { ...location, ...extra, title };
   const made = (id) => {
     if (!current()) return null;
     dispatchEvent(new CustomEvent("freehand-session-created", { detail: { id, ...extra } }));
     return id;
   };
   try {
-    return made((await api("/api/sessions", { ...location, ...extra })).id);
+    return made((await api("/api/sessions", request)).id);
   } catch (err) {
     if (err.code !== "needs_trust") throw err;
     if (!current()) return null;
@@ -5479,17 +5487,17 @@ async function createSession(firstSend) {
     if (trusted === null || !current()) return null;
     await api("/api/trust", { cwd, trusted });
     if (!current()) return null;
-    return made((await api("/api/sessions", { ...location, ...extra })).id);
+    return made((await api("/api/sessions", request)).id);
   }
 }
 
-async function ensureSession(firstSend = false, onOpen) {
+async function ensureSession(useCheckout = false, onOpen, title) {
   if (view.projectView) return false;
   if (view.session) return true;
   const load = sessionLoad;
   if (view.opening && !(await view.opening.then(() => true, () => false))) return false;
   if (sessionLoad !== load) return false;
-  const id = await createSession(firstSend);
+  const id = await createSession(useCheckout, title);
   if (!id || load !== sessionLoad) return false;
   if (!(await openSession(id, true, onOpen))) return false;
   const chosen = view.next || {};                     // picked on the new-session page: now the session's
@@ -6103,6 +6111,28 @@ function syncWaiting(state) {
     return node;
   });
   syncOutbox();
+}
+
+async function createWithoutSending() {
+  if (view.session || view.sending || input.disabled) return;
+  const title = input.value;
+  view.sending = true;
+  notice("");
+  hidePopup();
+  try {
+    await ensureSession(true, () => {
+      // Attachments and edits made during creation stay in the new conversation's draft.
+      if (input.value === title) {
+        input.value = "";
+        quoteLabels.clear();
+        grow();
+      }
+      pollOverview(true);
+    }, title);
+  } finally {
+    view.sending = false;
+    drawInputMode();
+  }
 }
 
 async function send(mode = "steer") {
@@ -8183,6 +8213,7 @@ input.addEventListener("paste", (event) => {
   if (files.length) { event.preventDefault(); attach(files); }
 });
 input.addEventListener("blur", () => setTimeout(hidePopup, 150));
+$("create-session").addEventListener("click", guard(createWithoutSending, true));
 $("attach").addEventListener("click", () => $("file").click());
 $("file").addEventListener("change", (event) => { attach([...event.target.files]); event.target.value = ""; });
 // Files dropped anywhere on the window attach to the message (the input lights up while they are over it).
@@ -8534,6 +8565,7 @@ $("title").addEventListener("click", () => {
   const title = $("title");
   if (!view.session || title.isContentEditable) return;
   title.contentEditable = "true";
+  if (!titlePreview(view.state)) title.textContent = "";
   title.focus();
   document.getSelection().selectAllChildren(title);
   const finish = guard(async (save) => {
@@ -8541,7 +8573,7 @@ $("title").addEventListener("click", () => {
     title.removeEventListener("keydown", keys);
     const cur = titlePreview(view.state);
     const name = title.textContent.trim();
-    if (!save || !view.session || !name || name === cur) { title.textContent = cur || "New conversation"; return; }
+    if (!save || !view.session || !name || name === cur) { title.textContent = conversationHeading(); return; }
     setState((await api(at("title"), { title: name })).state);
     loadOverview();
   });

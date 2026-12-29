@@ -5,7 +5,7 @@ import pytest
 
 from browser_ui import save_worktrees
 from browser_ui import click, key, review_screenshots
-from freehand import merge_target
+from freehand import merge_target, session
 from test_gitflow import client as git_client, repo
 from test_web_e2e import chrome_page as browser
 from test_web_workbench import start
@@ -33,6 +33,41 @@ def new_page(client, page):
     start(page, client, create(client))
     page.eval(f'openFolder({json.dumps(str(client.hub.cwd))})')
     page.wait_for("!!document.querySelector('.draft-trees button.draft-option')")
+
+
+def test_create_named_conversation_without_sending(client, chrome_page, model):
+    page = chrome_page
+    repo(client.hub.cwd)
+    page.set_viewport(1380, 850)
+    new_page(client, page)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("$('create-session').innerText === '新建' && $('attach').hidden")
+    edit(page, 'prefix', 'feature')
+    edit(page, 'directory', 'login-ui')
+    click(page, '#input')
+    page.call('Input.insertText', {'text': '登录页面优化'})
+    page.call('Input.insertText', {'text': '\n  第一版  '})
+    page.eval("attach([new File(['notes'], 'notes.txt', {type:'text/plain'})])")
+    page.wait_for("view.files.length === 1 && !$('create-session').disabled")
+    review_screenshots(page, 'create-named')
+    click(page, '#create-session')
+    page.wait_for("view.session && !view.sending && !$('attach').hidden && $('create-session').hidden")
+    page.wait_for("$('side').innerText.includes('登录页面优化 第一版')")
+    assert page.eval("document.activeElement === input && !input.value && $('checkout-draft').hidden")
+    assert page.eval("$('title').textContent") == '登录页面优化 第一版'
+    assert page.eval("view.files[0].name") == 'notes.txt'
+    c = client.hub.controller(page.eval('view.session'))
+    info = session.info(c.dir)
+    assert info['keep_empty'] and not info['turns'] and not info['has_messages'] and not model.requests
+    assert c.cwd.parts[-2:] == ('feature', 'login-ui')
+    assert git(c.cwd, 'branch', '--show-current').strip() == 'feature/login-ui'
+    assert merge_target.choices(c, c.cwd)['target'] == 'main'
+    review_screenshots(page, 'created-named')
+    page.call('Input.insertText', {'text': 'First task'})
+    key(page, 'Enter')
+    page.wait_for("!view.sending && !view.state.busy && !input.value")
+    assert len(model.requests) == 1 and session.info(c.dir)['title'] == '登录页面优化 第一版'
+    assert not page.exceptions
 
 
 def test_layout_linked_first_send(client, chrome_page, model, tmp_path):
