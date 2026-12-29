@@ -555,6 +555,8 @@ def test_tree_folded_status_counts_and_narrow_layout(tmp_path, page):
             'Unsent draft (3)', 'Finished, unread (2)', 'Conversation failed (2)', 'Running (2)']
         page.eval("freehandLanguage('zh')")
         assert page.eval(labels) == ['未发送的草稿（3）', '已完成，未读（2）', '执行失败（2）', '运行中（2）']
+        assert page.eval(labels.replace('el.title', "el.getAttribute('aria-label')")) == page.eval(labels)
+        ui.review_screenshots(page, 'folded-status-zh')
         page.eval(f"document.querySelector('{project}').focus()")
         ui.key(page, 'ArrowLeft')
         check_line(page, project, 'pencil checkCircle failed running tools')

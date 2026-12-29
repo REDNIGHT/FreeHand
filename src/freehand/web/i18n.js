@@ -1869,7 +1869,7 @@
         + "GLM|MiniMax|xAI|Groq|Mistral)(?: \\(CN\\))?) API key$"),
       "$1 API 密钥"],
     [/^(Unsent draft|Finished, unread|Conversation failed|Running) \((\d+)\)$/,
-      null],
+      (_, label, n) => `${zh[label]}（${n}）`],
     [/^(\d+) conversations?$/,
       "$1 个对话"],
   ];
