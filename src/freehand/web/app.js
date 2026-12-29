@@ -5484,13 +5484,9 @@ async function createSession(useCheckout, title) {
   if (!extra || !current()) return null;
   if (view.newParent) extra.parent = view.newParent;
   const request = { ...location, ...extra, title };
-  const made = (id) => {
-    if (!current()) return null;
-    dispatchEvent(new CustomEvent("freehand-session-created", { detail: { id, ...extra } }));
-    return id;
-  };
+  let created;
   try {
-    return made((await api("/api/sessions", request)).id);
+    created = await api("/api/sessions", request);
   } catch (err) {
     if (err.code !== "needs_trust") throw err;
     if (!current()) return null;
@@ -5507,11 +5503,15 @@ async function createSession(useCheckout, title) {
     if (trusted === null || !current()) return null;
     await api("/api/trust", { cwd, trusted });
     if (!current()) return null;
-    return made((await api("/api/sessions", request)).id);
+    created = await api("/api/sessions", request);
   }
+  if (!current()) return null;
+  const { id } = created;
+  dispatchEvent(new CustomEvent("freehand-session-created", { detail: { id, ...extra } }));
+  return id;
 }
 
-async function ensureSession(useCheckout = false, onOpen, title) {
+async function ensureSession(useCheckout = false, { title, onOpen } = {}) {
   if (view.projectView) return false;
   if (view.session) return true;
   const load = sessionLoad;
@@ -6136,19 +6136,20 @@ function syncWaiting(state) {
 async function createWithoutSending() {
   if (view.session || view.sending || input.disabled) return;
   const title = input.value;
+  const onOpen = () => {
+    // Attachments and edits made during creation stay in the new conversation's draft.
+    if (input.value === title) {
+      input.value = "";
+      quoteLabels.clear();
+      grow();
+    }
+    pollOverview(true);
+  };
   view.sending = true;
   notice("");
   hidePopup();
   try {
-    await ensureSession(true, () => {
-      // Attachments and edits made during creation stay in the new conversation's draft.
-      if (input.value === title) {
-        input.value = "";
-        quoteLabels.clear();
-        grow();
-      }
-      pollOverview(true);
-    }, title);
+    await ensureSession(true, { title, onOpen });
   } finally {
     view.sending = false;
     drawInputMode();
@@ -6284,7 +6285,12 @@ async function send(mode = "steer") {
   drawThumbs();
   grow();
   try {
-    const made = await ensureSession(true, (id) => { key = id; first.dataset.session = id; });
+    const made = await ensureSession(true, {
+      onOpen(id) {
+        key = id;
+        first.dataset.session = id;
+      },
+    });
     if (!made) { giveBack(); return; }
     log.querySelector(".welcome")?.remove();
     view.sentPics = pics;
