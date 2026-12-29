@@ -70,6 +70,10 @@ The available languages are English, Simplified Chinese, Traditional Chinese, Ja
 German, Brazilian Portuguese, Russian, Italian, Turkish, Vietnamese, Indonesian, Polish and Ukrainian. Changing the
 interface does not translate prompts, conversations, filenames, code, diagnostics or Git output.
 
+REDNIGHT keeps its additional English and Simplified Chinese labels separate from the shared catalog. The
+16-language coverage applies to the common interface, not every local extension. Checkout names are user data,
+including tooltips on branch, bookmark and worktree choices.
+
 ### Adding or changing labels
 
 1. Add the English key and Simplified Chinese translation to `zh` in `src/freehand/web/i18n.js`. Use complete
