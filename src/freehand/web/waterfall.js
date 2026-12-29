@@ -96,6 +96,20 @@ window.freehandWaterfall = (() => {
     for (const f of flows) if (changes[f.id]) f.versions = changes[f.id];
     if (expanded === 'versions' && lanes.includes(flows[0]) && Object.keys(changes).length) paint();
   });
+  function applyUpdates(flows) {
+    const updates = new Map(flows.map(f => [f.id, f]));
+    const finished = [];
+    for (const lane of lanes) {
+      const next = updates.get(lane.id);
+      if (!next) continue;
+      if (next.problem && next.problem !== lane.problem) toast(`${lane.title}: ${next.problem}`);
+      const running = lane.rows.find(r => r.stage === 'running');
+      if (running && !next.rows.some(r => r.id === running.id && r.stage === 'running')) finished.push(lane);
+      Object.assign(lane, next);
+    }
+    paint();
+    return finished;
+  }
   async function watch(signal) {
     try {
       const response = await fetch(url + '/events' + query(path), {headers: window.freehandAuthHeaders(), signal});
@@ -106,17 +120,7 @@ window.freehandWaterfall = (() => {
         const lines = (buffer + chunk).split('\n');
         buffer = lines.pop();
         for (const line of lines) if (line) {
-          const update = JSON.parse(line).flows;
-          const finished = [];
-          for (const f of lanes) {
-            const next = update.find(item => item.id === f.id);
-            if (!next) continue;
-            if (next.problem && next.problem !== f.problem) toast(`${f.title}: ${next.problem}`);
-            const running = f.rows.find(r => r.stage === 'running');
-            if (running && !next.rows.some(r => r.id === running.id && r.stage === 'running')) finished.push(f);
-            Object.assign(f, next);
-          }
-          paint();
+          const finished = applyUpdates(JSON.parse(line).flows);
           if (expanded === 'versions' && finished.length) await refreshVersions(finished);
         }
       }
@@ -343,13 +347,15 @@ window.freehandWaterfall = (() => {
     const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('width', area.scrollWidth);
     svg.setAttribute('height', area.scrollHeight);
+    const nodes = [...area.querySelectorAll('[data-node]')];
+    const parent = area.getBoundingClientRect();
     const position = b => {
-      const rect = b.getBoundingClientRect(), parent = area.getBoundingClientRect();
+      const rect = b.getBoundingClientRect();
       return [rect.left - parent.left + rect.width / 2, rect.top - parent.top + rect.height / 2];
     };
     for (const b of area.querySelectorAll('[data-merge]')) {
-      const source = [...area.querySelectorAll('[data-node]')].find(other =>
-        other.dataset.node === b.dataset.merge && other.closest('.wf-cell') !== b.closest('.wf-cell'));
+      const cell = b.closest('.wf-cell');
+      const source = nodes.find(other => other.dataset.node === b.dataset.merge && other.closest('.wf-cell') !== cell);
       if (!source) continue;
       const [x, y] = position(b), [u, v] = position(source), line = document.createElementNS(ns, 'path');
       line.setAttribute('d', `M${x} ${y} C${x} ${v},${u} ${y},${u} ${v}`);
@@ -459,7 +465,6 @@ window.freehandWaterfall = (() => {
     return {count, base, step};
   }
   function fitColumns(track, views) {
-    if (!views.length) return;
     fittedWidth = frame.clientWidth;
     const {count, base, step} = columnSizes(fittedWidth);
     wideCount = count;
@@ -481,30 +486,10 @@ window.freehandWaterfall = (() => {
     if (wideCount) return;
     frame.querySelector('.wf-controls.wf-wide')?.scrollIntoView({block: 'nearest', inline: 'nearest'});
   }
-  function paint(reveal = false) {
-    if (!path) return;
-    if (detail?.path === path && detail.body.isConnected) {
-      const lane = lanes.find(f => f.id === detail.id);
-      if (lane) describe(detail.body, lane, lanes);
-    }
-    const track = el('div', 'wf-track'), top = el('div', 'wf-grid wf-top'), bottom = el('div', 'wf-grid wf-bottom');
-    const state = scroll.get(path) || {};
-    scroll.set(path, state);
-    if (!viewport.isConnected) board.replaceChildren(viewport);
-    const views = lanes.map(laneView);
-    fitColumns(track, views);
-    top.append(el('span'));
+  function laneFooter(views) {
+    const bottom = el('div', 'wf-grid wf-bottom');
     bottom.append(el('span'));
-    for (const lane of views) {
-      const header = el('div', 'wf-top-cell');
-      header.append(plus(lane.flow));
-      top.append(header);
-      bottom.append(laneControls(lane));
-    }
-    track.append(top);
-    const summary = expanded ? summaries(views) : [];
-    if (expanded) track.append(...summary);
-    else track.append(columns(views));
+    for (const lane of views) bottom.append(laneControls(lane));
     const footer = el('div', 'wf-footer');
     const count = lanes.reduce((total, f) => total + f.archived.length, 0);
     const archive = expanded === 'archive' ? tr('Collapse archive', '收起归档') : tr('Expand archive', '展开归档');
@@ -523,22 +508,51 @@ window.freehandWaterfall = (() => {
       footer.append(toggle);
     }
     footer.append(bottom);
-    track.append(footer);
+    return footer;
+  }
+  function boardTrack() {
+    const track = el('div', 'wf-track');
+    if (!lanes.length) {
+      const empty = button('wf-empty', '', icon('plus'), tr('Add first flow', '添加第一条流'));
+      empty.onclick = guard(add);
+      track.append(empty);
+      return track;
+    }
+    const views = lanes.map(laneView);
+    fitColumns(track, views);
+    const top = el('div', 'wf-grid wf-top');
+    top.append(el('span'));
+    for (const lane of views) {
+      const header = el('div', 'wf-top-cell');
+      header.append(plus(lane.flow));
+      top.append(header);
+    }
+    track.append(top);
+    if (expanded) track.append(...summaries(views));
+    else track.append(columns(views));
+    track.append(laneFooter(views));
+    return track;
+  }
+  function paint(reveal = false) {
+    if (!path) return;
+    if (detail?.path === path && detail.body.isConnected) {
+      const lane = lanes.find(f => f.id === detail.id);
+      if (lane) describe(detail.body, lane, lanes);
+    }
+    const state = scroll.get(path) || {};
+    scroll.set(path, state);
+    if (!viewport.isConnected) board.replaceChildren(viewport);
+    const track = boardTrack();
     frame.replaceChildren(track);
     const position = expanded || 'top';
     viewport.onscroll = () => {
       state.left = viewport.scrollLeft;
       state[position] = viewport.scrollTop;
     };
-    if (!lanes.length) {
-      const empty = button('wf-empty', '', icon('plus'), tr('Add first flow', '添加第一条流'));
-      empty.onclick = guard(add);
-      track.replaceChildren(empty);
-    }
     viewport.scrollLeft = state.left || 0;
     viewport.scrollTop = state[position] || 0;
     if (reveal) revealSelected();
-    if (expanded === 'versions') requestAnimationFrame(() => connect(summary.at(-1)));
+    if (expanded === 'versions') requestAnimationFrame(() => connect(track.querySelector('[data-stage=versions]')));
   }
   async function switchMenu(anchor, project, flow) {
     const result = await act('switch-options', {flow: flow.id}, project);
