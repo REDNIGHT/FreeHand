@@ -904,6 +904,7 @@ def test_pinned_management_area(board, chrome_page):
     page.eval('freehandPanels.openPanel("flow")')
     page.wait_for("document.querySelector('.wf-task dd.pinned')?.textContent === '置顶'")
     assert page.eval("!document.querySelector('.wf-message').checkVisibility()")
+    assert not page.eval("document.querySelector('.wf-composer textarea')?.checkVisibility()")
     review_screenshots(page, 'waterfall-pinned')
     click(page, '.wf-archive')
     assert_summary_fills(page)
@@ -915,6 +916,7 @@ def test_pinned_management_area(board, chrome_page):
         page.wait_for(f'!!document.querySelector(`.wf-dot.prep[data-id="{sid}"]`)')
     assert page.eval("!document.querySelector('[data-stage=pinned]')")
     page.wait_for("document.querySelector('.wf-task dd.prep')?.textContent === '准备'")
+    page.wait_for("document.querySelector('.wf-composer textarea')?.checkVisibility()")
     assert not board.fake.requests and not page.exceptions
 
 
@@ -1616,3 +1618,31 @@ def test_manager_changes_reach_open_flow_and_conversation_tabs(board, chrome_pag
     page.wait_for("document.querySelector('.threshold-fields input:last-of-type').value === '75'")
     review_screenshots(page, 'flow-config-threshold')
     assert not board.fake.requests and not page.exceptions
+
+
+def test_empty_flow_task_edits_execution_message_below_composer(board, chrome_page):
+    page, sid = chrome_page, board.create()
+    session.set_title(board.client.hub.controller(sid).dir, '搜索建议')
+    show(board, page)
+    assert not page.eval("!!document.querySelector('.wf-composer')")
+    click(page, f'.wf-dot[data-id="{sid}"]')
+    field = "document.querySelector('.wf-composer textarea')"
+    page.wait_for(f"{field}?.checkVisibility() && {field}.value.includes('开始执行')")
+    page.eval(f"{field}.select()")
+    page.call('Input.insertText', {'text': '按确认的方案实现搜索建议。'})
+    key(page, 'Enter')
+    page.call('Input.insertText', {'text': '完成后运行相关测试。'})
+    page.wait_for("document.querySelector('.wf-composer .wf-save').textContent === '已保存'")
+    assert not board.fake.requests and board.task(sid)['run'] == '按确认的方案实现搜索建议。\n完成后运行相关测试。'
+    page.eval("$('input').focus()")
+    review_screenshots(page, 'flow-composer')
+    page.eval("freehandPanels.openPanel('flow')")
+    drawer = "document.querySelector('.wf-task textarea')"
+    page.wait_for(f"{drawer}?.value === {field}.value")
+    page.eval(f"{drawer}.select()")
+    page.call('Input.insertText', {'text': '只运行测试。'})
+    page.wait_for(f"{field}.value === '只运行测试。'")
+    page.eval("closeDrawer(); setInput('讨论搜索建议'); $('send').click()")
+    page.wait_for("!!view.state.model_calls && !view.state.busy")
+    assert not page.eval("!!document.querySelector('.wf-composer textarea')?.checkVisibility()")
+    assert '只运行测试' not in str(board.fake.requests[0]['input']) and not page.exceptions

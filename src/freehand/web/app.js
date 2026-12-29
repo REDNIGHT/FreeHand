@@ -5503,7 +5503,8 @@ async function ensureSession(firstSend = false, onOpen) {
       setState(result.state);
     }
   }
-  return true;
+  if (chosen.compactPercent) await freehandSessionInfo.setPercent(view.state, chosen.compactPercent);
+  return view.session === id;
 }
 
 // ---- the composer -------------------------------------------------------------------------------------------------
@@ -6716,7 +6717,8 @@ function pickModelAndEffort() {
   menu.setAttribute("role", "menu");
   menu.setAttribute("aria-label", "Connections");
   const efforts = el("div", "efforts");
-  pop.append(switcher, menu, search, list, efforts);
+  const threshold = freehandSessionInfo.slider();
+  pop.append(switcher, menu, search, list, efforts, threshold);
 
   // Browsing another connection is local to this panel. Only a model pick changes the default.
   const initial = { id: pickerConnection(), name: pickerName(), models: view.models, error: view.modelsError };
@@ -6883,6 +6885,7 @@ function pickModelAndEffort() {
       button.addEventListener("click", () => apply(() => setEffort(effort)));
       row.append(button);
     }
+    threshold.update();
     efforts.replaceChildren(el("span", "sub", "Reasoning effort"), row);
     if (offered.includes("persistent")) {
       row.classList.add("with-persistent");
