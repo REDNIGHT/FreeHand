@@ -616,6 +616,12 @@ class Hub:
             projects = [groups[path] for path in layout.projects if path in groups]
             limit = len(projects)
         total, projects = len(projects), projects[:max(limit, 1)]
+        # A long turn can fall off the first page. Keep its activity visible through completion without sending
+        # the entire history on every poll. Pinned sessions are already included across all pages.
+        listed = {r["id"] for group in [no_project, *projects] for r in group["sessions"]}
+        activity = [self.row(s, names) for s in found if s["id"] in self.controllers and s["id"] not in listed
+                    and not s.get("pinned") and not s.get("archived")
+                    and (session.project_path(s) is None or session.project_path(s) in names)]
         rows = next((p["sessions"] for p in projects if p["path"] == str(cwd)), []) if cwd else no_project["sessions"]
         settings = session.load_settings()
         fresh = session.new_config(cwd or self.cwd, interactive=True)
@@ -633,7 +639,7 @@ class Hub:
                 # An open conversation can still use a different connection from the new-session default.
                 "connection_names": {cid: profile["name"] for cid, profile in settings.get("connections", {}).items()
                                      if isinstance(profile, dict) and isinstance(profile.get("name"), str)},
-                "projects": projects, "projects_total": total, "pinned": pinned,
+                "projects": projects, "projects_total": total, "pinned": pinned, "activity": activity,
                 **({"tree_revision": revision} if tree else {}),
                 "project_name": names.get(str(cwd)),
                 "sidebar_limits": sidebar_limits(settings.get("web_sidebar_limits")),

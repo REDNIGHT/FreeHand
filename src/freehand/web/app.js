@@ -4117,10 +4117,14 @@ function sessionGroups(data) {
   return [...(data?.no_project ? [data.no_project] : []), ...(data?.projects || [])];
 }
 
+function activityRows(data) {
+  return [...sessionGroups(data).flatMap((g) => g.sessions), ...(data?.pinned || []), ...(data?.activity || [])];
+}
+
 // Sessions that worked when the sidebar was last drawn and do not now: finished, here or elsewhere. The open one
 // says so itself (its turn_end); the others, with notifications on, through the system.
 function noticeFinished(data) {
-  const rows = sessionGroups(data).flatMap((p) => p.sessions);
+  const rows = activityRows(data);
   const busy = new Set(rows.filter((r) => r.busy).map((r) => r.id));
   const before = view.busyIds;
   view.busyIds = busy;
@@ -4174,7 +4178,7 @@ const liveRow = (s) => s.id === view.session && view.state?.id === s.id;
 const rowBusy = (s) => liveRow(s) ? atWork(view.state) : s.busy;
 
 function sessionTime(s) {
-  if (!rowBusy(s)) return when(s.updated);
+  if (!rowBusy(s)) return when(s.asked || s.updated);
   // Tool updates are not new turns. Either the stream or the saved request can have the newer start.
   const since = liveRow(s) ? view.state.since : null;
   return when(Math.max(since || 0, s.asked || 0) || s.updated);
@@ -4682,7 +4686,7 @@ function setupSection(id) {
 function drawActivity() {
   const counted = new Set();
   let running = 0, unread = 0;
-  for (const s of [...sessionGroups(view.overview).flatMap((g) => g.sessions), ...(view.overview?.pinned || [])]) {
+  for (const s of activityRows(view.overview)) {
     if (counted.has(s.id)) continue;
     counted.add(s.id);
     if (rowBusy(s)) running++;

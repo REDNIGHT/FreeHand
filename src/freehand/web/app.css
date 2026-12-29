@@ -428,10 +428,15 @@ main:has(#log > .welcome):not(:has(#picture[open])) #dock { margin-bottom: auto;
 .say p { margin: 10px 0; }
 .say ul, .say ol { margin: 10px 0; padding-left: 24px; }
 .say li { margin: 4px 0; }
-.say li.task { list-style: none; margin-left: -20px; }
-.say .box { display: inline-block; width: 13px; height: 13px; border: 1.5px solid var(--muted); border-radius: 3px;
-            margin-right: 8px; vertical-align: -1px; }
-.say .box.on { background: var(--ink); border-color: var(--ink); }
+/* Keep the mark in the list gutter so wrapped lines start under the first word. */
+.say li.task { list-style: none; position: relative; margin: 6px 0; }
+.say .box { position: absolute; left: -23px; top: calc(.5lh - 6px); width: 12px; height: 12px; }
+.say .box:not(.on) { box-shadow: inset 0 0 0 1.25px var(--edge); border-radius: 3px; }
+.say .box.on { width: 20px; height: 20px; margin: -4px; background: var(--ink);
+  --pen-check: url("data:image/svg+xml,\
+%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M2 10.6 Q3.1 8.5 4.6 9.8 L7.3 12.65 \
+Q11.5 6.9 18.8 3.4 Q12.5 8.8 8.35 15.8 Q7.6 17 6.7 15.9 Z'/%3E%3C/svg%3E");
+  -webkit-mask: var(--pen-check) center / contain no-repeat; mask: var(--pen-check) center / contain no-repeat; }
 .say blockquote { margin: 10px 0; padding-left: 14px; border-left: 2px solid var(--hair); color: var(--muted); }
 /* code in a sentence: a tint behind it, no box around it, so a reply full of names stays calm to read */
 .say :not(pre) > code, .step code { font: .88em/1.5 var(--mono); border-radius: 5px; padding: 1.5px 5px;
@@ -445,7 +450,8 @@ main:has(#log > .welcome):not(:has(#picture[open])) #dock { margin-bottom: auto;
   min-width: 24px; min-height: 24px; border-radius: 5px; color: var(--muted); vertical-align: baseline; }
 .file-more:hover, .file-more:focus-visible { background: var(--hover); color: var(--ink); }
 .say .table { overflow-x: auto; margin: 12px 0; }
-.say table { border-collapse: collapse; font-size: 13.5px; overflow-wrap: normal; }
+/* A block around the native row groups lets Chromium resolve drags outside the grid by line, not table start/end. */
+.say table { display: block; border-collapse: collapse; font-size: 13.5px; overflow-wrap: normal; }
 /* Split the gap so dragging just past a word's start doesn't select wrapped text in the previous cell. */
 .say th, .say td { border-bottom: 1px solid var(--hair); padding: 6px 8px; text-align: left; vertical-align: top; }
 .say th:first-child, .say td:first-child { padding-left: 0; }
@@ -789,7 +795,7 @@ main:has(#picture[open]) #thumbs { max-height: min(160px, 24dvh); overflow: auto
    button stay in the window */
 #drawer > header > .drawer-tabs { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 #drawer > header > .drawer-tabs button { flex: none; }
-#drawer-body { flex: 1; overflow: auto; padding: 14px 18px 30px; min-height: 0; }
+#drawer-body { --drawer-gutter: 18px; flex: 1; overflow: auto; padding: 14px var(--drawer-gutter) 30px; min-height: 0; }
 .d-list { display: flex; flex-direction: column; gap: 1px; margin-bottom: 16px; }
 .d-list button { display: flex; gap: 10px; align-items: baseline; text-align: left; padding: 3px 8px;
                  border-radius: 6px; font: 12.5px/1.6 var(--mono); }
@@ -815,6 +821,12 @@ main:has(#picture[open]) #thumbs { max-height: min(160px, 24dvh); overflow: auto
 .strip i { min-width: 2px; border-radius: 2px; flex-shrink: 1; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin-bottom: 14px; }
 .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+/* These grids must fill the drawer. Extend each row into its padding without changing column widths. */
+:is(.items, .data-table) tr { position: relative; }
+:is(.items, .data-table) tr::before, :is(.items, .data-table) tr::after {
+  content: ""; position: absolute; inset-block: 0; width: var(--drawer-gutter); }
+:is(.items, .data-table) tr::before { right: 100%; }
+:is(.items, .data-table) tr::after { left: 100%; }
 .items { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .items td { padding: 5px 10px 5px 0; border-bottom: 1px solid var(--hair); vertical-align: baseline; }
 .items .kind { white-space: nowrap; font-weight: 500; }
