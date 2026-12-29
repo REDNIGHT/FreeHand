@@ -84,3 +84,23 @@ def test_child_does_not_adopt_newly_occupied_suggestion(client, tmp_path, model,
     assert 'name in use' in page.eval("$('notice').innerText")
     assert fields(page) == names and not model.requests
     assert not git(root, 'branch', '--list', names[1])
+
+
+def test_missing_parent_checkout_still_allows_manual_selection(client, tmp_path, chrome_page, model):
+    from test_gitflow import switch
+    root, page = client.hub.cwd, chrome_page
+    git_repo(root)
+    parent = create(client)
+    previous = tmp_path / 'previous'
+    git(root, 'worktree', 'add', '-b', 'previous', str(previous))
+    assert switch(client, parent, root, previous, 'previous')[0] == 200
+    start(page, client, parent)
+    git(root, 'worktree', 'move', str(previous), str(tmp_path / 'moved'))
+    page.eval("freehandLanguage('zh'); newFromCurrent()")
+    page.wait_for("!!document.querySelector('.draft-trees .draft-option')")
+    assert page.eval("document.querySelector('.toast-message')?.textContent.includes('请手动选择工作树')")
+    review_screenshots(page, 'child-checkout-manual')
+    click(page, '.draft-trees .draft-option')
+    child = send(page, client)
+    assert child.cwd == root and session.info(child.dir)['tree_parent'] == parent
+    assert len(model.requests) == 1

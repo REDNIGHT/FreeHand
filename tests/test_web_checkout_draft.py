@@ -241,7 +241,12 @@ def test_manual_worktree_branch_and_mainline(client, chrome_page, model):
     root, page = client.hub.cwd, chrome_page
     repo(root)
     git(root, 'branch', 'release')
-    new_page(client, page)
+    save_worktrees(client)
+    git(root, 'commit', '--allow-empty', '-m', 'after last snapshot')
+    start(page, client, create(client))
+    page.eval('''document.querySelector('.proj button[title^="New conversation in "]').click()''')
+    page.wait_for("!view.session && !!document.querySelector('.draft-summary input')")
+    assert not page.eval('view.newParent')
     edit(page, 'directory', 'login')
     edit(page, 'branch', 'feature/login')
     click(page, '.draft-targets [title="No mainline"]')
@@ -252,7 +257,9 @@ def test_manual_worktree_branch_and_mainline(client, chrome_page, model):
     assert fields(page) == ['login', 'feature/login', 'release']
     assert not git(root, 'branch', '--list', 'feature/login')
     review_screenshots(page, 'manual-checkout-inputs')
+    git(root, 'commit', '--allow-empty', '-m', 'after opening draft')
     c = send(page, client)
+    assert git(c.cwd, 'rev-parse', 'HEAD') == git(root, 'rev-parse', 'HEAD')
     assert c.cwd.name == 'login' and git(c.cwd, 'branch', '--show-current').strip() == 'feature/login'
     assert merge_target.choices(c, c.cwd)['target'] == 'release'
     assert git(root, 'branch', '--show-current').strip() == 'main'

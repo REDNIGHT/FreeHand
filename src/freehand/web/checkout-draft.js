@@ -369,6 +369,9 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       p.main = data.worktrees.find(w => w.main)?.branch;
       let saved = recall(targetKey(p), null);
       p.edits = {};
+      if (data.child?.error) {
+        toast(`${data.child.error} ${tr('Select a worktree manually.', '请手动选择工作树。')}`);
+      }
       if (data.child?.source) {
         const { directory, branch, target } = data.child;
         p.edits = { directory, branch };
@@ -469,7 +472,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     p.submittedTarget = key;
     const target = hg ? p.hgTargets.get(key)?.ref || '' : key;
     return { worktree: { ...plan, vcs: data.vcs, cwd: data.cwd, path: tree.path, identity: tree.identity,
-      expected: tree.branch, bookmark: tree.bookmark, node: tree.node, target } };
+      expected: tree.branch, bookmark: tree.bookmark, target } };
   };
   sync();
   // Supply the automatic header read only. Explicit refreshes still consult the live repository.
