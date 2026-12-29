@@ -186,8 +186,9 @@ def test_hg_branch_toolbar_filters_and_only_drafts_ai_cleanup(client, repo, chro
     page.eval("freehandLanguage('zh'); freehandWorkbench.open('git', {tab: 'Branches'})")
     page.wait_for("document.querySelector('.branch-tools input')?.placeholder === '搜索' && "
                   "document.querySelector('.branch-mainline span')?.textContent.includes('default')")
-    assert page.eval("[...document.querySelectorAll('.branch-tools .btn')].map(b => b.textContent)") == [
-        '新建', 'AI 清理']
+    assert page.eval("[...document.querySelectorAll('.branch-tools button.icon')].map(b => b.innerText)") == [
+        '新建', 'AI清理', '刷新']
+    assert page.eval("document.querySelector('.branch-new').title") == '新建书签'
     assert page.eval("document.querySelector('.hg-set-branch').textContent") == '设置分支名…'
     assert page.eval('''(() => {
       const nodes = [...document.querySelectorAll('.branch-tools input, .branch-tools button')];
@@ -206,7 +207,7 @@ def test_hg_branch_toolbar_filters_and_only_drafts_ai_cleanup(client, repo, chro
     assert page.eval(visible) == ['old-copy', 'old-review', 'old-feature']
     before = hgflow.branch_view(repo)
     page.eval("setInput('draft'); keepDraft()")
-    click(page, '.branch-tools .btn:has(+ .refresh)')
+    click(page, '.branch-cleanup')
     page.wait_for("input.value.includes('命名分支（快照，请实时复核）')")
     draft = page.eval('input.value')
     assert draft.startswith('draft\n\n') and '"branch":"default"' in draft

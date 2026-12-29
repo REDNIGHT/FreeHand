@@ -56,6 +56,7 @@ def test_select_project_and_return_to_conversation(client, chrome_page):
     click(page, '[data-panel=projectBranches]')
     page.wait_for("document.querySelector('.project-refs')?.textContent.includes('feature/native')")
     assert page.eval("!document.querySelector('#drawer-tools .refresh')")
+    page.wait_for("document.querySelector('.project-panel .branch-tools .refresh')?.innerText === '刷新'")
     review_screenshots(page, 'project-branches')
     git(root, 'branch', 'feature/added')
     click(page, '.project-panel .wb-filter + .refresh')
