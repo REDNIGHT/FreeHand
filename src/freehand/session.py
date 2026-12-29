@@ -959,6 +959,16 @@ def _transcript_items(d: Path) -> list[dict[str, Any]]:
 
 def first_user_text(d: Path) -> str:
     """The person's first words in the session, without the context block that precedes them."""
+    try:
+        stamp = _stamp(d / "transcript.json")
+    except OSError:
+        return ""
+    return _fallback_title(d, stamp) if stamp else ""
+
+
+# Status, sidebar and checkout requests share a short title, never the parsed transcript.
+@lru_cache(maxsize=256)
+def _fallback_title(d: Path, stamp: tuple[int, ...]) -> str:
     for it in _transcript_items(d):
         if it.get("role") == "user":
             content = it.get("content") or []

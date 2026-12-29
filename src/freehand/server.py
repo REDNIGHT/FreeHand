@@ -401,7 +401,7 @@ class Hub:
         sid = data.get("session")
         if sid:
             c = self.controller(str(sid))
-            project = session.project_path(session.info(c.dir))
+            project = session.project_path(session.info(c.dir, with_title=False))
             return c.cwd, Path(project) if project else None
         cwd = self.location(data)
         return cwd, cwd
@@ -412,8 +412,8 @@ class Hub:
                 d = session.sessions_dir() / sid
                 if "/" in sid or sid in (".", "..") or not (d / "session.json").is_file():
                     raise ApiError(404, "No such session.")
-                self.controllers[sid] = Controller(d, Path(session.info(d).get("cwd") or self.cwd),
-                                                   workbench=self.workbench, user_input=True)
+                cwd = session.info(d, with_title=False).get("cwd") or self.cwd
+                self.controllers[sid] = Controller(d, Path(cwd), workbench=self.workbench, user_input=True)
             return self.controllers[sid]
 
     def listed_sessions(self, include: Callable[[dict[str, Any]], bool] | None = None) -> list[dict[str, Any]]:
@@ -1032,7 +1032,7 @@ class Hub:
         if str(cwd) in ((session.load_settings().get("web_projects") or {}).get("hidden") or []):
             self.list_project(cwd, True)              # worked in again: it is a project of the sidebar again
         with self.lock:
-            self.controllers[d.name] = Controller(d, Path(session.info(d)["cwd"]),
+            self.controllers[d.name] = Controller(d, Path(session.info(d, with_title=False)["cwd"]),
                                                    workbench=self.workbench, user_input=True)
             return self.controllers[d.name]
 
@@ -1733,7 +1733,7 @@ class Handler(BaseHTTPRequestHandler):
                         kinds[invocation["name"]] = invocation["kind"]
                     invocation = {"kinds": {"wait": "builtin", **kinds}}
                 if data.get("references"):
-                    project = session.project_path(session.info(c.dir))
+                    project = session.project_path(session.info(c.dir, with_title=False))
                     refs = conversation_tree.references(data["references"], project)
                     text = f"{text}\n\n{refs}" if text else refs
                     original = f"{original}\n\n{refs}" if original else refs
