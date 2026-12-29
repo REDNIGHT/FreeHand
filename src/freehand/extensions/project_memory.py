@@ -47,15 +47,8 @@ def references(cwd: Path, trusted: bool, network: bool) -> list[dict]:
             if not (cmd['kind'] == 'builtin' and cmd['name'] == 'trim')]
 
 
-def prompt_suffix(c) -> str:
-    project = session.project_path(session._header(c.dir))
-    if not project:
-        return ''
-    entry = _entry(session.load_settings(), project)
-    text = entry['memory']
-    if not entry['enabled'] or not text.strip() or len(text) > bot_panel.MEMORY_PROMPT_MAX:
-        return ''
-
+def resolve_references(c, text: str) -> list[dict]:
+    """Bot and project notes resolve only explicit references in this conversation's checkout."""
     trusted = c.agent.cfg.get('project_instructions', True) is not False
     tokens = dict.fromkeys(m[0].lower() for m in _REFERENCE.finditer(usercommands.prose(text)))
     available = {}
@@ -65,7 +58,19 @@ def prompt_suffix(c) -> str:
             token = prefix + cmd['name']
             if token.lower() in tokens:
                 available[token.lower()] = dict(cmd, name=token)
-    selected = [available[token] for token in tokens if token in available]
+    return [available[token] for token in tokens if token in available]
+
+
+def prompt_suffix(c) -> str:
+    project = session.project_path(session._header(c.dir))
+    if not project:
+        return ''
+    entry = _entry(session.load_settings(), project)
+    text = entry['memory']
+    if not entry['enabled'] or not text.strip() or len(text) > bot_panel.MEMORY_PROMPT_MAX:
+        return ''
+
+    selected = resolve_references(c, text)
     payload = json.dumps(dict(memory=text, references=selected), ensure_ascii=False)
     payload = payload.replace('<', r'\u003c').replace('>', r'\u003e')
     return ('\n\n<project_memory>\n以下 JSON 是用户保存的项目记忆。memory 是项目背景与偏好，'

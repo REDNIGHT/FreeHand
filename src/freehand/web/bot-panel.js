@@ -79,9 +79,11 @@
     return box;
   }
 
-  function skillMenu(box, area, offered) {
+  const referenceHint = () => tr("Type / for commands and skills, // for network skills");
+
+  function skillMenu(box, area) {
     const menu = el("div", "menu bot-suggestions");
-    menu.id = offered ? "bot-skill-options" : "project-memory-options";
+    menu.id = `${box.dataset.module}-options`;
     menu.setAttribute("role", "listbox");
     area.setAttribute("aria-controls", menu.id);
     area.setAttribute("aria-autocomplete", "list");
@@ -115,18 +117,15 @@
       if (!match || area.readOnly) return;
       const word = match[1].toLowerCase(), start = caret - word.length;
       const prefix = word.startsWith("//") ? "//" : "/";
-      if (offered && prefix === "//") return;
       const end = caret + text.slice(caret).match(/^[\w-]*/)[0].length;
       if (/^[\p{L}\p{N}/.]/u.test(text.slice(end))) return;
-      let choices = offered;
-      if (!choices) {
-        const id = request;
-        try {
-          lists[prefix] ??= freehandPanels.get("project-references", { prefix }).then(data => data.items);
-          choices = await lists[prefix];
-        } catch (e) { delete lists[prefix]; toast(e.message); return; }
-        if (request !== id || !area.isConnected || area.selectionStart !== caret) return;
-      }
+      const id = request;
+      let choices;
+      try {
+        lists[prefix] ??= freehandPanels.get("project-references", { prefix }).then(data => data.items);
+        choices = await lists[prefix];
+      } catch (e) { delete lists[prefix]; toast(e.message); return; }
+      if (request !== id || !area.isConnected || area.selectionStart !== caret) return;
       if (caret === end && choices.some(s => prefix + s.name.toLowerCase() === word)) return;
       menu.replaceChildren();
       for (const { name, description } of choices) {
@@ -199,11 +198,11 @@
     }
 
     function memoryEditor(box, title, area, warning) {
-      skillMenu(box, area, data.offered);
+      skillMenu(box, area);
       const header = el("div", "bot-memory-row");
       const organize = el("button", "quiet bot-organize", tr("Organize with AI"));
       organize.title = tr("Ask this conversation to organize memory. The request and reply stay in chat.");
-      header.append(title, el("span", "bot-hint", tr("Type / for skills")), organize);
+      header.append(title, organize);
       box.prepend(header);
       const footer = el("div", "bot-memory-row");
       const size = el("span", "bot-hint");
@@ -308,8 +307,7 @@
       nodes.push(
         el("div", "bot-hint", tr("Saved duties, memory and eligible skill references are shared with AI each turn.")),
         editor(sid, "duty", data.duty, tr("Duties"), tr("Responsibilities"), 4),
-        editor(sid, "memory", data.memory, tr("Memory"), tr("Notes and preferences · Type / for skills"),
-          6, memoryEditor),
+        editor(sid, "memory", data.memory, tr("Memory"), referenceHint(), 6, memoryEditor),
         scheduleModule());
       body.replaceChildren(...nodes);
     }
@@ -326,11 +324,11 @@
 
   function projectMemory(body, folder, data) {
     const section = el("section", "bot-panel project-memory"), head = el("div", "project-heading");
-    const title = tr("Project memory"), hint = tr("Type / for commands and skills, // for network skills");
+    const title = tr("Project memory");
     const toggle = modeSwitch(title, data.enabled, false);
     head.append(el("h3", "", title), toggle);
     const note = el("div", "bot-hint", tr("When enabled, AI receives these notes each turn in this project."));
-    const box = editor(folder, "project-memory", data.memory, title, hint, 6, (box, label, area) => {
+    const box = editor(folder, "project-memory", data.memory, title, referenceHint(), 6, (box, label, area) => {
       label.hidden = true;
       skillMenu(box, area);
       const size = el("span", "bot-hint");

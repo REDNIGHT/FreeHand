@@ -616,10 +616,15 @@ class Workbench:
             from freehand.extensions import project_memory
             from freehand import gitflow, hgflow, project_rules, task_panel, worktree_snapshot
             controller, cwd, project = self.place(data)
-            require(not controller and project and cwd.is_dir(), "Choose a project folder.")
+            if controller:
+                require(action == "project-references", "Choose a project folder.")
+            else:
+                require(project and cwd.is_dir(), "Choose a project folder.")
             if action == "project-references":
                 network = data.get('prefix') == '//'
-                items = project_memory.references(cwd, not network and session.trust(cwd) is True, network)
+                trusted = (controller.agent.cfg.get('project_instructions', True) is not False if controller
+                           else not network and session.trust(cwd) is True)
+                items = project_memory.references(cwd, trusted, network)
                 return {'items': [{'name': item['name'], 'description': item['description']} for item in items]}
             if action == "project-branches":
                 if root := vcs.hg_root(cwd):
