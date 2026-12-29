@@ -278,6 +278,8 @@ export default {
   "Close terminal…": "터미널 닫기…",
   "Close the sidebar": "사이드바 닫기",
   "Close this terminal": "이 터미널 닫기",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "창을 닫으면 Freehand가 트레이로 숨겨집니다. 완전히 종료하면 로컬 서비스도 중지됩니다.",
   "Codex CLI was not installed.": "Codex CLI가 설치되지 않았습니다.",
   "Collapse queued message": "대기 중인 메시지 접기",
   "Comfortable": "여유롭게",
@@ -935,6 +937,7 @@ export default {
   "Quick switcher": "빠른 전환",
   "Quick switcher results": "빠른 전환 검색 결과",
   "Quiet": "조용히",
+  "Quit Freehand completely": "Freehand 완전히 종료",
   "Ran $1 command": "명령 $1개 실행함",
   "Ran $1 commands": "명령어 $1개 실행함",
   "Read only · $1": "읽기 전용 · $1",

@@ -264,6 +264,8 @@
     "Close terminal…": "关闭终端…",
     "Close the sidebar": "关闭侧栏",
     "Close this terminal": "关闭此终端",
+    "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+      "关闭窗口后，Freehand 仍在托盘运行。完全退出会停止本机服务。",
     "Codex CLI was not installed.": "Codex CLI 未能安装。",
     "Collapse queued message": "收起排队消息",
     "Comfortable": "舒适",
@@ -893,6 +895,7 @@
     "Quick switcher": "快速切换",
     "Quick switcher results": "快速切换结果",
     "Quiet": "静默",
+    "Quit Freehand completely": "完全退出 Freehand",
     "Ran $1 command": "运行了 $1 条命令",
     "Ran $1 commands": "运行了 $1 条命令",
     "Read only · $1": "只读 · $1",

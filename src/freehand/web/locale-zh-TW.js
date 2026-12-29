@@ -268,6 +268,8 @@ export default {
   "Close terminal…": "關閉終端…",
   "Close the sidebar": "關閉側欄",
   "Close this terminal": "關閉此終端",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "關閉視窗後，Freehand 仍會在系統匣執行。完全結束會停止本機服務。",
   "Codex CLI was not installed.": "Codex CLI 未能安裝。",
   "Collapse queued message": "收起排隊訊息",
   "Comfortable": "舒適",
@@ -903,6 +905,7 @@ export default {
   "Quick switcher": "快速切換",
   "Quick switcher results": "快速切換結果",
   "Quiet": "靜默",
+  "Quit Freehand completely": "完全結束 Freehand",
   "Ran $1 command": "執行了 $1 條命令",
   "Ran $1 commands": "執行了 $1 條命令",
   "Read only · $1": "只讀 · $1",

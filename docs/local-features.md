@@ -157,6 +157,7 @@
 | F055 | `cli.py`、`session.py`、`ui.py` | `-p --json` 启动失败带错误码，中断返回 130 |
 | F056 | `ui.py`、`session.py` | 菜单仅读取内置价格和本地目录；后台目录刷新默认关闭 |
 | F057 | `mcp_oauth.py`、`mcp.py`、`cli.py`、`server.py` | 按配置目录、服务名和 URL 隔离；手动授权头优先，ACP 临时服务不复用个人登录 |
+| F058 Windows | `desktop/main.js`、`desktop/preload.js`、`server.py` | #1224 托盘、保存草稿后完全退出；不接入自动安装 |
 | F058 语言 | `web/i18n.js`、`web/locale-*.js`、`scripts/web_locales.py` | 官方通用界面 16 种语言；定制部分保留本地中英文，名称、路径、代码和正文不参与翻译 |
 | F058 | `web/app.*`、`web/workbench.*`、`web/panels.css`、`export.py`、`ui.py` | 保留 F023、F024，导出复用原始附件编号 |
 | F059 | `web/app.js`、`web/app.css` | 输入补全和帮助列表独立检测溢出；不改变正文、时间轴和两种消息布局 |
@@ -599,6 +600,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F055 | `test_setup.py`、`test_terminal_startup_cleanup.py` |
 | F056 | `test_terminal_model_connections.py`、`test_tui.py` |
 | F057 | `test_mcp_oauth.py`、`test_mcp.py`、`test_mcp_redirect.py`、`test_acp_mcp.py`、`test_server.py` |
+| F058 Windows | `test_desktop_service_ui.py`、`test_desktop_notifications.py`、`test_desktop_window_chrome.py`、`test_server.py` |
 | F058 语言 | `test_web_locales.py`、`test_web_languages.py`、`test_web_branch_picker.py`、`test_web_model_settings.py` |
 | F058 | `test_web_layout.py`、`test_web_workbench.py`、`test_web_suggestions.py`、`test_export_rewind.py`、`test_tui.py` |
 | F059 | `test_web_polish.py`、`test_web_daily.py`、`test_web_composer.py` |
