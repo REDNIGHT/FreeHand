@@ -9,6 +9,7 @@ import pytest
 
 import test_web_e2e as e2e
 import test_workbench as wb
+from browser_ui import review_screenshots
 from freehand import server
 from test_web_workbench import start
 
@@ -334,6 +335,42 @@ def assert_sidebar_controls(page, tree):
     })()""")
     assert page.eval("[...document.querySelectorAll('.session-views [aria-pressed=true]')].map(b => b.id)") == (
         ["tree-view"] if tree else ["list-view"])
+
+
+def test_service_fits_beside_logo_or_hides_without_moving_navigation(client, chrome_page):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.set_viewport(1440, 900)
+    page.wait_for("!!view.overview && !serviceLimits.asking")
+    page.eval("""window.setServiceLabel = name => {
+        view.overview.connection_names = {[pickerConnection()]: name};
+        serviceLimits.name = 'OpenAI';
+        serviceLimits.item = {state:'ok', windows:[{minutes:300, used_percent:25}]};
+        paintService();
+    };
+    $('app').style.setProperty('--sidebar-width', '360px'); setServiceLabel('for OpenAI')""")
+    visible = "$('service').checkVisibility({checkVisibilityCSS:true})"
+    page.wait_for(visible)
+    assert page.eval("""(() => {
+        const logo = [...document.querySelectorAll('.logo img')].find(i => i.offsetWidth).getBoundingClientRect();
+        const service = $('service').getBoundingClientRect();
+        return logo.right <= service.left && service.right <= $('settings').getBoundingClientRect().left
+            && Math.abs(logo.top + logo.height / 2 - service.top - service.height / 2) < 1
+            && !!$('service').querySelector('.quota-ring');
+    })()""")
+    review_screenshots(page, 'sidebar-service-wide')
+    page.eval("$('app').style.setProperty('--sidebar-width', '264px')")
+    page.wait_for('!' + visible)
+    assert_sidebar_controls(page, False)
+    review_screenshots(page, 'sidebar-service-narrow')
+    page.eval("$('app').style.setProperty('--sidebar-width', '360px')")
+    page.wait_for(visible)
+    page.eval("setServiceLabel('for OpenAI'.repeat(20))")
+    page.wait_for('!' + visible)
+    assert_sidebar_controls(page, False)
+    page.eval("setServiceLabel('for OpenAI')")
+    page.wait_for(visible)
+    assert not page.exceptions
 
 
 @pytest.mark.parametrize("desktop", [False, True])

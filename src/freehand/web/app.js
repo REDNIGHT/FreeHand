@@ -3982,6 +3982,14 @@ function modelName(name, text) {
 // The service beside Settings. Where it reports what is left of a plan (/api/workbench/limits), a ring shows its
 // shortest limit and hovering lists them all; a service that reports nothing is a name only.
 const serviceLimits = { name: null, item: null, at: 0, asking: false, drawn: "" };
+// Keep the full button measurable when hidden: either the sidebar or the connection label can change size.
+const serviceFit = new ResizeObserver(() => {
+  const slot = $("service-wrap");
+  const width = $("service").getBoundingClientRect().width;
+  slot.classList.toggle("fits", width > 0 && width <= slot.getBoundingClientRect().width);
+});
+serviceFit.observe($("service-wrap"));
+serviceFit.observe($("service"));
 function limitName(w) {
   return w.minutes >= 10080 ? "Weekly limit" : w.minutes >= 1440 ? `${Math.round(w.minutes / 1440)}-day limit`
     : w.minutes ? `${Math.round(w.minutes / 60)}h limit` : "Limit";
