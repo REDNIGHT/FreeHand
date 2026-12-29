@@ -239,7 +239,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         footer.append(el('div', 'sub', hint));
       }
       const actions = trigger === anchor && (s.target || s.targetBookmark);
-      const rows = entriesFor(s, here, actions ? footer : null, shares);
+      const rows = entriesFor(s, here, actions ? footer : null, shares, trigger === anchor);
       for (const [path, refs] of shares) {
         if (refs) continue;
         const folder = hgTargetFolder(path, s.mainRoot, s.worktreeBase);
@@ -358,7 +358,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       }
     });
   }
-  function entriesFor(s, here, footer, shares) {
+  function entriesFor(s, here, footer, shares, composer) {
     const act = (action, target, destination) => actionFor(s, here, action, target, destination);
     const live = !!s.cwd && !s.preview;
     const entries = [];
@@ -367,21 +367,19 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     function add(ref, checked) {
       const name = ref.bookmark || ref.branch;
       const label = hg ? hgTargetLabel(refLabel, ref, s.mainRoot, s.worktreeBase) : refLabel(name);
-      const group = hg ? (ref.bookmark ? tr('Bookmarks') : tr('Branches')) : '';
+      const group = hg && !checked ? (ref.bookmark ? tr('Bookmarks') : tr('Branches')) : '';
       entries.push({ title: ref.path && ref.path !== s.mainRoot ? ref.path : name, match: name, label, group,
-        selected: checked, run: checked ? () => {} : act('select', ref.branch, hg ? ref : undefined) });
+        selected: checked, copyValue: composer && name,
+        run: checked ? () => {} : act('select', ref.branch, hg ? ref : undefined) });
     }
-    const hasSelection = selected.branch || selected.bookmark;
-    if (!hg && hasSelection) add(selected, true);
-    if (live) {
-      entries.push({ cls: 'no-mainline', title: none(), match: none(), label: none(),
-        selected: !hasSelection, run: act('select', '') });
-    }
+    const hasTarget = selected.branch || selected.bookmark;
+    entries.push({ cls: 'no-mainline', title: none(), match: none(), label: none(), disabled: !live,
+      selected: !hasTarget && (live || s.target === ''), run: act('select', '') });
+    if (hasTarget) add(selected, true);
     if (hg) {
       const refs = live ? [...(s.targets || [])] : [];
       for (const loaded of shares.values()) if (loaded) refs.push(...loaded);
       for (const marks of [false, true]) {
-        if (hasSelection && !!selected.bookmark === marks) add(selected, true);
         for (const ref of refs) {
           if (!!ref.bookmark !== marks) continue;
           const same = marks ? ref.path === selected.path && ref.bookmark === selected.bookmark

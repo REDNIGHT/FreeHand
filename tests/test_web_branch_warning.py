@@ -52,7 +52,7 @@ def test_external_branch_warning_and_return(request, chrome_page, kind):
     page.wait_for("!!document.querySelector('.branch-comparison .adopt-branch')")
     assert page.eval("[...document.querySelectorAll('.branch-pair .ref-name')].map(e=>e.textContent)") == [
         original, 'feature/current']
-    assert page.eval("[...document.querySelectorAll('.branch-pair button')].map(e=>e.textContent)") == ['切回', '采用']
+    assert page.eval("[...document.querySelectorAll('.branch-pair > button')].map(e=>e.textContent)") == ['切回', '采用']
     key(page, 'Escape')
     page.wait_for("!document.querySelector('.branches-menu')")
     if kind == 'git':
@@ -124,7 +124,7 @@ def test_mismatch_preserves_draft_and_reopen_until_manual_choice(client, chrome_
     page.wait_for(f"{WARNING} && {CHIP}.textContent === 'main'")
     click(page, '#checkout-bar .branch')
     page.wait_for("!!document.querySelector('.branch-comparison .adopt-branch')")
-    assert page.eval("[...document.querySelectorAll('#branch-list button')].map(b=>b.title).sort()") == [
+    assert page.eval("[...document.querySelectorAll('#branch-list [role=menuitem]')].map(b=>b.title).sort()") == [
         'dev', 'release']
     assert page.eval(f"{CHIP}.textContent") == 'main'
     review_screenshots(page, 'assigned-branch-menu')
