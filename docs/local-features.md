@@ -76,7 +76,7 @@
 | F060 | 对话时间轴手动书签、正文定位、悬停摘要与右键删除 | `feature/tree-underlines` | 应用层 | 无 |
 | F061 | 选中图文或预览图片时按空格引用，支持中键或 Alt（⌥ Option）+ 左键框选区域 | `long-chat-dev` | 应用层 | 无 |
 | F062 | 对话底部上下文进度条、右栏对话信息及独立压缩设置 | `FreeHand-Waterfall-08` | 应用层 | 部分：当前及新会话共用设置 |
-| F063 | 网络技能库：全局勾选限定 `//` 手动调用和项目可选范围，项目勾选控制 AI 自主发现 | `net-skills` | 适配 | 无 |
+| F063 | 网络技能库：设置管理来源，输入 `//` 手动调用 | `net-skills` | 适配 | 无 |
 
 ## 实现、数据与升级检查
 
@@ -168,7 +168,7 @@
 | F061 预览 | `web/text-quotes.js`、`web/app.js`、`session_search.py` | 首发、排队和搜索共用引用标签；全文匹配后再截取，保留命中高亮 |
 | F062 | `web/session-info.*`、`web/panels.js`、`web/workbench.js`、`control.py` | 右栏只写当前会话；设置页可改新会话默认值 |
 | F062 阈值 | `extensions/compaction_settings.py`、`session.py`、`connections.py` | 新交互对话默认 80%，切换模型时重算；固定 Token 数不变 |
-| F063 | `net_skills.py`、`web/net-skills.*`、`usercommands.py`、`extensions/turn_prompt.py` | 每库独立缓存与项目选择；工作树按项目共享 |
+| F063 | `net_skills.py`、`web/net-skills.*`、`usercommands.py` | 每库独立缓存，按需补全，不向模型自动提供入口 |
 
 F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
 F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。

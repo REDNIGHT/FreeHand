@@ -1,8 +1,7 @@
-"""GitHub skill libraries. Each project selects its own libraries and skills."""
+"""GitHub skill libraries and their local cache."""
 from __future__ import annotations
 
 from collections import Counter
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -34,9 +33,7 @@ def _library(key: str) -> Path:
 def _config(folder: Path) -> dict:
     path = folder / 'config.json'
     data = json.loads(path.read_text(encoding='utf-8'))
-    if (not isinstance(data, dict) or not all(isinstance(data.get(k), str) for k in ('name', 'url', 'description'))
-            or not isinstance(data.get('projects'), dict) or not isinstance(data.get('disabled_skills', []), list)
-            or not all(isinstance(name, str) for name in data.get('disabled_skills', []))):
+    if not isinstance(data, dict) or not all(isinstance(data.get(k), str) for k in ('name', 'url', 'description')):
         raise session.SettingsError(f'Invalid library settings: {path}')
     return data
 
@@ -95,46 +92,17 @@ def _download(url: str, target: Path) -> None:
             raise ValueError('Invalid GitHub archive.') from exc
 
 
-def _index(folder: Path, project: str) -> Path:
-    return folder / f'INDEX-{hashlib.sha256(project.encode()).hexdigest()[:16]}.md'
-
-
-def _skills(folder: Path, config: dict, *, include_disabled: bool = False):
-    disabled = set() if include_disabled else set(config.get('disabled_skills', []))
-    for skill in session.skills_in(folder / 'skills', 'network'):
-        if skill['name'] not in disabled:
-            yield skill
-
-
-def _save(folder: Path, config: dict, changed: str | None = None) -> None:
-    skills = list(session.skills_in(folder / 'skills', 'network'))
-    if not skills:
-        raise ValueError('No skills found. Choose a folder containing <skill>/SKILL.md.')
-    global_disabled = set(config.get('disabled_skills', []))
-    for project, selection in config['projects'].items():
-        if changed and project != changed:
-            continue
-        if not selection['enabled']:
-            _index(folder, project).unlink(missing_ok=True)
-            continue
-        disabled = global_disabled.union(selection['disabled_skills'])
-        rows = [f"- {s['name']}: {s['description']} (skills/{Path(s['path']).parent.name}/SKILL.md)\n"
-                for s in skills if s['name'] not in disabled and s['model_invocation']]
-        tmp = folder / '.INDEX.tmp'
-        tmp.write_text(''.join(rows), encoding='utf-8')
-        tmp.replace(_index(folder, project))
-    session._atomic_write_json(folder / 'config.json', config)
-
-
 def _sync(folder: Path, config: dict, adding: bool) -> None:
     root = _root()
     root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root) as temp:
         staged, old = Path(temp) / 'new', Path(temp) / 'old'
         _download(config['url'], staged / 'skills')
+        if not any(session.skills_in(staged / 'skills', 'network')):
+            raise ValueError('No skills found. Choose a folder containing <skill>/SKILL.md.')
         with _LOCK:
-            # A slow sync must not undo a concurrent edit, selection or removal.
-            _save(staged, config if adding else _config(folder))
+            # A slow sync must not undo a concurrent edit or removal.
+            session._atomic_write_json(staged / 'config.json', config if adding else _config(folder))
             if not adding:
                 folder.rename(old)
             try:
@@ -150,25 +118,22 @@ def _libraries():
         yield path.parent, _config(path.parent)
 
 
-def _list(project: str | None) -> list[dict]:
+def _list() -> list[dict]:
     result = []
     for folder, config in _libraries():
-        selection = config['projects'].get(project, {}) if project else config
-        disabled = set(selection.get('disabled_skills', []))
-        skills = list(_skills(folder, config, include_disabled=not project))
+        total = sum(1 for _ in session.skills_in(folder / 'skills', 'network'))
         result.append(dict(id=folder.name, name=config['name'], description=config['description'], url=config['url'],
-                           selected=selection.get('enabled', False), total=len(skills),
-                           enabled=sum(s['name'] not in disabled for s in skills)))
+                           total=total))
     return sorted(result, key=lambda lib: lib['name'].casefold())
 
 
-def manage(data: dict, project: str | None = None) -> dict:
+def manage(data: dict) -> dict:
     action = data.get('action')
     if action == 'add':
         url = str(data.get('url', '')).strip()
         _, _, repo = _source(url)
         config = dict(name=str(data.get('name', '')).strip() or repo, url=url,
-                      description=str(data.get('description', '')).strip(), projects={})
+                      description=str(data.get('description', '')).strip())
         _sync(_library(uuid.uuid4().hex), config, True)
     elif action == 'update':
         folder = _library(data.get('id'))
@@ -185,32 +150,9 @@ def manage(data: dict, project: str | None = None) -> dict:
                 config.update(name=str(data.get('name', '')).strip() or _source(config['url'])[2],
                               description=str(data.get('description', '')).strip())
                 session._atomic_write_json(folder / 'config.json', config)
-            elif action in ('select', 'skills') or (project and action == 'toggle'):
-                selection = config
-                if project:
-                    selection = config['projects'].setdefault(project, dict(enabled=False, disabled_skills=[]))
-                if action == 'skills':
-                    disabled = set(selection.get('disabled_skills', []))
-                    return {'skills': [dict(name=s['name'], description=s['description'],
-                                            enabled=s['name'] not in disabled)
-                                       for s in _skills(folder, config, include_disabled=not project)]}
-                if action == 'toggle':
-                    if not isinstance(data.get('enabled'), bool):
-                        raise ValueError('Invalid library selection.')
-                    selection['enabled'] = data['enabled']
-                else:
-                    disabled = data.get('disabled_skills')
-                    if not isinstance(disabled, list) or not all(isinstance(s, str) for s in disabled):
-                        raise ValueError('Invalid skill selection.')
-                    if project:
-                        # The project picker omits globally hidden rows. Keep their previous local state.
-                        hidden = set(config.get('disabled_skills', []))
-                        disabled = set(disabled) | hidden.intersection(selection['disabled_skills'])
-                    selection['disabled_skills'] = sorted(disabled)
-                _save(folder, config, project)
             else:
-                raise ValueError('Unknown library action or missing project.')
-        return {'libraries': _list(project)}
+                raise ValueError('Unknown library action.')
+        return {'libraries': _list()}
 
 
 def commands() -> list[dict]:
@@ -220,7 +162,7 @@ def commands() -> list[dict]:
         for folder, config in _libraries():
             library = config['name']
             prefix = re.sub('[^a-zA-Z0-9_-]+', '-', library).strip('-') or folder.name[:8]
-            for skill in _skills(folder, config):
+            for skill in session.skills_in(folder / 'skills', 'network'):
                 name = skill['name'].lower()
                 if re.fullmatch('[a-z0-9][a-z0-9_-]*', name):
                     items.append((name, prefix, folder.name, skill, library))
@@ -234,17 +176,3 @@ def commands() -> list[dict]:
         result.append(dict(name=token, kind='skill', path=skill['path'],
                            description=f"[{library}] {skill['description']}"[:200]))
     return sorted(result, key=lambda c: c['name'].lower())
-
-
-def indexes(project: str | None) -> list[dict]:
-    if not project:
-        return []
-    with _LOCK:
-        result = []
-        for folder, config in _libraries():
-            if not config['projects'].get(project, {}).get('enabled'):
-                continue
-            index = _index(folder, project)
-            if index.stat().st_size:
-                result.append(dict(name=config['name'], description=config['description'], index=str(index)))
-        return result

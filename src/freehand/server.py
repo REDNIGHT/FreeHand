@@ -1523,8 +1523,7 @@ class Handler(BaseHTTPRequestHandler):
             return {"directories": [str(p) for p in directories]}
         if parts == ["api", "net-skills"]:
             try:
-                folder = str(hub.folder(data["folder"])) if data.get("folder") else None
-                return net_skills.manage(data, folder)
+                return net_skills.manage(data)
             except (OSError, ValueError) as exc:
                 raise ApiError(400, str(exc)) from None
         if parts == ["api", "settings", "open"]:

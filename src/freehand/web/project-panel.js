@@ -3,8 +3,7 @@ window.freehandProject = (() => {
   const tr = (en, zh) => document.documentElement.lang === 'zh-CN' ? zh : en;
   const pages = [['project', 'Project', '项目'], ['projectTrees', 'Worktrees', '工作树'],
     ['projectBranches', 'Branches', '分支']];
-  const tabs = () => view.projectView.nodeId ? [] : [
-    ...(view.projectView.vcs ? pages : pages.slice(0, 1)), ['projectSkills', 'Network skills', '网络技能库']];
+  const tabs = () => view.projectView.nodeId ? [] : view.projectView.vcs ? pages : pages.slice(0, 1);
   const { button, get } = freehandPanels;
   function select(p, nodeId = null) {
     return freehandTaskPanel.leave(() => {
@@ -44,7 +43,6 @@ window.freehandProject = (() => {
     const reload = button('icon refresh', tr('Refresh', '刷新'), icon('refresh'));
     reload.onclick = () => open(kind);
     openDrawer(kind, tr(en, zh), [reload], [body]);
-    if (kind === 'projectSkills') return window.freehandNetSkills.panel(body, project.path);
     body.append(el('p', 'lede', tr('Loading…', '加载中…')));
     const action = { project: 'project-info', projectTrees: 'worktree-snapshot', projectBranches: 'project-branches' };
     try {
