@@ -790,6 +790,8 @@ class Controller:
                     if self.dispatches:
                         self.dispatches.clear()
                         self.dispatch_changed()
+                    if self.stopping:
+                        break                        # Stop came while the finished turn's file changes were compared
                     # Leave follow-ups in their original slots until the chosen route is ready. On failure the
                     # normal checkout cleanup cancels any pending move and returns the unsent text and images.
                     changed = bool(self.pending)

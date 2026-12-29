@@ -5071,6 +5071,7 @@ for (const images of Object.values(draftImages)) restoreImageURLs(images);
 const draftKey = () => view.session || (view.newParent
   ? `child:${view.newParent}:${place() || ""}` : `new:${place() || ""}`);
 let draftTimer = 0;
+let firstSendDraft = null;
 let draftReady = false;
 const draftsTouched = new Set();                      // only these are this tab's to write: another tab has its own
 // The same for attachments. Their lists change in place, and a file's preview is added to it later, so what tells is a
@@ -5081,26 +5082,43 @@ const attachmentsSaved = { "freehand.draftImages": copyAttachments(draftImages),
                            "freehand.draftFiles": copyAttachments(draftFiles) };
 const sameAttachments = (a = [], b = []) => a.length === b.length
   && a.every((item, i) => Object.keys({ ...item, ...b[i] }).every((k) => item[k] === b[i][k]));
-function saveAttachments(name, all) {
+function saveAttachments(name, all, accepted) {
   const before = attachmentsSaved[name], now = copyAttachments(all);
   const changed = Object.keys({ ...before, ...now }).filter((key) => !sameAttachments(before[key], now[key]));
   attachmentsSaved[name] = now;
   if (!changed.length) return;
   const stored = recall(name, {});
-  for (const key of changed) { if (now[key]?.length) stored[key] = now[key]; else delete stored[key]; }
+  for (const key of changed) {
+    // Do not remove attachments another tab replaced while the first send was pending.
+    if (key === accepted?.key && !sameAttachments(stored[key], before[key])) continue;
+    if (now[key]?.length) stored[key] = now[key]; else delete stored[key];
+  }
   keep(name, stored);
 }
-function saveDrafts() {
+function saveDrafts({ accepted } = {}) {
   clearTimeout(draftTimer);
   try {
+    const pending = firstSendDraft;
+    const edited = pending && draftsTouched.has(pending.key);
     const stored = JSON.parse(localStorage.getItem("freehand.drafts") || "{}");
-    for (const key of draftsTouched) { if (key in drafts) stored[key] = drafts[key]; else delete stored[key]; }
+    for (const key of draftsTouched) {
+      delete stored[key];  // Reinsert edits at the end: the cap below evicts in key order.
+      if (key in drafts) stored[key] = drafts[key];
+    }
     draftsTouched.clear();
+    // Keep an unacknowledged first attachment in the recovery copy, not in the live composer.
+    if (pending?.text && (edited || (pending.savedKey !== pending.key && !(pending.key in stored)))) {
+      pending.savedKey = pending.key;
+      pending.savedText = [pending.text, drafts[pending.key]].filter(Boolean).join("\n\n");
+      stored[pending.key] = pending.savedText;
+    }
     const keys = Object.keys(stored);
     for (const key of keys.slice(0, Math.max(0, keys.length - 40))) delete stored[key];   // bounded
     localStorage.setItem("freehand.drafts", JSON.stringify(stored));
-    saveAttachments("freehand.draftImages", draftImages);
-    saveAttachments("freehand.draftFiles", draftFiles);
+    const withPending = (all, items) => items?.length
+      ? { ...all, [pending.key]: [...items, ...(all[pending.key] || [])] } : all;
+    saveAttachments("freehand.draftImages", withPending(draftImages, pending?.images), accepted);
+    saveAttachments("freehand.draftFiles", withPending(draftFiles, pending?.files), accepted);
   } catch { /* full or private */ }
 }
 function syncAttachments(name, before, stored) {
@@ -5149,7 +5167,10 @@ function keepDraft() {
   window.freehandSuggestions?.draftChanged();
   const key = draftKey(), had = !view.tree && hasDraft(key);
   const text = draftText();
-  if ((drafts[key] || "") !== text) draftsTouched.add(key);
+  if ((drafts[key] || "") !== text) {
+    draftsTouched.delete(key);  // Several edits can share a save timer.
+    draftsTouched.add(key);
+  }
   if (text) drafts[key] = text; else delete drafts[key];
   if (view.images.length || pendingAttachments().some((r) => r.image)) draftImages[key] = view.images;
   else delete draftImages[key];
@@ -6141,6 +6162,7 @@ async function send(mode = "steer") {
     }, 800);
   }
   const giveBack = () => {
+    firstSendDraft = null;                         // the regular draft will own the attachments again
     if (first?.isConnected) {
       first.remove();
       if (!log.childElementCount) log.append(welcome(true));
@@ -6165,6 +6187,10 @@ async function send(mode = "steer") {
       ? () => openFolder(folder, parent) : () => guard(openSession)(key);
     toast("Message not sent. It is kept as a draft where you wrote it.", ["Go back", back]);
   };
+  if (first && (images.length || files.length)) {
+    // The draft key moves from the welcome page to the new session as soon as it opens.
+    firstSendDraft = { get key() { return key; }, text: typed, images, files };
+  }
   input.value = "";
   quoteLabels.clear();
   view.images = [];
@@ -6208,14 +6234,25 @@ async function send(mode = "steer") {
   } finally {
     clearTimeout(delay);
     first?.querySelector(".starting")?.remove();
+    if (firstSendDraft) {
+      const accepted = firstSendDraft;
+      firstSendDraft = null;
+      // Only clear our own recovery text, not a newer draft from another tab.
+      if (accepted.savedKey === key && recall("freehand.drafts", {})[key] === accepted.savedText) {
+        draftsTouched.add(key);
+      }
+      saveDrafts({ accepted });
+    }
     view.sending = false;
     drawInputMode();
   }
 }
 
 const runShell = async (text) => {
+  const submitted = input.value;
   const share = !text.startsWith("!!");
   const command = text.slice(share ? 1 : 2).trim();
+  let sentSession;
   if (!command) {
     notice("Write a command after ! to run it in your shell (!! keeps its output from the model).");
     return;
@@ -6224,7 +6261,8 @@ const runShell = async (text) => {
   view.sending = true;
   try {
     if (!(await ensureSession())) return;
-    input.value = "";
+    // The new session carries the composer, including edits made while it was opening.
+    if (input.value === submitted) input.value = "";
     grow();
   } catch (err) {
     notice(err.message);
@@ -6232,9 +6270,23 @@ const runShell = async (text) => {
   } finally { view.sending = false; drawInputMode(); }
   try {
     log.querySelector(".welcome")?.remove();
+    sentSession = view.session;
     await api(at("shell"), { command, share });
   } catch (err) {
-    if (!input.value.trim()) putInInput(text);       // not run: the command back, to try again
+    // Before dispatch the command is still in the composer. Never mix a shell command with a newer draft.
+    // A file can still be reading and not yet appear in the draft's attachments.
+    const canRestore = sentSession && !hasDraft(sentSession) && !attachmentReads.some((r) => r.key === sentSession);
+    if (sentSession && sentSession !== view.session) {
+      if (canRestore && !drafts[sentSession]) {
+        drafts[sentSession] = text;
+        draftsTouched.add(sentSession);
+        saveDrafts();
+        if (view.overview) drawSessions();
+      }
+      toast(err.message, ["Go back", () => guard(openSession)(sentSession)]);
+      return;
+    }
+    if (canRestore && !input.value.trim()) putInInput(text);
     notice(err.message);
   }
 };
