@@ -307,6 +307,7 @@ def assert_sidebar_controls(page, tree):
       const centers = icons.map(i => { const r = i.getBoundingClientRect(); return r.left + r.width / 2; });
       return buttons.map(b => b.id).join() === 'settings,quick,inbox,new,hide-side'
         && !nav.innerText.trim() && find.parentNode.hidden
+        && logo.width === Math.min(94, document.querySelector(".brand .logo").clientWidth)
         && logo.width >= 60 && logo.left >= side.left && logo.right <= bounds.left
         && bounds.right === hide.right && side.right - hide.right <= 10 && nav.scrollWidth <= nav.clientWidth
         && [logo, hide].every(r => Math.abs(r.top + r.height / 2 - bounds.top - bounds.height / 2) < 1)
@@ -354,7 +355,8 @@ def test_service_fits_beside_logo_or_hides_without_moving_navigation(client, chr
     assert page.eval("""(() => {
         const logo = [...document.querySelectorAll('.logo img')].find(i => i.offsetWidth).getBoundingClientRect();
         const service = $('service').getBoundingClientRect();
-        return logo.right <= service.left && service.right <= $('settings').getBoundingClientRect().left
+        return logo.width === 94 && logo.right <= service.left
+            && service.right <= $('settings').getBoundingClientRect().left
             && Math.abs(logo.top + logo.height / 2 - service.top - service.height / 2) < 1
             && !!$('service').querySelector('.quota-ring');
     })()""")
