@@ -355,15 +355,15 @@ function initConversationTree() {
         n.parent.count += n.count + 1;
         for (const k of kinds) n.parent.total[k] += n.total[k];
       }
-      const open = !folded.has(id);
+      const open = !project.unloaded && !folded.has(id);
       const box = el("section", "proj" + (project.path === view.cwd ? " here" : "") + (open ? " open" : ""));
       box.projectPath = project.path;
       const head = projectHead(project, open, () => toggle(id));
-      if (project.path && !project.missing) {
+      if (project.path && !project.missing && !project.unloaded) {
         head.querySelector(".tools").prepend(button("diamond", "New empty node", "tree-add-empty",
           guard(() => editEmpty(project, "create"))));
       }
-      bindFolding(head, id);
+      if (!project.unloaded) bindFolding(head, id);
       top.row = head;
       if (!open && top.count) showStatus(top);
       box.append(head);

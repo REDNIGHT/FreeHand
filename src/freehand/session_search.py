@@ -60,7 +60,7 @@ def _messages(d: Path, offset: int, size: int, boundary: bytes | None = None) ->
     return texts, offset, digest if complete else None
 
 
-def _refresh(db: sqlite3.Connection, found: list[Session]) -> None:
+def _refresh(db: sqlite3.Connection, found: list[Session], *, prune: bool) -> None:
     db.execute("PRAGMA secure_delete=ON")
     db.execute("BEGIN IMMEDIATE")
     db.execute("CREATE TABLE IF NOT EXISTS journals (sid TEXT PRIMARY KEY, stamp TEXT, boundary BLOB)")
@@ -92,6 +92,9 @@ def _refresh(db: sqlite3.Connection, found: list[Session]) -> None:
         db.executemany("INSERT INTO messages VALUES (?, ?, ?)",
                        ((sid, text, text.lower().encode()) for text in messages))
         db.execute("INSERT OR REPLACE INTO journals VALUES (?, ?, ?)", (sid, encoded if digest else None, digest))
+    # Startup preheats only loaded projects. Only a full search can identify removed sessions.
+    if not prune:
+        return
     for sid in known:
         db.execute("DELETE FROM messages WHERE sid=?", (sid,))
         db.execute("DELETE FROM journals WHERE sid=?", (sid,))
@@ -146,7 +149,7 @@ def _lines(db: sqlite3.Connection, found: list[Session], needle: str, limit: int
 
 
 class Index:
-    def __init__(self, summaries: Callable[[], list[Session]]) -> None:
+    def __init__(self, summaries: Callable[[bool], list[Session]]) -> None:
         self.lock = threading.Lock()
         self.summaries = summaries
         self.path = auth.home() / "search.sqlite3"
@@ -157,7 +160,7 @@ class Index:
             if isinstance(path, Path):
                 path.chmod(0o600)
             with db:
-                _refresh(db, found)
+                _refresh(db, found, prune=bool(needle))
             return _lines(db, found, needle, limit) if needle else {}
 
     def lookup(self, needle: str, limit: int = 40, *, cancelled: Callable[[], bool] = lambda: False) -> Snapshot:
@@ -165,7 +168,7 @@ class Index:
         with self.lock:
             if cancelled():
                 return [], {}
-            found = [s for s in self.summaries() if s.get("cwd")]
+            found = [s for s in self.summaries(not needle) if s.get("cwd")]
             try:
                 lines = self._query(self.path, found, needle, limit)
             except (OSError, sqlite3.DatabaseError) as exc:

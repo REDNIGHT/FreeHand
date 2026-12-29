@@ -34,6 +34,10 @@
       "properties": {
         "added": { "$ref": "#/definitions/strings" },
         "hidden": { "$ref": "#/definitions/strings" },
+        "unloaded": {
+          "description": "Unloaded project paths mapped to the last question time for sidebar ordering.",
+          "type": "object", "additionalProperties": { "type": "number" }
+        },
         "names": {
           "description": "Custom project display names keyed by absolute folder path.",
           "type": "object", "additionalProperties": { "type": "string" }
