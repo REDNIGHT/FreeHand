@@ -202,6 +202,60 @@ def test_project_worktree_management_without_session(client, chrome_page):
     assert not page.exceptions
 
 
+def test_project_agents_preview_edit_and_refresh(client, chrome_page):
+    page = chrome_page
+    git_repo(client.hub.cwd)
+    path = client.hub.cwd / 'AGENTS.md'
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for('!!view.overview && !!view.cwd')
+    select(page)
+    section = "document.querySelector('.project-agents')"
+    assert '暂无 AGENTS.md' in page.eval(f'{section}.innerText')
+    click(page, '.project-agents .btn')
+    rules = '# 项目开发规范\n\n- 修改前阅读项目文档。\n- 提交前运行 `pytest`。\n'
+    page.call('Input.insertText', {'text': rules})
+    click(page, '.project-agents .ink')
+    page.wait_for(f"{section}.querySelector('h1')?.textContent === '项目开发规范'")
+    assert path.read_bytes().decode() == rules
+    assert page.eval(f"{section}.querySelector('li code').textContent") == 'pytest'
+    page.eval("navigator.clipboard.writeText = async text => { window.copied = text; }")
+    click(page, '.project-agents .icon')
+    assert page.eval('window.copied') == rules
+    click(page, '.project-agents .btn')
+    assert page.eval(f"{section}.querySelector('textarea').value") == rules
+    page.call('Input.insertText', {'text': '待取消'})
+    click(page, '.project-agents .btn:not(.ink)')
+    assert path.read_bytes().decode() == rules
+    click(page, '.project-agents .btn')
+    review_screenshots(page, 'project-agents-edit')
+    page.eval("document.querySelector('.project-agents textarea').value = ''")
+    click(page, '.project-agents .ink')
+    page.wait_for(f"{section}.innerText.includes('暂无内容')")
+    assert path.read_bytes() == b''
+    path.write_text(rules + '\n## 代码风格\n\n优先复用现有实现，保持改动简洁。', encoding='utf-8')
+    click(page, '#drawer-tools .refresh')
+    page.wait_for(f"{section}?.querySelector('h2')?.textContent === '代码风格'")
+    review_screenshots(page, 'project-agents')
+    assert not page.exceptions
+
+
+def test_project_agents_preserve_external_changes_and_unreadable_files(client, tmp_path):
+    path = client.hub.cwd / 'AGENTS.md'
+    args = dict(folder=str(path.parent), previous=None, text='updated\n')
+    assert post(client, 'project-agents', folder=str(tmp_path), previous=None, text='other')[0] == 404
+    path.write_bytes(b'new\r\n')
+    assert post(client, 'project-agents', **args)[0] == 409
+    assert path.read_bytes() == b'new\r\n'
+    args['previous'] = 'new\r\n'
+    assert post(client, 'project-agents', **args)[0] == 200
+    assert path.read_bytes() == b'updated\r\n'
+    path.write_bytes(b'\xff')
+    info = get(client, 'project-info', folder=args['folder'])[1]
+    assert info['agents_error'] and 'agents' not in info
+    assert post(client, 'project-agents', **args)[0] == 400
+    assert path.read_bytes() == b'\xff'
+
+
 def test_project_scope(client, tmp_path):
     folder = str(client.hub.cwd)
     assert get(client, 'project-info', folder=str(tmp_path))[0] == 404

@@ -53,7 +53,7 @@
 | F037 | 对话级 Bot：职责、记忆内引用技能、手动 AI 整理记忆与例行任务只读入口 | `bot-panel`、`bot` | 适配 | 无等价实现 |
 | F038 | `/wait` 等待引用对话空闲后发送 | `local-dev-wait` | 应用层 | 无 |
 | F039 | 对话模式菜单：正常、只读、禁止输入 | `FreeHand-Waterfall-01` | 适配 | 无 |
-| F040 | 对话树选中项目，空白对话区与项目设置、工作树、只读分支分页 | `FreeHand-Waterfall-03` | 应用层 | 无等价实现 |
+| F040 | 对话树选中项目，空白对话区与项目、工作树、只读分支分页 | `FreeHand-Waterfall-03` | 应用层 | 无等价实现 |
 | F041 | 瀑布流项目面板：工作树流、阶段队列、调度执行、归档与流信息 | `waterfall-panel` | 适配 | 无等价实现 |
 | F042 | 已有会话跨已保存连接切换模型 | `sync/upstream-features` | 应用层 | #1038 |
 | F043 | 对话内查找默认只查问答，可包含执行过程 | `sync/upstream-features` | 应用层 | #1037 |
@@ -134,7 +134,7 @@
 | F028、F037、F041 | `control.py`、`extensions/turn_prompt.py`、`auto_merge.py`、`bot_context.py` | 临时组合，不写入历史 |
 | F038 | `commands/wait.py`、`server.py`、`control.py`、`web/app.js`、`web/conversation-tree.js` | 内存等待，复用排队附件和撤回 |
 | F039 | `extensions/read_only.py`、`control.py`、`hooks.py`、`web/app.js`、`scheduler/` | 会话 `read_only`、`input_locked` |
-| F040 | `web/project-panel.*`、`workbench.py`、`task_panel.py` | 复用项目脚本、资料目录与 F033 快照；不新建会话 |
+| F040 | `web/project-panel.*`、`workbench.py`、`task_panel.py` | 预览、复制、创建和编辑根目录 `AGENTS.md`；复用项目脚本、资料目录与 F033 快照；不新建会话 |
 | F041 | `waterfall.py`、`waterfall_checkout.py`、`web/waterfall.*` | `flow` 存顺序与暂停状态；`waterfall.json` 存阶段、排队时间、消息、停止原因与是否等待回复 |
 | F041 流命令 | `commands/flow.py`、`workbench.py` | 按需查询同项目各流，置顶对话在本流建任务、发消息、排队 |
 | F042 | `connections.py`、`control.py`、`ui.py`、`web/app.js` | 按会话更新路由，跨格式转换历史，不切换全局连接 |

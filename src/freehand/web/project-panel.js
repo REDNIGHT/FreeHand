@@ -97,6 +97,10 @@ window.freehandProject = (() => {
     });
     draw();
     body.append(heading, list, el('h3', '', tr('Task source folders', '任务资料目录')));
+    sources(body, folder, data, current);
+    agents(body, folder, data, current);
+  }
+  function sources(body, folder, data, current) {
     if (data.directory_error) { body.append(el('p', 'wb-error', data.directory_error)); return; }
     const form = el('form', 'project-sources');
     const fieldInput = el('input', 'wb-filter');
@@ -125,6 +129,59 @@ window.freehandProject = (() => {
     form.append(fieldInput, choose, el('button', 'btn', tr('Save', '保存')));
     body.append(form, el('p', 'lede', tr('Shared by all worktrees. Separate relative paths with semicolons.',
       '所有工作树共用。填写相对路径，多个目录用分号分隔。')));
+  }
+  function agents(body, folder, data, current) {
+    const section = el('section', 'project-agents');
+    const heading = el('div', 'project-heading');
+    const actions = el('div', 'wb-row');
+    const content = el('div');
+    heading.append(el('h3', '', 'AGENTS.md'), actions);
+    section.append(heading, content);
+    body.append(section);
+    if (data.agents_error) {
+      content.append(el('p', 'wb-error', tr('Cannot read AGENTS.md: ', '无法读取 AGENTS.md：') + data.agents_error));
+      return;
+    }
+    function editText() {
+      const input = el('textarea', 'raw');
+      input.setAttribute('aria-label', 'AGENTS.md');
+      input.value = data.agents ?? '';
+      const cancel = button('btn', '', tr('Cancel', '取消'));
+      const save = button('btn ink', '', tr('Save', '保存'));
+      cancel.onclick = draw;
+      save.onclick = guard(async () => {
+        section.inert = true;
+        try {
+          const result = await api('/api/workbench/project-agents', {
+            folder, previous: data.agents, text: input.value,
+          });
+          if (current()) { data.agents = result.agents; draw(); }
+        } finally { section.inert = false; }
+      });
+      actions.replaceChildren(cancel, save);
+      content.className = 'wb-field';
+      content.replaceChildren(input);
+      input.focus();
+    }
+    function draw() {
+      const text = data.agents;
+      const edit = button('btn', '', text === null ? tr('Create', '创建') : tr('Edit', '编辑'));
+      edit.onclick = editText;
+      actions.replaceChildren(edit);
+      if (!text) {
+        content.className = '';
+        const empty = text === null ? tr('No AGENTS.md yet', '暂无 AGENTS.md') : tr('No content', '暂无内容');
+        content.replaceChildren(el('p', 'lede', empty));
+        return;
+      }
+      const copyText = button('icon', tr('Copy Markdown', '复制 Markdown'), icon('copy'));
+      copyText.onclick = () => copy(text, tr('Copied', '已复制'), copyText);
+      actions.prepend(copyText);
+      content.className = 'say raw';
+      content.innerHTML = markdown(text);
+      bindReplyImages(content);
+    }
+    draw();
   }
   function branches(body, data, reload) {
     const search = el('input', 'wb-filter');

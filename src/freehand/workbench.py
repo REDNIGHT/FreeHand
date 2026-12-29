@@ -7,8 +7,10 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -355,6 +357,37 @@ def parse_mcp(command: str, pairs: str) -> tuple[list[str], dict[str, str]]:
     return argv, dict(item.split("=", 1) for item in entries)
 
 
+def project_agents(path: Path) -> str | None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    require(stat.S_ISREG(info.st_mode), "AGENTS.md is not a regular file.")
+    require(info.st_size <= 1_000_000, "AGENTS.md is larger than 1 MB.")
+    return path.read_bytes().decode("utf-8")
+
+
+def save_project_agents(path: Path, data: dict) -> str:
+    text = data.get("text")
+    require(isinstance(text, str) and "previous" in data, "Missing AGENTS.md content.")
+    old = project_agents(path)
+    require(old == data["previous"], "AGENTS.md changed. Refresh the project before saving.", 409)
+    if old and "\r\n" in old:
+        text = text.replace("\r\n", "\n").replace("\n", "\r\n")
+    raw = text.encode("utf-8")
+    require(len(raw) <= 1_000_000, "AGENTS.md is larger than 1 MB.")
+    tmp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    try:
+        with tmp:
+            tmp.write(raw)
+        if old is not None:
+            os.chmod(tmp.name, stat.S_IMODE(path.stat().st_mode) & 0o777)
+        osutil.replace(tmp.name, path)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+    return text
+
+
 def scripts(project: str | None) -> list[dict]:
     """The person's own commands for a project (Run in the header), from their config.json, never from the
     repository: opening a folder runs nothing from it."""
@@ -621,6 +654,10 @@ class Workbench:
                     return {"root": str(root), **hgflow.branch_view(root)}
                 return gitflow.branch_view(git_root(cwd))
             info = worktree_snapshot.project_info(cwd)
+            try:
+                info["agents"] = project_agents(cwd / "AGENTS.md")
+            except (ValueError, OSError) as exc:
+                info["agents_error"] = str(exc)
             try:
                 info.update(task_panel.location(cwd, task_panel.project_settings(project)))
             except (ValueError, OSError) as exc:
@@ -991,10 +1028,15 @@ class Workbench:
             _, _, project = self.place(data)
             require(project, "Project scripts belong to a project; this conversation has none.", 409)
             return {"items": save_scripts(project, data.get("items"))}
-        if action == "project-sources":
+        if action in ("project-sources", "project-agents"):
             from freehand import task_panel
             controller, cwd, project = self.place(data)
             require(not controller and project and cwd.is_dir(), "Choose a project folder.")
+            if action == "project-agents":
+                try:
+                    return {"agents": save_project_agents(cwd / "AGENTS.md", data)}
+                except OSError as exc:
+                    raise WorkbenchError(str(exc)) from None
             with task_panel.locked():
                 return task_panel.location(cwd, task_panel.project_settings(project), data)
         if action == "git" and not data.get("session"):

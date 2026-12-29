@@ -16,4 +16,8 @@
 .project-scripts code { color: var(--muted); font-size: 12px; white-space: pre-wrap; }
 .project-sources { display: flex; gap: 6px; }
 .project-sources input { flex: 1; min-width: 0; }
+.project-agents { min-width: 0; }
+.project-agents .project-heading { margin-bottom: 12px; }
+#drawer .project-agents .say h2 { font-size: 1.2em; margin: 20px 0 8px; white-space: normal; }
+.project-agents .wb-field textarea { min-height: 32vh; line-height: 1.55; }
 .project-panel #project-init { max-width: 100%; }
