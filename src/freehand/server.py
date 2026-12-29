@@ -446,18 +446,20 @@ class Hub:
             found = self.listed_sessions(lambda s: _interactive(s) and bool(session.project_path(s))
                                          and session.project_path(s) not in unloaded)
         # Keep unloaded projects in recency order without reading their messages on each poll.
-        last = dict(unloaded)
+        last_asked = dict(unloaded)
         archived: dict[str, int] = {}
         for s in found:
             folder = session.project_path(s)
-            if s.get("interactive") and folder:          # a worktree's conversations are listed under its project
+            if not folder or not _interactive(s):
+                continue
+            if folder not in rows:
+                rows[folder] = []
                 if unloaded:
-                    last.setdefault(folder, s["asked"])
-                if s.get("archived"):
-                    archived[folder] = archived.get(folder, 0) + 1
-                    rows.setdefault(folder, [])
-                    continue
-                rows.setdefault(folder, []).append(s)
+                    last_asked.setdefault(folder, s["asked"])
+            if s.get("archived"):
+                archived[folder] = archived.get(folder, 0) + 1
+            else:
+                rows[folder].append(s)
         for path, asked in unloaded.items():
             if asked:
                 rows.setdefault(path, [])
@@ -465,7 +467,7 @@ class Hub:
                  if p not in rows and Path(p).is_dir()]
         hidden = set(saved.get("hidden") or []) - {str(cwd)}
         every = set(every)
-        ordered = sorted(rows, key=last.get, reverse=True) if unloaded else list(rows)
+        ordered = sorted(rows, key=last_asked.get, reverse=True) if unloaded else list(rows)
         shown = [p for p in ordered + fresh if p not in hidden]
         names = project_names(shown, saved.get("names") or {})
         projects = []
@@ -551,18 +553,23 @@ class Hub:
             session.write_settings(settings)
         return path
 
+    def _idle_project_sessions(self, path: str) -> list[dict[str, Any]]:
+        if self.waterfall.active:
+            nodes = self.waterfall.layout(background=True).empty_nodes
+            if any(nodes.get(fid, {}).get("project") == path for fid in self.waterfall.active):
+                raise ApiError(409, "A flow is running in this project.")
+        rows = self.listed_sessions(lambda s: _interactive(s) and session.project_path(s) == path)
+        for s in rows:
+            controller = self.controllers.get(s["id"])
+            if (controller and (controller.busy or controller.elsewhere)) or workbench.locked(s["path"]):
+                raise ApiError(409, "A conversation is running in this project.")
+        return rows
+
     def set_project_loaded(self, path: Any, loaded: Any) -> None:
         if not isinstance(path, str) or not Path(path).is_absolute() or not isinstance(loaded, bool):
             raise ApiError(400, "Choose a project and loading state.")
         with self.waterfall.lock:
-            if not loaded:
-                if self.waterfall.active:
-                    nodes = self.waterfall.layout(background=True).empty_nodes
-                    if any(nodes.get(fid, {}).get("project") == path for fid in self.waterfall.active):
-                        raise ApiError(409, "A flow is running in this project.")
-                rows = self.listed_sessions(lambda s: _interactive(s) and session.project_path(s) == path)
-                if any(self.row(s)["busy"] or workbench.locked(s["path"]) for s in rows):
-                    raise ApiError(409, "A conversation is running in this project.")
+            rows = [] if loaded else self._idle_project_sessions(path)
             with session._settings_lock():
                 settings = session.read_settings()
                 saved = settings.setdefault("web_projects", {})
