@@ -574,7 +574,9 @@ window.freehandWaterfall = (() => {
         identity: tree.identity}, project);
       await loadOverview();
       if (path === project) await load(project);
-      else if (detail.id === flow.id && detail.body.isConnected) await info(project, flow.id);
+      if (detail?.id === flow.id && detail.body.isConnected) {
+        await info(project, flow.id, path === project ? lanes : null);
+      }
     });
     const items = result.worktrees.map(tree => ({
       title: tree.path, match: `${tree.path} ${tree.branch}`, selected: tree.path === flow.worktree,
@@ -681,14 +683,20 @@ window.freehandWaterfall = (() => {
     body.replaceChildren(el('h2', 'raw', f.title), details);
   }
   async function info(project, id, all) {
-    const body = el('div', 'workbench project-panel wf-info');
+    // Board updates replace only the summary, not an active memory editor.
+    const body = el('div'), panel = el('div', 'workbench project-panel wf-info');
+    panel.append(body);
     detail = {path: project, id, body};
-    openDrawer('flowInfo', tr('Flow info', '流信息'), [], [body]);
+    openDrawer('flowInfo', tr('Flow info', '流信息'), [], [panel]);
     try {
       const data = all || (await api(url + query(project))).flows;
       if (detail.body !== body || !body.isConnected) return;
       const f = data.find(lane => lane.id === id);
-      if (f) describe(body, f, data);
+      if (!f) return;
+      describe(body, f, data);
+      await freehandBotPanel.flush(id);
+      const memory = await act('memory', {flow: id, action: 'get'}, project);
+      if (detail.body === body && panel.isConnected) freehandBotPanel.sharedMemory(panel, project, memory, id);
     } catch (err) { if (body.isConnected) toast(err.message); }
   }
   return {sync, info, remove, taskPanel, refreshTask, tasksChanged};

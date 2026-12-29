@@ -12,6 +12,7 @@ import time
 
 from freehand import checkout_draft, checkout_guard, conversation_branch, conversation_tree, gitflow, hgflow, hgshares
 from freehand import project_access, session, tree_delete, vcs, waterfall_checkout, workbench
+from freehand.extensions import flow_memory
 from freehand.runtime import auth
 from freehand.workbench import WorkbenchError, require
 
@@ -671,6 +672,8 @@ class Waterfall:
             fid = data.get('flow')
             tree = self.layout()
             flow = node_for(tree, fid, path)['flow']
+            if action == 'memory':
+                return flow_memory.operate(fid, root, flow, data)
             if action == 'create':
                 return self.create(path, fid, flow, data)
             if action == 'preview':
@@ -693,6 +696,7 @@ class Waterfall:
                 # Promoted children are ordinary conversations. Keep their read-only setting, not the queue lock.
                 for child in children:
                     self.save(self.hub.controller(child['id']), None)
+                flow_memory.path(fid).unlink(missing_ok=True)
             elif action == 'start':
                 require(fid not in self.active, 'Already running. 本流已在运行。', 409)
                 # Reserve before checking controllers: a concurrent send must either see the lock or be seen busy.

@@ -170,7 +170,8 @@ def test_board_and_details(board, chrome_page):
     assert page.eval("[...document.querySelectorAll('.wf-info dt')].map(e => e.innerText)") == ['工作树', '分支', '主线']
     assert page.eval("[...document.querySelectorAll('.wf-info dd')].map(e => e.innerText)") == [
         board.flows()[1]['worktree'], 'feature/search', 'main']
-    assert page.eval("!document.querySelector('.wf-info button:not(.wf-switch), #drawer-tools button')")
+    page.wait_for("!!document.querySelector('.wf-info .flow-memory .bot-switch')")
+    assert page.eval("!document.querySelector('.wf-info button:not(.wf-switch,.bot-switch), #drawer-tools button')")
     assert page.eval("document.querySelector('.drawer-tabs').innerText") == '流信息'
     assert page.eval("document.querySelectorAll('.wf-lane').length") == 3
     lane = "document.querySelector('.wf-lane[aria-pressed=true]')"

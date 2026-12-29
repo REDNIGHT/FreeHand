@@ -621,8 +621,7 @@ class Workbench:
             else:
                 require(project and cwd.is_dir(), "Choose a project folder.")
             if action == "project-references":
-                items = project_memory.references(cwd, controller, network=data.get('prefix') == '//')
-                return {'items': [{'name': item['name'], 'description': item['description']} for item in items]}
+                return project_memory.suggestions(cwd, controller, data.get('prefix'))
             if action == "project-branches":
                 if root := vcs.hg_root(cwd):
                     return {"root": str(root), **hgflow.branch_view(root)}

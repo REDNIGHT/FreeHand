@@ -54,7 +54,7 @@
 | F038 | `/wait` 等待引用对话空闲后发送 | `local-dev-wait` | 应用层 | 无 |
 | F039 | 对话模式菜单：正常、只读、禁止输入 | `FreeHand-Waterfall-01` | 适配 | 无 |
 | F040 | 对话树选中项目，空白对话区与项目、工作树、只读分支分页 | `FreeHand-Waterfall-03` | 应用层 | 无等价实现 |
-| F041 | 瀑布流项目面板：工作树流、阶段队列、调度执行、归档与流信息 | `waterfall-panel` | 适配 | 无等价实现 |
+| F041 | 瀑布流项目面板：工作树流、阶段队列、调度执行、归档、流信息与流记忆 | `waterfall-panel` | 适配 | 无等价实现 |
 | F042 | 已有会话跨已保存连接切换模型 | `sync/upstream-features` | 应用层 | #1038 |
 | F043 | 对话内查找默认只查问答，可包含执行过程 | `sync/upstream-features` | 应用层 | #1037 |
 | F044 | 项目额外目录参与 `@` 文件补全 | `sync/upstream-features` | 应用层 | #968、#1092 |
@@ -133,12 +133,13 @@
 | F036 | `reading_bookmark.py`、`server.py`、`web/reading-bookmark.js` | 会话目录 `reading-position.json`；只存数字坐标 |
 | F037 | `bot_panel.py`、`web/bot-panel.*`、`scheduler/storage.py`、`web/scheduler.js` | 会话 `bot.json`；开关独立，计划只读 |
 | F037 | `extensions/bot_memory.py`、`Controller.send` | 普通对话回合，采用前不写记忆 |
-| F028、F037、F041 | `control.py`、`extensions/turn_prompt.py`、`auto_merge.py`、`bot_context.py` | 临时组合，不写入历史 |
+| F028、F037、F041、F065 | `control.py`、`extensions/turn_prompt.py`、`auto_merge.py`、`bot_context.py` | 临时组合，不写入历史 |
 | F038 | `commands/wait.py`、`server.py`、`control.py`、`web/app.js`、`web/conversation-tree.js` | 内存等待，复用排队附件和撤回 |
 | F039 | `extensions/read_only.py`、`control.py`、`hooks.py`、`web/app.js`、`scheduler/` | 会话 `read_only`、`input_locked` |
 | F040 | `web/project-panel.*`、`workbench.py`、`task_panel.py` | 复用项目脚本、资料目录与 F033 快照；不新建会话 |
 | F040 AI 项目规则 | `web/project-rules.js`、`project_rules.py` | 多工具规则预览、编辑、创建、导入及 AI 整理草稿 |
 | F041 | `waterfall.py`、`waterfall_checkout.py`、`web/waterfall.*` | `flow` 存顺序与暂停状态；`waterfall.json` 存阶段、排队时间、消息、停止原因与是否等待回复 |
+| F041 流记忆 | `extensions/flow_memory.py`、`waterfall.py` | `flow-memory/<流 ID>.json` 按流保存，默认关闭 |
 | F041 流命令 | `commands/flow.py`、`commands/flow_config.py`、`workbench.py` | 查询项目流；置顶对话建任务、配置、发消息、排队 |
 | F042 | `connections.py`、`control.py`、`ui.py`、`web/app.js` | 按会话更新路由，跨格式转换历史，不切换全局连接 |
 | F043 | `web/app.js`、`extensions/history.py` | 保留 64 轮窗口、分页和按需工具预览 |
@@ -175,7 +176,7 @@
 | F064 | `server.py`、`session.py`、`session_search.py`、`waterfall.py` | 按项目过滤摘要和搜索预热，保留排序 |
 | F064 侧栏 | `web/app.js`、`web/session-open.js`、`web/conversation-tree.js`、`web/waterfall.js` | 未加载时仅保留项目行，主动打开搜索结果时加载 |
 | F065 | `extensions/project_memory.py`、`extensions/turn_prompt.py`、`workbench.py` | `config.json` 按项目保存，默认关闭 |
-| F037、F065 编辑 | `web/bot-panel.js`、`extensions/project_memory.py`、`workbench.py` | 共用补全与引用解析，分开存储 |
+| F037、F041、F065 编辑 | `web/bot-panel.js`、`extensions/project_memory.py`、`workbench.py` | 共用补全与引用解析，分开存储 |
 
 F003 发送、排队转新轮和回退预览均使用增量索引计数。日志仅按 LF 分行，保留消息内的 Unicode 行分隔符。
 F007 时间轴模块负责跳转动画、中断与落点高亮；主界面提供分页导航和阅读位置基线。
@@ -205,7 +206,7 @@ F041 普通面板各流独立居中执行区，置顶、准备和排队超出中
 F041 左下版本按钮与归档互斥展开；按工作树展示最近 30 条提交、合并连线和提交详情，不与对话绑定。
 F041 每条流可将多个准备对话置顶用于管理。仅有置顶对话时在准备区上方显示，按最近置顶排序；可手动聊天，
 不参与排队。取消置顶回到准备，归档或删除后恢复不自动置顶。
-F041 每轮仅为流内对话追加一句身份提示和 `flow --help` 入口，区分普通任务和置顶管理对话。
+F041 默认每轮仅为流内对话追加一句身份提示和 `flow --help` 入口，区分普通任务和置顶管理对话。
 不附带流名、阶段或其他对话，不写入聊天历史。
 F041 `freehand flow list` 按需列出同项目流，并返回当前对话所属流和阶段；`flow show [流 ID]` 默认查本流，
 列出任务标题、阶段、状态和执行顺序（队首为 1）。加 `--archived` 包含归档。正文另用 `conversation show/search` 读取。
@@ -229,6 +230,8 @@ F041 流内对话右栏在 Bot 之后显示「流」分页，展示所属流、�
 执行消息在流分页全程可编辑并自动保存，仅从排队区进入执行区时发送，不影响当前回合。详情按需查询，不读取版本历史。
 每次调度前核对流、对话与实际工作树和分支。不一致时任务留在原位并停流，禁用的分支按钮仍保留黄色警告。
 F041 选中附有流的空节点或瀑布流底部流按钮，共用「流信息」分页，显示流名称、工作树路径、分支和主线。
+「主线」下方可开启流记忆，自动保存，支持 `/` 命令和技能、`//` 网络技能。仅本流对话（含置顶、自动执行）从下一轮共享。
+空白、关闭或超过 2,000 字符时不发送，保留原文。流改名、切换工作树、对话归档恢复不影响记忆；删除流后不再保留。
 工作树旁可切换至同仓库未绑定其他流的工作树。全量切换嵌套和归档对话；任一成员忙时拒绝，失败回滚，不删除原目录。
 流节点和流内任务在对话树中不可拖动，禁止在其下新建、派生、拖入或提升普通对话和空节点。流任务通过面板或置顶对话的 `flow create` 创建。
 选中流任务时，顶部「新建」在项目根级创建普通对话。归档区仅展示和恢复直属流的任务。
@@ -600,6 +603,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F039 | `test_read_only.py`、`test_web_read_only.py`、`test_web_compact_composer.py` |
 | F040 | `test_web_project_panel.py`、`test_web_conversation_tree.py` |
 | F041 | `test_waterfall.py`、`test_web_waterfall.py`、`test_web_layout.py`；[跨平台验收](todo/瀑布流.md#跨平台验收) |
+| F041 流记忆 | `test_flow_memory.py`、`test_web_waterfall.py` |
 | F041 流命令 | `test_flow_command.py`、`test_web_waterfall.py` |
 | F042 | `test_session_connection_move.py`、`test_terminal_model_connections.py`、`test_web_model_picker_groups.py` |
 | F043 | `test_web_timeline.py`、`test_web_history_window.py`、`test_history_pages.py` |

@@ -103,7 +103,7 @@ window.freehandProject = (() => {
     additionalFolders(body, data.additional_directories, current);
     body.append(el('h3', '', tr('Task source folders')));
     sources(body, folder, data, current);
-    freehandBotPanel.projectMemory(body, folder, data.memory);
+    freehandBotPanel.sharedMemory(body, folder, data.memory);
     freehandProjectRules(body, project, current, tr);
   }
   function additionalFolders(body, paths, current) {

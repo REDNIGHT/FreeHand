@@ -1,9 +1,8 @@
-// Bot and project notes share editing controls, never the message draft.
+// Bot, project and flow notes share editing controls, never the message draft.
 "use strict";
 (() => {
   const { tr } = window.freehandI18n;
   const path = sid => `/api/sessions/${sid}/bot`;
-  const projectPath = "/api/workbench/project-memory";
   const pending = new Map();
 
   // Keep edits, not elements: the drawer may have been replaced by the time a request finishes.
@@ -13,10 +12,9 @@
     while (edit.saving) await edit.saving;
     if (!edit.dirty) return;  // A failed write waits for the next edit, not an unrelated page event.
     edit.dirty = false;
-    const { sid, key, text } = edit;
-    const project = key === "project-memory";
-    const body = JSON.stringify(project ? { folder: sid, action: "memory", text } : { action: key, text });
-    edit.saving = fetch(project ? projectPath : path(sid), {
+    const { sid, key, text, target } = edit;
+    const body = JSON.stringify(target ? { ...target.params, action: "memory", text } : { action: key, text });
+    edit.saving = fetch(target?.url || path(sid), {
       method: "POST", headers: { ...window.freehandAuthHeaders(), "Content-Type": "application/json" },
       body, keepalive: new Blob([body]).size < 50000,
     }).then(readResponse).then(() => {
@@ -26,8 +24,8 @@
       edit.error = tr("Not saved: ") + e.message;
     }).finally(() => { edit.saving = null; });
     await edit.saving;
-    const warning = document.querySelector(`[data-module="${key}"].bot-editor .bot-error`);
-    if (warning && (project ? view.projectView?.path : view.session) === sid) warning.textContent = edit.error;
+    const box = document.querySelector(`[data-module="${key}"].bot-editor`);
+    if (box?.dataset.owner === sid) box.querySelector('[role="alert"]').textContent = edit.error;
   }
 
   function flush(sid) {
@@ -49,10 +47,11 @@
     return toggle;
   }
 
-  function editor(sid, key, value, label, placeholder, rows, setup) {
+  function editor(sid, key, value, label, placeholder, rows, setup, target) {
     const id = `${sid}:${key}`;
     const box = el("div", "bot-editor");
     box.dataset.module = key;
+    box.dataset.owner = sid;
     const title = el("label", "bot-module-name", label);
     title.htmlFor = `bot-${key}`;
     const area = el("textarea", "bot-input");
@@ -68,7 +67,7 @@
 
     area.addEventListener("input", () => {
       if (previewing?.()) return;
-      const edit = pending.get(id) || { sid, key };
+      const edit = pending.get(id) || { sid, key, target };
       clearTimeout(edit.timer);
       edit.text = area.value;
       edit.dirty = true;
@@ -81,7 +80,7 @@
 
   const referenceHint = () => tr("Type / for commands and skills, // for network skills");
 
-  function skillMenu(box, area) {
+  function skillMenu(box, area, load = prefix => freehandPanels.get("project-references", { prefix })) {
     const menu = el("div", "menu bot-suggestions");
     menu.id = `${box.dataset.module}-options`;
     menu.setAttribute("role", "listbox");
@@ -122,7 +121,7 @@
       const id = request;
       let choices;
       try {
-        lists[prefix] ??= freehandPanels.get("project-references", { prefix }).then(data => data.items);
+        lists[prefix] ??= load(prefix).then(data => data.items);
         choices = await lists[prefix];
       } catch (e) { delete lists[prefix]; toast(e.message); return; }
       if (request !== id || !area.isConnected || area.selectionStart !== caret) return;
@@ -322,15 +321,20 @@
     name.textContent = name.title = view.state?.title || name.textContent;
   });
 
-  function projectMemory(body, folder, data) {
-    const section = el("section", "bot-panel project-memory"), head = el("div", "project-heading");
-    const title = tr("Project memory");
+  function sharedMemory(body, folder, data, flow) {
+    const sid = flow || folder, key = flow ? "flow-memory" : "project-memory";
+    const target = flow ? { url: "/api/waterfall/flows/memory", params: { path: folder, flow } }
+      : { url: "/api/workbench/project-memory", params: { folder } };
+    const section = el("section", `bot-panel ${key}`), head = el("div", "project-heading");
+    const title = flow ? tr("Flow memory") : tr("Project memory");
     const toggle = modeSwitch(title, data.enabled, false);
     head.append(el("h3", "", title), toggle);
-    const note = el("div", "bot-hint", tr("When enabled, AI receives these notes each turn in this project."));
-    const box = editor(folder, "project-memory", data.memory, title, referenceHint(), 6, (box, label, area) => {
+    const note = el("div", "bot-hint", flow ? tr("When enabled, AI receives these notes each turn in this flow.")
+      : tr("When enabled, AI receives these notes each turn in this project."));
+    const box = editor(sid, key, data.memory, title, referenceHint(), 6, (box, label, area) => {
       label.hidden = true;
-      skillMenu(box, area);
+      skillMenu(box, area, flow ? prefix => api(target.url, { ...target.params, action: "references", prefix })
+        : undefined);
       const size = el("span", "bot-hint");
       box.append(size);
       const update = () => {
@@ -341,13 +345,13 @@
       };
       area.addEventListener("input", update);
       update();
-    });
+    }, target);
     box.hidden = !data.enabled;
     toggle.onclick = guard(async () => {
       toggle.disabled = true;
       try {
-        await flush(folder);
-        const result = await api(projectPath, { action: "set-enabled", folder, enabled: box.hidden });
+        await flush(sid);
+        const result = await api(target.url, { ...target.params, action: "set-enabled", enabled: box.hidden });
         toggle.setAttribute("aria-checked", String(result.enabled));
         box.hidden = !result.enabled;
       } finally { toggle.disabled = false; }
@@ -356,5 +360,5 @@
     body.append(section);
   }
 
-  window.freehandBotPanel = { open, projectMemory, flush };
+  window.freehandBotPanel = { open, sharedMemory, flush };
 })();
