@@ -16,4 +16,14 @@
 .project-scripts code { color: var(--muted); font-size: 12px; white-space: pre-wrap; }
 .project-sources { display: flex; gap: 6px; }
 .project-sources input { flex: 1; min-width: 0; }
+.project-agents { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.project-agents .rule-tools { display: flex; align-items: center; gap: 8px; }
+.project-agents .rule-tools :is(select, .lede) { min-width: 0; flex: 1; text-overflow: ellipsis; }
+.project-agents select { padding: 6px 30px 6px 10px; font-size: 13px; background-color: var(--bg);
+  border: 1px solid var(--hair); border-radius: 8px; }
+.project-agents .wb-row:empty, .project-agents .rule-tools:empty { display: none; }
+.project-agents .wb-row .btn { flex: 1; justify-content: center; }
+.project-agents .rule-meta { color: var(--muted); padding: 10px; white-space: pre-wrap; }
+#drawer .project-agents .say h2 { font-size: 1.2em; margin: 20px 0 8px; white-space: normal; }
+.project-agents .wb-field textarea { min-height: 32vh; line-height: 1.55; }
 .project-panel #project-init { max-width: 100%; }

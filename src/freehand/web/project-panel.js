@@ -11,7 +11,9 @@ window.freehandProject = (() => {
       ++folderLoad;
       view.opening = null;
       const moved = view.cwd !== p.path;
-      const project = { path: p.path, name: p.name, nodeId };
+      const origin = view.session && view.state?.project === p.path ? view.session
+        : view.projectView?.path === p.path ? view.projectView.origin : null;
+      const project = { path: p.path, name: p.name, nodeId, origin };
       clearSession(false, null, p.path, project);
       freehandPanels.terminal.hide();
       // Keep the clicked row in place for a second click to rename it.
@@ -97,6 +99,10 @@ window.freehandProject = (() => {
     });
     draw();
     body.append(heading, list, el('h3', '', tr('Task source folders', '任务资料目录')));
+    sources(body, folder, data, current);
+    freehandProjectRules(body, project, data.rules, current, tr);
+  }
+  function sources(body, folder, data, current) {
     if (data.directory_error) { body.append(el('p', 'wb-error', data.directory_error)); return; }
     const form = el('form', 'project-sources');
     const fieldInput = el('input', 'wb-filter');

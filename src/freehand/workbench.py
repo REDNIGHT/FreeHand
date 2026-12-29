@@ -612,15 +612,21 @@ class Workbench:
                     continue
                 rows.append({"name": path.parent.name, "text": path.read_text(encoding="utf-8"), "path": str(path)})
             return {"items": rows}
-        if action in ("project-info", "project-branches"):
-            from freehand import gitflow, hgflow, task_panel, worktree_snapshot
+        if action in ("project-info", "project-branches", "project-agents"):
+            from freehand import gitflow, hgflow, project_rules, task_panel, worktree_snapshot
             controller, cwd, project = self.place(data)
             require(not controller and project and cwd.is_dir(), "Choose a project folder.")
             if action == "project-branches":
                 if root := vcs.hg_root(cwd):
                     return {"root": str(root), **hgflow.branch_view(root)}
                 return gitflow.branch_view(git_root(cwd))
+            if action == "project-agents":
+                try:
+                    return {"text": project_rules.read(cwd, data.get("name"))}
+                except (UnicodeError, OSError) as exc:
+                    raise WorkbenchError(str(exc)) from None
             info = worktree_snapshot.project_info(cwd)
+            info["rules"] = project_rules.catalog(cwd)
             try:
                 info.update(task_panel.location(cwd, task_panel.project_settings(project)))
             except (ValueError, OSError) as exc:
@@ -991,10 +997,16 @@ class Workbench:
             _, _, project = self.place(data)
             require(project, "Project scripts belong to a project; this conversation has none.", 409)
             return {"items": save_scripts(project, data.get("items"))}
-        if action == "project-sources":
+        if action in ("project-sources", "project-agents"):
             from freehand import task_panel
             controller, cwd, project = self.place(data)
             require(not controller and project and cwd.is_dir(), "Choose a project folder.")
+            if action == "project-agents":
+                from freehand import project_rules
+                try:
+                    return {"text": project_rules.save(cwd, data)}
+                except OSError as exc:
+                    raise WorkbenchError(str(exc)) from None
             with task_panel.locked():
                 return task_panel.location(cwd, task_panel.project_settings(project), data)
         if action == "git" and not data.get("session"):
