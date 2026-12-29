@@ -9,9 +9,16 @@
 
 **REDNIGHT edition**
 
-Organize conversations in a tree, plan a change and hand it off to a child conversation in a separate checkout.
-See which conversations use each directory while you work in parallel. This is a community fork of Microsoft
-Freehand, not a Microsoft release.
+Run coding tasks in separate Git worktrees or Mercurial Shares. Queue dependent steps in one flow, or use
+`/dispatch` to coordinate independent reviews from a parent conversation. Keep project conventions in shared
+memory and quote the exact frame or region you want to discuss.
+
+This is a community fork of Microsoft Freehand, not a Microsoft release.
+
+[Waterfall and dispatch](#07-waterfall-and-dispatch) ·
+[Memory and skills](#08-memory-and-skills) ·
+[Image quotes](#09-text-and-image-quotes) ·
+[Full feature list (Chinese)](docs/local-features.md)
 
 > **`local-dev` is the default branch.** Clone this repository to get the REDNIGHT edition.
 
@@ -23,10 +30,13 @@ Freehand, not a Microsoft release.
 | --- | --- |
 | [01 Conversations](#01-conversations) | Nest related tasks, reorder projects and reference another conversation |
 | [02 History and timeline](#02-history-and-timeline) | Browse the last 64 turns and preview optional cleanup |
-| [03 Worktrees](#03-worktrees) | Switch checkouts and hand off a task |
+| [03 Worktrees](#03-worktrees) | Choose a worktree, branch prefix and merge target before the first message |
 | [04 Git and Mercurial](#04-git-and-mercurial) | Switch branches or Hg bookmarks and review changes and history |
 | [05 Scheduled tasks](#05-scheduled-tasks) | Resume after a delay or at a set time, with optional AI follow-up |
 | [06 SVG previews](#06-svg-previews) | Zoom into local diagrams, inspect source and download the original |
+| [07 Waterfall and dispatch](#07-waterfall-and-dispatch) | Queue steps in order or run reviews in parallel |
+| [08 Memory and skills](#08-memory-and-skills) | Share notes by scope and call network skills with `//` |
+| [09 Text and image quotes](#09-text-and-image-quotes) | Quote a passage, an image region or a paused animation frame |
 
 ## 01 Conversations
 
@@ -56,6 +66,10 @@ the model and reasoning effort below it.
 **Plan before editing.** Try [`/plan`](docs/usage.md#plan-a-task) followed by “Add tests for cache expiry.” Send
 `/plan` again to summarize the plan without starting work.
 
+**Keep your place.** The list and pinned section stay in message order when a task finishes, you mark it read or you
+edit a draft. The tree keeps its own hierarchy. Unload an inactive project from its menu to hide its conversations
+without deleting them or their drafts. Open a search result to load the project again.
+
 ## 02 History and timeline
 
 **The conversation pane, timeline and in-chat search cover the latest 64 turns.** The last 3 load first. The
@@ -73,6 +87,11 @@ turns outside the visible range. For example, `/trim 7d` protects at least the l
 statistics and excerpts to the model in a separate billable request. Review the preview, then reply `取消裁剪` to
 cancel or `确认裁剪` to permanently remove the proposed oldest turns and listed unreferenced copies. This cannot be
 undone. Model context and original project files stay intact.
+
+**Bookmarks and context are separate.** Bookmark a turn to return to it. The bar at the bottom shows model
+context usage, not the number of visible turns. Open **Conversation** in the right panel to adjust automatic
+summaries for this chat only. With a known window, new chats default to 80% unless configured otherwise.
+You can also enter a fixed token threshold. Changing the model can change the percentage it represents.
 
 <details>
 <summary>Local benchmark: opening a 3,520-event conversation went from 39.47 seconds to 174 ms</summary>
@@ -104,13 +123,15 @@ while another tests image conversion in `image-formats`. Each checkout has its o
 
 <img src="docs/assets/rednight/worktrees-en.png" width="480" alt="Git worktrees and Switch actions">
 
-**Check the conversation branch.** The composer remembers the branch you chose for this conversation.
-A yellow triangle means the actual branch differs. Your draft is kept. Choose **Switch back** to check out the
-conversation branch, or **Adopt** to use the checked-out branch without changing files.
+**Before the first message**, pick a checkout or create one. Type `feature` and `cache` separately, or paste
+`feature/cache`. Freehand verifies the checkout on send. A new worktree starts from a commit, without uncommitted edits.
+Choosing a merge target does not switch branches or merge anything.
 
-**Want a separate conversation to implement the plan?** In a trusted main checkout, use
-[`/worktree`](docs/usage.md#hand-off-a-task). The built-in command sends a brief to a child conversation in
-its own Git worktree or Hg Share. It does not copy the chat history, merge or push automatically.
+**Check the conversation branch.** A yellow triangle means the checkout no longer matches. **Switch back** checks
+out the chosen branch. **Adopt** changes the conversation’s selection without changing files. Your draft stays put.
+
+**Hand off a plan.** In a trusted checkout, [`/worktree`](docs/usage.md#hand-off-a-task) normally sends a brief to a
+child conversation in its own Git worktree or Hg Share. It does not copy chat history, merge or push automatically.
 
 ## 04 Git and Mercurial
 
@@ -135,6 +156,10 @@ conversation to a separate checkout.
 
 The current checkout comes first, followed by others in order of recent activity. Select a conversation label to
 open the chat using that checkout. Times next to branches and bookmarks refer to commits, not the last switch.
+
+**Choose the merge direction.** Bring the selected mainline into the current branch, or integrate the verified
+changes back into the mainline. For a one-way operation, say so explicitly, for example:
+`/merge Bring main into this branch only. Do not update main or push.`
 
 ## 05 Scheduled tasks
 
@@ -175,6 +200,45 @@ dark or checkerboard background. Inspect and copy the source, copy a PNG or save
 Previews support static SVGs up to 2 MB and do not change which image formats the model accepts.
 [Upstream PR #758](https://github.com/microsoft/FreeHand/pull/758) proposes a smaller version of this feature.
 
+## 07 Waterfall and dispatch
+
+**Use a flow when order matters.** In **Waterfall**, bind a flow to a worktree, prepare conversations and queue
+them in order. For example, establish a baseline before a load test. **Start** runs the queue. A checkout or
+branch mismatch stops the flow without skipping the task. Refreshing the board does not start the next task.
+
+**Use `/dispatch` when work can overlap.** Try `/dispatch Review cache expiry and browser fallback in parallel.`
+The parent’s panel shows elapsed time and each member’s last reported state. Click a name to open that conversation.
+Tracking ends with the parent turn; it does not stop work already started. **Idle** is not a sign-off.
+
+![Three worktree queues and a parent following three reviews](docs/assets/rednight/workflow-en.png)
+
+**Two other ways to coordinate:** use `/wait` with chats from the same project. Your message waits
+until the current chat and all referenced chats are idle.
+Open **Task panel** to review tasks stored in the checkout’s `.tasks/` directory. Running one requires confirmation.
+
+## 08 Memory and skills
+
+Write a rule once at the narrowest scope that needs it. Enable **Project memory** for conventions shared by the
+project, **Flow memory** for one queue, or **Bot** for duties and notes specific to a conversation. Changes apply
+on the next turn. **Organize with AI** lets you review a proposed rewrite of Bot memory before accepting it.
+
+<img src="docs/assets/rednight/memory-en.png" width="534" alt="Project memory with review and design skill references">
+
+Type `/` for commands and local skills. To use `//`, add a trusted public GitHub skill library in Settings and
+activate it. Type `//` to pick a skill from an active library. Names such as `//web-design` depend on the library.
+
+## 09 Text and image quotes
+
+Select text or images in a conversation and press **Space**, or choose **Add quote** from the context menu.
+For a detail, open the image and drag with the middle mouse button or **Alt** (**Option** on Mac) + left button.
+Press **Space** to insert the image path and region in original pixels, not a cropped attachment.
+
+![Paused at 1.250 s on frame 2, with the drop in cache hits selected](docs/assets/rednight/region-en.png)
+
+In a supported browser, pause a GIF, animated WebP or APNG and seek to the frame you mean. The quote includes
+the timestamp and frame number. For a reply image saved with the chat, the quote points to that version even
+if the original path is later reused.
+
 ## Reliability and resource management
 
 - **Tool call integrity.** When adopting edits or rewinding an OpenAI Responses conversation, Freehand checks
@@ -182,6 +246,12 @@ Previews support static SVGs up to 2 MB and do not change which image formats th
   rather than rerunning tools. This addresses repeated HTTP 400 responses caused by orphaned tool results.
 - **History index.** Freehand reuses an incremental index on disk and releases it from memory after each request.
   Tool output loads in chunks on expansion without shortening the model’s context.
+- **Undo and storage.** Rewind just the conversation or preview affected files first. Snapshots exclude files over
+  10 MiB and partial downloads. `freehand gc --snapshots` only previews unused data; add `--yes` to reclaim it.
+  This does not expire active checkpoints. [Undo and cleanup](docs/usage.md#undo)
+- **Draft recovery.** Freehand keeps up to 40 recently edited text drafts. First-message attachments remain
+  recoverable until the service confirms the send. A failed shell command returns to its original chat without
+  overwriting a newer draft.
 
 ## Run this fork
 
@@ -202,16 +272,22 @@ not sandbox commands in ordinary conversations. Only open projects you trust.
 The [desktop app](desktop/README.md) runs on macOS, Linux x64 and Windows x64 (Preview).
 Running it from source requires Node 22.12 or later and `freehand` on your PATH.
 
-**[Native Windows](docs/windows.md) (Preview, 0.2.0):** Install Git for Windows and uv. For REDNIGHT, run
+**[Native Windows](docs/windows.md) (Preview, 0.2.1):** Install Git for Windows and uv. For REDNIGHT, run
 `.\install.ps1` in PowerShell from the root of this checkout, then `freehand doctor` to check Git Bash.
 `uv tool install --python 3.12 freehand-ai` installs the Microsoft release, **not** this fork.
+
+The web and desktop apps offer [16 interface languages](docs/workbench.md#interface-languages).
+**Settings → General** controls progress updates, proactive questions and next-question suggestions across chats.
+Changes apply on the next turn and leave per-chat compaction settings alone.
+
+On Windows, closing the desktop window hides it in the system tray when available. **Ctrl+Q** saves drafts and
+quits the app and service once no tasks or integrated terminals are running. [Windows guide](docs/windows.md)
 
 | Branch | Purpose |
 | --- | --- |
 | [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | Default branch · integrated edition |
-| `main` | Tracks Microsoft Freehand without this fork’s custom features |
-| `feature/*`, `fix/*`, `refactor/*` | Development, fixes and refactoring |
-| `pr/*` | Isolated patches for upstream review |
+| `main` | Upstream snapshot without REDNIGHT features |
+| `pr/729-svg-preview` | [SVG preview PR #758](https://github.com/microsoft/FreeHand/pull/758) |
 
 ## About upstream
 
