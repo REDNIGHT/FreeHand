@@ -1,21 +1,21 @@
 // A snapshot is display data only. Project selection, actual bindings and mutations remain server checked.
 window.freehandWorktrees = (() => {
-  const tr = (en, zh) => document.documentElement.lang === 'zh-CN' ? zh : en;
+  const { tr } = window.freehandI18n;
   const jobs = new Map();
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('freehand-worktrees') : null;
   const empty = data => data.invalidSnapshot
-    ? tr('Unreadable worktree snapshot. Click refresh.', '无法读取工作树快照，请点击刷新。')
-    : tr('No saved worktrees. Click refresh.', '暂无工作树缓存，点击刷新。');
+    ? tr('Unreadable worktree snapshot. Click refresh.')
+    : tr('No saved worktrees. Click refresh.');
   function title(data) {
-    const label = tr('Refresh worktrees', '刷新工作树');
-    return data.refreshed ? label + '\n' + tr('Last refresh: ', '上次刷新：')
+    const label = tr('Refresh worktrees');
+    return data.refreshed ? label + '\n' + tr('Last refresh: ')
       + new Date(data.refreshed * 1000).toLocaleString() : label;
   }
   function count(data, path) {
     const users = data.occupancy[path]?.users;
     const node = el('span', 'tree-count raw', users ? String(users.length) : '—');
-    node.title = users ? users.map(u => u.title).join('\n') || tr('No conversations', '暂无占用对话')
-      : tr('Not refreshed', '尚未刷新');
+    node.title = users ? users.map(u => u.title).join('\n') || tr('No conversations')
+      : tr('Not refreshed');
     return node;
   }
   function busy(key, on) {
@@ -78,7 +78,7 @@ window.freehandWorktrees = (() => {
       for (const line of lines) {
         const part = JSON.parse(line);
         if (part.error) throw new Error(part.error);
-        if (part.projectKey !== source.projectKey) throw new Error(tr('Project changed.', '项目已变化。'));
+        if (part.projectKey !== source.projectKey) throw new Error(tr('Project changed.'));
         if (part.stage === 'ref') {
           data = { ...data, worktrees: data.worktrees.map(w => w.path === part.row.path ? part.row : w) };
         } else data = part;
@@ -86,7 +86,7 @@ window.freehandWorktrees = (() => {
         busy(data.projectKey, true);
       }
     }
-    if (data?.stage !== 'done') throw new Error(tr('Worktree refresh interrupted.', '工作树刷新已中断。'));
+    if (data?.stage !== 'done') throw new Error(tr('Worktree refresh interrupted.'));
     channel?.postMessage(data.projectKey);
   }
   function refresh(data, discover = false) {
@@ -114,8 +114,8 @@ window.freehandWorktrees = (() => {
       host.append(b);
       return b;
     }
-    const collect = data.vcs === 'hg' && action('hg-discover', tr('Collect worktrees', '自动收集工作树'), 'inbox', true);
-    const reload = action('tree-refresh', tr('Refresh worktrees', '刷新工作树'), 'refresh', false);
+    const collect = data.vcs === 'hg' && action('hg-discover', tr('Collect worktrees'), 'inbox', true);
+    const reload = action('tree-refresh', tr('Refresh worktrees'), 'refresh', false);
     reload.title = title(data);
     return { collect, reload };
   }

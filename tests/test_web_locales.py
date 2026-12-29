@@ -28,6 +28,9 @@ def demo(root, keys):
     ('i18n.js', '    "Only in Chinese": "仅中文",\n', 'missing'),
     ('workbench.js', 'tr("Hello $1", "内联翻译", name)', 'put translations in the source catalog'),
     ('workbench.js', 'tr("New caption")', 'unregistered UI key'),
+    ('task-panel.js', 'tr("Missing task")', 'unregistered UI key'),
+    ('project-rules.js', "tr('Missing rule')", 'unregistered UI key'),
+    ('scheduler.js', 'tr("Hello $1", "内联翻译")', 'put translations in the source catalog'),
     ('workbench.js', 'danger("New confirmation?", description)', 'unregistered UI key'),
     ('locale', '', 'missing'),
 ])

@@ -14,17 +14,19 @@
     && !atWork(view.state) && !inComposition && !view.popupItems.length && !fileSuggestPending && empty();
   const matches = (item) => item === job && item.session === view.session
     && item.turn === view.state?.suggestion_turn && eligible();
-  const avoidPlaceholder = () => document.documentElement.lang === "zh-CN"
-    ? "问个问题，或描述你想完成的任务" : "Ask anything, or describe a task";
-  const locked = ["Input locked. Click the keyboard icon to change modes.", "已禁止输入，点击下方键盘图标切换模式"];
-  const archived = ["Archived. Unarchive to send messages.", "已归档，取消归档后可发送消息"];
+  let lockedPlaceholder;
   const hide = () => {
     hint.hidden = true;
     if (view.state?.input_locked) {
-      const messages = view.state.waterfall_stage ? archived : locked;
-      input.placeholder = messages[document.documentElement.lang === "zh-CN" ? 1 : 0];
-    } else if (locked.includes(input.placeholder) || archived.includes(input.placeholder)) {
-      input.placeholder = avoidPlaceholder();
+      lockedPlaceholder = view.state.waterfall_stage
+        ? freehandI18n.tr("Archived. Unarchive to send messages.")
+        : freehandI18n.tr("Input locked. Click the keyboard icon to change modes.");
+      input.placeholder = lockedPlaceholder;
+    } else if (lockedPlaceholder) {
+      if (input.placeholder === lockedPlaceholder) {
+        input.placeholder = freehandI18n.tr("Ask anything, or describe a task");
+      }
+      lockedPlaceholder = null;
     }
     input.removeAttribute("aria-describedby");
   };

@@ -51,7 +51,7 @@ function initConversationTree() {
   $("tree-add").onclick = () => $("add-project").click();
 
   const labels = {pencil: "Unsent draft", mergePending: "Pending merge into main", checkCircle: "Finished, unread",
-    failed: "Conversation failed", waiting: "等待对话空闲", running: "Running"};
+    failed: "Conversation failed", waiting: "Waiting for conversation to finish", running: "Running"};
   const statusOrder = Object.keys(labels);
   // Sync belongs to this conversation's branch, never to its folded descendants.
   const kinds = statusOrder.filter(kind => kind !== "mergePending");

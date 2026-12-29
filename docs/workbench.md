@@ -70,9 +70,9 @@ The available languages are English, Simplified Chinese, Traditional Chinese, Ja
 German, Brazilian Portuguese, Russian, Italian, Turkish, Vietnamese, Indonesian, Polish and Ukrainian. Changing the
 interface does not translate prompts, conversations, filenames, code, diagnostics or Git output.
 
-REDNIGHT keeps its additional English and Simplified Chinese labels separate from the shared catalog. The
-16-language coverage applies to the common interface, not every local extension. Checkout names are user data,
-including tooltips on branch, bookmark and worktree choices.
+Local panels use the same language packs, including tasks, schedules, Bot settings, project rules, network
+skills and Git/Mercurial controls. Waterfall-specific labels remain in English and Simplified Chinese.
+Checkout names are user data, including tooltips on branch, bookmark and worktree choices.
 
 ### Adding or changing labels
 

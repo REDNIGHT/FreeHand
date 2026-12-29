@@ -13,7 +13,7 @@ function animationPreview(box, img) {
   const toggle = el("button", "picture-control animation-toggle");
   const seek = el("input", "animation-seek");
   const clock = el("span", "animation-clock");
-  const zh = document.documentElement.lang === "zh-CN";
+  const { tr } = freehandI18n;
   let decoder, count, duration, frame, until, position = 0, origin, tick, request = 0, playing = false;
   const paint = () => {
     canvas.style.width = img.style.width;
@@ -31,7 +31,7 @@ function animationPreview(box, img) {
     canvas.remove();
     img.classList.remove("animation-source");
   };
-  const frameLabel = () => zh ? `第${frame + 1}/${count}帧` : `Frame ${frame + 1}/${count}`;
+  const frameLabel = () => tr("Frame $1/$2", frame + 1, count);
   const showClock = () => {
     clock.textContent = `${animationTime(position)} / ${animationTime(duration)}`;
     if (!playing) clock.append(el("span", "animation-count", frameLabel()));
@@ -48,7 +48,7 @@ function animationPreview(box, img) {
     cancelAnimationFrame(tick);
     showClock();
     toggle.textContent = "▶";
-    toggle.title = zh ? "播放" : "Play";
+    toggle.title = tr("Play");
     toggle.setAttribute("aria-label", toggle.title);
   };
   // Frame delays can differ. Seek by timestamp without keeping decoded frames or decoding the whole file up front.
@@ -94,7 +94,7 @@ function animationPreview(box, img) {
     playing = true;
     showClock();
     toggle.textContent = "Ⅱ";
-    toggle.title = zh ? "暂停" : "Pause";
+    toggle.title = tr("Pause");
     toggle.setAttribute("aria-label", toggle.title);
     origin = performance.now() - position;
     tick = requestAnimationFrame(advance);
@@ -116,7 +116,7 @@ function animationPreview(box, img) {
     canvas.height = img.naturalHeight;
     seek.type = "range";
     seek.max = duration;
-    seek.setAttribute("aria-label", zh ? "播放进度" : "Playback position");
+    seek.setAttribute("aria-label", tr("Playback position"));
     seek.onpointerdown = pause;
     seek.oninput = () => {
       pause();
@@ -138,7 +138,10 @@ function animationPreview(box, img) {
   const pausedFrame = () => {
     if (playing || !bar.isConnected) return null;
     // A pending seek can put the slider ahead of the frame actually on screen.
-    return `${animationTime(position)} · ${frameLabel()}${zh ? "（从1开始）" : " (1-based)"}`;
+    // Keep the quote format understood by the composer and stored drafts.
+    const zh = document.documentElement.lang === "zh-CN";
+    const label = zh ? `第${frame + 1}/${count}帧` : `Frame ${frame + 1}/${count}`;
+    return `${animationTime(position)} · ${label}${zh ? "（从1开始）" : " (1-based)"}`;
   };
   return { close, paint, pausedFrame };
 }

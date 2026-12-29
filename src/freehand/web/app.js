@@ -6056,8 +6056,9 @@ function waitingNode(entry) {
     body.prepend(status);
     node.updateWait = current => {
       const busy = new Set(current.busy);
-      const label = busy.size ? "等待引用的对话空闲" : "等待当前对话空闲";
-      status.lastChild.textContent = current.error || `${label}（${count - busy.size}/${count}）`;
+      const label = busy.size ? freehandI18n.tr("Waiting for referenced conversations to finish")
+        : freehandI18n.tr("Waiting for this conversation to finish");
+      status.lastChild.textContent = current.error || `${label} (${count - busy.size}/${count})`;
       status.classList.toggle("error", Boolean(current.error));
       line.textContent = status.textContent;
       message.chips.querySelectorAll(".reference").forEach((button, i) => {

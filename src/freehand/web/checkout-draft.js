@@ -14,9 +14,9 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
   const targetKey = p => `freehand.${p.hg ? 'hgTarget' : 'mergeTarget'}:${p.cwd}`;
   const prefixes = window.freehandBranchPrefix({ tr, button });
   const mercurial = window.freehandHgDraft({ tr, button, select, current, get, draw, trustShare, ask });
-  const mainLabel = () => tr('Mainline', '主线');
-  const none = () => tr('No mainline', '无主线');
-  const treeLabel = hg => hg ? 'Hg Share' : tr('Worktrees', '工作树');
+  const mainLabel = () => tr('Mainline');
+  const none = () => tr('No mainline');
+  const treeLabel = hg => hg ? 'Hg Share' : tr('Worktrees');
 
   async function ask(p, open, ...args) {
     const previous = dialogResolve;
@@ -101,8 +101,8 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       if (!name || !name.toLowerCase().includes(query)) continue;
       const selected = name === p.tree.branch;
       const tree = selected ? p.tree : bound.get(name);
-      const label = selected ? tr('Current worktree', '当前工作树')
-        : tree ? treeName(p, tree) : tr('Not checked out', '未绑定');
+      const label = selected ? tr('Current worktree')
+        : tree ? treeName(p, tree) : tr('Not checked out');
       const row = el('div', 'draft-branch-row');
       row.title = tree?.path || name;
       row.append(icon('gitbranch'), el('bdi', 'raw', name), el('small', '', label));
@@ -137,10 +137,10 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       branches(p, list, query);
     } else {
       options.className = 'draft-options draft-targets';
-      if (p.hg) p.heading.textContent = tr('Mainline branch', '主线分支');
+      if (p.hg) p.heading.textContent = tr('Mainline branch');
       targets(p, list, query);
     }
-    if (!list.childElementCount) list.append(el('p', '', tr('No matches', '没有匹配项')));
+    if (!list.childElementCount) list.append(el('p', '', tr('No matches')));
   }
 
   function drawTrees(p, query) {
@@ -157,10 +157,10 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       if (![w.path, short(w.path), w.branch, w.bookmark].join(' ').toLowerCase().includes(query)) continue;
       const users = data.occupancy[w.path]?.users;
       const busy = users?.some(u => u.running);
-      const count = users && tr(`${users.length} chats`, `${users.length} 对话`);
-      const status = busy ? tr('Running', '运行中') : tr('Idle', '空闲');
-      const missing = data.invalidSnapshot ? snapshots.empty(data) : tr('Not refreshed', '尚未刷新');
-      const tags = [w.main && tr('Main', '主工作树'), users ? `${count} · ${status}` : missing];
+      const count = users && tr("$1 chats", users.length);
+      const status = busy ? tr('Running') : tr('Idle');
+      const missing = data.invalidSnapshot ? snapshots.empty(data) : tr('Not refreshed');
+      const tags = [w.main && tr('Main'), users ? `${count} · ${status}` : missing];
       const info = el('small', busy ? 'running' : '', tags.filter(Boolean).join(' · '));
       if (users) info.title = users.map(u => u.title).join('\n');
       const path = el('span', 'draft-path');
@@ -180,7 +180,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       items.push(b);
     }
     list.replaceChildren(...items);
-    if (!items.length) list.append(el('p', '', tr('No matches', '没有匹配项')));
+    if (!items.length) list.append(el('p', '', tr('No matches')));
     if (active) (items.find(b => b.dataset.key === active) || directory).focus({ preventScroll: true });
   }
 
@@ -300,8 +300,8 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
 
   function status(field, state, reason) {
     const badge = field.nextElementSibling;
-    badge.textContent = state === 'new' ? tr('New', '新建') : state === 'conflict' ? tr('Conflict', '冲突')
-      : state === 'invalid' ? tr('Invalid', '无效') : '';
+    badge.textContent = state === 'new' ? tr('New') : state === 'conflict' ? tr('Conflict')
+      : state === 'invalid' ? tr('Invalid') : '';
     field.parentNode.dataset.state = state;
     field.setAttribute('aria-invalid', String(!!reason));
     if (reason) field.title = reason;
@@ -316,29 +316,29 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     const fresh = !matches.length;
     if (p.edits.directory !== undefined && (matches.length > 1 ||
         (p.fromParent && name === p.data.child.directory && !fresh))) {
-      status(directory, 'conflict', tr('Worktree name in use.', '工作树名称已占用。'));
+      status(directory, 'conflict', tr('Worktree name in use.'));
     } else if (fresh && name.split('/').some(part =>
       !/^[\p{L}\p{N}_.-][\p{L}\p{N}_. -]{0,99}$/u.test(part) || /\.$|^\.(git|hg)$/i.test(part))) {
-      status(directory, 'invalid', tr('Invalid worktree path.', '工作树路径无效。'));
+      status(directory, 'invalid', tr('Invalid worktree path.'));
     } else status(directory, fresh ? 'new' : '');
 
     const exists = p.hg ? p.branches?.some(b => b.branch === ref) : p.names.includes(ref);
     if (!fresh && (ref === p.tree.branch || p.edits.branch === undefined)) {
       status(branch, '');
     } else if (exists || (ref && trees.some(w => w.branch === ref))) {
-      status(branch, 'conflict', tr('Branch already exists. Select its worktree.', '分支已存在，请选择对应工作树。'));
+      status(branch, 'conflict', tr('Branch already exists. Select its worktree.'));
     } else if (!p.hg && ref && p.names.some(n => n.startsWith(ref + '/') || ref.startsWith(n + '/'))) {
-      status(branch, 'conflict', tr('Conflicting branch path.', '与已有分支路径冲突。'));
+      status(branch, 'conflict', tr('Conflicting branch path.'));
     } else if (p.hg && !fresh && p.tree.refs?.bookmarks.some(b => b.bookmark === ref)) {
-      status(branch, 'conflict', tr('Name already in use.', '已有同名分支或书签。'));
+      status(branch, 'conflict', tr('Name already in use.'));
     } else {
       const valid = p.hg ? /^[\p{L}\p{N}_][\p{L}\p{N}_. /-]{0,79}$/u.test(ref) && !/^(\d+|tip|null|wdir)$/.test(ref)
         : ref && ref.length <= 200 && !/^-|^HEAD$|[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{|\/\//.test(ref)
           && !/(^|\/)\.|\.lock(\/|$)|[./]$|^\//.test(ref);
       if (valid) status(branch, 'new');
-      else status(branch, 'invalid', tr('Invalid branch name.', '分支名称无效。'));
+      else status(branch, 'invalid', tr('Invalid branch name.'));
     }
-    if (p.target === null) status(target, 'invalid', tr('Choose an existing mainline.', '请选择已有主线。'));
+    if (p.target === null) status(target, 'invalid', tr('Choose an existing mainline.'));
     else status(target, '');
   }
 
@@ -364,9 +364,9 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       box.append(label);
       if (key !== 'branch') bar.listKeys(box, field, key === 'directory' ? p.trees.list : p.list);
     }
-    input('prefix', tr('Prefix', '前缀'));
-    input('directory', tr('Worktree', '工作树'), 'folder');
-    input('branch', tr('Branch', '分支'), 'gitbranch');
+    input('prefix', tr('Prefix'));
+    input('directory', tr('Worktree'), 'folder');
+    input('branch', tr('Branch'), 'gitbranch');
     input('target', mainLabel(), 'gitmerge');
     return box;
   }
@@ -450,7 +450,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       let saved = recall(targetKey(p), null);
       p.edits = {};
       if (data.child?.error) {
-        toast(`${data.child.error} ${tr('Select a worktree manually.', '请手动选择工作树。')}`);
+        toast(`${data.child.error} ${tr('Select a worktree manually.')}`);
       }
       if (data.child?.source) {
         const { directory, branch, target } = data.child;
@@ -467,7 +467,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     } catch (err) {
       if (!current(p) || err.code === 'unlisted_project') return;
       p.error = err;
-      const retry = button('draft-add', '', tr('Retry', '重试'));
+      const retry = button('draft-add', '', tr('Retry'));
       retry.onclick = () => sync(true);
       panel.replaceChildren(el('span', '', err.message), retry);
       panel.hidden = false;
@@ -505,23 +505,23 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     await p.ready;
     if (!current(p)) return null;
     if (p.error) throw p.error;
-    if (p.creating) throw new Error(tr('Wait for initialization to finish.', '请等待初始化完成。'));
+    if (p.creating) throw new Error(tr('Wait for initialization to finish.'));
     if (!p.data) return {};
-    if (p.invalidTree) throw new Error(tr('Select a worktree again.', '原工作树已变化，请重新选择。'));
+    if (p.invalidTree) throw new Error(tr('Select a worktree again.'));
     const { data, fields, hg } = p;
     let { tree, plan } = p;
     const directory = fullName(fields, 'directory');
-    if (!fields.directory.value.trim()) throw new Error(tr('Name the worktree.', '请填写工作树名称。'));
+    if (!fields.directory.value.trim()) throw new Error(tr('Name the worktree.'));
     const typed = p.edits.directory !== undefined;
     if (!firstSend && (typed || tree !== p.root || plan.action !== 'use' || p.edits.branch !== undefined)) {
-      throw new Error(tr('Send a first message to use this checkout.', '请先发送首条消息以使用所选工作位置。'));
+      throw new Error(tr('Send a first message to use this checkout.'));
     }
     let creating = p.fromParent && directory === data.child.directory;
     if (typed && !creating) {
       const live = await get('checkout-picker', { picker: 'draft' }, p.controller.signal);
       if (!current(p) || plan !== p.plan) return null;
       const matches = matchingTrees(p, directory, live.worktrees);
-      if (matches.length > 1) throw new Error(tr('Select a worktree from the list.', '有同名工作树，请从列表选择。'));
+      if (matches.length > 1) throw new Error(tr('Select a worktree from the list.'));
       creating = !matches.length;
       // Keep a previewed path and identity for the server to check, even if its name was reused.
       if (creating) tree = p.source;
@@ -535,14 +535,14 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
     }
     const branch = fullName(fields, 'branch');
     if (creating || p.manualBranch) {
-      if (!fields.branch.value.trim()) throw new Error(tr('Name the branch.', '请填写分支名称。'));
+      if (!fields.branch.value.trim()) throw new Error(tr('Name the branch.'));
       if (creating) {
         if (p.fromParent) tree = data.child.source;
         plan = { action: 'worktree', directory, branch, fromParent: p.fromParent };
       } else if (branch !== tree.branch) plan = { action: 'branch', branch };
     }
     const key = p.target === null && !hg ? fields.target.value.trim() : p.target;
-    if (key === null) throw new Error(tr('Choose an existing mainline.', '请选择已有主线。'));
+    if (key === null) throw new Error(tr('Choose an existing mainline.'));
     p.submittedTarget = key;
     const target = hg ? p.hgTargets.get(key)?.ref || '' : key;
     return { worktree: { ...plan, vcs: data.vcs, cwd: data.cwd, path: tree.path, identity: tree.identity,

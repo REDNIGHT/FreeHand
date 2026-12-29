@@ -9,10 +9,9 @@ const quoteLabel = (raw, query = "") => {
   if (region || frame) {
     const name = baseName(raw.split("\n", 1)[0]).replace(/^(reply-\d+-[a-f0-9]{6})[a-f0-9]{58}$/, "$1…")
       .replaceAll("❞", "”").replaceAll("❝", "“");
-    const zh = document.documentElement.lang === "zh-CN";
     const parts = [name];
-    if (frame) parts.push(zh ? `第${frame[1]}帧` : `Frame ${frame[1]}`);
-    if (region) parts.push(zh ? "框选区域" : "Region");
+    if (frame) parts.push(freehandI18n.tr("Frame $1", frame[1]));
+    if (region) parts.push(freehandI18n.tr("Selected region"));
     return `❝${region ? "▣" : "▶"} ${parts.join(" · ")}❞`;
   }
   const limit = 10;
@@ -118,10 +117,9 @@ function insertQuote(label) {
 }
 
 function quoteHint(preview = false) {
-  const zh = document.documentElement.lang === "zh-CN";
   const key = MOD === "⌘" ? "⌥ Option" : "Alt";
-  const drag = zh ? `按住 ${key} 拖动框选，` : `Hold ${key} and drag to select a region. `;
-  const space = zh ? "按空格键添加到输入框" : "Press Space to add to the message";
+  const drag = freehandI18n.tr("Hold $1 and drag to select a region. ", key);
+  const space = freehandI18n.tr("Press Space to add to the message");
   const hint = el("div", "quote-hint", (preview ? drag : "") + space);
   hint.setAttribute("role", "status");
   setTimeout(() => hint.remove(), 3000);
