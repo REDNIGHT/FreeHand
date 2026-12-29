@@ -139,3 +139,82 @@ def test_info_busy_change_is_applied_to_this_conversation_only(client):
     assert not c.state()['compaction_status']['enabled']
     assert c.state()['compaction_status']['threshold_tokens'] == 35000
     assert session.read_settings().get('compaction') == defaults
+
+
+def test_picker_slider_changes_session_not_defaults_and_syncs_drawer(client, chrome_page, monkeypatch):
+    from browser_ui import review_screenshots
+    from freehand import ui
+    page = chrome_page
+    monkeypatch.setattr(ui, 'models_now', lambda cfg: [cfg['model']])
+    sid = web.create(client)
+    c = client.hub.controller(sid)
+    c._save_config(dict(context_window=500000))
+    defaults = session.read_settings().get('compaction')
+    web.start(page, client, sid)
+    page.eval("freehandLanguage('zh'); freehandPanels.openPanel('sessionInfo'); pickModelAndEffort()")
+    page.wait_for("!!document.querySelector('.compact-slider input:not(:disabled)')")
+    page.eval("window.range = document.querySelector('.compact-slider input'); range.value = 75;"
+              "range.dispatchEvent(new Event('input'))")
+    assert page.eval("range.parentNode.textContent.includes('375,000 / 500,000 tokens')")
+    assert c.state()['compaction']['threshold_percent'] == 80
+    page.eval("range.dispatchEvent(new Event('change'))")
+    page.wait_for("document.querySelector('.threshold-fields input:last-of-type')?.value === '75'")
+    assert c.state()['compaction']['threshold_percent'] == 75
+    page.eval("closeMenus(); closeDrawer(); pickModelAndEffort()")
+    page.wait_for("!view.modelsLoading && document.querySelector('.compact-slider input')?.value === '75'")
+    review_screenshots(page, 'model-compression')
+    assert not page.exceptions and session.read_settings().get('compaction') == defaults
+
+
+def test_picker_slider_before_first_message_and_after_model_switch(client, chrome_page, monkeypatch):
+    from freehand import ui
+    page = chrome_page
+    monkeypatch.setattr(ui, 'models_now', lambda cfg: ['small', 'large'])
+    monkeypatch.setattr(session, 'context_window', lambda model, **kw: {'small': 100000, 'large': 200000}.get(model))
+    session.save_setting('model', 'small')
+    defaults = session.read_settings().get('compaction')
+    web.start(page, client, web.create(client))
+    page.eval('newConversation()')
+    page.wait_for('!view.session && !view.state')
+    page.eval('pickModelAndEffort()')
+    page.wait_for("!!document.querySelector('.compact-slider input:not(:disabled)')")
+    page.eval("window.range = document.querySelector('.compact-slider input'); range.value = 60;"
+              "range.dispatchEvent(new Event('change'))")
+    assert page.eval('!view.session && view.next.compactPercent === 60')
+    page.wait_for("!!document.querySelector('.model-list button[title=large]')")
+    page.eval("document.querySelector('.model-list button[title=large]').click()")
+    page.wait_for("range.parentNode.textContent.includes('120,000 / 200,000 tokens')")
+    page.eval('closeMenus(); ensureSession()')
+    page.wait_for('view.state?.compaction.threshold_percent === 60')
+    assert page.eval('view.state.compaction_status.threshold_tokens') == 120000
+    assert not page.exceptions and session.read_settings().get('compaction') == defaults
+
+
+def test_picker_slider_follows_disabled_and_pending_settings(client, chrome_page, monkeypatch):
+    from freehand import ui
+    page = chrome_page
+    monkeypatch.setattr(ui, 'models_now', lambda cfg: [cfg['model']])
+    sid = web.create(client)
+    c = client.hub.controller(sid)
+    c._save_config(dict(context_window=100000, compaction_percent=None,
+                        compaction=dict(enabled=False, threshold_tokens=45000, reserve_tokens=10000)))
+    web.start(page, client, sid)
+    page.eval('pickModelAndEffort()')
+    page.wait_for("!!document.querySelector('.compact-slider input:disabled')")
+    assert page.eval("document.querySelector('.compact-slider input').value") == '45'
+    page.eval('closeMenus()')
+    c.configure('session_compaction', dict(enabled=True, threshold_tokens=45000, reserve_tokens=10000))
+    c.busy = True
+    try:
+        web.start(page, client, sid)
+        page.wait_for('view.state?.busy && view.state.compaction.enabled')
+        page.eval('pickModelAndEffort()')
+        page.eval("const bar = document.querySelector('.compact-slider input'); bar.value = 95;"
+                  "bar.dispatchEvent(new Event('input')); bar.dispatchEvent(new Event('change'))")
+        page.wait_for('view.state.pending.session_compaction?.threshold_percent === 95')
+        assert page.eval("document.querySelector('.compact-slider').textContent.includes('90,000 / 100,000')")
+        assert c.state()['compaction']['threshold_tokens'] == 45000
+    finally:
+        c.busy = False
+    assert not c.apply_pending() and c.state()['compaction']['threshold_percent'] == 95
+    assert not page.exceptions

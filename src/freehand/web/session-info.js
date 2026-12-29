@@ -119,6 +119,72 @@
     };
     body.update();
   };
+  const settings = st => st.pending?.session_compaction || st.pending?.compaction || st.compaction;
+  freehandSessionInfo.setPercent = async (st, percent) => {
+    const value = { ...settings(st), threshold_percent: percent };
+    delete value.threshold_tokens;
+    const key = `${st.provider}/${st.model}`;
+    const override = value.model_overrides?.[key];
+    if (override && "threshold_tokens" in override) {
+      const local = { ...override };
+      delete local.threshold_tokens;
+      value.model_overrides = { ...value.model_overrides, [key]: local };
+    }
+    const result = await api(`/api/sessions/${st.id}/config`, { key: "session_compaction", value });
+    if (view.session === st.id) setState(result.state);
+  };
+
+  freehandSessionInfo.slider = () => {
+    const box = el("div", "compact-slider"), slider = el("input"), percent = el("b"), detail = el("div", "sub");
+    const label = tr("Compaction threshold", "压缩阈值");
+    detail.textContent = "—";
+    Object.assign(slider, { type: "range", min: 1, max: 100, step: 1, disabled: true });
+    slider.setAttribute("aria-label", label);
+    box.append(row(label, percent), slider, detail);
+    let draft, last;
+    box.update = guard(async () => {
+      let st = view.state;
+      if (!view.session) {
+        const model = modelNow(), scope = JSON.stringify([pickerConnection(), model]);
+        if (draft?.scope !== scope) {
+          last = null;
+          slider.disabled = true;
+          draft = { scope, data: api(withCwd(`/api/compaction?model=${encodeURIComponent(model || "")}`)) };
+        }
+        st = await draft.data;
+        if (!box.isConnected || draft.scope !== scope) return;
+      }
+      if (!st) return;
+      const saved = settings(st), size = st.context_window, opts = st.compaction_status;
+      const picked = !view.session && view.next?.compactPercent;
+      const key = `${st.provider}/${st.model}`;
+      const signature = JSON.stringify([key, saved, size, picked]);
+      if (last === signature) return;
+      last = signature;
+      const override = saved.model_overrides?.[key];
+      const current = override && "threshold_tokens" in override ? override : saved;
+      const limit = Math.max(1, size - (override?.reserve_tokens ?? opts.reserve_tokens));
+      const ratio = picked || current.threshold_percent || (size && (current.threshold_tokens ?? limit) * 100 / size);
+      slider.disabled = !saved.enabled || !size;
+      slider.value = Math.round(ratio || 1);
+      function preview(n) {
+        percent.textContent = n ? `${Number(n.toFixed(2))}%` : "—";
+        const count = Math.min(limit, Math.max(1, Math.round(size * n / 100)));
+        detail.textContent = !saved.enabled ? tr("Automatic compaction is off", "自动压缩已关闭")
+          : !size ? tr("Unknown context window", "上下文窗口未知")
+          : `${count.toLocaleString("en-US")} / ${tokens(size)}`;
+      }
+      preview(ratio);
+      slider.oninput = () => preview(slider.valueAsNumber);
+      slider.onchange = guard(async () => {
+        const n = slider.valueAsNumber;
+        if (!st.id) { chooseNext("compactPercent", n); return; }
+        try { await freehandSessionInfo.setPercent(st, n); }
+        finally { last = null; if (box.isConnected) box.update(); }
+      });
+    });
+    return box;
+  };
   addEventListener("freehand-state", () => {
     const bar = $("context-usage"), st = view.state;
     bar.hidden = !st?.context_window;
@@ -131,5 +197,6 @@
       bar.title = `${label} ${share}% · ${st.context_tokens.toLocaleString()} / ${tokens(bar.max)}`;
     }
     $("drawer-body").querySelector(".session-info")?.update();
+    document.querySelector(".pop.models .compact-slider")?.update();
   });
 })();
