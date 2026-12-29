@@ -1,7 +1,8 @@
 """Inline transcript quotes in a real browser with a disposable session and an offline provider."""
+import base64
 import json
 
-from browser_ui import key, review_screenshots
+from browser_ui import click, key, review_screenshots
 from fakes import FakeResponses, say
 from freehand import server
 from test_web_e2e import CDPPage
@@ -11,6 +12,19 @@ import test_web_timeline as timeline
 page = e2e.page
 
 
+def drag_between(page, start, end):
+    for kind, (x, y) in [('mousePressed', start), ('mouseMoved', end), ('mouseReleased', end)]:
+        page.call('Input.dispatchMouseEvent', {'type': kind, 'x': x, 'y': y, 'button': 'left',
+                                               'buttons': 0 if kind == 'mouseReleased' else 1, 'clickCount': 1})
+
+
+def image_edges(page, selector):
+    return page.eval(f"""(() => {{
+      const r = log.querySelector({json.dumps(selector)}).getBoundingClientRect();
+      return [[r.left + 4, r.y + r.height / 2], [r.right - 4, r.y + r.height / 2]];
+    }})()""")
+
+
 def select(page, selector, drag=False):
     page.eval(f"window.sourceNode = log.querySelector({json.dumps(selector)}); true")
     if drag:
@@ -18,9 +32,7 @@ def select(page, selector, drag=False):
           const range = new Range(); range.selectNodeContents(sourceNode);
           const r = range.getBoundingClientRect(); return [r.left + 1, r.right - 1, r.top + r.height / 2];
         })()""")
-        for kind, pos in [('mousePressed', x), ('mouseMoved', end), ('mouseReleased', end)]:
-            page.call('Input.dispatchMouseEvent', {'type': kind, 'x': pos, 'y': y, 'button': 'left',
-                                                   'buttons': 0 if kind == 'mouseReleased' else 1, 'clickCount': 1})
+        drag_between(page, (x, y), (end, y))
     else:
         page.eval("input.blur(); getSelection().selectAllChildren(sourceNode); "
                   "sourceNode.dispatchEvent(new MouseEvent('mouseup', {bubbles:true,button:0}))")
@@ -63,6 +75,73 @@ def test_space_quotes_once_at_caret_preserves_draft_and_reading(page, tmp_path):
         assert not page.exceptions
     finally:
         e2e.stop(httpd)
+
+
+def test_space_quotes_selected_images_in_order_as_paths(page, tmp_path):
+    diagram = tmp_path / 'design.svg'
+    diagram.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="96">'
+                       '<rect width="240" height="96" fill="#e9efff"/>'
+                       '<circle cx="48" cy="48" r="27" fill="#496be5"/>'
+                       '<path d="M96 36h120M96 60h80" stroke="#7484ba" stroke-width="10"/></svg>')
+    other = tmp_path / 'variant.svg'
+    other.write_text(diagram.read_text().replace('496be5', '16a085').replace('e9efff', 'e2f6f0'))
+    srv = FakeResponses([[say('设计稿 ![卡片](design.svg) 对照图 ![原图](variant.svg) 请确认')], [say('收到')]])
+    httpd, hub = e2e.serve(tmp_path, srv.url, page)
+    try:
+        data = base64.b64encode(e2e.PNG).decode()
+        page.eval(f"freehandLanguage('zh'); attach([new File([Uint8Array.from(atob('{data}'), c => c.charCodeAt(0))], "
+                  "'shot.png', {type: 'image/png'})])")
+        page.wait_for('view.images.length === 1')
+        e2e.send(page, '请给出设计稿')
+        page.wait_for("view.state && !view.state.busy && log.querySelectorAll('.say img.md-img').length === 2 "
+                      "&& [...log.querySelectorAll('.say img.md-img')].every(img => img.naturalWidth)")
+        stored = hub.controller(page.eval('view.session')).dir / 'images' / '0001.png'
+        assert stored.exists()
+        click(page, '.you .pics img')
+        page.wait_for('!!closePicture')
+        key(page, 'Escape')
+        drag_between(page, *image_edges(page, '.you .pics img'))
+        assert page.eval("document.querySelector('.quote-hint')?.textContent.includes('空格')")
+        review_screenshots(page, 'image-quote-hint')
+        key(page, ' ')
+        assert page.eval('draftText().trim()') == f'<q>{stored}</q>'
+        page.call('Page.reload')
+        page.wait_for("!!document.querySelector('#command-marks .quote-chip') && "
+                      "!!log.querySelector('.you .pics img')?.naturalWidth && "
+                      "!!log.querySelector('.say img.md-img')?.naturalWidth")
+        assert page.eval("document.querySelector('#command-marks .quote-chip').title") == str(stored)
+        e2e._press(page, 'Backspace', 8)
+        select(page, '.you .pics')
+        key(page, ' ')
+        assert page.eval('draftText().trim()') == f'<q>{stored}</q>'
+        page.eval("setInput('请参考'); grow()")
+        left, right = image_edges(page, '.say img.md-img')
+        drag_between(page, left, right)
+        assert page.eval("getSelection().containsNode(log.querySelector('.say img.md-img'))")
+        assert page.eval("!closePicture && !document.querySelector('.quote-hint')")
+        key(page, ' ')
+        assert page.eval('draftText().trim()') == f'请参考<q>{diagram}</q>'
+        assert page.eval('!closePicture')
+        page.eval("setInput(''); grow()")
+        _, second = image_edges(page, '.say img.md-img:last-of-type')
+        drag_between(page, second, left)
+        key(page, ' ')
+        assert page.eval("[...document.querySelectorAll('#command-marks .quote-chip')].map(n => n.title.trim())") == [
+            str(diagram), '对照图', str(other)]
+        page.eval("setInput('请参考'); grow()")
+        select(page, '.say p')
+        key(page, ' ')
+        titles = page.eval("[...document.querySelectorAll('#command-marks .quote-chip')].map(n => n.title.trim())")
+        assert titles == ['设计稿', str(diagram), '对照图', str(other), '请确认']
+        assert page.eval("input.value.includes('▧ design.svg') && !view.images.length")
+        review_screenshots(page, 'image-quotes')
+        key(page, 'Enter')
+        page.wait_for("!view.state.busy && log.innerText.includes('收到')")
+        parts = srv.requests[-1]['input'][-1]['content']
+        assert len(parts) == 1 and parts[0]['type'] == 'input_text' and str(diagram) in parts[0]['text']
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, srv)
 
 
 def test_quote_round_trip_commands_and_history(page, tmp_path, isolated_home):

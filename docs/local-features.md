@@ -73,7 +73,7 @@
 | F058 | 对话、文件、Git 和设置的视觉适配，HTML 导出折叠与代码着色 | `sync/upstream-stability` | 应用层 | 部分：#1060 |
 | F059 | 补全弹窗和快捷键帮助按滚动方向显示边缘渐隐 | `sync/upstream-stability` | 应用层 | #1020 |
 | F060 | 对话时间轴手动书签、正文定位、悬停摘要与右键删除 | `feature/tree-underlines` | 应用层 | 无 |
-| F061 | 对话中选中文字按空格插入行内引用 | `long-chat-dev` | 应用层 | 无 |
+| F061 | 对话中选中文字、图片按空格插入行内引用 | `long-chat-dev` | 应用层 | 无 |
 | F062 | 对话底部上下文进度条、右栏对话信息及独立压缩设置 | `FreeHand-Waterfall-08` | 应用层 | 部分：当前及新会话共用设置 |
 | F063 | 网络技能库：全局勾选限定 `//` 手动调用和项目可选范围，项目勾选控制 AI 自主发现 | `net-skills` | 适配 | 无 |
 
@@ -154,7 +154,7 @@
 | F058 | `web/app.*`、`web/workbench.*`、`web/panels.css`、`export.py`、`ui.py` | 保留 F023、F024，导出复用原始附件编号 |
 | F059 | `web/app.js`、`web/app.css` | 输入补全和帮助列表独立检测溢出；不改变正文、时间轴和两种消息布局 |
 | F060 | `web/timeline-bookmarks.*`、F007、F036 | `freehand.turnBookmarks.<id>`；独立于自动进度 |
-| F061 | `web/text-quotes.js`、`web/command-chips.*`、`usercommands.py` | 草稿和消息保留完整原文；引用内部不展开命令 |
+| F061 | `web/text-quotes.js`、`web/command-chips.*`、`usercommands.py`、`control.py` | 图文按选区顺序引用，保留原文和图片完整路径；引用内部不展开命令 |
 | F061 预览 | `web/text-quotes.js`、`web/app.js`、`session_search.py` | 首发、排队和搜索共用引用标签；全文匹配后再截取，保留命中高亮 |
 | F062 | `web/session-info.*`、`web/panels.js`、`web/workbench.js`、`control.py` | 右栏只写当前会话；设置页可改新会话默认值 |
 | F062 阈值 | `extensions/compaction_settings.py`、`session.py`、`connections.py` | 新交互对话默认 80%，切换模型时重算；固定 Token 数不变 |

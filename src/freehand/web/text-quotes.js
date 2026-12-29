@@ -6,6 +6,9 @@ const quoteLabels = new Map();
 const quoteLabel = (raw, query = "") => {
   const limit = 10;
   const text = raw.trim().replace(/\s+/g, " ").replaceAll("❞", "”").replaceAll("❝", "“");
+  if (!query && (text.startsWith("/") || windowsPath(text)) && isImagePath(text) && !raw.includes("\n")) {
+    return `❝▧ ${baseName(text)}❞`;
+  }
   const chars = Array.from(text);
   // Keep a search hit in view, even when it is longer than the usual label or far into the excerpt.
   const hit = query ? text.toLowerCase().indexOf(query) : -1;
@@ -61,8 +64,38 @@ function draftText() {
   return result + text.slice(offset);
 }
 
+function quoteImagePath(img) {
+  if (img.dataset.picture) return joinPath(view.state.images_dir, img.dataset.picture);
+  const path = img.dataset.path.replace(/^file:\/\//, "");
+  if (path.startsWith("/") || windowsPath(path)) return path;
+  if (path.startsWith("~/")) return joinPath(view.overview.home, path.slice(2));
+  return joinPath(view.state.workdir, path);
+}
+
+function selectedQuotes(sel, images) {
+  if (!images.length) return rememberQuote(sel.toString());
+  const parts = [], rest = sel.getRangeAt(0).cloneRange();
+  // Read each stretch through Selection, not textContent: preserve visible line breaks and omit hidden UI.
+  const addText = range => {
+    sel.removeAllRanges();
+    sel.addRange(range);
+    const text = sel.toString();
+    if (text.trim()) parts.push(rememberQuote(text));
+  };
+  for (const img of images) {
+    const before = rest.cloneRange();
+    before.setEndBefore(img);
+    addText(before);
+    parts.push(rememberQuote(quoteImagePath(img)));
+    rest.setStartAfter(img);
+  }
+  addText(rest);
+  return parts.join(" ");
+}
+
 function initTextQuotes() {
-  let hint, held = false;
+  const picture = "img.md-img[data-path], img[data-picture]";
+  let hint, held = false, drag;
   const hintKey = "freehand.quoteHintSeen";
   let hinted = false;
   try { hinted = sessionStorage.getItem(hintKey) === "1"; } catch { /* private window */ }
@@ -70,16 +103,35 @@ function initTextQuotes() {
   const selection = () => {
     const sel = getSelection();
     if (input.disabled || dialog.open || sel.isCollapsed || log.querySelector(".welcome")) return null;
-    if (!log.contains(sel.anchorNode) || !log.contains(sel.focusNode) || !sel.toString().trim()) return null;
-    return sel;
+    if (!log.contains(sel.anchorNode) || !log.contains(sel.focusNode)) return null;
+    const range = sel.getRangeAt(0), root = range.commonAncestorContainer;
+    const images = Array.from(root.querySelectorAll?.(picture) || [])
+      .filter(img => range.intersectsNode(img) && img.naturalWidth);
+    return images.length || sel.toString().trim() ? { sel, range, images } : null;
   };
+  // Chromium treats a drag within a block image as a click, with no native text selection.
+  log.addEventListener("mousedown", e => {
+    drag = !e.button && e.target.matches(picture) ? e : null;
+  });
   log.addEventListener("mouseup", event => {
-    if (event.button || hinted) return;
-    const sel = selection();
-    if (!sel) return;
+    const start = drag;
+    drag = null;
+    if (event.button) return;
+    if (start && event.target.matches(picture) && Math.hypot(start.x - event.x, start.y - event.y) > 4) {
+      const first = start.target, last = event.target;
+      const backward = first.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_PRECEDING;
+      const range = new Range();
+      range.setStartBefore(backward ? last : first);
+      range.setEndAfter(backward ? first : last);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    }
+    if (hinted) return;
+    const picked = selection();
+    if (!picked) return;
     hinted = true;
     try { sessionStorage.setItem(hintKey, "1"); } catch { /* this page still remembers */ }
-    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    const rect = picked.range.getBoundingClientRect();
     hint = el("div", "quote-hint", document.documentElement.lang === "zh-CN"
       ? "按空格键添加到输入框" : "Press Space to add to the message");
     hint.setAttribute("role", "status");
@@ -96,13 +148,13 @@ function initTextQuotes() {
     if (e.key !== " " || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || composing(e)) return;
     if (held && e.repeat) { e.preventDefault(); return; }
     if (e.repeat || takesKeys(document.activeElement) || document.querySelector(".pop")) return;
-    const sel = selection();
-    if (!sel) return;
+    const picked = selection();
+    if (!picked) return;
     e.preventDefault();
     held = true;
-    const label = rememberQuote(sel.toString());
+    const label = selectedQuotes(picked.sel, picked.images);
     hide();
-    sel.removeAllRanges();
+    picked.sel.removeAllRanges();
     const at = input.selectionEnd;
     const prefix = /(?:^|\s)\/[\w-]+$/.test(input.value.slice(0, at)) ? " " : "";
     input.focus({ preventScroll: true });
