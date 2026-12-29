@@ -1245,16 +1245,9 @@ class Agent:
             return bool(meta)
         raw = _osutil.read_bytes(p)
         good = self.state_dir / "transcript.last_good.json"
-        saved_sha = meta.get("transcript_sha")
-        raw_sha = sha(raw)
-        # An offline edit leaves the counters behind. Start from the last accepted context so the usual
-        # between-turn edit path can validate the change and keep the new user message on rejection.
-        if saved_sha and saved_sha != raw_sha and good.is_file():
-            raw = _osutil.read_bytes(good)
-            raw_sha = sha(raw)
         try:
             self.items = self._transcript_items(raw)
-            self.transcript_sha = raw_sha
+            self.transcript_sha = sha(raw)
         except (ValueError, KeyError):
             raw = _osutil.read_bytes(good)
             self.items = self._transcript_items(raw)
@@ -1929,14 +1922,23 @@ class Agent:
         self.load_prompt()
         self.meta["src_hash"] = src_hash(RUNTIME_DIR)   # the code running now is what is on disk
         if resumed:
-            # An offline edit has no in-memory prefix. Recover it only from the exact prior accepted version.
-            if self.transcript_sha != self.meta.get("transcript_sha") and not self.valid_pairs(self.items):
-                good = self.state_dir / "transcript.last_good.json"
-                if good.is_file() and sha(_osutil.read_bytes(good)) == self.meta.get("transcript_sha"):
-                    self.archive_unpaired(self.items, "Rejected offline context edit")
-                    self.items = read_json(good, {})["items"]
-                    self.save_transcript()
-                    self.save_meta()
+            # Only the exact accepted prefix may stand in for an offline edit. Otherwise a stale or
+            # unpaired backup could be repaired and written over the valid file before the first turn.
+            saved_sha = self.meta.get("transcript_sha")
+            good = self.state_dir / "transcript.last_good.json"
+            if saved_sha and self.transcript_sha != saved_sha and good.is_file():
+                accepted = _osutil.read_bytes(good)
+                if sha(accepted) == saved_sha:
+                    unpaired = not self.valid_pairs(self.items)
+                    if unpaired:
+                        self.archive_unpaired(self.items, "Rejected offline context edit")
+                    # Valid edits stay on disk for the normal between-turn validation and rejection path.
+                    self.items = self._transcript_items(accepted)
+                    self.transcript_sha = saved_sha
+                    self.saved_len, self.saved_bytes = len(self.items), len(accepted)
+                    if unpaired:
+                        self.save_transcript()
+                        self.save_meta()
             self.repair_tool_pairs()
         return resumed
 

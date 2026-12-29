@@ -562,6 +562,9 @@ def test_stopped_offline_transcript_edit_stays_provisional_on_resume(tmp_path, k
         p.write_text(json.dumps(t))
         resumed = mod.Agent(h)
         resumed.start()
+        if kind == "function_call_output":
+            [archive] = (h / ".state").glob("transcript.unpaired.*.json")
+            assert json.loads(archive.read_text()) == t
         status = resumed.submit("after offline edit")
     finally:
         server.shutdown()
@@ -573,8 +576,6 @@ def test_stopped_offline_transcript_edit_stays_provisional_on_resume(tmp_path, k
         assert len(requests) == 2 and not seen_during_reject
         assert not any(i.get("call_id") == "orphan" for i in requests[-1]["input"] + transcript(h))
         assert not any(i.get("call_id") == "orphan" for i in json.loads(good.read_text())["items"])
-        [archive] = (h / ".state").glob("transcript.unpaired.*.json")
-        assert json.loads(archive.read_text()) == t
         assert meta(h)["transcript_edit_pending"] is False
         return
     assert len(requests) == 3
@@ -589,6 +590,33 @@ def test_stopped_offline_transcript_edit_stays_provisional_on_resume(tmp_path, k
     journal = [json.loads(line) for line in (h / "log" / "journal.jsonl").read_text().splitlines()]
     assert [item["kind"] for item in journal].count("transcript_edit") == 1
     assert [item["kind"] for item in journal].count("transcript_revert") == 1
+
+
+@pytest.mark.parametrize("backup", ["unpaired", "truncated", "unrelated"])
+def test_mismatched_last_good_never_replaces_a_valid_offline_edit(tmp_path, backup):
+    srv = FakeResponses([[say("ok")], [say("after")]])
+    try:
+        h = make_session(tmp_path, srv.url, max_turns=4)
+        mod = load_runtime(h)
+        first = mod.Agent(h)
+        first.start()
+        assert first.submit("first") == ("replied", "ok")
+        p, good = h / "transcript.json", h / ".state" / "transcript.last_good.json"
+        items = transcript(h) + [mod.user_message([{"type": "input_text", "text": "offline edit"}])]
+        p.write_text(json.dumps({"items": items}))
+        if backup == "truncated":
+            good.write_text("{")
+        else:
+            other = ({"type": "function_call_output", "call_id": "lost", "output": "stale"} if backup == "unpaired"
+                     else mod.user_message([{"type": "input_text", "text": "unrelated"}]))
+            good.write_text(json.dumps({"items": [other]}))
+        resumed = mod.Agent(h)
+        resumed.start()
+        assert resumed.items == transcript(h) == items
+        assert resumed.submit("second") == ("replied", "after")
+        assert all(text in str(srv.requests[-1]["input"]) for text in ("first", "offline edit", "second"))
+    finally:
+        srv.close()
 
 
 def test_add_user_context_before_restart_is_not_treated_as_offline_edit(tmp_path):
