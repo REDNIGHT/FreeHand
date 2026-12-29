@@ -1486,6 +1486,7 @@ class Interactive:
         self.agent.steerable = True                # someone types here: a message can steer a running response
         hooks.attach(self.agent, session_dir, self.cwd)
         self.resumed = bool(self.agent.start())
+        session.fill_missing_window(self.agent.cfg)
         session.apply_conversation_settings(self.agent)
         self.fresh = not self.resumed or not self.agent.items
         self.renderer.workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
@@ -1827,9 +1828,7 @@ class Interactive:
             try:
                 if session.models_stale() and auth.Store().has_login():
                     session.refresh_models(auth.Store().access_token(), self.agent.cfg["api_base"])
-                    window = session.context_window(str(self.agent.cfg["model"]))
-                    if window and window != self.agent.cfg.get("context_window"):
-                        self.set_session_config("context_window", window)
+                    session.fill_missing_window(self.agent.cfg)
             except Exception:  # noqa: BLE001  (offline or signed out: the built-in table stays in use)
                 pass
         threading.Thread(target=work, name="freehand-models", daemon=True).start()
@@ -3831,6 +3830,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
         else:
             agent.start()
             session.apply_run_overrides(agent.cfg, overrides or {})
+            session.fill_missing_window(agent.cfg)
             problem = session.credentials_problem(agent.cfg)
             if problem:
                 return startup_error(problem, "credentials")

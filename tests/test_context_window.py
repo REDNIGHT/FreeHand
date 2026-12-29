@@ -132,3 +132,25 @@ def test_every_claude_or_gpt_model_with_a_window_has_a_price():
     from freehand.runtime import agent
     missing = [m for m in session.CONTEXT_WINDOWS if m.startswith(("claude-", "gpt-")) and m not in agent.PRICING]
     assert not missing, missing
+
+
+def test_astra_window_on_new_and_reopened_conversations(tmp_path):
+    cfg = session.new_config(tmp_path, interactive=True, overrides={"model": "gpt-6.3-astra"})
+    assert cfg["context_window"] == 1_000_000
+    assert cfg["compaction"]["threshold_tokens"] == 800_000
+    cfg.update(context_window=None, compaction_percent=65, reasoning_effort="high",
+               compaction={"enabled": True, "threshold_tokens": None, "reserve_tokens": 10000},
+               model_options={"gpt-6.3-astra": {"reasoning_effort": "low"}})
+    session.fill_missing_window(cfg)
+    assert cfg["context_window"] == 1_000_000 and cfg["reasoning_effort"] == "high"
+    assert cfg["compaction"] == {"enabled": True, "threshold_tokens": 650_000, "reserve_tokens": 10000}
+
+
+@pytest.mark.parametrize("window,expected", [(None, 1_000_000), (160_000, 160_000)])
+@pytest.mark.parametrize("fixed", [None, 90000])
+def test_window_lookup_preserves_explicit_limits_and_auto_mode(window, expected, fixed):
+    cfg = {"model": "gpt-6.3-astra", "context_window": window, "compaction_percent": None,
+           "compaction": {"enabled": True, "threshold_tokens": fixed}}
+    session.fill_missing_window(cfg)
+    assert cfg["context_window"] == expected
+    assert cfg["compaction"] == {"enabled": True, "threshold_tokens": fixed} and cfg["compaction_percent"] is None
