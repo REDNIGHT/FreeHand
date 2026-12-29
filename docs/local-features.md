@@ -136,7 +136,7 @@
 | F039 | `extensions/read_only.py`、`control.py`、`hooks.py`、`web/app.js`、`scheduler/` | 会话 `read_only`、`input_locked` |
 | F040 | `web/project-panel.*`、`workbench.py`、`task_panel.py` | 预览、复制、创建和编辑根目录 `AGENTS.md`；复用项目脚本、资料目录与 F033 快照；不新建会话 |
 | F041 | `waterfall.py`、`waterfall_checkout.py`、`web/waterfall.*` | `flow` 存顺序与暂停状态；`waterfall.json` 存阶段、排队时间、消息、停止原因与是否等待回复 |
-| F041 流命令 | `commands/flow.py`、`workbench.py` | 按需查询同项目各流，置顶对话在本流建任务、发消息、排队 |
+| F041 流命令 | `commands/flow.py`、`commands/flow_config.py`、`workbench.py` | 查询项目流；置顶对话建任务、配置、发消息、排队 |
 | F042 | `connections.py`、`control.py`、`ui.py`、`web/app.js` | 按会话更新路由，跨格式转换历史，不切换全局连接 |
 | F043 | `web/app.js`、`extensions/history.py` | 保留 64 轮窗口、分页和按需工具预览 |
 | F044 | `inputs.py`、`session.py`、`server.py`、`ui.py` | 按项目保存 `additional_directories`，不改变工作目录 |
@@ -161,6 +161,7 @@
 | F059 | `web/app.js`、`web/app.css` | 输入补全和帮助列表独立检测溢出；不改变正文、时间轴和两种消息布局 |
 | F060 | `web/timeline-bookmarks.*`、F007、F036 | `freehand.turnBookmarks.<id>`；独立于自动进度 |
 | F061 | `web/text-quotes.js`、`web/command-chips.*`、`usercommands.py`、`control.py` | 图文按序引用，保留原文、图片路径及原图像素坐标；引用内不展开命令 |
+| F061 动图 | `web/animation-preview.js`、`web/app.js` | GIF、动态 WebP 和 APNG 播放与定位；框选不改变播放状态，暂停时引用时间点与帧号 |
 | F061 预览 | `web/text-quotes.js`、`web/app.js`、`session_search.py` | 首发、排队和搜索共用引用标签；全文匹配后再截取，保留命中高亮 |
 | F062 | `web/session-info.*`、`web/panels.js`、`web/workbench.js`、`control.py` | 右栏只写当前会话；设置页可改新会话默认值 |
 | F062 阈值 | `extensions/compaction_settings.py`、`session.py`、`connections.py` | 新交互对话默认 80%，切换模型时重算；固定 Token 数不变 |
@@ -200,6 +201,11 @@ F041 `freehand flow list` 按需列出同项目流，并返回当前对话所属
 列出任务标题、阶段、状态和执行顺序（队首为 1）。加 `--archived` 包含归档。正文另用 `conversation show/search` 读取。
 桌面或网页的置顶对话可在当前回合按用户要求管理本流：`flow create 标题` 只创建准备任务；`flow send 对话ID`
 从标准输入给允许输入的空闲任务发送消息；`flow queue 对话ID` 将准备任务追加到队尾。排队不启动空闲流，已启动的流会按顺序执行。
+`flow create` 和 `flow config 对话ID` 支持 `--run`（`-` 从标准输入读）、`--connection`（ID 或唯一名称）、
+`--model`、`--effort`、`--compact`（百分比、Token 数、`auto` 或 `off`）。创建默认继承置顶对话的连接、模型、推理和压缩配置，
+切换连接或模型时使用目标默认值。执行消息默认沿用准备任务模板，不立即发送。
+`flow config` 不加选项时查询当前及待生效配置；只管理本流未置顶、未归档任务。修改只影响目标对话，
+进行中的回合结束后应用模型和压缩设置，执行消息用于下次执行。
 F041 流内对话右栏在 Bot 之后显示「流」分页，展示所属流、阶段、停止原因、排队位置与时间、执行消息。
 准备区可只读聊天；空闲或处理中的对话可排队，排队后立即保存。排队和执行期间禁止手动输入，暂停时解除。
 点击开始或继续时立即调度，之后每 5 秒检查所有已启动的流，暂停后不再推进。
@@ -580,7 +586,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F039 | `test_read_only.py`、`test_web_read_only.py`、`test_web_compact_composer.py` |
 | F040 | `test_web_project_panel.py`、`test_web_conversation_tree.py` |
 | F041 | `test_waterfall.py`、`test_web_waterfall.py`、`test_web_layout.py`；[跨平台验收](todo/瀑布流.md#跨平台验收) |
-| F041 流命令 | `test_flow_command.py` |
+| F041 流命令 | `test_flow_command.py`、`test_web_waterfall.py` |
 | F042 | `test_session_connection_move.py`、`test_terminal_model_connections.py`、`test_web_model_picker_groups.py` |
 | F043 | `test_web_timeline.py`、`test_web_history_window.py`、`test_history_pages.py` |
 | F044 | `test_inputs.py`、`test_server.py`、`test_web_daily.py` |
@@ -607,6 +613,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F058 | `test_web_layout.py`、`test_web_workbench.py`、`test_web_suggestions.py`、`test_export_rewind.py`、`test_tui.py` |
 | F059 | `test_web_polish.py`、`test_web_daily.py`、`test_web_composer.py` |
 | F060 | `test_web_timeline_bookmarks.py`、`test_web_timeline.py`、`test_web_reading_bookmark.py` |
+| F061 动图 | `test_web_animation.py` |
 | F061 | `test_web_text_quotes.py`、`test_web_composer.py`、`test_usercommands.py`、`test_session_search.py` |
 | F062 | `test_web_session_info.py`、`test_web_workbench.py`、`test_workbench.py`、`test_session_connection_move.py` |
 | F063 | `test_net_skills.py`、`test_web_project_panel.py`、`test_usercommands.py` |

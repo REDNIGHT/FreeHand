@@ -435,15 +435,14 @@ class Waterfall:
         node = tree.empty_nodes[fid]
         node['flow'] = self.update_flow(node['project'], fid, held=held, order=[r['id'] for r in rows])
 
-    def create(self, path, fid, flow, data):
+    def create(self, path, fid, flow, data, *, session_options=None, run=RUN):
         root = Path(path)
         choices = checkout_draft.choices(root)
         target = next((w for w in choices['worktrees'] if w['path'] == flow['worktree']), None)
         require(target, checkout_draft.STALE, 409)
         binding = dict(action='use', path=target['path'], identity=target['identity'], cwd=path,
                        vcs=flow['vcs'], target='')
-        c = self.hub.create(root, binding, parent=fid, flow_task=True)
-        run = RUN
+        c = self.hub.create(root, binding, parent=fid, flow_task=True, session_options=session_options)
         if data.get('merge'):
             session.set_title(c.dir, '合并对话')
             run = '请按本对话中已确认的来源、目标与冲突处理方案执行合并。若尚未确认，请先停下说明。不要推送。'

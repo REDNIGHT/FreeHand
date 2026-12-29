@@ -197,6 +197,7 @@ class Controller:
         self.deferred: list[tuple[str, list[tuple[str, bytes]]]] = []
         self.shell_proc: list[Any] | None = None       # the `!command` running, for Esc to stop
         self.shell_cancel: threading.Event | None = None
+        self.pending_session_only: set[str] = set()
         self.pending: dict[str, Any] = {}       # settings chosen mid-turn take effect once it is over
         self.tail: threading.Event | None = None          # set to stop reading the running command's output
         # Several file-revert notices can be visible at once. Never use the forced rewind's recovery slot.
@@ -918,12 +919,14 @@ class Controller:
         """The model or effort chosen while the turn ran, set now that it is over (what could not be, said)."""
         session.apply_conversation_settings(self.agent)
         pending, self.pending = self.pending, {}
+        local, self.pending_session_only = self.pending_session_only, set()
         connection = pending.pop("connection", None)
         for key, value in sorted(pending.items(), key=lambda kv: kv[0] != "model"):    # the effort is the model's
             if key == "reasoning_effort":
                 value = session.fit_effort(value, session.model_efforts(self.agent.cfg))
             try:
-                self.configure(key, value, connection if key == "model" else None, between_turns=True)
+                self.configure(key, value, connection if key == "model" else None,
+                               between_turns=True, session_only=key in local)
             except ControlError as exc:
                 return str(exc)
         return None
@@ -1598,13 +1601,15 @@ class Controller:
         connections.write_session_route(self.dir / "config.json", changes, removed)
         self.mine()                                  # the move is journaled
 
-    def configure(self, key: str, value: Any, connection: Any = None, *, between_turns: bool = False) -> None:
+    def configure(self, key: str, value: Any, connection: Any = None, *,
+                  between_turns: bool = False, session_only: bool = False) -> None:
         """The model or the reasoning effort of this session (and, like /model, of new ones). Chosen while the model
         works, it is set when the turn is over: a turn does not change model halfway. A model of another saved
         *connection* moves this conversation there; the default for new conversations stays what it was."""
         if key != "model" or connection == (self.agent.cfg.get("connection_id") or "current"):
             connection = None
-        if key == "reasoning_effort":
+        # A flow edit validates against the destination connection, not the one finishing this turn.
+        if key == "reasoning_effort" and not (session_only and self.busy and not between_turns):
             model = self.pending.get("model") or self.agent.cfg.get("model")
             offered = session.model_efforts(self.agent.cfg, model)
             if value not in offered:
@@ -1644,6 +1649,10 @@ class Controller:
                 if key in ("compaction", "session_compaction"):
                     # Both controls edit the same setting; the last choice also determines its scope.
                     self.pending.pop("compaction" if key == "session_compaction" else "session_compaction", None)
+                if session_only:
+                    self.pending_session_only.add(key)
+                else:
+                    self.pending_session_only.discard(key)
                 self.pending[key] = value
                 if key == "model":                   # the connection belongs to the model chosen last
                     self.pending.pop("connection", None)
@@ -1673,6 +1682,7 @@ class Controller:
         self._save_config(changes)
         self.mine()                                  # a switch of API is journaled
         if key in ("model", "reasoning_effort"):
-            session.save_session_setting(self.agent.cfg, key, value)
+            if not session_only:
+                session.save_session_setting(self.agent.cfg, key, value)
         else:
             session.save_setting(key, value)

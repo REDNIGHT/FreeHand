@@ -84,7 +84,7 @@ def activity(bench, cwd: Path) -> dict:
                           for raw, group in users.items()]}
 
 
-def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
+def _git(bench, cwd: Path, data: dict, metadata: dict, **session_options) -> Path:
     root = workbench.git_root(cwd)
     rows = registered_worktrees(root, details=True)
     row = next((r for r in rows if r['path'] == data.get('path')), None)
@@ -118,12 +118,13 @@ def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
             git(tree, 'switch', '--no-guess', '--no-overwrite-ignore', '-c', branch)
         require(git(tree, 'branch', '--show-current').strip() == branch, STALE, 409)
     info = None if tree == root else {'project': cwd, 'branch': branch, 'base': row['node']}
-    folder = session.create(cwd if tree == root else tree, interactive=True, worktree=info, web=True, metadata=metadata)
+    folder = session.create(cwd if tree == root else tree, interactive=True, worktree=info, web=True,
+                            metadata=metadata, **session_options)
     conversation_branch.save_merge(folder, {'target': target})
     return folder
 
 
-def bind(bench, cwd: Path | None, data: dict, metadata: dict) -> Path:
+def bind(bench, cwd: Path | None, data: dict, metadata: dict, **session_options) -> Path:
     require(cwd and str(cwd) == data.get('cwd'), 'Project folder changed. 项目目录已变化。', 409)
     require(data.get('identity'), 'Missing worktree identity. 无法确认工作树目录身份。', 409)
     if data['action'] == 'worktree':
@@ -139,5 +140,5 @@ def bind(bench, cwd: Path | None, data: dict, metadata: dict) -> Path:
     require(data.get('vcs') == ('hg' if hg else 'git'), 'Repository type changed. 仓库类型已变化。', 409)
     if hg:
         from freehand import hg_draft
-        return hg_draft.bind(bench, cwd, data, metadata)
-    return _git(bench, cwd, data, metadata)
+        return hg_draft.bind(bench, cwd, data, metadata, **session_options)
+    return _git(bench, cwd, data, metadata, **session_options)

@@ -87,6 +87,10 @@ def describe(cwd: Path, connection: str | None = None) -> dict:
 def select(cwd: Path, model: str | None, effort: str | None, *, manual: str | None = None,
            connection: str | None = None) -> tuple[dict, dict]:
     cfg = current(cwd) if connection is None else resolve(cwd, connection, profiles())
+    return cfg, choose(cfg, model, effort, manual=manual)
+
+
+def choose(cfg: dict, model: str | None, effort: str | None, *, manual: str | None = None) -> dict:
     chosen = cfg.get('model') if model is None else model
     if manual is not None:
         if not manual or connections.clean_models([manual]) != [manual]:
@@ -107,4 +111,4 @@ def select(cwd: Path, model: str | None, effort: str | None, *, manual: str | No
         overrides['reasoning_effort'] = effort
     elif chosen == cfg.get('model') and offered:
         overrides['reasoning_effort'] = cfg['reasoning_effort']
-    return cfg, overrides
+    return overrides
