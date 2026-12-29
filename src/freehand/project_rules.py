@@ -18,13 +18,30 @@ GROUPS = {'.claude/rules': '.md', '.cursor/rules': '.mdc', '.github/instructions
 
 
 def valid(name: str) -> bool:
+    if name in FIXED:
+        return True
     parent, _, leaf = name.rpartition('/')
     suffix = GROUPS.get(parent)
-    return name in FIXED or bool(suffix and leaf.endswith(suffix) and len(leaf) > len(suffix)
-                                 and not any(c in leaf for c in '\\:\r\n\0'))
+    if not suffix or not leaf.endswith(suffix) or len(leaf) <= len(suffix):
+        return False
+    return not any(c in leaf for c in '\\:\r\n\0')
 
 
 def catalog(root: Path) -> dict:
+    # Keep the picker available when only the initial preview fails.
+    rules = {}
+    try:
+        files = _rule_files(root)
+        rules['files'] = files
+        rules['templates'] = [*FIXED, *(f'{parent}/*{suffix}' for parent, suffix in GROUPS.items())]
+        if files:
+            rules['text'] = read(root, files[0])
+    except (ValueError, OSError) as exc:
+        rules['error'] = str(exc)
+    return rules
+
+
+def _rule_files(root: Path) -> list[str]:
     files = []
     for name in FIXED:
         try:
@@ -41,7 +58,7 @@ def catalog(root: Path) -> dict:
             name = f'{parent}/{path.name}'
             if valid(name) and not path.is_dir():
                 files.append(name)
-    return {'files': files, 'templates': [*FIXED, *(f'{p}/*{s}' for p, s in GROUPS.items())]}
+    return files
 
 
 def read(root: Path, name: str) -> str | None:

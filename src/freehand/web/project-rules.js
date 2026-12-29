@@ -17,48 +17,51 @@ window.freehandProjectRules = (body, project, rules, current, tr) => {
     content.append(el('p', 'wb-error', rules.error));
     return;
   }
-  let name = files[0], text = rules.text, error = rules.error;
-  let previous = name === target ? text : null;
+  let name, text, error;
+  // Keep the import target snapshot while viewing another file. null means absent, undefined means unreadable.
+  let targetText = null;
 
   async function busy(fn) {
     section.inert = true;
     try { await fn(); } finally { section.inert = false; }
   }
-  async function save(file, value, old, source) {
-    await busy(async () => {
-      const result = await api('/api/workbench/project-agents', { folder, name: file, previous: old,
-        text: value, source });
+  function save(change) {
+    return busy(async () => {
+      const result = await api('/api/workbench/project-agents', { folder, ...change });
       if (!current()) return;
-      if (!files.includes(file)) files.push(file);
-      show(file, result.text);
+      if (!files.includes(change.name)) files.push(change.name);
+      show(change.name, result.text);
     });
+  }
+  async function load(file) {
+    try {
+      const result = await get('project-agents', { name: file });
+      if (!current()) return;
+      const missing = result.text === null ? tr('File missing. Refresh the project.', '文件已不存在，请刷新项目。') : null;
+      show(file, result.text, missing);
+    } catch (err) {
+      if (current()) show(file, undefined, err.message);
+    }
   }
   function show(file, value, problem) {
     name = file;
     text = value;
     error = problem;
-    if (file === target) previous = error ? undefined : text;
+    if (file === target) targetText = error ? undefined : text;
     draw();
   }
-  function picker(editing, dirty) {
+  function picker(selected = name, dirty) {
     const select = el('select', 'raw');
     select.setAttribute('aria-label', tr('Rule file', '规则文件'));
-    for (const file of new Set([...files, editing || name])) select.add(new Option(file, file));
-    select.value = editing || name;
+    for (const file of new Set([...files, selected])) select.add(new Option(file, file));
+    select.value = selected;
     select.onchange = guard(async () => {
       const next = select.value;
-      select.value = editing || name;
+      select.value = selected;
       if (dirty?.() && !await confirmDialog(tr('Discard changes?', '放弃未保存的修改？'),
         tr('Switching files will discard your edits.', '切换文件后将丢失本次编辑。'),
         tr('Discard', '放弃修改'), { danger: true })) return;
-      if (!current()) return;
-      await busy(async () => {
-        try {
-          const result = await get('project-agents', { name: next });
-          if (current()) show(next, result.text, result.text === null ? tr('File missing. Refresh the project.',
-            '文件已不存在，请刷新项目。') : null);
-        } catch (err) { if (current()) show(next, undefined, err.message); }
-      });
+      if (current()) await busy(() => load(next));
     });
     return select;
   }
@@ -70,7 +73,7 @@ window.freehandProjectRules = (body, project, rules, current, tr) => {
     const cancel = button('btn', '', tr('Cancel', '取消'));
     const submit = button('btn ink', '', tr('Save', '保存'));
     cancel.onclick = draw;
-    submit.onclick = guard(() => save(file, field.value, old));
+    submit.onclick = guard(() => save({ name: file, text: field.value, previous: old }));
     add.hidden = true;
     tools.replaceChildren(picker(file, () => field.value !== initial), cancel, submit);
     actions.replaceChildren();
@@ -93,12 +96,13 @@ window.freehandProjectRules = (body, project, rules, current, tr) => {
     edit(file, null);
   });
   async function importFile() {
-    const overwrite = previous !== null;
+    const overwrite = targetText !== null;
     const message = overwrite ? tr(`Replace all of AGENTS.md with ${name}?`, `用 ${name} 覆盖 AGENTS.md 的全部内容？`)
       : tr(`Create AGENTS.md from ${name}?`, `将 ${name} 原样导入新建的 AGENTS.md？`);
     const confirm = overwrite ? tr('Overwrite', '确认覆盖') : tr('Create', '确认创建');
-    if (await confirmDialog(message, tr('The source file will not change.', '原始文件不会被修改。'),
-      confirm, { danger: overwrite }) && current()) await save(target, text, previous, name);
+    const confirmed = await confirmDialog(message, tr('The source file will not change.', '原始文件不会被修改。'),
+      confirm, { danger: overwrite });
+    if (confirmed && current()) await save({ name: target, text, previous: targetText, source: name });
   }
   async function organize() {
     const task = name === target ? tr('Review AGENTS.md for duplicates, conflicts and outdated commands.',
@@ -150,9 +154,9 @@ window.freehandProjectRules = (body, project, rules, current, tr) => {
       return;
     }
     if (name !== target) {
-      const label = previous === null ? tr('Import to AGENTS.md', '直接导入 AGENTS.md') : tr('Overwrite', '直接导入覆盖');
+      const label = targetText === null ? tr('Import to AGENTS.md', '直接导入 AGENTS.md') : tr('Overwrite', '直接导入覆盖');
       const direct = button('btn rule-import', '', label);
-      direct.disabled = previous === undefined;
+      direct.disabled = targetText === undefined;
       direct.onclick = guard(importFile);
       actions.append(direct);
     }
@@ -166,5 +170,5 @@ window.freehandProjectRules = (body, project, rules, current, tr) => {
     if (meta) content.prepend(el('pre', 'rule-meta', meta[0]));
     bindReplyImages(content);
   }
-  draw();
+  show(files[0], rules.text, rules.error);
 };

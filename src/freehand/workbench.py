@@ -626,12 +626,7 @@ class Workbench:
                 except (UnicodeError, OSError) as exc:
                     raise WorkbenchError(str(exc)) from None
             info = worktree_snapshot.project_info(cwd)
-            try:
-                info["rules"] = rules = project_rules.catalog(cwd)
-                if rules["files"]:
-                    rules["text"] = project_rules.read(cwd, rules["files"][0])
-            except (ValueError, OSError) as exc:
-                info.setdefault("rules", {})["error"] = str(exc)
+            info["rules"] = project_rules.catalog(cwd)
             try:
                 info.update(task_panel.location(cwd, task_panel.project_settings(project)))
             except (ValueError, OSError) as exc:
