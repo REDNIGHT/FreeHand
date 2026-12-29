@@ -176,6 +176,7 @@ class Controller:
         hooks.attach(self.agent, session_dir, cwd)
         resumed = bool(self.agent.start())
         self.waterfall_stage = (waterfall.load_task(self.dir) or {}).get("stage")
+        session.apply_conversation_settings(self.agent)
         self.fresh = not resumed or not self.agent.items
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
         self.listeners: list[Callable[[dict[str, Any]], Any]] = []
@@ -362,6 +363,7 @@ class Controller:
                 "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
                 "compaction": compaction_settings.editable(cfg), "compaction_status": {**opts, "limit": limit},
                 "progress_updates": cfg.get("progress_updates") is True,
+                "request_user_input": cfg.get("request_user_input", True) is True,
                 "next_question": cfg.get("next_question") is True, "suggestion_turn": self.suggestion_turn,
                 "provider": cfg.get("provider") or "openai-responses", "models_scope": ui.models_scope(cfg),
                 # which saved connection it runs on: the picker keeps recent and favorite models per connection
@@ -404,6 +406,17 @@ class Controller:
         except (OSError, ValueError):
             pass
 
+    def refresh_conversation_settings(self) -> None:
+        with self.lock:
+            if self.closed or self.busy:
+                return
+            was_enabled = self.agent.cfg.get("next_question") is True
+            if session.apply_conversation_settings(self.agent):
+                if was_enabled and not self.agent.cfg.get("next_question"):
+                    self.suggestions.cancel()
+                if self.listeners:
+                    self.emit({"type": "flags", "state": self.state()})
+
     def suggest(self, turn: str, *, cancel: bool = False) -> dict[str, Any]:
         with self.lock:
             if not turn or turn != self.suggestion_turn:
@@ -411,6 +424,8 @@ class Controller:
             if cancel:
                 self.suggestions.cancel(turn)
                 return {"turn": turn, "status": "cancelled", "text": ""}
+            # Another local service may have disabled suggestions since this tab opened.
+            self.refresh_conversation_settings()
             if self.closed or self.busy or self.elsewhere or self.agent.cfg.get("next_question") is not True:
                 return {"turn": turn, "status": "disabled", "text": ""}
             return self.suggestions.request(turn, self.agent.cfg, history_index(self.dir).recent_text(self.dir))
@@ -898,6 +913,7 @@ class Controller:
 
     def apply_pending(self) -> str | None:
         """The model or effort chosen while the turn ran, set now that it is over (what could not be, said)."""
+        session.apply_conversation_settings(self.agent)
         pending, self.pending = self.pending, {}
         connection = pending.pop("connection", None)
         for key, value in sorted(pending.items(), key=lambda kv: kv[0] != "model"):    # the effort is the model's
@@ -911,6 +927,7 @@ class Controller:
 
     def turn(self, text: str | Resume, images: list[tuple[str, bytes]]) -> bool:
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
+        session.apply_conversation_settings(self.agent)
         resuming = isinstance(text, Resume)
         asked = text if isinstance(text, str) else "Try again"
         at, sent = len(self.agent.items), time.time()
@@ -1580,7 +1597,13 @@ class Controller:
             if value not in offered:
                 raise ControlError(f"{model} takes the effort {ui.efforts_text(offered)}." if offered
                                    else f"The reasoning effort of {model} cannot be set.")
-        if key in ("progress_updates", "next_question", "read_only", "input_locked"):
+        if key in session.CONVERSATION_DEFAULTS:
+            if type(value) is not bool:
+                raise ControlError(f"{key} must be true or false.")
+            session.save_setting(key, value)
+            self.refresh_conversation_settings()
+            return
+        if key in ("read_only", "input_locked"):
             if type(value) is not bool:
                 raise ControlError(f"{key} must be true or false.")
         elif key in ("compaction", "session_compaction"):
@@ -1635,8 +1658,6 @@ class Controller:
                 changes.update(route)
             changes.update(session.model_changes(self.agent.cfg, value))
         self._save_config(changes)
-        if key == "progress_updates":
-            self.agent.load_prompt()
         self.mine()                                  # a switch of API is journaled
         if key in ("model", "reasoning_effort"):
             session.save_session_setting(self.agent.cfg, key, value)

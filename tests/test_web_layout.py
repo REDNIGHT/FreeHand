@@ -346,7 +346,9 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
         assert page.eval("document.querySelector('.drag').offsetHeight") == 24
         assert page.eval("document.querySelector('.primary-nav').offsetHeight") == 36
         assert page.eval("document.querySelector('#projects .side-head').offsetHeight") == 24
-    assert page.eval("!$('service') && !document.querySelector('.side-foot')")
+    assert page.eval("!!document.querySelector('.brand #service') && !document.querySelector('.side-foot')")
+    assert page.eval("$('service').getBoundingClientRect().bottom <= "
+                     "$('list-view').getBoundingClientRect().top")
     assert page.eval("$('side').getBoundingClientRect().bottom - $('sessions').getBoundingClientRect().bottom <= 12")
     click_control(page, '#settings')
     page.wait_for("dialog.open && dialog.classList.contains('settings')")

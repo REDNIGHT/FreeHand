@@ -592,10 +592,11 @@ def test_activity_follows_a_turn_that_leaves_the_first_page(page):
       const before = draw();
       data.no_project.sessions = [{id: 'new', title: 'Recent', asked: 200, updated: 200}];
       data.activity = [old];
+      old.question_count = 2;
       const running = draw();
-      Object.assign(old, {busy: false, updated: 300});
+      Object.assign(old, {busy: false, updated: 300, question_count: 0});
       const done = draw();
       markSeen(old.id, old.updated);
       return [before, running, done, draw(), $('conversation-list').querySelector('.name').textContent];
     })()""")
-    assert badges == [["Running: 1"], ["Running: 1"], ["Needs review: 1"], [], "Recent"]
+    assert badges == [["Running: 1"], ["To answer: 1", "Running: 1"], ["Needs review: 1"], [], "Recent"]
