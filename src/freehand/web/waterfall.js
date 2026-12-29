@@ -31,11 +31,7 @@ window.freehandWaterfall = (() => {
   const addFlow = button('icon wf-add', 'Add flow', icon('plus'));
   addFlow.onclick = guard(add);
   const refresh = button('icon', 'Refresh flows', icon('refresh'));
-  refresh.onclick = guard(() => {
-    // CLI archive changes don't emit browser events. Refresh the open task without reloading its history.
-    const current = view.state?.waterfall_stage && view.state.project === path;
-    return load(path, current ? view.session : null);
-  });
+  refresh.onclick = guard(() => load(path, true));
   $('waterfall').querySelector('.side-tools').append(refresh);
   const act = (action, data, project = path) => api(`${url}/${action}`, {path: project, ...data});
   const select = id => {
@@ -69,7 +65,7 @@ window.freehandWaterfall = (() => {
       board.replaceChildren();
     }
   }
-  async function load(project, sid) {
+  async function load(project, manual = false) {
     stream?.abort();
     const ticket = ++request;
     if (path !== project) {
@@ -81,7 +77,9 @@ window.freehandWaterfall = (() => {
       for (const b of projects.children) b.setAttribute('aria-pressed', String(b.title === path));
     }
     if (!project) return;
-    const data = await api(url + query(path) + (sid ? `&session=${encodeURIComponent(sid)}` : ''));
+    // Only an explicit refresh settles finished turns and rechecks the open task's input mode.
+    const session = view.state?.waterfall_stage && view.state.project === path ? view.session : null;
+    const data = manual ? await act('refresh', {session}, project) : await api(url + query(path));
     if (ticket !== request) return;
     if (data.state && data.state.id === view.session) {
       setState(data.state);

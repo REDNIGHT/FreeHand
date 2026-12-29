@@ -605,6 +605,41 @@ def test_create_and_execute(board, chrome_page):
     assert len(board.fake.requests) == 1 and '下次执行时补充搜索示例' not in str(board.fake.requests[0])
 
 
+def test_pause_completed_task_before_poll_continues_with_next_task(board, chrome_page):
+    from repl_driver import wait_until
+
+    hub = board.client.hub
+    hub.waterfall.close()
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    a, b = board.create(), board.create()
+    for sid, title in [(a, '检查搜索排序'), (b, '检查结果高亮')]:
+        session.set_title(hub.controller(sid).dir, title)
+        board.post('edit', id=sid, run=title + '。')
+        board.queue(sid)
+    board.fake.script[:] = [[say('已核对排序规则，结果符合预期。')], [say('已核对高亮显示。')]]
+    page = chrome_page
+    show(board, page)
+    click(page, f'.wf-dot[data-id="{a}"]')
+    page.wait_for(f"view.session === '{a}' && $('input').disabled")
+    page.eval('freehandPanels.openPanel("flow")')
+    button = f'.wf-controls:has(.wf-lane[data-flow="{board.flow}"]) .wf-control'
+    click(page, button)
+    wait_until(lambda: board.fake.requests and not hub.controller(a).busy)
+    page.wait_for("!!document.querySelector('.wf-dot.running') && !view.state.busy")
+    click(page, button)
+    page.wait_for("!!document.querySelector('.wf-dot.done') && !!document.querySelector('.wf-task dd.done')")
+    assert page.eval("!$('input').disabled && !!document.querySelector('.wf-control.held')")
+    assert board.task(b)['stage'] == 'queued' and len(board.fake.requests) == 1
+    review_screenshots(page, 'waterfall-paused-after-reply')
+    click(page, button)
+    wait_until(lambda: len(board.fake.requests) == 2 and not hub.controller(b).busy)
+    assert board.fake.requests[1]['input'][-1]['content'][-1]['text'].endswith('检查结果高亮。')
+    click(page, '#waterfall .side-tools > button[aria-label=刷新流]')
+    page.wait_for("document.querySelectorAll('.wf-dot.done').length === 2 && !$('input').disabled")
+    flow = next(f for f in board.flows() if f['id'] == board.flow)
+    assert not flow['active'] and not flow['held'] and not page.exceptions
+
+
 def test_pause_allows_queue_messages_and_continue_returns_to_the_same_task(board, chrome_page):
     from repl_driver import wait_until
 
