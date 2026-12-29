@@ -14,7 +14,7 @@ import tempfile
 import threading
 import time
 import uuid
-from typing import BinaryIO
+from typing import BinaryIO, Iterator
 
 from freehand import export, session, usercommands
 from freehand.extensions import trim_model
@@ -25,6 +25,7 @@ class Refused(Exception):
     pass
 
 
+TRIM_COMMAND = re.compile(r'^/trim(?:\s|$)', re.I)
 PICTURE = re.compile(r'[0-9]{4}\.(?:jpg|png|gif|webp)')
 OUTPUT = re.compile(r't[0-9]{3,}_c[0-9]+\.txt')
 REFERENCE = re.compile(rb'(?:images/([0-9]{4}\.(?:jpg|png|gif|webp))|outputs/(t[0-9]{3,}_c[0-9]+\.txt))')
@@ -171,6 +172,20 @@ def sources(d: Path):
             yield from (p for p in parent.iterdir() if p != d and not p.is_symlink() and p.is_dir())
 
 
+def _referenced_names(stream: BinaryIO, session_id: bytes | None) -> Iterator[str]:
+    # Keep the path and its session prefix together even when a read splits the filename.
+    tail = b''
+    while block := stream.read(256 * 1024):
+        data = tail + block
+        tail = data[-512:]
+        if session_id and session_id not in data:
+            continue
+        for match in REFERENCE.finditer(data):
+            if session_id and session_id not in data[max(0, match.start() - 128):match.start()]:
+                continue
+            yield (match[1] or match[2]).decode()
+
+
 def protect(candidates: dict[Path, tuple], d: Path, offset: int, checked: dict[Path, tuple]) -> None:
     """Forks copy journals, but their output paths can still point into this session (even in trash)."""
     names = {p.name: p for p in candidates}
@@ -190,18 +205,9 @@ def protect(candidates: dict[Path, tuple], d: Path, offset: int, checked: dict[P
             with path.open('rb') as stream:
                 if folder == d and path == journal:
                     stream.seek(offset)
-                tail = b''
-                while block := stream.read(256 * 1024):
-                    data = tail + block
-                    tail = data[-512:]
-                    if folder != d and session_id not in data:
-                        continue
-                    for match in REFERENCE.finditer(data):
-                        if folder != d and session_id not in data[max(0, match.start() - 128):match.start()]:
-                            continue
-                        name = (match[1] or match[2]).decode()
-                        if name in names:
-                            candidates.pop(names[name], None)
+                for name in _referenced_names(stream, None if folder == d else session_id):
+                    if name in names:
+                        candidates.pop(names[name], None)
             checked[path] = info
 
 
@@ -259,15 +265,16 @@ def prepare(d: Path, inventory: Inventory, choice: Selection) -> Manifest:
         skipped = int(pictures[cut.image_start].stem) - 1
     else:
         skipped = max((int(p.stem) for p in pictures if p not in files), default=0)
-    sizes = inventory.version
     saved = cut.offset - len(header(skipped))
     for at, length, event in inventory.rewinds:
         if at >= cut.offset:
             saved += length - len(rewind_line(event, n))
-    if sizes[1]:
-        saved += sizes[1][-1] - len(records(d, keep, len(inventory.turns)) or b'')
+    messages = inventory.version[1]
+    if messages:
+        saved += messages[-1] - len(records(d, keep, len(inventory.turns)) or b'')
     saved += sum(st[-1] for st in files.values())
-    return Manifest(sizes, choice, keep, files, checked, inventory.pictures, skipped, saved, cut.offset)
+    return Manifest(version=inventory.version, choice=choice, keep=keep, files=files, checked=checked,
+                    pictures=inventory.pictures, skipped=skipped, saved=saved, offset=cut.offset)
 
 
 def commit(d: Path, plan: Manifest) -> bool:
@@ -336,7 +343,7 @@ INTERACTIVE = '请在对话中单独输入 /trim，分析后需由用户确认�
 
 
 def builtin(text: str, cwd: Path, project: bool) -> bool:
-    if not re.match(r'^/trim(?:\s|$)', text, re.I):
+    if not TRIM_COMMAND.match(text):
         return False
     return any(c['name'] == 'trim' and c['kind'] == 'builtin' for c in usercommands.available(cwd, project))
 
@@ -457,7 +464,7 @@ class Dialogue:
         if not self.lock.acquire(blocking=False):
             return {'text': '当前裁剪操作尚未结束。'}
         try:
-            if re.match(r'^/trim(?:\s|$)', text, re.I):
+            if TRIM_COMMAND.match(text):
                 self.pending = None
                 with access():
                     cfg = dict(agent.cfg)
@@ -466,17 +473,15 @@ class Dialogue:
                 choice, reason = review(cfg, inv, text[5:].strip())
                 with access():
                     return self.preview(prepare(agent.h, inv, choice), reason)
-            if text in (CONFIRM, CANCEL):
-                if self.pending is None or key != self.key:
-                    raise Refused(EXPIRED)
-                plan, self.pending = self.pending, None
-                if text == CANCEL:
-                    return {'text': '已取消裁剪，未删除任何内容。'}
-                with access():
-                    cleaned = commit(agent.h, plan)
-                    suffix = f'，释放 {space(plan.saved)}。' if cleaned else '。临时备份未清除，空间尚未完全释放。'
-                    return {'text': '已' + stats(plan) + suffix, 'done': True}
-            raise Refused(EXPIRED)
+            if text not in (CONFIRM, CANCEL) or self.pending is None or key != self.key:
+                raise Refused(EXPIRED)
+            plan, self.pending = self.pending, None
+            if text == CANCEL:
+                return {'text': '已取消裁剪，未删除任何内容。'}
+            with access():
+                cleaned = commit(agent.h, plan)
+                suffix = f'，释放 {space(plan.saved)}。' if cleaned else '。临时备份未清除，空间尚未完全释放。'
+                return {'text': '已' + stats(plan) + suffix, 'done': True}
         except Refused as exc:
             return {'text': str(exc)}
         except SessionBusy:

@@ -18,6 +18,16 @@ from freehand.extensions import history_store
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 
 
+def assistant_records(controller) -> Iterator[dict[str, Any]]:
+    # Streaming events can omit replies. The last model call starts after earlier turns and tool calls.
+    with (controller.dir / 'log' / 'journal.jsonl').open('rb') as stream:
+        stream.seek(controller._reply_start)
+        for line in stream:
+            record = json.loads(line)
+            if record.get('kind') == 'assistant':
+                yield record
+
+
 def display_text(ev: dict[str, Any]) -> str:
     return ev["display"]["text"] if ev.get("display") else export.user_text(str(ev.get("text") or ""))
 
