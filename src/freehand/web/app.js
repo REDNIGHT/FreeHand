@@ -1703,7 +1703,7 @@ async function fileMenu(anchor, sid, path, extra = []) {
   if (view.session !== sid || !anchor.isConnected) return;
   const reveal = [info.reveal_label, () => fileAction(sid, path, "reveal")];
   const copyPath = ["Copy path", () => copy(info.path, "file path copied")];
-  popMenu(anchor, info.locationOnly ? [info.name, reveal, copyPath] : [
+  popMenu(anchor, info.locationOnly ? [info.name, reveal, copyPath, ...extra] : [
     info.name,
     [isImagePath(info.name) || anchor.matches("img.md-img") ? "Preview image" : "Preview in sidebar", () => {
       if (anchor.matches("img.md-img")) viewPicture({ target: anchor });
@@ -1721,15 +1721,18 @@ async function fileMenu(anchor, sid, path, extra = []) {
   ]);
 }
 
-function fileClick(event) {
+function handleFileClick(event, extra = []) {
   const target = event.target.closest("[data-file], img.md-img[role=button]");
-  if (!target) return;
+  if (!target) return false;
   event.preventDefault();
-  if (!view.session) { toast("Open a session to use this file."); return; }
   const sid = view.session, path = target.dataset.file || target.dataset.path;
-  if (event.type === "contextmenu" || target.classList.contains("file-more")) void fileMenu(target, sid, path);
+  if (!sid) toast("Open a session to use this file.");
+  else if (event.type === "contextmenu" || target.classList.contains("file-more")) {
+    void fileMenu(target, sid, path, extra);
+  }
   else if (target.matches("img.md-img")) viewPicture(event);
   else previewFile(sid, path);
+  return true;
 }
 
 // Every image entry point shares the same fitted, zoomable viewer; documents keep their side-panel tabs.
@@ -1885,7 +1888,6 @@ function showPictures(pictures, at) {
       const frame = animation?.pausedFrame();
       const path = await quoteImagePath(source);
       if (!alive || current !== img || draft !== input.value || load !== sessionLoad || !canQuote()) return;
-      box.querySelector(".quote-hint")?.remove();
       const reference = region?.quote(path) || path;
       insertQuote(rememberQuote(frame ? `${reference}\n@ ${frame}` : reference));
       region?.clear();
@@ -1987,16 +1989,16 @@ function showPictures(pictures, at) {
       else paint();
     };
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) stage.addEventListener(type, release);
-    // Browsers already offer an image menu. Electron leaves the right-click to the page.
-    if (desktop) stage.addEventListener("contextmenu", async (event) => {
-      if (!loaded || event.target !== img) return;
+    stage.addEventListener("contextmenu", async (event) => {
+      if (!loaded || event.target !== img || (!desktop && !canQuote())) return;
       event.preventDefault();
       const picture = img, current = pictures[at], { path } = current;
       const rows = [
         ["Copy image", () => copyPicture(picture), "", `${MOD}C`],
         ["Save image as…", () => savePicture(current, sid), "", `${MOD}S`],
       ];
-      if (sid && path) {
+      if (canQuote()) rows.push(quoteMenuItem(quoteCurrent));
+      if (desktop && sid && path) {
         try {
           const info = await api(`/api/sessions/${sid}/file-info?path=${encodeURIComponent(path)}`);
           rows.push("-");
@@ -2056,10 +2058,7 @@ function showPictures(pictures, at) {
         }
         loaded = true; paint();
         if (!svg && window.ImageDecoder && !/\.jpe?g$/i.test(path)) animation = animationPreview(box, picture);
-        if (canQuote()) {
-          region = pictureRegion(box, stage, picture);
-          previewQuoteHint(box);
-        }
+        if (canQuote()) region = pictureRegion(box, stage, picture);
       }, { once: true });
       picture.addEventListener("error", () => {
         if (alive && img === picture) stage.replaceChildren(el("p", "picture-error", "Could not load this image."));
@@ -8449,10 +8448,8 @@ find.addEventListener("keydown", (event) => {
   if (event.key === "ArrowDown") { event.preventDefault(); $("sessions").querySelector(".row")?.focus(); }
 });
 find.addEventListener("blur", () => { if (!find.value) search(false); });
-for (const node of [log, $("drawer-body")]) {
-  node.addEventListener("click", fileClick);
-  node.addEventListener("contextmenu", fileClick);
-}
+for (const node of [log, $("drawer-body")]) node.addEventListener("click", handleFileClick);
+$("drawer-body").addEventListener("contextmenu", handleFileClick);
 // A single temporary range sits above the live messages. Replacing it never detaches the live tail.
 function leaveHistoryWindow() {
   const page = log.timelinePage;

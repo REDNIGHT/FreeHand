@@ -2086,7 +2086,6 @@ export default {
   "Hg unavailable": "Hg: Недоступно",
   "History includes return merges. No merge into main needed.":
     "История включает возвращение слияний. Не нужно слияние в основной.",
-  "Hold $1 and drag to select a region. ": "Удерживая $1, выделите область мышью. ",
   "Image background": "Фон изображения",
   "Import to AGENTS.md": "Импортировать → AGENTS.md",
   "Import with AI": "Импортировать с ИИ",
@@ -2258,7 +2257,8 @@ export default {
   "Play": "Воспроизвести",
   "Playback position": "Положение воспроизведения",
   "Prefix": "Префикс",
-  "Press Space to add to the message": "Нажмите \" Пространство \", чтобы добавить сообщение",
+  "Add quote": "Добавить цитату",
+  "Space": "Пробел",
   "Priority": "Приоритет",
   "Progress %": "Прогресс (%)",
   "Progress updates saved": "Сохранение обновлений",

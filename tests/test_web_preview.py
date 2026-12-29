@@ -305,7 +305,7 @@ def test_desktop_picture_menu_distinguishes_files_from_attachments(client, chrom
         return page.eval("[...picture.querySelectorAll('.pop button')].map(b => b.firstChild.textContent)")
 
     basic = ['Copy image', 'Save image as…']
-    assert right_click() == basic + ['Open in Preview', 'Show in Finder', 'Copy path']
+    assert right_click() == basic + ['Add quote', 'Open in Preview', 'Show in Finder', 'Copy path']
     key(page, 'Escape')
     assert page.eval("picture.open && !picture.querySelector('.pop')")
     right_click()

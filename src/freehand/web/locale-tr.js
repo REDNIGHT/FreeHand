@@ -2073,7 +2073,6 @@ export default {
   "Hg unavailable": "Hg: Kullanılamıyor",
   "History includes return merges. No merge into main needed.":
     "Tarih geri dönüş birleşmelerini içerir. Ana birleşme gerekmez.",
-  "Hold $1 and drag to select a region. ": "Bölge seçmek için $1 tuşunu basılı tutup sürükleyin. ",
   "Image background": "Resim arka planı",
   "Import to AGENTS.md": "İçe aktar → AGENTS.md",
   "Import with AI": "YZ ile içe aktar",
@@ -2245,7 +2244,8 @@ export default {
   "Play": "Oynat",
   "Playback position": "Çalma pozisyonu",
   "Prefix": "Ön ek",
-  "Press Space to add to the message": "Mesaja eklemek için Space tuşuna basın",
+  "Add quote": "Alıntı ekle",
+  "Space": "Boşluk",
   "Priority": "Öncelik",
   "Progress %": "İlerleme (%)",
   "Progress updates saved": "İlerleme güncellemeleri kaydedildi",
