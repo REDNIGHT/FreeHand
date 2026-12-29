@@ -163,7 +163,7 @@ def _timeline(d: Path, pictures: bool = False, *, source: Iterable[dict[str, Any
                 known = _known_calls(d)
             whole = known.get("text:" + text) if known and len(text) == OLD_TEXT_CUT else None
             yield {"kind": "assistant", "text": whole or text, "partial": len(text) == OLD_TEXT_CUT and not whole,
-                   "ts": ev.get("ts")}
+                   "ts": ev.get("ts"), "turn": ev.get("turn")}
         elif kind == "tool_call":
             if pending:
                 yield pending
