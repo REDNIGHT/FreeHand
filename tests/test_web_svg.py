@@ -160,6 +160,27 @@ def test_svg_stream_reuses_thumbnail_and_hidden_work_waits_until_open(page, draw
     assert page.eval("svgReads === 1 && held === log.querySelector('img.md-img')")
 
 
+@pytest.mark.parametrize("supported", [True, False])
+def test_streamed_link_owns_the_click_even_for_an_unsupported_drawing(page, drawing, tmp_path, supported):
+    (tmp_path / "notes.md").write_text("# Notes", encoding="utf-8")
+    if not supported:
+        drawing.write_text("<svg/>", encoding="utf-8")
+    image = f"![Figure]({NAME})"
+    reply(page, image)
+    page.wait_for("log.querySelector('img.md-img')?.naturalWidth === 600" if supported
+                  else "Boolean(log.querySelector('button.md-img-error'))")
+    page.eval("window.first = log.querySelector('img.md-img'); renderMarkdown(log.querySelector('.say'), "
+              + json.dumps(f"[{image}](notes.md)") + ")")
+    if supported:
+        assert page.eval("log.querySelector('.file-open img') === first && !first.role && first.tabIndex < 0")
+    else:
+        page.wait_for("Boolean(log.querySelector('.file-open code.md-img-error'))")
+        assert not page.eval("log.querySelector('.file-open button')")
+    click(page, ".file-open .md-img" if supported else ".file-open .md-img-error")
+    page.wait_for("activeFile?.data?.name === 'notes.md'")
+    assert not page.eval("dialog.open")
+
+
 def test_svg_viewbox_spaces_narrow_window_and_refresh(page, drawing, tmp_path):
     page.set_viewport(375, 660)
     path = tmp_path / "绘图 01.svg"
@@ -172,6 +193,11 @@ def test_svg_viewbox_spaces_narrow_window_and_refresh(page, drawing, tmp_path):
     assert page.eval("dialog.querySelector('.picture-stage img').width <= dialog.clientWidth")
     page.eval("freehandLanguage('zh')")
     page.wait_for("dialog.querySelector('.picture-toggle').textContent === '源码'")
+    click(page, ".picture-toggle")
+    page.eval("freehandLanguage('fr')")
+    page.wait_for("dialog.querySelector('.picture-source').getAttribute('aria-label') === 'Code source SVG'")
+    assert page.eval("dialog.querySelector('.picture-source').textContent") == path.read_text(encoding="utf-8")
+    assert page.eval("dialog.scrollWidth <= dialog.clientWidth")
     key(page, "Escape")
     path.write_bytes(DRAWING.replace('width="600"', 'width="450"').encode())
     click(page, "img.md-img")
