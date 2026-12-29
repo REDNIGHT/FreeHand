@@ -1779,7 +1779,7 @@ async function copyPicture(img) {
     const canvas = el("canvas");
     canvas.width = img.naturalWidth;
     canvas.height = img.naturalHeight;
-    canvas.getContext("2d").drawImage(img, 0, 0);
+    canvas.getContext("2d").drawImage(img.parentElement.querySelector(".animation-frame") || img, 0, 0);
     const png = new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
     await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
     toast("Image copied");
@@ -1882,14 +1882,16 @@ function showPictures(pictures, at) {
     const quoteCurrent = guard(async () => {
       const current = img, draft = input.value, load = sessionLoad;
       const source = pictures[at].thumbnail || pictures[at];
+      const time = animation?.time;
       const path = await quoteImagePath(source);
       if (!alive || current !== img || draft !== input.value || load !== sessionLoad || !canQuote()) return;
       box.querySelector(".quote-hint")?.remove();
-      insertQuote(rememberQuote(region?.quote(path) || path));
+      const reference = region?.quote(path) || path;
+      insertQuote(rememberQuote(time ? `${reference}\n@ ${time}` : reference));
       region?.clear();
       box.focus({ preventScroll: true });
     }, true);
-    let img = null, region = null;
+    let img = null, region = null, animation = null;
     let scale = 1, x = 0, y = 0, fitted = true, loaded = false, alive = true, pinched = false, swipe = null;
     const pointers = new Map();
     // The picture follows the finger toward a neighbour; past either end there is none, so it only gives a little.
@@ -1911,6 +1913,7 @@ function showPictures(pictures, at) {
       img.style.width = `${width}px`;
       img.style.height = `${height}px`;
       img.style.transform = `translate(${x + pull()}px, ${y}px)`;
+      animation?.paint();
       region?.paint();
       stage.classList.toggle("pannable", maxX > 0 || maxY > 0);
       percent.textContent = `${Math.max(1, Math.round(scale * 100))}%`;
@@ -2039,7 +2042,8 @@ function showPictures(pictures, at) {
       pointers.clear();
       stage.classList.remove("pannable", "dragging");
       percent.textContent = "—";
-      region = null;
+      animation?.close();
+      animation = region = null;
       const picture = img = el("img");
       picture.alt = title;
       picture.draggable = false;
@@ -2051,8 +2055,9 @@ function showPictures(pictures, at) {
           picture.dispatchEvent(new Event("error")); return;
         }
         loaded = true; paint();
+        if (!svg && window.ImageDecoder && !/\.jpe?g$/i.test(path)) animation = animationPreview(box, picture);
         if (canQuote()) {
-          region = pictureRegion(box, stage, picture);
+          region = pictureRegion(box, stage, picture, () => animation?.pause());
           previewQuoteHint(box);
         }
       }, { once: true });
@@ -2092,6 +2097,7 @@ function showPictures(pictures, at) {
         if (event.key === "Escape") { event.preventDefault(); leaveMenu(); }
         return;
       }
+      if (event.target.matches(".animation-seek") && event.key.startsWith("Arrow")) return;
       const sideways = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
       // Left and right pan a picture larger than the window; one that fits has nowhere to go but its neighbours,
       // and those stay reachable past a picture that is still loading or failed to.
@@ -2116,6 +2122,7 @@ function showPictures(pictures, at) {
     show(at);
     return () => {
       alive = false; resize.disconnect(); pointers.clear();
+      animation?.close();
       source.textContent = "";
       if (img?.dataset.svg !== undefined) img.removeAttribute("src");
       if (box.querySelector(".picture-menu")) closeMenus();
