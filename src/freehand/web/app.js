@@ -4487,14 +4487,14 @@ async function setProjectLoaded(path, loaded, project = null) {
   await loadOverview();
 }
 
+async function unloadProject({ path, name }) {
+  await setProjectLoaded(path, false);
+  toast(freehandI18n.tr("Project unloaded: $1", name));
+}
+
 const pendingProjectLoads = new Set();
-async function toggleProjectLoad(project) {
-  const { path, name, unloaded } = project;
-  if (!unloaded) {
-    await setProjectLoaded(path, false);
-    toast(freehandI18n.tr("Project unloaded: $1", name));
-    return;
-  }
+async function loadProjectFromSidebar(project) {
+  const { path, name } = project;
   if (pendingProjectLoads.has(path)) return;
   pendingProjectLoads.add(path);
   try {
@@ -4523,15 +4523,15 @@ function projectHead(p, open, toggle = null, browse = false) {
     tools.append(button);
     return button;
   };
-  const toggleLoad = guard(() => toggleProjectLoad(p));
+  const loadProject = guard(() => loadProjectFromSidebar(p));
   if (!p.missing && !p.unloaded) tool("plus", `New conversation in ${p.name}`, () => openFolder(p.path));
   const more = tool("more", "Project menu", (button) => popMenu(button, [
-    ...(p.unloaded ? [["Load project", pendingProjectLoads.has(p.path) ? null : toggleLoad]] : []),
+    ...(p.unloaded ? [["Load project", pendingProjectLoads.has(p.path) ? null : loadProject]] : []),
     ...(p.missing || p.unloaded ? [] : [["New conversation here", () => openFolder(p.path)]]),
     ...(p.path && !p.missing ? [["Rename…", () => renameProject(p)]] : []),
     ...(p.path ? [["Copy its path", () => copy(p.path, "path copied")]] : []),
     ...(p.archived ? [[`Archived sessions (${p.archived})…`, () => showArchived(p)]] : []),
-    ...(p.path && !p.unloaded ? ["-", ["Unload project", toggleLoad]] : []),
+    ...(p.path && !p.unloaded ? ["-", ["Unload project", guard(() => unloadProject(p))]] : []),
     ...(p.path ? [["Remove from the sidebar", () => removeProject(p)]] : []),
   ]));
   more.dataset.menu = `project:${p.path}`;
@@ -4551,7 +4551,7 @@ function projectHead(p, open, toggle = null, browse = false) {
     load.type = "button";
     load.disabled = pending;
     load.title = pending ? "Loading…" : "Load project";
-    load.onclick = event => { event.stopPropagation(); toggleLoad(); };
+    load.onclick = event => { event.stopPropagation(); loadProject(); };
     tools.before(load);
   }
   const fold = () => {
