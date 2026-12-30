@@ -252,6 +252,7 @@ def test_hg_no_mainline_rejects_old_merge(client, repo, task, chrome_page, tmp_p
         'topic → default', 'topic ← default']
     assert not page.eval("document.querySelector('.merge-target .ref-bookmark, .merge-now, .ai-merge-option')")
     assert page.eval("document.querySelector('.chip.branch .ref-bookmark').textContent") == 'topic'
+    assert page.eval("document.querySelectorAll('.merge-actions button > svg.i + .raw').length") == 2
     review_screenshots(page, 'hg-no-mainline')
     click(page, '.mainline-push')
     page.wait_for("!!document.querySelector('dialog[open] .ink')", 35)
