@@ -921,6 +921,8 @@
     "Remove from favorites ($1)": "取消收藏（$1）",
     "Load project": "加载项目",
     "Unload project": "卸载项目",
+    "Project loaded: $1": "项目已加载：$1",
+    "Project unloaded: $1": "项目已卸载：$1",
     "Unloaded": "未加载",
     "A conversation is running in this project.": "该项目有正在运行的对话，暂时无法卸载。",
     "Remove from the sidebar": "从侧栏移除",

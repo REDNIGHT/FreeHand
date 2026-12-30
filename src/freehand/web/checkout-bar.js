@@ -168,7 +168,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     });
   }
   function picker(anchor, current, choices,
-                  { before = [], after = [], hg = false, footer, reload, trees = anchor === treeChip } = {}) {
+                  { before = [], after = [], hg = false, footer, reload, title, trees = anchor === treeChip } = {}) {
     const kind = trees ? "worktree" : "branch";
     view.menuFrom = anchor;
     anchor.setAttribute("aria-expanded", "true");
@@ -176,7 +176,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     pop.setAttribute("role", "dialog");
     if (footer) pop.classList.add("targets-menu");
     const refs = hg ? tr("Branches and bookmarks") : tr("Branches");
-    pop.setAttribute("aria-label", footer ? current : trees ? tr("Choose a worktree") : refs);
+    pop.setAttribute("aria-label", title || (trees ? tr("Choose a worktree") : refs));
     const actions = (rows, cls) => {
       const box = el("div", cls);
       for (const row of rows) {
@@ -420,6 +420,6 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
   new MutationObserver(() => drawBranch(summary(), shown))
     .observe(document.documentElement, { attributeFilter: ["lang"] });
   const mergeTarget = window.freehandMergeTarget({ tr, button, bar: checkoutBar, chip, picker, refLabel,
-    placeKey, reconcileMenu, get, post, refresh, refRefresh });
+    placeKey, reconcileMenu, get, post, refresh, refRefresh, shortcuts });
   return { branchChip, drawBranch, branchMenu, mergeTarget, picker, listKeys, refLabel, checkBranch };
 };

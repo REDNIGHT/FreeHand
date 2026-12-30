@@ -1876,6 +1876,8 @@ export default {
   "restored": "Dipulihkan",
   "Load project": "Muat proyek",
   "Unload project": "Lepas proyek",
+  "Project loaded: $1": "Proyek dimuat: $1",
+  "Project unloaded: $1": "Proyek dikeluarkan dari memori: $1",
   "Unloaded": "Dilepas",
   "A conversation is running in this project.": "Percakapan sedang berlangsung dalam proyek ini.",
   " ($1 behind)": " (tertinggal $1)",
