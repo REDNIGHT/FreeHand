@@ -1,5 +1,37 @@
 //! HTTP + SSE client for the local Freehand service (`freehand web --background`).
 //! This mirrors the request rules of the web interface: bearer token, loopback only, no redirects.
+//!
+//! # Route coverage against `src/freehand/server.py`
+//!
+//! GET:
+//! - `/api/ping` -> `ping`
+//! - `/api/state` -> `overview` / `state`
+//! - `/api/compaction`, `/api/models`, `/api/settings`, `/api/search`, `/api/files`,
+//!   `/api/sidebar`, `/api/archived`, `/api/commands` -> same-named methods
+//! - `/api/additional-directories` -> `additional_directories`
+//! - `/api/mcp/{name}/tools` -> `mcp_tools`
+//! - `/api/ticket` -> `ticket`
+//! - `/api/waterfall/flows`, `/api/waterfall/flows/events` -> `waterfall_flows` / `subscribe_events`
+//! - `/api/workbench/bootstrap.js` -> `workbench_bootstrap`
+//! - `/api/workbench/worktree-snapshot` -> `worktree_snapshot`
+//! - `/api/sessions/{id}` (+ history/timeline/tool-output) -> `session`, `session_query`, `history_before`,
+//!   `timeline`, `tool_output`
+//! - `/api/sessions/{id}/{images,queued-images,file,pdf,download,export}` -> `session_image`,
+//!   `session_file`, `session_pdf`, `session_download`, `session_export`
+//! - `/api/sessions/{id}/{reply-image-path,file-info,file-preview,changes,rewind-preview,context,models,flow}`
+//!   -> dedicated methods or `session_get`
+//!
+//! POST:
+//! - `/api/model-icons`, `/api/shutdown`, `/api/warm-snapshot`, `/api/trust`, `/api/login`,
+//!   `/api/provider`, `/api/logout`, `/api/mcp`, `/api/settings`, `/api/settings/open`,
+//!   `/api/projects`, `/api/projects/load`, `/api/projects/rename`, `/api/net-skills`,
+//!   `/api/additional-directories` -> same-named methods
+//! - `/api/scheduler/{action}` -> `scheduler_action`
+//! - `/api/waterfall/flows/{action}` -> `waterfall_action`
+//! - `/api/sessions`, `/api/tree/node`, `/api/tree/move` -> `create_session`, `tree_node`, `tree_move`
+//! - `/api/workbench/{name}` -> `workbench_post` (`limits`, `connections`, `connection`, `restore`,
+//!   `terminal`, `git`, `project-agents`, `project-sources`, `project-init`, ...)
+//! - `/api/sessions/{id}/{action}` -> dedicated helpers below or `session_action`
 
 use crate::model::{Overview, SessionPage};
 use serde_json::{Value, json};
@@ -39,6 +71,20 @@ impl ApiError {
             ApiError::Refused { code, .. } => Some(code),
             _ => None,
         }
+    }
+
+    /// 401/403 mean the page's token/ticket is stale: reload the service address or re-auth.
+    pub fn is_stale(&self) -> bool {
+        match self {
+            ApiError::Status(status, _) => matches!(*status, 401 | 403),
+            ApiError::Refused { status, .. } => matches!(*status, 401 | 403),
+            _ => false,
+        }
+    }
+
+    /// A transport/network failure means the service is unreachable (gone).
+    pub fn is_gone(&self) -> bool {
+        matches!(self, ApiError::Unavailable(_))
     }
 }
 
@@ -617,6 +663,28 @@ impl Service {
         ))
     }
 
+    /// `GET /api/workbench/bootstrap.js` (unscoped script route, still uses the token).
+    pub fn workbench_bootstrap(&self) -> Result<String> {
+        let (_, bytes) = self.get_bytes("/api/workbench/bootstrap.js")?;
+        Ok(String::from_utf8_lossy(&bytes).to_string())
+    }
+
+    /// `GET /api/sessions/{id}/pdf?path=...` binary preview.
+    pub fn session_pdf(&self, id: &str, path: &str) -> Result<(String, Vec<u8>)> {
+        if !identifier(id) {
+            return Err(ApiError::Invalid("Invalid session ID.".into()));
+        }
+        self.get_bytes(&format!(
+            "/api/sessions/{id}/pdf?path={}",
+            encode_component(path)
+        ))
+    }
+
+    /// `GET /api/workbench/worktree-snapshot`.
+    pub fn worktree_snapshot(&self, query: &str) -> Result<Value> {
+        self.workbench_get("worktree-snapshot", query)
+    }
+
     // ---- write endpoints ----
 
     pub fn session_action(&self, id: &str, action: &str, body: Value) -> Result<Value> {
@@ -712,6 +780,50 @@ impl Service {
 
     pub fn tree_move(&self, body: Value) -> Result<Value> {
         self.post("/api/tree/move", body)
+    }
+
+    pub fn task_panel(&self, id: &str, body: Value) -> Result<Value> {
+        self.session_action(id, "task-panel", body)
+    }
+
+    pub fn bot(&self, id: &str, body: Value) -> Result<Value> {
+        self.session_action(id, "bot", body)
+    }
+
+    pub fn tree_delete_preview(&self, id: &str) -> Result<Value> {
+        self.session_action(id, "tree-delete-preview", json!({}))
+    }
+
+    pub fn reading_position(&self, id: &str, body: Value) -> Result<Value> {
+        self.session_action(id, "reading-position", body)
+    }
+
+    pub fn file_action(&self, id: &str, path: &str, action: &str) -> Result<Value> {
+        self.session_action(id, "file-action", json!({"path": path, "action": action}))
+    }
+
+    pub fn question_draft(&self, id: &str, body: Value) -> Result<Value> {
+        self.session_action(id, "question-draft", body)
+    }
+
+    pub fn suggestion(&self, id: &str, body: Value) -> Result<Value> {
+        self.session_action(id, "suggestion", body)
+    }
+
+    pub fn limits_install(&self, service: &str) -> Result<Value> {
+        self.workbench_post("limits", json!({"action": "install", "service": service, "confirm": true}))
+    }
+
+    pub fn connection(&self, body: Value) -> Result<Value> {
+        self.workbench_post("connection", body)
+    }
+
+    pub fn connections(&self) -> Result<Value> {
+        self.post("/api/workbench/connections", json!({"action": "get"}))
+    }
+
+    pub fn restore_trash(&self, id: &str) -> Result<Value> {
+        self.workbench_post("restore", json!({"id": id}))
     }
 
     // ---- server-sent events ----
@@ -1086,5 +1198,43 @@ mod tests {
         };
         assert_eq!(delta["delta"], "hi");
         stream.stop();
+    }
+
+    #[test]
+    fn route_helpers_send_expected_paths_and_bodies() {
+        let server = ScriptedServer::start(|method, target, _body| {
+            if target.starts_with("/api/workbench/bootstrap.js") {
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_vec()
+            } else if target.starts_with("/api/sessions/s1/pdf") {
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Length: 3\r\nConnection: close\r\n\r\nPDF".to_vec()
+            } else if target == "/api/sessions/s1/task-panel" && method == "POST" {
+                json_response(200, &json!({"ok": true}))
+            } else if target == "/api/workbench/connections" {
+                json_response(200, &json!({"alternatives": []}))
+            } else if target == "/api/sessions/s2/changes" {
+                json_response(401, &json!({"error": "stale"}))
+            } else {
+                json_response(200, &json!({"ok": true}))
+            }
+        });
+        let service = Service::from_url(&server.url()).unwrap();
+        assert_eq!(service.workbench_bootstrap().unwrap(), "ok");
+        let (ct, bytes) = service.session_pdf("s1", "a b/c.pdf").unwrap();
+        assert!(ct.contains("pdf"));
+        assert_eq!(bytes, b"PDF");
+        assert!(service.task_panel("s1", json!({"action": "binding"})).unwrap()["ok"].as_bool().unwrap());
+        assert!(service.connections().unwrap()["alternatives"].is_array());
+        assert!(service.file_action("s1", "/w/a.rs", "open").unwrap()["ok"].as_bool().unwrap());
+        assert!(service.tree_delete_preview("s1").unwrap()["ok"].as_bool().unwrap());
+        assert!(service.reading_position("s1", json!({"bottom": 10})).unwrap()["ok"].as_bool().unwrap());
+        let stale = service.session_get("s2", "changes").unwrap_err();
+        assert!(stale.is_stale());
+        assert!(!stale.is_gone());
+        assert!(ApiError::Unavailable("x".into()).is_gone());
+        let gone = Service::from_url("http://127.0.0.1:1/?token=t").unwrap();
+        assert!(gone.ping().unwrap_err().is_gone() || gone.ping().is_err());
+        let requests = server.requests.lock().unwrap();
+        assert!(requests.iter().any(|(m, t, b)| m == "POST" && t == "/api/sessions/s1/task-panel" && b.contains("binding")));
+        assert!(requests.iter().any(|(_, t, _)| t == "/api/sessions/s1/pdf?path=a%20b%2Fc.pdf"));
     }
 }

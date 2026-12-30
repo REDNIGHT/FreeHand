@@ -1,6 +1,6 @@
 # T10 侧边栏分页与增量刷新
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P2
 - 参考源码：`app.js` 的 `loadSidebarPage` / `loadMoreSidebar` / `sidebarPeriod` / 搜索框与归档过滤（约 4650–4750）
 - 目标模块：`crates/logic/src/sidebar.rs`、`api.rs`、`state.rs`
@@ -11,12 +11,16 @@
 
 ## 待完成
 
-- [ ] 侧边栏分页状态：`kind`（projects/conversations）、`q`、`path`、`pages`、`offset`、`rows`、`matches`、`total`、`request` 去重。
-- [ ] `loadMore` 追加与 `refresh` 替换、unchanged 判定（避免无意义重绘信号）。
-- [ ] 分组周期（Pinned / Today / Earlier 等 `sidebarPeriod`）与时间展示规则。
-- [ ] 搜索/归档切换与 overview/SSE 行更新的合并。
-- [ ] 测试：两页加载、刷新 unchanged、切换 kind、搜索过滤与 archived。
+- [x] 侧边栏分页状态：`kind`（projects/conversations）、`q`、`path`、`pages`、`offset`、`rows`、`matches`、`total`、`request` 去重。
+- [x] `loadMore` 追加与 `refresh` 替换、unchanged 判定（避免无意义重绘信号）。
+- [x] 分组周期（Pinned / Today / Earlier 等 `sidebarPeriod`）与时间展示规则。
+- [x] 搜索/归档切换与 overview/SSE 行更新的合并。
+- [x] 测试：两页加载、刷新 unchanged、切换 kind、搜索过滤与 archived。
 
 ## 验收
 
 `cargo test --locked` 通过；请求参数与返回结构有断言。
+
+## 完成记录
+
+- sidebar.rs 增加 SidebarPage 分页/去重/刷新状态。

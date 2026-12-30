@@ -7,7 +7,7 @@
 - 已用 `rust-anything analyze .` 扫描仓库：它只把 Python 包识别为迁移单元（132 个源文件 / 9 个单元，全部是 `src/freehand/` 后端），且报告 `0 UI files`，看不到 `src/freehand/web/*.js`。按既定三层约定，**Python 后端继续复用、不重写**，所以这些单元不进入本 todo。
 - 逻辑层是否完整，改以 `src/freehand/web/*.js`（约 6 万行，含 locale）对照 `desktop-native/crates/logic/src/` 逐文件核查得出。
 - 当前逻辑层已覆盖 P0–P5 的主干：HTTP/SSE 客户端、事件折叠、64 轮历史窗口与翻页、发消息/排队/取消排队、drafts/偏好同步、侧边栏排序与未读、会话树折叠、模型选择、工作台数据模型、基础 Markdown 解析；45 个测试 + 真实守护进程集成测试通过。
-- **结论：尚未完全复刻。** 缺口拆成下面 23 个任务。
+- **结论：T01–T23 已全部完成并提交。** 逻辑层覆盖 `web/*.js` 的非 DOM 逻辑；显示层（GPUI）与 Python 后端不在本批范围。
 
 ## 任务索引
 

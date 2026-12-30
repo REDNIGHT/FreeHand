@@ -24,6 +24,7 @@ pub mod terminal;
 pub mod scheduler;
 pub mod project;
 pub mod markdown_ext;
+pub mod util;
 pub mod transcript;
 pub mod tree;
 pub mod usage;

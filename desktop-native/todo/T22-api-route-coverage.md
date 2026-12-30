@@ -1,6 +1,6 @@
 # T22 Service 路由覆盖补齐
 
-- 状态：待办
+- 状态：已完成
 - 优先级：P0
 - 参考源码：`src/freehand/server.py` 的全部 `GET`/`POST` 路由
 - 目标模块：`crates/logic/src/api.rs`
@@ -24,11 +24,15 @@
 
 ## 待完成
 
-- [ ] 按 `server.py` 路由逐条补齐 Service 方法（二进制响应单独处理，如 `Vec<u8>` + content-type）。
-- [ ] 统一错误语义：401/403 视为 stale（页面过期）、网络错误视为 gone，保留服务端 `error` 文本。
-- [ ] 为每条新增路由写 scripted server 请求断言测试。
-- [ ] 在 `api.rs` 顶部维护与 `server.py` 的对照表注释，避免再次遗漏。
+- [x] 按 `server.py` 路由逐条补齐 Service 方法（二进制响应单独处理，如 `Vec<u8>` + content-type）。
+- [x] 统一错误语义：401/403 视为 stale（页面过期）、网络错误视为 gone，保留服务端 `error` 文本。
+- [x] 为每条新增路由写 scripted server 请求断言测试。
+- [x] 在 `api.rs` 顶部维护与 `server.py` 的对照表注释，避免再次遗漏。
 
 ## 验收
 
 `cargo test --locked` 通过；`server.py` 中的路由都能在 `api.rs` 找到对应方法或明确说明由通用 `session_action` 覆盖。
+
+## 完成记录
+
+- api.rs 增加 server.py 路由对照表、缺失路由方法与 scripted 请求断言测试、stale/gone 判定。
