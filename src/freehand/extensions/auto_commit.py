@@ -34,10 +34,11 @@ def set_enabled(c, cwd: Path, data: dict) -> dict:
         saved = conversation_branch.read(c.dir, cwd)
         workbench.require(saved, STALE, 409)
         if enabled:
-            source = _source(cwd)
-            workbench.require(source[1] and source[1] == saved['branch']
-                              and source == conversation_branch.commit_source(data), STALE, 409)
-            saved['aiCommit'] = source
+            live_source = _source(cwd)
+            requested_source = conversation_branch.commit_source(data)
+            branch = data.get('branch')
+            workbench.require(branch and branch == saved['branch'] and live_source == requested_source, STALE, 409)
+            saved['aiCommit'] = live_source
         else:
             saved.pop('aiCommit', None)
         session._atomic_write_json(c.dir / conversation_branch.FILE, saved)
@@ -49,11 +50,17 @@ def prompt_suffix(c) -> str:
         return ''
     try:
         saved = conversation_branch.read(c.dir)
-        binding = saved.get('aiCommit')
-        if not binding or saved['cwd'] != str(c.cwd) or Path(c.agent.cfg.get('workdir') or c.cwd) != c.cwd:
+        authorized_source = saved.get('aiCommit')
+        if not authorized_source or saved['cwd'] != str(c.cwd):
             return ''
-        root, branch, bookmark = source = _source(c.cwd)
-        if source != binding or branch != saved['branch'] or not (body := usercommands.builtin('commit')):
+        if Path(c.agent.cfg.get('workdir') or c.cwd) != c.cwd:
+            return ''
+        live_source = _source(c.cwd)
+        root, branch, bookmark = live_source
+        if live_source != authorized_source or branch != saved['branch']:
+            return ''
+        body = usercommands.builtin('commit')
+        if not body:
             return ''
     except (ControlError, OSError, ValueError, RuntimeError):
         return ''  # Loss of checkout identity must not turn older permissions into an instruction.
