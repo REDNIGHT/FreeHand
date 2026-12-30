@@ -2110,12 +2110,11 @@ export default {
   "Initial branch": "Первоначальный филиал",
   "Initial named branch": "Изначальное название филиала",
   "Input is disabled.": "Ввод отключен.",
-  "Input locked": "Ввод заблокирован",
-  "Input locked. Click the keyboard icon to change modes.":
-    "Ввод заблокирован. Нажмите на значок клавиатуры, чтобы изменить режим.",
-  "Input locked. Scheduling is disabled.": "Вход заблокирован, планирование отключено.",
-  "Input locked. Unlock to re-enable scheduled tasks manually.":
-    "Отключаем, чтобы вновь включить запланированные задачи вручную.",
+  "Sending disabled": "Отправка отключена",
+  "Sending disabled. You can still edit your draft.": "Отправка отключена. Черновик можно редактировать.",
+  "Scheduling is unavailable while sending is disabled.": "При отключённой отправке планирование недоступно.",
+  "Sending disabled. Allow sending before re-enabling scheduled tasks.":
+    "Отправка отключена. Разрешите отправку перед повторным включением задач по расписанию.",
   "Invalid branch name.": "Недействительное название филиала.",
   "Invalid branch settings": "Недействительные настройки ветвей",
   "Invalid local time": "Недействительное местное время",

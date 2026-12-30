@@ -43,7 +43,7 @@ def binding(d):
                 '无效的工作树')
     require(session.trust(project) is True, '请先在会话中明确设置信任此项目')
     config = json.loads((d / 'config.json').read_text(encoding='utf-8'))
-    require(not config.get('input_locked'), '当前对话已禁止输入，定时任务已禁用。')
+    require(not config.get('input_locked'), '当前对话已禁止发送，定时任务已禁用。')
     require(config.get('workdir') == str(root) and config.get('project_instructions') is not False, '会话工作目录或信任已变更')
     stat = root.stat()
     return {'session': sid, 'project': str(root), 'owner': str(project), 'identity': [stat.st_dev, stat.st_ino]}

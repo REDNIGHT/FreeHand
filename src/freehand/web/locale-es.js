@@ -2132,12 +2132,12 @@ export default {
   "Initial branch": "Sucursal inicial",
   "Initial named branch": "Enlace de la rama",
   "Input is disabled.": "La entrada está dispuesta.",
-  "Input locked": "Entrada bloqueada",
-  "Input locked. Click the keyboard icon to change modes.":
-    "El teclado está bloqueado. Haga clic en el icono del teclado para cambiar los modos.",
-  "Input locked. Scheduling is disabled.": "Entrada bloqueada, programación desactivada.",
-  "Input locked. Unlock to re-enable scheduled tasks manually.":
-    "Ingreso bloqueado. Desbloquear para volver a activar tareas programadas manualmente.",
+  "Sending disabled": "Envío desactivado",
+  "Sending disabled. You can still edit your draft.": "Envío desactivado. Puedes seguir editando el borrador.",
+  "Scheduling is unavailable while sending is disabled.":
+    "No se pueden programar tareas mientras el envío esté desactivado.",
+  "Sending disabled. Allow sending before re-enabling scheduled tasks.":
+    "Envío desactivado. Permite el envío antes de reactivar las tareas programadas.",
   "Invalid branch name.": "Nombre de rama no válido.",
   "Invalid branch settings": "Configuración de rama no válida",
   "Invalid local time": "Tiempo local no válido",

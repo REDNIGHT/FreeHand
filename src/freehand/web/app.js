@@ -3601,17 +3601,18 @@ function drawSendButton() {
   const stopping = Boolean(busy && view.state && view.state.stopping);
   const reading = Boolean(pendingAttachments().length);
   const typed = Boolean($("input").value.trim() || view.images.length || view.files.length || reading);
-  const locked = view.state?.input_locked || view.state?.waterfall_locked;
-  const stop = busy && (!typed || locked);
+  const sendLocked = view.state?.input_locked || view.state?.waterfall_locked;
+  const stop = busy && (!typed || sendLocked);
   const send = $("send");
   $("create-session").hidden = Boolean(view.session);
   $("create-session").disabled = reading;
   $("attach").hidden = !view.session;
-  $("input").disabled = $("attach").disabled = locked;
-  $("thumbs").inert = Boolean(locked);
+  // A manual send lock still allows drafting. Flow execution and archive locks also disable editing.
+  const flowLocked = Boolean(view.state?.waterfall_stage && sendLocked);
+  $("input").disabled = $("attach").disabled = $("thumbs").inert = flowLocked;
   const merging = !stop && mergingHere();
   if (!merging) mergeSendTip?.remove();
-  send.disabled = stop ? stopping : locked || merging || view.savingMode || reading;
+  send.disabled = stop ? stopping : sendLocked || merging || view.savingMode || reading;
   send.classList.toggle("stopping", stop && stopping);
   send.classList.toggle("empty", !busy && !typed);
   if (send.classList.contains("stop") !== stop || !send.firstChild) {
@@ -3619,6 +3620,7 @@ function drawSendButton() {
     send.replaceChildren(icon(stop ? "stop" : "send"));
   }
   if (stop) send.title = stopping ? "Stopping…" : "Stop (Esc)";
+  else if (sendLocked) send.title = freehandI18n.tr("Sending disabled");
   else if (merging) send.title = freehandI18n.tr("Merge in progress. Wait for it to finish before sending.");
   else if (busy) send.title = view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
     : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`;
@@ -4076,7 +4078,7 @@ async function drawService(name, fresh = false) {
 const inputModes = {
   normal: ["pencil", "Normal mode", "Send messages and allow authorized edits"],
   read_only: ["pencilOff", "Read-only mode", "Ask questions without editing files"],
-  input_locked: ["keyboardOff", "Input locked", "Block messages and pause scheduled tasks"],
+  input_locked: ["keyboardOff", "Sending disabled", "Block messages and pause scheduled tasks"],
 };
 const inputMode = () => view.state?.input_locked ? "input_locked" : view.state?.read_only ? "read_only" : "normal";
 
@@ -6230,7 +6232,7 @@ async function createWithoutSending() {
 }
 
 async function send(mode = "steer") {
-  if (view.projectView || view.sending || view.savingMode || input.disabled) return;
+  if (view.projectView || view.sending || view.savingMode || view.state?.input_locked || input.disabled) return;
   if (mergingHere()) return showMergeSendTip();
   if (pendingAttachments().length) { toast("Wait for the attached files to finish reading"); return; }
   if (attachmentReads.some((r) => r.key === draftKey() && r.error)) {
@@ -7664,7 +7666,7 @@ function putBack(id, expected_cwd, recovery) {
 }
 
 const tryAgain = guard(async (turn, button) => {
-  if (view.state?.input_locked) { toast("Input locked"); return; }
+  if (view.state?.input_locked) { toast("Sending disabled"); return; }
   if (atWork(view.state)) { toast("this waits until the model is done"); return; }
   const load = sessionLoad;
   button.disabled = true;

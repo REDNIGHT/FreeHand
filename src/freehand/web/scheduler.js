@@ -92,7 +92,7 @@
         error.textContent = state.error;
         plan = state.plan;
         body.replaceChildren(error);
-        if (locked) body.append(hint(tr("Input locked. Unlock to re-enable scheduled tasks manually.")));
+        if (locked) body.append(hint(tr("Sending disabled. Allow sending before re-enabling scheduled tasks.")));
         if (plan) show(locked);
         else if (!locked) body.append(heading(tr("No wake scheduled")),
           hint(tr("Schedule a message to continue this conversation.")),
@@ -213,7 +213,7 @@
       if (editing) {
         const locked = view.state?.input_locked;
         body.querySelector(".wake-form button[type=submit]").disabled = locked;
-        error.textContent = locked ? tr("Input locked. Scheduling is disabled.") : "";
+        error.textContent = locked ? tr("Scheduling is unavailable while sending is disabled.") : "";
       }
       else if (active()) load();
     });
