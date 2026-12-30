@@ -112,8 +112,8 @@ def test_hg_picker_searches_distinct_bookmarks_and_branches(client, repo, chrome
     names = "[...document.querySelectorAll('.branch-list [role=menuitem]')].map(e => e.textContent)"
     assert page.eval(names) == ['review', 'release']
     page.eval('navigator.clipboard.writeText = async value => { window.copied = value; }')
-    for kind, name in [('branch', 'default'), ('bookmark', 'local')]:
-        page.eval(f"document.querySelector('.checkout-current .ref-{kind} button').focus()")
+    for index, name in enumerate(['default', 'local']):
+        page.eval(f"document.querySelectorAll('.ref-heading .checkout-tools button')[{index}].focus()")
         key(page, 'Enter')
         assert page.eval('window.copied') == name
     click(page, '.branches-menu input')

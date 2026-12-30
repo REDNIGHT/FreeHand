@@ -230,6 +230,8 @@ def test_worktree_search_single_line_paths_and_keyboard(client, chrome_page, tmp
     })""")
     assert page.eval("""(() => {
         const list = document.querySelector('.worktree-list');
+        const tools = list.querySelector('.checkout-tools').getBoundingClientRect();
+        if (tools.right > list.getBoundingClientRect().right) return false;
         list.scrollLeft = list.scrollWidth;
         return list.scrollLeft > 0 && [...list.querySelectorAll('.tree-path')].every(p =>
           p.getBoundingClientRect().right <= list.getBoundingClientRect().right);
