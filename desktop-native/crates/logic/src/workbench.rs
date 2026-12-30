@@ -175,27 +175,35 @@ impl IfEmpty for String {
     }
 }
 
-/// `POST /api/sessions` body for a new conversation: project/cwd plus optional worktree choice.
+/// `POST /api/sessions` body for a new conversation.
+///
+/// The service reads the folder from `cwd` (or an explicit `"project": null` for no project); a `worktree`
+/// value must be a checkout plan carrying an `action` key (the object `checkout-draft.js` builds).
 pub fn create_session_payload(
-    project: Option<&str>,
-    worktree: Option<&CheckoutChoice>,
+    place: crate::api::Location<'_>,
+    worktree: Option<&Value>,
+    parent: Option<&str>,
     title: Option<&str>,
-) -> Value {
+) -> Result<Value, String> {
     let mut body = json!({});
-    if let Some(project) = project {
-        body["project"] = Value::String(project.to_string());
+    match place {
+        crate::api::Location::Default => {}
+        crate::api::Location::NoProject => body["project"] = Value::Null,
+        crate::api::Location::Cwd(cwd) => body["cwd"] = Value::String(cwd.to_string()),
     }
-    if let Some(choice) = worktree {
-        body["worktree"] = json!({
-            "branch": choice.branch,
-            "worktree": choice.worktree,
-            "source": choice.source,
-        });
+    if let Some(worktree) = worktree {
+        if !worktree.is_object() || worktree.get("action").and_then(Value::as_str).is_none() {
+            return Err("Invalid worktree.".into());
+        }
+        body["worktree"] = worktree.clone();
+    }
+    if let Some(parent) = parent {
+        body["parent"] = Value::String(parent.to_string());
     }
     if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
         body["title"] = Value::String(title.trim().to_string());
     }
-    body
+    Ok(body)
 }
 
 // ---- rewind ----
@@ -581,20 +589,36 @@ mod tests {
 
     #[test]
     fn checkout_payload_and_rewind_payload() {
-        let choice = CheckoutChoice {
-            branch: "feat".into(),
-            worktree: Some("/repo-wt".into()),
-            source: Some("/repo".into()),
-            current: false,
-        };
-        let payload = create_session_payload(Some("/repo"), Some(&choice), Some(" Task "));
-        assert_eq!(payload["project"], "/repo");
+        let plan = json!({"action": "create", "branch": "feat", "path": "/repo-wt"});
+        let payload = create_session_payload(
+            crate::api::Location::Cwd("/repo"),
+            Some(&plan),
+            Some("parent"),
+            Some(" Task "),
+        )
+        .unwrap();
+        assert_eq!(payload["cwd"], "/repo");
+        assert_eq!(payload["worktree"]["action"], "create");
         assert_eq!(payload["worktree"]["branch"], "feat");
+        assert_eq!(payload["parent"], "parent");
         assert_eq!(payload["title"], "Task");
+        assert_eq!(
+            create_session_payload(crate::api::Location::NoProject, None, None, Some("  "))
+                .unwrap(),
+            json!({"project": null})
+        );
+        assert_eq!(
+            create_session_payload(crate::api::Location::Default, None, None, None).unwrap(),
+            json!({})
+        );
         assert!(
-            create_session_payload(None, None, Some("  "))
-                .get("title")
-                .is_none()
+            create_session_payload(
+                crate::api::Location::Cwd("/repo"),
+                Some(&json!({"branch": "x"})),
+                None,
+                None
+            )
+            .is_err()
         );
 
         let rewind = rewind_payload(3, RewindWhat::Both, false, Some("/repo"));

@@ -1,8 +1,8 @@
 //! Application state for the desktop logic layer: owns the overview, the open session transcript,
 //! history window, drafts, sidebar/tree models and workbench summaries, and drives the API client.
 
-use crate::api::{ApiError, EventMessage, EventStream, Service};
-use crate::drafts::{Draft, DraftStore};
+use crate::api::{ApiError, EventMessage, EventStream, Location, Service};
+use crate::drafts::{Draft, DraftStore, message_text};
 use crate::history::{HistoryWindow, ReadingBookmarks, ReadingPosition};
 use crate::model::{Overview, SessionPage, SessionState, event_kind};
 use crate::models::{self, ModelPickerState, NextSelection};
@@ -163,7 +163,7 @@ impl AppState {
         self.transcript = Transcript::from_history(&self.history.events);
         if let Some(state) = &page.state {
             self.transcript.title = state.title.clone();
-            self.transcript.busy = state.busy;
+            self.transcript.busy = state.at_work();
             self.transcript.queued = state.queued_messages.clone();
             self.transcript.state = Some(state.clone());
             if let Some(model) = &state.model {
@@ -214,10 +214,19 @@ impl AppState {
             return Ok(false);
         }
         let older = service.history_before(&id, &cursor)?;
+        // `loadHistoryEdge` treats an empty slice or a cursor that did not move as a failed load (retryable).
+        if older.history.is_empty() || older.before.as_deref() == Some(cursor.as_str()) {
+            return Err(LogicError::Message(
+                "Retry loading earlier messages.".into(),
+            ));
+        }
+        // `loadHistoryEdge` applies the 64-turn window to older slices as well.
+        let total = older.total.or(self.history.total).unwrap_or(0);
+        let older = crate::history::recent_page(older, crate::history::first_visible_turn(total));
         self.history.merge_older(older);
         self.transcript.rebuild(&self.history.events);
         if let Some(state) = &self.state {
-            self.transcript.busy = state.busy || self.transcript.busy;
+            self.transcript.busy = state.at_work() || self.transcript.busy;
             self.transcript.title = state.title.clone();
             self.transcript.state = Some(state.clone());
             self.transcript.queued = state.queued_messages.clone();
@@ -289,6 +298,7 @@ impl AppState {
                     }
                 }
                 self.transcript.apply(&event);
+                self.history.events.push(event.clone());
                 if let Some(state) = &mut self.state {
                     state.busy = false;
                     state.stopping = false;
@@ -315,6 +325,7 @@ impl AppState {
                     }
                 }
                 self.transcript.apply(&event);
+                self.history.events.push(event.clone());
             }
             _ => self.transcript.apply(&event),
         }
@@ -334,7 +345,7 @@ impl AppState {
             }
             self.state = Some(parsed.clone());
             self.transcript.state = Some(parsed.clone());
-            self.transcript.busy = parsed.busy;
+            self.transcript.busy = parsed.at_work();
             self.transcript.stopping = parsed.stopping;
             self.transcript.title = parsed.title.clone();
             self.transcript.queued = parsed.queued_messages.clone();
@@ -387,15 +398,9 @@ impl AppState {
         self.drafts.draft(key)
     }
 
-    /// Validate and send the draft text. On success the draft is consumed. The server's SSE
-    /// stream delivers the `user` event that adds the message to the transcript.
-    pub fn send_text(
-        &mut self,
-        service: &Service,
-        key: &str,
-        text: &str,
-        mode: MessageMode,
-    ) -> LogicResult<Value> {
+    /// Check the rules `send()` applies before posting: open session, writable input, non-empty text and
+    /// a service that advertises queueing when `queue` is requested.
+    fn check_send(&self, mode: MessageMode, empty: bool) -> LogicResult<String> {
         let Some(id) = self.selected.clone() else {
             return Err(LogicError::Message(
                 "Open or create a conversation first.".into(),
@@ -406,14 +411,75 @@ impl AppState {
                 "The input is locked or read-only.".into(),
             ));
         }
-        let trimmed = text.trim();
-        if trimmed.is_empty() {
+        if empty {
             return Err(LogicError::Message("The message is empty.".into()));
         }
+        if mode == MessageMode::Queue {
+            if let Some(overview) = &self.overview {
+                if !overview.message_modes.is_empty()
+                    && !overview.message_modes.iter().any(|m| m == "queue")
+                {
+                    return Err(LogicError::Message(
+                        "This running service cannot queue a separate turn.".into(),
+                    ));
+                }
+            }
+        }
+        Ok(id)
+    }
+
+    /// Send plain text. On success the draft is consumed. The server's SSE stream delivers the `user`
+    /// event that adds the message to the transcript.
+    pub fn send_text(
+        &mut self,
+        service: &Service,
+        key: &str,
+        text: &str,
+        mode: MessageMode,
+    ) -> LogicResult<Value> {
+        let trimmed = text.trim();
+        let id = self.check_send(mode, trimmed.is_empty())?;
         let reply = service.send_message(&id, trimmed, mode.as_str())?;
         // Only clear the draft if it still holds what was sent.
         if let Some(draft) = self.drafts.draft(key) {
             if draft.text.trim() == trimmed {
+                self.drafts.take(key);
+            }
+        }
+        if let Some(state) = &mut self.state {
+            state.busy = true;
+        }
+        self.error = None;
+        Ok(reply)
+    }
+
+    /// Send the stored draft for `key`, including attached images (base64 `data`) and file paths the same
+    /// way `withFiles()` and the `images: [{name, data}]` request body do.
+    pub fn send_draft(
+        &mut self,
+        service: &Service,
+        key: &str,
+        mode: MessageMode,
+    ) -> LogicResult<Value> {
+        let draft = self
+            .drafts
+            .draft(key)
+            .cloned()
+            .ok_or_else(|| LogicError::Message("The draft is empty.".into()))?;
+        let text = message_text(&draft);
+        let id = self.check_send(mode, text.is_empty())?;
+        let mut body = json!({"text": text, "mode": mode.as_str()});
+        if !draft.attachments.is_empty() {
+            let images: Vec<Value> = draft
+                .attachments
+                .iter()
+                .map(|image| json!({"name": image.name, "data": image.data.clone().unwrap_or_default()}))
+                .collect();
+            body["images"] = Value::Array(images);
+        }
+        let reply = service.session_action(&id, "message", body)?;
+        if let Some(current) = self.drafts.draft(key) {
+            if current == &draft {
                 self.drafts.take(key);
             }
         }
@@ -435,6 +501,10 @@ impl AppState {
         });
         if let Some(state) = reply.get("state") {
             self.apply_state_json(state);
+        }
+        // The web client puts an unqueued message back into the composer (`restoreUserMessage`).
+        if !text.is_empty() {
+            self.returned_inputs.push(text.to_string());
         }
         Ok(reply)
     }
@@ -496,14 +566,19 @@ impl AppState {
         Ok(reply)
     }
 
+    /// Create a session and open it. `place` selects `cwd`, explicit no-project or the service default;
+    /// `worktree` is a checkout plan object as `checkout-draft.js` builds it.
     pub fn create_session(
         &mut self,
         service: &Service,
-        project: Option<&str>,
+        place: Location<'_>,
+        worktree: Option<&Value>,
+        parent: Option<&str>,
         title: Option<&str>,
         now: u64,
     ) -> LogicResult<String> {
-        let body = crate::workbench::create_session_payload(project, None, title);
+        let body = crate::workbench::create_session_payload(place, worktree, parent, title)
+            .map_err(LogicError::Message)?;
         let id = service.create_session(body)?;
         self.open_session(service, &id, now)?;
         Ok(id)
@@ -513,10 +588,32 @@ impl AppState {
         &mut self,
         service: &Service,
         query: &str,
-        cwd: Option<&str>,
+        location: Location<'_>,
     ) -> LogicResult<Value> {
         self.sidebar.query = query.to_string();
-        Ok(service.search(query, cwd)?)
+        Ok(service.search(query, location)?)
+    }
+
+    /// Load the changed-files panel (`GET /api/sessions/{id}/changes`, optional query such as `commit=...`).
+    pub fn refresh_changes(&mut self, service: &Service, query: &str) -> LogicResult<()> {
+        let Some(id) = self.selected.clone() else {
+            return Err(LogicError::Message("No conversation is open.".into()));
+        };
+        let resource = if query.is_empty() {
+            "changes".to_string()
+        } else {
+            format!("changes?{query}")
+        };
+        let value = service.session_get(&id, &resource)?;
+        self.workbench.changes = crate::workbench::ChangesState::from_json(&value);
+        Ok(())
+    }
+
+    /// Load the waterfall flow lanes (`GET /api/waterfall/flows?path=&session=`).
+    pub fn refresh_flows(&mut self, service: &Service, path: Option<&str>) -> LogicResult<()> {
+        let value = service.waterfall_flows(path, self.selected.as_deref())?;
+        self.workbench.flows = crate::workbench::FlowRow::parse_list(&value);
+        Ok(())
     }
 
     pub fn save_reading_position(
@@ -597,6 +694,7 @@ mod tests {
                     200,
                     &json!({
                         "model": "gpt-5", "reasoning_effort": "high", "connection": "current",
+                        "message_modes": ["steer", "queue"],
                         "efforts": {"gpt-5": ["low", "high"]},
                         "no_project": {"path": null, "name": "No project", "sessions": [], "count": 0},
                         "projects": [{"path": "/p", "name": "P", "count": 1, "sessions": [
@@ -759,6 +857,115 @@ mod tests {
             .unwrap_err();
         assert!(matches!(error, LogicError::Message(_)));
         assert!(app.set_config(&service, "not-a-key", json!(1)).is_err());
+    }
+
+    #[test]
+    fn live_events_survive_loading_older_history() {
+        let (server, _requests) = fixture();
+        let service = Service::from_url(&server.url()).unwrap();
+        let mut app = AppState::new();
+        app.refresh_overview(&service).unwrap();
+        app.open_session(&service, "s1", 100).unwrap();
+        app.apply_event(json!({"type": "user", "text": "live", "n": 2, "seq": 7}));
+        app.apply_event(json!({"type": "text", "delta": "live reply", "seq": 8}));
+        app.apply_event(
+            json!({"type": "turn_end", "status": "completed", "summary": "", "seq": 9}),
+        );
+        assert_eq!(app.transcript.turns.len(), 2);
+
+        assert!(app.load_older(&service).unwrap());
+        assert_eq!(app.transcript.turns.len(), 3);
+        assert_eq!(app.transcript.turns[0].user.as_ref().unwrap().text, "old");
+        assert_eq!(app.transcript.turns[2].user.as_ref().unwrap().text, "live");
+        assert_eq!(app.transcript.turns[2].text(), "live reply");
+    }
+
+    #[test]
+    fn send_draft_posts_image_attachments_and_unqueue_returns_text() {
+        let (server, requests) = fixture();
+        let service = Service::from_url(&server.url()).unwrap();
+        let mut app = AppState::new();
+        app.refresh_overview(&service).unwrap();
+        app.open_session(&service, "s1", 100).unwrap();
+        app.drafts
+            .attach(
+                "s1",
+                crate::drafts::Attachment {
+                    name: "shot.png".into(),
+                    kind: "image/png".into(),
+                    size: 100,
+                    data: Some("aGVsbG8=".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(app.drafts.draft("s1").unwrap().text.is_empty());
+        app.send_draft(&service, "s1", MessageMode::Steer).unwrap();
+        let posted = requests
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(method, target, _)| method == "POST" && target.ends_with("/message"))
+            .cloned()
+            .unwrap();
+        let body: Value = serde_json::from_str(&posted.2).unwrap();
+        assert_eq!(body["text"], crate::drafts::IMAGE_ONLY_TEXT);
+        assert_eq!(body["mode"], "steer");
+        assert_eq!(body["images"][0]["name"], "shot.png");
+        assert_eq!(body["images"][0]["data"], "aGVsbG8=");
+        assert!(app.draft("s1").is_none());
+
+        app.unqueue(&service, "later", "q1").unwrap();
+        assert_eq!(app.returned_inputs, vec!["later".to_string()]);
+    }
+
+    #[test]
+    fn queue_requires_service_capability_and_create_uses_cwd() {
+        let (server, requests) = fixture();
+        let service = Service::from_url(&server.url()).unwrap();
+        let mut app = AppState::new();
+        app.refresh_overview(&service).unwrap();
+        app.open_session(&service, "s1", 100).unwrap();
+        app.overview.as_mut().unwrap().message_modes = vec!["steer".into()];
+        let error = app
+            .send_text(&service, "s1", "later", MessageMode::Queue)
+            .unwrap_err();
+        assert!(matches!(error, LogicError::Message(_)));
+
+        let plan = json!({"action": "create", "branch": "feat"});
+        let id = app
+            .create_session(
+                &service,
+                Location::Cwd("/repo"),
+                Some(&plan),
+                None,
+                Some("New"),
+                100,
+            )
+            .unwrap();
+        assert_eq!(id, "s1");
+        let created = requests
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(method, target, _)| method == "POST" && target == "/api/sessions")
+            .cloned()
+            .unwrap();
+        let body: Value = serde_json::from_str(&created.2).unwrap();
+        assert_eq!(body["cwd"], "/repo");
+        assert_eq!(body["worktree"]["action"], "create");
+        assert_eq!(body["title"], "New");
+        assert!(
+            app.create_session(
+                &service,
+                Location::NoProject,
+                Some(&json!({"branch": "x"})),
+                None,
+                None,
+                100
+            )
+            .is_err()
+        );
     }
 
     #[test]

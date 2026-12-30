@@ -18,6 +18,9 @@ pub struct ToolCall {
     pub status: String,
     #[serde(default)]
     pub running: bool,
+    /// Key of a lazily stored output (`_file` in history); read via `GET .../tool-output?key=`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -295,6 +298,10 @@ impl Transcript {
                         .unwrap_or("")
                         .to_string(),
                     running: !event.get("done").and_then(Value::as_bool).unwrap_or(false),
+                    file: event
+                        .get("_file")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
                 };
                 self.active_turn_mut().items.push(Content::Tool(call));
             }
@@ -573,6 +580,13 @@ mod tests {
         assert!(
             matches!(&transcript.turns[0].items[1], Content::Tool(tool) if tool.name == "bash" && tool.ok)
         );
+        let lazy = Transcript::from_history(&[json!({
+            "type": "tool", "name": "bash", "args": {"command": "ls"}, "done": true, "_file": "abc123"
+        })]);
+        assert!(matches!(
+            &lazy.turns[0].items[0],
+            Content::Tool(tool) if tool.file.as_deref() == Some("abc123")
+        ));
         assert!(transcript.turns[0].finished());
         assert_eq!(transcript.turns[1].text(), "answer");
         assert!(transcript.active_turn().is_some());

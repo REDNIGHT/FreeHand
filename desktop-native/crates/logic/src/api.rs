@@ -53,10 +53,52 @@ pub fn encode_component(value: &str) -> String {
     out
 }
 
-fn location_query(cwd: Option<&str>) -> String {
-    match cwd {
-        Some(cwd) => format!("cwd={}", encode_component(cwd)),
-        None => String::new(),
+/// Where a request applies, matching `withCwd()` in the web interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Location<'a> {
+    /// The service's own working directory (no parameter at all).
+    Default,
+    /// Explicitly no project: `no_project=1`.
+    NoProject,
+    /// A project folder: `cwd=<path>`.
+    Cwd(&'a str),
+}
+
+impl Location<'_> {
+    pub fn query(&self) -> String {
+        match self {
+            Location::Default => String::new(),
+            Location::NoProject => "no_project=1".into(),
+            Location::Cwd(cwd) => format!("cwd={}", encode_component(cwd)),
+        }
+    }
+}
+
+/// Fields accepted by `GET /api/sidebar`.
+#[derive(Debug, Clone, Default)]
+pub struct SidebarQuery {
+    pub kind: String,
+    pub q: String,
+    pub path: Option<String>,
+    pub offset: Option<usize>,
+    pub pages: Option<usize>,
+}
+
+impl SidebarQuery {
+    pub fn query(&self) -> String {
+        let mut parts = vec![
+            format!("kind={}", encode_component(&self.kind)),
+            format!("q={}", encode_component(&self.q)),
+        ];
+        if let Some(path) = &self.path {
+            parts.push(format!("path={}", encode_component(path)));
+        }
+        if let Some(offset) = self.offset {
+            parts.push(format!("offset={offset}"));
+        } else if let Some(pages) = self.pages {
+            parts.push(format!("pages={pages}"));
+        }
+        parts.join("&")
     }
 }
 
@@ -222,21 +264,19 @@ impl Service {
         self.get_typed("/api/state?no_project=1")
     }
 
-    pub fn sidebar(&self, cwd: Option<&str>) -> Result<Value> {
-        self.get(&append_query("/api/sidebar", &location_query(cwd)))
+    pub fn sidebar(&self, location: Location<'_>, query: &SidebarQuery) -> Result<Value> {
+        let path = append_query("/api/sidebar", &query.query());
+        self.get(&append_query(&path, &location.query()))
     }
 
-    pub fn search(&self, q: &str, cwd: Option<&str>) -> Result<Value> {
-        let mut query = format!("q={}", encode_component(q));
-        if let Some(cwd) = cwd {
-            query.push('&');
-            query.push_str(&location_query(Some(cwd)));
-        }
-        self.get(&append_query("/api/search", &query))
+    pub fn search(&self, q: &str, location: Location<'_>) -> Result<Value> {
+        let query = format!("q={}", encode_component(q));
+        let path = append_query("/api/search", &query);
+        self.get(&append_query(&path, &location.query()))
     }
 
-    pub fn commands(&self, cwd: Option<&str>, session: Option<&str>) -> Result<Value> {
-        let mut query = location_query(cwd);
+    pub fn commands(&self, location: Location<'_>, session: Option<&str>) -> Result<Value> {
+        let mut query = location.query();
         if let Some(session) = session {
             if !query.is_empty() {
                 query.push('&');
@@ -246,12 +286,25 @@ impl Service {
         self.get(&append_query("/api/commands", &query))
     }
 
-    pub fn models(&self, cwd: Option<&str>) -> Result<Value> {
-        self.get(&append_query("/api/models", &location_query(cwd)))
+    pub fn models(&self, location: Location<'_>) -> Result<Value> {
+        self.get(&append_query("/api/models", &location.query()))
     }
 
-    pub fn settings(&self, cwd: Option<&str>) -> Result<Value> {
-        self.get(&append_query("/api/settings", &location_query(cwd)))
+    pub fn settings(&self, location: Location<'_>) -> Result<Value> {
+        self.get(&append_query("/api/settings", &location.query()))
+    }
+
+    /// Trust or untrust a folder after a `needs_trust` refusal when creating a session.
+    pub fn trust(&self, cwd: Option<&str>, trusted: bool) -> Result<Value> {
+        self.post("/api/trust", json!({"cwd": cwd, "trusted": trusted}))
+    }
+
+    /// `GET /api/sessions/{id}/<resource>` (used by `changes`, `task-panel`, ...).
+    pub fn session_get(&self, id: &str, resource: &str) -> Result<Value> {
+        if !identifier(id) {
+            return Err(ApiError::Invalid("Invalid session ID.".into()));
+        }
+        self.get(&format!("/api/sessions/{id}/{resource}"))
     }
 
     pub fn session(&self, id: &str, recent: bool) -> Result<SessionPage> {

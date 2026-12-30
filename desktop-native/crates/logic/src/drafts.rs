@@ -23,6 +23,41 @@ pub struct Attachment {
     pub original_size: u64,
     #[serde(default)]
     pub path: Option<String>,
+    /// Base64 image data once the file has been read (what the web client sends as `images[].data`).
+    #[serde(default)]
+    pub data: Option<String>,
+}
+
+pub const IMAGE_ONLY_TEXT: &str = "(see the image)";
+
+/// Quote a path containing whitespace the same way `quotePath()` does.
+pub fn quote_path(path: &str) -> String {
+    if path.chars().any(char::is_whitespace) {
+        serde_json::to_string(path).unwrap_or_else(|_| path.to_string())
+    } else {
+        path.to_string()
+    }
+}
+
+/// Append attached file paths to the typed text (`withFiles()`).
+pub fn with_files(text: &str, files: &[String]) -> String {
+    let mut parts = vec![text.to_string()];
+    parts.extend(files.iter().map(|path| quote_path(path)));
+    parts
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// The text actually posted for a draft: attached files joined in, `(see the image)` for image-only drafts.
+pub fn message_text(draft: &Draft) -> String {
+    let text = with_files(draft.text.trim(), &draft.files);
+    if text.is_empty() && !draft.attachments.is_empty() {
+        IMAGE_ONLY_TEXT.into()
+    } else {
+        text
+    }
 }
 
 /// Validate an attachment before reading it; mirrors the browser's accepted image list.
@@ -162,7 +197,8 @@ impl DraftStore {
     }
 
     pub fn mark_seen(&mut self, session: &str, at: u64) {
-        self.seen.insert(session.to_string(), at);
+        let current = self.seen.get(session).copied().unwrap_or(0);
+        self.seen.insert(session.to_string(), current.max(at));
     }
 
     pub fn mark_unread(&mut self, session: &str) {
@@ -355,9 +391,27 @@ mod tests {
                     size: 100,
                     original_size: 100,
                     path: None,
+                    data: Some("aGVsbG8=".into()),
                 },
             )
             .unwrap();
+        assert_eq!(quote_path("/plain/path"), "/plain/path");
+        assert_eq!(quote_path("/with space/a.txt"), "\"/with space/a.txt\"");
+        assert_eq!(
+            message_text(&Draft {
+                text: "  look  ".into(),
+                files: vec!["/a.rs".into(), "/b c.rs".into()],
+                ..Default::default()
+            }),
+            "look\n\n/a.rs\n\n\"/b c.rs\""
+        );
+        let mut only_image = Draft::default();
+        only_image.attachments.push(Attachment {
+            name: "x.png".into(),
+            data: Some("ZGF0YQ==".into()),
+            ..Default::default()
+        });
+        assert_eq!(message_text(&only_image), IMAGE_ONLY_TEXT);
         assert!(
             store
                 .attach(

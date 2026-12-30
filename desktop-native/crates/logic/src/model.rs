@@ -92,6 +92,8 @@ pub struct Overview {
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
+    pub message_modes: Vec<String>,
+    #[serde(default)]
     pub reasoning_effort: Option<String>,
     #[serde(default)]
     pub models_scope: Value,
@@ -248,6 +250,11 @@ pub struct SessionPage {
 }
 
 impl SessionState {
+    /// `atWork(state)` in the web client: the session is working here or in another window.
+    pub fn at_work(&self) -> bool {
+        self.busy || self.elsewhere
+    }
+
     /// The input mode derived from the session flags (normal / read_only / input_locked).
     pub fn input_mode(&self) -> crate::state::InputMode {
         if self.input_locked {

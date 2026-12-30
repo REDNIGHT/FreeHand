@@ -17,8 +17,10 @@ pub struct SidebarModel {
 }
 
 impl SidebarModel {
+    /// Record that a session was seen at `at` (epoch seconds); timestamps only move forward.
     pub fn mark_seen(&mut self, session: &str, at: u64) {
-        self.seen.insert(session.to_string(), at);
+        let current = self.seen.get(session).copied().unwrap_or(0);
+        self.seen.insert(session.to_string(), current.max(at));
     }
 
     pub fn mark_unread(&mut self, session: &str) {
@@ -44,7 +46,7 @@ impl SidebarModel {
         match self.seen.get(&row.id) {
             None => false,
             Some(0) => true,
-            Some(at) => session_time(row).map(|time| time > *at).unwrap_or(false),
+            Some(at) => session_time(row).map(|time| time > at + 1).unwrap_or(false),
         }
     }
 
@@ -260,6 +262,23 @@ mod tests {
         assert_eq!(groups[1].sessions[0].id, "a");
         assert!(overview.find_session("loose").is_some());
         assert!(overview.find_session("old").is_some());
+    }
+
+    #[test]
+    fn unread_tolerance_and_seen_only_move_forward() {
+        let r = row("s1", "T", 10, false, false);
+        let mut model = SidebarModel::default();
+        model.mark_seen("s1", 10);
+        model.mark_seen("s1", 5);
+        assert_eq!(model.seen_at("s1"), Some(10));
+        // A one-second clock skew is still considered read (`s.updated > seen + 1`).
+        assert!(!model.unread(&r, None));
+        let later = row("s1", "T", 12, false, false);
+        assert!(model.unread(&later, None));
+        assert!(!model.unread(&later, Some("s1")));
+        model.mark_unread("s1");
+        assert_eq!(model.seen_at("s1"), Some(0));
+        assert!(model.unread(&r, Some("s1")));
     }
 
     #[test]
