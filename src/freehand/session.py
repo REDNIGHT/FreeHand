@@ -1052,8 +1052,9 @@ class _SidebarEntry:
                  None if self.header.get("title") else _stamp(d / "transcript.json"))
         if files != self.files:
             summary = _details(d, self.header.copy())
-            # The tree also needs the outcome, but not the rest of the agent metadata.
-            summary["meta"] = {"status": summary["meta"].get("status", "idle")}
+            # The tree needs status; Activity also needs progress from turns running in other windows.
+            meta = summary["meta"]
+            summary["meta"] = {k: meta[k] for k in ("status", "model_calls", "bash_calls") if k in meta}
             self.summary, self.files = summary, files
         return self.summary
 
