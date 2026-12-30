@@ -588,7 +588,7 @@ If you enable `update_check`, at most once a day the interactive terminal asks P
 latest release. When there is a newer one, the next session opens with a line that says so:
 
 ```
-Freehand 0.2.1 is available: freehand update
+Freehand 0.2.2 is available: freehand update
 ```
 
 The check never installs anything. `freehand update` targets the Microsoft distribution, not this fork.
