@@ -77,7 +77,7 @@ def test_checkout_shortcuts_preserve_selection_and_search(client, chrome_page, t
             return next.left >= tools.right && next.left - tools.right <= 6;
         })()""")
         review_screenshots(page, 'shortcuts-header-' + chip)
-        click(page, '.checkout-current .checkout-tools button')
+        click(page, '.checkout-current .checkout-tools button:last-child')
         assert page.eval('window.copied') == (str(main) if chip == 'worktree' else 'main')
         query = 'login'
         page.call('Input.insertText', {'text': query})
@@ -93,15 +93,16 @@ def test_checkout_shortcuts_preserve_selection_and_search(client, chrome_page, t
             const tools = row.querySelector('.checkout-tools').getBoundingClientRect();
             const tail = row.querySelector('.tree-count, [role=menuitem] > .i')?.getBoundingClientRect();
             const end = row.getBoundingClientRect().right;
-            return tail ? tail.left >= tools.right && tail.left - tools.right <= 6 && end - tail.right <= 11
-                        : end - tools.right <= 16;
+            if (tail) return tail.left >= tools.right && tail.left - tools.right <= 6 && end - tail.right <= 11;
+            const refresh = document.querySelector('.checkout-current .ref-refresh').getBoundingClientRect();
+            return Math.abs(tools.right - refresh.right) < 1;
         })()"""), chip
         review_screenshots(page, 'shortcuts-' + chip)
-        click(page, controls + ' button')
+        click(page, controls + ' button:last-child')
         page.wait_for(f"!!document.querySelector('{controls} .copied')")
         assert page.eval('window.copied') == expected
         if chip == 'worktree':
-            click(page, controls + ' button:last-child')
+            click(page, controls + ' button:first-child')
             page.wait_for("performance.getEntriesByType('resource').some(e => e.name.endsWith('/open-folder'))")
             assert opened == [str(other)]
         assert page.eval('document.activeElement.value') == query

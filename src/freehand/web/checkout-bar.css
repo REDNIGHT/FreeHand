@@ -58,9 +58,10 @@
 .worktree-list .checkout-tools { position: sticky; right: 4px; background: var(--raised); border-radius: 6px; }
 .worktree-list .checkout-option:hover .checkout-tools { background: linear-gradient(var(--hover), var(--hover)),
   var(--raised); }
-/* Keep the whole row clickable, reserving the middle column for independent shortcut buttons. */
-.checkout-option { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 5px;
+/* Only worktrees need a column after the shortcuts for the conversation count. */
+.checkout-option { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 5px;
   border-radius: 6px; padding-inline-end: 10px; }
+.worktree-list .checkout-option { grid-template-columns: 1fr auto auto; }
 .pop .checkout-option > [role=menuitem] { display: grid; grid-area: 1 / 1 / 2 / -1; grid-template-columns: subgrid;
   min-width: 0; padding-inline-end: 0; gap: inherit; }
 .worktree-list .checkout-option .menu-label { display: contents; }

@@ -133,12 +133,12 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     const tools = el('span', 'checkout-tools');
     const copyButton = button('icon', folder ? tr('Copy path') : title, icon('copy'));
     copyButton.onclick = () => copy(value, folder ? 'path copied' : 'copied', copyButton);
-    tools.append(copyButton);
     if (folder) {
       const open = button('icon', tr('Open working folder'), icon('folderOpen'));
       open.onclick = guard(() => post('open-folder', { worktree: value }));
       tools.append(open);
     }
+    tools.append(copyButton);
     // Keep the search caret in place when clicking an action with the mouse.
     tools.onmousedown = event => event.preventDefault();
     return tools;
