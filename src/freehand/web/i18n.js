@@ -2213,6 +2213,8 @@
   };
   // Waterfall controls still ship in English and Simplified Chinese only.
   const localZh = {
+    "Enter sends · Shift+Enter new line": "Enter 发送 · Shift+Enter 换行",
+    "You can edit your draft. Send it after this turn finishes or stops.": "可编辑草稿，当前回合完成或停止后再发送",
     "Pause this flow to send messages": "本流运行中，暂停后可发送消息",
     "Queued, waiting for this flow": "已排队，等待本流执行",
     "Add flow": "新增流",

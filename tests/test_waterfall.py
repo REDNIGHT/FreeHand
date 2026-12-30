@@ -463,6 +463,50 @@ def test_pause_and_manual_turn(board):
     assert board.fake.requests[4]['input'][-1]['content'][-1]['text'] == '下一次排队的执行消息'
 
 
+@pytest.mark.parametrize('mode', ['steer', 'queue'])
+def test_busy_flow_task_cannot_accept_a_followup_before_moving(board, mode):
+    sid, other = board.create(), board.create()
+    c = board.client.hub.controller(sid)
+    board.post('move', id=sid, stage='done')
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(12) and [say('done')]
+    url = f'/api/sessions/{sid}'
+    try:
+        c.send('write')
+        wait_until(lambda: board.fake.requests)
+        assert board.client.request(url + '/message', {'text': 'follow up', 'mode': mode})[0] == 409
+        assert not c.queued and not c.waiting and not c.deferred
+        # /wait uses an independent dependency, not the running turn's inbox.
+        text = '/wait ask later '
+        request = dict(text=text, references=[other], reference_offsets=[len(text)])
+        assert board.client.request(url + '/message', request) == (200, {'result': 'queued'})
+        assert board.client.request(url + '/unqueue', {'queue_id': c.wait_message.entry['id']})[0] == 200
+        board.post('move', id=sid, stage='prep')
+        board.queue(sid)
+    finally:
+        release.set()
+    wait_until(lambda: not c.busy)
+    assert len(board.fake.requests) == 1 and board.task(sid)['stage'] == 'queued'
+
+
+def test_busy_task_can_only_run_shell_commands_without_sharing(board):
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(12) and [say('done')]
+    url = f'/api/sessions/{sid}/shell'
+    try:
+        c.send('prepare')
+        wait_until(lambda: board.fake.requests)
+        assert board.client.request(url, {'command': 'echo hello'})[0] == 409
+        code, result = board.client.request(url, {'command': 'echo hello', 'share': False})
+        assert code == 200 and not result['shared']
+    finally:
+        release.set()
+    wait_until(lambda: not c.busy)
+    assert len(board.fake.requests) == 1
+
+
 def test_busy_can_queue_but_cannot_start(board):
     release = threading.Event()
     board.fake.script[0] = lambda body: release.wait(10) and [say('ready')]

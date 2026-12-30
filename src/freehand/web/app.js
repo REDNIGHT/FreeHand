@@ -3596,13 +3596,19 @@ function showMergeSendTip() {
   const button = $("send");
   if (!button.classList.contains("stop") && !mergeSendTip?.isConnected) mergeSendTip = toast(button.title);
 }
+// /wait is a separate dependency, and !! never shares output with the running turn.
+function flowDraftOnly() {
+  if (!view.state?.waterfall_stage || !view.state.busy) return false;
+  const [command] = input.value.split(/\s/, 1);
+  return !/^(?:\/wait$|!!)/i.test(command) && !COMMANDS.some(([name]) => command === name);
+}
 function drawSendButton() {
   const busy = Boolean(view.state && view.state.busy);
   const stopping = Boolean(busy && view.state && view.state.stopping);
   const reading = Boolean(pendingAttachments().length);
   const typed = Boolean($("input").value.trim() || view.images.length || view.files.length || reading);
   const locked = view.state?.input_locked || view.state?.waterfall_locked;
-  const stop = busy && (!typed || locked);
+  const stop = busy && (!typed || locked || flowDraftOnly());
   const send = $("send");
   $("create-session").hidden = Boolean(view.session);
   $("create-session").disabled = reading;
@@ -3620,6 +3626,7 @@ function drawSendButton() {
   }
   if (stop) send.title = stopping ? "Stopping…" : "Stop (Esc)";
   else if (merging) send.title = freehandI18n.tr("Merge in progress. Wait for it to finish before sending.");
+  else if (view.state?.waterfall_stage && !view.state.elsewhere) send.title = "Enter sends · Shift+Enter new line";
   else if (busy) send.title = view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
     : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`;
   else if (view.state?.elsewhere) send.title = "The model works on this session elsewhere; send once it is done";
@@ -3638,6 +3645,8 @@ function drawStopping() {
     : state?.waterfall_stage === "done" && state.waterfall_locked
     ? (freehandI18n.tr("Pause this flow to send messages"))
     : state?.busy && state.stopping ? "Stopping…"
+    : state?.waterfall_stage && state.busy && !state.waterfall_locked
+    ? freehandI18n.tr("You can edit your draft. Send it after this turn finishes or stops.")
     : state?.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes" : "";
 }
 function setStopping(on) {
@@ -6246,6 +6255,7 @@ async function send(mode = "steer") {
     return trimCommand(text);
   }
   trimPreview = null;
+  if (flowDraftOnly()) return;
   if (text) rememberSent(text);
   backlog.at = -1;
   notice("");
@@ -6631,7 +6641,10 @@ function help() {
   openDialog((box, done) => {
     box.append(el("h2", "", "Keys and commands"));
     const list = el("div", "list");
-    const rows = [["Enter", "send; while working, steer"], [`${MOD}Enter`, "queue until the current turn finishes"],
+    const enter = view.state?.waterfall_stage ? [["Enter", "Send"]] : [
+      ["Enter", "send; while working, steer"], [`${MOD}Enter`, "queue until the current turn finishes"],
+    ];
+    const rows = [...enter,
       ["Shift+Enter", "a new line"],
                   ["↑ ↓", "what you sent before"], ["Esc", "stop the model; close a menu or panel"],
                   [NEW_KEY, "new session"], [`${MOD}K`, "sessions, projects and actions"],

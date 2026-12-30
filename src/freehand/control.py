@@ -668,9 +668,11 @@ class Controller:
                 self.check_input()
             elif self.waterfall_stage:
                 self._check_input_mode()
+            # A flow owns the queue: a follow-up must not start under the previous stage's mode.
+            if self.waterfall_stage or isinstance(text, Resume):
+                self.idle()
             conversation_branch.check_send(self)
             if isinstance(text, Resume):
-                self.idle()  # A second click must never be queued as user input.
                 self.agent.sync()
                 if not self.agent.can_resume(text.turn):
                     raise ControlError("This failed request is no longer current.")
@@ -1252,6 +1254,8 @@ class Controller:
         with self.lock:
             self._check_open()
             self.check_input()
+            if share and self.waterfall_stage:
+                self.idle()
             if self.shell_proc is not None:
                 raise ControlError("A shell command is already running. Stop it before starting another.")
             self.invalidate_suggestion()
@@ -1275,7 +1279,9 @@ class Controller:
         if share:
             shared = f"I ran this command myself:\n$ {command}\n{output.rstrip()}\n[exit {rc}]"
             with self.lock:
-                if self.busy:
+                if self.busy and self.waterfall_stage:
+                    share = False  # A turn started while the command was running.
+                elif self.busy:
                     self.agent.queue_message(shared)
                 else:
                     try:

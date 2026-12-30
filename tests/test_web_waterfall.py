@@ -643,6 +643,39 @@ def test_pause_completed_task_before_poll_continues_with_next_task(board, chrome
     assert not flow['active'] and not flow['held'] and not page.exceptions
 
 
+def test_busy_flow_task_keeps_draft_instead_of_steering_or_queuing(board, chrome_page):
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    session.set_title(c.dir, '检查搜索排序')
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(30) and [say('已核对排序规则。')]
+    show(board, page)
+    click(page, f'.wf-dot[data-id="{sid}"]')
+    page.wait_for(f"view.session === '{sid}' && view.state.waterfall_stage === 'prep'")
+    try:
+        assert '排队' not in page.eval("$('send').title")
+        page.eval("setInput('请核对搜索结果的排序规则。')")
+        click(page, '#send')
+        page.wait_for('view.state.busy && !input.disabled')
+        page.eval('input.focus()')
+        page.call('Input.insertText', {'text': '再检查同分时的排序。'})
+        for modifier in (0, 2, 4):
+            key(page, 'Enter', modifiers=modifier)
+            assert page.eval("input.value === '再检查同分时的排序。' && $('send').classList.contains('stop')")
+        assert page.eval("!$('send').disabled && $('outbox').hidden && !view.state.stopping")
+        review_screenshots(page, 'waterfall-busy-draft')
+    finally:
+        release.set()
+    page.wait_for("!view.state.busy && !$('send').classList.contains('stop')")
+    assert page.eval('input.value') == '再检查同分时的排序。'
+    assert len(board.fake.requests) == 1
+    key(page, 'Enter')
+    page.wait_for("!view.state.busy && !input.value && log.textContent.includes('next')")
+    assert len(board.fake.requests) == 2 and not page.exceptions
+
+
 def test_pause_allows_queue_messages_and_continue_returns_to_the_same_task(board, chrome_page):
     from repl_driver import wait_until
 
