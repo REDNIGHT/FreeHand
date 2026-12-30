@@ -6,6 +6,7 @@
 
 pub mod api;
 pub mod checkout;
+pub mod checkout_bar;
 pub mod command;
 pub mod drafts;
 pub mod gitops;

@@ -788,6 +788,43 @@ pub fn snapshot_request_body(
     body
 }
 
+
+/// `typedTarget` in `checkout-draft.js`: an empty value stays empty; Git accepts a known name;
+/// Hg resolves a typed bookmark/branch label only when exactly one target carries that label.
+/// `hg_targets` is the ordered list of `(key, bookmark_or_branch_label)`.
+pub fn typed_target(value: &str, names: &[String], hg: bool, hg_targets: &[(String, String)]) -> Option<String> {
+    if value.is_empty() {
+        return Some(String::new());
+    }
+    if !hg {
+        return names.iter().any(|name| name == value).then(|| value.to_string());
+    }
+    let matches: Vec<&(String, String)> = hg_targets.iter().filter(|(_, label)| label == value).collect();
+    if matches.len() == 1 {
+        Some(matches[0].0.clone())
+    } else {
+        None
+    }
+}
+
+/// Pasting a complete branch name with a path moves the prefix into the shared prefix field and
+/// leaves only its leaf (`edit` on the branch field). Typing a slash does not trigger this.
+pub fn pasted_branch_parts(raw: &str, inserted: Option<&str>) -> Option<NameParts> {
+    if inserted != Some(raw)
+        || !raw.contains('/')
+        || raw.starts_with('/')
+        || raw.ends_with('/')
+    {
+        return None;
+    }
+    let parts = split_name(raw);
+    if parts.prefix.is_empty() {
+        None
+    } else {
+        Some(parts)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1018,5 +1055,26 @@ mod tests {
         assert_eq!(body, json!({"session": "s1", "cwd": "/w", "discover": true, "projectKey": "p1"}));
         let folder = snapshot_request_body(None, "/w", false, "p2");
         assert_eq!(folder, json!({"folder": "/w", "discover": false, "projectKey": "p2"}));
+    }
+
+    #[test]
+    fn typed_target_and_pasted_branch_prefix() {
+        let names = vec!["main".to_string()];
+        assert_eq!(typed_target("", &names, false, &[]).as_deref(), Some(""));
+        assert_eq!(typed_target("main", &names, false, &[]).as_deref(), Some("main"));
+        assert_eq!(typed_target("other", &names, false, &[]), None);
+        let targets = vec![
+            ("branch-key".to_string(), "main".to_string()),
+            ("bookmark-key".to_string(), "main".to_string()),
+            ("one-key".to_string(), "solo".to_string()),
+        ];
+        assert_eq!(typed_target("main", &names, true, &targets), None);
+        assert_eq!(typed_target("solo", &names, true, &targets).as_deref(), Some("one-key"));
+        let pasted = pasted_branch_parts("feat/login", Some("feat/login")).unwrap();
+        assert_eq!(pasted, NameParts { prefix: "feat".into(), leaf: "login".into() });
+        assert_eq!(pasted_branch_parts("feat/login", None), None);
+        assert_eq!(pasted_branch_parts("/login", Some("/login")), None);
+        assert_eq!(pasted_branch_parts("login/", Some("login/")), None);
+        assert_eq!(pasted_branch_parts("login", Some("login")), None);
     }
 }
