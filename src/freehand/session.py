@@ -401,6 +401,15 @@ def additional_directories(project: Path, settings: dict[str, Any] | None = None
     return list(dict.fromkeys(Path(p) for p in paths if isinstance(p, str) and Path(p).is_absolute()))
 
 
+def local_path(raw: str) -> Path:
+    """Expand only the current user's home, without looking up other accounts."""
+    if not raw.startswith("~"):
+        return Path(raw)
+    if raw != "~" and not raw.startswith(("~/", "~" + os.sep)):
+        raise ValueError("Use ~ for only your own home directory, or give an explicit path.")
+    return Path(str(Path.home()) + raw[1:])
+
+
 def set_additional_directory(project: Path, cwd: Path, raw: str, *, remove: bool = False) -> list[Path]:
     """Change the person's file picker without loading configuration from the added folder."""
     raw = raw.strip()
@@ -409,7 +418,7 @@ def set_additional_directory(project: Path, cwd: Path, raw: str, *, remove: bool
     if not raw:
         raise ValueError("Which folder?")
     try:
-        path = Path(os.path.abspath(cwd / Path(raw).expanduser()))
+        path = Path(os.path.abspath(cwd / local_path(raw)))
     except (OSError, RuntimeError, ValueError) as exc:
         raise ValueError(f"Cannot resolve {raw}: {exc}") from None
     try:
@@ -786,9 +795,10 @@ def model_metadata(model: str, *, cache: dict[str, Any] | None = None) -> dict[s
 
 
 def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None = None,
-               connection: dict[str, Any] | None = None) -> dict[str, Any]:
+               connection: dict[str, Any] | None = None, settings: dict[str, Any] | None = None) -> dict[str, Any]:
     """The config.json a session started in *cwd* now would get: the settings, the gateway's route, the overrides."""
-    settings = load_settings()
+    if settings is None:
+        settings = load_settings()
     if connection is not None:
         # Restore the sender's connection defaults before applying the new model's own limits and options.
         settings = {k: v for k, v in settings.items() if k not in CONNECTION_SETTINGS}
@@ -842,7 +852,7 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
 def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | None = None,
            project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False,
            metadata: dict[str, Any] | None = None, hg_branch: str | None = None,
-           connection: dict[str, Any] | None = None) -> Path:
+           connection: dict[str, Any] | None = None, config: dict[str, Any] | None = None) -> Path:
     from freehand import checkout_guard
     sid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
     d = sessions_dir() / sid
@@ -853,7 +863,10 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
         cwd.mkdir(parents=True)
     prompt = PROMPT.read_text(encoding="utf-8")
     prompt += DISPLAY_NOTE if web else ""
-    config = new_config(cwd, interactive=interactive, overrides=overrides, connection=connection)
+    if config is None:
+        config = new_config(cwd, interactive=interactive, overrides=overrides, connection=connection)
+    else:
+        config = dict(config, workdir=str(cwd))  # the worktree or scratch folder now exists
     # Decided once, when the session starts: a folder the person has not said they trust keeps its AGENTS.md and
     # project skills out of the context, wherever the session was started from.
     # a worktree of a project (its own branch and folder) is trusted as the project's main folder is
@@ -1039,8 +1052,9 @@ class _SidebarEntry:
                  None if self.header.get("title") else _stamp(d / "transcript.json"))
         if files != self.files:
             summary = _details(d, self.header.copy())
-            # The tree also needs the outcome, but not the rest of the agent metadata.
-            summary["meta"] = {"status": summary["meta"].get("status", "idle")}
+            # The tree needs status; Activity also needs progress from turns running in other windows.
+            meta = summary["meta"]
+            summary["meta"] = {k: meta[k] for k in ("status", "model_calls", "bash_calls") if k in meta}
             self.summary, self.files = summary, files
         return self.summary
 

@@ -112,7 +112,7 @@ function appendExternal(page, data) {
     const open = view.tool.box.open;
     if (!completeTool(view.tool, result)) view.tool.box.open ||= open;
     view.tool = null;
-    view.workDescription = toolDescription(result.args) || view.workDescription;
+    view.phase = "Thinking";
   }
   replayEvents(history.slice(end), busy);
   if (busy) { ensureLive(); foldLive(); }
