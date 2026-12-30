@@ -273,7 +273,7 @@ F013 每个对话最多绑定一个计划，复用该对话的模型和工作目
 权限、触发及费用见 [定时任务说明](scheduler.zh-CN.md)。
 
 F016 已移除。F018 将 `/init`、`/plan`、`/dispatch`、`/worktree`、`/merge`、`/review`、`/simplify`、`/refactor`、`/optimize`、
-`/verify`、`/acceptance`、`/debug`、`/test`、`/impact`、`/commit`、`/handoff`、`/cleanup`、`/docs`、`/explore`、`/compare`
+`/verify`、`/acceptance`、`/qa`、`/debug`、`/test`、`/impact`、`/commit`、`/handoff`、`/cleanup`、`/docs`、`/explore`、`/compare`
 作为内置消息命令，不自动列入新对话的技能列表。
 受信任的项目命令、个人命令、同名技能均可覆盖默认命令。个人版 `commands/worktree.md` 移出后才使用内置版。
 消息命令和技能名后可用空格、换行或制表符分隔参数。终端行内补全仅列技能，不把普通 Markdown 命令作为行内技能。
@@ -287,6 +287,7 @@ F016 已移除。F018 将 `/init`、`/plan`、`/dispatch`、`/worktree`、`/merg
 区分测量波动与实际收益，确认无效或引发回归时只撤销自身对应的优化改动。
 `/verify` 默认只验证本次改动，以最终改动对应的实测证据区分通过、失败和未验证，不把本地结果当成目标环境结果。
 `/acceptance` 依据已确认需求逐项核对交付证据，检查遗漏、偏差和额外改动，测试通过不等于验收通过。
+`/qa` 用隔离数据模拟用户操作，默认测试本次改动，重点探索组合操作和状态变化，核对反馈与实际结果并报告复现证据，不改代码。
 审核、验证、验收不主动改代码；这些约定由命令正文表达，不额外调度。
 `/debug` 依据复现和证据定位根因，区分只排查与修复。`/test` 按预期行为补充测试，尽可能验证回归用例修复前失败、修复后通过。
 `/impact` 只读分析依赖和影响范围，区分事实与推测。`/commit` 默认只提交本次任务改动，保留无关暂存状态，不默认推送。
