@@ -63,12 +63,15 @@ stays under that line with how it ended and the end of its output; Ctrl-O shows 
 While the model works, a line above the input names the command that is running and for how long. Below sit the
 input and a footer with the model, context use and cost.
 
+A web link in a reply is shown as its words and its address. Click either to open it in your browser; over ssh or
+without a desktop the address is copied instead. With `/mouse` off, clicks belong to the terminal.
+
 | Key | What it does |
 |---|---|
 | Enter | send; while the model works, the message is delivered at its next step |
 | ↑, ↓ | go through what you sent; past the newest, back to what you were typing |
 | ↑ on empty input while busy | take back the last unread message; an answer returns to its question |
-| F2 | keep draft; ↑/↓ choose or type, ←/→ or Tab switch questions, Enter next or send, F3 skip, Esc return |
+| F2 | switch between the question card and your draft; change this shortcut with [`keys.answer`](config.md#interface) |
 | Ctrl-R | search what you sent (also while the model works); the pick goes in the input |
 | Ctrl-F | find words in the conversation: Enter or `n` older, `N` newer, Esc closes |
 | Alt-↑, Alt-↓ (Ctrl-↑, Ctrl-↓) | go to your previous or next message in the conversation |
@@ -80,7 +83,7 @@ input and a footer with the model, context use and cost.
 | Ctrl-Z | suspend to the shell; `fg` brings it back |
 | Esc, Ctrl-C | stop the turn (the model call and the running command); the model keeps what it had written |
 | Esc Esc | clear the input (↑ brings it back), or rewind to before one of your messages |
-| Ctrl-V | paste an image (or drag an image file in) |
+| Ctrl-V | paste an image; Cmd+V also works when the terminal sends an empty paste, as in VS Code |
 | Ctrl-O | show the commands' output in full (a running one as it comes), and fold it again |
 | PgUp, PgDn | scroll the conversation |
 | Ctrl-D | quit; the conversation stays in the terminal's scrollback (while the model works, a second Ctrl-D) |
@@ -125,6 +128,10 @@ these folders.
 With `auto`, supported terminals notify Freehand when their appearance changes. Other terminals are detected at
 startup; run `/theme auto` again to request a fresh background reading. Explicit `light` and `dark` selections stay
 fixed. If the terminal does not answer a fresh query, the current palette stays in use.
+
+Colours are drawn exactly where the terminal says it draws them all (`COLORTERM=truecolor` or `24bit`), and as the
+nearest of 256 otherwise. `PROMPT_TOOLKIT_COLOR_DEPTH` (`DEPTH_24_BIT`, `DEPTH_8_BIT`) overrides that, and `NO_COLOR`
+turns colour off.
 
 A word after `/` that is no command is not sent to the model: Freehand says so and offers the closest one.
 
@@ -625,8 +632,14 @@ then goes with the command's output, as before. `"mid_turn_steering": false` in 
 In the terminal, browser and desktop app the model can call `request_user_input` with up to three questions.
 To disable this tool, turn off **Settings → General → Proactive questions** in the browser or desktop app,
 or set [`"request_user_input": false`](config.md#questions-from-the-model).
-By default the tool returns immediately so independent work can continue. Answer above the message input, or
-press F2 in the terminal. Choose an option or type your own answer; with several questions you can move between
+By default the tool returns immediately so independent work can continue. Answer above the message input. In
+the terminal the question opens as a card in place of the input as soon as it arrives, or once you pause if you
+are typing, and your draft stays as it is. Its choices are numbered and the first is highlighted: Enter, the
+number, or one click on a choice answers, and the last row is the one to type an answer of your own on. Several
+questions have a mark each in the card's frame (click one to go to it) and end on a page that lists your answers,
+where Enter sends them; one question is sent at once.
+Esc declines the request; F2 goes back to your draft and returns to the question.
+Choose an option or type your own answer; with several questions you can move between
 them and change an answer until you send. The reply goes to the model like a steering
 message, or starts a new turn if it has already finished. With `wait: true` the tool instead waits for your answer
 or an explicit skip. A regular message never counts as an answer. No option is selected on your behalf.
