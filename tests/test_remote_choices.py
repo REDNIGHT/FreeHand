@@ -1,0 +1,110 @@
+"""Branch-scoped choices and address changes use only disposable repositories."""
+import test_hg_merge_target as hg_targets
+import test_merge_target as git_targets
+from freehand import conversation_branch, gitflow, hgremote, remote_choices, session
+from test_mainline_push import operation
+from test_workbench import get, git, post
+
+project = git_targets.client
+checkout = git_targets.checkout
+client = hg_targets.client
+repo = hg_targets.repo
+task = hg_targets.task
+
+
+def panel(client, c):
+    code, result = get(client, 'git-summary', c.dir.name, cwd=c.cwd, tab='Remotes')
+    assert code == 200, result
+    return result['remotePanel']
+
+
+def change(client, c, expected, name, direction='both', **extra):
+    action = 'remote-edit' if 'url' in extra else 'remote-select'
+    args = dict(expected_cwd=str(c.cwd), confirm=True, expected=expected, name=name, direction=direction)
+    return post(client, 'git', c.dir.name, action=action, **{**args, **extra})[0]
+
+
+def git_remotes(root):
+    git(root, 'remote', 'add', 'fork', 'https://code.example.org/team/Editor.git')
+    git(root, 'remote', 'add', 'origin', 'https://code.example.org/upstream/Editor.git')
+
+
+def test_select_and_split_git_remotes(project, checkout):
+    c, sent = checkout
+    root = c.cwd
+    git_remotes(root)
+    conversation_branch.save_merge(c.dir, {'target': ''})
+    state = git_targets.status(project, c)
+    initial = panel(project, c)
+    assert not initial['push'] and not initial['pull']
+    assert change(project, c, initial, 'fork', confirm=False) == 400
+    assert change(project, c, initial, 'origin', 'pull') == 200
+    partial = panel(project, c)
+    assert partial['pull'] == 'origin' and not partial['push']
+    plan = operation(project, c, state, 'push-info')[1]
+    assert not plan['remote'] and plan['pullRemote'] == 'origin/feature/login'
+    assert operation(project, c, state, 'push-preview', confirm=True, plan=plan)[0] == 409
+    assert change(project, c, partial, 'fork') == 200
+    assert change(project, c, initial, 'origin') == 409
+    chosen = panel(project, c)
+    assert chosen['push'] == chosen['pull'] == 'fork'
+    assert change(project, c, chosen, 'origin', 'pull') == 200
+    split = panel(project, c)
+    assert split['push'] == 'fork' and split['pull'] == 'origin'
+    assert gitflow.push_plan(root) == ('feature/login', 'fork', 'feature/login', False)
+    assert gitflow.summary(root, pr=False)['push_to'] == 'fork/feature/login'
+    plan = operation(project, c, state, 'push-info')[1]
+    assert plan['remote'] == 'fork/feature/login' and plan['pullRemote'] == 'origin/feature/login'
+    assert change(project, c, split, 'origin', 'push') == 200
+    assert panel(project, c)['push'] == 'origin'
+    assert git(root, 'branch', '--show-current').strip() == 'feature/login'
+    assert not git(root, 'branch', '-r') and not sent
+    assert not remote_choices.panel(root, 'main')['push']
+
+
+def test_git_remote_edit_only_reviewed_safe_address(project, checkout):
+    c, _ = checkout
+    git_remotes(c.cwd)
+    initial = panel(project, c)
+    assert change(project, c, initial, 'fork', url='https://reader@code.example.org/team/Project') == 400
+    new = 'https://code.example.org/team/Project'
+    assert change(project, c, initial, 'fork', url=new) == 200
+    assert git(c.cwd, 'remote', 'get-url', 'fork').strip() == new
+    assert change(project, c, initial, 'fork', url=new) == 409
+    git(c.cwd, 'remote', 'set-url', 'origin', 'https://reader@code.example.org/project?view=all')
+    current = panel(project, c)
+    assert 'reader' not in str(current) and 'view=all' not in str(current)
+    assert change(project, c, current, 'origin', url=new) == 409
+
+
+def hg_remotes(repo, tmp_path):
+    for name in ('fork', 'origin'):
+        dest = tmp_path / name
+        hg_targets.hg(repo, 'init', str(dest))
+        session.set_trust(dest, True)
+        hgremote.edit(repo, name, str(dest), True)
+
+
+def test_hg_choices_apply_to_mainline_without_changing_native_paths(client, repo, task, tmp_path):
+    c, sent = task
+    hg_remotes(repo, tmp_path)
+    conversation_branch.save_merge(c.dir, {'hg': {}})
+    original = (repo / '.hg/hgrc').read_text()
+    initial = panel(client, c)
+    assert not initial['push'] and not initial['pull']
+    assert change(client, c, initial, 'fork', 'push') == 200
+    partial = panel(client, c)
+    assert partial['push'] == 'fork' and not partial['pull']
+    plan = operation(client, c, hg_targets.info(client, c), 'push-info')[1]
+    assert plan['remote'] == 'fork' and not plan['pullRemote']
+    assert change(client, c, partial, 'fork') == 200
+    assert change(client, c, panel(client, c), 'origin', 'pull') == 200
+    split = panel(client, c)
+    assert split['push'] == 'fork' and split['pull'] == 'origin'
+    state = hg_targets.info(client, c)
+    plan = operation(client, c, state, 'push-info')[1]
+    assert plan['remote'] == 'fork' and plan['pullRemote'] == 'origin'
+    assert not sent and (repo / '.hg/hgrc').read_text() == original
+    assert change(client, c, split, 'fork', url='ssh://host.example.org/other') == 200
+    assert change(client, c, split, 'fork', url='ssh://host.example.org/again') == 409
+    assert panel(client, c)['items'][0]['url'] == 'ssh://host.example.org/other'

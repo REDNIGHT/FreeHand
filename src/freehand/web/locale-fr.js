@@ -157,6 +157,11 @@ export default {
   "Add images or files (or paste, or drop them here)":
     "Ajoutez des images ou des fichiers (ou collez-les ou déposez-les ici)",
   "Add model override": "Ajouter une configuration spécifique à un modèle",
+  "Add remote": "Ajouter un dépôt distant",
+  "Use for push and pull": "Utiliser pour les envois et les réceptions",
+  "Set push destination": "Définir la destination du push",
+  "Set pull source": "Définir la source du pull",
+  "Choose a remote": "Choisir un dépôt distant",
   "Add remote…": "Ajouter un dépôt distant…",
   "Add script…": "Ajouter un script…",
   "Add server": "Ajouter un serveur",
@@ -2177,11 +2182,12 @@ export default {
   "Initial branch": "Filiale initiale",
   "Initial named branch": "Nom de la branche initiale",
   "Input is disabled.": "L'entrée est désactivée.",
-  "Input locked": "Saisie verrouillée",
-  "Input locked. Click the keyboard icon to change modes.": "Cliquez sur l'icône du clavier pour changer de mode.",
-  "Input locked. Scheduling is disabled.": "La programmation est désactivée.",
-  "Input locked. Unlock to re-enable scheduled tasks manually.":
-    "Déverrouillez pour réactiver manuellement les tâches.",
+  "Sending disabled": "Envoi désactivé",
+  "Sending disabled. You can still edit your draft.": "Envoi désactivé. Vous pouvez toujours modifier le brouillon.",
+  "Scheduling is unavailable while sending is disabled.":
+    "La planification est indisponible quand l’envoi est désactivé.",
+  "Sending disabled. Allow sending before re-enabling scheduled tasks.":
+    "Envoi désactivé. Autorisez l’envoi avant de réactiver les tâches planifiées.",
   "Invalid branch name.": "Nom de branche non valide.",
   "Invalid branch settings": "Paramètres de branche non valides",
   "Invalid local time": "Heure locale non valide",

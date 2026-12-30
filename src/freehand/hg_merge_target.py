@@ -230,6 +230,8 @@ def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: 
              'bookmark': here['bookmark'], 'sourceId': here['node'], 'target': '', 'merged': None, 'targets': []}
     other, state['targets'] = _lookup(main, root, records, here, prefs, menu=menu)
     state['mainRoot'] = str(main)
+    state['noMainline'] = (not other and not prefs.get('hgRef') and not prefs.get('hg')
+                           and here['rev'] >= 0 and not here['new_branch'] and not here['merging'])
     if not other or here['rev'] < 0:
         # A pending mainline is a label only. Never use the parent commit as its merge destination.
         ref = prefs.get('hgRef')

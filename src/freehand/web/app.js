@@ -40,6 +40,7 @@ const ICONS = {
   pencilOff: "M8.5 12.5 5.5 15.5 4 20l4.5-1 3-3M15.5 12l3-3a2.1 2.1 0 0 0-3-3l-3 3M14 7l3 3M3 3l18 18",
   pencil: "M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10L4 20zM14 7l3 3",
   copy: "M9 9h10v10H9zM5 15V5h10",
+  pushArrow: "M12 20V4m-7 7 7-7 7 7", pullArrow: "M12 4v16m-7-7 7 7 7-7",
   download: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   rewind: "M4.5 9.5A8 8 0 1 1 6 16.5M4 4.5v5h5",
   waiting: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2",
@@ -53,6 +54,7 @@ const ICONS = {
   terminal: "M3 5h18v14H3zM6 9l3 3-3 3M12 15h5",
   play: "M8 5.5v13l10.5-6.5z", panel: "M4 5h16v14H4zM14.5 5v14", code: "M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5",
   bookmark: "M6 3h12v18l-6-4-6 4z",
+  cloud: "M7 19a5 5 0 0 1-.6-9.96A6.5 6.5 0 0 1 19 10.12 4.5 4.5 0 0 1 18 19Z",
   toMain: "M3 7h18m-4.5-4.5L21 7l-4.5 4.5", fromMain: "M21 17H3m4.5 4.5L3 17l4.5-4.5",
   gitmerge: "M6 7v10M4 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M4 19a2 2 0 1 0 4 0 2 2 0 1 0-4 0"
     + "M16 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M18 7c0 7-12 3-12 10",
@@ -3664,22 +3666,34 @@ function showMergeSendTip() {
   const button = $("send");
   if (!button.classList.contains("stop") && !mergeSendTip?.isConnected) mergeSendTip = toast(button.title);
 }
+// /wait is a separate dependency, and !! never shares output with the running turn.
+function flowDraftOnly() {
+  if (!view.state?.waterfall_stage || !view.state.busy) return false;
+  const [command] = input.value.split(/\s/, 1);
+  return !/^(?:\/wait$|!!)/i.test(command) && !COMMANDS.some(([name]) => command === name);
+}
+function isSendLocked() {
+  return Boolean(view.state?.input_locked || view.state?.waterfall_locked);
+}
 function drawSendButton() {
   const busy = Boolean(view.state && view.state.busy);
   const stopping = Boolean(busy && view.state && view.state.stopping);
   const reading = Boolean(pendingAttachments().length);
   const typed = Boolean($("input").value.trim() || view.images.length || view.files.length || reading);
-  const locked = view.state?.input_locked || view.state?.waterfall_locked;
-  const stop = busy && (!typed || locked);
+  const sendLocked = isSendLocked();
+  const stop = busy && (!typed || sendLocked || flowDraftOnly());
   const send = $("send");
   $("create-session").hidden = Boolean(view.session);
   $("create-session").disabled = reading;
   $("attach").hidden = !view.session;
-  $("input").disabled = $("attach").disabled = locked;
-  $("thumbs").inert = Boolean(locked);
+  // A manual send lock still allows drafting. Flow execution and archive locks also disable editing.
+  const draftLocked = sendLocked && Boolean(view.state.waterfall_stage);
+  $("input").disabled = draftLocked;
+  $("attach").disabled = draftLocked;
+  $("thumbs").inert = draftLocked;
   const merging = !stop && mergingHere();
   if (!merging) mergeSendTip?.remove();
-  send.disabled = stop ? stopping : locked || merging || view.savingMode || reading;
+  send.disabled = stop ? stopping : sendLocked || merging || view.savingMode || reading;
   send.classList.toggle("stopping", stop && stopping);
   send.classList.toggle("empty", !busy && !typed);
   if (send.classList.contains("stop") !== stop || !send.firstChild) {
@@ -3687,7 +3701,9 @@ function drawSendButton() {
     send.replaceChildren(icon(stop ? "stop" : "send"));
   }
   if (stop) send.title = stopping ? "Stopping…" : "Stop (Esc)";
+  else if (sendLocked) send.title = freehandI18n.tr("Sending disabled");
   else if (merging) send.title = freehandI18n.tr("Merge in progress. Wait for it to finish before sending.");
+  else if (view.state?.waterfall_stage && !view.state.elsewhere) send.title = "Enter sends · Shift+Enter new line";
   else if (busy) send.title = view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
     : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`;
   else if (view.state?.elsewhere) send.title = "The model works on this session elsewhere; send once it is done";
@@ -3706,6 +3722,8 @@ function drawStopping() {
     : state?.waterfall_stage === "done" && state.waterfall_locked
     ? (freehandI18n.tr("Pause this flow to send messages"))
     : state?.busy && state.stopping ? "Stopping…"
+    : state?.waterfall_stage && state.busy && !state.waterfall_locked
+    ? freehandI18n.tr("You can edit your draft. Send it after this turn finishes or stops.")
     : state?.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes" : "";
 }
 function setStopping(on) {
@@ -3924,7 +3942,7 @@ function setState(state, opening) {
   if (syncModels() && state) prefetchModels();
   syncWaiting(state);
   syncQuestions(state);
-  dispatchPanel.sync(state?.dispatches);
+  if (previous?.dispatches !== state?.dispatches) dispatchPanel.sync(state?.dispatches);
   queueMicrotask(() => dispatchEvent(new Event("freehand-state")));   // workspace tools follow the current session
   const busy = atWork(state);
   // Opening a different conversation already redraws the list with its selection.
@@ -4157,7 +4175,7 @@ async function drawService(name, fresh = false) {
 const inputModes = {
   normal: ["pencil", "Normal mode", "Send messages and allow authorized edits"],
   read_only: ["pencilOff", "Read-only mode", "Ask questions without editing files"],
-  input_locked: ["keyboardOff", "Input locked", "Block messages and pause scheduled tasks"],
+  input_locked: ["keyboardOff", "Sending disabled", "Block messages and pause scheduled tasks"],
 };
 const inputMode = () => view.state?.input_locked ? "input_locked" : view.state?.read_only ? "read_only" : "normal";
 
@@ -6321,7 +6339,7 @@ async function createWithoutSending() {
 }
 
 async function send(mode = "steer") {
-  if (view.projectView || view.sending || view.savingMode || input.disabled) return;
+  if (view.projectView || view.sending || view.savingMode || isSendLocked()) return;
   if (mergingHere()) return showMergeSendTip();
   if (pendingAttachments().length) { toast("Wait for the attached files to finish reading"); return; }
   if (attachmentReads.some((r) => r.key === draftKey() && r.error)) {
@@ -6337,6 +6355,7 @@ async function send(mode = "steer") {
     return trimCommand(text);
   }
   trimPreview = null;
+  if (flowDraftOnly()) return;
   if (text) rememberSent(text);
   backlog.at = -1;
   notice("");
@@ -6735,7 +6754,10 @@ function help() {
   openDialog((box, done) => {
     box.append(el("h2", "", "Keys and commands"));
     const list = el("div", "list");
-    const rows = [["Enter", "send; while working, steer"], [`${MOD}Enter`, "queue until the current turn finishes"],
+    const enter = view.state?.waterfall_stage ? [["Enter", "Send"]] : [
+      ["Enter", "send; while working, steer"], [`${MOD}Enter`, "queue until the current turn finishes"],
+    ];
+    const rows = [...enter,
       ["Shift+Enter", "a new line"],
                   ["↑ ↓", "what you sent before"], ["Esc", "stop the model; close a menu or panel"],
                   [NEW_KEY, "new session"], [`${MOD}K`, "sessions, projects and actions"],
@@ -7768,7 +7790,7 @@ function putBack(id, expected_cwd, recovery) {
 }
 
 const tryAgain = guard(async (turn, button) => {
-  if (view.state?.input_locked) { toast("Input locked"); return; }
+  if (view.state?.input_locked) { toast("Sending disabled"); return; }
   if (atWork(view.state)) { toast("this waits until the model is done"); return; }
   const load = sessionLoad;
   button.disabled = true;

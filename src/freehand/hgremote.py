@@ -55,15 +55,21 @@ def paths(root: Path) -> list:
     return [{'name': name, 'url': value} for name, (_, value) in config(root)[2].items() if destination(value)]
 
 
-def edit(root: Path, name: str, url: str, adding: bool) -> None:
+def edit(root: Path, name: str, url: str, adding: bool, *, previous: str | None = None) -> None:
     path, old, entries = config(root)
     if adding:
         require(name not in entries, 'This alias already exists.')
         new = old + ('' if not old or old.endswith('\n') else '\n') + f'[paths]\n{name} = {url}\n'
     else:
-        require(name in entries and entries[name][1] == url, 'The remote changed. Refresh the panel.', 409)
+        require(name in entries and entries[name][1] == (previous or url),
+                'The remote changed. Refresh the panel.', 409)
         lines = old.splitlines(keepends=True)
-        del lines[entries[name][0]]
+        index = entries[name][0]
+        if previous is None:
+            del lines[index]
+        else:
+            require(isinstance(url, str) and len(url) < 2048 and destination(url), 'Invalid Mercurial path.')
+            lines[index] = f'{name} = {url}\n'
         new = ''.join(lines)
     # Keep unrelated settings byte-for-byte and avoid overwriting a concurrent edit.
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
@@ -75,7 +81,8 @@ def edit(root: Path, name: str, url: str, adding: bool) -> None:
         Path(tmp.name).unlink(missing_ok=True)
 
 
-def operate(root: Path, data: dict) -> dict:
+def operate(root: Path, data: dict, *, revision: str | None = None,
+            branch: str | None = None, check_branch: str | None = None) -> dict:
     action, name, url = data['action'], data.get('name'), data.get('url')
     require(session.trust(root) is True, 'Use the trusted main repository for remote operations.', 403)
     require(data.get('confirm') is True and isinstance(name, str) and NAME.fullmatch(name),
@@ -92,8 +99,17 @@ def operate(root: Path, data: dict) -> dict:
                 'Open and trust this local repository first.', 403)
     direction = 'incoming' if action in ('incoming', 'pull') else 'outgoing'
     try:
-        raw = hg(root, direction, '-q', '-T', '{dict(node,branch,desc)|json}\n', '--', url, allowed=(0, 1))
+        scope = ['-r', revision] if revision else []
+        template = '{dict(node,branch,desc)|json}\n'
+        if branch:
+            scope = ['-b', branch]
+            template = '{dict(node,branch,p1node,p2node)|json}\n'
+        elif check_branch:
+            template = '{dict(branch)|json}\n'
+        raw = hg(root, direction, *scope, '-q', '-T', template, '--', url, allowed=(0, 1))
         rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
+        if check_branch:
+            return {'total': sum(r['branch'] == check_branch for r in rows)}
         digest = hashlib.sha256((direction + url + raw).encode()).hexdigest()
         if action == direction:
             return {'changesets': rows[:100], 'total': len(rows), 'preview': digest}
@@ -103,6 +119,10 @@ def operate(root: Path, data: dict) -> dict:
                 'Use the Mercurial CLI for a large synchronization.')
         revisions = [arg for r in rows for arg in ('-r', r['node'])]
         hg(root, action, *revisions, '--', url)
+        if branch:
+            parents = {row[p] for row in rows for p in ('p1node', 'p2node')}
+            heads = [r['node'] for r in rows if r['branch'] == branch and r['node'] not in parents]
+            return {'total': len(rows), 'heads': heads}
         return {'total': len(rows)}
     except (HgError, json.JSONDecodeError):
         # Remote diagnostics may contain credentials supplied by a configured auth helper.

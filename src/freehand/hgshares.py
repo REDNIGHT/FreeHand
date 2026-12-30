@@ -561,6 +561,12 @@ def operate(bench: Workbench, root: Path, data: dict) -> dict:
             session._atomic_write_json(registry(main), records)
             return {'ok': True}
         idle(bench, root)
+        if action in ('remote-select', 'remote-edit'):
+            from freehand import remote_choices
+            return remote_choices.configure(root, data, main=main)
+        if data.get('mainPaths') and action in ('remote-add', 'remote-remove', 'push', 'pull', 'incoming', 'outgoing'):
+            from freehand import hgremote
+            return hgremote.operate(main, data)
         record = records.get(str(root), {})
         if record.get('managed') and action in ('switch', 'commit', 'branch-close', 'merge-ref'):
             verified(main, root, records)

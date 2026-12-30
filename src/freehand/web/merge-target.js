@@ -230,7 +230,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     if (toggleMenuClosed(trigger)) return;
     closeMenus();
     const here = placeKey(), footer = el('div', 'merge-footer');
-    let bookmarks = [];
+    let bookmarks = [], remoteActions;
     const reload = refRefresh(state?.vcs === 'hg' ? tr('Refresh') : tr('Refresh mainline branches'), () => load(true));
     reload.stamp(state);
     const heading = el('div', 'ref-heading');
@@ -246,12 +246,22 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
           : tr('Loading branches…');
         footer.append(el('div', 'sub', hint));
       }
-      const actions = trigger === anchor && (s.target || s.targetBookmark);
-      const rows = entriesFor(s, here, heading, actions ? footer : null, bookmarks, trigger === anchor);
+      const composer = trigger === anchor;
+      const canSync = composer && !s.preview && s.sourceId && !s.branch_error
+        && s.branch === (s.assigned_branch ?? s.branch)
+        && (s.noMainline || (s.sourceId === s.targetId && isMainline(s)));
+      const merge = composer && !canSync && (s.target || s.targetBookmark);
+      const rows = entriesFor(s, here, heading, merge ? footer : null, bookmarks, composer);
+      if (canSync) {
+        const key = JSON.stringify([s.branch, s.bookmark, s.sourceId, s.noMainline]);
+        if (remoteActions?.key !== key) remoteActions = { key, row: remoteRow(s, here) };
+        footer.append(remoteActions.row);
+      }
       footer.hidden = !footer.childElementCount;
       redraw(rows, loading);
     };
     async function load(force = false) {
+      if (force) remoteActions = null;
       reload.disabled = true;
       const repaint = () => paint(true);
       showSummary = repaint;
@@ -300,6 +310,103 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     }
     await load();
   }
+  function direction(b, current, arrow, main, count) {
+    b.replaceChildren(el('span', 'raw', current), ` ${arrow} `, el('span', 'raw', main));
+    b.title = b.textContent;
+    if (count > 0) {
+      b.dataset.count = count;
+      b.title += tr(count === 1 ? ' ($1 commit)' : ' ($1 commits)', count);
+      b.setAttribute('aria-label', b.title);
+    }
+  }
+  function showHandoff(result) {
+    if (result.handoff) toast(result.handoff === 'queued'
+      ? tr('Merge failed. Queued for AI.') : tr('Merge failed. Sent to AI.'));
+    else if (result.deliveryError) toast(tr('Merge failed. AI handoff failed: ') + result.deliveryError);
+    else return false;
+    return true;
+  }
+  function remoteRow(s, here) {
+    const row = el('div', 'mainline-remotes');
+    const request = (action, extra) => post('merge-target', { action, expected_cwd: s.cwd, branch: s.branch,
+      bookmark: s.bookmark, noMainline: s.noMainline, destination: s.destination, sourceId: s.sourceId, ...extra });
+    const local = s.bookmark || s.branch;
+    const caption = el('span', 'raw', tr('Loading…'));
+    const link = button('mainline-remote', '', icon('cloud'), caption);
+    link.onclick = guard(() => {
+      closeMenus();
+      return freehandPanels.openPanel('git', { tab: 'Remotes' });
+    });
+    row.append(link);
+    request('push-info').then(plan => {
+      link.title = plan.pushAddress || tr('Remotes');
+      if (!plan.remote && !plan.pullRemote) {
+        caption.textContent = plan.chooseRemote ? tr('Choose a remote') : tr('Add remote');
+        return;
+      }
+      caption.textContent = [plan.remoteName, plan.repository].filter(Boolean).join(' · ');
+      const actions = el('div', 'merge-actions');
+      if (plan.remote) actions.append(transfer(plan, false));
+      if (plan.pullRemote) actions.append(transfer(plan, true));
+      row.append(actions);
+    }).catch(err => {
+      caption.textContent = tr('Unavailable');
+      link.title = err.message;
+    });
+    function transfer(plan, pull) {
+      const control = button(pull ? 'mainline-pull' : 'mainline-push');
+      const action = pull ? 'pull' : 'push', label = pull ? tr('Pull') : tr('Push');
+      const remote = pull ? plan.pullRemote : plan.remote;
+      const url = pull ? plan.pullUrl : plan.url;
+      direction(control, local, pull ? '←' : '→', remote, pull ? plan.behind : plan.ahead);
+      control.lastElementChild.before(icon('cloud'));
+      const address = pull ? plan.pullAddress : plan.pushAddress;
+      const title = `${label}: ${control.title}`;
+      control.setAttribute('aria-label', title);
+      control.title = [title, address, tr('On conflict, ask AI in this chat to take over.')].filter(Boolean).join('\n');
+      control.onclick = guard(async () => {
+        if (here !== placeKey() || anchor.disabled) return;
+        const nodes = [...control.childNodes];
+        control.disabled = true;
+        control.textContent = tr('Checking connection…');
+        setActionsBusy(true);
+        try {
+          const check = await request(`${action}-preview`, { plan, confirm: true });
+          if (here !== placeKey()) return;
+          if (showHandoff(check)) { closeMenus(); return; }
+          if (!row.isConnected) return;
+          if (check.total === 0) {
+            delete control.dataset.count;
+            const status = pull ? tr('Pull $1 commits from $2', 0, remote) : `${tr('Up to date')} · ${remote}`;
+            control.replaceChildren(icon('cloud'), el('span', '', status));
+            control.setAttribute('aria-label', control.textContent);
+            control.title = [status, address].filter(Boolean).join('\n');
+            return;
+          }
+          closeMenus();
+          const detail = pull
+            ? tr(check.total === 1 ? 'Pull $1 commit from $2' : 'Pull $1 commits from $2', check.total, remote)
+            : tr(check.total === 1 ? '$1 commit on $2 goes to $3.' : '$1 commits on $2 go to $3.',
+              check.total, local, remote);
+          const notice = pull ? `\n${tr('On conflict, ask AI in this chat to take over.')}` : '';
+          const message = detail + (url ? `\n${url}` : '') + notice;
+          if (!await confirmDialog(pull ? tr('Pull?') : tr('Push?'), message, label) || here !== placeKey()) return;
+          const result = await request(action, { plan, confirm: true, preview: check.preview });
+          if (here !== placeKey()) return;
+          if (!showHandoff(result)) toast(pull ? tr('Pulled') : tr('Pushed'));
+          if (pull) refresh({ pr: false });
+        } catch (err) {
+          control.replaceChildren(...nodes);
+          control.disabled = false;
+          throw err;
+        } finally {
+          setActionsBusy(false);
+        }
+      });
+      return control;
+    }
+    return row;
+  }
   function setActionsBusy(busy) {
     // A refresh can change which actions are available while a request is in flight.
     anchor.disabled = busy;
@@ -331,12 +438,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         }
         if (result.merged) {
           if (action === 'merge-from-main' && state === s) draw({ ...s, incoming: false });
-        } else if (result.handoff) toast(result.handoff === 'queued'
-          ? tr('Merge failed. Queued for AI.')
-          : tr('Merge failed. Sent to AI.'));
-        else if (result.deliveryError) {
-          toast(tr('Merge failed. AI handoff failed: ') + result.deliveryError);
-        } else toast(result.reason);
+        } else if (!showHandoff(result)) toast(result.reason);
         if (result.retained) notice(tr('Worktree retained: ') + result.retained);
       } finally {
         setActionsBusy(false);
@@ -365,11 +467,9 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     return { live, selected, branches, marks };
   }
 
-  function mergeActions(s, live) {
+  function isMainline(s) {
     const dest = s.destination;
-    const same = s.branch === s.target && (!dest || (dest.path === s.root && s.bookmark === dest.bookmark));
-    // Unknown ancestry is not permission to merge into the mainline.
-    return { intoMain: s.merged === false, fromMain: !!s.incoming, allowAuto: live && !same };
+    return s.branch === s.target && (!dest || (dest.path === s.root && s.bookmark === dest.bookmark));
   }
 
   function entriesFor(s, here, heading, footer, bookmarks, composer) {
@@ -395,25 +495,17 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         run: act('select', ref.branch, hg ? ref : undefined) });
     }
     if (!footer) return entries;
-    const { intoMain, fromMain, allowAuto } = mergeActions(s, live);
+    // Unknown ancestry is not permission to merge into the mainline.
+    const intoMain = s.merged === false, fromMain = !!s.incoming, allowAuto = live && !isMainline(s);
     const dest = s.destination;
     const [current, main] = live ? mergeLabels(s) : [s.branch, s.targetBookmark || s.target];
-    function direction(b, arrow, count) {
-      b.replaceChildren(el('span', 'raw', current), ` ${arrow} `, el('span', 'raw', main));
-      b.title = b.textContent;
-      if (count > 0) {
-        b.dataset.count = count;
-        b.title += tr(count === 1 ? ' ($1 commit)' : ' ($1 commits)', count);
-        b.setAttribute('aria-label', b.title);
-      }
-    }
     const incoming = button('merge-from-main');
-    direction(incoming, '←', s.incoming && s.behind);
+    direction(incoming, current, '←', main, s.incoming && s.behind);
     incoming.disabled = !fromMain;
     if (live && !fromMain) incoming.title += tr(' (already included)');
     incoming.addEventListener('click', act('merge-from-main', s.target, s.destination));
     const action = button('merge-now');
-    direction(action, '→', !s.merged && s.ahead);
+    direction(action, current, '→', main, !s.merged && s.ahead);
     action.disabled = !intoMain;
     action.addEventListener('click', act('merge', s.target, s.destination));
     if (dest && dest.path !== s.mainRoot) footer.append(el('div', 'sub raw', dest.path));

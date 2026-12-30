@@ -218,6 +218,7 @@ def test_merge_integrates_main_and_records_one_success_on_original_branch(client
     assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(b => b.dataset.count)") == ['2', '1']
     assert page.eval("[...document.querySelectorAll('.mainline-gap')].map(e => e.textContent)") == ['1']
     assert page.eval("getComputedStyle(document.querySelector('.merge-now'), '::after').content") == '"2"'
+    assert not page.eval("!!document.querySelector('.merge-actions button > svg')")
     review_screenshots(page, 'both-directions')
     click(page, '.merge-now')
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
@@ -355,8 +356,12 @@ def test_main_to_current_leaves_main_unchanged(client, checkout, chrome_page):
     assert page.eval("document.querySelector('.merge-now').disabled")
 
 
-def test_no_mainline_persists_until_reselected(client, checkout, chrome_page):
+def test_no_mainline_persists_until_reselected(client, checkout, chrome_page, tmp_path):
     c, sent = checkout
+    remote = tmp_path / 'upstream.git'
+    wb.git(tmp_path, 'init', '--bare', str(remote))
+    wb.git(c.cwd, 'remote', 'add', 'origin', str(remote))
+    wb.git(c.cwd, 'push', '-u', 'origin', 'feature/login')
     page = chrome_page
     start(page, client, c.dir.name)
     page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
@@ -369,16 +374,34 @@ def test_no_mainline_persists_until_reselected(client, checkout, chrome_page):
     assert page.eval("document.querySelector('.quick-merge').disabled")
     click(page, '.merge-target')
     page.wait_for("document.querySelector('.targets-menu[aria-busy=false] .ref-heading')?.textContent === '无主线'")
-    assert not page.eval("document.querySelector('.merge-actions, .mainline-gap, .merge-sync, "
+    page.wait_for("!!document.querySelector('.mainline-pull:enabled')")
+    assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(b => b.textContent)") == [
+        'feature/login → origin/feature/login', 'feature/login ← origin/feature/login']
+    assert not page.eval("document.querySelector('.merge-now, .merge-from-main, .ai-merge-option, .mainline-gap, "
                          ".merge-target[data-status=merged]')")
     assert not page.eval("document.querySelector('.no-mainline, .checkout-current .checkout-tools')")
     check_arrows(page, 'unknown', 'unknown')
+    assert page.eval("""[...document.querySelectorAll('.merge-actions button')].every(b => {
+      const svg = b.querySelector(':scope > svg.i');
+      const remote = svg.nextElementSibling;
+      b.style.maxWidth = '150px';
+      const visible = remote.scrollWidth > remote.clientWidth && svg.getBoundingClientRect().width === 14;
+      b.style.maxWidth = '';
+      return visible && remote.textContent === 'origin/feature/login' && svg.getAttribute('aria-hidden') === 'true'
+        && svg.querySelector('path').getAttribute('d') === ICONS.cloud
+        && getComputedStyle(svg).color === getComputedStyle(b).color;
+    })""")
     review_screenshots(page, 'no-mainline')
+    click(page, '.mainline-pull')
+    page.wait_for("document.querySelector('.mainline-pull:disabled')?.textContent.includes('0 个提交')")
+    assert page.eval("!!document.querySelector('.mainline-pull:disabled > svg.i')")
+    assert targets.status(client, c)['noMainline']
     click(page, '.targets-menu button[title=release]')
     page.wait_for("document.querySelector('.merge-target').textContent === 'release'")
     click(page, '.merge-target')
     page.wait_for("!!document.querySelector('.merge-actions')")
     assert page.eval("document.querySelector('.merge-now').textContent") == 'feature/login → release'
+    assert not page.eval("!!document.querySelector('.mainline-push, .mainline-pull')")
     assert not sent
 
 
@@ -526,11 +549,11 @@ def test_late_mainline_response_cannot_replace_selection_or_next_chat(client, ch
     page.wait_for("document.querySelector('.targets-menu[aria-busy=false] .ref-heading')?.textContent === 'main'")
     page.eval('releases[1](); new Promise(done => requestAnimationFrame(() => done(true)))')
     assert page.eval("document.querySelector('.targets-menu .ref-heading')?.textContent === 'main'")
-    assert page.eval("document.querySelectorAll('.merge-actions button:disabled').length === 2")
+    page.wait_for("document.querySelector('.mainline-remote')?.textContent === 'Add remote'")
     assert not page.exceptions
 
 
-def test_select_current_mainline_updates_branches_and_disables_both_actions(client, checkout, chrome_page):
+def test_select_current_mainline_updates_branches_and_shows_push(client, checkout, chrome_page):
     page, (c, sent) = chrome_page, checkout
     commit(c.cwd, 'pending')
     page.set_viewport(1460, 900)
@@ -548,9 +571,10 @@ def test_select_current_mainline_updates_branches_and_disables_both_actions(clie
     page.wait_for("document.querySelector('.branch-mainline')?.textContent === '主线分支 · feature/login'")
     check_arrows(page, 'included', 'included')
     click(page, '.merge-target')
-    page.wait_for("document.querySelectorAll('.merge-actions button:disabled').length === 2")
+    page.wait_for("document.querySelector('.mainline-remote')?.textContent === '添加远端'")
     assert page.eval("document.querySelector('.merge-target').disabled === false")
-    assert page.eval("document.querySelector('.merge-now').textContent") == 'feature/login → feature/login'
+    assert not page.eval("!!document.querySelector('.merge-now, .merge-from-main, .merge-footer .ai-merge-option')")
+    assert not page.eval("!!document.querySelector('.mainline-push, .mainline-pull')")
     review_screenshots(page, 'same-mainline-git')
     click(page, '.no-mainline')
     page.wait_for("document.querySelector('.branch-mainline')?.textContent === '无主线'")
@@ -713,3 +737,121 @@ def test_builtin_merge_menu_and_message(client, chrome_page, model):
     assert '只同步主线' in page.eval("log.querySelector('.you').textContent")
     assert '工作树解决冲突' not in page.eval("log.querySelector('.you').textContent")
     assert len(model.requests) == 1 and not page.exceptions
+
+
+def test_push_from_mainline_requires_confirmation(client, chrome_page, tmp_path):
+    root, remote = client.hub.cwd, tmp_path / 'test.git'
+    targets.repo(root, remote)
+    sid = wb.create(client)
+    original = wb.git(remote, 'rev-parse', 'main')
+    commit(root, 'one')
+    commit(root, 'two')
+    page = chrome_page
+    start(page, client, sid)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.mainline-push:enabled[data-count=\"2\"]')")
+    assert page.eval("document.querySelector('.mainline-push').textContent.includes('origin/main')")
+    assert not page.eval("!!document.querySelector('.merge-now, .merge-from-main, .merge-footer .ai-merge-option')")
+    review_screenshots(page, 'push-git')
+    click(page, '.mainline-push')
+    page.wait_for("!!document.querySelector('dialog[open] .ink')")
+    assert page.eval("dialog.textContent.includes('origin/main') && dialog.textContent.includes('2 个提交')")
+    review_screenshots(page, 'push-confirm')
+    click(page, 'dialog[open] .btn:not(.ink)')
+    assert wb.git(remote, 'rev-parse', 'main') == original
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.mainline-push:enabled')")
+    click(page, '.mainline-push')
+    page.wait_for("!!document.querySelector('dialog[open] .ink')")
+    click(page, 'dialog[open] .ink')
+    page.wait_for("!!document.querySelector('.merge-target:enabled')")
+    assert wb.git(remote, 'rev-parse', 'main') == wb.git(root, 'rev-parse', 'HEAD')
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.mainline-push:enabled')")
+    click(page, '.mainline-push')
+    page.wait_for("document.querySelector('.mainline-push:disabled')?.textContent.includes('已同步')")
+    assert not page.eval('dialog.open') and not page.exceptions
+
+
+def test_remote_pull_confirms_fast_forward_and_push_divergence_queues_once(client, chrome_page, tmp_path, monkeypatch):
+    root, remote = client.hub.cwd, tmp_path / 'test.git'
+    targets.repo(root, remote)
+    wb.git(tmp_path, 'clone', str(remote), 'peer')
+    peer = tmp_path / 'peer'
+    commit(peer, 'from remote')
+    wb.git(peer, 'push', 'origin', 'main')
+    wb.git(root, 'fetch', 'origin')
+    sid = wb.create(client)
+    c = client.hub.controller(sid)
+    sent = []
+    monkeypatch.setattr(c, 'send', lambda text, *, mode: sent.append((text, mode)) or 'queued')
+    page = chrome_page
+    start(page, client, sid)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.mainline-pull:enabled[data-count=\"1\"]')")
+    assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(e => e.textContent)") == [
+        'main → origin/main', 'main ← origin/main']
+    review_screenshots(page, 'mainline-pull')
+    click(page, '.mainline-pull')
+    page.wait_for("!!document.querySelector('dialog[open] .ink')")
+    assert page.eval("dialog.textContent.includes('origin/main') && dialog.textContent.includes('1 个提交')")
+    review_screenshots(page, 'pull-confirm')
+    click(page, 'dialog[open] .btn:not(.ink)')
+    assert (root / 'a.txt').read_text() == 'one\n'
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.mainline-pull:enabled')")
+    click(page, '.mainline-pull')
+    page.wait_for("!!document.querySelector('dialog[open] .ink')")
+    click(page, 'dialog[open] .ink')
+    page.wait_for("!!document.querySelector('.merge-target:enabled')")
+    assert (root / 'a.txt').read_text() == 'from remote' and not sent
+    commit(root, 'local work')
+    commit(peer, 'remote work')
+    wb.git(peer, 'push', 'origin', 'main')
+    wb.git(root, 'fetch', 'origin')
+    page.eval('freehandPanels.refresh()')
+    click(page, '.merge-target')
+    page.wait_for("document.querySelectorAll('.merge-actions [data-count]').length === 2")
+    review_screenshots(page, 'remote-diverged')
+    click(page, '.mainline-push')
+    page.wait_for("!document.querySelector('.targets-menu') && !!document.querySelector('.merge-target:enabled')")
+    assert len(sent) == 1 and sent[0][1] == 'queue' and '不要推送' in sent[0][0]
+    assert wb.git(remote, 'show', 'main:a.txt') == 'remote work'
+    assert not page.eval('dialog.open') and not page.exceptions
+
+
+def test_remote_row_opens_remotes_and_describes_only_the_push_repository(client, chrome_page):
+    root, page = client.hub.cwd, chrome_page
+    targets.repo(root)
+    wb.git(root, 'remote', 'add', 'origin', 'https://code.example.org/upstream/Editor.git')
+    wb.git(root, 'remote', 'add', 'fork', 'git@code.example.org:team/Editor.git')
+    start(page, client, wb.create(client))
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    click(page, '.merge-target')
+    page.wait_for("document.querySelector('.mainline-remote')?.textContent === '请选择远端'")
+    assert not page.eval("!!document.querySelector('.mainline-push, .mainline-pull')")
+    review_screenshots(page, 'remote-choose')
+    click(page, '.mainline-remote')
+    page.wait_for("freehandPanels.gitTab() === 'Remotes' && document.querySelector('.git-content')?.textContent"
+                  ".includes('fork')")
+    assert not page.eval("!!document.querySelector('.targets-menu')")
+    wb.git(root, 'config', 'branch.main.remote', 'origin')
+    wb.git(root, 'config', 'branch.main.merge', 'refs/heads/main')
+    wb.git(root, 'config', 'branch.main.pushRemote', 'fork')
+    click(page, '.merge-target')
+    page.wait_for("document.querySelector('.mainline-remote')?.textContent === 'fork · team/Editor'")
+    assert page.eval("document.querySelectorAll('.mainline-remote').length") == 1
+    assert page.eval("document.querySelector('.mainline-remote').title.includes('code.example.org/team/Editor')")
+    assert page.eval("document.querySelector('.mainline-push').title.includes('code.example.org/team/Editor')")
+    assert page.eval("document.querySelector('.mainline-pull').title.includes('code.example.org/upstream/Editor')")
+    assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(b => b.textContent)") == [
+        'main → fork/main', 'main ← origin/main']
+    review_screenshots(page, 'remote-split')
+    click(page, '.mainline-remote')
+    page.wait_for("freehandPanels.gitTab() === 'Remotes' && !document.querySelector('.targets-menu')")
+    assert not page.exceptions

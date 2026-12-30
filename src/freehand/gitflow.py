@@ -170,8 +170,10 @@ def summary(cwd: Path, pr: bool = True, *, tab: str = "") -> dict[str, Any]:
     else:
         behind = 0
         ahead = int(_try(root, "rev-list", "--count", "HEAD") or 0) if branch else 0
-    remote = upstream.split("/", 1)[0] if upstream else ("origin" if "origin" in remotes else
-                                                           (remotes[0] if remotes else ""))
+    remote = upstream.split("/", 1)[0] if upstream else ""
+    if not upstream and branch and remotes:
+        from freehand import remote_choices
+        remote, _, _ = remote_choices.git_targets(root, branch, remotes)
     base = default_branch(root, remote)
     main = root if (root / ".git").is_dir() else main_worktree(root)
     refs = _try(root, "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads")
@@ -183,7 +185,7 @@ def summary(cwd: Path, pr: bool = True, *, tab: str = "") -> dict[str, Any]:
            "worktree": main != root, "main": str(main), "gh": bool(shutil.which("gh")),
            "branches": branches,
            "pr": pull_request(root, branch) if pr and remote and branch and branch != base else None}
-    target = push_target(root, branch) if upstream else None
+    target = push_target(root, branch) if branch and remotes else None
     out["push_to"] = (f"{target[0]}/{target[1][len('refs/heads/'):]}" if target
                       else f"{remote}/{branch}" if remote and branch and not upstream else "")
     out["quick"] = quick_action(out)
@@ -271,7 +273,11 @@ def push_plan(root: Path, upstream: Any = None) -> tuple[str, str, str, bool]:
         track = (into == branch and merge != target[1]
                  and target[0] == _try(root, "config", "--get", f"branch.{branch}.remote"))
         return branch, remote_name(target[0], remotes), into, track
-    return branch, remote_name("origin" if "origin" in remotes else remotes[0], remotes), branch, True
+    # A newly selected upstream may not yet have a remote-tracking ref. Never replace a separate pull target.
+    from freehand import remote_choices
+    remote, pull, into = remote_choices.git_targets(root, branch, remotes)
+    track = remote == pull and not _try(root, "config", "--get", f"branch.{branch}.remote")
+    return branch, remote_name(remote, remotes), into, track
 
 
 def push(root: Path, upstream: Any = None, expect: Any = None) -> str:

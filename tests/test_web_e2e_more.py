@@ -1001,11 +1001,24 @@ def test_the_effort_buttons_are_those_the_picked_model_takes(tmp_path, page, mon
         stop(httpd, srv)
 
 
+def test_simple_design_completion_and_impact_scope(tmp_path, page):
+    steps = {'simple-design': '分析技能列表刷新需求，优先复用现有能力', 'impact': '检查对其他输入框的影响'}
+    check_command_message(tmp_path, page, steps, ('simple-design',), 'design-commands')
+
+
 def test_quality_commands_keep_separate_scopes_in_one_message(tmp_path, page):
-    steps = {'review': '检查导出功能的边界条件', 'simplify': '只简化重复的校验逻辑',
+    steps = {'logic-review': '检查导出取消后重试的状态变化', 'review': '检查导出功能的边界条件',
+             'simplify': '只简化重复的校验逻辑',
              'refactor': '拆分导出模块的解析与写入职责', 'optimize': '降低大文件导出的峰值内存',
+             'ui-polish': '精修导出弹窗的间距和按钮对齐',
              'verify': '运行导出相关测试', 'qa': '连续导出并中途取消', 'acceptance': '按原始需求逐项验收导出结果'}
-    check_command_message(tmp_path, page, steps, ('refactor', 'optimize', 'qa', 'acceptance'), 'quality-commands')
+    complete = ('logic-review', 'refactor', 'optimize', 'ui-polish', 'qa', 'acceptance')
+    check_command_message(tmp_path, page, steps, complete, 'quality-commands')
+
+
+def test_tdd_completion_and_verification_scope(tmp_path, page):
+    steps = {'tdd': '修复导出取消后重试出现重复记录的问题', 'verify': '核实导出相关回归测试的结果'}
+    check_command_message(tmp_path, page, steps, ('tdd',), 'tdd-commands')
 
 
 def test_workflow_commands_keep_separate_scopes_in_one_message(tmp_path, page):
@@ -1047,7 +1060,8 @@ def test_dispatch_panel_follows_parent_and_opens_member(tmp_path, page):
         key = dispatch('start', budget=10800)['id']
         dispatch('add', id=key, targets=[worker.dir.name for worker in workers])
         box = "$('dispatch-panel')"
-        page.wait_for(f"{box}.innerText.includes('待回答') && {box}.innerText.includes('4 个对话')")
+        page.wait_for(f"{box}.innerText.includes('待回答') && {box}.querySelector('.dispatch-count').textContent"
+                      " === freehandI18n.tr('4 conversations')")
         assert page.eval(f"{box}.querySelector('details').open && {box}.innerText.includes('/ 03:00:00')")
         assert 'private text' not in page.eval(f'{box}.textContent')
         assert page.eval("$('dispatch-panel').offsetWidth === $('composer').offsetWidth")
@@ -1055,6 +1069,7 @@ def test_dispatch_panel_follows_parent_and_opens_member(tmp_path, page):
         assert page.eval(member_rows) == 1
         before = page.eval(f"{box}.querySelector('time').textContent")
         page.wait_for(f"{box}.querySelector('time').textContent !== '{before}'")
+        assert page.eval(f"setState({{...view.state}}); {box}.querySelector('time').textContent !== '{before}'")
         review_screenshots(page, 'dispatch-panel')
         click(page, '#dispatch-panel summary')
         page.wait_for(f"!{box}.querySelector('details').open")
@@ -1082,9 +1097,20 @@ def test_dispatch_panel_follows_parent_and_opens_member(tmp_path, page):
         page.wait_for(f"view.session === '{a.dir.name}' && {box}.hidden")
         page.eval(f"openSession('{parent}')")
         page.wait_for(f"!{box}.hidden && $('input').value === '保留这条补充要求'")
+        a.busy = False
+        dispatch('status', id=key)
+        assert dispatch('status', id=key, watching=True)['paused']
+        page.wait_for(f"{box}.querySelector('strong').textContent === '已暂停'")
+        frozen = page.eval(f"{box}.querySelector('time').textContent")
+        review_screenshots(page, 'dispatch-paused')
         page.eval('window.__beforeReload = 1; location.reload()')
         page.wait_for("!window.__beforeReload && typeof view !== 'undefined' && view.state && "
                       "document.querySelectorAll('#dispatch-panel .dispatch-member').length === 4")
+        assert page.eval(f"{box}.querySelector('time').textContent") == frozen
+        assert page.eval(f"{box}.querySelector('time').dataset.since") == ''
+        c.questions.pending.clear()
+        assert not dispatch('status', id=key, watching=True)['paused']
+        page.wait_for(f"{box}.querySelector('time').textContent !== '{frozen}'")
         dispatch('finish', id=key)
         page.wait_for(f'{box}.hidden')
         dispatch('start')
@@ -1119,7 +1145,8 @@ def check_command_message(tmp_path, page, steps, complete, group):
         remaining = text
         for name in complete:
             before, remaining = remaining.split(f'/{name} ', 1)
-            _type(page, before + '/' + name[:4])
+            prefix = 'logic' if name == 'logic-review' else name[:4]  # /logi also matches /login.
+            _type(page, before + '/' + prefix)
             page.wait_for(f"view.popupItems.some(i => i.key === '/{name}')")
             review_screenshots(page, f'{group if name == "acceptance" else name}-menu')
             _press(page, 'Tab', 9)

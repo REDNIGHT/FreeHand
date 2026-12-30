@@ -182,6 +182,7 @@ window.freehandCheckoutDraft = ({ tr, button, get, bar, trustShare }) => {
       const ref = el('span', 'draft-ref');
       ref.append(icon('gitbranch'), branch);
       if (w.bookmark) ref.append(icon('bookmark'), el('bdi', 'raw', w.bookmark));
+      ref.title = [branch.textContent, w.bookmark].filter(Boolean).join(' · ');
       const b = button('draft-option', w.path, path, ref, info);
       b.dataset.key = w.path;
       b.tabIndex = -1;

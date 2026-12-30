@@ -150,6 +150,11 @@ export default {
   "Add images or files (or paste, or drop them here)":
     "Додайте зображення або файли (можна вставити або перетягнути сюди)",
   "Add model override": "Додати перевизначення для моделі",
+  "Add remote": "Додати віддалений репозиторій",
+  "Use for push and pull": "Використовувати для надсилання та отримання",
+  "Set push destination": "Вибрати для надсилання",
+  "Set pull source": "Вибрати для отримання",
+  "Choose a remote": "Виберіть віддалений репозиторій",
   "Add remote…": "Додати віддалений репозиторій…",
   "Add script…": "Додати скрипт…",
   "Add server": "Додати сервер",
@@ -2122,12 +2127,11 @@ export default {
   "Initial branch": "Початкове філіало",
   "Initial named branch": "Первісна назва філіалу",
   "Input is disabled.": "Вхід відключений.",
-  "Input locked": "Введення заблоковано",
-  "Input locked. Click the keyboard icon to change modes.":
-    "Вхід заблокований. Натисніть на іконку клавіатури, щоб змінити режим.",
-  "Input locked. Scheduling is disabled.": "Закрито вхід, програмування не встановлено.",
-  "Input locked. Unlock to re-enable scheduled tasks manually.":
-    "Вхід заблокований. Відчиняйте, щоб відновити заплановані завдання вручну.",
+  "Sending disabled": "Надсилання вимкнено",
+  "Sending disabled. You can still edit your draft.": "Надсилання вимкнено. Ви можете редагувати чернетку.",
+  "Scheduling is unavailable while sending is disabled.": "Планування недоступне, коли надсилання вимкнено.",
+  "Sending disabled. Allow sending before re-enabling scheduled tasks.":
+    "Надсилання вимкнено. Дозвольте надсилання, перш ніж знову вмикати заплановані завдання.",
   "Invalid branch name.": "Недійсне ім'я філії.",
   "Invalid branch settings": "Недійсні налаштування гілки",
   "Invalid local time": "Недійсний місцевий час",

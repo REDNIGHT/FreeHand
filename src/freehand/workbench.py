@@ -779,13 +779,19 @@ class Workbench:
                 elif tab == "History":
                     result["history"] = hgflow.history(root)
                 elif tab == "Remotes":
-                    result.update(hgflow.details(root, {"tab": "remotes"}))
+                    from freehand import remote_choices
+                    result['remotePanel'] = remote_choices.panel(root, result['branch'], main=hgshares.main_root(root))
+                    result['paths'] = [{'name': r['name'], 'url': r['url']} for r in result['remotePanel']['items']]
                 if not controller:
                     # A new conversation can have a Share selected before it has a bound directory.
                     result.update(hgshares.locations(root, include_saved=True))
                 return conversation_branch.describe(controller, cwd, result)
             from freehand import gitflow
-            result = gitflow.summary(cwd, pr=data.get("pr") != "0", tab=tab)
+            result = gitflow.summary(cwd, pr=tab != 'Remotes' and data.get("pr") != "0", tab=tab)
+            if tab == 'Remotes' and result['repo']:
+                from freehand import remote_choices
+                result['remotePanel'] = remote_choices.panel(Path(result['root']), result['branch'],
+                                                             remotes=result['remotes'])
             if controller and result["repo"]:
                 result["cwd"] = str(cwd)
                 if tab == "Worktrees":
@@ -1267,6 +1273,9 @@ class Workbench:
                 message = data.get("message")
                 require(isinstance(message, str) and message.strip(), "Write a commit message.")
                 out = git(root, "commit", "-m", message[:10000], timeout=120)
+            elif operation in ('remote-select', 'remote-edit'):
+                from freehand import remote_choices
+                return remote_choices.configure(root, data)
             elif operation in ("remote-add", "remote-remove"):
                 name = data.get("name", "")
                 require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name),
@@ -1274,11 +1283,8 @@ class Workbench:
                 require(data.get("confirm") is True, "Confirm the remote configuration change.")
                 if operation == "remote-add":
                     url = data.get("url", "")
-                    require(isinstance(url, str) and (url.startswith("https://")
-                            or re.fullmatch(r"[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:[A-Za-z0-9_./-]+", url)),
-                            "Use an HTTPS or user@host:repository Git URL.")
-                    if url.startswith("https://"):
-                        endpoint(url)
+                    from freehand import remote_choices
+                    remote_choices.git_url(url)
                     out = git(root, "remote", "add", name, url)
                 else:
                     out = git(root, "remote", "remove", name)

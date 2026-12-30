@@ -12,6 +12,21 @@ chrome_page = web.chrome_page
 PANEL = "document.querySelector('#drawer-body .session-info')"
 
 
+def test_budget_units_fit_narrow_drawer(client, chrome_page):
+    page = chrome_page
+    page.set_viewport(1080, 820)
+    web.start(page, client, web.create(client))
+    page.eval("freehandLanguage('en'); $('app').style.setProperty('--drawer-width', '340px'); "
+              "freehandPanels.openPanel('sessionInfo')")
+    page.wait_for("!!document.querySelector('.session-info input[name=keep_recent_tokens]')")
+    assert page.eval("""(() => {
+      const units = [...document.querySelectorAll('.session-info .window-field')];
+      const right = units[0].querySelector('input').getBoundingClientRect().right;
+      return units.length === 3 && units.every(unit => unit.scrollWidth <= unit.clientWidth &&
+        Math.abs(unit.querySelector('input').getBoundingClientRect().right - right) < 1);
+    })()""")
+
+
 def test_info_threshold_is_local_and_switching_sessions_reloads_it(client, chrome_page):
     page = chrome_page
     one, two = web.create(client), web.create(client)

@@ -1,6 +1,6 @@
 """Compose application instructions once per controller turn, in a stable order."""
 from freehand import session
-from freehand.extensions import auto_commit, auto_merge, bot_context, flow_memory, project_memory
+from freehand.extensions import auto_commit, auto_merge, bot_context, flow_handoff, flow_memory, project_memory
 
 
 def _flow_hint(c, info) -> str:
@@ -22,4 +22,5 @@ def suffix(c, *, command: dict) -> str:
                                 or any(name in command.get('kinds', {}) for name in ('commit', 'merge')))
     commit = '' if explicit_commit_or_merge else auto_commit.prompt_suffix(c)
     return (commit + auto_merge.prompt_suffix(c, manual=manual) + project_memory.prompt_suffix(c, info=info)
-            + flow_memory.prompt_suffix(c, flow_id) + bot_context.prompt_suffix(c) + _flow_hint(c, info))
+            + flow_memory.prompt_suffix(c, flow_id) + bot_context.prompt_suffix(c) + _flow_hint(c, info)
+            + flow_handoff.prompt_suffix(c.flow_handoff))
