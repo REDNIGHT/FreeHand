@@ -1,7 +1,12 @@
 //! Pure new-conversation checkout draft rules mirrored from `web/checkout-draft.js`: field defaults,
 //! directory preview branch suggestion, and typed/pasted field behavior.
 
-use crate::checkout::{DraftTree, full_name, pasted_branch_parts, split_name, suggested_branch, tree_name};
+use serde_json::{Map, Value, json};
+
+use crate::checkout::{
+    DraftTree, full_name, hg_bookmark_plan, matching_trees, pasted_branch_parts, split_name,
+    suggested_branch, tree_name,
+};
 use crate::util::short;
 
 /// Default field values shown by `draw` before any user edit overrides them.
@@ -225,6 +230,260 @@ pub fn edit_field(
         BranchEdit::Clear => state.edits.branch = None,
         BranchEdit::Set(value) => state.edits.branch = Some(value),
     }
+}
+
+/// `checkoutPlan` in `checkout-draft.js`: creation overrides the current plan, otherwise a manual
+/// branch different from the selected tree switches to `branch`; Hg bookmark edits are applied last.
+pub fn draft_checkout_plan(
+    plan: &Value,
+    tree: &DraftTree,
+    creating: bool,
+    directory: &str,
+    branch: &str,
+    from_parent: bool,
+    manual_branch: bool,
+    hg: bool,
+    edits_bookmark: Option<&str>,
+) -> Value {
+    let chosen = if creating {
+        json!({
+            "action": "worktree",
+            "directory": directory,
+            "branch": branch,
+            "fromParent": from_parent,
+        })
+    } else if manual_branch && branch != tree.branch {
+        json!({"action": "branch", "branch": branch})
+    } else {
+        plan.clone()
+    };
+    if hg {
+        hg_bookmark_plan(&chosen, &tree.bookmark, &tree.node, tree.refs.as_ref(), edits_bookmark)
+    } else {
+        chosen
+    }
+}
+
+/// Local validation result before `freehandNewSession` may fetch a live picker or ask for trust.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewSessionStart {
+    pub directory: String,
+    pub typed: bool,
+    pub creating: bool,
+}
+
+/// `freehandNewSession` checks up to the optional live `checkout-picker` request. Page existence,
+/// current-page staleness, startup/init errors and missing snapshot data stay with the caller.
+pub fn begin_new_session(
+    state: &DraftFormState,
+    invalid_tree: bool,
+    tree_is_root: bool,
+    from_parent: bool,
+    child_directory: Option<&str>,
+    first_send: bool,
+) -> Result<NewSessionStart, String> {
+    if invalid_tree {
+        return Err("Select a worktree again.".into());
+    }
+    if state.fields.directory.trim().is_empty() {
+        return Err("Name the worktree.".into());
+    }
+    let directory = full_name(&state.fields.prefix, &state.fields.directory);
+    let typed = state.edits.directory.is_some();
+    if !first_send
+        && (typed || !tree_is_root || state.edits.bookmark.is_some() || state.edits.branch.is_some())
+    {
+        return Err("Send a first message to use this checkout.".into());
+    }
+    let creating = from_parent && child_directory == Some(directory.as_str());
+    Ok(NewSessionStart { directory, typed, creating })
+}
+
+/// Result of checking a typed worktree name against the live `checkout-picker` worktrees.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypedDirectoryResolution {
+    pub creating: bool,
+    pub tree: DraftTree,
+}
+
+/// Resolve a typed worktree directory against live picker rows: duplicates ask the user to pick,
+/// no match creates from `source_tree`, and a unique match replaces the selection unless the
+/// current tree already carries that display name.
+pub fn resolve_typed_directory(
+    directory: &str,
+    rows: &[DraftTree],
+    worktree_base: &str,
+    current_tree: &DraftTree,
+    source_tree: &DraftTree,
+) -> Result<TypedDirectoryResolution, String> {
+    let matches = matching_trees(rows, worktree_base, directory);
+    if matches.len() > 1 {
+        return Err("Select a worktree from the list.".into());
+    }
+    if matches.is_empty() {
+        return Ok(TypedDirectoryResolution {
+            creating: true,
+            tree: source_tree.clone(),
+        });
+    }
+    let tree = if directory != tree_name(&current_tree.path, worktree_base) {
+        matches[0].clone()
+    } else {
+        current_tree.clone()
+    };
+    Ok(TypedDirectoryResolution { creating: false, tree })
+}
+
+/// Inputs needed to finish `freehandNewSession` after trust confirmation and Hg reference loading.
+#[derive(Debug, Clone)]
+pub struct NewSessionReady<'a> {
+    pub state: &'a DraftFormState,
+    pub tree: &'a DraftTree,
+    pub creating: bool,
+    pub from_parent: bool,
+    pub child_source: Option<&'a DraftTree>,
+    pub hg: bool,
+    pub vcs: &'a str,
+    pub cwd: &'a str,
+    /// `p.target`: `None` is the explicit `null` "no match" state.
+    pub target: Option<&'a str>,
+    /// Ordered `(key, ref)` pairs from the Hg target map.
+    pub hg_targets: &'a [(String, Value)],
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FinishedNewSession {
+    pub tree: DraftTree,
+    pub submitted_target: String,
+    /// Payload fragment merged into `POST /api/sessions` (`{"worktree": ...}`).
+    pub extra: Value,
+}
+
+/// Finish `freehandNewSession` once trust and Hg reference checks have passed: swap a child
+/// creation back to its source tree, validate the branch name, build the checkout plan, and
+/// spread it into the `worktree` payload for `POST /api/sessions`.
+pub fn finish_new_session(ready: NewSessionReady<'_>) -> Result<FinishedNewSession, String> {
+    let state = ready.state;
+    if (ready.creating || state.manual_branch) && state.fields.branch.trim().is_empty() {
+        return Err("Name the branch.".into());
+    }
+    let tree = if ready.creating && ready.from_parent {
+        ready
+            .child_source
+            .cloned()
+            .ok_or_else(|| "Parent worktree is not available.".to_string())?
+    } else {
+        ready.tree.clone()
+    };
+    let directory = full_name(&state.fields.prefix, &state.fields.directory);
+    let branch = full_name(&state.fields.prefix, &state.fields.branch);
+    let base_plan = json!({"action": state.plan_action});
+    let plan = draft_checkout_plan(
+        &base_plan,
+        &tree,
+        ready.creating,
+        &directory,
+        &branch,
+        ready.from_parent,
+        state.manual_branch,
+        ready.hg,
+        state.edits.bookmark.as_deref(),
+    );
+    let key = match (ready.target, ready.hg) {
+        (None, false) => state.fields.target.trim().to_string(),
+        (None, true) => return Err("Choose an existing mainline.".into()),
+        (Some(key), _) => key.to_string(),
+    };
+    let target = if ready.hg {
+        ready
+            .hg_targets
+            .iter()
+            .find(|(candidate, _)| candidate == &key)
+            .map(|(_, value)| value.clone())
+            .filter(|value| !value.is_null() && value.as_str() != Some(""))
+            .unwrap_or_else(|| Value::String(String::new()))
+    } else {
+        Value::String(key.clone())
+    };
+    let mut worktree = match plan {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    };
+    worktree.insert("vcs".into(), json!(ready.vcs));
+    worktree.insert("cwd".into(), json!(ready.cwd));
+    worktree.insert("path".into(), json!(tree.path));
+    worktree.insert("identity".into(), json!(tree.identity));
+    worktree.insert("expected".into(), json!(tree.branch));
+    worktree.insert("bookmark".into(), json!(tree.bookmark));
+    worktree.insert("target".into(), target);
+    Ok(FinishedNewSession {
+        tree,
+        submitted_target: key,
+        extra: json!({"worktree": Value::Object(worktree)}),
+    })
+}
+
+/// One rendered row of the checkout draft branch chooser (`branches` in `checkout-draft.js`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BranchChoice {
+    pub name: String,
+    pub label: String,
+    pub title: String,
+    pub current: bool,
+}
+
+/// Pure part of `branches`: unique branch names in `[current tree branch, names, bound worktree
+/// branches]` order, bound to the last worktree carrying that branch, filtered by lower-cased query.
+pub fn branch_choices(
+    tree: &DraftTree,
+    names: &[String],
+    worktrees: &[DraftTree],
+    worktree_base: &str,
+    query: &str,
+) -> Vec<BranchChoice> {
+    let mut bound: Vec<(String, &DraftTree)> = Vec::new();
+    for worktree in worktrees {
+        if let Some(slot) = bound.iter_mut().find(|(branch, _)| branch == &worktree.branch) {
+            slot.1 = worktree;
+        } else {
+            bound.push((worktree.branch.clone(), worktree));
+        }
+    }
+    let mut ordered: Vec<String> = Vec::new();
+    let candidates = std::iter::once(tree.branch.as_str())
+        .chain(names.iter().map(String::as_str))
+        .chain(bound.iter().map(|(branch, _)| branch.as_str()));
+    for name in candidates {
+        if !ordered.iter().any(|existing| existing == name) {
+            ordered.push(name.to_string());
+        }
+    }
+    ordered
+        .into_iter()
+        .filter_map(|name| {
+            if name.is_empty() || !name.to_lowercase().contains(query) {
+                return None;
+            }
+            let current = name == tree.branch;
+            let owner = if current {
+                Some(tree)
+            } else {
+                bound.iter().find(|(branch, _)| branch == &name).map(|(_, worktree)| *worktree)
+            };
+            let label = if current {
+                "Current worktree".to_string()
+            } else if let Some(worktree) = owner {
+                tree_name(&worktree.path, worktree_base)
+            } else {
+                "Not checked out".to_string()
+            };
+            let title = match owner {
+                Some(worktree) if !worktree.path.is_empty() => worktree.path.clone(),
+                _ => name.clone(),
+            };
+            Some(BranchChoice { name, label, title, current })
+        })
+        .collect()
 }
 
 /// One rendered row of the checkout draft worktree chooser (`drawTrees` in `checkout-draft.js`).
@@ -474,4 +733,299 @@ mod tests {
         assert_eq!(state.plan_action, "use");
     }
 
+    #[test]
+    fn draft_checkout_plan_applies_worktree_branch_and_hg_bookmark_rules() {
+        let mut tree = tree("/w/.worktrees/feat/a", "feat/a", Some("id-a"));
+        tree.bookmark = "bm".into();
+        tree.node = "n0".into();
+        tree.refs = Some(json!({"bookmarks": [{"bookmark": "live", "node": "n2"}]}));
+        let use_plan = json!({"action": "use"});
+
+        let created = draft_checkout_plan(
+            &use_plan, &tree, true, "feat-x", "feat/x", true, true, false, Some("ignored"),
+        );
+        assert_eq!(
+            created,
+            json!({
+                "action": "worktree",
+                "directory": "feat-x",
+                "branch": "feat/x",
+                "fromParent": true,
+            })
+        );
+        let branch = draft_checkout_plan(&use_plan, &tree, false, "a", "feat/b", false, true, false, None);
+        assert_eq!(branch, json!({"action": "branch", "branch": "feat/b"}));
+        let same = draft_checkout_plan(&use_plan, &tree, false, "a", "feat/a", false, true, false, None);
+        assert_eq!(same, use_plan);
+
+        let hg_created = draft_checkout_plan(
+            &use_plan, &tree, true, "dir", "feat/x", false, false, true, Some(" fresh "),
+        );
+        assert_eq!(hg_created["action"], "worktree");
+        assert_eq!(hg_created["newBookmark"], "fresh");
+        let hg_activate = draft_checkout_plan(
+            &use_plan, &tree, false, "a", "feat/a", false, false, true, Some("live"),
+        );
+        assert_eq!(
+            hg_activate,
+            json!({
+                "action": "activate",
+                "activateBookmark": "live",
+                "bookmarkNode": "n2",
+                "node": "n0",
+            })
+        );
+        let hg_off = draft_checkout_plan(
+            &use_plan, &tree, false, "a", "feat/a", false, false, true, Some(""),
+        );
+        assert_eq!(hg_off, json!({"action": "deactivate", "node": "n0"}));
+    }
+
+    #[test]
+    fn new_session_start_and_typed_directory_resolution_match_draft_rules() {
+        let rows = vec![
+            tree("/w", "main", Some("id-root")),
+            tree("/w/.worktrees/a", "feat/a", Some("id-a")),
+            tree("/other/a", "dup", Some("id-dup")),
+        ];
+        let current = tree("/w/.worktrees/old", "fix/old", Some("id-old"));
+        let source = tree("/w/proj", "fix/old", Some("id-src"));
+        let mut state = DraftFormState::default();
+        state.fields.directory = "a".into();
+
+        assert_eq!(
+            begin_new_session(&state, true, false, false, None, true).unwrap_err(),
+            "Select a worktree again."
+        );
+        state.fields.directory = "  ".into();
+        assert_eq!(
+            begin_new_session(&state, false, false, false, None, true).unwrap_err(),
+            "Name the worktree."
+        );
+        state.fields.directory = "a".into();
+        assert_eq!(
+            begin_new_session(&state, false, false, false, None, false).unwrap_err(),
+            "Send a first message to use this checkout."
+        );
+        state.edits.directory = Some("a".into());
+        assert_eq!(
+            begin_new_session(&state, false, true, false, None, false).unwrap_err(),
+            "Send a first message to use this checkout."
+        );
+        state.edits.directory = None;
+        state.edits.bookmark = Some(String::new());
+        assert_eq!(
+            begin_new_session(&state, false, true, false, None, false).unwrap_err(),
+            "Send a first message to use this checkout."
+        );
+        state.edits.bookmark = None;
+        state.edits.branch = Some("topic".into());
+        assert_eq!(
+            begin_new_session(&state, false, true, false, None, false).unwrap_err(),
+            "Send a first message to use this checkout."
+        );
+        state.edits.branch = None;
+        let root_start = begin_new_session(&state, false, true, false, None, false).unwrap();
+        assert!(!root_start.typed);
+        state.edits.directory = Some("a".into());
+        let start = begin_new_session(&state, false, false, false, None, true).unwrap();
+        assert_eq!(start.directory, "a");
+        assert!(start.typed);
+        assert!(!start.creating);
+        let child_start = begin_new_session(&state, false, false, true, Some("a"), true).unwrap();
+        assert!(child_start.creating);
+        let other_start = begin_new_session(&state, false, false, true, Some("b"), true).unwrap();
+        assert!(!other_start.creating);
+
+        let resolved = resolve_typed_directory("a", &rows[..2], "/w/.worktrees", &current, &source).unwrap();
+        assert!(!resolved.creating);
+        assert_eq!(resolved.tree.identity.as_deref(), Some("id-a"));
+        let current_a = tree("/elsewhere/a", "x", Some("id-current"));
+        let kept = resolve_typed_directory("a", &rows[..2], "/w/.worktrees", &current_a, &source).unwrap();
+        assert_eq!(kept.tree.identity.as_deref(), Some("id-current"));
+        assert_eq!(
+            resolve_typed_directory("a", &rows, "/w/.worktrees", &current, &source).unwrap_err(),
+            "Select a worktree from the list."
+        );
+        let fresh = resolve_typed_directory("fresh", &rows[..2], "/w/.worktrees", &current, &source).unwrap();
+        assert!(fresh.creating);
+        assert_eq!(fresh.tree.path, "/w/proj");
+    }
+
+    #[test]
+    fn finish_new_session_builds_git_and_hg_payloads() {
+        let mut source = tree("/w/proj", "fix/old", Some("id-src"));
+        source.bookmark = "src-mark".into();
+        let mut state = DraftFormState::default();
+        state.fields.directory = "proj-01".into();
+        state.fields.branch = "old-01".into();
+        state.fields.target = "  develop  ".into();
+        let other = tree("/w/.worktrees/other", "other", Some("id-other"));
+        let finished = finish_new_session(NewSessionReady {
+            state: &state,
+            tree: &other,
+            creating: true,
+            from_parent: true,
+            child_source: Some(&source),
+            hg: false,
+            vcs: "git",
+            cwd: "/w",
+            target: None,
+            hg_targets: &[],
+        })
+        .unwrap();
+        assert_eq!(finished.tree.path, "/w/proj");
+        assert_eq!(finished.submitted_target, "develop");
+        let worktree = &finished.extra["worktree"];
+        assert_eq!(worktree["action"], "worktree");
+        assert_eq!(worktree["directory"], "proj-01");
+        assert_eq!(worktree["branch"], "old-01");
+        assert_eq!(worktree["fromParent"], true);
+        assert_eq!(worktree["vcs"], "git");
+        assert_eq!(worktree["cwd"], "/w");
+        assert_eq!(worktree["path"], "/w/proj");
+        assert_eq!(worktree["identity"], "id-src");
+        assert_eq!(worktree["expected"], "fix/old");
+        assert_eq!(worktree["bookmark"], "src-mark");
+        assert_eq!(worktree["target"], "develop");
+
+        state.manual_branch = true;
+        state.fields.prefix = "feat".into();
+        state.fields.directory = "a".into();
+        state.fields.branch = "topic".into();
+        let current = tree("/w/.worktrees/feat/a", "feat/a", Some("id-a"));
+        let manual = finish_new_session(NewSessionReady {
+            state: &state,
+            tree: &current,
+            creating: false,
+            from_parent: false,
+            child_source: None,
+            hg: false,
+            vcs: "git",
+            cwd: "/w",
+            target: Some("main"),
+            hg_targets: &[],
+        })
+        .unwrap();
+        assert_eq!(manual.extra["worktree"]["action"], "branch");
+        assert_eq!(manual.extra["worktree"]["branch"], "feat/topic");
+        assert_eq!(manual.extra["worktree"]["path"], current.path.as_str());
+        assert_eq!(manual.extra["worktree"]["target"], "main");
+        assert_eq!(manual.submitted_target, "main");
+
+        let mut hg_tree = tree("/w/.worktrees/hg", "feat/hg", Some("id-hg"));
+        hg_tree.bookmark = "bm".into();
+        hg_tree.node = "n0".into();
+        hg_tree.refs = Some(json!({"bookmarks": [{"bookmark": "bm", "node": "n0"}]}));
+        let mut hg_state = DraftFormState::default();
+        hg_state.fields.directory = "dir".into();
+        hg_state.fields.branch = "new-branch".into();
+        hg_state.edits.bookmark = Some("fresh".into());
+        let target_ref = json!({"kind": "branch", "name": "main"});
+        let hg_targets = vec![("key-1".to_string(), target_ref.clone())];
+        let hg_finished = finish_new_session(NewSessionReady {
+            state: &hg_state,
+            tree: &hg_tree,
+            creating: true,
+            from_parent: false,
+            child_source: None,
+            hg: true,
+            vcs: "hg",
+            cwd: "/w",
+            target: Some("key-1"),
+            hg_targets: &hg_targets,
+        })
+        .unwrap();
+        let hg_worktree = &hg_finished.extra["worktree"];
+        assert_eq!(hg_worktree["action"], "worktree");
+        assert_eq!(hg_worktree["newBookmark"], "fresh");
+        assert_eq!(hg_worktree["vcs"], "hg");
+        assert_eq!(hg_worktree["path"], "/w/.worktrees/hg");
+        assert_eq!(hg_worktree["bookmark"], "bm");
+        assert_eq!(hg_worktree["target"], target_ref);
+        assert_eq!(hg_finished.submitted_target, "key-1");
+
+        hg_state.edits.bookmark = None;
+        let missing_ref = finish_new_session(NewSessionReady {
+            state: &hg_state,
+            tree: &hg_tree,
+            creating: true,
+            from_parent: false,
+            child_source: None,
+            hg: true,
+            vcs: "hg",
+            cwd: "/w",
+            target: Some("missing"),
+            hg_targets: &hg_targets,
+        })
+        .unwrap();
+        assert_eq!(missing_ref.extra["worktree"]["target"], "");
+        assert_eq!(
+            finish_new_session(NewSessionReady {
+                state: &hg_state,
+                tree: &hg_tree,
+                creating: true,
+                from_parent: false,
+                child_source: None,
+                hg: true,
+                vcs: "hg",
+                cwd: "/w",
+                target: None,
+                hg_targets: &hg_targets,
+            })
+            .unwrap_err(),
+            "Choose an existing mainline."
+        );
+        hg_state.fields.branch = "  ".into();
+        assert_eq!(
+            finish_new_session(NewSessionReady {
+                state: &hg_state,
+                tree: &hg_tree,
+                creating: true,
+                from_parent: false,
+                child_source: None,
+                hg: true,
+                vcs: "hg",
+                cwd: "/w",
+                target: Some("key-1"),
+                hg_targets: &hg_targets,
+            })
+            .unwrap_err(),
+            "Name the branch."
+        );
+    }
+
+    #[test]
+    fn branch_choices_mark_current_filter_and_use_last_bound_tree() {
+        let current = tree("/w/.worktrees/feat/a", "feat/a", Some("id-a"));
+        let rows = vec![
+            tree("/w", "main", Some("id-main")),
+            tree("/w/.worktrees/main-copy", "main", Some("id-main2")),
+            tree("/w/.worktrees/other", "other", Some("id-other")),
+        ];
+        let names = vec![
+            "feat/a".to_string(),
+            "main".to_string(),
+            "Feature/x".to_string(),
+            "".to_string(),
+        ];
+        let all = branch_choices(&current, &names, &rows, "/w/.worktrees", "");
+        assert_eq!(
+            all.iter().map(|choice| choice.name.as_str()).collect::<Vec<_>>(),
+            vec!["feat/a", "main", "Feature/x", "other"]
+        );
+        assert!(all[0].current);
+        assert_eq!(all[0].label, "Current worktree");
+        assert_eq!(all[0].title, "/w/.worktrees/feat/a");
+        assert_eq!(all[1].label, "main-copy");
+        assert_eq!(all[1].title, "/w/.worktrees/main-copy");
+        assert_eq!(all[2].label, "Not checked out");
+        assert_eq!(all[2].title, "Feature/x");
+        assert_eq!(all[3].label, "other");
+        let filtered = branch_choices(&current, &names, &rows, "/w/.worktrees", "feat");
+        assert_eq!(
+            filtered.iter().map(|choice| choice.name.as_str()).collect::<Vec<_>>(),
+            vec!["feat/a", "Feature/x"]
+        );
+    }
 }
