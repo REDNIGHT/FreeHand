@@ -263,9 +263,10 @@ To explicitly request a model outside the saved list, use `--manual-model ID` in
 `--model`. Its availability is unverified. It still uses the same connection and checks known effort levels.
 `-s` (`--no-child`) keeps the existing conversation and rejects connection, model and effort options.
 
-The task name is used for the conversation, Git branch and folder when available. Mercurial creates a Share on the
-starting revision's named branch, with no new bookmark. Pass `--bookmark` to create an independent bookmark named
-after the task. Names like `Feature/JIRA-123` and `2026-release` are fine. Slashes become hyphens in the folder.
+The task name is used for the conversation, branch and folder when available. Mercurial creates a Share and sets
+its named branch to the task name before binding the conversation, including with `-s`. No bookmark or empty commit
+is created. The first commit records the branch in history. Pass `--bookmark` to use an independent bookmark on the
+starting revision's branch instead. Slashes in names such as `Feature/JIRA-123` become hyphens in the folder.
 Use `--title` to override the title or `--base REV` to pick a starting revision.
 By default, the starting revision is the commit checked out in the parent conversation, even when the command runs
 from the main checkout. Without a parent it is the current commit.
@@ -537,10 +538,20 @@ See the [security model](security.md).
 Before each of your messages the files are snapshotted into a private repository for the folder, shared by its
 sessions, in `~/.freehand/snapshots/` (in a git repository it reads the project's own objects instead of copying
 them, and never writes to your repository, index or branches); `/undo` restores them, one turn at a time. Files your `.gitignore` excludes are not
-snapshotted, nor are files over 1 MB (data, media, archives) or folders that can be made again (`node_modules`,
+snapshotted, nor are files over 10 MiB, partial downloads (`.part`, `.crdownload`, `.download`), or folders
+that can be made again (`node_modules`,
 `.venv`, `venv`, `__pycache__`, tool caches); a file left out once stays out for the session. The snapshot is taken
 while the model is first called, so it does not hold the model up; the model's first command waits for it. Undo
-is off when the working directory is your home directory.
+is off when the working directory is your home directory. A snapshot needs at least 512 MiB free in the
+snapshot store. If space is low the checkpoint reports that undo is unavailable and retries on the next turn.
+There is no 100 MiB turn budget, checkpoint count limit or automatic expiry of recorded undo history.
+
+Use `freehand gc --snapshots` to **preview only**. To remove unused private snapshot references and stale Git
+object temporaries, run `freehand gc --snapshots --yes`. Add `--days N` to either command to set the minimum age
+(default 30 days, minimum one day); `--dry-run` always wins. This mode does not empty the trash, delete session
+records or touch project repositories. It keeps active checkpoints, including those in other worktrees, forks
+and the trash. Git compacts eligible stores; an older snapshot chain, a shared object or an index can still retain
+space. This operation never rewrites older snapshot history.
 
 ## Files
 
@@ -602,7 +613,8 @@ then goes with the command's output, as before. `"mid_turn_steering": false` in 
 ### Questions from the model
 
 In the terminal, browser and desktop app the model can call `request_user_input` with up to three questions.
-To disable this tool, set [`"request_user_input": false`](config.md#questions-from-the-model).
+To disable this tool, turn off **Settings → General → Proactive questions** in the browser or desktop app,
+or set [`"request_user_input": false`](config.md#questions-from-the-model).
 By default the tool returns immediately so independent work can continue. Answer above the message input, or
 press F2 in the terminal. Choose an option or type your own answer; with several questions you can move between
 them and change an answer until you send. The reply goes to the model like a steering

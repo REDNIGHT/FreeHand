@@ -10,6 +10,7 @@ from fakes import FakeResponses, say
 from freehand import session
 from test_conversation_tree import saved
 import test_web_e2e_more as e2e
+from test_web_timeline import hover
 
 page = e2e.page
 
@@ -157,12 +158,12 @@ def test_drag_reference_keeps_draft_and_new_session_is_a_child(tmp_path, page):
         page.wait_for('!view.session')
         for _ in range(2):
             assert drop(page, parent, '#input')
-        assert page.eval("$('thumbs').querySelectorAll('.conversation-chip').length") == 1
-        page.eval("$('thumbs').querySelector('.icon').click()")
-        assert page.eval('view.files.length') == 0
+        assert page.eval("$('command-marks').querySelectorAll('[data-conversation]').length") == 1
+        page.eval("$('command-marks').querySelector('[data-conversation] .icon').click()")
+        assert page.eval("!input.value && !view.files.length")
         assert drop(page, parent, '#input')
-        page.eval('keepDraft(); saveDrafts(); view.files = []; bringDraft()')
-        assert page.eval('view.files[0].conversation') == parent
+        page.eval('keepDraft(); saveDrafts(); input.value = ""; bringDraft()')
+        assert page.eval('draftQuotes(input.value)[0].conversation') == parent
         e2e.send(page, 'use reference')
         page.wait_for("!view.state?.busy && document.body.textContent.includes('child reply')")
         page.wait_for("Boolean(document.querySelector('.you .conversation-chip'))")
@@ -326,10 +327,11 @@ def test_child_drafts_keep_their_parent_text_and_references_after_reload(tmp_pat
         assert page.eval('[input.value, view.files.length]') == ['', 0]
         page.eval("setInput('draft for B')")
         child(a)
-        assert page.eval('[input.value, view.files[0].conversation]') == ['draft for A', b.name]
+        assert page.eval('input.value.startsWith("draft for A") && !view.files.length')
+        assert page.eval('draftQuotes(input.value)[0].conversation') == b.name
         page.call('Page.reload')
-        page.wait_for("typeof view !== 'undefined' && Boolean(view.overview) && input.value === 'draft for A'")
-        assert page.eval('view.files[0].conversation') == b.name
+        page.wait_for("typeof view !== 'undefined' && input.value.startsWith('draft for A')")
+        assert page.eval('draftQuotes(input.value)[0].conversation') == b.name
         page.eval("$('send').click()")
         page.wait_for("view.session && !view.busy && document.body.textContent.includes('child saved')")
         assert session.info(session.sessions_dir() / page.eval('view.session'))['tree_parent'] == a.name
@@ -449,7 +451,8 @@ def test_tree_running_draft_stays_visible_through_actions_and_completion(tmp_pat
         check_line(page, CURRENT, 'running')
         assert drop(page, ref.name, '#input')
         check_line(page, CURRENT, 'pencil running')
-        ui.click(page, '#thumbs .conversation-chip .icon')
+        hover(page, '#command-marks [data-conversation]')
+        ui.click(page, '#command-marks [data-conversation] .icon')
         check_line(page, CURRENT, 'running')
         e2e._type(page, 'save for later')
         page.eval("window.currentRow = document.querySelector('.tree-row.current'); currentRow.focus()")
@@ -555,6 +558,8 @@ def test_tree_folded_status_counts_and_narrow_layout(tmp_path, page):
             'Unsent draft (3)', 'Finished, unread (2)', 'Conversation failed (2)', 'Running (2)']
         page.eval("freehandLanguage('zh')")
         assert page.eval(labels) == ['未发送的草稿（3）', '已完成，未读（2）', '执行失败（2）', '运行中（2）']
+        assert page.eval(labels.replace('el.title', "el.getAttribute('aria-label')")) == page.eval(labels)
+        ui.review_screenshots(page, 'folded-status-zh')
         page.eval(f"document.querySelector('{project}').focus()")
         ui.key(page, 'ArrowLeft')
         check_line(page, project, 'pencil checkCircle failed running tools')
@@ -679,13 +684,23 @@ def test_even_tree_projects_get_a_lighter_band_without_touching_list_view(tmp_pa
     try:
         page.eval("$('tree-view').click()")
         page.wait_for("document.querySelectorAll('#tree-groups > .proj').length === 4")
-        for theme, expected in [('light', 'rgb(255, 255, 255)'), ('dark', 'rgb(30, 30, 36)')]:
+        for theme, expected in [('light', 'rgb(255, 255, 255)'), ('dark', 'rgb(36, 36, 42)')]:
             page.eval(f"applyTheme('{theme}')")
             expected_side = 'rgb(20, 20, 23)' if theme == 'dark' else 'rgb(247, 247, 248)'
             page.wait_for(f"getComputedStyle($('side')).backgroundColor === {expected_side!r}")
             colors = page.eval("[...document.querySelectorAll('#tree-groups > .proj')]"
                                ".map(group => getComputedStyle(group).backgroundColor)")
             assert colors == ['rgba(0, 0, 0, 0)', expected, 'rgba(0, 0, 0, 0)', expected]
+            assert page.eval("""(() => {
+              const side = $('side'), scroll = $('sessions'), left = side.getBoundingClientRect().left;
+              return scroll.scrollWidth === scroll.clientWidth &&
+                [...document.querySelectorAll('#tree-groups > .proj:nth-child(even)')].every(group => {
+                  const band = group.getBoundingClientRect();
+                  const head = group.querySelector('.proj-head').getBoundingClientRect();
+                  return band.left === left && band.right === left + side.clientWidth &&
+                    head.left === left + 12 && head.right === band.right - 12;
+                });
+            })()""")
             assert page.eval("""[...document.querySelectorAll('#tree-groups > .proj:nth-child(even) .tree-row')].every(
               row => {
                 const r = row.getBoundingClientRect(), g = row.closest('.proj').getBoundingClientRect();
@@ -791,5 +806,66 @@ def test_empty_node_adds_nested_nodes_and_child_draft_in_project(tmp_path, page)
         info = session.info(session.sessions_dir() / page.eval('view.session'))
         assert info['tree_parent'] == parent and info['cwd'] == str(project)
         assert len(model.requests) == 1 and not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
+def test_drop_same_named_conversations_inline_preserves_order_and_targets(tmp_path, page):
+    title = '开发讨论 /review 示例'
+    a, b = [saved(tmp_path, title, n) for n in (1, 2)]
+    model = FakeResponses([[say('received inline references')]])
+    httpd, _ = e2e.serve(tmp_path, model.url, page)
+    try:
+        page.eval("$('tree-view').click()")
+        page.wait_for("document.querySelectorAll('.tree-row').length === 2")
+        page.eval("setInput('请比较🔍结尾', 5); grow()")
+        assert drop(page, b.name, '#input')
+        assert page.eval("!!document.querySelector('#command-marks .quote-chip') && $('thumbs').hidden")
+        e2e._type(page, '和')
+        assert drop(page, a.name, '#input')
+        e2e._type(page, '的差异。')
+        assert page.eval("input.value.startsWith('请比较🔍') && input.value.endsWith('的差异。结尾')")
+        assert page.eval("document.querySelectorAll('#command-marks .quote-chip').length") == 2
+        page.eval('keepDraft(); saveDrafts(); bringDraft()')
+        page.eval("view.files.push({name:'example.py', path:'/tmp/example.py'}); drawThumbs()")
+        ui.key(page, 'Enter')
+        page.wait_for("!view.state?.busy && log.textContent.includes('received inline references')")
+        sent = model.requests[0]['input'][-1]['content'][0]['text']
+        assert sent.index('请比较🔍') < sent.index(b.name) < sent.index(' 和') < sent.index(a.name) < sent.index('的差异。结尾')
+        assert sent.count(title) == 2 and sent.count(b.name) == sent.count(a.name) == 1
+        assert sent.endswith('的差异。结尾\n\n/tmp/example.py')
+        page.call('Page.reload')
+        page.wait_for("document.querySelectorAll('.you .text .conversation-chip').length === 2")
+        assert page.eval("log.querySelector('.you .sent-file').dataset.file") == '/tmp/example.py'
+        assert page.eval("[...log.querySelector('.you .text').childNodes].map(n=>n.textContent)") == [
+            '请比较🔍', title, ' 和', title, ' 的差异。结尾']
+        page.eval("log.querySelectorAll('.you .text .conversation-chip button')[1].click()")
+        page.wait_for(f"view.session === '{a.name}'")
+        assert not page.exceptions
+    finally:
+        e2e.stop(httpd, model)
+
+
+def test_text_and_conversation_quotes_can_be_edited_and_recalled_inline(tmp_path, page):
+    target = saved(tmp_path, '验收记录', 1)
+    model = FakeResponses([[say('已核对')]])
+    httpd, _ = e2e.serve(tmp_path, model.url, page)
+    try:
+        page.eval("$('tree-view').click()")
+        page.wait_for("!!document.querySelector('.tree-row')")
+        page.eval("setInput('请参考<q>界面调整</q>，结合'); grow()")
+        assert drop(page, target.name, '#input')
+        assert page.eval("draftQuotes(input.value).map(t => t.raw)") == ['界面调整', '验收记录']
+        e2e._press(page, 'Backspace', 8)
+        assert page.eval('draftText()') == '请参考<q>界面调整</q>，结合'
+        page.eval("document.execCommand('undo'); input.setSelectionRange(input.value.length, input.value.length)")
+        assert page.eval("draftQuotes(input.value).map(t => t.raw)") == ['界面调整', '验收记录']
+        e2e.send(page, '继续检查')
+        page.wait_for("!view.state?.busy && log.textContent.includes('已核对')")
+        assert page.eval("log.querySelector('.you .text').textContent") == '请参考❝界面调整❞，结合验收记录 继续检查'
+        e2e._press(page, 'ArrowUp', 38)
+        assert page.eval("draftQuotes(input.value).map(t => t.raw)") == ['界面调整', '验收记录']
+        assert page.eval('input.value.endsWith("继续检查") && !input.value.includes("conversation_references")')
+        assert not page.exceptions
     finally:
         e2e.stop(httpd, model)

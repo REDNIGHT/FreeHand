@@ -12,11 +12,14 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The side panel's tabs, in its header where a title would be: one segmented control, as the window's own */
-.drawer-tabs { display: inline-flex; gap: 0; padding: 2px; border-radius: 9px; background: var(--fill);
+.drawer-tabs { display: inline-flex; flex-wrap: wrap; gap: 0; padding: 2px; border-radius: 9px; background: var(--fill);
                min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .drawer-tabs[hidden] { display: none; }
 .drawer-tabs button { border: 0; background: none; color: var(--soft); font-size: 12.5px; padding: 4px 8px;
                       border-radius: 7px; white-space: nowrap; cursor: pointer; line-height: 1.45; }
+.drawer-tabs [data-panel="sessionInfo"] { position: relative; margin-left: 9px; }
+.drawer-tabs [data-panel="sessionInfo"]::before { content: ""; position: absolute; left: -5px; top: 22%; bottom: 22%;
+  width: 1px; background: var(--edge); pointer-events: none; }
 .drawer-tabs button:hover { color: var(--ink); }
 .drawer-tabs button.on { color: var(--ink); background: var(--thumb); font-weight: 500;
                          box-shadow: 0 1px 2px rgba(0, 0, 0, .1), 0 0 0 .5px rgba(0, 0, 0, .05); }
@@ -136,8 +139,8 @@ dialog.stacked { z-index: 2; }
   border-radius: 5px; cursor: pointer; }
 .preview-mode:hover { background: var(--hover); color: var(--ink); }
 .preview-content { display: flex; flex: 1; min-height: 0; min-width: 0; overflow: hidden; background: var(--side); }
-.preview-content > .file-preview { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 20px 24px;
-  overscroll-behavior: contain; }
+.preview-content > .file-preview { flex: 1; min-width: 0; min-height: 0; overflow: auto; --drawer-gutter: 24px;
+  padding: 20px var(--drawer-gutter); overscroll-behavior: contain; }
 .preview-content > .file-preview[hidden] { display: none; }
 .preview-content > :is(.pdf-document, .html-document) { display: flex; padding: 0; overflow: hidden; }
 #drawer :is(.preview-pdf, .preview-html) { display: block; flex: 1; min-height: 0; width: 100%; height: 100%;
@@ -155,7 +158,8 @@ dialog.stacked { z-index: 2; }
 .preview-fallback-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
 @media (max-width: 480px) {
   .preview-parent, .preview-separator { display: none; }
-  .preview-content > .file-preview:not(.pdf-document, .html-document) { padding: 14px; }
+  .preview-content > .file-preview:not(.pdf-document, .html-document) {
+    --drawer-gutter: 14px; padding: var(--drawer-gutter); }
   .preview-content .preview-markdown { padding: 18px; }
 }
 

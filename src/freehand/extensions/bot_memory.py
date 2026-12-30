@@ -5,6 +5,8 @@ from concurrent.futures import Future
 import json
 import re
 
+from freehand.extensions.history import assistant_records
+
 
 TITLE = '请根据当前对话整理 Bot 记忆，生成一份供我确认的建议。'
 
@@ -12,7 +14,7 @@ TITLE = '请根据当前对话整理 Bot 记忆，生成一份供我确认的建
 def message(memory: str, limit: int) -> str:
     text = (f'{TITLE}\n结合本对话可用上下文、职责和已有记忆，提炼用户长期偏好、明确要求、已确认的项目约定及可复用经验。'
             '保留仍有效的记忆，合并重复项，按用户明确的最新更正更新。排除猜测、临时任务、调试记录、密钥和凭据。'
-            '保留原有 /技能名 引用和使用条件，即使技能暂不可用。引用前留空格，不用反引号包裹，不新增技能。'
+            '保留原有 /命令、/技能名、//网络技能 引用和使用条件，即使暂不可用。引用前留空格，不用反引号包裹，不新增引用。'
             '仅整理文本，不调用工具、不修改文件，也不要自行保存记忆。沿用用户语言，可先简述整理结果。'
             f'最终回复末尾用一个 ```memory 代码块给出完整建议，最多 {limit} 个字符，简洁分行。'
             '没有可保留的内容时请说明原因，不输出代码块。')
@@ -25,14 +27,9 @@ def message(memory: str, limit: int) -> str:
 
 
 def proposal(c, limit: int) -> str:
-    # Read the final model call, not streamed fragments, intermediate tool calls or earlier suggestions.
     reply = ''
-    with (c.dir / 'log' / 'journal.jsonl').open('rb') as journal:
-        journal.seek(c._reply_start)
-        for line in journal:
-            entry = json.loads(line)
-            if entry.get('kind') == 'assistant':
-                reply = entry['text']
+    for record in assistant_records(c):
+        reply = record['text']
     blocks = re.findall(r'^```memory[ \t]*\r?\n(.*?)^```[ \t]*\r?$', reply, re.M | re.S)
     memory = blocks[0].strip() if len(blocks) == 1 else ''
     if not memory or len(memory) > limit:

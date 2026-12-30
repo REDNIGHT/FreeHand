@@ -10,6 +10,10 @@ from repl_driver import wait_until
 from test_web_server_extras import PNG, _client
 
 
+def with_references(text, *targets):
+    return {'text': text, 'references': [t.dir.name for t in targets], 'reference_offsets': [len(text)] * len(targets)}
+
+
 def test_wait_chain_and_ordinary_turns(tmp_path, monkeypatch):
     assert wait.CHECK_SECONDS == 5
     monkeypatch.setattr(wait, 'CHECK_SECONDS', 0.05)
@@ -26,20 +30,20 @@ def test_wait_chain_and_ordinary_turns(tmp_path, monkeypatch):
         a.send('first')
         wait_until(lambda: len(model.requests) == 1, what='first turn')
         at = f'/api/sessions/{b.dir.name}/message'
-        request = {'text': '/wait\n/review changes', 'references': [a.dir.name, d.dir.name, a.dir.name],
-                   'images': [{'name': 'a.png', 'data': base64.b64encode(PNG).decode()}]}
+        request = with_references('/wait\n/review changes ', a, d, a)
+        request['images'] = [{'name': 'a.png', 'data': base64.b64encode(PNG).decode()}]
         assert client.request(at, request) == (200, {'result': 'queued'})
         assert not b.busy and not server.history(b.dir)
         entry, = b.state()['queued_messages']
         assert entry['busy'] == [a.dir.name] and entry['images'][0]['name'] == 'a.png'
         assert entry['command']['kinds'] == {'wait': 'builtin', 'review': 'builtin'}
         assert client.request(at, request)[0] == 409
-        later = {'text': '/wait third task', 'references': [b.dir.name]}
+        later = with_references('/wait third task ', b)
         assert client.request(f'/api/sessions/{c.dir.name}/message', later)[1]['result'] == 'queued'
-        cycle = {'text': '/wait cycle', 'references': [c.dir.name]}
+        cycle = with_references('/wait cycle ', c)
         assert '循环' in client.request(f'/api/sessions/{a.dir.name}/message', cycle)[1]['error']
         current = f'/api/sessions/{a.dir.name}'
-        own = {'text': '/wait after my turn', 'references': [d.dir.name]}
+        own = with_references('/wait after my turn ', d)
         assert client.request(current + '/message', own)[1]['result'] == 'queued'
         assert a.wait_message.entry['busy'] == [] and not a.waiting
         assert client.request(current + '/unqueue', {'queue_id': a.wait_message.entry['id']})[0] == 200
@@ -67,9 +71,11 @@ def test_wait_validation_deleted_target_withdrawal_and_override(tmp_path, isolat
     try:
         a, b = [client.hub.create(client.hub.cwd) for _ in range(2)]
         at = f'/api/sessions/{b.dir.name}'
-        req = {'text': '/wait go', 'references': [a.dir.name]}
-        for invalid in [{'references': []}, {'references': [b.dir.name]}, {'text': '/wait'}]:
-            assert client.request(at + '/message', {**req, **invalid})[0] == 409
+        req = with_references('/wait go ', a)
+        for invalid in [with_references('/wait go'), with_references('/wait go ', b), with_references('/wait ', a),
+                        {'text': 'go', 'references': [a.dir.name]}, {**req, 'reference_offsets': [99]}]:
+            assert client.request(at + '/message', invalid)[0] == 409
+        assert not model.requests and not b.wait_message and not server.history(b.dir)
         assert client.request(at + '/message', req)[1]['result'] == 'started'
         wait_until(lambda: not b.busy, what='immediate turn')
         assert '/wait' not in json.dumps(model.requests[0]['input'])

@@ -833,7 +833,7 @@ def cmd_sessions(args: argparse.Namespace) -> int:
         rows = [r for r in rows if r.get("cwd") == str(Path.cwd())]
     for r in rows[: args.limit]:
         m = r.get("meta") or {}
-        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["updated"]))
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(r["asked"]))
         where = f"  {r.get('cwd')}" if args.all else ""
         print(f"{r['id']}  {when}  {m.get('model_calls', 0):>4} calls  {m.get('input_tokens', 0) / 1e6:>6.2f}M in  "
               f"{(r.get('title') or '(untitled)')[:60]}{where}")
@@ -1213,6 +1213,12 @@ def cmd_gc(args: argparse.Namespace) -> int:
             except (safepath.OutsideRoot, OSError) as exc:
                 actions.append(f"  could not remove {label}: {exc}")
 
+    if args.yes and not args.snapshots:
+        print("--yes requires --snapshots.", file=sys.stderr)
+        return 2
+    if args.snapshots:
+        from freehand import snapshot_gc
+        return snapshot_gc.run(home, days=args.days, apply=args.yes and not dry)
     # 1. Trash entries older than --days
     trash = home / "trash"
     trashed_ids: set[str] = set()
@@ -1450,8 +1456,9 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_trace)
     sub.add_parser("skills", help="list the skills a session here is told about").set_defaults(func=cmd_skills)
     from freehand import conversation_tree, task_panel
-    from freehand.commands import dispatch, worktree
+    from freehand.commands import dispatch, flow, worktree
     dispatch.register(sub)
+    flow.register(sub)
     conversation_tree.register(sub)
     task_panel.register(sub)
     worktree.register(sub)
@@ -1510,6 +1517,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--days", type=float, default=30,
                    help="clean trash and outputs older than this many days (default 30)")
     p.add_argument("--dry-run", action="store_true", help="show what would be removed without deleting anything")
+    p.add_argument("--snapshots", action="store_true", help="only preview unused private snapshot data")
+    p.add_argument("--yes", action="store_true", help="with --snapshots, reclaim the previewed kinds of data")
     p.set_defaults(func=cmd_gc)
     sub.add_parser("update", help="upgrade Freehand with the tool that installed it (uv, pipx or pip)").set_defaults(
         func=cmd_update)

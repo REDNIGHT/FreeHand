@@ -1,4 +1,6 @@
 """The composer only proposes a checkout. Creation must revalidate it before any writes."""
+import pytest
+
 from freehand import conversation_branch, merge_target, session, workbench
 from freehand.vcs import hg
 from test_gitflow import client as git_client, repo as git_repo
@@ -36,11 +38,13 @@ def test_git_first_send(client):
     before = git(root, 'worktree', 'list')
     data = proposal(client, action='branch', branch='task', target='integration')
     assert before == git(root, 'worktree', 'list') and git(root, 'branch', '--show-current').strip() == 'main'
+    git(root, 'commit', '--allow-empty', '-m', 'after opening draft')
     code, result = submit(client, data)
     assert code == 200, result
     c = client.hub.controller(result['id'])
     assert c.cwd == root
     assert git(c.cwd, 'branch', '--show-current').strip() == 'task'
+    assert git(c.cwd, 'rev-parse', 'HEAD') == git(root, 'rev-parse', 'main')
     assert merge_target.choices(c, c.cwd)['target'] == 'integration'
     assert not (c.dir / 'checkout-lock.json').exists()
     assert session.project_path(session.info(c.dir)) == str(root)
@@ -185,17 +189,17 @@ def test_first_send_creates_branch_but_cannot_bind_existing_branch_to_new_folder
     assert git(root, 'branch', '--show-current').strip() == 'feature'
 
 
-def test_child_follows_parent_commit_only_for_parent_derived_worktree(client):
+@pytest.mark.parametrize('child_draft', [False, True])
+def test_worktree_follows_latest_commit(client, child_draft):
     root = client.hub.cwd
     git_repo(root)
-    parent = create(client)
-    data = proposal(client, action='worktree', directory='project-01', branch='main-01', fromParent=True)
+    parent = create(client) if child_draft else None
+    data = proposal(client, action='worktree', directory='project-01', branch='main-01', fromParent=child_draft)
     (root / 'a.txt').write_text('committed')
     git(root, 'commit', '-am', 'parent advanced')
     tip = git(root, 'rev-parse', 'HEAD').strip()
     (root / 'a.txt').write_text('uncommitted')
     request = {'cwd': str(root), 'parent': parent}
-    assert client.request('/api/sessions', {**request, 'worktree': data | {'fromParent': False}})[0] == 409
     code, result = client.request('/api/sessions', {**request, 'worktree': data})
     assert code == 200, result
     child = client.hub.controller(result['id'])
@@ -210,5 +214,42 @@ def test_child_rechecks_parent_before_creating(client):
     parent = create(client)
     data = proposal(client, action='worktree', directory='project-01', branch='main-01', fromParent=True)
     git(root, 'switch', '-c', 'other')
-    code, _ = client.request('/api/sessions', {'cwd': str(root), 'parent': parent, 'worktree': data})
-    assert code == 409 and not git(root, 'branch', '--list', 'main-01')
+    code, result = client.request('/api/sessions', {'cwd': str(root), 'parent': parent, 'worktree': data})
+    assert code == 409 and 'Source branch changed' in result['error']
+    assert not git(root, 'branch', '--list', 'main-01')
+
+
+def test_child_suggestion_recognizes_same_directory_with_different_spelling(client):
+    root = client.hub.cwd
+    git_repo(root)
+    folder = session.create(root, interactive=True, web=True, overrides={'workdir': str(root) + '/.'})
+    code, data = get(client, 'worktree-snapshot', folder=root, parent=folder.name)
+    assert code == 200 and data['child']['source']['path'] == str(root)
+    child = data['child']
+    tree = proposal(client, action='worktree', fromParent=True, directory=child['directory'], branch=child['branch'])
+    code, result = client.request('/api/sessions', {'cwd': str(root), 'parent': folder.name, 'worktree': tree})
+    assert code == 200, result
+
+
+def test_grouped_worktrees_use_relative_paths_and_do_not_nest_checkouts(client, tmp_path):
+    from freehand import checkout_guard
+    root = client.hub.cwd
+    git_repo(root)
+    base = checkout_guard.worktree_base(root, 'git')
+    data = proposal(client, action='worktree', branch='test')
+    for bad in ('../escape', 'team//login', 'team/../escape', 'team/.git/x', '/absolute', 'bad\\path'):
+        assert submit(client, data | {'directory': bad})[0] == 400
+    for name in ('login', 'fix/login', 'team/web/login', 'team/web/sidebar'):
+        code, made = submit(client, data | {'directory': name, 'branch': name})
+        assert code == 200, made
+        tree = client.hub.controller(made['id']).cwd
+        assert tree == base / name and git(tree, 'branch', '--show-current').strip() == name
+    assert submit(client, data | {'directory': 'fix/login'})[0] == 409
+    assert submit(client, data | {'directory': 'fix/login/nested'})[0] == 409
+    assert not (base / 'fix/login/nested').exists()
+    try:
+        (base / 'linked').symlink_to(tmp_path, target_is_directory=True)
+    except OSError:
+        return
+    assert submit(client, data | {'directory': 'linked/outside'})[0] == 409
+    assert not (tmp_path / 'outside').exists()

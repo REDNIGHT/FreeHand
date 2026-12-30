@@ -103,7 +103,7 @@ def test_worktree_after_turn_refreshes_all_three_chips(request, vcs, chrome_page
     page.wait_for("!view.state.busy && view.state.cwd.endsWith('history-autoload')", timeout=45)
     labels = "[...document.querySelectorAll('#checkout-bar .chip .checkout-label')].map(e => e.textContent)"
     expected = ['history-autoload', 'history-autoload', 'integration'] if vcs == 'git' else [
-        'history-autoload', 'default', 'default']
+        'history-autoload', 'history-autoload', 'default']
     page.wait_for(f"JSON.stringify({labels}) === JSON.stringify({json.dumps(expected)})", timeout=40)
     if vcs == 'hg':
         page.wait_for("document.querySelector('.merge-target .ref-bookmark')?.textContent === 'integration'", 30)

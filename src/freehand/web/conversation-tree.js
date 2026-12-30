@@ -51,7 +51,7 @@ function initConversationTree() {
   $("tree-add").onclick = () => $("add-project").click();
 
   const labels = {pencil: "Unsent draft", mergePending: "Pending merge into main", checkCircle: "Finished, unread",
-    failed: "Conversation failed", waiting: "等待对话空闲", running: "Running"};
+    failed: "Conversation failed", waiting: "Waiting for conversation to finish", running: "Running"};
   const statusOrder = Object.keys(labels);
   // Sync belongs to this conversation's branch, never to its folded descendants.
   const kinds = statusOrder.filter(kind => kind !== "mergePending");
@@ -123,6 +123,9 @@ function initConversationTree() {
     const node = view.tree && nodes.get(view.session);
     if (node && view.state?.id === node.id) update(node, states(node.s));
   });
+  function expandProject(project) {
+    if (folded.delete(projectKey(project))) save();
+  }
   function toggle(id) {
     if (folded.has(id)) folded.delete(id); else folded.add(id);
     save();
@@ -319,6 +322,31 @@ function initConversationTree() {
     markEmptySelection();
     for (const box of groups.children) box.classList.toggle("here", box.projectPath === view.cwd);
   }
+  const emptyCounts = () => Object.fromEntries(kinds.map(k => [k, 0]));
+  function projectNodes(project) {
+    const id = projectKey(project);
+    const top = {id, project, count: 0, depth: 0, total: emptyCounts()};
+    const ordered = [];
+    // The server sends parents before their children, including children promoted past archived rows.
+    const entries = [...project.sessions];
+    for (const item of project.empty_nodes || []) entries.splice(item.index, 0, {...item, empty: true});
+    for (const s of entries) {
+      const parent = nodes.get(s.parent) || top;
+      if (!s.empty && !(s.id in seen)) markSeen(s.id, s.updated);
+      const own = s.empty ? emptyCounts() : states(s);
+      const n = {id: s.id, s, project, parent, count: 0, own, total: {...own}, depth: parent.depth + 1};
+      n.inFlow = Boolean(s.flow || parent.inFlow);
+      nodes.set(n.id, n);
+      ordered.push(n);
+    }
+    for (let i = ordered.length - 1; i >= 0; i--) {
+      const n = ordered[i];
+      n.parent.count += n.count + 1;
+      for (const k of kinds) n.parent.total[k] += n.total[k];
+    }
+    return { top, ordered };
+  }
+
   function render() {
     if (pressed !== null) { deferred = true; return; }
     if (!view.session) lastOpened = null;
@@ -329,41 +357,24 @@ function initConversationTree() {
     const projects = sessionGroups(data).filter(p => p.path || p.count || p.archived);
     let reveal;
     for (const project of projects) {
-      const id = projectKey(project);
-      const top = {id, project, count: 0, depth: 0, total: Object.fromEntries(kinds.map(k => [k, 0]))};
-      const ordered = [];
-      // The server sends parents before their children, including children promoted past archived rows.
-      const entries = [...project.sessions];
-      for (const item of project.empty_nodes || []) entries.splice(item.index, 0, {...item, empty: true});
-      for (const s of entries) {
-        const parent = nodes.get(s.parent) || top;
-        if (!s.empty && !(s.id in seen)) markSeen(s.id, s.updated);
-        const own = s.empty ? Object.fromEntries(kinds.map(k => [k, 0])) : states(s);
-        const n = {id: s.id, s, project, parent, count: 0, own, total: {...own}, depth: parent.depth + 1};
-        n.inFlow = Boolean(s.flow || parent.inFlow);
-        nodes.set(n.id, n);
-        ordered.push(n);
-        if (n.id === view.session && lastOpened !== n.id) {
-          for (let p = parent; p; p = p.parent) folded.delete(p.id);
-          lastOpened = n.id;
-          reveal = n;
-          save();
-        }
+      const { top, ordered } = projectNodes(project);
+      const id = top.id;
+      const selected = nodes.get(view.session);
+      if (selected?.project === project && lastOpened !== selected.id) {
+        for (let p = selected.parent; p; p = p.parent) folded.delete(p.id);
+        lastOpened = selected.id;
+        reveal = selected;
+        save();
       }
-      for (let i = ordered.length - 1; i >= 0; i--) {
-        const n = ordered[i];
-        n.parent.count += n.count + 1;
-        for (const k of kinds) n.parent.total[k] += n.total[k];
-      }
-      const open = !folded.has(id);
+      const open = !project.unloaded && !folded.has(id);
       const box = el("section", "proj" + (project.path === view.cwd ? " here" : "") + (open ? " open" : ""));
       box.projectPath = project.path;
       const head = projectHead(project, open, () => toggle(id));
-      if (project.path && !project.missing) {
+      if (project.path && !project.missing && !project.unloaded) {
         head.querySelector(".tools").prepend(button("diamond", "New empty node", "tree-add-empty",
           guard(() => editEmpty(project, "create"))));
       }
-      bindFolding(head, id);
+      if (!project.unloaded) bindFolding(head, id);
       top.row = head;
       if (!open && top.count) showStatus(top);
       box.append(head);
@@ -480,7 +491,8 @@ function initConversationTree() {
   }
 
   function attach(ref) {
-    if (!view.files.some(file => file.conversation === ref.conversation)) view.files.push(ref);
+    if (draftQuotes(input.value).some(token => token.conversation === ref.conversation)) return;
+    insertQuote(rememberQuote(ref.name, ref.conversation));
   }
   composer.addEventListener("dragover", e => {
     if (!drag?.node.s || drag.node.s.empty) return;
@@ -499,43 +511,17 @@ function initConversationTree() {
     endDrag();
     if (input.disabled) return;
     if (view.cwd !== node.project.path) return toast("Only conversations in this project can be referenced");
-    attach({conversation: node.id, name: node.s.title || node.id});
-    drawThumbs();
-    input.focus();
+    attach({conversation: node.id, name: titlePreview(node.s) || node.id});
   });
-  function chip(ref, index) {
+  function chip(ref) {
     const box = el("span", "conversation-chip"), open = el("button", "reference");
+    box.dataset.conversation = ref.id;
     open.type = "button";
-    open.title = ref.name;
-    open.append(icon("tree"), el("span", "", ref.name));
-    open.onclick = guard(() => openSession(ref.conversation));
+    open.title = ref.title || ref.id;
+    open.append(icon("tree"), el("span", "raw", open.title));
+    open.onclick = guard(() => openSession(ref.id));
     box.append(open);
-    if (index !== undefined) {
-      box.append(button("close", "Remove reference", "", () => {
-        view.files.splice(index, 1);
-        drawThumbs();
-        input.focus();
-      }));
-    }
     return box;
-  }
-  function chips(items) {
-    const group = el("div", "conversation-refs");
-    for (const item of items) group.append(chip(item));
-    return group;
-  }
-  function split(text) {
-    const match = /(?:^|\n\n)<conversation_references>(\[[^<]*\])<\/conversation_references>$/.exec(text);
-    if (match) {
-      try {
-        const refs = JSON.parse(match[1]);
-        if (refs.length && refs.every(r => /^[\w-]+$/.test(r.id) && typeof r.title === "string")) {
-          const items = refs.map(r => ({conversation: r.id, name: r.title || r.id}));
-          return {text: text.slice(0, match.index), items};
-        }
-      } catch { /* ordinary text */ }
-    }
-    return {text, items: []};
   }
   async function confirmDelete(id, title) {
     let confirmation = null;
@@ -565,8 +551,9 @@ function initConversationTree() {
           panel.append(label, ref, el("code", "", data.path));
           if (data.confirmation) {
             if (!hg) panel.append(el("p", "", "Git-ignored files will be deleted with the worktree."));
-            panel.append(el("p", "",
-              "The branch or bookmark stays. Restoring the conversation won't restore the worktree."));
+            panel.append(el("p", "", hg
+              ? "The Share and its local bookmarks will move to the system Trash. Shared commits stay."
+              : "The branch or bookmark stays. Restoring the conversation won't restore the worktree."));
           }
         }
         if (data.reason) {
@@ -600,6 +587,6 @@ function initConversationTree() {
     const sure = await confirmDialog("Delete this session?", `“${title || id}”`, "Delete", {danger: true, extra});
     return sure ? {confirmation} : null;
   }
-  return {render, showDraft, switchTo, placeViewSwitch, inFlow, menu, attach, chip, chips, split, draftChanged,
+  return {render, showDraft, switchTo, expandProject, placeViewSwitch, inFlow, menu, attach, chip, draftChanged,
     mergeChanged, botChanged, confirmDelete, underlineLimits, underlines};
 }

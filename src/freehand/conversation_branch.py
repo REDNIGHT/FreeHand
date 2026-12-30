@@ -112,11 +112,11 @@ def preview(folder: Path, cwd: Path) -> dict | None:
 
 def check_flow(flow: dict, cwd: Path, name: str | None) -> None:
     if str(cwd) != flow['worktree']:
-        raise ControlError(f"Worktree mismatch. 工作树不一致：流 {flow['worktree']}，对话 {cwd}。")
+        raise ControlError(f"Worktree mismatch. 工作树不一致：流 {flow['worktree']}，对话 {cwd}。请恢复流绑定的工作树。")
     if name != flow['branch']:
         expected = flow['branch'] or 'Detached HEAD'
         found = '未指定' if name is None else name or 'Detached HEAD'
-        raise ControlError(f'Branch mismatch. 分支不一致：流 {expected}，对话 {found}。')
+        raise ControlError(f'Branch mismatch. 分支不一致：流 {expected}，对话 {found}。请恢复流绑定的分支。')
 
 
 def describe(c, cwd: Path, data: dict) -> dict:
@@ -144,6 +144,11 @@ def describe(c, cwd: Path, data: dict) -> dict:
 def check_send(c, *, flow: dict | None = None) -> None:
     cwd = Path(c.agent.cfg.get('workdir') or c.cwd)
     saved = read(c.dir)
+    if flow is None and c.waterfall_stage:
+        try:
+            flow = conversation_tree.task_flow(c.dir.name)
+        except conversation_tree.TreeError as exc:
+            raise ControlError(str(exc)) from exc
     if flow is not None:
         check_flow(flow, cwd, saved.get('branch'))
     if not saved:
@@ -159,6 +164,8 @@ def check_send(c, *, flow: dict | None = None) -> None:
     if name != actual:
         expected = name or 'Detached HEAD'
         found = 'unknown' if actual is None else actual or 'Detached HEAD'
+        if flow is not None:
+            raise ControlError(f'Branch mismatch. 分支不一致：流绑定 {expected}，实际 {found}。请恢复流绑定的分支。')
         raise ControlError(f'Branch mismatch: expected {expected}, current {found}. Select a branch. '
                            f'分支不一致：对话指定 {expected}，实际 {found}。请在输入框下方选择分支后再发送。')
 

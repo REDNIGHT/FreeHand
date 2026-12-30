@@ -175,7 +175,24 @@ def test_typed_hg_branch_and_share_on_first_send(client, repo):
     assert hgflow.current(repo)['branch'] == 'trial'
 
 
-def test_child_rejects_moved_explicit_bookmark_and_changed_parent_bookmark(client, repo):
+@pytest.mark.parametrize('action', ['branch', 'worktree'])
+def test_creation_uses_current_hg_revision(client, repo, action):
+    data = proposal(client, action=action, directory='review-files', branch='review')
+    data['target'] = target(data, 'branch', 'default')
+    (repo / 'code').write_text('new revision')
+    hg(repo, 'commit', '-m', 'advance after opening draft')
+    tip = hgflow.current(repo)['node']
+    assert tip != data['node']
+    code, result = submit(client, data)
+    assert code == 200, result
+    c = client.hub.controller(result['id'])
+    here = hgflow.current(c.cwd)
+    assert here['node'] == tip and here['branch'] == 'review'
+    assert (c.cwd / 'code').read_text() == 'new revision'
+    assert conversation_branch.merge_prefs(c.dir)['hgRef']['name'] == 'default'
+
+
+def test_child_follows_moving_target_but_rejects_changed_parent_bookmark(client, repo):
     hg(repo, 'bookmark', 'work')
     parent = create(client)
     data = proposal(client, action='worktree', directory='review', branch='review', fromParent=True)
@@ -183,8 +200,89 @@ def test_child_rejects_moved_explicit_bookmark_and_changed_parent_bookmark(clien
     data['target'] = target(data, 'bookmark', 'work')
     (repo / 'code').write_text('parent change')
     hg(repo, 'commit', '-m', 'advance bookmark')
-    assert client.request('/api/sessions', request)[0] == 409
-    data['target'] = target(data, 'branch', 'default')
     hg(repo, 'bookmark', 'other')
-    assert client.request('/api/sessions', request)[0] == 409
+    code, result = client.request('/api/sessions', request)
+    assert code == 409 and 'Active bookmark changed' in result['error']
     assert not hgshares.registry(repo).exists()
+    hg(repo, 'update', 'work')
+    code, result = client.request('/api/sessions', request)
+    assert code == 200, result
+    tree = client.hub.controller(result['id']).cwd
+    assert hgflow.current(tree)['node'] == hgflow.current(repo)['node']
+
+
+def test_grouped_shares_have_distinct_registered_paths(client, repo):
+    from freehand import checkout_guard, workbench
+    data = proposal(client, action='worktree')
+    for name in ('fix/login', 'feature/login'):
+        code, made = submit(client, data | {'directory': name, 'branch': name})
+        assert code == 200, made
+        tree = client.hub.controller(made['id']).cwd
+        assert tree == checkout_guard.worktree_base(repo, 'hg') / name
+        assert hgflow.current(tree)['branch'] == name
+        hgshares._removal_target(repo, tree, workbench.read_json(hgshares.registry(repo)), managed=True)
+
+
+@pytest.mark.parametrize('action', ['branch', 'worktree'])
+def test_draft_checks_pending_branch_in_another_share_at_creation(client, repo, action):
+    data = proposal(client, action=action, directory='another', branch='feature/login')
+    other = hgshares.bind(repo, dict(vcs='hg', mode='branch', branch='feature/login'), prefer_name=True)
+    tree = client.hub.controller(other.name).cwd
+    code, result = submit(client, data)
+    assert code == 409 and 'Branch already exists' in result['error']
+    assert hgflow.current(repo)['branch'] == 'default' and hgflow.current(tree)['new_branch']
+    hg(tree, 'branch', '--clean')
+    code, result = submit(client, data)
+    assert code == 200, result
+    assert hgflow.current(client.hub.controller(result['id']).cwd)['branch'] == 'feature/login'
+
+
+def test_activate_local_bookmark_preserves_its_revision_and_branch(client, repo):
+    hg(repo, 'bookmark', 'review')
+    old = hgflow.current(repo)['node']
+    hg(repo, 'bookmark', 'work')
+    (repo / 'code').write_text('later')
+    hg(repo, 'commit', '-m', 'advance work')
+    before = hgflow.current(repo)
+    data = proposal(client, action='activate', activateBookmark='review', bookmarkNode=old)
+    assert submit(client, data | {'bookmarkNode': before['node']})[0] == 409
+    assert hgflow.current(repo) == before
+    code, result = submit(client, data)
+    assert code == 200, result
+    here = hgflow.current(repo)
+    assert (here['branch'], here['bookmark'], here['node']) == ('default', 'review', old)
+    assert hg(repo, 'log', '-r', 'work', '-T', '{node}') == before['node']
+    assert client.hub.controller(result['id']).cwd == repo
+
+
+def test_bookmark_activation_cannot_switch_named_branch(client, repo):
+    hg(repo, 'branch', 'other')
+    hg(repo, 'commit', '-m', 'new branch')
+    hg(repo, 'bookmark', 'other-mark')
+    node = hgflow.current(repo)['node']
+    hg(repo, 'update', 'default')
+    before = hgflow.current(repo)
+    data = proposal(client, action='activate', activateBookmark='other-mark', bookmarkNode=node)
+    assert submit(client, data)[0] == 409
+    assert hgflow.current(repo) == before
+
+
+@pytest.mark.parametrize('action', ['branch', 'worktree'])
+def test_create_branch_and_bookmark_together(client, repo, action):
+    hg(repo, 'bookmark', 'original')
+    before = hgflow.current(repo)
+    data = proposal(client, action=action, branch='feature/login', directory='feature/login', newBookmark='review/ui')
+    assert submit(client, data | {'newBookmark': data['branch']})[0] >= 400
+    if action == 'branch':
+        assert submit(client, data | {'newBookmark': 'original'})[0] == 409
+    assert hgflow.current(repo) == before and not hgshares.registry(repo).exists()
+    code, result = submit(client, data)
+    assert code == 200, result
+    c = client.hub.controller(result['id'])
+    here = hgflow.current(c.cwd)
+    assert (here['branch'], here['bookmark'], here['node']) == ('feature/login', 'review/ui', before['node'])
+    assert conversation_branch.assigned(c.dir, c.cwd) == 'feature/login'
+    if action == 'worktree':
+        assert c.cwd.parts[-2:] == ('feature', 'login') and hgflow.current(repo) == before
+    else:
+        assert c.cwd == repo and hg(repo, 'log', '-r', 'original', '-T', '{node}') == before['node']

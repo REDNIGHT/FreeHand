@@ -70,14 +70,17 @@ def test_terminal_model_picker_moves_a_conversation(tmp_path, services):
         drv.quit()
 
 
-def test_browser_moves_a_conversation_and_back(tmp_path, services):
+def test_browser_moves_a_conversation_and_back(tmp_path, services, monkeypatch):
     source, work, cid = services
+    windows = {"source-model": 100000, "work-model": 200000}
+    monkeypatch.setattr(session, "context_window", lambda model, **kwargs: windows.get(model))
     c = control.Controller(session.create(tmp_path, interactive=True), tmp_path)
     try:
         run(c, "first question")
         settings = session.settings_path().read_bytes()
         c.configure("model", "work-model", cid)
         state = c.state()
+        assert state["compaction_status"]["limit"] == 80000
         assert (state["connection"], state["model"], state["provider"]) == (cid, "work-model", "openai-chat")
         run(c, "second question")
         assert work.requests[0]["model"] == "work-model" and "first question" in sent_text(work.requests[0])
@@ -88,6 +91,7 @@ def test_browser_moves_a_conversation_and_back(tmp_path, services):
         assert bearer(source.headers[1]) == "Bearer fake-source-key"
         assert session.settings_path().read_bytes() == settings
         reopened = control.Controller(c.dir, tmp_path)
+        assert reopened.state()["compaction_status"]["limit"] == 80000
         assert reopened.state()["connection"] == "current" and reopened.agent.provider.name == "openai-responses"
         reopened.closed = True
     finally:
@@ -257,3 +261,39 @@ def test_terminal_model_picker_has_a_list_for_each_connection(tmp_path, services
             "current", "typed-name", "openai-responses")
     finally:
         drv.quit()
+
+
+def test_session_window_scoped_to_connection_and_model(tmp_path, services, monkeypatch):
+    _, _, cid = services
+    monkeypatch.setattr(session, 'context_window', lambda model: None)
+    folder = session.create(tmp_path, interactive=True)
+    c = control.Controller(folder, tmp_path)
+    try:
+        defaults = session.settings_path().read_bytes()
+        for invalid in (True, -1, 0, 1.5, '500000', 100_000_001):
+            with pytest.raises(control.ControlError):
+                c.configure('session_window', invalid)
+        c.configure('session_window', 500000)
+        assert c.state()['compaction_status']['limit'] == 500000 - 16384
+        c.configure('model', 'source-model', cid)
+        assert c.state()['context_window'] is None
+        c.configure('session_window', 300000)
+        c.configure('model', 'source-model', 'current')
+        assert c.state()['context_window'] == 500000
+        assert session.settings_path().read_bytes() == defaults
+        c.busy = True
+        c.configure('session_window', 200000)
+        c.configure('model', 'second-model', session_only=True)
+        assert c.state()['context_window'] == 500000
+        c.busy = False
+        assert c.apply_pending() is None
+        assert c.state()['context_window'] is None
+        c.closed = True
+        c = control.Controller(folder, tmp_path)
+        c.configure('model', 'source-model', session_only=True)
+        assert c.state()['context_window'] == 200000
+        monkeypatch.setattr(session, 'context_window', lambda model: 800000)
+        c.configure('session_window', None)
+        assert c.state()['context_window'] == 800000 and c.state()['compaction_status']['limit'] == 800000 - 16384
+    finally:
+        c.closed = True

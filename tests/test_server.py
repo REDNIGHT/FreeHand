@@ -80,6 +80,17 @@ def client(tmp_path):
     c.close()
 
 
+def test_desktop_quit_checks_terminals_again_at_shutdown(client, monkeypatch):
+    stopped = []
+    client.hub.on_shutdown = lambda: stopped.append(True)
+    monkeypatch.setattr(client.hub.workbench, "terminals_running", lambda: True)
+    assert client.request("/api/shutdown", {"only_if_idle": True})[0] == 409
+    assert not stopped
+    # A confirmed restart still intentionally closes integrated terminals.
+    assert client.request("/api/shutdown", {})[0] == 200
+    assert stopped == [True]
+
+
 @pytest.fixture()
 def project(tmp_path):
     """A folder of its own to work in, so what a turn changes is only what the test made it change."""
@@ -437,7 +448,8 @@ def test_a_short_lived_ticket_authorizes_only_asset_routes(client):
     with urllib.request.urlopen(f"{client.base}/api/sessions/{sid}/file?path=dot.png&ticket={ticket}",
                                 timeout=20) as resp:
         assert resp.status == 200 and resp.read().startswith(b"\x89PNG")
-    for path in (f"/api/sessions/{sid}/context", f"/api/sessions/{sid}/export", "/api/state"):
+    for path in (f"/api/sessions/{sid}/context", f"/api/sessions/{sid}/export",
+                 f"/api/sessions/{sid}/reply-image-path", "/api/state"):
         with pytest.raises(urllib.error.HTTPError) as refused:
             urllib.request.urlopen(f"{client.base}{path}?ticket={ticket}", timeout=20)
         assert refused.value.code == 403
@@ -889,6 +901,16 @@ def test_the_page_comes_in_the_chosen_theme_before_any_script_runs(client):
     assert b"data-theme" not in client.raw("/")[1]
 
 
+def test_language_packs_are_served_from_compressed_startup_snapshots(client, monkeypatch):
+    expected = (server.WEB / "locale-fr.js").read_bytes()
+    assert "/locale-fr.js" not in server.STATIC
+    assert len(server.LANGUAGE_PACKS["/locale-fr.js"]) < len(expected)
+    # A desktop update can replace the installation while the old service finishes a turn.
+    monkeypatch.setattr(server, "WEB", client.hub.cwd)
+    headers, body = client.raw("/locale-fr.js")
+    assert body == expected and headers["Content-Type"] == "text/javascript; charset=utf-8"
+
+
 def test_every_file_of_the_page_is_served_and_the_page_names_them(client):
     page = client.raw("/")[1].decode()
     for name in ("app.css", "app.js", "md.js", "timeline.js", "favicon.svg", "logo-on-light.svg", "logo-on-dark.svg"):
@@ -1202,6 +1224,60 @@ def test_an_image_the_model_shows_is_read_only_from_the_work_or_temp_folders(pro
     assert project.request(at + "notes.txt")[0] == 404                        # not an image
     assert project.request(at + urllib.parse.quote("/etc/hosts"))[0] == 404   # anywhere else: nothing
     assert project.request(at + "../../../etc/hosts")[0] == 404
+
+
+def test_reply_images_follow_a_branch_but_not_file_previews_or_other_sessions(project, tmp_path):
+    session.set_trust(project.hub.cwd, True)
+    sid = project.request("/api/sessions", {})[1]["id"]
+    c = project.hub.controller(sid)
+    source = tmp_path / "chart.gif"
+    image = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==")
+    source.write_bytes(image)
+    c.agent.journal("user", text="Show the chart")
+    c.agent.journal("assistant", turn=1, text=f"![Chart]({source})")
+    c.mine()
+    at = f"/api/sessions/{sid}"
+    preview = "/file?path=" + urllib.parse.quote(str(source))
+    reply = preview + "&reply=1"
+    quote = reply.replace("/file?", "/reply-image-path?")
+    assert project.request(at + quote)[0] == 404  # A lookup alone must not create a copy.
+    assert project.raw(at + reply)[1] == image
+    [saved] = (c.dir / control.imagefiles.DIRECTORY).glob("reply-*")
+    assert project.request(at + quote) == (200, {"path": str(saved)})
+    assert project.request(at + quote + "0")[0] == 404
+    assert not export.stored_images(c.dir)  # Reply images never change the order of user attachments.
+    source.unlink()
+    assert project.request(at + preview)[0] == 404
+    assert project.raw(at + reply)[1] == image
+    other = project.request("/api/sessions", {})[1]["id"]
+    assert project.request(f"/api/sessions/{other}" + reply)[0] == 404
+    status, branch = project.request(at + "/branch", {"n": 0})
+    assert status == 200
+    assert project.raw(f"/api/sessions/{branch['id']}" + reply)[1] == image
+    assert project.request(f"/api/sessions/{other}" + quote)[0] == 404
+    fork = project.hub.controller(branch['id']).dir / control.imagefiles.DIRECTORY / saved.name
+    assert project.request(f"/api/sessions/{branch['id']}" + quote) == (200, {"path": str(fork)})
+    assert fork != saved and fork.read_bytes() == image
+
+
+def test_reply_image_storage_is_optional_and_only_copies_allowed_images(project, monkeypatch):
+    session.set_trust(project.hub.cwd, True)
+    sid = project.request("/api/sessions", {})[1]["id"]
+    c = project.hub.controller(sid)
+    folder = c.dir / control.imagefiles.DIRECTORY
+    at = f"/api/sessions/{sid}/file?reply=1&path="
+    source = project.hub.cwd / "plot.gif"
+    source.write_bytes(b"not an image")
+    assert project.request(at + source.name)[0] == 404
+    assert project.request(at + "/etc/hosts")[0] == 404
+    image = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==")
+    source.write_bytes(image)
+    with monkeypatch.context() as patch:
+        patch.setattr(c, "IMAGE_FILE_MAX", len(image) - 1)
+        assert project.request(at + source.name)[0] == 413
+    assert not folder.exists()
+    folder.touch()  # No place to save a copy. The source is still usable.
+    assert project.raw(at + source.name)[1] == image
 
 
 def test_markdown_shows_a_local_image_and_leaves_one_on_the_web_a_link(tmp_path):
@@ -1851,6 +1927,32 @@ def test_queued_turns_use_the_model_and_effort_chosen_mid_turn(project, monkeypa
         srv.close()
 
 
+def test_stop_while_file_changes_are_compared_returns_the_queued_message(project, monkeypatch):
+    srv = FakeResponses([[call("bash", 1, command="echo hi")], [say("Done.")], [say("Next.")]])
+    try:
+        session.save_setting("api_base", srv.url)
+        session.set_trust(project.hub.cwd, True)
+        c = project.hub.create(project.hub.cwd)
+        png = b"\x89PNG\r\n\x1a\nqueued"
+        events = []
+        c.listeners.append(events.append)
+
+        def comparing(commit):
+            c.send("next", [("shot.png", png)], mode="queue")
+            c.interrupt()
+
+        monkeypatch.setattr(c, "report_changes", comparing)
+        c.send("start")
+        c.worker.join(10)
+        assert not c.busy and len(srv.requests) == 2
+        assert not [e for e in events if e["type"] == "user" and e.get("text") == "next"]   # never shown as sent
+        [returned] = [e for e in events if e["type"] == "returned"]
+        assert returned["texts"] == ["next"]
+        assert [base64.b64decode(im["data"]) for im in returned["images"]] == [png]
+    finally:
+        srv.close()
+
+
 def test_failed_model_switch_returns_followups_instead_of_sending_to_the_old_model(project, monkeypatch):
     session.set_trust(project.hub.cwd, True)
     c = project.hub.create(project.hub.cwd)
@@ -2028,6 +2130,7 @@ def test_a_conversation_opened_while_the_model_writes_has_the_reply_so_far(clien
     say("Half of ")
     said, seq = opened()
     assert said == "Half of "
+    assert client.request(f"/api/sessions/{sid}")[1]["said_turn"] == 1
     say("a reply")
     assert [e["delta"] for e in c.replay_after(seq)] == ["a reply"]      # what follows, neither lost nor repeated
     assert opened()[0] == "Half of a reply"
@@ -2102,3 +2205,70 @@ def test_opening_before_the_assistant_record_is_written_keeps_the_stream(project
     saved = project.request(path)[1]
     assert not saved["said"]
     assert [e["text"] for e in saved["history"] if e["type"] == "assistant"] == [answer]
+
+
+def test_project_unload_skips_details_and_preserves_search_and_tree(client, monkeypatch):
+    from test_conversation_tree import saved
+    from freehand import conversation_tree
+
+    root = client.hub.cwd
+    other = root / 'other'
+    other.mkdir()
+    parent = saved(root, 'Notes', 4)
+    child = saved(root, 'Follow up', 2, parent.name)
+    saved(other, 'Keep loaded', 3)
+    saved(None, 'Loose', 1)
+    session.set_flag(parent, 'pinned', True)
+    before = client.hub.overview(root, tree=True)
+    node = conversation_tree.layout(node=dict(action='create', project=str(root),
+                                              revision=before['tree_revision'])).created_id
+    payload = {'path': str(root), 'loaded': False}
+    api = '/api/projects/load'
+    c = client.hub.controller(child.name)
+    c.busy = True
+    try:
+        assert client.request(api, payload)[0] == 409
+        assert not session.unloaded_projects()
+    finally:
+        c.busy = False
+    assert client.request(api, payload)[0] == 200
+    assert client.request(f'/api/sessions/{parent.name}?page=recent&restore=1')[1] == {'unloaded': True}
+    assert parent.name not in client.hub.controllers
+    reads = []
+    details = session._details
+
+    def record(d, *args, **kwargs):
+        reads.append(d)
+        return details(d, *args, **kwargs)
+
+    monkeypatch.setattr(session, '_details', record)
+    restarted = Client(root)
+    try:
+        hub = restarted.hub
+        hub.search_index.worker.join()
+        for tree in (True, False):
+            state = hub.overview(root, tree=tree)
+            project, active = state['projects']
+            assert project['path'] == str(root) and project['unloaded']
+            assert not project['sessions'] and not project.get('empty_nodes') and not state['pinned']
+            assert not state['activity'] and state['no_project']['sessions'][0]['title'] == 'Loose'
+            assert active['sessions'][0]['title'] == 'Keep loaded'
+        assert not hub.sidebar({'kind': 'sessions', 'path': str(root)})['rows']
+        assert hub.sidebar({'kind': 'projects'})['rows'][0]['unloaded']
+        assert parent not in reads and child not in reads
+        assert hub.search('follow up')[0]['id'] == child.name
+        assert restarted.request(api, dict(payload, loaded=True))[0] == 200
+        state = hub.overview(root, tree=True)
+        project = state['projects'][0]
+        assert project['sessions'] == before['projects'][0]['sessions']
+        assert project['empty_nodes'][0]['id'] == node and state['pinned'][0]['id'] == parent.name
+    finally:
+        restarted.close()
+
+
+def test_unload_empty_launch_project_keeps_it_listed(client):
+    root = str(client.hub.cwd)
+    for loaded in (False, True):
+        assert client.request('/api/projects/load', {'path': root, 'loaded': loaded})[0] == 200
+        project, = client.hub.overview(None)['projects']
+        assert project['path'] == root and bool(project.get('unloaded')) != loaded

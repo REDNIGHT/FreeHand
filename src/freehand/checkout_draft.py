@@ -9,6 +9,8 @@ from freehand import merge_target, session, vcs, workbench
 from freehand.workbench import git, registered_worktrees, require, same_repository
 
 STALE = 'Checkout changed. Refresh and choose again. 工作位置已变化，请刷新后重选。'
+REPLACED = 'Worktree folder or metadata replaced. 工作树目录或元数据已被替换。'
+BRANCH_CHANGED = 'Source branch changed. Select the worktree again. 来源分支已切换，请重新选择工作树。'
 
 
 def _identity(path: Path, vcs_name: str) -> str:
@@ -82,14 +84,14 @@ def activity(bench, cwd: Path) -> dict:
                           for raw, group in users.items()]}
 
 
-def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
+def _git(bench, cwd: Path, data: dict, metadata: dict, **session_options) -> Path:
     root = workbench.git_root(cwd)
     rows = registered_worktrees(root, details=True)
     row = next((r for r in rows if r['path'] == data.get('path')), None)
-    require(row, STALE, 409)
+    require(row, 'Source worktree not registered. 来源工作树已移除或未登记。', 409)
     tree = Path(row['path'])
-    require(tree == tree.resolve() and data['identity'] == _identity(tree, 'git')
-            and (tree == root or same_repository(root, tree)), STALE, 409)
+    require(tree == tree.resolve() and data['identity'] == _identity(tree, 'git'), REPLACED, 409)
+    require(tree == root or same_repository(root, tree), 'Different repository. 来源工作树不属于当前仓库。', 409)
     require(session.trust(tree) in (None, session.trust(cwd)), 'Conflicting worktree trust decisions.', 403)
     action = data['action']
     require(action in ('use', 'branch', 'worktree'), 'Choose a checkout action.')
@@ -99,15 +101,14 @@ def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
     require(target == '' or (isinstance(target, str) and target in heads),
             merge_target.STALE, 409)
     if action != 'use':
-        # A child follows its verified parent's branch; explicit starts and detached HEAD stay pinned.
-        follow_parent = action == 'worktree' and data.get('fromParent') is True and bool(row['branch'])
-        require(row['branch'] == data.get('expected'), STALE, 409)
-        require(follow_parent or row['node'] == data.get('node'), STALE, 409)
+        require(row['branch'] == data.get('expected'), BRANCH_CHANGED, 409)
         require(not any(r['branch'] == branch for r in rows), 'Branch already checked out. 分支已绑定工作树。', 409)
         gitflow.check_new_branch(root, branch)
         if action == 'worktree':
             name = data['directory']
-            require(not any(Path(r['path']).name == name for r in rows), 'Worktree name in use. 工作树名称已占用。', 409)
+            base = checkout_guard.worktree_base(root, 'git')
+            require(not any(checkout_guard.worktree_name(base, Path(r['path'])) == name for r in rows),
+                    'Worktree name in use. 工作树名称已占用。', 409)
             require(row['node'].strip('0'), 'Make a first commit. 请先完成首次提交。')
             tree = gitflow.add_worktree(root, branch, row['node'], prefer_name=True, directory=name)
             require(same_repository(root, tree), STALE, 409)
@@ -117,22 +118,27 @@ def _git(bench, cwd: Path, data: dict, metadata: dict) -> Path:
             git(tree, 'switch', '--no-guess', '--no-overwrite-ignore', '-c', branch)
         require(git(tree, 'branch', '--show-current').strip() == branch, STALE, 409)
     info = None if tree == root else {'project': cwd, 'branch': branch, 'base': row['node']}
-    folder = session.create(cwd if tree == root else tree, interactive=True, worktree=info, web=True, metadata=metadata)
+    folder = session.create(cwd if tree == root else tree, interactive=True, worktree=info, web=True,
+                            metadata=metadata, **session_options)
     conversation_branch.save_merge(folder, {'target': target})
     return folder
 
 
-def bind(bench, cwd: Path | None, data: dict, metadata: dict) -> Path:
-    require(cwd and str(cwd) == data.get('cwd') and data.get('identity'), STALE, 409)
+def bind(bench, cwd: Path | None, data: dict, metadata: dict, **session_options) -> Path:
+    require(cwd and str(cwd) == data.get('cwd'), 'Project folder changed. 项目目录已变化。', 409)
+    require(data.get('identity'), 'Missing worktree identity. 无法确认工作树目录身份。', 409)
     if data['action'] == 'worktree':
-        require(checkout_guard.valid_directory(data.get('directory')), 'Choose a single directory name. 请输入单层目录名。')
+        name = data.get('directory')
+        require(isinstance(name, str) and all(checkout_guard.valid_directory(part) for part in name.split('/')),
+                'Invalid worktree path. 工作树路径无效。')
         if data.get('fromParent'):
             from freehand import child_checkout
             parent = metadata.get('tree_parent')
-            require(parent and str(child_checkout.parent_tree(cwd, parent)) == data.get('path'), STALE, 409)
+            require(parent and str(child_checkout.parent_tree(cwd, parent)) == data.get('path'),
+                    'Parent worktree changed. 父对话已切换工作树，请重新选择。', 409)
     hg = bool(vcs.hg_root(cwd))
-    require(data.get('vcs') == ('hg' if hg else 'git'), STALE, 409)
+    require(data.get('vcs') == ('hg' if hg else 'git'), 'Repository type changed. 仓库类型已变化。', 409)
     if hg:
         from freehand import hg_draft
-        return hg_draft.bind(bench, cwd, data, metadata)
-    return _git(bench, cwd, data, metadata)
+        return hg_draft.bind(bench, cwd, data, metadata, **session_options)
+    return _git(bench, cwd, data, metadata, **session_options)

@@ -10,7 +10,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
   $("composer-tools").prepend(checkoutBar);
   function refLabel(name, bookmark = false) {
     const label = el("span", `picker-ref raw ${bookmark ? "ref-bookmark" : "ref-branch"}`);
-    const type = bookmark ? tr("Bookmark", "书签") : tr("Branch", "分支");
+    const type = bookmark ? tr("Bookmark") : tr("Branch");
     label.title = `${type}: ${name}`;
     label.append(icon(bookmark ? "bookmark" : "gitbranch"), el("span", "ref-name", name));
     return label;
@@ -34,8 +34,8 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
   function selectedRef(s) {
     const branch = s.branch;
     const hg = s.vcs === "hg";
-    const label = s.error ? tr("Hg unavailable", "Hg 不可用")
-      : branch || (hg ? tr("Hg Share", "Hg 共享目录") : tr("Detached HEAD", "游离 HEAD"));
+    const label = s.error ? tr("Hg unavailable")
+      : branch || (hg ? tr("Hg Share") : tr("Detached HEAD"));
     return { label, bookmark: hg && !s.error && s.bookmark };
   }
   let shown, checkTimer;
@@ -73,11 +73,10 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     const { branch, title, actual: actualBranch } = shown;
     const mark = branchChip.querySelector(".checkout-icon");
     if (actualBranch !== branch) {
-      const actual = actualBranch || tr("Detached HEAD", "游离 HEAD");
+      const actual = actualBranch || tr("Detached HEAD");
       mark.replaceChildren(warningIcon());
-      const expected = branch || tr("Detached HEAD", "游离 HEAD");
-      branchChip.title = tr(`Branch mismatch. Conversation: ${expected}\nCurrent: ${actual}`,
-        `分支不一致。对话指定：${expected}\n实际分支：${actual}`);
+      const expected = branch || tr("Detached HEAD");
+      branchChip.title = tr("Branch mismatch. Conversation: $1\nCurrent: $2", expected, actual);
     } else {
       if (!mark.querySelector(".branch-warning")) return;
       mark.replaceChildren(icon("gitbranch"));
@@ -102,10 +101,10 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
       const assigned = s.assigned_branch ?? s.branch;
       const { label, bookmark } = selectedRef({ ...s, branch: assigned });
       chip(treeChip, "folder", baseName(s.root), s.root);
-      chip(branchChip, "gitbranch", label, s.error || `${tr("Branch", "分支")}: ${label}`,
+      chip(branchChip, "gitbranch", label, s.error || `${tr("Branch")}: ${label}`,
         assigned === s.branch && bookmark);
       if (s.branch_error) {
-        chip(branchChip, warningIcon(), tr("Invalid branch settings", "分支配置无效"), s.branch_error);
+        chip(branchChip, warningIcon(), tr("Invalid branch settings"), s.branch_error);
       } else if (!s.error && typeof s.branch === "string") {
         // A preview supplies the expected branch only. Relabeling preserves the live check, even in flight.
         const key = placeKey();
@@ -123,34 +122,61 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     text.dir = "ltr";
     return text;
   }
+  function shortcuts(value, folder = false, title = tr('Copy')) {
+    const tools = el('span', 'checkout-tools');
+    const copyButton = button('icon', folder ? tr('Copy path') : title, icon('copy'));
+    copyButton.onclick = () => copy(value, folder ? 'path copied' : 'copied', copyButton);
+    tools.append(copyButton);
+    if (folder) {
+      const open = button('icon', tr('Open working folder'), icon('folderOpen'));
+      open.onclick = guard(() => post('open-folder', { worktree: value }));
+      tools.append(open);
+    }
+    // Keep the search caret in place when clicking an action with the mouse.
+    tools.onmousedown = event => event.preventDefault();
+    return tools;
+  }
   function listKeys(pop, search, list) {
+    const selectable = 'button:enabled:not(.checkout-tools button)';
     pop.addEventListener("keydown", (event) => {
       if (composing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.target !== search && !list.contains(event.target)) return;
-      const items = [...list.querySelectorAll("button:enabled")], at = items.indexOf(document.activeElement);
-      if (event.key === "Enter" && event.target === search) {
+      const key = event.key;
+      if (key === "Enter" && event.target === search) {
         event.preventDefault();
-        items[0]?.click();
-      } else if (["ArrowDown", "ArrowUp"].includes(event.key)
-          || (at >= 0 && ["Home", "End"].includes(event.key))) {
-        event.preventDefault();
-        const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
-          : (at + (event.key === "ArrowDown" ? 1 : items.length - 1)
-             + (at < 0 && event.key === "ArrowUp" ? 1 : 0)) % items.length;
-        items[next]?.focus();
+        // Identical Hg names can belong to different Shares. Enter must not pick an arbitrary owner.
+        const text = search.value.trim().toLowerCase();
+        const exact = [...list.querySelectorAll(".hg-target")].filter(row =>
+          row.querySelector(".ref-name").textContent.toLowerCase() === text);
+        if (exact.length > 1) exact[0].parentNode.focus();
+        else (exact[0]?.parentNode || list.querySelector(selectable))?.click();
+        return;
       }
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) return;
+      const items = [...list.querySelectorAll(selectable)];
+      const row = event.target.closest('.checkout-option');
+      const at = items.indexOf(row?.firstElementChild || event.target);
+      // Home and End belong to the text field until a result has focus.
+      if (at < 0 && (key === "Home" || key === "End")) return;
+      event.preventDefault();
+      let next;
+      if (key === "Home") next = items[0];
+      if (key === "End") next = items.at(-1);
+      if (key === "ArrowDown") next = items[at + 1] || items[0];
+      if (key === "ArrowUp") next = items[at - 1] || items.at(-1);
+      next?.focus();
     });
   }
   function picker(anchor, current, choices,
-                  { before = [], after = [], hg = false, footer, reload, trees = anchor === treeChip } = {}) {
+                  { before = [], after = [], hg = false, footer, reload, title, trees = anchor === treeChip } = {}) {
     const kind = trees ? "worktree" : "branch";
     view.menuFrom = anchor;
     anchor.setAttribute("aria-expanded", "true");
     const pop = el("div", `pop checkout-menu ${trees ? "worktrees" : "branches"}-menu`);
     pop.setAttribute("role", "dialog");
     if (footer) pop.classList.add("targets-menu");
-    const refs = hg ? tr("Branches and bookmarks", "分支和书签") : tr("Branches", "分支");
-    pop.setAttribute("aria-label", footer ? current : trees ? tr("Choose a worktree", "选择工作树") : refs);
+    const refs = hg ? tr("Branches and bookmarks") : tr("Branches");
+    pop.setAttribute("aria-label", title || (trees ? tr("Choose a worktree") : refs));
     const actions = (rows, cls) => {
       const box = el("div", cls);
       for (const row of rows) {
@@ -165,11 +191,11 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     };
     const search = el("input");
     search.type = "search";
-    search.placeholder = trees ? tr("Search worktrees", "搜索工作树")
-      : hg ? tr("Search branches or bookmarks", "搜索分支或书签") : tr("Search branches", "搜索分支");
+    search.placeholder = trees ? tr("Search worktrees")
+      : hg ? tr("Search branches or bookmarks") : tr("Search branches");
     if (current.querySelector?.(".branch-comparison")) {
-      search.placeholder = hg ? tr("Search other branches and bookmarks", "搜索其他分支或书签")
-        : tr("Search other branches", "搜索其他分支");
+      search.placeholder = hg ? tr("Search other branches and bookmarks")
+        : tr("Search other branches");
     }
     search.setAttribute("aria-label", search.placeholder);
     search.setAttribute("aria-controls", `${kind}-list`);
@@ -177,27 +203,38 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     const list = el("div", `checkout-list ${kind}-list`);
     list.id = `${kind}-list`;
     list.setAttribute("role", "menu");
-    list.setAttribute("aria-label", trees ? tr("Worktrees", "工作树") : refs);
+    list.setAttribute("aria-label", trees ? tr("Worktrees") : refs);
     let loading = false;
     const draw = () => {
       const q = search.value.trim().toLowerCase();
       list.replaceChildren();
+      let group;
       for (const item of choices) {
         if (!item.match.toLowerCase().includes(q)) continue;
+        if (item.group && item.group !== group) list.append(el("div", "sub", item.group));
+        group = item.group;
         const b = button(item.cls || "", "", item.label);
         b.title = item.title;
+        if (item.disabled) b.disabled = true;
         if (item.selected) b.append(icon("check"));
         if (item.description) b.setAttribute("aria-label", item.description);
         b.tabIndex = -1;
         b.setAttribute("role", "menuitem");
-        b.addEventListener("click", () => { closeMenus(); item.run(); });
-        list.append(b);
+        b.addEventListener("click", () => {
+          closeMenus();
+          item.run();
+        });
+        if (item.copyValue) {
+          const row = el('div', 'checkout-option');
+          row.append(b, shortcuts(item.copyValue, trees));
+          list.append(row);
+        } else list.append(b);
       }
       const empty = trees
-        ? (q ? tr("No worktrees match", "没有匹配的工作树") : tr("No other worktrees", "没有其他工作树"))
-        : hg ? (q ? tr("No branches or bookmarks match", "没有匹配的分支或书签")
-          : tr("No other branches or bookmarks", "没有其他分支或书签"))
-        : (q ? tr("No branches match", "没有匹配的分支") : tr("No other branches", "没有其他分支"));
+        ? (q ? tr("No worktrees match") : tr("No other worktrees"))
+        : hg ? (q ? tr("No branches or bookmarks match")
+          : tr("No other branches or bookmarks"))
+        : (q ? tr("No branches match") : tr("No other branches"));
       if (!loading && !list.childElementCount) list.append(el("p", "empty", empty));
     };
     listKeys(pop, search, list);
@@ -233,7 +270,9 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     watchMenu(pop, anchor);
     // Keep search text, focus and placement when the mainline list or its footer arrives later.
     return (rows, pending = false) => {
-      const focused = list.contains(document.activeElement) ? document.activeElement.title : null;
+      const active = document.activeElement;
+      const focused = list.contains(active) ? (active.closest('.checkout-option')?.firstElementChild || active).title
+        : null;
       choices = rows;
       loading = pending;
       pop.setAttribute("aria-busy", String(pending));
@@ -241,7 +280,8 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
       fit();
       place();
       if (focused !== null) {
-        ([...list.children].find(b => b.title === focused) || search).focus({ preventScroll: true });
+        const match = [...list.querySelectorAll('[role=menuitem]')].find(b => b.title === focused);
+        (match || search).focus({ preventScroll: true });
       }
     };
   }
@@ -250,12 +290,14 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     const key = placeKey();
     const box = el("div", "branch-comparison");
     const heading = el("strong");
-    heading.append(warningIcon(), tr("Branch mismatch", "分支不一致"));
+    heading.append(warningIcon(), tr("Branch mismatch"));
     box.append(heading);
     const row = (label, name, action, text, hint, run) => {
       const line = el("div", "branch-pair");
-      line.append(el("span", "", label), refLabel(name || tr("Detached HEAD", "游离 HEAD")));
+      const ref = refLabel(name || tr("Detached HEAD"));
+      line.append(el("span", "", label), ref);
       if (name) {
+        ref.append(shortcuts(name));
         const b = button(action, hint, text);
         b.setAttribute("aria-label", `${text}: ${name}`);
         b.addEventListener("click", () => {
@@ -266,11 +308,11 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
       }
       box.append(line);
     };
-    row(tr("Conversation", "对话分支"), s.assigned_branch, "switch-back", tr("Switch back", "切回"),
-      tr("Switch the working directory to this branch", "将工作目录切回对话指定的分支"),
+    row(tr("Conversation"), s.assigned_branch, "switch-back", tr("Switch back"),
+      tr("Switch the working directory to this branch"),
       () => select(s.assigned_branch));
-    row(tr("Checked out", "实际分支"), s.branch, "adopt-branch", tr("Adopt", "采用"),
-      tr("Change only this conversation’s branch, not the files", "仅更新对话指定分支，不改动文件"),
+    row(tr("Checked out"), s.branch, "adopt-branch", tr("Adopt"),
+      tr("Change only this conversation’s branch, not the files"),
       guard(async () => {
         await post("git", { action: "use-current-branch", expected_cwd: s.cwd,
           assigned_branch: s.assigned_branch, branch: s.branch });
@@ -283,7 +325,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     const reload = button('icon ref-refresh', label, icon('refresh'));
     reload.setAttribute('aria-label', label);
     reload.stamp = data => {
-      reload.title = label + (data?.refreshed ? '\n' + tr('Last refresh: ', '上次刷新：')
+      reload.title = label + (data?.refreshed ? '\n' + tr('Last refresh: ')
         + new Date(data.refreshed * 1000).toLocaleString() : '');
     };
     reload.onclick = guard(async () => {
@@ -295,11 +337,11 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
   }
   function branchMenu(initial, switchBranch) {
     const key = placeKey(), hg = initial.vcs === 'hg';
-    const reload = refRefresh(tr('Refresh branches', '刷新分支'), async () => {
+    const reload = refRefresh(tr('Refresh branches'), async () => {
       const data = await get('checkout-picker', { picker: 'branches', cwd: initial.cwd, refresh: '1' });
       if (key !== placeKey() || !reload.isConnected) return;
       if (data.error || data.cwd !== initial.cwd || data.root !== initial.root) {
-        throw new Error(data.error || tr('Reopen the menu.', '请重新打开菜单。'));
+        throw new Error(data.error || tr('Reopen the menu.'));
       }
       reconcileMenu(data);
       redraw(rows(data));
@@ -318,13 +360,15 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
         branches = branches.filter(name => name !== s.assigned_branch && name !== s.branch);
       } else {
         const { label: branch, bookmark: active } = selectedRef(s);
-        const changes = !hg && s.changes ? ` · ${s.changes} ${tr('changed', '个改动')}` : '';
+        const changes = !hg && s.changes ? ` · ${s.changes} ${tr('changed')}` : '';
         heading.append(refLabel(branch + changes));
         if (active) heading.append(refLabel(active, true));
+        if (!s.error && s.branch) heading.append(shortcuts(s.branch, false, `${tr('Copy')} · ${s.branch}`));
+        if (active) heading.append(shortcuts(active, false, `${tr('Copy')} · ${active}`));
       }
       const choice = (name, bookmark) => {
         const label = refLabel(name, bookmark);
-        return { title: name, match: name, label, description: label.title,
+        return { title: name, match: name, label, copyValue: name, description: label.title,
           run: () => select(name, bookmark ? 'bookmark' : 'branch') };
       };
       return [...bookmarks.filter(b => b !== s.bookmark).map(b => choice(b, true)),
@@ -339,7 +383,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     const snapshots = window.freehandWorktrees;
     const heading = document.createDocumentFragment();
     let badge = snapshots.count(s, s.root);
-    heading.append(treePath(s.root), badge);
+    heading.append(treePath(s.root), shortcuts(s.root, true), badge);
     const { reload } = snapshots.controls(heading, s);
     const entries = data => {
       const rows = window.freehandCheckoutActivity.sorted(data.worktrees, data);
@@ -349,7 +393,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
         const label = el("span", "menu-label");
         label.append(treePath(w.path), snapshots.count(data, w.path));
         const match = [w.path, short(w.path), w.branch, w.bookmark].join(" ");
-        return [{ label, title: w.path, match, cls: "other-tree",
+        return [{ label, title: w.path, match, copyValue: w.path, cls: "other-tree",
           run: guard(() => key === placeKey() && switchWorktree(w, data.cwd)) }];
       });
     };
@@ -376,6 +420,6 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
   new MutationObserver(() => drawBranch(summary(), shown))
     .observe(document.documentElement, { attributeFilter: ["lang"] });
   const mergeTarget = window.freehandMergeTarget({ tr, button, bar: checkoutBar, chip, picker, refLabel,
-    placeKey, reconcileMenu, get, post, refresh, refRefresh });
+    placeKey, reconcileMenu, get, post, refresh, refRefresh, shortcuts });
   return { branchChip, drawBranch, branchMenu, mergeTarget, picker, listKeys, refLabel, checkBranch };
 };

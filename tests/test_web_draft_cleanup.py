@@ -6,6 +6,7 @@ from freehand.vcs import hg
 from test_gitflow import client as git_client, many_branches
 from test_mercurial import client as hg_client, repo as hg_repo
 from test_web_e2e import chrome_page as browser
+from test_web_checkout_draft import edit
 from test_web_hg_draft import send
 from test_web_workbench import start
 from test_workbench import create
@@ -41,7 +42,7 @@ def open_draft(page, client):
     page.eval(f'void openFolder({json.dumps(str(client.hub.cwd))})')
     page.wait_for("!!document.querySelector('.draft-trees .draft-option') && "
                   "!document.querySelector('.draft-message p')", timeout=40)
-    page.eval('''for (const name of ['trees', 'targets', 'summary']) {
+    page.eval('''for (const name of ['trees', 'options', 'summary']) {
         watchDraft(name, document.querySelector('.draft-' + name));
       }''')
 
@@ -56,22 +57,17 @@ def assert_released(page):
     assert not page.exceptions
 
 
-def test_hg_form_cancel_and_submit_release_whole_draft(client, repo, chrome_page, model):
+def test_hg_bookmark_selection_and_creation_release_whole_draft(client, repo, chrome_page, model):
     page = chrome_page
     hg(repo, 'bookmark', 'trunk')
     watch(page, client)
     for confirm in (False, True):
         open_draft(page, client)
         assert page.eval("['snapshot','refs'].every(k => watched.some(([name])=>name===k))")
-        click(page, '.draft-header [title="New bookmark"]')
-        page.eval("watchDraft('form', dialog.querySelector('form'))")
+        click(page, '.draft-summary [name=bookmark]')
+        page.eval("watchDraft('bookmarks', document.querySelector('.draft-bookmarks'))")
         if confirm:
-            page.eval("dialog.querySelector('[name=name]').value = 'review'")
-            click(page, 'dialog .ink')
-        else:
-            click(page, 'dialog .btn:not(.ink)')
-        page.wait_for('!dialog.open')
-        if confirm:
+            edit(page, 'bookmark', 'review')
             review_screenshots(page, 'hg-draft-before-send')
         send(page, client)
         page.wait_for('!!freehandPanels.summary()?.repo', timeout=35)
@@ -81,15 +77,15 @@ def test_hg_form_cancel_and_submit_release_whole_draft(client, repo, chrome_page
     assert len(model.requests) == 2
 
 
-def test_git_menu_and_pressed_row_release_on_navigation(project, chrome_page):
+def test_mainline_panel_and_pressed_row_release_on_navigation(project, chrome_page):
     page = chrome_page
     many_branches(project.hub.cwd, 200)
     watch(page, project)
     open_draft(page, project)
     assert page.eval("watched.some(([name])=>name==='heads')")
-    click(page, '.draft-more')
-    page.eval("watchDraft('menu', document.querySelector('.pop'))")
-    key(page, 'Escape')
+    click(page, '.draft-summary [name=target]')
+    page.eval("watchDraft('targets', document.querySelector('.draft-targets'))")
+    click(page, '.draft-summary [name=directory]')
     page.eval('''(() => {
       const host = document.querySelector('.draft-trees');
       host.querySelector('.draft-option').dispatchEvent(new PointerEvent('pointerdown',
@@ -98,6 +94,19 @@ def test_git_menu_and_pressed_row_release_on_navigation(project, chrome_page):
     })()''')
     page.eval('openFolder(null)')
     page.wait_for('window.pressReleased && view.cwd === null')
+    assert_released(page)
+
+
+def test_prefix_panel_released_on_navigation(project, chrome_page):
+    from test_gitflow import repo
+    page = chrome_page
+    repo(project.hub.cwd)
+    watch(page, project)
+    open_draft(page, project)
+    click(page, '.draft-summary [name=prefix]')
+    page.eval("watchDraft('prefix', document.querySelector('.draft-prefixes'))")
+    page.eval('openFolder(null)')
+    page.wait_for('view.cwd === null && !document.querySelector(".draft-prefixes")')
     assert_released(page)
 
 
@@ -120,16 +129,16 @@ def test_navigation_cancels_only_draft_reads(client, repo, chrome_page):
     assert_released(page)
 
 
-def test_open_draft_form_closes_but_unrelated_replacement_stays(client, repo, chrome_page):
+def test_bookmark_panel_closes_but_unrelated_dialog_stays(client, repo, chrome_page):
     page = chrome_page
     watch(page, client)
     open_draft(page, client)
-    click(page, '.draft-header [title="New bookmark"]')
+    click(page, '.draft-summary [name=bookmark]')
     page.eval('openFolder(null)')
-    page.wait_for('!dialog.open')
+    page.wait_for("view.cwd === null && !document.querySelector('.draft-bookmarks')")
     assert_released(page)
     open_draft(page, client)
-    click(page, '.draft-header [title="New bookmark"]')
+    click(page, '.draft-summary [name=bookmark]')
     page.eval("void confirmDialog('Other', 'Unrelated dialog', 'OK'); void openFolder(null)")
     page.wait_for("view.cwd === null && dialog.open && dialog.textContent.includes('Unrelated dialog')")
     key(page, 'Escape')

@@ -1,5 +1,29 @@
 "use strict";
 
+// Keep the refresh action outside the scrollable listbox and its keyboard selection.
+function commandMenuHeader(menu, prefix, refresh) {
+  menu.parentElement.querySelector(".command-menu-header")?.remove();
+  if (!prefix) return;
+  const { tr } = window.freehandI18n;
+  const label = prefix === "//" ? tr("Network skills") : `${tr("Commands")} · ${tr("Skills")}`;
+  const bar = el("div", "command-menu-header", menu.childElementCount ? label : tr("No matches"));
+  bar.dataset.prefix = prefix;
+  const button = el("button", "icon command-refresh");
+  button.type = "button";
+  button.title = tr("Refresh");
+  button.setAttribute("aria-label", button.title);
+  button.append(icon("refresh"));
+  bar.onmousedown = event => event.preventDefault();  // Keep the caret and avoid autosaving a memory on blur.
+  button.onclick = async () => {
+    button.disabled = true;
+    try { await refresh(); }
+    catch (e) { toast(e.message); }
+    finally { button.disabled = false; }
+  };
+  bar.append(button);
+  menu.before(bar);
+}
+
 // Match usercommands.prose/TOKEN without moving the caret offsets of the surrounding text.
 function commandProse(text) {
   if (!text.includes("`") && !text.includes("~~~")) return text;
@@ -26,7 +50,8 @@ function commandProse(text) {
 
 function commandTokens(text, kinds) {
   const tokens = [];
-  for (const match of commandProse(text).matchAll(/(?<!\S)\/([a-z0-9][a-z0-9_-]{0,39})(?=\s|$)/gi)) {
+  const pattern = /(?<!\S)\/(\/(?:[\w-]+\/)?[a-z0-9][\w-]*|[a-z0-9][\w-]{0,39})(?=\s|$)/gi;
+  for (const match of commandProse(text).matchAll(pattern)) {
     const name = match[1].toLowerCase(), kind = kinds.get(name);
     if (kind) tokens.push({name, kind, start: match.index, end: match.index + match[0].length});
   }
@@ -39,6 +64,9 @@ function draftCommands(text) {
   }
   const kinds = new Map(view.commands.filter(c => !(c.name === "trim" && c.kind === "builtin"))
     .map(c => [c.name, c.kind]));
+  if (text.includes("//")) {
+    for (const c of window.freehandNetSkills.commands || []) kinds.set("/" + c.name.toLowerCase(), "skill");
+  }
   return commandTokens(text, kinds).filter(t => t.name !== "wait" || t.kind !== "builtin" || !t.start);
 }
 
@@ -58,40 +86,37 @@ function draftTokens() {
   return [...quotes, ...commands].sort((a, b) => a.start - b.start);
 }
 
-function messageParts(entry) {
-  const refs = view.treeUI.split(entry.text);
-  return {...splitMessageFiles(refs.text), refs: refs.items,
-    chips: refs.items.length ? view.treeUI.chips(refs.items) : null};
-}
-
 function messageText(cls, text, command) {
   const node = el("span", cls);
-  if (!command && !text.includes("<q>")) { node.textContent = text; return node; }
+  const refs = conversationRefs(text);
+  if (!command && !refs.length && !text.includes("<q>")) { node.textContent = text; return node; }
   const quotes = Array.from(text.matchAll(quoteMarkup), m => ({
     start: m.index, end: m.index + m[0].length, raw: quoteSource(m[1]),
-  }));
+  })).concat(refs).sort((a, b) => a.start - b.start);
   command ||= {};
   // Older journals recorded only the leading command and the names of additional skills.
   const kinds = new Map(Object.entries(command.kinds || {}));
   if (command.name) kinds.set(command.name, command.kind);
   for (const name of command.inline || []) kinds.set(name, "skill");
+  const commands = commandTokens(maskQuotes(text, quotes), kinds)
+    .filter(t => !command.name || !t.start || command.inline?.includes(t.name));
   let offset = 0;
-  const commands = commandTokens(maskQuotes(text, quotes), kinds);
   for (const token of [...quotes, ...commands].sort((a, b) => a.start - b.start)) {
-    if (token.raw !== undefined) {
+    node.append(text.slice(offset, token.start));
+    if (token.items) {
+      for (const item of token.items) node.append(view.treeUI.chip(item));
+    } else if (token.raw !== undefined) {
       const quote = el("span", "quote-chip raw", quoteLabel(token.raw));
       quote.title = token.raw;
-      node.append(text.slice(offset, token.start), quote);
-      offset = token.end;
-      continue;
+      node.append(quote);
+    } else {
+      const chip = el("span", "conversation-chip command-chip");
+      const label = el("span", "reference"), skill = token.kind === "skill";
+      label.append(icon(skill ? "skill" : "terminal"), el("span", "", text.slice(token.start, token.end)));
+      chip.title = skill ? "Skill" : token.kind === "builtin" ? "Built-in command" : "Command";
+      chip.append(label);
+      node.append(chip);
     }
-    if (command.name && token.start && !command.inline?.includes(token.name)) continue;
-    const chip = el("span", "conversation-chip command-chip");
-    const label = el("span", "reference"), skill = token.kind === "skill";
-    label.append(icon(skill ? "skill" : "terminal"), el("span", "", text.slice(token.start, token.end)));
-    chip.title = skill ? "Skill" : token.kind === "builtin" ? "Built-in command" : "Command";
-    chip.append(label);
-    node.append(text.slice(offset, token.start), chip);
     offset = token.end;
   }
   node.append(text.slice(offset));
@@ -100,6 +125,9 @@ function messageText(cls, text, command) {
 
 // The textarea owns the selection, clipboard, IME and undo stack. Only paint backgrounds over its tokens.
 function drawCommandMarks() {
+  if (/(?<!\S)\/\/[\w-]/.test(input.value) && !window.freehandNetSkills.commands) {
+    window.freehandNetSkills.load().then(() => { if (window.freehandNetSkills.commands) drawCommandMarks(); });
+  }
   const marks = $("command-marks"), tokens = draftTokens();
   marks.hidden = !tokens.length;
   marks.replaceChildren();
@@ -114,6 +142,7 @@ function drawCommandMarks() {
     const mark = el("span", "command-chip " + token.kind, name);
     if (token.raw) {
       mark.title = token.raw;
+      if (token.conversation) mark.dataset.conversation = token.conversation;
       mark.onmousedown = event => {
         event.preventDefault();
         input.focus({ preventScroll: true });
@@ -122,7 +151,7 @@ function drawCommandMarks() {
     }
     const remove = el("button", "icon");
     remove.type = "button";
-    remove.title = token.raw && document.documentElement.lang === "zh-CN" ? "移除引用" : `Remove ${name}`;
+    remove.title = token.raw ? freehandI18n.tr("Remove reference") : freehandI18n.tr("Remove $1", name);
     remove.setAttribute("aria-label", remove.title);
     remove.append(icon("close"));
     remove.onmousedown = e => e.preventDefault();

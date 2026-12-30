@@ -144,3 +144,27 @@ def test_short_conclusion_does_not_drain_hidden_work_pages(page, tmp_path):
     timeline.next_paint(page)
     assert page.eval("!fold.open && fold.isConnected && fold.querySelectorAll('.step').length === 80")
     check_answer(page)
+
+
+def test_external_merge_preserves_open_steps_and_selection_in_long_reply(page, tmp_path):
+    folder = long_turn(page, tmp_path)
+    page.eval("""window.work = log.querySelector('.turn'); work.open = true;
+        window.openedStep = work.querySelector('.step'); openedStep.open = true""")
+    page.wait_for("openedStep.querySelector('pre').textContent.includes('result-86')")
+    page.eval('log.scrollTop = 0')
+    page.wait_for("work.querySelectorAll('.step').length === 80 && !view.stuck")
+    page.eval("""window.selected = log.querySelector('.say.final p');
+        getSelection().selectAllChildren(selected); window.topBefore = selected.getBoundingClientRect().top;
+        performance.clearResourceTimings()""")
+    with (folder / 'log/journal.jsonl').open('a') as stream:
+        note = {'kind': 'merge_success', 'merge': {'branch': 'topic', 'target': 'main', 'incoming': False},
+                'ts': 1700001000}
+        stream.write(json.dumps(note) + '\n')
+    page.wait_for("!!log.querySelector('.merge-success')")
+    timeline.next_paint(page)
+    assert page.eval('work.isConnected && work.open && openedStep.open && work.contains(openedStep)')
+    assert page.eval("work.querySelectorAll('.step').length === 80")
+    assert page.eval("log.querySelectorAll('.merge-success').length === 1")
+    assert page.eval("getSelection().toString() === 'Final conclusion' && "
+                     "Math.abs(selected.getBoundingClientRect().top - topBefore) < 2")
+    assert not page.eval("performance.getEntriesByType('resource').some(e=>e.name.includes('tool-output'))")

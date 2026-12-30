@@ -7,9 +7,9 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from freehand import conversation_branch, hgflow, hgshares
+from freehand import checkout_guard, conversation_branch, hgflow, hgshares
 from freehand.control_events import ControlError
-from freehand.merge_target import STALE, MergeBlocked, ai_enabled, handoff, record_merge
+from freehand.merge_target import STALE, MergeBlocked, ai_enabled, confirmed_incoming, handoff, record_merge
 from freehand.vcs import HgError, hg, hg_root
 from freehand.workbench import WorkbenchError, read_json, require
 
@@ -97,7 +97,6 @@ def _menu_rows(main: Path) -> list[dict]:
 
 
 def candidates(cwd: Path, expected_main: str = "", *, refresh=False) -> dict:
-    # The chip already resolved the selected (possibly private) target. Only list public choices here.
     root = hg_root(cwd)
     require(root is not None, STALE, 409)
     # A previous summary is only a hint: check the local Share pointer before reusing its main directory.
@@ -112,7 +111,39 @@ def candidates(cwd: Path, expected_main: str = "", *, refresh=False) -> dict:
     refs = [dict(path=str(main), branch=r['branch'], bookmark=r['bookmark'], node=r['node'])
             for rows in snapshot['refs'].values() for r in rows]
     return {'cwd': str(cwd), 'root': str(root), 'mainRoot': str(main), 'refs': refs,
+            'worktreeBase': checkout_guard.worktree_base(main, 'hg').as_posix(),
             'refreshed': snapshot['refreshed'], 'fresh': snapshot['fresh']}
+
+
+def mainline_bookmarks(cwd: Path, *, draft: bool) -> dict:
+    """Only the open mainline picker needs bookmarks outside its initial folder."""
+    from freehand.checkout_draft import _identity
+    root = hg_root(cwd)
+    require(root is not None, STALE, 409)
+    main = hgshares.main_root(root)
+    records = read_json(hgshares.registry(main))
+    if draft and root != main and str(root) not in records:
+        # A native Share can start a draft with its own refs, not select other directories.
+        return {'mainRoot': str(root), 'refs': []}
+    _check_source(main, root, records)
+    initial = root if draft else main
+    paths = [main, *(Path(path) for path, record in records.items() if not record.get('hidden'))]
+
+    def bookmarks(path):
+        try:
+            _check(main, path, records)
+            rows = _refs(path, 'bookmark')
+        except (WorkbenchError, HgError, OSError):
+            # One unavailable Share must not hide the remaining folders' bookmarks.
+            return []
+        if not draft:
+            return [_ref(path, row) for row in rows]
+        identity = _identity(path, 'hg')
+        return [dict(row, identity=identity) for row in rows]
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        groups = pool.map(bookmarks, (path for path in paths if path != initial))
+        return {'mainRoot': str(main), 'refs': [row for group in groups for row in group]}
 
 
 def _lookup(main: Path, root: Path, records: dict, here: dict, prefs: dict, *, menu: bool):
@@ -152,7 +183,7 @@ def _lookup(main: Path, root: Path, records: dict, here: dict, prefs: dict, *, m
     return other, [_ref(Path(r['path']), r) for r in rows] if menu else []
 
 
-def _save(c, cwd, root, main, records, here, ref=None):
+def _save(c, cwd, root, main, records, here, ref=None, *, by_name=False):
     prefs = conversation_branch.merge_prefs(c.dir)
     if not ref or (prefs.get('hg') != ref and prefs.get('hgRef') != _logical(Path(ref['path']), ref)):
         prefs.pop('aiMerge', None)
@@ -160,8 +191,8 @@ def _save(c, cwd, root, main, records, here, ref=None):
     prefs.pop('hgRef', None)
     prefs['hg'] = {}
     if ref:
-        if ref['path'] == str(main):
-            prefs['hgRef'] = _logical(main, ref)
+        if by_name or ref['path'] == str(main):
+            prefs['hgRef'] = _logical(Path(ref['path']), ref)
         else:
             prefs['hg'] = ref
     state = _state(cwd, root, main, records, here, prefs, menu=True)
@@ -200,6 +231,17 @@ def _state(cwd: Path, root: Path, main: Path, records: dict, here: dict, prefs: 
     other, state['targets'] = _lookup(main, root, records, here, prefs, menu=menu)
     state['mainRoot'] = str(main)
     if not other or here['rev'] < 0:
+        # A pending mainline is a label only. Never use the parent commit as its merge destination.
+        ref = prefs.get('hgRef')
+        if ref and ref['kind'] == 'branch':
+            folder = Path(ref['path'])
+            try:
+                _check(main, folder, records)
+                branch = hgflow.current(folder)
+                if branch['new_branch'] and branch['branch'] == ref['name']:
+                    state['pendingTarget'] = ref['name']
+            except (WorkbenchError, HgError, OSError):
+                pass
         return state
     ref = _ref(Path(other['path']), other)
     state['aiMerge'] = ref != _ref(root, here) and ai_enabled(prefs, root, here['branch'], here['bookmark'])
@@ -348,15 +390,16 @@ def operate(bench, c, root: Path, data: dict) -> dict:
         if data.get('action') == 'select':
             if dest != root:
                 _check(main, dest, records)
-            if dest != main or ref == {'path': str(dest)}:
+            # A directory selection tracks its checkout; an explicit bookmark tracks its name even if inactive.
+            by_name = bool(ref.get('bookmark'))
+            if not by_name and (dest != main or ref == {'path': str(dest)}):
                 checkout = here if dest == root else hgflow.current(dest)
                 require(not checkout['new_branch'] and checkout['rev'] >= 0, STALE, 409)
                 require(ref in ({'path': str(dest)}, _ref(dest, checkout)), STALE, 409)
                 ref = _ref(dest, checkout)
             require(all(isinstance(ref.get(k), str) for k in ('branch', 'bookmark')), STALE, 409)
-            return _save(c, Path(data['expected_cwd']), root, main, records, here, ref)
-        incoming = data.get('action') == 'merge-from-main'
-        require((incoming or data.get('action') == 'merge') and data.get('confirm') is True, 'Confirm the merge.')
+            return _save(c, Path(data['expected_cwd']), root, main, records, here, ref, by_name=by_name)
+        incoming = confirmed_incoming(data)
         prefs = conversation_branch.merge_prefs(c.dir)
         state = _state(root, root, main, records, here, prefs, menu=False)
         require(state.get('destination') == ref and data.get('target') == ref['branch']

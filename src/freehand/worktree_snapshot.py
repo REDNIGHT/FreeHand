@@ -10,14 +10,22 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from freehand import checkout_activity, hgflow, hgshares, session, vcs, workbench
+from freehand import checkout_activity, checkout_guard, hgflow, hgshares, session, vcs, workbench
 from freehand.checkout_draft import _identity
 from freehand.runtime import auth
 from freehand.workbench import require, WorkbenchError
 
 STALE = 'Worktree changed. Refresh and try again. 工作树已变化，请刷新后重试。'
 _VERSION = 2
-_active: dict[Path, Future] = {}
+
+
+class _Refresh(Future):
+    def __init__(self):
+        super().__init__()
+        self.removed = []
+
+
+_active: dict[Path, _Refresh] = {}
 _lock = threading.Lock()
 
 
@@ -118,6 +126,7 @@ def draft(cwd: Path) -> dict:
         data['heads'] = heads
     elif 'can_create' not in data:
         here['main'] = data['can_create'] = not (root / '.hg/sharedpath').is_file()
+    data['worktreeBase'] = checkout_guard.worktree_base(root, data['vcs']).as_posix()
     data['here'] = here
     return data
 
@@ -135,6 +144,36 @@ def verify_selection(cwd: Path, data: dict) -> None:
         rows = workbench.registered_worktrees(cwd)
         require(any(w['path'] == str(target) for w in rows[1:]) and workbench.same_repository(cwd, target),
                 'Not a linked worktree of this repository. 目标不是当前仓库的附加工作树。', 409)
+
+
+def _drop(data: dict, target: str, identity: str) -> bool:
+    for row in data['worktrees']:
+        if row['path'] == target and row.get('identity') == identity:
+            data['worktrees'].remove(row)
+            data['occupancy'].pop(target, None)
+            return True
+    return False
+
+
+def removed(cwd: Path, selection: dict, result: dict) -> None:
+    if 'snapshot_identity' not in selection:
+        return
+    target, identity = selection['path'], selection['snapshot_identity']
+    try:
+        project = _project(cwd)
+        if not project:
+            return
+        path = project[2]
+        with _lock:
+            # A manual refresh already in flight may still have the old row in memory.
+            if path in _active:
+                _active[path].removed.append((target, identity))
+            data = _read(path)
+            if _drop(data, target, identity):
+                session._atomic_write_json(path, data)
+    except (OSError, ValueError):
+        # Do not report a failed deletion or invite a retry after a successful checkout operation.
+        result['snapshot_error'] = True
 
 
 def _paths(root: Path, kind: str, discover: bool) -> dict:
@@ -159,7 +198,10 @@ def _hg_info(main: Path, records: dict, row: dict) -> dict:
         return {}
     if path != main:
         hgshares._selectable(main, path, records)
-    return hgflow.current(path)
+    here = hgflow.current(path)
+    if path != main and not row.get('managed'):
+        here['canTrash'] = row.get('selectable') or hgshares.trusted_native(main, path)
+    return here
 
 
 def _build(bench, project, discover):
@@ -211,7 +253,10 @@ def _build(bench, project, discover):
                 yield 'ref', row
     require(_project(root) == project, STALE, 409)
     data['refreshed'] = time.time()
-    session._atomic_write_json(path, data)
+    with _lock:
+        for target, identity in _active[path].removed:
+            _drop(data, target, identity)
+        session._atomic_write_json(path, data)
     yield 'done', data
 
 
@@ -222,7 +267,7 @@ def refresh(bench, cwd: Path, discover: bool = False):
     require(not discover or kind == 'hg', STALE, 409)
     with _lock:
         owner = path not in _active
-        job = _active.setdefault(path, Future())
+        job = _active.setdefault(path, _Refresh())
     if not owner:
         job.result()
         yield {'stage': 'done', **read(cwd)}

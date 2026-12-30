@@ -1004,14 +1004,97 @@ def test_the_effort_buttons_are_those_the_picked_model_takes(tmp_path, page, mon
 def test_quality_commands_keep_separate_scopes_in_one_message(tmp_path, page):
     steps = {'review': '检查导出功能的边界条件', 'simplify': '只简化重复的校验逻辑',
              'refactor': '拆分导出模块的解析与写入职责', 'optimize': '降低大文件导出的峰值内存',
-             'verify': '运行导出相关测试', 'acceptance': '按原始需求逐项验收导出结果'}
-    check_command_message(tmp_path, page, steps, ('refactor', 'optimize', 'acceptance'), 'quality-commands')
+             'verify': '运行导出相关测试', 'qa': '连续导出并中途取消', 'acceptance': '按原始需求逐项验收导出结果'}
+    check_command_message(tmp_path, page, steps, ('refactor', 'optimize', 'qa', 'acceptance'), 'quality-commands')
 
 
 def test_workflow_commands_keep_separate_scopes_in_one_message(tmp_path, page):
     steps = {'impact': '分析修改导出逻辑的影响', 'debug': '定位并修复空文件导出失败的问题',
              'test': '补充空文件回归测试', 'commit': '只提交本次修复及测试', 'handoff': '整理交接说明'}
     check_command_message(tmp_path, page, steps, steps, 'workflow-commands')
+
+
+def test_dispatch_panel_follows_parent_and_opens_member(tmp_path, page):
+    from browser_ui import click
+
+    release = threading.Event()
+
+    def hold(_):
+        release.wait(60)
+        return [say('调度结束。')]
+
+    srv = FakeResponses([hold])
+    httpd, hub = serve(tmp_path, srv.url, page)
+    try:
+        page.set_viewport(1120, 750)
+        page.eval("freehandLanguage('zh')")
+        page.wait_for("view.commands.some(c => c.name === 'dispatch' && c.kind === 'builtin')")
+        send(page, '/dispatch 按计划并行开发，限时 3 小时')
+        page.wait_for("view.state?.busy && $('dispatch-panel').hidden")
+        parent = page.eval('view.session')
+        workers = []
+        for title in ('后端接口开发', '前端界面开发', '数据迁移', '回归测试准备'):
+            folder = session.create(tmp_path, interactive=True, web=True,
+                                    metadata={'title': title, 'tree_parent': parent})
+            workers.append(hub.controller(folder.name))
+        a, b, c, _ = workers
+        a.busy = b.busy = c.busy = True
+        c.questions.pending['q'] = {'id': 'q', 'wait': True, 'questions': [{'title': 'private text'}]}
+
+        def dispatch(op, **data):
+            return hub.workbench.post('dispatch', dict(session=parent, op=op, **data))
+
+        key = dispatch('start', budget=10800)['id']
+        dispatch('add', id=key, targets=[worker.dir.name for worker in workers])
+        box = "$('dispatch-panel')"
+        page.wait_for(f"{box}.innerText.includes('待回答') && {box}.innerText.includes('4 个对话')")
+        assert page.eval(f"{box}.querySelector('details').open && {box}.innerText.includes('/ 03:00:00')")
+        assert 'private text' not in page.eval(f'{box}.textContent')
+        assert page.eval("$('dispatch-panel').offsetWidth === $('composer').offsetWidth")
+        member_rows = "new Set([...document.querySelectorAll('.dispatch-member')].map(b => b.offsetTop)).size"
+        assert page.eval(member_rows) == 1
+        before = page.eval(f"{box}.querySelector('time').textContent")
+        page.wait_for(f"{box}.querySelector('time').textContent !== '{before}'")
+        review_screenshots(page, 'dispatch-panel')
+        click(page, '#dispatch-panel summary')
+        page.wait_for(f"!{box}.querySelector('details').open")
+        review_screenshots(page, 'dispatch-collapsed')
+        b.busy = False
+        dispatch('status', id=key)
+        page.wait_for(f"{box}.querySelectorAll('[data-state=idle]').length === 2")
+        assert not page.eval(f"{box}.querySelector('details').open")
+        click(page, '#dispatch-panel summary')
+        page.set_viewport(390, 760)
+        page.wait_for("document.querySelector('#dispatch-panel .dispatch-members').clientWidth < 390")
+        assert 1 < page.eval(member_rows) < len(workers)
+        review_screenshots(page, 'dispatch-mobile')
+        session.set_title(b.dir, '前端界面开发' * 12)
+        dispatch('status', id=key)
+        page.wait_for(f"{box}.querySelectorAll('.dispatch-name')[1].textContent.length > 50")
+        assert page.eval('''(() => {
+          const panel = $('dispatch-panel'), long = panel.querySelectorAll('.dispatch-name')[1];
+          return long.scrollWidth > long.clientWidth && panel.scrollWidth === panel.clientWidth
+            && panel.getBoundingClientRect().bottom <= $('composer').getBoundingClientRect().top;
+        })()''')
+        page.set_viewport(1120, 750)
+        _type(page, '保留这条补充要求')
+        click(page, '#dispatch-panel .dispatch-member')
+        page.wait_for(f"view.session === '{a.dir.name}' && {box}.hidden")
+        page.eval(f"openSession('{parent}')")
+        page.wait_for(f"!{box}.hidden && $('input').value === '保留这条补充要求'")
+        page.eval('window.__beforeReload = 1; location.reload()')
+        page.wait_for("!window.__beforeReload && typeof view !== 'undefined' && view.state && "
+                      "document.querySelectorAll('#dispatch-panel .dispatch-member').length === 4")
+        dispatch('finish', id=key)
+        page.wait_for(f'{box}.hidden')
+        dispatch('start')
+        page.wait_for(f"!{box}.hidden && !{box}.querySelector('time').textContent.includes('/')")
+        release.set()
+        page.wait_for(f"!view.state.busy && {box}.hidden")
+        assert len(srv.requests) == 1 and not page.exceptions
+    finally:
+        release.set()
+        stop(httpd, srv)
 
 
 def test_dispatch_command_chips_and_followup_scope(tmp_path, page):

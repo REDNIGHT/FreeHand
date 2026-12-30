@@ -433,16 +433,37 @@ def test_active_terminal_keeps_its_session_and_workspace(client, tmp_path):
     assert client.request(f"/api/sessions/{sid}/delete", {})[0] == 200
 
 
+def test_percent_saved_for_new_sessions_only_and_replaced_with_tokens_on_edit(client):
+    sid = create(client)
+    controller = client.hub.controller(sid)
+    path = controller.dir / "config.json"
+    controller._save_config({"context_window": 200000, "compaction_percent": 80})
+    percent = {"enabled": True, "threshold_percent": 65}
+    status, data = client.request(f"/api/sessions/{sid}/config", {"key": "compaction", "value": percent})
+    assert status == 200 and session.read_settings()["compaction"] == percent
+    saved = json.loads(path.read_text())
+    assert "compaction_percent" not in saved and "compaction_percent" not in controller.agent.cfg
+    assert saved["compaction"] == data["state"]["compaction"] == {"enabled": True, "threshold_tokens": 130000}
+    controller.configure("session_window", 400000)
+    assert json.loads(path.read_text())["compaction"] == saved["compaction"]
+    assert controller.state()["compaction_status"]["limit"] == 130000
+
+
 def test_compaction_settings_defaults_validation_and_current_session(client):
     sid = create(client)
     config = {"enabled": True, "threshold_tokens": 100000, "reserve_tokens": 16384, "keep_recent_tokens": 20000,
               "model_overrides": {"anthropic/claude-opus-5-5": {"threshold_tokens": 150000}}}
-    assert not client.hub.controller(sid).agent.cfg["compaction"]["enabled"]
+    initial = client.hub.controller(sid).agent.cfg["compaction"]
+    assert get(client, "advanced")[1]["values"]["compaction"] == {"enabled": True, "threshold_percent": 80}
+    assert initial["threshold_tokens"] == client.hub.controller(sid).agent.cfg["context_window"] * 0.8
+    assert "compaction" not in session.new_config(client.hub.cwd, interactive=False)
     assert post(client, "advanced", values={"compaction": config})[0] == 200
     assert get(client, "advanced")[1]["values"]["compaction"] == config
     assert session.new_config(client.hub.cwd, interactive=True)["compaction"] == config
-    assert not client.hub.controller(sid).agent.cfg["compaction"]["enabled"]
-    for value in (True, {"enabled": "true"}, {"threshold_tokens": -1}, {"model_overrides": {"x": {}}}):
+    assert client.hub.controller(sid).agent.cfg["compaction"] == initial
+    for value in (True, {"enabled": "true"}, {"threshold_tokens": -1}, {"model_overrides": {"x": {}}},
+                  {"threshold_percent": 101}, {"threshold_percent": 0},
+                  {"threshold_percent": 80, "threshold_tokens": 1}):
         assert post(client, "advanced", values={"compaction": value})[0] == 400
         assert client.request(f"/api/sessions/{sid}/config", {"key": "compaction", "value": value})[0] == 409
     status, data = client.request(f"/api/sessions/{sid}/config", {"key": "compaction", "value": config})

@@ -104,7 +104,8 @@ def queue(bench, c, cwd: Path, data: dict) -> dict:
         branch = hgflow.current(tree)['branch'] if kind == 'hg' else name
         target_id = checkout_draft._identity(tree, kind)
         require(target_id, STALE, 409)
-        pending = Pending(path, record, source, identity, target_id, original, branch, selection, previous)
+        pending = Pending(path=path, record=record, source=source, identity=identity, target_id=target_id,
+                          original=original, branch=branch, selection=selection, previous=previous)
         with c.lock:
             require(active(c, cwd) and c.checkout_turn is turn, STALE, 409)
             session._atomic_write_json(path, dict(record, phase='switch_pending'))
@@ -166,7 +167,10 @@ class Pending:
             problem = 'Worktree switch cancelled. 工作树切换已取消。'
         if problem:
             problem += f" Checkout: {self.record['tree']}"
-        phase = 'switched' if c.cwd == Path(self.record['tree']) else 'switch_failed' if success else 'switch_cancelled'
+        if c.cwd == Path(self.record['tree']):
+            phase = 'switched'
+        else:
+            phase = 'switch_failed' if success else 'switch_cancelled'
         try:
             session._atomic_write_json(self.path, dict(self.record, phase=phase))
         except OSError:

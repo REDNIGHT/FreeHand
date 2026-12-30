@@ -1,4 +1,4 @@
-"""Serialize publication of managed checkout bindings with the last occupancy check and removal."""
+"""Serialize publication of checkout bindings with the last occupancy check and removal."""
 from __future__ import annotations
 
 import contextlib
@@ -44,6 +44,28 @@ def valid_directory(name: object) -> bool:
     return not (ntpath.isreserved(name) if hasattr(ntpath, 'isreserved') else PureWindowsPath(name).is_reserved())
 
 
+def worktree_base(root: Path, kind: str) -> Path:
+    name = 'hg' if kind == 'hg' else re.sub(r'[^A-Za-z0-9_.-]', '-', root.name) or 'repository'
+    return auth.home().resolve() / 'worktrees' / name
+
+
+def worktree_name(base: Path, path: Path) -> str:
+    return path.relative_to(base).as_posix() if path.is_relative_to(base) else path.name
+
+
+def worktree_target(base: Path, directory: str) -> Path:
+    from freehand.workbench import require
+    parts = directory.split('/')
+    # Prefixes are grouping folders, never links or the contents of another checkout.
+    parent = base
+    for part in parts[:-1]:
+        parent /= part
+        require(parent.resolve() == parent and not (parent / '.git').exists() and not (parent / '.hg').exists(),
+                'Choose a separate prefix folder. 前缀不能指向链接或已有工作树。', 409)
+        parent.mkdir(exist_ok=True)
+    return parent / parts[-1]
+
+
 def within(path: Path, target: Path) -> bool:
     if path.is_relative_to(target):
         return True
@@ -63,7 +85,9 @@ def publication(*, blocking: bool = True):
 def binding(cwd: Path, *, restore: bool = False, blocking: bool = True):
     home = auth.home().resolve()
     path = cwd.resolve()
-    if not within(path, home / 'worktrees'):
+    # External Git worktrees and Hg Shares can also have conversations bound to subfolders.
+    if not within(path, home / 'worktrees') and not any(
+            (p / '.git').is_file() or (p / '.hg/sharedpath').is_file() for p in (path, *path.parents)):
         yield
         return
     # Hg callers acquire the Share registry lock first. Never wait on that lock while publishing a binding.

@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import base64
 import codecs
+import hashlib
 import json
 import os
 import shutil
+import tempfile
 import threading
 import time
 import uuid
@@ -26,7 +28,8 @@ from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 from freehand.extensions import history as replay
 from freehand.extensions import read_only, reopen_checkout, rewind, turn_prompt
 from freehand.extensions.context import interactive_context
-from freehand.runtime import imagefiles, osutil
+from freehand.extensions import compaction_settings
+from freehand.runtime import compaction, imagefiles, osutil
 from freehand.runtime.agent import Agent, Cancelled, Resume, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
@@ -172,7 +175,9 @@ class Controller:
         self.agent.steerable = True                # someone types here: a message can steer a running response
         hooks.attach(self.agent, session_dir, cwd)
         resumed = bool(self.agent.start())
+        session.fill_missing_window(self.agent.cfg)
         self.waterfall_stage = (waterfall.load_task(self.dir) or {}).get("stage")
+        session.apply_conversation_settings(self.agent)
         self.fresh = not resumed or not self.agent.items
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
         self.listeners: list[Callable[[dict[str, Any]], Any]] = []
@@ -185,6 +190,7 @@ class Controller:
         self.busy = False
         self.stopping = False
         self._interrupted_event: dict[str, Any] | None = None
+        self.last_turn: dict[str, Any] | None = None
         self.worker: threading.Thread | None = None
         self.queued: list[str] = []
         self.waiting: list[dict[str, Any]] = []
@@ -192,6 +198,7 @@ class Controller:
         self.deferred: list[tuple[str, list[tuple[str, bytes]]]] = []
         self.shell_proc: list[Any] | None = None       # the `!command` running, for Esc to stop
         self.shell_cancel: threading.Event | None = None
+        self.pending_session_only: set[str] = set()
         self.pending: dict[str, Any] = {}       # settings chosen mid-turn take effect once it is over
         self.tail: threading.Event | None = None          # set to stop reading the running command's output
         # Several file-revert notices can be visible at once. Never use the forced rewind's recovery slot.
@@ -207,6 +214,7 @@ class Controller:
         self.titling = False
         self.asked_at = 0.0                               # when the person last sent a message that started a turn
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
+        self._said_turn: int | None = None
         self._reply_start = 0                             # journal offset before the current call
         # Another Freehand process (the terminal, a second server) may run a turn of this session: it holds the
         # session's lock, and what it does goes into the journal. A watcher follows it for the page.
@@ -224,6 +232,7 @@ class Controller:
         self.suggestion_turn = (marker.get("turn_id") if isinstance(marker, dict)
                                 and marker.get("outcome") in ("replied", "done") else None)
         conversation_branch.initialize(self.dir, self.cwd)
+        waterfall.sync_read_only(self)  # A deferred move may have outlived the previous service.
         threading.Thread(target=self.watch, name="freehand-watch", daemon=True).start()
 
     # ---- what listeners get --------------------------------------------------------------------------------------- #
@@ -253,6 +262,7 @@ class Controller:
                 self._said += event["delta"]
             elif kind == "turn_end":
                 self._said = ""
+                self.last_turn = {"status": event.get("status"), "summary": str(event.get("summary") or "")[:300]}
             self.seq += 1
             event = {**event, "seq": self.seq}
             if kind == "returned":
@@ -298,11 +308,12 @@ class Controller:
                 return None
             with self.lock:
                 said, start, seq = self._said, self._reply_start, self.seq
+                turn = self._said_turn
                 returned = list(self.pending_returns.values())
             if said and self._reply_written(start, size):
                 said = ""
             if size == self._journal_size():
-                return {**page, "said": said, "seq": seq, "returned": returned}
+                return {**page, "said": said, "said_turn": turn, "seq": seq, "returned": returned}
         return None
 
     def replay_after(self, last_seq: int) -> list[dict[str, Any]] | None:
@@ -316,6 +327,12 @@ class Controller:
                 return None
             return [ev for ev in self.buffer if ev["seq"] > last_seq]
 
+    def dispatch_state(self) -> list[dict]:
+        return [run.panel(key) for key, run in self.dispatches.items()]
+
+    def dispatch_changed(self) -> None:
+        self.emit({"type": "dispatch_changed", "dispatches": self.dispatch_state()})
+
     def opening_state(self) -> dict[str, Any]:
         state = self.state()
         state['checkoutPreview'] = conversation_branch.preview(self.dir, Path(state['cwd']))
@@ -324,9 +341,12 @@ class Controller:
     def state(self) -> dict[str, Any]:
         """What an interface shows around the conversation: the model, the context, the cost."""
         cfg, m = self.agent.cfg, self.agent.meta
+        opts = compaction.settings(cfg)
+        limit = compaction.threshold(cfg, opts if opts["enabled"] else {**opts, "threshold_tokens": None})
         with self.lock:
             info = session.info(self.dir)
             waterfall.sync_archive(self, info)
+            dispatches = self.dispatch_state()
             waiting = [{**e, **_shown(e["text"])} for e in self.waiting]
             if self.wait_message:
                 waiting.append(self.wait_message.entry)
@@ -337,14 +357,17 @@ class Controller:
                 "retry": self.retry, "transport_notice": self.transport_notice,
                 "elsewhere": bool(self.elsewhere and not self.busy),
                 "pinned": bool(info.get("pinned")), "archived": bool(info.get("archived")),
-                "image_max_bytes": attachments.budget(cfg),
+                "image_max_bytes": attachments.budget(cfg), "images_dir": str(self.dir / "images"),
+                "workdir": str(cfg.get("workdir") or self.cwd),
                 "read_only": cfg.get("read_only") is True,
                 "input_locked": cfg.get("input_locked") is True,
                 "waterfall_stage": self.waterfall_stage,
                 "waterfall_locked": waterfall.input_locked(self),
                 "model": cfg.get("model"), "reasoning_effort": cfg.get("reasoning_effort"),
                 "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
-                "compaction": cfg.get("compaction"), "progress_updates": cfg.get("progress_updates") is True,
+                "compaction": dict(cfg.get("compaction") or {}), "compaction_status": {**opts, "limit": limit},
+                "progress_updates": cfg.get("progress_updates") is True,
+                "request_user_input": cfg.get("request_user_input", True) is True,
                 "next_question": cfg.get("next_question") is True, "suggestion_turn": self.suggestion_turn,
                 "provider": cfg.get("provider") or "openai-responses", "models_scope": ui.models_scope(cfg),
                 # which saved connection it runs on: the picker keeps recent and favorite models per connection
@@ -357,7 +380,7 @@ class Controller:
                 "steer": bool(hasattr(self.agent.provider, "steerable") and self.agent.provider.steerable(self.agent)),
                 "commands": m.get("bash_calls", 0), "items": len(self.agent.items),
                 "undo_off": self.snaps.disabled, "queued": queued,
-                "questions": self.questions.snapshot(),
+                "questions": self.questions.snapshot(), "dispatches": dispatches,
                 "queued_messages": waiting, "pending": dict(self.pending)}
 
     def questions_changed(self) -> None:
@@ -387,6 +410,17 @@ class Controller:
         except (OSError, ValueError):
             pass
 
+    def refresh_conversation_settings(self) -> None:
+        with self.lock:
+            if self.closed or self.busy:
+                return
+            was_enabled = self.agent.cfg.get("next_question") is True
+            if session.apply_conversation_settings(self.agent):
+                if was_enabled and not self.agent.cfg.get("next_question"):
+                    self.suggestions.cancel()
+                if self.listeners:
+                    self.emit({"type": "flags", "state": self.state()})
+
     def suggest(self, turn: str, *, cancel: bool = False) -> dict[str, Any]:
         with self.lock:
             if not turn or turn != self.suggestion_turn:
@@ -394,6 +428,8 @@ class Controller:
             if cancel:
                 self.suggestions.cancel(turn)
                 return {"turn": turn, "status": "cancelled", "text": ""}
+            # Another local service may have disabled suggestions since this tab opened.
+            self.refresh_conversation_settings()
             if self.closed or self.busy or self.elsewhere or self.agent.cfg.get("next_question") is not True:
                 return {"turn": turn, "status": "disabled", "text": ""}
             return self.suggestions.request(turn, self.agent.cfg, history_index(self.dir).recent_text(self.dir))
@@ -467,12 +503,17 @@ class Controller:
             size = self._journal_size()
             if size == self.journal_size and not self.elsewhere:
                 continue
-            was = self.elsewhere
-            now = self.locked_elsewhere()
-            if size == self.journal_size and now == was:
-                continue
             with self.lock:
                 if self.busy or self.closed:
+                    continue
+                # A local writer (notably record_merge) can call mine() between the poll and this lock.
+                # Recheck both the journal and the external writer before announcing a new page.
+                size = self._journal_size()
+                was = self.elsewhere
+                if size == self.journal_size and not was:
+                    continue
+                now = self.locked_elsewhere()
+                if size == self.journal_size and now == was:
                     continue
                 try:
                     page = history_page(self.dir)
@@ -482,6 +523,7 @@ class Controller:
                 self.invalidate_suggestion(persist=False)
                 self.journal_size = size
                 self.elsewhere = now
+                self.last_turn = None                      # another process ran a turn: ours is no longer the last
                 if not now:
                     self.agent.sync()
                     self.fresh = self.fresh and not self.agent.items
@@ -494,6 +536,7 @@ class Controller:
             start = self._journal_size()
             with self.lock:
                 self._said, self._said_at = "", len(self.agent.items)
+                self._said_turn = data.get("turn")
                 self._reply_start = start
             self.emit({"type": "model_call", "turn": data.get("turn")})
         elif kind == "stream":
@@ -651,6 +694,7 @@ class Controller:
             problem = session.credentials_problem(self.agent.cfg)
             if problem:
                 raise ControlError(problem)
+            waterfall.sync_read_only(self)
             if self.waterfall_stage == "queued":
                 waterfall.queue_reply(self, pending=True)
             self.invalidate_suggestion()
@@ -661,6 +705,7 @@ class Controller:
                 self.agent.load_prompt()
             self.agent.reset_cancel()
             self.stopping = False
+            self.last_turn = None  # A pause may arrive before the new worker starts.
             self.busy = True
             self.asked_at = time.time()
         if isinstance(text, str):
@@ -742,12 +787,17 @@ class Controller:
             message: str | Resume | None = text
             while message:
                 with self.lock:
+                    self.last_turn = None
                     self.checkout_turn = object()
                 if not self.turn(message, images):
                     break
                 with self.lock:
                     self.checkout_turn = None
-                    self.dispatches.clear()
+                    if self.dispatches:
+                        self.dispatches.clear()
+                        self.dispatch_changed()
+                    if self.stopping:
+                        break                        # Stop came while the finished turn's file changes were compared
                     # Leave follow-ups in their original slots until the chosen route is ready. On failure the
                     # normal checkout cleanup cancels any pending move and returns the unsent text and images.
                     changed = bool(self.pending)
@@ -871,26 +921,32 @@ class Controller:
 
     def apply_pending(self) -> str | None:
         """The model or effort chosen while the turn ran, set now that it is over (what could not be, said)."""
+        session.apply_conversation_settings(self.agent)
         pending, self.pending = self.pending, {}
+        local, self.pending_session_only = self.pending_session_only, set()
         connection = pending.pop("connection", None)
-        for key, value in sorted(pending.items(), key=lambda kv: kv[0] != "model"):    # the effort is the model's
+        # The window belongs to the displayed model; effort and compaction follow the next model.
+        order = {"session_window": 0, "model": 1}
+        for key, value in sorted(pending.items(), key=lambda kv: order.get(kv[0], 2)):
             if key == "reasoning_effort":
                 value = session.fit_effort(value, session.model_efforts(self.agent.cfg))
             try:
-                self.configure(key, value, connection if key == "model" else None, between_turns=True)
+                self.configure(key, value, connection if key == "model" else None,
+                               between_turns=True, session_only=key in local)
             except ControlError as exc:
                 return str(exc)
         return None
 
     def turn(self, text: str | Resume, images: list[tuple[str, bytes]]) -> bool:
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
+        session.apply_conversation_settings(self.agent)
         resuming = isinstance(text, Resume)
         asked = text if isinstance(text, str) else "Try again"
         at, sent = len(self.agent.items), time.time()
         tools_before = self.agent.meta["tool_calls"]
         entry = {"items": at, "commit": None, "text": asked[:4000], "time": sent}
         if isinstance(asked, _CommandText):
-            original = asked.display["text"].partition("\n\n<conversation_references>")[0]
+            original = attachments.reference_titles(asked.display["text"])
             entry["command_title"] = session.clip_title(" ".join(original.split(maxsplit=1)).splitlines()[0])
         slot: int | None = None
         snap: dict[str, str | None] = {}
@@ -931,10 +987,13 @@ class Controller:
         ready = self.snaps.checkpoint_async(asked.splitlines()[0][:80], record, after=self._last_snap)
         self._last_snap = ready
         self.agent.tools_gate = ready
-        parts = []
+        parts, pictures = [], []
         for _, data in images:
-            export.store_image(self.dir, data)
+            pictures.append(export.store_image(self.dir, data).name)
             parts.append(image_part(data))
+        if pictures:
+            # The live user bubble was shown before these files had names.
+            self.emit({"type": "stored_images", "n": self.asked_count(), "pictures": pictures})
         prefix = ""
         if isinstance(text, str):
             trusted = self.agent.cfg.get("project_instructions", True) is not False
@@ -1099,6 +1158,8 @@ class Controller:
                 raise ControlError("The file checkpoint is still being saved. Please try again shortly.")
             if self.workbench is not None:
                 take(self.workbench.lock)
+                if self.waterfall_stage == "running":
+                    take(self.workbench.hub.waterfall.lock)
             # Another process can still be writing after its session lock has been released.
             try:
                 stack.enter_context(session.checkpointing(self.dir, exclusive=True))
@@ -1324,10 +1385,12 @@ class Controller:
     def rewind(self, n: int, what: str, force: bool = False) -> dict[str, Any]:
         """Back to before the person's message number *n*: the "conversation", the "code", or "both". Returns the
         message's text, for the input, and the files whose changes by someone else *force* overwrote (put_back()
-        restores them). The notes to the model are the terminal interface's."""
+        restores them)."""
         self.idle()
         self.invalidate_suggestion()
-        self._wait_snapshot()
+        code, talk = what in ("code", "both"), what in ("conversation", "both")
+        if code:
+            self._wait_snapshot()
         shown = self.asked()
         if not 0 <= n < len(shown) or what not in ("conversation", "code", "both"):
             raise ControlError("There is no such message to go back to.")
@@ -1339,28 +1402,18 @@ class Controller:
         self.agent.prepare_rewind()
         cut = self.cut_point(record, text, sum(1 for f in firsts[:n] if f == firsts[n]))
         changes: list[tuple[str, str]] = []
-        if (record and record.get("commit") and not self.snaps.disabled
-                and self.snaps.has_checkpoint(record["commit"])):
-            try:
-                changes = self.snaps.changes_since(record["commit"])
-            except SnapshotError:
-                changes = []
-        code, talk = what in ("code", "both"), what in ("conversation", "both")
         if talk and cut is None:
             raise ControlError("A context edit took this message out of the transcript; only the files can go back.")
-        if code and not talk and not changes:
-            raise ControlError("The files have not changed since this message.")
-        more = f" and {len(changes) - 20} more" if len(changes) > 20 else ""
-        listing = ", ".join(p for _, p in changes[:20]) + more
         overwritten: list[str] = []
-        if code and record and changes:
+        if (code and record and record.get("commit") and not self.snaps.disabled
+                and self.snaps.has_checkpoint(record["commit"])):
             try:
                 changes = self.snaps.restore_to(record["commit"], require_end=True, force=force)
                 overwritten = self.snaps.overwritten[1] if self.snaps.overwritten else []
-                more = f" and {len(changes) - 20} more" if len(changes) > 20 else ""
-                listing = ", ".join(p for _, p in changes[:20]) + more
             except SnapshotError as exc:
                 raise ControlError(f"The files could not be restored: {exc}") from None
+        if not talk and not changes:
+            raise ControlError("The files have not changed since this message.")
         if talk and cut is not None:
             with self.lock:
                 self.agent.rewind_to(cut)
@@ -1370,12 +1423,13 @@ class Controller:
                 self.agent.journal("rewind", users=n)
                 self.agent.save_meta()
                 self.mine()
-            self.save_messages(records[:max(n - offset, 0)])
+                # A background checkpoint may just have filled in an earlier message's placeholder. Keep it,
+                # and truncate under the same lock as record() so a late callback cannot restore withdrawn rows.
+                self.save_messages(self.messages()[:max(n - offset, 0)])
             self.fresh = self.fresh or cut == 0
-            if not code and changes:
-                self.agent.notes.append("[harness] the user rewound the conversation to before one of their messages; "
-                                        f"the files kept the changes made after it: {listing}.")
         elif code and changes:
+            more = f" and {len(changes) - 20} more" if len(changes) > 20 else ""
+            listing = ", ".join(p for _, p in changes[:20]) + more
             self.agent.notes.append(f"[harness] the user put the files back as they were before their message "
                                     f"“{firsts[n][:80]}”: {listing}.")
         restored = shown[n].get("display") or {"text": text}
@@ -1464,11 +1518,47 @@ class Controller:
 
     IMAGE_FILE_MAX = 20_000_000
 
+    def reply_image_path(self, raw: str, turn: str) -> Path | None:
+        if not turn.isascii() or not turn.isdecimal() or len(turn) > 16:
+            return None
+        # Each model call has its own journal turn. A later chart can reuse the same temporary filename.
+        # Keep these with the blobs copied by a fork, never among the numbered user attachments.
+        folder = self.dir / imagefiles.DIRECTORY
+        saved = folder / f"reply-{turn}-{hashlib.sha256(raw.encode()).hexdigest()}"
+        return None if osutil.is_link(folder) or osutil.is_link(saved) else saved
+
+    def reply_image(self, raw: str, turn: str) -> tuple[bytes, str]:
+        """Freeze only inline images actually requested by the page, not file previews or Markdown examples."""
+        from freehand.server import ApiError
+        saved = self.reply_image_path(raw, turn)
+        if saved is None:
+            return self.image_file(raw)
+        folder = saved.parent
+        try:
+            if saved.is_file():
+                return self.image_file(str(saved))
+        except (OSError, ApiError):  # A damaged snapshot can be replaced if the original is still there.
+            pass
+        data, kind = self.image_file(raw)
+        try:
+            folder.mkdir(mode=0o700, exist_ok=True)
+            if osutil.is_link(folder):
+                return data, kind
+            file = tempfile.NamedTemporaryFile(dir=folder, delete=False)
+            try:
+                with file:
+                    file.write(data)
+                osutil.replace(file.name, saved)
+            finally:
+                Path(file.name).unlink(missing_ok=True)
+        except OSError:
+            pass  # A read-only session must still display the original image.
+        return data, kind
+
     def image_file(self, raw: str) -> tuple[bytes, str]:
         """An image the model shows in a reply (`![...](path)`): read for the page, but only an image (by its bytes),
         and only from the working directory, its Git worktrees, the session or the temp directories, so a reply
         cannot put an unrelated file of the machine on the page."""
-        import tempfile
         from freehand import workbench
         from freehand.runtime.agent import image_mime
         from freehand.server import ApiError
@@ -1499,8 +1589,12 @@ class Controller:
 
     def _save_config(self, changes: dict[str, Any]) -> None:
         cfg = json.loads(osutil.read_text(self.dir / "config.json"))
+        if "compaction" in changes:
+            cfg.pop("compaction_percent", None)
         cfg.update(changes)
         session._atomic_write_json(self.dir / "config.json", cfg)
+        if "compaction" in changes:
+            self.agent.cfg.pop("compaction_percent", None)
         self.agent.cfg.update(changes)
 
     def move(self, connection: Any, model: Any) -> None:
@@ -1519,25 +1613,35 @@ class Controller:
         connections.write_session_route(self.dir / "config.json", changes, removed)
         self.mine()                                  # the move is journaled
 
-    def configure(self, key: str, value: Any, connection: Any = None, *, between_turns: bool = False) -> None:
+    def configure(self, key: str, value: Any, connection: Any = None, *,
+                  between_turns: bool = False, session_only: bool = False) -> None:
         """The model or the reasoning effort of this session (and, like /model, of new ones). Chosen while the model
         works, it is set when the turn is over: a turn does not change model halfway. A model of another saved
         *connection* moves this conversation there; the default for new conversations stays what it was."""
         if key != "model" or connection == (self.agent.cfg.get("connection_id") or "current"):
             connection = None
-        if key == "reasoning_effort":
+        # A flow edit validates against the destination connection, not the one finishing this turn.
+        if key == "reasoning_effort" and not (session_only and self.busy and not between_turns):
             model = self.pending.get("model") or self.agent.cfg.get("model")
             offered = session.model_efforts(self.agent.cfg, model)
             if value not in offered:
                 raise ControlError(f"{model} takes the effort {ui.efforts_text(offered)}." if offered
                                    else f"The reasoning effort of {model} cannot be set.")
-        if key in ("progress_updates", "next_question", "read_only", "input_locked"):
+        if key in session.CONVERSATION_DEFAULTS:
             if type(value) is not bool:
                 raise ControlError(f"{key} must be true or false.")
-        elif key == "compaction":
-            from freehand.runtime.compaction import validate
+            session.save_setting(key, value)
+            self.refresh_conversation_settings()
+            return
+        if key in ("read_only", "input_locked"):
+            if type(value) is not bool:
+                raise ControlError(f"{key} must be true or false.")
+        elif key == "session_window":
+            if value is not None and (type(value) is not int or not 1 <= value <= 100_000_000):
+                raise ControlError("Invalid context_window token limit.")
+        elif key in ("compaction", "session_compaction"):
             try:
-                value = validate(value)
+                value = compaction_settings.validate(value)
             except ValueError as exc:
                 raise ControlError(str(exc)) from None
         elif key not in ("model", "reasoning_effort") or not isinstance(value, str) or not value:
@@ -1557,6 +1661,13 @@ class Controller:
                 self.emit({"type": "input_mode", **modes})
                 return
             if self.busy and not between_turns:
+                if key in ("compaction", "session_compaction"):
+                    # Both controls edit the same setting; the last choice also determines its scope.
+                    self.pending.pop("compaction" if key == "session_compaction" else "session_compaction", None)
+                if session_only:
+                    self.pending_session_only.add(key)
+                else:
+                    self.pending_session_only.discard(key)
                 self.pending[key] = value
                 if key == "model":                   # the connection belongs to the model chosen last
                     self.pending.pop("connection", None)
@@ -1566,6 +1677,15 @@ class Controller:
         self.suggestions.cancel()
         if connection:
             self.move(connection, value)
+            return
+        if key == "session_window":
+            self._save_config(session.set_window(self.agent.cfg, value))
+            return
+        if key in ("compaction", "session_compaction"):
+            native = compaction_settings.for_window(value, self.agent.cfg.get("context_window"))
+            self._save_config({"compaction": native})
+            if key == "compaction":
+                session.save_setting(key, value)
             return
         changes: dict[str, Any] = {key: value}
         if key == "model":
@@ -1579,10 +1699,9 @@ class Controller:
                 changes.update(route)
             changes.update(session.model_changes(self.agent.cfg, value))
         self._save_config(changes)
-        if key == "progress_updates":
-            self.agent.load_prompt()
         self.mine()                                  # a switch of API is journaled
         if key in ("model", "reasoning_effort"):
-            session.save_session_setting(self.agent.cfg, key, value)
+            if not session_only:
+                session.save_session_setting(self.agent.cfg, key, value)
         else:
             session.save_setting(key, value)

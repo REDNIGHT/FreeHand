@@ -6,7 +6,7 @@ from freehand import checkout_activity, conversation_branch, gitflow, hgshares, 
 from freehand.vcs import hg
 from test_gitflow import repo as git_repo
 from test_mercurial import client as hg_client, repo as hg_repo
-from test_workbench import client as git_client, create, get, git
+from test_workbench import client as git_client, create, get, git, post
 
 client = git_client
 mercurial = hg_client
@@ -73,6 +73,24 @@ def test_git_branch_view_unborn_detached_and_tracking(client):
     git(root, 'switch', '--detach')
     detached = read()
     assert detached['branch'] == '' and detached['branches'] == tracking['branches']
+
+
+def test_merge_rejects_changed_source_and_target_tips(client):
+    root = client.hub.cwd
+    git_repo(root)
+    git(root, 'branch', 'topic')
+    sid = create(client)
+    node = git(root, 'rev-parse', 'HEAD').strip()
+    confirmed = dict(action='merge', branch='refs/heads/topic', source_node=node,
+                     expected_branch='main', expected_node=node)
+    git(root, 'commit', '--allow-empty', '-m', 'advanced target')
+    assert post(client, 'git', sid, **confirmed)[0] == 409
+    confirmed['expected_node'] = git(root, 'rev-parse', 'HEAD').strip()
+    git(root, 'switch', 'topic')
+    git(root, 'commit', '--allow-empty', '-m', 'advanced source')
+    git(root, 'switch', 'main')
+    assert post(client, 'git', sid, **confirmed)[0] == 409
+    assert git(root, 'rev-parse', 'HEAD').strip() == confirmed['expected_node']
 
 
 def test_git_cleanup_context_uses_selected_mainline_and_tip_committer_time(client, monkeypatch):

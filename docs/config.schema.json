@@ -34,6 +34,10 @@
       "properties": {
         "added": { "$ref": "#/definitions/strings" },
         "hidden": { "$ref": "#/definitions/strings" },
+        "unloaded": {
+          "description": "Unloaded project paths mapped to the last question time for sidebar ordering.",
+          "type": "object", "additionalProperties": { "type": "number" }
+        },
         "names": {
           "description": "Custom project display names keyed by absolute folder path.",
           "type": "object", "additionalProperties": { "type": "string" }
@@ -237,6 +241,14 @@
     "additional_directories": {
       "description": "Additional folders for file completion by project path.", "type": "object",
       "additionalProperties": { "$ref": "#/definitions/strings" }
+    },
+    "project_memory": {
+      "description": "Optional notes shared each turn by conversations in a project, keyed by project path.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object", "required": ["enabled", "memory"],
+        "properties": {"enabled": {"type": "boolean"}, "memory": {"type": "string"}}
+      }
     },
     "project_scripts": {
       "description": "Saved Run menu commands by project path.", "type": "object",

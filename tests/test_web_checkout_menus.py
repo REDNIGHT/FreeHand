@@ -17,6 +17,99 @@ mercurial = hg_client
 repo = hg_repo
 
 
+def test_refresh_at_right_of_all_checkout_menus(client, chrome_page, tmp_path):
+    page, main = chrome_page, client.hub.cwd
+    git_repo(main)
+    git(main, 'worktree', 'add', '-b', 'feature', str(tmp_path / 'feature-worktree'))
+    sid = create(client)
+    save_worktrees(client)
+    start(page, client, sid)
+    page.eval('freehandLanguage("zh")')
+    for chip in ('worktree', 'branch', 'merge-target'):
+        page.wait_for(f"document.querySelector('.chip.{chip}')?.checkVisibility()")
+        click(page, f'.chip.{chip}')
+        page.wait_for("!!document.querySelector('.checkout-current :is(.tree-refresh,.ref-refresh):enabled')")
+        assert page.eval("""(() => {
+          const heading = document.querySelector('.checkout-current');
+          const right = el => el.getBoundingClientRect().right;
+          const edge = right(document.querySelector('.checkout-menu input[type=search]'));
+          const inset = parseFloat(getComputedStyle(heading).paddingRight);
+          return Math.abs(edge - right(heading.lastElementChild) - inset) < 1;
+        })()"""), chip
+        review_screenshots(page, f'checkout-refresh-{chip}')
+        key(page, 'Escape')
+    assert not page.exceptions
+
+
+def test_checkout_shortcuts_preserve_selection_and_search(client, chrome_page, tmp_path, monkeypatch):
+    from freehand import workbench
+    from test_web_timeline import hover
+    page, main = chrome_page, client.hub.cwd
+    git_repo(main)
+    other = tmp_path / '登录界面'
+    git(main, 'worktree', 'add', '-b', 'feature/login', str(other))
+    sid = create(client)
+    save_worktrees(client)
+    opened = []
+    monkeypatch.setattr(workbench.os, 'startfile', opened.append, raising=False)
+    run = workbench.run
+
+    def launch(cwd, args, *a, **kw):
+        if args[0] in ('/usr/bin/open', 'xdg-open'):
+            return opened.append(args[1])
+        return run(cwd, args, *a, **kw)
+
+    monkeypatch.setattr(workbench, 'run', launch)
+    start(page, client, sid)
+    page.eval('freehandLanguage("zh"); navigator.clipboard.writeText = async value => { window.copied = value; }')
+    for chip, expected in [('worktree', str(other)), ('branch', 'feature/login'), ('merge-target', 'feature/login')]:
+        page.wait_for(f"document.querySelector('.chip.{chip}')?.checkVisibility()")
+        click(page, f'.chip.{chip}')
+        page.wait_for("!!document.querySelector('.checkout-current :is(.tree-refresh,.ref-refresh):enabled')")
+        row = '.checkout-list [role=menuitem]'
+        if chip == 'merge-target':
+            assert page.eval("!document.querySelector('.no-mainline').closest('.checkout-option')")
+        hover(page, '.checkout-current' if chip == 'worktree' else '.checkout-current .picker-ref')
+        assert page.eval("""(() => {
+            const head = document.querySelector('.checkout-current');
+            const tools = head.querySelector('.checkout-tools').getBoundingClientRect();
+            const next = head.querySelector('.tree-count, .ref-refresh').getBoundingClientRect();
+            return next.left >= tools.right && next.left - tools.right <= 6;
+        })()""")
+        review_screenshots(page, 'shortcuts-header-' + chip)
+        click(page, '.checkout-current .checkout-tools button')
+        assert page.eval('window.copied') == (str(main) if chip == 'worktree' else 'main')
+        query = 'login'
+        page.call('Input.insertText', {'text': query})
+        page.wait_for(f"!!document.querySelector('{row}')")
+        assert page.eval(f"document.querySelector('{row}').title") == expected
+        width = page.eval("document.querySelector('.checkout-menu').offsetWidth")
+        hover(page, row)
+        controls = row + ' + .checkout-tools'
+        page.wait_for(f"getComputedStyle(document.querySelector('{controls}')).opacity === '1'")
+        assert page.eval("document.querySelector('.checkout-menu').offsetWidth") == width
+        assert page.eval("""(() => {
+            const row = document.querySelector('.checkout-option');
+            const tools = row.querySelector('.checkout-tools').getBoundingClientRect();
+            const tail = row.querySelector('.tree-count, [role=menuitem] > .i')?.getBoundingClientRect();
+            const end = row.getBoundingClientRect().right;
+            return tail ? tail.left >= tools.right && tail.left - tools.right <= 6 && end - tail.right <= 11
+                        : end - tools.right <= 16;
+        })()"""), chip
+        review_screenshots(page, 'shortcuts-' + chip)
+        click(page, controls + ' button')
+        page.wait_for(f"!!document.querySelector('{controls} .copied')")
+        assert page.eval('window.copied') == expected
+        if chip == 'worktree':
+            click(page, controls + ' button:last-child')
+            page.wait_for("performance.getEntriesByType('resource').some(e => e.name.endsWith('/open-folder'))")
+            assert opened == [str(other)]
+        assert page.eval('document.activeElement.value') == query
+        assert page.eval('!dialog.open') and page.eval('view.state.cwd') == str(main)
+        key(page, 'Escape')
+    assert git(main, 'branch', '--show-current').strip() == 'main' and not page.exceptions
+
+
 def test_dual_picker_draft_and_cancel(client, chrome_page, tmp_path):
     page, main = chrome_page, client.hub.cwd
     git_repo(main)
@@ -122,7 +215,7 @@ def test_failed_snapshot_row_can_be_selected_again(mercurial, repo, chrome_page,
     page.eval(f'openFolder({str(repo)!r})')
     page.wait_for("!!document.querySelector('.draft-message:empty')", 35)
     click(page, '.draft-trees .draft-option[title*="/review-"]')
-    page.wait_for("document.querySelector('.draft-bookmark')?.textContent === 'review'", 35)
+    page.wait_for("document.querySelector('.draft-summary [name=bookmark]')?.value === 'review'", 35)
     assert page.eval('freehandNewSession(true)')['worktree']['path'] == str(target)
     assert not page.exceptions
 

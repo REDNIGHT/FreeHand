@@ -19,8 +19,9 @@ from pathlib import Path
 from typing import Any, BinaryIO, Callable, Iterator
 
 from freehand import attachments, modelmetadata, safepath, vcs
+from freehand.extensions import compaction_settings
 from freehand.runtime import auth, imagefiles, osutil, providers
-from freehand.runtime.agent import DEFAULT_CONFIG, base_model, supports_persistent
+from freehand.runtime.agent import DEFAULT_CONFIG, Agent, base_model, supports_persistent
 
 PROMPT = Path(__file__).resolve().parent / "prompt.md"
 DEFAULT_MODEL = "gpt-6.1-sol"
@@ -174,9 +175,8 @@ def read_settings() -> dict[str, Any]:
     if not isinstance(data, dict):
         raise SettingsError(f"{path} must hold a JSON object ({{...}}), not {type(data).__name__}. Fix it, or move "
                             "the file away to start from the defaults.")
-    from freehand.runtime.compaction import validate
     try:
-        validate(data.get("compaction"))
+        compaction_settings.validate(data.get("compaction"))
     except ValueError as exc:
         raise SettingsError(f"{path}: {exc}") from None
     return data
@@ -189,6 +189,26 @@ def load_settings() -> dict[str, Any]:
         return read_settings()
     except SettingsError:
         return {}
+
+
+CONVERSATION_DEFAULTS = {"progress_updates": True, "request_user_input": True, "next_question": False}
+
+
+def apply_conversation_settings(agent: Agent) -> bool:
+    """Overlay preferences between interactive turns without rewriting any session's config.json."""
+    try:
+        settings = read_settings()
+    except SettingsError:
+        return False  # Keep the last good choices while the user repairs the file.
+    changes = {}
+    for key, default in CONVERSATION_DEFAULTS.items():
+        value = settings.get(key, default)
+        if type(value) is bool and agent.cfg.get(key) is not value:
+            changes[key] = value
+    agent.cfg.update(changes)
+    if "progress_updates" in changes or "request_user_input" in changes:
+        agent.load_prompt()
+    return bool(changes)
 
 
 def gateway() -> dict[str, Any] | None:
@@ -287,23 +307,47 @@ def fit_effort(effort: Any, efforts: list[str]) -> Any:
     return min(choices, key=lambda e: (abs(levels.index(e) - at), -levels.index(e)))
 
 
+def window_key(config: dict[str, Any], model: str) -> str:
+    return f"{config.get('connection_id') or 'current'}/{model}"
+
+
+def _model_window(config: dict[str, Any], model: str) -> int | None:
+    """Use the conversation override, then the connection's model and default limits, then the catalog."""
+    manual = (config.get("session_windows") or {}).get(window_key(config, model))
+    options = (config.get("model_options") or {}).get(model) or {}
+    defaults = config.get("model_defaults") or {}
+    window = manual or options.get("context_window") or defaults.get("context_window")
+    # Copilot auto is a router, not the unrelated model named "auto" in a shared catalog.
+    if window or (config.get("provider") == providers.COPILOT and model == "auto"):
+        return window
+    return context_window(model)
+
+
+def set_window(config: dict[str, Any], value: int | None) -> dict[str, Any]:
+    """A conversation override must not replace the connection's model options or its automatic limits."""
+    model = config["model"]
+    windows = dict(config.get("session_windows") or {})
+    key = window_key(config, model)
+    if value is None:
+        windows.pop(key, None)
+    else:
+        windows[key] = value
+    window = _model_window({**config, "session_windows": windows}, model)
+    return {"session_windows": windows, "context_window": window}
+
+
 def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
     """Only explicitly configured per-model options override connection defaults. An effort the model does not take
     becomes the nearest one it does."""
-    # Copilot auto is a router, not the unrelated model named "auto" in a shared catalog.
-    routed = config.get("provider") == providers.COPILOT and model == "auto"
     options = config.get("model_options") or {}
-    if not options:
-        window = (config.get("model_defaults") or {}).get("context_window")
-        changed: dict[str, Any] = {"context_window": window or (None if routed else context_window(model))}
-    else:
+    changed: dict[str, Any] = {}
+    if options:
         defaults = config.get("model_defaults") or {}
-        changed = {k: defaults.get(k) for k in ("context_window", "max_output_tokens", "image_max_bytes",
-                                                "request_extra", "service_tier")}
+        for key in ("max_output_tokens", "image_max_bytes", "request_extra", "service_tier"):
+            changed[key] = defaults.get(key)
         changed["reasoning_effort"] = defaults.get("reasoning_effort", DEFAULT_CONFIG["reasoning_effort"])
         changed.update({k: v for k, v in (options.get(model) or {}).items() if v is not None})
-        if not routed and not changed.get("context_window"):
-            changed["context_window"] = context_window(model)
+    changed["context_window"] = _model_window(config, model)
     effort = changed.get("reasoning_effort", config.get("reasoning_effort"))
     # A deliberate model switch can refit the effort. Reopening the same configuration must not
     # silently downgrade Persistent if the connection no longer supports it.
@@ -313,6 +357,16 @@ def model_changes(config: dict[str, Any], model: str) -> dict[str, Any]:
     if fitted != effort:
         changed["reasoning_effort"] = fitted
     return changed
+
+
+def fill_missing_window(config: dict[str, Any]) -> None:
+    """Resolve a previously unknown window in memory without reapplying unrelated model defaults."""
+    model = config.get("model")
+    if config.get("context_window") is not None or not model:
+        return
+    window = _model_window(config, model)
+    if window:
+        config["context_window"] = window
 
 
 def apply_run_overrides(config: dict[str, Any], overrides: dict[str, Any]) -> None:
@@ -765,6 +819,7 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
         config.update(max_turns=None, reasoning_summary="auto")   # no turn cap: the person can interrupt any time
         # Someone is watching: tell them what is happening unless they said no. Headless runs keep the runtime's off.
         config.setdefault("progress_updates", True)
+        config["compaction"] = compaction_settings.defaults(config)
     config["gateway"] = gw
     config["connection_id"] = settings.get("active_connection") or "current"
     config["model_defaults"] = {k: (overrides or {}).get(k, config.get(k)) for k in
@@ -777,6 +832,8 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
         config["context_window"] = context_window(str(config["model"])) if config.get("model") else None
     if config.get("reasoning_effort") != "persistent":
         config["reasoning_effort"] = fit_effort(config.get("reasoning_effort"), model_efforts(config))
+    if "threshold_percent" in (config.get("compaction") or {}):
+        config["compaction"] = compaction_settings.for_window(config["compaction"], config.get("context_window"))
     # Last, once the address is settled: the provider's own key only goes to the provider's own address.
     config["api_key_env"] = providers.key_env(config, providers.get(config.get("provider")))
     return config
@@ -834,6 +891,10 @@ def create_like(source: Path, cwd: Path, **kwargs: Any) -> Path:
     project = project_path(info)
     worktree = {**(info.get("worktree") or {}), "project": project} if project and project != str(cwd) else None
     return create(cwd, project=project is not None, worktree=worktree, **kwargs)
+
+
+def unloaded_projects() -> dict[str, float]:
+    return (load_settings().get("web_projects") or {}).get("unloaded") or {}
 
 
 def project_path(info: dict[str, Any]) -> str | None:
@@ -898,6 +959,16 @@ def _transcript_items(d: Path) -> list[dict[str, Any]]:
 
 def first_user_text(d: Path) -> str:
     """The person's first words in the session, without the context block that precedes them."""
+    try:
+        stamp = _stamp(d / "transcript.json")
+    except OSError:
+        return ""
+    return _fallback_title(d, stamp) if stamp else ""
+
+
+# Status, sidebar and checkout requests share a short title, never the parsed transcript.
+@lru_cache(maxsize=256)
+def _fallback_title(d: Path, stamp: tuple[int, ...]) -> str:
     for it in _transcript_items(d):
         if it.get("role") == "user":
             content = it.get("content") or []
@@ -909,7 +980,10 @@ def first_user_text(d: Path) -> str:
             else:
                 text = ""
             text = text.rsplit("</context>", 1)[-1].strip()
-            return attachments.message_title(text) or (clip_title(text.splitlines()[0]) if text else "")
+            title = attachments.message_title(text)
+            if title or not text:
+                return title
+            return clip_title(attachments.reference_titles(text).splitlines()[0])
     return ""
 
 
@@ -977,6 +1051,14 @@ class SidebarIndex:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._entries: dict[Path, _SidebarEntry] = {}
+
+    def unload(self, project: str) -> None:
+        # Keep the headers needed for filtering, but release the cached conversation summaries.
+        with self._lock:
+            for entry in self._entries.values():
+                if project_path(entry.header) == project:
+                    entry.summary = {}
+                    entry.files = ()
 
     def read(self, include: Callable[[dict[str, Any]], bool]) -> list[dict[str, Any]]:
         root = sessions_dir()
@@ -1489,26 +1571,31 @@ def skills(cwd: Path, project: bool = True) -> list[dict[str, Any]]:
     description. One entry per name; a later directory (the project's) replaces an earlier one (the person's)."""
     found: dict[str, dict[str, Any]] = {}
     for root, source in skill_dirs(cwd, project).items():
+        for skill in skills_in(root, source):
+            found[skill["name"]] = skill
+    return list(found.values())
+
+
+def skills_in(root: Path, source: str) -> Iterator[dict[str, Any]]:
+    try:
+        entries = sorted(root.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        f = entry / "SKILL.md"
         try:
-            entries = sorted(root.iterdir())
+            if not f.is_file():
+                continue
+            with f.open("rb") as stream:
+                meta, complete = _parse_header(_skill_lines(stream))
         except OSError:
             continue
-        for entry in entries:
-            f = entry / "SKILL.md"
-            try:
-                if not f.is_file():
-                    continue
-                with f.open("rb") as stream:
-                    meta, complete = _parse_header(_skill_lines(stream))
-            except OSError:
-                continue
-            name = meta.get("name") or f.parent.name
-            found[name] = {
-                "name": name, "description": " ".join((meta.get("description") or "").split())[:500],
-                "path": str(f), "source": source,
-                "model_invocation": complete and _model_invocation(meta.get("disable-model-invocation")),
-            }
-    return list(found.values())
+        name = meta.get("name") or f.parent.name
+        yield {
+            "name": name, "description": " ".join((meta.get("description") or "").split())[:500],
+            "path": str(f), "source": source,
+            "model_invocation": complete and _model_invocation(meta.get("disable-model-invocation")),
+        }
 
 
 def _model_invocation(value: str | None) -> bool:

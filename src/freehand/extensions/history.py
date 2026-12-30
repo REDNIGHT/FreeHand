@@ -18,6 +18,16 @@ from freehand.extensions import history_store
 from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
 
 
+def assistant_records(controller) -> Iterator[dict[str, Any]]:
+    # Streaming events can omit replies. The last model call starts after earlier turns and tool calls.
+    with (controller.dir / 'log' / 'journal.jsonl').open('rb') as stream:
+        stream.seek(controller._reply_start)
+        for line in stream:
+            record = json.loads(line)
+            if record.get('kind') == 'assistant':
+                yield record
+
+
 def display_text(ev: dict[str, Any]) -> str:
     return ev["display"]["text"] if ev.get("display") else export.user_text(str(ev.get("text") or ""))
 
@@ -44,7 +54,7 @@ def display_events(entries: Iterator[dict[str, Any]], lazy: bool, asked: int) ->
         elif k == "shared":
             out.append({"type": "shared", "text": clip(e["text"])})
         elif k == "assistant":
-            out.append({"type": "assistant", "text": e["text"], "at": e.get("ts")})
+            out.append({"type": "assistant", "text": e["text"], "at": e.get("ts"), "turn": e.get("turn")})
         elif k == "reasoning":
             out.append({"type": "thought", "text": e["text"], "at": e.get("ts")})
         elif k == "finish":
@@ -209,6 +219,8 @@ class TurnHistoryIndex:
         return {"history": display_events(entries, False, first), "previews": previews, "older": older}
 
 
+STALE_HISTORY = "This conversation changed. Reopen it to load the current history."
+PAGE_TURNS = 3
 PAGE_EVENTS = 80
 OUTPUT_BYTES = 64 * 1024
 
@@ -307,7 +319,7 @@ class HistoryIndex:
 
     def read(self, d: Path, segment: int) -> list[dict[str, Any]]:
         if not 0 <= segment < len(self.segments):
-            raise ControlError("This conversation changed. Reopen it to load the current history.")
+            raise ControlError(STALE_HISTORY)
         asked = bisect_left(self.turns, self.segments[segment])
         with (d / "log" / "journal.jsonl").open("rb") as f:
             entries = export._timeline(d, True, source=self.records(f, segment), image_start=self.images[segment])
@@ -352,12 +364,12 @@ def locate(d: Path, index: HistoryIndex, key: str, loaded: dict) -> tuple[int, i
         events = loaded[segment]
         if i < len(events) and event_key(segment, i, events[i]) == key:
             return segment, i, events
-    raise ControlError("This conversation changed. Reopen it to load the current history.")
+    raise ControlError(STALE_HISTORY)
 
 
 def turn_segment(index: HistoryIndex, n: int) -> int:
     if not 0 <= n < len(index.turns):
-        raise ControlError("This conversation changed. Reopen it to load the current history.")
+        raise ControlError(STALE_HISTORY)
     return bisect_left(index.segments, index.turns[n])
 
 
@@ -398,7 +410,7 @@ def history_around(d: Path, n: int, until: int, after: str = "", boundary: str =
     if boundary:
         last, offset, _ = locate(d, index, boundary, {})
         if last < stop or (until + 1 < len(index.turns) and last >= turn_segment(index, until + 1)):
-            raise ControlError("This conversation changed. Reopen it to load the current history.")
+            raise ControlError(STALE_HISTORY)
         end = (last, offset)
     i = 0
     if after:
@@ -411,7 +423,7 @@ def history_around(d: Path, n: int, until: int, after: str = "", boundary: str =
     while (segment, i) < end:
         for j in range(i, end[1] if segment == end[0] else len(events)):
             event = events[j]
-            if len(result["history"]) >= PAGE_EVENTS or ("n" in event and turns >= 3):
+            if len(result["history"]) >= PAGE_EVENTS or ("n" in event and turns >= PAGE_TURNS):
                 result["after"] = event_key(segment, j, event)
                 return result
             result["history"].append(page_event(event, segment, j))
@@ -427,6 +439,9 @@ def history_page(d: Path, before: str = "") -> dict[str, Any]:
     index = history_index(d)
     segment = len(index.segments) - 1
     page: list[dict[str, Any]] = []
+    # A rolling page can start mid-reply, with no turn number and even identical repeated paragraphs.
+    # Only recent snapshots need positions for matching their overlap; older pages have a fixed cursor.
+    positions = [] if not before else None
     turns = 0
     cursor = None
     while segment >= 0 or before:
@@ -439,8 +454,10 @@ def history_page(d: Path, before: str = "") -> dict[str, Any]:
         for i in range(end - 1, -1, -1):
             event = events[i]
             page.append(page_event(event, segment, i))
+            if positions is not None:
+                positions.append(f"{segment}:{i}")
             turns += "n" in event
-            if len(page) == PAGE_EVENTS or turns == 3:
+            if len(page) == PAGE_EVENTS or turns == PAGE_TURNS:
                 if segment or i:
                     cursor = event_key(segment, i, events[i])
                 break
@@ -455,12 +472,14 @@ def history_page(d: Path, before: str = "") -> dict[str, Any]:
         first = next(i for i, event in enumerate(page) if "n" in event)
         result["history"] = page[first:]
         user = page[first]
-        start = bisect_left(index.segments, index.turns[user["n"]])
+        start = turn_segment(index, user["n"])
         result["before"] = event_key(start, 0, user)
     elif cursor and not turns:
         n = bisect_left(index.turns, index.segments[segment] + 1) - 1
         if n >= 0:
             result["asked"] = index.question(d, n)
+    if positions:
+        result["positions"] = positions[:len(result["history"])][::-1]
     return result
 
 

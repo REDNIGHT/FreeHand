@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys
 from io import BytesIO
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -21,19 +22,30 @@ def conversation_references(refs: list[dict[str, str]]) -> str:
     return f'<conversation_references>{data}</conversation_references>'
 
 
-def message_title(text: str) -> str:
-    """A references-only message has no natural first line. Keep each chip's name, not its wire format."""
-    start, end = "<conversation_references>", "</conversation_references>"
-    if not (text.startswith(start) and text.endswith(end)):
-        return ""
+REFERENCE = re.compile(r"<conversation_references>(\[[^<]*\])</conversation_references>")
+
+
+def _reference_label(match: re.Match) -> str:
     try:
-        refs = json.loads(text[len(start):-len(end)])
+        refs = json.loads(match[1])
     except (ValueError, RecursionError):
         return ""
-    if not isinstance(refs, list) or not all(
-            isinstance(r, dict) and isinstance(r.get("title"), str) and isinstance(r.get("id"), str) for r in refs):
+    if not all(isinstance(r, dict) and isinstance(r.get("title"), str) and isinstance(r.get("id"), str) for r in refs):
         return ""
     return " · ".join(r["title"] or r["id"] for r in refs)
+
+
+def reference_titles(text: str) -> str:
+    """A conversation label in a title should never expose the wire format."""
+    return REFERENCE.sub(lambda m: _reference_label(m) or m[0], text)
+
+
+def message_title(text: str) -> str:
+    """A references-only message has no natural first line. Keep each chip's name, not its wire format."""
+    if not text.startswith("<conversation_references>") or REFERENCE.sub("", text).strip():
+        return ""
+    names = [_reference_label(m) for m in REFERENCE.finditer(text)]
+    return " · ".join(names) if all(names) else ""
 
 
 def budget(cfg: dict[str, Any]) -> int:

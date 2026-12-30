@@ -30,12 +30,8 @@ window.freehandWaterfall = (() => {
   }).observe(frame);
   const addFlow = button('icon wf-add', 'Add flow', icon('plus'));
   addFlow.onclick = guard(add);
-  const refresh = button('icon', tr('Refresh flows', '刷新流'), icon('refresh'));
-  refresh.onclick = guard(() => {
-    // CLI archive changes don't emit browser events. Refresh the open task without reloading its history.
-    const current = view.state?.waterfall_stage && view.state.project === path;
-    return load(path, current ? view.session : null);
-  });
+  const refresh = button('icon', 'Refresh flows', icon('refresh'));
+  refresh.onclick = guard(() => load(path, true));
   $('waterfall').querySelector('.side-tools').append(refresh);
   const act = (action, data, project = path) => api(`${url}/${action}`, {path: project, ...data});
   const select = id => {
@@ -49,9 +45,9 @@ window.freehandWaterfall = (() => {
       path = projectList = null;
       return;
     }
-    const list = view.overview?.projects;
-    if (!list || list === projectList) return;
-    projectList = list;
+    if (!view.overview || view.overview.projects === projectList) return;
+    projectList = view.overview.projects;
+    const list = projectList.filter(p => !p.unloaded);
     const current = [path, selected.path, view.cwd].find(p => list.some(item => item.path === p)) || list[0]?.path;
     projects.replaceChildren(...list.map(p => {
       const b = button('wf-project', p.path, icon('folder'), el('bdi', 'raw', p.name));
@@ -60,9 +56,16 @@ window.freehandWaterfall = (() => {
       return b;
     }));
     if (current && path !== current) guard(load)(current);
-    if (!current) { addFlow.remove(); board.replaceChildren(); }
+    if (!current) {
+      stream?.abort();
+      ++request;
+      path = null;
+      lanes = [];
+      addFlow.remove();
+      board.replaceChildren();
+    }
   }
-  async function load(project, sid) {
+  async function load(project, manual = false) {
     stream?.abort();
     const ticket = ++request;
     if (path !== project) {
@@ -74,7 +77,9 @@ window.freehandWaterfall = (() => {
       for (const b of projects.children) b.setAttribute('aria-pressed', String(b.title === path));
     }
     if (!project) return;
-    const data = await api(url + query(path) + (sid ? `&session=${encodeURIComponent(sid)}` : ''));
+    // Only an explicit refresh settles finished turns and rechecks the open task's input mode.
+    const session = view.state?.waterfall_stage && view.state.project === path ? view.session : null;
+    const data = manual ? await act('refresh', {session}, project) : await api(url + query(path));
     if (ticket !== request) return;
     if (data.state && data.state.id === view.session) {
       setState(data.state);
@@ -96,6 +101,20 @@ window.freehandWaterfall = (() => {
     for (const f of flows) if (changes[f.id]) f.versions = changes[f.id];
     if (expanded === 'versions' && lanes.includes(flows[0]) && Object.keys(changes).length) paint();
   });
+  function applyUpdates(flows) {
+    const updates = new Map(flows.map(f => [f.id, f]));
+    const finished = [];
+    for (const lane of lanes) {
+      const next = updates.get(lane.id);
+      if (!next) continue;
+      if (next.problem && next.problem !== lane.problem) toast(`${lane.title}: ${next.problem}`);
+      const running = lane.rows.find(r => r.stage === 'running');
+      if (running && !next.rows.some(r => r.id === running.id && r.stage === 'running')) finished.push(lane);
+      Object.assign(lane, next);
+    }
+    paint();
+    return finished;
+  }
   async function watch(signal) {
     try {
       const response = await fetch(url + '/events' + query(path), {headers: window.freehandAuthHeaders(), signal});
@@ -106,17 +125,7 @@ window.freehandWaterfall = (() => {
         const lines = (buffer + chunk).split('\n');
         buffer = lines.pop();
         for (const line of lines) if (line) {
-          const update = JSON.parse(line).flows;
-          const finished = [];
-          for (const f of lanes) {
-            const next = update.find(item => item.id === f.id);
-            if (!next) continue;
-            if (next.problem && next.problem !== f.problem) toast(`${f.title}: ${next.problem}`);
-            const running = f.rows.find(r => r.stage === 'running');
-            if (running && !next.rows.some(r => r.id === running.id && r.stage === 'running')) finished.push(f);
-            Object.assign(f, next);
-          }
-          paint();
+          const finished = applyUpdates(JSON.parse(line).flows);
           if (expanded === 'versions' && finished.length) await refreshVersions(finished);
         }
       }
@@ -203,7 +212,7 @@ window.freehandWaterfall = (() => {
     const after = stage === 'queued' && anchor ? !belowAnchor : belowAnchor;
     return change('move', {flow, id, stage, anchor, after});
   }
-  function archiveChanged({id, project}) {
+  function tasksChanged({id, project}) {
     if (id === view.session) refreshTask();
     if (project === path) return load(path);
   }
@@ -343,13 +352,15 @@ window.freehandWaterfall = (() => {
     const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('width', area.scrollWidth);
     svg.setAttribute('height', area.scrollHeight);
+    const nodes = [...area.querySelectorAll('[data-node]')];
+    const parent = area.getBoundingClientRect();
     const position = b => {
-      const rect = b.getBoundingClientRect(), parent = area.getBoundingClientRect();
+      const rect = b.getBoundingClientRect();
       return [rect.left - parent.left + rect.width / 2, rect.top - parent.top + rect.height / 2];
     };
     for (const b of area.querySelectorAll('[data-merge]')) {
-      const source = [...area.querySelectorAll('[data-node]')].find(other =>
-        other.dataset.node === b.dataset.merge && other.closest('.wf-cell') !== b.closest('.wf-cell'));
+      const cell = b.closest('.wf-cell');
+      const source = nodes.find(other => other.dataset.node === b.dataset.merge && other.closest('.wf-cell') !== cell);
       if (!source) continue;
       const [x, y] = position(b), [u, v] = position(source), line = document.createElementNS(ns, 'path');
       line.setAttribute('d', `M${x} ${y} C${x} ${v},${u} ${y},${u} ${v}`);
@@ -459,7 +470,6 @@ window.freehandWaterfall = (() => {
     return {count, base, step};
   }
   function fitColumns(track, views) {
-    if (!views.length) return;
     fittedWidth = frame.clientWidth;
     const {count, base, step} = columnSizes(fittedWidth);
     wideCount = count;
@@ -481,30 +491,10 @@ window.freehandWaterfall = (() => {
     if (wideCount) return;
     frame.querySelector('.wf-controls.wf-wide')?.scrollIntoView({block: 'nearest', inline: 'nearest'});
   }
-  function paint(reveal = false) {
-    if (!path) return;
-    if (detail?.path === path && detail.body.isConnected) {
-      const lane = lanes.find(f => f.id === detail.id);
-      if (lane) describe(detail.body, lane, lanes);
-    }
-    const track = el('div', 'wf-track'), top = el('div', 'wf-grid wf-top'), bottom = el('div', 'wf-grid wf-bottom');
-    const state = scroll.get(path) || {};
-    scroll.set(path, state);
-    if (!viewport.isConnected) board.replaceChildren(viewport);
-    const views = lanes.map(laneView);
-    fitColumns(track, views);
-    top.append(el('span'));
+  function laneFooter(views) {
+    const bottom = el('div', 'wf-grid wf-bottom');
     bottom.append(el('span'));
-    for (const lane of views) {
-      const header = el('div', 'wf-top-cell');
-      header.append(plus(lane.flow));
-      top.append(header);
-      bottom.append(laneControls(lane));
-    }
-    track.append(top);
-    const summary = expanded ? summaries(views) : [];
-    if (expanded) track.append(...summary);
-    else track.append(columns(views));
+    for (const lane of views) bottom.append(laneControls(lane));
     const footer = el('div', 'wf-footer');
     const count = lanes.reduce((total, f) => total + f.archived.length, 0);
     const archive = expanded === 'archive' ? tr('Collapse archive', '收起归档') : tr('Expand archive', '展开归档');
@@ -523,22 +513,51 @@ window.freehandWaterfall = (() => {
       footer.append(toggle);
     }
     footer.append(bottom);
-    track.append(footer);
+    return footer;
+  }
+  function boardTrack() {
+    const track = el('div', 'wf-track');
+    if (!lanes.length) {
+      const empty = button('wf-empty', '', icon('plus'), tr('Add first flow', '添加第一条流'));
+      empty.onclick = guard(add);
+      track.append(empty);
+      return track;
+    }
+    const views = lanes.map(laneView);
+    fitColumns(track, views);
+    const top = el('div', 'wf-grid wf-top');
+    top.append(el('span'));
+    for (const lane of views) {
+      const header = el('div', 'wf-top-cell');
+      header.append(plus(lane.flow));
+      top.append(header);
+    }
+    track.append(top);
+    if (expanded) track.append(...summaries(views));
+    else track.append(columns(views));
+    track.append(laneFooter(views));
+    return track;
+  }
+  function paint(reveal = false) {
+    if (!path) return;
+    if (detail?.path === path && detail.body.isConnected) {
+      const lane = lanes.find(f => f.id === detail.id);
+      if (lane) describe(detail.body, lane, lanes);
+    }
+    const state = scroll.get(path) || {};
+    scroll.set(path, state);
+    if (!viewport.isConnected) board.replaceChildren(viewport);
+    const track = boardTrack();
     frame.replaceChildren(track);
     const position = expanded || 'top';
     viewport.onscroll = () => {
       state.left = viewport.scrollLeft;
       state[position] = viewport.scrollTop;
     };
-    if (!lanes.length) {
-      const empty = button('wf-empty', '', icon('plus'), tr('Add first flow', '添加第一条流'));
-      empty.onclick = guard(add);
-      track.replaceChildren(empty);
-    }
     viewport.scrollLeft = state.left || 0;
     viewport.scrollTop = state[position] || 0;
     if (reveal) revealSelected();
-    if (expanded === 'versions') requestAnimationFrame(() => connect(summary.at(-1)));
+    if (expanded === 'versions') requestAnimationFrame(() => connect(track.querySelector('[data-stage=versions]')));
   }
   async function switchMenu(anchor, project, flow) {
     const result = await act('switch-options', {flow: flow.id}, project);
@@ -553,7 +572,9 @@ window.freehandWaterfall = (() => {
         identity: tree.identity}, project);
       await loadOverview();
       if (path === project) await load(project);
-      else if (detail.id === flow.id && detail.body.isConnected) await info(project, flow.id);
+      if (detail?.id === flow.id && detail.body.isConnected) {
+        await info(project, flow.id, path === project ? lanes : null);
+      }
     });
     const items = result.worktrees.map(tree => ({
       title: tree.path, match: `${tree.path} ${tree.branch}`, selected: tree.path === flow.worktree,
@@ -563,11 +584,24 @@ window.freehandWaterfall = (() => {
     freehandPanels.checkoutPicker(anchor, tr('Switch worktree', '切换工作树'), items, {trees: true});
   }
   function refreshTask() {
-    document.querySelector('.wf-task')?.dispatchEvent(new Event('refresh'));
+    document.querySelectorAll('.wf-task, .wf-composer').forEach(node => node.dispatchEvent(new Event('refresh')));
   }
-  async function taskPanel(body, sid) {
+  function syncComposer() {
+    const st = view.state, current = document.querySelector('.wf-composer');
+    const sid = st?.waterfall_stage === 'prep' && !st.archived && log.querySelector('.welcome') ? st.id : null;
+    if (current && current.dataset.sid !== sid) current.remove();
+    if (!sid || current?.dataset.sid === sid) return;
+    const body = el('div', 'wf-composer');
+    body.dataset.sid = sid;
+    body.hidden = true;
+    $('dock').append(body);
+    guard(taskPanel)(body, sid, true);
+  }
+  addEventListener('freehand-state', syncComposer);
+  async function taskPanel(body, sid, inline = false) {
     const project = view.state.project;
-    const fields = el('dl', 'project-info'), text = el('textarea', 'wf-message raw');
+    const fields = el('dl', 'project-info'), text = el('textarea', inline ? 'raw' : 'wf-message raw');
+    if (inline) text.rows = 3;
     const title = tr('Execution message', '执行消息'), status = el('small', 'wf-save');
     text.setAttribute('aria-label', title);
     status.setAttribute('role', 'status');
@@ -580,6 +614,13 @@ window.freehandWaterfall = (() => {
       const data = await api(`/api/sessions/${sid}/flow`);
       if (ticket !== seq || !body.isConnected || view.session !== sid) return;
       flow = data.flow;
+      const pinned = data.stage === 'pinned';
+      text.readOnly = pinned;
+      if (!dirty && !saving && saved !== data.run) text.value = saved = data.run;
+      if (inline) {
+        body.hidden = data.stage !== 'prep';
+        return;
+      }
       fields.replaceChildren();
       field(tr('Flow', '所属流'), data.title);
       field(tr('Stage', '当前阶段'), data.stop ? stopLabel(data.stop) : label(data.stage), data.stage);
@@ -589,11 +630,8 @@ window.freehandWaterfall = (() => {
         : interrupted(), 'blocked');
       if (data.position) field(tr('Queue position', '排队位置'), tr(`#${data.position}`, `第 ${data.position} 位`));
       if (data.queued_at) field(tr('Queued at', '排队时间'), new Date(data.queued_at * 1000).toLocaleString());
-      const pinned = data.stage === 'pinned';
       body.toggleAttribute('data-pinned', pinned);
       if (pinned) field(tr('Purpose', '用途'), tr('Manual chat only; not queued.', '仅手动聊天，不参与排队'));
-      text.readOnly = pinned;
-      if (!dirty && !saving && saved !== data.run) text.value = saved = data.run;
     }
     async function save() {
       clearTimeout(timer);
@@ -622,10 +660,11 @@ window.freehandWaterfall = (() => {
       if (dirty) timer = setTimeout(save, 400);
     };
     text.onblur = save;
-    body.classList.add('wf-task');
+    if (!inline) body.classList.add('wf-task');
     body.addEventListener('refresh', guard(update));
     await update();
-    body.replaceChildren(fields, heading, text);
+    if (inline) body.replaceChildren(heading, text);
+    else body.replaceChildren(fields, heading, text);
   }
   function describe(body, f, all) {
     const main = all.find(lane => lane.worktree === detail.path);
@@ -642,15 +681,21 @@ window.freehandWaterfall = (() => {
     body.replaceChildren(el('h2', 'raw', f.title), details);
   }
   async function info(project, id, all) {
-    const body = el('div', 'workbench project-panel wf-info');
+    // Board updates replace only the summary, not an active memory editor.
+    const body = el('div'), panel = el('div', 'workbench project-panel wf-info');
+    panel.append(body);
     detail = {path: project, id, body};
-    openDrawer('flowInfo', tr('Flow info', '流信息'), [], [body]);
+    openDrawer('flowInfo', tr('Flow info', '流信息'), [], [panel]);
     try {
       const data = all || (await api(url + query(project))).flows;
       if (detail.body !== body || !body.isConnected) return;
       const f = data.find(lane => lane.id === id);
-      if (f) describe(body, f, data);
+      if (!f) return;
+      describe(body, f, data);
+      await freehandBotPanel.flush(id);
+      const memory = await act('memory', {flow: id, action: 'get'}, project);
+      if (detail.body === body && panel.isConnected) freehandBotPanel.sharedMemory(panel, project, memory, id);
     } catch (err) { if (body.isConnected) toast(err.message); }
   }
-  return {sync, info, remove, taskPanel, refreshTask, archiveChanged};
+  return {sync, info, remove, taskPanel, refreshTask, tasksChanged};
 })();

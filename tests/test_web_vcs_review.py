@@ -2,7 +2,7 @@
 import os
 import time
 
-from browser_ui import refresh_worktrees, review_screenshots
+from browser_ui import refresh_worktrees
 from browser_ui import check_checkout_times
 from test_gitflow import client as git_client, repo as init_git
 from test_web_e2e import chrome_page as page_fixture
@@ -48,35 +48,26 @@ def test_conflicts_stay_in_the_regular_changes_list(client, chrome_page):
     assert not page.exceptions
 
 
-def test_git_worktree_remove_only_deletes_when_checked(client, chrome_page, tmp_path):
+def test_git_worktree_single_confirmation_keeps_branch(client, chrome_page, tmp_path):
     root, page = client.hub.cwd, chrome_page
     init_git(root)
     target = tmp_path / 'linked 中文'
     git(root, 'worktree', 'add', '-b', 'side', str(target))
     start(page, client, create(client))
     count = "document.querySelectorAll('.git-worktree').length"
-    checkbox = "dialog.querySelector('input[type=checkbox]')"
     page.eval("freehandWorkbench.open('git', {worktrees:true})")
     refresh_worktrees(page)
-    for delete in (False, True):
-        page.wait_for(count + ' === 2')
-        assert page.eval("document.querySelector('.git-worktree .danger').disabled")
-        page.eval("document.querySelector('.git-worktree .danger:not(:disabled)').click()")
-        page.wait_for('dialog.open')
-        assert 'Delete worktree' in page.eval('dialog.textContent')
-        assert not page.eval(checkbox + '.checked') and not page.eval(checkbox + '.disabled')
-        if delete:
-            page.eval(checkbox + '.click()')
-        page.eval("dialog.querySelector('.danger').click()")
-        page.wait_for("!document.querySelector('.git-worktree + .git-worktree .danger:disabled')")
-        page.wait_for(count + ' === 1')
-        if not delete:
-            assert (target / 'a.txt').read_text() == 'one\n'
-            assert str(target) in git(root, 'worktree', 'list', '--porcelain')
-            assert page.eval("document.querySelector('.git-show-hidden') === null")
-            refresh_worktrees(page)
-            assert page.eval(count) == 2
-            review_screenshots(page, 'git-worktrees-refreshed')
+    page.wait_for(count + ' === 2')
+    assert page.eval("document.querySelector('.git-worktree .danger').disabled")
+    page.eval("document.querySelector('.git-worktree .danger:not(:disabled)').click()")
+    page.wait_for('dialog.open')
+    assert 'The branch and history are kept' in page.eval('dialog.textContent')
+    assert page.eval("!dialog.querySelector('input')")
+    page.eval("dialog.querySelector('.danger').click()")
+    page.wait_for(count + ' === 1')
+    assert 'Worktree removed: linked 中文' in page.eval("$('toasts').innerText")
+    refresh_worktrees(page)
+    assert page.eval(count) == 1
     assert not target.exists() and (root / 'a.txt').is_file()
     assert git(root, 'branch', '--list', 'side').strip() == 'side'
     assert not page.exceptions

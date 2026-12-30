@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from browser_ui import review_screenshots
+from browser_ui import click, key as press_key, review_screenshots
 from freehand import server, session
 from test_server import Client
 import test_web_e2e as e2e
@@ -276,7 +276,7 @@ def test_overview_commits_shows_the_branch_and_settings_is_one_window(client, ch
     # the side panel's tabs
     chrome_page.eval("freehandPanels.openPanel('git')")
     chrome_page.wait_for("[...document.querySelectorAll('.drawer-tabs button')].map((b) => b.textContent).join() "
-                         "=== 'Changes,Files,Git,Preview,Task panel,Scheduled tasks,Bot'")
+                         "=== 'Changes,Files,Git,Preview,Conversation,Task panel,Scheduled tasks,Bot'")
     # the workbench's pages are in the settings window, and a question it asks opens over it
     chrome_page.eval("void openSettings('trash')")
     chrome_page.wait_for("Boolean(document.querySelector('dialog.settings .workbench[data-section=trash]'))")
@@ -309,29 +309,29 @@ def test_skill_settings_keep_shared_skills_read_only_and_separate_from_project(d
     assert chrome_page.eval("document.body.innerText.split('managed-notes').length === 2")
 
 
-def test_context_settings_are_opt_in_and_save_current_or_new_defaults(client, chrome_page):
+def test_context_settings_default_on_and_save_current_or_new_defaults(client, chrome_page):
     sid = create(client)
     start(chrome_page, client, sid)
     chrome_page.eval("void openSettings('context')")
     chrome_page.wait_for("Boolean(document.querySelector('.workbench[data-section=compaction] input'))")
-    # a switch, off until the person turns it on; the thresholds show with it
     enabled = "document.querySelector('.workbench[data-section=compaction] .switch')"
-    assert chrome_page.eval(enabled + ".getAttribute('aria-checked')") == "false"
-    assert not chrome_page.eval("document.querySelector('[aria-label=\"Start at (tokens)\"]').checkVisibility()")
-    chrome_page.eval(enabled + ".click(); "
-                     "document.querySelector('[aria-label=\"Start at (tokens)\"]').value = '100000'; "
+    assert chrome_page.eval(enabled + ".getAttribute('aria-checked')") == "true"
+    current = client.hub.controller(sid).state()["compaction"]["threshold_tokens"]
+    assert chrome_page.eval("document.querySelector('[aria-label=\"Start at (tokens or %)\"]').value") == str(current)
+    chrome_page.eval("document.querySelector('[aria-label=\"Start at (tokens or %)\"]').value = '100000'; "
                      "[...document.querySelectorAll('.workbench button')].find(b => "
                      "b.textContent === 'Save').click()")
-    chrome_page.wait_for("view.state.compaction?.enabled === true")
+    chrome_page.wait_for("view.state.compaction?.threshold_tokens === 100000")
     assert client.hub.controller(sid).agent.cfg["compaction"]["threshold_tokens"] == 100000
     chrome_page.eval("const target = document.querySelector('.workbench[data-section=compaction] select'); "
                      "target.value = 'defaults'; target.dispatchEvent(new Event('change'))")
-    # the new conversations' defaults are still off: saved as they are
-    chrome_page.wait_for(enabled + ".getAttribute('aria-checked') === 'false'")
+    chrome_page.wait_for(enabled + ".getAttribute('aria-checked') === 'true'")
+    chrome_page.eval(enabled + ".click()")
     chrome_page.eval("[...document.querySelectorAll('.workbench button')].find(b => "
                      "b.textContent === 'Save').click()")
     wait_until(lambda: session.read_settings().get("compaction", {}).get("enabled") is False,
                what="compaction defaults saved")
+    assert not client.hub.controller(create(client)).agent.cfg["compaction"]["enabled"]
     assert client.hub.controller(sid).agent.cfg["compaction"]["enabled"]
     assert client.hub.controller(sid).agent.meta["model_calls"] == 0
     assert not chrome_page.exceptions
@@ -402,6 +402,55 @@ def test_files_shows_its_folder_as_steps_and_keeps_it_when_a_file_is_opened_and_
     assert not chrome_page.exceptions
 
 
+def test_activity_finds_questions_even_in_folded_and_pinned_conversations(client, chrome_page):
+    from test_no_project import record
+
+    page = chrome_page
+    run, idle, other = (create(client, True) for _ in range(3))
+    for sid, title in ((run, "Export"), (idle, "Edit"), (other, "Build")):
+        record(client.hub.controller(sid).dir, title)
+    client.hub.flag(run, "pinned", True)
+    busy, draft = (client.hub.controller(sid) for sid in (run, idle))
+    busy.busy = True
+    try:
+        questions = [{"title": "Format?"}, {"title": "File name?"}]
+        busy.questions({"questions": questions}, lambda: None)
+        draft.questions({"questions": questions[:1]}, lambda: None)
+        start(page, client, other)
+        page.wait_for("document.querySelectorAll('#sessions .asks').length === 3")
+        page.eval("$('pinned-heading').click(); $('conversations-heading').click()")
+        assert page.eval("$('pinned').classList.contains('folded') && $('conversations').classList.contains('folded')")
+        badge = "document.querySelector('#inbox .badge.asks')"
+        assert page.eval(f"{badge}?.getAttribute('aria-label')") == "To answer: 2"
+        assert page.eval("document.querySelector('#inbox .running').textContent") == "1"
+        page.eval("$('inbox').click()")
+        page.wait_for("document.querySelector('.act-tabs .on')?.dataset.filter === 'answers'")
+        assert page.eval("document.querySelector('.act-tabs .on .count').textContent") == "2"
+        assert page.eval("[...document.querySelectorAll('.act-card .act-side')].map(b => b.innerText).sort()") == [
+            "1 question", "2 questions"]
+        assert page.eval(f"{badge}.querySelector('path').getAttribute('d') === ICONS.questionCircle")
+        assert page.eval("[...document.querySelectorAll('.act-card')].every(c => "
+                         "c.querySelector('.act-dot path')?.getAttribute('d') === ICONS.questionCircle)")
+        page.eval("document.querySelector('.act-tabs [data-filter=running]').click()")
+        page.wait_for("!!document.querySelector('.act-stop')")
+        page.eval("document.querySelector('.act-tabs [data-filter=answers]').click()")
+        page.wait_for("document.querySelectorAll('.act-card').length === 2")
+        page.call("Emulation.setDeviceMetricsOverride", {"width": 375, "height": 820, "deviceScaleFactor": 1,
+                                                         "mobile": False})
+        assert page.eval("""(() => {
+            const tabs = document.querySelector('.act-tabs');
+            return tabs.scrollWidth === tabs.clientWidth;
+        })()""")
+        page.eval(f"document.querySelector('.act-card[data-id=\"{run}\"]').click()")
+        page.wait_for(f"view.session === {run!r} && !$('questions').hidden")
+        busy.questions.clear()
+        draft.questions.clear()
+        page.wait_for(f"{badge}.hidden")
+        assert not page.exceptions
+    finally:
+        busy.busy = False
+
+
 def test_activity_shows_what_runs_and_reviewing_folds_cards_away_with_undo(client, chrome_page):
     import time
     from test_no_project import record
@@ -420,7 +469,8 @@ def test_activity_shows_what_runs_and_reviewing_folds_cards_away_with_undo(clien
     badges = "[...document.querySelectorAll('#inbox .badge:not([hidden])')].map(b => [b.textContent, b.title])"
     try:
         assert page.eval(badges) == [["1", "Running: 1"], ["2", "Needs review: 2"]]
-        assert page.eval("new Set([...document.querySelectorAll('#inbox .badge')].map(b => b.offsetTop)).size") == 1
+        assert page.eval("new Set([...document.querySelectorAll('#inbox .badge:not([hidden])')]"
+                         ".map(b => b.offsetTop)).size") == 1
         page.eval("freehandWorkbench.open('tasks')")
         page.wait_for("Boolean(document.querySelector('.act-card'))")
         # running: what it is doing now, and for how long
@@ -440,7 +490,7 @@ def test_activity_shows_what_runs_and_reviewing_folds_cards_away_with_undo(clien
         assert not page.eval("document.querySelector('.act-now').classList.contains('cmd')")
         counts = "Object.fromEntries([...document.querySelectorAll('.act-tabs button')].map(b => " \
                  "[b.dataset.filter, b.querySelector('.count').textContent]))"
-        assert page.eval(counts) == {"running": "1", "failed": "1", "unread": "2", "all": ""}
+        assert page.eval(counts) == {"answers": "", "running": "1", "failed": "1", "unread": "2", "all": ""}
         # failed: reviewed, the card folds away; Undo brings it back
         page.eval("document.querySelector('.act-tabs [data-filter=failed]').click()")
         page.wait_for(f"document.querySelector('.act-card')?.dataset.id === {bad!r}")
@@ -484,6 +534,89 @@ def test_a_turn_says_what_it_is_doing():
     now = doing({"type": "model_call"}, doing({"type": "tool_end"}, now))
     assert now == {"kind": "thinking", "label": "Build the site"}
     assert doing({"type": "turn_end"}, now) is None
+
+
+def test_refresh_slash_candidates_in_open_session(client, chrome_page, isolated_home):
+    p = chrome_page
+    sid = create(client)
+    start(p, client, sid)
+    p.set_viewport(1090, 730)
+    p.eval("freehandLanguage('zh')")
+    p.wait_for("view.commands.some(c => c.name === 'review')")
+    selector = '#dock .command-refresh'
+    menu = "$('popup')"
+    draft = '先 /project-audit 保留后文'
+    caret = draft.index(' 保留')
+    p.eval(f"input.focus(); setInput({json.dumps(draft)}, {caret}); suggest()")
+    p.wait_for(f"!{menu}.hidden && !view.popupItems.length && document.querySelector('{selector}').checkVisibility()")
+    review_screenshots(p, 'refresh-empty')
+
+    def refresh(description):
+        click(p, selector)
+        p.wait_for(f"{menu}.querySelector('.d')?.textContent === '{description}'")
+        assert p.eval('[input.value, input.selectionStart, input.selectionEnd, document.activeElement === input]') == [
+            draft, caret, caret, True]
+
+    user = isolated_home / 'skills/project-audit/SKILL.md'
+    project = client.hub.cwd / '.agents/skills/project-audit/SKILL.md'
+    for skill, desc in ((user, '个人审核'), (project, '项目审核')):
+        skill.parent.mkdir(parents=True)
+        skill.write_text(f'---\nname: project-audit\ndescription: {desc}\n---\n', encoding='utf-8')
+        refresh(desc)
+    project.write_text('---\nname: project-audit\ndescription: 按项目规范审核代码和测试\n---\n', encoding='utf-8')
+    refresh('按项目规范审核代码和测试')
+    assert p.eval("!!$('command-marks').querySelector('.skill')")
+    review_screenshots(p, 'refresh-matched')
+    project.unlink()
+    refresh('个人审核')
+    user.unlink()
+    click(p, selector)
+    p.wait_for(f"!{menu}.hidden && !view.popupItems.length && $('command-marks').hidden")
+    press_key(p, 'Escape')
+    assert p.eval(f'{menu}.hidden && input.value === {json.dumps(draft)}')
+    p.eval("setInput('/'); suggest()")
+    p.wait_for("view.popupItems.length > 10")
+    review_screenshots(p, 'refresh-commands')
+    press_key(p, 'ArrowUp')
+    assert p.eval(f"{menu}.scrollTop > 0 && view.popupAt === view.popupItems.length - 1")
+    click(p, selector)
+    p.wait_for(f"!document.querySelector('{selector}').disabled")
+    press_key(p, 'ArrowDown')
+    press_key(p, 'Tab')
+    assert p.eval(f'{menu}.hidden')
+    assert client.hub.controller(sid).agent.meta['model_calls'] == 0 and not p.exceptions
+
+
+def test_slash_refresh_failure_keeps_choices_and_late_reply_does_not_reopen(client, chrome_page):
+    p = chrome_page
+    start(p, client, create(client))
+    p.wait_for("view.commands.some(c => c.name === 'review')")
+    p.eval("""input.focus(); setInput('/rev'); suggest();
+      const realApi = api;
+      api = (path, ...args) => path.startsWith('/api/commands?')
+        ? new Promise((resolve, reject) => {
+            window.respond = () => resolve(realApi(path, ...args));
+            window.failRefresh = () => reject(Error('Could not reload commands'));
+          }) : realApi(path, ...args);""")
+    button = '#dock .command-refresh'
+    click(p, button)
+    assert p.eval(f"document.querySelector('{button}').disabled && document.activeElement === input")
+    p.eval('failRefresh()')
+    p.wait_for("$('toasts').textContent.includes('Could not reload commands')")
+    assert p.eval("!$('popup').hidden && view.popupItems[0].key === '/review' && input.value === '/rev'")
+    click(p, button)
+    (client.hub.cwd / '.agents/skills/revise').mkdir(parents=True)
+    (client.hub.cwd / '.agents/skills/revise/SKILL.md').write_text('---\nname: revise\ndescription: Revise\n---\n')
+    p.call('Input.insertText', {'text': 'is'})
+    p.eval('respond()')
+    p.wait_for("view.popupItems.length === 1 && view.popupItems[0].key === '/revise'")
+    assert p.eval("input.value === '/revis' && input.selectionStart === 6")
+    click(p, button)
+    press_key(p, 'Escape')
+    p.eval('respond()')
+    p.wait_for(f"!document.querySelector('{button}').disabled")
+    assert p.eval("$('popup').hidden && input.value === '/revis' && document.activeElement === input")
+    assert not p.exceptions
 
 
 def test_personal_command_is_in_slash_menu_not_skill_settings(client, chrome_page, isolated_home):

@@ -12,6 +12,25 @@ from freehand import session, workbench_state
 page = timeline.page
 
 
+@pytest.mark.parametrize("reload_before_save", [False, True])
+def test_editing_the_oldest_draft_keeps_it_when_the_next_draft_is_saved(page, reload_before_save):
+    first = page.eval("draftKey()")
+    stored = {first: "first", **{f"chat-{i}": "older" for i in range(2, 41)}}
+    page.eval(f"localStorage.setItem('freehand.drafts', JSON.stringify({json.dumps(stored)}))")
+    assert page.eval("freehandStorage.flush()")
+    page.eval("setInput('just edited'); grow(); saveDrafts()")
+    assert page.eval("freehandStorage.flush()")
+    if reload_before_save:
+        page.navigate(page.eval("location.href"))
+        page.wait_for("input.value === 'just edited'")
+    page.eval("drafts['chat-41'] = 'latest'; draftsTouched.add('chat-41'); saveDrafts()")
+    assert page.eval("freehandStorage.flush()")
+    saved = json.loads(workbench_state.read()["freehand.drafts"])
+    assert len(saved) == 40
+    assert saved.get(first) == "just edited"
+    assert "chat-2" not in saved and saved["chat-41"] == "latest"
+
+
 def test_enter_steers_and_modified_enter_queues_without_breaking_ime_or_newlines(page):
     page.eval("window.intents = []; window.originalSend = send; send = mode => intents.push(mode)")
     page.eval("$('input').focus()")
@@ -444,6 +463,46 @@ def test_switching_conversations_and_reloading_restores_authoritative_queue(page
     assert page.eval("document.querySelector('#outbox .queue-body').textContent") == text
 
 
+@pytest.mark.parametrize("switch", [False, True])
+@pytest.mark.parametrize("newer", ["", "newer draft", "file", "image", "reading"])
+def test_a_failed_shell_command_returns_only_to_its_own_chat(page, tmp_path, switch, newer):
+    session.set_trust(tmp_path, True)
+    first, other = [page.eval("api('/api/sessions', {}).then(made => made.id)") for _ in range(2)]
+    page.eval(f"openSession('{first}').then(() => true)")
+    page.eval("window.originalApi = api; api = (path, body) => path.endsWith('/shell') "
+              "? new Promise((resolve, reject) => window.failShell = reject) : originalApi(path, body)")
+    page.eval("setInput('!!echo fixture'); grow(); window.sent = send(); void 0")
+    page.wait_for("Boolean(window.failShell) && !input.value")
+    if newer == "image":
+        page.eval("document.createElement('canvas').toBlob(blob => "
+                  "attach([new File([blob], 'shot.png', {type:'image/png'})]))")
+        page.wait_for("view.images.length === 1")
+    elif newer in ("file", "reading"):
+        page.eval("const file = new File(['notes'], 'doc.txt', {type:'text/plain'}); "
+                  "file.text = () => new Promise(resolve => window.finishRead = resolve); attach([file])")
+        if newer == "file":
+            page.eval("finishRead('notes')")
+            page.wait_for("view.files.length === 1")
+    elif newer:
+        page.eval(f"setInput('{newer}'); grow()")
+    if switch:
+        page.eval(f"openSession('{other}').then(() => true)")
+    page.eval("failShell(Error('Not started')); sent.then(() => true)")
+    if newer == "reading":
+        page.eval("finishRead('notes')")
+        page.wait_for("!attachmentReads.length")
+    expected = {"": "!!echo fixture", "newer draft": "newer draft"}.get(newer, "")
+    assert page.eval("saveDrafts(); freehandStorage.flush()")
+    saved = json.loads(workbench_state.read().get("freehand.drafts", "{}"))
+    assert saved.get(first, "") == expected and other not in saved
+    if switch:
+        assert page.eval("[input.value, view.files.length, view.images.length]") == ["", 0, 0]
+        page.eval(f"openSession('{first}').then(() => true)")
+    assert page.eval("input.value") == expected
+    assert page.eval("view.files.map(f => f.name)") == (["doc.txt"] if newer in ("file", "reading") else [])
+    assert page.eval("view.images.map(i => i.name)") == (["shot.png"] if newer == "image" else [])
+
+
 def reload_session(page, sid):
     start = page.eval("performance.timeOrigin")
     page.call("Page.reload")
@@ -720,9 +779,9 @@ def test_legacy_command_chips_stay_inline_and_only_use_actual_invocations(page):
                           'command': {'name': 'audit', 'kind': 'skill', 'inline': ['check']}},
                          {'type': 'user', 'n': 1, 'text': '/review ordinary text'}])
     assert page.eval("[...log.querySelectorAll('.you .reference')].map(n=>n.textContent)") == [
-        'Earlier', '/audit', '/check']
+        '/audit', '/check', 'Earlier']
     assert page.eval("[...log.querySelectorAll('.you > .text')].map(n => n.textContent)") == [
-        '/audit /check Keep `/demo` here', '/review ordinary text']
+        '/audit /check Keep `/demo` here\n\nEarlier', '/review ordinary text']
     assert 'example.py' in page.eval("log.querySelector('.you .sent-files').textContent")
 
 
@@ -883,8 +942,7 @@ def test_failed_inline_command_keeps_reference_with_original_draft(page):
     page.wait_for("view.commands.some(c => c.name === 'plan')")
     page.eval("window.originalApi = api; api = (path, body) => path.endsWith('/message') "
               "? new Promise((resolve, reject) => window.rejectMessage = reject) : originalApi(path, body); "
-              f"input.value = '/plan check'; view.files = [{{conversation: '{other}', name: 'Notes'}}]; "
-              "drawThumbs(); grow(); void send()")
+              f"setInput('/plan check '); view.treeUI.attach({{conversation: '{other}', name: 'Notes'}}); void send()")
     try:
         page.wait_for("Boolean(window.rejectMessage)")
         page.eval("input.value = 'new text'; grow()")
@@ -895,8 +953,8 @@ def test_failed_inline_command_keeps_reference_with_original_draft(page):
         page.eval("api = originalApi")
     assert page.eval("input.value === 'unrelated' && !view.files.length")
     page.eval(f'openSession("{owner}")')
-    assert page.eval("input.value") == '/plan check\n\nnew text'
-    assert page.eval("view.files.map(f => f.conversation)") == [other]
+    assert page.eval("input.value.startsWith('/plan check ') && input.value.endsWith('\\n\\nnew text')")
+    assert page.eval("draftQuotes(input.value).map(t => t.conversation)") == [other]
     page.wait_for("Boolean(document.querySelector('#command-marks .command-chip'))")
 
 

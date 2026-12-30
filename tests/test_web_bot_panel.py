@@ -1,13 +1,16 @@
-"""The Bot tab in a real browser: a mode of the open conversation, its four modules and the jump to Scheduled tasks."""
+"""The Bot tab in a real browser: a mode of the open conversation, its modules and the jump to Scheduled tasks."""
 import json
 
+from browser_ui import click, review_screenshots
 from fakes import say
-from freehand import bot_panel, server, session
+from freehand import bot_panel, net_skills, server, session
+import test_net_skills as net
 from test_workspace_context import model as responses
 from repl_driver import wait_until
 import test_web_workbench as web
 
 model = responses
+github = net.github
 client = web.client
 chrome_page = web.chrome_page
 PANEL = "document.querySelector('.workbench[data-section=bot]')"
@@ -73,7 +76,8 @@ def test_bot_tab_is_a_switch_on_the_conversation_with_isolated_modules(client, c
     assert p.eval("input.value") == "已经写好的草稿"
     assert c1.agent.meta["model_calls"] == 0
     type_into(p, MEMORY, memory + " 用 /re")
-    p.eval("document.querySelector('.bot-suggestions button').click()")
+    p.wait_for("!!document.querySelector('.bot-suggestions:not([hidden]) #bot-option-review')")
+    p.eval("$('bot-option-review').click()")
     memory += " 用 /review "
     wait_until(lambda: bot_panel.load(c1.dir)["memory"] == memory)
     assert p.eval("input.value") == "已经写好的草稿"
@@ -165,7 +169,12 @@ def test_memory_preview_cancel_edit_apply_and_failure(client, chrome_page, model
     assert p.eval("document.querySelector('.bot-memory-row:last-child .bot-hint').textContent") == "预览 · 4 → 4 / 2000"
     p.eval("$('bot-memory').focus()")
     type_into(p, MEMORY, "预览中用 /rev")
-    p.eval("document.querySelector('.bot-suggestions button').click()")
+    p.wait_for("!!document.querySelector('.bot-suggestions:not([hidden]) #bot-option-review')")
+    (base / "SKILL.md").write_text("---\nname: review\ndescription: Updated review\n---\n")
+    click(p, '.bot-editor .command-refresh')
+    p.wait_for("$('bot-option-review').textContent.includes('Updated review')")
+    assert p.eval("document.activeElement === $('bot-memory') && $('bot-memory').value === '预览中用 /rev'")
+    p.eval("$('bot-option-review').click()")
     assert p.eval("$('bot-memory').value") == "预览中用 /review "
     p.eval("$('bot-memory').blur(); window.dispatchEvent(new Event('pagehide'))")
     p.eval("document.querySelector('.bot-cancel').click()")
@@ -202,7 +211,10 @@ def test_bot_memory_limit_is_visible_without_changing_storage(client, chrome_pag
     assert "整段记忆不会发送" not in chrome_page.eval(module)
 
 
-def test_skill_completion_and_removal_only_change_this_conversation(client, chrome_page, isolated_home):
+def test_memory_completes_commands_and_local_and_network_skills(client, chrome_page, isolated_home, github):
+    net_skills.manage(dict(action='add', url=net.URL))
+    (isolated_home / 'commands').mkdir(exist_ok=True)
+    (isolated_home / 'commands' / 'custom.md').write_text('Custom command')
     for name in ("docs", "review", "test"):
         base = isolated_home / "skills" / name
         base.mkdir(parents=True)
@@ -223,18 +235,38 @@ def test_skill_completion_and_removal_only_change_this_conversation(client, chro
     for text in ("https://example.org/", "代码 `/re", "目录 /foo/re", "```\n/re"):
         type_into(p, MEMORY, text)
         assert p.eval(options) == []
+    assert "//" in p.eval("$('bot-memory').placeholder")
     type_into(p, MEMORY, "检查时 /docs 和 /")
-    assert p.eval(options) == ["/docs", "/review", "/test"]
+    p.wait_for(f"{options}.includes('/plan')")
+    assert {"/docs", "/review", "/test", "/custom"} <= set(p.eval(options))
+    assert "//web-design" not in p.eval(options) and "/trim" not in p.eval(options)
+    (isolated_home / 'commands' / 'custom.md').write_text('Latest custom command')
+    click(p, '.bot-editor .command-refresh')
+    p.wait_for("$('bot-option-custom').textContent.includes('Latest custom command')")
+    review_screenshots(p, 'refresh-bot-memory')
     key("Escape")
     assert p.eval(options) == [] and p.eval("document.activeElement === $('bot-memory')")
-    type_into(p, MEMORY, "检查时 /docs 和 /")
-    key("ArrowDown")
+    type_into(p, MEMORY, "验证 /fresh-check")
+    p.wait_for("!$('memory-options').hidden && !$('memory-options').childElementCount")
+    (isolated_home / 'commands/fresh-check.md').write_text('New command')
+    click(p, '.bot-editor .command-refresh')
+    p.wait_for(f"{options}.includes('/fresh-check')")
+    assert p.eval("$('bot-memory').value === '验证 /fresh-check' && document.activeElement === $('bot-memory')")
+    key("Tab")
+    assert p.eval("$('bot-memory').value") == "验证 /fresh-check "
+    type_into(p, MEMORY, "先 /cu")
+    p.wait_for(f"{options}.includes('/custom')")
     key("Enter")
-    assert p.eval("$('bot-memory').value") == "检查时 /docs 和 /review "
-    wait_until(lambda: bot_panel.load(c.dir)["memory"] == "检查时 /docs 和 /review ")
+    assert p.eval("$('bot-memory').value") == "先 /custom "
+    type_into(p, MEMORY, "先 /custom 再 //")
+    p.wait_for(f"{options}.includes('//web-design')")
+    assert p.eval(options) == ["//web-design"]
+    key("Tab")
+    assert p.eval("$('bot-memory').value") == "先 /custom 再 //web-design "
+    wait_until(lambda: bot_panel.load(c.dir)["memory"] == "先 /custom 再 //web-design ")
     type_into(p, MEMORY, "用 /te，保留后文。")
     p.eval("$('bot-memory').setSelectionRange(5, 5); $('bot-memory').dispatchEvent(new Event('input'))")
-    assert p.eval(options) == ["/test"]
+    p.wait_for(f"{options}.includes('/test')")
     key("Tab")
     assert p.eval("$('bot-memory').value") == "用 /test，保留后文。"
     wait_until(lambda: bot_panel.load(c.dir)["memory"] == "用 /test，保留后文。")

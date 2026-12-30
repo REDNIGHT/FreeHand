@@ -32,6 +32,44 @@ def active(plan):
         return plan['runs'][0]
 
 
+def _validate_plan(sid, plan):
+    # Copying a file to another conversation must not transfer its permission to send.
+    spec = plan['spec']
+    if spec['session'] != sid or spec['execution'] != 'conversation':
+        raise ValueError
+    if spec['kind'] not in ('delay', 'once') or type(spec['auto']) is not bool or type(spec['skip']) is not bool:
+        raise ValueError
+    if not isinstance(spec['prompt'], str) or not spec['prompt'].strip() or not isinstance(spec['agreement'], str):
+        raise ValueError
+
+    # The next wake can differ from the original trigger after an AI decision.
+    state, trigger, due = plan['state'], plan['trigger'], plan['due']
+    if state not in ('waiting', 'paused', 'complete', 'active') or not trigger:
+        raise ValueError
+    if state == 'waiting' and (trigger not in ('delay', 'once') or due is None):
+        raise ValueError
+    if due is not None and type(due) is not int:
+        raise ValueError
+    if trigger == 'delay':
+        interval = spec.get('next_interval', spec.get('interval'))
+        if type(interval) is not int or interval < 60:
+            raise ValueError
+
+    if not isinstance(plan['pending'], list) or any(not isinstance(item, dict) for item in plan['pending']):
+        raise ValueError
+    if not isinstance(plan['runs'], list) or not isinstance(plan['revision'], str) or not plan['revision']:
+        raise ValueError
+    # Pausing changes the revision without interrupting a turn already in progress.
+    run = active(plan)
+    if run:
+        if state not in ('active', 'paused') or run['status'] not in ('queued', 'running'):
+            raise ValueError
+        if not isinstance(run['id'], str) or type(run['queued']) is not int or not run['kind']:
+            raise ValueError
+    if state == 'active' and (not run or run['id'] != plan['revision']):
+        raise ValueError
+
+
 class Store:
     def __init__(self, home: Path, clock=time.time):
         self.home = home.resolve()
@@ -54,31 +92,8 @@ class Store:
         path = self._file(sid)
         try:
             plan = json.loads(osutil.read_text(path))
-            # A copied or renamed file must never send a message to another conversation.
-            spec, state, due = plan['spec'], plan['state'], plan['due']
-            if (spec['session'] != sid or not isinstance(plan['revision'], str) or not plan['revision']
-                    or state not in ('waiting', 'paused', 'complete', 'active') or not plan['trigger']
-                    or not isinstance(plan['runs'], list) or not isinstance(plan['pending'], list)
-                    or (state == 'waiting' or due is not None) and type(due) is not int):
-                raise ValueError
-            if (spec['execution'] != 'conversation' or spec['kind'] not in ('delay', 'once')
-                    or type(spec['auto']) is not bool or type(spec['skip']) is not bool
-                    or not isinstance(spec['prompt'], str) or not spec['prompt'].strip()
-                    or not isinstance(spec['agreement'], str)):
-                raise ValueError
-            if state == 'waiting' and plan['trigger'] not in ('delay', 'once'):
-                raise ValueError
-            interval = spec.get('next_interval', spec.get('interval'))
-            if plan['trigger'] == 'delay' and (type(interval) is not int or interval < 60):
-                raise ValueError
+            _validate_plan(sid, plan)
             run = active(plan)
-            if run and (not isinstance(run['id'], str) or run['status'] not in ('queued', 'running')
-                        or type(run['queued']) is not int or not run['kind'] or state not in ('active', 'paused')):
-                raise ValueError
-            if state == 'active' and (not run or run['id'] != plan['revision']):
-                raise ValueError
-            if any(not isinstance(item, dict) for item in plan['pending']):
-                raise ValueError
             if run and run['id'] in self.unsaved:
                 run.update(status='unsaved', finished=self.unsaved[run['id']])
                 plan.update(state='paused', due=None, reason='')
@@ -171,20 +186,20 @@ class Store:
                 plan.update(revision=revision(), state='paused', due=None, reason='')
                 if run and run['status'] == 'queued':
                     run.update(status='skip', finished=self.now())
+            elif run:
+                raise ValueError('当前计划正在执行')
+            elif action == 'save':
+                due = spec['at'] if spec['kind'] == 'once' else self.now() + spec['interval']
+                require(due > self.now(), '请选择未来的时间')
+                plan = plan or dict(runs=[], pending=[])
+                plan.update(revision=revision(), spec=spec, due=due, trigger=spec['kind'],
+                            reason='', state='waiting')
+            elif action == 'delete' and plan:
+                self._file(sid).unlink()
+            elif action == 'run' and plan:
+                self.enqueue(plan, 'manual', self.now())
             else:
-                require(not run, '当前计划正在执行')
-                if action == 'save':
-                    due = spec['at'] if spec['kind'] == 'once' else self.now() + spec['interval']
-                    require(due > self.now(), '请选择未来的时间')
-                    plan = plan or dict(runs=[], pending=[])
-                    plan.update(revision=revision(), spec=spec, due=due, trigger=spec['kind'],
-                                reason='', state='waiting')
-                elif action == 'delete' and plan:
-                    self._file(sid).unlink()
-                elif action == 'run' and plan:
-                    self.enqueue(plan, 'manual', self.now())
-                else:
-                    raise ValueError('操作无效')
+                raise ValueError('操作无效')
             if action != 'delete':
                 self._write(sid, plan)
             self.failed_claims.discard(sid)
@@ -267,7 +282,12 @@ class Store:
                 if status == 'delay':
                     spec['next_interval'] = due - now
                     trigger, status = 'delay', 'wake'
-            state = 'waiting' if due else 'complete' if status in ('complete', 'success') else 'paused'
+            if due:
+                state = 'waiting'
+            elif status in ('complete', 'success'):
+                state = 'complete'
+            else:
+                state = 'paused'
             plan.update(revision=revision(), due=due, trigger=trigger, state=state, reason=reason)
         run.update(finished=now, status=status, reason=reason)
         if status not in ('busy', 'skip', 'stopped'):

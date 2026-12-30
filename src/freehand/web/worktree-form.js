@@ -1,13 +1,13 @@
 window.freehandWorktreeForm = ({ tr, button, source, create, hg }) => {
   if (hg && source.rev < 0) {
-    toast(tr('Make a first commit before creating a Share.', '请先完成首次提交，再新建工作树。'));
+    toast(tr('Make a first commit before creating a Share.'));
     return;
   }
   const prefix = baseName(source.path || source.root).replace(/[^\p{L}\p{N}_.-]+/gu, '-');
   const ref = hg && source.bookmark || prefix;
   let next = 1;
-  for (const w of source.worktrees || []) {
-    const name = baseName(w.path || w.worktree);
+  const names = source.reserved ?? source.worktrees.map(w => baseName(w.path || w.worktree));
+  for (const name of names) {
     if (!name.startsWith(prefix + '-')) continue;
     const n = name.slice(prefix.length + 1);
     if (/^\d+$/.test(n) && Number.isSafeInteger(+n)) next = Math.max(next, +n + 1);
@@ -25,15 +25,15 @@ window.freehandWorktreeForm = ({ tr, button, source, create, hg }) => {
       form.append(wrap);
       return input;
     };
-    form.append(el('h2', '', hg ? tr('New Hg Share', '新建 Hg Share') : tr('New worktree', '新建工作树')));
+    form.append(el('h2', '', hg ? tr('New Hg Share') : tr('New worktree')));
     let base;
     if (hg) {
-      base = field('base', tr('Start from a branch, bookmark, revision number or hash', '起点：命名分支、书签、修订号或哈希'));
+      base = field('base', tr('Start from a branch, bookmark, revision number or hash'));
       base.placeholder = `${source.branch} · ${source.rev}:${source.node.slice(0, 12)}`;
     } else {
       const from = [baseName(source.path || source.root), source.branch || 'HEAD', source.bookmark,
         source.node?.slice(0, 12)].filter(Boolean);
-      form.append(el('p', 'raw', `${tr('Start from', '起点')} · ${from.join(' · ')}`));
+      form.append(el('p', 'raw', `${tr('Start from')} · ${from.join(' · ')}`));
     }
     function inheritedBranch() {
       const start = base?.value.trim();
@@ -44,16 +44,16 @@ window.freehandWorktreeForm = ({ tr, button, source, create, hg }) => {
       return refs?.bookmarks?.find(b => b.bookmark === start)?.branch
         || refs?.branches?.find(b => !b.closed && b.branch === start)?.branch;
     }
-    const dir = field('directory', tr('Working directory name', '工作目录名称'));
+    const dir = field('directory', tr('Working directory name'));
     dir.required = true;
     dir.maxLength = 100;
     dir.value = `${prefix}-${suffix}`;
-    const branch = field('branch', hg ? tr('Named branch', '命名分支') : tr('Branch name', '分支名称'));
+    const branch = field('branch', hg ? tr('Named branch') : tr('Branch name'));
     branch.maxLength = hg ? 80 : 200;
     branch.required = true;
-    const bookmark = hg ? field('bookmark', tr('Bookmark', '书签')) : null;
-    const noMark = tr('No bookmark', '无书签');
-    const inherited = () => inheritedBranch() || tr('Inherit from starting revision', '沿用起点分支');
+    const bookmark = hg ? field('bookmark', tr('Bookmark')) : null;
+    const noMark = tr('No bookmark');
+    const inherited = () => inheritedBranch() || tr('Inherit from starting revision');
     function refresh() {
       error.textContent = '';
       if (branch.readOnly) branch.value = inherited();
@@ -81,7 +81,7 @@ window.freehandWorktreeForm = ({ tr, button, source, create, hg }) => {
         const group = el('div', 'ref-modes'), label = input.previousSibling;
         group.setAttribute('role', 'group');
         group.setAttribute('aria-label', label.textContent);
-        const options = [caption, tr('New', '新建')].map((text, i) => {
+        const options = [caption, tr('New')].map((text, i) => {
           const b = button('', '', text);
           b.name = `${i ? 'with' : 'without'}-${input.name}`;
           b.setAttribute('aria-controls', input.id);
@@ -104,16 +104,16 @@ window.freehandWorktreeForm = ({ tr, button, source, create, hg }) => {
       }
       sync();
     }
-    link(branch, hg ? prefix : ref, inherited, tr('Inherit', '沿用'));
+    link(branch, hg ? prefix : ref, inherited, tr('Inherit'));
     if (hg) {
       bookmark.maxLength = 80;
-      link(bookmark, ref, () => noMark, tr('None', '不使用'));
+      link(bookmark, ref, () => noMark, tr('None'));
     }
     for (const input of [base, dir, branch, bookmark]) input?.addEventListener('input', refresh);
     refresh();
-    const row = el('div', 'row'), cancel = button('btn', '', tr('Cancel', '取消'));
+    const row = el('div', 'row'), cancel = button('btn', '', tr('Cancel'));
     cancel.onclick = () => done(null);
-    const submit = el('button', 'btn ink', tr('Create worktree', '创建工作树'));
+    const submit = el('button', 'btn ink', tr('Create worktree'));
     error.setAttribute('role', 'alert');
     row.append(cancel, submit);
     form.append(preview, error, row);
@@ -126,7 +126,7 @@ window.freehandWorktreeForm = ({ tr, button, source, create, hg }) => {
       const name = branch.readOnly ? '' : branch.value.trim();
       const mark = bookmark && !bookmark.readOnly ? bookmark.value.trim() : '';
       if (name && name === mark) {
-        error.textContent = tr('Choose different names for the branch and bookmark.', '分支和书签不能同名。');
+        error.textContent = tr('Choose different names for the branch and bookmark.');
         return bookmark.focus();
       }
       const options = { directory: dir.value.trim(), branch: name || mark };
@@ -134,12 +134,12 @@ window.freehandWorktreeForm = ({ tr, button, source, create, hg }) => {
         mode: name ? 'branch' : mark ? 'bookmark' : 'folder', alsoBookmark: name ? mark : '' });
       submit.disabled = cancel.disabled = true;
       error.textContent = '';
-      submit.textContent = tr('Creating…', '创建中…');
+      submit.textContent = tr('Creating…');
       try { await create(options); done(null); }
       catch (err) {
         error.textContent = err.message;
         submit.disabled = cancel.disabled = false;
-        submit.textContent = tr('Create worktree', '创建工作树');
+        submit.textContent = tr('Create worktree');
       }
     };
     box.append(form);

@@ -9,6 +9,7 @@ import pytest
 
 import test_web_e2e as e2e
 import test_workbench as wb
+from browser_ui import review_screenshots
 from freehand import server
 from test_web_workbench import start
 
@@ -63,8 +64,8 @@ def test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened(client, c
 
     page = chrome_page
     sid, other = wb.create(client, True), wb.create(client, True)
-    for key, title in ((sid, "Review notes"), (other, "Prepare slides")):
-        record(client.hub.controller(key).dir, title, 1)
+    record(client.hub.controller(sid).dir, "Review notes", 1)
+    record(client.hub.controller(other).dir, "Prepare slides", 2)
     start(page, client, sid)
     row = f"document.querySelector('[data-menu=\"session:{sid}\"]').closest('.row')"
     page.eval("$('more').click()")
@@ -86,9 +87,12 @@ def test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened(client, c
     assert page.eval(f"!{row}.classList.contains('unread') && $('inbox').classList.contains('quiet-nav')")
     page.eval(f"document.querySelector('[data-menu=\"session:{other}\"]').closest('.row').click()")
     page.wait_for(f"view.session === {other!r}")
+    order = "[...document.querySelectorAll('#conversation-list .row .name')].map(n => n.textContent)"
+    assert page.eval(order) == ["Prepare slides", "Review notes"]
     page.eval(f"{row}.querySelector('button').click()")
     menu_item(page, "Mark as unread")
-    assert page.eval(f"{row}.matches('.unread') && {row} === document.querySelector('#conversation-list .row')")
+    assert page.eval(f"{row}.matches('.unread')")
+    assert page.eval(order) == ["Prepare slides", "Review notes"]
     page.eval(f"{row}.click()")
     page.wait_for(f"view.session === {sid!r} && !{row}.matches('.unread')")
     assert page.eval("$('inbox').classList.contains('quiet-nav')")
@@ -303,6 +307,7 @@ def assert_sidebar_controls(page, tree):
       const centers = icons.map(i => { const r = i.getBoundingClientRect(); return r.left + r.width / 2; });
       return buttons.map(b => b.id).join() === 'settings,quick,inbox,new,hide-side'
         && !nav.innerText.trim() && find.parentNode.hidden
+        && logo.width === Math.min(94, document.querySelector(".brand .logo").clientWidth)
         && logo.width >= 60 && logo.left >= side.left && logo.right <= bounds.left
         && bounds.right === hide.right && side.right - hide.right <= 10 && nav.scrollWidth <= nav.clientWidth
         && [logo, hide].every(r => Math.abs(r.top + r.height / 2 - bounds.top - bounds.height / 2) < 1)
@@ -333,6 +338,43 @@ def assert_sidebar_controls(page, tree):
         ["tree-view"] if tree else ["list-view"])
 
 
+def test_service_fits_beside_logo_or_hides_without_moving_navigation(client, chrome_page):
+    page = chrome_page
+    start(page, client, wb.create(client))
+    page.set_viewport(1440, 900)
+    page.wait_for("!!view.overview && !serviceLimits.asking")
+    page.eval("""window.setServiceLabel = name => {
+        view.overview.connection_names = {[pickerConnection()]: name};
+        serviceLimits.name = 'OpenAI';
+        serviceLimits.item = {state:'ok', windows:[{minutes:300, used_percent:25}]};
+        paintService();
+    };
+    $('app').style.setProperty('--sidebar-width', '360px'); setServiceLabel('for OpenAI')""")
+    visible = "$('service').checkVisibility({checkVisibilityCSS:true})"
+    page.wait_for(visible)
+    assert page.eval("""(() => {
+        const logo = [...document.querySelectorAll('.logo img')].find(i => i.offsetWidth).getBoundingClientRect();
+        const service = $('service').getBoundingClientRect();
+        return logo.width === 94 && logo.right <= service.left
+            && service.right <= $('settings').getBoundingClientRect().left
+            && Math.abs(logo.top + logo.height / 2 - service.top - service.height / 2) < 1
+            && !!$('service').querySelector('.quota-ring');
+    })()""")
+    review_screenshots(page, 'sidebar-service-wide')
+    page.eval("$('app').style.setProperty('--sidebar-width', '264px')")
+    page.wait_for('!' + visible)
+    assert_sidebar_controls(page, False)
+    review_screenshots(page, 'sidebar-service-narrow')
+    page.eval("$('app').style.setProperty('--sidebar-width', '360px')")
+    page.wait_for(visible)
+    page.eval("setServiceLabel('for OpenAI'.repeat(20))")
+    page.wait_for('!' + visible)
+    assert_sidebar_controls(page, False)
+    page.eval("setServiceLabel('for OpenAI')")
+    page.wait_for(visible)
+    assert not page.exceptions
+
+
 @pytest.mark.parametrize("desktop", [False, True])
 def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_page, desktop):
     page = chrome_page
@@ -346,7 +388,9 @@ def test_sidebar_navigation_and_project_controls_in_both_views(client, chrome_pa
         assert page.eval("document.querySelector('.drag').offsetHeight") == 24
         assert page.eval("document.querySelector('.primary-nav').offsetHeight") == 36
         assert page.eval("document.querySelector('#projects .side-head').offsetHeight") == 24
-    assert page.eval("!$('service') && !document.querySelector('.side-foot')")
+    assert page.eval("!!document.querySelector('.brand #service') && !document.querySelector('.side-foot')")
+    assert page.eval("$('service').getBoundingClientRect().bottom <= "
+                     "$('list-view').getBoundingClientRect().top")
     assert page.eval("$('side').getBoundingClientRect().bottom - $('sessions').getBoundingClientRect().bottom <= 12")
     click_control(page, '#settings')
     page.wait_for("dialog.open && dialog.classList.contains('settings')")

@@ -12,8 +12,8 @@ window.freehandProjectInit = ({ tr, button, current, reload }) => {
   }
   function show(page, host = $('composer-tools')) {
     const { tools } = page.init;
-    const label = tools.git && tools.hg ? tr('Set up version control', '创建版本管理')
-      : tools.git ? tr('Create Git repository', '创建 Git 仓库') : tr('Create Hg repository', '创建 Hg 仓库');
+    const label = tools.git && tools.hg ? tr('Set up version control')
+      : tools.git ? tr('Create Git repository') : tr('Create Hg repository');
     entry.title = label;
     entry.setAttribute('aria-label', label);
     entry.setAttribute('aria-haspopup', 'dialog');
@@ -62,32 +62,30 @@ window.freehandProjectInit = ({ tr, button, current, reload }) => {
       const branch = field('text', 'branch', '');
       branch.required = true;
       branch.value = values[tool];
-      const empty = field('checkbox', 'empty', tr('Create an initial empty commit', '创建初始空提交'));
+      const empty = field('checkbox', 'empty', tr('Create an initial empty commit'));
       const hint = el('p');
       form.append(hint);
-      const withMark = field('checkbox', 'withBookmark', tr('Create an initial bookmark', '创建初始书签'));
-      const bookmark = field('text', 'bookmark', tr('Bookmark name', '书签名称'));
+      const withMark = field('checkbox', 'withBookmark', tr('Create an initial bookmark'));
+      const bookmark = field('text', 'bookmark', tr('Bookmark name'));
       bookmark.maxLength = 80;
-      const consent = field('checkbox', 'trust', tr('Trust this project and allow its AGENTS.md and skills to load',
-        '信任此项目，允许加载它的 AGENTS.md 和技能'));
+      const consent = field('checkbox', 'trust', tr('Trust this project and allow its AGENTS.md and skills to load'));
       consent.parentElement.hidden = trust === true;
       consent.required = trust !== true;
       const error = el('p', 'wb-error');
       error.setAttribute('role', 'alert');
       const actions = el('div', 'row');
-      const cancel = button('btn', '', tr('Cancel', '取消'));
+      const cancel = button('btn', '', tr('Cancel'));
       cancel.onclick = () => done(null);
-      const submit = el('button', 'btn ink', tr('Create', '确认创建'));
+      const submit = el('button', 'btn ink', tr('Create'));
       actions.append(cancel, submit);
-      form.append(el('p', '', tr('Local only. No existing files will be added or uploaded.',
-        '仅在本地初始化，不添加或上传现有文件。')), error, actions);
+      form.append(el('p', '', tr('Local only. No existing files will be added or uploaded.')), error, actions);
       function update() {
         const hg = tool === 'hg';
-        branch.previousSibling.textContent = hg ? tr('Initial named branch', '初始命名分支')
-          : tr('Initial branch', '初始分支');
+        branch.previousSibling.textContent = hg ? tr('Initial named branch')
+          : tr('Initial branch');
         branch.maxLength = hg ? 80 : 200;
-        hint.textContent = hg ? tr('A first commit is required for a Share or bookmark.', '创建 Share 或书签需要首次提交。')
-          : tr('A first commit is required for a worktree.', '创建独立工作树需要首次提交。');
+        hint.textContent = hg ? tr('A first commit is required for a Share or bookmark.')
+          : tr('A first commit is required for a worktree.');
         withMark.parentElement.hidden = !hg;
         withMark.disabled = !empty.checked;
         if (!empty.checked) withMark.checked = false;
@@ -107,7 +105,7 @@ window.freehandProjectInit = ({ tr, button, current, reload }) => {
         page.creating = true;
         entry.disabled = true;
         form.inert = true;
-        submit.textContent = tr('Creating…', '创建中…');
+        submit.textContent = tr('Creating…');
         error.textContent = '';
         try {
           await api('/api/workbench/project-init', data);
@@ -122,7 +120,7 @@ window.freehandProjectInit = ({ tr, button, current, reload }) => {
           page.creating = false;
           if (current(page)) entry.disabled = false;
           form.inert = false;
-          submit.textContent = tr('Create', '确认创建');
+          submit.textContent = tr('Create');
         }
       };
       box.append(form);

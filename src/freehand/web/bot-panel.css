@@ -33,8 +33,9 @@
   border-radius: 9px; background: var(--raised); color: var(--ink); font: inherit; padding: 9px 11px;
   line-height: 1.6; resize: vertical; min-height: 64px; }
 .bot-panel .bot-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-.bot-editor[data-module="memory"] { position: relative; }
-.bot-suggestions.menu { left: 0; right: 0; bottom: calc(100% - 25px); max-height: min(200px, 30vh); }
+.bot-editor[data-module="memory"], :is(.project-memory, .flow-memory) .bot-editor { position: relative; }
+.bot-editor .suggestion-popup { left: 0; right: 0; bottom: calc(100% - 25px); max-height: min(200px, 30vh); }
+:is(.project-memory, .flow-memory) .suggestion-popup { bottom: 100%; }
 .bot-suggestions .k { overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; max-width: 65%; }
 .bot-schedule { display: block; width: 100%; text-align: left; border: 0; padding: 0; color: inherit;
   font: inherit; cursor: pointer; }
@@ -42,10 +43,7 @@
 .bot-schedule-detail { display: block; padding: 0 12px 9px 34px; color: var(--muted); font-size: 12px;
   font-variant-numeric: tabular-nums; }
 
-/* Seven tabs share a narrow drawer: tighten the button padding, then let the tabs wrap on a second line before any
-   tab (the new Bot tab included) is pushed out of view. Wide drawers never wrap: they have the room in one line. */
 @media (max-width: 1320px) {
-  .drawer-tabs { flex-wrap: wrap; }
   .drawer-tabs button { padding-left: 6px; padding-right: 6px; }
 }
 @media (max-width: 1000px) {
