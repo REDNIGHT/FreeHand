@@ -9,10 +9,8 @@
 .remote-address { grid-column: 2 / -1; padding-inline-start: 21px; color: var(--muted); font-size: 12px; }
 .remote-tools { grid-column: 3; grid-row: 1; gap: 2px; }
 .remote-tools > * { opacity: 0; pointer-events: none; }
-.remote-entry:is(:hover, :focus-within) .remote-tools > *,
-.remote-entry:not([data-selected=both]) .remote-tools [aria-pressed=true] { opacity: 1; pointer-events: auto; }
-.remote-entry:is(:hover, :focus-within, [data-selected=push], [data-selected=pull]) .remote-title {
-  grid-column-end: 3; }
+.remote-entry:is(:hover, :focus-within) .remote-tools > * { opacity: 1; pointer-events: auto; }
+.remote-entry:is(:hover, :focus-within) .remote-title { grid-column-end: 3; }
 .remote-entry .icon { width: 26px; height: 26px; color: var(--muted); border-radius: 6px; }
 .remote-entry .icon .i { width: 16px; height: 16px; }
 .remote-entry .remote-both { grid-row: 1; grid-column: 1; color: var(--accent); }
