@@ -478,9 +478,11 @@ Q11.5 6.9 18.8 3.4 Q12.5 8.8 8.35 15.8 Q7.6 17 6.7 15.9 Z'/%3E%3C/svg%3E");
   text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--violet) 30%, transparent);
   text-underline-offset: 3px; }
 .file-open:hover { text-decoration-color: currentColor; }
-.file-more { display: inline-flex; align-items: center; justify-content: center; margin-left: 4px; padding: 0 5px;
+.file-more, .web-copy { display: inline-flex; align-items: center; justify-content: center;
+  margin-left: 4px; padding: 0 5px;
   min-width: 24px; min-height: 24px; border-radius: 5px; color: var(--muted); vertical-align: baseline; }
-.file-more:hover, .file-more:focus-visible { background: var(--hover); color: var(--ink); }
+.web-copy { min-width: 22px; min-height: 19px; padding: 0 3px; vertical-align: middle; }
+:is(.file-more, .web-copy):is(:hover, :focus-visible) { background: var(--hover); color: var(--ink); }
 .say .table { overflow-x: auto; margin: 12px 0; }
 /* A block around the native row groups lets Chromium resolve drags outside the grid by line, not table start/end. */
 .say table { display: block; border-collapse: collapse; font-size: 13.5px; overflow-wrap: normal; }
@@ -1166,14 +1168,25 @@ a, .file-open { color: var(--link); }
 .web-icon { display: inline-block; width: 14px; height: 14px; vertical-align: -.125em; margin: 0 .25em 0 .1em;
   border-radius: 3px; }
 /* the globe and a code host's mark are drawn in the link's own colour */
-.file-link { position: relative; }
-.file-more { position: absolute; right: 0; top: 0; transform: translateY(-100%); z-index: 1;
+.file-link, .web-ref { position: relative; }
+.file-more, .web-copy { position: absolute; right: 0; top: 0; transform: translateY(-100%); z-index: 1;
   opacity: 0; pointer-events: none; transition: opacity .12s; background: var(--raised); box-shadow: var(--shadow); }
-.file-link:hover .file-more, .file-link:focus-within .file-more { opacity: 1; pointer-events: auto; }
+/* A table's scrolling viewport clips anything above its header. */
+th .web-copy { position: relative; transform: none; }
+.link-confirmation { position: absolute; right: 0; top: 0; display: inline-flex; align-items: center; gap: 3px;
+  width: max-content; min-height: 19px; padding: 0 6px; pointer-events: none; white-space: nowrap;
+  border-radius: var(--radius-s); background: var(--raised); box-shadow: var(--shadow);
+  font: 500 var(--text-s)/1.4 var(--sans);
+  animation: link-confirm .14s ease-out; }
+/* Keep the confirmation out of the reply's selectable and searchable text. */
+.link-confirmation::after { content: attr(data-label); color: var(--ink); }
+@keyframes link-confirm { from { clip-path: inset(0 0 0 calc(100% - 22px)); } to { clip-path: inset(0); } }
+.file-link:is(:hover, :focus-within) .file-more, .web-ref:is(:hover, :has(:focus-visible)) .web-copy {
+  opacity: 1; pointer-events: auto; }
 .act, .code-bar button { display: inline-flex; align-items: center; justify-content: center; min-width: 28px;
   min-height: 28px; padding: 5px; border-radius: 7px; color: var(--muted); }
 .act:hover, .code-bar button:hover { background: var(--hover); color: var(--ink); }
-.act.copied, button.copied { color: var(--ok); opacity: 1; }
+.act.copied, .web-copy.copied, button.copied { color: var(--ok); opacity: 1; }
 .btn[aria-pressed="true"], .code-bar button[aria-pressed="true"] { background: var(--press); color: var(--ink); }
 .pop :is([role="menuitem"], [role="menuitemradio"]) { min-height: 32px; }
 .you .acts, .say .foot { gap: 3px; }
@@ -1323,9 +1336,13 @@ body.resizing { cursor: col-resize; user-select: none; }
   .palette-option small { max-width: 36%; }
 }
 @media (hover: none), (pointer: coarse) {
-  .file-more, .code-bar button, .say .copy-all, .you .acts { opacity: 1; }
-  .file-more { position: static; transform: none; pointer-events: auto; background: none; box-shadow: none; }
-  .act, .code-bar button, .file-more { min-height: 32px; min-width: 32px; }
+  .file-more, .web-copy, .code-bar button, .say .copy-all, .you .acts { opacity: 1; }
+  .file-more, .web-copy { position: static; transform: none; pointer-events: auto; background: none; box-shadow: none; }
+  .web-copy.copied { position: relative; }
+  .web-copy .link-confirmation { top: auto; bottom: calc(100% - 4px); }
+  .web-copy .link-confirmation .i { display: none; }
+  th .web-copy .link-confirmation { top: 0; bottom: auto; }
+  .act, .code-bar button, .file-more, .web-copy { min-height: 32px; min-width: 32px; }
 }
 
 /* the opening animation (splash.js): the page's background, light or dark, until the logo flies to the sidebar */
@@ -2015,8 +2032,10 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
 .question-head { display: flex; align-items: center; gap: 6px; min-height: 28px; color: var(--muted);
   font-size: var(--text-s); }
 .question-kicker { flex: none; padding-left: 2px; }
-.question-pager { display: flex; flex: 1; align-items: center; gap: 2px; min-width: 0;
-  font-variant-numeric: tabular-nums; }
+/* Keep the count with the heading and the arrows with the fold button, even when the note wraps. */
+.question-pager { display: contents; font-variant-numeric: tabular-nums; }
+.question-label { margin-left: 4px; padding-left: 10px; border-left: 1px solid var(--hair); overflow-wrap: anywhere; }
+.question-pager .icon, .question-toggle { order: 1; }
 .question-pager > span { flex: none; white-space: nowrap; color: var(--faint); }
 .question-pager > span::before { content: "·"; margin-right: 6px; }
 .question-pager .icon { flex: none; width: 26px; height: 26px; }
@@ -2024,7 +2043,7 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
 .question-pager .icon:disabled { opacity: .28; }
 .question-toggle { display: flex; flex: none; align-items: center; justify-content: center; gap: 8px;
   width: 26px; height: 26px; margin-left: auto; border-radius: var(--radius-s); color: var(--muted); cursor: pointer; }
-.question-pager:not([hidden]):not(:empty) + .question-toggle { margin-left: 0; }
+.question-pager:not([hidden]) ~ .question-toggle { margin-left: 0; }
 .question-toggle:hover { background: var(--hover); color: var(--ink); }
 .question-toggle > .i { flex: none; width: 16px; height: 16px; }
 .question-toggle[aria-expanded=true] > :not(.i) { display: none; }
@@ -2069,13 +2088,12 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
 .custom-answer { flex: 1; min-width: 0; padding: 0; border: none; background: none; outline: none; color: var(--ink);
   font: inherit; line-height: 20px; }
 .custom-answer::placeholder { color: var(--faint); }
-.question-actions { display: flex; align-items: center; gap: 6px; padding: 10px 0 10px 2px;
-  position: sticky; bottom: 0; background: var(--sheet); border-radius: 0 0 var(--radius-l) var(--radius-l); }
+.question-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 8px 0 0;
+  position: sticky; bottom: 0; background: var(--sheet); padding-bottom: 10px; }
 .question-actions .btn { padding: 5px 12px; }
 .question-actions .btn span { display: flex; align-items: center; }
 .question-actions .btn .i { width: 14px; height: 14px; margin-left: 5px; }
 .question-actions .btn:disabled { opacity: .32; pointer-events: none; }
-.question-card .question-label { color: var(--muted); font-size: 12.5px; margin-right: auto; }
 @container (min-width: 600px) {
   .question-body:is(.four, .many) { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: column; }
   .question-body.four { grid-template-rows: repeat(2, auto); }
@@ -2083,13 +2101,14 @@ dialog:not(.settings):not(.rewind-dialog) .row .btn.danger:hover { background: c
   .question-body:is(.four, .many) .custom { grid-row: -1; }
 }
 @container (max-width: 599px) {
+  .question-head { flex-wrap: wrap; row-gap: 0; }
+  .question-label { order: 2; flex-basis: 100%; margin: 0; border: 0; padding: 0 2px 4px; }
   .answer-choice { min-height: 44px; padding-block: 9px; }
   .answer-number { margin-top: 2px; }
   .question-toggle[aria-expanded=false] { min-height: 44px; }
   .question-pager .icon, .question-toggle[aria-expanded=true] { width: 34px; height: 34px; }
   .custom-answer { font-size: var(--text-xl); }
-  .question-actions { flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
-  .question-card .question-label:not(:empty) { flex-basis: 100%; }
+  .question-actions { flex-wrap: wrap; gap: 4px; }
   .question-actions .quiet, .question-actions .btn { flex: none; min-height: 36px; }
 }
 @media (prefers-reduced-motion: no-preference) {

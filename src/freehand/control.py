@@ -56,27 +56,26 @@ def doing(event: dict[str, Any], was: dict[str, Any] | None) -> dict[str, Any] |
     """What a turn is at after *event*: thinking, writing, running a command (its first line) or another tool,
     retrying, compacting; None once it ended. Events that say nothing new keep *was*.
 
-    *label* is the description of the turn's latest step, kept while the model thinks between steps, as the
-    conversation's own live line keeps it: what Activity shows, so it says what the conversation says."""
+    Keep a manual retry visible until the first response event, not just until the request starts."""
     kind = event.get("type")
-    label = {"label": was["label"]} if was and was.get("label") else {}
+    if kind == "model_call" and was and was["kind"] == "retrying":
+        return was
     if kind in ("model_call", "reasoning", "tool_end", "retry_end"):
-        return was if kind == "reasoning" and was and was["kind"] == "thinking" else {"kind": "thinking", **label}
+        return was if was and was["kind"] == "thinking" else {"kind": "thinking"}
     if kind == "text":
-        return was if was and was["kind"] == "writing" else {"kind": "writing", **label}
+        return was if was and was["kind"] == "writing" else {"kind": "writing"}
     if kind == "tool_start":
         args = event.get("args") if isinstance(event.get("args"), dict) else {}
         description = args.get("description")
         description = " ".join(description.split())[:120] if isinstance(description, str) else ""
         line = description or next((ln.strip() for ln in str(args.get("command") or "").splitlines() if ln.strip()), "")
-        if description:
-            label = {"label": description}
+        label = {"label": description} if description else {}
         return ({"kind": "command", "text": line[:160], **label} if event.get("name") == "bash"
                 else {"kind": "tool", "text": str(event.get("name") or ""), **label})
-    if kind == "retry":
-        return {"kind": "retrying", **label}
+    if kind in ("turn_resume", "retry"):
+        return {"kind": "retrying"}
     if kind == "compaction_start":
-        return {"kind": "compacting", **label}
+        return {"kind": "compacting"}
     if kind in ("turn_end", "idle", "interrupt"):
         return None
     return was
@@ -362,10 +361,12 @@ class Controller:
             if self.wait_message:
                 waiting.append(self.wait_message.entry)
             queued = [e["text"] for e in waiting]
+            resuming = bool(self.doing and self.doing["kind"] == "retrying")
         return {"id": self.dir.name, "title": info.get("title") or "", "cwd": str(self.cwd), "busy": self.busy,
                 **({"quoted_title": True} if info.get("quoted_title") else {}),
                 "project": session.project_path(info), "stopping": self.stopping,
                 "retry": self.retry, "transport_notice": self.transport_notice,
+                "resuming": resuming,
                 "elsewhere": bool(self.elsewhere and not self.busy),
                 "pinned": bool(info.get("pinned")), "archived": bool(info.get("archived")),
                 "image_max_bytes": attachments.budget(cfg), "images_dir": str(self.dir / "images"),
@@ -551,7 +552,8 @@ class Controller:
                 self._reply_start = start
             self.emit({"type": "model_call", "turn": data.get("turn")})
         elif kind == "stream":
-            if self.retry:
+            current = self.doing
+            if self.retry or (current and current["kind"] == "retrying"):
                 self.emit({"type": "retry_end"})
             event, d = data["event"], data["data"]
             if event == "response.output_text.delta":
