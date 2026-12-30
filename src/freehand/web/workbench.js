@@ -548,6 +548,14 @@
     return { field, search };
   }
 
+  function checkoutActions(kind, title, create, clean) {
+    const add = iconButton("plus", title, create, `${kind}-new`);
+    add.append(el("span", "", "New"));
+    const cleanup = iconButton("skill", "AI Cleanup", clean, `${kind}-cleanup`);
+    cleanup.append(el("span", "", "AI Cleanup"));
+    return [add, cleanup];
+  }
+
   function draftTime(stamp) {
     return stamp == null ? "?" : new Date(stamp * 1000).toJSON() ?? "?";
   }
@@ -641,11 +649,12 @@
   function branchHeader(field, refresh, tools) {
     refresh.title = "Refresh local branches";
     refresh.setAttribute("aria-label", refresh.title);
+    refresh.replaceChildren(icon("refresh"), el("span", "", "Refresh"));
     if (tools) {
       tools.append(refresh);
       return field;
     }
-    const bar = el("div", "branch-header");
+    const bar = el("div", "branch-tools");
     bar.append(field, refresh);
     return bar;
   }
@@ -702,17 +711,13 @@
     if (collect) collect.append(el("span", "", tr("Collect")));
     reload.classList.add("refresh");
     reload.setAttribute("aria-label", tr("Refresh"));
-    const add = iconButton("plus", hg ? tr("New Hg Share…") : tr("New worktree"),
-      panel.createWorktree, "worktree-new");
-    add.append(el("span", "", tr("New")));
-    const cleanupLabel = tr("AI Cleanup");
-    const cleanup = iconButton("skill", cleanupLabel, () => {
+    const title = hg ? tr("New Hg Share…") : tr("New worktree");
+    const [add, cleanup] = checkoutActions("worktree", title, panel.createWorktree, () => {
       if (!view.session) return;
       const draft = worktreeCleanupDraft(data.cwd, data.vcs);
       setInput(input.value.trim() ? `${input.value}\n\n${draft}` : draft);
       grow(); keepDraft(); saveDrafts();
-    }, "worktree-cleanup");
-    cleanup.append(el("span", "", cleanupLabel));
+    });
     cleanup.disabled = !view.session;
     if (cleanup.disabled) cleanup.title = tr("Open a conversation to use AI Cleanup");
     reload.before(add, cleanup);
@@ -875,6 +880,7 @@
         } else if (tab !== "Worktrees" && !refresh.isConnected) {
           refresh.title = "Refresh";
           refresh.setAttribute("aria-label", refresh.title);
+          refresh.replaceChildren(icon("refresh"));
           $("drawer-tools").append(refresh);
         }
         if (same && next === signature) activity.refresh(body);
@@ -944,13 +950,13 @@
       noRefs.hidden = matches > 0;
     };
     search.oninput = filterRefs;
-    branchTools.append(searchField, button("New", async () => {
+    branchTools.append(searchField, ...checkoutActions("branch", "New bookmark", async () => {
       if (data.merging) return toast(tr("Finish the merge first."));
       const { cwd, node } = data;
       const name = await askText(tr("New bookmark"), tr("Bookmark name"), "",
         { action: tr("Create") });
       if (name && stillHere(cwd)) await ok("bookmark-create", { name, node });
-    }), button("AI Cleanup", () => addCleanupDraft(sid, branchTools, data.cwd, "hg-cleanup-context", hgCleanupDraft)));
+    }, () => addCleanupDraft(sid, branchTools, data.cwd, "hg-cleanup-context", hgCleanupDraft)));
     const views = new Map();
     const select = (name, same) => {
       for (const t of tabs.children) t.classList.toggle("on", t.dataset.name === name);
@@ -1424,13 +1430,12 @@
       };
       search.oninput = filterBranches;
       const stillHere = cwd => active(branchTools) && view.session === sid && view.state?.cwd === cwd;
-      branchTools.append(searchField, button("New", async () => {
+      branchTools.append(searchField, ...checkoutActions("branch", "New branch", async () => {
         const cwd = data.cwd;
         const name = await askText(tr("New branch"), tr("Branch name"), "",
           { action: tr("Create") });
         if (name && stillHere(cwd)) await op("branch-new", { branch: name });
-      }), button("AI Cleanup", () =>
-        addCleanupDraft(sid, branchTools, data.cwd, "git-cleanup-context", gitCleanupDraft)));
+      }, () => addCleanupDraft(sid, branchTools, data.cwd, "git-cleanup-context", gitCleanupDraft)));
       let updateFiles;
       const views = {
         Changes() {

@@ -1638,7 +1638,7 @@
     "A first commit is required for a worktree.": "创建独立工作树需要首次提交。",
     "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
       "回复后显示一条下一问建议。按 Tab、→ 或点击采用，不会自动发送。默认关闭。",
-    "AI Cleanup": "AI 清理",
+    "AI Cleanup": "AI清理",
     "AI auto-merge": "AI 自动合并",
     "AI auto-merge enabled": "AI 自动合并已开启",
     "AI decision: ": "AI 判断： ",
