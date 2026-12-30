@@ -4283,6 +4283,7 @@ function noticeFinished(data) {
 let commandRequest = 0;
 async function loadCommands(cwd = view.cwd, refresh = false) {
   const request = ++commandRequest;
+  if (!refresh) view.commands = [];  // Do not offer skills from the previous checkout while loading.
   const query = new URLSearchParams(cwd === null ? { no_project: "1" } : { cwd: cwd || "" });
   if (view.session) query.set("session", view.session);
   const data = await api(`/api/commands?${query}`).catch(e => {
@@ -4292,6 +4293,8 @@ async function loadCommands(cwd = view.cwd, refresh = false) {
   if (request !== commandRequest) return;
   view.commands = data?.commands || [];
   drawCommandMarks();
+  // A person can already be filtering the menu while the new conversation's list is in flight.
+  if (data && !refresh) await updateOpenCommandMenu("/");
   return true;
 }
 
@@ -5359,6 +5362,9 @@ function clearSession(loading = false, parent = null, folder = undefined, projec
   Object.assign(view, { retry: null, callNodes: new Set(), session: null, stream: null,
     text: null, tool: null, group: null, waiting: [],
                        userMessages: new Set(), sent: [], workDescription: "", asks: new Map() });
+  // A draft uses the project's skills, not the previous chat's permissions or worktree.
+  // Startup and unresolved folders load them with the overview; the project panel does its own lookup.
+  if (!loading && !project && !going) loadCommands();
   bringDraft();
   setWorking(false);
   closeDrawer();
@@ -6514,6 +6520,14 @@ function fadeEdges(node) {
 }
 
 let fileQuery = 0, fileSuggestPending = false;
+function updateOpenCommandMenu(prefix) {
+  if (fileSuggestPending) return;
+  const popup = $("popup");
+  if (document.activeElement === input && !popup.hidden && popup.previousElementSibling?.dataset.prefix === prefix) {
+    return suggest();
+  }
+}
+
 function showPopup(items, pick, prefix = "") {
   if (items.length) window.freehandSuggestions?.editing();
   const popup = $("popup");
@@ -6538,8 +6552,7 @@ function showPopup(items, pick, prefix = "") {
       if (!await window.freehandNetSkills.load(true)) return;
       drawCommandMarks();
     } else if (!await loadCommands(place(), true)) return;
-    if (draft === draftKey() && document.activeElement === input && !popup.hidden
-        && popup.previousElementSibling?.dataset.prefix === prefix) await suggest();
+    if (draft === draftKey()) await updateOpenCommandMenu(prefix);
   });
   popup.querySelector(".on")?.scrollIntoView({ block: "nearest" });
   fadeEdges(popup);
@@ -8716,14 +8729,12 @@ const openFolder = guard(async (folder, parent = null) => {
   const known = view.overview && (folder === view.cwd || folder === null ||
     view.overview.projects.some(p => p.path === folder && !p.missing));
   const pending = view.sessionProject?.path === folder ? view.sessionProject : null;
-  const moved = folder !== view.cwd;
   if (known) clearSession(false, parent, folder);
   else clearSession(false, parent, undefined, null, { cwd: folder });
   const generation = sessionLoad;
   const current = () => load === folderLoad && generation === sessionLoad;
   if (pending) pending.generation = generation;
   if (known) {
-    if (moved) loadCommands(folder);
     desktop?.rememberFolder?.(folder);
     if (!pending) loadOverview(folder, current).catch(() => {});
     return;
