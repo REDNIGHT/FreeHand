@@ -177,10 +177,13 @@ const cases = {
     const b = browser();
     b.context.location.hash = "";
     let dismissed = 0;
-    Object.assign(b.context, {desktop: null, loadOverview: async () => {}, withCwd: (path) => path,
+    b.view.cwd = undefined;
+    Object.assign(b.context, {desktop: null, withCwd: (path) => path,
       setInterval() {}, hidePopup() { dismissed += 1; }});
     const startup = vm.runInContext(app.slice(app.indexOf("(async function start()")), b.context);
+    b.request("/api/state").resolve({cwd: "/work", projects: [], unloaded: []});
     await tick();
+    assert.equal(b.requests.filter(r => r.url.startsWith("/api/commands?")).length, 1);
     // The model chip is visible after the overview; settings may still be loading when it is opened.
     dismissed = 0;
     b.context.input.value = "half a message";

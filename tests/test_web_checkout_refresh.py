@@ -277,8 +277,9 @@ def test_git_branch_toolbar_filters_and_only_drafts_ai_cleanup(project, chrome_p
     page.eval("freehandLanguage('zh')")
     page.wait_for("document.querySelector('.branch-tools input')?.placeholder === '搜索' && "
                   "document.querySelector('.branch-mainline span')?.textContent.includes('release/test')")
-    assert page.eval("[...document.querySelectorAll('.branch-tools button')].map(b => b.textContent || b.title)") == [
-        '新建', 'AI 清理', '刷新本地分支']
+    assert page.eval("[...document.querySelectorAll('.branch-tools button.icon')].map(b => b.innerText)") == [
+        '新建', 'AI清理', '刷新']
+    assert page.eval("document.querySelector('.branch-tools .refresh').title") == '刷新本地分支'
     assert page.eval('''(() => {
       const nodes = document.querySelectorAll('.branch-tools input, .branch-tools button');
       const center = node => { const r = node.getBoundingClientRect(); return r.top + r.height / 2; };
@@ -291,7 +292,7 @@ def test_git_branch_toolbar_filters_and_only_drafts_ai_cleanup(project, chrome_p
     assert page.eval("[...document.querySelectorAll('.branch-rows .wb-row:not([hidden])')]"
                      ".map(row => row.dataset.branch)") == ['topic/recent']
     assert page.eval("view.stream === before")
-    click(page, '.branch-tools button:has(+ .refresh)')
+    click(page, '.branch-cleanup')
     page.wait_for("input.value.includes('本地分支及最后提交时间')")
     assert page.eval('document.activeElement === input && !dialog.open')
     draft = page.eval('input.value')

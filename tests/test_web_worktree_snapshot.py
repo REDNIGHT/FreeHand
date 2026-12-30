@@ -209,9 +209,15 @@ def test_worktree_toolbar_search_and_tab_switch(client, chrome_page, tmp_path):
     })()""")
     click(page, '.wb-tabs [data-name=Branches]')
     page.wait_for("!!document.querySelector('.branch-tools .refresh')")
-    assert page.eval("document.querySelector('.branch-tools').scrollWidth <= 280")
+    assert page.eval("""(() => {
+        const bar = document.querySelector('.branch-tools'), buttons = [...bar.querySelectorAll('button')];
+        return bar.scrollWidth <= bar.clientWidth && buttons.length === 3 && buttons.every(b =>
+            b.title && b.getAttribute('aria-label') && b.querySelector('.i').checkVisibility()
+            && !b.querySelector('span').checkVisibility());
+    })()""")
     assert page.eval("!document.querySelector('.worktree-tools')")
     click(page, '.wb-tabs [data-name=Changes]')
     page.wait_for("document.querySelector('#drawer-tools .refresh')?.title === 'Refresh'")
+    assert page.eval("!document.querySelector('#drawer-tools .refresh span')")
     assert page.eval("document.querySelectorAll('#drawer .refresh').length") == 1
     assert not page.exceptions

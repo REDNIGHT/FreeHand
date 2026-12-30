@@ -1,0 +1,297 @@
+"""Mainline transfers use only local test remotes and the reviewed revision."""
+import pytest
+
+from freehand import conversation_branch, hgremote, session
+from freehand.vcs import hg
+import test_merge_target as git_targets
+import test_hg_merge_target as hg_targets
+from test_workbench import create, git, post
+
+project = git_targets.client
+checkout = git_targets.checkout
+client = hg_targets.client
+repo = hg_targets.repo
+task = hg_targets.task
+
+
+def operation(client, c, state, action, **kwargs):
+    return post(client, 'merge-target', c.dir.name, action=action, branch=state['branch'],
+                noMainline=state['noMainline'], bookmark=state.get('bookmark'), destination=state.get('destination'),
+                sourceId=state['sourceId'], expected_cwd=str(c.cwd), **kwargs)
+
+
+def test_only_selected_git_branch_can_push(project, checkout):
+    c, _ = checkout
+    state = git_targets.status(project, c)
+    assert state['sourceId'] == state['targetId'] and state['branch'] != state['target']
+    assert operation(project, c, state, 'push-info')[0] == 409
+    assert git_targets.submit(project, c, state, state['branch'])[0] == 200
+    assert operation(project, c, state, 'push-info') == (200, {})
+    conversation_branch.save(c.dir, c.cwd, 'other')
+    assert operation(project, c, state, 'push-info')[0] == 409
+
+
+def test_git_review_is_bound_to_commit_remote_and_branch(project, tmp_path):
+    root, remote = project.hub.cwd, tmp_path / 'upstream.git'
+    git_targets.repo(root, remote)
+    c = project.hub.controller(create(project))
+    git(root, 'branch', 'other')
+    git_targets.commit(root, 'first')
+    state = git_targets.status(project, c)
+    code, plan = operation(project, c, state, 'push-info')
+    assert code == 200 and plan['remote'] == 'origin/main' and plan['ahead'] == 1
+    assert operation(project, c, state, 'push-preview', plan=plan)[0] == 400
+    code, review = operation(project, c, state, 'push-preview', plan=plan, confirm=True)
+    assert code == 200 and review['total'] == 1
+    args = dict(plan=plan, confirm=True, preview=review['preview'])
+    git(root, 'remote', 'set-url', '--push', 'origin', str(tmp_path / 'changed'))
+    assert operation(project, c, state, 'push', **args)[0] == 409
+    git(root, 'remote', 'set-url', '--push', 'origin', str(remote))
+    assert operation(project, c, state, 'push', **dict(args, confirm=False))[0] == 400
+    assert operation(project, c, state, 'push', **dict(args, preview='new'))[0] == 409
+    git_targets.commit(root, 'second')
+    assert operation(project, c, state, 'push', **args)[0] == 409
+    assert git(remote, 'rev-parse', 'main').strip() == review['preview']
+    state = git_targets.status(project, c)
+    code, checked = operation(project, c, state, 'push-preview', plan=plan, confirm=True)
+    assert code == 200 and checked['total'] == 2
+    (root / 'a.txt').write_text('uncommitted')
+    assert operation(project, c, state, 'push', **dict(args, preview=checked['preview']))[0] == 200
+    assert git(remote, 'rev-parse', 'main').strip() == state['sourceId']
+    assert git(remote, 'branch', '--list', 'other') == ''
+    assert (root / 'a.txt').read_text() == 'uncommitted'
+    assert operation(project, c, state, 'push-preview', plan=plan, confirm=True)[1]['total'] == 0
+    git(root, 'remote', 'remove', 'origin')
+    assert operation(project, c, state, 'push', **args)[0] == 409
+
+
+def test_git_remote_with_new_work_hands_off_once(project, tmp_path, monkeypatch):
+    root, remote = project.hub.cwd, tmp_path / 'upstream.git'
+    git_targets.repo(root, remote)
+    c = project.hub.controller(create(project))
+    git(tmp_path, 'clone', str(remote), 'second')
+    git_targets.commit(tmp_path / 'second', 'other changes')
+    git(tmp_path / 'second', 'push', 'origin', 'main')
+    git_targets.commit(root, 'my changes')
+    state = git_targets.status(project, c)
+    plan = operation(project, c, state, 'push-info')[1]
+    sent = []
+    monkeypatch.setattr(c, 'send', lambda text, *, mode: sent.append((text, mode)) or 'queued')
+    assert operation(project, c, state, 'push-preview', plan=plan, confirm=True) == (200, {'handoff': 'queued'})
+    assert len(sent) == 1 and sent[0][1] == 'queue'
+    assert 'origin/main' in sent[0][0] and '不要推送' in sent[0][0] and str(remote) not in sent[0][0]
+    assert git(remote, 'show', 'main:a.txt') == 'other changes'
+    code, preview = operation(project, c, state, 'pull-preview', plan=plan, confirm=True)
+    assert code == 200 and preview['total'] == 1 and len(sent) == 1
+    args = dict(plan=plan, confirm=True, preview=preview['preview'])
+    assert operation(project, c, state, 'pull', **args) == (200, {'handoff': 'queued'})
+    assert len(sent) == 2 and '拉取' in sent[-1][0] and (root / 'a.txt').read_text() == 'my changes'
+    (root / 'a.txt').write_text('unfinished')
+    assert operation(project, c, state, 'pull', **args)[0] == 409
+    assert len(sent) == 2 and (root / 'a.txt').read_text() == 'unfinished'
+
+
+def test_hg_other_share_with_equal_tip_cannot_push(client, repo, task):
+    c, _ = task
+    state = hg_targets.info(client, c)
+    assert state['sourceId'] == state['targetId'] and state['branch'] == state['target']
+    assert operation(client, c, state, 'push-info')[0] == 409
+
+
+def test_hg_push_excludes_other_heads(client, repo, tmp_path):
+    remote = tmp_path / 'remote'
+    hg(repo, 'init', str(remote))
+    session.set_trust(remote, True)
+    hgremote.edit(repo, 'default', str(remote), True)
+    hg(repo, 'branch', 'other')
+    hg_targets.edit(repo, 'other work')
+    hg(repo, 'update', '-r', '0')
+    hg(repo, 'bookmark', 'stable')
+    hg_targets.edit(repo, 'on main')
+    c = client.hub.controller(create(client))
+    state = hg_targets.info(client, c)
+    code, plan = operation(client, c, state, 'push-info')
+    assert code == 200 and plan['remote'] == 'default'
+    code, review = operation(client, c, state, 'push-preview', plan=plan, confirm=True)
+    assert code == 200 and review['total'] == 2
+    args = dict(plan=plan, confirm=True, preview=review['preview'])
+    assert operation(client, c, state, 'push', **dict(args, preview='stale'))[0] == 409
+    assert operation(client, c, state, 'push', **args) == (200, {'total': 2})
+    assert hg(remote, 'log', '-T', '{desc}\\n').splitlines() == ['on main', 'initial']
+    assert hg(repo, 'log', '-r', '.', '-T', '{node}') == state['sourceId']
+
+
+def test_git_pull_rechecks_remote_and_never_updates_dirty_checkout(project, tmp_path, monkeypatch):
+    root, remote = project.hub.cwd, tmp_path / 'remote.git'
+    git_targets.repo(root, remote)
+    git(tmp_path, 'clone', str(remote), 'peer')
+    peer = tmp_path / 'peer'
+    c = project.hub.controller(create(project))
+    monkeypatch.setattr(c, 'send', lambda *_a, **_kw: pytest.fail('unexpected handoff'))
+    state = git_targets.status(project, c)
+    git_targets.commit(peer, 'first')
+    git(peer, 'push', 'origin', 'main')
+    git(root, 'fetch', 'origin')
+    plan = operation(project, c, state, 'push-info')[1]
+    assert plan['pullRemote'] == 'origin/main' and plan['behind'] == 1
+    code, review = operation(project, c, state, 'pull-preview', plan=plan, confirm=True)
+    assert code == 200 and review['total'] == 1
+    args = dict(plan=plan, confirm=True, preview=review['preview'])
+    assert operation(project, c, state, 'pull', **dict(args, confirm=False))[0] == 400
+    git_targets.commit(peer, 'second')
+    git(peer, 'push', 'origin', 'main')
+    assert operation(project, c, state, 'pull', **args)[0] == 409
+    code, review = operation(project, c, state, 'pull-preview', plan=plan, confirm=True)
+    assert code == 200 and review['total'] == 2
+    args['preview'] = review['preview']
+    (root / 'untracked').write_text('keep')
+    assert operation(project, c, state, 'pull', **args)[0] == 409
+    assert (root / 'untracked').read_text() == 'keep'
+    (root / 'untracked').unlink()
+    assert git(root, 'rev-parse', 'HEAD').strip() == state['sourceId']
+    assert operation(project, c, state, 'pull', **args) == (200, {'total': 2})
+    assert (root / 'a.txt').read_text() == 'second' and git(root, 'branch', '--show-current').strip() == 'main'
+    assert git(root, 'rev-parse', 'HEAD') == git(peer, 'rev-parse', 'HEAD')
+    assert git(root, 'rev-parse', 'origin/main') == git(root, 'rev-parse', 'HEAD')
+    remote.rename(tmp_path / 'gone.git')
+    assert operation(project, c, git_targets.status(project, c), 'pull-preview', plan=plan, confirm=True)[0] == 409
+
+
+def test_hg_pull_updates_only_current_branch_and_bookmark(client, repo, tmp_path):
+    remote = tmp_path / 'remote'
+    hg(repo, 'clone', str(repo), str(remote))
+    session.set_trust(remote, True)
+    hgremote.edit(repo, 'default', str(remote), True)
+    hg(repo, 'bookmark', 'stable')
+    hg_targets.edit(remote, 'main update')
+    hg(remote, 'branch', 'other')
+    hg_targets.edit(remote, 'unrelated')
+    c = client.hub.controller(create(client))
+    state = hg_targets.info(client, c)
+    plan = operation(client, c, state, 'push-info')[1]
+    code, review = operation(client, c, state, 'pull-preview', plan=plan, confirm=True)
+    assert code == 200 and review['total'] == 1
+    args = dict(plan=plan, confirm=True, preview=review['preview'])
+    assert operation(client, c, state, 'pull', **dict(args, preview='old'))[0] == 409
+    assert (repo / 'code').read_text() == 'initial\n'
+    assert operation(client, c, state, 'pull', **args) == (200, {'total': 1})
+    assert (repo / 'code').read_text() == 'main update'
+    assert hg(repo, 'log', '-r', 'wdir()', '-T', '{activebookmark}') == 'stable'
+    assert 'other' not in hg(repo, 'branches')
+
+
+def test_hg_divergence_on_push_and_pull_hands_off(client, repo, tmp_path, monkeypatch):
+    remote = tmp_path / 'remote'
+    hg(repo, 'clone', str(repo), str(remote))
+    session.set_trust(remote, True)
+    hgremote.edit(repo, 'default', str(remote), True)
+    hg_targets.edit(repo, 'here')
+    hg_targets.edit(remote, 'there')
+    c = client.hub.controller(create(client))
+    sent = []
+    monkeypatch.setattr(c, 'send', lambda text, *, mode: sent.append((text, mode)) or 'started')
+    state = hg_targets.info(client, c)
+    plan = operation(client, c, state, 'push-info')[1]
+    assert operation(client, c, state, 'push-preview', plan=plan, confirm=True) == (200, {'handoff': 'started'})
+    assert len(sent) == 1 and '不要推送' in sent[0][0] and str(remote) not in sent[0][0]
+    code, review = operation(client, c, state, 'pull-preview', plan=plan, confirm=True)
+    assert code == 200 and review['total'] == 1
+    args = dict(plan=plan, confirm=True, preview=review['preview'])
+    assert operation(client, c, state, 'pull', **args) == (200, {'handoff': 'started'})
+    assert len(sent) == 2 and '已拉取' in sent[-1][0] and sent[-1][1] == 'queue'
+    assert (repo / 'code').read_text() == 'here' and (remote / 'code').read_text() == 'there'
+    assert len(hg(repo, 'heads', '-T', '{node} ').split()) == 2
+
+
+def test_pull_uses_upstream_not_publish_remote(project, tmp_path):
+    root, remote = project.hub.cwd, tmp_path / 'upstream.git'
+    git_targets.repo(root, remote)
+    git(tmp_path, 'init', '--bare', 'fork.git')
+    git(root, 'remote', 'add', 'fork', str(tmp_path / 'fork.git'))
+    git(root, 'config', 'branch.main.pushRemote', 'fork')
+    c = project.hub.controller(create(project))
+    state = git_targets.status(project, c)
+    plan = operation(project, c, state, 'push-info')[1]
+    assert plan['pullRemote'] == 'origin/main' and plan['remote'] == 'fork/main'
+    code, review = operation(project, c, state, 'pull-preview', plan=plan, confirm=True)
+    assert code == 200 and review['total'] == 0
+    git(root, 'remote', 'set-url', 'origin', str(tmp_path / 'fork.git'))
+    assert operation(project, c, state, 'pull-preview', plan=plan, confirm=True)[0] == 409
+
+
+def test_hg_pull_multiple_remote_heads_does_not_choose_one(client, repo, tmp_path, monkeypatch):
+    remote = tmp_path / 'remote'
+    hg(repo, 'clone', str(repo), str(remote))
+    session.set_trust(remote, True)
+    hgremote.edit(repo, 'default', str(remote), True)
+    hg_targets.edit(remote, 'one')
+    hg(remote, 'update', '-r', '0')
+    hg_targets.edit(remote, 'two')
+    c = client.hub.controller(create(client))
+    sent = []
+    monkeypatch.setattr(c, 'send', lambda text, *, mode: sent.append(text) or 'started')
+    state = hg_targets.info(client, c)
+    plan = operation(client, c, state, 'push-info')[1]
+    code, review = operation(client, c, state, 'pull-preview', plan=plan, confirm=True)
+    assert code == 200 and review['total'] == 2
+    args = dict(plan=plan, confirm=True, preview=review['preview'])
+    assert operation(client, c, state, 'pull', **args) == (200, {'handoff': 'started'})
+    assert len(sent) == 1 and '多个分支头' in sent[0] and (repo / 'code').read_text() == 'initial\n'
+    assert len(hg(repo, 'heads', '-T', '{node} ').split()) == 2
+
+
+def test_no_mainline_git_transfer_uses_current_branch_only(project, checkout, tmp_path):
+    c, sent = checkout
+    remote = tmp_path / 'origin.git'
+    git(tmp_path, 'init', '--bare', str(remote))
+    git(c.cwd, 'remote', 'add', 'origin', str(remote))
+    git_targets.commit(c.cwd, 'local feature')
+    main = git(c.cwd, 'rev-parse', 'main')
+    conversation_branch.save_merge(c.dir, {'target': ''})
+    state = git_targets.status(project, c)
+    code, plan = operation(project, c, state, 'push-info')
+    assert code == 200 and plan['remote'] == plan['pullRemote'] == 'origin/feature/login'
+    code, review = operation(project, c, state, 'push-preview', plan=plan, confirm=True)
+    assert code == 200 and review['total'] == 2
+    args = dict(plan=plan, confirm=True, preview=review['preview'])
+    conversation_branch.save_merge(c.dir, {'target': 'feature/login'})
+    assert operation(project, c, state, 'push', **args)[0] == 409
+    conversation_branch.save_merge(c.dir, {'target': ''})
+    assert operation(project, c, state, 'push', **args)[0] == 200
+    assert git(remote, 'rev-parse', 'feature/login').strip() == state['sourceId']
+    assert git(remote, 'branch', '--list', 'main') == ''
+    git(tmp_path, 'clone', '-b', 'feature/login', str(remote), 'peer')
+    git_targets.commit(tmp_path / 'peer', 'peer feature')
+    git(tmp_path / 'peer', 'push', 'origin', 'feature/login')
+    code, preview = operation(project, c, state, 'pull-preview', plan=plan, confirm=True)
+    assert code == 200 and preview['total'] == 1
+    assert operation(project, c, state, 'pull', plan=plan, confirm=True, preview=preview['preview'])[0] == 200
+    assert git(c.cwd, 'rev-parse', 'main') == main and (c.cwd / 'a.txt').read_text() == 'peer feature'
+    assert git_targets.status(project, c)['noMainline'] and not sent
+    conversation_branch.save_merge(c.dir, {'target': 'deleted'})
+    stale = git_targets.status(project, c)
+    assert not stale['noMainline'] and operation(project, c, stale, 'push-info')[0] == 409
+
+
+def test_no_mainline_hg_requires_same_active_bookmark(client, repo, task, tmp_path):
+    c, sent = task
+    remote = tmp_path / 'upstream'
+    hg(repo, 'clone', str(repo), str(remote))
+    session.set_trust(remote, True)
+    hgremote.edit(repo, 'default', str(remote), True)
+    conversation_branch.save_merge(c.dir, {'hg': {}})
+    hg_targets.edit(c.cwd, 'share work')
+    state = hg_targets.info(client, c)
+    code, plan = operation(client, c, state, 'push-info')
+    assert code == 200 and state['noMainline'] and state['bookmark'] == 'topic'
+    code, review = operation(client, c, state, 'push-preview', plan=plan, confirm=True)
+    assert code == 200 and review['total'] == 1
+    args = dict(plan=plan, confirm=True, preview=review['preview'])
+    hg(c.cwd, 'bookmark', 'other')
+    assert operation(client, c, state, 'push', **args)[0] == 409
+    hg(c.cwd, 'update', 'topic')
+    assert operation(client, c, state, 'push', **args) == (200, {'total': 1})
+    assert hg(remote, 'log', '-r', 'tip', '-T', '{node}') == state['sourceId']
+    assert hg_targets.info(client, c)['noMainline'] and (repo / 'code').read_text() == 'initial\n' and not sent
+    conversation_branch.save_merge(c.dir, {'hg': {}, 'hgRef': {'kind': 'bookmark', 'name': 'gone', 'path': str(repo)}})
+    assert not hg_targets.info(client, c)['noMainline']
