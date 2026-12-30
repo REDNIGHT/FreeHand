@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const COMMON_PREFIXES: [&str; 29] = [
     "feat", "feature", "features", "fix", "bugfix", "hotfix", "refactor", "perf", "optimize", "style", "ui",
@@ -49,7 +49,7 @@ pub struct DraftTree {
     pub bare: bool,
     #[serde(default)]
     pub prunable: bool,
-    #[serde(default)]
+    #[serde(default, rename = "needsTrust", alias = "needs_trust")]
     pub needs_trust: bool,
     #[serde(default)]
     pub unregistered: bool,
@@ -61,6 +61,8 @@ pub struct DraftTree {
     pub failed: Option<String>,
     #[serde(default)]
     pub refs: Option<Value>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
 }
 
 impl DraftTree {
@@ -69,7 +71,8 @@ impl DraftTree {
     }
 
     pub fn disabled(&self) -> bool {
-        self.identity.is_none() || (self.unregistered && !self.selectable && !self.needs_trust)
+        self.identity.as_deref().map(str::is_empty).unwrap_or(true)
+            || (self.unregistered && !self.selectable && !self.needs_trust)
     }
 }
 
@@ -231,73 +234,142 @@ pub fn branch_status(
     }
 }
 
-/// Merge a live worktree snapshot into the draft (`applySnapshot`).
-pub fn apply_snapshot(existing: &mut Vec<DraftTree>, data: &Value) -> Vec<DraftTree> {
+fn js_truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
+        Some(Value::String(text)) => !text.is_empty(),
+        _ => true,
+    }
+}
+
+/// `Object.assign(old, w)`: only keys present in the incoming JSON replace old fields. Unknown
+/// keys stay in `extra` so later snapshot merges do not drop server fields such as `rev`/`committed`.
+fn merge_present(target: &mut DraftTree, incoming: &DraftTree, raw: &Value) {
+    let Some(object) = raw.as_object() else { return };
+    let has = |key: &str| object.contains_key(key);
+    if has("path") {
+        target.path = incoming.path.clone();
+    }
+    if has("branch") {
+        target.branch = incoming.branch.clone();
+    }
+    if has("bookmark") {
+        target.bookmark = incoming.bookmark.clone();
+    }
+    if has("node") {
+        target.node = incoming.node.clone();
+    }
+    if has("identity") {
+        target.identity = incoming.identity.clone();
+    }
+    if has("main") {
+        target.main = incoming.main;
+    }
+    if has("bare") {
+        target.bare = incoming.bare;
+    }
+    if has("prunable") {
+        target.prunable = incoming.prunable;
+    }
+    if has("needsTrust") || has("needs_trust") {
+        target.needs_trust = incoming.needs_trust;
+    }
+    if has("unregistered") {
+        target.unregistered = incoming.unregistered;
+    }
+    if has("selectable") {
+        target.selectable = incoming.selectable;
+    }
+    if has("error") {
+        target.error = incoming.error.clone();
+    }
+    if has("failed") {
+        target.failed = incoming.failed.clone();
+    }
+    if has("refs") {
+        target.refs = incoming.refs.clone();
+    }
+    for (key, value) in &incoming.extra {
+        target.extra.insert(key.clone(), value.clone());
+    }
+}
+
+/// Outcome of `applySnapshot`'s row merge: the updated worktree rows and the resolved `p.root`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SnapshotApply {
+    pub rows: Vec<DraftTree>,
+    pub root: Option<DraftTree>,
+}
+
+/// Merge a live worktree snapshot into the draft (`applySnapshot` in `checkout-draft.js`).
+/// `previous_here` is the old `p.data.here` (the draft's first `here` when loading a fresh snapshot).
+/// `hg` gates reference invalidation just like `p.hg`.
+pub fn apply_snapshot(
+    existing: &mut Vec<DraftTree>,
+    previous_here: Option<&DraftTree>,
+    data: &Value,
+    hg: bool,
+) -> SnapshotApply {
     let occupancy = data.get("occupancy").cloned().unwrap_or_else(|| json!({}));
-    let incoming: Vec<DraftTree> = data
+    let incoming: Vec<(DraftTree, Value)> = data
         .get("worktrees")
         .and_then(Value::as_array)
-        .map(|rows| rows.iter().map(DraftTree::from_json).collect())
+        .map(|rows| {
+            rows.iter()
+                .map(|row| (DraftTree::from_json(row), row.clone()))
+                .collect()
+        })
         .unwrap_or_default();
-    let stage = data.get("stage").and_then(Value::as_str).unwrap_or("done");
-    let mut by_path: std::collections::BTreeMap<String, DraftTree> = existing
+    let stage_value = data.get("stage");
+    let stage_truthy = js_truthy(stage_value);
+    let stage_done = !stage_truthy || stage_value.and_then(Value::as_str) == Some("done");
+    let by_path: BTreeMap<String, DraftTree> = existing
         .iter()
         .cloned()
         .map(|tree| (tree.path.clone(), tree))
         .collect();
-    let mut rows = Vec::new();
-    for tree in incoming.into_iter().filter(|t| !t.bare && !t.prunable) {
-        let mut merged = match by_path.get(&tree.path) {
+    let mut rows: Vec<DraftTree> = Vec::new();
+    for (tree, raw) in incoming.into_iter().filter(|(t, _)| !t.bare && !t.prunable) {
+        let merged = match by_path.get(&tree.path) {
             Some(old) if old.identity == tree.identity => {
                 let mut value = old.clone();
+                let refs_active = hg && old.refs.as_ref().is_some_and(|refs| js_truthy(Some(refs)));
                 let switched = old.bookmark != tree.bookmark || old.branch != tree.branch;
-                let changed_refs = old.refs.is_some()
-                    && (old.node != tree.node || switched);
-                if changed_refs && (stage == "done" || stage.is_empty()) {
+                let changed_refs = refs_active && (old.node != tree.node || switched);
+                if changed_refs && stage_done {
                     value.refs = None;
-                    value.failed = None;
+                    value.failed = Some(String::new());
                 }
-                if old.refs.is_some() && !stage.is_empty() && stage != "done" {
+                if refs_active && stage_truthy && stage_value.and_then(Value::as_str) != Some("done") {
                     rows.push(value);
                     continue;
                 }
                 value.error = None;
+                merge_present(&mut value, &tree, &raw);
                 value
             }
-            _ => tree.clone(),
+            _ => tree,
         };
-        merged.path = tree.path;
-        merged.branch = tree.branch;
-        merged.bookmark = tree.bookmark;
-        merged.node = tree.node;
-        merged.identity = tree.identity;
-        merged.main = tree.main;
-        merged.bare = tree.bare;
-        merged.prunable = tree.prunable;
-        merged.needs_trust = tree.needs_trust;
-        merged.unregistered = tree.unregistered;
-        merged.selectable = tree.selectable;
-        if let Some(refs) = tree.refs {
-            merged.refs = Some(refs);
-        }
         rows.push(merged);
     }
     let root_path = data.get("root").and_then(Value::as_str).unwrap_or("");
-    let has_root = rows.iter().any(|row| row.path == root_path);
-    if !has_root {
-        if let Some(here) = data.get("here").filter(|h| !h.is_null()) {
-            rows.push(DraftTree::from_json(here));
-        } else if let Some(root) = by_path.get(root_path) {
-            rows.push(root.clone());
+    let root_index = rows.iter().position(|row| row.path == root_path);
+    let root = if let Some(index) = root_index {
+        if !hg {
+            if let Some(here_value) = data.get("here").filter(|value| !value.is_null()) {
+                let here_tree = DraftTree::from_json(here_value);
+                merge_present(&mut rows[index], &here_tree, here_value);
+            }
         }
-    } else if let Some(here) = data.get("here").filter(|h| !h.is_null()) {
-        if let Some(root) = rows.iter_mut().find(|row| row.path == root_path) {
-            let here_tree = DraftTree::from_json(here);
-            root.branch = here_tree.branch;
-            root.bookmark = here_tree.bookmark;
-            root.node = here_tree.node;
+        Some(rows[index].clone())
+    } else {
+        if let Some(here) = previous_here {
+            rows.insert(0, here.clone());
         }
-    }
+        previous_here.cloned()
+    };
     let recent = |tree: &DraftTree| -> f64 {
         occupancy
             .get(&tree.path)
@@ -317,7 +389,52 @@ pub fn apply_snapshot(existing: &mut Vec<DraftTree>, data: &Value) -> Vec<DraftT
             .then_with(|| recent(b).partial_cmp(&recent(a)).unwrap_or(std::cmp::Ordering::Equal))
     });
     *existing = rows.clone();
-    rows
+    SnapshotApply { rows, root }
+}
+
+/// Selection update after `applySnapshot` (`p.source`/`p.tree`/`p.invalidTree`/plan reset).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SnapshotSelection {
+    pub source: DraftTree,
+    pub tree: DraftTree,
+    pub invalid_tree: bool,
+    pub reset_plan: bool,
+}
+
+fn row_present(rows: &[DraftTree], tree: &DraftTree) -> bool {
+    rows.iter().any(|row| row.path == tree.path && row.identity == tree.identity)
+}
+
+/// Apply `applySnapshot`'s trailing selection rules against the merged rows and resolved root.
+pub fn resolve_snapshot_selection(
+    rows: &[DraftTree],
+    root: &DraftTree,
+    source: Option<&DraftTree>,
+    tree: Option<&DraftTree>,
+    invalid_tree: bool,
+) -> SnapshotSelection {
+    let mut source = source.cloned();
+    let mut tree = tree.cloned();
+    if tree.is_none() {
+        source = Some(root.clone());
+        tree = Some(root.clone());
+    }
+    let mut invalid = invalid_tree;
+    if !source.as_ref().is_some_and(|row| row_present(rows, row)) {
+        invalid = true;
+        source = Some(root.clone());
+    }
+    let mut reset_plan = false;
+    if !tree.as_ref().is_some_and(|row| row_present(rows, row)) {
+        tree = source.clone();
+        reset_plan = true;
+    }
+    SnapshotSelection {
+        source: source.unwrap_or_else(|| root.clone()),
+        tree: tree.unwrap_or_else(|| root.clone()),
+        invalid_tree: invalid,
+        reset_plan,
+    }
 }
 
 /// `checkoutPlan`: `action` is `use`, `branch` or `worktree`.
@@ -856,25 +973,141 @@ mod tests {
             path: "/w".into(),
             branch: "main".into(),
             identity: Some("id-w".into()),
-            main: true,
             ..Default::default()
         }];
+        let here = DraftTree {
+            path: "/w".into(),
+            branch: "main".into(),
+            identity: Some("id-w".into()),
+            ..Default::default()
+        };
         let data = json!({
             "root": "/w",
             "stage": "done",
             "worktrees": [
                 {"path": "/w/.wt/a", "branch": "feat/a", "identity": "id-a"},
                 {"path": "/w/.wt/b", "branch": "feat/b", "identity": "id-b", "main": true},
-                {"path": "/w/.wt/bare", "bare": true, "identity": "x"}
+                {"path": "/w/.wt/bare", "bare": true, "identity": "x"},
+                {"path": "/w/.wt/prunable", "prunable": true, "identity": "y"}
             ],
             "occupancy": {"/w/.wt/a": {"users": [{"updated": 5, "running": true}]}}
         });
-        let rows = apply_snapshot(&mut existing, &data);
-        assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0].path, "/w/.wt/b");
-        let a = rows.iter().find(|r| r.path == "/w/.wt/a").unwrap();
+        let applied = apply_snapshot(&mut existing, Some(&here), &data, false);
+        assert_eq!(applied.rows.len(), 3);
+        assert_eq!(applied.rows[0].path, "/w/.wt/b");
+        assert_eq!(applied.rows[1].path, "/w/.wt/a");
+        assert_eq!(applied.rows[2].path, "/w");
+        assert_eq!(applied.root.as_ref().map(|r| r.path.as_str()), Some("/w"));
+        let a = applied.rows.iter().find(|r| r.path == "/w/.wt/a").unwrap();
         assert_eq!(snapshot_tags(a, data.get("occupancy").and_then(|o| o.get("/w/.wt/a"))), "1 chats · Running");
-        assert!(rows.iter().any(|r| r.path == "/w"));
+    }
+
+    #[test]
+    fn snapshot_merge_keeps_absent_fields_and_applies_here_only_for_git() {
+        let mut existing = vec![DraftTree {
+            path: "/w".into(),
+            branch: "old".into(),
+            identity: Some("id-w".into()),
+            main: true,
+            needs_trust: true,
+            error: Some("stale".into()),
+            failed: Some("old fail".into()),
+            extra: BTreeMap::from([("rev".to_string(), json!(3))]),
+            ..Default::default()
+        }];
+        let data = json!({
+            "root": "/w",
+            "worktrees": [{"path": "/w", "branch": "patched", "identity": "id-w"}],
+            "here": {"path": "/w", "branch": "here-branch"}
+        });
+        let applied = apply_snapshot(&mut existing, None, &data, false);
+        let root = &applied.rows[0];
+        assert_eq!(root.branch, "here-branch");
+        assert!(root.main);
+        assert!(root.needs_trust);
+        assert_eq!(root.error, None);
+        assert_eq!(root.failed.as_deref(), Some("old fail"));
+        assert_eq!(root.extra.get("rev"), Some(&json!(3)));
+        assert_eq!(applied.root.as_ref().map(|r| r.branch.as_str()), Some("here-branch"));
+    }
+
+    #[test]
+    fn snapshot_hg_refs_invalidate_only_when_stage_finishes() {
+        let old = DraftTree {
+            path: "/w".into(),
+            branch: "main".into(),
+            node: "n1".into(),
+            identity: Some("id-w".into()),
+            refs: Some(json!({"bookmarks": []})),
+            failed: Some("old".into()),
+            ..Default::default()
+        };
+        let mut in_progress = vec![old.clone()];
+        let paths = json!({
+            "root": "/w", "stage": "paths",
+            "worktrees": [{"path": "/w", "branch": "next", "node": "n2", "identity": "id-w"}]
+        });
+        let applied = apply_snapshot(&mut in_progress, None, &paths, true);
+        assert_eq!(applied.rows[0].branch, "main");
+        assert_eq!(applied.rows[0].node, "n1");
+        assert!(applied.rows[0].refs.is_some());
+        assert_eq!(applied.rows[0].failed.as_deref(), Some("old"));
+
+        let mut done = vec![old.clone()];
+        let finished = json!({
+            "root": "/w", "stage": "done",
+            "worktrees": [{"path": "/w", "branch": "next", "node": "n2", "identity": "id-w"}]
+        });
+        let applied = apply_snapshot(&mut done, None, &finished, true);
+        assert_eq!(applied.rows[0].branch, "next");
+        assert_eq!(applied.rows[0].node, "n2");
+        assert_eq!(applied.rows[0].refs, None);
+        assert_eq!(applied.rows[0].failed.as_deref(), Some(""));
+
+        let mut git = vec![old];
+        let no_stage = json!({
+            "root": "/w",
+            "worktrees": [{"path": "/w", "branch": "next", "node": "n2", "identity": "id-w"}]
+        });
+        let applied = apply_snapshot(&mut git, None, &no_stage, false);
+        assert_eq!(applied.rows[0].branch, "next");
+        assert!(applied.rows[0].refs.is_some());
+        assert_eq!(applied.rows[0].failed.as_deref(), Some("old"));
+    }
+
+    #[test]
+    fn snapshot_selection_marks_invalid_source_and_resets_dropped_tree() {
+        let root = DraftTree { path: "/w".into(), identity: Some("id-w".into()), ..Default::default() };
+        let a = DraftTree { path: "/w/a".into(), identity: Some("id-a".into()), ..Default::default() };
+        let old = DraftTree { path: "/w/old".into(), identity: Some("id-old".into()), ..Default::default() };
+        let rows = vec![root.clone(), a.clone()];
+        let fresh = resolve_snapshot_selection(&rows, &root, None, None, false);
+        assert_eq!(fresh.source, root);
+        assert_eq!(fresh.tree, root);
+        assert!(!fresh.invalid_tree);
+        assert!(!fresh.reset_plan);
+
+        let kept = resolve_snapshot_selection(&rows, &root, Some(&a), Some(&a), false);
+        assert_eq!(kept.source, a);
+        assert_eq!(kept.tree, a);
+
+        let dropped_tree = resolve_snapshot_selection(&rows, &root, Some(&a), Some(&old), false);
+        assert_eq!(dropped_tree.source, a);
+        assert_eq!(dropped_tree.tree, a);
+        assert!(!dropped_tree.invalid_tree);
+        assert!(dropped_tree.reset_plan);
+
+        let dropped_source = resolve_snapshot_selection(&rows, &root, Some(&old), Some(&a), false);
+        assert_eq!(dropped_source.source, root);
+        assert_eq!(dropped_source.tree, a);
+        assert!(dropped_source.invalid_tree);
+        assert!(!dropped_source.reset_plan);
+
+        let dropped_both = resolve_snapshot_selection(&rows, &root, Some(&old), Some(&old), false);
+        assert_eq!(dropped_both.source, root);
+        assert_eq!(dropped_both.tree, root);
+        assert!(dropped_both.invalid_tree);
+        assert!(dropped_both.reset_plan);
     }
 
     #[test]
