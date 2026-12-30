@@ -13,10 +13,10 @@ concreta de una imagen o un fotograma de una animación.
 Esta edición comunitaria de Microsoft Freehand no es una versión oficial de Microsoft.
 
 [Vista previa y anotación de imágenes](#03-vista-previa-y-anotación-de-imágenes) ·
-[Habilidades en línea](#06-habilidades-en-línea) ·
-[Panel de tareas](#08-panel-de-tareas) ·
-[Bot](#10-bot) ·
-[Flujo en cascada](#11-flujo-en-cascada) ·
+[Habilidades en línea](#05-habilidades-en-línea) ·
+[Panel de tareas](#07-panel-de-tareas) ·
+[Bot](#09-bot) ·
+[Flujo en cascada](#10-flujo-en-cascada) ·
 [Lista de funciones (en chino)](docs/local-features.md)
 
 > **La rama predeterminada es `local-dev`.** Clona este repositorio para obtener la edición REDNIGHT.
@@ -30,14 +30,13 @@ Esta edición comunitaria de Microsoft Freehand no es una versión oficial de Mi
 | [01 Cronología y marcadores](#01-cronología-y-marcadores) | Volver a una pregunta o un punto de la respuesta |
 | [02 Árboles de trabajo y versiones](#02-árboles-de-trabajo-y-versiones) | Elegir el sentido de la fusión |
 | [03 Vista previa y anotación de imágenes](#03-vista-previa-y-anotación-de-imágenes) | Citar una zona o un fotograma |
-| [04 Proyectos bajo demanda](#04-proyectos-bajo-demanda) | Ocultar conversaciones sin perder borradores |
-| [05 Memoria y reglas del proyecto](#05-memoria-y-reglas-del-proyecto) | Compartir las reglas del proyecto |
-| [06 Habilidades en línea](#06-habilidades-en-línea) | Elegir una habilidad de una biblioteca de GitHub |
-| [07 Árbol de conversaciones](#07-árbol-de-conversaciones) | Agrupar y citar conversaciones |
-| [08 Panel de tareas](#08-panel-de-tareas) | Convertir documentos en tareas que puedas validar |
-| [09 Tareas programadas](#09-tareas-programadas) | Retomar la conversación original a una hora concreta |
-| [10 Bot](#10-bot) | Asignar una función y memoria propias a una conversación |
-| [11 Flujo en cascada](#11-flujo-en-cascada) | Ejecutar en orden la cola de cada árbol de trabajo |
+| [04 Proyectos](#04-proyectos) | Cargar conversaciones, consultar commits y gestionar las reglas del proyecto |
+| [05 Habilidades en línea](#05-habilidades-en-línea) | Elegir una habilidad de una biblioteca de GitHub |
+| [06 Árbol de conversaciones](#06-árbol-de-conversaciones) | Agrupar y citar conversaciones |
+| [07 Panel de tareas](#07-panel-de-tareas) | Convertir documentos en tareas que puedas validar |
+| [08 Tareas programadas](#08-tareas-programadas) | Retomar la conversación original a una hora concreta |
+| [09 Bot](#09-bot) | Asignar una función y memoria propias a una conversación |
+| [10 Flujo en cascada](#10-flujo-en-cascada) | Ejecutar en orden la cola de cada árbol de trabajo |
 
 [Otras funciones](#otras-funciones) ·
 Modos de conversación · Preguntas de la IA · Prefijos de rama ·
@@ -140,9 +139,15 @@ Usa `git worktree list` para ver las copias de Git o `hg root` para ubicar la co
 
 </details>
 
-## 04 Proyectos bajo demanda
+## 04 Proyectos
 
-**Conserva el acceso al proyecto sin cargar todas sus conversaciones.**
+**Haz clic en el nombre del proyecto en el árbol para abrir el panel derecho sin entrar en una conversación.**
+
+[Carga bajo demanda](#carga-bajo-demanda) ·
+[Estadísticas de commits](#estadísticas-de-commits) ·
+[Memoria y reglas del proyecto](#memoria-y-reglas-del-proyecto)
+
+### Carga bajo demanda
 
 - **Mejora**: Elige **Unload project** en el menú lateral. El nombre del proyecto sigue visible y abre su página.
   No se borran ni archivan las conversaciones y las tareas programadas siguen activas.
@@ -156,9 +161,31 @@ Usa `git worktree list` para ver las copias de Git o `hg root` para ubicar la co
 | --- | --- |
 | ![Árbol abierto](docs/assets/rednight/loaded-en.png) | ![Solo proyecto](docs/assets/rednight/unloaded-en.png) |
 
-## 05 Memoria y reglas del proyecto
+### Estadísticas de commits
 
-**Compartir convenciones entre las conversaciones del proyecto.**
+> Las estadísticas están en la [rama de desarrollo](https://github.com/REDNIGHT/FreeHand/tree/sync/upstream-stability),
+> pero aún no en la rama predeterminada `local-dev`.
+
+Elige **Commit stats** en el panel derecho para consultar los commits de hoy, de esta semana y de este mes en el
+repositorio local de Git o Mercurial. No hace falta cargar las conversaciones del proyecto.
+
+- **Por día o por semana**: cada página muestra la tendencia, el total, la media y el máximo de 30 días o 12 semanas.
+  Pasa el cursor sobre un punto para ver la fecha y la cantidad. Usa las flechas para consultar períodos anteriores.
+- **Excluir commits de fusión**: el resumen y el gráfico se actualizan a la vez. En este ejemplo, el total de 30 días
+  pasa de 187 a 130.
+
+![Commits de hoy, de la semana y del mes y tendencia de 30 días](docs/assets/rednight/commits-day-en.png)
+
+<details>
+<summary>Ver tendencias por día y por semana sin fusiones</summary>
+
+![130 commits en 30 días sin fusiones](docs/assets/rednight/commits-filtered-en.png)
+
+![Tendencia de 12 semanas sin fusiones](docs/assets/rednight/commits-week-en.png)
+
+</details>
+
+### Memoria y reglas del proyecto
 
 - **Mejora**: Abre las reglas del proyecto para la IA y consulta o edita `AGENTS.md`. Ver otro archivo no cambia
   las reglas que carga la conversación.
@@ -177,7 +204,7 @@ Usa `git worktree list` para ver las copias de Git o `hg root` para ubicar la co
 
 </details>
 
-## 06 Habilidades en línea
+## 05 Habilidades en línea
 
 **Elegir una habilidad de una biblioteca de GitHub.**
 
@@ -193,7 +220,7 @@ Usa `git worktree list` para ver las copias de Git o `hg root` para ubicar la co
 
 ![Elegir una habilidad entre las sugerencias](docs/assets/rednight/skills-en.png)
 
-## 07 Árbol de conversaciones
+## 06 Árbol de conversaciones
 
 **Agrupar conversaciones y citar otras discusiones.**
 
@@ -214,7 +241,7 @@ Usa `git worktree list` para ver las copias de Git o `hg root` para ubicar la co
 
 </details>
 
-## 08 Panel de tareas
+## 07 Panel de tareas
 
 **Convertir documentos en tareas que puedas validar.**
 
@@ -228,7 +255,7 @@ Usa `git worktree list` para ver las copias de Git o `hg root` para ubicar la co
 
 ![Progreso global y estado de las tareas](docs/assets/rednight/tasks-en.png)
 
-## 09 Tareas programadas
+## 08 Tareas programadas
 
 **Retomar la conversación original a una hora concreta.**
 
@@ -249,7 +276,7 @@ Usa `git worktree list` para ver las copias de Git o `hg root` para ubicar la co
 > trabajo, el plan se pausa.
 > [Guía de programación de tareas en chino](https://github.com/REDNIGHT/FreeHand/blob/local-dev/docs/scheduler.zh-CN.md)
 
-## 10 Bot
+## 09 Bot
 
 **Asignar una función y memoria propias a una conversación.**
 
@@ -263,7 +290,7 @@ Usa `git worktree list` para ver las copias de Git o `hg root` para ubicar la co
 
 ![Función, memoria y próxima ejecución](docs/assets/rednight/bot-en.png)
 
-## 11 Flujo en cascada
+## 10 Flujo en cascada
 
 **Ejecutar en orden la cola de cada árbol de trabajo.**
 
