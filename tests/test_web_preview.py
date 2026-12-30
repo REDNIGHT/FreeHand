@@ -157,6 +157,28 @@ def test_unsupported_document_stays_inline_and_file_browser_has_context_menu(pre
     assert not page.exceptions
 
 
+def test_linked_reply_images_activate_the_link_instead_of_the_picture_viewer(preview):
+    page, _, _ = preview
+    # The same image can be on screen before the rest of its enclosing link arrives.
+    page.wait_for("Boolean(log.querySelector('img.md-img')?.naturalWidth)")
+    page.eval("window.figure = log.querySelector('img.md-img'); renderMarkdown(log.querySelector('.say'), "
+              "'[![Figure](figure.png)](https://docs.example) [![Notes](figure.png)](notes.md)')")
+    assert page.eval("log.querySelector('a.web-link img.md-img') === figure")
+    assert page.eval("Boolean(log.querySelector('.file-open img.md-img'))")
+    page.wait_for("[...log.querySelectorAll('img.md-img')].every(img => img.naturalWidth)")
+    assert page.eval("[...log.querySelectorAll('img.md-img')].every(img => img.tabIndex < 0 && !img.role)")
+    # Observe the default action after delegation, then cancel it so the test never opens a site.
+    page.eval("""document.addEventListener('click', event => {
+      window.followsLink = !event.defaultPrevented;
+      event.preventDefault();
+    }, {once: true})""")
+    click(page, '#log a.web-link img.md-img')
+    assert page.eval("window.followsLink && !dialog.open")
+    click(page, '#log .file-open img.md-img')
+    page.wait_for("activeFile?.data?.name === 'notes.md'")
+    assert not page.eval("dialog.open") and not page.exceptions
+
+
 @pytest.mark.parametrize('with_document', [False, True])
 def test_reply_image_opens_popup_with_keyboard_without_changing_sidebar(preview, launches, with_document):
     page, sid, cwd = preview
@@ -170,7 +192,7 @@ def test_reply_image_opens_popup_with_keyboard_without_changing_sidebar(preview,
     e2e._press(page, 'Enter', 13)
     picture_rect(page)
     assert_fitted(page)
-    assert page.eval("dialog.open && view.drawer === originalDrawer && activeFile === originalFile")
+    assert page.eval("picture.open && view.drawer === originalDrawer && activeFile === originalFile")
     assert page.eval("!fileTabs.some(t => t.path === 'figure.png')")
     click(page, '.picture-zoom-in')
     assert picture_rect(page)['width'] > 1
@@ -231,12 +253,26 @@ def test_image_file_entry_points_share_popup(preview, launches, entry):
         menu_item(page, 'Preview image')
     picture_rect(page)
     assert_fitted(page)
-    assert page.eval("dialog.open && !fileTabs.some(t => t.path.endsWith('figure.png')) && !activeFile")
+    assert page.eval("picture.open && !fileTabs.some(t => t.path.endsWith('figure.png')) && !activeFile")
     if entry == 'file-browser':
         assert page.eval("Boolean(document.querySelector('.file-row')) "
                          "&& !$('drawer').classList.contains('document-preview')")
     key(page, 'Escape')
     assert not launches and not page.exceptions
+
+
+def test_narrow_file_drawer_leaves_the_input_accessible_until_preview_closes(preview):
+    page, _, _ = preview
+    page.set_viewport(390, 700)
+    page.eval("freehandWorkbench.open('files')")
+    page.wait_for("[...document.querySelectorAll('.file-row .file-name')].some(b => b.textContent === 'figure.png')")
+    click(page, '.file-row:has([title$="figure.png"]) .file-name')
+    assert_fitted(page)
+    assert not page.eval("$('drawer').checkVisibility()")
+    click(page, '#input')
+    key(page, 'x')
+    key(page, 'Escape')
+    assert page.eval("!picture.open && $('drawer').checkVisibility() && input.value === 'x'")
 
 
 def test_image_symlink_with_document_name_uses_server_type(preview, launches):
@@ -246,8 +282,8 @@ def test_image_symlink_with_document_name_uses_server_type(preview, launches):
     page.eval("log.append(sayNode('[Image alias](alias.txt)'))")
     click(page, '[data-file="alias.txt"]')
     picture_rect(page)
-    assert page.eval("dialog.open && activeFile.path === 'report.pdf' && fileTabs.length === 1")
-    assert page.eval("new URL(dialog.querySelector('img').src).searchParams.get('path').endsWith('figure.png')")
+    assert page.eval("picture.open && activeFile.path === 'report.pdf' && fileTabs.length === 1")
+    assert page.eval("new URL(picture.querySelector('img').src).searchParams.get('path').endsWith('figure.png')")
     key(page, 'Escape')
     assert page.eval("Boolean(document.querySelector('.preview-pdf')) && !document.querySelector('.preview-image')")
     assert not launches and not page.exceptions
@@ -263,20 +299,20 @@ def test_desktop_picture_menu_distinguishes_files_from_attachments(client, chrom
     picture_rect(page)
 
     def right_click():
-        assert not page.eval("dialog.querySelector('img').dispatchEvent(new MouseEvent('contextmenu', "
+        assert not page.eval("picture.querySelector('img').dispatchEvent(new MouseEvent('contextmenu', "
                              "{bubbles:true, cancelable:true, clientX:450, clientY:300}))")
-        page.wait_for("Boolean(dialog.querySelector('.pop:focus'))")
-        return page.eval("[...dialog.querySelectorAll('.pop button')].map(b => b.firstChild.textContent)")
+        page.wait_for("Boolean(picture.querySelector('.pop:focus'))")
+        return page.eval("[...picture.querySelectorAll('.pop button')].map(b => b.firstChild.textContent)")
 
     basic = ['Copy image', 'Save image as…']
-    assert right_click() == basic + ['Open in Preview', 'Show in Finder', 'Copy path']
+    assert right_click() == basic + ['Add quote', 'Open in Preview', 'Show in Finder', 'Copy path']
     key(page, 'Escape')
-    assert page.eval("dialog.open && !dialog.querySelector('.pop')")
+    assert page.eval("picture.open && !picture.querySelector('.pop')")
     right_click()
     menu_item(page, 'Show in Finder')
     wait_until(lambda: len(launches) == 1, what='reveal the current picture')
     assert launches[0][0] == ['/usr/bin/open', '-R', str(cwd / 'figure.png')]
-    assert page.eval('dialog.open')
+    assert page.eval('picture.open')
     key(page, 'Escape')
     # Use a real attachment large enough to click outside the menu, not the 1px file from the reply.
     attach_images(page, [(640, 400, 'photo.png')])
@@ -289,9 +325,9 @@ def test_desktop_picture_menu_distinguishes_files_from_attachments(client, chrom
     page.eval("navigator.clipboard.write = async ([item]) => {"
               "window.copied = (await item.getType('image/png')).size > 0; }")
     click(page, '.picture-menu button')
-    page.wait_for("window.copied && !dialog.querySelector('.pop')")
-    assert page.eval("dialog.open && dialog.contains(document.activeElement)")
+    page.wait_for("window.copied && !picture.querySelector('.pop')")
+    assert page.eval("picture.open && picture.contains(document.activeElement)")
     right_click()
     click(page, '.picture-stage img')
-    assert page.eval("dialog.open && !dialog.querySelector('.pop')")
+    assert page.eval("picture.open && !picture.querySelector('.pop')")
     assert not page.exceptions

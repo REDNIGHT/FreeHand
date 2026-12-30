@@ -1,0 +1,47 @@
+/* Reserve the button gutters outside the shared conversation width, including in full-width mode. */
+#log, #dock { --composer-button: 30px; --composer-gap: 6px;
+  --composer-gutter: calc(var(--composer-button) + var(--composer-gap));
+  padding-inline: calc(var(--composer-gutter) + 6px); }
+#composer-row { display: flex; align-items: flex-end; gap: var(--composer-gap); }
+#composer-row > button { width: var(--composer-button); height: var(--composer-button); margin-bottom: 5px; }
+#create-session, #attach { margin-inline-start: calc(-1 * var(--composer-gutter)); }
+#create-session { color: var(--violet); font-size: 12px; font-weight: 500; white-space: nowrap; }
+#send { margin-inline-end: calc(-1 * var(--composer-gutter)); }
+#composer { flex: 1; min-width: 0; }
+
+#composer-tools { --tools-gap: 8px; display: flex; align-items: center; gap: var(--tools-gap);
+  container-type: inline-size; }
+#composer-tools > * { margin-top: 4px; }
+#model { margin-inline-start: auto; min-width: 0; height: 30px;
+  gap: 5px; padding: 4px 0 4px 7px; border: 0; background: none; color: var(--ink); }
+#model:hover, #model[aria-expanded=true] { background: var(--hover); }
+#model :is(.name, .source) { overflow: hidden; text-overflow: ellipsis; }
+#model .source { color: var(--muted); font-size: 11.5px; flex-shrink: 6; }
+#model .source::before, #model .source + .effort::before { content: "· "; }
+#model .effort { color: var(--muted); }
+#model .i { width: 14px; height: 14px; color: var(--faint); }
+
+#read-only { width: auto; height: 30px; padding-inline: var(--chip-padding); }
+#read-only[data-mode=read_only], .input-modes .read_only .mode-row > .i:first-child { color: var(--accent); }
+#read-only[data-mode=input_locked], .input-modes .input_locked .mode-row > .i:first-child { color: var(--amber); }
+.input-modes .mode-row { display: flex; align-items: center; gap: 10px; width: 100%; }
+.input-modes small { display: block; font-size: 12px; color: var(--muted); margin-top: 3px; }
+.input-modes .menu-label { flex: 1; }
+.input-modes [aria-checked=true] { background: var(--select); }
+#composer:has(#input:disabled) { background: var(--fill); }
+main:has(#log > .welcome) #dock #read-only[data-mode=normal],
+#read-only:has(+ #model[hidden]) { display: none; }
+#dock { container-type: inline-size; }
+@container (max-width: 480px) {
+  #composer-tools { flex-wrap: wrap; row-gap: 0; }
+  #model { flex-basis: 100%; justify-content: flex-end; margin-top: 0; }
+}
+@container (max-width: 440px) {
+  #model { gap: 3px; padding-inline: 0; }
+  #model:has(.effort.pending) { display: grid; grid-template-columns: auto auto 14px; row-gap: 0; height: auto; }
+  #model .effort.pending { grid-area: 2 / 1 / 3 / -1; white-space: normal; text-align: right; }
+  #model .source + .effort.pending::before { content: none; }
+}
+@container (max-width: 180px) {
+  #model .effort { flex: none; max-width: calc(100% - 32px); overflow: hidden; text-overflow: ellipsis; }
+}

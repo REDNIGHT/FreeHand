@@ -1,0 +1,169 @@
+"use strict";
+
+// Match usercommands.prose/TOKEN without moving the caret offsets of the surrounding text.
+function commandProse(text) {
+  if (!text.includes("`") && !text.includes("~~~")) return text;
+  let fence = "", ticks = "";
+  return text.split("\n").map(line => {
+    if (fence) {
+      const marker = line.trim();
+      if (marker.startsWith(fence) && !marker.replaceAll(fence[0], "")) fence = "";
+      return " ".repeat(line.length);
+    }
+    const opener = line.match(/^\s*(`{3,}|~{3,})/);
+    if (opener) {
+      fence = opener[1];
+      ticks = "";
+      return " ".repeat(line.length);
+    }
+    return line.split(/(`+)/).map((part, i) => {
+      if (i % 2) ticks = ticks === part ? "" : ticks || part;
+      else if (ticks) return " ".repeat(part.length);
+      return part;
+    }).join("");
+  }).join("\n");
+}
+
+function commandTokens(text, kinds) {
+  const tokens = [];
+  const pattern = /(?<!\S)\/(\/(?:[\w-]+\/)?[a-z0-9][\w-]*|[a-z0-9][\w-]{0,39})(?=\s|$)/gi;
+  for (const match of commandProse(text).matchAll(pattern)) {
+    const name = match[1].toLowerCase(), kind = kinds.get(name);
+    if (kind) tokens.push({name, kind, start: match.index, end: match.index + match[0].length});
+  }
+  return tokens;
+}
+
+function draftCommands(text) {
+  if (!text.includes("/") || text.trimStart().startsWith("!") || isTrimCommand(text.trim())) {
+    return [];
+  }
+  const kinds = new Map(view.commands.filter(c => !(c.name === "trim" && c.kind === "builtin"))
+    .map(c => [c.name, c.kind]));
+  if (text.includes("//")) {
+    for (const c of window.freehandNetSkills.commands || []) kinds.set("/" + c.name.toLowerCase(), "skill");
+  }
+  return commandTokens(text, kinds).filter(t => t.name !== "wait" || t.kind !== "builtin" || !t.start);
+}
+
+// Hide quoted slashes and Markdown fences without shifting any offsets in the original message.
+function maskQuotes(text, quotes) {
+  let masked = "", offset = 0;
+  for (const q of quotes) {
+    masked += text.slice(offset, q.start) + "x".repeat(q.end - q.start);
+    offset = q.end;
+  }
+  return masked + text.slice(offset);
+}
+
+function draftTokens() {
+  const quotes = draftQuotes(input.value);
+  const commands = draftCommands(maskQuotes(input.value, quotes));
+  return [...quotes, ...commands].sort((a, b) => a.start - b.start);
+}
+
+function messageText(cls, text, command) {
+  const node = el("span", cls);
+  const refs = conversationRefs(text);
+  if (!command && !refs.length && !text.includes("<q>")) { node.textContent = text; return node; }
+  const quotes = Array.from(text.matchAll(quoteMarkup), m => ({
+    start: m.index, end: m.index + m[0].length, raw: quoteSource(m[1]),
+  })).concat(refs).sort((a, b) => a.start - b.start);
+  command ||= {};
+  // Older journals recorded only the leading command and the names of additional skills.
+  const kinds = new Map(Object.entries(command.kinds || {}));
+  if (command.name) kinds.set(command.name, command.kind);
+  for (const name of command.inline || []) kinds.set(name, "skill");
+  const commands = commandTokens(maskQuotes(text, quotes), kinds)
+    .filter(t => !command.name || !t.start || command.inline?.includes(t.name));
+  let offset = 0;
+  for (const token of [...quotes, ...commands].sort((a, b) => a.start - b.start)) {
+    node.append(text.slice(offset, token.start));
+    if (token.items) {
+      for (const item of token.items) node.append(view.treeUI.chip(item));
+    } else if (token.raw !== undefined) {
+      const quote = el("span", "quote-chip raw", quoteLabel(token.raw));
+      quote.title = token.raw;
+      node.append(quote);
+    } else {
+      const chip = el("span", "conversation-chip command-chip");
+      const label = el("span", "reference"), skill = token.kind === "skill";
+      label.append(icon(skill ? "skill" : "terminal"), el("span", "", text.slice(token.start, token.end)));
+      chip.title = skill ? "Skill" : token.kind === "builtin" ? "Built-in command" : "Command";
+      chip.append(label);
+      node.append(chip);
+    }
+    offset = token.end;
+  }
+  node.append(text.slice(offset));
+  return node;
+}
+
+// The textarea owns the selection, clipboard, IME and undo stack. Only paint backgrounds over its tokens.
+function drawCommandMarks() {
+  if (/(?<!\S)\/\/[\w-]/.test(input.value) && !window.freehandNetSkills.commands) {
+    window.freehandNetSkills.load().then(() => { if (window.freehandNetSkills.commands) drawCommandMarks(); });
+  }
+  const marks = $("command-marks"), tokens = draftTokens();
+  marks.hidden = !tokens.length;
+  marks.replaceChildren();
+  if (!tokens.length) return;
+  const style = getComputedStyle(input);
+  marks.style.font = style.font;
+  marks.style.lineHeight = style.lineHeight;
+  marks.style.width = `${input.clientWidth}px`;
+  let offset = 0;
+  for (const token of tokens) {
+    const name = input.value.slice(token.start, token.end);
+    const mark = el("span", "command-chip " + token.kind, name);
+    if (token.raw) {
+      mark.title = token.raw;
+      if (token.conversation) mark.dataset.conversation = token.conversation;
+      mark.onmousedown = event => {
+        event.preventDefault();
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(token.end, token.end);
+      };
+    }
+    const remove = el("button", "icon");
+    remove.type = "button";
+    remove.title = token.raw ? freehandI18n.tr("Remove reference") : freehandI18n.tr("Remove $1", name);
+    remove.setAttribute("aria-label", remove.title);
+    remove.append(icon("close"));
+    remove.onmousedown = e => e.preventDefault();
+    remove.onclick = () => deleteCommand(token);
+    mark.append(remove);
+    marks.append(input.value.slice(offset, token.start), mark);
+    offset = token.end;
+  }
+  marks.append(input.value.slice(offset) + "\u200b");
+  marks.scrollTop = input.scrollTop;
+}
+
+function replaceInputRange(start, end, text) {
+  input.focus();
+  input.setSelectionRange(start, end);
+  if (!document.execCommand(text ? "insertText" : "delete", false, text)) {
+    input.setRangeText(text, start, end, "end");
+    input.dispatchEvent(new Event("input", {bubbles: true}));
+  }
+  hidePopup();
+}
+
+function deleteCommand(token) {
+  replaceInputRange(token.start, token.end + (input.value[token.end] === " " ? 1 : 0), "");
+}
+
+function backspaceCommand(event) {
+  const at = input.selectionStart;
+  if (!["Backspace", "Delete"].includes(event.key) || at !== input.selectionEnd
+      || event.metaKey || event.ctrlKey || event.altKey) {
+    return false;
+  }
+  const token = event.key === "Delete" ? draftQuotes(input.value).find(t => t.start === at)
+    : draftTokens().find(t => t.end === at || (t.end + 1 === at && input.value[t.end] === " "));
+  if (!token) return false;
+  event.preventDefault();
+  deleteCommand(token);
+  return true;
+}

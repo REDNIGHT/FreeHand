@@ -1,0 +1,69 @@
+// A selection is tentative until its history arrives. Keep the displayed conversation live in the meantime.
+let pendingSession = null;
+
+function markOpening(request) {
+  pendingSession = request;
+  // A session can be both pinned and listed, and its row can be redrawn while history is loading.
+  for (const button of $("sessions").querySelectorAll('[data-menu^="session:"]')) {
+    const row = button.closest(".row");
+    if (request && button.dataset.menu === `session:${request.id}`) row.setAttribute("aria-busy", "true");
+    else row.removeAttribute("aria-busy");
+  }
+}
+
+function cancelSessionOpen() {
+  if (!pendingSession) return;
+  pendingSession.controller.abort();
+  markOpening(null);
+}
+
+function reloadCurrentSession(id) {
+  // A reconnect must not override a newer selection. Recover the old session only if that selection fails.
+  if (view.session !== id) return;
+  if (pendingSession) pendingSession.reload = id;
+  else guard(openSession)(id);
+}
+
+function openSession(id, carry = false, onOpen, restoring = false) {
+  if (pendingSession?.id === id) return pendingSession.promise;
+  clearTimeout(changedTimer);  // Cancel the old file refresh without disconnecting the displayed conversation.
+  const request = { id, restoring, controller: new AbortController(), reload: pendingSession?.reload };
+  pendingSession?.controller.abort();
+  markOpening(request);
+  request.promise = fetchSession(request, carry, onOpen);
+  return request.promise;
+}
+
+async function fetchSession(request, carry, onOpen) {
+  const { id, controller } = request;
+  const focusStart = document.activeElement;
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const restore = request.restoring && view.overview?.unloaded?.length ? "&restore=1" : "";
+    const data = await api(`/api/sessions/${id}?page=recent${restore}`, undefined, controller.signal);
+    // Even an aborted fetch can finish parsing a response already received.
+    if (pendingSession !== request) return false;
+    if (data?.unloaded) return openFolder(null);
+    if (!data?.asset_ticket) {
+      throw new Error("This page is from a server that does not issue session tickets; reload it.");
+    }
+    if (data.state?.id !== id || !Array.isArray(data.history)) throw new Error("The request failed.");
+    if (view.overview?.unloaded?.includes(data.state.project)) {
+      await setProjectLoaded(data.state.project, true);
+      if (pendingSession !== request) return false;
+    }
+    pendingSession = null;  // displaySession redraws the rows with the new selection.
+    return displaySession(id, data, carry, focusStart, onOpen);
+  } catch (err) {
+    if (pendingSession !== request) return false;
+    markOpening(null);
+    if (request.reload && request.reload !== id) reloadCurrentSession(request.reload);
+    if (controller.signal.aborted) {
+      const error = new Error("Opening the conversation timed out. Select it again to retry.");
+      throw Object.assign(error, { code: "timeout" });
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}

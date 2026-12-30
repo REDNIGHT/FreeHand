@@ -5,14 +5,16 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import tempfile
 import threading
 import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from freehand.runtime import auth
-from freehand.workbench import WorkbenchError, git, git_root, require, run
+from freehand import checkout_guard, git_worktrees, workbench
+from freehand.workbench import (WorkbenchError, filters, git, git_root, push_target, read_git, require, run,
+                                status_rows)
 
 _PRS: dict[tuple[str, str], tuple[float, dict[str, Any] | None]] = {}
 _PRS_LOCK = threading.Lock()
@@ -28,8 +30,10 @@ def web_url(remote: str) -> str | None:
 
 
 def _try(root: Path, *args: str) -> str:
+    """A read the header makes by itself: nothing the repository's config names is run (workbench.read_git)."""
     try:
-        return git(root, *args).strip()
+        # names=[]: none of the commands the header reads with converts file contents, so no filter applies
+        return read_git(root, *args, names=[]).strip()
     except WorkbenchError:
         return ""
 
@@ -75,36 +79,120 @@ def main_worktree(root: Path) -> Path:
     return Path(first[len("worktree "):]).resolve() if first.startswith("worktree ") else root
 
 
-def summary(cwd: Path, pr: bool = True) -> dict[str, Any]:
+def _tracking_counts(root: Path) -> tuple[int, int] | None:
+    counts = _try(root, "rev-list", "--left-right", "--count", "HEAD...@{upstream}").split()
+    if len(counts) == 2:
+        return int(counts[0]), int(counts[1])
+    return None
+
+
+def branch_view(root: Path) -> dict[str, Any]:
+    # :short can produce heads/name when a tag has the same name. Keep the exact local branch name.
+    fmt = "%(HEAD)%(refname:strip=2)%09%(objectname)%09%(committerdate:unix)%09%(upstream:short)"
+    refs = read_git(root, "for-each-ref", "--sort=-committerdate", "--format=" + fmt, "refs/heads", names=[])
+    commits, dates = {}, {}
+    branch = upstream = ""
+    require(not refs or refs.endswith("\n"), "Incomplete branch list.", 409)
+    for line in refs.split("\n")[:-1]:
+        ref, oid, stamp, tracking = line.split("\t")
+        name = ref[1:]
+        commits[name] = oid
+        if stamp.isdigit():
+            dates[name] = int(stamp)
+        if ref.startswith("*"):
+            branch, upstream = name, tracking
+    if not branch:  # Unborn branches have no ref; a detached HEAD has no branch.
+        branch = read_git(root, "branch", "--show-current", names=[]).strip()
+    # Only the current branch needs local tracking counts. Its configured upstream may have gone away.
+    counts = _tracking_counts(root) if upstream else None
+    if counts is None:
+        upstream = ""
+    ahead, behind = counts or (0, 0)
+    node = commits.get(branch) if branch else read_git(root, "rev-parse", "HEAD", names=[]).strip()
+    return {"repo": True, "root": str(root), "branch": branch, "node": node, "branches": list(commits),
+            "branch_dates": dates, "branch_commits": commits, "upstream": upstream, "ahead": ahead, "behind": behind}
+
+
+def cleanup_context(c, cwd: Path) -> dict:
+    from freehand import conversation_branch, merge_target
+
+    root = git_root(cwd)
+    page = branch_view(root)
+    mainline = merge_target.git_target(root, conversation_branch.merge_prefs(c.dir))
+    require(mainline in page['branch_commits'], 'Set a local mainline first. 请先设置本地主线分支。', 409)
+    return {'root': str(root), 'mainline': mainline, 'branch': page['branch'],
+            'branches': {name: page['branch_dates'].get(name) for name in page['branches']},
+            'settings': str(c.dir / conversation_branch.FILE)}
+
+
+def history(root: Path) -> list[dict]:
+    if not _try(root, 'rev-parse', '--verify', 'HEAD'):
+        return []
+    raw = workbench.read_git(root, 'log', '--first-parent', '-30', '-z',
+                             '--format=%H%x00%P%x00%ct%x00%an%x00%B', names=[])
+    fields = raw.split('\0')
+    return [dict(node=node, parents=parents.split(), time=int(stamp), author=author, message=message.strip())
+            for node, parents, stamp, author, message in zip(*[iter(fields)] * 5)]
+
+
+def worktree_view(root: Path) -> dict[str, Any]:
+    from freehand import checkout_activity
+    view = branch_view(root)
+    commits = view.pop("branch_commits")
+    dates = view.pop("branch_dates")
+    view.pop("branches")
+    trees = workbench.listed_worktrees(root)
+    checkout_activity.git_trees(root, trees, {commits[name]: stamp for name, stamp in dates.items()})
+    main = trees[0]["worktree"] if trees else str(root)
+    return {**view, "trees": trees, "main": main, "worktree": main != str(root)}
+
+
+def summary(cwd: Path, pr: bool = True, *, tab: str = "") -> dict[str, Any]:
     """What the header and the composer show about the repository *cwd* is in, and the one action offered."""
     try:
         root = git_root(cwd)
     except WorkbenchError:
+        # A visible tab should report broken installations and damaged checkouts, not hide them as empty.
+        if tab and (not shutil.which(workbench.GIT[0]) or not workbench.outside_repository(cwd)):
+            raise
         return {"repo": False}
+    if tab == "Branches":
+        return branch_view(root)
+    if tab == "Worktrees":
+        return worktree_view(root)
     branch = _try(root, "branch", "--show-current")
-    files = [line for line in git(root, "status", "--porcelain=v1", "--untracked-files=normal").splitlines() if line]
+    rows = status_rows(root, filters(root))
+    files = [r["path"] for r in rows]
     remotes = _try(root, "remote").splitlines()
     upstream = _try(root, "rev-parse", "--abbrev-ref", "@{upstream}")
-    ahead = behind = 0
     if upstream:
-        counts = _try(root, "rev-list", "--left-right", "--count", "HEAD...@{upstream}").split()
-        if len(counts) == 2:
-            ahead, behind = int(counts[0]), int(counts[1])
+        ahead, behind = _tracking_counts(root) or (0, 0)
     else:
+        behind = 0
         ahead = int(_try(root, "rev-list", "--count", "HEAD") or 0) if branch else 0
     remote = upstream.split("/", 1)[0] if upstream else ("origin" if "origin" in remotes else
                                                            (remotes[0] if remotes else ""))
     base = default_branch(root, remote)
-    main = main_worktree(root)
+    main = root if (root / ".git").is_dir() else main_worktree(root)
+    refs = _try(root, "for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads")
+    branches = [ref.partition("\t")[0] for ref in refs.splitlines()]
     out = {"repo": True, "root": str(root), "branch": branch, "changes": len(files), "upstream": upstream,
-           "changed": [line[3:].split(" -> ")[-1].strip('"') for line in files[:20]],
+           "changed": files[:20],
            "ahead": ahead, "behind": behind, "remote": remote, "default": base,
            "web": web_url(_try(root, "remote", "get-url", remote)) if remote else None,
            "worktree": main != root, "main": str(main), "gh": bool(shutil.which("gh")),
-           "branches": _try(root, "for-each-ref", "--sort=-committerdate",
-                            "--format=%(refname:short)", "refs/heads").splitlines(),
+           "branches": branches,
            "pr": pull_request(root, branch) if pr and remote and branch and branch != base else None}
+    target = push_target(root, branch) if upstream else None
+    out["push_to"] = (f"{target[0]}/{target[1][len('refs/heads/'):]}" if target
+                      else f"{remote}/{branch}" if remote and branch and not upstream else "")
     out["quick"] = quick_action(out)
+    if tab:
+        out["remotes"] = remotes
+    if tab == "Changes":
+        out["files"] = rows
+    elif tab == "History":
+        out.update(workbench.git_history(root, out["branches"]))
     return out
 
 
@@ -149,27 +237,64 @@ def commit_all(root: Path, message: str) -> str:
     return git(root, "commit", "-m", message[:10000], timeout=120)
 
 
-def push(root: Path) -> str:
+REMOTE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,199}")
+
+
+def remote_name(raw: Any, remotes: list[str]) -> str:
+    """A remote the repository has configured, by its exact name: never an option, an empty or an unknown name."""
+    require(isinstance(raw, str) and REMOTE_NAME.fullmatch(raw) and ".." not in raw, "Invalid remote name.")
+    require(raw in remotes, "Choose a configured remote.")
+    return raw
+
+
+def _valid_branch(root: Path, name: str) -> bool:
+    return bool(name) and not name.startswith("-") and _try(root, "check-ref-format", "--branch", name) == name
+
+
+def push_plan(root: Path, upstream: Any = None) -> tuple[str, str, str, bool]:
+    """Where a push of the current branch goes: (branch, remote, remote branch, set upstream). Read from the
+    repository's state alone, so it can be shown before the person confirms and checked again right before."""
     branch = _try(root, "branch", "--show-current")
     require(branch, "Switch to a branch before pushing.")
-    require(not branch.startswith("-"), "Invalid branch name.")
-    if _try(root, "rev-parse", "--abbrev-ref", "@{upstream}"):
-        return git(root, "push", timeout=120)
+    require(_valid_branch(root, branch), "Invalid branch name.")
     remotes = _try(root, "remote").splitlines()
     require(remotes, "Add a remote in the Git panel before pushing.")
-    remote = "origin" if "origin" in remotes else remotes[0]
-    require(not remote.startswith("-"), "Invalid remote name.")
-    return git(root, "push", "--set-upstream", "--", remote, branch, timeout=120)
+    if upstream is not None:
+        return branch, remote_name(upstream, remotes), branch, True
+    if _try(root, "rev-parse", "--abbrev-ref", "@{upstream}"):
+        target = push_target(root, branch)
+        require(target, "Git's configuration does not name one branch this push would update. Push from a terminal.",
+                409)
+        return branch, remote_name(target[0], remotes), target[1][len("refs/heads/"):], False
+    return branch, remote_name("origin" if "origin" in remotes else remotes[0], remotes), branch, True
 
 
-def create_pr(root: Path, title: str = "", body: str = "") -> dict[str, Any]:
+def push(root: Path, upstream: Any = None, expect: Any = None) -> str:
+    """Push the current branch to the one remote branch push_plan() names, as one explicit refspec after `--`: a
+    remote or branch name can never be read as an option, and push.default or a remote's push refspecs cannot
+    widen it. *expect* ("remote/branch", as the confirmation showed it) must still be the target, or nothing is
+    pushed and the person confirms again."""
+    branch, remote, into, track = push_plan(root, upstream)
+    if expect is not None:
+        require(isinstance(expect, str) and expect == f"{remote}/{into}",
+                f"The push target changed to {remote}/{into} after you confirmed. Nothing was pushed; "
+                "check the branch and remote, then push again.", 409)
+    require(_valid_branch(root, into), "Invalid remote branch name.")
+    # The repository's config does not choose the program run on the other side of a local or SSH remote (a
+    # command-line --receive-pack wins over remote.<name>.receivepack; a -c one would not), nor an ext:: transport.
+    return run(root, [*workbench.GIT, "-c", "protocol.ext.allow=never", "push", "--receive-pack=git-receive-pack",
+                      *(["--set-upstream"] if track else []), "--", remote,
+                      f"refs/heads/{branch}:refs/heads/{into}"], timeout=120)
+
+
+def create_pr(root: Path, title: str = "", body: str = "", expect: Any = None) -> dict[str, Any]:
     """A pull request of the current branch into the default one: with the GitHub CLI when there is one, else the
     compare page in the browser, where the person writes it."""
     s = summary(root, pr=False)
     require(s["branch"] and s["branch"] != s["default"],
             f"Create a branch for this work first: pull requests go into {s['default'] or 'the default branch'}.")
     if not s["upstream"] or s["ahead"]:
-        push(root)
+        push(root, expect=expect)
     forget_pull_request(root, s["branch"])
     if s["gh"]:
         args = ["gh", "pr", "create", "--head", s["branch"]]
@@ -190,21 +315,72 @@ def branch_name(raw: Any) -> str:
     return name
 
 
-def new_worktree(project: Path, branch: str, base: str = "") -> Path:
-    """A worktree of *project*'s repository on a new *branch* (from *base*, else from what is checked out), in
+def worktree_source(root: Path) -> dict:
+    """Only read live refs and names when opening the form, never the display snapshot."""
+    from freehand import merge_target
+
+    rows = workbench.registered_worktrees(root, details=True, snapshot=True)
+    here = next((row for row in rows if row['path'] == str(root)), None)
+    require(here and here['node'].strip('0'), 'Create an initial commit first. 请先创建首次提交。', 409)
+    heads, _ = merge_target.local_heads(root)
+    names = {Path(row['path']).name for row in rows}
+    names.update(name.split('/', 1)[0] for name in heads)
+    parent = checkout_guard.worktree_base(root, 'git')
+    if parent.is_dir() and parent.resolve() == parent:
+        names.update(entry.name for entry in parent.iterdir())
+    return {**here, 'reserved': sorted(name for name in names if re.search(r'-[0-9]+$', name))}
+
+
+def checked_head(root: Path, data: dict) -> str:
+    branch = read_git(root, 'branch', '--show-current', names=[]).strip()
+    node = read_git(root, 'rev-parse', '--verify', 'HEAD', names=[]).strip()
+    require(branch == data.get('expected_branch') and node == data.get('expected_node'),
+            'Checkout changed. Refresh first. 当前分支或提交已变化，请刷新后重试。', 409)
+    return node
+
+
+def check_new_branch(root: Path, name: str) -> None:
+    try:
+        git(root, "check-ref-format", "--branch", name)
+    except WorkbenchError:
+        raise WorkbenchError("Invalid branch name.") from None
+    require(name not in _try(root, "for-each-ref", "--format=%(refname:strip=2)", "refs/heads").splitlines(),
+            f"A branch named {name} already exists. Choose another name.", 409)
+
+
+def new_worktree(project: Path, branch: str, base: str = "", *, prefer_name: bool = False,
+                 directory: str | None = None) -> Path:
+    """A worktree of *project*'s repository on *branch* (from *base*, else from what is checked out), in
     ~/.freehand/worktrees/<repository>/: its own files and index, the same history."""
     root = git_root(project)
     branch = branch_name(branch)
-    git(root, "check-ref-format", "--branch", branch)
-    require(branch not in _try(root, "for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines(),
-            f"A branch named {branch} already exists. Choose another name.", 409)
+    check_new_branch(root, branch)
     if base:
         require(not base.startswith("-"), "Invalid base branch.")
         git(root, "rev-parse", "--verify", "--quiet", base + "^{commit}")
-    parent = auth.home() / "worktrees" / (re.sub(r"[^A-Za-z0-9_.-]", "-", root.name) or "repository")
+    prefer_name = prefer_name or bool(directory)
+    return add_worktree(root, branch, base, prefer_name=prefer_name, directory=directory)
+
+
+def add_worktree(root: Path, branch: str, base: str, *, prefer_name: bool,
+                 directory: str | None = None) -> Path:
+    """Publish a checkout for an already validated branch and revision. Git -b still refuses a raced creation."""
+    parent = checkout_guard.worktree_base(root, 'git')
+    if prefer_name:
+        require(parent.resolve() == parent and not parent.is_relative_to(root), "Choose a separate Freehand home.")
     parent.mkdir(parents=True, exist_ok=True)
-    target = parent / (re.sub(r"[^A-Za-z0-9_.-]", "-", branch)[:60] + "-" + format(time.time_ns() % 16**6, "06x"))
+    if prefer_name:
+        target = checkout_guard.worktree_target(parent, directory) if directory else parent / branch.replace('/', '-')
+        try:
+            target.mkdir()  # Git would otherwise reuse an existing empty directory.
+        except FileExistsError:
+            require(not directory, "Directory already exists. 工作树目录已存在。", 409)
+            target = Path(tempfile.mkdtemp(prefix=target.name + "-", dir=parent))
+    else:
+        leaf = re.sub(r"[^A-Za-z0-9_.-]", "-", branch)[:60]
+        target = parent / (leaf + "-" + format(time.time_ns() % 16**6, "06x"))
     git(root, "worktree", "add", "-b", branch, str(target), *([base] if base else []), timeout=120)
+    git_worktrees.register(target)
     return target.resolve()
 
 

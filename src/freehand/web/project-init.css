@@ -1,0 +1,17 @@
+#project-init { display: flex; align-items: center; gap: 3px; height: 30px; padding: 0 6px 0 0;
+  max-width: 48%; min-width: 28px; border-radius: 7px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+#project-init span { overflow: hidden; text-overflow: ellipsis; }
+#project-init:hover { color: var(--violet); background: color-mix(in srgb, var(--violet) 10%, transparent); }
+#checkout-draft .draft-add:disabled { opacity: .55; cursor: not-allowed; }
+.init-form label { display: block; font-size: 13px; }
+.init-form > label { margin-top: 14px; }
+.init-form input { accent-color: var(--violet); }
+.init-form input:not([type=text]) { vertical-align: middle; margin: 0 7px 2px 0; }
+.init-form .init-options { display: flex; gap: 10px; }
+.init-options label { flex: 1; padding: 10px; border: 1px solid var(--hair); border-radius: 9px; cursor: pointer; }
+.init-options label:has(:checked) { border-color: var(--violet); background: var(--select); }
+.init-form .wb-error { color: var(--red); }
+.init-form .wb-error:empty { display: none; }
+@container (max-width: 250px) {
+  #project-init { max-width: 30%; }
+}

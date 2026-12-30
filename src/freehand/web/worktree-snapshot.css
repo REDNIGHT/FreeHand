@@ -1,0 +1,23 @@
+.worktrees-menu .checkout-current { align-items: center; }
+.worktrees-menu .tree-count { margin-inline-start: auto; font-size: 11px; color: var(--muted); flex: none;
+  min-width: 22px; background: var(--fill); padding: 2px 6px; border-radius: 8px; text-align: center; }
+.worktrees-menu .menu-label { flex: 1; align-items: center; }
+.worktrees-menu .checkout-current button.icon, #checkout-draft .draft-trees .icon {
+  width: 26px; height: 26px; padding: 4px; flex: none; justify-content: center; color: var(--muted); }
+.worktrees-menu .checkout-current .tree-path { flex: 1; overflow-x: auto; }
+.draft-trees .draft-header { gap: 3px; }
+#checkout-draft .draft-trees .draft-list p { margin: 4px; font-size: 12px; }
+
+.workbench:has(> .worktree-tools) { height: 100%; padding-bottom: 0; }
+.workbench:has(> .worktree-tools) > :not(.git-content), .worktree-tools + .git-content > * { flex: none; }
+.worktree-tools + .git-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.worktree-tools { container-type: inline-size; }
+.worktree-tools .icon { width: auto; gap: 4px; padding-inline: 6px; font-size: 13px;
+  white-space: nowrap; }
+@container (max-width: 350px) {
+  .worktree-tools .icon span { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .worktree-tools .refresh:disabled .i { animation: worktree-spin 1s linear infinite; }
+}
+@keyframes worktree-spin { to { transform: rotate(360deg); } }

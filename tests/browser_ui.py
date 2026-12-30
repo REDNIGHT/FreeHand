@@ -7,9 +7,9 @@ import os
 from pathlib import Path
 
 
-def click(page, selector):
-    page.actions.append({"click": selector})
-    point = page.eval("""(async () => {
+def click(page, selector, *, button="left"):
+    page.actions.append({"click" if button == "left" else "rightClick": selector})
+    hit_test = """(async () => {
       let node = document.querySelector(SELECTOR);
       if (!node || !node.checkVisibility() || node.disabled) return null;
       // Wait only for short transform animations (e.g. drawer slide-in) so the control does not move under the pointer.
@@ -29,12 +29,20 @@ def click(page, selector):
         if (node.contains(document.elementFromPoint(x, y))) return [x, y];
       }
       return null;
-    })()""".replace("SELECTOR", json.dumps(selector)))
-    assert point, f"Control is hidden, disabled or covered: {selector}"
-    x, y = point
-    page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+    })()""".replace("SELECTOR", json.dumps(selector))
+    # Hover can reposition a control or replace it during rendering. Only move the pointer again, never replay a press.
+    for _ in range(3):
+        point = page.eval(hit_test)
+        assert point, f"Control is hidden, disabled or covered: {selector}"
+        x, y = point
+        page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+        if page.eval(f"((n) => n && !n.disabled && n.contains(document.elementFromPoint({x}, {y})))"
+                     f"(document.querySelector({json.dumps(selector)}))"):
+            break
+    else:
+        raise AssertionError(f"Control moved away from the pointer: {selector}")
     for kind in ("mousePressed", "mouseReleased"):
-        page.call("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1})
+        page.call("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": button, "clickCount": 1})
 
 
 def key(page, name, modifiers=0):
@@ -70,3 +78,29 @@ def review_screenshots(page, name):
             (folder / f"{name}-{variant}.png").write_bytes(base64.b64decode(image["data"]))
     finally:
         page.eval(f"applyTheme({json.dumps(theme)})")
+
+
+def check_checkout_times(page):
+    assert page.eval("""(() => {
+        const dates = [...document.querySelectorAll('.git-content .checkout-time')];
+        return dates.length > 0 && dates.every(date => {
+            const name = date.previousElementSibling?.getBoundingClientRect();
+            const rect = date.getBoundingClientRect();
+            return name && name.width > 0 && rect.width > 0 && Math.abs(rect.left - name.right - 8) < 1
+                && Math.abs(rect.top + rect.height / 2 - name.top - name.height / 2) < 1;
+        });
+    })()""")
+
+
+def refresh_worktrees(page, selector='#drawer .refresh'):
+    """Explicitly refresh a visible worktree surface and wait for the full snapshot, not just paths."""
+    page.wait_for(f"document.querySelector({selector!r})?.checkVisibility() && "
+                  "!!document.querySelector('[data-tree-project]')", timeout=35)
+    page.eval(f"window.refreshControl = document.querySelector({selector!r}); refreshControl.click()")
+    page.wait_for("!refreshControl.disabled && !document.querySelector('[data-refreshing]')", timeout=45)
+
+
+def save_worktrees(client, folder=None):
+    """Prepare a previously saved snapshot when testing actions other than refresh."""
+    from freehand.worktree_snapshot import refresh
+    assert list(refresh(client.hub.workbench, folder or client.hub.cwd))[-1]['stage'] == 'done'

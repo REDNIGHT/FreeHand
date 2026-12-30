@@ -1,0 +1,208 @@
+#log.in-flow .foot [data-action="branch"] { display: none; }
+#waterfall:not([hidden]), #wf-board, .wf-viewport, .wf-track { display: flex; flex-direction: column; }
+#waterfall { height: 100%; font-size: 12px; color: var(--soft); }
+#sessions:has(:is(#waterfall, #conversation-tree):not([hidden])) { margin-inline: -12px; padding-inline: 0; }
+#waterfall .side-head { margin-inline: 12px; }
+/* Keep the resize hit area off the scrollbar without moving the divider. */
+#side:has(:is(#waterfall, #conversation-tree):not([hidden])) .resize-side { right: -7px; }
+#side:has(:is(#waterfall, #conversation-tree):not([hidden])) .resize-side::after { left: 0; }
+#sessions:has(#waterfall:not([hidden]))::after { display: none; }
+#wf-projects { display: flex; flex: none; overflow-x: auto; scrollbar-width: thin; gap: 1px;
+  margin: 0 4px 11px 14px; padding: 2px;
+  background: light-dark(#e6e6ea, #242428); border-radius: 9px; }
+.desktop.mac #wf-projects { margin-bottom: 9px; }
+.wf-project, .wf-lane { display: flex; align-items: center; justify-content: center; gap: 5px;
+  color: var(--muted); font-weight: 500; }
+.wf-project .i, .wf-lane .i { width: 14px; height: 14px; flex: none; }
+.wf-project { flex: 1 0 auto; padding: 5px 13px; max-width: 100%; border-radius: 7px; }
+#waterfall button:hover:not(:disabled, .wf-control, .wf-pin, .wf-lane, .wf-project[aria-pressed=true]) {
+  background-color: var(--press); }
+.wf-project[aria-pressed=true] { background: light-dark(#fff, #414148); color: var(--ink); font-weight: 600;
+  box-shadow: 0 1px 3px #0002, inset 0 0 0 1px light-dark(#0000000a, #ffffff0e); }
+#waterfall button.wf-toggle[aria-expanded=true] {
+  color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+#wf-board, .wf-viewport { flex: 1; min-height: 0; }
+.wf-viewport { overflow: auto; scrollbar-color: auto; }
+/* Measure the scrollport inside its scrollbars, not the full board or the tallest flow. */
+.wf-frame { flex: none; height: 100%; container-type: size; }
+.wf-viewport::-webkit-scrollbar { width: 6px; height: 6px; }
+.wf-viewport::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--faint) 65%, transparent);
+  border-radius: 3px; }
+
+#wf-board { --wf-label-width: 10px; --wf-narrow-width: 39px; --wf-wide-width: 120px; }
+.wf-track { --top: 29px; --toggle: 16px;
+  --lane: 24px; --control: 26px; --play-size: 24px; --stage: 44px;
+  --footer: calc(var(--control) + var(--lane));
+  --play-center: calc(var(--control) - var(--play-size) / 2);
+  --wf-stage-fill: light-dark(#ffffff, #1e1e24);
+  --wf-stage-rule: color-mix(in srgb, var(--muted) 30%, transparent);
+  --wf-guide-inset: 6px; --wf-first-guide: calc(var(--wf-label-width) + var(--wf-guide-inset));
+  --wf-cell-start: 11px; --wf-cell-end: 1px; --wf-dot-pad: 2px; --wf-dot-size: 22px;
+  --wf-face-start: calc(var(--wf-cell-start) + var(--wf-dot-pad));
+  --wf-face-end: calc(var(--wf-cell-end) + var(--wf-dot-pad));
+  width: max-content; min-width: 100%; min-height: 100%; flex: none; }
+.wf-grid { display: grid; grid-template-columns: var(--wf-label-width) var(--wf-cols); }
+.wf-top, .wf-footer { position: sticky; background: var(--side); z-index: 4; }
+.wf-top { top: 0; height: var(--top); }
+.wf-top-cell { position: relative; display: flex; align-items: center; justify-content: center;
+  padding-inline: var(--wf-face-start) var(--wf-face-end); }
+.wf-footer { bottom: 0; height: var(--footer); }
+.wf-plus { display: grid; place-items: center;
+  width: var(--wf-dot-size); height: var(--wf-dot-size); color: var(--muted);
+  border: 1px solid var(--hair); border-radius: 50%; background: var(--raised); }
+.wf-plus .i, .wf-add .i { width: 14px; height: 14px; }
+
+/* Cells start before the visible guides; the first column also owns the labels. */
+.wf-top-cell::before, .wf-column::before, .wf-grid > .wf-cell::before, .wf-controls::before {
+  content: ''; position: absolute; inset: 0 auto 0 var(--wf-guide-inset); width: 1px;
+  background: color-mix(in srgb, var(--muted) 45%, transparent); }
+.wf-column::before { left: var(--wf-stage-start); z-index: 2; pointer-events: none; }
+
+.wf-columns { flex: 1; align-items: start; }
+/* A short flow stays in the viewport while a taller neighbor scrolls past it. */
+.wf-column { --wf-stage-start: var(--wf-guide-inset); --wf-stage-end: calc(-1 * var(--wf-guide-inset));
+  --flow-height: calc(100cqh - var(--top) - var(--footer));
+  position: sticky; top: var(--top); min-width: 0; height: var(--flow-height); min-height: min-content;
+  display: grid;
+  grid-template-rows: minmax(min-content, max(0px, (var(--flow-height) - var(--stage)) / 2)) minmax(min-content, 1fr); }
+.wf-column:first-child { --wf-stage-start: var(--wf-first-guide); grid-column: span 2; }
+.wf-column:last-child { --wf-stage-end: 0px; }
+.wf-stack { display: flex; flex-direction: column; }
+.wf-stack > .wf-area { flex-shrink: 0; }
+.wf-stack > :is([data-stage=queued], [data-stage=done]) { flex-grow: 1; }
+.wf-stack > [data-stage=running] { flex: 0 0 var(--stage); }
+.wf-stack > :is([data-stage=queued], [data-stage=done]) .wf-cell { align-content: end; }
+.wf-stack > [data-stage=done] .wf-cell { padding-bottom: 2px; }
+
+.wf-area { position: relative; min-height: var(--stage); }
+/* Phase names, not row parity: optional pins must never change the running highlight. */
+.wf-area:is([data-stage=prep], [data-stage=archive], [data-stage=versions]) { --wf-area-fill: var(--wf-stage-fill); }
+.wf-area[data-stage=running] { --wf-area-fill: color-mix(in srgb, var(--amber) 14%, var(--wf-stage-fill)); }
+.wf-track > .wf-area { background: var(--wf-area-fill, var(--side)); }
+.wf-column .wf-area { display: grid; grid-template-columns: minmax(0, 1fr); }
+.wf-column:first-child .wf-area { grid-template-columns: var(--wf-label-width) minmax(0, 1fr); }
+.wf-column .wf-area::before { content: ''; position: absolute; pointer-events: none;
+  inset: 0 var(--wf-stage-end) 0 var(--wf-stage-start); background: var(--wf-area-fill, transparent); }
+.wf-track > .wf-area, .wf-column .wf-area::before { border-top: 1px solid var(--wf-stage-rule); }
+.wf-area[data-stage=pinned] .wf-label { top: auto; color: var(--accent); }
+.wf-label { color: var(--muted); font-size: 10px; line-height: var(--toggle); place-self: center start;
+  writing-mode: vertical-rl; text-orientation: sideways; white-space: nowrap;
+  position: sticky; top: var(--top); background: inherit; z-index: 3; }
+.wf-cell { position: relative; min-width: 0; padding: 5px var(--wf-cell-end) 5px var(--wf-cell-start); }
+
+.wf-item { display: flex; align-items: center; min-height: 29px; position: relative; }
+.wf-dot { --dot: var(--muted); display: flex; justify-content: center; width: 100%; padding: var(--wf-dot-pad);
+  border-radius: 14px; cursor: grab; z-index: 1; }
+.wf-dot:active { cursor: grabbing; }
+.wf-dot.pinned { --dot: var(--accent); cursor: pointer; }
+.wf-dot.pinned .i { width: 13px; height: 13px; flex: none; }
+.wf-dot.queued { --dot: var(--accent); position: relative; }
+.wf-dot.done { --dot: var(--ok); }
+.wf-dot.running { --dot: var(--amber); cursor: pointer; }
+.wf-dot.stopped { --dot: var(--red); color: var(--red); position: relative; }
+.wf-dot .wf-stop, .wf-dot .wf-wait { position: absolute; top: -2px; right: 0; width: 13px; height: 13px;
+  border-radius: 50%; color: white; stroke-width: 3;
+  box-shadow: 0 0 0 1px var(--wf-area-fill, var(--side)); }
+.wf-dot > .raw + :is(.wf-stop, .wf-wait) { right: calc((100% - var(--wf-dot-size)) / 2 - var(--wf-dot-pad)); }
+.wf-stop { background: var(--red); }
+.wf-wait { background: #e8750c; }
+.wf-dot span { display: flex; align-items: center; justify-content: center;
+  width: var(--wf-dot-size); height: var(--wf-dot-size);
+  border-radius: 11px;
+  background: var(--raised); color: var(--dot); border: 1px solid var(--dot); font-size: 11px; font-weight: 500; }
+.wf-dot .wf-pill { width: 100%; padding: 0 6px; }
+.wf-dot.running span { position: relative; box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot) 15%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  .wf-dot.running span::after { content: ''; position: absolute; inset: -4px; padding: 2px; border-radius: 15px;
+    pointer-events: none; background: conic-gradient(from var(--drop-turn), transparent 240deg, #ff8a2a);
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite: exclude;
+    animation: drop-turn 1.5s linear infinite; }
+}
+.wf-dot[aria-pressed=true] { color: var(--accent); background: var(--select); }
+.wf-dot[aria-pressed=true] span { background: var(--dot); color: white; }
+
+.wf-area[data-stage=versions] .wf-cell { display: grid; grid-auto-rows: 20px;
+  align-content: start; align-items: center; }
+.wf-pin { width: 14px; height: 16px; position: relative; left: -12px; z-index: 2; outline: none; }
+.wf-pin::before { content: ''; display: block; margin: auto; width: 9px; height: 9px; border-radius: 50%;
+  background: var(--soft); }
+.wf-pin:is([data-merge], :has(+ :popover-open))::before { background: var(--accent); }
+.wf-pin:is(:hover, :focus-visible, :has(+ :popover-open))::before { width: 11px; height: 11px; }
+.wf-ref { position: absolute; left: 16px; top: 0; max-width: calc(var(--wf-wide-width) + var(--wf-extra) - 16px);
+  color: var(--muted); font-size: 11px;
+  line-height: 16px; }
+.wf-commit { position: fixed; inset: auto; position-area: right; position-try-fallbacks: flip-inline, bottom, top;
+  margin: 6px; padding: 12px 14px; width: max-content; max-width: min(320px, 100vw - 16px);
+  /* Leave room for half the pin and both margins when the card must fit above or below it. */
+  max-height: min(340px, 50dvh - 20px); overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere;
+  color: var(--ink); background: var(--raised); border: 1px solid var(--hair); border-radius: 10px;
+  box-shadow: var(--shadow); font-size: 13px; }
+.wf-commit-text::first-line { font-weight: 600; }
+.wf-commit-meta { margin-top: 8px; color: var(--muted); font-size: 12px; }
+.wf-commit-meta code { font-family: var(--mono); }
+.wf-area > svg { position: absolute; inset: 0; pointer-events: none; fill: none; stroke: var(--accent); opacity: .65; }
+.wf-over { background: var(--select); }
+.wf-before { box-shadow: 0 -2px var(--accent); }
+.wf-after { box-shadow: 0 2px var(--accent); }
+
+.wf-bottom { --rule-top: calc(var(--play-center) - .5px); position: relative; height: 100%; }
+/* The fill starts below the play rule unless an expanded archive or version view already ends bright. */
+.wf-bottom::after { content: ''; position: absolute;
+  inset: var(--play-center) 0 0 var(--wf-first-guide); background: var(--wf-stage-fill);
+  z-index: -1; pointer-events: none; }
+.wf-area + .wf-footer .wf-bottom::after { inset-block: 0 auto; height: var(--play-center); }
+.wf-bottom::before { content: ''; position: absolute; inset: var(--rule-top) 0 auto var(--toggle);
+  border-top: 1px solid var(--hair); pointer-events: none; }
+.wf-controls { --wf-control-inset: 10px; position: relative; display: grid;
+  grid-template-rows: var(--control) var(--lane); padding-left: var(--wf-control-inset); min-width: 0;
+  /* Mask the rule behind the icon even when the button itself is translucent. */
+  background: linear-gradient(var(--side) 0 0) center var(--rule-top) / var(--play-size) 1px no-repeat content-box; }
+/* Align the painted flow name with the conversation faces, not their wider hit areas. */
+.wf-lane { position: relative; min-width: 0; padding: 2px 3px; font-size: 11px;
+  margin-inline: calc(var(--wf-face-start) - var(--wf-control-inset)) var(--wf-face-end); }
+.wf-lane:hover { color: var(--ink); }
+.wf-lane[aria-pressed=true] { color: light-dark(#255fd4, #85adff); font-weight: 600; }
+.wf-lane[aria-pressed=true]::after { content: ''; position: absolute; inset: auto 15% 0; height: 2px;
+  border-radius: 2px; background: var(--accent); }
+.wf-controls:not(.wf-wide) .wf-lane { justify-self: center; margin-inline: 0;
+  width: var(--wf-dot-size); padding-inline: 0; }
+.wf-control { display: grid; place-items: end center; min-width: 0; color: var(--accent);
+  font-size: 16.5px; line-height: var(--play-size); }
+.wf-control .i { width: var(--play-size); height: var(--play-size); fill: currentColor; }
+.wf-control.held { color: var(--red); }
+.wf-control:disabled { color: var(--faint); cursor: default; }
+.wf-project bdi, .wf-ref, .wf-dot bdi, .wf-lane bdi { white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }
+.wf-lane bdi { display: block; direction: rtl; text-align: center; line-height: 17px; }
+.wf-empty { display: flex; align-items: center; gap: 6px; margin: auto; color: var(--accent); padding: 9px; }
+.wf-toggle { position: absolute; left: 0; bottom: 0; z-index: 1;
+  display: grid; place-items: center; width: var(--toggle); height: var(--toggle);
+  color: var(--muted); border-radius: 4px; }
+.wf-versions { bottom: calc(var(--toggle) + 2px); }
+.wf-toggle .i { width: 14px; height: 14px; }
+.wf-count { padding: 4px; color: var(--soft); }
+.wf-count:disabled { color: var(--faint); }
+.wf-area:is([data-stage=archive], [data-stage=versions]) { flex-grow: 1; }
+
+.wf-info h2 { overflow-wrap: anywhere; margin: 0 0 18px; font-size: 16px; }
+.wf-commit-text, .wf-delete { white-space: pre-wrap; overflow-wrap: anywhere; }
+textarea.wf-message { width: 100%; min-height: 220px; resize: vertical; font: inherit; margin: 12px 0; padding: 8px;
+  color: var(--ink); border: 1px solid var(--hair); border-radius: 8px; background: var(--bg); }
+#composer :disabled:is(#attach, #input, #send) { opacity: .5; cursor: not-allowed; }
+.wf-task .project-info { margin-bottom: 20px; padding-bottom: 18px; border-bottom: 1px solid var(--hair); }
+.wf-task dd:is(.queued, .pinned) { color: var(--accent); }
+.wf-task[data-pinned] :is(.wf-heading, .wf-message) { display: none; }
+.wf-task dd.blocked, .wf-task dd.running { color: var(--amber); }
+.wf-task dd.done { color: var(--ok); }
+.wf-task dd.stopped { color: var(--red); }
+.wf-heading { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
+.wf-save { color: var(--muted); font-weight: 400; overflow-wrap: anywhere; }
+
+main:not(:has(#log > .welcome)) .wf-composer { display: none; }
+.wf-composer { margin-top: 8px; padding: 8px 12px; border: 1px solid var(--hair); border-radius: 12px; }
+.wf-composer:focus-within { border-color: var(--muted); }
+.wf-composer .wf-heading { font-size: 12px; color: var(--muted); }
+.wf-composer textarea { display: block; width: 100%; margin-top: 4px; padding: 0; resize: none;
+  background: transparent; color: var(--ink); font: inherit; font-size: 13px; line-height: 1.5; border: 0; outline: 0; }

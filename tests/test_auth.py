@@ -1,6 +1,7 @@
 """Sign in with ChatGPT against a fake OpenAI auth server; the browser is simulated by following the redirect."""
 from __future__ import annotations
 
+import os
 import base64
 import hashlib
 import json
@@ -60,7 +61,8 @@ def test_first_sign_in_registers_and_stores_credentials_privately(fake_auth, iso
     challenge = base64.urlsafe_b64encode(hashlib.sha256(form["code_verifier"].encode()).digest()).rstrip(b"=").decode()
     assert challenge == seen["code_challenge"]
 
-    assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
+    if os.name != "nt":  # no mode bits on Windows: the profile directory keeps it private
+        assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
     saved = json.loads(store.path.read_text())
     assert saved["active"] == "user-1" and saved["accounts"]["user-1"]["refresh_token"] == "refresh-1"
 
@@ -172,10 +174,47 @@ def test_the_home_is_private_to_its_owner_even_if_an_older_version_left_it_open(
     fresh = tmp_path / "fresh"
     monkeypatch.setenv("FREEHAND_HOME", str(fresh))
     assert auth.home() == fresh
-    assert stat.S_IMODE(fresh.stat().st_mode) == 0o700
+    if os.name != "nt":  # no mode bits on Windows: the profile directory keeps it private
+        assert stat.S_IMODE(fresh.stat().st_mode) == 0o700
     old = tmp_path / "old"
     old.mkdir(mode=0o755)
     old.chmod(0o755)
     monkeypatch.setenv("FREEHAND_HOME", str(old))
     auth.home()
-    assert stat.S_IMODE(old.stat().st_mode) == 0o700
+    if os.name != "nt":  # no mode bits on Windows: the profile directory keeps it private
+        assert stat.S_IMODE(old.stat().st_mode) == 0o700
+
+
+def test_store_write_private_uses_distinct_temp_files_across_threads(tmp_path, monkeypatch):
+    import threading
+
+    store = auth.Store(tmp_path)
+    barrier = threading.Barrier(2, timeout=5)
+    real_replace = auth._osutil.replace
+    seen_tmps = []
+    lock = threading.Lock()
+    errors = []
+
+    def synced_replace(src, dst):
+        with lock:
+            seen_tmps.append(src)
+        barrier.wait()
+        real_replace(src, dst)
+
+    monkeypatch.setattr(auth._osutil, "replace", synced_replace)
+
+    def worker(i):
+        try:
+            store.save({"active": f"user-{i}", "accounts": {}})
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+
+    assert not errors
+    assert len(seen_tmps) == 2 and len(set(seen_tmps)) == 2
+    assert store.load()["active"] in {"user-0", "user-1"}

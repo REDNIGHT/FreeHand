@@ -77,19 +77,19 @@ def test_svg_history_and_viewer_source_copy_background_save_and_navigation(page,
     page.wait_for("log.querySelector('img.md-img')?.naturalWidth === 600")
     assert page.eval("log.querySelector('img.md-img').src.startsWith('data:image/svg+xml')")
     click(page, "img.md-img")
-    page.wait_for("dialog.querySelector('.picture-stage img')?.naturalWidth === 600")
+    page.wait_for("picture.querySelector('.picture-stage img')?.naturalWidth === 600")
     click(page, ".picture-zoom-in")
-    assert page.eval("dialog.querySelector('.picture-stage img').width") > 600
+    assert page.eval("picture.querySelector('.picture-stage img').width") > 600
     for style in ("white", "dark", "grid", "auto"):
         page.eval(f"document.querySelector('.picture-background').value = '{style}'; "
                   "document.querySelector('.picture-background').dispatchEvent(new Event('change'))")
-        assert page.eval("dialog.querySelector('.picture-stage').dataset.background") == style
+        assert page.eval("picture.querySelector('.picture-stage').dataset.background") == style
     click(page, ".picture-copy")
     page.wait_for("Boolean(window.png)")
     assert page.eval("png") == [600, 300]
     click(page, ".picture-toggle")
-    assert page.eval("dialog.querySelector('.picture-source').textContent") == DRAWING
-    assert not page.eval("dialog.querySelector('.picture-source svg')")
+    assert page.eval("picture.querySelector('.picture-source').textContent") == DRAWING
+    assert not page.eval("picture.querySelector('.picture-source svg')")
     click(page, ".picture-copy-source")
     page.wait_for("Boolean(window.copied)")
     assert page.eval("copied") == DRAWING
@@ -99,29 +99,29 @@ def test_svg_history_and_viewer_source_copy_background_save_and_navigation(page,
     assert saved.read_bytes() == DRAWING.encode()
     click(page, ".picture-toggle")
     click(page, ".picture-next")
-    page.wait_for("dialog.querySelector('.picture-stage img')?.naturalWidth === 1")
-    assert page.eval("dialog.querySelector('.picture-toggle').hidden")
+    page.wait_for("picture.querySelector('.picture-stage img')?.naturalWidth === 1")
+    assert page.eval("picture.querySelector('.picture-toggle').hidden")
     click(page, ".picture-previous")
-    page.wait_for("dialog.querySelector('.picture-stage img')?.naturalWidth === 600")
+    page.wait_for("picture.querySelector('.picture-stage img')?.naturalWidth === 600")
     key(page, "Escape")
-    page.wait_for("!dialog.open")
+    page.wait_for("!picture.open")
 
 
 def test_svg_link_reloads_and_invalid_image_has_source(page, drawing):
     reply(page, f"[open]({NAME})")
     click(page, ".file-open")
-    page.wait_for("dialog.querySelector('.picture-stage img')?.naturalWidth === 600")
+    page.wait_for("picture.querySelector('.picture-stage img')?.naturalWidth === 600")
     key(page, "Escape")
     drawing.write_text('<svg xmlns="http://www.w3.org/2000/svg"><script>window.unexpected = 1</script></svg>')
     reply(page, f"![unavailable]({NAME})")
     page.wait_for("Boolean(log.querySelector('.md-img-error'))")
     click(page, ".md-img-error")
-    page.wait_for("Boolean(dialog.querySelector('.picture-error'))")
-    assert not page.eval("window.unexpected || dialog.querySelector('.picture-stage img')")
+    page.wait_for("Boolean(picture.querySelector('.picture-error'))")
+    assert not page.eval("window.unexpected || picture.querySelector('.picture-stage img')")
     click(page, ".picture-toggle")
-    assert page.eval("dialog.querySelector('.picture-source').textContent") == drawing.read_text()
-    assert page.eval("!dialog.querySelector('.picture-save').disabled && "
-                     "dialog.querySelector('.picture-copy').disabled")
+    assert page.eval("picture.querySelector('.picture-source').textContent") == drawing.read_text()
+    assert page.eval("!picture.querySelector('.picture-save').disabled && "
+                     "picture.querySelector('.picture-copy').disabled")
 
 
 def test_svg_stream_reuses_thumbnail_and_hidden_work_waits_until_open(page, drawing):
@@ -147,18 +147,18 @@ def test_svg_viewbox_spaces_narrow_window_and_refresh(page, drawing, tmp_path):
     reply(page, f"![图](<{path}>)")
     page.wait_for("Boolean(log.querySelector('img.md-img')?.naturalWidth)")
     click(page, "img.md-img")
-    page.wait_for("Boolean(dialog.querySelector('.picture-stage img')?.naturalWidth)")
-    assert page.eval("dialog.scrollWidth <= dialog.clientWidth")
-    assert page.eval("dialog.querySelector('.picture-stage img').width <= dialog.clientWidth")
+    page.wait_for("Boolean(picture.querySelector('.picture-stage img')?.naturalWidth)")
+    assert page.eval("picture.scrollWidth <= picture.clientWidth")
+    assert page.eval("picture.querySelector('.picture-stage img').width <= picture.clientWidth")
     page.eval("freehandLanguage('zh')")
-    page.wait_for("dialog.querySelector('.picture-toggle').textContent === '源码'")
-    assert page.eval("dialog.querySelector('.picture-background').getAttribute('aria-label')") == "图片背景"
+    page.wait_for("picture.querySelector('.picture-toggle').textContent === '源码'")
+    assert page.eval("picture.querySelector('.picture-background').getAttribute('aria-label')") == "图片背景"
     key(page, "Escape")
     path.write_bytes(DRAWING.replace('width="600"', 'width="450"').encode())
     click(page, "img.md-img")
-    page.wait_for("dialog.querySelector('.picture-stage img')?.naturalWidth === 450")
+    page.wait_for("picture.querySelector('.picture-stage img')?.naturalWidth === 450")
     page.eval("clearSession()")
-    page.wait_for("!dialog.open")
+    page.wait_for("!picture.open")
 
 
 def test_saved_svg_reply_reopens_without_embedding_svg_in_history(page, tmp_path):
@@ -180,7 +180,7 @@ def test_oversized_svg_has_download_but_never_enters_the_viewer_as_markup(page, 
     drawing.write_bytes(b" " * (server.TEXT_PREVIEW_MAX + 1))
     reply(page, f"[large]({NAME})")
     click(page, ".file-open")
-    page.wait_for("Boolean(dialog.querySelector('.picture-error'))")
-    assert "2 MB" in page.eval("dialog.querySelector('.picture-error').textContent")
-    assert page.eval("!dialog.querySelector('.picture-save').disabled && "
-                     "dialog.querySelector('.picture-toggle').disabled")
+    page.wait_for("Boolean(picture.querySelector('.picture-error'))")
+    assert "2 MB" in page.eval("picture.querySelector('.picture-error').textContent")
+    assert page.eval("!picture.querySelector('.picture-save').disabled && "
+                     "picture.querySelector('.picture-toggle').disabled")

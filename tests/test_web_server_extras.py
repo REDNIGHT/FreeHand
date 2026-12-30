@@ -159,16 +159,31 @@ def test_slash_commands_that_are_messages_are_listed_and_sent_as_their_text(tmp_
         (mine / "model.md").write_text("not this one\n")                # the page's own /model stays the page's
         status, listed = client.request("/api/commands")
         names = {c["name"]: c for c in listed["commands"]}
-        assert status == 200 and {"hello", "init", "review"} <= set(names) and "model" not in names
+        assert status == 200 and {"hello", "init", "plan", "review"} <= set(names) and "model" not in names
+        assert names["worktree"]["kind"] == "builtin" and "path" not in names["worktree"]
         assert names["hello"]["description"] == "say hello" and "path" not in names["hello"]
         sid, seen = client.request("/api/sessions", {})[1]["id"], []
         at = f"/api/sessions/{sid}"
         client.events(sid, seen)
         assert {c["name"] for c in client.request(f"/api/commands?session={sid}")[1]["commands"]} == set(names)
-        client.request(at + "/message", {"text": "/hello the world"})
+        original = "/hello\nthe world"
+        client.request(at + "/message", {"text": original})
         wait_until(lambda: any(e["type"] == "idle" for e in seen), what="the turn")
+        first = next(e for e in seen if e["type"] == "user")
+        assert first["text"] == original and first["command"] == {"name": "hello", "kind": "file"}
+        (mine / "hello.md").unlink()
+        c = client.hub.controller(sid)
+        for history in [server.history(c.dir), server.history_page(c.dir)["history"]]:
+            assert history[0]["text"] == first["text"] and history[0]["command"] == first["command"]
+        assert server.turn_previews(c.dir, 0, 1)["turns"][0]["text"] == "/hello the world"
+        assert c.state()["title"] == "/hello the world"
+        assert c.history_index.page(c.dir, sent_only=True)["sent"] == [original]
         client.request(at + "/message", {"text": "/nothing-like-it stays as written"})
         wait_until(lambda: len([e for e in seen if e["type"] == "idle"]) >= 2, what="the second turn")
+        assert "command" not in [e for e in seen if e["type"] == "user"][-1]
+        assert server.history(c.branch(0))[0]["command"] == first["command"]
+        done = c.rewind(0, "conversation")
+        assert done["text"] == first["text"] and done["command"] == first["command"]
     finally:
         client.close()
         srv.close()
@@ -179,6 +194,73 @@ def test_slash_commands_that_are_messages_are_listed_and_sent_as_their_text(tmp_
 def _listed(d, title, asked):
     session.set_title(d, title)
     (d / "messages.json").write_text(json.dumps([{"items": 0, "commit": None, "text": title, "time": asked}]))
+
+
+def test_sidebar_skips_unrelated_histories_and_reuses_unchanged_summaries(tmp_path, monkeypatch):
+    hub = server.Hub(tmp_path)
+    batch = session.create(tmp_path, interactive=False)
+    other = session.create(tmp_path, interactive=True)
+    loose = session.create(None, interactive=True)
+    for d in (batch, other, loose):
+        (d / "messages.json").write_text('[{"time": 1}]')
+        (d / "transcript.json").write_text('[{"role":"user","content":"first words"}]')
+
+    reads = []
+    original = session.osutil.read_text
+
+    def track(path):
+        if path.is_relative_to(session.sessions_dir()):
+            reads.append(path)
+        return original(path)
+
+    monkeypatch.setattr(session.osutil, "read_text", track)
+    query = {"kind": "conversations"}
+    assert hub.sidebar(query)["rows"][0]["title"] == "first words"
+    assert not any(p.parent in (batch, other) and p.name != "session.json" for p in reads)
+    hub.overview(None)
+    assert not any(batch in p.parents and p.name != "session.json" for p in reads)
+    assert reads.count(loose / "transcript.json") == 1
+    reads.clear()
+    assert hub.sidebar({**query, "q": "FIRST"})["matches"] == 1
+    assert len(hub.search("words")) == 2
+    assert hub.projects(None)[0]["count"] == 1
+    assert not reads
+    # Usage and Activity still have to show the batch run and full metadata.
+    assert {s["id"] for s in hub.listed_sessions() if "meta" in s} == {batch.name, other.name, loose.name}
+    reads.clear()
+
+    # Edits from the terminal or a different server must be visible without explicit invalidation.
+    (loose / "transcript.json").write_text('[{"role":"user","content":"new"}]')
+    assert hub.sidebar(query)["rows"][0]["title"] == "new"
+    session.set_title(loose, "renamed")
+    (loose / "messages.json").write_text('[{"time": 25}]')
+    state = loose / ".state"
+    state.mkdir(exist_ok=True)
+    (state / "meta.json").write_text('{"turn": 6}')
+    row = hub.sidebar(query)["rows"][0]
+    assert (row["title"], row["asked"], row["calls"]) == ("renamed", 25, 6)
+    assert not any(other in p.parents for p in reads)
+    (loose / "session.json").unlink()
+    assert hub.sidebar(query)["total"] == 0
+
+
+def test_sidebar_assembles_only_visible_rows(tmp_path, monkeypatch):
+    hub = server.Hub(tmp_path)
+    for i in range(3):
+        _listed(session.create(tmp_path, interactive=True), f"talk {i}", i + 1)
+    monkeypatch.setattr(server, "MAX_LISTED", 1)
+    rendered = []
+    row = hub.row
+
+    def render(s):
+        rendered.append(s["title"])
+        return row(s)
+
+    monkeypatch.setattr(hub, "row", render)
+    assert hub.sidebar({"kind": "projects"})["rows"][0]["count"] == 3
+    assert not rendered
+    page = hub.sidebar({"kind": "sessions", "path": str(tmp_path), "offset": "1"})
+    assert page["total"] == 3 and rendered == ["talk 1"]
 
 
 def test_sessions_are_pinned_and_archived_and_the_sidebar_lists_every_project(tmp_path, isolated_home):
@@ -219,6 +301,15 @@ def test_sessions_are_pinned_and_archived_and_the_sidebar_lists_every_project(tm
         assert len(every["projects"]) == server.MAX_LISTED + 3
         full = next(p for p in every["projects"] if p["path"] == str(crowded))
         assert len(full["sessions"]) == full["count"] == server.MAX_LISTED + 1
+        # History pages carry no other projects' sessions and search before slicing, not within the first page.
+        projects = client.request(f"/api/sidebar?kind=projects&offset={server.MAX_LISTED}")[1]
+        assert len(projects["rows"]) == 3 and all("sessions" not in p for p in projects["rows"])
+        path = f"/api/sidebar?kind=sessions&path={crowded}"
+        assert len(client.request(path)[1]["rows"]) == server.MAX_LISTED
+        last = client.request(path + f"&offset={server.MAX_LISTED}")[1]
+        assert [r["title"] for r in last["rows"]] == ["more 0"]
+        assert client.request(path + "&q=MORE%200")[1] == {**last, "matches": 1}
+        assert client.request("/api/sidebar?kind=sessions")[0] == 400
         found = client.request("/api/search?q=proj-0")[1]
         assert {p["name"] for p in found["projects"]} >= {"proj-00", "proj-01"} and found["hits"]  # by project name
         status, err = client.request("/api/projects", {"path": str(tmp_path / "no-such-folder")})
@@ -246,3 +337,66 @@ def test_a_service_that_needs_no_key_is_not_said_to_be_signed_out_and_models_are
     finally:
         client.close()
         srv.close()
+
+
+def test_skill_steer_and_deferred_command_keep_distinct_originals_in_history(tmp_path, isolated_home):
+    from fakes import call
+
+    entered, release = threading.Event(), threading.Event()
+
+    def slow(_):
+        entered.set()
+        assert release.wait(10)
+        return [call("bash", 1, command="echo hi")]
+
+    srv = FakeResponses([slow, [say("first")], [say("done")]])
+    client = _client(tmp_path, srv.url)
+    try:
+        for name in ('audit', 'check'):
+            folder = isolated_home / 'skills' / name
+            folder.mkdir(parents=True)
+            (folder / 'SKILL.md').write_text(f'---\nname: {name}\ndescription: demo\n---\nSteps\n')
+        sid, seen = client.request('/api/sessions', {})[1]['id'], []
+        at = f'/api/sessions/{sid}'
+        client.events(sid, seen)
+        assert client.request(at + '/message', {'text': 'start'})[0] == 200
+        assert entered.wait(10)
+        follow = '/audit /check test'
+        for text, mode in [(follow, 'steer'), ('/plan', 'queue')]:
+            assert client.request(at + '/message', {'text': text, 'mode': mode})[1] == {'result': 'queued'}
+        c = client.hub.controller(sid)
+        assert c.state()['queued'] == [follow, '/plan']
+        release.set()
+        wait_until(lambda: any(e['type'] == 'idle' for e in seen), what='both follow-ups')
+        for events in (seen, server.history(c.dir), server.history_page(c.dir)['history']):
+            users = [e for e in events if e['type'] == 'user']
+            assert [e['text'] for e in users] == ['start', follow, '/plan']
+            assert users[1]['queued'] and users[1]['command'] == {'kinds': {'audit': 'skill', 'check': 'skill'}}
+            assert users[2]['command'] == {'kind': 'builtin', 'name': 'plan'}
+        sent = json.dumps(srv.requests[1]['input'])
+        assert 'Use the `audit` skill' in sent and 'Use the `check` skill' in sent
+        sent_plan = srv.requests[2]['input'][-1]['content'][0]
+        assert sent_plan == {'type': 'input_text', 'text': client.hub.expand(c, '/plan')}
+    finally:
+        release.set()
+        client.close()
+        srv.close()
+
+
+def test_overview_keeps_activity_for_long_turns_beyond_the_first_page(tmp_path, monkeypatch):
+    hub = server.Hub(tmp_path)
+    monkeypatch.setattr(server, "MAX_LISTED", 1)
+    for folder in (tmp_path, None):
+        old = session.create(folder, interactive=True)
+        _listed(old, "still working", 1)
+        _listed(session.create(folder, interactive=True), "recent", 2)
+        running = hub.controller(old.name)
+        running.busy = True
+        data = hub.overview(folder)
+        assert [r["title"] for r in data["sessions"]] == ["recent"]
+        assert [(r["id"], r["busy"]) for r in data["activity"]] == [(old.name, True)]
+        running.busy = False
+        assert [(r["id"], r["busy"]) for r in hub.overview(folder)["activity"]] == [(old.name, False)]
+        assert not hub.overview(folder, every=[str(folder) if folder else None])["activity"]
+        hub.flag(old.name, "archived", True)
+        assert not hub.overview(folder)["activity"]

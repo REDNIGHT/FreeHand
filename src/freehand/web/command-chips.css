@@ -1,0 +1,22 @@
+/* No in-flow borders, padding or icons: the mirror must wrap exactly like the textarea. */
+#command-marks {
+  position: absolute; inset: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word;
+  padding: 4px 0; pointer-events: none; user-select: none; color: transparent;
+}
+#command-marks .command-chip {
+  position: relative; border-radius: 4px; background: color-mix(in srgb, var(--accent) 15%, transparent);
+  box-shadow: inset 0 -1px color-mix(in srgb, var(--accent) 52%, transparent);
+}
+#command-marks .skill { background: color-mix(in srgb, #26ad90 20%, transparent); }
+#command-marks button.icon {
+  position: absolute; z-index: 1; right: -5px; top: -4px; width: 12px; height: 12px; border-radius: 50%;
+  color: var(--ink); background: var(--raised); border: 1px solid var(--hair); opacity: 0; pointer-events: none;
+}
+#command-marks button .i { width: 9px; height: 9px; }
+#input-wrap:hover #command-marks button, #command-marks button:focus-visible { opacity: 1; pointer-events: auto; }
+@media (hover: none) { #command-marks button.icon { opacity: 1; pointer-events: auto; } }
+.text .command-chip, .queue-body .command-chip { padding: 1px 5px; vertical-align: text-bottom; }
+
+.quote-chip { color: var(--accent); border-radius: 5px; background: color-mix(in srgb, var(--accent) 12%, transparent);
+  cursor: help; padding: 1px 4px; overflow-wrap: anywhere; }
+#command-marks .quote-chip { pointer-events: auto; color: transparent; padding: 0; }

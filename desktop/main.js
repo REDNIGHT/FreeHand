@@ -2,10 +2,10 @@
 //
 // The shell has no agent logic. It asks the bundled (or development) CLI for the browser interface's server running
 // in the background (`freehand web --background`, which starts one when there is none), and shows its page. The
-// server outlives the app: quitting it, or closing its window, leaves running turns running, and opening it again
-// shows them. The server ends by itself once idle. Sessions, settings and credentials are the terminal's, in
-// ~/.freehand.
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, nativeImage, nativeTheme, screen } = require("electron");
+// server normally outlives the window. Windows also offers a full quit that stops an idle server. The server
+// ends by itself once idle. Sessions, settings and credentials are the terminal's, in ~/.freehand.
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, shell, nativeImage, nativeTheme, screen }
+  = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -18,9 +18,11 @@ const DEVELOPMENT = !app.isPackaged || Boolean(require("./package.json").freehan
 const SMOKE = process.env.FREEHAND_DESKTOP_SMOKE === "1";   // load the page, report, quit: for checking a build
 const recovery = require("./recovery");
 const { createNotices } = require("./notice");
-const INSTALL = "curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh";
-let win = null;
-let unseenTurns = 0;
+const SCRIPTS = "https://raw.githubusercontent.com/microsoft/FreeHand/main";
+const INSTALL = process.platform === "win32" ? ".\\install.ps1 (in the Windows Beta source folder)"
+  : `curl -LsSf ${SCRIPTS}/install.sh | sh`;
+let win = null, tray = null, quittingFully = false;
+let unseenTurns = 0, taskbarArt;
 let serviceBin = null, restarting = null, serviceStale = false;
 let address = null;                                   // the page's address, token included
 let allowedOrigin = null;                             // updated whenever keepServer starts a server on a new port
@@ -29,19 +31,19 @@ let allowedOrigin = null;                             // updated whenever keepSe
 // looked at too. FREEHAND_BIN names the command outright.
 function findFreehand() {
   if (process.env.FREEHAND_BIN) return process.env.FREEHAND_BIN;
+  const windows = process.platform === "win32", cli = windows ? "freehand.exe" : "freehand";
   if (!app.isPackaged) {
-    const local = path.join(__dirname, "..", ".venv", process.platform === "win32" ? "Scripts" : "bin",
-      process.platform === "win32" ? "freehand.exe" : "freehand");
+    const local = path.join(__dirname, "..", ".venv", windows ? "Scripts" : "bin", cli);
     try { fs.accessSync(local, fs.constants.X_OK); return local; } catch { /* use the installed CLI */ }
   }
-  const bundled = path.join(process.resourcesPath || __dirname, "freehand", "freehand");
+  const bundled = path.join(process.resourcesPath || __dirname, "freehand", cli);
   try { fs.accessSync(bundled, fs.constants.X_OK); return bundled; } catch { /* development checkout */ }
   const chosen = readState().cli;
   if (chosen) { try { fs.accessSync(chosen, fs.constants.X_OK); return chosen; } catch { /* moved */ } }
   const dirs = [...(process.env.PATH || "").split(path.delimiter), path.join(os.homedir(), ".local", "bin"),
                 "/opt/homebrew/bin", "/usr/local/bin"];
   for (const dir of dirs) {
-    const candidate = path.join(dir, "freehand");
+    const candidate = path.join(dir, cli);
     try {
       fs.accessSync(candidate, fs.constants.X_OK);
       return candidate;
@@ -91,7 +93,9 @@ const rememberFolder = (folder) => { if (folder === null || isFolder(folder)) re
 function startServer(bin) {
   return new Promise((resolve, reject) => {
     let out = "", err = "";
-    const run = spawn(bin, ["web", "--background"], { cwd: lastFolder(), stdio: ["ignore", "pipe", "pipe"] });
+    // windowsHide: the CLI is a console program, and Windows would otherwise open a console window for it.
+    const run = spawn(bin, ["web", "--background"],
+      { cwd: lastFolder(), stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     const timer = setTimeout(() => { run.kill();
       reject(new Error("Local service startup timed out (45 seconds).")); }, 45000);
     run.on("error", (error) => { clearTimeout(timer); reject(error); });
@@ -117,7 +121,7 @@ function startServer(bin) {
 function keepServer(bin) {
   let misses = 0, checking = false;
   setInterval(async () => {
-    if (!address || !win || restarting || checking) return;
+    if (!address || !win || restarting || checking || quittingFully) return;
     checking = true;
     try {
       let replace = false;
@@ -144,9 +148,10 @@ function keepServer(bin) {
 
 function showServiceUpdate() {
   if (!win || !serviceStale) return;
-  win.webContents.executeJavaScript("notice(document.documentElement.lang === 'zh-CN' ? " +
-    "'应用已更新，本地服务将在当前任务结束后自动切换到新版。' : " +
-    "'The app was updated. The local service will switch to the new version when running tasks finish.');")
+  const message = "The app was updated. The local service will switch to the new version when running tasks finish.";
+  // The running service may still be serving a page from before language packs were added.
+  win.webContents.executeJavaScript(`notice(window.freehandI18n?.translate(${JSON.stringify(message)})
+    ?? ${JSON.stringify(message)});`)
     .catch(() => {});
 }
 
@@ -161,8 +166,29 @@ async function pickFolder() {
   return picked.filePaths[0];
 }
 
+// The window's own top edge. macOS: no title bar, the window's buttons sit in the sidebar. Windows: no title bar and
+// no menu bar (its shortcuts still work), only the three window buttons over the page's top strip: the system's light
+// title bar and a white menu bar sat on a dark page. Linux keeps what its desktop draws.
+// The buttons have no background of their own, so the page shows behind them, dimmed with it under a dialog; a
+// colour of theirs stayed a bright block in the corner.
+const TITLE_BAR_HEIGHT = 32, TITLE_BAR_CLEAR = "#00000000";
+function titleBarColors(dark) {
+  return { color: TITLE_BAR_CLEAR, symbolColor: dark ? "#ededef" : "#18181b" };
+}
+function windowChrome(platform, dark) {
+  if (platform === "darwin") return { titleBarStyle: "hiddenInset" };
+  if (platform !== "win32") return {};
+  return { titleBarStyle: "hidden", titleBarOverlay: { ...titleBarColors(dark), height: TITLE_BAR_HEIGHT } };
+}
+
 function buildMenu() {
   const mac = process.platform === "darwin";
+  const quit = process.platform === "win32"
+    ? { label: quitLabel(), accelerator: "Ctrl+Q", click: quitFreehand } : { role: "quit" };
+  // Electron's zoomIn answers to Ctrl+Plus, which a keyboard types as Ctrl+Shift+=: zooming out worked and zooming in
+  // did not. Ctrl+= zooms in as it does in a browser, and so do the number pad's keys.
+  const zoomKeys = mac ? [] : [["zoomIn", "CmdOrCtrl+="], ["zoomIn", "CmdOrCtrl+numadd"],
+    ["zoomOut", "CmdOrCtrl+numsub"]].map(([role, accelerator]) => ({ role, accelerator, visible: false }));
   const shortcuts = readState().shortcuts || {};
   const accelerator = (name, fallback) => (shortcuts[name] || fallback).replace("Mod", "CmdOrCtrl");
   const settings = { label: "Settings…", accelerator: accelerator("settings", "Mod+,"), click: () => tell("settings") };
@@ -175,7 +201,7 @@ function buildMenu() {
       { label: "Open Folder…", accelerator: "CmdOrCtrl+O",
         click: async () => { const folder = await pickFolder(); if (folder) tell("folder", folder); } },
       { label: "Go Anywhere…", accelerator: accelerator("switcher", "Mod+K"), click: () => tell("find") },
-      ...(mac ? [] : [{ type: "separator" }, settings, { type: "separator" }, { role: "quit" }]),
+      ...(mac ? [] : [{ type: "separator" }, settings, { type: "separator" }, quit]),
     ] },
     { label: "Edit", submenu: [
       { role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" },
@@ -194,7 +220,7 @@ function buildMenu() {
         click: () => tell("sidebar") },
                                { type: "separator" }, { role: "reload" }, { role: "toggleDevTools" },
                                { type: "separator" },
-                               { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" },
+                               { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, ...zoomKeys,
                                { type: "separator" }, { role: "togglefullscreen" }] },
     { role: "windowMenu" },
     { label: "Help", submenu: [
@@ -207,6 +233,91 @@ function buildMenu() {
   ]));
 }
 
+// A hidden Electron window may have a ready DOM while the compositor still shows only backgroundColor.
+async function smokeFrame(contents) {
+  let waiting;
+  for (let attempt = 0; attempt < 120; attempt++) {
+    waiting = await contents.executeJavaScript(`
+      document.getElementById('splash') ? 'opening animation' :
+      (typeof iconsAsking !== 'undefined' && iconsAsking) || document.querySelector('.setup-tile .initial')
+        ? 'service icons' : ''`);
+    if (!waiting) {
+      // A hidden window's last painted frame can still contain the initials the DOM just replaced.
+      await contents.executeJavaScript(`new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('No paint')), 3000);
+        requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timeout); resolve(); }));
+      })`);
+      const image = await contents.capturePage();
+      const pixels = image.resize({ width: 96, height: 64 }).toBitmap();
+      if (pixels.some((value, i) => Math.abs(value - pixels[i % 4]) > 12)) return image;
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error(waiting ? `Still waiting for ${waiting}` : 'The desktop window stayed blank');
+}
+
+function showWindow() {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+const chinese = () => app.getLocale().startsWith("zh");
+const quitLabel = () => chinese() ? "完全退出 Freehand" : "Quit Freehand completely";
+
+function createWindowsTray() {
+  try {
+    tray = new Tray(ICON);
+    tray.setToolTip("Freehand");
+    tray.on("click", showWindow);
+    tray.on("balloon-click", showWindow);
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: chinese() ? "打开 Freehand" : "Open Freehand", click: showWindow },
+      { type: "separator" },
+      { label: quitLabel(), click: quitFreehand },
+    ]));
+  } catch {
+    // Never hide the window if Windows could not create a way back in.
+    tray?.destroy();
+    tray = null;
+  }
+}
+
+async function saveWindowDrafts() {
+  if (!win || win.isDestroyed()) throw new Error("No window to save");
+  const saved = await win.webContents.executeJavaScript(
+    "keepDraft(); saveDrafts(); window.freehandStorage.flush()");
+  if (saved !== true) throw new Error("Drafts were not saved");
+}
+
+async function quitFreehand() {
+  if (!win || quittingFully) return;
+  const zh = chinese();
+  if (restarting) { showWindow(); return; }
+  quittingFully = true;
+  win.setEnabled(false);
+  let message = zh ? "无法连接本机服务，请稍后重试。" : "Could not reach the local service. Try again shortly.";
+  try {
+    const health = await callService("/api/ping");
+    message = zh ? "请先结束正在运行的任务并关闭内置终端，再完全退出 Freehand。"
+      : "Finish running tasks and close integrated terminals before quitting Freehand.";
+    if (health.busy !== false) throw new Error("Service busy");
+    message = zh ? "未能保存草稿，请检查草稿后重试。" : "Could not save drafts. Check your drafts and try again.";
+    await saveWindowDrafts();
+    message = zh ? "本机服务未能停止。请检查是否有任务或终端正在运行。"
+      : "Could not stop the local service. Check for running tasks or terminals.";
+    await callService("/api/shutdown", { only_if_idle: true });
+  } catch {
+    win.setEnabled(true);
+    showWindow();
+    await dialog.showMessageBox(win, { type: "warning", title: "Freehand", message });
+    quittingFully = false;
+    return;
+  }
+  app.quit();
+}
+
 function createWindow(url) {
   allowedOrigin = new URL(url).origin;
   const bounds = readState().bounds || {};
@@ -216,21 +327,50 @@ function createWindow(url) {
     // resized, the window is the colour of the system's appearance
     minHeight: 480, show: false, title: "Freehand", icon: ICON,
     backgroundColor: nativeTheme?.shouldUseDarkColors ? "#0f0f11" : "#ffffff",
-    // on macOS the page draws its own top edge and the window's buttons sit in the sidebar
-    ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" } : {}),
+    ...windowChrome(process.platform, nativeTheme?.shouldUseDarkColors),
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false,
-                      sandbox: true },
+                      sandbox: true, backgroundThrottling: !SMOKE },
   });
+  if (process.platform === "win32" && !SMOKE) createWindowsTray();
   if (!app.isPackaged) {
     require("./development").install(win.webContents.session,
       path.join(__dirname, "..", "src", "freehand", "web"), () => allowedOrigin);
   }
-  win.on("close", () => { if (!SMOKE && !win.isFullScreen()) remember({ bounds: win.getNormalBounds() }); });
+  let explainedTray = false;
+  win.on("close", (event) => {
+    if (!SMOKE && !win.isFullScreen()) remember({ bounds: win.getNormalBounds() });
+    if (app.isQuitting) return;
+    if (quittingFully) { event.preventDefault(); return; }
+    if (!tray) return;
+    event.preventDefault();
+    win.hide();
+    if (!explainedTray) {
+      explainedTray = true;
+      tray.displayBalloon({ title: "Freehand", silent: true, content: chinese()
+        ? "Freehand 仍在后台运行。右键点击托盘图标可完全退出。"
+        : "Freehand is still running. Right-click its tray icon to quit completely." });
+    }
+  });
   win.on("focus", () => {
     notices.clear();
-    unseenTurns = 0;
     if (app.dock) app.dock.setBadge("");
-    win.flashFrame(false);
+    else if (process.platform === "win32") {
+      if (unseenTurns) win.setIcon(ICON);
+    } else win.flashFrame(false);
+    unseenTurns = 0;
+  });
+  win.webContents.on("context-menu", (_, { isEditable, selectionText, editFlags }) => {
+    if (isEditable) {
+      Menu.buildFromTemplate([
+        { role: "undo", enabled: editFlags.canUndo }, { role: "redo", enabled: editFlags.canRedo },
+        { type: "separator" },
+        { role: "cut", enabled: editFlags.canCut }, { role: "copy", enabled: editFlags.canCopy },
+        { role: "paste", enabled: editFlags.canPaste },
+        { type: "separator" }, { role: "selectAll", enabled: editFlags.canSelectAll },
+      ]).popup({ window: win });
+    } else if (selectionText && editFlags.canCopy) {
+      Menu.buildFromTemplate([{ role: "copy" }]).popup({ window: win });
+    }
   });
   // The window shows Freehand's own page and nothing else: links the model writes open in the browser.
   win.webContents.setWindowOpenHandler(({ url: target }) => {
@@ -247,21 +387,33 @@ function createWindow(url) {
   });
   if (SMOKE) {
     win.webContents.once("did-finish-load", async () => {
-      await win.webContents.executeJavaScript("new Promise(resolve => {const started = Date.now(); " +
-        "const check = () => typeof view !== 'undefined' && view.overview || Date.now() - started > 10000 " +
-        "? resolve() : setTimeout(check, 100); check();})");
-      const report = await win.webContents.executeJavaScript(
-        "({title: document.title, page: Boolean(document.getElementById('app')), " +
-        "bridge: typeof window.freehandDesktop?.pickFolder, about: document.getElementById('about')?.textContent, " +
-        "headerButtons: document.querySelectorAll('.head-tools > button').length, " +
-        "workspaceOverview: Boolean(document.querySelector('.workspace-menu.icon')), " +
-        "ready: typeof view !== 'undefined' && Boolean(view.overview), " +
-        "signedIn: !location.search.includes('token=')})");
-      if (process.env.FREEHAND_DESKTOP_SHOT) {        // a picture of the window, for looking at a build
-        fs.writeFileSync(process.env.FREEHAND_DESKTOP_SHOT, (await win.webContents.capturePage()).toPNG());
+      let passed = false;
+      try {
+        await win.webContents.executeJavaScript("new Promise(resolve => {const started = Date.now(); " +
+          "const check = () => typeof view !== 'undefined' && view.overview || Date.now() - started > 10000 " +
+          "? resolve() : setTimeout(check, 100); check();})");
+        const report = await win.webContents.executeJavaScript(
+          "({title: document.title, page: Boolean(document.getElementById('app')), " +
+          "bridge: typeof window.freehandDesktop?.pickFolder, about: document.getElementById('about')?.textContent, " +
+          "headerButtons: document.querySelectorAll('.head-tools > button').length, " +
+          "workspaceOverview: Boolean(document.querySelector('.workspace-menu.icon')), " +
+          "ready: typeof view !== 'undefined' && Boolean(view.overview), " +
+          "signedIn: !location.search.includes('token=')})");
+        const frame = await smokeFrame(win.webContents);
+        if (process.env.FREEHAND_DESKTOP_SHOT) fs.writeFileSync(process.env.FREEHAND_DESKTOP_SHOT, frame.toPNG());
+        console.log(JSON.stringify(report));
+        passed = report.page && report.ready && report.bridge === "function";
+      } catch (error) {
+        console.error("The desktop smoke check could not capture a rendered page.");
+        if (error.message === "Still waiting for service icons") console.error("Service icons still show initials.");
       }
-      console.log(JSON.stringify(report));
-      app.exit(report.page && report.ready && report.bridge === "function" ? 0 : 1);
+      // Only this smoke profile owns the service. Release its installed executable before uninstalling.
+      try {
+        await callService("/api/shutdown", {});
+        app.exit(passed ? 0 : 1);
+      } catch {
+        app.exit(1);
+      }
     });
   }
   if (!SMOKE) {
@@ -284,24 +436,25 @@ function createWindow(url) {
       if (url.origin === allowedOrigin) remember({ session: url.hash });
     }
   });
-  win.on("closed", () => { win = null; notices.close(); });
+  win.on("closed", () => {
+    tray?.destroy();
+    tray = null;
+    win = null;
+    notices.close();
+  });
 }
 
 ipcMain.handle("pick-folder", (event) => { assertTrusted(event); return pickFolder(); });
 ipcMain.handle("last-folder", (event) => { assertTrusted(event); return selectedFolder(); });
 ipcMain.on("folder", (event, folder) => { if (trusted(event)) rememberFolder(folder); });
-ipcMain.on("focus", (event) => {                     // a notification of the page was clicked
-  if (!trusted(event) || !win) return;
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
+ipcMain.on("focus", (event) => { if (trusted(event)) showWindow(); });
+if (process.platform === "win32") ipcMain.handle("quit-freehand", (event) => {
+  assertTrusted(event);
+  return quitFreehand();
 });
 // A turn ended out of sight, with notifications on: Freehand's own card (notice.js), which needs no signature.
 const notices = createNotices({ BrowserWindow, screen, platform: process.platform, onOpen(id) {
-  if (!win) return;
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
+  showWindow();
   if (id) tell("session", id);
 } });
 ipcMain.on("notify", (event, title, body, id, look) => {
@@ -317,17 +470,32 @@ ipcMain.on("notice-pointer", (event, over) => notices.pointer(event.sender, over
 ipcMain.on("attention", (event) => {                 // a turn ended while the person was looking elsewhere
   if (!trusted(event) || !win || win.isFocused()) return;
   unseenTurns += 1;
-  if (app.dock) app.dock.setBadge(String(unseenTurns)); else win.flashFrame(true);
+  if (app.dock) app.dock.setBadge(String(unseenTurns));
+  else if (process.platform === "win32") {
+    // Windows fixes native overlays at the lower right. Compose the window icon for an upper-right count.
+    taskbarArt ??= nativeImage.createFromPath(ICON).resize({ width: 128 }).toDataURL();
+    win.webContents.send("taskbar-badge", unseenTurns, taskbarArt);
+  } else win.flashFrame(true);
+});
+ipcMain.on("taskbar-badge", (event, count, png) => {
+  // Drawing in the renderer takes a round trip. A focus change or another turn can supersede it.
+  if (process.platform !== "win32" || !trusted(event) || !win || win.isFocused() || !unseenTurns) return;
+  if (count !== unseenTurns || typeof png !== "string" || !png.startsWith("data:image/png;base64,")) return;
+  win.setIcon(nativeImage.createFromDataURL(png));
 });
 
 // A check of a build is an app of its own: with the app's folder it would find the open app's lock and quit at once,
 // reporting nothing, as if it had passed (and bring the open app's window forward).
-if (SMOKE) app.setPath("userData", fs.mkdtempSync(path.join(os.tmpdir(), "freehand-smoke-")));
+if (SMOKE) {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "freehand-smoke-"));
+  app.setPath("userData", profile);
+  process.env.FREEHAND_HOME = path.join(profile, "home");
+}
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
-  app.on("before-quit", () => { app.isQuitting = true; });   // the server and its running turns carry on
+  app.on("second-instance", showWindow);
+  app.on("before-quit", () => { app.isQuitting = true; });
   app.on("window-all-closed", () => app.quit());
   app.whenReady().then(async () => {
     if (app.dock && !app.isPackaged) app.dock.setIcon(DOCK_ICON);   // run from source, the Dock would show Electron's
@@ -361,6 +529,7 @@ async function replayRecovery() {
   }
 }
 async function restartService(stop = true, bin = serviceBin) {
+  if (quittingFully) return;
   if (restarting) return restarting;
   restarting = (async () => {
     const hash = win ? new URL(win.webContents.getURL()).hash : readState().session || "";
@@ -403,6 +572,7 @@ async function launchWithRecovery() {
         return;
       } catch (failure) { error = failure.message; }
     } else error = "The bundled CLI is missing. Reinstall Freehand, or choose an existing CLI for development.";
+    if (SMOKE) { app.exit(1); return; }
     const answer = await dialog.showMessageBox({ type: "error", title: "Freehand recovery",
       message: "The local service could not start",
       detail: error + "\n\nConversations and credentials were not removed.",
@@ -414,7 +584,7 @@ async function launchWithRecovery() {
     }
     if (answer.response === 2) await shell.openPath(process.env.FREEHAND_HOME || path.join(os.homedir(), ".freehand"));
     if (answer.response === 3) await dialog.showMessageBox({ type: "info", message: "Development installation",
-      detail: "Released builds include the CLI. For a source checkout, install it with:\n\n" + INSTALL });
+      detail: "To install from a source checkout, run:\n\n" + INSTALL });
   }
 }
 ipcMain.handle("file-thumbnail", async (event, file) => {
@@ -465,10 +635,7 @@ async function checkUpdates() {
       getUpdater: () => require("electron-updater").autoUpdater,
       showDialog: (options) => dialog.showMessageBox(win, options), openExternal: (url) => shell.openExternal(url),
       callService, prepareInstall: () => prepareMacInstall(require("electron").autoUpdater),
-      recoverService: () => restartService(false), saveDrafts: async () => {
-        if (!win || win.isDestroyed()) throw new Error("No window to save");
-        await win.webContents.executeJavaScript("keepDraft(); saveDrafts(); window.freehandStorage?.flush()");
-      },
+      recoverService: () => restartService(false), saveDrafts: saveWindowDrafts,
     });
   }
   return installedUpdates();
@@ -476,6 +643,13 @@ async function checkUpdates() {
 ipcMain.handle("check-updates", (event) => {
   if (!trusted(event)) throw new Error("Untrusted window");
   return checkUpdates();
+});
+
+// The page's theme can differ from the system's: the window's buttons on Windows are drawn in the page's ink.
+ipcMain.on("title-bar", (event, symbolColor) => {
+  if (!trusted(event) || process.platform !== "win32" || typeof symbolColor !== "string"
+    || !/^#[0-9a-f]{6}$/i.test(symbolColor)) return;
+  win.setTitleBarOverlay({ color: TITLE_BAR_CLEAR, symbolColor, height: TITLE_BAR_HEIGHT });
 });
 
 ipcMain.handle("set-shortcuts", (event, keys) => {

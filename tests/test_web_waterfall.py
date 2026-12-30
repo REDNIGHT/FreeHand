@@ -1,0 +1,1687 @@
+"""Exercise the waterfall from the existing sidebar, without a real provider or checkout."""
+from pathlib import Path
+import threading
+
+import pytest
+
+from browser_ui import click, key, review_screenshots
+from fakes import say
+from freehand import session
+from test_waterfall import board as fixture
+from test_web_e2e import chrome_page as browser
+from test_web_workbench import start
+from test_workbench import create
+
+board = fixture
+chrome_page = browser
+
+
+def show(board, page):
+    sid = create(board.client)
+    start(page, board.client, sid)
+    page.set_viewport(1440, 900)
+    page.eval("freehandLanguage('zh'); $('waterfall-view').click()")
+    page.wait_for("!!document.querySelector('.wf-lane')")
+    return sid
+
+
+def assert_summary_fills(page):
+    assert page.eval("""(() => {
+        const sections = [...document.querySelectorAll('.wf-track > .wf-area')];
+        const color = stage => getComputedStyle(sections.find(s => s.dataset.stage === stage)).backgroundColor;
+        const fill = color('prep'), run = color('running');
+        const bar = document.querySelector('.wf-bottom');
+        const band = getComputedStyle(bar, '::after'), rule = getComputedStyle(bar, '::before');
+        const right = bar.getBoundingClientRect().right;
+        const last = sections.map(s => [...s.querySelectorAll('.wf-cell')].at(-1));
+        return last.every(cell => Math.abs(cell.getBoundingClientRect().right - right) < .1) &&
+            run !== fill && run !== color('done') && band.backgroundColor === fill && band.top === '0px' &&
+            parseFloat(band.height) === parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2 &&
+            sections.every(s => ['prep', 'archive', 'versions'].includes(s.dataset.stage) ===
+                (getComputedStyle(s).backgroundColor === fill));
+    })()""")
+
+
+def assert_board_controls(page):
+    checks = page.eval("""(() => {
+        const rect = e => e.getBoundingClientRect();
+        const box = selector => rect(document.querySelector(selector));
+        const start = box('.wf-area').left;
+        const button = box('.wf-archive'), icon = box('.wf-archive svg'), versions = box('.wf-versions');
+        const play = box('.wf-control'), glyph = box('.wf-control svg');
+        const footer = box('.wf-footer'), add = box('#waterfall .side-tools .wf-add'), lane = box('.wf-lane');
+        const rule = getComputedStyle(document.querySelector('.wf-bottom'), '::before');
+        const ruleCenter = footer.top + parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2;
+        const projects = $('wf-projects'), project = projects.querySelector('[aria-pressed=true]');
+        const projectsBottom = rect(projects).bottom + parseFloat(getComputedStyle(projects).marginBottom);
+        const columns = [...document.querySelectorAll('.wf-column')];
+        const headers = document.querySelectorAll('.wf-top-cell');
+        const controls = document.querySelectorAll('.wf-controls');
+        const guides = columns.map(col => rect(col).left + parseFloat(getComputedStyle(col, '::before').left));
+        return {
+            project_bar: rect(project).top === box('#waterfall .side-head').bottom + 2 &&
+                rect(project).left === guides[0] && getComputedStyle(project).boxShadow !== 'none' &&
+                project.querySelector('svg path')?.getAttribute('d') === ICONS.folder,
+            flow_underline: [...document.querySelectorAll('.wf-lane')].every(button => {
+                const active = button.ariaPressed === 'true';
+                const line = getComputedStyle(button, '::after');
+                return getComputedStyle(button).backgroundColor === 'rgba(0, 0, 0, 0)' &&
+                    (active ? line.height === '2px' && line.bottom === '0px' : line.content === 'none');
+            }),
+            label_gutter: start === rect($('side')).left && box('.wf-cell').left - start === 10,
+            add_flow: add.width === 24 && add.height === 24 && add.bottom <= rect(projects).top &&
+                add.right <= box('#waterfall .side-tools .wf-add + button').left,
+            archive_button: button.left === start && button.right <= play.left && button.bottom === footer.bottom &&
+                button.width === 16 && icon.width === 14 && icon.left >= button.left && icon.right <= button.right &&
+                icon.top >= button.top && icon.bottom <= button.bottom,
+            versions_toggle: versions.left === start && versions.bottom + 2 === button.top,
+            plus_centered: [...headers].every(header => {
+                const button = rect(header.querySelector('.wf-plus')), cell = rect(header);
+                return Math.abs(button.top + button.bottom - cell.top - cell.bottom) < 1;
+            }),
+            header_guides: headers.length === columns.length && columns.every((col, i) => {
+                const header = rect(headers[i]), line = getComputedStyle(headers[i], '::before');
+                return line.content !== 'none' && line.width === '1px' &&
+                    line.backgroundColor === getComputedStyle(col, '::before').backgroundColor &&
+                    header.left + parseFloat(line.left) === guides[i] &&
+                    header.top + parseFloat(line.top) === projectsBottom &&
+                    header.bottom - parseFloat(line.bottom) === rect(col.querySelector('.wf-cell')).top;
+            }),
+            footer_guides: controls.length === columns.length && columns.every((col, i) => {
+                const group = controls[i], line = getComputedStyle(group, '::before');
+                const x = rect(group).left + parseFloat(line.left);
+                return x === guides[i] && x === rect(col.querySelector('.wf-cell')).left + 6 && x >= button.right &&
+                    line.width === '1px' && rect(group).top + parseFloat(line.top) === footer.top &&
+                    parseFloat(line.height) === footer.height && [...group.children].every(control =>
+                        rect(control).left > x && rect(control).right <= (guides[i + 1] ?? footer.right));
+            }),
+            playback_rule: rule.borderTopWidth === '1px' && ruleCenter === (glyph.top + glyph.bottom) / 2,
+            control_row: play.height === 26 && play.bottom === lane.top && glyph.bottom === lane.top &&
+                Math.abs(rect(controls[controls.length - 1]).right - footer.right) < .1,
+        };
+    })()""")
+    for name, passed in checks.items():
+        assert passed, name
+
+
+def assert_conversation_faces(page):
+    assert page.eval("""(() => {
+        const center = el => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
+        const columns = [...document.querySelectorAll('.wf-column')];
+        const long = document.querySelector('.wf-dot.prep bdi');
+        if (!long || long.scrollWidth <= long.clientWidth || getComputedStyle(long).textOverflow !== 'ellipsis' ||
+            long.textContent !== '搜索建议与关键词高亮优化') return false;
+        const buttons = document.querySelectorAll('.wf-plus');
+        return columns.every((column, i) => [...column.querySelectorAll('.wf-dot')].every(dot => {
+            const face = dot.querySelector('span');
+            if (i === 1) return face.offsetWidth > 90 && face.offsetHeight === 22 &&
+                dot.textContent === dot.title && face.contains(dot.querySelector('bdi'));
+            return face.offsetWidth === 22 && center(face) === center(buttons[i]);
+        }));
+    })()""")
+
+
+def test_restore_from_trash_shows_preparation_without_manual_refresh(board, chrome_page):
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    restored, queued = board.create(), board.create()
+    for sid, title in ((restored, '搜索结果高亮'), (queued, '优化搜索排序')):
+        session.set_title(board.client.hub.controller(sid).dir, title)
+        board.queue(sid)
+    board.post('edit', id=restored, run='补充搜索结果高亮测试。')
+    board.client.hub.remove(restored)
+    show(board, page)
+    click(page, f'.wf-lane[data-flow="{board.flow}"]')
+    page.eval("void openSettings('trash')")
+    page.wait_for("!!document.querySelector('.workbench[data-section=trash] .card button')")
+    click(page, '.workbench[data-section=trash] .card button')
+    page.wait_for(f"view.state?.id === '{restored}' && view.state.waterfall_stage === 'prep'")
+    if page.eval("!!document.querySelector('dialog.settings[open]')"):
+        key(page, 'Escape')
+    page.wait_for(f"!!document.querySelector('.wf-dot.prep[data-id=\"{restored}\"]')", timeout=4)
+    assert page.eval(f"document.querySelector('.wf-dot.queued')?.dataset.id === '{queued}' && !$('input').disabled")
+    page.eval('freehandPanels.openPanel("flow")')
+    page.wait_for("document.querySelector('.wf-message')?.value === '补充搜索结果高亮测试。'")
+    review_screenshots(page, 'waterfall-trash-prep')
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_board_and_details(board, chrome_page):
+    page = chrome_page
+    search = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    docs = board.post('add', directory='docs', branch='docs', **board.source)['id']
+    for flow, title, stage in [(board.flow, '组件方案评审', 'prep'), (docs, '教程整理', 'prep'),
+                               (search, '搜索建议与关键词高亮优化', 'prep'), (search, '优化搜索排序', 'queued'),
+                               (search, '更新使用说明', 'done')]:
+        sid = board.post('create', flow=flow)['id']
+        session.set_title(board.client.hub.controller(sid).dir, title)
+        if stage != 'prep':
+            board.post('move', flow=flow, stage=stage, id=sid)
+    for flow, title in [(board.flow, '旧版迁移'), (search, '搜索框样式'), (search, '关键词高亮'), (docs, '文档整理')]:
+        sid = board.post('create', flow=flow)['id']
+        session.set_title(board.client.hub.controller(sid).dir, title)
+        board.client.hub.flag(sid, 'archived', True)
+    sid = show(board, page)
+    page.eval("$('input').value = '继续讨论搜索方案'")
+    click(page, f'.wf-lane[data-flow="{search}"]')
+    page.wait_for("!!document.querySelector('.wf-info dd')")
+    assert page.eval("[view.session, $('input').value]") == [sid, '继续讨论搜索方案']
+    assert page.eval("document.querySelector('.wf-info h2').textContent") == 'search'
+    assert page.eval("[...document.querySelectorAll('.wf-info dt')].map(e => e.innerText)") == ['工作树', '分支', '主线']
+    assert page.eval("[...document.querySelectorAll('.wf-info dd')].map(e => e.innerText)") == [
+        board.flows()[1]['worktree'], 'feature/search', 'main']
+    page.wait_for("!!document.querySelector('.wf-info .flow-memory .bot-switch')")
+    assert page.eval("!document.querySelector('.wf-info button:not(.wf-switch,.bot-switch), #drawer-tools button')")
+    assert page.eval("document.querySelector('.drawer-tabs').innerText") == '流信息'
+    assert page.eval("document.querySelectorAll('.wf-lane').length") == 3
+    lane = "document.querySelector('.wf-lane[aria-pressed=true]')"
+    assert page.eval(f"{lane}.textContent") == 'search'
+    assert page.eval(f"{lane}.title") == f"工作树: {board.flows()[1]['worktree']}\n分支: feature/search"
+    assert page.eval(f"{lane}.offsetHeight === 24 && document.querySelector('.wf-add').offsetHeight === 24")
+    assert page.eval("""[...document.querySelectorAll('.wf-control')].every(b =>
+        b.title === '开始' && !b.textContent && b.querySelector('svg').getBoundingClientRect().width === 24 &&
+        getComputedStyle(b).backgroundColor === 'rgba(0, 0, 0, 0)')""")
+    assert_board_controls(page)
+    assert_conversation_faces(page)
+    heights = ("[...document.querySelectorAll('.wf-column:first-child .wf-area, .wf-track > .wf-area')]"
+               ".map(area => area.offsetHeight)")
+    centered = """[...document.querySelectorAll('.wf-label')].every(label => {
+        const rect = label.getBoundingClientRect(), area = label.nextElementSibling.getBoundingClientRect();
+        const toggle = document.querySelector('.wf-toggle').getBoundingClientRect();
+        return rect.height > rect.width && rect.left + rect.right === toggle.left + toggle.right &&
+            Math.abs((rect.top + rect.bottom - area.top - area.bottom) / 2) < 1;
+    })"""
+    assert page.eval(centered)
+    original = page.eval(heights)
+    prep, queued, running, done = original
+    assert queued > 44 and done > 44 and prep == running == 44
+    assert page.eval("((v) => v.scrollHeight === v.clientHeight)(document.querySelector('.wf-viewport'))")
+    assert page.eval("""(() => {
+        const run = document.querySelector('.wf-column [data-stage=running]');
+        const fill = getComputedStyle(run, '::before').backgroundColor;
+        return fill !== 'rgba(0, 0, 0, 0)' && getComputedStyle(run.querySelector('.wf-label')).backgroundColor !== fill;
+    })()""")
+    review_screenshots(page, 'waterfall-details')
+    click(page, '.wf-toggle')
+    *counts, archive = page.eval(heights)
+    assert counts == [44] * 4 and archive > 44
+    assert_summary_fills(page)
+    assert page.eval("""[...document.querySelectorAll('.wf-track > .wf-area')].every(area => {
+        const style = getComputedStyle(area);
+        return style.borderTopWidth === '1px' && style.borderBottomWidth === '0px';
+    })""")
+    assert page.eval(centered)
+    assert page.eval("""[...document.querySelectorAll('.wf-cell')].every(cell => {
+        const line = getComputedStyle(cell, '::before');
+        return line.display !== 'none' && line.width === '1px' &&
+            Math.round(parseFloat(line.height)) === cell.clientHeight;
+    })""")
+    assert page.eval("""[...document.querySelectorAll('[data-stage=archive] .wf-cell')].map(cell =>
+        [...cell.querySelectorAll('.wf-dot')].map(b => b.querySelector('span').textContent).sort())""") == [
+        ['旧'], ['关键词高亮', '搜索框样式'], ['文']]
+    assert page.eval("document.querySelector('.wf-toggle').title") == '收起归档 4'
+    assert page.eval("getComputedStyle(document.querySelector('.wf-toggle')).boxShadow !== 'none'")
+    assert page.eval("document.querySelectorAll('.wf-lane')[1].ariaPressed") == 'true'
+    review_screenshots(page, 'waterfall-archive')
+    click(page, '.wf-toggle[aria-expanded=true]')
+    assert page.eval("!document.querySelector('[data-stage=archive]') && "
+                     "document.querySelector('.wf-toggle[aria-expanded=false]').title === '展开归档 4'")
+    assert page.eval(heights) == original
+    click(page, '.wf-dot.queued')
+    page.wait_for("$('input').disabled && $('attach').disabled && $('send').disabled")
+    assert page.eval("$('hint').innerText") == '已排队，等待本流执行'
+    assert page.eval("view.drawer !== 'flowInfo'")
+    assert not board.fake.requests
+    click(page, '.wf-dot.queued', button='right')
+    page.wait_for("!!document.querySelector('.wf-menu')")
+    page.eval("[...document.querySelectorAll('.wf-menu button')].find(b=>b.textContent==='取消排队').click()")
+    page.wait_for("!$('input').disabled && !document.querySelector('.wf-dot.queued')")
+    assert page.eval("$('read-only').dataset.mode === 'read_only' && $('read-only').disabled")
+
+
+def resize_board(page, width):
+    # Drag the actual sidebar handle. The board width excludes the divider and any vertical scrollbar.
+    x, y, current = page.eval("""(() => {
+        const handle = document.querySelector('.resize-side').getBoundingClientRect();
+        return [handle.left + 2, handle.top + 80, document.querySelector('.wf-frame').clientWidth];
+    })()""")
+    for kind, dx in [('mousePressed', 0), ('mouseMoved', width - current), ('mouseReleased', width - current)]:
+        page.call('Input.dispatchMouseEvent', dict(type=kind, x=x + dx, y=y, button='left', clickCount=1,
+                                                   buttons=0 if kind == 'mouseReleased' else 1))
+    page.wait_for(f"document.querySelector('.wf-frame').clientWidth === {width}")
+    page.eval('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
+
+
+def test_project_segments_fill_available_width_and_scroll_when_narrow(board, chrome_page, tmp_path):
+    for name in ('客户端', '设计系统', '服务端', '帮助中心'):
+        folder = tmp_path / name
+        folder.mkdir()
+        board.client.hub.list_project(str(folder), True)
+    page = chrome_page
+    show(board, page)
+    page.wait_for("document.querySelectorAll('.wf-project').length === 5")
+    assert page.eval("$('wf-projects').scrollWidth > $('wf-projects').clientWidth")
+
+    def widths(width):
+        resize_board(page, width)
+        return page.eval("""(() => {
+            const row = $('wf-projects'), end = row.lastElementChild.getBoundingClientRect().right;
+            const edge = $('waterfall').getBoundingClientRect().right;
+            return [edge - end, ...[...row.children].map(b => b.getBoundingClientRect().width)];
+        })()""")
+
+    gap, *before = widths(560)
+    wider_gap, *after = widths(660)
+    assert 0 <= gap == wider_gap <= 6
+    assert [a - b for a, b in zip(after, before)] == pytest.approx([20] * 5, abs=.02)
+
+
+def test_board_expands_selected_then_leftmost_and_shares_spare_width(board, chrome_page):
+    page = chrome_page
+    flows = [board.flow] + [board.post('add', directory=name, branch=name, **board.source)['id']
+                            for name in ('search', 'docs', 'delivery', 'review')]
+    tasks = []
+    for flow, title in zip(flows, ('组件方案评审', '搜索建议', '更新文档', '发布检查', '代码审查')):
+        sid = board.post('create', flow=flow)['id']
+        session.set_title(board.client.hub.controller(sid).dir, title)
+        tasks.append(sid)
+    show(board, page)
+
+    def check(width, wide):
+        resize_board(page, width)
+        columns = page.eval("""[...document.querySelectorAll('.wf-top-cell')].map((header, i) => {
+            const cell = document.querySelectorAll('.wf-column [data-stage=prep] .wf-cell')[i];
+            const controls = document.querySelectorAll('.wf-controls')[i];
+            return [!!cell.querySelector('.wf-pill'), controls.classList.contains('wf-wide'),
+                ...[header, cell, controls].map(node => node.getBoundingClientRect().width)];
+        })""")
+        assert len(columns) == len(flows)
+        icons = page.eval("""[...document.querySelectorAll('.wf-lane')].map(button =>
+            button.querySelector('svg path')?.getAttribute('d') === ICONS.treeFlow)""")
+        assert icons == [i in wide for i in range(len(flows))]
+        spare = max(0, width - 10 - 39 * len(flows) - 81 * len(wide)) / len(flows)
+        for i, (face, controls, *widths) in enumerate(columns):
+            assert face == controls == (i in wide)
+            expected = (120 if face else 39) + spare
+            assert widths == pytest.approx([expected] * 3, abs=.02)
+        assert page.eval("""[...document.querySelectorAll('.wf-column')].every((col, i) => {
+            const center = node => { const r = node.getBoundingClientRect(); return r.left + r.width / 2; };
+            const face = center(col.querySelector('.wf-dot > span'));
+            return Math.abs(face - center(document.querySelectorAll('.wf-plus')[i])) < .02 &&
+                Math.abs(face - center(document.querySelectorAll('.wf-lane')[i])) < .02;
+        })""")
+
+    check(285, [])
+    check(286, [0])
+    click(page, f'.wf-lane[data-flow="{flows[3]}"]')
+    page.wait_for("!!document.querySelector('.wf-info dd')")
+    check(366, [3])
+    check(367, [0, 3])
+    check(507, [0, 1, 3])
+    review_screenshots(page, 'waterfall-width-selected')
+    click(page, f'.wf-dot[data-id="{tasks[4]}"]')
+    page.wait_for(f"view.session === '{tasks[4]}'")
+    check(510, [0, 1, 4])
+    check(681, [0, 1, 2, 3, 4])
+    review_screenshots(page, 'waterfall-width-all')
+    check(264, [4])
+    assert page.eval("document.querySelector('.wf-viewport').scrollWidth > 264")
+    assert page.eval("document.querySelector('.wf-dot[aria-pressed=true]').dataset.id") == tasks[4]
+    assert page.eval("""(() => {
+        const frame = document.querySelector('.wf-frame').getBoundingClientRect();
+        const selected = document.querySelector('.wf-controls.wf-wide').getBoundingClientRect();
+        const left = document.querySelector('.wf-viewport').getBoundingClientRect().left;
+        return selected.left >= left && selected.right <= left + frame.width;
+    })()""")
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_flow_sections_are_independent_and_names_follow_the_first_flow(board, chrome_page):
+    page = chrome_page
+    other = board.post('add', directory='search', branch='search', **board.source)['id']
+    docs = board.post('add', directory='docs', branch='docs', **board.source)['id']
+    delivery = board.post('add', directory='delivery', branch='delivery', **board.source)['id']
+    for flow, count in [(board.flow, 2), (other, 1), (docs, 0), (delivery, 3)]:
+        for i in range(count):
+            sid = board.post('create', flow=flow)['id']
+            session.set_title(board.client.hub.controller(sid).dir, f'完成事项 {i + 1}')
+            board.post('move', flow=flow, id=sid, stage='done')
+    first = board.create()
+    pinned = board.post('create', flow=other)['id']
+    session.set_title(board.client.hub.controller(first).dir, '组件方案评审')
+    session.set_title(board.client.hub.controller(pinned).dir, '搜索流管理')
+    board.post('pin', flow=other, id=pinned)
+    show(board, page)
+    resize_board(page, 240)
+    click(page, f'.wf-lane[data-flow="{other}"]')
+    page.wait_for("!!document.querySelector('.wf-info dd')")
+
+    def layout():
+        return page.eval("""[...document.querySelectorAll('.wf-column')].map(column => {
+            const origin = column.getBoundingClientRect().top;
+            return Object.fromEntries([...column.querySelectorAll('.wf-area')].map(area => {
+                const box = area.getBoundingClientRect();
+                const name = area.querySelector('.wf-label')?.textContent;
+                return [area.dataset.stage, [box.top - origin, box.height, name]];
+            }));
+        })""")
+
+    main, side, third, fourth = layout()
+    assert len({sum(col['done'][:2]) for col in (main, side, third, fourth)}) == 1
+    assert side['pinned'][1] == 44
+    assert all(col['running'][1] == 44 and col['done'][1] > 44 for col in (main, side, third, fourth))
+
+    def check_visible_layout():
+        checks = page.eval("""(() => {
+            const rect = e => e.getBoundingClientRect();
+            const columns = [...document.querySelectorAll('.wf-column')];
+            const ends = columns.map(col => col.querySelector('[data-stage=done]'));
+            const guides = columns.map(col => rect(col).left + parseFloat(getComputedStyle(col, '::before').left));
+            const right = rect(ends.at(-1)).right;
+            const runs = columns.map(col => col.querySelector('[data-stage=running]'));
+            const fill = getComputedStyle(document.querySelector('[data-stage=prep]'), '::before').backgroundColor;
+            const running = getComputedStyle(runs[0], '::before').backgroundColor;
+            const footer = rect(document.querySelector('.wf-footer'));
+            const bar = document.querySelector('.wf-bottom');
+            const band = getComputedStyle(bar, '::after'), rule = getComputedStyle(bar, '::before');
+            const stages = columns.flatMap((col, i) => [...col.querySelectorAll('.wf-area')].map(area => {
+                const style = getComputedStyle(area, '::before'), box = rect(area);
+                const left = box.left + parseFloat(style.left);
+                const top = parseFloat(style.borderTopWidth), bottom = parseFloat(style.borderBottomWidth);
+                return {area, style, box, left, top, bottom, start: guides[i], end: guides[i + 1] ?? right};
+            }));
+            return {
+                done_touches_footer: ends.every(area => rect(area).bottom === footer.top),
+                done_items_at_bottom: ends.every(area => {
+                    const last = area.querySelector('.wf-item:last-child .wf-dot > span');
+                    if (!last) return true;
+                    const gap = footer.top - rect(last).bottom;
+                    return gap >= 0 && gap <= 6;
+                }),
+                footer_fill_below_rule: band.backgroundColor === fill && band.bottom === '0px' &&
+                    parseFloat(band.top) === parseFloat(rule.top) + parseFloat(rule.borderTopWidth) / 2 &&
+                    rect(bar).left + parseFloat(band.left) === guides[0] &&
+                    Math.abs(guides[0] + parseFloat(band.width) - right) < .1,
+                running_reaches_done: runs.every((run, i) =>
+                    rect(run).height === 44 && rect(run).bottom === rect(ends[i]).top),
+                paint_follows_guides: Math.abs(right - footer.right) < .1 &&
+                    stages.every(({style, left, start, end}) => left === start &&
+                        left + parseFloat(style.width) === end),
+                distinct_fills: new Set([fill, running, 'rgba(0, 0, 0, 0)']).size === 3,
+                fill_matches_stage: stages.every(({area, style}) => style.backgroundColor ===
+                    ({prep: fill, running}[area.dataset.stage] ?? 'rgba(0, 0, 0, 0)')),
+                paint_matches_height: stages.every(({style, box, top, bottom}) =>
+                    Math.abs(parseFloat(style.height) + top + bottom - box.height) < 0.01),
+                queue_reaches_running: columns.every(col =>
+                    rect(col.querySelector('[data-stage=queued]')).bottom ===
+                    rect(col.querySelector('[data-stage=running]')).top),
+                top_divider_only: stages.every(({top, bottom}) => top === 1 && bottom === 0),
+                footer_controls_stay_in_columns: [...document.querySelectorAll('.wf-controls')].every((group, i) => {
+                    const cell = rect(ends[i].querySelector('.wf-cell'));
+                    const lane = rect(group.querySelector('.wf-lane'));
+                    const faces = [...columns[i].querySelectorAll('.wf-dot > span')];
+                    return rect(group).left === cell.left && rect(group).right === cell.right &&
+                        [...group.children].every(b => rect(b).left >= cell.left && rect(b).right <= cell.right) &&
+                        faces.every(face => rect(face).left === lane.left && rect(face).right === lane.right);
+                }),
+                labels_follow_first_flow: [...columns[0].querySelectorAll('.wf-label')].every(label =>
+                    rect(label).left === rect(label.parentElement).left),
+            };
+        })()""")
+        for name, passed in checks.items():
+            assert passed, name
+
+    check_visible_layout()
+    viewport = "document.querySelector('.wf-viewport')"
+    page.eval(f"{viewport}.scrollLeft = {viewport}.scrollWidth")
+    assert page.eval(f"{viewport}.scrollLeft > 0")
+    check_visible_layout()
+    page.eval(f"{viewport}.scrollLeft = 0")
+    assert list(main) == ['prep', 'queued', 'running', 'done']
+    assert [r[2] for r in main.values()] == ['准备', '排队', '执行中', '结束']
+    assert list(side) == ['pinned', 'prep', 'queued', 'running', 'done']
+    assert all(r[2] is None for r in side.values())
+    assert page.eval("""(() => {
+        const body = document.querySelector('.wf-columns').getBoundingClientRect();
+        return [...document.querySelectorAll('.wf-column [data-stage=running] .wf-cell')].every(cell => {
+            const box = cell.getBoundingClientRect();
+            return box.height === 44 && Math.abs(box.top + box.bottom - body.top - body.bottom) < 1;
+        });
+    })()""")
+    assert main['queued'][0] < side['queued'][0]
+    assert main['prep'][0] < side['prep'][0]
+    titles = ('搜索建议', '关键词高亮', '历史记录', '搜索快捷键', '最近访问', '结果排序', '空结果提示', '搜索范围')
+    for title in titles:
+        sid = board.post('create', flow=other)['id']
+        session.set_title(board.client.hub.controller(sid).dir, title)
+    click(page, ".wf-project[aria-pressed=true]")
+    page.wait_for("document.querySelectorAll('.wf-dot.prep').length === 9")
+    new_main, new_side, new_third, new_fourth = layout()
+    assert (new_main, new_third, new_fourth) == (main, third, fourth)
+    assert new_side['done'][1] < side['done'][1]
+    assert sum(new_side['done'][:2]) == sum(side['done'][:2])
+    assert new_side['prep'][1] > side['prep'][1]
+    assert new_side['pinned'] == side['pinned']
+    end_of_queue = sum(new_side['queued'][:2])
+    assert new_side['queued'][0] == new_side['prep'][0] + new_side['prep'][1]
+    assert new_side['running'][0] > side['running'][0]
+    assert new_side['running'][0] == end_of_queue
+    check_visible_layout()
+    review_screenshots(page, 'waterfall-independent-columns')
+
+
+@pytest.mark.parametrize('prep_count, queue_count', [(12, 0), (18, 13)])
+def test_busy_stage_grows_and_board_scrolls(board, chrome_page, prep_count, queue_count):
+    page = chrome_page
+    search = board.post('add', directory='search', branch='search', **board.source)['id']
+    board.post('add', directory='docs', branch='docs', **board.source)
+    board.post('add', directory='delivery', branch='delivery', **board.source)
+    titles = ('搜索建议', '历史记录', '关键词高亮', '搜索快捷键', '最近访问', '结果排序', '搜索框样式',
+              '空结果提示', '搜索范围', '路径筛选', '全局搜索', '大小写匹配', '语言切换', '拼音匹配',
+              '预览缩略图', '自定义分组', '导出记录', '内容去重')
+    for title in titles[:prep_count]:
+        sid = board.post('create', flow=search)['id']
+        session.set_title(board.client.hub.controller(sid).dir, title)
+    queue = [board.post('create', flow=search)['id'] for _ in range(queue_count)]
+    for i, sid in enumerate(queue):
+        session.set_title(board.client.hub.controller(sid).dir, f'排队事项 {i + 1}')
+        board.post('move', flow=search, id=sid, stage='queued')
+    show(board, page)
+    page.set_viewport(1440, 600)
+    click(page, f'.wf-lane[data-flow="{search}"]')
+    page.wait_for("!!document.querySelector('.wf-info dd')")
+    prep, queued, running, done = page.eval("[...document.querySelectorAll('.wf-column:nth-child(2) .wf-area')]"
+                                           ".map(a => a.offsetHeight)")
+    assert prep > queued >= 44 and done == running == 44
+    assert (queued > 44) == bool(queue)
+    column = '.wf-column:nth-child(2)'
+    assert page.eval(f"document.querySelectorAll('{column} .wf-dot.prep').length") == prep_count
+    order = f"[...document.querySelectorAll('{column} .wf-dot.queued')].map(b => b.dataset.id)"
+    assert page.eval(order) == queue[::-1]
+    assert page.eval("""(() => {
+        const viewport = document.querySelector('.wf-viewport');
+        const edge = viewport.getBoundingClientRect().right;
+        return edge === $('side').getBoundingClientRect().left + $('side').clientWidth &&
+            edge === document.querySelector('.resize-side').getBoundingClientRect().left &&
+            viewport.scrollHeight > viewport.clientHeight &&
+            [...document.querySelectorAll('.wf-area')].every(a => a.scrollHeight <= a.clientHeight);
+    })()""")
+
+    def check_execution_rows(scrolled):
+        top, bottom, rows = page.eval("""(() => {
+            const rect = element => element.getBoundingClientRect();
+            return [rect(document.querySelector('.wf-top')).bottom, rect(document.querySelector('.wf-footer')).top,
+                [...document.querySelectorAll('.wf-column')].map(column => {
+                    const run = rect(column.querySelector('[data-stage=running] .wf-cell'));
+                    return [(run.top + run.bottom) / 2, rect(column.querySelector('[data-stage=done]')).bottom];
+                })];
+        })()""")
+        for i, (center, end) in enumerate(rows):
+            if i == 1:
+                assert center > (top + bottom) / 2
+                assert (center < bottom) == scrolled
+            else:
+                assert abs(center - (top + bottom) / 2) < 1
+            if i != 1 or scrolled:
+                assert abs(end - bottom) < 1
+
+    check_execution_rows(scrolled=False)
+    suffix = '-queue' if queue else ''
+    review_screenshots(page, 'waterfall-overflow' + suffix)
+    controls = ("['.wf-top-cell', '.wf-plus', '.wf-control']"
+                ".map(s => document.querySelector(s).getBoundingClientRect().top)")
+    before = page.eval(controls)
+    page.eval("document.querySelector('.wf-viewport').scrollTop = 10000")
+    scroll_top = "document.querySelector('.wf-viewport').scrollTop"
+    page.wait_for(f"{scroll_top} > 0")
+    offset = page.eval(scroll_top)
+    assert all(abs(a - b) < 1 for a, b in zip(before, page.eval(controls)))
+    check_execution_rows(scrolled=True)
+    if queue:
+        assert page.eval(f"""(() => {{
+            const lane = document.querySelector('{column}');
+            const head = [...lane.querySelectorAll('.wf-dot.queued')].at(-1);
+            const run = lane.querySelector('[data-stage=running]').getBoundingClientRect();
+            const gap = run.top - head.getBoundingClientRect().bottom;
+            return gap >= 0 && gap < head.offsetHeight;
+        }})()""")
+    review_screenshots(page, 'waterfall-scrolled' + suffix)
+    click(page, '.wf-toggle')
+    assert page.eval(scroll_top) == 0
+    click(page, '.wf-toggle')
+    assert page.eval(scroll_top) == offset
+    assert page.eval(order) == queue[::-1]
+
+
+def test_start_with_empty_queue_leaves_prep_idle(board, chrome_page):
+    sid = board.create()
+    page = chrome_page
+    show(board, page)
+    click(page, '.wf-control')
+    page.wait_for("performance.getEntriesByType('resource').some(e => e.name.endsWith('/api/waterfall/flows/start'))")
+    page.wait_for("!document.querySelector('.wf-control').disabled")
+    assert page.eval("document.querySelector('.wf-control').title") == '开始'
+    assert not board.state()['active'] and board.task(sid)['stage'] == 'prep'
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_create_and_execute(board, chrome_page):
+    page = chrome_page
+    show(board, page)
+    click(page, '.wf-plus')
+    page.wait_for("view.state?.waterfall_stage === 'prep' && !!document.querySelector('.wf-dot')")
+    click(page, '.wf-dot', button='right')
+    page.wait_for("!!document.querySelector('.wf-menu')")
+    assert not page.eval("document.querySelector('.wf-menu').textContent.includes('编辑执行消息')")
+    page.eval("[...document.querySelectorAll('.wf-menu button')].find(b=>b.textContent==='排队执行').click()")
+    page.wait_for("$('input').disabled && !document.querySelector('.wf-control').disabled")
+    assert not board.fake.requests
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(15) and [say('done')]
+    try:
+        click(page, '.wf-control')
+        page.wait_for("!!document.querySelector('.wf-dot.running') && $('input').disabled")
+        page.eval('freehandPanels.openPanel("flow")')
+        page.wait_for("document.querySelector('.wf-message')?.readOnly === false")
+        page.eval("document.querySelector('.wf-message').select()")
+        page.call('Input.insertText', {'text': '下次执行时补充搜索示例'})
+        page.wait_for("document.querySelector('.wf-save').textContent === '已保存'")
+        assert page.eval("$('input').disabled && view.state.waterfall_stage === 'running'")
+        ring = "getComputedStyle(document.querySelector('.wf-dot.running span'), '::after')"
+        assert page.eval(f"{ring}.animationDuration") == '1.5s'
+        assert page.eval("""[...document.querySelectorAll('.wf-dot.running span, .wf-dot.running bdi')]
+            .every(el => getComputedStyle(el).transform === 'none')""")
+        assert page.eval("getComputedStyle(document.querySelector('.wf-control')).fontSize") == '16.5px'
+        review_screenshots(page, 'waterfall-running')
+        page.call('Emulation.setEmulatedMedia', {
+            'features': [{'name': 'prefers-reduced-motion', 'value': 'reduce'}],
+        })
+        assert page.eval(f"{ring}.animationName") == 'none'
+    finally:
+        release.set()
+    page.wait_for("!!document.querySelector('.wf-dot.done') && !$('input').disabled")
+    assert page.eval("document.querySelector('.wf-message').value === '下次执行时补充搜索示例'")
+    assert board.state()['rows'][0]['run'] == '下次执行时补充搜索示例'
+    assert len(board.fake.requests) == 1 and '下次执行时补充搜索示例' not in str(board.fake.requests[0])
+
+
+def test_pause_completed_task_before_poll_continues_with_next_task(board, chrome_page):
+    from repl_driver import wait_until
+
+    hub = board.client.hub
+    hub.waterfall.close()
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    a, b = board.create(), board.create()
+    for sid, title in [(a, '检查搜索排序'), (b, '检查结果高亮')]:
+        session.set_title(hub.controller(sid).dir, title)
+        board.post('edit', id=sid, run=title + '。')
+        board.queue(sid)
+    board.fake.script[:] = [[say('已核对排序规则，结果符合预期。')], [say('已核对高亮显示。')]]
+    page = chrome_page
+    show(board, page)
+    click(page, f'.wf-dot[data-id="{a}"]')
+    page.wait_for(f"view.session === '{a}' && $('input').disabled")
+    page.eval('freehandPanels.openPanel("flow")')
+    button = f'.wf-controls:has(.wf-lane[data-flow="{board.flow}"]) .wf-control'
+    click(page, button)
+    wait_until(lambda: board.fake.requests and not hub.controller(a).busy)
+    page.wait_for("!!document.querySelector('.wf-dot.running') && !view.state.busy")
+    click(page, button)
+    page.wait_for("!!document.querySelector('.wf-dot.done') && !!document.querySelector('.wf-task dd.done')")
+    assert page.eval("!$('input').disabled && !!document.querySelector('.wf-control.held')")
+    assert board.task(b)['stage'] == 'queued' and len(board.fake.requests) == 1
+    review_screenshots(page, 'waterfall-paused-after-reply')
+    click(page, button)
+    wait_until(lambda: len(board.fake.requests) == 2 and not hub.controller(b).busy)
+    assert board.fake.requests[1]['input'][-1]['content'][-1]['text'].endswith('检查结果高亮。')
+    click(page, '#waterfall .side-tools > button[aria-label=刷新流]')
+    page.wait_for("document.querySelectorAll('.wf-dot.done').length === 2 && !$('input').disabled")
+    flow = next(f for f in board.flows() if f['id'] == board.flow)
+    assert not flow['active'] and not flow['held'] and not page.exceptions
+
+
+def test_pause_allows_queue_messages_and_continue_returns_to_the_same_task(board, chrome_page):
+    from repl_driver import wait_until
+
+    page = chrome_page
+    flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    a, b = [board.post('create', flow=flow)['id'] for _ in range(2)]
+    for sid, title in ((a, '优化搜索排序'), (b, '更新搜索说明')):
+        session.set_title(board.client.hub.controller(sid).dir, title)
+        board.post('move', flow=flow, id=sid, stage='queued')
+    board.post('edit', flow=flow, id=a, run='优化搜索排序，并补充测试。')
+    show(board, page)
+    click(page, f'.wf-dot[data-id="{b}"]')
+    page.wait_for(f"view.session === '{b}' && $('input').disabled")
+    button = '.wf-controls:has(.wf-lane[data-flow="' + flow + '"]) .wf-control'
+    first, second = threading.Event(), threading.Event()
+    board.fake.script[:] = [lambda body: first.wait(25) and [say('first')],
+                            lambda body: second.wait(25) and [say('second')]]
+    try:
+        click(page, button)
+        page.wait_for("!!document.querySelector('.wf-dot.running')")
+        page.wait_for("view.state.waterfall_stage === 'queued' && $('input').disabled")
+        wait_until(lambda: len(board.fake.requests) == 1)
+        click(page, button)
+        page.wait_for("!!document.querySelector('.wf-dot.stopped') && !$('input').disabled")
+        assert page.eval("document.querySelector('.wf-stop path').getAttribute('d') === ICONS.pause")
+        first.set()
+        page.wait_for("!$('hint').textContent && !$('attach').disabled")
+        review_screenshots(page, 'waterfall-queue-paused')
+        click(page, f'.wf-dot[data-id="{a}"]')
+        page.wait_for(f"view.session === '{a}' && !view.state?.busy && !$('input').disabled")
+        page.eval('freehandPanels.openPanel("flow")')
+        page.wait_for("!!document.querySelector('.wf-task dd.stopped')")
+        page.eval("document.querySelector('.wf-message').select()")
+        page.call('Input.insertText', {'text': '下次执行时补充搜索结果分组测试。'})
+        page.wait_for("document.querySelector('.wf-save').textContent === '已保存'")
+        page.eval("setInput('改为按相关性排序，继续处理。')")
+        click(page, '#send')
+        wait_until(lambda: len(board.fake.requests) == 2)
+        page.wait_for("view.state.busy && !!document.querySelector('.wf-control.held')")
+        review_screenshots(page, 'waterfall-manual-paused')
+        click(page, button)
+        page.wait_for(f"document.querySelector('.wf-dot.running')?.dataset.id === '{a}' && $('input').disabled")
+        assert page.eval(f"document.querySelector('.wf-dot.queued').dataset.id === '{b}'")
+        page.wait_for("!!document.querySelector('.wf-task dd.running')")
+        assert page.eval("!document.querySelector('.wf-message').readOnly && !view.state.queued.length")
+        review_screenshots(page, 'waterfall-resumed')
+        click(page, f'.wf-dot[data-id="{b}"]')
+        page.wait_for(f"view.session === '{b}' && $('input').disabled")
+    finally:
+        first.set()
+        second.set()
+    page.wait_for("document.querySelectorAll('.wf-dot.done').length === 2 && !$('input').disabled")
+    assert len(board.fake.requests) == 3 and not page.exceptions
+
+
+def test_done_composer_follows_its_flow_without_losing_the_draft(board, chrome_page):
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    running, done = board.create(), board.create()
+    session.set_title(board.client.hub.controller(running).dir, '优化搜索排序')
+    session.set_title(board.client.hub.controller(done).dir, '更新搜索说明')
+    board.post('move', id=done, stage='done')
+    board.queue(running)
+    show(board, page)
+    click(page, f'.wf-dot[data-id="{done}"]')
+    page.wait_for(f"view.session === '{done}' && view.state?.waterfall_stage === 'done' && !$('input').disabled")
+    page.eval("setInput('补充搜索示例')")
+    button = f'.wf-controls:has(.wf-lane[data-flow="{board.flow}"]) .wf-control'
+    first, second = threading.Event(), threading.Event()
+    board.fake.script[:] = [lambda body: first.wait(20) and [say('first')],
+                            lambda body: second.wait(20) and [say('second')]]
+    try:
+        click(page, button)
+        page.wait_for("!!document.querySelector('.wf-dot.running') && $('input').disabled")
+        assert page.eval("$('send').disabled && $('attach').disabled && $('hint').innerText.includes('暂停后')")
+        review_screenshots(page, 'waterfall-done-locked')
+        click(page, button)
+        page.wait_for("!!document.querySelector('.wf-dot.stopped') && !$('input').disabled")
+        first.set()
+        assert page.eval("!$('hint').textContent && !$('send').disabled && !$('attach').disabled")
+        review_screenshots(page, 'waterfall-done-paused')
+        page.wait_for("!!document.querySelector('.wf-control.held')")
+        click(page, button)
+        page.wait_for("!!document.querySelector('.wf-dot.running') && $('input').disabled")
+    finally:
+        first.set()
+        second.set()
+    page.wait_for("document.querySelectorAll('.wf-dot.done').length === 2 && !$('input').disabled")
+    assert page.eval("$('input').value === '补充搜索示例' && !$('send').disabled && !$('hint').textContent")
+    assert not page.exceptions
+
+
+def test_queue_runs_from_bottom_and_moves_in_screen_order(board, chrome_page):
+    from test_web_conversation_tree import drag
+
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    a, b, c, d = [board.create() for _ in range(4)]
+    titles = ('A 优化搜索排序', 'B 关键词高亮', 'C 搜索结果分组', 'D 更新搜索说明')
+    for sid, title in zip((a, b, c, d), titles):
+        session.set_title(board.client.hub.controller(sid).dir, title)
+        board.post('edit', id=sid, run='执行 ' + title[0])
+        board.queue(sid)
+    order = "[...document.querySelectorAll('.wf-dot.queued')].map(b => b.title[0]).join('')"
+    head = f'.wf-dot[data-id="{b}"]'
+    tail = f'.wf-dot[data-id="{d}"]'
+
+    def move(label, expected):
+        click(page, head, button='right')
+        page.eval(f"[...document.querySelectorAll('.wf-menu button')].find(b => b.textContent === '{label}').click()")
+        page.wait_for(f"{order} === '{expected}'")
+
+    finish_a = threading.Event()
+    board.fake.script[0] = lambda body: finish_a.wait(30) and [say('A 完成')]
+    try:
+        show(board, page)
+        assert page.eval(order) == 'DCBA'
+        click(page, '.wf-controls:nth-of-type(2) .wf-control')
+        page.wait_for(f"{order} === 'DCB' && document.querySelector('.wf-dot.running')?.title.startsWith('A')")
+        click(page, head)
+        page.wait_for(f"view.session === '{b}' && view.state.waterfall_stage === 'queued'")
+        page.eval('freehandPanels.openPanel("flow")')
+        page.wait_for("document.querySelector('.wf-task')?.textContent.includes('第 1 位')")
+        assert page.eval("""(() => {
+            const queued = [...document.querySelectorAll('.wf-dot.queued')].map(el => el.getBoundingClientRect());
+            const run = document.querySelector('.wf-dot.running').getBoundingClientRect();
+            return queued[0].top < queued[1].top && queued[1].top < queued[2].top &&
+                queued[2].bottom < run.top && run.top - queued[2].bottom < queued[2].height;
+        })()""")
+        review_screenshots(page, 'waterfall-queue-bottom')
+        move('上移', 'DBC')
+        move('下移', 'DCB')
+        move('移到队尾', 'BDC')
+        move('移到队首', 'DCB')
+        assert drag(page, head, tail, .1)
+        page.wait_for(f"{order} === 'BDC'")
+        assert drag(page, head, f'.wf-dot[data-id="{c}"]', .9)
+        page.wait_for(f"{order} === 'DCB'")
+    finally:
+        finish_a.set()
+    page.wait_for("document.querySelectorAll('.wf-dot.done').length === 4")
+    sent = [r['input'][-1]['content'][-1]['text'].splitlines()[-1] for r in board.fake.requests]
+    assert sent == ['执行 A', '执行 B', '执行 C', '执行 D'] and not page.exceptions
+
+
+def test_waiting_hourglass_only_on_the_busy_queue_head(board, chrome_page):
+    from repl_driver import wait_until
+
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    a, b, c = [board.create() for _ in range(3)]
+    for sid, title in ((a, 'A 搜索排序'), (b, 'B 关键词高亮'), (c, 'C 结果分组')):
+        session.set_title(board.client.hub.controller(sid).dir, title)
+    board.queue(a)
+    first, manual, second = threading.Event(), threading.Event(), threading.Event()
+    board.fake.script[:] = [lambda body: first.wait(30) and [say('A 完成')],
+                            lambda body: manual.wait(30) and [say('检查完成')],
+                            lambda body: second.wait(30) and [say('B 完成')], [say('C 完成')]]
+    try:
+        board.post('start')
+        wait_until(lambda: board.fake.requests)
+        board.client.hub.controller(b).send('先检查关键词匹配范围。')
+        wait_until(lambda: len(board.fake.requests) == 2)
+        board.queue(b)
+        board.queue(c)
+        show(board, page)
+        click(page, f'.wf-dot[data-id="{b}"]')
+        page.wait_for(f"view.session === '{b}' && !!document.querySelector('.wf-dot.running')")
+        assert not page.eval("!!document.querySelector('.wf-wait')")
+        first.set()
+        page.wait_for("!!document.querySelector('.wf-dot.done') && !document.querySelector('.wf-dot.running')")
+        assert page.eval("[...document.querySelectorAll('.wf-dot:has(.wf-wait)')].map(b => b.dataset.id)") == [b]
+        assert page.eval("document.querySelector('.wf-dot.queued:has(.wf-wait)').title").endswith('等待当前对话处理完成')
+        assert page.eval("document.querySelector('.wf-wait path').getAttribute('d') === ICONS.hourglass")
+        review_screenshots(page, 'waterfall-waiting-head')
+        manual.set()
+        page.wait_for(f"document.querySelector('.wf-dot.running')?.dataset.id === '{b}'")
+        assert not page.eval("!!document.querySelector('.wf-wait')")
+    finally:
+        first.set()
+        manual.set()
+        second.set()
+    page.wait_for("document.querySelectorAll('.wf-dot.done').length === 3")
+    assert len(board.fake.requests) == 4 and not page.exceptions
+
+
+def test_interrupted_queue_marks_d_and_stops_in_front_of_c_and_b(board, chrome_page):
+    from repl_driver import wait_until
+
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    a, d, c, b = [board.create() for _ in range(4)]
+    for sid, title in [(a, 'A 优化搜索排序'), (d, 'D 关键词高亮'), (c, 'C 搜索结果分组'), (b, 'B 更新搜索说明')]:
+        session.set_title(board.client.hub.controller(sid).dir, title)
+    board.queue(a)
+    board.post('edit', id=d, run='为搜索结果添加关键词高亮，并验证中英文混合搜索。')
+    running, manual = threading.Event(), threading.Event()
+    board.fake.script[:] = [lambda body: running.wait(30) and [say('A 已完成')],
+                            lambda body: manual.wait(30) and [say('interrupted')], [say('D 已恢复')]]
+    controller = board.client.hub.controller(d)
+    try:
+        board.post('start')
+        wait_until(lambda: board.fake.requests)
+        controller.send('先检查关键词高亮的匹配范围。')
+        wait_until(lambda: len(board.fake.requests) == 2)
+        for sid in (d, c, b):
+            board.queue(sid)
+        show(board, page)
+        click(page, f'.wf-dot[data-id="{d}"]')
+        page.wait_for(f"view.session === '{d}' && view.state.waterfall_stage === 'queued'")
+        page.eval('freehandPanels.openPanel("flow")')
+        page.wait_for("document.querySelector('.wf-task')?.textContent.includes('第 1 位')")
+        assert page.eval("!document.querySelector('.wf-dot.queued .wf-stop')")
+        controller.interrupt()
+        manual.set()
+        page.wait_for("document.querySelector('.wf-task dd.blocked')?.textContent.includes('轮到此项时暂停')")
+        badge = f'.wf-dot.queued[data-id="{d}"] .wf-stop path'
+        page.wait_for(f"document.querySelector('{badge}')?.getAttribute('d') === ICONS.exclamation")
+        assert page.eval(f"document.querySelector('.wf-dot.running').dataset.id === '{a}'")
+        review_screenshots(page, 'waterfall-queue-interrupted')
+    finally:
+        running.set()
+        manual.set()
+    page.wait_for("!!document.querySelector('.wf-control.held') && !$('input').disabled")
+    page.wait_for("document.querySelector('.wf-task dd.blocked')?.textContent.includes('正常回复')")
+    queue = "[...document.querySelectorAll('.wf-dot.queued')].map(b => b.dataset.id)"
+    assert page.eval(queue) == [b, c, d] and len(board.fake.requests) == 2
+    assert not page.eval("!!document.querySelector('.wf-dot.running, .wf-dot.stopped')")
+    review_screenshots(page, 'waterfall-queue-held')
+    controller.send('继续检查。')
+    page.wait_for("!document.querySelector('.wf-dot.queued .wf-stop, .wf-task dd.blocked')")
+    assert page.eval(queue) == [b, c, d] and page.eval("!!document.querySelector('.wf-control.held')")
+    assert not page.exceptions
+
+
+@pytest.mark.parametrize('status, label, detail', [
+    ('error', '执行失败', '服务暂时不可用'), ('interrupted', '已中断', '连接中断'),
+])
+def test_stopped_turn_shows_reason_and_leaves_next_task_queued(board, chrome_page, monkeypatch, status, label, detail):
+    page = chrome_page
+    flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    first, second = (board.post('create', flow=flow)['id'] for _ in range(2))
+    for sid, title in [(first, '优化搜索排序'), (second, '更新搜索说明')]:
+        session.set_title(board.client.hub.controller(sid).dir, title)
+        board.post('move', flow=flow, id=sid, stage='queued')
+    controller = board.client.hub.controller(first)
+
+    def fail_turn(*args):
+        controller.emit(dict(type='turn_end', status=status, summary=detail))
+        return False
+
+    monkeypatch.setattr(controller, 'turn', fail_turn)
+    show(board, page)
+    click(page, f'.wf-lane[data-flow="{flow}"]')
+    click(page, f'.wf-controls:has(.wf-lane[data-flow="{flow}"]) .wf-control')
+    page.wait_for("document.querySelector('.wf-dot.stopped .wf-stop path')?.getAttribute('d') === ICONS.exclamation")
+    assert page.eval("document.querySelector('.wf-dot.queued').dataset.id") == second
+    assert page.eval("document.querySelector('.wf-dot.stopped').title.split('\\n').slice(-2)") == [label, detail]
+    click(page, '.wf-dot.stopped')
+    page.wait_for("view.state?.waterfall_stage === 'stopped'")
+    page.eval('freehandPanels.openPanel("flow")')
+    page.wait_for(f"document.querySelector('.wf-task')?.textContent.includes('{detail}')")
+    assert page.eval("document.querySelector('.wf-task dd.stopped').textContent") == label
+    review_screenshots(page, 'waterfall-stopped' if status == 'error' else 'waterfall-interrupted')
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_pinned_management_area(board, chrome_page):
+    page = chrome_page
+    other = board.post('add', directory='other', branch='other', **board.source)['id']
+    a, b, task = (board.create() for _ in range(3))
+    for sid, title in ((a, '流管理'), (b, '任务派发'), (task, '修复登录')):
+        session.set_title(board.client.hub.controller(sid).dir, title)
+    board.queue(task)
+    show(board, page)
+    assert not page.eval("document.querySelector('[data-stage=pinned]')")
+
+    def menu(sid):
+        click(page, f'.wf-dot[data-id="{sid}"]', button='right')
+        return page.eval("[...document.querySelectorAll('.wf-menu button')].map(b => b.textContent)")
+
+    def choose(items, label):
+        click(page, f'.wf-menu button:nth-of-type({items.index(label) + 1})')
+
+    queue = menu(task)
+    assert '移到队首' in queue and '置顶' not in queue
+    for sid in (a, b):
+        prep = menu(sid)
+        assert '置顶' in prep and '移到本区第一' in prep
+        choose(prep, '置顶')
+        page.wait_for(f'!!document.querySelector(`.wf-dot.pinned[data-id="{sid}"]`)')
+    assert page.eval("[...document.querySelectorAll('.wf-dot.pinned')].map(b => b.dataset.id)") == [b, a]
+    assert page.eval("document.querySelector('[data-stage=pinned]').nextElementSibling.dataset.stage") == 'prep'
+    assert page.eval(f'!document.querySelector(`[data-stage=pinned] [data-flow="{other}"]`)')
+    assert page.eval("!document.querySelector('.wf-dot.prep') && !document.querySelector('.wf-dot.pinned').draggable")
+    click(page, f'.wf-dot.pinned[data-id="{a}"]')
+    page.wait_for(f"view.session === '{a}' && !$('input').disabled")
+    page.eval('freehandPanels.openPanel("flow")')
+    page.wait_for("document.querySelector('.wf-task dd.pinned')?.textContent === '置顶'")
+    assert page.eval("!document.querySelector('.wf-message').checkVisibility()")
+    assert not page.eval("document.querySelector('.wf-composer textarea')?.checkVisibility()")
+    review_screenshots(page, 'waterfall-pinned')
+    click(page, '.wf-archive')
+    assert_summary_fills(page)
+    click(page, '.wf-archive')
+    for sid in (b, a):
+        pinned = menu(sid)
+        assert set(pinned) == {'打开', '取消置顶', '归档', '重命名', '删除'}
+        choose(pinned, '取消置顶')
+        page.wait_for(f'!!document.querySelector(`.wf-dot.prep[data-id="{sid}"]`)')
+    assert page.eval("!document.querySelector('[data-stage=pinned]')")
+    page.wait_for("document.querySelector('.wf-task dd.prep')?.textContent === '准备'")
+    page.wait_for("document.querySelector('.wf-composer textarea')?.checkVisibility()")
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_pinned_flow_commands_refresh_idle_board_without_switching_tasks(board, chrome_page):
+    page, hub = chrome_page, board.client.hub
+    manager = board.create()
+    session.set_title(hub.controller(manager).dir, '任务管理')
+    board.post('pin', id=manager)
+    other = board.post('add', directory='docs', branch='docs', **board.source)['id']
+    session.set_title(hub.controller(board.post('create', flow=other)['id']).dir, '更新文档')
+    show(board, page)
+    click(page, '.wf-dot.pinned')
+    page.wait_for(f"view.session === '{manager}' && !$('input').disabled")
+    started, release = threading.Event(), threading.Event()
+
+    def hold(_):
+        started.set()
+        release.wait(30)
+        return [say('已将「搜索建议」加入本流队尾，尚未启动。')]
+
+    board.fake.script[0] = hold
+    try:
+        page.eval("setInput('在本流新建「搜索建议」并排队，不要启动。'); $('send').click()")
+        assert started.wait(10)
+        task = hub.workbench.post('flow', dict(session=manager, op='create', title='搜索建议'))['id']
+        page.wait_for(f'document.querySelector(`.wf-dot.prep[data-id="{task}"]`)?.title === "搜索建议"')
+        hub.workbench.post('flow', dict(session=manager, op='queue', target=task))
+        page.wait_for(f'!!document.querySelector(`.wf-dot.queued[data-id="{task}"]`)')
+    finally:
+        release.set()
+    page.wait_for('!view.state.busy')
+    assert page.eval(f"view.session === '{manager}' && view.state.read_only")
+    assert len(board.fake.requests) == 1 and not page.exceptions
+    review_screenshots(page, 'waterfall-manager')
+
+
+def test_drag_order_and_restore_archive(board, chrome_page):
+    from test_web_conversation_tree import drag
+
+    page = chrome_page
+    a, b = board.create(), board.create()
+    other = board.post('add', directory='other', branch='other', **board.source)['id']
+    show(board, page)
+    first, second = (f'.wf-dot[data-id="{sid}"]' for sid in (a, b))
+    assert drag(page, second, first, .1)
+    page.wait_for(f"document.querySelector('.wf-dot').dataset.id === '{b}'")
+    assert not drag(page, second, '[data-stage=running] .wf-cell')
+    assert drag(page, second, '[data-stage=queued] .wf-cell')
+    page.wait_for("!!document.querySelector('.wf-dot.queued')")
+    assert drag(page, second, '.wf-toggle')
+    page.wait_for("!document.querySelector('.wf-dot.queued') && "
+                  "document.querySelector('.wf-toggle').title.endsWith('1')")
+    click(page, '.wf-toggle')
+    page.wait_for("!!document.querySelector('.wf-dot.archive') && !document.querySelector('.wf-dot.prep')")
+    assert not drag(page, second, f'[data-stage=prep] [data-flow="{other}"]')
+    assert drag(page, second, '[data-stage=prep] .wf-cell')
+    page.wait_for("!document.querySelector('.wf-dot.archive')")
+    click(page, '.wf-toggle[aria-expanded=true]')
+    assert page.eval("document.querySelectorAll('.wf-dot.prep').length") == 2
+    assert not board.fake.requests
+
+
+def test_flow_archive_requires_idle_then_locks_the_composer(board, chrome_page):
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    done, queued = board.create(), board.create()
+    session.set_title(board.client.hub.controller(done).dir, '更新搜索说明')
+    session.set_title(board.client.hub.controller(queued).dir, '优化搜索排序')
+    board.post('move', id=done, stage='done')
+    board.queue(queued)
+    show(board, page)
+    click(page, '.wf-dot.done')
+    page.wait_for(f"view.session === '{done}' && !$('input').disabled")
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(20) and [say('已核对搜索说明，示例与实际结果一致。')]
+
+    def archive():
+        click(page, '#more')
+        page.wait_for("[...document.querySelectorAll('.pop button')].some(b => b.textContent === '归档')")
+        page.eval("[...document.querySelectorAll('.pop button')].find(b => b.textContent === '归档').click()")
+
+    try:
+        page.eval("setInput('请核对搜索说明中的示例。')")
+        click(page, '#send')
+        page.wait_for('view.state.busy')
+        archive()
+        page.wait_for("$('notice').textContent.includes('停止后再归档')")
+        assert page.eval("view.state.busy && !view.state.archived && !!document.querySelector('.wf-dot.done')")
+        review_screenshots(page, 'waterfall-archive-busy')
+    finally:
+        release.set()
+    page.wait_for('!view.state.busy')
+    page.eval("setInput('补充排序示例')")
+    archive()
+    page.wait_for('view.state.archived && view.state.input_locked && !document.querySelector(".wf-dot.done")')
+    assert page.eval("$('input').disabled && $('send').disabled && $('attach').disabled && $('read-only').disabled")
+    assert page.eval("$('input').value === '补充排序示例'")
+    assert len(board.fake.requests) == 1 and not page.exceptions
+
+
+@pytest.mark.parametrize('stage', ['queued', 'done'])
+def test_refresh_after_cli_archive_syncs_open_flow_task(board, chrome_page, monkeypatch, stage):
+    from freehand import cli
+
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    session.set_title(c.dir, '更新搜索说明')
+    board.post('move', id=sid, stage=stage)
+    board.post('edit', id=sid, run='补充搜索结果高亮测试。')
+    monkeypatch.setenv('FREEHAND_SESSION', str(c.dir))
+    show(board, page)
+    click(page, f'.wf-dot.{stage}')
+    page.wait_for(f"view.session === '{sid}' && view.state?.waterfall_stage === '{stage}'")
+    page.eval('freehandPanels.openPanel("flow")')
+    page.wait_for(f"!!document.querySelector('.wf-task dd.{stage}')")
+    if stage == 'done':
+        page.eval("setInput('请补充一个排序示例。')")
+    assert cli.main(['conversation', 'archive', sid]) == 0
+    refresh = '#waterfall .side-tools > button[aria-label=刷新流]'
+    if stage == 'queued':
+        click(page, '.wf-archive')
+        click(page, refresh)
+        page.wait_for("!!document.querySelector('.wf-dot.archive')")
+        page.wait_for("view.state.archived && !!document.querySelector('.wf-task dd.archive')", timeout=3)
+        assert page.eval("$('title').classList.contains('archived') && $('input').disabled && "
+                         "$('input').placeholder.includes('取消归档') && $('attach').disabled")
+        assert c.agent.cfg['input_locked'] and c.waterfall_stage == 'prep'
+        review_screenshots(page, 'waterfall-cli-archived')
+        click(page, '.wf-archive')
+    # A complete archive/restore between refreshes must also reset a writable task.
+    assert cli.main(['conversation', 'unarchive', sid]) == 0
+    click(page, refresh)
+    page.wait_for("!!document.querySelector('.wf-dot.prep')")
+    page.wait_for("view.state.waterfall_stage === 'prep' && !!document.querySelector('.wf-task dd.prep')", timeout=3)
+    assert page.eval("view.state.read_only && !view.state.archived && !$('input').disabled && !$('attach').disabled")
+    assert page.eval("document.querySelector('.wf-message').value") == '补充搜索结果高亮测试。'
+    assert c.waterfall_stage == 'prep' and c.agent.cfg['read_only'] and not c.agent.cfg.get('input_locked')
+    if stage == 'done':
+        assert page.eval("$('input').value") == '请补充一个排序示例。'
+    review_screenshots(page, f'waterfall-cli-{stage}-restored')
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_session_menu_restores_to_prep_before_the_queue_runs(board, chrome_page):
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    a, b, c = [board.create() for _ in range(3)]
+    for sid, title in [(a, 'A 优化搜索排序'), (b, 'B 关键词高亮'), (c, 'C 搜索结果分组')]:
+        session.set_title(board.client.hub.controller(sid).dir, title)
+        board.queue(sid)
+    board.client.hub.flag(a, 'archived', True)
+    show(board, page)
+    click(page, '.wf-toggle')
+    click(page, '.wf-dot.archive')
+    page.wait_for(f"view.session === '{a}' && view.state.archived")
+    page.eval('freehandPanels.openPanel("flow")')
+    page.wait_for("!!document.querySelector('.wf-task dd.archive')")
+    assert page.eval("$('input').disabled && $('input').placeholder.includes('取消归档') && $('attach').disabled")
+    review_screenshots(page, 'waterfall-archive-locked')
+    click(page, '#more')
+    page.wait_for("[...document.querySelectorAll('.pop button')].some(b=>b.textContent === '取消归档')")
+    page.eval("[...document.querySelectorAll('.pop button')].find(b => b.textContent === '取消归档').click()")
+    page.wait_for("!view.state.archived && !document.querySelector('.wf-dot.archive')")
+    page.wait_for("!!document.querySelector('.wf-task dd.prep') && !$('input').disabled")
+    assert page.eval("view.state.read_only && !view.state.input_locked && !$('input').placeholder.includes('取消归档')")
+    click(page, '.wf-toggle')
+    assert page.eval("document.querySelector('.wf-dot.prep').dataset.id") == a
+    assert page.eval("[...document.querySelectorAll('.wf-dot.queued')].map(el => el.dataset.id)") == [c, b]
+    review_screenshots(page, 'waterfall-unarchived')
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_tree_flow_rejects_ordinary_children(board, chrome_page):
+    from freehand import conversation_tree as tree
+    from test_conversation_tree import saved
+    from test_web_conversation_tree import drop
+
+    page = chrome_page
+    flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    task = board.post('create', flow=flow)['id']
+    session.set_title(board.client.hub.controller(task).dir, '优化搜索排序')
+    ordinary = saved(board.client.hub.cwd, '普通对话', 1).name
+    empty = tree.layout(node=dict(action='create', project=board.path, revision=tree.layout().revision)).created_id
+    show(board, page)
+    click(page, '#tree-view')
+    node, child, plain, group = (f'.tree-row[data-sid="{sid}"]' for sid in (flow, task, ordinary, empty))
+    page.wait_for(f"!!document.querySelector('{child}') && !!document.querySelector('{plain}')")
+    assert page.eval(f"!!document.querySelector('{plain} .tree-new')")
+    assert page.eval(f"!!document.querySelector('{group} .tree-new-empty')")
+    for selector in (node, child):
+        assert not page.eval(f"!!document.querySelector('{selector}').querySelector('.tree-new, .tree-new-empty')")
+        assert not page.eval(f"document.querySelector('{selector}').draggable")
+    assert page.eval(f"document.querySelector('{plain}').draggable")
+    assert not drop(page, task, plain)
+    assert not drop(page, flow, plain)
+    for sid in (ordinary, empty):
+        assert not drop(page, sid, node)
+        for fraction in (.1, .5, .9):
+            assert not drop(page, sid, child, fraction)
+    click(page, node + ' .name')
+    page.wait_for("document.querySelector('.wf-info h2')?.innerText === 'search'")
+    review_screenshots(page, 'waterfall-tree')
+    click(page, child + ' .name', button='right')
+    page.wait_for("document.querySelector('.pop')?.innerText.includes('归档')")
+    assert '新建子对话' not in page.eval("document.querySelector('.pop').innerText")
+    review_screenshots(page, 'waterfall-tree-task-menu')
+    key(page, 'Escape')
+    click(page, child + ' .name')
+    page.wait_for(f"view.state?.id === '{task}' && !!view.state.waterfall_stage")
+    click(page, '#new')
+    assert page.eval('!view.session && !view.newParent')
+    assert not page.exceptions
+
+
+@pytest.mark.parametrize('stage', ['queued', 'done'])
+def test_task_panel_follows_flow_input_lock(board, chrome_page, stage):
+    from repl_driver import wait_until
+    from test_task_panel import endpoint, seed
+
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    first, sid = board.create(), board.create()
+    session.set_title(board.client.hub.controller(first).dir, '优化搜索排序')
+    c = board.client.hub.controller(sid)
+    session.set_title(c.dir, '更新搜索说明')
+    board.queue(first)
+    (c.cwd / 'docs').mkdir()
+    panel = endpoint(board.client, sid)
+    binding = panel('bind', directory='docs', **panel('binding'))
+    seed(item={'title': '补充搜索示例', 'priority': 'P1'}, **binding)
+    show(board, page)
+    dot = f'.wf-dot[data-id="{sid}"]'
+    click(page, dot)
+    page.wait_for(f"view.session === '{sid}' && view.state?.waterfall_stage === 'prep'")
+    page.eval('freehandPanels.openPanel("taskPanel")')
+    page.wait_for("!!document.querySelector('.tp-refresh')")
+    click(page, '.tp-refresh')
+    enabled = "document.querySelectorAll('.tp-send:enabled').length"
+    page.wait_for(f"{enabled} === 2")
+    click(page, dot, button='right')
+    label = '排队执行' if stage == 'queued' else '跳到结束'
+    page.eval(f"[...document.querySelectorAll('.wf-menu button')].find(b => b.textContent === '{label}').click()")
+    page.wait_for(f"view.state.waterfall_stage === '{stage}'")
+    assert page.eval(enabled) == (0 if stage == 'queued' else 2)
+    button = f'.wf-controls:has(.wf-lane[data-flow="{board.flow}"]) .wf-control'
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(25) and [say('first')]
+    try:
+        click(page, button)
+        wait_until(lambda: board.fake.requests)
+        page.wait_for("!!document.querySelector('.wf-dot.running') && $('input').disabled")
+        assert page.eval("document.querySelectorAll('.tp-send:disabled').length") == 2
+        assert page.eval("!document.querySelector('.tp-refresh').disabled")
+        review_screenshots(page, f'waterfall-panel-{stage}-locked')
+        click(page, '.tp-card .btn:not(.tp-send)')
+        page.eval("document.querySelector('.tp-edit textarea').value = '保留编辑内容'")
+        click(page, button)
+        page.wait_for(f"!$('input').disabled && {enabled} === 2")
+        assert page.eval("document.querySelector('.tp-edit textarea').value") == '保留编辑内容'
+        review_screenshots(page, f'waterfall-panel-{stage}-paused')
+    finally:
+        release.set()
+    assert len(board.fake.requests) == 1 and not page.exceptions
+
+
+def test_flow_task_has_no_reply_branch_or_task_panel_child_option(board, chrome_page):
+    from freehand import task_panel
+    from test_web_task_panel import open_task_panel
+    from repl_driver import wait_until
+
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    c.send('Plan')
+    wait_until(lambda: not c.busy)
+    task_panel.Board(c.cwd / '.tasks').add([{'title': '检查排序'}])
+    page = chrome_page
+    open_task_panel(page, sid, board.client)
+    page.wait_for("!!document.querySelector('#log .foot .act')")
+    assert page.eval("document.querySelector('#log .foot [data-action=copy]').checkVisibility()")
+    assert not page.eval("document.querySelector('#log .foot [data-action=branch]').checkVisibility()")
+    page.eval("qp('.tp-refresh').click()")
+    page.wait_for("!!qp('.tp-run')")
+    board.client.hub.flag(sid, 'archived', True)
+    page.wait_for("view.state.archived && qp('.tp-run').disabled")
+    assert page.eval("!qp('.tp-refresh').disabled && !!document.querySelector('#log .foot [data-action=copy]')")
+    board.client.hub.flag(sid, 'archived', False)
+    page.wait_for("!view.state.archived && !qp('.tp-run').disabled")
+    page.eval("qp('.tp-run').click()")
+    page.wait_for("$('dialog').open")
+    assert not page.eval("!!document.querySelector('.tp-child')")
+    assert not page.exceptions
+
+
+def test_merge_link_and_tree_entry(board, chrome_page, monkeypatch):
+    from test_workbench import git
+
+    flow = board.post('add', directory='review', branch='review', **board.source)['id']
+    side = board.flows()[1]['worktree']
+    start_time = int(git(side, 'log', '-1', '--format=%ct'))
+    commits = [(side, 'update tests'), (board.path, 'prepare release'), (side, 'reviewed\n\nreview notes')]
+    for i, (cwd, message) in enumerate(commits):
+        monkeypatch.setenv('GIT_COMMITTER_DATE', f'{start_time + (i + 1) * 60} +0000')
+        git(cwd, 'commit', '--allow-empty', '-m', message)
+    # The merge and its second parent share a timestamp, and both lanes include the initial commit.
+    git(board.path, 'merge', '--no-ff', 'review', '-m', 'accepted review')
+    page = chrome_page
+    for _ in range(2):
+        board.post('move', id=board.create(), stage='done')
+    show(board, page)
+    resize_board(page, 240)
+    click(page, f'.wf-lane[data-flow="{flow}"]')
+    assert page.eval("!document.querySelector('.wf-pin') && document.querySelectorAll('.wf-dot.done').length === 2")
+    assert page.eval("document.querySelector('.wf-versions').getBoundingClientRect().bottom < "
+                     "document.querySelector('.wf-archive').getBoundingClientRect().top")
+    click(page, '.wf-versions')
+    page.wait_for("!!document.querySelector('[data-stage=versions] svg path')")
+    assert_summary_fills(page)
+    assert page.eval("[...document.querySelectorAll('.wf-area')].slice(0, 4).every(a => a.offsetHeight === 44)")
+    assert page.eval("!document.querySelector('.wf-dot, .wf-commit:popover-open')")
+    assert page.eval("[...document.querySelectorAll('.wf-ref')].map(b => b.innerText)") == [
+        'reviewed', 'update tests', 'initial']
+    assert page.eval("""(() => {
+        const pins = [...document.querySelectorAll('.wf-pin')].sort((a, b) => a.offsetTop - b.offsetTop);
+        return pins.map(b => [b.ariaLabel.split('  ')[1], b.offsetTop - pins[0].offsetTop]);
+    })()""") == [['accepted review', 0], ['reviewed', 20], ['prepare release', 40], ['update tests', 60],
+                ['initial', 80], ['initial', 100]]
+    pin_style = """(() => {
+        const pin = document.querySelector('.wf-pin[data-merge]'), dot = getComputedStyle(pin, '::before');
+        return [dot.width, dot.height, dot.boxShadow, getComputedStyle(pin).outlineStyle];
+    })()"""
+    assert page.eval(pin_style) == ['9px', '9px', 'none', 'none']
+    review_screenshots(page, 'waterfall-versions')
+    link = "document.querySelector('[data-stage=versions] svg path').getAttribute('d')"
+    original = page.eval(link)
+    resize_board(page, 249)
+    assert page.eval(link) != original
+    resize_board(page, 250)
+    assert page.eval("document.querySelectorAll('.wf-ref').length === 6")
+    assert page.eval("document.querySelectorAll('[data-stage=versions] > svg').length === 1")
+    resize_board(page, 240)
+    assert page.eval("document.querySelectorAll('.wf-ref').length === 3")
+    click(page, '.wf-ref')
+    assert page.eval("document.querySelector('.wf-commit-text').textContent") == 'reviewed\n\nreview notes'
+    click(page, '.wf-pin[data-merge]')
+    page.wait_for("document.querySelector('.wf-commit-text')?.textContent === 'accepted review'")
+    revision = git(board.path, 'rev-parse', 'HEAD')[:12]
+    assert page.eval("document.querySelector('.wf-commit code').textContent") == revision
+    assert page.eval("""(() => {
+        const pin = document.querySelector('.wf-pin[data-merge]').getBoundingClientRect();
+        const card = document.querySelector('.wf-commit:popover-open').getBoundingClientRect();
+        return !document.querySelector('dialog[open]') && card.left >= pin.right && card.left - pin.right < 12 &&
+            card.top < pin.top && card.bottom > pin.bottom && card.right < innerWidth;
+    })()""")
+    assert page.eval(pin_style) == ['11px', '11px', 'none', 'none']
+    review_screenshots(page, 'waterfall-commit')
+    click(page, '.wf-commit-text')
+    assert page.eval("!!document.querySelector('.wf-commit:popover-open')")
+    click(page, '.wf-pin:not([data-merge])')
+    assert page.eval("document.querySelector('.wf-commit-text').textContent") == 'prepare release'
+    click(page, '.wf-pin:not([data-merge])')
+    assert page.eval("!document.querySelector('.wf-commit:popover-open')")
+    click(page, '.wf-pin[data-merge]')
+    click(page, '[data-stage=versions] .wf-cell')
+    assert page.eval("!document.querySelector('.wf-commit:popover-open')")
+    click(page, '.wf-pin[data-merge]')
+    click(page, '.wf-commit-text')
+    key(page, 'Escape')
+    assert page.eval("!document.querySelector('.wf-commit:popover-open') && view.drawer === 'flowInfo'")
+    assert page.eval(pin_style) == ['11px', '11px', 'none', 'none']
+    click(page, '.wf-archive')
+    assert page.eval("!!document.querySelector('[data-stage=archive]') && !document.querySelector('.wf-pin')")
+    click(page, '.wf-versions')
+    page.wait_for("!!document.querySelector('.wf-pin') && !document.querySelector('[data-stage=archive]')")
+    click(page, '.wf-versions[aria-expanded=true]')
+    assert page.eval("!document.querySelector('.wf-pin') && document.querySelectorAll('.wf-dot.done').length === 2")
+    click(page, '#tree-view')
+    node = f'.tree-empty[data-sid="{board.flow}"] .name'
+    page.wait_for(f"!!document.querySelector('{node}')")
+    click(page, node)
+    page.wait_for("document.querySelector('.wf-info h2')?.innerText === 'project'")
+    assert page.eval("document.querySelector('.drawer-tabs').innerText") == '流信息'
+    assert page.eval("[...document.querySelectorAll('.wf-info dd')].map(e => e.innerText)") == [
+        board.path, 'main', 'main']
+
+
+def test_long_commit_card_on_narrow_screen(board, chrome_page):
+    from test_workbench import git
+
+    for i in range(8):
+        git(board.path, 'commit', '--allow-empty', '-m', f'change {i}')
+    git(board.path, 'commit', '--allow-empty', '-m', 'long message', '-m', 'version notes ' * 120)
+    page = chrome_page
+    show(board, page)
+    page.set_viewport(320, 480)
+    click(page, '#menu')
+    click(page, '.wf-versions')
+    page.wait_for("!!document.querySelector('.wf-pin')")
+    page.eval("""(() => {
+        const pin = document.querySelector('.wf-pin').getBoundingClientRect();
+        document.querySelector('.wf-viewport').scrollTop += pin.top + pin.height / 2 - innerHeight / 2;
+    })()""")
+    click(page, '.wf-pin')
+    assert page.eval("""(() => {
+        const pin = document.querySelector('.wf-pin').getBoundingClientRect();
+        const card = document.querySelector('.wf-commit:popover-open'), rect = card.getBoundingClientRect();
+        return Math.abs(pin.top + pin.height / 2 - innerHeight / 2) < 1 &&
+            rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight &&
+            (rect.top > pin.bottom || rect.bottom < pin.top) && card.scrollHeight > card.clientHeight;
+    })()""")
+
+
+def test_version_panel_updates_after_automatic_turn(board, chrome_page):
+    from test_workbench import git
+
+    sid = board.create()
+    board.queue(sid)
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(15) and [say('done')]
+    page = chrome_page
+    show(board, page)
+    click(page, '.wf-control')
+    try:
+        page.wait_for("!!document.querySelector('.wf-dot.running')")
+        click(page, '.wf-versions')
+        page.wait_for("document.querySelectorAll('.wf-pin').length === 1")
+        git(board.path, 'commit', '--allow-empty', '-m', 'automatic update')
+    finally:
+        release.set()
+    page.wait_for("document.querySelectorAll('.wf-pin').length === 2")
+    click(page, '.wf-pin')
+    page.wait_for("document.querySelector('.wf-commit-text')?.textContent === 'automatic update'")
+    assert not page.exceptions
+
+
+def test_add_and_remove_checkout_from_board(board, chrome_page):
+    page = chrome_page
+    show(board, page)
+    resize_board(page, 209)
+    page.wait_for("document.querySelector('#waterfall .side-tools .wf-add')?.title === '新增流'")
+    for language, title in [('zh', '刷新流'), ('en', 'Refresh flows'), ('zh', '刷新流')]:
+        page.eval(f"freehandLanguage('{language}')")
+        assert page.eval(f"""document.querySelector('#waterfall [aria-label="{title}"]')?.title""") == title
+    assert page.eval("""(() => {
+        const tools = document.querySelector('#waterfall .side-tools').getBoundingClientRect();
+        return tools.right <= $('side').getBoundingClientRect().right &&
+            tools.left >= document.querySelector('#waterfall h2').getBoundingClientRect().right;
+    })()""")
+    click(page, '#waterfall .side-tools .wf-add')
+    page.wait_for("!!document.querySelector('dialog .choices button')")
+    click(page, 'dialog .choices button')
+    page.wait_for("!!document.querySelector('.worktree-form')")
+    click(page, '.worktree-form .ink')
+    page.wait_for("document.querySelectorAll('.wf-lane').length === 2")
+    target = board.flows()[1]['worktree']
+    click(page, '.wf-lane[aria-pressed=true]', button='right')
+    page.wait_for("!!document.querySelector('.wf-menu .danger')")
+    click(page, '.wf-menu .danger')
+    page.wait_for("!!document.querySelector('.wf-delete input')")
+    assert page.eval("!document.querySelector('.wf-delete input').checked")
+    click(page, '.wf-delete input')
+    click(page, 'dialog .danger')
+    page.wait_for("document.querySelectorAll('.wf-lane').length === 1")
+    assert not Path(target).exists()
+
+
+def test_switch_flow_from_board_and_tree(board, chrome_page, tmp_path):
+    from test_workbench import git
+
+    page = chrome_page
+    flow = board.post('add', directory='review', branch='feature/review', **board.source)['id']
+    original = board.flows()[1]['worktree']
+    sid = board.post('create', flow=flow)['id']
+    target = tmp_path / 'review-next'
+    git(board.path, 'worktree', 'add', '-b', 'feature/next', str(target))
+    show(board, page)
+    click(page, f'.wf-lane[data-flow="{flow}"]')
+    page.wait_for("!!document.querySelector('.wf-switch')")
+    click(page, '.wf-switch')
+    page.wait_for("document.querySelectorAll('.worktree-list button').length === 2")
+    assert page.eval("document.querySelector('.worktree-list button:has(svg)').title") == original
+    review_screenshots(page, 'flow-worktree-picker')
+    page.call('Input.insertText', {'text': 'feature/next'})
+    page.wait_for("document.querySelectorAll('.worktree-list button').length === 1")
+    click(page, '.worktree-list button')
+    page.wait_for("$('dialog').innerText.includes('含归档')")
+    click(page, '#dialog .ink')
+    fields = "[...document.querySelectorAll('.wf-info dd')].map(e => e.textContent)"
+    page.wait_for(f"{fields}[1] === 'feature/next'")
+    assert page.eval(fields) == [str(target), 'feature/next', 'main']
+    assert page.eval("document.querySelector('.wf-info h2').textContent") == 'review'
+    lane = "document.querySelector('.wf-lane[aria-pressed=true]')"
+    assert page.eval(f"{lane}.textContent") == target.name
+    assert page.eval(f"{lane}.title") == f"工作树: {target}\n分支: feature/next"
+    review_screenshots(page, 'waterfall-switched-worktree')
+    assert board.config(sid)['workdir'] == str(target)
+    click(page, '#tree-view')
+    selector = f'.tree-empty[data-sid="{flow}"] .name'
+    page.wait_for(f"!!document.querySelector('{selector}')")
+    click(page, selector)
+    page.wait_for(f"{fields}[1] === 'feature/next'")
+    review_screenshots(page, 'flow-worktree-changed')
+    click(page, '.wf-switch')
+    page.wait_for("!!document.querySelector('.worktree-list button:not(:has(svg))')")
+    click(page, '.worktree-list button:not(:has(svg))')
+    click(page, '#dialog .ink')
+    page.wait_for(f"{fields}[1] === 'feature/review'")
+    assert board.config(sid)['workdir'] == original
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_flow_tab_message_and_live_queue(board, chrome_page):
+    page = chrome_page
+    first, sid = board.create(), board.create()
+    board.queue(first)
+    board.queue(sid)
+    queued = board.task(sid)['queued_at']
+    normal = show(board, page)
+    page.eval('freehandPanels.openPanel("files")')
+    page.wait_for("!!document.querySelector('.drawer-tabs [data-panel=bot]')")
+    assert not page.eval("!!document.querySelector('.drawer-tabs [data-panel=flow]')")
+    page.eval(f"openSession('{sid}')")
+    page.wait_for(f"view.session === '{sid}' && view.state.waterfall_stage === 'queued'")
+    page.eval('freehandPanels.openPanel("files")')
+    tab = '.drawer-tabs [data-panel=flow]'
+    page.wait_for(f"document.querySelector('{tab}')?.previousElementSibling.dataset.panel === 'bot'")
+    assert page.eval(f"document.querySelector('{tab}').nextElementSibling === null")
+    click(page, tab)
+    page.wait_for("document.querySelector('.wf-task')?.textContent.includes('第 2 位')")
+    assert page.eval("document.querySelectorAll('.wf-task dt').length") == 4
+    field = "document.querySelector('.wf-message')"
+    page.eval(f'{field}.select()')
+    page.call('Input.insertText', {'text': '请按已确认的方案执行。\n完成后运行相关测试。'})
+    page.wait_for("document.querySelector('.wf-save').textContent === '已保存'")
+    state = board.task(sid)
+    assert state['run'] == '请按已确认的方案执行。\n完成后运行相关测试。' and state['queued_at'] == queued
+    assert [r['id'] for r in board.state()['rows']] == [first, sid]
+    review_screenshots(page, 'flow-tab')
+    board.post('move', id=sid, stage='queued', anchor=first, after=False)
+    page.wait_for("document.querySelector('.wf-task').textContent.includes('第 1 位')")
+    board.post('move', id=sid, stage='queued', anchor=first, after=True)
+    page.wait_for("document.querySelector('.wf-task').textContent.includes('第 2 位')")
+    board.post('move', id=first, stage='prep')
+    page.wait_for("document.querySelector('.wf-task').textContent.includes('第 1 位')")
+    board.post('move', id=sid, stage='prep')
+    page.wait_for("document.querySelectorAll('.wf-task dt').length === 2")
+    page.eval(f'{field}.select()')
+    page.call('Input.insertText', {'text': '离开分页保存'})
+    click(page, '.drawer-tabs [data-panel=files]')
+    page.eval(f"openSession('{normal}')")
+    page.wait_for(f"view.session === '{normal}'")
+    assert board.task(sid)['run'] == '离开分页保存'
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_flow_branch_warning(board, chrome_page):
+    from test_web_branch_warning import CHIP, WARNING
+    from test_workbench import git
+
+    page = chrome_page
+    flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    sid = board.post('create', flow=flow)['id']
+    root = board.flows()[1]['worktree']
+    session.set_title(board.client.hub.controller(sid).dir, '优化搜索排序')
+    board.post('move', flow=flow, id=sid, stage='queued')
+    show(board, page)
+    click(page, '.wf-dot.queued')
+    page.wait_for(f"{CHIP}?.textContent === 'feature/search' && {CHIP}.matches(':disabled')")
+    page.wait_for("performance.getEntriesByType('resource').some(r => r.name.includes('picker=targets'))")
+    assert not page.eval(WARNING)
+    git(root, 'switch', '-c', 'changed')
+    page.eval("dispatchEvent(new Event('focus'))")
+    page.wait_for(WARNING)
+    title = page.eval(f'{CHIP}.title')
+    assert all(word in title for word in ('分支不一致', 'feature/search', 'changed'))
+    assert page.eval(f"{CHIP}.matches(':disabled')")
+    page.wait_for(f"""(() => {{
+        const chip = {CHIP}, icon = chip.querySelector('.branch-warning');
+        return getComputedStyle(icon.querySelector('path')).fill === 'rgb(250, 204, 21)' &&
+            [icon, icon.parentElement, chip, chip.parentElement].every(el =>
+                getComputedStyle(el).filter === 'none' && getComputedStyle(el).opacity === '1') &&
+            Number(getComputedStyle(chip.querySelector('.checkout-label')).opacity) < 1;
+    }})()""")
+    review_screenshots(page, 'waterfall-branch-warning')
+    click(page, '.wf-dot.queued', button='right')
+    page.eval("[...document.querySelectorAll('.wf-menu button')].find(b=>b.textContent==='取消排队').click()")
+    page.wait_for("view.state.waterfall_stage === 'prep' && !input.disabled")
+    page.eval("setInput('请检查搜索结果的排序规则。')")
+    click(page, '#send')
+    page.wait_for("$('notice').textContent.includes('changed') && !view.sending")
+    notice = page.eval("$('notice').textContent")
+    assert '恢复流绑定的分支' in notice and 'feature/search' in notice and '选择分支' not in notice
+    assert page.eval('input.value') == '请检查搜索结果的排序规则。' and not board.fake.requests
+    review_screenshots(page, 'waterfall-branch-send-blocked')
+    git(root, 'switch', 'feature/search')
+    page.eval("dispatchEvent(new Event('focus'))")
+    page.wait_for('!' + WARNING)
+    click(page, '#send')
+    page.wait_for("!view.sending && !view.state.busy && !input.value")
+    assert len(board.fake.requests) == 1 and not page.exceptions
+
+
+def test_flow_locks_composer_controls_until_leaving_flow(board, chrome_page):
+    page = chrome_page
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    c.agent.journal('user', text='查看当前流任务')
+    c.mine()
+    start(page, board.client, sid)
+    page.eval('freehandLanguage("zh")')
+    page.wait_for("!!document.querySelector('#checkout-bar .merge-target:not([hidden])') && $('read-only').offsetWidth")
+    controls = "[...document.querySelectorAll('#checkout-bar button, #read-only')]"
+    for stage in ('prep', 'queued', 'done'):
+        if stage != 'prep':
+            board.post('move', id=sid, stage=stage)
+        page.wait_for(f"view.state.waterfall_stage === '{stage}'")
+        assert page.eval(f"{controls}.length === 5 && {controls}.every(b => b.matches(':disabled'))")
+        assert page.eval(f"{controls}.every(b => Number(getComputedStyle(b).opacity) < 1)")
+        page.eval(f"{controls}.forEach(b => b.click())")
+        assert not page.eval("document.querySelector('.pop') || $('model').disabled")
+    review_screenshots(page, 'flow-disabled-controls')
+    board.post('delete')
+    page.wait_for("!view.state.waterfall_stage && !$('read-only').disabled")
+    assert page.eval("[...document.querySelectorAll('#checkout-bar .chip:not(.quick-merge)')]"
+                     ".every(b => b.matches(':enabled'))")
+    click(page, '#read-only')
+    page.wait_for("!!document.querySelector('.input-modes')")
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_tree_types_distinguish_flows_empty_nodes_bots_and_conversations(board, chrome_page):
+    from freehand import conversation_tree as tree
+    from test_conversation_tree import saved
+    from test_web_bot_panel import bot_tab, SWITCH
+
+    def edit(action, **fields):
+        return tree.layout(edit=lambda t: t.edit_empty(dict(project=board.path, action=action, **fields)))
+
+    edit('rename', id=board.flow, title='版本发布')
+    empty = edit('create').created_id
+    edit('rename', id=empty, title='产品规划')
+    project = board.client.hub.cwd
+    task = board.create()
+    session.set_title(board.client.hub.controller(task).dir, '回归测试')
+    saved(project, '需求讨论', 3, empty)
+    bot = saved(project, '需求助手', 2, empty)
+    page = chrome_page
+    page.set_viewport(1440, 900)
+    start(page, board.client, bot.name)
+    page.eval("freehandLanguage('zh'); $('tree-view').click()")
+    kinds = ("Object.fromEntries([...document.querySelectorAll('.tree-kind')]"
+             ".map(m => [m.parentNode.textContent, m.title]))")
+    initial = {'版本发布': '流节点', '回归测试': '对话', '产品规划': '空节点', '需求讨论': '对话', '需求助手': '对话'}
+    translated = "!!document.querySelector('.tree-kind[title=流节点]')"
+    page.wait_for(translated)
+    assert page.eval(kinds) == initial
+    bot_tab(page)
+    assert page.eval(kinds) == initial
+    page.eval(f"{SWITCH}.click()")
+    page.wait_for("document.querySelector('.tree-row.current .tree-kind')?.title === 'Bot'")
+    assert page.eval(kinds) == {**initial, '需求助手': 'Bot'}
+    page.eval("$('drawer-close').click()")
+    page.eval('loadOverview()')
+    page.wait_for(translated)
+    assert page.eval(kinds) == {**initial, '需求助手': 'Bot'}
+    assert page.eval('''[...document.querySelectorAll('.tree-kind')].every(m =>
+        m.title === m.getAttribute('aria-label') && m.querySelector('svg').getBoundingClientRect().width === 14)''')
+    paths = page.eval("[...document.querySelectorAll('.tree-kind path')].map(p => p.getAttribute('d'))")
+    assert len(paths) == 5 and len(set(paths)) == 4
+    page.wait_for("!document.getElementById('splash')", timeout=10)
+    review_screenshots(page, 'tree-node-types')
+    bot_tab(page)
+    page.eval(f"{SWITCH}.click()")
+    page.wait_for("document.querySelector('.tree-row.current .tree-kind')?.title === '对话'")
+    assert page.eval(kinds) == initial
+    assert not page.exceptions
+
+
+def test_manager_changes_reach_open_flow_and_conversation_tabs(board, chrome_page):
+    page, hub = chrome_page, board.client.hub
+    manager = board.create()
+    board.post('pin', id=manager)
+    parent = hub.controller(manager)
+    parent.busy = True
+    parent.checkout_turn = object()
+    task = hub.workbench.post('flow', dict(session=manager, op='create', title='搜索建议', run='初始执行消息'))['id']
+    start(page, board.client, task)
+    page.eval("freehandLanguage('zh'); freehandPanels.openPanel('flow')")
+    field = "document.querySelector('.wf-message')"
+    page.wait_for(f"{field}?.value === '初始执行消息'")
+    request = dict(session=manager, op='config', target=task)
+    hub.workbench.post('flow', dict(request, run='按照确认的方案实现搜索建议，完成后运行相关测试。'))
+    page.wait_for(f"{field}.value.includes('运行相关测试')")
+    review_screenshots(page, 'flow-config-message')
+    click(page, '[data-panel=sessionInfo]')
+    page.wait_for("!!document.querySelector('.threshold-fields')")
+    hub.workbench.post('flow', dict(request, compact='75%'))
+    page.wait_for("document.querySelector('.threshold-fields input:last-of-type').value === '75'")
+    review_screenshots(page, 'flow-config-threshold')
+    assert not board.fake.requests and not page.exceptions
+
+
+def test_empty_flow_task_edits_execution_message_below_composer(board, chrome_page):
+    page, sid = chrome_page, board.create()
+    session.set_title(board.client.hub.controller(sid).dir, '搜索建议')
+    show(board, page)
+    assert not page.eval("!!document.querySelector('.wf-composer')")
+    click(page, f'.wf-dot[data-id="{sid}"]')
+    field = "document.querySelector('.wf-composer textarea')"
+    page.wait_for(f"{field}?.checkVisibility() && {field}.value.includes('开始执行')")
+    assert page.eval("$('dock').lastElementChild.matches('.wf-composer') && "
+                     "$('dock').lastElementChild.getBoundingClientRect().top >= "
+                     "$('composer-tools').getBoundingClientRect().bottom")
+    page.eval(f"{field}.select()")
+    page.call('Input.insertText', {'text': '按确认的方案实现搜索建议。'})
+    key(page, 'Enter')
+    page.call('Input.insertText', {'text': '完成后运行相关测试。'})
+    page.wait_for("document.querySelector('.wf-composer .wf-save').textContent === '已保存'")
+    assert not board.fake.requests and board.task(sid)['run'] == '按确认的方案实现搜索建议。\n完成后运行相关测试。'
+    page.eval("$('input').focus()")
+    review_screenshots(page, 'flow-composer')
+    page.eval("freehandPanels.openPanel('flow')")
+    drawer = "document.querySelector('.wf-task textarea')"
+    page.wait_for(f"{drawer}?.value === {field}.value")
+    page.eval(f"{drawer}.select()")
+    page.call('Input.insertText', {'text': '只运行测试。'})
+    page.wait_for(f"{field}.value === '只运行测试。'")
+    page.eval("closeDrawer(); setInput('讨论搜索建议'); $('send').click()")
+    page.wait_for("!!view.state.model_calls && !view.state.busy")
+    assert not page.eval("!!document.querySelector('.wf-composer textarea')?.checkVisibility()")
+    assert '只运行测试' not in str(board.fake.requests[0]['input']) and not page.exceptions

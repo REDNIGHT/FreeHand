@@ -13,6 +13,7 @@ import hashlib
 import json
 import math
 import os
+import queue
 import re
 import shlex
 import subprocess
@@ -21,6 +22,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from rich import box
 from rich._loop import loop_first
@@ -40,11 +42,14 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, session,
-                      style, tui, usercommands)
-from freehand.runtime import auth, providers
-from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part, plan_signs
-from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots
+from freehand import (__version__, attachments, brand, cli, connections, conversation_tree, export, hooks, inputs,
+                      meter, questions, session, style, tui, updates, usercommands)
+from freehand.commands import trim
+from freehand.extensions import rewind
+from freehand.extensions.context import interactive_context
+from freehand.runtime import auth, osutil, providers
+from freehand.runtime.agent import PRICING, Agent, Cancelled, SessionBusy, base_model, image_part, plan_signs
+from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
 from freehand.terminal_theme import TerminalTheme
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")      # offered for a model whose levels are not known
@@ -76,6 +81,8 @@ COMMAND_GROUPS = [
         "/logout": "remove the ChatGPT sign-in or a saved API key",
         "/mcp": "your MCP servers and their tools",
         "/skills": "the skills a new session here is told about",
+        "/add-dir": "add a folder to @ file completion",
+        "/remove-dir": "remove an additional folder from @ file completion",
         "/theme": "dark or light colours, or auto (the terminal's)",
         "/vim": "vim keys in the input, or back to the usual ones",
         "/mouse": "turn mouse capture off (the terminal selects) or back on (wheel scrolls, drag copies)",
@@ -286,14 +293,8 @@ def plan_text(agent: Agent) -> str:
     return unnamed[0].upper() + unnamed[1:] if unnamed else "Not signed in: /login, or set OPENAI_API_KEY"
 
 
-def user_item_text(item: Any) -> str:
-    """The text of a message the person sent (any provider's format); "" for other items."""
-    if not isinstance(item, dict) or item.get("role") != "user":
-        return ""
-    content = item.get("content")
-    if isinstance(content, str):
-        return content
-    return " ".join(str(b.get("text", "")) for b in content or [] if isinstance(b, dict))
+# Shared by the terminal and web rewind previews.
+user_item_text = rewind.user_item_text
 
 
 def short_path(p: Path) -> str:
@@ -364,6 +365,22 @@ class Md(Markdown):
     def __init__(self, text: str, code_theme: Any = "ansi_dark") -> None:
         # show links as text and address: terminal hyperlinks (OSC 8) came out of the full screen as "8;id=…;https://…"
         super().__init__(clean(text), code_theme=code_theme, hyperlinks=False)
+        for token in self.parsed:
+            self._say_once(token.children or [])
+
+    inlines = Markdown.inlines | {"link"}
+
+    @staticmethod
+    def _say_once(tokens: list[Any]) -> None:
+        """A link whose words are its address ([app/main.py](app/main.py), <https://…>) is that address, once."""
+        for i, token in enumerate(tokens):
+            if token.type != "link_open":
+                continue
+            end = next(j for j in range(i, len(tokens)) if tokens[j].type == "link_close")
+            words = "".join(t.content for t in tokens[i + 1:end])
+            if words and unquote(str(token.attrs.get("href", ""))).removeprefix("mailto:") == words:
+                for t, kind in ((token, "same_open"), (tokens[end], "same_close")):
+                    t.type, t.tag = kind, "link"             # drawn as a style: rich's own link adds the address
 
 
 class Deferred:
@@ -520,6 +537,67 @@ def _wrap(self: Text, console: Console, width: int, **kwargs: Any) -> Lines:
 Text.wrap = _wrap  # type: ignore[method-assign]
 
 
+def banded(console: Console, mark: Text, body: Text) -> Text:
+    """*body* beside *mark* on a shaded band across the full width: what the person sent, set apart from the thread."""
+    band = Text(style="band")
+    for i, line in enumerate(gutter(console, mark, body).split("\n")):
+        line.pad_right(max(console.width - line.cell_len, 0))
+        band.append_text(Text("\n") + line if i else line)
+    return band
+
+
+REPLY = re.compile(r"Reply to ([0-9a-f]{12}):\n")
+
+
+class Answered:
+    """Questions and what the person answered, under *head*: each question dim, its answer below it beside the
+    person's mark and wrapped in its own column, so a long answer does not run back under the question."""
+
+    def __init__(self, head: str, pairs: list[tuple[str, str | None]], after: str = "") -> None:
+        self.head, self.pairs, self.after = head, pairs, after
+
+    def __rich_console__(self, console: Console, options: Any) -> Any:
+        # a copy of an answer starts after its mark, as one of a message does
+        start = tui.TEXT_START if isinstance(console.file, tui.ScreenLog) else ""
+        yield Text(self.head, style="dim")
+        for question, answer in self.pairs:
+            yield Text(clean(question), style="dim")
+            if answer is None:
+                continue
+            for i, line in enumerate(Text(clean(answer), style="bold").wrap(console, max(options.max_width - 2, 8))):
+                yield Text.assemble(("  " if i else "› ", "accent.bold"), start, line)
+        if self.after:
+            yield Text.assemble(("› ", "dim"), (self.after, "dim"))
+
+
+def reply_pairs(text: str, asked: dict[str, list[str]]) -> tuple[list[tuple[str, str | None]], str] | None:
+    """A message that answers questions the model left open, as (question, answer) pairs and a closing word, or
+    None when *text* is not one. The message is made in questions.Questions.answer: the request's id, then each
+    question followed by its answer."""
+    m = REPLY.match(text)
+    if not m:
+        return None
+    body, titles = text[m.end():], asked.get(m.group(1))
+    if body.strip() == "Skipped.":
+        return [(q, None) for q in titles or []], "Skipped"
+    pairs: list[tuple[str, str | None]] = []
+    for i, title in enumerate(titles or []):            # the titles say where each answer starts and ends
+        if not body.startswith(title + "\n"):
+            return None
+        body = body[len(title) + 1:]
+        end = body.find("\n" + titles[i + 1] + "\n") if i + 1 < len(titles) else len(body)
+        if end < 0:
+            return None
+        pairs.append((title, body[:end]))
+        body = body[end + 1:]
+    if titles is None:                                  # asked in a session this one does not remember
+        lines = body.split("\n")
+        if len(lines) % 2:
+            return None
+        pairs = list(zip(lines[::2], lines[1::2]))
+    return pairs, ""
+
+
 def gutter(console: Console, mark: Text, body: Any, rest: Text | None = None) -> Text:
     """*body* rendered beside *mark* (before its first line) and *rest* (before the others; blank by default),
     without padding: no trailing spaces, and no blank lines above or below (rich puts them around lists and tables)."""
@@ -636,6 +714,8 @@ class Renderer:
         self.retrying: str | None = None     # why the model call is being tried again, for the activity line
         self.retry_until = 0.0               # when it is tried again, for the line's countdown
         self.heard = False                   # a byte of this model call has come back
+        self.waited = 0.0                    # seconds of this turn the model spent waiting for an answer
+        self.asked: dict[str, list[str]] = {}       # the questions of each request left to answer later
         self.server = "the server"           # who is waited for, by its host name
         self.tool_file: str | None = None    # where the running command's output is being written
         self._tail: tuple[Any, list[str]] = (None, [])
@@ -653,6 +733,8 @@ class Renderer:
         """What the model is doing right now, for the activity line: the reasoning step under way by its title,
         else writing, running a command, or thinking. A call tried again counts down to its next attempt and says
         why; a call nothing has come back for yet says it waits for the server (no model thinks without a byte)."""
+        if self.tool and self.tool[0] == "request_user_input":
+            return "Waiting for your answer" if self.tool[1].get("wait") is True else "Asking a question"
         if self.tool and self.tool[0] == "bash":
             return "Running"
         if self.retrying:
@@ -937,6 +1019,17 @@ class Renderer:
     def user(self, text: str, attachments: list[str] | None = None) -> None:
         self.close_line()
         self.gap("user")
+        reply = reply_pairs(text, self.asked)
+        if reply:                      # answers to the model's questions: each question is there to read its answer by
+            rows = [r for q, a in reply[0] for r in (
+                (Text("   "), Text(clean(q), style="dim")),
+                (Text(" › ", style="accent.bold"), Text(clean(a))) if a is not None else None) if r]
+            if reply[1]:
+                rows.append((Text("   "), Text(reply[1], style="dim")))
+            self.c.print(Deferred(lambda: Text("\n").join(banded(self.c, mark, body) for mark, body in rows),
+                                  tag="user"), no_wrap=True, crop=True)
+            self.in_turn = True
+            return
         lines = text.splitlines() or [""]
         if len(lines) > 12:            # the end stays in sight: a question asked after a long paste is there
             lines = lines[:6] + [f"… {len(lines) - 9} more lines"] + lines[-3:]
@@ -944,13 +1037,8 @@ class Renderer:
         for label in attachments or []:
             body.append("\n⎿  " + label, style="dim")
         # a shaded band across the full width sets what you sent apart from the thread (the input stays clear)
-        def band_() -> Text:
-            band = Text(style="band")
-            for i, line in enumerate(gutter(self.c, Text(" › ", style="accent.bold"), body).split("\n")):
-                line.pad_right(max(self.c.width - line.cell_len, 0))
-                band.append_text(Text("\n") + line if i else line)
-            return band
-        self.c.print(Deferred(band_, tag="user"), no_wrap=True, crop=True)
+        self.c.print(Deferred(lambda: banded(self.c, Text(" › ", style="accent.bold"), body), tag="user"),
+                     no_wrap=True, crop=True)
         self.in_turn = True
 
     def command(self, text: str) -> None:
@@ -982,6 +1070,34 @@ class Renderer:
         self.close_line()
         self.gap("notice", aside=True)
         self.c.print(self.threaded(Text(clean(text), style=style_)))
+
+    def exchange(self, args: dict[str, Any], result: str) -> None:
+        """The model's questions in the thread: each one dim with the person's answer under it, beside their mark.
+        Questions left to answer later stay as asked; the answer arrives as a message of its own."""
+        try:
+            data = json.loads(result)
+        except ValueError:
+            data = None
+        status = data.get("status") if isinstance(data, dict) else None
+        if status in ("already_pending", "not_pending"):
+            self.notice(questions.receipt(result)[1])
+            return
+        if status not in ("answered", "skipped", "pending"):
+            self.notice(result, "err")
+            return
+        asked = [str(q.get("title", "")) for q in args.get("questions") or [] if isinstance(q, dict)]
+        if status == "pending":
+            self.asked[str(data.get("request_id"))] = asked
+        elif args.get("request_id"):
+            asked = self.asked.get(str(args["request_id"]), [])
+        pairs = [(str(a.get("question", "")), str(a.get("answer", ""))) for a in data.get("answers") or []]
+        count = len(pairs) or len(asked)
+        body = Answered(f"Asked {count} question{'' if count == 1 else 's'}",                # a step, as a command is
+                        pairs or [(q, None) for q in asked], "Skipped" if status == "skipped" and not pairs else "")
+        self.close_line()
+        self.gap("tool")
+        first, rest = Text(BRANCH, style="rule") if self.in_turn else self.lead(), self.lead()
+        self.c.print(Deferred(lambda: gutter(self.c, first, body, rest)))
 
     def interrupted(self) -> None:
         if self.group and self.group.calls and self.group.calls[-1]["result"] is None:
@@ -1028,6 +1144,9 @@ class Renderer:
     def tool_start(self, name: str, args: dict[str, Any]) -> None:
         self.close_line()
         self.tool, self.phase, self.phase_t0 = (name, args), "tool", time.time()
+        if name == "request_user_input":
+            self.end_group()
+            return
         if self.live and name == "bash":
             g = self.group
             if g is None:
@@ -1049,8 +1168,14 @@ class Renderer:
 
     def tool_end(self, name: str, args: dict[str, Any], result: str) -> None:
         self.spinner.stop()
+        started = self.phase_t0
         self.tool, self.phase, self.phase_t0 = None, "thinking", time.time()
         self.tool_file, self.heard = None, True
+        if name == "request_user_input":
+            if self.live and args.get("wait") is True:
+                self.waited += time.time() - started
+            self.exchange(args, result)
+            return
         if name == "bash" and self.live and self.group:
             g = self.group
             running = [c for c in g.calls if c["result"] is None]
@@ -1240,6 +1365,8 @@ class Renderer:
             self.interrupted()
         elif k == "turn_end" and entry.get("status") not in (None, "replied", "done"):
             self.close_turn(Text(f"{entry['status']}: {entry.get('summary') or ''}".rstrip(": "), style="err"))
+        elif k == "request_user_input" and entry.get("result"):
+            self.tool_end(k, entry["args"], entry["result"]["result"])
         elif k == "bash" and entry.get("stopped") and not entry.get("result") and "_truncated" not in entry["args"]:
             self.tool_start("bash", entry["args"])          # stopped with Esc: "Ran … · stopped", as it read live
             self.tool_end("bash", entry["args"], STOPPED)
@@ -1314,6 +1441,7 @@ class Interactive:
         self.turn_t0 = 0.0
         self.queued: list[str] = []
         self.queue_lock = threading.RLock()
+        self.question_boxes: dict[Path, questions.Questions] = {}
         self.sent_as: dict[str, str] = {}       # a queued message as typed -> as the model gets it (@ expanded)
         self.images: dict[int, tuple[str, bytes]] = {}
         self.image_paths: dict[int, str] = {}          # an image pasted as a file: its path, for the history
@@ -1328,6 +1456,8 @@ class Interactive:
         self.snap_lock = threading.Lock()                 # one git at a time in the snapshot repository
         self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/diff
         self.asking: str | None = None                    # the question on screen in place of the input, by its title
+        self.status_cmd = hooks.StatusLineCommand(self.status_payload, cwd, on_update=self.refresh,
+                                                   idle=lambda: not self.busy)
         self.open(session_dir)
         self.setup_due = session.credentials_problem(self.agent.cfg) is not None   # the sign-in is offered once
         # `freehand "task"`: sent at once, or waiting in the input while the person signs in first
@@ -1335,21 +1465,38 @@ class Interactive:
         if first and self.setup_due:
             self.prefill = first
 
-    def open(self, session_dir: Path) -> None:
+    def end_session(self) -> None:
+        hooks.run_event("on_session_end", {"session": self.dir.name, "cwd": str(self.cwd)}, cwd=self.cwd)
+
+    def open(self, session_dir: Path, *, cwd: Path | None = None) -> None:
+        if hasattr(self, "dir"):
+            self.end_session()
+        if cwd is not None:
+            self.cwd = cwd
         self.dir = session_dir
+        self.trim_dialog = trim.Dialogue()
         self.agent = Agent(session_dir)
+        if session_dir not in self.question_boxes:
+            self.question_boxes[session_dir] = questions.Questions(self.queue_lock, self.refresh, self.send_answer)
+        self.questions = self.question_boxes[session_dir]
+        self.agent.user_input = self.questions
         self.agent.log_to_stderr = False
         self.agent.login_hint = "/login"           # a failed sign-in is fixed from here, without leaving
         self.agent.observer = self.observe
         self.agent.steerable = True                # someone types here: a message can steer a running response
         hooks.attach(self.agent, session_dir, self.cwd)
         self.resumed = bool(self.agent.start())
+        session.fill_missing_window(self.agent.cfg)
+        session.apply_conversation_settings(self.agent)
         self.fresh = not self.resumed or not self.agent.items
         self.renderer.workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
         self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or self.cwd))
+        if self.fresh and self.trusted():
+            warm_async(self.snaps.workdir)
         self.snap_warned = False
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
+        self.status_cmd.trigger()
 
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "delivered":
@@ -1426,7 +1573,7 @@ class Interactive:
 
     def terminal_appearance(self, name: str) -> None:
         if self.theme_setting not in style.PALETTES:
-            style._asked[:] = [name]
+            style.terminal_background = name
             self.apply_theme(name)
 
     # ---- what the input area shows ---------------------------------------------------------------------------------- #
@@ -1464,6 +1611,9 @@ class Interactive:
                         ("class:dim", tui.fit(plain_line(line), max(width - 8, 12)))]
         for n, text in enumerate(self.queued):
             first = text.splitlines()[0] if text else ""
+            reply = reply_pairs(text, r.asked)
+            if reply:                  # answers to the model's questions read as what was said, not as the form sent
+                first = " · ".join(a.splitlines()[0] for _, a in reply[0] if a) or reply[1]
             note = " · at the next step"
             if n == len(self.queued) - 1 and tui.get_cwidth(first) + len(note) + 26 <= width:   # only where it fits
                 note += " · ↑ takes it back"
@@ -1484,11 +1634,37 @@ class Interactive:
         head, tail = footer_parts(self.agent)
         return head, self.context_level(), tail
 
+    def status_payload(self) -> dict[str, Any]:
+        """What the status-line command gets on stdin: what the session already knows about itself (issue #697)."""
+        agent = self.agent
+        cfg, meta = agent.cfg, agent.meta
+        t0 = meta.get("t0")
+        elapsed = round(max(0.0, time.time() - float(t0)), 1) if isinstance(t0, (int, float)) else None
+        return {
+            "session": self.dir.name,
+            "cwd": str(self.cwd),
+            "model": cfg.get("model"),
+            "provider": cfg.get("provider"),
+            "effort": cfg.get("reasoning_effort"),
+            "last_context_tokens": meta.get("last_context_tokens", 0),
+            "context_window": cfg.get("context_window"),
+            "input_tokens": meta.get("input_tokens", 0),
+            "output_tokens": meta.get("output_tokens", 0),
+            "cost_usd": meta.get("cost_usd", 0.0),
+            "elapsed_s": elapsed,
+            "status": meta.get("status"),
+        }
+
+    def status_line_text(self) -> str | None:
+        """The latest line the user's status-line command printed, shown above the footer."""
+        return self.status_cmd.line()
+
     def interrupt(self) -> None:
         if self.busy:
             self.stopping = True
-            self.refresh()
             self.agent.cancel()
+            self.questions.clear()
+            self.refresh()
 
     def _wait_snapshot(self) -> None:
         snap = self._last_snap
@@ -1521,7 +1697,8 @@ class Interactive:
     def paste_image(self) -> str | None:
         data = inputs.clipboard_image()
         if not data:
-            self.flash("No image on the clipboard (Cmd+V pastes text)")
+            hint = " (Cmd+V pastes text)" if sys.platform == "darwin" else ""
+            self.flash("No image on the clipboard" + hint)
             return None
         token = self.add_image(data, "clipboard")
         return token + " " if token else None
@@ -1560,10 +1737,14 @@ class Interactive:
             self.prompt.flash(text)
 
     # ---- loop ------------------------------------------------------------------------------------------------------- #
+    def file_project(self) -> Path | None:
+        project = session.project_path(session.info(self.dir))
+        return Path(project) if project else None
+
     def make_prompt(self) -> tui.InputArea:
         auth.home().mkdir(parents=True, exist_ok=True)
         settings = session.load_settings()
-        area = tui.InputArea(self, commands=COMMANDS, files=inputs.FileIndex(self.cwd),
+        area = tui.InputArea(self, commands=COMMANDS, files=inputs.FileIndex(self.cwd, project=self.file_project()),
                              history=inputs.ProjectHistory(str(auth.home() / "history"), self.cwd), style=self.style,
                              needs_arg=NEEDS_ARG, input=self.pt_input, output=self.pt_output, log=self.log,
                              vim=settings.get("editor_mode") == "vim")
@@ -1647,9 +1828,7 @@ class Interactive:
             try:
                 if session.models_stale() and auth.Store().has_login():
                     session.refresh_models(auth.Store().access_token(), self.agent.cfg["api_base"])
-                    window = session.context_window(str(self.agent.cfg["model"]))
-                    if window and window != self.agent.cfg.get("context_window"):
-                        self.set_session_config("context_window", window)
+                    session.fill_missing_window(self.agent.cfg)
             except Exception:  # noqa: BLE001  (offline or signed out: the built-in table stays in use)
                 pass
         threading.Thread(target=work, name="freehand-models", daemon=True).start()
@@ -1660,7 +1839,12 @@ class Interactive:
             sys.stdout.write("\x1b[?1049h")    # the alternate screen, left once at the end
             sys.stdout.flush()
         self.banner()
+        available = updates.notice()
+        if available:
+            self.renderer.notice(available)
+        updates.check_later()
         self.refresh_models_later()
+        session.sync_catalog_later()
         if connections.saved_models(self.agent.cfg) is None:
             warm_models(self.agent.cfg)              # /model and Alt-P then open at once
         self.prompt = self.make_prompt()
@@ -1671,11 +1855,15 @@ class Interactive:
             # Replies can arrive between prompts too; cooked mode would echo them into the conversation.
             with self.pt_input.raw_mode():
                 try:
-                    self.terminal_theme.set_auto(self.theme_setting not in style.PALETTES)
+                    if self.theme_setting not in style.PALETTES:
+                        self.terminal_theme.set_auto(True)
+                        # A late OSC 11 reply must go through the parser, where it cannot cancel a picker.
+                        self.terminal_theme.refresh()
                     return self.loop(patch_stdout)
                 finally:
                     self.terminal_theme.close()
         finally:
+            self.status_cmd.close()
             if self.log is not None:
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
                 # hold_screen skips; left off, every long line in the shell afterwards is cut at the edge.
@@ -1686,6 +1874,7 @@ class Interactive:
                     sys.stdout.write(tui.MARKS.sub("", line.rsplit("\r", 1)[-1]) + "\x1b[0m\n")
                 sys.stdout.flush()
                 Console(highlight=False).print(Text(self.goodbye(), style="dim"), soft_wrap=True)
+            self.end_session()
 
     def goodbye(self) -> str:
         """The line left in the terminal: what the session used, and how to come back to it."""
@@ -1716,7 +1905,8 @@ class Interactive:
                     continue
                 prefill, self.prefill = self.prefill, ""
                 try:
-                    self.prompt.commands = self.menu_commands()
+                    self.prompt.skills = []
+                    self.prompt.commands = self.menu_commands(self.prompt.skills)
                 except Exception:  # noqa: BLE001  (a command file that cannot be read: the built-ins stay)
                     self.prompt.commands = COMMANDS
                 try:
@@ -1787,6 +1977,10 @@ class Interactive:
             self.shell(stripped)
             return None
         cmd = stripped.split()[0] if stripped and not literal else ""
+        if not literal and (stripped in (trim.CONFIRM, trim.CANCEL)
+                            or (cmd.lower() == "/trim" and trim.builtin(stripped, self.cwd, self.trusted()))):
+            trim.terminal(self, stripped)
+            return None
         if cmd in ALIASES:
             stripped = ALIASES[cmd] + stripped[len(cmd):]
             cmd = ALIASES[cmd]
@@ -1800,6 +1994,9 @@ class Interactive:
                 return None
             try:
                 return self.command(stripped)
+            except conversation_tree.TreeError as exc:
+                self.say(str(exc), "err")
+                return None
             except session.SettingsError as exc:      # config.json broke while the session was open
                 self.say(f"Not saved as a default: {exc}", "err")
                 return None
@@ -1823,6 +2020,9 @@ class Interactive:
             if self.login():
                 self.say("Your message is back in the input: Enter sends it.", "dim")
             return None
+        if model_text is None and not stripped.startswith("/"):    # a skill named in the middle of the message
+            inline = usercommands.expand_inline(self.cwd, text, project=self.trusted(), taken=COMMANDS)
+            model_text = inline if inline != text else None
         model_text, images, labels, problems = self.compose(model_text or text)
         with self.queue_lock:
             if self.busy:
@@ -1889,12 +2089,24 @@ class Interactive:
         """Whether this folder's own instructions, skills and commands are used (decided when the session began)."""
         return self.agent.cfg.get("project_instructions", True) is not False
 
-    def menu_commands(self) -> dict[str, str]:
+    def menu_commands(self, skills: list[str] | None = None) -> dict[str, str]:
         """The `/` menu: Freehand's commands, then the ones that are messages (yours, the project's when it is
         trusted, the skills by name, /init and /review)."""
+        commands = usercommands.available(self.cwd, project=self.trusted(), taken=COMMANDS)
+        if skills is not None:
+            skills.extend("/" + c["name"] for c in commands if c["kind"] == "skill")
         mine = {"/" + c["name"]: c["description"] + (" (skill)" if c["kind"] == "skill" else "")
-                for c in usercommands.available(self.cwd, project=self.trusted(), taken=COMMANDS)}
+                for c in commands}
         return {**COMMANDS, **mine}
+
+    def send_answer(self, text: str) -> None:
+        # The answer is literal user text, not a slash command, shell command or file mention.
+        if self.busy:
+            self.queued.append(text)
+            self.agent.queue_message(text)
+        else:
+            self.renderer.user(text)
+            self.start_turn(text)
 
     def start_turn(self, text: str, images: list[tuple[str, bytes]] | None = None) -> None:
         self.agent.reset_cancel()
@@ -1903,7 +2115,14 @@ class Interactive:
         self.turn_t0 = time.time()
         self.renderer.stream_chars = 0
 
+        def finish() -> None:
+            self.return_pending()
+            self.stopping = False
+            self.renderer.close_line()
+            self.busy = False
+
         def work() -> None:
+            finished = False
             try:
                 message: str | None = text
                 attached = images or []
@@ -1913,17 +2132,17 @@ class Interactive:
                     attached = []
                     with self.queue_lock:
                         leftovers = self.agent.take_inbox()   # sent after the model's last step: the next message
-                        if leftovers:
-                            self.queued.clear()
-                    message = "\n\n".join(leftovers) if leftovers else None
-                    if message:
-                        self.renderer.user(message)
+                        if not leftovers:
+                            finished = True
+                            finish()
+                            return
+                        self.queued.clear()
+                    message = "\n\n".join(leftovers)
+                    self.renderer.user(message)
             finally:
-                with self.queue_lock:
-                    self.return_pending()
-                    self.stopping = False
-                    self.renderer.close_line()
-                    self.busy = False
+                if not finished:
+                    with self.queue_lock:
+                        finish()
                 self.refresh()
 
         self.worker = threading.Thread(target=work, name="freehand-turn", daemon=True)
@@ -1965,12 +2184,14 @@ class Interactive:
         self.prefill = sent[pick] if pick is not None else left
 
     def take_back(self) -> str | None:
-        """↑ while the model works: the last queued message back into the input, if the model has not read it."""
+        """↑ while the model works: the last queued message back into the input, if the model has not read it. An
+        answer to the model's questions is not a message to edit: its questions are open again, and "" comes back."""
         with self.queue_lock:
             if not self.queued or not self.agent.unqueue(self.sent_as.get(self.queued[-1], self.queued[-1])):
                 return None
             self.refresh()
-            return self.queued.pop()
+            text = self.queued.pop()
+            return "" if self.questions.reopen(text) else text
 
     def notify(self, elapsed: float, status: str) -> None:
         """After a turn longer than 30 s: the terminal bell, or a macOS notification with "notify": "system"."""
@@ -1994,6 +2215,7 @@ class Interactive:
     def send(self, text: str, images: list[tuple[str, bytes]] | None = None) -> bool:
         """Run one turn (in the working thread). Returns False when the turn was interrupted or failed."""
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
+        session.apply_conversation_settings(self.agent)
         asked, at, sent = text, len(self.agent.items), time.time()
 
         def record(commit: str | None) -> None:
@@ -2009,10 +2231,10 @@ class Interactive:
         for _, data in images or []:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
-        if self.fresh:
-            text = session.context_block(self.cwd, project=self.trusted()) + text
-            self.fresh = False
+        text = interactive_context(self.agent, self.cwd, fresh=self.fresh, project=self.trusted()) + text
+        self.fresh = False
         t0 = time.time()
+        self.renderer.waited = 0.0
 
         def stopped() -> None:
             # Run by submit() while it still holds the session lock: saved after that, this could replace the turn
@@ -2028,6 +2250,7 @@ class Interactive:
                 self.agent.save_transcript()
                 self.agent.save_meta()
 
+        status = ""
         try:
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
@@ -2051,6 +2274,8 @@ class Interactive:
             self.renderer.settle(finished=False)
             self.renderer.close_turn(Text(f"error: {exc!r}", style="err"))
             return False
+        finally:
+            self.questions.finish_turn(status in ("replied", "done"))
         ready.wait()
         self.agent.tools_gate = None
         self.finish_snapshot()
@@ -2061,8 +2286,10 @@ class Interactive:
         self.renderer.settle()
         self.renderer.close_line()
         elapsed = time.time() - t0
+        worked = max(elapsed - self.renderer.waited, 0.0)       # the wait for an answer is not the model's work
         hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
                                       "elapsed_s": round(elapsed, 1)}, cwd=self.cwd, blocking=False)
+        self.status_cmd.trigger()
         if status == "context_full":
             self.renderer.close_turn(Text(f"The conversation no longer fits: {summary}. /context opens the transcript so "
                                           "you can cut it down (the model's own edits work the same way), /new starts a "
@@ -2070,7 +2297,7 @@ class Interactive:
         elif status not in ("replied", "done"):
             self.renderer.close_turn(Text(f"{status}: {summary}", style="err"))
         else:
-            self.renderer.close_turn(Text.assemble(("✓ ", "ok"), (f"Worked for {tui.duration(elapsed)}", "dim")))
+            self.renderer.close_turn(Text.assemble(("✓ ", "ok"), (f"Worked for {tui.duration(worked)}", "dim")))
             if not getattr(self, "titling", False) and session.auto_titles():
                 self.titling = True                       # one try per session opened: a failed one is not repeated
                 threading.Thread(target=session.auto_title, args=(self.dir,), name="freehand-title", daemon=True).start()
@@ -2085,7 +2312,7 @@ class Interactive:
     def set_session_config(self, key: str, value: Any) -> None:
         self.agent.cfg[key] = value
         path = self.dir / "config.json"
-        cfg = json.loads(path.read_text(encoding="utf-8"))
+        cfg = json.loads(osutil.read_text(path))
         cfg[key] = value
         session._atomic_write_json(path, cfg)
 
@@ -2138,7 +2365,7 @@ class Interactive:
     def messages(self) -> list[dict[str, Any]]:
         """Each message that started a turn: where the transcript stood before it, and the files' checkpoint."""
         try:
-            return json.loads((self.dir / "messages.json").read_text(encoding="utf-8"))
+            return json.loads(osutil.read_text((self.dir / "messages.json")))
         except (FileNotFoundError, ValueError):
             return []
 
@@ -2148,16 +2375,7 @@ class Interactive:
     def cut_point(self, record: dict[str, Any] | None, text: str, nth: int) -> int | None:
         """Where the transcript goes back to: before the message's item (and any notes sent with it). None when the
         message is no longer in the transcript (a context edit took it out)."""
-        items, snippet = self.agent.items, text.strip()[:200]
-        found = [i for i, item in enumerate(items) if snippet and snippet in user_item_text(item)]
-        if record is not None:
-            at = int(record.get("items") or 0)
-            if any(at <= i <= at + 2 for i in found) and self.agent.valid_pairs(items[:at]):
-                return at
-        if not found:
-            return None
-        cut = found[min(nth, len(found) - 1)]
-        return cut if self.agent.valid_pairs(items[:cut]) else None
+        return rewind.cut_point(self.agent, record, text, nth)
 
     def rewind(self) -> None:
         """Esc Esc: rewind to before one of your messages, with the conversation, the files or
@@ -2181,7 +2399,8 @@ class Interactive:
         self.agent.prepare_rewind()
         cut = self.cut_point(record, text, sum(1 for f in firsts[:pick] if f == firsts[pick]))
         changes: list[tuple[str, str]] = []
-        if record and record.get("commit") and not self.snaps.disabled:
+        if (record and record.get("commit") and not self.snaps.disabled
+                and self.snaps.has_checkpoint(record["commit"])):
             try:
                 changes = self.snaps.changes_since(record["commit"])
             except SnapshotError:
@@ -2204,16 +2423,18 @@ class Interactive:
         if "code" in what and record:
             try:
                 try:
-                    self.snaps.restore_to(record["commit"])
+                    self.snaps.restore_to(record["commit"], require_end=True)
                 except SnapshotConflict as exc:
                     if not self.overwrite_ok(exc):
                         return
-                    self.snaps.restore_to(record["commit"], force=True)
+                    self.snaps.restore_to(record["commit"], require_end=True, force=True)
             except SnapshotError as exc:
                 self.say(f"The files could not be restored: {exc}", "err")
                 return
         if "conversation" in what and cut is not None:
             self.agent.rewind_to(cut)
+            self.agent.meta.pop("workspace", None)
+            self.questions.clear()
             self.agent.journal("rewind", users=pick)
             self.agent.save_meta()
             self.save_messages(records[:max(pick - offset, 0)])
@@ -2295,7 +2516,7 @@ class Interactive:
         last = entries[-1]
         changes = self.snaps.changes_since(last["commit"])
         if not changes:
-            self.snaps._save(entries[:-1])
+            self.snaps.drop(last["commit"])
             self.say(f"No file changes since before “{label_text(last)}”. /undo again to go further back.", "dim")
             return
         names = {"A": "remove (added)", "M": "restore", "D": "restore (deleted)"}
@@ -2404,6 +2625,33 @@ class Interactive:
         grid.add_row("Session", short_path(self.dir))
         self.renderer.info(grid)
 
+    def additional_directory(self, arg: str, *, remove: bool) -> None:
+        project = self.file_project()
+        if project is None:
+            self.say("Open a project to manage additional folders.", "dim")
+            return
+        if not arg:
+            paths = session.additional_directories(project)
+            if remove:
+                if not paths:
+                    self.say("No additional folders.", "dim")
+                    return
+                pick = self.select("Remove a folder from @ completion", [(str(p), "") for p in paths])
+                if not isinstance(pick, int):
+                    return
+                arg = str(paths[pick])
+            else:
+                arg = self.ask("Add a folder to @ completion", default=str(self.cwd)) or ""
+                if not arg:
+                    return
+        try:
+            paths = session.set_additional_directory(project, self.cwd, arg, remove=remove)
+        except ValueError as exc:
+            self.say(str(exc), "err")
+            return
+        self.say("Additional folders for @ completion:\n" + "\n".join(map(str, paths)) if paths
+                 else "No additional folders.", "dim")
+
     def command(self, text: str) -> str | None:
         cmd, _, arg = text.partition(" ")
         arg = arg.strip()
@@ -2413,16 +2661,52 @@ class Interactive:
             self.undo()
         elif cmd == "/help":
             self.help()
+        elif cmd in ("/add-dir", "/remove-dir"):
+            self.additional_directory(arg, remove=cmd == "/remove-dir")
         elif cmd == "/model":
             if not arg:
                 models = self.models()
+                others = self.other_connection_models()
                 current = str(self.agent.cfg["model"])
-                if models:
-                    rows = [(m, "current" if m == current else "") for m in models]
+                if models or others:
+                    profiles = session.load_settings().get("connections") or {}
+                    own = profiles.get(self.agent.cfg.get("connection_id"), {}).get("name", "")
+                    names = [*models, *(m for _, _, m in others)]
+                    prices = standard_prices(names)
+                    rows = [(m, price_hint(prices.get(m))) for m in names]
+                    if current in models:
+                        i = models.index(current)
+                        rows[i] = (current, (rows[i][1] + "  current").strip())
+                    # One list a connection, as the browser's picker has them: ←/→ move between them and a
+                    # search covers them all, so no model is a long way down a merged list.
+                    cids = list(dict.fromkeys(cid for cid, _, _ in others))
+                    tabs = [own or "This connection"] + [next(n for c, n, _ in others if c == cid) for cid in cids]
+                    here = "Used for this session and new ones · type a name the list does not have to use it"
+                    # A conversation that moves to another connection leaves the default for new sessions alone.
+                    there = ("Continues this conversation on {} · new sessions keep their default"
+                             if self.agent.items else "Starts this session on {} · the default for new ones too")
+                    found = ("A model of another connection continues this conversation there" if self.agent.items
+                             else "A model of another connection starts this session there")
+                    subtitles = [here, *(there.format(name) for name in tabs[1:]), found]
+                    if prices:
+                        subtitles = [s + "\nStandard USD / 1M tokens · read/write = cache" for s in subtitles]
                     pick = self.select("Model", rows, initial=models.index(current) if current in models else 0,
-                                       subtitle="Used for this session and new ones · type a name the list "
-                                                "does not have to use it",
-                                       typed=("Use “{}”", "a name the service did not list"))
+                                       subtitle=subtitles,
+                                       typed=("Use “{}”", "a name the service did not list"), tabs=tabs,
+                                       tab_of=[0] * len(models) + [1 + cids.index(cid) for cid, _, _ in others],
+                                       across="All connections", keys="←→ connection" if others else "",
+                                       empty="no models listed here · type a name to use it" if others else "")
+                    if isinstance(pick, tuple):          # a name typed while another connection was in view
+                        pick = pick[0] if not pick[1] else (cids[pick[1] - 1], tabs[pick[1]], pick[0])
+                    elif isinstance(pick, int) and pick >= len(models):
+                        pick = others[pick - len(models)]
+                    if isinstance(pick, tuple):
+                        cid, name, model = pick
+                        if self.agent.items:             # a conversation moves; an unused session starts over there
+                            self.move_connection(cid, name, model)
+                        else:
+                            self.switch_connection(cid, model)
+                        return None
                     # a typed name was asked for as it is: not asked about again
                     arg = pick if isinstance(pick, str) else models[pick] if pick is not None else ""
                     if isinstance(pick, str):
@@ -2469,6 +2753,7 @@ class Interactive:
                              f"{effort_label(self.agent.cfg.get('reasoning_effort'), offered)} "
                              f"({arg} takes {efforts_text(offered)})", "dim")
             self.say(f"Model: {self.agent.cfg['model']}")
+            self.status_cmd.trigger()
         elif cmd == "/effort":
             offered = session.model_efforts(self.agent.cfg)
             model = self.agent.cfg.get("model")
@@ -2488,6 +2773,7 @@ class Interactive:
             elif arg:
                 self.say(f"{model} takes the effort {efforts_text(offered)}", "err")
             self.say(f"Reasoning effort: {effort_label(self.agent.cfg.get('reasoning_effort'), offered)}")
+            self.status_cmd.trigger()
         elif cmd == "/thinking":
             modes = Renderer.THINKING
             if not arg:
@@ -2545,10 +2831,11 @@ class Interactive:
         elif cmd == "/status":
             self.status()
         elif cmd == "/context":
-            editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
+            editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or (
+                "notepad" if sys.platform == "win32" else "vi")
             path = self.dir / "transcript.json"
             before = path.read_bytes() if path.exists() else b""
-            subprocess.call(shlex.split(editor) + [str(path)])
+            subprocess.call(osutil.resolve_command(osutil.split_command(editor) + [str(path)]))
             if self.log is not None:              # the editor may have left the alternate screen
                 sys.stdout.write("\x1b[?1049h")
                 sys.stdout.flush()
@@ -2565,7 +2852,8 @@ class Interactive:
                 grid.add_row(s["name"], s["description"])
             self.renderer.info(grid if found else Text("No skills: `freehand skills` says where they go.", style="dim"))
         elif cmd == "/new":
-            self.open(session.create(self.cwd, interactive=True, overrides={**self.overrides, **self.permissions()}))
+            options = {**self.overrides, **self.permissions()}
+            self.open(conversation_tree.child(self.dir, self.cwd, overrides=options))
             self.forget_inputs()
             self.start_over()
             self.say(f"New session {self.dir.name}", "dim")
@@ -2779,7 +3067,7 @@ class Interactive:
             return False
         before = self.dir
         d = session.create(self.cwd, interactive=True, overrides=self.permissions())
-        cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
+        cfg = json.loads(osutil.read_text((d / "config.json")))
         usable = session.credentials_problem(cfg) is None
         discard(before if usable else d)
         if usable:
@@ -2949,6 +3237,8 @@ class Interactive:
         and, when it has one, its conversation. Inline (no full screen) the terminal keeps what it printed, so a
         rule sets the new one apart."""
         r = self.renderer
+        if self.prompt is not None:
+            self.prompt.files = inputs.FileIndex(self.cwd, project=self.file_project())
         r.close_line()
         r.end_group()
         r.in_turn = r.in_reply = False
@@ -2974,7 +3264,7 @@ class Interactive:
             self.say("Nothing to fork yet: send a message first.", "dim")
             return
         before = self.dir.name
-        d = session.fork(self.dir, items=list(self.agent.items), messages=self.messages())
+        d = conversation_tree.fork(self.dir, items=list(self.agent.items), messages=self.messages())
         self.open(d)
         self.forget_inputs()
         self.start_over()
@@ -3018,14 +3308,12 @@ class Interactive:
                             self.say(f"Not deleted: {exc}", "err")
                 continue
             chosen = found[pick]
-            self.open(chosen["path"])
-            self.forget_inputs()
             where = Path(str(chosen.get("cwd") or self.cwd))
             moved = where != self.cwd and where.is_dir()
+            self.open(chosen["path"], cwd=where if moved else self.cwd)
+            self.forget_inputs()
             if moved:                                        # its folder: commands and @ files are there
-                self.cwd = where
                 if self.prompt is not None:
-                    self.prompt.files = inputs.FileIndex(where)
                     history = self.prompt.buffer.history
                     if isinstance(history, inputs.ProjectHistory):
                         history.cwd = str(where)
@@ -3058,6 +3346,104 @@ class Interactive:
             return []
         self.model_cache[key] = list(got)
         return list(got)
+
+    def other_connection_models(self) -> list[tuple[str, str, str]]:
+        """Discover saved connections independently: one unavailable service must not hide the others."""
+        data = connections.materialize(session.read_settings())
+        profiles = [(cid, p) for cid, p in data["connections"].items()
+                    if cid != self.agent.cfg.get("connection_id")]
+        if not profiles:
+            return []
+
+        def fetch(entry: tuple[str, dict]) -> list[tuple[str, str, str]]:
+            cid, profile = entry
+            try:
+                config = profile["config"]
+                if config.get("provider") != providers.CHAT and not connections.credential(config)["ready"]:
+                    return []
+                cfg = connections.picker_config(cid, self.cwd)
+                return [(cid, profile["name"], m) for m in offered_models(cfg)]
+            except Exception:  # noqa: BLE001 -- third-party errors can contain credentials
+                return []
+
+        def fetch_all() -> list[tuple[str, str, str]]:
+            pending: queue.Queue = queue.Queue()
+            for i, profile in enumerate(profiles):
+                pending.put((i, profile))
+            rows: list[list[tuple[str, str, str]]] = [[] for _ in profiles]
+
+            def work() -> None:
+                while True:
+                    try:
+                        i, profile = pending.get_nowait()
+                    except queue.Empty:
+                        return
+                    rows[i] = fetch(profile)
+
+            # Esc leaves discovery to finish in the background, as tui.wait does; it must not delay quitting.
+            threads = [threading.Thread(target=work, name="freehand-models", daemon=True)
+                       for _ in range(min(8, len(profiles)))]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            return [row for group in rows for row in group]
+
+        done, rows = self.wait("Listing other connections' models", fetch_all)
+        return rows if done else []
+
+    def move_connection(self, cid: str, name: str, model: str) -> None:
+        """Continue this conversation on a model of another saved connection; new sessions keep their default."""
+        if self.busy:
+            return
+        had, effort = self.agent.provider.name, self.agent.cfg.get("reasoning_effort")
+        try:
+            changes, removed = connections.session_route(cid, model, self.cwd, effort)
+            with self.agent._session_lock():
+                converted = connections.move_session(self.agent, changes, removed)
+                connections.write_session_route(self.dir / "config.json", changes, removed)
+        except (SessionBusy, ValueError) as exc:
+            self.say(str(exc), "err")
+            return
+        self.model_cache.clear()
+        self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
+        if converted:
+            now = changes["provider"]
+            self.say(f"Switched from the {providers.FORMAT_NAMES.get(had, had)} to the "
+                     f"{providers.FORMAT_NAMES.get(now, now)} API; the transcript was converted and earlier "
+                     "reasoning left out.", "dim")
+        self.say(f"Model: {model} · {name}")
+        self.status_cmd.trigger()
+
+    def switch_connection(self, cid: str, model: str) -> None:
+        # A connection owns its transcript format and credentials; only an unused session can give way to it.
+        if self.agent.items or self.busy:
+            return
+        try:
+            with self.agent._session_lock():
+                before = self.dir
+                # Another terminal or the browser may have used the session while the picker was open.
+                try:
+                    transcript = json.loads((before / "transcript.json").read_text(encoding="utf-8"))
+                except FileNotFoundError:
+                    transcript = {}
+                items = transcript.get("items", transcript) if isinstance(transcript, dict) else transcript
+                if items:
+                    self.say("This session has been used in another Freehand. /new starts a fresh session.", "err")
+                    return
+                connections.mutate({"operation": "activate", "id": cid, "model": model})
+                overrides = {k: v for k, v in self.overrides.items() if k not in session.CONNECTION_SETTINGS}
+                d = session.create(self.cwd, interactive=True, overrides={**overrides, **self.permissions()})
+                self.open(d)
+                self.overrides = overrides
+                self.model_cache.clear()
+                discard(before)
+        except (SessionBusy, ValueError) as exc:
+            self.say(str(exc), "err")
+            return
+        self.forget_inputs()
+        self.start_over()
+        self.say(f"Model: {self.agent.cfg['model']}")
 
 
 def label_text(entry: dict[str, Any]) -> str:
@@ -3117,12 +3503,50 @@ def efforts_text(offered: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} or {names[-1]}"
 
 
+def standard_prices(models: list[str]) -> dict[str, list[str]]:
+    """Reference prices, not a connection's negotiated rate. Read the synced catalog once per picker."""
+    try:
+        catalog = session.models_cache().get("models")
+    except OSError:
+        catalog = None
+    fields = ("input", "cached_input", "cache_write", "output")
+
+    def amount(value: Any) -> str:
+        if type(value) not in (float, int) or not 0 <= value < 1e300:
+            return "—"
+        return f"${value * 1e6:.6g}"
+
+    result = {}
+    for model in models:
+        base = base_model(model)
+        rate = PRICING.get(base)
+        if not rate and isinstance(catalog, dict):
+            for key in (model, base, base.lower()):
+                entry = catalog.get(key)
+                if isinstance(entry, dict) and isinstance(entry.get("pricing"), dict):
+                    rate = entry["pricing"]
+                    break
+        if rate:
+            result[model] = [amount(rate.get(key)) for key in fields]
+    return result
+
+
+def price_hint(prices: list[str] | None) -> str:
+    if not prices:
+        return ""
+    inp, read, write, out = prices
+    return f"in {inp}  read {read}  write {write}  out {out}"
+
+
 def models_reply(cfg: dict[str, Any]) -> dict[str, Any]:
     """A model list for the browser (the connection's saved list when it has one), with the reasoning efforts each
     listed model takes at this service."""
     models = offered_models(cfg)
+    # Read once for the list: parsed again for each of a gateway's hundred models, a synced catalog took seconds.
+    synced = session.synced_efforts()
     return {"models": models, "current": cfg.get("model"), "models_scope": models_scope(cfg),
-            "efforts": {name: session.model_efforts(cfg, name) for name in models if isinstance(name, str)}}
+            "efforts": {name: session.model_efforts(cfg, name, synced=synced)
+                        for name in models if isinstance(name, str)}}
 
 
 def models_now(cfg: dict[str, Any]) -> list[str]:
@@ -3169,7 +3593,7 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
         return [m["slug"] for m in result["models"]]
     gw = cfg.get("gateway")
     if gw:                                           # every model the gateway serves, whichever API it takes
-        return [m["slug"] for m in auth.list_models(providers.api_key(str(gw.get("api_key_env") or "")),
+        return [m["slug"] for m in auth.list_models(providers.request_key(str(gw.get("api_key_env") or "")),
                                                     str(gw["api_base"]))]
     if cfg.get("auth") == "google":                  # Vertex AI lists no models for its Chat or Claude routes
         raise connections.DiscoveryGuidance(auth.google_problem() or "Vertex AI does not list its models here; enter "
@@ -3181,7 +3605,7 @@ def _fetch_models(cfg: dict[str, Any]) -> list[str]:
         token = auth.Store().access_token()
         models = session.refresh_models(token, cfg["api_base"], timeout=5)
         return [m["slug"] for m in models if m.get("visibility", "list") == "list" and m.get("slug")]
-    key = None if cfg.get("auth") == "none" else providers.api_key(str(cfg.get("api_key_env") or ""))
+    key = None if cfg.get("auth") == "none" else providers.request_key(str(cfg.get("api_key_env") or ""))
     if provider == "anthropic":
         if not key:
             raise connections.DiscoveryGuidance("No Anthropic API key: `freehand login anthropic` saves one "
@@ -3276,9 +3700,9 @@ def session_rows(found: list[dict[str, Any]], folders: bool = False) -> list[tup
         if folders:                                  # the folder first, and a title short enough to leave it room
             where = short_path(Path(str(s.get("cwd") or "?")))
             where = where if len(where) <= 40 else "…" + where[-39:]          # its end tells folders apart
-            rows.append((tui.fit(title, 44), f"{where} · {tui.ago(s['updated'])} · {calls}{cost}"))
+            rows.append((tui.fit(title, 44), f"{where} · {tui.ago(s['asked'])} · {calls}{cost}"))
         else:
-            rows.append((title, f"{tui.ago(s['updated'])} · {calls}{cost}"))
+            rows.append((title, f"{tui.ago(s['asked'])} · {calls}{cost}"))
     return rows
 
 
@@ -3320,6 +3744,36 @@ class JsonEvents:
 JSON_SCHEMA = 1          # of the events `-p --json` prints; raised when an event changes its meaning or loses a field
 
 
+class _HeadlessHistoryError(ValueError):
+    pass
+
+
+def _headless_record(snaps: Snapshots, path: Path, text: str, at: int) -> str | None:
+    """Read the rewind history under the session lock before recording a new turn."""
+    try:
+        records = json.loads(osutil.read_text(path))
+    except FileNotFoundError:
+        records = []
+    except (OSError, ValueError) as exc:
+        raise _HeadlessHistoryError(f"Cannot read messages.json: {exc}") from None
+    if not isinstance(records, list):
+        raise _HeadlessHistoryError("Cannot read messages.json: expected a list of messages.")
+    label = (export.user_text(text).strip().splitlines() or ["headless task"])[0][:80]
+    commit = snaps.checkpoint(label)
+    records.append({"items": at, "commit": commit, "text": export.user_text(text)[:4000], "time": time.time()})
+    session._atomic_write_json(path, records)
+    return commit
+
+
+def _headless_finish(snaps: Snapshots, commit: str | None) -> None:
+    if not commit:
+        return
+    try:
+        snaps.finish(commit, snaps.diff(commit, max_chars=0)["to"])
+    except SnapshotError:
+        pass
+
+
 def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, message: str | None = None,
                  overrides: dict[str, Any] | None = None) -> tuple[int, str]:
     """Run a session without the interface. A new one works on its task.md; with *message* an earlier one gets that
@@ -3328,7 +3782,7 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
     agent.log_to_stderr = False
     # Agent.__init__ keeps DEFAULT_CONFIG["workdir"] ("/app") until start()/run() reads config.json.
     try:
-        saved_cfg = json.loads((session_dir / "config.json").read_text(encoding="utf-8"))
+        saved_cfg = json.loads(osutil.read_text((session_dir / "config.json")))
     except (OSError, ValueError):
         saved_cfg = {}
     workdir = Path((saved_cfg.get("workdir") if isinstance(saved_cfg, dict) else None) or Path.cwd())
@@ -3342,6 +3796,13 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
                        "version": __version__, "resumed": message is not None})
     tidied: list[bool] = []
 
+    def startup_error(problem: str, code: str) -> tuple[int, str]:
+        console.print(Text(problem), soft_wrap=True)
+        if json_out is not None:
+            renderer.emit({"type": "result", "status": "error", "summary": problem, "session": str(session_dir),
+                           "error_code": code})
+        return 2, ""
+
     def stopped() -> None:
         # For a message, submit() runs this while it holds the session lock, so the save cannot land in a turn
         # another process started on this session after the lock was let go.
@@ -3351,32 +3812,50 @@ def run_headless(session_dir: Path, *, console: Console, json_out: Any = None, m
         agent.interrupted()
         agent.finish("interrupted", "interrupted by the user")
 
+    @contextlib.contextmanager
+    def checkpoint(text: str, at: int):
+        # Only a turn that acquired the session lock owns a place in the rewind history.
+        snaps = Snapshots(session_dir, workdir)
+        commit = _headless_record(snaps, session_dir / "messages.json", text, at)
+        try:
+            yield
+        finally:
+            _headless_finish(snaps, commit)
+
+    agent.headless_checkpoint = checkpoint
     try:
         if message is None:
             rc = agent.run()
             status, summary = str(agent.meta["status"]), agent.meta.get("finish_summary")
         else:
             agent.start()
-            agent.cfg.update(overrides or {})
+            session.apply_run_overrides(agent.cfg, overrides or {})
+            session.fill_missing_window(agent.cfg)
             problem = session.credentials_problem(agent.cfg)
             if problem:
-                console.print(Text(problem))
-                if json_out is not None:
-                    renderer.emit({"type": "result", "status": "error", "summary": problem,
-                                   "session": str(session_dir)})
-                return 2, ""
+                return startup_error(problem, "credentials")
             # a slash command that is a message is sent as the text it stands for, as the terminal sends it
             trusted = agent.cfg.get("project_instructions", True) is not False
+            if trim.builtin(message.strip(), workdir, trusted):
+                console.print(Text(trim.INTERACTIVE))
+                return 2, ""
             message = usercommands.expand(workdir, message, project=trusted, taken=COMMANDS) or message
             # leaves the session idle, for the next message
-            status, summary = agent.submit(message, on_cancel=stopped)
+            status, summary = agent.submit(message, on_cancel=stopped, interactive=False)
             rc = 1 if status in ("error", "stopped_usage_limit") else 0
+    except SessionBusy as exc:
+        return startup_error(str(exc), "session_busy")
+    except _HeadlessHistoryError as exc:
+        return startup_error(str(exc), "message_history")
     except KeyboardInterrupt:
         if not tidied:
             stopped()
-        return 130, ""
-    renderer.settle()
-    renderer.close_line()
+        if json_out is None:
+            return 130, ""
+        rc, status, summary = 130, "interrupted", agent.meta["finish_summary"]
+    else:
+        renderer.settle()
+        renderer.close_line()
     meta = agent.meta
     if json_out is not None:
         renderer.emit({"type": "result", "status": status, "summary": summary,

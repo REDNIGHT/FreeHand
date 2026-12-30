@@ -1,5 +1,6 @@
 """The UI gate must fail without a browser and retain useful, bounded failure evidence."""
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +16,10 @@ def test_required_browser_rejects_missing_chrome(monkeypatch):
     config = SimpleNamespace(getoption=lambda name: True)
     with pytest.raises(pytest.UsageError, match="require Chrome/Chromium"):
         conftest.pytest_sessionstart(SimpleNamespace(config=config))
+
+
+def test_chrome_uses_mock_keychain_only_on_macos(chrome_page):
+    assert ("--use-mock-keychain" in chrome_page.proc.args) == (sys.platform == "darwin")
 
 
 def test_browser_failure_artifacts_keep_structure_without_field_values(chrome_page, tmp_path):

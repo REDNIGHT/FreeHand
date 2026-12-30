@@ -13,31 +13,43 @@ import hashlib
 import json
 import os
 import shutil
+import tempfile
 import threading
 import time
 import uuid
-from array import array
-from bisect import bisect_left
-from dataclasses import dataclass, field
-from collections import OrderedDict, deque
+from collections import deque
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Any, BinaryIO, Callable, Iterator
+from typing import Any, Callable, Iterator
 
-from freehand import attachments, export, hooks, inputs, session, ui
-from freehand.runtime.agent import Agent, Cancelled, SessionBusy, image_part
+from freehand import attachments, conversation_branch, conversation_tree, export, hooks, inputs, questions, session, ui, waterfall
+from freehand.commands import trim, wait
+from freehand.control_events import OUTPUT_MAX, ControlError, clip, edit_event
+from freehand.extensions import history as replay
+from freehand.extensions import read_only, reopen_checkout, rewind, turn_prompt
+from freehand.extensions.context import interactive_context
+from freehand.extensions import compaction_settings
+from freehand.runtime import compaction, imagefiles, osutil
+from freehand.runtime.agent import Agent, Cancelled, Resume, SessionBusy, image_part
 from freehand.snapshots import SnapshotError, Snapshots
 from freehand.suggestions import Suggestions
 
-try:
-    import fcntl
-except ImportError:  # Windows: no session lock to look at, and so no turn of another process to follow
-    fcntl = None  # type: ignore[assignment]
-
-OUTPUT_MAX = 20000            # characters of a command's output sent to an interface; the whole is in the session
 TAIL_EVERY_S = 0.2            # how often a running command's output file is read for the interface
 WATCH_EVERY_S = 0.5           # how often the journal is looked at for what another Freehand process does
 IMAGES_MAX = attachments.IMAGES_MAX
 
+
+# Existing callers (including ACP) import the history API from control. The implementation owns its cache.
+history = replay.history
+HistoryIndex = replay.TurnHistoryIndex
+history_page = replay.history_page
+history_index = replay.history_index
+history_around = replay.history_around
+turn_previews = replay.turn_previews
+tool_detail = replay.tool_detail
+find_tools = replay.find_tools
+OUTPUT_BYTES = replay.OUTPUT_BYTES
+PAGE_EVENTS = replay.PAGE_EVENTS
 
 
 def doing(event: dict[str, Any], was: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -68,408 +80,6 @@ def doing(event: dict[str, Any], was: dict[str, Any] | None) -> dict[str, Any] |
     if kind in ("turn_end", "idle", "interrupt"):
         return None
     return was
-
-class ControlError(Exception):
-    """Something the person has to know about before a turn can start; the message is for them, *detail* (what a
-    tool said) for a bug report."""
-
-    def __init__(self, message: str = "", detail: str = "") -> None:
-        super().__init__(message)
-        self.detail = detail
-
-
-def clip(text: str, limit: int = OUTPUT_MAX) -> str:
-    if len(text) <= limit:
-        return text
-    return text[: limit // 2] + f"\n… {len(text) - limit:,} characters …\n" + text[-limit // 2:]
-
-
-def edit_event(data: dict[str, Any], you: bool) -> dict[str, Any]:
-    if data.get("viewed"):
-        return {"type": "context_edit", "viewed": True, "note": ui.viewed_note(data["viewed"])}
-    before, after = data.get("tokens_before"), data.get("tokens_after_est")
-    return {"type": "context_edit", "you": you, "note": ui.edit_note(data),
-            "tokens_before": before, "tokens_after": after}
-
-
-def history(d: Path, *, lazy: bool = False) -> list[dict[str, Any]]:
-    """The session so far as the events an interface shows, from its journal. "at" is when each happened, where the
-    journal says: how long a turn took is read from it."""
-    return display_events(export.timeline(d, pictures=True), lazy, 0)
-
-
-def display_events(entries: Iterator[dict[str, Any]], lazy: bool, asked: int) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    for e in entries:
-        k = e["kind"]
-        if k == "user":
-            entry = {"type": "user", "text": e["text"], "queued": bool(e.get("queued")), "images": e.get("images", 0),
-                     "at": e.get("ts"), "pictures": e["pictures"]}
-            if not e.get("queued"):
-                entry["n"] = asked               # which of the person's messages this is: what a rewind names
-                asked += 1
-            out.append(entry)
-        elif k == "shared":
-            out.append({"type": "shared", "text": clip(e["text"])})
-        elif k == "assistant":
-            out.append({"type": "assistant", "text": e["text"], "at": e.get("ts")})
-        elif k == "reasoning":
-            out.append({"type": "thought", "text": e["text"], "at": e.get("ts")})
-        elif k == "finish":
-            out.append({"type": "finish", "summary": e["summary"], "at": e.get("ts")})
-        elif k == "tool_pair_warning":
-            out.append({"type": "tool_pair_warning", "note": e["notice"]})
-        elif k == "edit":
-            keys = ("tokens_before", "tokens_after_est", "before", "after", "viewed", "images_before", "images_after")
-            out.append(edit_event({key: e.get(key) for key in keys}, bool(e.get("you"))))
-        elif k in ("compaction", "compaction_failed"):
-            out.append({"type": "compaction", "note": ui.compaction_note(e)})
-        elif k == "interrupt":
-            if out and out[-1]["type"] == "assistant":
-                out[-1]["cut"] = True                    # what the model was writing when it was stopped
-            out.append({"type": "interrupt", "at": e.get("ts")})
-        elif k == "refusal":
-            out.append({"type": "turn_end", "status": "stopped_refusal", "summary": ""})
-        elif k == "turn_end":
-            out.append({"type": "turn_end", "status": e["status"], "summary": e["summary"], "at": e.get("ts")})
-        elif k == "changes":
-            out.append({"type": "changes", "files": e["files"], "commit": e.get("commit"), "to": e.get("to")})
-        elif k in ("bash", "apply_patch", "view_image"):
-            r = e.get("result") or {}
-            args = e["args"] if "_truncated" not in e["args"] else {"command": e["args"]["_truncated"]}
-            entry = {"type": "tool", "name": k, "args": args, "done": bool(r), "ok": True, "status": "",
-                     "at": r.get("ts")}
-            if k == "bash" and r:
-                took = f"{float(r.get('duration_s') or 0):.1f}s"
-                ok = r.get("exit_code") == 0 and not r.get("killed")
-                if lazy:
-                    entry["_file"] = r.get("output")
-                else:
-                    entry["output"] = clip(export.bash_output(e).rstrip("\n"))
-                entry.update(ok=ok,
-                             status=(f"killed after {took}" if r.get("killed") else took if ok
-                                     else f"exit {r.get('exit_code')} · {took}"))
-            elif not r:
-                entry.update(ok=False, status="stopped" if e.get("stopped") else "no result")
-            out.append(entry)
-    return out
-
-
-PAGE_EVENTS = 80
-HISTORY_CACHE_SESSIONS = 2
-OUTPUT_BYTES = 64 * 1024
-
-
-# Index journal positions, not the payloads. A segment ends at a turn boundary or a safe point within
-# a long turn. Never split a pending tool from its result or an assistant from its interrupt.
-INDEX_BYTES = 32 * 1024 * 1024  # per session, at most two sessions
-SEGMENT_LINES = 128
-
-
-@dataclass
-class HistoryIndex:
-    offsets: array = field(default_factory=lambda: array("Q"))
-    turns: array = field(default_factory=lambda: array("Q"))
-    segments: array = field(default_factory=lambda: array("Q"))
-    images: array = field(default_factory=lambda: array("Q"))
-    image_count: int = 0
-    pending: str | None = None
-    complete: bool = True
-    boundary: bytes = b""
-
-    def extend(self, f: BinaryIO, end: int) -> None:
-        pos = f.tell()
-        while pos < end:
-            offset = pos
-            line = f.readline(end - pos)
-            pos += len(line)
-            if not line:
-                self.complete = False
-                return
-            self.complete = line.endswith(b"\n")
-            try:
-                event = json.loads(line.decode())
-            except ValueError:
-                continue
-            kind = event.get("kind")
-            if kind == "rewind":
-                n = max(0, int(event.get("users") or 0))
-                if n < len(self.turns):
-                    cut = self.turns[n]
-                    del self.offsets[cut:]
-                    del self.turns[n:]
-                    segment = bisect_left(self.segments, cut)
-                    del self.segments[segment:]
-                    del self.images[segment:]
-                # Replay the boundary too: it closes an unanswered call before any subsequent result.
-                if self.segments:
-                    self.offsets.append(offset)
-                self.pending = None
-                continue
-            if kind == "model_call":  # token accounting has no display event
-                continue
-            at = len(self.offsets)
-            start = kind == "user" and not event.get("queued") and not event.get("context_only")
-            if start:
-                self.turns.append(at)
-            # Invisible records (including unmatched results) cannot separate a reply from its cut marker.
-            safe = kind in ("user", "assistant", "reasoning", "changes", "turn_end", "transcript_edit", "refusal")
-            if kind == "tool_call" and event.get("tool") in ("bash", "apply_patch", "view_image", "finish"):
-                safe = True
-            if start or not self.segments or (at - self.segments[-1] >= SEGMENT_LINES and not self.pending and safe):
-                self.segments.append(at)
-                self.images.append(self.image_count)
-            if kind == "user":
-                self.image_count += int(event.get("images") or 0)
-            if kind == "tool_call":
-                self.pending = None if event.get("tool") == "finish" else str(event.get("tool"))
-            elif kind in ("user", "assistant", "interrupt") or (kind == "tool_result"
-                                                                and self.pending == event.get("tool")):
-                self.pending = None
-            self.offsets.append(offset)
-        f.seek(max(0, end - 4096))
-        self.boundary = f.read(min(end, 4096))
-
-    def question(self, d: Path, n: int) -> dict[str, Any]:
-        if not 0 <= n < len(self.turns):
-            return {}
-        return self.read(d, bisect_left(self.segments, self.turns[n]))[0]
-
-    def records(self, f: BinaryIO, segment: int) -> Iterator[dict[str, Any]]:
-        start = self.segments[segment]
-        end = self.segments[segment + 1] if segment + 1 < len(self.segments) else len(self.offsets)
-        for i in range(start, end):
-            f.seek(self.offsets[i])
-            yield json.loads(f.readline())
-
-    def recent_text(self, d: Path) -> list[dict[str, Any]]:
-        recent: list[dict[str, Any]] = []
-        for segment in reversed(range(len(self.segments))):
-            events = self.read(d, segment)
-            recent[:0] = [event for event in events if event["type"] in ("user", "assistant")]
-            if len(recent) >= 8:
-                break
-        return recent[-8:]
-
-    def read(self, d: Path, segment: int) -> list[dict[str, Any]]:
-        if not 0 <= segment < len(self.segments):
-            raise ControlError("This conversation changed. Reopen it to load the current history.")
-        asked = bisect_left(self.turns, self.segments[segment])
-        with (d / "log" / "journal.jsonl").open("rb") as f:
-            entries = export._timeline(d, True, source=self.records(f, segment), image_start=self.images[segment])
-            return display_events(entries, True, asked)
-
-
-_history_lock = threading.Lock()
-_history_cache: OrderedDict[Path, tuple[tuple, HistoryIndex]] = OrderedDict()
-
-
-def history_index(d: Path) -> HistoryIndex:
-    path = d / "log" / "journal.jsonl"
-    try:
-        f = path.open("rb")
-    except FileNotFoundError:
-        return HistoryIndex()
-    with f:
-        stat = os.fstat(f.fileno())
-        stamp = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-        with _history_lock:
-            cached = _history_cache.get(d)
-            if cached and cached[0] == stamp:
-                _history_cache.move_to_end(d)
-                return cached[1]
-        index = HistoryIndex()
-        if cached:
-            old, previous = cached
-            # Only append to a complete, unchanged boundary. Readers may still be paging through the old index.
-            if old[0] == stamp[0] and old[1] < stamp[1] and previous.complete:
-                f.seek(old[1] - len(previous.boundary))
-                if f.read(len(previous.boundary)) == previous.boundary:
-                    index = HistoryIndex(previous.offsets[:], previous.turns[:], previous.segments[:],
-                                         previous.images[:], previous.image_count, previous.pending)
-                else:
-                    f.seek(0)
-        index.extend(f, stamp[1])
-    size = sum(a.__sizeof__() for a in (index.offsets, index.turns, index.segments, index.images))
-    with _history_lock:
-        if _history_cache.get(d) is cached:
-            _history_cache.pop(d, None)
-            if index.complete and size <= INDEX_BYTES:
-                _history_cache[d] = stamp, index
-                if len(_history_cache) > HISTORY_CACHE_SESSIONS:
-                    _history_cache.popitem(last=False)
-    return index
-
-
-def event_key(segment: int, i: int, event: dict[str, Any]) -> str:
-    digest = hashlib.sha256(json.dumps(event, ensure_ascii=False).encode()).hexdigest()[:20]
-    return f"{segment}-{i}-{digest}"
-
-
-def locate(d: Path, index: HistoryIndex, key: str, loaded: dict) -> tuple[int, int, list[dict[str, Any]]]:
-    parts = key.split("-")
-    if len(parts) == 3 and all(p.isascii() and p.isdigit() and len(p) <= 10 for p in parts[:2]):
-        segment, i = map(int, parts[:2])
-        if segment not in loaded:
-            loaded[segment] = index.read(d, segment)
-        events = loaded[segment]
-        if i < len(events) and event_key(segment, i, events[i]) == key:
-            return segment, i, events
-    raise ControlError("This conversation changed. Reopen it to load the current history.")
-
-
-def turn_segment(index: HistoryIndex, n: int) -> int:
-    if not 0 <= n < len(index.turns):
-        raise ControlError("This conversation changed. Reopen it to load the current history.")
-    return bisect_left(index.segments, index.turns[n])
-
-
-def turn_previews(d: Path, start: int, count: int) -> dict[str, Any]:
-    index = history_index(d)
-    turns = []
-    # Only read the questions, not their replies, tool arguments or attached images.
-    if 0 <= start < len(index.turns):
-        with (d / "log" / "journal.jsonl").open("rb") as stream:
-            for n in range(start, min(start + min(count, 128), len(index.turns))):
-                stream.seek(index.offsets[index.turns[n]])
-                ev = json.loads(stream.readline())
-                text = export.user_text(str(ev.get("text") or ""))
-                turns.append({"n": n, "text": " ".join(text[:240].split())[:150], "at": ev.get("ts")})
-    return {"total": len(index.turns), "turns": turns}
-
-
-def page_event(event: dict[str, Any], segment: int, i: int) -> dict[str, Any]:
-    if "_file" not in event:
-        return event
-    args = event["args"]
-    title = str(args.get("description") or "").strip()
-    summary = {"description": title[:120]} if title else {"command": str(args.get("command") or "")[:160]}
-    shown = {k: v for k, v in event.items() if k != "_file"}
-    shown.update(args=summary, detail=event_key(segment, i, event))
-    return shown
-
-
-def history_around(d: Path, n: int, until: int, after: str = "") -> dict[str, Any]:
-    """Start at the chosen question, paging forward only up to the already mounted live tail."""
-    index = history_index(d)
-    segment = turn_segment(index, n)
-    stop = turn_segment(index, until)
-    if segment >= stop:
-        raise ControlError("This turn is already visible.")
-    i = 0
-    if after:
-        segment, i, events = locate(d, index, after, {})
-    else:
-        events = index.read(d, segment)
-    before = event_key(segment, i, events[i]) if not after and (segment or i) else None
-    result = {"history": [], "before": before, "after": None}
-    turns = 0
-    while segment < stop:
-        for j in range(i, len(events)):
-            event = events[j]
-            if len(result["history"]) >= PAGE_EVENTS or ("n" in event and turns >= 3):
-                result["after"] = event_key(segment, j, event)
-                return result
-            result["history"].append(page_event(event, segment, j))
-            turns += "n" in event
-        segment += 1
-        i = 0
-        if segment < stop:
-            events = index.read(d, segment)
-    return result
-
-
-def history_page(d: Path, before: str = "") -> dict[str, Any]:
-    index = history_index(d)
-    segment = len(index.segments) - 1
-    page: list[dict[str, Any]] = []
-    turns = 0
-    cursor = None
-    while segment >= 0 or before:
-        if before:
-            segment, end, events = locate(d, index, before, {})
-            before = ""
-        else:
-            events = index.read(d, segment)
-            end = len(events)
-        for i in range(end - 1, -1, -1):
-            event = events[i]
-            page.append(page_event(event, segment, i))
-            turns += "n" in event
-            if len(page) == PAGE_EVENTS or turns == 3:
-                if segment or i:
-                    cursor = event_key(segment, i, events[i])
-                break
-        else:
-            segment -= 1
-            continue
-        break
-    page.reverse()
-    result = {"history": page, "before": cursor, "total": len(index.turns)}
-    if cursor and turns and "n" not in page[0]:
-        # Don't split a turn when a shorter page of complete turns is available.
-        first = next(i for i, event in enumerate(page) if "n" in event)
-        result["history"] = page[first:]
-        user = page[first]
-        start = bisect_left(index.segments, index.turns[user["n"]])
-        result["before"] = event_key(start, 0, user)
-    elif cursor and not turns:
-        n = bisect_left(index.turns, index.segments[segment] + 1) - 1
-        if n >= 0:
-            result["asked"] = index.question(d, n)
-    return result
-
-
-def tool_detail(d: Path, key: str, offset: int) -> dict[str, Any]:
-    _, i, events = locate(d, history_index(d), key, {})
-    return read_detail(d, events[i], offset)
-
-
-def find_tools(d: Path, keys: list[str], query: str) -> dict[str, Any]:
-    index = history_index(d)
-    matches, loaded = {}, {}
-    for key in keys:
-        _, i, events = locate(d, index, key, loaded)
-        data = read_detail(d, events[i], 0, preview=True)
-        if query in data["command"].lower() or query in data.get("output", "").lower():
-            matches[key] = data
-    return matches
-
-
-def read_detail(d: Path, event: dict[str, Any], offset: int, preview: bool = False) -> dict[str, Any]:
-    if "_file" not in event or not 0 <= offset < 2**63:
-        raise ControlError("Invalid tool output request.")
-    command = str(event["args"].get("command") or "")
-    result = {} if offset else {"command": command}
-    # Only the journal supplies the filename. A branch may refer to its parent session's outputs.
-    try:
-        path = Path(str(event["_file"])).resolve()
-        relative = path.relative_to(d.parent.resolve())
-        if len(relative.parts) != 4 or relative.parts[1:3] != ("log", "outputs") or not path.is_file():
-            raise ValueError
-        with path.open("rb") as f:
-            prefix = f"$ {command}\n".encode()
-            if not offset:
-                for pos in range(0, len(prefix), OUTPUT_BYTES):
-                    block = prefix[pos:pos + OUTPUT_BYTES]
-                    if f.read(len(block)) != block:
-                        return {**result, "error": "Command output does not match this command."}
-            f.seek(len(prefix) + offset)
-            raw = f.read(OUTPUT_BYTES + 1)
-            # Desktop Find used to see the clipped head and tail. Never scan a multi-GB file to obtain them.
-            if preview and len(raw) > OUTPUT_BYTES:
-                f.seek(-OUTPUT_BYTES, os.SEEK_END)
-                result["tail"] = f.read(OUTPUT_BYTES).decode("utf-8", "replace").rstrip("\n")[-OUTPUT_MAX // 2:]
-
-    except (OSError, ValueError, OverflowError, RuntimeError):
-        return {**result, "error": "Command output is missing or unreadable."}
-    decoder = codecs.getincrementaldecoder("utf-8")("replace")
-    more = len(raw) > OUTPUT_BYTES
-    text = decoder.decode(raw[:OUTPUT_BYTES], final=not more)
-    following = offset + OUTPUT_BYTES - len(decoder.getstate()[0]) if more else None
-    if preview and more:
-        text = text[:OUTPUT_MAX // 2] + "\n…\n" + result.pop("tail")
-    return {**result, "output": text, "next": following}
 
 
 def item_summary(item: Any) -> dict[str, Any]:
@@ -516,40 +126,96 @@ def item_summary(item: Any) -> dict[str, Any]:
 said_item = ui.said_item
 
 
+class _CommandText(str):
+    """Keep a command's display data with its exact inbox entry, even for identical expanded strings."""
+    display: dict[str, Any]
+
+    def __new__(cls, text: str, display: dict[str, Any]):
+        value = super().__new__(cls, text)
+        value.display = display
+        return value
+
+    def __getnewargs__(self):
+        # Some providers copy the request for prompt cache keepalives.
+        return str(self), self.display
+
+
+def _shown(text: str) -> dict[str, Any]:
+    return text.display if isinstance(text, _CommandText) else {"text": text}
+
+
+class _WebAgent(Agent):
+    def load_prompt(self) -> None:
+        super().load_prompt()
+        if self.cfg.get("read_only"):
+            self.prompt += read_only.PROMPT
+
+    def journal(self, kind: str, **fields: Any) -> None:
+        # Keep the model transcript and the journal's text intact for rewind and branch matching.
+        text = fields.get("text")
+        if kind == "user" and isinstance(text, _CommandText):
+            fields["display"] = text.display
+        super().journal(kind, **fields)
+
+
 class Controller:
-    def __init__(self, session_dir: Path, cwd: Path) -> None:
+    def __init__(self, session_dir: Path, cwd: Path, *, workbench: Any = None,
+                 user_input: bool = False) -> None:
+        self.workbench = workbench
         self.dir, self.cwd = session_dir, cwd
-        self.agent = Agent(session_dir)
+        self.history_index = HistoryIndex()
+        self.lock = threading.RLock()
+        self.agent = _WebAgent(session_dir)
+        self.interactive_questions = user_input
+        self.questions = questions.Questions(self.lock, self.questions_changed, self.send)
+        if user_input:
+            self.agent.user_input = self.questions
         self.agent.log_to_stderr = False
         self.agent.observer = self.observe
         self.agent.steerable = True                # someone types here: a message can steer a running response
         hooks.attach(self.agent, session_dir, cwd)
         resumed = bool(self.agent.start())
+        session.fill_missing_window(self.agent.cfg)
+        self.waterfall_stage = (waterfall.load_task(self.dir) or {}).get("stage")
+        session.apply_conversation_settings(self.agent)
         self.fresh = not resumed or not self.agent.items
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
         self.listeners: list[Callable[[dict[str, Any]], Any]] = []
-        self.lock = threading.RLock()
+        self.trim_dialog = trim.Dialogue()
+        # A restore may wait on a snapshot whose completion needs self.lock.
+        self.folder_lock = threading.Lock()
+        self.dispatches: dict[str, Any] = {}
+        self.checkout_turn: object | None = None
+        self.pending_checkout = None
         self.busy = False
         self.stopping = False
         self._interrupted_event: dict[str, Any] | None = None
+        self.last_turn: dict[str, Any] | None = None
         self.worker: threading.Thread | None = None
         self.queued: list[str] = []
         self.waiting: list[dict[str, Any]] = []
+        self.wait_message: wait.Message | None = None
         self.deferred: list[tuple[str, list[tuple[str, bytes]]]] = []
         self.shell_proc: list[Any] | None = None       # the `!command` running, for Esc to stop
         self.shell_cancel: threading.Event | None = None
+        self.pending_session_only: set[str] = set()
         self.pending: dict[str, Any] = {}       # settings chosen mid-turn take effect once it is over
         self.tail: threading.Event | None = None          # set to stop reading the running command's output
+        # Several file-revert notices can be visible at once. Never use the forced rewind's recovery slot.
+        self._file_reverts: dict[str, tuple[str, list[str]]] = {}
         self._last_snap: threading.Event | None = None    # latest background snapshot, awaited by undo/rewind/branch
-        self._turn_tools = 0                              # tools started in this turn (0 -> files unchanged)
         self.retry: dict[str, Any] | None = None
         self.doing: dict[str, Any] | None = None          # what a working turn is at now, for Activity to show
         self.transport_notice: dict[str, Any] | None = None
         self.seq = 0
         self.buffer: deque[dict[str, Any]] = deque(maxlen=500)   # recent events for SSE Last-Event-ID replay
+        # A tab can leave before a follow-up is returned. Keep it until the draft save succeeds.
+        self.pending_returns: dict[str, dict[str, Any]] = {}
         self.titling = False
         self.asked_at = 0.0                               # when the person last sent a message that started a turn
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
+        self._said_turn: int | None = None
+        self._reply_start = 0                             # journal offset before the current call
         # Another Freehand process (the terminal, a second server) may run a turn of this session: it holds the
         # session's lock, and what it does goes into the journal. A watcher follows it for the page.
         self.elsewhere = self.locked_elsewhere()
@@ -560,11 +226,13 @@ class Controller:
         self.mcp_refresh: str | None = None
         self.suggestions = Suggestions(self.dir / ".state" / "suggestion.json", self.publish_suggestion)
         try:
-            marker = json.loads((self.dir / ".state" / "workbench.json").read_text(encoding="utf-8"))
+            marker = json.loads(osutil.read_text((self.dir / ".state" / "workbench.json")))
         except (OSError, ValueError):
             marker = {}
         self.suggestion_turn = (marker.get("turn_id") if isinstance(marker, dict)
                                 and marker.get("outcome") in ("replied", "done") else None)
+        conversation_branch.initialize(self.dir, self.cwd)
+        waterfall.sync_read_only(self)  # A deferred move may have outlived the previous service.
         threading.Thread(target=self.watch, name="freehand-watch", daemon=True).start()
 
     # ---- what listeners get --------------------------------------------------------------------------------------- #
@@ -590,8 +258,16 @@ class Controller:
                 self.transport_notice = dict(event)
             elif kind in ("model_call", "turn_end"):
                 self.transport_notice = None
+            if kind == "text":                        # with its number, for a page that opens between two of them
+                self._said += event["delta"]
+            elif kind == "turn_end":
+                self._said = ""
+                self.last_turn = {"status": event.get("status"), "summary": str(event.get("summary") or "")[:300]}
             self.seq += 1
             event = {**event, "seq": self.seq}
+            if kind == "returned":
+                event["return_id"] = uuid.uuid4().hex
+                self.pending_returns[event["return_id"]] = event
             self.buffer.append(event)
             listeners = list(self.listeners)
         for listener in listeners:
@@ -599,6 +275,46 @@ class Controller:
                 listener(event)
             except Exception:  # noqa: BLE001  (an interface that went away must not stop the turn)
                 pass
+
+    def _reply_written(self, start: int, size: int) -> bool:
+        # The agent appends to items before writing the assistant record. Only the latter is visible to history.
+        if size <= start:
+            return False
+        with (self.dir / "log" / "journal.jsonl").open("rb") as stream:
+            stream.seek(start)
+            while stream.tell() < size:
+                line = stream.readline(size - stream.tell())
+                if not line:
+                    break
+                try:
+                    if json.loads(line).get("kind") == "assistant":
+                        return True
+                except ValueError:
+                    continue  # a partial record is not visible to history either
+        return False
+
+    def opening_history(self, mode: str) -> dict[str, Any] | None:
+        # A reply can move from the live buffer to the journal while a page is being read. Retry that handoff,
+        # not every text delta, and never hold the stream lock during disk I/O.
+        for _ in range(3):
+            size = self._journal_size()
+            if mode == "page":
+                page = history_page(self.dir)
+            elif mode == "recent":
+                page = self.history_index.page(self.dir)
+            else:
+                page = {"history": history(self.dir)}
+            if page is None:
+                return None
+            with self.lock:
+                said, start, seq = self._said, self._reply_start, self.seq
+                turn = self._said_turn
+                returned = list(self.pending_returns.values())
+            if said and self._reply_written(start, size):
+                said = ""
+            if size == self._journal_size():
+                return {**page, "said": said, "said_turn": turn, "seq": seq, "returned": returned}
+        return None
 
     def replay_after(self, last_seq: int) -> list[dict[str, Any]] | None:
         """Events emitted after *last_seq* when still in the ring buffer, or None if the gap is too old."""
@@ -611,21 +327,47 @@ class Controller:
                 return None
             return [ev for ev in self.buffer if ev["seq"] > last_seq]
 
+    def dispatch_state(self) -> list[dict]:
+        return [run.panel(key) for key, run in self.dispatches.items()]
+
+    def dispatch_changed(self) -> None:
+        self.emit({"type": "dispatch_changed", "dispatches": self.dispatch_state()})
+
+    def opening_state(self) -> dict[str, Any]:
+        state = self.state()
+        state['checkoutPreview'] = conversation_branch.preview(self.dir, Path(state['cwd']))
+        return state
+
     def state(self) -> dict[str, Any]:
         """What an interface shows around the conversation: the model, the context, the cost."""
         cfg, m = self.agent.cfg, self.agent.meta
-        info = session.info(self.dir)
+        opts = compaction.settings(cfg)
+        limit = compaction.threshold(cfg, opts if opts["enabled"] else {**opts, "threshold_tokens": None})
         with self.lock:
-            queued, waiting = list(self.queued), list(self.waiting)
+            info = session.info(self.dir)
+            waterfall.sync_archive(self, info)
+            dispatches = self.dispatch_state()
+            waiting = [{**e, **_shown(e["text"])} for e in self.waiting]
+            if self.wait_message:
+                waiting.append(self.wait_message.entry)
+            queued = [e["text"] for e in waiting]
         return {"id": self.dir.name, "title": info.get("title") or "", "cwd": str(self.cwd), "busy": self.busy,
+                **({"quoted_title": True} if info.get("quoted_title") else {}),
                 "project": session.project_path(info), "stopping": self.stopping,
                 "retry": self.retry, "transport_notice": self.transport_notice,
                 "elsewhere": bool(self.elsewhere and not self.busy),
                 "pinned": bool(info.get("pinned")), "archived": bool(info.get("archived")),
-                "image_max_bytes": attachments.budget(cfg),
+                "image_max_bytes": attachments.budget(cfg), "images_dir": str(self.dir / "images"),
+                "workdir": str(cfg.get("workdir") or self.cwd),
+                "read_only": cfg.get("read_only") is True,
+                "input_locked": cfg.get("input_locked") is True,
+                "waterfall_stage": self.waterfall_stage,
+                "waterfall_locked": waterfall.input_locked(self),
                 "model": cfg.get("model"), "reasoning_effort": cfg.get("reasoning_effort"),
                 "efforts": session.model_efforts(cfg, self.pending.get("model") or cfg.get("model")),
-                "compaction": cfg.get("compaction"), "progress_updates": cfg.get("progress_updates") is True,
+                "compaction": dict(cfg.get("compaction") or {}), "compaction_status": {**opts, "limit": limit},
+                "progress_updates": cfg.get("progress_updates") is True,
+                "request_user_input": cfg.get("request_user_input", True) is True,
                 "next_question": cfg.get("next_question") is True, "suggestion_turn": self.suggestion_turn,
                 "provider": cfg.get("provider") or "openai-responses", "models_scope": ui.models_scope(cfg),
                 # which saved connection it runs on: the picker keeps recent and favorite models per connection
@@ -638,7 +380,20 @@ class Controller:
                 "steer": bool(hasattr(self.agent.provider, "steerable") and self.agent.provider.steerable(self.agent)),
                 "commands": m.get("bash_calls", 0), "items": len(self.agent.items),
                 "undo_off": self.snaps.disabled, "queued": queued,
+                "questions": self.questions.snapshot(), "dispatches": dispatches,
                 "queued_messages": waiting, "pending": dict(self.pending)}
+
+    def questions_changed(self) -> None:
+        self.emit({"type": "questions_changed", "state": self.state()})
+
+    def answer(self, key: str, answers: list[str] | None) -> None:
+        with self.lock:
+            if self.stopping:
+                raise ControlError("This turn is stopping.")
+            try:
+                self.questions.answer(key, answers)
+            except ValueError as exc:
+                raise ControlError(str(exc)) from None
 
     def invalidate_suggestion(self, *, persist: bool = True) -> None:
         self.suggestions.cancel()
@@ -647,13 +402,24 @@ class Controller:
             return
         path = self.dir / ".state" / "workbench.json"
         try:
-            marker = json.loads(path.read_text(encoding="utf-8"))
+            marker = json.loads(osutil.read_text(path))
             if not isinstance(marker, dict):
                 return
             marker.pop("turn_id", None)
             session._atomic_write_json(path, marker)
         except (OSError, ValueError):
             pass
+
+    def refresh_conversation_settings(self) -> None:
+        with self.lock:
+            if self.closed or self.busy:
+                return
+            was_enabled = self.agent.cfg.get("next_question") is True
+            if session.apply_conversation_settings(self.agent):
+                if was_enabled and not self.agent.cfg.get("next_question"):
+                    self.suggestions.cancel()
+                if self.listeners:
+                    self.emit({"type": "flags", "state": self.state()})
 
     def suggest(self, turn: str, *, cancel: bool = False) -> dict[str, Any]:
         with self.lock:
@@ -662,6 +428,8 @@ class Controller:
             if cancel:
                 self.suggestions.cancel(turn)
                 return {"turn": turn, "status": "cancelled", "text": ""}
+            # Another local service may have disabled suggestions since this tab opened.
+            self.refresh_conversation_settings()
             if self.closed or self.busy or self.elsewhere or self.agent.cfg.get("next_question") is not True:
                 return {"turn": turn, "status": "disabled", "text": ""}
             return self.suggestions.request(turn, self.agent.cfg, history_index(self.dir).recent_text(self.dir))
@@ -689,22 +457,33 @@ class Controller:
         except OSError:
             return 0
 
+    @contextmanager
+    def session_lock(self, *, busy_error: Exception | None = None) -> Iterator[None]:
+        """Take only the cross-process session lock. Callers retain their own in-process lock order."""
+        try:
+            with self.agent._session_lock():
+                yield
+        except SessionBusy:
+            if busy_error is not None:
+                raise busy_error from None
+            raise ControlError("This conversation is running in another Freehand process.") from None
+
     def locked_elsewhere(self) -> bool:
         """Whether another Freehand process runs a turn of this session now: it holds the session's lock. Looked at
         with a shared lock let go at once, and only when there is reason to (see watch), since the other process
         could not take the lock in the moment this one holds it."""
-        if fcntl is None or self.busy:
+        if not osutil.can_lock() or self.busy:
             return False
         try:
-            fd = os.open(self.agent.state_dir / "session.lock", os.O_RDONLY)
+            fd = os.open(session.session_lock_path(self.dir), os.O_RDONLY)
         except OSError:
             return False
         try:
-            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            osutil.lock(fd, exclusive=False, blocking=False)
         except OSError:
             return True
         else:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            osutil.unlock(fd)
             return False
         finally:
             os.close(fd)
@@ -724,12 +503,17 @@ class Controller:
             size = self._journal_size()
             if size == self.journal_size and not self.elsewhere:
                 continue
-            was = self.elsewhere
-            now = self.locked_elsewhere()
-            if size == self.journal_size and now == was:
-                continue
             with self.lock:
                 if self.busy or self.closed:
+                    continue
+                # A local writer (notably record_merge) can call mine() between the poll and this lock.
+                # Recheck both the journal and the external writer before announcing a new page.
+                size = self._journal_size()
+                was = self.elsewhere
+                if size == self.journal_size and not was:
+                    continue
+                now = self.locked_elsewhere()
+                if size == self.journal_size and now == was:
                     continue
                 try:
                     page = history_page(self.dir)
@@ -739,6 +523,7 @@ class Controller:
                 self.invalidate_suggestion(persist=False)
                 self.journal_size = size
                 self.elsewhere = now
+                self.last_turn = None                      # another process ran a turn: ours is no longer the last
                 if not now:
                     self.agent.sync()
                     self.fresh = self.fresh and not self.agent.items
@@ -748,32 +533,40 @@ class Controller:
 
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "model_call":
-            self._said, self._said_at = "", len(self.agent.items)
+            start = self._journal_size()
+            with self.lock:
+                self._said, self._said_at = "", len(self.agent.items)
+                self._said_turn = data.get("turn")
+                self._reply_start = start
             self.emit({"type": "model_call", "turn": data.get("turn")})
         elif kind == "stream":
             if self.retry:
                 self.emit({"type": "retry_end"})
             event, d = data["event"], data["data"]
             if event == "response.output_text.delta":
-                self._said += d.get("delta", "")
                 self.emit({"type": "text", "delta": d.get("delta", "")})
             elif event == "response.reasoning_summary_text.delta":
                 self.emit({"type": "reasoning", "delta": d.get("delta", "")})
             elif event in ("response.output_item.done", "response.completed", "response.reasoning_summary_part.done"):
                 self.emit({"type": "block_end"})
         elif kind == "tool_start":
-            self._turn_tools += 1
             self.emit({"type": "tool_start", "name": data["name"], "args": data["args"]})
-            if data["name"] == "bash":
+            if data["name"] == "bash" and data.get("output"):
                 self.follow_output()
         elif kind == "tool_end":
             if self.tail:
                 self.tail.set()
             output, ok, status = str(data["result"]), True, ""
+            event: dict[str, Any] = {"type": "tool_end", "name": data["name"]}
             if data["name"] == "bash":
                 output, ok, status = ui.bash_parts(output)
-            self.emit({"type": "tool_end", "name": data["name"], "output": clip(output), "ok": ok, "status": status})
-        elif kind == "compaction_start":
+            elif data["name"] == "request_user_input":
+                event["answers"] = questions.answered(output)
+                event["request"] = questions.pending_id(output)
+                status, output = questions.receipt(output)
+                ok = bool(status)
+            self.emit({**event, "output": clip(output), "ok": ok, "status": status})
+        elif kind in ("compaction_start", "turn_resume"):
             self.emit({"type": kind})
         elif kind in ("compaction", "compaction_failed"):
             self.emit({"type": "compaction", "note": ui.compaction_note(data), "state": self.state()})
@@ -782,12 +575,12 @@ class Controller:
         elif kind == "transcript_edit":
             self.emit({**edit_event(data, data.get("when") == "between turns"), "state": self.state()})
         elif kind == "delivered":
-            text = str(data.get("text", ""))
+            text = data.get("text", "")
             with self.lock:
                 entry = self.forget_waiting(text, "steer")
                 pictures = [export.store_image(self.dir, base64.b64decode(p["image_url"].split(",", 1)[1])).name
                             for p in data.get("images", [])]
-            self.emit({"type": "user", "text": text, "queued": True,
+            self.emit({"type": "user", **_shown(text), "queued": True,
                        "queue_id": entry.get("id") if entry else None, "images": len(pictures), "pictures": pictures})
         elif kind == "retry":
             self._said = ""                               # the call streams the whole reply again
@@ -840,20 +633,50 @@ class Controller:
         threading.Thread(target=read, name="freehand-tail", daemon=True).start()
 
     # ---- turns ---------------------------------------------------------------------------------------------------- #
-    def send(self, text: str, images: list[tuple[str, bytes]] | None = None, mode: str = "steer") -> str:
+    def queue_images(self, images):
+        return [{"name": name, "picture": export.store_image(self.dir / ".state" / "queue", data).name}
+                for name, data in images or []]
+
+    def _check_input_mode(self) -> None:
+        waterfall.sync_archive(self)
+        if self.agent.cfg.get("input_locked"):
+            if self.waterfall_stage:
+                raise ControlError("已归档，取消归档后可发送消息。")
+            raise ControlError("当前对话已禁止输入，请先切换对话模式。")
+
+    def check_input(self) -> None:
+        self._check_input_mode()
+        if waterfall.input_locked(self):
+            raise ControlError("Pause the flow before sending. 请先暂停本流再发送消息。")
+
+    def send(self, text: str | Resume, images: list[tuple[str, bytes]] | None = None, mode: str = "steer",
+             *, display: dict[str, Any] | None = None, queue_id: str = "", unattended: bool = False) -> str:
         """Start a turn, steer the running one, or defer a separate turn until it finishes.
         Returns "started" or "queued". Raises ControlError when there is nothing to sign a request with."""
         if mode not in ("steer", "queue"):
             raise ControlError("Message mode must be steer or queue.")
-        text = text.strip()
-        if not text and not images:
-            raise ControlError("The message is empty.")
-        text = text or "(see the image)"
+        if isinstance(text, str):
+            text = text.strip()
+            if not text and not images:
+                raise ControlError("The message is empty.")
+            text = text or "(see the image)"
+            if display:
+                text = _CommandText(text, display)
         with self.lock:
-            if self.busy:
+            self._check_open()
+            if isinstance(text, Resume) or queue_id or self.waterfall_stage == "done":
+                self.check_input()
+            elif self.waterfall_stage:
+                self._check_input_mode()
+            conversation_branch.check_send(self)
+            if isinstance(text, Resume):
+                self.idle()  # A second click must never be queued as user input.
+                self.agent.sync()
+                if not self.agent.can_resume(text.turn):
+                    raise ControlError("This failed request is no longer current.")
+            elif self.busy:
                 parts = [image_part(data) for _, data in images or []]
-                attachments = [{"name": name, "picture": export.store_image(self.dir / ".state" / "queue", data).name}
-                               for name, data in images or []]
+                attachments = self.queue_images(images)
                 self.queued.append(text)
                 self.waiting.append({"id": uuid.uuid4().hex, "text": text, "mode": mode, "images": attachments})
                 if mode == "queue":
@@ -866,15 +689,31 @@ class Controller:
                 self.elsewhere = True
                 raise ControlError("The model is working on this session in another Freehand window or terminal. "
                                    "Your message stays in the input: send it once that turn is done.")
+            if osutil.WINDOWS and not osutil.find_bash():
+                raise ControlError(f"Freehand needs Git Bash: {osutil.NO_BASH}. Then restart Freehand and send again.")
             problem = session.credentials_problem(self.agent.cfg)
             if problem:
                 raise ControlError(problem)
+            waterfall.sync_read_only(self)
+            if self.waterfall_stage == "queued":
+                waterfall.queue_reply(self, pending=True)
             self.invalidate_suggestion()
+            # Automated turns reuse the desktop controller but have no one waiting to answer.
+            handler = self.questions if self.interactive_questions and not unattended else None
+            if self.agent.user_input is not handler:
+                self.agent.user_input = handler
+                self.agent.load_prompt()
             self.agent.reset_cancel()
             self.stopping = False
+            self.last_turn = None  # A pause may arrive before the new worker starts.
             self.busy = True
             self.asked_at = time.time()
-        self.emit({"type": "user", "text": text, "images": len(images or []), "n": len(history_index(self.dir).turns)})
+        if isinstance(text, str):
+            event = {"type": "user", **_shown(text), "images": len(images or []), "n": self.asked_count()}
+            if queue_id:
+                event["queue_id"] = queue_id
+                event["pics"] = [p["image_url"] for _, data in images or [] if (p := image_part(data))]
+            self.emit(event)
         self.worker = threading.Thread(target=self.work, args=(text, images or []), name="freehand-turn", daemon=True)
         self.worker.start()
         return "started"
@@ -891,6 +730,10 @@ class Controller:
     def unqueue(self, text: str, queue_id: str = "") -> None:
         """An ID identifies a particular follow-up even when several have identical text."""
         with self.lock:
+            if self.wait_message and self.wait_message.entry["id"] == queue_id:
+                self.wait_message = None
+                self.emit({"type": "unqueued", "queue_id": queue_id, "state": self.state()})
+                return
             entry = next((e for e in self.waiting if e["id"] == queue_id), None) if queue_id else None
             if queue_id and entry is None:
                 raise ControlError("The model has read it already.")
@@ -906,7 +749,8 @@ class Controller:
                     if removed:
                         self.waiting.remove(removed)
                     self.queued.remove(text)
-                    self.emit({"type": "unqueued", "text": text, "queue_id": removed["id"] if removed else None,
+                    self.questions.reopen(text)             # an answer goes back to its question, not to the input
+                    self.emit({"type": "unqueued", **_shown(text), "queue_id": removed["id"] if removed else None,
                                "state": self.state()})
                     return
             if entry is not None:
@@ -916,7 +760,8 @@ class Controller:
             if text not in self.queued or not self.agent.unqueue(text):
                 raise ControlError("The model has read it already.")
             removed = self.forget_waiting(text, "steer", latest=True)
-            self.emit({"type": "unqueued", "text": text, "queue_id": removed["id"] if removed else None,
+            self.questions.reopen(text)
+            self.emit({"type": "unqueued", **_shown(text), "queue_id": removed["id"] if removed else None,
                        "state": self.state()})
 
     def name(self) -> None:
@@ -929,13 +774,36 @@ class Controller:
         """The messages the person sent as turns (not the ones delivered mid-turn), oldest first."""
         return [e for e in export.timeline(self.dir) if e["kind"] == "user" and not e.get("queued")]
 
-    def work(self, text: str, images: list[tuple[str, bytes]]) -> None:
+    def asked_count(self) -> int:
+        """How many messages the person sent as turns, without rebuilding the timeline."""
+        return len(history_index(self.dir).turns)
+
+    def work(self, text: str | Resume, images: list[tuple[str, bytes]]) -> None:
+        branch_problem = None
+        completed = False
+        finished = False
+        queued_after = False
         try:
-            message: str | None = text
+            message: str | Resume | None = text
             while message:
+                with self.lock:
+                    self.last_turn = None
+                    self.checkout_turn = object()
                 if not self.turn(message, images):
                     break
                 with self.lock:
+                    self.checkout_turn = None
+                    if self.dispatches:
+                        self.dispatches.clear()
+                        self.dispatch_changed()
+                    if self.stopping:
+                        break                        # Stop came while the finished turn's file changes were compared
+                    # Leave follow-ups in their original slots until the chosen route is ready. On failure the
+                    # normal checkout cleanup cancels any pending move and returns the unsent text and images.
+                    changed = bool(self.pending)
+                    if changed and (problem := self.apply_pending()):
+                        branch_problem = problem
+                        break
                     leftovers = self.agent.take_pending(limit=1)
                     message, parts = leftovers[0] if leftovers else (None, [])
                     mode = "steer"
@@ -946,74 +814,198 @@ class Controller:
                         parts = [image_part(data) for _, data in images]
                         parts = [p for p in parts if p]
                     if message:
+                        # An earlier turn may have changed branches since this follow-up was queued.
+                        try:
+                            conversation_branch.check_send(self)
+                        except ControlError as exc:
+                            if mode == "queue":
+                                self.deferred.insert(0, (message, images))
+                            else:
+                                # Already taken from the inbox, but still owed to its original composer slot.
+                                for entry in self.waiting:
+                                    if entry["mode"] == mode and entry["text"] == message:
+                                        entry["blocked"] = parts
+                                        break
+                            branch_problem = str(exc)
+                            break
                         entry = self.forget_waiting(message, mode)
-                        self.emit({"type": "user", "text": message, "images": len(images),
+                        if changed:
+                            self.emit({"type": "queue_changed", "state": self.state()})
+                        self.emit({"type": "user", **_shown(message), "images": len(images),
                                    "queue_id": entry.get("id") if entry else None,
-                                   "pics": [p["image_url"] for p in parts], "n": len(history_index(self.dir).turns)})
+                                   "pics": [p["image_url"] for p in parts], "n": self.asked_count()})
                     else:
+                        if not self.pending_checkout:
+                            # The last queue drain and idle transition must be atomic with an asynchronous answer.
+                            finished = True
+                            queued_after = self._finish_work(branch_problem, completed=True)
+                            return
+                        completed = True
                         break
+                    # A queued follow-up was written against the old checkout. Never carry the switch to its end.
+                    if self.pending_checkout:
+                        branch_problem = self.pending_checkout.finish(self, False)
+                        self.pending_checkout = None
         finally:
-            if self.tail:
-                self.tail.set()
-            with self.lock:
-                self.mine()
-                self.busy = False
-                self.stopping = False
-                if self.deferred:
-                    # A failed turn must not silently discard the follow-ups it never started.
-                    self.emit({"type": "returned", "texts": [text for text, _ in self.deferred],
-                               "images": [{"name": name, "data": base64.b64encode(data).decode("ascii"),
-                                           "url": (image_part(data) or {}).get("image_url")}
-                                          for _, images in self.deferred for name, data in images]})
-                self.queued.clear()
-                self.waiting.clear()
-                self.deferred.clear()
-                problem = self.apply_pending()
-                state = self.state()
-                # A visible "Stopped" receipt must mean rewind is safe, not that cleanup is still busy.
-                stopped, self._interrupted_event = self._interrupted_event, None
-                if stopped is not None:
-                    self.emit({**stopped, "state": state})
-                self.emit({"type": "idle", "state": state, **({"problem": problem} if problem else {})})
+            if not finished:
+                queued_after = self._finish_checkout(completed, branch_problem)
+            if queued_after:
+                self.workbench.hub.waterfall.queue_changed(self)
+
+    def _finish_checkout(self, completed: bool, branch_problem: str | None) -> bool:
+        with self.lock:
+            self.checkout_turn = None
+            self.dispatches.clear()
+            move, self.pending_checkout = self.pending_checkout, None
+        with ExitStack() as locks:
+            if move:
+                # Keep the workbench/folder/controller order throughout the idle transition.
+                locks.enter_context(self.workbench.lock)
+                locks.enter_context(self.folder_lock)
+            locks.enter_context(self.lock)
+            return self._finish_work(branch_problem, move, completed)
+
+    def _finish_work(self, branch_problem: str | None, move=None, completed: bool = False) -> bool:
+        if self.tail:
+            self.tail.set()
+        if self.stopping:
+            self.questions.clear()
+        self.mine()
+        queued = self.waterfall_stage == "queued"
+        if queued and completed:
+            try:
+                waterfall.queue_reply(self, pending=False)
+            except (OSError, ValueError) as exc:
+                branch_problem = str(exc)
+        self.busy = False
+        if move:
+            move_problem = move.finish(self, completed and not self.stopping and not self.waiting)
+            branch_problem = branch_problem or move_problem
+        self.stopping = False
+        self.return_waiting()
+        self.queued.clear()
+        self.waiting.clear()
+        self.deferred.clear()
+        problem = self.apply_pending() or branch_problem
+        state = self.state()
+        # A visible "Stopped" receipt must mean rewind is safe, not that cleanup is still busy.
+        stopped, self._interrupted_event = self._interrupted_event, None
+        if stopped is not None:
+            self.emit({**stopped, "state": state})
+        self.emit({"type": "idle", "state": state, **({"problem": problem} if problem else {})})
+        return queued
+
+    def return_waiting(self) -> None:
+        # Only withdraw browser steers. The inbox can also contain shared `!` output for the next call.
+        # Withdrawal takes the newest match, so walk backwards and restore the original order in the draft.
+        unsent = deque()
+        waiting = self.waiting or [{"mode": "queue"} for _ in self.deferred]
+        for entry in reversed(waiting):
+            if entry["mode"] == "queue":
+                if not self.deferred:  # Stop already returned the follow-ups.
+                    continue
+                text, files = self.deferred.pop()
+                images = [{"name": name, "data": base64.b64encode(data).decode("ascii"),
+                           "url": (image_part(data) or {}).get("image_url")} for name, data in files]
+            else:
+                text = entry["text"]
+                parts = entry["blocked"] if "blocked" in entry else self.agent.withdraw_pending(text)
+                if parts is None:
+                    continue
+                images = [{"name": im["name"], "data": part["image_url"].split(",", 1)[1], "url": part["image_url"]}
+                          for im, part in zip(entry["images"], parts)]
+            unsent.appendleft((_shown(text)["text"], images))
+        if unsent:
+            self.emit({"type": "returned", "texts": [text for text, _ in unsent],
+                       "images": [im for _, images in unsent for im in images]})
 
     def apply_pending(self) -> str | None:
         """The model or effort chosen while the turn ran, set now that it is over (what could not be, said)."""
+        session.apply_conversation_settings(self.agent)
         pending, self.pending = self.pending, {}
-        for key, value in sorted(pending.items(), key=lambda kv: kv[0] != "model"):    # the effort is the model's
+        local, self.pending_session_only = self.pending_session_only, set()
+        connection = pending.pop("connection", None)
+        # The window belongs to the displayed model; effort and compaction follow the next model.
+        order = {"session_window": 0, "model": 1}
+        for key, value in sorted(pending.items(), key=lambda kv: order.get(kv[0], 2)):
             if key == "reasoning_effort":
                 value = session.fit_effort(value, session.model_efforts(self.agent.cfg))
             try:
-                self.configure(key, value)
+                self.configure(key, value, connection if key == "model" else None,
+                               between_turns=True, session_only=key in local)
             except ControlError as exc:
                 return str(exc)
         return None
 
-    def turn(self, text: str, images: list[tuple[str, bytes]]) -> bool:
+    def turn(self, text: str | Resume, images: list[tuple[str, bytes]]) -> bool:
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
-        asked, at, sent = text, len(self.agent.items), time.time()
-        snap: dict[str, Any] = {}
-        self._turn_tools = 0
+        session.apply_conversation_settings(self.agent)
+        resuming = isinstance(text, Resume)
+        asked = text if isinstance(text, str) else "Try again"
+        at, sent = len(self.agent.items), time.time()
+        tools_before = self.agent.meta["tool_calls"]
+        entry = {"items": at, "commit": None, "text": asked[:4000], "time": sent}
+        if isinstance(asked, _CommandText):
+            original = attachments.reference_titles(asked.display["text"])
+            entry["command_title"] = session.clip_title(" ".join(original.split(maxsplit=1)).splitlines()[0])
+        slot: int | None = None
+        snap: dict[str, str | None] = {}
 
         def record(commit: str | None) -> None:
-            snap["commit"] = commit
             with self.lock:
-                self.save_messages(self.messages()
-                                   + [{"items": at, "commit": commit, "text": asked[:4000], "time": sent}])
-        # the snapshot of the files is taken while the model is first called: commands wait for it, the model does not
-        ready = self.snaps.checkpoint_async(asked.splitlines()[0][:80], record)
+                snap["commit"] = commit
+                # A retry has its own file boundary for offline edits, but no new rewindable message.
+                if slot is None:
+                    if not resuming:
+                        self.save_messages(self.messages() + [{**entry, "commit": commit}])
+                    return
+                # The reply finished first. Only fill in its own placeholder, never a later message's.
+                if commit and not resuming:
+                    records = self.messages()
+                    if slot < len(records) and records[slot] == entry:
+                        records[slot]["commit"] = commit
+                        self.save_messages(records)
+            if commit:
+                self.snaps.finish(commit, commit)
+
+        def finish_text() -> None:
+            # Whichever finishes last closes the checkpoint. No command ran, so later edits are never this turn's.
+            nonlocal slot
+            with self.lock:
+                if "commit" not in snap:
+                    # Session ordering and rewind need this message as soon as the reply goes idle.
+                    records = self.messages()
+                    slot = len(records)
+                    if not resuming:
+                        self.save_messages(records + [entry])
+                commit = snap.get("commit")
+            if commit:
+                self.snaps.finish(commit, commit)
+
+        # Consecutive replies may finish before their checkpoints. Keep the records in message order without
+        # delaying the next model call; commands still wait for their own checkpoint.
+        ready = self.snaps.checkpoint_async(asked.splitlines()[0][:80], record, after=self._last_snap)
         self._last_snap = ready
         self.agent.tools_gate = ready
-        parts = []
+        parts, pictures = [], []
         for _, data in images:
-            export.store_image(self.dir, data)
+            pictures.append(export.store_image(self.dir, data).name)
             parts.append(image_part(data))
-        if self.fresh:
+        if pictures:
+            # The live user bubble was shown before these files had names.
+            self.emit({"type": "stored_images", "n": self.asked_count(), "pictures": pictures})
+        prefix = ""
+        if isinstance(text, str):
             trusted = self.agent.cfg.get("project_instructions", True) is not False
-            text = session.context_block(self.cwd, project=trusted, mcp_names=self.mcp_names) + text
+            if not self.fresh and self.mcp_refresh is not None:
+                text = self.mcp_refresh + "\n\n" + text
+            prefix = interactive_context(self.agent, self.cwd, fresh=self.fresh, project=trusted,
+                                         mcp_names=self.mcp_names)
+            text = prefix + text
+            if isinstance(asked, _CommandText):
+                text = _CommandText(text, asked.display)
             self.fresh = False
-        elif self.mcp_refresh is not None:
-            text = self.mcp_refresh + "\n\n" + text
-        self.mcp_refresh = None
+            self.mcp_refresh = None
         t0 = time.time()
         kept: dict[str, Any] | None = None
 
@@ -1033,30 +1025,38 @@ class Controller:
                 self.agent.save_transcript()
                 self.agent.save_meta()
 
+        base_prompt = self.agent.prompt
+        status = ""
         try:
+            command = _shown(asked).get("command", {})
+            self.agent.prompt = base_prompt + turn_prompt.suffix(self, command=command)
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
             self._said = ""
             pending = self.agent.take_pending()
             with self.lock:
                 deferred, self.deferred = self.deferred, []
+                give_back = [_shown(e["text"])["text"] for e in self.waiting]
             pending += [(text, [p for _, data in images if (p := image_part(data))]) for text, images in deferred]
-            dropped = [text for text, _ in pending]
+            dropped = [_shown(text)["text"] for text, _ in pending]
             returned_images = [{"name": "image", "data": p["image_url"].split(",", 1)[1], "url": p["image_url"]}
                                for _, parts in pending for p in parts]
             # Never block stop on an unfinished initial snapshot, and skip diffing when no tool ran in this turn.
-            if ready.is_set() and self._turn_tools > 0:
+            if ready.is_set() and self.agent.meta["tool_calls"] > tools_before:
                 self.report_changes(snap.get("commit"))
+            else:
+                finish_text()
             # the person's own messages as typed go back to the input (not_sent also holds shared `!` output)
             self._interrupted_event = {"type": "turn_end", "status": "interrupted", "summary": "",
-                                       "not_sent": dropped, "give_back": list(self.queued),
+                                       "not_sent": dropped, "give_back": give_back,
                                        "returned_images": returned_images, "kept": bool(kept)}
             return False
         except SessionBusy:
             ready.wait()
             # taken by another process just now: the message was not sent, and goes back to the input
             self.elsewhere = True
-            self.emit({"type": "turn_end", "status": "error", "not_sent": [asked], "give_back": [asked],
+            unsent = [] if resuming else [_shown(asked)["text"]]
+            self.emit({"type": "turn_end", "status": "error", "not_sent": unsent, "give_back": unsent,
                        "summary": "The model is working on this session in another Freehand window or terminal; "
                                   "your message was not sent."})
             return False
@@ -1066,11 +1066,17 @@ class Controller:
             self.emit({"type": "turn_end", "status": "error", "summary": repr(exc)})
             return False
         finally:
+            self.agent.prompt = base_prompt
             self.agent.tools_gate = None
-        ready.wait()
-        self.report_changes(snap.get("commit"))
+            self.questions.finish_turn(status in ("replied", "done"))
+        if self.agent.meta["tool_calls"] > tools_before:
+            ready.wait()
+            self.report_changes(snap.get("commit"))
+        else:
+            finish_text()
         elapsed_s = round(time.time() - t0, 1)
-        self.emit({"type": "turn_end", "status": status, "summary": summary if status != "replied" else "",
+        self.emit({"type": "turn_end", "status": status, "turn": self.agent.meta["turn"],
+                   "summary": summary if status != "replied" else "",
                    "elapsed_s": elapsed_s})
         hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
                                       "elapsed_s": elapsed_s}, cwd=self.cwd, blocking=False)
@@ -1094,7 +1100,7 @@ class Controller:
 
     def messages(self) -> list[dict[str, Any]]:
         try:
-            return json.loads((self.dir / "messages.json").read_text(encoding="utf-8"))
+            return json.loads(osutil.read_text((self.dir / "messages.json")))
         except (FileNotFoundError, ValueError):
             return []
 
@@ -1116,6 +1122,7 @@ class Controller:
                 return
             first = not self.stopping
             self.stopping = True
+            self.questions.clear()
         if first:
             self.emit({"type": "stopping"})
         self.agent.cancel()
@@ -1125,11 +1132,113 @@ class Controller:
         if snap is not None:
             snap.wait()
 
+    def _check_open(self) -> None:
+        # A request can have resolved the controller just before another tab moved it to Trash.
+        if self.closed:
+            raise ControlError("This conversation is closed. Refresh the conversation list.")
+
+    @contextmanager
+    def lock_for_removal(self) -> Iterator[None]:
+        # Never queue behind a restore, a send or a checkout switch. In particular, switches take the
+        # workbench first, so attempting it last here is safe only with a non-blocking acquisition.
+        busy = "The conversation or workspace is busy. Please try again shortly."
+        with ExitStack() as stack:
+            def take(lock) -> None:
+                if not lock.acquire(blocking=False):
+                    raise ControlError(busy)
+                stack.callback(lock.release)
+
+            take(self.folder_lock)
+            take(self.lock)
+            self._check_open()
+            if self.busy or self.elsewhere or self.shell_proc is not None or self.waiting or self.deferred:
+                raise ControlError(busy)
+            # Text-only turns can finish first. The checkpoint callback still needs self.lock to save its record.
+            if self._last_snap is not None and not self._last_snap.is_set():
+                raise ControlError("The file checkpoint is still being saved. Please try again shortly.")
+            if self.workbench is not None:
+                take(self.workbench.lock)
+            # Another process can still be writing after its session lock has been released.
+            try:
+                stack.enter_context(session.checkpointing(self.dir, exclusive=True))
+            except RuntimeError as exc:
+                raise ControlError(str(exc)) from None
+            yield
+
     def idle(self) -> None:
         if self.busy:
             raise ControlError("This waits until the model is done.")
 
     # ---- the person's own commands -------------------------------------------------------------------------------- #
+    def switch_worktree(self, source: Path, target: Path, branch: str, *, saved: bool = False) -> dict[str, Any]:
+        """Rebind this idle conversation in place, preserving the agent, its transcript and SSE listeners."""
+        with self.folder_lock, self.lock:
+            return self._switch_locked(source, target, branch, saved=saved)
+
+    def _switch_locked(self, source: Path, target: Path, branch: str, *, saved: bool = False,
+                       selection: dict | None = None) -> dict[str, Any]:
+        """Caller holds folder_lock and lock, including when completing a turn."""
+        self._check_open()
+        self.idle()
+        if self.elsewhere or self.shell_proc is not None or self.waiting or self.deferred:
+            raise ControlError("Wait for this conversation and its shell commands to finish first.")
+        if self._last_snap is not None and not self._last_snap.is_set():
+            raise ControlError("Wait for the file checkpoint to finish first.")
+        try:
+            with self.session_lock():
+                if saved:
+                    reopen_checkout.resume_workdir(self, source, target)
+                else:
+                    self._move_workdir(source, target, branch, selection=selection)
+        except (OSError, ValueError) as exc:
+            raise ControlError("Could not save the new working folder.", detail=str(exc)) from None
+        state = self.state()
+        self.emit({"type": "worktree", "state": state})
+        return state
+
+    def _move_workdir(self, source: Path, target: Path, branch: str, *, selection: dict | None = None) -> None:
+        metadata, config = self.dir / "session.json", self.dir / "config.json"
+        info = json.loads(osutil.read_text(metadata))
+        cfg = json.loads(osutil.read_text(config))
+        if (not isinstance(info, dict) or not isinstance(cfg, dict) or info.get("cwd") != str(self.cwd)
+                or cfg.get("workdir") != str(source) or self.snaps.workdir.resolve() != source):
+            raise ControlError("The conversation folder changed. Reload before switching worktrees.")
+        project = session.project_path(info)
+        if not project:
+            raise ControlError("Choose a project conversation first.")
+        original = info.copy()
+        info.update(cwd=str(target), project=project)
+        conversation_branch.assigned(self.dir, source)
+        assigned = conversation_branch.current(target)
+        if target == Path(project).resolve():
+            info.pop("worktree", None)
+        else:
+            info["worktree"] = {"branch": branch, "base": ""}
+        snaps = Snapshots(self.dir, target)
+        self.snaps.bind_workdir()
+        from freehand import checkout_guard
+        with checkout_guard.binding(target):
+            session._atomic_write_json(config, {**cfg, "workdir": str(target)})
+            try:
+                session._atomic_write_json(metadata, info)
+                try:
+                    if assigned is not None:
+                        conversation_branch.save(self.dir, target, assigned, moved_from=source, selection=selection)
+                except (ControlError, OSError):
+                    session._atomic_write_json(metadata, original)
+                    raise
+            except (ControlError, OSError):
+                session._atomic_write_json(config, cfg)
+                raise
+        self._use_workdir(target, snaps)
+
+    def _use_workdir(self, target: Path, snaps: Snapshots) -> None:
+        self.cwd = target
+        self.agent.cfg["workdir"] = str(target)
+        self.snaps = snaps
+        self._file_reverts.clear()
+        hooks.attach(self.agent, self.dir, target, starting=False)
+
     def shell(self, command: str, share: bool = True) -> dict[str, Any]:
         """`!command`: run in the person's shell, in the working directory; the model gets the output with the next
         message unless *share* is off. The words the model reads are the terminal interface's."""
@@ -1139,6 +1248,8 @@ class Controller:
         box: list[Any] = []
         cancel = threading.Event()
         with self.lock:
+            self._check_open()
+            self.check_input()
             if self.shell_proc is not None:
                 raise ControlError("A shell command is already running. Stop it before starting another.")
             self.invalidate_suggestion()
@@ -1152,12 +1263,12 @@ class Controller:
 
         try:
             self.emit({"type": "shell_start", "command": command})
-            rc, output = inputs.run_shell(command, self.cwd, int(self.agent.cfg.get("tool_output_max_chars") or 40000),
-                                          started=started)
+            limit = int(self.agent.cfg.get("tool_output_max_chars") or 40000)
+            rc, output = inputs.run_shell(command, self.cwd, limit, started=started)
         finally:
             with self.lock:
                 self.shell_proc = self.shell_cancel = None
-        if box and box[0].returncode is not None and box[0].returncode < 0:
+        if box and inputs.stopped(box[0]):
             output += "\n[stopped]"
         if share:
             shared = f"I ran this command myself:\n$ {command}\n{output.rstrip()}\n[exit {rc}]"
@@ -1215,9 +1326,8 @@ class Controller:
                                     f"“{last['label']}”; these files are back to their earlier state: {files}.")
         return {"label": last["label"], "files": [{"status": s, "path": p} for s, p in done]}
 
-    def revert_files(self, paths: list[str]) -> dict[str, Any]:
-        """Put some of the files back as they were before the person's last message (a part of undo()); the model
-        is told with the next message, in the words undo uses."""
+    def revert_files(self, paths: list[str], commit: str | None = None, to: str | None = None) -> dict[str, Any]:
+        """Unlike undo, restore the entire selected files, including any edits made after the turn."""
         self.idle()
         self.invalidate_suggestion()
         self._wait_snapshot()
@@ -1227,40 +1337,43 @@ class Controller:
         if not entries:
             raise ControlError("There is no checkpoint to put these files back to.")
         last = entries[-1]
+        if commit is not None and last["commit"] != commit:
+            raise ControlError("The checkpoint changed. Review the latest changes and try again.")
         try:
-            done = self.snaps.restore_paths(last["commit"], paths)
+            before, done = self.snaps.restore_selected(last["commit"], paths, expected=to)
         except SnapshotError as exc:
             raise ControlError(f"The files could not be restored: {exc}") from None
         if done:
+            self._file_reverts[before] = (last["commit"], [p for _, p in done])
+            if len(self._file_reverts) > 16:
+                del self._file_reverts[next(iter(self._file_reverts))]
             files = ", ".join(p for _, p in done[:20]) + (f" and {len(done) - 20} more" if len(done) > 20 else "")
             self.agent.notes.append(f"[harness] the user undid the file changes made since their message "
                                     f"“{last['label']}”; these files are back to their earlier state: {files}.")
-        return {"label": last["label"], "files": [{"status": s, "path": p} for s, p in done]}
+        return {"label": last["label"], "files": [{"status": s, "path": p} for s, p in done],
+                "recovery": before if done else None}
 
     def cut_point(self, record: dict[str, Any] | None, text: str, nth: int) -> int | None:
         """Where the transcript goes back to: before the message's item. None when a context edit took it out."""
-        items, snippet = self.agent.items, text.strip()[:200]
-        found = [i for i, item in enumerate(items) if snippet and snippet in ui.user_item_text(item)]
-        if record is not None:
-            at = int(record.get("items") or 0)
-            if any(at <= i <= at + 2 for i in found) and self.agent.valid_pairs(items[:at]):
-                return at
-        if not found:
-            return None
-        cut = found[min(nth, len(found) - 1)]
-        return cut if self.agent.valid_pairs(items[:cut]) else None
+        return rewind.cut_point(self.agent, record, text, nth)
+
+    def _local_record(self, record: dict) -> dict:
+        if "worktree_commits" in record:
+            return dict(record, commit=record["worktree_commits"].get(str(self.snaps.workdir.resolve())))
+        return record
 
     def rewind_preview(self, n: int) -> dict[str, Any]:
         self.idle()
-        shown, records = self.asked(), self.messages()
-        if not 0 <= n < len(shown):
+        count, records = self.asked_count(), self.messages()
+        if not 0 <= n < count:
             raise ControlError("There is no such message to go back to.")
-        at = n - (len(shown) - len(records))
-        record = records[at] if 0 <= at < len(records) else None
+        at = n - (count - len(records))
+        record = self._local_record(records[at]) if 0 <= at < len(records) else None
         if self._last_snap is not None and not self._last_snap.is_set():
             return {"files": [],
                     "off": "The file checkpoint is still being saved. Only the conversation will be undone."}
-        if self.snaps.disabled or not record or not record.get("commit"):
+        if (self.snaps.disabled or not record or not record.get("commit")
+                or not self.snaps.has_checkpoint(record["commit"])):
             return {"files": [], "off": self.snaps.disabled or "No saved file checkpoint for this message."}
         try:
             return {"files": self.snaps.preview_restore_to(record["commit"])}
@@ -1270,72 +1383,80 @@ class Controller:
     def rewind(self, n: int, what: str, force: bool = False) -> dict[str, Any]:
         """Back to before the person's message number *n*: the "conversation", the "code", or "both". Returns the
         message's text, for the input, and the files whose changes by someone else *force* overwrote (put_back()
-        restores them). The notes to the model are the terminal interface's."""
+        restores them)."""
         self.idle()
         self.invalidate_suggestion()
-        self._wait_snapshot()
+        code, talk = what in ("code", "both"), what in ("conversation", "both")
+        if code:
+            self._wait_snapshot()
         shown = self.asked()
         if not 0 <= n < len(shown) or what not in ("conversation", "code", "both"):
             raise ControlError("There is no such message to go back to.")
         records = self.messages()
         offset = len(shown) - len(records)                 # records line up with the newest messages
-        record = records[n - offset] if 0 <= n - offset < len(records) else None
+        record = self._local_record(records[n - offset]) if 0 <= n - offset < len(records) else None
         firsts = [(e["text"].strip().splitlines() or [""])[0] for e in shown]
         text = shown[n]["text"]
         self.agent.prepare_rewind()
         cut = self.cut_point(record, text, sum(1 for f in firsts[:n] if f == firsts[n]))
         changes: list[tuple[str, str]] = []
-        if record and record.get("commit") and not self.snaps.disabled:
-            try:
-                changes = self.snaps.changes_since(record["commit"])
-            except SnapshotError:
-                changes = []
-        code, talk = what in ("code", "both"), what in ("conversation", "both")
         if talk and cut is None:
             raise ControlError("A context edit took this message out of the transcript; only the files can go back.")
-        if code and not talk and not changes:
-            raise ControlError("The files have not changed since this message.")
-        more = f" and {len(changes) - 20} more" if len(changes) > 20 else ""
-        listing = ", ".join(p for _, p in changes[:20]) + more
         overwritten: list[str] = []
-        if code and record and changes:
+        if (code and record and record.get("commit") and not self.snaps.disabled
+                and self.snaps.has_checkpoint(record["commit"])):
             try:
                 changes = self.snaps.restore_to(record["commit"], require_end=True, force=force)
                 overwritten = self.snaps.overwritten[1] if self.snaps.overwritten else []
-                more = f" and {len(changes) - 20} more" if len(changes) > 20 else ""
-                listing = ", ".join(p for _, p in changes[:20]) + more
             except SnapshotError as exc:
                 raise ControlError(f"The files could not be restored: {exc}") from None
+        if not talk and not changes:
+            raise ControlError("The files have not changed since this message.")
         if talk and cut is not None:
             with self.lock:
                 self.agent.rewind_to(cut)
+                self.agent.meta.pop("workspace", None)
+                self.questions.clear()
+                self.agent.meta.update(status="idle", finish_summary=None)
                 self.agent.journal("rewind", users=n)
                 self.agent.save_meta()
                 self.mine()
-            self.save_messages(records[:max(n - offset, 0)])
+                # A background checkpoint may just have filled in an earlier message's placeholder. Keep it,
+                # and truncate under the same lock as record() so a late callback cannot restore withdrawn rows.
+                self.save_messages(self.messages()[:max(n - offset, 0)])
             self.fresh = self.fresh or cut == 0
-            if not code and changes:
-                self.agent.notes.append("[harness] the user rewound the conversation to before one of their messages; "
-                                        f"the files kept the changes made after it: {listing}.")
         elif code and changes:
+            more = f" and {len(changes) - 20} more" if len(changes) > 20 else ""
+            listing = ", ".join(p for _, p in changes[:20]) + more
             self.agent.notes.append(f"[harness] the user put the files back as they were before their message "
                                     f"“{firsts[n][:80]}”: {listing}.")
-        return {"text": text if talk else "", "files": len(changes) if code else 0, "conversation": talk,
+        restored = shown[n].get("display") or {"text": text}
+        return {**(restored if talk else {"text": ""}), "files": len(changes) if code else 0, "conversation": talk,
                 "overwritten": overwritten}
 
-    def put_back(self) -> dict[str, Any]:
-        """Put back the person's own changes that a forced rewind overwrote; the model is told with the next message."""
+    def put_back(self, recovery: str | None = None) -> dict[str, Any]:
+        """Put back changes replaced by a single-file revert or forced rewind."""
         self.idle()
         self.invalidate_suggestion()
         self._wait_snapshot()
-        if not self.snaps.overwritten:
+        expected = None
+        if recovery is not None:
+            if recovery not in self._file_reverts:
+                raise ControlError("This file recovery is no longer available.")
+            before = recovery
+            expected, paths = self._file_reverts[recovery]
+        elif self.snaps.overwritten:
+            before, paths = self.snaps.overwritten
+        else:
             raise ControlError("There are no overwritten changes to put back.")
-        before, paths = self.snaps.overwritten
         try:
-            done = self.snaps.restore_paths(before, paths)
+            _, done = self.snaps.restore_selected(before, paths, expected=expected)
         except SnapshotError as exc:
             raise ControlError(f"The files could not be restored: {exc}") from None
-        self.snaps.overwritten = None
+        if recovery is not None:
+            self._file_reverts.pop(recovery, None)
+        else:
+            self.snaps.overwritten = None
         if done:
             files = ", ".join(p for _, p in done[:20]) + (f" and {len(done) - 20} more" if len(done) > 20 else "")
             self.agent.notes.append(f"[harness] the user put back their own changes to these files: {files}.")
@@ -1364,17 +1485,15 @@ class Controller:
                 raise ControlError("A context edit took the next message out of the transcript, so the conversation "
                                    "cannot be cut after this reply.")
             items = items[:cut]
-        d = session.create(self.cwd, interactive=True, project=session.project_path(session.info(self.dir)) is not None)
+        d = conversation_tree.child(self.dir, self.cwd)
         for name in ("config.json", "prompt.md", "snapshots.json"):
             if (self.dir / name).exists():
                 shutil.copy2(self.dir / name, d / name)
-        for name in ("images", "snapshots.git"):
+        for name in ("images", imagefiles.DIRECTORY, "snapshots.git"):
             if (self.dir / name).is_dir():
                 shutil.copytree(self.dir / name, d / name)
         (d / "log").mkdir(exist_ok=True)
-        journal = self.dir / "log" / "journal.jsonl"
-        if journal.exists():
-            shutil.copy2(journal, d / "log" / "journal.jsonl")
+        session.copy_journal(self.dir, d)
         if n + 1 < len(shown):                             # what came after, taken back as a rewind takes it back
             with open(d / "log" / "journal.jsonl", "a", encoding="utf-8") as f:
                 f.write(json.dumps({"ts": round(time.time(), 3), "turn": self.agent.meta.get("turn", 0),
@@ -1382,6 +1501,8 @@ class Controller:
         session._atomic_write_json(d / "messages.json", kept)
         (d / ".state").mkdir(exist_ok=True)
         meta = {**self.agent.meta, "status": "idle", "finish_summary": None}
+        if n + 1 < len(shown):
+            meta.pop("workspace", None)
         session._atomic_write_json(d / ".state" / "meta.json", meta)
         copy = Agent(d)                                    # writes the transcript with its hash and last good copy
         copy.log_to_stderr = False
@@ -1395,11 +1516,47 @@ class Controller:
 
     IMAGE_FILE_MAX = 20_000_000
 
+    def reply_image_path(self, raw: str, turn: str) -> Path | None:
+        if not turn.isascii() or not turn.isdecimal() or len(turn) > 16:
+            return None
+        # Each model call has its own journal turn. A later chart can reuse the same temporary filename.
+        # Keep these with the blobs copied by a fork, never among the numbered user attachments.
+        folder = self.dir / imagefiles.DIRECTORY
+        saved = folder / f"reply-{turn}-{hashlib.sha256(raw.encode()).hexdigest()}"
+        return None if osutil.is_link(folder) or osutil.is_link(saved) else saved
+
+    def reply_image(self, raw: str, turn: str) -> tuple[bytes, str]:
+        """Freeze only inline images actually requested by the page, not file previews or Markdown examples."""
+        from freehand.server import ApiError
+        saved = self.reply_image_path(raw, turn)
+        if saved is None:
+            return self.image_file(raw)
+        folder = saved.parent
+        try:
+            if saved.is_file():
+                return self.image_file(str(saved))
+        except (OSError, ApiError):  # A damaged snapshot can be replaced if the original is still there.
+            pass
+        data, kind = self.image_file(raw)
+        try:
+            folder.mkdir(mode=0o700, exist_ok=True)
+            if osutil.is_link(folder):
+                return data, kind
+            file = tempfile.NamedTemporaryFile(dir=folder, delete=False)
+            try:
+                with file:
+                    file.write(data)
+                osutil.replace(file.name, saved)
+            finally:
+                Path(file.name).unlink(missing_ok=True)
+        except OSError:
+            pass  # A read-only session must still display the original image.
+        return data, kind
+
     def image_file(self, raw: str) -> tuple[bytes, str]:
         """An image the model shows in a reply (`![...](path)`): read for the page, but only an image (by its bytes),
         and only from the working directory, its Git worktrees, the session or the temp directories, so a reply
         cannot put an unrelated file of the machine on the page."""
-        import tempfile
         from freehand import workbench
         from freehand.runtime.agent import image_mime
         from freehand.server import ApiError
@@ -1428,31 +1585,106 @@ class Controller:
         return {"items": rows, "tokens": tokens, "window": self.agent.cfg.get("context_window"),
                 "path": str(self.dir / "transcript.json")}
 
-    def configure(self, key: str, value: Any) -> None:
+    def _save_config(self, changes: dict[str, Any]) -> None:
+        cfg = json.loads(osutil.read_text(self.dir / "config.json"))
+        if "compaction" in changes:
+            cfg.pop("compaction_percent", None)
+        cfg.update(changes)
+        session._atomic_write_json(self.dir / "config.json", cfg)
+        if "compaction" in changes:
+            self.agent.cfg.pop("compaction_percent", None)
+        self.agent.cfg.update(changes)
+
+    def move(self, connection: Any, model: Any) -> None:
+        """Continue this conversation on *model* of another saved connection."""
+        from freehand import connections
+        from freehand.workbench import WorkbenchError
+        if not isinstance(model, str) or not model:
+            raise ControlError("model cannot be set here.")
+        try:
+            changes, removed = connections.session_route(
+                connection, model, Path(self.agent.cfg.get("workdir") or self.cwd),
+                self.agent.cfg.get("reasoning_effort"))
+            connections.move_session(self.agent, changes, removed)
+        except (WorkbenchError, ValueError) as exc:
+            raise ControlError(str(exc)) from None
+        connections.write_session_route(self.dir / "config.json", changes, removed)
+        self.mine()                                  # the move is journaled
+
+    def configure(self, key: str, value: Any, connection: Any = None, *,
+                  between_turns: bool = False, session_only: bool = False) -> None:
         """The model or the reasoning effort of this session (and, like /model, of new ones). Chosen while the model
-        works, it is set when the turn is over: a turn does not change model halfway."""
-        if key == "reasoning_effort":
+        works, it is set when the turn is over: a turn does not change model halfway. A model of another saved
+        *connection* moves this conversation there; the default for new conversations stays what it was."""
+        if key != "model" or connection == (self.agent.cfg.get("connection_id") or "current"):
+            connection = None
+        # A flow edit validates against the destination connection, not the one finishing this turn.
+        if key == "reasoning_effort" and not (session_only and self.busy and not between_turns):
             model = self.pending.get("model") or self.agent.cfg.get("model")
             offered = session.model_efforts(self.agent.cfg, model)
             if value not in offered:
                 raise ControlError(f"{model} takes the effort {ui.efforts_text(offered)}." if offered
                                    else f"The reasoning effort of {model} cannot be set.")
-        if key in ("progress_updates", "next_question"):
+        if key in session.CONVERSATION_DEFAULTS:
             if type(value) is not bool:
                 raise ControlError(f"{key} must be true or false.")
-        elif key == "compaction":
-            from freehand.runtime.compaction import validate
+            session.save_setting(key, value)
+            self.refresh_conversation_settings()
+            return
+        if key in ("read_only", "input_locked"):
+            if type(value) is not bool:
+                raise ControlError(f"{key} must be true or false.")
+        elif key == "session_window":
+            if value is not None and (type(value) is not int or not 1 <= value <= 100_000_000):
+                raise ControlError("Invalid context_window token limit.")
+        elif key in ("compaction", "session_compaction"):
             try:
-                value = validate(value)
+                value = compaction_settings.validate(value)
             except ValueError as exc:
                 raise ControlError(str(exc)) from None
         elif key not in ("model", "reasoning_effort") or not isinstance(value, str) or not value:
             raise ControlError(f"{key} cannot be set here.")
         with self.lock:
-            if self.busy:
+            if key in ("read_only", "input_locked"):
+                self.idle()
+                if self.elsewhere or self.locked_elsewhere():
+                    raise ControlError("The model is working on this session elsewhere.")
+                locked = key == "input_locked" and value
+                modes = {"read_only": key == "read_only" and value, "input_locked": locked}
+                if locked:
+                    from freehand import scheduler
+                    scheduler.revoke(self.dir.name)
+                self._save_config(modes)
+                self.agent.load_prompt()
+                self.emit({"type": "input_mode", **modes})
+                return
+            if self.busy and not between_turns:
+                if key in ("compaction", "session_compaction"):
+                    # Both controls edit the same setting; the last choice also determines its scope.
+                    self.pending.pop("compaction" if key == "session_compaction" else "session_compaction", None)
+                if session_only:
+                    self.pending_session_only.add(key)
+                else:
+                    self.pending_session_only.discard(key)
                 self.pending[key] = value
+                if key == "model":                   # the connection belongs to the model chosen last
+                    self.pending.pop("connection", None)
+                    if connection:
+                        self.pending["connection"] = connection
                 return
         self.suggestions.cancel()
+        if connection:
+            self.move(connection, value)
+            return
+        if key == "session_window":
+            self._save_config(session.set_window(self.agent.cfg, value))
+            return
+        if key in ("compaction", "session_compaction"):
+            native = compaction_settings.for_window(value, self.agent.cfg.get("context_window"))
+            self._save_config({"compaction": native})
+            if key == "compaction":
+                session.save_setting(key, value)
+            return
         changes: dict[str, Any] = {key: value}
         if key == "model":
             gw = self.agent.cfg.get("gateway")
@@ -1464,14 +1696,10 @@ class Controller:
                     raise ControlError(str(exc)) from None
                 changes.update(route)
             changes.update(session.model_changes(self.agent.cfg, value))
-        cfg = json.loads((self.dir / "config.json").read_text(encoding="utf-8"))
-        cfg.update(changes)
-        session._atomic_write_json(self.dir / "config.json", cfg)
-        self.agent.cfg.update(changes)
-        if key == "progress_updates":
-            self.agent.load_prompt()
+        self._save_config(changes)
         self.mine()                                  # a switch of API is journaled
         if key in ("model", "reasoning_effort"):
-            session.save_session_setting(self.agent.cfg, key, value)
+            if not session_only:
+                session.save_session_setting(self.agent.cfg, key, value)
         else:
             session.save_setting(key, value)

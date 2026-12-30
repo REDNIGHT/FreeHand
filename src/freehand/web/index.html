@@ -10,12 +10,33 @@
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/workbench.css">
 <link rel="stylesheet" href="/panels.css">
+<link rel="stylesheet" href="/scheduler.css">
+<link rel="stylesheet" href="/task-panel.css">
+<link rel="stylesheet" href="/bot-panel.css">
+<link rel="stylesheet" href="/session-info.css">
+<link rel="stylesheet" href="/net-skills.css">
+<link rel="stylesheet" href="/composer.css">
+<link rel="stylesheet" href="/dispatch-panel.css">
+<link rel="stylesheet" href="/checkout-bar.css">
+<link rel="stylesheet" href="/checkout-draft.css">
+<link rel="stylesheet" href="/worktree-form.css">
+<link rel="stylesheet" href="/worktree-snapshot.css">
+<link rel="stylesheet" href="/project-init.css">
+<link rel="stylesheet" href="/project-panel.css">
+<link rel="stylesheet" href="/waterfall.css">
+<link rel="stylesheet" href="/conversation-tree.css">
+<link rel="stylesheet" href="/user-message.css">
+<link rel="stylesheet" href="/command-chips.css">
+<link rel="stylesheet" href="/timeline-history.css">
+<link rel="stylesheet" href="/timeline-bookmarks.css">
+<link rel="stylesheet" href="/trim.css">
 <link rel="stylesheet" href="/file-icons.css">
 </head>
 <body>
 <script src="/pen.js"></script>
 <script src="/splash.js"></script>
 <script src="/welcome-motion.js"></script>
+<div class="window-drag"></div>
 <div id="app">
   <aside id="side" aria-label="Sessions">
     <div class="drag"></div>
@@ -23,18 +44,26 @@
       <span class="logo">
         <img class="on-light" src="logo-on-light.svg" alt="Freehand">
         <img class="on-dark" src="logo-on-dark.svg" alt="Freehand">
+        <span id="service-wrap" hidden>
+          <button id="service" class="quiet" type="button" aria-describedby="service-card"></button>
+          <span id="service-card" role="tooltip" hidden></span>
+        </span>
       </span>
-      <span class="brand-tools">
-        <button id="hide-side" class="icon" type="button" aria-label="Hide the sidebar"></button>
-      </span>
+      <nav class="primary-nav" aria-label="Navigation">
+        <button id="settings" class="nav-action" type="button" title="Settings" aria-label="Settings"></button>
+        <button id="quick" class="nav-action" type="button" aria-label="Quick switcher"></button>
+        <button id="inbox" class="nav-action" type="button" title="Activity: running, failed and unread conversations"
+                aria-label="Activity">
+          <span class="activity-counts">
+            <span class="badge asks" role="img" hidden></span>
+            <span class="badge running" role="img" hidden></span>
+            <span class="badge unread" role="img" hidden></span>
+          </span>
+        </button>
+        <button id="new" class="new" type="button" aria-current="page" aria-label="New conversation"></button>
+        <button id="hide-side" class="nav-action" type="button" aria-label="Hide the sidebar"></button>
+      </nav>
     </div>
-    <nav class="primary-nav" aria-label="Navigation">
-      <button id="new" class="new" type="button" aria-current="page"><span>New conversation</span>
-        <kbd data-key="N"></kbd></button>
-      <button id="quick" class="nav-action" type="button" title="Quick switcher" aria-label="Quick switcher"></button>
-      <button id="inbox" class="nav-action" type="button" title="Activity: running, failed and unread conversations"
-              aria-label="Activity"><span>Activity</span></button>
-    </nav>
     <label class="find" hidden><span class="sr">Search sessions</span>
       <input id="find" type="search" placeholder="Search sessions" autocomplete="off" spellcheck="false">
     </label>
@@ -55,6 +84,14 @@
       <section id="projects" aria-labelledby="projects-heading">
         <div class="side-head"><h2 id="projects-heading">Projects</h2>
           <span class="side-tools">
+            <span class="session-views" role="group" aria-label="Conversation view">
+              <button id="list-view" class="icon" type="button" aria-pressed="true"
+                      title="List" aria-label="List"></button>
+              <button id="tree-view" class="icon" type="button" aria-pressed="false"
+                      title="Tree" aria-label="Tree"></button>
+              <button id="waterfall-view" class="icon" type="button" aria-pressed="false"
+                      title="Waterfall" aria-label="Waterfall"></button>
+            </span>
             <button id="add-project" class="icon" type="button" title="Add a project: a folder to work in"
                     aria-label="Add a project"></button>
           </span>
@@ -62,15 +99,29 @@
         <div id="project-list"></div>
       </section>
       <div id="session-search" hidden></div>
+      <div id="conversation-tree" hidden>
+        <div class="side-head"><h2>Projects</h2>
+          <span class="side-tools">
+            <button id="tree-add" type="button" class="icon" aria-label="Add a project"></button>
+          </span>
+        </div>
+        <div id="tree-groups"></div>
+      </div>
+      <div id="waterfall" hidden>
+        <div class="side-head"><h2>Waterfall</h2><span class="side-tools"></span></div>
+        <div id="wf-projects"></div>
+        <div id="wf-board"></div>
+      </div>
+      <div id="sidebar-history" hidden>
+        <div class="history-head">
+          <button id="history-back" type="button" aria-label="Back to previous list"></button>
+          <label class="find">
+            <input id="history-find" type="search" autocomplete="off" spellcheck="false">
+          </label>
+        </div>
+        <div id="history-list"></div>
+      </div>
     </nav>
-    <footer class="side-foot">
-      <button id="settings" class="quiet" type="button"><span>Settings</span></button>
-      <span id="service-wrap" hidden>
-        <button id="service" class="quiet" type="button" aria-describedby="service-card"></button>
-        <span id="service-card" role="tooltip" hidden></span>
-      </span>
-      <span id="about"></span>
-    </footer>
   </aside>
 
   <main>
@@ -89,38 +140,53 @@
     <div id="findbar" role="search" hidden>
       <input id="findtext" type="search" placeholder="Find in this conversation" aria-label="Find in this conversation"
              autocomplete="off" spellcheck="false">
-      <span id="findcount"></span>
-      <button id="findprev" class="icon" type="button" aria-label="Previous match">↑</button>
-      <button id="findnext" class="icon" type="button" aria-label="Next match">↓</button>
-      <button id="findclose" class="icon" type="button" aria-label="Close">✕</button>
+      <span id="findcount" role="status"></span>
+      <button id="findprev" class="icon" type="button" aria-label="Previous match"></button>
+      <button id="findnext" class="icon" type="button" aria-label="Next match"></button>
+      <button id="findscope" class="icon" type="button" aria-haspopup="menu" aria-expanded="false"
+              aria-label="Search scope: Conversation" title="Search scope: Conversation"></button>
+      <button id="findclose" class="icon" type="button" aria-label="Close"></button>
+      <button id="findwork" type="button" hidden>Search agent work →</button>
     </div>
-    <!-- not a live region: a reply streams into it a few words at a time; #announce says when it is done -->
-    <div id="log"></div>
+    <div id="chat-body">
+      <!-- not a live region: a reply streams into it a few words at a time; #announce says when it is done -->
+      <div id="log"></div>
+      <dialog id="picture" class="picture" tabindex="-1" aria-label="Image preview"></dialog>
+    </div>
     <div id="announce" class="sr" role="status" aria-live="polite"></div>
     <div id="dock">
       <button id="latest" class="chip" type="button" hidden>Back to latest ↓</button>
+      <section id="dispatch-panel" hidden></section>
       <section id="outbox" aria-label="Waiting messages" hidden></section>
       <div id="notice" hidden></div>
       <div id="popup" class="menu" role="listbox" aria-label="Suggestions" hidden></div>
-      <form id="composer" autocomplete="off">
-        <div id="thumbs" hidden></div>
-        <div id="input-wrap">
-        <textarea id="input" rows="1" placeholder="Ask anything, or describe a task" aria-label="Message to the model"
-                  autofocus></textarea>
-          <div id="next-question" role="note" aria-label="Suggested next message" hidden>
-            <span id="next-question-text"></span><kbd aria-hidden="true">Tab</kbd>
+      <section id="questions" aria-label="Questions for you" aria-live="polite" hidden></section>
+      <div id="composer-row">
+        <button id="create-session" class="icon" type="button" hidden
+                title="Create a conversation using this text as the title, without sending a message">New</button>
+        <button id="attach" class="icon" type="button" title="Add images or files (or paste, or drop them here)"
+                aria-label="Attach images or files"></button>
+        <form id="composer" autocomplete="off">
+          <div id="thumbs" hidden></div>
+          <div id="input-wrap">
+            <textarea id="input" rows="1" placeholder="Ask anything, or describe a task"
+                      aria-label="Message to the model" autofocus></textarea>
+            <div id="command-marks" hidden></div>
+            <div id="next-question" role="note" aria-label="Suggested next message" hidden>
+              <span id="next-question-text"></span><kbd aria-hidden="true">Tab</kbd>
+            </div>
           </div>
-        </div>
-        <div class="bar">
-          <button id="attach" class="icon" type="button" title="Add images or files (or paste, or drop them here)"
-                  aria-label="Attach images or files"></button>
-          <span class="grow"></span>
-          <button id="model" class="chip" type="button" title="Model and reasoning effort" hidden></button>
-          <button id="send" class="round" type="submit" title="Send (Enter)"></button>
-        </div>
-      </form>
+        </form>
+        <button id="send" class="round" type="submit" form="composer" title="Send (Enter)"></button>
+      </div>
+      <div id="composer-tools">
+        <button id="read-only" class="icon" type="button" aria-label="Conversation mode"
+                aria-haspopup="menu" aria-expanded="false" hidden></button>
+        <button id="model" class="chip" type="button" title="Model and reasoning effort" hidden></button>
+      </div>
       <div id="hint"></div>
     </div>
+    <progress id="context-usage" hidden></progress>
   </main>
 
   <div id="scrim"></div>
@@ -136,13 +202,43 @@
 <input id="file" type="file" multiple hidden>
 <script src="/file-icons.js"></script>
 <script src="/md.js"></script>
+<script src="/history-window.js"></script>
+<script src="/timeline-bookmarks.js"></script>
 <script src="/timeline.js"></script>
+<script src="/history-update.js"></script>
 <script src="/state.js"></script>
+<script src="/conversation-tree.js"></script>
+<script src="/reopen-checkout.js"></script>
+<script src="/trim.js"></script>
+<script src="/animation-preview.js"></script>
+<script src="/text-quotes.js"></script>
+<script src="/command-chips.js"></script>
+<script src="/session-open.js"></script>
+<script src="/dispatch-panel.js"></script>
+<script src="/reading-bookmark.js"></script>
 <script src="/app.js"></script>
 <script src="/suggestions.js"></script>
 <script src="/i18n.js"></script>
+<script src="/worktree-snapshot.js"></script>
+<script src="/checkout-activity.js"></script>
 <script src="/workbench.js"></script>
 <script src="/terminal.js"></script>
+<script src="/merge-target.js"></script>
+<script src="/checkout-bar.js"></script>
+<script src="/hg-draft.js"></script>
+<script src="/project-init.js"></script>
+<script src="/worktree-form.js"></script>
+<script src="/branch-prefix.js"></script>
+<script src="/checkout-draft.js"></script>
 <script src="/panels.js"></script>
+<script src="/project-rules.js"></script>
+<script src="/commit-stats.js"></script>
+<script src="/project-panel.js"></script>
+<script src="/waterfall.js"></script>
+<script src="/scheduler.js"></script>
+<script src="/task-panel.js"></script>
+<script src="/bot-panel.js"></script>
+<script src="/net-skills.js"></script>
+<script src="/session-info.js"></script>
 </body>
 </html>

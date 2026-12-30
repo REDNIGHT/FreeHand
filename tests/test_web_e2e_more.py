@@ -15,8 +15,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 import test_web_e2e as e2e
+from browser_ui import review_screenshots
 from fakes import FakeResponses, call, say, send_json, send_sse, stream_events
-from freehand import server, session
+from freehand import server, session, usercommands
 from freehand.runtime.agent import Agent
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5E"
@@ -143,6 +144,32 @@ window.freehandDesktop = { platform: 'darwin', attention() {}, focus() {},
   onCommand: (fn) => { window.__command = fn; } };"""
 
 
+NOTIFY_SWITCH = """document.querySelector('#dialog .switch[aria-label="Notify when a reply is ready"]')"""
+
+
+@pytest.mark.parametrize("desktop,mode", [(False, None), (True, None), (True, "bell"), (True, "off")])
+def test_background_count_does_not_enable_reply_cards(tmp_path, isolated_home, page, desktop, mode):
+    if mode:
+        session.save_setting("notify", mode)
+    srv = FakeResponses([])
+    httpd, hub = serve(tmp_path, srv.url, page, before=DESKTOP_NOTIFY if desktop else NOTIFY)
+    try:
+        page.wait_for(f"view.notify === {json.dumps(mode)}")
+        if desktop:
+            page.eval("window.count = 0; freehandDesktop.attention = () => count++; true")
+        page.eval("document.hasFocus = () => false; ended('demo', 'Report', 'The model is done.')")
+        assert page.eval("__notes.length") == 0
+        if desktop:
+            assert page.eval("[count, __desk.length]") == [1, 0]
+        page.eval("void openSettings('defaults')")
+        page.wait_for(f"Boolean({NOTIFY_SWITCH})")
+        assert page.eval(f"{NOTIFY_SWITCH}.getAttribute('aria-checked')") == "false"
+        assert session.load_settings().get("notify") == mode
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd, srv)
+
+
 def test_in_the_desktop_app_a_finished_session_notifies_through_the_app(tmp_path, isolated_home, page):
     def slow(body):
         time.sleep(2)
@@ -153,7 +180,7 @@ def test_in_the_desktop_app_a_finished_session_notifies_through_the_app(tmp_path
     try:
         page.eval("void openSettings('defaults')")
         page.wait_for(f"Boolean({pane}) && {pane}.textContent.includes('Notifications')")
-        page.eval("document.querySelector('#dialog .switch[aria-label=\"Notify when a reply is ready\"]').click()")
+        page.eval(f"{NOTIFY_SWITCH}.click()")
         deadline = time.time() + 10
         while session.load_settings().get("notify") != "system" and time.time() < deadline:
             time.sleep(0.05)
@@ -194,7 +221,11 @@ def test_the_drawer_leaves_the_input_in_sight_and_closes_from_beside_it(tmp_path
             page.set_viewport(width, 800)
             page.eval("showChanges()")
             page.wait_for("!$('drawer').hidden && view.drawer === 'changes'")
+            # The sidebar slides off screen at the breakpoint. Measure the final layout, not an in-between frame.
+            page.wait_for("!$('side').getAnimations().some(a => a.transitionProperty === 'transform')")
             assert page.eval(clear), f"the drawer covers the input at {width}px"
+            # Crossing the overlay breakpoint can leave the sidebar mid-slide after the drawer is ready.
+            page.wait_for("!$('side').getAnimations().some(a => a.transitionProperty === 'transform')")
             assert page.eval("$('side').getBoundingClientRect().right <= 0") == (width <= 1320)
             assert page.eval("document.documentElement.scrollWidth - innerWidth") <= 1
         page.eval("$('menu').click()")                        # the sidebar, over the page beside the drawer
@@ -311,7 +342,7 @@ def test_settings_ask_before_removing_or_replacing_and_say_what_they_did(tmp_pat
                                             "origin": base})
         page.eval("void openSettings('defaults')")
         page.wait_for(f"Boolean({pane}) && {pane}.textContent.includes('Notifications')")
-        page.eval("document.querySelector('#dialog .switch[aria-label=\"Notify when a reply is ready\"]').click()")
+        page.eval(f"{NOTIFY_SWITCH}.click()")
         page.wait_for(f"{pane}.textContent.includes('Notifications are blocked for this page')")
         assert session.load_settings().get("notify") is None
         assert not page.exceptions, page.exceptions
@@ -374,8 +405,12 @@ def test_a_reply_stopped_midway_stays_and_the_model_goes_on_from_it(tmp_path, is
     assert "Half of a reply" in json.dumps(srv.requests[1]["input"])
 
 
-def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home, page):
+@pytest.mark.parametrize("after_tool", [False, True])
+def test_try_again_keeps_images_and_completed_steps(tmp_path, isolated_home, page, after_tool, monkeypatch):
     bodies = []
+    answer = "Build #42 passed." if after_tool else "answer 2"
+    if after_tool:
+        monkeypatch.setattr(Agent, "_retry_limit", lambda self, key: 0)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -383,11 +418,18 @@ def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home
 
         def do_POST(self):
             bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-            if len(bodies) == 1:
-                send_json(self, 401, {"error": {"message": "bad key"}})
+            if len(bodies) == (2 if after_tool else 1):
+                if after_tool:
+                    send_json(self, 502, {"error": {"message": "Bad Gateway"}})
+                else:
+                    send_json(self, 401, {"error": {"message": "bad key"}})
                 return
+            output = [say(answer)]
+            if after_tool and len(bodies) == 1:
+                output = [call("bash", 1, command="echo checkpoint-42; echo done >> progress.txt",
+                               description="Check the latest build")]
             send_sse(self, stream_events({"id": "r", "status": "completed", "model": "fake",
-                                          "output": [say(f"answer {len(bodies)}")], "usage": {}}))
+                                          "output": output, "usage": {}}))
     fake = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=fake.serve_forever, daemon=True).start()
     project = tmp_path / "project"
@@ -396,10 +438,26 @@ def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home
     try:
         page.eval(f"view.images.push({{name: 'dot.png', data: {base64.b64encode(PNG).decode()!r}, "
                   "url: 'data:image/png;base64,' + " + repr(base64.b64encode(PNG).decode()) + "}); drawThumbs()")
-        send(page, "what is in it")
+        send(page, "Check the latest build for this change." if after_tool else "what is in it")
         page.wait_for("Boolean(document.querySelector('.receipt.err .again'))", timeout=20)
+        if after_tool:
+            start = page.eval("performance.timeOrigin")
+            page.call("Page.reload")
+            page.wait_for(f"performance.timeOrigin !== {start} && Boolean(document.querySelector('.again'))")
+            review_screenshots(page, "try-again-error")
         page.eval("document.querySelector('.receipt.err .again').click()")
-        page.wait_for(f"{IDLE} && document.body.innerText.includes('answer 2')", timeout=20)
+        page.wait_for(f"{IDLE} && document.body.innerText.includes('{answer}')", timeout=20)
+        if after_tool:
+            review_screenshots(page, "try-again-resumed")
+            assert any(i.get("type") == "function_call_output" and "checkpoint-42" in i["output"]
+                       for i in bodies[-1]["input"])
+            assert (project / "progress.txt").read_text().splitlines() == ["done"]
+            controller = hub.controller(page.eval("view.session"))
+            assert len(controller.messages()) == controller.asked_count() == 1
+            start = page.eval("performance.timeOrigin")
+            page.call("Page.reload")
+            page.wait_for(f"performance.timeOrigin !== {start} && document.body?.innerText.includes('{answer}')")
+            assert not page.eval("Boolean(document.querySelector('.again'))")
         assert page.eval("document.querySelectorAll('.you').length") == 1
         assert page.eval("document.querySelectorAll('.you .pics img').length") == 1
         assert not page.exceptions, page.exceptions
@@ -407,7 +465,9 @@ def test_try_again_sends_the_images_of_the_message_again(tmp_path, isolated_home
         stop(httpd)
         fake.shutdown()
         fake.server_close()
-    assert len(bodies) == 2 and all('"input_image"' in json.dumps(b["input"]) for b in bodies)
+    assert len(bodies) == (3 if after_tool else 2)
+    assert all('"input_image"' in json.dumps(b["input"]) for b in bodies)
+    assert bodies[-1]["input"] == bodies[-2]["input"]
 
 
 def test_text_files_go_with_a_message_and_other_files_are_refused_or_given_as_paths(tmp_path, isolated_home, page):
@@ -455,6 +515,31 @@ def _listed(d, title, asked):
     (d / "messages.json").write_text(json.dumps([{"items": 0, "commit": None, "text": title, "time": asked}]))
 
 
+def test_sidebar_limits_apply_independently_without_limiting_history(tmp_path, isolated_home, page):
+    srv = FakeResponses([])
+    for i in range(4):
+        folder = tmp_path / f"project-{i}"
+        folder.mkdir()
+        _listed(session.create(None, interactive=True), f"Conversation {i}", 1000 + i)
+        for j in range(3):
+            _listed(session.create(folder, interactive=True), f"Session {j}", 2000 + i * 10 + j)
+    session.save_setting("web_sidebar_limits", {"conversations": 1, "sessions": 2, "projects": 3})
+    httpd, hub = serve(folder, srv.url, page)
+    try:
+        counts = "['#conversation-list .row', '#project-list .here .row', '#project-list .proj']" \
+                 ".map(s => document.querySelectorAll(s).length)"
+        assert page.eval(counts) == [1, 2, 3]
+        page.eval("document.querySelector('#conversation-list .all').click()")
+        page.wait_for("document.querySelectorAll('#history-list .row').length === 4")
+        page.eval("$('history-back').click()")
+        assert page.eval(counts) == [1, 2, 3]
+        session.save_setting("web_sidebar_limits", {"projects": 1, "sessions": 0})
+        page.eval("void loadOverview()")
+        page.wait_for(f"JSON.stringify({counts}) === '[3,3,1]'")
+    finally:
+        stop(httpd, srv)
+
+
 def test_the_sidebar_lists_every_project_and_session_and_search_finds_projects(tmp_path, isolated_home, page):
     srv = FakeResponses([])
     here = (tmp_path / "here").resolve()
@@ -466,17 +551,54 @@ def test_the_sidebar_lists_every_project_and_session_and_search_finds_projects(t
     crowded = (tmp_path / "proj-00").resolve()
     for i in range(server.MAX_LISTED):
         _listed(session.create(crowded, interactive=True), f"more {i}", 500.0 + i)
+    for i in range(9):
+        _listed(session.create(here, interactive=True), f"recent {i}", 3000.0 + i)
     httpd, hub = serve(here, srv.url, page)
     try:
-        page.set_viewport(1280, 900)
+        page.set_viewport(1280, 320)
         assert page.eval("document.querySelector('#conversations h2').textContent") == "Conversations"
-        assert page.eval("document.querySelectorAll('#sessions .proj').length") == server.MAX_LISTED
-        page.eval("[...document.querySelectorAll('#sessions .all.projects')][0].click()")
-        page.wait_for(f"document.querySelectorAll('#sessions .proj').length === {server.MAX_LISTED + 3}")
-        box = "[...document.querySelectorAll('#sessions .proj')].find(p => p.querySelector('.proj-head').title"
-        box += ".endsWith('proj-00'))"
-        page.eval(f"{box}.querySelector('.all').click()")
-        page.wait_for(f"{box}.querySelectorAll('.row').length === {server.MAX_LISTED + 1}")
+        assert page.eval("document.querySelectorAll('#sessions .proj').length") == 4
+        assert page.eval("document.querySelectorAll('#project-list .proj.here .row').length") == 6
+        assert page.eval("document.querySelectorAll('#project-list .proj .all').length") == 1
+        page.eval("document.querySelector('#project-list .proj.here .all').click()")
+        page.wait_for("document.querySelectorAll('#history-list .row').length === 9")
+        assert page.eval("document.querySelector('#history-list .period').textContent") == "Earlier"
+        page.eval("$('history-back').click()")
+        page.eval("document.querySelector('#project-list .proj.here .proj-head').click()")
+        page.eval("$('sessions').scrollTop = $('sessions').scrollHeight")
+        top = page.eval("$('sessions').scrollTop")
+        assert top > 0
+        page.eval("document.querySelector('#project-list > .all').click()")
+        rows = "document.querySelectorAll('#history-list .row')"
+        page.wait_for(f"{rows}.length === {server.MAX_LISTED}")
+        assert page.eval("$('projects').hidden && $('history-find').placeholder === 'Search projects'")
+        page.eval("$('sessions').scrollTop = $('sessions').scrollHeight")
+        page.wait_for(f"{rows}.length === {server.MAX_LISTED + 3}")
+        page.eval("$('history-back').click()")
+        page.eval("document.querySelector('#project-list > .all').click()")
+        page.wait_for(f"{rows}.length === {server.MAX_LISTED}")
+        # A search covers even projects beyond the first page, without changing the chat on the right.
+        page.eval("$('history-find').focus()")
+        page.call("Input.insertText", {"text": "proj-00"})
+        page.wait_for(f"{rows}.length === 1 && {rows}[0].innerText.includes('proj-00')")
+        assert page.eval(f"{rows}[0].querySelectorAll('.tools button').length") == 2
+        page.eval(f"{rows}[0].click()")
+        page.wait_for(f"{rows}.length === {server.MAX_LISTED}")
+        assert page.eval("$('history-find').placeholder") == "Search sessions"
+        page.eval("freehandLanguage('zh')")
+        assert page.eval("$('history-find').placeholder") == "搜索会话"
+        assert page.eval("$('history-back').textContent").startswith("proj-00")
+        page.eval("freehandLanguage('en')")
+        assert page.eval("view.cwd.endsWith('here')")
+        page.eval("$('sessions').scrollTop = $('sessions').scrollHeight")
+        page.wait_for(f"{rows}.length === {server.MAX_LISTED + 1}")
+        assert page.eval(f"{rows}[{server.MAX_LISTED}].innerText.includes('more 0')")
+        page.eval("$('history-back').click()")
+        assert page.eval("$('history-find').value") == "proj-00"
+        page.eval("$('history-back').click()")
+        assert page.eval("$('sessions').scrollTop") == top
+        assert page.eval("document.querySelector('#project-list .proj.here .row') === null")
+        assert page.eval("!$('projects').hidden && $('sidebar-history').hidden")
         page.eval("search(true)")
         page.call("Input.insertText", {"text": "proj-01"})
         page.wait_for("Boolean(document.querySelector('#sessions .row.project'))")
@@ -524,6 +646,23 @@ def test_sessions_are_pinned_and_archived_from_their_menu(tmp_path, isolated_hom
         stop(httpd, srv)
 
 
+def test_worktree_handoff_menu_uses_the_short_name(tmp_path, page):
+    srv = FakeResponses([])
+    httpd, _ = serve(tmp_path, srv.url, page)
+    try:
+        page.wait_for("view.commands.some(c => c.name === 'worktree' && c.kind === 'builtin')")
+        _type(page, "/worktree")
+        page.wait_for("[...document.querySelectorAll('#popup .k')].some(k => k.textContent === '/worktree')")
+        assert "/worktree-task" not in page.eval("$('popup').textContent")
+        review_screenshots(page, "worktree-command")
+        _press(page, "Enter", 13)
+        assert page.eval("input.value") == "/worktree "
+        assert page.eval("document.querySelector('#command-marks .command-chip').textContent") == "/worktree"
+    finally:
+        stop(httpd, srv)
+    assert not srv.requests
+
+
 def test_slash_commands_that_are_messages_are_offered_and_sent_as_their_text(tmp_path, isolated_home, page):
     srv = FakeResponses([[say("hello sent")]])
     mine = isolated_home / "commands"
@@ -532,16 +671,36 @@ def test_slash_commands_that_are_messages_are_offered_and_sent_as_their_text(tmp
     httpd, hub = serve(tmp_path, srv.url, page)
     try:
         page.wait_for("view.commands.some(c => c.name === 'hello')")
+        assert page.eval("view.commands.some(c => c.name === 'worktree' && c.kind === 'builtin')")
         _type(page, "/hell")
         page.wait_for("[...document.querySelectorAll('#popup .k')].some(k => k.textContent === '/hello')")
         assert page.eval("$('popup').getAttribute('role')") == "listbox"
         _press(page, "Enter", 13)
-        assert page.eval("$('input').value") == "/hello "
+        chip = "document.querySelector('#command-marks .command-chip')"
+        assert page.eval(f"{chip}.textContent") == "/hello"
+        assert page.eval("input.value") == "/hello "
+        _press(page, "Backspace", 8)
+        assert not page.eval(f"Boolean({chip})")
+        _type(page, "/hell")
+        _press(page, "Tab", 9)
         _type(page, "the world")
         _press(page, "Enter", 13)
         page.wait_for("document.body.innerText.includes('hello sent')")
+        assert page.eval("log.querySelector('.you .command-chip').textContent") == "/hello"
+        assert page.eval("log.querySelector('.you > .text').textContent") == "/hello the world"
+        assert page.eval("view.sent.at(-1)") == "/hello the world"
+        page.eval("copy = text => { window.copied = text }; log.querySelector('.you .acts button').click()")
+        assert page.eval("window.copied") == "/hello the world"
+        assert not page.eval(f"Boolean({chip})")
+        _press(page, "ArrowUp", 38)
+        assert page.eval(f"{chip}.textContent") == "/hello"
+        assert page.eval("input.value") == "/hello the world"
+        page.eval(f"{chip}.querySelector('button').click()")
+        assert page.eval("input.value") == "the world"
+        assert not page.eval(f"Boolean({chip})")
         page.eval("help()")                                   # the list of keys names it too
-        assert "/hello" in page.eval("document.getElementById('dialog').textContent")
+        listed = page.eval("document.getElementById('dialog').textContent")
+        assert "/hello" in listed and "/worktree" in listed
     finally:
         stop(httpd, srv)
     assert "Say hello to the world." in json.dumps(srv.requests[0]["input"])
@@ -695,6 +854,47 @@ def test_a_message_sent_while_a_chosen_project_loads_goes_there_and_its_conversa
         stop(httpd, srv)
 
 
+def test_a_sidebar_reload_does_not_undo_a_project_that_is_still_loading(tmp_path, isolated_home, page):
+    # The sidebar reloads on its own (every three seconds while a conversation works, when a turn ends) and names no
+    # folder. Sent while a chosen project was still loading, that reload asked for the project being left and, as the
+    # later request, was the only one applied: the page stayed in the old project and the next conversation was made
+    # there.
+    srv = FakeResponses([])
+    first, other, gone = tmp_path / "first", tmp_path / "other", tmp_path / "gone"
+    first.mkdir()
+    other.mkdir()
+    httpd, hub = serve(first, srv.url, page)
+    session.set_trust(other, True)
+
+    def asked():
+        return [os.path.realpath(p) for p in json.loads(page.eval("JSON.stringify(asked)"))]
+
+    try:
+        page.eval("window.asked = []; window.inFlight = 0; window.realApi = api; window.api = (path, body) => {"
+                  " if (!path.startsWith('/api/state?')) return realApi(path, body);"
+                  " const cwd = new URLSearchParams(path.split('?')[1]).get('cwd');"
+                  " asked.push(cwd); inFlight += 1;"
+                  " return new Promise((ok, no) => setTimeout(() => cwd.endsWith('gone') ? no(new Error('gone'))"
+                  " : ok(realApi(path, body)), 400)).finally(() => { inFlight -= 1; }); }")
+        page.eval(f"void openFolder({json.dumps(str(other))})")
+        page.eval("void loadOverview(undefined, undefined, false)")              # what the timer does
+        page.wait_for("asked.length > 1 && inFlight === 0")
+        assert os.path.realpath(page.eval("view.cwd")) == os.path.realpath(other)
+        assert page.eval("document.querySelector('#log .welcome .where b').textContent") == "other"
+        # the reload is not dropped (a conversation may have ended meanwhile): it follows the project
+        assert asked() == [os.path.realpath(other)] * 2
+        # and a project that fails to load does not hold the reloads back
+        page.eval("asked.length = 0")
+        page.eval(f"void openFolder({json.dumps(str(gone))})")
+        page.eval("void loadOverview(undefined, undefined, false)")
+        page.wait_for("asked.length > 1 && inFlight === 0")
+        assert asked() == [os.path.realpath(gone), os.path.realpath(other)]
+        assert os.path.realpath(page.eval("view.cwd")) == os.path.realpath(other)
+        assert not page.exceptions, page.exceptions
+    finally:
+        stop(httpd, srv)
+
+
 def test_an_image_queued_mid_turn_is_withdrawn_restored_and_delivered(tmp_path, isolated_home, page):
     entered, release = threading.Event(), threading.Event()
 
@@ -770,11 +970,11 @@ def test_the_effort_buttons_are_those_the_picked_model_takes(tmp_path, page, mon
         page.wait_for("Array.isArray(view.models) && view.models.length && document.querySelector('.pop.models')")
         page.eval(f"[...document.querySelectorAll('.pop.models .model-list button')]"
                   f".find(b => b.title === '{model}').click()")
-        page.wait_for(f"!document.querySelector('.pop') && $('model').title.startsWith('{model}')")
+        page.wait_for(f"$('model').title.startsWith('{model}') && document.querySelector('.model-list .current')"
+                      f"?.title === '{model}'")
 
     def offered(model):
-        page.eval("$('model').click()")
-        page.wait_for("document.querySelector('.pop.models')")
+        assert page.eval("Boolean(document.querySelector('.pop.models'))")
         shown = page.eval(seg), page.eval("document.querySelector('.pop.models .efforts').textContent")
         e2e._press(page, "Escape", 27)
         page.wait_for("!document.querySelector('.pop')")
@@ -797,5 +997,184 @@ def test_the_effort_buttons_are_those_the_picked_model_takes(tmp_path, page, mon
         pick("gpt-other")
         assert offered("gpt-other")[0] == ["Low", "Medium", "High", "Extra high", "Max"]
         assert not page.exceptions, f"JS exceptions: {page.exceptions}"
+    finally:
+        stop(httpd, srv)
+
+
+def test_quality_commands_keep_separate_scopes_in_one_message(tmp_path, page):
+    steps = {'review': '检查导出功能的边界条件', 'simplify': '只简化重复的校验逻辑',
+             'refactor': '拆分导出模块的解析与写入职责', 'optimize': '降低大文件导出的峰值内存',
+             'verify': '运行导出相关测试', 'acceptance': '按原始需求逐项验收导出结果'}
+    check_command_message(tmp_path, page, steps, ('refactor', 'optimize', 'acceptance'), 'quality-commands')
+
+
+def test_workflow_commands_keep_separate_scopes_in_one_message(tmp_path, page):
+    steps = {'impact': '分析修改导出逻辑的影响', 'debug': '定位并修复空文件导出失败的问题',
+             'test': '补充空文件回归测试', 'commit': '只提交本次修复及测试', 'handoff': '整理交接说明'}
+    check_command_message(tmp_path, page, steps, steps, 'workflow-commands')
+
+
+def test_dispatch_panel_follows_parent_and_opens_member(tmp_path, page):
+    from browser_ui import click
+
+    release = threading.Event()
+
+    def hold(_):
+        release.wait(60)
+        return [say('调度结束。')]
+
+    srv = FakeResponses([hold])
+    httpd, hub = serve(tmp_path, srv.url, page)
+    try:
+        page.set_viewport(1120, 750)
+        page.eval("freehandLanguage('zh')")
+        page.wait_for("view.commands.some(c => c.name === 'dispatch' && c.kind === 'builtin')")
+        send(page, '/dispatch 按计划并行开发，限时 3 小时')
+        page.wait_for("view.state?.busy && $('dispatch-panel').hidden")
+        parent = page.eval('view.session')
+        workers = []
+        for title in ('后端接口开发', '前端界面开发', '数据迁移', '回归测试准备'):
+            folder = session.create(tmp_path, interactive=True, web=True,
+                                    metadata={'title': title, 'tree_parent': parent})
+            workers.append(hub.controller(folder.name))
+        a, b, c, _ = workers
+        a.busy = b.busy = c.busy = True
+        c.questions.pending['q'] = {'id': 'q', 'wait': True, 'questions': [{'title': 'private text'}]}
+
+        def dispatch(op, **data):
+            return hub.workbench.post('dispatch', dict(session=parent, op=op, **data))
+
+        key = dispatch('start', budget=10800)['id']
+        dispatch('add', id=key, targets=[worker.dir.name for worker in workers])
+        box = "$('dispatch-panel')"
+        page.wait_for(f"{box}.innerText.includes('待回答') && {box}.innerText.includes('4 个对话')")
+        assert page.eval(f"{box}.querySelector('details').open && {box}.innerText.includes('/ 03:00:00')")
+        assert 'private text' not in page.eval(f'{box}.textContent')
+        assert page.eval("$('dispatch-panel').offsetWidth === $('composer').offsetWidth")
+        member_rows = "new Set([...document.querySelectorAll('.dispatch-member')].map(b => b.offsetTop)).size"
+        assert page.eval(member_rows) == 1
+        before = page.eval(f"{box}.querySelector('time').textContent")
+        page.wait_for(f"{box}.querySelector('time').textContent !== '{before}'")
+        review_screenshots(page, 'dispatch-panel')
+        click(page, '#dispatch-panel summary')
+        page.wait_for(f"!{box}.querySelector('details').open")
+        review_screenshots(page, 'dispatch-collapsed')
+        b.busy = False
+        dispatch('status', id=key)
+        page.wait_for(f"{box}.querySelectorAll('[data-state=idle]').length === 2")
+        assert not page.eval(f"{box}.querySelector('details').open")
+        click(page, '#dispatch-panel summary')
+        page.set_viewport(390, 760)
+        page.wait_for("document.querySelector('#dispatch-panel .dispatch-members').clientWidth < 390")
+        assert 1 < page.eval(member_rows) < len(workers)
+        review_screenshots(page, 'dispatch-mobile')
+        session.set_title(b.dir, '前端界面开发' * 12)
+        dispatch('status', id=key)
+        page.wait_for(f"{box}.querySelectorAll('.dispatch-name')[1].textContent.length > 50")
+        assert page.eval('''(() => {
+          const panel = $('dispatch-panel'), long = panel.querySelectorAll('.dispatch-name')[1];
+          return long.scrollWidth > long.clientWidth && panel.scrollWidth === panel.clientWidth
+            && panel.getBoundingClientRect().bottom <= $('composer').getBoundingClientRect().top;
+        })()''')
+        page.set_viewport(1120, 750)
+        _type(page, '保留这条补充要求')
+        click(page, '#dispatch-panel .dispatch-member')
+        page.wait_for(f"view.session === '{a.dir.name}' && {box}.hidden")
+        page.eval(f"openSession('{parent}')")
+        page.wait_for(f"!{box}.hidden && $('input').value === '保留这条补充要求'")
+        page.eval('window.__beforeReload = 1; location.reload()')
+        page.wait_for("!window.__beforeReload && typeof view !== 'undefined' && view.state && "
+                      "document.querySelectorAll('#dispatch-panel .dispatch-member').length === 4")
+        dispatch('finish', id=key)
+        page.wait_for(f'{box}.hidden')
+        dispatch('start')
+        page.wait_for(f"!{box}.hidden && !{box}.querySelector('time').textContent.includes('/')")
+        release.set()
+        page.wait_for(f"!view.state.busy && {box}.hidden")
+        assert len(srv.requests) == 1 and not page.exceptions
+    finally:
+        release.set()
+        stop(httpd, srv)
+
+
+def test_dispatch_command_chips_and_followup_scope(tmp_path, page):
+    steps = {'dispatch': '按计划推进导出功能，限时两小时', 'verify': '核实最终导出结果'}
+    check_command_message(tmp_path, page, steps, ('dispatch',), 'dispatch-commands')
+
+
+def test_maintenance_commands_keep_separate_scopes_in_one_message(tmp_path, page):
+    steps = {'explore': '梳理导出功能的调用路径', 'compare': '对比当前分支和主线的导出逻辑',
+             'cleanup': '只检查遗留的临时文件', 'docs': '同步导出功能的使用说明'}
+    check_command_message(tmp_path, page, steps, steps, 'maintenance-commands')
+
+
+def check_command_message(tmp_path, page, steps, complete, group):
+    text = '\n'.join(f'/{name} {scope}' for name, scope in steps.items())
+    srv = FakeResponses([[say('已收到组合命令。')]])
+    httpd, _ = serve(tmp_path, srv.url, page)
+    try:
+        page.set_viewport(1140, 730)
+        page.eval("freehandLanguage('zh')")
+        page.wait_for(f"view.commands.some(c => c.name === '{next(iter(steps))}' && c.kind === 'builtin')")
+        remaining = text
+        for name in complete:
+            before, remaining = remaining.split(f'/{name} ', 1)
+            _type(page, before + '/' + name[:4])
+            page.wait_for(f"view.popupItems.some(i => i.key === '/{name}')")
+            review_screenshots(page, f'{group if name == "acceptance" else name}-menu')
+            _press(page, 'Tab', 9)
+        _type(page, remaining)
+        assert page.eval('input.value') == text
+        _press(page, 'Enter', 13)
+        page.wait_for("document.body.innerText.includes('已收到组合命令。') && !view.state.busy")
+        assert page.eval("log.querySelector('.you .text').textContent") == text
+        chips = page.eval("[...log.querySelectorAll('.you .command-chip')].map(n => n.textContent)")
+        assert chips == ['/' + name for name in steps]
+        assert len(srv.requests) == 1 and not page.exceptions
+        expected = '\n\n'.join(f'{usercommands.builtin(name)}\n\n{scope}' for name, scope in steps.items())
+        assert srv.requests[0]['input'][-1]['content'][0]['text'].endswith(expected)
+        review_screenshots(page, group)
+    finally:
+        stop(httpd, srv)
+
+
+def test_inline_commands_complete_at_caret_and_send_one_ordered_message(tmp_path, isolated_home, page):
+    commands = isolated_home / 'commands'
+    commands.mkdir(parents=True, exist_ok=True)
+    (commands / 'collect.md').write_text('Collect [$ARGUMENTS]')
+    skill = isolated_home / 'skills' / 'audit'
+    skill.mkdir(parents=True)
+    (skill / 'SKILL.md').write_text('---\nname: audit\ndescription: demo\n---\nSteps\n')
+    srv = FakeResponses([[say('combined')]])
+    httpd, hub = serve(tmp_path, srv.url, page)
+    try:
+        page.wait_for("view.commands.some(c => c.name === 'collect')")
+        _type(page, '目标 🔍 `/collect`\n/collect 前端\n后端 /collect 总结')
+        page.eval("input.selectionStart = input.selectionEnd = input.value.indexOf('后端')")
+        _type(page, '/aud')
+        assert page.eval("view.popupItems.map(i=>i.key)") == ['/audit']
+        _press(page, 'Tab', 9)
+        original = '目标 🔍 `/collect`\n/collect 前端\n/audit 后端 /collect 总结'
+        assert page.eval('input.value') == original
+        chips = "document.querySelectorAll('#command-marks .command-chip')"
+        assert page.eval(f"[...{chips}].map(n=>n.textContent)") == ['/collect', '/audit', '/collect']
+        page.eval(f"{chips}[1].querySelector('button').click()")
+        assert page.eval('input.value') == original.replace('/audit ', '')
+        page.eval("document.execCommand('undo')")
+        assert page.eval('input.value') == original
+        page.eval("document.execCommand('redo')")
+        assert page.eval('input.value') == original.replace('/audit ', '')
+        page.eval("document.execCommand('undo'); hidePopup()")
+        _press(page, 'Enter', 13)
+        page.wait_for("document.body.innerText.includes('combined') && !view.state.busy")
+        assert page.eval("log.querySelector('.you .text').textContent") == original
+        assert page.eval("[...log.querySelectorAll('.you .command-chip')].map(n=>n.textContent)") == [
+            '/collect', '/audit', '/collect']
+        assert len(srv.requests) == 1
+        assert srv.requests[0]['input'][-1]['content'][0]['text'].endswith(
+            f'目标 🔍 `/collect`\n\nCollect [前端]\n\nUse the `audit` skill: read {skill}/SKILL.md '
+            'first and follow it.\n\n后端\n\nCollect [总结]')
+        # Disconnect the page while the server can still finish any outstanding history requests.
+        page.call("Page.navigate", {"url": "about:blank"})
     finally:
         stop(httpd, srv)

@@ -1,4 +1,4 @@
-"""The person's workbench: files, Git, terminals and app management. No agent tools or context changes."""
+"""The person's workbench: files, Git, terminals and app management."""
 from __future__ import annotations
 
 import csv
@@ -6,18 +6,20 @@ import io
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from freehand import __version__, attachments, limits, session, workbench_state
-from freehand.runtime import auth
+from freehand import (__version__, attachments, checkout_guard, gitpaths, limits, safepath, session, vcs,
+                      workbench_state)
+from freehand.git_executable import WORKTREE_LIST, git_command
+from freehand.extensions import compaction_settings
+from freehand.runtime import auth, osutil
 from freehand.terminals import Terminal
 
 
@@ -35,7 +37,7 @@ def require(condition: Any, message: str, status: int = 400) -> None:
 
 def read_json(path: Path) -> dict:
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        value = json.loads(osutil.read_text(path))
         return value if isinstance(value, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -74,65 +76,192 @@ def all_records(trash: bool = False) -> list[dict]:
             if p.is_dir() and not p.is_symlink() and (p / "session.json").is_file()]
 
 
-def run(cwd: Path, args: list[str], timeout: int = 20) -> str:
+def windows_editor_command(editor: str, path: Path, line: int | None = None) -> list[str] | str:
+    """How to start an editor's command on Windows, where it is a .cmd file (code.cmd) that cmd.exe runs. cmd.exe reads
+    & | < > ^ in an unquoted argument as its own syntax, so the path is always quoted; a quote cannot occur in a
+    Windows file name, and % (which is expanded even inside quotes) is refused."""
+    program = shutil.which(editor)
+    if not program:
+        raise WorkbenchError(f"The {editor} command was not found. Add it to PATH and restart Freehand.", 409)
+    goto = line is not None and editor != "zed"
+    target = f"{path}:{max(1, line)}" if goto else str(path)
+    if not program.lower().endswith((".cmd", ".bat")):
+        return [program, "--goto", target] if goto else [program, target]
+    if "%" in str(path) or '"' in str(path):
+        raise WorkbenchError("This name cannot be passed to the editor on Windows. Use Copy path instead.", 415)
+    flag = " --goto" if goto else ""
+    return f'"{program}"{flag} "{target}"'
+
+
+def run(cwd: Path, args: list[str] | str, timeout: int = 20, *, literal: bool = True) -> str:
     try:
         result = subprocess.run(args, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
                                 encoding="utf-8", errors="replace", timeout=timeout,
                                 env={**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
-                                     "GIT_LITERAL_PATHSPECS": "1", "GIT_TERMINAL_PROMPT": "0"})
+                                     "GIT_LITERAL_PATHSPECS": "1" if literal else "0", "GIT_TERMINAL_PROMPT": "0"})
     except subprocess.TimeoutExpired:
         raise WorkbenchError("The operation timed out. Check the terminal before trying it again.", 409) from None
     except OSError:
-        raise WorkbenchError(f"Could not start {args[0]}. Is it installed?", 409) from None
+        name = args[0] if isinstance(args, list) else "the editor"
+        raise WorkbenchError(f"Could not start {name}. Is it installed?", 409) from None
+    # Git reports unsupported options as usage errors (129), even when stderr is localized.
+    if result.returncode == 129 and args == git_command(GIT, *WORKTREE_LIST):
+        executable = shutil.which(args[0]) or args[0]
+        try:
+            version = run(cwd, [executable, "--version"], timeout=2).strip().removeprefix("git version ")
+        except WorkbenchError:
+            version = ""
+        installed = f"Git {version}" if version else "Git"
+        raise WorkbenchError(f"{installed} ({executable}) does not support git worktree list -z. "
+                             "Upgrade Git or check Freehand's PATH, then restart Freehand.", 409) from None
     require(result.returncode == 0, (result.stderr or result.stdout or "The operation failed.")[-4000:], 409)
     return result.stdout[:1_000_000]
 
 
 GIT = [*session.GIT, "-c", "credential.interactive=false"]
+# What reading a repository never needs, and what its own config could otherwise make a read start: hooks (a status
+# that refreshes the index runs post-index-change), a signature check (log.showSignature runs gpg.program), an
+# external diff. A refresh only reads, so it takes no optional lock and writes no index either.
+READ_ONLY = ["--no-optional-locks", "-c", f"core.hooksPath={os.devnull}", "-c", "log.showSignature=false"]
 
 
 def git(cwd: Path, *args: str, timeout: int = 20) -> str:
-    return run(cwd, [*GIT, *args], timeout)
+    """Git for what the person asked for (commit, push, merge...): their hooks, signing and credentials apply."""
+    # Stash uses its own pathspecs to clean untracked files. We never pass user paths to it.
+    return run(cwd, git_command(GIT, *args), timeout, literal=args[:1] != ("stash",))
 
 
-def in_related_worktree(cwd: Path, path: Path) -> bool:
-    """Allow a resolved reply file only in another live, registered worktree of cwd's repository."""
+def filters(cwd: Path) -> list[str]:
+    """The content filters Git is configured with here (`filter.<name>.clean/smudge/process`), from any config file."""
+    try:
+        out = subprocess.run([*GIT, "config", "-z", "--includes", "--get-regexp", r"^filter\."], cwd=cwd,
+                             stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
+                             timeout=5, env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
+    except (OSError, subprocess.SubprocessError):
+        return []
+    names = set()
+    for entry in out.stdout.split("\0"):
+        key = entry.split("\n", 1)[0]
+        if key.startswith("filter.") and key.count(".") >= 2:
+            names.add(key[len("filter."):key.rindex(".")])
+    return sorted(names)
+
+
+def no_filters(names: list[str]) -> list[str]:
+    return [arg for name in names for var, value in (("clean", ""), ("smudge", ""), ("process", ""),
+                                                      ("required", "false"))
+            for arg in ("-c", f"filter.{name}.{var}={value}")]
+
+
+def read_git(cwd: Path, *args: str, timeout: int = 20, names: list[str] | None = None) -> str:
+    """Git that only reads, for what the panels show by themselves (opening, switching, refreshing): no command the
+    repository's config names is run. Content filters are turned off, so a file one of them would have to convert
+    may look changed; git_status() marks such files as not checked rather than guess."""
+    names = filters(cwd) if names is None else names
+    return run(cwd, git_command([*GIT, *READ_ONLY, *no_filters(names)], *args), timeout)
+
+
+def registered_worktrees(cwd: Path, *, details: bool = False, main_only: bool = False,
+                         snapshot: bool = False) -> list[dict]:
+    # NUL framing preserves spaces, quotes and Unicode; truncated output must not grant access.
+    listing = git(cwd, *WORKTREE_LIST, timeout=2)
+    if not listing.endswith("\0\0"):
+        return []
+    rows = []
+    blocks = [listing.partition("\0\0")[0]] if main_only else listing[:-2].split("\0\0")
+    for block in blocks:
+        fields = dict(field.split(" ", 1) if " " in field else (field, "") for field in block.split("\0"))
+        raw = fields.get("worktree")
+        if raw and (snapshot or ("bare" not in fields and "prunable" not in fields and Path(raw).is_dir())):
+            # Git for Windows emits forward slashes; checkout bindings and snapshots use native paths.
+            rows.append({"path": raw.replace("/", os.sep),
+                         "branch": fields.get("branch", "").removeprefix("refs/heads/")})
+            if details:
+                rows[-1].update(node=fields.get('HEAD', ''), locked='locked' in fields)
+            if snapshot:
+                rows[-1].update({k: True for k in ('bare', 'prunable', 'detached') if k in fields})
+    return rows
+
+
+def same_repository(cwd: Path, root: Path) -> bool:
     def identity(folder: Path) -> tuple[Path, Path] | None:
         lines = git(folder, "rev-parse", "--show-toplevel", "--git-common-dir", timeout=2).splitlines()
         if len(lines) != 2 or not all(lines):
             return None
         return (folder / lines[0]).resolve(), (folder / lines[1]).resolve()
 
+    # A stale registration or a replaced/symlinked directory is not an authorization.
+    source = identity(cwd)
+    return bool(source and root != source[0] and identity(root) == (root, source[1]))
+
+
+def worktree_folder(cwd: Path, raw: str) -> Path:
+    require(isinstance(raw, str), "Select a worktree.")
+    target = Path(raw)
+    require(target.is_absolute() and target.is_dir() and target.resolve() == target,
+            'Worktree folder not found. 工作树目录不存在。', 409)
+    if root := vcs.hg_root(cwd):
+        from freehand import hgshares
+        main = hgshares.main_root(root)
+        # Opening a discovered Share must not execute Mercurial in an untrusted directory.
+        valid = target == main or hgshares._points_to(target, main)
+    else:
+        valid = any(w['path'] == raw for w in registered_worktrees(cwd)) and (
+            git_root(cwd) == target or same_repository(cwd, target))
+    require(valid, 'Not a worktree of this repository. 目标不属于当前仓库。', 409)
+    return target
+
+
+def in_related_worktree(cwd: Path, path: Path) -> bool:
+    """Allow a resolved reply file only in another live, registered worktree of cwd's repository."""
     try:
-        listing = git(cwd, "worktree", "list", "--porcelain", "-z", timeout=2)
-        # NUL framing preserves spaces, quotes and Unicode; truncated output must not grant access.
-        if not listing.endswith("\0\0"):
-            return False
-        for block in listing.split("\0\0"):
-            fields = dict(field.split(" ", 1) if " " in field else (field, "") for field in block.split("\0"))
-            raw = fields.get("worktree")
-            if not raw or "bare" in fields or "prunable" in fields:
-                continue
-            root = Path(raw).resolve()
-            if root not in path.parents:
-                continue
-            source = identity(cwd)
-            if not source or root == source[0]:
-                continue
-            # A stale registration or a replaced/symlinked directory is not an authorization.
-            return identity(root) == (root, source[1])
+        for row in registered_worktrees(cwd):
+            root = Path(row["path"]).resolve()
+            if root in path.parents and same_repository(cwd, root):
+                return True
     except (WorkbenchError, OSError, ValueError, RuntimeError):
         return False
     return False
 
 
+def outside_repository(folder: Path) -> bool:
+    """A failed Git probe alone cannot distinguish a plain folder from a broken or unreadable checkout."""
+    try:
+        for parent in (folder, *folder.parents):
+            if parent.name in ('.git', '.hg'):
+                return False
+            for name in ('.git', '.hg', 'HEAD'):
+                try:
+                    (parent / name).lstat()
+                except FileNotFoundError:
+                    continue
+                if name != 'HEAD' or (parent / 'objects').is_dir():  # Also exclude bare Git repositories.
+                    return False
+    except OSError:
+        return False
+    return True
+
+
 def git_root(cwd: Path) -> Path:
-    return Path(git(cwd, "rev-parse", "--show-toplevel").strip()).resolve()
+    return Path(read_git(cwd, "rev-parse", "--show-toplevel", names=[]).strip()).resolve()
 
 
-def git_status(cwd: Path) -> dict:
-    root = git_root(cwd)
-    fields = git(root, "status", "--porcelain=v1", "-z", "--untracked-files=normal").split("\0")
+def git_entry(root: Path, raw: str) -> Path:
+    """Git tracks the link at the selected path. Its target may be missing or outside the repository."""
+    require(isinstance(raw, str) and not any(ord(c) < 32 for c in raw), "Invalid path.")
+    path = root / raw
+    require(path.is_relative_to(root) and ".." not in path.parts, "That path is outside this working folder.", 403)
+    require(path == root or path.parent.resolve() == path.parent, "Git does not traverse symbolic links.", 403)
+    return path
+
+
+def status_rows(root: Path, names: list[str], *, all_untracked: bool = False) -> list[dict]:
+    """`git status`, read only. Submodules are compared by the commit they are at, not by running a status in each
+    (their own config is not read). A changed file whose attributes name a filter that was turned off is marked
+    `unchecked`: it may not really have changed."""
+    untracked = "all" if all_untracked else "normal"
+    fields = read_git(root, "status", "--porcelain=v1", "-z", f"--untracked-files={untracked}",
+                      "--ignore-submodules=dirty", names=names).split("\0")
     rows = []
     while fields:
         row = fields.pop(0)
@@ -140,23 +269,84 @@ def git_status(cwd: Path) -> dict:
             continue
         old = fields.pop(0) if row[0] in "RC" or row[1] in "RC" else None
         rows.append({"index": row[0], "worktree": row[1], "path": row[3:], "from": old})
-    branch = git(root, "branch", "--show-current").strip()
-    branches = git(root, "for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines()
-    worktrees = []
-    for block in git(root, "worktree", "list", "--porcelain").strip().split("\n\n"):
-        entry = dict(line.partition(" ")[::2] for line in block.splitlines())
+    if names and rows:
+        wanted, filtered = set(names), set()
+        paths = [r["path"] for r in rows]
+        command = ["check-attr", "-z", "filter", "--"]
+        try:
+            groups = gitpaths.batches([*GIT, *READ_ONLY, *no_filters(names), *command], paths)
+        except gitpaths.TooLong as exc:
+            raise WorkbenchError(str(exc), 409) from None
+        for group in groups:
+            out = read_git(root, *command, *group, names=names).split("\0")
+            filtered |= {out[j] for j in range(0, len(out) - 2, 3) if out[j + 2] in wanted}
+        for r in rows:
+            r["unchecked"] = r["path"] in filtered and r["worktree"] not in "?D"
+    return rows
+
+
+def push_target(root: Path, branch: str, names: list[str] | None = None) -> tuple[str, str] | None:
+    """(remote, remote ref) a push of *branch* that has an upstream goes to: the remote Git pushes to
+    (branch.<name>.pushRemote, remote.pushDefault, else its upstream's remote), and there the branch it tracks
+    when that is the upstream's remote, else the same name. Freehand pushes exactly this one refspec, so it is also
+    what the person is shown before confirming. None without an upstream."""
+    if not branch or branch.startswith("-"):
+        return None
+
+    def config(key: str) -> str:
+        try:
+            return read_git(root, "config", "--get", key, names=[]).strip()
+        except WorkbenchError:
+            return ""
+
+    upstream_remote = config(f"branch.{branch}.remote")
+    if not upstream_remote or upstream_remote == ".":
+        return None
+    remote = config(f"branch.{branch}.pushRemote") or config("remote.pushDefault") or upstream_remote
+    merge = config(f"branch.{branch}.merge")
+    ref = merge if remote == upstream_remote and merge.startswith("refs/heads/") else f"refs/heads/{branch}"
+    return remote, ref
+
+
+def listed_worktrees(root: Path) -> list[dict[str, str]]:
+    # The desktop's system Git may lack -z. Use the same rows as the panel, not as a grant of file access.
+    listing = read_git(root, "worktree", "list", "--porcelain", names=[])
+    rows = []
+    for block in listing.rstrip("\n").split("\n\n"):
+        entry = dict(line.partition(" ")[::2] for line in block.split("\n"))
         if entry.get("worktree"):
-            worktrees.append(entry)
-    log = git(root, "log", "-30", "--format=%h%x09%an%x09%ar%x09%s") if branches else ""
+            entry["worktree"] = entry["worktree"].replace("/", os.sep)
+            rows.append(entry)
+    return rows
+
+
+def git_history(root: Path, branches: list[str]) -> dict:
+    log = read_git(root, "log", "-30", "--format=%h%x09%an%x09%ar%x09%s", names=[]) if branches else ""
+    return {"log": log, "stashes": read_git(root, "stash", "list", names=[]).splitlines()}
+
+
+def git_status(cwd: Path) -> dict:
+    root = git_root(cwd)
+    names = filters(root)
+    rows = status_rows(root, names)
+
+    def read(*args: str) -> str:
+        return read_git(root, *args, names=[])        # refs and history only: no file contents are converted
+
+    branch = read("branch", "--show-current").strip()
+    branches = read("for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines()
+    worktrees = listed_worktrees(root)
     upstream, ahead, behind = "", 0, 0
     try:
-        upstream = git(root, "rev-parse", "--abbrev-ref", "@{upstream}").strip()
-        ahead, behind = map(int, git(root, "rev-list", "--left-right", "--count", "HEAD...@{upstream}").split())
+        upstream = read("rev-parse", "--abbrev-ref", "@{upstream}").strip()
+        ahead, behind = map(int, read("rev-list", "--left-right", "--count", "HEAD...@{upstream}").split())
     except WorkbenchError:
         pass
-    return {"root": str(root), "branch": branch, "branches": branches, "files": rows, "log": log,
+    target = push_target(root, branch, names) if upstream else None
+    return {"root": str(root), "branch": branch, "branches": branches, "files": rows,
             "upstream": upstream, "ahead": ahead, "behind": behind, "worktrees": worktrees,
-            "remotes": git(root, "remote").splitlines(), "stashes": git(root, "stash", "list").splitlines()}
+            "push_to": f"{target[0]}/{target[1][len('refs/heads/'):]}" if target else "",
+            "remotes": read("remote").splitlines(), **git_history(root, branches)}
 
 
 def endpoint(value: Any) -> str:
@@ -175,7 +365,7 @@ def endpoint(value: Any) -> str:
 
 def parse_mcp(command: str, pairs: str) -> tuple[list[str], dict[str, str]]:
     try:
-        argv, entries = shlex.split(command), shlex.split(pairs)
+        argv, entries = osutil.split_command(command), osutil.split_command(pairs)
     except ValueError as exc:
         raise WorkbenchError(f"Check the quotes: {exc}") from None
     require(all("=" in item and item.split("=", 1)[0] for item in entries), "Use NAME=VALUE for each entry.")
@@ -198,7 +388,7 @@ def save_scripts(project: str, items: Any) -> list[dict]:
         name, command = str(item.get("name") or "").strip(), str(item.get("command") or "").strip()
         require(name and command and len(name) <= 60 and len(command) <= 4000 and "\n" not in command,
                 "Each script needs a name (up to 60 characters) and one command line.")
-        clean.append({"name": name, "command": command, "setup": bool(item.get("setup"))})
+        clean.append({"name": name, "command": command})
     saved = session.load_settings().get("project_scripts")
     saved = dict(saved) if isinstance(saved, dict) else {}
     if clean:
@@ -220,8 +410,7 @@ def validate_advanced(values: dict) -> None:
         if value is None:
             continue
         if key == "compaction":
-            from freehand.runtime.compaction import validate
-            validate(value)
+            compaction_settings.validate(value)
         elif key == "api_base":
             endpoint(value)
         elif key == "gateway":
@@ -278,14 +467,13 @@ def validate_advanced(values: dict) -> None:
 
 def locked(path: Path) -> bool:
     try:
-        import fcntl
-        with (path / ".state" / "session.lock").open("r") as stream:
+        with session.session_lock_path(path).open("r") as stream:
             try:
-                fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                fcntl.flock(stream, fcntl.LOCK_UN)
+                osutil.lock(stream, exclusive=False, blocking=False)
+                osutil.unlock(stream)
             except BlockingIOError:
                 return True
-    except (ImportError, OSError):
+    except OSError:
         pass
     return False
 
@@ -315,23 +503,48 @@ class Workbench:
         raw = data.get("folder")
         require(isinstance(raw, str) and raw, "Choose a project first.", 409)
         folder = Path(raw).expanduser().resolve()
-        listed = {str(Path(p["path"]).resolve()) for p in self.hub.projects(self.hub.cwd, limit=10**6)}
-        require(str(folder) in listed and folder.is_dir(), "That folder is not a project of the sidebar.", 404)
+        from freehand import project_access
+        if not project_access.listed(self.hub, folder, data.get('project_session')):
+            raise WorkbenchError("That folder is not a project of the sidebar.", 404, code="unlisted_project")
         return None, folder, str(folder)
 
-    def idle_folder(self, cwd: Path, terminals: bool = False) -> None:
-        if terminals:
-            require(not any(Path(t.cwd) == cwd.resolve() and t.process.poll() is None
-                            for t in list(self.terminals.values())),
+    def idle_folder(self, cwd: Path, terminals: bool = False, *, exclude: str | None = None,
+                    tree_action: Literal["merge", "remove"] | None = None) -> None:
+        root = cwd.resolve()
+        removing = tree_action == "remove"
+
+        def matches(raw: str | Path | None) -> bool:
+            if not raw:
+                return False
+            path = Path(raw).resolve()
+            return checkout_guard.within(path, root) if tree_action else path == root
+
+        if terminals or removing:
+            require(not any(matches(t.cwd) and t.process.poll() is None for t in list(self.terminals.values())),
                     "Close terminals in this working folder before moving or removing it.", 409)
         for c in list(self.hub.controllers.values()):
-            if Path(c.agent.cfg.get("workdir") or c.cwd).resolve() == cwd.resolve():
+            if matches(c.agent.cfg.get("workdir") or c.cwd):
                 c.idle()
         for record in all_records():
-            if Path(record.get("cwd") or "/").resolve() == cwd.resolve():
-                require(not locked(record["path"]), "A session is working in this folder.", 409)
+            if record["id"] == exclude:
+                continue
+            # A command directory override can point inside the tree even when the session was created elsewhere.
+            if not matches(record.get("cwd")):
+                if not tree_action or not matches(read_json(record["path"] / "config.json").get("workdir")):
+                    continue
+            require(not removing, "Move active conversations to Trash before removing their worktree.", 409)
+            require(not locked(record["path"]), "A session is working in this folder.", 409)
+
+    def remove_git_worktree(self, root: Path, target: Path, *, exclude: str | None = None, verify=None) -> str:
+        require(target != root, "Cannot remove the current worktree.")
+        require(any(Path(w["worktree"]).resolve() == target for w in listed_worktrees(root)), "Unknown worktree.")
+        self.idle_folder(target, exclude=exclude, tree_action="remove")
+        if verify:
+            verify()
+        return git(root, "worktree", "remove", "--", str(target))
 
     def get(self, action: str, data: dict) -> dict:
+        from freehand import checkout_activity
         if action == "connections":
             from freehand import connections
             return connections.overview()
@@ -402,6 +615,7 @@ class Workbench:
             return {"model": model, "metadata": session.model_metadata(model)}
         if action == "advanced":
             settings = session.read_settings()
+            settings["compaction"] = compaction_settings.defaults(settings)
             # Arbitrary request bodies may contain credentials. Only the routing/knob allowlist is returned.
             return {"values": {k: v for k, v in settings.items() if k in ADVANCED},
                     "defaults": {"models": session.DEFAULT_MODELS,
@@ -415,13 +629,152 @@ class Workbench:
                     continue
                 rows.append({"name": path.parent.name, "text": path.read_text(encoding="utf-8"), "path": str(path)})
             return {"items": rows}
+        if action in ("project-info", "project-branches", "project-commits", "project-agents", "project-references"):
+            from freehand.extensions import project_memory
+            from freehand import gitflow, hgflow, project_rules, task_panel, worktree_snapshot
+            controller, cwd, project = self.place(data)
+            if controller:
+                require(action == "project-references", "Choose a project folder.")
+            else:
+                require(project and cwd.is_dir(), "Choose a project folder.")
+            if action == "project-references":
+                return project_memory.suggestions(cwd, controller, data.get('prefix'))
+            if action == "project-commits":
+                from freehand import commit_stats
+                return commit_stats.read(cwd, data)
+            if action == "project-branches":
+                if root := vcs.hg_root(cwd):
+                    return {"root": str(root), **hgflow.branch_view(root)}
+                return gitflow.branch_view(git_root(cwd))
+            if action == "project-agents":
+                if "name" not in data:
+                    return project_rules.catalog(cwd)
+                try:
+                    return {"text": project_rules.read(cwd, data["name"])}
+                except (UnicodeError, OSError) as exc:
+                    raise WorkbenchError(str(exc)) from None
+            info = worktree_snapshot.project_info(cwd)
+            info["trusted"] = session.trust(cwd)
+            info["additional_directories"] = [str(path) for path in session.additional_directories(cwd)]
+            try:
+                info.update(task_panel.location(cwd, task_panel.project_settings(project)))
+            except (ValueError, OSError) as exc:
+                info["directory_error"] = str(exc)
+            return {**info, "scripts": scripts(project), "memory": project_memory.read(project)}
+        if action == "worktree-source":
+            from freehand import gitflow
+            _, cwd, _ = self.place(data)
+            require(data.get("cwd") == str(cwd), "The working folder changed.", 409)
+            return gitflow.worktree_source(git_root(cwd))
+        if action == "worktree-snapshot":
+            from freehand import worktree_snapshot
+            controller, cwd, _ = self.place(data)
+            require(not controller or data.get('cwd') == str(cwd), worktree_snapshot.STALE, 409)
+            if controller:
+                return worktree_snapshot.read(cwd)
+            result = worktree_snapshot.draft(cwd)
+            if data.get('parent') and result['repo']:
+                from freehand import child_checkout
+                try:
+                    result['child'] = child_checkout.suggestion(cwd, data['parent'], result)
+                except (WorkbenchError, vcs.HgError, OSError) as exc:
+                    result['child'] = {'error': str(exc)}
+            return result
+        if action == "checkout-picker":
+            from freehand import checkout_picker, conversation_branch
+            controller, cwd, project = self.place(data)
+            require(not controller or data.get("cwd") == str(cwd), "The working folder changed.", 409)
+            if data.get('picker') == 'hg-mainline-bookmarks':
+                from freehand import hg_merge_target
+                return hg_merge_target.mainline_bookmarks(cwd, draft=not controller)
+            if not controller and data.get('picker') in ('draft', 'hg-refs', 'draft-activity'):
+                from freehand import checkout_draft
+                if data['picker'] == 'hg-refs':
+                    return checkout_draft.hg_refs(cwd, data)
+                if data['picker'] == 'draft-activity':
+                    return checkout_draft.activity(self, cwd)
+                return checkout_draft.choices(cwd)
+            if controller and data.get('picker') == 'targets':
+                from freehand import merge_target
+                from freehand.control_events import ControlError
+                if data.get('candidates') == '1':
+                    from freehand import hg_merge_target
+                    return hg_merge_target.candidates(cwd, data.get('mainRoot', ''), refresh=data.get('refresh') == '1')
+                summary = data.get('summary') == '1'
+                try:
+                    if not summary and data.get('snapshot') == '1' and not vcs.hg_root(cwd):
+                        result = merge_target.menu_snapshot(controller, cwd, data.get('refresh') == '1')
+                    else:
+                        result = merge_target.choices(controller, cwd, menu=not summary)
+                except ControlError as exc:
+                    if not summary:
+                        raise
+                    # The composer needs the configuration warning even when no mainline can be read.
+                    root = vcs.hg_root(cwd)
+                    return {'repo': True, 'cwd': str(cwd), 'root': str(root or git_root(cwd)),
+                            'vcs': 'hg' if root else 'git', 'branch_error': str(exc)}
+            else:
+                result = checkout_picker.choices(cwd, data.get("picker"), session=bool(controller),
+                                                 project=bool(project), refresh=data.get('refresh') == '1')
+            return conversation_branch.describe(controller, cwd, result)
         if action in ("git-summary", "scripts"):
-            _, cwd, project = self.place(data)
+            controller, cwd, project = self.place(data)
             if action == "scripts":
                 return {"items": scripts(project), "project": project}
+            from freehand import conversation_branch
+            # Reuse the composer's status read. Only a session can request details of its visible tab.
+            tab = data.get("tab", "") if controller else ""
+            if tab:
+                require(data.get("cwd") == str(cwd), "The working folder changed.", 409)
+            if root := vcs.hg_root(cwd):
+                if not tab and shutil.which("hg") is None:
+                    return {"repo": False}
+                from freehand import hgflow, hgshares
+                if tab == "Branches":
+                    result = {"repo": True, "vcs": "hg", "root": str(root), "cwd": str(cwd), **hgflow.branch_view(root)}
+                    return conversation_branch.describe(controller, cwd, result)
+                if tab == "Worktrees":
+                    result = hgshares.locations(root, panel=True)
+                    result["occupancy"] = checkout_activity.occupancy([w["path"] for w in result["worktrees"]])
+                    page = {"repo": True, "vcs": "hg", "root": str(root), "cwd": str(cwd), **result}
+                    return conversation_branch.describe(controller, cwd, page)
+                result = {**hgflow.summary(root), "cwd": str(cwd)}
+                if result.get("error"):
+                    return result
+                if tab == "Changes":
+                    result["files"] = hgflow.files(root)
+                elif tab == "History":
+                    result["history"] = hgflow.history(root)
+                elif tab == "Remotes":
+                    result.update(hgflow.details(root, {"tab": "remotes"}))
+                if not controller:
+                    # A new conversation can have a Share selected before it has a bound directory.
+                    result.update(hgshares.locations(root, include_saved=True))
+                return conversation_branch.describe(controller, cwd, result)
             from freehand import gitflow
-            return gitflow.summary(cwd, pr=data.get("pr") != "0")
+            result = gitflow.summary(cwd, pr=data.get("pr") != "0", tab=tab)
+            if controller and result["repo"]:
+                result["cwd"] = str(cwd)
+                if tab == "Worktrees":
+                    paths = [w["worktree"] for w in result["trees"]]
+                    result["occupancy"] = checkout_activity.occupancy(paths)
+            return conversation_branch.describe(controller, cwd, result)
         c, cwd = self.context(data)
+        if action == "worktree-cleanup-preview":
+            from freehand import tree_delete
+            require(data.get("cwd") == str(cwd), tree_delete.CHANGED, 409)
+            return tree_delete.cleanup_preview(self.hub, c, cwd, data.get("path"))
+        if action == "git-cleanup-context":
+            from freehand import gitflow
+            require(str(cwd) == data.get("cwd"), "The working folder changed.", 409)
+            require(not vcs.hg_root(cwd), "Branch cleanup is only available for Git.")
+            return gitflow.cleanup_context(c, cwd)
+        if action == "hg-cleanup-context":
+            from freehand import hgflow
+            require(str(cwd) == data.get("cwd"), "The working folder changed.", 409)
+            root = vcs.hg_root(cwd)
+            require(root is not None, "Branch cleanup here requires Mercurial.")
+            return hgflow.cleanup_context(c, cwd, root)
         if action == "files":
             base = c.dir if data.get("root") == "session" else cwd
             folder = inside(base, data.get("path") or ".")
@@ -430,7 +783,7 @@ class Workbench:
             for path in sorted(folder.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
                 if len(rows) >= 2000:
                     break
-                if path.name == ".git" or not (path.resolve() == base or base in path.resolve().parents):
+                if path.name in (".git", ".hg") or not (path.resolve() == base or base in path.resolve().parents):
                     continue
                 try:
                     stat = path.stat()
@@ -439,19 +792,51 @@ class Workbench:
                 except OSError:
                     pass
             return {"root": str(base), "folder": str(folder), "items": rows, "cut": len(rows) == 2000}
+        if action == "vcs-review":
+            from freehand import conflicts
+            require(str(cwd) == data.get("cwd"), "Refresh the version control panel.", 409)
+            require(data.get("view") in ("conflicts", "conflict"), "Unknown review view.")
+            require(not vcs.hg_root(cwd), "Conflict review is only available for Git.")
+            root = git_root(cwd)
+            if data["view"] == "conflict":
+                return conflicts.review(root, data.get("path"))
+            return {"paths": list(conflicts.unresolved(root))}
+        if action == "hg-info":
+            from freehand import hgflow
+            root = vcs.hg_root(cwd)
+            require(root and data.get("cwd") == str(cwd), "Refresh the Mercurial panel.", 409)
+            return hgflow.details(root, data)
+        if action in ("git", "git-commit", "git-diff") and (root := vcs.hg_root(cwd)):
+            from freehand import hgflow, hgshares
+            if action == "git":
+                status = hgflow.status(root)
+                locations = hgshares.locations(root, status)
+                users = checkout_activity.occupancy([w["path"] for w in locations["worktrees"]])
+                return {**status, "cwd": str(cwd), **locations, "occupancy": users}
+            return hgflow.diff(root, data, action == "git-commit")
         if action == "git":
-            return git_status(cwd)
+            try:
+                status = git_status(cwd)
+            except WorkbenchError:
+                if not shutil.which(GIT[0]) or not outside_repository(cwd):
+                    raise
+                return {"repo": False}
+            users = checkout_activity.occupancy([w["worktree"] for w in status["worktrees"]])
+            return {**status, "cwd": str(cwd), "occupancy": users}
         if action == "git-commit":
             revision = data.get("commit", "")
             require(isinstance(revision, str) and re.fullmatch(r"[a-fA-F0-9]{4,64}", revision), "Invalid commit ID.")
-            patch = git(git_root(cwd), "show", "--no-ext-diff", "--no-textconv", "--no-color", revision, "--")
+            patch = read_git(git_root(cwd), "show", "--no-ext-diff", "--no-textconv", "--no-color", revision, "--")
             return {"patch": patch[:400_000], "cut": len(patch) > 400_000}
         if action == "git-diff":
             root = git_root(cwd)
-            path = str(inside(root, data.get("path") or ".", exists=False).relative_to(root))
+            file = git_entry(root, data.get("path") or ".")
+            path = str(file.relative_to(root))
             staged = data.get("staged") == "1"
-            if data.get("untracked") == "1":
-                file = inside(root, path)
+            if data.get("untracked") == "1" and file.is_symlink():
+                patch = "+" + os.readlink(file)
+            elif data.get("untracked") == "1":
+                require(file.exists(), "That path no longer exists.", 404)
                 require(file.is_file() and file.stat().st_size <= 1_000_000,
                   "This file is too large to show as a diff.")
                 try:
@@ -459,8 +844,8 @@ class Workbench:
                 except UnicodeError:
                     patch = "Binary file. Open the file preview instead."
             else:
-                patch = git(root, "diff", "--no-ext-diff", "--no-textconv", "--no-color",
-                            *(["--cached"] if staged else []), "--", path)
+                patch = read_git(root, "diff", "--no-ext-diff", "--no-textconv", "--no-color",
+                                 "--ignore-submodules=dirty", *(["--cached"] if staged else []), "--", path)
             return {"patch": patch[:400_000], "cut": len(patch) > 400_000, "path": path}
         if action == "terminals":
             return {"items": [t.read(int(data.get("after") or 0)) for t in self.terminals.values()
@@ -489,13 +874,50 @@ class Workbench:
             return str(exc)
         return None
 
+    def _check_switch(self, c) -> list[Terminal]:
+        require(session.project_path(session.info(c.dir)), "Select a project conversation first.", 409)
+        owned = [t for t in self.terminals.values() if t.owner == c.dir.name]
+        require(not any(t.process.poll() is None for t in owned),
+                "Close this conversation’s terminals before switching worktrees.", 409)
+        return owned
+
+    def _switch(self, c, cwd: Path, data: dict, *, move=None) -> dict:
+        owned = self._check_switch(c)
+        move = move or c.switch_worktree
+        if root := vcs.hg_root(cwd):
+            from freehand import hgshares
+            state = hgshares.switch(move, cwd, root, data)
+        else:
+            row = next((r for r in registered_worktrees(cwd) if r["path"] == data.get("path")), None)
+            require(row, "Not a registered worktree of this repository. 目标不是当前仓库的有效工作树。", 409)
+            target = Path(row["path"])
+            require(target == target.resolve() and same_repository(cwd, target),
+                    "Choose another registered worktree of this repository.", 409)
+            state = move(cwd, target, row["branch"])
+        self.hub.scheduler.revoke(c.dir.name)
+        for term in owned:
+            term.close()
+            self.terminals.pop(term.id, None)
+        return state
+
     def post(self, action: str, data: dict) -> dict:
         if action in ("state", "endpoint-key", "advanced", "connection", "connection-models", "limits-install"):
             return self._post(action, data)
+        if action in ("restore", "flow"):
+            # Like a flow checkout switch, take the scheduler lock before the workbench lock.
+            with self.hub.waterfall.lock, self.lock:
+                return self._post(action, data)
         with self.lock:
+            if action == "git" and data.get("action") in (
+                    "switch", "branch", "branch-create", "bookmark-activate", "use-current-branch"):
+                from freehand import conversation_branch
+                return conversation_branch.change(self, data)
             return self._post(action, data)
 
     def _post(self, action: str, data: dict) -> dict:
+        if action == "project-init":
+            from freehand import project_init
+            return project_init.create(self, data)
         if action in ("connection", "connection-models"):
             from freehand import connections
             if action == "connection-models":
@@ -505,7 +927,16 @@ class Workbench:
             require(data.get("confirm") is True, "Confirm the installation first.")
             return limits.install(str(data.get("service") or ""))
         if action == "state":
-            return workbench_state.patch(data.get("changes"), data.get("client", ""), data.get("seq", 0))
+            result = workbench_state.patch(data.get("changes"), data.get("client", ""), data.get("seq", 0))
+            # A failed save must leave the follow-up available on the next open.
+            receipts = data.get("returns")
+            if isinstance(receipts, dict):
+                for return_id, sid in receipts.items():
+                    controller = self.hub.controllers.get(sid) if isinstance(sid, str) else None
+                    if controller is not None:
+                        with controller.lock:
+                            controller.pending_returns.pop(return_id, None)
+            return result
         if action == "restore":
             name = data.get("id")
             require(isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_.-]+", name), "Invalid trash entry.")
@@ -513,7 +944,15 @@ class Workbench:
             require(source.is_dir() and (source / "session.json").is_file(), "Not a session.")
             target = session.sessions_dir() / name
             require(not target.exists(), "A session already has this name; nothing was overwritten.", 409)
-            shutil.move(str(source), str(target))
+            from freehand import waterfall
+            task = waterfall.load_task(source)
+            if task:
+                self.hub.waterfall.restore(source, target, task)
+            else:
+                cwd = Path(read_json(source / "config.json").get("workdir") or source)
+                with checkout_guard.binding(cwd, restore=True):
+                    session.set_flow_pin(source, False)
+                    shutil.move(str(source), str(target))
             return {"id": name}
         if action == "cleanup":
             root = auth.home() / "workspaces"
@@ -526,7 +965,8 @@ class Workbench:
               "This workspace is still owned by sessions (including Trash). Restore or remove them first.",
                     409)
             self.idle_folder(path, terminals=True)
-            shutil.rmtree(path)
+            # By its own name under the folder, not the resolved path: a link there is removed, never followed.
+            safepath.remove(root, root / path.name)
             return {"ok": True}
         if action == "purge":
             name = data.get("id")
@@ -534,7 +974,9 @@ class Workbench:
             require(data.get("confirm") == name, "Type the session ID to permanently delete it.")
             path = inside(auth.home() / "trash", name)
             require((path / "session.json").is_file(), "Not a session.")
-            shutil.rmtree(path)
+            trash = auth.home() / "trash"
+            require(not (trash / name).is_symlink(), "Not a session.")
+            safepath.remove(trash, trash / name)
             return {"ok": True}
         if action == "endpoint-key":
             name, key = data.get("name"), data.get("key")
@@ -592,7 +1034,55 @@ class Workbench:
             _, _, project = self.place(data)
             require(project, "Project scripts belong to a project; this conversation has none.", 409)
             return {"items": save_scripts(project, data.get("items"))}
-        c, cwd = self.context(data)
+        if action in ("project-sources", "project-agents", "project-memory"):
+            from freehand import task_panel
+            controller, cwd, project = self.place(data)
+            require(not controller and project and cwd.is_dir(), "Choose a project folder.")
+            if action == "project-memory":
+                from freehand.extensions import project_memory
+                return project_memory.save(project, data)
+            if action == "project-agents":
+                from freehand import project_rules
+                try:
+                    return {"text": project_rules.save(cwd, data)}
+                except OSError as exc:
+                    raise WorkbenchError(str(exc)) from None
+            with task_panel.locked():
+                return task_panel.location(cwd, task_panel.project_settings(project), data)
+        if action == "git" and not data.get("session"):
+            _, cwd, _ = self.place(data)
+            require(data.get("expected_cwd") == str(cwd) and session.trust(cwd) is True,
+                    "Select a trusted project first. 请先选择受信任的项目。", 403)
+            allowed = {"worktree-add", "worktree-remove"}
+            if vcs.hg_root(cwd):
+                allowed.update({"worktree-register", "worktree-forget", "worktree-hide", "worktree-dismiss"})
+            require(data.get("action") in allowed, "Select a conversation first.", 409)
+        else:
+            c, cwd = self.context(data)
+        if action == 'merge-target':
+            from freehand import merge_target
+            return merge_target.operate(self, c, cwd, data)
+        if action == "hg-discover":
+            from freehand import checkout_activity, hgshares
+            root = vcs.hg_root(cwd)
+            require(root and data.get("expected_cwd") == str(cwd), "Refresh the Mercurial panel.", 409)
+            locations = hgshares.locations(root, scan=True)
+            locations["occupancy"] = checkout_activity.occupancy([w["path"] for w in locations["worktrees"]])
+            return locations
+        if action == "flow":
+            from freehand.commands import flow
+            return flow.operate(self.hub, c, data)
+        if action == "dispatch":
+            from freehand.commands import dispatch
+            return dispatch.operate(self.hub, c, data)
+        if action == "worktree-after-turn":
+            from freehand.commands import worktree_switch
+            return worktree_switch.queue(self, c, cwd, data)
+        if action == "switch-worktree":
+            from freehand import worktree_snapshot
+            worktree_snapshot.verify_selection(cwd, data)
+            require(data.get("from") == str(cwd), "The working folder changed. Refresh and try again.", 409)
+            return {"state": self._switch(c, cwd, data)}
         if action == "terminal":
             operation = data.get("action")
             if operation == "start":
@@ -621,15 +1111,25 @@ class Workbench:
                 raise WorkbenchError("Unknown terminal operation.")
             return {"ok": True}
         if action == "open-folder":
-            run(cwd, ["/usr/bin/open", str(cwd)] if sys.platform == "darwin" else ["xdg-open", str(cwd)])
+            if "worktree" in data:
+                cwd = worktree_folder(cwd, data["worktree"])
+            if osutil.WINDOWS:
+                try:
+                    os.startfile(str(cwd))
+                except OSError:
+                    raise WorkbenchError("Windows could not open this folder. Use Copy path instead.", 409) from None
+            else:
+                run(cwd, ["/usr/bin/open" if sys.platform == "darwin" else "xdg-open", str(cwd)])
             return {"ok": True}
         if action == "editor":
             editor = data.get("editor") or "code"
             require(editor in ("code", "cursor", "windsurf", "zed"), "Choose a supported editor.")
             target = inside(cwd, data.get("path") or ".")
             line = int(data.get("line") or 1)
-            args = [editor, str(target)]
-            if target.is_file() and editor != "zed":
+            args: list[str] | str = [editor, str(target)]
+            if osutil.WINDOWS:
+                args = windows_editor_command(editor, target, line if target.is_file() else None)
+            elif target.is_file() and editor != "zed":
                 args = [editor, "--goto", f"{target}:{max(1, line)}"]
             run(cwd, args)
             return {"ok": True}
@@ -637,7 +1137,8 @@ class Workbench:
             self.idle_folder(cwd)
             source = inside(cwd, data.get("path") or ".")
             raw = data.get("destination")
-            require(isinstance(raw, str) and raw.startswith(("/", "~")), "Choose an absolute destination path.")
+            require(isinstance(raw, str) and (raw.startswith("~") or os.path.isabs(raw)),     # C:\... on Windows
+                    "Choose an absolute destination path.")
             target = Path(raw).expanduser().resolve()
             require(not target.exists(),
               "The destination already exists. Choose a new name; nothing was overwritten.", 409)
@@ -655,13 +1156,14 @@ class Workbench:
                 require(len(refs) == 1, "This workspace is shared with another conversation or Trash entry. "
                         "Copy it instead, so the other conversation keeps its files.", 409)
                 require(not (cwd / ".git").is_file(), "This is a linked worktree. Manage its location in Git instead.")
+                require(not (cwd / ".hg/sharedpath").exists(), "Manage this Hg Share from the main project.")
                 shutil.move(str(cwd), str(target))
                 cwd.mkdir(parents=True, exist_ok=True)
                 self.hub.list_project(str(target), True)
                 return {"path": str(target), "needs_trust": True, "original_kept": False}
             # Never follow links out of the selected tree while exporting an artifact.
             if source.is_dir():
-                shutil.copytree(source, target, symlinks=True, ignore=shutil.ignore_patterns(".git"))
+                shutil.copytree(source, target, symlinks=True, ignore=shutil.ignore_patterns(".git", ".hg"))
             else:
                 shutil.copy2(source, target)
             if action == "promote":
@@ -670,13 +1172,31 @@ class Workbench:
                 return {"path": str(target), "needs_trust": True, "original_kept": True}
             return {"path": str(target)}
         if action == "git":
+            from freehand import worktree_snapshot
+            worktree_snapshot.verify_selection(cwd, data)
+            require(data.get("expected_cwd", str(cwd)) == str(cwd),
+                    "The working folder changed. Review the Git operation again.", 409)
+            if data.get("action") == "worktree-remove" and "cleanup_confirmation" in data:
+                from freehand import tree_delete
+                require(data.get("session") and data.get("expected_cwd") == str(cwd), tree_delete.CHANGED, 409)
+                # Only the target is retired; the requesting conversation may be running in another checkout.
+                return tree_delete.retire_confirmed_share(self.hub, c, cwd, data)
             self.idle_folder(cwd)
+            if root := vcs.hg_root(cwd):
+                from freehand import hgshares
+                result = hgshares.operate(self, root, data)
+                if data.get("action") in ("worktree-remove", "worktree-dismiss", "worktree-forget"):
+                    worktree_snapshot.removed(cwd, data, result)
+                return result
             root = git_root(cwd)
             operation = data.get("action")
             paths = data.get("paths") or []
             require(isinstance(paths, list) and all(isinstance(p, str) for p in paths), "Invalid paths.")
-            paths = [str(inside(root, p, exists=False).relative_to(root)) for p in paths]
+            paths = [str(git_entry(root, p).relative_to(root)) for p in paths]
             ref = str(data.get("branch") or "")
+            if operation == "resolve-file":
+                from freehand import conflicts
+                return conflicts.resolve(root, data)
             if operation in ("stage", "unstage", "discard"):
                 require(paths, "Select at least one file.")
                 if operation == "stage":
@@ -697,11 +1217,12 @@ class Workbench:
                 if operation in ("commit-all", "commit-push"):
                     out = gitflow.commit_all(root, data.get("message"))
                 if operation in ("commit-push", "push-auto"):
-                    out += gitflow.push(root)
+                    out += gitflow.push(root, expect=data.get("expect"))
                 if operation == "create-pr":
                     if isinstance(data.get("message"), str) and data["message"].strip():
                         out = gitflow.commit_all(root, data["message"])
-                    return {**gitflow.create_pr(root, str(data.get("title") or ""), str(data.get("body") or "")),
+                    return {**gitflow.create_pr(root, str(data.get("title") or ""), str(data.get("body") or ""),
+                                                expect=data.get("expect")),
                             "commit": out}
                 if operation == "merge-back":
                     return gitflow.merge_back(root)
@@ -725,6 +1246,10 @@ class Workbench:
                     out = git(root, "remote", "add", name, url)
                 else:
                     out = git(root, "remote", "remove", name)
+            elif operation == "branch-new":
+                from freehand import gitflow
+                name = gitflow.branch_name(data.get("branch"))
+                out = git(root, "branch", "--no-track", "--", name)
             elif operation == "branch-delete":
                 git(root, "check-ref-format", "--branch", ref)
                 require(data.get("confirm") is True and not ref.startswith("-"), "Confirm deleting the merged branch.")
@@ -732,39 +1257,55 @@ class Workbench:
             elif operation in ("fetch", "pull", "push"):
                 require(data.get("confirm") is True, "Confirm the remote operation.")
                 extra = ["--ff-only"] if operation == "pull" else []
-                if operation == "push" and data.get("upstream"):
-                    remote = str(data["upstream"])
-                    require(remote in git(root, "remote").splitlines() and not remote.startswith("-"),
-                            "Choose a configured remote.")
-                    branch = git(root, "branch", "--show-current").strip()
-                    require(branch, "Switch to a branch before setting its upstream.")
-                    require(not branch.startswith("-"), "Invalid branch name.")
-                    extra = ["--set-upstream", "--", remote, branch]
-                out = git(root, operation, *extra, timeout=120)
+                if operation == "push":
+                    from freehand import gitflow
+                    out = gitflow.push(root, upstream=data.get("upstream") or None, expect=data.get("expect"))
+                else:
+                    out = git(root, operation, *extra, timeout=120)
             elif operation in ("switch", "branch", "merge", "worktree-add"):
                 git(root, "check-ref-format", "--branch", ref)
                 require(not ref.startswith("-"), "Invalid branch.")
                 if operation == "worktree-add":
+                    if "directory" in data:
+                        from freehand import gitflow
+                        require(checkout_guard.valid_directory(data["directory"]), "Choose a single directory name.")
+                        base = gitflow.checked_head(root, data)
+                        target = gitflow.new_worktree(root, ref, base, directory=data["directory"])
+                        self.hub.list_project(str(target), True)
+                        return {"path": str(target)}
                     parent = auth.home() / "worktrees"
                     parent.mkdir(parents=True, exist_ok=True)
                     target = parent / (re.sub(r"[^A-Za-z0-9_.-]", "-", ref)[:60] + "-" + str(time.time_ns()))
                     out = git(root, "worktree", "add", "-b", ref, str(target))
+                    from freehand import git_worktrees
+                    git_worktrees.register(target)
                     self.hub.list_project(str(target), True)
                     return {"output": out, "path": str(target)}
-                out = git(root, *({"switch": ["switch", ref], "branch": ["switch", "-c", ref],
-                                  "merge": ["merge", "--no-edit", ref]}[operation]), timeout=120)
+                if operation == "merge":
+                    from freehand import gitflow
+                    require(ref.startswith("refs/heads/") and ref != "refs/heads/" + str(data.get("expected_branch")),
+                            "Choose another local branch.")
+                    node = read_git(root, "rev-parse", "--verify", ref, names=[]).strip()
+                    require(node == data.get("source_node"),
+                            "Source branch changed. 来源分支已变化，请刷新。", 409)
+                    gitflow.checked_head(root, data)
+                    return {"output": git(root, "merge", "--no-edit", ref, timeout=120)}
+                switch = ['switch', '--no-overwrite-ignore', ref]
+                if operation == 'switch' and data.get('candidate'):
+                    name = 'refs/heads/' + ref
+                    found = read_git(root, 'for-each-ref', '--format=%(refname)', name, names=[])
+                    require(name in found.splitlines(),
+                            'Branch no longer available. Refresh branches. 分支已失效，请刷新分支。', 409)
+                    switch.insert(1, '--no-guess')
+                out = git(root, *(switch if operation == "switch" else ["switch", "-c", ref]), timeout=120)
             elif operation == "worktree-remove":
                 raw = data.get("path")
                 require(isinstance(raw, str), "Select a worktree.")
                 target = Path(raw).resolve()
-                worktrees = git_status(root)["worktrees"]
-                require(any(Path(w["worktree"]).resolve() == target for w in worktrees), "Unknown worktree.")
-                require(target != root, "Cannot remove the current worktree.")
                 require(data.get("confirm") is True, "Confirm removing the clean worktree.")
-                self.idle_folder(target, terminals=True)
-                require(not any(Path(s.get("cwd") or "/").resolve() == target for s in all_records()),
-                        "Move active conversations to Trash before removing their worktree.", 409)
-                out = git(root, "worktree", "remove", "--", str(target))
+                result = {"output": self.remove_git_worktree(root, target)}
+                worktree_snapshot.removed(cwd, data, result)
+                return result
             elif operation in ("stash", "stash-pop"):
                 out = git(root, "stash", *(["push", "-u"] if operation == "stash" else ["pop"]))
             else:
