@@ -1717,6 +1717,9 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "답변 후 다음 메시지를 제안합니다. Tab 또는 →로 수락하며 자동 전송되지 않습니다. 기본값은 꺼짐입니다.",
   "AI Cleanup": "AI 정리",
+  "AI auto-commit": "AI 자동 커밋",
+  "AI commits only the changes from this task before delivery, without pushing.":
+    "AI는 전달 전에 이 작업의 변경 사항만 커밋하며 푸시하지 않습니다.",
   "AI auto-merge": "AI 자동 병합",
   "AI auto-merge enabled": "AI 자동 병합 ✓",
   "AI decision: ": "AI 결정: ",

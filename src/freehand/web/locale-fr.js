@@ -1952,6 +1952,9 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "Suggestion après une réponse. Tab ou → pour l’accepter. Aucun envoi automatique. Désactivé par défaut.",
   "AI Cleanup": "Nettoyage par IA",
+  "AI auto-commit": "Commit automatique par IA",
+  "AI commits only the changes from this task before delivery, without pushing.":
+    "Avant la livraison, l’IA ne valide que les modifications de cette tâche, sans les pousser.",
   "AI auto-merge": "Fusion auto par IA",
   "AI auto-merge enabled": "Fusion automatique par IA activée",
   "AI decision: ": "Décision de l’IA : ",

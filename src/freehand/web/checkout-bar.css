@@ -37,7 +37,8 @@
 }
 @container (max-width: 240px) {
   #checkout-bar:has(~ #model:not([hidden])) .chip { min-width: 28px; justify-content: center; }
-  #checkout-bar:has(~ #model:not([hidden])) .chip > :not(.checkout-icon, .merge-target > .i) { display: none; }
+  #checkout-bar:has(~ #model:not([hidden])) .chip > :not(.checkout-icon, .merge-target > .i, .ai-commit-mark) {
+    display: none; }
 }
 /* Keep checkout search and actions in reach while the full result list scrolls. */
 .pop.checkout-menu { width: min(380px, calc(100vw - 16px)); display: flex; flex-direction: column; gap: 4px;
@@ -112,16 +113,16 @@
 .mainline-icon .i + .i { position: absolute; inset: 0; }
 .mainline-icon [data-included=true] { opacity: .2; }
 .mainline-icon [data-included=false] { color: var(--ink); }
-.targets-menu .merge-footer { border-top: 1px solid var(--hair); }
+.targets-menu .merge-footer, .branch-footer { border-top: 1px solid var(--hair); }
 #checkout-bar .quick-merge .mainline-gap { align-self: center; margin-inline: 3px 4px; color: var(--accent);
   font-size: 12px; line-height: 1; font-variant-numeric: tabular-nums; }
 .merge-success { justify-content: center; color: var(--muted); overflow-wrap: anywhere; }
 .merge-success code { font-family: var(--mono); }
-.ai-merge-option { display: inline-flex; align-items: center; gap: 6px; flex: none; cursor: pointer;
-  color: var(--ink); font-size: 13px; white-space: nowrap; }
-.ai-merge-option:has(:disabled) { cursor: default; color: var(--muted); }
-.ai-merge-option input[type=checkbox] { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
-.merge-footer .ai-merge-option { padding: 6px 10px; }
+.ai-checkout-option { display: inline-flex; align-items: center; gap: 6px; flex: none; cursor: pointer;
+  color: var(--ink); font-size: 13px; white-space: nowrap; padding: 6px 10px; }
+.ai-checkout-option:has(:disabled) { cursor: default; color: var(--muted); }
+.ai-checkout-option input[type=checkbox] { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
+#checkout-bar .branch:has(.branch-warning) .ai-commit-mark { display: none; }
 .merge-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .pop .merge-actions button { justify-content: center; padding-inline: 4px; gap: 4px; white-space: nowrap; }
 /* Mirror the badge width so the branch labels remain centered even with multi-digit counts. */
@@ -137,7 +138,8 @@
 @container (max-width: 420px) {
   #checkout-bar:has(.merge-target:not([hidden])) .chip { min-width: 28px; justify-content: center;
     padding-inline: 2px; }
-  #checkout-bar:has(.merge-target:not([hidden])) .chip > :not(.checkout-icon, .merge-target > .i) { display: none; }
+  #checkout-bar:has(.merge-target:not([hidden])) .chip > :not(.checkout-icon, .merge-target > .i, .ai-commit-mark) {
+    display: none; }
 }
 /* Only duplicate bookmarks need a visible folder. */
 .hg-target { display: flex; min-width: 0; flex: 1; gap: 8px; align-items: center; }

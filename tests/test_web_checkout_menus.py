@@ -291,3 +291,35 @@ def test_worktree_conversation_tags_wrap_and_open(request, chrome_page, vcs):
     click(page, f'{selector} a[href="#{ids[1]}"]')
     page.wait_for(f"view.session === '{ids[1]}'")
     assert not page.exceptions
+
+
+def test_branch_menu_auto_commit_checkbox(client, chrome_page):
+    from freehand import conversation_branch
+
+    page, root = chrome_page, client.hub.cwd
+    git_repo(root)
+    git(root, 'branch', 'another')
+    sid = create(client)
+    c = client.hub.controller(sid)
+    start(page, client, sid)
+    page.eval('freehandLanguage("zh")')
+    page.wait_for("document.querySelector('.chip.branch')?.checkVisibility()")
+    head = git(root, 'rev-parse', 'HEAD')
+    check = '.branches-menu .ai-commit-option input'
+    click(page, '.chip.branch')
+    page.wait_for(f"!!document.querySelector('{check}:enabled')")
+    assert page.eval(f"document.querySelector('{check}').getAttribute('aria-label')") == 'AI 自动提交'
+    assert not page.eval(f"document.querySelector('{check}').checked")
+    click(page, check)
+    page.wait_for("!!document.querySelector('.chip.branch .ai-commit-mark')")
+    assert conversation_branch.read(c.dir)['aiCommit'] == [str(root), 'main', '']
+    assert not conversation_branch.merge_prefs(c.dir).get('aiMerge')
+    assert git(root, 'rev-parse', 'HEAD') == head and c.agent.meta['model_calls'] == 0
+    key(page, 'Escape')
+    click(page, '.chip.branch')
+    page.wait_for(f"document.querySelector('{check}')?.checked")
+    review_screenshots(page, 'branch-ai-commit')
+    click(page, check)
+    page.wait_for("!document.querySelector('.chip.branch .ai-commit-mark')")
+    assert 'aiCommit' not in conversation_branch.read(c.dir)
+    assert not page.exceptions

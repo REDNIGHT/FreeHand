@@ -1059,6 +1059,9 @@ class Workbench:
             require(data.get("action") in allowed, "Select a conversation first.", 409)
         else:
             c, cwd = self.context(data)
+        if action == 'ai-commit':
+            from freehand.extensions import auto_commit
+            return auto_commit.set_enabled(c, cwd, data)
         if action == 'merge-target':
             from freehand import merge_target
             return merge_target.operate(self, c, cwd, data)

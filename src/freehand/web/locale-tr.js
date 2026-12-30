@@ -1886,6 +1886,9 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "Yanıt sonrası mesaj önerir. Tab veya → ile kabul edilir. Otomatik gönderilmez. Varsayılan olarak kapalı.",
   "AI Cleanup": "YZ ile temizle",
+  "AI auto-commit": "Yapay zekâ ile otomatik commit",
+  "AI commits only the changes from this task before delivery, without pushing.":
+    "Yapay zekâ teslimden önce yalnızca bu görevin değişikliklerini commit eder, push yapmaz.",
   "AI auto-merge": "YZ ile otomatik birleştirme",
   "AI auto-merge enabled": "YZ ile otomatik birleştirme ✓",
   "AI decision: ": "AI kararı: ",

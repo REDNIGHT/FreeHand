@@ -1906,6 +1906,9 @@ export default {
     "Po odpowiedzi pojawia się propozycja wiadomości. Tab lub → ją akceptuje. Bez automatycznej wysyłki. "
       + "Domyślnie wyłączone.",
   "AI Cleanup": "Czyszczenie z AI",
+  "AI auto-commit": "Automatyczne commity z AI",
+  "AI commits only the changes from this task before delivery, without pushing.":
+    "Przed oddaniem AI zatwierdza tylko zmiany z tego zadania, bez wysyłania ich.",
   "AI auto-merge": "Autoscalanie z AI",
   "AI auto-merge enabled": "Autoscalanie z AI ✓",
   "AI decision: ": "Decyzja AI: ",

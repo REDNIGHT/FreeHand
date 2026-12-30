@@ -1932,6 +1932,9 @@ export default {
   "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
     "Vorschlag nach einer Antwort. Mit Tab oder → übernehmen. Kein automatischer Versand. Standardmäßig aus.",
   "AI Cleanup": "KI-Bereinigung",
+  "AI auto-commit": "Automatische Commits mit KI",
+  "AI commits only the changes from this task before delivery, without pushing.":
+    "Die KI committet vor der Übergabe nur Änderungen dieser Aufgabe, ohne Push.",
   "AI auto-merge": "KI-Auto-Merge",
   "AI auto-merge enabled": "KI-Auto-Merge ✓",
   "AI decision: ": "Entscheidung der AI: ",

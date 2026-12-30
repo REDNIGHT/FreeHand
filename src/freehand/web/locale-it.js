@@ -1939,6 +1939,9 @@ export default {
     "Suggerisce il messaggio successivo. Tab o → per accettare. Nessun invio automatico. Disattivato per "
       + "default.",
   "AI Cleanup": "Pulizia con IA",
+  "AI auto-commit": "Commit automatico con IA",
+  "AI commits only the changes from this task before delivery, without pushing.":
+    "Prima della consegna, l’IA esegue il commit delle sole modifiche di questa attività, senza push.",
   "AI auto-merge": "Merge automatico con IA",
   "AI auto-merge enabled": "Merge automatico con IA ✓",
   "AI decision: ": "Decisione dell'AI: ",

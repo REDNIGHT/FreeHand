@@ -1895,6 +1895,9 @@ export default {
     "После ответа предлагается следующее сообщение. Нажмите Tab или → для принятия. Автоотправки нет. По "
       + "умолчанию выключено.",
   "AI Cleanup": "Очистка с ИИ",
+  "AI auto-commit": "Автоматический коммит с ИИ",
+  "AI commits only the changes from this task before delivery, without pushing.":
+    "Перед сдачей ИИ коммитит только изменения этой задачи, без отправки.",
   "AI auto-merge": "Автослияние с ИИ",
   "AI auto-merge enabled": "Автослияние с ИИ ✓",
   "AI decision: ": "Решение AI: ",
