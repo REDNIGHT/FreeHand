@@ -252,6 +252,9 @@ def _set_ai_merge(c, cwd: Path, data: dict) -> dict:
 
 def operate(bench, c, cwd: Path, data: dict) -> dict:
     require(data.get('expected_cwd') == str(cwd), STALE, 409)
+    if data.get('action') in ('push-info', 'push-preview', 'push'):
+        from freehand import mainline_push
+        return mainline_push.operate(bench, c, cwd, data)
     if data.get('action') == 'ai-merge':
         return _set_ai_merge(c, cwd, data)
     if root := vcs.hg_root(cwd):

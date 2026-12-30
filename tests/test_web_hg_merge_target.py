@@ -367,3 +367,28 @@ def test_private_mainline_menu(client, repo, task, chrome_page):
     page.wait_for("document.querySelector('.merge-target:enabled')?.textContent === 'default'", 40)
     assert [hgflow.current(path) for path in (repo, c.cwd, dest)] == before
     assert not sent and not page.exceptions
+
+
+def test_push_mainline_active_bookmark(client, repo, chrome_page, tmp_path):
+    from freehand import hgremote, session
+    remote = tmp_path / 'remote'
+    targets.hg(repo, 'init', str(remote))
+    session.set_trust(remote, True)
+    hgremote.edit(repo, 'default', str(remote), True)
+    targets.hg(repo, 'bookmark', 'stable')
+    sid = targets.create(client)
+    page = chrome_page
+    start(page, client, sid)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged] .ref-bookmark')", 40)
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .mainline-push:enabled')", 40)
+    assert not page.eval("!!document.querySelector('.merge-now, .merge-from-main')")
+    review_screenshots(page, 'push-hg')
+    click(page, '.mainline-push')
+    page.wait_for("!!document.querySelector('dialog[open] .ink')", 35)
+    assert page.eval("dialog.textContent.includes('stable') && dialog.textContent.includes('default')")
+    click(page, 'dialog[open] .ink')
+    page.wait_for("!!document.querySelector('.merge-target:enabled')", 35)
+    assert targets.hg(remote, 'log', '-r', 'tip', '-T', '{node}') == hgflow.current(repo)['node']
+    assert hgflow.current(repo)['bookmark'] == 'stable' and not page.exceptions

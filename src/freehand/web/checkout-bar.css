@@ -133,7 +133,8 @@
 .pop .merge-actions button[data-count]::after { margin-inline-start: auto; }
 .merge-actions button span { overflow: hidden; text-overflow: ellipsis; }
 .pop .merge-actions .merge-from-main { background: var(--fill); color: var(--accent); }
-.pop .merge-actions .merge-now { background: var(--accent); color: white; }
+.merge-footer .merge-actions:has(.mainline-push) { margin-top: 6px; }
+.pop .merge-actions :is(.merge-now, .mainline-push) { background: var(--accent); color: white; }
 .pop .merge-actions button:disabled { background: var(--fill); color: var(--muted); cursor: default; }
 @container (max-width: 420px) {
   #checkout-bar:has(.merge-target:not([hidden])) .chip { min-width: 28px; justify-content: center;

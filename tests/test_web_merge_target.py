@@ -526,11 +526,11 @@ def test_late_mainline_response_cannot_replace_selection_or_next_chat(client, ch
     page.wait_for("document.querySelector('.targets-menu[aria-busy=false] .ref-heading')?.textContent === 'main'")
     page.eval('releases[1](); new Promise(done => requestAnimationFrame(() => done(true)))')
     assert page.eval("document.querySelector('.targets-menu .ref-heading')?.textContent === 'main'")
-    assert page.eval("document.querySelectorAll('.merge-actions button:disabled').length === 2")
+    assert page.eval("!!document.querySelector('.mainline-push:disabled')")
     assert not page.exceptions
 
 
-def test_select_current_mainline_updates_branches_and_disables_both_actions(client, checkout, chrome_page):
+def test_select_current_mainline_updates_branches_and_shows_push(client, checkout, chrome_page):
     page, (c, sent) = chrome_page, checkout
     commit(c.cwd, 'pending')
     page.set_viewport(1460, 900)
@@ -548,9 +548,9 @@ def test_select_current_mainline_updates_branches_and_disables_both_actions(clie
     page.wait_for("document.querySelector('.branch-mainline')?.textContent === '主线分支 · feature/login'")
     check_arrows(page, 'included', 'included')
     click(page, '.merge-target')
-    page.wait_for("document.querySelectorAll('.merge-actions button:disabled').length === 2")
+    page.wait_for("document.querySelector('.mainline-push:disabled')?.textContent.includes('未设置')")
     assert page.eval("document.querySelector('.merge-target').disabled === false")
-    assert page.eval("document.querySelector('.merge-now').textContent") == 'feature/login → feature/login'
+    assert not page.eval("!!document.querySelector('.merge-now, .merge-from-main, .merge-footer .ai-merge-option')")
     review_screenshots(page, 'same-mainline-git')
     click(page, '.no-mainline')
     page.wait_for("document.querySelector('.branch-mainline')?.textContent === '无主线'")
@@ -713,3 +713,39 @@ def test_builtin_merge_menu_and_message(client, chrome_page, model):
     assert '只同步主线' in page.eval("log.querySelector('.you').textContent")
     assert '工作树解决冲突' not in page.eval("log.querySelector('.you').textContent")
     assert len(model.requests) == 1 and not page.exceptions
+
+
+def test_push_from_mainline_requires_confirmation(client, chrome_page, tmp_path):
+    root, remote = client.hub.cwd, tmp_path / 'test.git'
+    targets.repo(root, remote)
+    sid = wb.create(client)
+    original = wb.git(remote, 'rev-parse', 'main')
+    commit(root, 'one')
+    commit(root, 'two')
+    page = chrome_page
+    start(page, client, sid)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.mainline-push:enabled[data-count=\"2\"]')")
+    assert page.eval("document.querySelector('.mainline-push').textContent.includes('origin/main')")
+    assert not page.eval("!!document.querySelector('.merge-now, .merge-from-main, .merge-footer .ai-merge-option')")
+    review_screenshots(page, 'push-git')
+    click(page, '.mainline-push')
+    page.wait_for("!!document.querySelector('dialog[open] .ink')")
+    assert page.eval("dialog.textContent.includes('origin/main') && dialog.textContent.includes('2 个提交')")
+    review_screenshots(page, 'push-confirm')
+    click(page, 'dialog[open] .btn:not(.ink)')
+    assert wb.git(remote, 'rev-parse', 'main') == original
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.mainline-push:enabled')")
+    click(page, '.mainline-push')
+    page.wait_for("!!document.querySelector('dialog[open] .ink')")
+    click(page, 'dialog[open] .ink')
+    page.wait_for("!!document.querySelector('.merge-target:enabled')")
+    assert wb.git(remote, 'rev-parse', 'main') == wb.git(root, 'rev-parse', 'HEAD')
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.mainline-push:enabled')")
+    click(page, '.mainline-push')
+    page.wait_for("document.querySelector('.mainline-push:disabled')?.textContent.includes('已同步')")
+    assert not page.eval('dialog.open') and not page.exceptions

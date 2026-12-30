@@ -75,7 +75,7 @@ def edit(root: Path, name: str, url: str, adding: bool) -> None:
         Path(tmp.name).unlink(missing_ok=True)
 
 
-def operate(root: Path, data: dict) -> dict:
+def operate(root: Path, data: dict, *, revision: str | None = None) -> dict:
     action, name, url = data['action'], data.get('name'), data.get('url')
     require(session.trust(root) is True, 'Use the trusted main repository for remote operations.', 403)
     require(data.get('confirm') is True and isinstance(name, str) and NAME.fullmatch(name),
@@ -92,7 +92,8 @@ def operate(root: Path, data: dict) -> dict:
                 'Open and trust this local repository first.', 403)
     direction = 'incoming' if action in ('incoming', 'pull') else 'outgoing'
     try:
-        raw = hg(root, direction, '-q', '-T', '{dict(node,branch,desc)|json}\n', '--', url, allowed=(0, 1))
+        scope = ['-r', revision] if revision else []
+        raw = hg(root, direction, *scope, '-q', '-T', '{dict(node,branch,desc)|json}\n', '--', url, allowed=(0, 1))
         rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
         digest = hashlib.sha256((direction + url + raw).encode()).hexdigest()
         if action == direction:

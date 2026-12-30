@@ -230,7 +230,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     if (toggleMenuClosed(trigger)) return;
     closeMenus();
     const here = placeKey(), footer = el('div', 'merge-footer');
-    let bookmarks = [];
+    let bookmarks = [], push;
     const reload = refRefresh(state?.vcs === 'hg' ? tr('Refresh') : tr('Refresh mainline branches'), () => load(true));
     reload.stamp(state);
     const heading = el('div', 'ref-heading');
@@ -247,11 +247,19 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         footer.append(el('div', 'sub', hint));
       }
       const actions = trigger === anchor && (s.target || s.targetBookmark);
-      const rows = entriesFor(s, here, heading, actions ? footer : null, bookmarks, trigger === anchor);
+      const canPush = actions && !s.preview && s.sourceId && s.sourceId === s.targetId && isMainline(s)
+        && !s.branch_error && s.branch === (s.assigned_branch ?? s.branch);
+      const rows = entriesFor(s, here, heading, actions && !canPush ? footer : null, bookmarks, trigger === anchor);
+      if (canPush) {
+        const key = JSON.stringify([s.branch, s.bookmark, s.sourceId]);
+        if (push?.key !== key) push = { key, row: pushRow(s, here) };
+        footer.append(push.row);
+      }
       footer.hidden = !footer.childElementCount;
       redraw(rows, loading);
     };
     async function load(force = false) {
+      if (force) push = null;
       reload.disabled = true;
       const repaint = () => paint(true);
       showSummary = repaint;
@@ -299,6 +307,57 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
       }
     }
     await load();
+  }
+  function pushRow(s, here) {
+    const row = el('div', 'merge-actions');
+    const send = button('mainline-push', '', el('span', '', tr('Loading…')));
+    send.disabled = true;
+    row.append(send);
+    const request = (action, extra) => post('merge-target', { action, expected_cwd: s.cwd, branch: s.branch,
+      destination: s.destination, sourceId: s.sourceId, ...extra });
+    const label = text => {
+      send.title = text;
+      send.firstChild.textContent = text;
+    };
+    request('push-info').then(plan => {
+      if (!plan.remote) return label(`${tr('Remotes')} · ${tr('Not set')}`);
+      label(`${tr('Push')} → ${plan.remote}`);
+      if (plan.ahead) send.dataset.count = plan.ahead;
+      send.disabled = false;
+      send.onclick = guard(async () => {
+        if (here !== placeKey() || anchor.disabled) return;
+        send.disabled = true;
+        label(tr('Checking connection…'));
+        setActionsBusy(true);
+        try {
+          const check = await request('push-preview', { plan, confirm: true });
+          if (!row.isConnected || here !== placeKey()) return;
+          if (check.total === 0) {
+            delete send.dataset.count;
+            label(`${tr('Up to date')} · ${plan.remote}`);
+            return;
+          }
+          closeMenus();
+          const source = s.bookmark || s.branch;
+          const detail = tr(check.total === 1 ? '$1 commit on $2 goes to $3.' : '$1 commits on $2 go to $3.',
+            check.total, source, plan.remote);
+          if (!await confirmDialog(tr('Push?'), detail + (plan.url ? `\n${plan.url}` : ''), tr('Push'))
+              || here !== placeKey()) return;
+          await request('push', { plan, confirm: true, preview: check.preview });
+          if (here === placeKey()) toast(tr('Pushed'));
+        } catch (err) {
+          label(`${tr('Push')} → ${plan.remote}`);
+          send.disabled = false;
+          throw err;
+        } finally {
+          setActionsBusy(false);
+        }
+      });
+    }).catch(err => {
+      label(tr('Unavailable'));
+      send.title = err.message;
+    });
+    return row;
   }
   function setActionsBusy(busy) {
     // A refresh can change which actions are available while a request is in flight.
@@ -365,11 +424,9 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     return { live, selected, branches, marks };
   }
 
-  function mergeActions(s, live) {
+  function isMainline(s) {
     const dest = s.destination;
-    const same = s.branch === s.target && (!dest || (dest.path === s.root && s.bookmark === dest.bookmark));
-    // Unknown ancestry is not permission to merge into the mainline.
-    return { intoMain: s.merged === false, fromMain: !!s.incoming, allowAuto: live && !same };
+    return s.branch === s.target && (!dest || (dest.path === s.root && s.bookmark === dest.bookmark));
   }
 
   function entriesFor(s, here, heading, footer, bookmarks, composer) {
@@ -395,7 +452,8 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         run: act('select', ref.branch, hg ? ref : undefined) });
     }
     if (!footer) return entries;
-    const { intoMain, fromMain, allowAuto } = mergeActions(s, live);
+    // Unknown ancestry is not permission to merge into the mainline.
+    const intoMain = s.merged === false, fromMain = !!s.incoming, allowAuto = live && !isMainline(s);
     const dest = s.destination;
     const [current, main] = live ? mergeLabels(s) : [s.branch, s.targetBookmark || s.target];
     function direction(b, arrow, count) {
