@@ -297,6 +297,26 @@ def locations(root: Path, details: dict | None = None, *, include_saved: bool = 
     return result
 
 
+def working_branches(main: Path, records: dict) -> set[str]:
+    # Before the first commit a branch exists only in the working copy. Read its small local
+    # marker rather than starting a Mercurial process for every Share on the new-chat page.
+    paths = {main, *map(Path, records)}
+    for share in _external_shares(main, main, paths, None):
+        if share['selectable']:
+            paths.add(Path(share['path']))
+    names = set()
+    for path in paths:
+        with contextlib.suppress(OSError, ValueError):
+            if str(path) in records:
+                registered(main, path, records)
+            if path != main and not _points_to(path, main):
+                continue
+            marker = path / '.hg/branch'
+            if marker.is_file() and not osutil.is_link(marker):
+                names.add(marker.read_text(encoding='utf-8').rstrip('\n'))
+    return names
+
+
 def create(root: Path, main: Path, records: dict, data: dict, *, prefer_name: bool = False,
            directory: str | None = None) -> Path:
     if directory is not None and not prefer_name:

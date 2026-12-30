@@ -7,7 +7,7 @@ from browser_ui import click, key, review_screenshots
 from freehand import conversation_branch, hgflow, hgshares, merge_target, server, session, workbench
 from freehand.vcs import hg
 from test_mercurial import client as hg_client, repo as hg_repo
-from test_web_checkout_draft import edit
+from test_web_checkout_draft import edit, fields
 from test_web_e2e import chrome_page as browser
 from test_web_workbench import start
 from test_workbench import create
@@ -34,8 +34,7 @@ def send(page, client):
 
 
 def selected(page):
-    return page.eval("[document.querySelector('.draft-summary [name=branch]').value, "
-                     "document.querySelector('.draft-bookmark[aria-pressed=true]')?.textContent || '']")
+    return fields(page)[2:4]
 
 
 def test_optional_bookmarks_and_mainline(client, repo, chrome_page, model):
@@ -65,7 +64,8 @@ def test_optional_bookmarks_and_mainline(client, repo, chrome_page, model):
     assert page.eval("document.querySelector('.draft-summary').title").endswith('review → trunk')
     assert selected(page) == ['default', 'review']
     click(page, '.draft-summary [name=directory]')
-    click(page, '.draft-bookmark')
+    edit(page, 'bookmark', '')
+    click(page, '.draft-bookmarks [title="No bookmark"]')
     assert selected(page) == ['default', '']
     assert hgflow.current(repo) == before and not model.requests
     c = send(page, client)
@@ -91,28 +91,39 @@ def test_share_bookmark_layout(client, repo, chrome_page, model):
     save_worktrees(client)
     open_new(page, client)
     assert not page.eval("document.querySelector('.draft-branches')")
-    assert page.eval("[...document.querySelectorAll('.draft-header .draft-add')].map(b=>b.title)") == ['New bookmark']
+    assert not page.eval("document.querySelector('.draft-header .draft-add')")
+    assert page.eval("[...document.querySelectorAll('.draft-summary input')].map(i=>i.name)") == [
+        'prefix', 'directory', 'branch', 'bookmark', 'target']
     edit(page, 'target', 'trunk')
-    click(page, '.draft-targets .hg-load-marks[title$="/trunk"]')
+    assert not page.eval("document.querySelector('.hg-load-marks')")
     page.wait_for("document.querySelectorAll('.draft-targets .draft-target').length === 2", timeout=30)
-    click(page, '.draft-targets [title="trunk · trunk"]')
+    assert page.eval("document.querySelector('[name=target]').ariaInvalid") == 'true'
+    assert not page.eval("document.querySelector('.draft-targets [aria-pressed=true]')")
+    click(page, '.draft-targets .draft-target[title$="/trunk"]')
+    assert fields(page)[-1] == 'trunk'
+    assert page.eval("document.querySelector('[name=target]').title").endswith('/trunk')
+    assert page.eval("document.querySelector('[name=target]').previousElementSibling.isEqualNode(icon('bookmark'))")
+    assert page.eval("document.querySelectorAll('.draft-targets [aria-pressed=true]').length") == 1
     chosen = page.eval('freehandNewSession(true)')['worktree']['target']
     assert chosen['name'] == 'trunk' and chosen['path'].endswith('/trunk')
     edit(page, 'target', '')
+    assert page.eval("[...document.querySelectorAll('.draft-targets .sub')].map(e=>e.innerText)") == [
+        'Branches', 'Bookmarks']
     click(page, '.draft-targets [title=default]')
+    assert page.eval("document.querySelector('[name=target]').previousElementSibling.isEqualNode(icon('gitbranch'))")
     edit(page, 'directory', '')
     click(page, '.draft-trees [title$="/login"]')
     page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=30)
-    click(page, '.draft-header [title="New bookmark"]')
-    page.eval("dialog.querySelector('[name=name]').select()")
-    page.call('Input.insertText', {'text': 'feature/login'})
-    click(page, 'dialog .ink')
+    assert selected(page) == ['default', 'login']
+    edit(page, 'bookmark', '')
+    assert not page.eval("document.querySelector('.draft-bookmarks [title=trunk]')")
+    edit(page, 'bookmark', 'feature/login')
     assert selected(page) == ['default', 'feature/login']
-    assert page.eval("document.querySelector('.draft-bookmark').checkVisibility()")
+    assert page.eval("document.querySelector('[name=bookmark] + small').innerText") == 'New'
     page.eval("freehandLanguage('zh')")
     page.wait_for("document.querySelector('.draft-summary [name=target]')?.ariaLabel === '主线'")
     click(page, '.draft-summary [name=target]')
-    assert page.eval("document.querySelector('.draft-targets strong').textContent === '主线分支'")
+    assert page.eval("document.querySelector('.draft-targets strong').textContent === '主线'")
     click(page, '.draft-summary [name=directory]')
     assert not page.eval("document.querySelector('#checkout-draft .ai-merge-option')")
     assert 'aiMerge' not in page.eval('freehandNewSession(true)')['worktree']
@@ -234,7 +245,7 @@ def test_lazy_share_refs_belong_to_one_draft(client, repo, chrome_page, model):
     click(page, first)
     click(page, first)
     assert page.eval('refReads') == ['source', 'first']
-    assert page.eval("document.querySelector('.draft-header .draft-add').disabled")
+    assert page.eval("document.querySelector('.draft-summary [name=bookmark]').disabled")
     click(page, second)
     page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=30)
     assert selected(page) == ['default', 'second']
@@ -312,18 +323,18 @@ def test_draft_reads_and_redraws_are_local(client, repo, chrome_page, model, mon
     page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=30)
     assert ('review', 'branches') not in commands
     assert commands.count(('review', 'bookmarks')) == 1 and commands.count(('review', 'log')) == 1
-    assert page.eval("document.querySelector('.draft-bookmark').textContent") == 'review'
     assert selected(page) == ['default', 'review']
-    page.eval("window.markNode = document.querySelector('.draft-bookmark'); "
+    page.eval("window.markNode = document.querySelector('.draft-summary [name=bookmark]'); "
               "window.targetNode = document.querySelector('.draft-summary [name=target]')")
     edit(page, 'directory', 'rev')
     assert page.eval('markNode.isConnected && targetNode.isConnected')
     page.eval("window.leftNode = document.querySelector('.draft-trees .draft-option')")
     edit(page, 'target', '')
-    click(page, '.draft-targets [title="review · review"]')
-    assert page.eval("document.querySelector('.draft-summary [name=target]').value") == 'review · review'
+    click(page, '.draft-targets .draft-target[title$="/review"]')
+    assert page.eval("document.querySelector('.draft-summary [name=target]').value") == 'review'
     edit(page, 'target', 'tru')
-    click(page, '.draft-targets [title=trunk]')
+    click(page, '.draft-targets .draft-target:has(.ref-bookmark)')
+    assert fields(page)[-1] == 'trunk'
     assert page.eval('markNode.isConnected && leftNode.isConnected')
     assert not model.requests and not page.exceptions
 
@@ -423,7 +434,6 @@ def test_first_send_follows_current_share_and_bookmark(client, repo, chrome_page
 
 
 def test_hg_child_uses_parent_branch_instead_of_main_bookmark(client, repo, chrome_page, model):
-    from test_web_checkout_draft import fields
     page = chrome_page
     hg(repo, 'bookmark', 'trunk')
     folder = hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': 'login'}, prefer_name=True)
@@ -431,7 +441,7 @@ def test_hg_child_uses_parent_branch_instead_of_main_bookmark(client, repo, chro
     start(page, client, folder.name)
     page.eval('newFromCurrent()')
     page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=45)
-    assert fields(page) == ['', 'login-01', 'default-01', 'default']
+    assert fields(page) == ['', 'login-01', 'default-01', '', 'default']
     assert not (parent.cwd.parent / 'login-01').exists()
     (parent.cwd / 'code').write_text('parent change')
     hg(parent.cwd, 'commit', '-m', 'parent')
@@ -442,7 +452,6 @@ def test_hg_child_uses_parent_branch_instead_of_main_bookmark(client, repo, chro
 
 
 def test_hg_child_overrides_private_mainline_without_snapshot(client, repo, chrome_page, model):
-    from test_web_checkout_draft import fields
     d = hgshares.bind(repo, {'vcs': 'hg', 'mode': 'bookmark', 'branch': 'review'}, prefer_name=True)
     parent = client.hub.controller(d.name)
     ref = {'path': str(parent.cwd), 'kind': 'bookmark', 'name': 'review'}
@@ -450,7 +459,194 @@ def test_hg_child_overrides_private_mainline_without_snapshot(client, repo, chro
     start(chrome_page, client, d.name)
     chrome_page.eval('newFromCurrent()')
     chrome_page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=45)
-    assert fields(chrome_page) == ['', 'review-01', 'default-01', 'default']
+    assert fields(chrome_page) == ['', 'review-01', 'default-01', '', 'default']
     assert not chrome_page.eval("document.querySelector('.draft-trees .draft-option[aria-pressed=true]')")
     child = send(chrome_page, client)
     assert conversation_branch.merge_prefs(child.dir)['hgRef']['name'] == 'default'
+
+
+def test_hg_new_child_keeps_pending_parent_mainline(client, repo, chrome_page, model):
+    page = chrome_page
+    page.set_viewport(1380, 850)
+    open_new(page, client)
+    page.eval("freehandLanguage('zh')")
+    edit(page, 'prefix', 'feature')
+    edit(page, 'directory', 'login')
+    page.eval("setInput('登录页面优化'); grow()")
+    click(page, '#create-session')
+    page.wait_for('!!view.session && !view.sending', timeout=45)
+    parent = client.hub.controller(page.eval('view.session'))
+    assert parent.cwd.parts[-2:] == ('feature', 'login') and hgflow.current(parent.cwd)['new_branch']
+    hgshares.bind(repo, dict(vcs='hg', mode='branch', branch='feature/login-01'), prefer_name=True)
+    page.eval('newFromCurrent()')
+    page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=45)
+    assert fields(page) == ['', 'login-02', 'feature/login-02', '', 'feature/login']
+    click(page, '.draft-summary [name=target]')
+    assert page.eval("document.querySelector('.draft-target[aria-pressed=true]').title") == 'feature/login'
+    edit(page, 'bookmark', 'review/layout')
+    page.eval("setInput('登录页布局'); grow()")
+    review_screenshots(page, 'hg-pending-parent-draft')
+    click(page, '#create-session')
+    page.wait_for('!!view.session && !view.sending', timeout=45)
+    child = client.hub.controller(page.eval('view.session'))
+    assert session.info(child.dir)['tree_parent'] == parent.dir.name and not model.requests
+    assert child.cwd.name == 'login-02' and hgflow.current(child.cwd)['branch'] == 'feature/login-02'
+    assert hgflow.current(child.cwd)['bookmark'] == 'review/layout'
+    assert conversation_branch.merge_prefs(child.dir)['hgRef']['name'] == 'feature/login'
+    assert 'targetId' not in merge_target.choices(child, child.cwd, menu=False)
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false]')", timeout=35)
+    assert page.eval("document.querySelector('.merge-target .checkout-label').textContent") == 'feature/login'
+    assert not page.eval("document.querySelector('.merge-actions button:enabled, .quick-merge:enabled')")
+    review_screenshots(page, 'hg-pending-parent-created')
+    assert hgflow.current(parent.cwd)['new_branch'] and hgflow.current(repo)['rev'] == 0
+    (parent.cwd / 'code').write_text('first parent change')
+    hg(parent.cwd, 'commit', '-m', 'first parent commit')
+    state = merge_target.choices(child, child.cwd, menu=False)
+    assert state['target'] == 'feature/login' and state['targetId'] == hgflow.current(parent.cwd)['node']
+    click(page, '.targets-menu .ref-refresh')
+    page.wait_for("!!document.querySelector('.targets-menu[aria-busy=false] .merge-from-main:enabled')", 35)
+    assert page.eval("document.querySelector('.merge-target .checkout-label').textContent") == 'feature/login'
+    review_screenshots(page, 'hg-parent-first-commit')
+    assert not page.exceptions
+
+
+def test_bookmark_field_filters_and_activates_only_on_create(client, repo, chrome_page, model):
+    page = chrome_page
+    hg(repo, 'branch', 'release')
+    hg(repo, 'commit', '-m', 'release')
+    hg(repo, 'bookmark', 'review/release')
+    hg(repo, 'update', 'default')
+    hg(repo, 'bookmark', 'review/login')
+    hg(repo, 'bookmark', 'work')
+    page.set_viewport(1380, 850)
+    open_new(page, client)
+    page.eval("freehandLanguage('zh')")
+    assert fields(page)[3] == 'work'
+    options = "[...document.querySelectorAll('.draft-bookmarks button')].map(b=>b.title)"
+    edit(page, 'bookmark', '')
+    assert page.eval(options) == ['review/login', 'work', '无书签']
+    review_screenshots(page, 'hg-available-bookmarks')
+    edit(page, 'bookmark', 'review/release')
+    assert not page.eval(options)
+    assert page.eval("document.querySelector('[name=bookmark]').parentNode.dataset.state") == 'conflict'
+    edit(page, 'bookmark', 'ReV')
+    assert page.eval(options) == ['review/login']
+    review_screenshots(page, 'hg-bookmark-filter')
+    key(page, 'Enter')
+    assert selected(page) == ['default', 'review/login']
+    assert hgflow.current(repo)['bookmark'] == 'work' and not model.requests
+    page.eval("setInput('登录功能检查'); grow()")
+    click(page, '#create-session')
+    page.wait_for('!!view.session && !view.sending', timeout=45)
+    assert hgflow.current(repo)['bookmark'] == 'review/login'
+    assert not model.requests and not page.exceptions
+
+
+def test_hg_share_branch_bookmark_from_five_fields(client, repo, chrome_page, model):
+    page = chrome_page
+    hg(repo, 'bookmark', 'original')
+    page.set_viewport(1380, 850)
+    open_new(page, client)
+    page.eval("freehandLanguage('zh')")
+    edit(page, 'prefix', 'feature')
+    edit(page, 'directory', 'login')
+    assert fields(page) == ['feature', 'login', 'login', '', 'default']
+    edit(page, 'bookmark', 'feature/login')
+    assert page.eval("document.querySelector('.draft-summary [name=bookmark]').ariaInvalid") == 'true'
+    edit(page, 'bookmark', 'review/login')
+    edit(page, 'directory', 'login-ui')
+    assert fields(page) == ['feature', 'login-ui', 'login-ui', 'review/login', 'default']
+    click(page, '.draft-summary [name=bookmark]')
+    page.eval("setInput('登录界面优化'); grow()")
+    assert not hgshares.registry(repo).exists()
+    assert page.eval("document.querySelector('.draft-bookmarks .raw').innerText") == 'review/login'
+    review_screenshots(page, 'hg-five-fields')
+    page.set_viewport(390, 700)
+    assert page.eval('''(() => {
+      const row = document.querySelector('.draft-summary');
+      return row.scrollWidth <= row.clientWidth && [...row.querySelectorAll('input')].every(i => i.offsetWidth > 0);
+    })()''')
+    review_screenshots(page, 'hg-five-fields-narrow')
+    page.set_viewport(1380, 850)
+    click(page, '#create-session')
+    page.wait_for('!!view.session && !view.sending', timeout=45)
+    child = client.hub.controller(page.eval('view.session'))
+    here = hgflow.current(child.cwd)
+    assert child.cwd.parts[-2:] == ('feature', 'login-ui')
+    assert here['branch'] == 'feature/login-ui' and here['bookmark'] == 'review/login'
+    assert hgflow.current(repo)['bookmark'] == 'original' and not model.requests
+    assert conversation_branch.merge_prefs(child.dir)['hgRef']['name'] == 'default'
+    page.wait_for("document.querySelector('.chip.branch .ref-bookmark')?.textContent === 'review/login'", 30)
+    review_screenshots(page, 'hg-five-fields-created')
+    assert not page.exceptions
+
+
+def test_grouped_share_bookmark_uses_actual_branch_until_edited(client, repo, chrome_page, model):
+    page = chrome_page
+    folder = hgshares.bind(repo, dict(vcs='hg', mode='bookmark', branch='review'),
+                           prefer_name=True, directory='feature/login')
+    tree = client.hub.controller(folder.name).cwd
+    save_worktrees(client)
+    open_new(page, client)
+    click(page, '.draft-trees [title$="/feature/login"]')
+    page.wait_for("!!document.querySelector('.draft-message:empty')", timeout=30)
+    assert fields(page)[:4] == ['feature', 'login', 'default', 'review']
+    click(page, '.draft-summary [name=bookmark]')
+    assert page.eval("!!document.querySelector('.draft-bookmarks [title=review]:enabled')")
+    edit(page, 'branch', 'login-ui')
+    assert selected(page) == ['login-ui', '']
+    edit(page, 'bookmark', 'review/ui')
+    assert hgflow.current(tree)['bookmark'] == 'review'
+    assert send(page, client).cwd == tree
+    here = hgflow.current(tree)
+    assert here['branch'] == 'feature/login-ui' and here['bookmark'] == 'review/ui'
+    assert len(model.requests) == 1
+
+
+def test_draft_mainline_groups_same_bookmark_in_two_folders(client, repo, chrome_page, model):
+    page = chrome_page
+    hg(repo, 'bookmark', 'stable')
+    private = hgshares.bind(repo, {'vcs': 'hg', 'branch': 'release'}, directory='worktree-01')
+    folder = client.hub.controller(private.name).cwd
+    hg(folder, 'bookmark', '-i', 'stable')
+    page.set_viewport(1380, 870)
+    open_new(page, client)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("document.querySelector('.draft-summary [name=target]')?.ariaLabel === '主线'")
+    reads = "performance.getEntriesByType('resource').filter(e=>e.name.includes('picker=hg-mainline-bookmarks')).length"
+    assert not page.eval(reads)
+    edit(page, 'target', '')
+    page.wait_for("document.querySelectorAll('.draft-targets .ref-bookmark').length === 3", 30)
+    assert not page.eval("document.querySelector('.hg-load-marks, .hg-target:has(.ref-bookmark) .ref-branch')")
+    assert page.eval("[...document.querySelectorAll('.draft-targets .hg-target-folder')].map(e=>e.innerText)") == [
+        '主工作树', folder.name]
+    assert page.eval("document.querySelector('.draft-targets .hg-target-folder').parentNode.title").endswith(str(repo))
+    groups = page.eval("[...document.querySelectorAll('.draft-targets .sub')].map(e=>e.innerText)")
+    assert groups == ['分支', '书签']
+    assert page.eval("document.querySelector('.draft-targets [aria-pressed=true]').title") == '无主线'
+    review_screenshots(page, 'hg-draft-groups')
+    edit(page, 'target', 'stable')
+    assert page.eval("document.querySelector('[name=target]').ariaInvalid") == 'true'
+    assert not page.eval("document.querySelector('.draft-targets [aria-pressed=true]')")
+    key(page, 'Enter')
+    assert not page.eval("document.querySelector('.draft-targets [aria-pressed=true]')")
+    key(page, 'ArrowDown')
+    key(page, 'Enter')
+    assert page.eval(reads) == 1
+    assert fields(page)[3:] == ['stable', 'stable']
+    assert page.eval("document.querySelector('.draft-targets [aria-pressed=true] .hg-target-folder').innerText") == (
+        folder.name)
+    review_screenshots(page, 'hg-draft-private')
+    page.set_viewport(390, 730)
+    assert page.eval("document.querySelector('.draft-choices').scrollWidth <= $('checkout-draft').clientWidth")
+    review_screenshots(page, 'hg-draft-private-narrow')
+    page.set_viewport(1380, 870)
+    page.eval("setInput('测试主线书签'); grow()")
+    click(page, '#create-session')
+    page.wait_for('!!view.session && !view.sending', timeout=45)
+    c = client.hub.controller(page.eval('view.session'))
+    assert conversation_branch.merge_prefs(c.dir)['hgRef'] == {
+        'kind': 'bookmark', 'path': str(folder), 'name': 'stable'}
+    assert hgflow.current(repo)['bookmark'] == 'stable' and hgflow.current(folder)['bookmark'] == 'release'
+    assert not page.exceptions and not model.requests

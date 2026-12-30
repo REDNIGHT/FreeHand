@@ -6,72 +6,61 @@
 
 # Freehand · Édition REDNIGHT
 
-Regroupez vos conversations par projet, préparez un plan et confiez sa mise en œuvre à une conversation enfant
-dans un répertoire distinct. Vous pouvez voir quelles conversations utilisent chaque répertoire. Cette édition
-communautaire de Microsoft Freehand n’est pas une version officielle de Microsoft.
+Retrouvez une discussion grâce aux signets, vérifiez vos modifications dans un répertoire de travail distinct et
+citez une zone précise d’une image ou une étape d’une animation.
+
+Cette édition communautaire de Microsoft Freehand n’est pas une version officielle de Microsoft.
+
+[Aperçu et annotation des images](#03-aperçu-et-annotation-des-images) ·
+[Compétences en ligne](#05-compétences-en-ligne) ·
+[Panneau des tâches](#07-panneau-des-tâches) ·
+[Bot](#09-bot) ·
+[Flux en cascade](#10-flux-en-cascade) ·
+[Liste des fonctions (en chinois)](docs/local-features.md)
 
 > **La branche par défaut est `local-dev`.** Clonez ce dépôt pour obtenir l’édition REDNIGHT.
 
 ![Arborescence, chronologie et schéma SVG en cas de défaut de cache](docs/assets/rednight/conversations-en.png)
 
-## Les nouveautés en bref
+## Guide des fonctionnalités
 
 | Fonction | Ce que vous pouvez faire |
 | --- | --- |
-| [01 Arborescence et références](#01-arborescence-et-références) | Classer les tâches et citer une conversation |
-| [02 Historique et chronologie](#02-historique-et-chronologie) | Relire les 64 derniers échanges et préparer le tri |
-| [03 Répertoires de travail](#03-répertoires-de-travail) | Changer ou verrouiller le répertoire, déléguer une tâche |
-| [04 Git et Mercurial](#04-git-et-mercurial) | Changer de branche ou de signet Hg et consulter l’historique |
-| [05 Tâches planifiées](#05-tâches-planifiées) | Reprendre après un délai ou à une heure donnée |
-| [06 Aperçu des SVG](#06-aperçu-des-svg) | Agrandir un schéma, examiner le code source et télécharger l’original |
+| [01 Chronologie et signets](#01-chronologie-et-signets) | Retrouver une question ou une ligne de réponse |
+| [02 Répertoires de travail et versions](#02-répertoires-de-travail-et-versions) | Choisir le sens de la fusion |
+| [03 Aperçu et annotation des images](#03-aperçu-et-annotation-des-images) | Citer une zone ou une image précise |
+| [04 Mémoire et règles du projet](#04-mémoire-et-règles-du-projet) | Partager les conventions du projet |
+| [05 Compétences en ligne](#05-compétences-en-ligne) | Choisir une compétence dans une bibliothèque GitHub |
+| [06 Arborescence des conversations](#06-arborescence-des-conversations) | Regrouper et citer des discussions |
+| [07 Panneau des tâches](#07-panneau-des-tâches) | Transformer les documents en tâches à valider |
+| [08 Tâches planifiées](#08-tâches-planifiées) | Reprendre la conversation à l’heure voulue |
+| [09 Bot](#09-bot) | Attribuer une mission et une mémoire à une conversation |
+| [10 Flux en cascade](#10-flux-en-cascade) | Exécuter les tâches dans l’ordre par répertoire |
 
-## 01 Arborescence et références
+[Autres fonctionnalités](#autres-fonctionnalités) ·
+Modes de conversation · Questions de l’IA · Préfixes de branche ·
+Recherche de branches et de signets · Utilisation du contexte · Seuil de compression
 
-**Classez les tâches dans la barre latérale et faites glisser une conversation dans le champ de saisie pour la citer.**
+## 01 Chronologie et signets
 
-<table>
-<tr>
-<td width="30%" valign="top"><img src="docs/assets/rednight/tree-en.png" alt="Deux arborescences dépliées"></td>
-<td valign="top">
+**Retrouver une question ou une ligne de réponse.**
 
-Passez de la liste (List) à l’arborescence (Tree). Ici, le sujet de la diffusion d’images (*Image delivery*)
-regroupe trois conversations : *Request path*, *Cache policy* et *WebP and AVIF*. La conversation *Stale responses*
-se trouve à son tour sous *Cache policy*.
+- **Amélioration** : Survolez les repères des 64 derniers échanges pour lire les questions, puis cliquez pour
+  vous y rendre. La position de lecture est conservée quand vous changez de conversation.
+- **Nouveauté** : Ajoutez un signet par échange. Il mémorise la ligne en cours de lecture ou, pour les autres
+  échanges, la question. Un clic droit le supprime.
 
-Par glisser-déposer, changez l’ordre des projets ou rattachez une conversation à une autre. Freehand mémorise les
-groupes repliés. Faites glisser *Cache policy* dans le champ de saisie de *Request path* pour la citer dans votre
-prochain message sans copier tout l’historique.
+> **Exemple** : Gardez deux signets, l’un sur le repli vers JPEG au deuxième échange, l’autre sur les
+> vérifications avant publication au cinquième.
 
-![Référence à Cache policy dans le champ de saisie](docs/assets/rednight/reference-en.png)
+![Deux signets dans un groupe de six échanges](docs/assets/rednight/bookmarks-en.png)
 
-</td>
-</tr>
-</table>
+<details>
+<summary>Autres vues : Aperçu de la question et retour à la réponse</summary>
 
-Dans Paramètres → Apparence, réglez la largeur commune des messages et du champ de saisie. Celui-ci s’agrandit à
-mesure que vous écrivez. Choisissez le modèle et le niveau de raisonnement juste en dessous.
+![Aperçu de la question et retour à la réponse](docs/assets/rednight/timeline-en.gif)
 
-**Préparez un plan.** Envoyez [`/plan`](docs/usage.md#plan-a-task) suivi d’un objectif, par exemple « Ajouter des
-tests d’expiration du cache ». Envoyez à nouveau `/plan` pour obtenir un résumé sans lancer les travaux.
-
-## 02 Historique et chronologie
-
-**Le fil, la chronologie et la recherche dans la conversation couvrent les 64 derniers échanges.** Les 3 derniers
-se chargent en premier. Les 16 plus récents ont chacun un point. Les autres sont regroupés par 16 au maximum.
-Au-delà de 64, l’horloge indique le total et la plage visible. Les échanges plus anciens restent sur le disque.
-
-Survolez un point pour lire la question. Cliquez sur ce point ou sur une entrée d’un groupe pour afficher la
-réponse. Faites défiler dans les deux sens pour charger les messages voisins. Les images et réponses qui arrivent
-ne déplacent pas votre lecture. Revenez au dernier message pour suivre la réponse en cours.
-
-![Aperçu du 18e échange sur 34, accès à la réponse et retour au dernier schéma](docs/assets/rednight/timeline-en.gif)
-
-**La suppression est une opération distincte.** [`/trim`](docs/usage.md#trim-older-display-history) peut examiner
-les échanges hors de la plage visible. Par exemple, `/trim 7d` préserve au moins les sept derniers jours.
-L’analyse peut transmettre des statistiques et des extraits au modèle lors d’une requête facturée séparément.
-Après vérification, répondez `取消裁剪` pour annuler ou `确认裁剪` pour supprimer définitivement les premiers échanges
-proposés et les copies non référencées indiquées. Le contexte du modèle et les fichiers originaux du projet
-restent intacts.
+</details>
 
 <details>
 <summary>Mesure locale : de 39,47 s à 174 ms pour ouvrir une conversation de 3 520 événements</summary>
@@ -93,68 +82,149 @@ ordinateur.
 
 </details>
 
-## 03 Répertoires de travail
+## 02 Répertoires de travail et versions
 
-**Changez de répertoire sans recommencer la conversation.** Vous pouvez ajuster la mise en cache dans `cache-policy`
-et tester la conversion d’images dans `image-formats` depuis une autre conversation. Chaque copie de travail a ses
-propres fichiers.
+**Isoler les modifications et choisir le sens de la fusion.**
 
-- Créez un répertoire de travail Git (*worktree*) ou une copie partagée Mercurial (*Share*). Cette opération ne
-  déplace pas la conversation.
-- Passez à une autre copie de travail du même dépôt en conservant l’historique de la conversation.
-- Utilisez `git worktree list` pour lister les copies Git ou `hg root` pour situer la copie Mercurial.
+- **Amélioration** : Changez de répertoire sans perdre la conversation. Le panneau du dépôt réunit les
+  modifications, l’historique, les branches, les dépôts distants et les répertoires de travail.
+- **Nouveauté** : Créez un répertoire de travail Git ou une copie Mercurial Share par tâche. Choisissez une
+  branche principale pour en récupérer les changements ou y fusionner votre travail. La sélection seule ne lance
+  aucune fusion.
 
-<img src="docs/assets/rednight/worktrees-en.png" width="480" alt="Répertoires Git et boutons de sélection">
+> **Exemple** : Testez le cache et les formats d’image séparément. Intégrez d’abord `main` dans votre branche,
+> puis décidez si elle est prête à être fusionnée.
 
-**Évitez les changements accidentels.** Sous le champ de saisie, recherchez séparément les répertoires et les
-branches. Vous pouvez laisser les deux libres, verrouiller le répertoire seul ou verrouiller aussi la branche. Ce
-verrou agit uniquement dans l’interface de cette conversation. Il ne réserve pas le répertoire et ne bloque pas
-les commandes Bash.
+![Changement de répertoire](docs/assets/rednight/worktrees-en.png)
 
-**Pour confier la réalisation à une autre conversation**, utilisez
-[`/worktree`](docs/usage.md#hand-off-a-task) dans le répertoire principal d’un projet de confiance. La
-commande intégrée envoie les consignes à une conversation enfant dans son propre répertoire Git ou Hg Share, sans
-copier l’historique, fusionner ni pousser automatiquement les modifications.
+<details>
+<summary>Autres vues : Fusion dans les deux sens · Branches Git · Branches et signets Mercurial</summary>
 
-## 04 Git et Mercurial
+![Fusion dans les deux sens](docs/assets/rednight/merge-en.png)
 
-**Changement rapide.** Cliquez sur le nom de la branche sous le champ de saisie. Dans Git, la recherche porte sur
-les branches. Dans Mercurial, elle porte à la fois sur les branches nommées et les signets, distingués par leurs
-icônes. À gauche, Git est sur `main`. À droite, Hg est sur `default` avec le signet actif `image-formats`.
+Utilisez `git worktree list` pour lister les copies Git ou `hg root` pour situer la copie Mercurial.
 
-![À gauche, les branches Git. À droite, les branches et les signets Hg](docs/assets/rednight/picker-en.png)
+![Branches Git](docs/assets/rednight/git-en.png)
 
-### Panneau de droite
+![Branches et signets Mercurial](docs/assets/rednight/hg-en.png)
 
-**Les deux panneaux proposent cinq onglets : modifications, historique, branches, dépôts distants et répertoires de
-travail.** Installez `git` ou `hg` selon le dépôt utilisé.
+</details>
 
-| Git · branches et fusions | Mercurial · signets et branches nommées |
-| --- | --- |
-| ![Branches Git](docs/assets/rednight/git-en.png) | ![Signets et branches Hg](docs/assets/rednight/hg-en.png) |
+## 03 Aperçu et annotation des images
 
-Les commandes s’adaptent au dépôt. Examinez les différences et l’historique, changez de branche ou gérez les signets
-et les branches nommées de Mercurial. Freehand repère aussi les copies Hg Share existantes. Changer de branche sur
-place et déplacer la conversation vers une autre copie de travail sont deux opérations distinctes.
+**Désigner une zone ou une image précise d’une animation.**
 
-Le répertoire courant apparaît en tête, les autres par ordre d’activité récente. Cliquez sur le nom d’une
-conversation pour l’ouvrir. Les dates des branches et des marque-pages sont celles des commits, pas celles du
-dernier changement de branche.
+- **Amélioration** : Les réponses affichent les SVG statiques locaux pris en charge jusqu’à 2 Mo. Ouvrez la
+  visionneuse pour zoomer, déplacer le dessin, changer le fond ou lire la source.
+- **Nouveauté** : Faites glisser la souris avec le bouton central, ou maintenez **Alt** (**Option** sur Mac) et
+  faites glisser avec le bouton gauche. Appuyez sur **Espace** ou utilisez le menu contextuel. En pause, les GIF,
+  WebP animés et APNG fournissent aussi le temps et le numéro d’image dans les navigateurs compatibles.
 
-## 05 Tâches planifiées
+> **Exemple** : Encadrez le cache dans le schéma et demandez comment il distingue les tailles. La citation
+> contient le chemin et les coordonnées en pixels d’origine, sans joindre de copie recadrée.
 
-**Reprenez la même conversation plus tard.** Demandez par exemple de vérifier le rapport d’un test de charge dans
-30 minutes ou de résumer les modifications demain à 9 h.
+![Sélection et citation d’une zone](docs/assets/rednight/annotate-en.png)
 
-Dans un projet déclaré fiable, ouvrez le panneau de planification et saisissez le message de reprise. Chaque
-conversation ne peut avoir qu’un seul plan.
+![Zone insérée dans le message](docs/assets/rednight/quote-en.png)
 
-- **Après un délai ou à heure fixe :** la reprise conserve l’historique, le modèle et la copie de travail. Par défaut,
-  si la conversation est occupée, l’exécution est ignorée pour cette fois.
-- **Suite confiée à l’IA :** si vous l’y autorisez, le modèle peut planifier la prochaine reprise, suspendre le plan
-  ou y mettre fin.
+<details>
+<summary>Autres vues : Images d’une animation et aperçu des SVG</summary>
 
-<img src="docs/assets/rednight/schedule-en.png" width="500" alt="Message de reprise, déclencheur et droits d’accès">
+![Pause à 1,250 s sur la deuxième image](docs/assets/rednight/region-en.png)
+
+![Visionneuse SVG et source](docs/assets/rednight/viewer-en.png)
+
+![Chemin dans la version amont 31462c9](docs/assets/rednight/before-en.png)
+
+![Même SVG dans la réponse](docs/assets/rednight/after-en.png)
+
+</details>
+
+## 04 Mémoire et règles du projet
+
+**Partager les conventions du projet entre conversations.**
+
+- **Amélioration** : Affichez et modifiez `AGENTS.md` dans le panneau des règles du projet. Consulter un autre
+  fichier ne change pas les règles chargées par la conversation.
+- **Nouveauté** : Activez la mémoire du projet pour partager vos notes avec toutes ses conversations dès leur
+  prochain échange.
+
+> **Exemple** : Gardez la règle sur les proportions des miniatures en mémoire et indiquez les tests avant
+> publication dans le fichier de règles.
+
+![Notes communes au projet](docs/assets/rednight/memory-en.png)
+
+<details>
+<summary>Autres vues : Aperçu du fichier de règles</summary>
+
+![Aperçu du fichier de règles](docs/assets/rednight/rules-en.png)
+
+</details>
+
+## 05 Compétences en ligne
+
+**Choisir une compétence dans une bibliothèque GitHub.**
+
+- **Amélioration** : Les paramètres indiquent la source et le nombre de compétences de chaque bibliothèque. Vous
+  pouvez la mettre à jour ou la désactiver sans la supprimer.
+- **Nouveauté** : Ajoutez et activez une bibliothèque GitHub publique de confiance. Saisissez `//` pour filtrer
+  les compétences par nom et consulter leur source et leur description.
+
+> **Exemple** : Dans la bibliothèque d’exemple Edge Atlas, choisissez `//image-audit` pour vérifier les tailles
+> et les formats de repli. Les suggestions dépendent des bibliothèques actives.
+
+![Activation et mise à jour de la bibliothèque](docs/assets/rednight/library-en.png)
+
+![Choix parmi les compétences proposées](docs/assets/rednight/skills-en.png)
+
+## 06 Arborescence des conversations
+
+**Regrouper les discussions et en citer une autre.**
+
+- **Amélioration** : Faites glisser les conversations pour changer leur ordre ou leur parent. L’état des tâches
+  reste visible quand le groupe est replié.
+- **Nouveauté** : Réunissez des conversations sous un nœud vide. Déposez une discussion dans la zone de saisie
+  pour y faire référence sans copier son historique.
+
+> **Exemple** : Regroupez le trajet des requêtes, le cache et les formats sous la diffusion d’images. Citez la
+> politique de cache dans la discussion sur les requêtes.
+
+![Conversations parentes et enfants](docs/assets/rednight/tree-en.png)
+
+<details>
+<summary>Autres vues : Référence dans le message</summary>
+
+![Référence dans le message](docs/assets/rednight/reference-en.png)
+
+</details>
+
+## 07 Panneau des tâches
+
+**Transformer les documents en tâches à valider.**
+
+- **Amélioration** : Triez par priorité, activité récente ou valeur et difficulté. Chaque fiche indique la
+  progression et la prochaine action. Le panneau résume l’avancement global.
+- **Nouveauté** : Sélectionnez plusieurs dossiers et laissez l’IA relever les nouvelles tâches. Elles restent
+  dans `.tasks/` du répertoire de travail. Confirmez leur exécution, éventuellement dans une conversation enfant.
+
+> **Exemple** : Deux tâches sur cinq sont terminées. Une attend la validation, les miniatures en sont à 65 % et
+> la dernière attend le choix des navigateurs à prendre en charge.
+
+![Progression globale et état de chaque tâche](docs/assets/rednight/tasks-en.png)
+
+## 08 Tâches planifiées
+
+**Reprendre la conversation à l’heure voulue.**
+
+- **Amélioration** : Fixez un délai ou une heure. La tâche conserve l’historique, le modèle et le répertoire de
+  la conversation. Si celle-ci est occupée, l’occurrence est ignorée par défaut.
+- **Nouveauté** : Chaque conversation peut avoir un plan. Avec votre autorisation explicite, l’IA peut programmer
+  la prochaine exécution, suspendre le plan ou y mettre fin après un échange.
+
+> **Exemple** : Demandez une vérification du rapport de charge dans 30 minutes. Si les résultats manquent, vous
+> pouvez autoriser une nouvelle vérification.
+
+![Message, heure et autorisations](docs/assets/rednight/schedule-en.png)
 
 > **Les tâches utilisent les droits de la conversation et son répertoire de travail.** La planification nécessite
 > le service local. Cliquez sur **Save and enable** pour autoriser l’envoi automatique. Les appels planifiés
@@ -162,38 +232,102 @@ conversation ne peut avoir qu’un seul plan.
 > suspend le plan.
 > [Guide de planification en chinois](https://github.com/REDNIGHT/FreeHand/blob/local-dev/docs/scheduler.zh-CN.md)
 
-## 06 Aperçu des SVG
+## 09 Bot
 
-**Lisez un schéma dans la réponse sans le convertir en image matricielle.** Les deux captures montrent la même
-réponse Markdown et le même fichier SVG local.
+**Attribuer une mission et une mémoire à une conversation.**
 
-| Projet d’origine `31462c9` · chemin seul | Édition REDNIGHT · schéma intégré |
-| --- | --- |
-| ![Chemin du fichier](docs/assets/rednight/before-en.png) | ![Schéma intégré](docs/assets/rednight/after-en.png) |
+- **Amélioration** : Activez Bot dans une conversation existante pour retrouver son rôle, ses notes et sa tâche
+  périodique au même endroit. Le désactiver conserve les réglages.
+- **Nouveauté** : Les critères de revue restent propres à cette conversation. Quand l’IA réorganise la mémoire,
+  relisez et modifiez sa proposition avant de remplacer le texte initial.
 
-Cliquez sur une miniature ou un lien vers un fichier local pour zoomer, déplacer le schéma ou l’ajuster à la fenêtre.
-Choisissez un fond automatique, blanc, sombre ou en damier. Vous pouvez consulter et copier le code source, copier
-l’image au format PNG ou enregistrer le SVG d’origine.
+> **Exemple** : Confiez la revue de publication au Bot. Il vérifie les tests d’expiration du cache et de repli
+> vers JPEG avant de donner son avis.
+
+![Rôle, mémoire et prochaine exécution](docs/assets/rednight/bot-en.png)
+
+## 10 Flux en cascade
+
+**Exécuter les tâches dans l’ordre par répertoire.**
+
+- **Amélioration** : Une colonne par flux affiche les phases de préparation, d’attente, d’exécution et de fin.
+  Suspendez ou reprenez un flux sans toucher aux autres.
+- **Nouveauté** : Associez le flux à un répertoire de travail. Si le répertoire ou la branche ne correspond plus,
+  le flux s’arrête sans sauter la tâche. La mémoire reste propre à ce flux.
+
+> **Exemple** : Dans la colonne `checks`, la mesure initiale est terminée et la simulation du retour arrière est
+> en cours. Les tests de charge et de bon fonctionnement attendent.
+
+![Trois files indépendantes](docs/assets/rednight/board-en.png)
 
 <details>
-<summary>Voir une capture de la visionneuse SVG</summary>
+<summary>Autres vues : Notes partagées dans un flux</summary>
 
-![Visionneuse SVG avec choix du fond et accès au code source](docs/assets/rednight/viewer-en.png)
+![Notes partagées dans un flux](docs/assets/rednight/flow-notes-en.png)
 
 </details>
 
-L’aperçu se limite aux SVG statiques pris en charge de 2 Mo maximum. Il ne change pas les formats d’image acceptés
-par le modèle. La [PR nº 758](https://github.com/microsoft/FreeHand/pull/758) propose une version plus restreinte
-au projet d’origine.
+## Autres fonctionnalités
 
-## Fiabilité et gestion des ressources
+Dépliez une rubrique pour voir la capture correspondante.
 
-- **Intégrité des appels d’outils.** Lors d’une modification ou d’un retour en arrière dans une conversation OpenAI
-  Responses, Freehand vérifie que chaque appel a un résultat et inversement. Il refuse les modifications qui séparent
-  ces paires et sauvegarde les données endommagées au lieu de relancer les outils. Cela évite les erreurs HTTP 400
-  à répétition dues aux résultats sans appel correspondant.
-- **Index de l’historique.** L’index incrémental est réutilisé sur disque et libéré en mémoire après chaque
-  requête. La sortie des outils se charge par blocs à l’ouverture, sans réduire le contexte du modèle.
+<details>
+<summary>Modes de conversation</summary>
+
+Choisissez le mode normal, la lecture seule ou le blocage de la saisie. La lecture seule réduit les erreurs de
+manipulation sans isoler l’environnement.
+
+![Modes de conversation](docs/assets/rednight/modes-en.png)
+
+</details>
+
+<details>
+<summary>Questions de l’IA</summary>
+
+Sélectionnez une réponse ou écrivez la vôtre. Répondez à plusieurs questions l’une après l’autre.
+
+![Questions de l’IA](docs/assets/rednight/ask-en.png)
+
+</details>
+
+<details>
+<summary>Préfixes de branche</summary>
+
+Choisissez `feature` dans les préfixes récents ou courants et ajoutez `image-cache` pour obtenir
+`feature/image-cache`.
+
+![Préfixes de branche](docs/assets/rednight/prefix-en.png)
+
+</details>
+
+<details>
+<summary>Recherche de branches et de signets</summary>
+
+Recherchez les branches Git ou, dans Mercurial, les branches nommées et les signets ensemble.
+
+![Recherche de branches et de signets](docs/assets/rednight/picker-en.png)
+
+</details>
+
+<details>
+<summary>Utilisation du contexte</summary>
+
+Comparez le nombre de jetons utilisés, la fenêtre et le seuil de compression. Ici, 48 000 jetons sur 128 000 sont
+utilisés (37,5 %) et le seuil vaut 80 %.
+
+![Utilisation du contexte](docs/assets/rednight/budget-en.png)
+
+</details>
+
+<details>
+<summary>Seuil de compression</summary>
+
+Ce réglage ne vaut que pour cette conversation. Le seuil de 75 % est enregistré sous forme de 96 000 jetons. Le
+pourcentage varie si la taille de la fenêtre change.
+
+![Seuil de compression](docs/assets/rednight/slider-en.png)
+
+</details>
 
 ## Lancer cette version
 
@@ -215,16 +349,42 @@ conversations ordinaires ne s’exécutent pas dans un bac à sable. N’ouvrez 
 L’[application de bureau](desktop/README.md) fonctionne sous macOS, Linux x64 et Windows x64 (préversion).
 Pour la lancer depuis les sources, il faut aussi Node 22.12 ou plus récent et `freehand` dans le `PATH`.
 
-**[Windows natif](docs/windows.md) (préversion 0.2.0) :** installez Git for Windows et uv. Pour REDNIGHT,
+**[Windows natif](docs/windows.md) (préversion 0.2.1) :** installez Git for Windows et uv. Pour REDNIGHT,
 lancez `.\install.ps1` dans PowerShell à la racine de ce dépôt, puis `freehand doctor` pour vérifier Git Bash.
 `uv tool install --python 3.12 freehand-ai` installe la version Microsoft, **pas** celle de REDNIGHT.
+
+L’interface Web et l’application de bureau proposent [16 langues](docs/workbench.md#interface-languages).
+Dans **Paramètres → Général**, les préférences de suivi, de questions du modèle et de suggestions de questions
+s’appliquent à toutes les conversations dès le tour suivant, sans modifier le résumé automatique de chacune.
+
+Sous Windows, fermer la fenêtre masque l’application dans la zone de notification si elle est disponible.
+**Ctrl+Q** vérifie qu’aucune tâche ni aucun terminal intégré n’est actif, puis enregistre les brouillons et arrête
+l’application et le service local. [Guide Windows](docs/windows.md)
+
+<details>
+<summary>Fiabilité et gestion des ressources</summary>
+
+- **Intégrité des appels d’outils.** Lors d’une modification ou d’un retour en arrière dans une conversation OpenAI
+  Responses, Freehand vérifie que chaque appel a un résultat et inversement. Il refuse les modifications qui séparent
+  ces paires et sauvegarde les données endommagées au lieu de relancer les outils. Cela évite les erreurs HTTP 400
+  à répétition dues aux résultats sans appel correspondant.
+- **Index de l’historique.** L’index incrémental est réutilisé sur disque et libéré en mémoire après chaque
+  requête. La sortie des outils se charge par blocs à l’ouverture, sans réduire le contexte du modèle.
+- **Annulation et stockage.** Revenez en arrière dans la conversation seule ou examinez les fichiers concernés.
+  Les instantanés excluent les fichiers de plus de 10 MiB et les téléchargements partiels. `freehand gc --snapshots`
+  affiche un aperçu ; ajoutez `--yes` pour nettoyer sans faire expirer les points encore référencés.
+  [Annulation et nettoyage](docs/usage.md#undo)
+- **Brouillons.** Les 40 derniers brouillons de texte modifiés sont conservés, et les pièces jointes du premier message
+  restent récupérables jusqu’à confirmation de l’envoi. Une commande shell qui n’a pas démarré revient dans sa
+  conversation sans écraser un brouillon plus récent.
+
+</details>
 
 | Branche | Rôle |
 | --- | --- |
 | [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | Branche par défaut · version intégrée |
-| `main` | Suit Microsoft Freehand sans les ajouts de cette édition |
-| `feature/*`, `fix/*`, `refactor/*` | Développement, corrections et remaniement du code |
-| `pr/*` | Correctifs isolés à soumettre au projet d’origine |
+| `main` | Instantané de la version Microsoft sans les ajouts de REDNIGHT |
+| `pr/729-svg-preview` | [Contribution SVG nº 758](https://github.com/microsoft/FreeHand/pull/758) |
 
 ## À propos du projet d’origine
 

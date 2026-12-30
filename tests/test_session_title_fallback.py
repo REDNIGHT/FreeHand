@@ -78,3 +78,37 @@ def test_edge_case_title_keeps_other_projects_listed_and_forks_without_changing_
     assert session.info(branch)["title"] == f"{expected or 'Untitled'} (branch)"
     assert json.loads((branch / "transcript.json").read_text(encoding="utf-8")) == json.loads(before)
     assert (saved / "transcript.json").read_bytes() == before
+
+
+def test_untitled_state_reuses_only_the_title_until_transcript_changes(tmp_path, monkeypatch):
+    from freehand import server
+
+    saved = saved_session(tmp_path, 'Initial')
+    path = saved / 'transcript.json'
+    original = session._transcript_items
+    reads = []
+
+    def track(folder):
+        reads.append(folder)
+        return original(folder)
+
+    monkeypatch.setattr(session, '_transcript_items', track)
+    hub = server.Hub(tmp_path)
+    controller = hub.controller(saved.name)
+    try:
+        assert not reads  # Looking up the working directory must not also load a title.
+        for _ in range(3):
+            assert controller.state()['title'] == 'Initial'
+            assert session.info(saved)['title'] == 'Initial'
+        assert reads == [saved]
+        replacement = path.with_suffix('.tmp')
+        replacement.write_bytes(path.read_bytes().replace(b'Initial', b'Changed'))
+        replacement.replace(path)
+        assert controller.opening_state()['title'] == 'Changed'
+        assert reads == [saved, saved]
+        session.set_title(saved, 'Named')
+        path.unlink()
+        assert controller.state()['title'] == 'Named'
+        assert reads == [saved, saved]
+    finally:
+        controller.closed = True

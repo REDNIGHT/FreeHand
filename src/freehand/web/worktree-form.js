@@ -6,8 +6,8 @@ window.freehandWorktreeForm = ({ tr, button, source, create, hg }) => {
   const prefix = baseName(source.path || source.root).replace(/[^\p{L}\p{N}_.-]+/gu, '-');
   const ref = hg && source.bookmark || prefix;
   let next = 1;
-  for (const w of source.worktrees || []) {
-    const name = baseName(w.path || w.worktree);
+  const names = source.reserved ?? source.worktrees.map(w => baseName(w.path || w.worktree));
+  for (const name of names) {
     if (!name.startsWith(prefix + '-')) continue;
     const n = name.slice(prefix.length + 1);
     if (/^\d+$/.test(n) && Number.isSafeInteger(+n)) next = Math.max(next, +n + 1);

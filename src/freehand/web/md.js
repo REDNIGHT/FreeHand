@@ -866,6 +866,10 @@ function inline(source) {
 }
 
 function markdown(source, previewFences = true) {
+  return markdownBlocks(source, previewFences).join("\n");
+}
+
+function markdownBlocks(source, previewFences = true) {
   const lines = String(source).replace(/\r\n?/g, "\n").split("\n");
   const out = [];
   let para = [];
@@ -992,7 +996,7 @@ function markdown(source, previewFences = true) {
     }
   }
   flush();
-  return out.join("\n");
+  return out;
 }
 
 // ---- diffs ----------------------------------------------------------------------------------------------------------

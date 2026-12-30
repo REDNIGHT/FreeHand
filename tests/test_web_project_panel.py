@@ -39,7 +39,7 @@ def test_select_project_and_return_to_conversation(client, chrome_page):
     page.eval("setInput('unfinished'); keepDraft()")
     select(page)
     assert page.eval("[...document.querySelectorAll('.drawer-tabs button')].map(t => t.dataset.panel)") == [
-        'project', 'projectTrees', 'projectBranches']
+        'project', 'projectTrees', 'projectBranches', 'projectCommits']
     assert page.eval("document.querySelector('.drawer-tabs [data-panel=project]').textContent") == '项目'
     assert page.eval("document.querySelector('.project-scripts code').textContent") == 'python -m pytest'
     click(page, '.project-heading button')
@@ -62,6 +62,9 @@ def test_select_project_and_return_to_conversation(client, chrome_page):
     click(page, '.project-panel .wb-filter + .refresh')
     page.wait_for("document.querySelector('.project-refs')?.textContent.includes('feature/added')")
     page.eval("const q=document.querySelector('.project-panel input'); q.value='main'; q.oninput()")
+    click(page, '.project-panel .wb-filter + .refresh')
+    page.wait_for("!!document.querySelector('.project-refs code')")
+    assert page.eval("document.querySelector('.project-panel .wb-filter').value") == 'main'
     assert page.eval("document.querySelectorAll('.project-refs code').length") == 1
     assert not page.eval("!!document.querySelector('.project-refs button')")
     click(page, '[data-panel=projectTrees]')
@@ -184,6 +187,8 @@ def test_hg_project(hg_client, repo, chrome_page):
 
 
 def test_project_worktree_management_without_session(client, chrome_page):
+    from freehand import checkout_guard
+
     root = client.hub.cwd
     git_repo(root)
     page = chrome_page
@@ -193,17 +198,76 @@ def test_project_worktree_management_without_session(client, chrome_page):
     click(page, '[data-panel=projectTrees]')
     refresh_worktrees(page)
     click(page, '.worktree-new')
+    page.wait_for('dialog.open')
+    assert page.eval("$('share-branch').value") == root.name + '-01'
     click(page, '.worktree-form .ink')
     page.wait_for('!dialog.open')
+    click(page, '.worktree-new')
+    page.wait_for('dialog.open')
+    assert page.eval("$('share-branch').value") == root.name + '-02'
+    click(page, '.worktree-form .btn:not(.ink)')
     refresh_worktrees(page)
     page.wait_for("document.querySelectorAll('.git-worktree').length === 2")
     click(page, '.git-worktree .danger:not(:disabled)')
-    click(page, 'dialog input[type=checkbox]')
+    assert page.eval("!dialog.querySelector('input') && dialog.innerText.includes('保留分支和提交历史')")
+    page.wait_for("!$('toasts').childElementCount")
+    review_screenshots(page, 'project-remove-confirm')
     click(page, 'dialog button.danger')
     page.wait_for("document.querySelectorAll('.git-worktree').length === 1")
     assert git(root, 'worktree', 'list', '--porcelain').count('worktree ') == 1
+    assert '工作树已移除' in page.eval("$('toasts').innerText")
+    review_screenshots(page, 'project-remove-success')
+    click(page, '[data-panel=project]')
+    page.wait_for("!!document.querySelector('.project-info')")
+    click(page, '[data-panel=projectTrees]')
+    page.wait_for("document.querySelectorAll('.git-worktree').length === 1")
+    refresh_worktrees(page)
+    assert page.eval("document.querySelectorAll('.git-worktree').length") == 1
+    click(page, '.worktree-new')
+    page.wait_for('dialog.open')
+    assert page.eval("$('share-branch').value") == root.name + '-02'  # The branch survives removal.
+    click(page, '.worktree-form .btn:not(.ink)')
+    (checkout_guard.worktree_base(root, 'git') / (root.name + '-02')).mkdir()
+    click(page, '.worktree-new')
+    page.wait_for('dialog.open')
+    assert page.eval("$('share-directory').value") == root.name + '-03'
     assert not list(session.sessions_dir().glob('*/session.json'))
     assert not page.exceptions
+
+
+def test_reopened_worktree_panel_receives_pending_removal(client, chrome_page, monkeypatch, tmp_path):
+    import threading
+
+    root, page = client.hub.cwd, chrome_page
+    git_repo(root)
+    target = tmp_path / 'side'
+    git(root, 'worktree', 'add', '-b', 'topic', str(target))
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for('!!view.overview && !!view.cwd')
+    select(page)
+    click(page, '[data-panel=projectTrees]')
+    refresh_worktrees(page)
+    removing, finish = threading.Event(), threading.Event()
+    remove = client.hub.workbench.remove_git_worktree
+
+    def delayed(*args, **kwargs):
+        removing.set()
+        assert finish.wait(20)
+        return remove(*args, **kwargs)
+
+    monkeypatch.setattr(client.hub.workbench, 'remove_git_worktree', delayed)
+    click(page, '.git-worktree .danger:enabled')
+    click(page, 'dialog .danger')
+    try:
+        assert removing.wait(5)
+        click(page, '[data-panel=projectBranches]')
+        page.wait_for("!!document.querySelector('.project-refs code')")
+        click(page, '[data-panel=projectTrees]')
+        page.wait_for("document.querySelectorAll('.git-worktree').length === 2")
+    finally:
+        finish.set()
+    page.wait_for("document.querySelectorAll('.git-worktree').length === 1")
+    assert not target.exists() and not page.exceptions
 
 
 def test_project_trust_and_additional_folders(client, chrome_page):
@@ -528,3 +592,78 @@ def test_unloaded_project_skips_restore_but_opens_from_search(client, chrome_pag
     click(page, '#session-search .row')
     page.wait_for(f"view.session === '{folder.name}' && !view.overview.unloaded.length")
     assert not session.unloaded_projects()
+
+
+def test_project_commit_stats_are_on_demand_and_independent_of_conversations(client, chrome_page, monkeypatch):
+    from datetime import datetime, timedelta
+    from freehand import commit_stats
+
+    root = client.hub.cwd
+    git_repo(root)
+    client.hub.set_project_loaded(str(root), False)
+    calls = []
+
+    def commits(cwd, start, end):
+        calls.append(cwd)
+        for i in range(168):
+            stamp = int((datetime.now() - timedelta(days=i)).timestamp())
+            if start <= stamp <= end:
+                for j in range((i * 7 + i // 4 * 3 + 5) % 13):
+                    yield stamp, j % 4 == 0
+
+    monkeypatch.setattr(commit_stats, '_commits', commits)
+    page = chrome_page
+    page.navigate(server.address(client.httpd, client.hub))
+    page.wait_for('!!view.overview && !view.cwd')
+    select(page)
+    assert not calls
+    click(page, '[data-panel=projectCommits]')
+    page.wait_for("!!document.querySelector('.commit-plot')")
+    summary = "[...document.querySelectorAll('.project-panel > .commit-numbers strong')].map(n => n.textContent)"
+    initial = page.eval(summary)
+    assert initial[0] == '5' and len(initial) == 3
+    assert page.eval("[...document.querySelectorAll('.commit-units button')].map(b => b.textContent)") == ['天', '周']
+    assert page.eval("document.querySelector('.commit-range button:last-child').disabled")
+    checked = "document.querySelector('.commit-filter input').checked"
+    total = "Number(document.querySelector('.commit-trend strong').textContent)"
+    assert not page.eval(checked)
+    all_commits = page.eval(total)
+    counts = [(i * 7 + i // 4 * 3 + 5) % 13 for i in range(30)]
+    stats = "[...document.querySelectorAll('.commit-trend strong')].map(node => node.textContent)"
+    assert page.eval(stats) == [str(sum(counts)), f'{sum(counts) / len(counts):.1f}', str(max(counts))]
+    review_screenshots(page, 'commit-stats-day')
+    click(page, '.commit-filter')
+    assert page.eval(summary)[0] == '3' and page.eval(total) < all_commits
+    review_screenshots(page, 'commit-stats-exclude-merges')
+    click(page, '.commit-filter input')
+    assert page.eval(summary) == initial and page.eval(total) == all_commits
+    click(page, '.commit-units button:last-child')
+    page.wait_for("document.querySelector('.commit-trend').textContent.includes('周均提交')")
+    assert calls == [root]
+    week = page.eval("document.querySelector('.commit-range span').textContent")
+    click(page, '.commit-plot svg')
+    page.wait_for("document.querySelector('.commit-tip')?.checkVisibility()")
+    assert ' – ' in page.eval("document.querySelector('.commit-tip').textContent")
+    review_screenshots(page, 'commit-stats-week')
+    click(page, '.commit-range button')
+    page.wait_for("!document.querySelector('.commit-range button:last-child').disabled")
+    prior = page.eval("document.querySelector('.commit-range span').textContent")
+    assert prior != week and page.eval(summary) == initial
+    prior_total = page.eval(total)
+    click(page, '.commit-filter')
+    assert page.eval("document.querySelector('.commit-range span').textContent") == prior
+    assert page.eval(summary)[0] == '3' and page.eval(total) < prior_total
+    assert calls == [root] * 2
+    click(page, '.commit-range button:last-child')
+    click(page, '#drawer-tools .refresh')
+    page.wait_for("!document.querySelector('#drawer-tools .refresh').disabled")
+    assert page.eval("document.querySelector('.commit-range span').textContent") == week
+    assert calls == [root] * 3 and page.eval(checked)
+    page.call('Page.reload')
+    page.wait_for(f"!!document.querySelector('{head} .name')")
+    click(page, head + ' .name')
+    page.wait_for("!!document.querySelector('[data-panel=projectCommits]')")
+    click(page, '[data-panel=projectCommits]')
+    page.wait_for("!!document.querySelector('.commit-filter')")
+    assert page.eval(checked) and page.eval(summary)[0] == '3'
+    assert str(root) in session.unloaded_projects() and not client.hub.controllers and not page.exceptions

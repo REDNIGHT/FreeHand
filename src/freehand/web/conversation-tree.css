@@ -4,8 +4,10 @@
 #conversation-tree .side-head, #waterfall .side-head { bottom: auto; }
 #tree-groups .proj-head[draggable=true] { cursor: grab; }
 #tree-groups .proj-head[draggable=true]:active { cursor: grabbing; }
-/* Alternate projects get a slightly lighter band so long trees scan by project. */
-#tree-groups > .proj:nth-child(even) { background: light-dark(#ffffff, #1e1e24); }
+/* Keep the labels inset while the project bands extend to both edges of the sidebar. */
+#conversation-tree .side-head { padding-inline: 20px 12px; border-radius: 0; }
+#tree-groups > .proj { padding-inline: 12px; }
+#tree-groups > .proj:nth-child(even) { background: light-dark(#ffffff, #24242a); }
 /* Leave room for the count, status icons and both actions even at the deepest indentation. */
 #conversation-tree .tree-children { border-left: 1px solid var(--hair); padding-left: 2px;
   margin-left: clamp(0px, 100% - 185px, 12px); }
@@ -65,10 +67,8 @@
 .conversation-chip .reference:hover { color: var(--ink); }
 .conversation-chip .reference span { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .conversation-chip .reference .i { width: 15px; height: 15px; color: var(--accent); flex: none; }
-.conversation-chip .icon { width: 20px; height: 20px; }
-.conversation-refs { display: flex; flex-wrap: wrap; gap: 6px; align-self: stretch; }
-.you .conversation-refs + .text { display: block; margin-top: 8px; }
-.queue-body .conversation-refs { margin-bottom: 6px; }
+.conversation-chip[data-conversation] { padding: 1px 5px; vertical-align: text-bottom; }
+.conversation-chip[data-conversation] + .conversation-chip[data-conversation] { margin-inline-start: 5px; }
 .queue-preview .command-chip { padding-block: 0; line-height: 18px; }
 .tree-cleanup:not(:empty) { border-top: 1px solid var(--hair); margin-top: 14px; padding-top: 12px; font-size: 13px; }
 .tree-cleanup label, .tree-ref, .tree-usage, .tree-occupants button { display: flex; align-items: center; gap: 8px; }

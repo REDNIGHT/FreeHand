@@ -9,70 +9,61 @@
 
 **REDNIGHT edition**
 
-Organize conversations in a tree, plan a change and hand it off to a child conversation in a separate checkout.
-See which conversations use each directory while you work in parallel. This is a community fork of Microsoft
-Freehand, not a Microsoft release.
+Use bookmarks to pick up a discussion, test changes in a separate worktree, and point to the exact region of an
+image or frame of an animation that needs attention.
+
+This is a community fork of Microsoft Freehand, not a Microsoft release.
+
+[Image previews and annotations](#03-image-previews-and-annotations) ·
+[Network skills](#05-network-skills) ·
+[Task panel](#07-task-panel) ·
+[Bot](#09-bot) ·
+[Waterfall](#10-waterfall) ·
+[Full feature list (Chinese)](docs/local-features.md)
 
 > **`local-dev` is the default branch.** Clone this repository to get the REDNIGHT edition.
 
 ![Conversation tree, turn markers and an inline SVG diagram of a cache miss](docs/assets/rednight/conversations-en.png)
 
-## What's different
+## Feature guide
 
 | Feature | What you can do |
 | --- | --- |
-| [01 Conversations](#01-conversations) | Nest related tasks, reorder projects and reference another conversation |
-| [02 History and timeline](#02-history-and-timeline) | Browse the last 64 turns and preview optional cleanup |
-| [03 Worktrees](#03-worktrees) | Switch checkouts and hand off a task |
-| [04 Git and Mercurial](#04-git-and-mercurial) | Switch branches or Hg bookmarks and review changes and history |
-| [05 Scheduled tasks](#05-scheduled-tasks) | Resume after a delay or at a set time, with optional AI follow-up |
-| [06 SVG previews](#06-svg-previews) | Zoom into local diagrams, inspect source and download the original |
+| [01 Timeline and bookmarks](#01-timeline-and-bookmarks) | Jump back to a question or a line in a long reply |
+| [02 Worktrees and version control](#02-worktrees-and-version-control) | Check the direction before merging |
+| [03 Image previews and annotations](#03-image-previews-and-annotations) | Quote an image region or animation frame |
+| [04 Project memory and rules](#04-project-memory-and-rules) | Share conventions across a project |
+| [05 Network skills](#05-network-skills) | Choose a skill from a trusted GitHub library |
+| [06 Conversation tree](#06-conversation-tree) | Organize related chats and reference another discussion |
+| [07 Task panel](#07-task-panel) | Turn source documents into tasks you can review |
+| [08 Scheduled tasks](#08-scheduled-tasks) | Resume the original conversation at a chosen time |
+| [09 Bot](#09-bot) | Give one conversation a standing role and its own memory |
+| [10 Waterfall](#10-waterfall) | Run a worktree’s queue in order |
 
-## 01 Conversations
+[Other features](#other-features) ·
+Conversation modes · Proactive questions · Branch prefixes ·
+Branch and bookmark search · Context usage · Compaction threshold
 
-**Group related tasks in the sidebar and drag a conversation into the composer to reference it.**
+## 01 Timeline and bookmarks
 
-<table>
-<tr>
-<td width="30%" valign="top"><img src="docs/assets/rednight/tree-en.png" alt="Two expanded conversation trees"></td>
-<td valign="top">
+**Jump back to a question or a line in a long reply.**
 
-Switch between List and Tree. Here, *Request path*, *Cache policy* and *WebP and AVIF* belong under *Image delivery*.
-*Stale responses* is a child of *Cache policy*.
+- **Improved**: Hover to preview a question in the last 64 turns. Select it to jump there. Freehand remembers
+  where you were when you switch chats.
+- **New**: Bookmark one spot per turn. The current turn can save the line you’re reading; other turns link to
+  their questions. Right-click a bookmark to remove it.
 
-Drag projects to reorder them or move conversations between parents. The tree remembers which groups you collapsed.
-Drag *Cache policy* into the *Request path* composer to reference that conversation in your next message, without
-copying the entire transcript.
+> **Example**: Save the JPEG fallback discussion in turn 2 and the release checklist in turn 5. Both marks
+> survive a reload.
 
-![A reference to Cache policy in the composer](docs/assets/rednight/reference-en.png)
+![Two saved questions in a group of six turns](docs/assets/rednight/bookmarks-en.png)
 
-</td>
-</tr>
-</table>
+<details>
+<summary>More views: Preview a question and jump back to the reply</summary>
 
-Set a shared width for messages and the composer in Settings → Appearance. The composer grows as you type. Pick
-the model and reasoning effort below it.
+![Preview a question and jump back to the reply](docs/assets/rednight/timeline-en.gif)
 
-**Plan before editing.** Try [`/plan`](docs/usage.md#plan-a-task) followed by “Add tests for cache expiry.” Send
-`/plan` again to summarize the plan without starting work.
-
-## 02 History and timeline
-
-**The conversation pane, timeline and in-chat search cover the latest 64 turns.** The last 3 load first. The
-newest 16 have individual dots. Earlier visible turns appear in groups of up to 16. Beyond 64, the clock shows the
-total and visible range. Older records stay on disk.
-
-Hover to preview a question. Click a dot or an entry in a group to jump. Scroll either way to load nearby
-messages. New replies and images keep your reading position. Return to the latest message to follow live output
-again.
-
-![Preview turn 18 of 34, jump to its answer and return to the latest diagram](docs/assets/rednight/timeline-en.gif)
-
-**Deleting older records is a separate step.** [`/trim`](docs/usage.md#trim-older-display-history) can review
-turns outside the visible range. For example, `/trim 7d` protects at least the last seven days. Analysis may send
-statistics and excerpts to the model in a separate billable request. Review the preview, then reply `取消裁剪` to
-cancel or `确认裁剪` to permanently remove the proposed oldest turns and listed unreferenced copies. This cannot be
-undone. Model context and original project files stay intact.
+</details>
 
 <details>
 <summary>Local benchmark: opening a 3,520-event conversation went from 39.47 seconds to 174 ms</summary>
@@ -93,95 +84,248 @@ not a guarantee for the current build or other hardware.
 
 </details>
 
-## 03 Worktrees
+## 02 Worktrees and version control
 
-**Change the working directory without starting over.** One conversation can adjust caching in `cache-policy`
-while another tests image conversion in `image-formats`. Each checkout has its own files.
+**Keep changes separate and check which way a merge will go.**
 
-- Create a Git worktree or Mercurial Share. Creating a checkout and moving a conversation into it are separate actions.
-- Switch the current conversation to another checkout of the same repository and keep its history.
-- Use `git worktree list` to list Git checkouts or `hg root` to locate a Mercurial working copy.
+- **Improved**: Switch working directories without losing the conversation. The workbench shows changes, history,
+  branches, remotes and worktrees for the current repository.
+- **New**: Create a Git worktree or Mercurial Share per task. Choose a mainline to bring changes into the current
+  branch or merge reviewed work back. Selecting a mainline alone does neither.
 
-<img src="docs/assets/rednight/worktrees-en.png" width="480" alt="Git worktrees and Switch actions">
+> **Example**: Test caching and image formats in separate directories. Bring `main` into your branch first, then
+> decide whether to merge back.
 
-**Check the conversation branch.** The composer remembers the branch you chose for this conversation.
-A yellow triangle means the actual branch differs. Your draft is kept. Choose **Switch back** to check out the
-conversation branch, or **Adopt** to use the checked-out branch without changing files.
+![Switch the conversation to another worktree](docs/assets/rednight/worktrees-en.png)
 
-**Want a separate conversation to implement the plan?** In a trusted main checkout, use
-[`/worktree`](docs/usage.md#hand-off-a-task). The built-in command sends a brief to a child conversation in
-its own Git worktree or Hg Share. It does not copy the chat history, merge or push automatically.
+<details>
+<summary>More views: Worktrees and version control</summary>
 
-## 04 Git and Mercurial
+![Merge into the mainline or update the current branch](docs/assets/rednight/merge-en.png)
 
-**Quick switch.** Click the branch name below the composer to search. Git lists branches. In Mercurial, the same
-search covers named branches and bookmarks, each with its own icon. On the left, Git is on `main`. On the right,
-Hg is on `default` with `image-formats` as the active bookmark.
+Use `git worktree list` to list Git checkouts or `hg root` to locate a Mercurial working copy.
 
-![Git branch picker on the left, Hg branch and bookmark search on the right](docs/assets/rednight/picker-en.png)
+![Git branch controls](docs/assets/rednight/git-en.png)
 
-### Right-hand workbench
+![Mercurial branches and bookmarks](docs/assets/rednight/hg-en.png)
 
-**Both workbenches have five tabs: Changes, History, Branches, Remotes and Worktrees.** Install `git` or `hg`
-for the repositories you work with.
+</details>
 
-| Git · branches and merges | Mercurial · bookmarks and named branches |
-| --- | --- |
-| ![Git branches](docs/assets/rednight/git-en.png) | ![Hg bookmarks and branches](docs/assets/rednight/hg-en.png) |
+## 03 Image previews and annotations
 
-The controls reflect the repository type. Review diffs and history, switch branches, or manage Hg bookmarks and
-named branches. Existing Hg Shares are detected too. Switching branches in place is different from moving a
-conversation to a separate checkout.
+**Point to a specific region or animation frame.**
 
-The current checkout comes first, followed by others in order of recent activity. Select a conversation label to
-open the chat using that checkout. Times next to branches and bookmarks refer to commits, not the last switch.
+- **Improved**: Open an inline SVG to zoom, pan, switch backgrounds or inspect the source. Supported local static
+  SVGs up to 2 MB can appear in replies.
+- **New**: Drag with the middle button or hold **Alt** (**Option** on Mac) and drag with the left button. Press
+  **Space** or choose **Add quote**. A paused GIF, animated WebP or APNG also includes the time and frame number
+  in supported browsers.
 
-## 05 Scheduled tasks
+> **Example**: Select the edge cache in the diagram and ask how it handles different image sizes. The quote uses
+> the path and original pixel coordinates, not a new crop.
 
-**Resume the same conversation later.** Check a load test report in 30 minutes or summarize changes tomorrow at 9 am.
+![Select a region and add a quote](docs/assets/rednight/annotate-en.png)
 
-In a trusted project, open the schedule editor and enter a wake message. Each conversation can have one plan.
+![The region appears in the composer](docs/assets/rednight/quote-en.png)
 
-- **Delay or specific time:** reuse the same history, model and checkout. By default, a busy conversation skips
-  the trigger.
-- **Optional AI follow-up:** authorize the model to schedule another wake-up, pause or finish.
+<details>
+<summary>More views: Animation frames, SVG viewer and inline previews</summary>
 
-<img src="docs/assets/rednight/schedule-en.png" width="500" alt="Wake message and scheduling options">
+![Paused on frame 2 at 1.250 seconds](docs/assets/rednight/region-en.png)
+
+![SVG viewer and source](docs/assets/rednight/viewer-en.png)
+
+![Upstream 31462c9 shows a path](docs/assets/rednight/before-en.png)
+
+![The same SVG appears inline](docs/assets/rednight/after-en.png)
+
+</details>
+
+## 04 Project memory and rules
+
+**Share conventions across a project.**
+
+- **Improved**: Open **AI project rules** to preview and edit `AGENTS.md` in the project panel. Selecting another
+  file to read does not change which rules a chat loads.
+- **New**: Enable project memory to share notes with all conversations in that project from their next turn.
+  Notes are separate from rule files.
+
+> **Example**: Save the thumbnail aspect ratio policy in memory and keep the pre-release test instructions in
+> `AGENTS.md`.
+
+![Project notes shared by all chats](docs/assets/rednight/memory-en.png)
+
+<details>
+<summary>More views: Preview the project rule file</summary>
+
+![Preview the project rule file](docs/assets/rednight/rules-en.png)
+
+</details>
+
+## 05 Network skills
+
+**Choose a skill from a trusted GitHub library.**
+
+- **Improved**: Settings shows the source and skill count for each library. Update or disable a whole library
+  without removing it.
+- **New**: Add and enable a trusted public GitHub skill library. Type `//` in the composer to filter skills by
+  name and see their sources and descriptions.
+
+> **Example**: Pick `//image-audit` from the sample Edge Atlas library to review image sizes and fallback
+> formats. The choices depend on your enabled libraries.
+
+![Enable and update a skill library](docs/assets/rednight/library-en.png)
+
+![Choose a skill from the suggestions](docs/assets/rednight/skills-en.png)
+
+## 06 Conversation tree
+
+**Organize related chats and reference another discussion.**
+
+- **Improved**: Drag chats to rearrange parents and children. A collapsed group still shows task status.
+- **New**: Group chats under an empty node. Drag a conversation into the composer to reference it without copying
+  its history.
+
+> **Example**: Keep request paths, caching and image formats under Image delivery. Reference Cache policy while
+> discussing Request path.
+
+![Parent and child conversations](docs/assets/rednight/tree-en.png)
+
+<details>
+<summary>More views: A reference in the composer</summary>
+
+![A reference in the composer](docs/assets/rednight/reference-en.png)
+
+</details>
+
+## 07 Task panel
+
+**Turn source documents into tasks you can review.**
+
+- **Improved**: Sort by priority, recent activity or value and effort. Each card shows progress and the next
+  action; the panel tracks overall completion.
+- **New**: Choose source folders and let AI identify new tasks. Tasks live in the worktree’s `.tasks/` directory.
+  Confirm before running a task, optionally in a child conversation.
+
+> **Example**: Two of five tasks are complete. One awaits acceptance, thumbnails are 65% done and a browser
+> decision is blocking the last task.
+
+![Overall completion and individual task states](docs/assets/rednight/tasks-en.png)
+
+## 08 Scheduled tasks
+
+**Resume the original conversation at a chosen time.**
+
+- **Improved**: Set a delay or a specific time. Tasks reuse the chat’s history, model and working directory. A
+  busy chat skips that occurrence by default.
+- **New**: Each conversation can have one schedule. With separate permission, AI can set the next wake-up, pause
+  or end the schedule after a turn.
+
+> **Example**: Ask the chat to check a load test report in 30 minutes. If the data isn’t ready, you can let it
+> schedule another check.
+
+![Wake-up message, timing and permissions](docs/assets/rednight/schedule-en.png)
 
 > **Tasks run directly in the current checkout with the conversation’s permissions.** Scheduling requires the
 > local service. Click **Save and enable** to authorize automatic messages. Model calls may incur costs.
 > There is no separate daily cap for scheduled calls. Switching worktrees pauses the plan.
 > [Scheduling guide in Chinese](https://github.com/REDNIGHT/FreeHand/blob/local-dev/docs/scheduler.zh-CN.md)
 
-## 06 SVG previews
+## 09 Bot
 
-**Read diagrams directly in a reply without exporting a bitmap.** Both screenshots show the same Markdown reply
-and the same local SVG file.
+**Give one conversation a standing role and its own memory.**
 
-| Upstream `31462c9` · path only | This fork · inline diagram |
-| --- | --- |
-| ![File path only](docs/assets/rednight/before-en.png) | ![Rendered drawing](docs/assets/rednight/after-en.png) |
+- **Improved**: Enable Bot in an existing chat. See its duties, memory and routine task together. Turning Bot off
+  keeps the settings.
+- **New**: Keep review criteria specific to that chat. When AI reorganizes the notes, preview and edit the
+  proposal before accepting it.
 
-Click a thumbnail or local file link to zoom, pan or fit the drawing to the window. Choose an automatic, white,
-dark or checkerboard background. Inspect and copy the source, copy a PNG or save the original SVG.
+> **Example**: Assign release review to a Bot. Have it check cache expiry and JPEG fallback tests before
+> recommending a rollout.
+
+![Duties, memory and next wake-up](docs/assets/rednight/bot-en.png)
+
+## 10 Waterfall
+
+**Run a worktree’s queue in order.**
+
+- **Improved**: Each column is one flow. Track work through Prep, Queue, Run and Done. Pause or resume one flow
+  without affecting the others.
+- **New**: Bind a flow to a worktree. If the directory or branch no longer matches, the flow stops without
+  skipping the task. Flow memory stays within that flow.
+
+> **Example**: In `checks`, the baseline is done, the rollback drill is running and the load and smoke tests are
+> queued.
+
+![Three worktrees with independent queues](docs/assets/rednight/board-en.png)
 
 <details>
-<summary>Open the SVG viewer screenshot</summary>
+<summary>More views: Notes shared within one flow</summary>
 
-![Vector viewer with background selector and source toggle](docs/assets/rednight/viewer-en.png)
+![Notes shared within one flow](docs/assets/rednight/flow-notes-en.png)
 
 </details>
 
-Previews support static SVGs up to 2 MB and do not change which image formats the model accepts.
-[Upstream PR #758](https://github.com/microsoft/FreeHand/pull/758) proposes a smaller version of this feature.
+## Other features
 
-## Reliability and resource management
+Expand an item to see it in the app.
 
-- **Tool call integrity.** When adopting edits or rewinding an OpenAI Responses conversation, Freehand checks
-  that calls and results match in both directions. It rejects edits that break pairs and backs up damaged input
-  rather than rerunning tools. This addresses repeated HTTP 400 responses caused by orphaned tool results.
-- **History index.** Freehand reuses an incremental index on disk and releases it from memory after each request.
-  Tool output loads in chunks on expansion without shortening the model’s context.
+<details>
+<summary>Conversation modes</summary>
+
+Choose normal, read-only or locked input for one conversation. Read-only helps prevent accidental edits; it is
+not a sandbox.
+
+![Conversation modes](docs/assets/rednight/modes-en.png)
+
+</details>
+
+<details>
+<summary>Proactive questions</summary>
+
+Pick an answer or write your own. When there are several questions, answer them one at a time.
+
+![Proactive questions](docs/assets/rednight/ask-en.png)
+
+</details>
+
+<details>
+<summary>Branch prefixes</summary>
+
+Pick a recent or common prefix. Combine `feature` and `image-cache` to get `feature/image-cache`.
+
+![Branch prefixes](docs/assets/rednight/prefix-en.png)
+
+</details>
+
+<details>
+<summary>Branch and bookmark search</summary>
+
+Search Git branches, or search Mercurial named branches and bookmarks together.
+
+![Branch and bookmark search](docs/assets/rednight/picker-en.png)
+
+</details>
+
+<details>
+<summary>Context usage</summary>
+
+Compare tokens used, window size and the trigger threshold. Here the chat used 48,000 of 128,000 tokens (37.5%)
+and the threshold is 80%.
+
+![Context usage](docs/assets/rednight/budget-en.png)
+
+</details>
+
+<details>
+<summary>Compaction threshold</summary>
+
+Adjust just this chat. The slider shows 75%, saved as 96,000 tokens. The percentage changes if the window size
+changes.
+
+![Compaction threshold](docs/assets/rednight/slider-en.png)
+
+</details>
 
 ## Run this fork
 
@@ -202,16 +346,39 @@ not sandbox commands in ordinary conversations. Only open projects you trust.
 The [desktop app](desktop/README.md) runs on macOS, Linux x64 and Windows x64 (Preview).
 Running it from source requires Node 22.12 or later and `freehand` on your PATH.
 
-**[Native Windows](docs/windows.md) (Preview, 0.2.0):** Install Git for Windows and uv. For REDNIGHT, run
+**[Native Windows](docs/windows.md) (Preview, 0.2.1):** Install Git for Windows and uv. For REDNIGHT, run
 `.\install.ps1` in PowerShell from the root of this checkout, then `freehand doctor` to check Git Bash.
 `uv tool install --python 3.12 freehand-ai` installs the Microsoft release, **not** this fork.
+
+The web and desktop apps offer [16 interface languages](docs/workbench.md#interface-languages).
+**Settings → General** controls progress updates, proactive questions and next-question suggestions across chats.
+Changes apply on the next turn and leave per-chat compaction settings alone.
+
+On Windows, closing the desktop window hides it in the system tray when available. **Ctrl+Q** saves drafts and
+quits the app and service once no tasks or integrated terminals are running. [Windows guide](docs/windows.md)
+
+<details>
+<summary>Reliability and resource management</summary>
+
+- **Tool call integrity.** When adopting edits or rewinding an OpenAI Responses conversation, Freehand checks
+  that calls and results match in both directions. It rejects edits that break pairs and backs up damaged input
+  rather than rerunning tools. This addresses repeated HTTP 400 responses caused by orphaned tool results.
+- **History index.** Freehand reuses an incremental index on disk and releases it from memory after each request.
+  Tool output loads in chunks on expansion without shortening the model’s context.
+- **Undo and storage.** Rewind just the conversation or preview affected files first. Snapshots exclude files over
+  10 MiB and partial downloads. `freehand gc --snapshots` only previews unused data; add `--yes` to reclaim it.
+  This does not expire active checkpoints. [Undo and cleanup](docs/usage.md#undo)
+- **Draft recovery.** Freehand keeps up to 40 recently edited text drafts. First-message attachments remain
+  recoverable until the service confirms the send. A failed shell command returns to its original chat without
+  overwriting a newer draft.
+
+</details>
 
 | Branch | Purpose |
 | --- | --- |
 | [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | Default branch · integrated edition |
-| `main` | Tracks Microsoft Freehand without this fork’s custom features |
-| `feature/*`, `fix/*`, `refactor/*` | Development, fixes and refactoring |
-| `pr/*` | Isolated patches for upstream review |
+| `main` | Upstream snapshot without REDNIGHT features |
+| `pr/729-svg-preview` | [SVG preview PR #758](https://github.com/microsoft/FreeHand/pull/758) |
 
 ## About upstream
 

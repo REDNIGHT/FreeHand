@@ -1,4 +1,4 @@
-"""Worktree selection with a graphical-session PATH, without depending on the host's Apple Git."""
+"""Git selection with a graphical-session PATH, without depending on the host's Apple Git."""
 from __future__ import annotations
 
 import os
@@ -57,6 +57,22 @@ def test_panel_creation_and_switch_share_a_verified_git(client, tmp_path, monkey
     assert switch(client, sid, target, root, 'main')[0] == 200
     assert shutil.which('git') == system
     assert selection.git_command(vcs.GIT, 'status') == [*vcs.GIT, 'status']
+
+
+def test_commit_stats_select_git_independently_of_worktree_support(client, tmp_path, monkeypatch):
+    root = client.hub.cwd
+    repo(root)
+    unsupported = 'case "$*" in *--since-as-filter=*) exit 128 ;; esac'
+    system = wrapper(tmp_path / 'Apple Git', unsupported)
+    old = wrapper(tmp_path / 'also old', unsupported)
+    local = wrapper(tmp_path / 'local git', '')
+    graphical_path(monkeypatch, system, old, local)
+    status, data = get(client, 'project-commits', folder=root)
+    assert status == 200 and data['summary'] == [1, 1, 1]
+    assert selection.git_command(vcs.GIT, 'log', '--since-as-filter=@123')[0] == local
+    assert selection.git_command(vcs.GIT, 'log', '--format=%ct')[0] == 'git'
+    assert selection.git_command(vcs.GIT, *selection.WORKTREE_LIST)[0] == 'git'
+    assert shutil.which('git') == system
 
 
 def test_no_compatible_git_retains_strict_error(tmp_path, monkeypatch):

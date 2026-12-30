@@ -7,72 +7,61 @@
 
 # Freehand · Edición REDNIGHT
 
-Organiza las conversaciones en un árbol, prepara un plan y encarga su ejecución a una conversación hija en otro
-directorio de trabajo. Puedes ver qué conversaciones usan cada directorio. Esta edición comunitaria de Microsoft
-Freehand no es una versión oficial de Microsoft.
+Vuelve a una conversación con un marcador, comprueba los cambios en otro árbol de trabajo y cita una zona
+concreta de una imagen o un fotograma de una animación.
+
+Esta edición comunitaria de Microsoft Freehand no es una versión oficial de Microsoft.
+
+[Vista previa y anotación de imágenes](#03-vista-previa-y-anotación-de-imágenes) ·
+[Habilidades en línea](#05-habilidades-en-línea) ·
+[Panel de tareas](#07-panel-de-tareas) ·
+[Bot](#09-bot) ·
+[Flujo en cascada](#10-flujo-en-cascada) ·
+[Lista de funciones (en chino)](docs/local-features.md)
 
 > **La rama predeterminada es `local-dev`.** Clona este repositorio para obtener la edición REDNIGHT.
 
 ![Árbol de conversaciones, cronología y diagrama SVG de un fallo de caché](docs/assets/rednight/conversations-en.png)
 
-## Novedades de esta edición
+## Guía de funciones
 
 | Función | Qué puedes hacer |
 | --- | --- |
-| [01 Árbol de conversaciones](#01-árbol-de-conversaciones) | Agrupar tareas y citar otra conversación |
-| [02 Historial y cronología](#02-historial-y-cronología) | Consultar los últimos 64 turnos y revisar la limpieza |
-| [03 Directorios de trabajo](#03-directorios-de-trabajo) | Cambiar o fijar el directorio y delegar tareas |
-| [04 Git y Mercurial](#04-git-y-mercurial) | Cambiar de rama o marcador de Hg y consultar el historial |
-| [05 Tareas programadas](#05-tareas-programadas) | Reanudar tras una espera o a una hora determinada |
-| [06 Vista previa de SVG](#06-vista-previa-de-svg) | Ampliar diagramas, ver el código fuente y descargar el original |
+| [01 Cronología y marcadores](#01-cronología-y-marcadores) | Volver a una pregunta o un punto de la respuesta |
+| [02 Árboles de trabajo y versiones](#02-árboles-de-trabajo-y-versiones) | Elegir el sentido de la fusión |
+| [03 Vista previa y anotación de imágenes](#03-vista-previa-y-anotación-de-imágenes) | Citar una zona o un fotograma |
+| [04 Memoria y reglas del proyecto](#04-memoria-y-reglas-del-proyecto) | Compartir las reglas del proyecto |
+| [05 Habilidades en línea](#05-habilidades-en-línea) | Elegir una habilidad de una biblioteca de GitHub |
+| [06 Árbol de conversaciones](#06-árbol-de-conversaciones) | Agrupar y citar conversaciones |
+| [07 Panel de tareas](#07-panel-de-tareas) | Convertir documentos en tareas que puedas validar |
+| [08 Tareas programadas](#08-tareas-programadas) | Retomar la conversación original a una hora concreta |
+| [09 Bot](#09-bot) | Asignar una función y memoria propias a una conversación |
+| [10 Flujo en cascada](#10-flujo-en-cascada) | Ejecutar en orden la cola de cada árbol de trabajo |
 
-## 01 Árbol de conversaciones
+[Otras funciones](#otras-funciones) ·
+Modos de conversación · Preguntas de la IA · Prefijos de rama ·
+Buscar ramas y marcadores · Uso del contexto · Umbral de compresión
 
-**Organiza las tareas en la barra lateral y arrastra una conversación al cuadro de texto para citarla.**
+## 01 Cronología y marcadores
 
-<table>
-<tr>
-<td width="30%" valign="top"><img src="docs/assets/rednight/tree-en.png" alt="Dos árboles de conversación"></td>
-<td valign="top">
+**Volver a una pregunta o a una línea de una respuesta larga.**
 
-Alterna entre las vistas de lista (List) y árbol (Tree). En el ejemplo, la conversación sobre distribución de imágenes
-(*Image delivery*) agrupa otras tres: *Request path*, *Cache policy* y *WebP and AVIF*. A su vez, *Stale responses*
-se encuentra bajo *Cache policy*.
+- **Mejora**: Pasa el cursor sobre los últimos 64 turnos para leer las preguntas y haz clic para saltar a una de
+  ellas. Al cambiar de conversación se conserva la posición de lectura.
+- **Novedad**: Guarda un marcador por turno. En el turno actual señala la línea que estás leyendo y en los demás,
+  la pregunta. Haz clic con el botón derecho para eliminarlo.
 
-Arrastra los proyectos para reordenarlos y las conversaciones para cambiar su posición en el árbol. Freehand recuerda
-qué grupos has contraído. Arrastra *Cache policy* al cuadro de texto de *Request path* para hacer referencia a esa
-conversación en tu próximo mensaje sin copiar todo el historial.
+> **Ejemplo**: Guarda el uso de JPEG como alternativa en el turno 2 y las comprobaciones previas a la publicación
+> en el 5.
 
-![Referencia a Cache policy en el cuadro de texto](docs/assets/rednight/reference-en.png)
+![Dos marcadores en un grupo de seis turnos](docs/assets/rednight/bookmarks-en.png)
 
-</td>
-</tr>
-</table>
+<details>
+<summary>Más vistas: Vista previa de la pregunta y salto a la respuesta</summary>
 
-En Ajustes → Apariencia puedes configurar el ancho de los mensajes y del cuadro de texto. Este crece al escribir.
-Debajo puedes elegir el modelo y el nivel de razonamiento.
+![Vista previa de la pregunta y salto a la respuesta](docs/assets/rednight/timeline-en.gif)
 
-**Planifica antes de editar.** Escribe [`/plan`](docs/usage.md#plan-a-task) y un objetivo, por ejemplo «Añadir
-pruebas de caducidad de la caché». Envía `/plan` de nuevo para obtener un resumen sin iniciar el trabajo.
-
-## 02 Historial y cronología
-
-**La conversación, la cronología y la búsqueda dentro del chat abarcan los últimos 64 turnos.** Los 3 más
-recientes se cargan primero. Los últimos 16 tienen un punto cada uno. Los demás se agrupan de 16 en 16. Si hay más
-de 64, el reloj muestra el total y el intervalo visible. Los turnos más antiguos se conservan en el disco.
-
-Pasa el cursor por un punto para leer la pregunta. Haz clic en el punto o en una entrada del grupo para ir a la
-respuesta. Desplázate en cualquier dirección para cargar más mensajes. Las respuestas e imágenes nuevas no te
-hacen perder la posición. Vuelve al último mensaje para seguir la respuesta en curso.
-
-![Vista previa del turno 18 de 34, su respuesta y vuelta al último diagrama](docs/assets/rednight/timeline-en.gif)
-
-**Eliminar registros es una acción aparte.** [`/trim`](docs/usage.md#trim-older-display-history) puede revisar
-turnos fuera del intervalo visible. Por ejemplo, `/trim 7d` conserva como mínimo los últimos siete días. El
-análisis puede enviar estadísticas y fragmentos al modelo en una solicitud que se factura por separado. Revisa la
-propuesta y responde `取消裁剪` para cancelar o `确认裁剪` para eliminar definitivamente los turnos iniciales indicados y
-las copias sin referencias que figuran en la lista. El contexto del modelo y los archivos originales del proyecto
-se conservan.
+</details>
 
 <details>
 <summary>Prueba local: de 39,47 s a 174 ms para abrir una conversación de 3520 eventos</summary>
@@ -93,67 +82,148 @@ equipo. No garantizan el rendimiento de la versión actual ni el que obtendrás 
 
 </details>
 
-## 03 Directorios de trabajo
+## 02 Árboles de trabajo y versiones
 
-**Cambia de directorio sin empezar otra conversación.** Por ejemplo, puedes ajustar la caché en `cache-policy` desde
-una conversación y probar la conversión de imágenes en `image-formats` desde otra. Cada copia de trabajo tiene sus
-propios archivos.
+**Separar los cambios y comprobar el sentido de la fusión.**
 
-- Crea un árbol de trabajo de Git (*worktree*) o una copia compartida de Mercurial (*Share*). Crear la copia no
-  traslada la conversación a ella.
-- Cambia a otra copia de trabajo del mismo repositorio sin perder el historial de la conversación.
-- Usa `git worktree list` para ver las copias de Git o `hg root` para ubicar la copia actual de Mercurial.
+- **Mejora**: Cambia de directorio sin perder la conversación. El panel del repositorio muestra cambios,
+  historial, ramas, remotos y árboles de trabajo.
+- **Novedad**: Crea un árbol de Git o una copia Mercurial Share por tarea. Puedes incorporar cambios de la rama
+  principal o fusionar en ella el trabajo verificado. Elegir la rama no inicia la fusión.
 
-<img src="docs/assets/rednight/worktrees-en.png" width="480" alt="Árboles de trabajo de Git y botones para cambiar">
+> **Ejemplo**: Prueba la caché y los formatos de imagen en directorios distintos. Incorpora `main` a tu rama y
+> luego decide si quieres fusionarla con la principal.
 
-**Evita cambios accidentales.** Busca directorios y ramas por separado debajo del cuadro de texto. Puedes dejar
-ambos libres, fijar solo el directorio o fijar también la rama. El bloqueo solo afecta a la interfaz de esta
-conversación. No reserva el directorio ni intercepta comandos de Bash.
+![Cambiar de árbol de trabajo](docs/assets/rednight/worktrees-en.png)
 
-**Para encargar la implementación a otra conversación**, usa [`/worktree`](docs/usage.md#hand-off-a-task) en
-el directorio principal de un proyecto de confianza. El comando integrado envía las instrucciones a una
-conversación hija en su propio árbol de trabajo de Git o Hg Share. No copia el historial ni fusiona o publica
-cambios automáticamente.
+<details>
+<summary>Más vistas: Fusionar en ambos sentidos · Ramas de Git · Ramas y marcadores de Mercurial</summary>
 
-## 04 Git y Mercurial
+![Fusionar en ambos sentidos](docs/assets/rednight/merge-en.png)
 
-**Cambio rápido.** Haz clic en la rama bajo el cuadro de texto para buscar ramas de Git. En Mercurial, el mismo
-buscador incluye ramas con nombre y marcadores, cada uno con su propio icono. A la izquierda, Git está en `main`.
-A la derecha, Hg está en `default` con el marcador activo `image-formats`.
+Usa `git worktree list` para ver las copias de Git o `hg root` para ubicar la copia actual de Mercurial.
 
-![A la izquierda, ramas de Git. A la derecha, ramas y marcadores de Hg](docs/assets/rednight/picker-en.png)
+![Ramas de Git](docs/assets/rednight/git-en.png)
 
-### Panel derecho
+![Ramas y marcadores de Mercurial](docs/assets/rednight/hg-en.png)
 
-**Los dos paneles tienen cinco pestañas: cambios, historial, ramas, repositorios remotos y árboles de trabajo.**
-Instala `git` o `hg` según el repositorio que utilices.
+</details>
 
-| Git · ramas y fusiones | Mercurial · marcadores y ramas con nombre |
-| --- | --- |
-| ![Ramas de Git](docs/assets/rednight/git-en.png) | ![Marcadores y ramas de Hg](docs/assets/rednight/hg-en.png) |
+## 03 Vista previa y anotación de imágenes
 
-Las acciones disponibles dependen del tipo de repositorio. Puedes revisar las diferencias y el historial, cambiar de
-rama o gestionar los marcadores y las ramas con nombre de Mercurial. Freehand también detecta las copias Hg Share que
-ya existen. Cambiar de rama en el mismo directorio no equivale a mover la conversación a otra copia de trabajo.
+**Señalar una zona de una imagen o un fotograma.**
 
-El directorio actual aparece primero y los demás se ordenan por actividad reciente. Haz clic en el nombre de una
-conversación para abrirla. Las fechas de las ramas y los marcadores corresponden al commit, no al último cambio de
-rama.
+- **Mejora**: Las respuestas muestran los SVG estáticos locales compatibles de hasta 2 MB. Abre el visor para
+  ampliar, desplazar, cambiar el fondo o consultar el código fuente.
+- **Novedad**: Arrastra con el botón central, o con el izquierdo mientras pulsas **Alt** (**Opción** en Mac).
+  Pulsa **Espacio** o usa el menú contextual. En navegadores compatibles, al pausar un GIF, WebP animado o APNG
+  se incluyen el instante y el número de fotograma.
 
-## 05 Tareas programadas
+> **Ejemplo**: Selecciona la caché del diagrama y pregunta cómo distingue los tamaños. La cita incluye la ruta y
+> las coordenadas en píxeles del original, no una copia recortada.
 
-**Retoma la misma conversación más adelante.** Por ejemplo, pide que se revise el informe de una prueba de carga
-dentro de 30 minutos o que se resuman los cambios mañana a las 9 de la mañana.
+![Selección y cita de una zona](docs/assets/rednight/annotate-en.png)
 
-En un proyecto marcado como de confianza, abre el editor de tareas y escribe el mensaje que se enviará al reanudar
-la conversación. Cada conversación admite un solo plan.
+![La zona en el cuadro de texto](docs/assets/rednight/quote-en.png)
 
-- **Tras un intervalo o a una hora concreta:** se conservan el historial, el modelo y la copia de trabajo. De forma
-  predeterminada, se omite esa ejecución si la conversación está ocupada.
-- **Seguimiento a cargo de la IA:** si lo autorizas, el modelo puede programar la siguiente ejecución, pausar el plan
-  o darlo por terminado.
+<details>
+<summary>Más vistas: Fotogramas y vista previa de SVG</summary>
 
-<img src="docs/assets/rednight/schedule-en.png" width="500" alt="Mensaje de reanudación, condición y permisos">
+![Pausa a los 1,250 s en el segundo fotograma](docs/assets/rednight/region-en.png)
+
+![Visor y código SVG](docs/assets/rednight/viewer-en.png)
+
+![Ruta en la versión original 31462c9](docs/assets/rednight/before-en.png)
+
+![El mismo SVG en la respuesta](docs/assets/rednight/after-en.png)
+
+</details>
+
+## 04 Memoria y reglas del proyecto
+
+**Compartir convenciones entre las conversaciones del proyecto.**
+
+- **Mejora**: Abre las reglas del proyecto para la IA y consulta o edita `AGENTS.md`. Ver otro archivo no cambia
+  las reglas que carga la conversación.
+- **Novedad**: Activa la memoria del proyecto para que las conversaciones del mismo proyecto compartan tus notas
+  a partir del siguiente turno.
+
+> **Ejemplo**: Guarda en la memoria la proporción de las miniaturas y en el archivo de reglas, las pruebas que
+> deben ejecutarse antes de publicar.
+
+![Notas compartidas del proyecto](docs/assets/rednight/memory-en.png)
+
+<details>
+<summary>Más vistas: Vista previa del archivo de reglas</summary>
+
+![Vista previa del archivo de reglas](docs/assets/rednight/rules-en.png)
+
+</details>
+
+## 05 Habilidades en línea
+
+**Elegir una habilidad de una biblioteca de GitHub.**
+
+- **Mejora**: En la configuración puedes ver el origen y el número de habilidades de cada biblioteca. Actualízala
+  o desactívala sin eliminarla.
+- **Novedad**: Añade una biblioteca pública de GitHub de confianza y actívala. Escribe `//` para filtrar por
+  nombre y consultar la descripción y el origen de cada habilidad.
+
+> **Ejemplo**: Elige `//image-audit` de la biblioteca de ejemplo Edge Atlas para revisar tamaños y formatos
+> alternativos. Las opciones dependen de las bibliotecas activas.
+
+![Activar y actualizar una biblioteca](docs/assets/rednight/library-en.png)
+
+![Elegir una habilidad entre las sugerencias](docs/assets/rednight/skills-en.png)
+
+## 06 Árbol de conversaciones
+
+**Agrupar conversaciones y citar otras discusiones.**
+
+- **Mejora**: Arrastra las conversaciones para cambiar el orden y la jerarquía. Los grupos contraídos siguen
+  mostrando el estado de sus tareas.
+- **Novedad**: Utiliza un nodo vacío para agrupar conversaciones. Arrastra otra conversación al cuadro de texto
+  para citarla sin copiar su historial.
+
+> **Ejemplo**: Agrupa la ruta de las solicitudes, la caché y los formatos bajo la distribución de imágenes. Cita
+> la política de caché al analizar la ruta.
+
+![Conversaciones principales y secundarias](docs/assets/rednight/tree-en.png)
+
+<details>
+<summary>Más vistas: Referencia en el cuadro de texto</summary>
+
+![Referencia en el cuadro de texto](docs/assets/rednight/reference-en.png)
+
+</details>
+
+## 07 Panel de tareas
+
+**Convertir documentos en tareas que puedas validar.**
+
+- **Mejora**: Ordena por prioridad, actividad reciente o valor y dificultad. Cada tarjeta indica el progreso y la
+  siguiente acción; el panel muestra el porcentaje total completado.
+- **Novedad**: Elige varias carpetas y pide a la IA que identifique las tareas nuevas. Se guardan en `.tasks/`
+  del árbol de trabajo. Confirma antes de ejecutarlas, con la opción de usar una conversación hija.
+
+> **Ejemplo**: Dos de cinco tareas están completas. Una espera validación, las miniaturas van al 65 % y la última
+> depende de qué navegadores deben ser compatibles.
+
+![Progreso global y estado de las tareas](docs/assets/rednight/tasks-en.png)
+
+## 08 Tareas programadas
+
+**Retomar la conversación original a una hora concreta.**
+
+- **Mejora**: Elige un intervalo o una hora. Se mantienen el historial, el modelo y el directorio. Si la
+  conversación está ocupada, se omite esa ejecución de forma predeterminada.
+- **Novedad**: Cada conversación admite un plan. Con tu autorización expresa, la IA puede programar la próxima
+  ejecución, pausar el plan o finalizarlo al terminar el turno.
+
+> **Ejemplo**: Pide que se compruebe el informe de carga dentro de 30 minutos. Si aún no hay resultados, puedes
+> permitir que se programe otra revisión.
+
+![Mensaje, horario y permisos](docs/assets/rednight/schedule-en.png)
 
 > **Las tareas usan los permisos de la conversación y actúan directamente en el directorio de trabajo.**
 > El servicio local debe estar en ejecución.
@@ -162,38 +232,102 @@ la conversación. Cada conversación admite un solo plan.
 > trabajo, el plan se pausa.
 > [Guía de programación de tareas en chino](https://github.com/REDNIGHT/FreeHand/blob/local-dev/docs/scheduler.zh-CN.md)
 
-## 06 Vista previa de SVG
+## 09 Bot
 
-**Consulta los diagramas en la respuesta sin convertirlos en mapas de bits.** Las dos capturas muestran la misma
-respuesta en Markdown y el mismo archivo SVG local.
+**Asignar una función y memoria propias a una conversación.**
 
-| Proyecto original `31462c9` · solo la ruta | Edición REDNIGHT · diagrama integrado |
-| --- | --- |
-| ![Ruta del archivo](docs/assets/rednight/before-en.png) | ![Diagrama integrado](docs/assets/rednight/after-en.png) |
+- **Mejora**: Activa Bot en una conversación existente para consultar su función, sus notas y su tarea periódica
+  en el mismo panel. Al desactivarlo se conservan los ajustes.
+- **Novedad**: Guarda criterios de revisión específicos de esa conversación. Si la IA reorganiza la memoria,
+  revisa y edita la propuesta antes de aceptar que sustituya al texto original.
 
-Haz clic en una miniatura o en un enlace a un archivo local para ampliar, reducir o desplazar el diagrama o para
-ajustarlo a la ventana. Elige un fondo automático, blanco, oscuro o de damero. Puedes ver y copiar el código fuente,
-copiar la imagen como PNG o guardar el SVG original.
+> **Ejemplo**: Encarga al Bot que revise la caducidad de la caché y las pruebas de JPEG como alternativa antes de
+> recomendar la publicación.
+
+![Función, memoria y próxima ejecución](docs/assets/rednight/bot-en.png)
+
+## 10 Flujo en cascada
+
+**Ejecutar en orden la cola de cada árbol de trabajo.**
+
+- **Mejora**: Cada columna muestra un flujo con sus tareas en preparación, en cola, en ejecución y terminadas.
+  Pausa o reanuda cada flujo de forma independiente.
+- **Novedad**: Vincula un flujo a un árbol de trabajo. Si el directorio o la rama no coinciden, el flujo se
+  detiene sin saltarse la tarea. Solo ese flujo comparte su memoria.
+
+> **Ejemplo**: En `checks` ya se registró la referencia inicial. El simulacro de reversión está en marcha y las
+> pruebas de carga y de funcionamiento siguen en cola.
+
+![Tres colas independientes](docs/assets/rednight/board-en.png)
 
 <details>
-<summary>Ver la captura del visor de SVG</summary>
+<summary>Más vistas: Notas compartidas por el flujo</summary>
 
-![Visor de SVG con selector de fondo y opción de mostrar el código fuente](docs/assets/rednight/viewer-en.png)
+![Notas compartidas por el flujo](docs/assets/rednight/flow-notes-en.png)
 
 </details>
 
-La vista previa admite archivos SVG estáticos compatibles de hasta 2 MB y no cambia los formatos de imagen que acepta
-el modelo. La [PR n.º 758](https://github.com/microsoft/FreeHand/pull/758) propone incorporar al proyecto original
-una versión más limitada de esta función.
+## Otras funciones
 
-## Fiabilidad y gestión de recursos
+Despliega cada apartado para ver su captura.
 
-- **Integridad de las llamadas a herramientas.** Al editar una conversación de OpenAI Responses o volver a un punto
-  anterior, Freehand comprueba que cada llamada tenga su resultado y viceversa. Rechaza los cambios que romperían
-  esas parejas y hace una copia de seguridad de los registros dañados en vez de volver a ejecutar las herramientas.
-  Así se evitan los errores HTTP 400 repetidos por resultados sin una llamada correspondiente.
-- **Índice del historial.** Se reutiliza un índice incremental en disco y se libera la memoria al terminar cada
-  solicitud. La salida de las herramientas se carga por bloques al desplegarla sin acortar el contexto del modelo.
+<details>
+<summary>Modos de conversación</summary>
+
+Elige el modo normal, de solo lectura o de entrada bloqueada. El modo de solo lectura ayuda a evitar cambios
+accidentales, pero no aísla el entorno.
+
+![Modos de conversación](docs/assets/rednight/modes-en.png)
+
+</details>
+
+<details>
+<summary>Preguntas de la IA</summary>
+
+Elige una de las opciones o escribe tu propia respuesta. Si hay varias preguntas, respóndelas una a una.
+
+![Preguntas de la IA](docs/assets/rednight/ask-en.png)
+
+</details>
+
+<details>
+<summary>Prefijos de rama</summary>
+
+Selecciona `feature` entre los prefijos recientes o habituales y añade `image-cache` para obtener
+`feature/image-cache`.
+
+![Prefijos de rama](docs/assets/rednight/prefix-en.png)
+
+</details>
+
+<details>
+<summary>Buscar ramas y marcadores</summary>
+
+Busca ramas en Git o, en Mercurial, busca a la vez ramas con nombre y marcadores.
+
+![Buscar ramas y marcadores](docs/assets/rednight/picker-en.png)
+
+</details>
+
+<details>
+<summary>Uso del contexto</summary>
+
+Compara el consumo, la ventana y el umbral de compresión. Aquí se usaron 48.000 de 128.000 tokens (37,5 %) y el
+umbral es del 80 %.
+
+![Uso del contexto](docs/assets/rednight/budget-en.png)
+
+</details>
+
+<details>
+<summary>Umbral de compresión</summary>
+
+Ajusta solo esta conversación. El 75 % se guarda como 96.000 tokens. Si cambia el tamaño de la ventana, también
+cambia el porcentaje.
+
+![Umbral de compresión](docs/assets/rednight/slider-en.png)
+
+</details>
 
 ## Cómo ejecutar esta versión
 
@@ -215,16 +349,42 @@ ordinarias. Abre solo proyectos de confianza.
 La [aplicación de escritorio](desktop/README.md) funciona en macOS, Linux x64 y Windows x64 (versión preliminar).
 Para ejecutarla desde el código fuente necesitas Node 22.12 o posterior y el comando `freehand` en el `PATH`.
 
-**[Windows nativo](docs/windows.md) (versión preliminar 0.2.0):** instala Git for Windows y uv. Para usar REDNIGHT,
+**[Windows nativo](docs/windows.md) (versión preliminar 0.2.1):** instala Git for Windows y uv. Para usar REDNIGHT,
 ejecuta `.\install.ps1` en PowerShell desde la raíz de este repositorio y comprueba Git Bash con `freehand doctor`.
 `uv tool install --python 3.12 freehand-ai` instala la versión de Microsoft, **no** la de REDNIGHT.
+
+La web y la aplicación de escritorio ofrecen [16 idiomas](docs/workbench.md#interface-languages).
+En **Ajustes → General**, los avisos de progreso, las preguntas del modelo y las sugerencias para la próxima pregunta
+se aplican a todas las conversaciones desde el turno siguiente sin cambiar el resumen automático de cada una.
+
+En Windows, cerrar la ventana oculta la aplicación en la bandeja del sistema si está disponible. **Ctrl+Q** comprueba
+que no queden tareas ni terminales integrados en ejecución, guarda los borradores y cierra la aplicación y el servicio
+local. [Guía de Windows](docs/windows.md)
+
+<details>
+<summary>Fiabilidad y gestión de recursos</summary>
+
+- **Integridad de las llamadas a herramientas.** Al editar una conversación de OpenAI Responses o volver a un punto
+  anterior, Freehand comprueba que cada llamada tenga su resultado y viceversa. Rechaza los cambios que romperían
+  esas parejas y hace una copia de seguridad de los registros dañados en vez de volver a ejecutar las herramientas.
+  Así se evitan los errores HTTP 400 repetidos por resultados sin una llamada correspondiente.
+- **Índice del historial.** Se reutiliza un índice incremental en disco y se libera la memoria al terminar cada
+  solicitud. La salida de las herramientas se carga por bloques al desplegarla sin acortar el contexto del modelo.
+- **Deshacer y recuperar espacio.** Retrocede solo en la conversación o revisa primero los archivos afectados.
+  Las instantáneas excluyen archivos de más de 10 MiB y descargas parciales. `freehand gc --snapshots` solo muestra
+  qué se puede limpiar. Añade `--yes` para recuperar espacio sin caducar los puntos todavía en uso.
+  [Deshacer y limpiar](docs/usage.md#undo)
+- **Borradores.** Se conservan los últimos 40 borradores de texto editados. Los adjuntos del primer mensaje se pueden
+  recuperar hasta que el servicio confirme el envío. Los comandos de shell que no se inician vuelven a su conversación
+  sin sobrescribir borradores más recientes.
+
+</details>
 
 | Rama | Finalidad |
 | --- | --- |
 | [`local-dev`](https://github.com/REDNIGHT/FreeHand/tree/local-dev) | Rama predeterminada · versión integrada |
-| `main` | Sigue el código de Microsoft Freehand sin las funciones de esta edición |
-| `feature/*`, `fix/*`, `refactor/*` | Desarrollo de funciones, correcciones y refactorización |
-| `pr/*` | Parches independientes para su revisión por el proyecto original |
+| `main` | Instantánea de la versión de Microsoft sin las funciones de REDNIGHT |
+| `pr/729-svg-preview` | [Contribución SVG nº 758](https://github.com/microsoft/FreeHand/pull/758) |
 
 ## Acerca del proyecto original
 

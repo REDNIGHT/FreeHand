@@ -1848,6 +1848,13 @@ export default {
   "Remove remote?": "Remote kaldırılsın mı?",
   "Unable to connect to the local service.": "Yerel hizmete bağlanılamıyor.",
   "Delete branch": "Branch'i sil",
+  "Removing…": "Kaldırılıyor…",
+  "Worktree removed": "Çalışma ağacı kaldırıldı",
+  "Removed from list": "Listeden kaldırıldı",
+  "Delete the clean working folder from disk. The branch and history are kept.":
+    "Temiz çalışma klasörünü diskten sil. Dal ve geçmiş korunur.",
+  "Move this clean Share to the system Trash.": "Temiz Share klasörünü sistem çöp kutusuna taşı.",
+  "Could not update the worktree list. Click refresh.": "Liste güncellenemedi. Yenile’ye tıklayın.",
   "Remove worktree?": "Çalışma ağacı kaldırılsın mı?",
   "Remove skill?": "Beceri kaldırılsın mı?",
   "restored": "Geri yüklendi",
@@ -1927,6 +1934,7 @@ export default {
   "Branch already exists. Select its worktree.": "Şube zaten var. Çalışma ağacını seçin.",
   "Branch mismatch": "Dal uyuşmazlığı",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Dal uyuşmazlığı. Sohbet: $1\nGeçerli: $2",
+  "Branch created: $1": "Dal oluşturuldu: $1",
   "Branch name set: ": "Şube adı seti: ",
   "Branch tip commit": "Şube ucu yetkilendirilmiş",
   "Branch unavailable": "Çevre mevcut değil",
@@ -1938,8 +1946,6 @@ export default {
   "Cancelling trim…": "İptal trim…",
   "Cannot read file: ": "Dosya okunamadı: ",
   "Cannot safely verify the worktree and its conversations.": "Çalışma ağacı ve konuşmaları güvenle doğrulanamıyor.",
-  "Cannot verify this Share. Only the list entry can be removed.":
-    "Bu Paylaşımı doğrulayamıyorum. Sadece liste girdiğini kaldırabilirsiniz.",
   "Change only this conversation’s branch, not the files": "Sadece bu sohbetin dalını değiştirin, dosyaları değil",
   "Changes apply after this turn.": "Bu dönüşten sonra değişiklikler geçerli.",
   "Check a library to activate it. Type // in any conversation to use its skills.":
@@ -2024,7 +2030,6 @@ export default {
   "Delete bookmark?": "Sil: Yer imi?",
   "Delete this node?": "Bu düğümü silmek mi?",
   "Delete this plan and history? The conversation stays.": "Bu plan ve geçmişi silinsin mi? Sohbet korunur.",
-  "Delete worktree": "Çalışma ağacını sil",
   "Depends on": "İhtiyaçları",
   "Description": "Açıklama",
   "Difficulty": "Zorluk",
@@ -2109,18 +2114,10 @@ export default {
   "Last context usage": "Son bağlam kullanımı",
   "Last refresh": "Son yenileme",
   "Last refresh: ": "Son yenileme: ",
-  "Leave unchecked to keep all files. Deleting moves a clean Share to the system Trash.":
-    "Tüm dosyaları saklamak için işaretlemeyin. Silme işlemi değişiklik içermeyen Share’i sistem çöp "
-      + "kutusuna taşır.",
-  ["Leave unchecked to remove only this row until refresh. Checking deletes the clean working folder "
-    + "from disk but keeps the branch and history."]:
-    "İşaretlenmezse yenilenene kadar yalnızca bu satır gizlenir. İşaretlenirse değişiklik içermeyen "
-      + "çalışma klasörü diskten silinir; dal ve geçmiş korunur.",
   "Left line: clicks on other conversations": "Sol satır: Diğer sohbetlere tıklamalar",
   "Let AI schedule the next wake": "Sonraki çalıştırmayı YZ planlasın",
   "Library description": "Kütüphane açıklaması",
   "List": "Liste",
-  "Load bookmarks": "Yer imlerini yükle",
   "Load failed. Retry": "Yükleme başarısız oldu",
   "Loading branches and bookmarks…": "Dallar ve yer imleri · Yükleniyor…",
   "Loading branches…": "Dallar · Yükleniyor…",
@@ -2222,8 +2219,6 @@ export default {
   "Only add new tasks": "Sadece yeni görevler ekle",
   "Only conversations in this project can be referenced": "Sadece bu projedeki konuşmalara referans verilebilir",
   "Only static SVG images can be previewed.": "Sadece statik SVG görüntüleri önizlenebilir.",
-  "Only this row is removed. Refresh to show it again.":
-    "Sadece bu satır kaldırıldı. Yeniden göstermek için tazeleyin.",
   "Open a conversation to use AI Cleanup": "Yapay zekâ temizleme kullanmak için bir sohbet açın",
   "Open this conversation's Scheduled tasks": "Bu konuşmanın planlı görevlerini açın",
   "Opening the conversation timed out. Select it again to retry.":
@@ -2486,4 +2481,19 @@ export default {
   "← The current branch includes main": "← Geçerli dal ana dalı içeriyor",
   "→ Main does not yet include the current branch": "→ Ana dal henüz geçerli dalı içermiyor",
   "→ Main includes the current branch": "→ Ana dal geçerli dalı içeriyor",
+  "Commit stats": "Commit istatistikleri",
+  "Today’s commits": "Bugünkü commitler",
+  "This week’s commits": "Bu hafta",
+  "This month’s commits": "Bu ay",
+  "Commit trend": "Commit eğilimi",
+  "Previous period": "Önceki dönem",
+  "Next period": "Sonraki dönem",
+  "Day": "Gün",
+  "Week": "Hafta",
+  "Period total": "Dönem toplamı",
+  "Daily average": "Günlük ortalama",
+  "Daily peak": "Günlük en yüksek",
+  "Weekly average": "Haftalık ortalama",
+  "Weekly peak": "Haftalık en yüksek",
+  "Exclude merge commits": "Birleştirme commitlerini hariç tut",
 };

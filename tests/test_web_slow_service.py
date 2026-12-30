@@ -264,16 +264,16 @@ def test_first_preview_keeps_command_and_conversation_labels_out_of_sent_text(pa
           window.posted = body;
           return new Promise((ok, fail) => window.rejectPost = fail);
         };
-        view.files = [{conversation:'notes', name:'Notes'}];
-        setInput('/plan check'); drawThumbs(); grow(); void send();
+        setInput('/plan check '); view.treeUI.attach({conversation:'notes', name:'Notes'}); void send();
     """)
     page.wait_for("!!window.rejectPost")
     assert page.eval("log.querySelector('.pending-first .command-chip').textContent") == '/plan'
-    assert page.eval("log.querySelector('.pending-first .conversation-refs').textContent") == 'Notes'
-    assert page.eval("[posted.text, posted.references]") == ['/plan check', ['notes']]
+    assert page.eval("log.querySelector('.pending-first [data-conversation]').textContent") == 'Notes'
+    assert page.eval("[posted.text, posted.references, posted.reference_offsets]") == ['/plan check ', ['notes'], [12]]
     page.eval("rejectPost(Error('Offline'))")
     page.wait_for("!view.sending")
-    assert page.eval("[draftText(),view.files.map(f => f.conversation)]") == ['/plan check', ['notes']]
+    assert page.eval("input.value.startsWith('/plan check ') && !view.files.length")
+    assert page.eval("draftQuotes(input.value).map(t=>t.conversation)") == ['notes']
 
 
 @pytest.mark.parametrize("stage", ["create", "send"])

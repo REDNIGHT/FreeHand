@@ -80,6 +80,20 @@
     return form;
   }
 
+  function completionStats({ tasks, duplicates, validArchived, count }) {
+    // Only expanded archives have been validated. Never count a duplicate as another task.
+    const archived = validArchived ?? count;
+    const excluded = new Set(duplicates);
+    let valid = archived, pending = 0;
+    for (const task of tasks) {
+      if (task.status === "cancelled" || excluded.has(task.id)) continue;
+      valid++;
+      if (task.status === "completed") pending++;
+    }
+    const done = archived + pending;
+    return { valid, done, pending, ratio: valid ? Math.round(done * 100 / valid) : 0 };
+  }
+
   const percent = t => t.progress == null ? "—" : t.progress + "%";
   const score = n => n ? `${n}/5` : "—";
   const ratings = t => `${tr("Value")} ${score(t.value)}　${tr("Difficulty")} ${score(t.difficulty)}`;
@@ -165,12 +179,7 @@
     const cards = new Map();
     const refs = {};
     function syncSummary() {
-      const pending = data.tasks.filter(t => t.status === "completed" && !data.duplicates.includes(t.id)).length;
-      const archived = data.validArchived ?? data.count;
-      const valid = archived + data.tasks.filter(t => t.status !== "cancelled"
-        && !data.duplicates.includes(t.id)).length;
-      const done = archived + pending;
-      const ratio = valid ? Math.round(done * 100 / valid) : 0;
+      const { valid, done, pending, ratio } = completionStats(data);
       refs.rateLabel.textContent = `${tr("Completion rate")} ${valid ? `${done} / ${valid}` : "—"}`;
       refs.rateLine.value = ratio;
       refs.rateText.textContent = valid ? `${ratio}%` : "—";

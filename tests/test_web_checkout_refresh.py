@@ -239,10 +239,17 @@ def test_branch_page_reads_without_scripts_and_refreshes_actions_on_demand(proje
     assert page.eval("!document.querySelector('#drawer-tools .refresh')")
     click(page, '.branch-tools .refresh:last-child')
     page.wait_for("document.querySelectorAll('.checkout-ref').length === 2")
+    assert page.eval("document.querySelectorAll('[data-branch=main] button:disabled').length") == 3
+    click(page, '[data-branch=second] button:nth-of-type(2)')
+    assert 'second' in page.eval('dialog.innerText')
+    page.eval('dialog.close()')
+    click(page, '.branch-tools input')
+    page.call('Input.insertText', {'text': 'second'})
     click(page, '.branch-tools button')
     page.wait_for('dialog.open')
     page.eval("dialog.querySelector('input').value = 'created'; dialog.querySelector('.ink').click()")
-    page.wait_for("!!document.querySelector('[data-branch=created]')")
+    page.wait_for("!!document.querySelector('[data-branch=created]:not([hidden])')")
+    assert 'Branch created: created' in page.eval("$('toasts').innerText")
     assert git(root, 'rev-parse', 'refs/heads/created') == git(root, 'rev-parse', 'HEAD')
     assert git(root, 'branch', '--show-current').strip() == 'main'
     assert page.eval("document.querySelector('.chip.branch').textContent") == 'main'
@@ -333,6 +340,42 @@ def test_late_branch_read_cannot_replace_a_refresh_tab_or_session(project, chrom
             page.eval("document.querySelector('[data-name=Branches]').click()")
             page.wait_for("!!document.querySelector('.checkout-ref')")
     assert page.eval('view.session') == other and not page.exceptions
+
+
+def test_git_merge_checks_the_target_shown_before_confirmation(project, chrome_page):
+    page, root = chrome_page, project.hub.cwd
+    git_repo(root)
+    git(root, 'branch', 'release')
+    git(root, 'switch', '-c', 'topic')
+    git(root, 'commit', '--allow-empty', '-m', 'new work')
+    git(root, 'switch', 'main')
+    before = git(root, 'show-ref', '--heads')
+    watch(page, project, create(project), 'Branches')
+    click(page, '[data-branch=topic] button:last-child')
+    assert 'Merge topic into main?' in page.eval('dialog.innerText')
+    git(root, 'switch', 'release')  # Same commit, different branch.
+    click(page, 'dialog .danger')
+    page.wait_for("$('notice').textContent.includes('Checkout changed')")
+    assert git(root, 'show-ref', '--heads') == before
+    assert not page.exceptions
+
+
+def test_git_worktree_live_source_and_stale_confirmation(project, chrome_page):
+    page, root = chrome_page, project.hub.cwd
+    git_repo(root)
+    save_worktrees(project)
+    watch(page, project, create(project), 'Worktrees')
+    git(root, 'switch', '-c', 'feature/demo')
+    git(root, 'commit', '--allow-empty', '-m', 'live source')
+    node = git(root, 'rev-parse', 'HEAD').strip()
+    click(page, '.worktree-new')
+    page.wait_for('dialog.open')
+    assert f'feature/demo · {node[:12]}' in page.eval('dialog.innerText')
+    git(root, 'commit', '--allow-empty', '-m', 'changed during confirmation')
+    click(page, '.worktree-form .ink')
+    page.wait_for("dialog.querySelector('.wb-error')?.innerText.includes('Checkout changed')")
+    assert git(root, 'worktree', 'list', '--porcelain').count('worktree ') == 1
+    assert not page.exceptions
 
 
 def test_git_branch_actions_disambiguate_tags_and_load_push_target_on_click(project, chrome_page, monkeypatch):

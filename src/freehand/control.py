@@ -946,7 +946,7 @@ class Controller:
         tools_before = self.agent.meta["tool_calls"]
         entry = {"items": at, "commit": None, "text": asked[:4000], "time": sent}
         if isinstance(asked, _CommandText):
-            original = asked.display["text"].partition("\n\n<conversation_references>")[0]
+            original = attachments.reference_titles(asked.display["text"])
             entry["command_title"] = session.clip_title(" ".join(original.split(maxsplit=1)).splitlines()[0])
         slot: int | None = None
         snap: dict[str, str | None] = {}

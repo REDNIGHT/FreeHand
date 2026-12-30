@@ -1861,6 +1861,13 @@ export default {
   "Unable to connect to the local service.": "Не вдалося підключитися до локального сервісу.",
   "Delete branch": "Видалити гілку",
   "Merge $1 into $2?": "Злити $1 з $2?",
+  "Removing…": "Видалення…",
+  "Worktree removed": "Робоче дерево видалено",
+  "Removed from list": "Видалено зі списку",
+  "Delete the clean working folder from disk. The branch and history are kept.":
+    "Видалити чисту робочу теку з диска. Гілка та історія збережуться.",
+  "Move this clean Share to the system Trash.": "Перемістити чистий Share до системного кошика.",
+  "Could not update the worktree list. Click refresh.": "Не вдалося оновити список. Натисніть «Оновити».",
   "Remove worktree?": "Видалити робоче дерево?",
   "Remove skill?": "Видалити навичку?",
   "restored": "Відновлено",
@@ -1940,6 +1947,7 @@ export default {
   "Branch already exists. Select its worktree.": "Відділ вже існує. Виберіть його Дерево роботи.",
   "Branch mismatch": "Гілки не збігаються",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Гілки не збігаються. Розмова: $1\nПоточний: $2",
+  "Branch created: $1": "Створено гілку: $1",
   "Branch name set: ": "Набір назв філіалів: ",
   "Branch tip commit": "Визначення витоку філії",
   "Branch unavailable": "Відділ недоступний",
@@ -1952,8 +1960,6 @@ export default {
   "Cannot read file: ": "Не можна прочитати файл: ",
   "Cannot safely verify the worktree and its conversations.":
     "Не можна безпечно перевірити дерево роботи та його розмови.",
-  "Cannot verify this Share. Only the list entry can be removed.":
-    "Не можна перевірити цей розділ. Можна видалити тільки запис списку.",
   "Change only this conversation’s branch, not the files": "Змінить тільки цю розмову, а не файли",
   "Changes apply after this turn.": "Зміни застосовуються після цього повороту.",
   "Check a library to activate it. Type // in any conversation to use its skills.":
@@ -2040,7 +2046,6 @@ export default {
   "Delete bookmark?": "Видалити: Закладка?",
   "Delete this node?": "Зминути цей вузол?",
   "Delete this plan and history? The conversation stays.": "Видалити розклад та історію запусків? Розмова залишиться.",
-  "Delete worktree": "Видалити робоче дерево",
   "Depends on": "Залежно від",
   "Description": "Опис",
   "Difficulty": "Складність",
@@ -2127,17 +2132,10 @@ export default {
   "Last context usage": "Останнє використання контексту",
   "Last refresh": "Останнє оновлення",
   "Last refresh: ": "Останнє оновлення: ",
-  "Leave unchecked to keep all files. Deleting moves a clean Share to the system Trash.":
-    "Не позначайте, щоб зберегти всі файли. Видалення переміщує Share без змін до системного кошика.",
-  ["Leave unchecked to remove only this row until refresh. Checking deletes the clean working folder "
-    + "from disk but keeps the branch and history."]:
-    "Без позначки рядок зникне до оновлення. З позначкою робочу теку без змін буде видалено з диска. "
-      + "Гілка й історія збережуться.",
   "Left line: clicks on other conversations": "Ліва рядка: клик на інші розмови",
   "Let AI schedule the next wake": "Дозволити ШІ запланувати наступний запуск",
   "Library description": "Опис бібліотеки",
   "List": "Список",
-  "Load bookmarks": "Завантаження закладок",
   "Load failed. Retry": "Завантаження не вдалося",
   "Loading branches and bookmarks…": "Гілки і закладки · Завантаження…",
   "Loading branches…": "Гілки · Завантаження…",
@@ -2238,8 +2236,6 @@ export default {
   "Only add new tasks": "Додавати тільки нові завдання",
   "Only conversations in this project can be referenced": "Тільки розмови в цьому проекті можуть бути посиланнями",
   "Only static SVG images can be previewed.": "Ви можете переглядати тільки статичні зображення SVG.",
-  "Only this row is removed. Refresh to show it again.":
-    "Тільки ця рядка видаляється. відновлюйте, щоб показати її знову.",
   "Open a conversation to use AI Cleanup": "Відкрити діалог для використання AI Cleanup",
   "Open this conversation's Scheduled tasks": "Відкрити заплановані завдання цієї розмови",
   "Opening the conversation timed out. Select it again to retry.":
@@ -2500,4 +2496,19 @@ export default {
   "← The current branch includes main": "← Поточна гілка містить основну",
   "→ Main does not yet include the current branch": "→ Основна гілка ще не містить поточної",
   "→ Main includes the current branch": "→ Основна гілка містить поточну",
+  "Commit stats": "Статистика комітів",
+  "Today’s commits": "Сьогодні",
+  "This week’s commits": "Цього тижня",
+  "This month’s commits": "Цього місяця",
+  "Commit trend": "Динаміка комітів",
+  "Previous period": "Попередній період",
+  "Next period": "Наступний період",
+  "Day": "День",
+  "Week": "Тиждень",
+  "Period total": "Усього за період",
+  "Daily average": "У середньому за день",
+  "Daily peak": "Максимум за день",
+  "Weekly average": "У середньому за тиждень",
+  "Weekly peak": "Максимум за тиждень",
+  "Exclude merge commits": "Виключити коміти злиття",
 };

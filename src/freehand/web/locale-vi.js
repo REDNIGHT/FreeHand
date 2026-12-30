@@ -1843,6 +1843,13 @@ export default {
   "Remove remote?": "Xóa remote?",
   "Unable to connect to the local service.": "Không thể kết nối với dịch vụ cục bộ.",
   "Delete branch": "Xóa branch",
+  "Removing…": "Đang xóa…",
+  "Worktree removed": "Đã xóa cây làm việc",
+  "Removed from list": "Đã xóa khỏi danh sách",
+  "Delete the clean working folder from disk. The branch and history are kept.":
+    "Xóa thư mục làm việc sạch khỏi đĩa. Giữ lại nhánh và lịch sử.",
+  "Move this clean Share to the system Trash.": "Chuyển Share sạch này vào thùng rác hệ thống.",
+  "Could not update the worktree list. Click refresh.": "Không cập nhật được danh sách. Nhấn Làm mới.",
   "Remove worktree?": "Xóa cây làm việc?",
   "Remove skill?": "Xóa kỹ năng?",
   "restored": "Đã khôi phục",
@@ -1922,6 +1929,7 @@ export default {
   "Branch already exists. Select its worktree.": "Cành đã tồn tại. Chọn cây công việc của nó.",
   "Branch mismatch": "Nhánh không khớp",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Nhánh không khớp. Cuộc trò chuyện: $1\nHiện tại: $2",
+  "Branch created: $1": "Đã tạo nhánh: $1",
   "Branch name set: ": "Đặt tên chi nhánh: ",
   "Branch tip commit": "Lưu ý đầu nhánh",
   "Branch unavailable": "Nhánh không khả dụng",
@@ -1934,8 +1942,6 @@ export default {
   "Cannot read file: ": "Không thể đọc file: ",
   "Cannot safely verify the worktree and its conversations.":
     "Không thể xác minh một cách an toàn cây công việc và các cuộc trò chuyện của nó.",
-  "Cannot verify this Share. Only the list entry can be removed.":
-    "Không thể xác minh chia sẻ này. Chỉ có thể xóa mục trong danh sách.",
   "Change only this conversation’s branch, not the files":
     "Thay đổi chỉ là nhánh của cuộc trò chuyện này, không phải các tập tin",
   "Changes apply after this turn.": "Những thay đổi áp dụng sau lượt này.",
@@ -2025,7 +2031,6 @@ export default {
   "Delete this node?": "Xóa nút này?",
   "Delete this plan and history? The conversation stays.":
     "Xóa lịch và lịch sử thực thi? Cuộc trò chuyện vẫn được giữ lại.",
-  "Delete worktree": "Xóa worktree",
   "Depends on": "Tùy thuộc vào",
   "Description": "Mô tả",
   "Difficulty": "Độ khó",
@@ -2111,17 +2116,10 @@ export default {
   "Last context usage": "Sử dụng ngữ cảnh cuối cùng",
   "Last refresh": "Lần làm mới gần nhất",
   "Last refresh: ": "Lần làm mới gần nhất: ",
-  "Leave unchecked to keep all files. Deleting moves a clean Share to the system Trash.":
-    "Bỏ chọn để giữ tất cả tệp. Khi xóa, Share không có thay đổi sẽ được chuyển vào thùng rác hệ thống.",
-  ["Leave unchecked to remove only this row until refresh. Checking deletes the clean working folder "
-    + "from disk but keeps the branch and history."]:
-    "Bỏ chọn để chỉ ẩn dòng này đến khi làm mới. Nếu chọn, thư mục làm việc không có thay đổi sẽ bị xóa "
-      + "khỏi ổ đĩa, nhưng vẫn giữ nhánh và lịch sử.",
   "Left line: clicks on other conversations": "Dòng trái: nhấp vào các cuộc trò chuyện khác",
   "Let AI schedule the next wake": "Cho phép AI lên lịch chạy tiếp theo",
   "Library description": "Mô tả thư viện",
   "List": "Danh sách",
-  "Load bookmarks": "Đặt dấu trang",
   "Load failed. Retry": "Không tải được. Thử lại",
   "Loading branches and bookmarks…": "Các nhánh và dấu trang · Đang tải…",
   "Loading branches…": "Các nhánh · Đang tải…",
@@ -2225,7 +2223,6 @@ export default {
   "Only conversations in this project can be referenced":
     "Chỉ có các cuộc trò chuyện trong dự án này có thể được tham chiếu",
   "Only static SVG images can be previewed.": "Chỉ có hình ảnh SVG tĩnh có thể được xem trước.",
-  "Only this row is removed. Refresh to show it again.": "Chỉ dòng này được xóa. Tái cập để hiển thị lại.",
   "Open a conversation to use AI Cleanup": "Mở một cuộc trò chuyện để sử dụng AI Cleanup",
   "Open this conversation's Scheduled tasks": "Mở các nhiệm vụ được lên lịch của cuộc trò chuyện này",
   "Opening the conversation timed out. Select it again to retry.":
@@ -2490,4 +2487,19 @@ export default {
   "← The current branch includes main": "← Nhánh hiện tại chứa nhánh chính",
   "→ Main does not yet include the current branch": "→ Nhánh chính chưa chứa nhánh hiện tại",
   "→ Main includes the current branch": "→ Nhánh chính chứa nhánh hiện tại",
+  "Commit stats": "Thống kê commit",
+  "Today’s commits": "Commit hôm nay",
+  "This week’s commits": "Tuần này",
+  "This month’s commits": "Tháng này",
+  "Commit trend": "Xu hướng commit",
+  "Previous period": "Kỳ trước",
+  "Next period": "Kỳ sau",
+  "Day": "Ngày",
+  "Week": "Tuần",
+  "Period total": "Tổng trong kỳ",
+  "Daily average": "Trung bình ngày",
+  "Daily peak": "Cao nhất theo ngày",
+  "Weekly average": "Trung bình tuần",
+  "Weekly peak": "Cao nhất theo tuần",
+  "Exclude merge commits": "Loại trừ các commit hợp nhất",
 };

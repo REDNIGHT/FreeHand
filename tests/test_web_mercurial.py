@@ -109,8 +109,20 @@ def test_hg_picker_searches_distinct_bookmarks_and_branches(client, repo, chrome
     page.wait_for("document.activeElement.placeholder === '搜索分支或书签'")
     assert page.eval("[...document.querySelectorAll('.checkout-current .picker-ref')].map(e => e.textContent)") == [
         'default', 'local']
-    names = "[...document.querySelectorAll('.branch-list button')].map(e => e.textContent)"
+    names = "[...document.querySelectorAll('.branch-list [role=menuitem]')].map(e => e.textContent)"
     assert page.eval(names) == ['review', 'release']
+    page.eval('navigator.clipboard.writeText = async value => { window.copied = value; }')
+    for kind, name in [('branch', 'default'), ('bookmark', 'local')]:
+        page.eval(f"document.querySelector('.checkout-current .ref-{kind} button').focus()")
+        key(page, 'Enter')
+        assert page.eval('window.copied') == name
+    click(page, '.branches-menu input')
+    key(page, 'ArrowDown')
+    key(page, 'Tab')
+    assert page.eval("document.activeElement.matches('.checkout-tools button')")
+    key(page, 'Enter')
+    assert page.eval('window.copied') == 'review'
+    click(page, '.branches-menu input')
     assert page.eval("""(() => {
         const path = cls => document.querySelector('#branch-list .' + cls + ' svg path').getAttribute('d');
         return path('ref-bookmark') !== path('ref-branch');
@@ -452,11 +464,11 @@ def test_remove_discovered_share_from_list(client, repo, tmp_path, chrome_page):
     refresh_worktrees(page, '.hg-discover')
     page.wait_for(count + ' === 2', timeout=30)
     assert not page.eval("!!document.querySelector('.hg-worktree [aria-haspopup=menu]')")
-    assert page.eval("document.querySelector('.hg-open + .hg-remove').innerText") == 'Remove'
+    assert page.eval("document.querySelector('.hg-open + .hg-remove').innerText") == 'Remove from list'
     page.eval("document.querySelector('.hg-open + .hg-remove').click()")
     page.wait_for('dialog.open')
     assert str(target) in page.eval('dialog.textContent') and 'Keep all files' in page.eval('dialog.textContent')
-    assert page.eval("dialog.querySelector('input[type=checkbox]').disabled")
+    assert page.eval("!dialog.querySelector('input[type=checkbox]')")
     page.eval("dialog.querySelector('.ink').click()")
     page.wait_for(count + ' === 1', timeout=30)
     assert session.trust(target) is None and (target / 'code').is_file()
@@ -477,10 +489,8 @@ def test_trash_trusted_external_share_from_panel(client, repo, tmp_path, chrome_
     refresh_worktrees(page, '.hg-discover')
     page.eval("document.querySelector('.hg-remove').click()")
     page.wait_for('dialog.open')
-    checkbox = "dialog.querySelector('input[type=checkbox]')"
-    assert page.eval(f'!{checkbox}.disabled && !{checkbox}.checked')
+    assert page.eval("!dialog.querySelector('input[type=checkbox]')")
     assert str(target) in page.eval('dialog.innerText') and '系统废纸篓' in page.eval('dialog.innerText')
-    page.eval(checkbox + '.click()')
     review_screenshots(page, 'external-hg-panel')
     page.eval("dialog.querySelector('.danger').click()")
     page.wait_for("document.querySelectorAll('.hg-worktree').length === 1", timeout=30)
@@ -489,7 +499,7 @@ def test_trash_trusted_external_share_from_panel(client, repo, tmp_path, chrome_
     assert str(target) not in workbench.read_json(hgshares.registry(repo).with_suffix('.discovered.json'))
 
 
-def test_remove_managed_worktree_requires_explicit_delete(client, repo, chrome_page):
+def test_remove_managed_worktree_single_confirmation(client, repo, chrome_page):
     from pathlib import Path
     from test_workbench import post
     sid = create(client)
@@ -503,20 +513,14 @@ def test_remove_managed_worktree_requires_explicit_delete(client, repo, chrome_p
     page.wait_for("!!document.querySelector('.hg-discover')", timeout=30)
     refresh_worktrees(page)
     count = "document.querySelectorAll('.hg-worktree').length"
-    checkbox = "dialog.querySelector('input[type=checkbox]')"
-    for delete in (False, True):
-        page.wait_for(count + ' === 2', timeout=30)
-        page.eval("document.querySelector('.hg-remove').click()")
-        page.wait_for('dialog.open')
-        assert 'Delete worktree' in page.eval('dialog.textContent')
-        assert not page.eval(checkbox + '.checked') and not page.eval(checkbox + '.disabled')
-        if delete:
-            page.eval(checkbox + '.click()')
-        page.eval("dialog.querySelector('.danger').click()")
-        page.wait_for(count + ' === 1', timeout=30)
-        if not delete:
-            assert (folder / 'code').is_file()
-            refresh_worktrees(page, '.hg-discover')
+    page.wait_for(count + ' === 2', timeout=30)
+    page.eval("document.querySelector('.hg-remove').click()")
+    page.wait_for('dialog.open')
+    assert 'system Trash' in page.eval('dialog.textContent')
+    assert page.eval("!dialog.querySelector('input[type=checkbox]')")
+    page.eval("dialog.querySelector('.danger').click()")
+    page.wait_for(count + ' === 1', timeout=30)
+    assert 'Share moved to the system Trash' in page.eval("$('toasts').innerText")
     assert not folder.exists() and (repo / 'code').is_file()
     assert not page.exceptions
 

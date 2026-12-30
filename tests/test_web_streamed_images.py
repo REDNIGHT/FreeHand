@@ -161,3 +161,34 @@ def test_streamed_image_survives_source_deletion_and_path_reuse(page, tmp_path):
         assert page.eval("[...log.querySelectorAll('img.md-img')].map(img => img.naturalWidth)") == [1, 2]
     finally:
         srv.close()
+
+
+def test_large_reply_displays_thumbnail_but_opens_the_original(page, tmp_path, reply_images):
+    from PIL import Image
+    from browser_ui import click
+
+    Image.new('RGB', (2400, 1200), 'green').save(tmp_path / 'large.jpg')
+    page.eval('view.replyTurn = 42; performance.clearResourceTimings()')
+    stream(page, '![Large](large.jpg)')
+    page.wait_for("log.querySelector('img.md-img')?.naturalWidth > 0")
+    assert page.eval("log.querySelector('img.md-img').naturalWidth") == 800
+    assert page.eval("performance.getEntriesByType('resource').filter(r=>r.name.includes('/file?'))"
+                     ".map(r=>new URL(r.name).searchParams.has('thumbnail'))") == [True]
+    (tmp_path / 'large.jpg').unlink()
+    click(page, '.say img.md-img')
+    assert_fitted(page)
+    assert page.eval("picture.querySelector('.picture-stage img').naturalWidth") == 2400
+
+
+def test_appending_the_same_picture_keeps_the_first_occurrence_mounted(page, reply_images):
+    text = f'![Chart]({IMAGE})'
+    stream(page, text)
+    page.wait_for("!!log.querySelector('img.md-img')?.naturalWidth")
+    page.eval("window.firstParagraph = log.querySelector('.say p'); "
+              "window.firstPicture = firstParagraph.querySelector('img'); firstPicture.focus()")
+    stream(page, '\n\n' + text)
+    page.wait_for("log.querySelectorAll('.say img.md-img').length === 2")
+    assert page.eval("firstParagraph.isConnected && firstPicture === log.querySelector('.say img.md-img') "
+                     "&& document.activeElement === firstPicture")
+    page.eval("show({type:'turn_end',status:'done'})")
+    assert page.eval("!view.paced.size && !firstParagraph.parentElement._streamBlocks")

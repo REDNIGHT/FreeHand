@@ -33,13 +33,15 @@
     }
   }
 
+  const percentToTokens = (size, percent) => Math.round(size * percent / 100);
+
   // Pending edits take precedence. A model-specific null threshold means automatic, not inheritance.
   function compactionFor(st) {
     const pending = st.pending?.session_compaction || st.pending?.compaction;
     let saved = pending || st.compaction || {};
     if (pending?.threshold_percent) {
       const { threshold_percent, ...value } = pending;
-      value.threshold_tokens = st.context_window ? Math.max(1, Math.round(st.context_window * threshold_percent / 100))
+      value.threshold_tokens = st.context_window ? Math.max(1, percentToTokens(st.context_window, threshold_percent))
         : null;
       saved = value;
     }
@@ -47,6 +49,29 @@
     const override = saved.model_overrides?.[key];
     const perModel = override && "threshold_tokens" in override;
     return { key, pending, saved, override, perModel, current: perModel ? override : saved };
+  }
+
+  // A drawer edit updates the existing scope. The slider instead sets a conversation-wide threshold.
+  function changeBudget(state, name, next) {
+    const { key, saved, override } = compactionFor(state);
+    if (override && name in override) {
+      const local = { ...override, [name]: next };
+      return { ...saved, model_overrides: { ...saved.model_overrides, [key]: local } };
+    }
+    return { ...saved, [name]: next };
+  }
+
+  function changeThreshold(state, threshold) {
+    const { key, saved, override, perModel } = compactionFor(state);
+    const value = { ...saved, ...threshold };
+    if ("threshold_percent" in threshold) delete value.threshold_tokens;
+    else delete value.threshold_percent;
+    if (perModel) {
+      const local = { ...override };
+      delete local.threshold_tokens;
+      value.model_overrides = { ...saved.model_overrides, [key]: local };
+    }
+    return value;
   }
 
   function numberField(label, save) {
@@ -84,14 +109,7 @@
       meterRow, row(caption, limit));
     function change(name, next) {
       if (view.session !== sid) return;
-      return saveSetting(view.state, "session_compaction", state => {
-        const { key, saved, override } = compactionFor(state);
-        if (override && name in override) {
-          const local = { ...override, [name]: next };
-          return { ...saved, model_overrides: { ...saved.model_overrides, [key]: local } };
-        }
-        return { ...saved, [name]: next };
-      });
+      return saveSetting(view.state, "session_compaction", state => changeBudget(state, name, next));
     }
     const label = tr("Automatic compaction");
     const auto = toggle(false, guard(on => change("enabled", on)), label);
@@ -112,7 +130,7 @@
     }
     threshold.oninput = syncPercent;
     percent.oninput = () => {
-      threshold.value = percent.value ? Math.round(percent.valueAsNumber * view.state.context_window / 100) : "";
+      threshold.value = percent.value ? percentToTokens(view.state.context_window, percent.valueAsNumber) : "";
     };
     const note = el("p"), waitingNote = el("p", "", tr("Changes apply after this turn."));
     const budgets = [["reserve_tokens", tr("Headroom")], ["keep_recent_tokens", tr("Keep recent verbatim")]]
@@ -180,18 +198,8 @@
     }
   };
 
-  freehandSessionInfo.setThreshold = (st, threshold) => saveSetting(st, "session_compaction", state => {
-    const { key, saved, override, perModel } = compactionFor(state);
-    const value = { ...saved, ...threshold };
-    if ("threshold_percent" in threshold) delete value.threshold_tokens;
-    else delete value.threshold_percent;
-    if (perModel) {
-      const local = { ...override };
-      delete local.threshold_tokens;
-      value.model_overrides = { ...saved.model_overrides, [key]: local };
-    }
-    return value;
-  });
+  freehandSessionInfo.setThreshold = (st, threshold) =>
+    saveSetting(st, "session_compaction", state => changeThreshold(state, threshold));
 
   freehandSessionInfo.slider = () => {
     const box = el("div", "compact-slider"), slider = el("input"), percent = el("b"), detail = el("div", "sub");
@@ -247,7 +255,7 @@
       slider.value = Math.round(ratio || 1);
       function preview(n) {
         percent.textContent = n ? `${Number(n.toFixed(2))}%` : "—";
-        const count = Math.min(limit, Math.max(1, Math.round(size * n / 100)));
+        const count = Math.min(limit, Math.max(1, percentToTokens(size, n)));
         detail.textContent = !saved.enabled ? tr("Automatic compaction is off")
           : `${count.toLocaleString("en-US")} / ${tokens(size)}`;
       }

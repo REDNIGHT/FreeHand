@@ -523,7 +523,7 @@
     box.append(figure, legend);
     return box;
   }
-  const hgWorktreeName = (path) => baseName(path.startsWith("/") ? path : path.replaceAll("\\", "/"));
+  const worktreeName = (path) => baseName(path.startsWith("/") ? path : path.replaceAll("\\", "/"));
 
   const activity = window.freehandCheckoutActivity;
 
@@ -560,10 +560,12 @@
     grow(); keepDraft(); saveDrafts();
   }
 
+  const cleanupText = (en, zh) => document.documentElement.lang === "zh-CN" ? zh : en;
+
   function gitCleanupDraft({ root, mainline, branch, branches, settings }) {
     const facts = Object.entries(branches).map(([name, stamp]) =>
       `${JSON.stringify(name)} · ${draftTime(stamp)}`).join("\n");
-    return tr(
+    return cleanupText(
       `Review local Git branches in ${JSON.stringify(root)} for cleanup. Mainline: ${JSON.stringify(mainline)}. ` +
       `Current branch: ${JSON.stringify(branch)}.\n` +
       "In this turn, only inspect and list recommended deletions with their tip IDs, last commit times and reasons. " +
@@ -600,7 +602,7 @@
     }).join("\n");
     const target = JSON.stringify({ ...mainline, node: mainlineNode });
     const current = JSON.stringify({ branch, bookmark });
-    return tr(
+    return cleanupText(
       `Review Mercurial refs in ${JSON.stringify(root)} (main checkout ${JSON.stringify(mainRoot)}). ` +
       `Selected mainline: ${target}. Current checkout: ${current}.\n` +
       "This turn is read-only. List bookmarks to delete and named branches to close separately, with names, " +
@@ -660,7 +662,7 @@
       `local service on port ${location.port}; read its URL and Bearer token from the instance's web.json ` +
       "(two levels above the session folder) within a script. Send requests only to that loopback port, " +
       "URL-encode query values, and never print credentials or include them in command arguments.";
-    return tr(
+    return cleanupText(
       `Inspect the ${kind} worktrees of this conversation (${where}). This turn is read-only: ` +
       "list recommended cleanup targets with their numbered paths, commit IDs, last commit times and reasons. " +
       "Wait for a separate message from me confirming which targets to clean.\n\n" +
@@ -732,6 +734,17 @@
     return { bar, filter, add, reload };
   }
 
+  function worktreeRemoval(data, tree) {
+    if (data.vcs === "hg" && !tree.managed && !tree.canTrash) {
+      const note = tr("Keep all files on disk. Verify and trust both folders before deleting.");
+      if (tree.unregistered) return { operation: "worktree-dismiss", label: tr("Remove from list"), note };
+      return { operation: "worktree-forget", label: tr("Unregister"), note };
+    }
+    const note = data.vcs === "hg" ? tr("Move this clean Share to the system Trash.")
+      : tr("Delete the clean working folder from disk. The branch and history are kept.");
+    return { operation: "worktree-remove", label: tr("Remove"), note };
+  }
+
   // The drawer owns the selected tab. A read updates this instance, never opens another drawer.
   function checkoutPanel(body, sid, tab, snapshot) {
     const current = data => active(body) && view.session === sid
@@ -777,13 +790,33 @@
         if (!draw) body.replaceChildren(text(message, "wb-error"));
         else { panel.tab = previous; toast(message); }
       },
+      removeButton(data, tree) {
+        const { operation, label, note } = worktreeRemoval(data, tree);
+        const deleting = operation === "worktree-remove";
+        const title = deleting ? tr("Remove worktree?") : label;
+        const remove = button(label, async () => {
+          const { path, identity } = tree;
+          if (!await confirmDialog(title, `${path}\n${note}`, label, { danger: deleting }) || !current(data)) return;
+          remove.textContent = tr("Removing…");
+          try {
+            const result = await worktreeAction(sid, data, operation,
+              { path, confirm: true, snapshot_identity: identity });
+            const message = result.trashed ? tr("Share moved to the system Trash")
+              : deleting ? tr("Worktree removed") : tr("Removed from list");
+            toast(`${message}: ${worktreeName(path)}`);
+            if (result.snapshot_error) toast(tr("Could not update the worktree list. Click refresh."));
+            freehandWorktrees.removed(data.projectKey, tree);
+          } finally { remove.textContent = label; }
+        }, data.vcs === "hg" ? "hg-remove danger" : "danger");
+        return remove;
+      },
       removeRow(tree) {
         // Don't move the next row under a pressed pointer. A manual refresh may have replaced its DOM node.
         if (pressed) { removed.push(tree); return; }
         for (const row of body.querySelectorAll(".git-worktree, .hg-worktree")) {
           if (row.tree.path === tree.path && row.tree.identity === tree.identity) {
             row.remove();
-            signature = null; // A refresh can restore a dismissed row even when the snapshot is unchanged.
+            signature = null;
             tools?.filter();
             break;
           }
@@ -813,8 +846,8 @@
         const fields = {
           Changes: [data.files, data.merging, data.new_branch],
           History: [data.history, data.log, data.stashes],
-          Branches: [data.branch, data.branches, data.branch_dates, data.refs, data.node, data.new_branch,
-            data.merging, data.bookmark],
+          Branches: [data.branch, data.branches, data.branch_commits, data.branch_dates, data.refs, data.node,
+            data.new_branch, data.merging, data.bookmark],
           Remotes: [data.remotes, data.paths],
           Worktrees: [data.trees || data.worktrees, data.occupancy, data.can_create, data.scan],
         };
@@ -879,8 +912,7 @@
         if (["pending", "diverged", "conflict"].includes(result.result)) panel.tab = "Changes";
       }
       if (result.total) toast(tr("Synchronized $1 changesets", result.total));
-      if (result.trashed) toast(tr("Share moved to the system Trash"));
-      if (result.share) toast(tr("Worktree created: ") + hgWorktreeName(result.share));
+      if (result.share) toast(tr("Worktree created: ") + worktreeName(result.share));
       if (!action.startsWith("worktree-")) await freehandPanels.refresh();
     };
     const info = el("span", "git-branch hg-revision");
@@ -1149,26 +1181,8 @@
           controls.push(openProject);
         }
         if (!data.worktree && !w.main) {
-          const removable = w.managed || w.canTrash;
-          const action = removable ? tr("Remove") : w.unregistered ? tr("Remove from list")
-            : tr("Unregister");
-          const remove = button(tr("Remove"), async () => {
-            const check = el("input");
-            check.type = "checkbox";
-            check.disabled = !removable || !w.identity;
-            const option = el("label", "wb-row");
-            option.append(check, tr("Delete worktree"));
-            const note = !removable ? tr("Keep all files on disk. Verify and trust both folders before deleting.")
-              : !w.identity ? tr("Cannot verify this Share. Only the list entry can be removed.")
-              : tr("Leave unchecked to keep all files. Deleting moves a clean Share to the system Trash.");
-            const title = removable ? tr("Remove worktree?") : action;
-            if (!await confirmDialog(title, `${path}\n${note}`, action, { extra: option, danger: removable })) return;
-            const operation = check.checked && !check.disabled ? "worktree-remove" : w.managed ? "worktree-hide"
-              : w.unregistered ? "worktree-dismiss" : "worktree-forget";
-            await op(operation, { path, confirm: true, snapshot_identity: w.identity });
-            panel.removeRow(w);
-          }, "hg-remove danger");
-          remove.title = action;
+          const remove = panel.removeButton(data, w);
+          remove.disabled = !w.identity;
           controls.push(remove);
         }
         const title = state || tr("Branch unavailable");
@@ -1346,6 +1360,10 @@
         if (sid !== view.session) return;
         if (result.output) toast(result.output.slice(-300));
         if (result.path) toast(tr("Worktree created: ") + result.path);
+        if (action === "branch-new") {
+          toast(tr("Branch created: $1", extra.branch));
+          if (!extra.branch.toLowerCase().includes(search.value.trim().toLowerCase())) search.value = "";
+        }
         if (action.startsWith("worktree-")) return;
         await freehandPanels.refresh();
       };
@@ -1383,7 +1401,14 @@
       const heading = row(summary, more);
       heading.classList.add("git-heading");
       if (sid) body.replaceChildren(heading, tabs, content); else body.replaceChildren(content);
-      panel.createWorktree = () => window.freehandPanels.gitOptions(data, options => op("worktree-add", options));
+      panel.createWorktree = async () => {
+        const { cwd } = data;
+        const source = await freehandPanels.get("worktree-source", { cwd });
+        if (!active(body) || panel.tab !== "Worktrees" || data.cwd !== cwd) return;
+        return freehandPanels.gitOptions(source, options => op("worktree-add", {
+          ...options, expected_branch: source.branch, expected_node: source.node,
+        }));
+      };
       const { field: searchField, search } = checkoutSearch("Search");
       const branchTools = el("div", "branch-tools");
       const branchRows = el("div", "git-content branch-rows");
@@ -1532,13 +1557,19 @@
             const item = row(activity.ref(el("code", "file-name",
               (branch === data.branch ? "● " : "") + branch), data.branch_dates?.[branch]),
               button("Switch", () => op("switch", { branch })), button("Delete…", async () => {
-                if (await danger("Delete branch?", "Only merged branches can be deleted here. Worktrees are kept.",
-                  "Delete"))
+                const note = tr("Only merged branches can be deleted here. Worktrees are kept.");
+                if (await danger("Delete branch?", `${branch}\n${note}`, "Delete")) {
                   await op("branch-delete", { branch, confirm: true });
+                }
               }), button("Merge…", async () => {
-                if (await danger("Merge branch?", `Merge ${branch} into ${data.branch}?`, "Merge"))
-                  await op("merge", { branch: `refs/heads/${branch}` });
+                const { cwd, branch: target, node, branch_commits } = data;
+                const question = tr("Merge $1 into $2?", branch, target || tr("Detached HEAD"));
+                if (await danger("Merge branch?", question, "Merge") && stillHere(cwd)) {
+                  await op("merge", { branch: `refs/heads/${branch}`, source_node: branch_commits[branch],
+                    expected_branch: target, expected_node: node });
+                }
               }));
+            if (branch === data.branch) for (const b of item.querySelectorAll("button")) b.disabled = true;
             item.dataset.branch = branch;
             branchRows.append(item);
           }
@@ -1569,23 +1600,8 @@
             const change = button(current ? tr("Current") : tr("Switch"),
               () => window.freehandPanels.switchWorktree(w, data.cwd));
             change.disabled = current || !view.state?.project || "bare" in w || "prunable" in w;
-            const remove = button(tr("Remove"), async () => {
-              const check = el("input");
-              check.type = "checkbox";
-              check.disabled = path === main || "bare" in w || "prunable" in w;
-              const option = el("label", "wb-row");
-              option.append(check, tr("Delete worktree"));
-              const note = check.disabled ? tr("Only this row is removed. Refresh to show it again.")
-                : tr("Leave unchecked to remove only this row until refresh. Checking deletes the clean working "
-                  + "folder from disk but keeps the branch and history.");
-              if (!await confirmDialog(tr("Remove worktree?"), `${path}\n${note}`,
-                tr("Remove"), { extra: option, danger: true }) || !active(body)) return;
-              if (check.checked && !check.disabled) {
-                await op("worktree-remove", { path, confirm: true, snapshot_identity: w.identity });
-              }
-              panel.removeRow(w);
-            }, "danger");
-            remove.disabled = current;
+            const remove = panel.removeButton(data, w);
+            remove.disabled = current || path === main || "bare" in w || "prunable" in w || !w.identity;
             const entry = card(branch || tr("Detached HEAD"), path, ...(sid ? [change] : []),
               button("Open project", () => addProject(path)), remove);
             entry.classList.add("git-worktree");

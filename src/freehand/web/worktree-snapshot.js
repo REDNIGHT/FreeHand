@@ -30,6 +30,13 @@ window.freehandWorktrees = (() => {
       if (host.dataset.treeProject === data.projectKey) host.onSnapshot?.(data);
     }
   }
+  function removed(key, tree) {
+    // The user may have reopened the tab while the deletion was in flight.
+    for (const host of document.querySelectorAll('[data-tree-project]')) {
+      if (host.dataset.treeProject === key) host.checkout?.removeRow(tree);
+    }
+    channel?.postMessage(key);
+  }
   function watch(host, data, update) {
     host.dataset.treeProject = data.projectKey;
     host.onSnapshot = next => {
@@ -126,5 +133,5 @@ window.freehandWorktrees = (() => {
     const data = await api('/api/workbench/worktree-snapshot?' + new URLSearchParams(where));
     if (data.projectKey === event.data && !jobs.has(event.data)) notify(data);
   });
-  return { watch, controls, empty, count, title };
+  return { watch, controls, empty, count, title, removed };
 })();

@@ -195,6 +195,23 @@ def same_repository(cwd: Path, root: Path) -> bool:
     return bool(source and root != source[0] and identity(root) == (root, source[1]))
 
 
+def worktree_folder(cwd: Path, raw: str) -> Path:
+    require(isinstance(raw, str), "Select a worktree.")
+    target = Path(raw)
+    require(target.is_absolute() and target.is_dir() and target.resolve() == target,
+            'Worktree folder not found. 工作树目录不存在。', 409)
+    if root := vcs.hg_root(cwd):
+        from freehand import hgshares
+        main = hgshares.main_root(root)
+        # Opening a discovered Share must not execute Mercurial in an untrusted directory.
+        valid = target == main or hgshares._points_to(target, main)
+    else:
+        valid = any(w['path'] == raw for w in registered_worktrees(cwd)) and (
+            git_root(cwd) == target or same_repository(cwd, target))
+    require(valid, 'Not a worktree of this repository. 目标不属于当前仓库。', 409)
+    return target
+
+
 def in_related_worktree(cwd: Path, path: Path) -> bool:
     """Allow a resolved reply file only in another live, registered worktree of cwd's repository."""
     try:
@@ -612,7 +629,7 @@ class Workbench:
                     continue
                 rows.append({"name": path.parent.name, "text": path.read_text(encoding="utf-8"), "path": str(path)})
             return {"items": rows}
-        if action in ("project-info", "project-branches", "project-agents", "project-references"):
+        if action in ("project-info", "project-branches", "project-commits", "project-agents", "project-references"):
             from freehand.extensions import project_memory
             from freehand import gitflow, hgflow, project_rules, task_panel, worktree_snapshot
             controller, cwd, project = self.place(data)
@@ -622,6 +639,9 @@ class Workbench:
                 require(project and cwd.is_dir(), "Choose a project folder.")
             if action == "project-references":
                 return project_memory.suggestions(cwd, controller, data.get('prefix'))
+            if action == "project-commits":
+                from freehand import commit_stats
+                return commit_stats.read(cwd, data)
             if action == "project-branches":
                 if root := vcs.hg_root(cwd):
                     return {"root": str(root), **hgflow.branch_view(root)}
@@ -641,6 +661,11 @@ class Workbench:
             except (ValueError, OSError) as exc:
                 info["directory_error"] = str(exc)
             return {**info, "scripts": scripts(project), "memory": project_memory.read(project)}
+        if action == "worktree-source":
+            from freehand import gitflow
+            _, cwd, _ = self.place(data)
+            require(data.get("cwd") == str(cwd), "The working folder changed.", 409)
+            return gitflow.worktree_source(git_root(cwd))
         if action == "worktree-snapshot":
             from freehand import worktree_snapshot
             controller, cwd, _ = self.place(data)
@@ -659,6 +684,9 @@ class Workbench:
             from freehand import checkout_picker, conversation_branch
             controller, cwd, project = self.place(data)
             require(not controller or data.get("cwd") == str(cwd), "The working folder changed.", 409)
+            if data.get('picker') == 'hg-mainline-bookmarks':
+                from freehand import hg_merge_target
+                return hg_merge_target.mainline_bookmarks(cwd, draft=not controller)
             if not controller and data.get('picker') in ('draft', 'hg-refs', 'draft-activity'):
                 from freehand import checkout_draft
                 if data['picker'] == 'hg-refs':
@@ -1083,6 +1111,8 @@ class Workbench:
                 raise WorkbenchError("Unknown terminal operation.")
             return {"ok": True}
         if action == "open-folder":
+            if "worktree" in data:
+                cwd = worktree_folder(cwd, data["worktree"])
             if osutil.WINDOWS:
                 try:
                     os.startfile(str(cwd))
@@ -1154,7 +1184,10 @@ class Workbench:
             self.idle_folder(cwd)
             if root := vcs.hg_root(cwd):
                 from freehand import hgshares
-                return hgshares.operate(self, root, data)
+                result = hgshares.operate(self, root, data)
+                if data.get("action") in ("worktree-remove", "worktree-dismiss", "worktree-forget"):
+                    worktree_snapshot.removed(cwd, data, result)
+                return result
             root = git_root(cwd)
             operation = data.get("action")
             paths = data.get("paths") or []
@@ -1236,7 +1269,8 @@ class Workbench:
                     if "directory" in data:
                         from freehand import gitflow
                         require(checkout_guard.valid_directory(data["directory"]), "Choose a single directory name.")
-                        target = gitflow.new_worktree(root, ref, directory=data["directory"])
+                        base = gitflow.checked_head(root, data)
+                        target = gitflow.new_worktree(root, ref, base, directory=data["directory"])
                         self.hub.list_project(str(target), True)
                         return {"path": str(target)}
                     parent = auth.home() / "worktrees"
@@ -1247,6 +1281,15 @@ class Workbench:
                     git_worktrees.register(target)
                     self.hub.list_project(str(target), True)
                     return {"output": out, "path": str(target)}
+                if operation == "merge":
+                    from freehand import gitflow
+                    require(ref.startswith("refs/heads/") and ref != "refs/heads/" + str(data.get("expected_branch")),
+                            "Choose another local branch.")
+                    node = read_git(root, "rev-parse", "--verify", ref, names=[]).strip()
+                    require(node == data.get("source_node"),
+                            "Source branch changed. 来源分支已变化，请刷新。", 409)
+                    gitflow.checked_head(root, data)
+                    return {"output": git(root, "merge", "--no-edit", ref, timeout=120)}
                 switch = ['switch', '--no-overwrite-ignore', ref]
                 if operation == 'switch' and data.get('candidate'):
                     name = 'refs/heads/' + ref
@@ -1254,14 +1297,15 @@ class Workbench:
                     require(name in found.splitlines(),
                             'Branch no longer available. Refresh branches. 分支已失效，请刷新分支。', 409)
                     switch.insert(1, '--no-guess')
-                out = git(root, *({"switch": switch, "branch": ["switch", "-c", ref],
-                                  "merge": ["merge", "--no-edit", ref]}[operation]), timeout=120)
+                out = git(root, *(switch if operation == "switch" else ["switch", "-c", ref]), timeout=120)
             elif operation == "worktree-remove":
                 raw = data.get("path")
                 require(isinstance(raw, str), "Select a worktree.")
                 target = Path(raw).resolve()
                 require(data.get("confirm") is True, "Confirm removing the clean worktree.")
-                out = self.remove_git_worktree(root, target)
+                result = {"output": self.remove_git_worktree(root, target)}
+                worktree_snapshot.removed(cwd, data, result)
+                return result
             elif operation in ("stash", "stash-pop"):
                 out = git(root, "stash", *(["push", "-u"] if operation == "stash" else ["pop"]))
             else:

@@ -1856,6 +1856,13 @@ export default {
   "Remove remote?": "Удалить удалённый репозиторий из настроек?",
   "Unable to connect to the local service.": "Не удалось подключиться к локальному сервису.",
   "Delete branch": "Удалить ветку",
+  "Removing…": "Удаление…",
+  "Worktree removed": "Рабочее дерево удалено",
+  "Removed from list": "Удалено из списка",
+  "Delete the clean working folder from disk. The branch and history are kept.":
+    "Удалить чистую рабочую папку с диска. Ветка и история сохранятся.",
+  "Move this clean Share to the system Trash.": "Переместить чистый Share в системную корзину.",
+  "Could not update the worktree list. Click refresh.": "Не удалось обновить список. Нажмите «Обновить».",
   "Remove worktree?": "Удалить рабочее дерево?",
   "Remove skill?": "Удалить навык?",
   "restored": "Восстановлено",
@@ -1936,6 +1943,7 @@ export default {
   "Branch already exists. Select its worktree.": "Уже существует отрасль.Выберите свою рабочую строку.",
   "Branch mismatch": "Ветки не совпадают",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Ветки не совпадают. Беседа: $1\nТекущий: $2",
+  "Branch created: $1": "Ветка создана: $1",
   "Branch name set: ": "Набор наименований филиалов: ",
   "Branch tip commit": "Бранч Тип Коммисс",
   "Branch unavailable": "Недоступный филиал",
@@ -1948,8 +1956,6 @@ export default {
   "Cannot read file: ": "Не удается прочитать файл: ",
   "Cannot safely verify the worktree and its conversations.":
     "Невозможно безопасно проверить рабочее дерево и его разговоры.",
-  "Cannot verify this Share. Only the list entry can be removed.":
-    "Невозможно проверить это Сообщение. Можно удалить только запись списка.",
   "Change only this conversation’s branch, not the files": "Изменить только этот разговорочный сегмент, а не файлы",
   "Changes apply after this turn.": "Изменения будут применяться после этого поворота.",
   "Check a library to activate it. Type // in any conversation to use its skills.":
@@ -2036,7 +2042,6 @@ export default {
   "Delete bookmark?": "Удалить: Закладка?",
   "Delete this node?": "Удалить этот узел?",
   "Delete this plan and history? The conversation stays.": "Удалить план и историю запусков? Беседа сохранится.",
-  "Delete worktree": "Удалить рабочее дерево",
   "Depends on": "Зависит от",
   "Description": "Описание",
   "Difficulty": "Сложность",
@@ -2122,18 +2127,10 @@ export default {
   "Last context usage": "Последнее использование контекста",
   "Last refresh": "Последнее обновление",
   "Last refresh: ": "Последнее обновление: ",
-  "Leave unchecked to keep all files. Deleting moves a clean Share to the system Trash.":
-    "Снимите флажок, чтобы сохранить все файлы. При удалении Share без изменений перемещается в "
-      + "системную корзину.",
-  ["Leave unchecked to remove only this row until refresh. Checking deletes the clean working folder "
-    + "from disk but keeps the branch and history."]:
-    "Без флажка строка скрывается до обновления. С флажком рабочая папка без изменений удаляется с "
-      + "диска. Ветка и история сохраняются.",
   "Left line: clicks on other conversations": "Левая строка: клик в другие разговоры",
   "Let AI schedule the next wake": "Поручить ИИ планирование следующего запуска",
   "Library description": "Описание библиотеки",
   "List": "Список",
-  "Load bookmarks": "Загрузить закладки",
   "Load failed. Retry": "Загрузка не удалась",
   "Loading branches and bookmarks…": "Ветки и закладки · Загрузка…",
   "Loading branches…": "Ветки · Загрузка…",
@@ -2235,8 +2232,6 @@ export default {
   "Only add new tasks": "Добавлять только новые задачи",
   "Only conversations in this project can be referenced": "Только разговоры в этом проекте могут быть ссылками",
   "Only static SVG images can be previewed.": "Можно просматривать только статические SVG-изображения.",
-  "Only this row is removed. Refresh to show it again.":
-    "Только эта строка удаляется. освежите, чтобы показать ее снова.",
   "Open a conversation to use AI Cleanup": "Откройте разговор для использования ИИ Cleanup",
   "Open this conversation's Scheduled tasks": "Откройте запланированные задачи этого разговора",
   "Opening the conversation timed out. Select it again to retry.":
@@ -2499,4 +2494,19 @@ export default {
   "← The current branch includes main": "← Текущая ветка содержит основную",
   "→ Main does not yet include the current branch": "→ Основная ветка пока не содержит текущую",
   "→ Main includes the current branch": "→ Основная ветка содержит текущую",
+  "Commit stats": "Статистика коммитов",
+  "Today’s commits": "Сегодня",
+  "This week’s commits": "За неделю",
+  "This month’s commits": "За месяц",
+  "Commit trend": "Динамика коммитов",
+  "Previous period": "Предыдущий период",
+  "Next period": "Следующий период",
+  "Day": "День",
+  "Week": "Неделя",
+  "Period total": "Всего за период",
+  "Daily average": "В среднем за день",
+  "Daily peak": "Максимум за день",
+  "Weekly average": "В среднем за неделю",
+  "Weekly peak": "Максимум за неделю",
+  "Exclude merge commits": "Исключить коммиты слияния",
 };

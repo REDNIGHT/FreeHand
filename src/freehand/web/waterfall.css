@@ -1,11 +1,11 @@
 #log.in-flow .foot [data-action="branch"] { display: none; }
 #waterfall:not([hidden]), #wf-board, .wf-viewport, .wf-track { display: flex; flex-direction: column; }
 #waterfall { height: 100%; font-size: 12px; color: var(--soft); }
-#sessions:has(#waterfall:not([hidden])) { margin-inline: -12px; padding-inline: 0; }
+#sessions:has(:is(#waterfall, #conversation-tree):not([hidden])) { margin-inline: -12px; padding-inline: 0; }
 #waterfall .side-head { margin-inline: 12px; }
 /* Keep the resize hit area off the scrollbar without moving the divider. */
-#side:has(#waterfall:not([hidden])) .resize-side { right: -7px; }
-#side:has(#waterfall:not([hidden])) .resize-side::after { left: 0; }
+#side:has(:is(#waterfall, #conversation-tree):not([hidden])) .resize-side { right: -7px; }
+#side:has(:is(#waterfall, #conversation-tree):not([hidden])) .resize-side::after { left: 0; }
 #sessions:has(#waterfall:not([hidden]))::after { display: none; }
 #wf-projects { display: flex; flex: none; overflow-x: auto; scrollbar-width: thin; gap: 1px;
   margin-bottom: 11px; padding-block: 2px;

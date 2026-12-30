@@ -263,9 +263,10 @@ To explicitly request a model outside the saved list, use `--manual-model ID` in
 `--model`. Its availability is unverified. It still uses the same connection and checks known effort levels.
 `-s` (`--no-child`) keeps the existing conversation and rejects connection, model and effort options.
 
-The task name is used for the conversation, Git branch and folder when available. Mercurial creates a Share on the
-starting revision's named branch, with no new bookmark. Pass `--bookmark` to create an independent bookmark named
-after the task. Names like `Feature/JIRA-123` and `2026-release` are fine. Slashes become hyphens in the folder.
+The task name is used for the conversation, branch and folder when available. Mercurial creates a Share and sets
+its named branch to the task name before binding the conversation, including with `-s`. No bookmark or empty commit
+is created. The first commit records the branch in history. Pass `--bookmark` to use an independent bookmark on the
+starting revision's branch instead. Slashes in names such as `Feature/JIRA-123` become hyphens in the folder.
 Use `--title` to override the title or `--base REV` to pick a starting revision.
 By default, the starting revision is the commit checked out in the parent conversation, even when the command runs
 from the main checkout. Without a parent it is the current commit.

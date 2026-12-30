@@ -122,19 +122,45 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     text.dir = "ltr";
     return text;
   }
+  function shortcuts(value, folder = false) {
+    const tools = el('span', 'checkout-tools');
+    const copyButton = button('icon', folder ? tr('Copy path') : tr('Copy'), icon('copy'));
+    copyButton.onclick = () => copy(value, folder ? 'path copied' : 'copied', copyButton);
+    tools.append(copyButton);
+    if (folder) {
+      const open = button('icon', tr('Open working folder'), icon('folderOpen'));
+      open.onclick = guard(() => post('open-folder', { worktree: value }));
+      tools.append(open);
+    }
+    // Keep the search caret in place when clicking an action with the mouse.
+    tools.onmousedown = event => event.preventDefault();
+    return tools;
+  }
+  function currentRef(name, label, bookmark = false) {
+    const ref = refLabel(label, bookmark);
+    if (name) ref.append(shortcuts(name));
+    return ref;
+  }
   function listKeys(pop, search, list) {
+    const selectable = 'button:enabled:not(.checkout-tools button)';
     pop.addEventListener("keydown", (event) => {
       if (composing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.target !== search && !list.contains(event.target)) return;
       const key = event.key;
       if (key === "Enter" && event.target === search) {
         event.preventDefault();
-        list.querySelector("button:enabled")?.click();
+        // Identical Hg names can belong to different Shares. Enter must not pick an arbitrary owner.
+        const text = search.value.trim().toLowerCase();
+        const exact = [...list.querySelectorAll(".hg-target")].filter(row =>
+          row.querySelector(".ref-name").textContent.toLowerCase() === text);
+        if (exact.length > 1) exact[0].parentNode.focus();
+        else (exact[0]?.parentNode || list.querySelector(selectable))?.click();
         return;
       }
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) return;
-      const items = [...list.querySelectorAll("button:enabled")];
-      const at = items.indexOf(document.activeElement);
+      const items = [...list.querySelectorAll(selectable)];
+      const row = event.target.closest('.checkout-option');
+      const at = items.indexOf(row?.firstElementChild || event.target);
       // Home and End belong to the text field until a result has focus.
       if (at < 0 && (key === "Home" || key === "End")) return;
       event.preventDefault();
@@ -187,16 +213,27 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     const draw = () => {
       const q = search.value.trim().toLowerCase();
       list.replaceChildren();
+      let group;
       for (const item of choices) {
         if (!item.match.toLowerCase().includes(q)) continue;
+        if (item.group && item.group !== group) list.append(el("div", "sub", item.group));
+        group = item.group;
         const b = button(item.cls || "", "", item.label);
         b.title = item.title;
+        if (item.disabled) b.disabled = true;
         if (item.selected) b.append(icon("check"));
         if (item.description) b.setAttribute("aria-label", item.description);
         b.tabIndex = -1;
         b.setAttribute("role", "menuitem");
-        b.addEventListener("click", () => { closeMenus(); item.run(); });
-        list.append(b);
+        b.addEventListener("click", () => {
+          closeMenus();
+          item.run();
+        });
+        if (item.copyValue) {
+          const row = el('div', 'checkout-option');
+          row.append(b, shortcuts(item.copyValue, trees));
+          list.append(row);
+        } else list.append(b);
       }
       const empty = trees
         ? (q ? tr("No worktrees match") : tr("No other worktrees"))
@@ -238,7 +275,9 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     watchMenu(pop, anchor);
     // Keep search text, focus and placement when the mainline list or its footer arrives later.
     return (rows, pending = false) => {
-      const focused = list.contains(document.activeElement) ? document.activeElement.title : null;
+      const active = document.activeElement;
+      const focused = list.contains(active) ? (active.closest('.checkout-option')?.firstElementChild || active).title
+        : null;
       choices = rows;
       loading = pending;
       pop.setAttribute("aria-busy", String(pending));
@@ -246,7 +285,8 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
       fit();
       place();
       if (focused !== null) {
-        ([...list.children].find(b => b.title === focused) || search).focus({ preventScroll: true });
+        const match = [...list.querySelectorAll('[role=menuitem]')].find(b => b.title === focused);
+        (match || search).focus({ preventScroll: true });
       }
     };
   }
@@ -259,7 +299,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     box.append(heading);
     const row = (label, name, action, text, hint, run) => {
       const line = el("div", "branch-pair");
-      line.append(el("span", "", label), refLabel(name || tr("Detached HEAD")));
+      line.append(el("span", "", label), currentRef(name, name || tr("Detached HEAD")));
       if (name) {
         const b = button(action, hint, text);
         b.setAttribute("aria-label", `${text}: ${name}`);
@@ -324,12 +364,12 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
       } else {
         const { label: branch, bookmark: active } = selectedRef(s);
         const changes = !hg && s.changes ? ` · ${s.changes} ${tr('changed')}` : '';
-        heading.append(refLabel(branch + changes));
-        if (active) heading.append(refLabel(active, true));
+        heading.append(currentRef(!s.error && s.branch, branch + changes));
+        if (active) heading.append(currentRef(active, active, true));
       }
       const choice = (name, bookmark) => {
         const label = refLabel(name, bookmark);
-        return { title: name, match: name, label, description: label.title,
+        return { title: name, match: name, label, copyValue: name, description: label.title,
           run: () => select(name, bookmark ? 'bookmark' : 'branch') };
       };
       return [...bookmarks.filter(b => b !== s.bookmark).map(b => choice(b, true)),
@@ -344,7 +384,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
     const snapshots = window.freehandWorktrees;
     const heading = document.createDocumentFragment();
     let badge = snapshots.count(s, s.root);
-    heading.append(treePath(s.root), badge);
+    heading.append(treePath(s.root), shortcuts(s.root, true), badge);
     const { reload } = snapshots.controls(heading, s);
     const entries = data => {
       const rows = window.freehandCheckoutActivity.sorted(data.worktrees, data);
@@ -354,7 +394,7 @@ window.freehandCheckoutBar = ({ tr, button, summary, placeKey, forMenu, reconcil
         const label = el("span", "menu-label");
         label.append(treePath(w.path), snapshots.count(data, w.path));
         const match = [w.path, short(w.path), w.branch, w.bookmark].join(" ");
-        return [{ label, title: w.path, match, cls: "other-tree",
+        return [{ label, title: w.path, match, copyValue: w.path, cls: "other-tree",
           run: guard(() => key === placeKey() && switchWorktree(w, data.cwd)) }];
       });
     };

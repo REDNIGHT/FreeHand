@@ -82,6 +82,20 @@ def references(ids: list[str], project: str | None) -> str:
     return attachments.conversation_references(refs)
 
 
+def insert_references(text: str, ids: list[str], offsets: list[int], project: str | None) -> str:
+    """Place validated, server-named references between the user's stretches of text."""
+    if not isinstance(ids, list) or not isinstance(offsets, list) or len(ids) != len(offsets):
+        raise TreeError('Invalid conversation references.')
+    parts = []
+    start = 0
+    for sid, offset in zip(ids, offsets):
+        if type(offset) is not int or not start <= offset <= len(text):
+            raise TreeError('Invalid conversation references.')
+        parts.extend((text[start:offset], references([sid], project)))
+        start = offset
+    return ''.join(parts) + text[start:]
+
+
 def status(info: dict) -> str:
     path = info['path']
     if workbench.locked(path):

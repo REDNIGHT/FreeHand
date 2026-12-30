@@ -221,3 +221,68 @@ def test_grouped_shares_have_distinct_registered_paths(client, repo):
         assert tree == checkout_guard.worktree_base(repo, 'hg') / name
         assert hgflow.current(tree)['branch'] == name
         hgshares._removal_target(repo, tree, workbench.read_json(hgshares.registry(repo)), managed=True)
+
+
+@pytest.mark.parametrize('action', ['branch', 'worktree'])
+def test_draft_checks_pending_branch_in_another_share_at_creation(client, repo, action):
+    data = proposal(client, action=action, directory='another', branch='feature/login')
+    other = hgshares.bind(repo, dict(vcs='hg', mode='branch', branch='feature/login'), prefer_name=True)
+    tree = client.hub.controller(other.name).cwd
+    code, result = submit(client, data)
+    assert code == 409 and 'Branch already exists' in result['error']
+    assert hgflow.current(repo)['branch'] == 'default' and hgflow.current(tree)['new_branch']
+    hg(tree, 'branch', '--clean')
+    code, result = submit(client, data)
+    assert code == 200, result
+    assert hgflow.current(client.hub.controller(result['id']).cwd)['branch'] == 'feature/login'
+
+
+def test_activate_local_bookmark_preserves_its_revision_and_branch(client, repo):
+    hg(repo, 'bookmark', 'review')
+    old = hgflow.current(repo)['node']
+    hg(repo, 'bookmark', 'work')
+    (repo / 'code').write_text('later')
+    hg(repo, 'commit', '-m', 'advance work')
+    before = hgflow.current(repo)
+    data = proposal(client, action='activate', activateBookmark='review', bookmarkNode=old)
+    assert submit(client, data | {'bookmarkNode': before['node']})[0] == 409
+    assert hgflow.current(repo) == before
+    code, result = submit(client, data)
+    assert code == 200, result
+    here = hgflow.current(repo)
+    assert (here['branch'], here['bookmark'], here['node']) == ('default', 'review', old)
+    assert hg(repo, 'log', '-r', 'work', '-T', '{node}') == before['node']
+    assert client.hub.controller(result['id']).cwd == repo
+
+
+def test_bookmark_activation_cannot_switch_named_branch(client, repo):
+    hg(repo, 'branch', 'other')
+    hg(repo, 'commit', '-m', 'new branch')
+    hg(repo, 'bookmark', 'other-mark')
+    node = hgflow.current(repo)['node']
+    hg(repo, 'update', 'default')
+    before = hgflow.current(repo)
+    data = proposal(client, action='activate', activateBookmark='other-mark', bookmarkNode=node)
+    assert submit(client, data)[0] == 409
+    assert hgflow.current(repo) == before
+
+
+@pytest.mark.parametrize('action', ['branch', 'worktree'])
+def test_create_branch_and_bookmark_together(client, repo, action):
+    hg(repo, 'bookmark', 'original')
+    before = hgflow.current(repo)
+    data = proposal(client, action=action, branch='feature/login', directory='feature/login', newBookmark='review/ui')
+    assert submit(client, data | {'newBookmark': data['branch']})[0] >= 400
+    if action == 'branch':
+        assert submit(client, data | {'newBookmark': 'original'})[0] == 409
+    assert hgflow.current(repo) == before and not hgshares.registry(repo).exists()
+    code, result = submit(client, data)
+    assert code == 200, result
+    c = client.hub.controller(result['id'])
+    here = hgflow.current(c.cwd)
+    assert (here['branch'], here['bookmark'], here['node']) == ('feature/login', 'review/ui', before['node'])
+    assert conversation_branch.assigned(c.dir, c.cwd) == 'feature/login'
+    if action == 'worktree':
+        assert c.cwd.parts[-2:] == ('feature', 'login') and hgflow.current(repo) == before
+    else:
+        assert c.cwd == repo and hg(repo, 'log', '-r', 'original', '-T', '{node}') == before['node']

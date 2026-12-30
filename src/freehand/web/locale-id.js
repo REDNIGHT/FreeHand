@@ -1864,6 +1864,13 @@ export default {
   "Remove remote?": "Hapus remote?",
   "Unable to connect to the local service.": "Tidak dapat terhubung ke layanan lokal.",
   "Delete branch": "Hapus branch",
+  "Removing…": "Menghapus…",
+  "Worktree removed": "Pohon kerja dihapus",
+  "Removed from list": "Dihapus dari daftar",
+  "Delete the clean working folder from disk. The branch and history are kept.":
+    "Hapus folder kerja bersih dari disk. Cabang dan riwayat tetap ada.",
+  "Move this clean Share to the system Trash.": "Pindahkan Share bersih ini ke tempat sampah sistem.",
+  "Could not update the worktree list. Click refresh.": "Daftar gagal diperbarui. Klik Segarkan.",
   "Remove worktree?": "Hapus pohon kerja?",
   "Remove skill?": "Hapus keterampilan?",
   "restored": "Dipulihkan",
@@ -1944,6 +1951,7 @@ export default {
   "Branch already exists. Select its worktree.": "Cabang sudah ada. Pilih Worktree nya.",
   "Branch mismatch": "Branch tidak cocok",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Branch tidak cocok. Percakapan: $1\nSaat ini: $2",
+  "Branch created: $1": "Cabang dibuat: $1",
   "Branch name set: ": "Set nama cabang: ",
   "Branch tip commit": "Sambungkan ujung cabang",
   "Branch unavailable": "Cabang tidak tersedia",
@@ -1956,8 +1964,6 @@ export default {
   "Cannot read file: ": "Tidak dapat membaca file: ",
   "Cannot safely verify the worktree and its conversations.":
     "Tidak dapat memverifikasi dengan aman pohon kerja dan percakapan.",
-  "Cannot verify this Share. Only the list entry can be removed.":
-    "Tidak dapat memverifikasi Share ini. Hanya entri daftar yang dapat dihapus.",
   "Change only this conversation’s branch, not the files": "Ubah hanya cabang percakapan ini, bukan file",
   "Changes apply after this turn.": "Perubahan berlaku setelah belokan ini.",
   "Check a library to activate it. Type // in any conversation to use its skills.":
@@ -2043,7 +2049,6 @@ export default {
   "Delete bookmark?": "Hapus: Markah?",
   "Delete this node?": "Hapus simpul ini?",
   "Delete this plan and history? The conversation stays.": "Hapus jadwal dan riwayat ini? Percakapan tetap ada.",
-  "Delete worktree": "Hapus worktree",
   "Depends on": "Tergantung pada",
   "Description": "Deskripsi",
   "Difficulty": "Kesulitan",
@@ -2128,18 +2133,10 @@ export default {
   "Last context usage": "Penggunaan konteks terakhir",
   "Last refresh": "Terakhir dimuat ulang",
   "Last refresh: ": "Terakhir dimuat ulang: ",
-  "Leave unchecked to keep all files. Deleting moves a clean Share to the system Trash.":
-    "Biarkan kosong untuk menyimpan semua file. Penghapusan memindahkan Share tanpa perubahan ke tempat "
-      + "sampah sistem.",
-  ["Leave unchecked to remove only this row until refresh. Checking deletes the clean working folder "
-    + "from disk but keeps the branch and history."]:
-    "Tanpa centang, hanya baris ini disembunyikan sampai dimuat ulang. Jika dicentang, folder kerja "
-      + "tanpa perubahan dihapus dari disk, tetapi branch dan riwayat tetap ada.",
   "Left line: clicks on other conversations": "Baris kiri: mengklik pada percakapan lain",
   "Let AI schedule the next wake": "Izinkan AI menjadwalkan eksekusi berikutnya",
   "Library description": "Deskripsi perpustakaan",
   "List": "Daftar",
-  "Load bookmarks": "Pemuatan bookmark",
   "Load failed. Retry": "Pemuatan gagal",
   "Loading branches and bookmarks…": "Branch dan markah · Memuat…",
   "Loading branches…": "Branch · Memuat…",
@@ -2239,8 +2236,6 @@ export default {
   "Only add new tasks": "Hanya menambahkan tugas baru",
   "Only conversations in this project can be referenced": "Hanya percakapan dalam proyek ini yang dapat dirujuk",
   "Only static SVG images can be previewed.": "Hanya gambar SVG statis yang dapat dilihat.",
-  "Only this row is removed. Refresh to show it again.":
-    "Hanya baris ini yang dihapus. Refresh untuk menunjukkannya lagi.",
   "Open a conversation to use AI Cleanup": "Buka percakapan untuk menggunakan AI Cleanup",
   "Open this conversation's Scheduled tasks": "Buka ini Percakapan yang dijadwalkan tugas",
   "Opening the conversation timed out. Select it again to retry.":
@@ -2505,4 +2500,19 @@ export default {
   "← The current branch includes main": "← Branch saat ini mencakup branch utama",
   "→ Main does not yet include the current branch": "→ Branch utama belum mencakup branch saat ini",
   "→ Main includes the current branch": "→ Branch utama mencakup branch saat ini",
+  "Commit stats": "Statistik commit",
+  "Today’s commits": "Commit hari ini",
+  "This week’s commits": "Minggu ini",
+  "This month’s commits": "Bulan ini",
+  "Commit trend": "Tren commit",
+  "Previous period": "Periode sebelumnya",
+  "Next period": "Periode berikutnya",
+  "Day": "Hari",
+  "Week": "Minggu",
+  "Period total": "Total periode",
+  "Daily average": "Rata-rata harian",
+  "Daily peak": "Puncak harian",
+  "Weekly average": "Rata-rata mingguan",
+  "Weekly peak": "Puncak mingguan",
+  "Exclude merge commits": "Kecualikan commit penggabungan",
 };

@@ -1865,6 +1865,13 @@ export default {
   "Remove remote?": "Usunąć zdalne repozytorium z konfiguracji?",
   "Unable to connect to the local service.": "Nie można połączyć się z usługą lokalną.",
   "Delete branch": "Usuń gałąź",
+  "Removing…": "Usuwanie…",
+  "Worktree removed": "Usunięto drzewo robocze",
+  "Removed from list": "Usunięto z listy",
+  "Delete the clean working folder from disk. The branch and history are kept.":
+    "Usuń czysty folder roboczy z dysku. Gałąź i historia pozostaną.",
+  "Move this clean Share to the system Trash.": "Przenieś czysty Share do kosza systemowego.",
+  "Could not update the worktree list. Click refresh.": "Nie udało się zaktualizować listy. Kliknij Odśwież.",
   "Remove worktree?": "Usunąć drzewo robocze?",
   "Remove skill?": "Usunąć umiejętność?",
   "restored": "Przywrócono",
@@ -1947,6 +1954,7 @@ export default {
   "Branch already exists. Select its worktree.": "Oddział już istnieje. Wybierz jego Drzewo Robocze.",
   "Branch mismatch": "Niezgodność gałęzi",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Niezgodność gałęzi. Rozmowa: $1\nBieżący: $2",
+  "Branch created: $1": "Utworzono gałąź: $1",
   "Branch name set: ": "Zestaw nazw oddziałów: ",
   "Branch tip commit": "Wskaźnik oddziału",
   "Branch unavailable": "Oddział nie dostępny",
@@ -1959,8 +1967,6 @@ export default {
   "Cannot read file: ": "Nie można odczytać pliku: ",
   "Cannot safely verify the worktree and its conversations.":
     "Nie można bezpiecznie zweryfikować drzewa roboczego i jego konwersacji.",
-  "Cannot verify this Share. Only the list entry can be removed.":
-    "Nie można zweryfikować tego udostępnienia. Można usunąć tylko pozycję z listy.",
   "Change only this conversation’s branch, not the files": "Zmień tylko oddział tej rozmowy, nie pliki",
   "Changes apply after this turn.": "Zmiany obowiązują po tym zakręcie.",
   "Check a library to activate it. Type // in any conversation to use its skills.":
@@ -2046,7 +2052,6 @@ export default {
   "Delete bookmark?": "Usuń: Zakładka?",
   "Delete this node?": "Wymazać ten węzeł?",
   "Delete this plan and history? The conversation stays.": "Usunąć plan i historię? Rozmowa pozostanie.",
-  "Delete worktree": "Usuń drzewo robocze",
   "Depends on": "Zależy od…",
   "Description": "Opis",
   "Difficulty": "Trudność",
@@ -2132,17 +2137,10 @@ export default {
   "Last context usage": "Ostatnie użycie kontekstu",
   "Last refresh": "Ostatnie odświeżenie",
   "Last refresh: ": "Ostatnie odświeżenie: ",
-  "Leave unchecked to keep all files. Deleting moves a clean Share to the system Trash.":
-    "Nie zaznaczaj, aby zachować pliki. Usunięcie przenosi Share bez zmian do kosza systemowego.",
-  ["Leave unchecked to remove only this row until refresh. Checking deletes the clean working folder "
-    + "from disk but keeps the branch and history."]:
-    "Bez zaznaczenia wiersz zniknie do odświeżenia. Zaznaczenie usuwa z dysku katalog roboczy bez zmian, "
-      + "ale zachowuje gałąź i historię.",
   "Left line: clicks on other conversations": "Lewa linia: kliknięcia w inne rozmowy",
   "Let AI schedule the next wake": "Pozwól AI zaplanować następne uruchomienie",
   "Library description": "Opis biblioteki",
   "List": "Lista",
-  "Load bookmarks": "Ładowanie zakładek",
   "Load failed. Retry": "/Odrzucenie ładunku",
   "Loading branches and bookmarks…": "Gałęzie i zakładki · Wczytywanie…",
   "Loading branches…": "Gałęzie · Wczytywanie…",
@@ -2241,7 +2239,6 @@ export default {
   "Only add new tasks": "Dodaj tylko nowe zadania",
   "Only conversations in this project can be referenced": "Tylko rozmowy w tym projekcie mogą być odwołane",
   "Only static SVG images can be previewed.": "Można przeglądać tylko statyczne obrazy SVG.",
-  "Only this row is removed. Refresh to show it again.": "Tylko ten wiersz został usunięty.",
   "Open a conversation to use AI Cleanup": "Otwórz rozmowę, aby użyć AI Cleanup",
   "Open this conversation's Scheduled tasks": "Otwórz zaplanowane zadania tej rozmowy",
   "Opening the conversation timed out. Select it again to retry.":
@@ -2504,4 +2501,19 @@ export default {
   "← The current branch includes main": "← Bieżąca gałąź zawiera główną",
   "→ Main does not yet include the current branch": "→ Główna gałąź jeszcze nie zawiera bieżącej",
   "→ Main includes the current branch": "→ Główna gałąź zawiera bieżącą",
+  "Commit stats": "Statystyki commitów",
+  "Today’s commits": "Dzisiaj",
+  "This week’s commits": "W tym tygodniu",
+  "This month’s commits": "W tym miesiącu",
+  "Commit trend": "Trend commitów",
+  "Previous period": "Poprzedni okres",
+  "Next period": "Następny okres",
+  "Day": "Dzień",
+  "Week": "Tydzień",
+  "Period total": "Łącznie w okresie",
+  "Daily average": "Średnia dzienna",
+  "Daily peak": "Maksimum dzienne",
+  "Weekly average": "Średnia tygodniowa",
+  "Weekly peak": "Maksimum tygodniowe",
+  "Exclude merge commits": "Pomiń commity scalające",
 };

@@ -110,7 +110,8 @@ def test_input_lock_blocks_manual_messages_and_pauses_an_unstarted_wake(client):
     for mode in ('steer', 'queue'):
         assert client.request(at + '/message', {'text': '不能发送', 'mode': mode})[0] == 409
     assert client.request(at + '/shell', {'command': 'echo test'})[0] == 409
-    assert client.request(at + '/message', {'text': '/wait 等待', 'references': [wb.create(client)]})[0] == 409
+    waiting = {'text': '/wait 等待', 'references': [wb.create(client)], 'reference_offsets': [8]}
+    assert client.request(at + '/message', waiting)[0] == 409
     paused = scheduler.store.get(sid)
     assert paused['state'] == 'paused' and paused['due'] is None and paused['spec'] == plan['spec']
     assert not scheduler.store.dispatch()

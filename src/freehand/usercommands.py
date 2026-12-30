@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from freehand import net_skills, session
+from freehand import attachments, net_skills, session
 from freehand.runtime import auth
 
 # the page's own slash commands: a command file or skill of the same name does not take their place
@@ -128,7 +128,8 @@ def expand_message(cwd: Path, text: str, project: bool, taken: Any, invocation: 
         return text
     source = text.strip()
     # Quoted transcript text is data, including slash commands and unmatched Markdown fences.
-    visible = prose(re.sub(r"<q>[^<]*</q>", lambda m: "x" * len(m[0]), source))
+    visible = attachments.REFERENCE.sub(lambda m: "x" * len(m[0]), source)
+    visible = prose(re.sub(r"<q>[^<]*</q>", lambda m: "x" * len(m[0]), visible))
     tokens = list(TOKEN.finditer(visible))
     if not tokens:
         return text

@@ -1899,6 +1899,13 @@ export default {
   "Remove remote?": "Rimuovere il remote?",
   "Unable to connect to the local service.": "Impossibile connettersi al servizio locale.",
   "Delete branch": "Elimina branch",
+  "Removing…": "Rimozione…",
+  "Worktree removed": "Albero di lavoro rimosso",
+  "Removed from list": "Rimosso dalla lista",
+  "Delete the clean working folder from disk. The branch and history are kept.":
+    "Elimina la cartella di lavoro pulita dal disco. Ramo e cronologia restano.",
+  "Move this clean Share to the system Trash.": "Sposta questo Share pulito nel cestino di sistema.",
+  "Could not update the worktree list. Click refresh.": "Aggiornamento elenco non riuscito. Fai clic su Aggiorna.",
   "Remove worktree?": "Rimuovere l’albero di lavoro?",
   "Remove skill?": "Rimuovere la competenza?",
   "restored": "Ripristinato",
@@ -1979,6 +1986,7 @@ export default {
   "Branch already exists. Select its worktree.": "Branch esiste già. Selezionare il suo albero di lavoro.",
   "Branch mismatch": "Branch diverso",
   "Branch mismatch. Conversation: $1\nCurrent: $2": "Branch diverso. Conversazione: $1\nCorrente: $2",
+  "Branch created: $1": "Branch creato: $1",
   "Branch name set: ": "Set di nomi di branch: ",
   "Branch tip commit": "Commit di ramificazione",
   "Branch unavailable": "Non disponibile",
@@ -1991,8 +1999,6 @@ export default {
   "Cannot read file: ": "Non è possibile leggere il file: ",
   "Cannot safely verify the worktree and its conversations.":
     "Non è possibile verificare in modo sicuro l'albero di lavoro e le sue conversazioni.",
-  "Cannot verify this Share. Only the list entry can be removed.":
-    "Non è possibile verificare questa condivisione. È possibile rimuovere solo l'entrata dell'elenco.",
   "Change only this conversation’s branch, not the files": "Cambiare solo questo ramo di conversazione, non i file",
   "Changes apply after this turn.": "Le modifiche si applicano dopo questo turno.",
   "Check a library to activate it. Type // in any conversation to use its skills.":
@@ -2081,7 +2087,6 @@ export default {
   "Delete this node?": "Cancellare questo nodo?",
   "Delete this plan and history? The conversation stays.":
     "Eliminare questo piano e la cronologia? La conversazione resterà.",
-  "Delete worktree": "Elimina worktree",
   "Depends on": "Dipende da:",
   "Description": "Descrizione",
   "Difficulty": "Difficoltà",
@@ -2168,18 +2173,10 @@ export default {
   "Last context usage": "Ultimo uso del contesto",
   "Last refresh": "Ultimo aggiornamento",
   "Last refresh: ": "Ultimo aggiornamento: ",
-  "Leave unchecked to keep all files. Deleting moves a clean Share to the system Trash.":
-    "Lascia deselezionato per conservare tutti i file. L’eliminazione sposta lo Share senza modifiche "
-      + "nel cestino di sistema.",
-  ["Leave unchecked to remove only this row until refresh. Checking deletes the clean working folder "
-    + "from disk but keeps the branch and history."]:
-    "Se non selezionato, nasconde solo questa riga fino all’aggiornamento. Se selezionato, elimina dal "
-      + "disco la cartella di lavoro senza modifiche, mantenendo branch e cronologia.",
   "Left line: clicks on other conversations": "Linea sinistra: clic su altre conversazioni",
   "Let AI schedule the next wake": "Lascia che l’IA pianifichi la prossima esecuzione",
   "Library description": "Descrizione della libreria",
   "List": "Elenco",
-  "Load bookmarks": "Caricare i segnalibri",
   "Load failed. Retry": "Il ritorno è fallito.Retry",
   "Loading branches and bookmarks…": "Branch e segnalibri · Caricamento…",
   "Loading branches…": "Branch · Caricamento…",
@@ -2282,8 +2279,6 @@ export default {
   "Only conversations in this project can be referenced":
     "Solo le conversazioni in questo progetto possono essere riferite",
   "Only static SVG images can be previewed.": "Solo le immagini SVG statiche possono essere visualizzate in anteprima.",
-  "Only this row is removed. Refresh to show it again.":
-    "Solo questa riga viene rimossa. Aggiorna per mostrarla di nuovo.",
   "Open a conversation to use AI Cleanup": "Aprire una conversazione per usare AI Cleanup",
   "Open this conversation's Scheduled tasks": "Aprire le attività programmate di questa conversazione",
   "Opening the conversation timed out. Select it again to retry.":
@@ -2547,4 +2542,19 @@ export default {
   "← The current branch includes main": "← Il branch corrente include quello principale",
   "→ Main does not yet include the current branch": "→ Il branch principale non include ancora quello corrente",
   "→ Main includes the current branch": "→ Il branch principale include quello corrente",
+  "Commit stats": "Statistiche commit",
+  "Today’s commits": "Commit di oggi",
+  "This week’s commits": "Questa settimana",
+  "This month’s commits": "Questo mese",
+  "Commit trend": "Andamento dei commit",
+  "Previous period": "Periodo precedente",
+  "Next period": "Periodo successivo",
+  "Day": "Giorno",
+  "Week": "Settimana",
+  "Period total": "Totale periodo",
+  "Daily average": "Media giornaliera",
+  "Daily peak": "Massimo giornaliero",
+  "Weekly average": "Media settimanale",
+  "Weekly peak": "Massimo settimanale",
+  "Exclude merge commits": "Escludi i commit di merge",
 };

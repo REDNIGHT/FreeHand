@@ -849,10 +849,6 @@ function add(node, where) {
 // of cut in the middle of one until the server's comes.
 function clipTitle(text, limit = 80) {
   const line = quotePreview(String(text || "")).trim().split("\n")[0];
-  if (line.startsWith("<conversation_references>")) {
-    const refs = view.treeUI.split(line);
-    if (refs.items.length) return refs.items.map(r => r.name).join(" · ");
-  }
   if (line.length <= limit) return line;
   const cut = line.slice(0, limit - 1), space = cut.lastIndexOf(" ");
   return (space > limit / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:!?-]+$/, "") + "…";
@@ -898,8 +894,11 @@ function feed(p, delta, buffered = false) {
 
 function finishPaced(p) {
   if (!view.paced.delete(p)) return;                 // the block may have finished before the turn
+  const needsRender = p.drawn !== p.raw.length;
   p.shown = p.drawn = p.raw.length;
-  p.end();
+  p.end(needsRender);
+  // Reduced motion and catch-up can finish a block synchronously before its scheduled frame.
+  if (!view.replaying) view.pacedChanged = true;
 }
 
 function closePaced(p) {
@@ -932,6 +931,8 @@ function paceFrame(now) {
   const reading = panelReading;
   const picked = getSelection();
   let more = false;
+  const drawn = [];
+  const began = performance.now();
   for (const p of [...view.paced]) {
     if (!p.node.isConnected) { view.paced.delete(p); continue; }
     const behind = p.raw.length - p.shown;
@@ -955,17 +956,20 @@ function paceFrame(now) {
       continue;
     }
     if (p.shown !== p.drawn && now >= p.due) {
-      const began = performance.now();
       p.drawn = p.shown;
       p.draw(p.raw.slice(0, p.shown));
-      // A draw goes over all of the text so far, so on a long reply or a slow machine it would fill every frame and
-      // leave none for scrolling or typing: it waits three times as long as it took, a quarter of the time at most.
-      const ended = performance.now();
-      p.due = ended + 3 * (ended - began);
+      drawn.push(p);
     }
     more ||= p.shown < p.raw.length || p.shown !== p.drawn;
   }
-  finishReading(reading);
+  if (view.pacedChanged || drawn.length) {
+    view.pacedChanged = false;
+    // Reading the new height can cost more than Markdown itself. Include that layout in the
+    // quarter-frame budget, and never scroll just because a pacing frame went by.
+    finishReading(reading);
+    const ended = performance.now();
+    for (const p of drawn) p.due = ended + 3 * (ended - began);
+  }
   if (more) pace(); else pacedAt = 0;
 }
 
@@ -1582,7 +1586,7 @@ function splitMessageFiles(text) {
   let fence = null;
   for (let i = 0; i < chunks.length; i += 2) {
     const block = chunks[i], inCode = Boolean(fence);
-    for (const line of block.replace(quoteMarkup, "quoted").split(/\r?\n/)) {
+    for (const line of block.replace(quoteMarkup, "quoted").replace(referenceMarkup, "ref").split(/\r?\n/)) {
       const m = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
       if (!m) continue;
       if (!fence) fence = m[1];
@@ -1633,8 +1637,7 @@ const IMAGE_ONLY_TEXT = "(see the image)";
 function userNode(ev) {
   const node = el("div", "you" + (ev.queued ? " queued" : ""));
   if (ev.queued) node.append(el("span", "tag", "Sent while the model worked"));
-  const message = messageParts(ev);
-  if (message.chips) node.append(message.chips);
+  const message = splitMessageFiles(ev.text);
   const hasImages = ev.pics?.length || ev.pictures?.length || ev.images;
   if (message.files.length || hasImages) node.classList.add("has-attachments");
   if (ev.pics && ev.pics.length) {
@@ -1647,9 +1650,8 @@ function userNode(ev) {
     for (const name of ev.pictures) {
       const img = el("img");
       img.dataset.picture = name;
-      img.src = authURL(`/api/sessions/${view.session}/images/${name}`);
+      inlinePicture(img, `/api/sessions/${view.session}/images/${name}`);
       img.alt = "attached image";
-      img.loading = "lazy";
       pics.append(img);
     }
     pics.addEventListener("click", viewPicture);
@@ -1758,6 +1760,14 @@ function lazySVG(img, sid, path) {
   observer.observe(img);
 }
 
+// Only the inline surface uses the small copy. The viewer, clipboard and downloads use the original.
+function inlinePicture(img, path) {
+  img.loading = "lazy";
+  img.decoding = "async";
+  img.originalURL = authURL(path);
+  img.src = authURL(`${path}${path.includes("?") ? "&" : "?"}thumbnail=1`);
+}
+
 // Pictures shown together are stepped through together: one message's attachments, the composer's, one reply's.
 const PICTURES = ".pics > img, .image-preview > img, img.md-img[src], img.md-img[data-svg]";
 function viewPicture(event) {
@@ -1767,7 +1777,7 @@ function viewPicture(event) {
   let shown = [...(source.closest(".pics, #thumbs, .say")?.querySelectorAll(PICTURES) || [])];
   if (!shown.includes(source)) shown = [source];
   showPictures(shown.map((img) => ({
-    url: isSVG(img.dataset.path) ? null : img.currentSrc || img.src,
+    url: isSVG(img.dataset.path) ? null : img.originalURL || img.currentSrc || img.src,
     title: img.alt, path: img.dataset.path, thumbnail: img,
   })), shown.indexOf(source));
 }
@@ -2170,13 +2180,14 @@ function bindReplyImages(node) {
     else {
       const query = `path=${encodeURIComponent(img.dataset.path)}${reply}`;
       if (reply) img.replyQuery = query;  // Quote exactly the version this image loaded, without its asset ticket.
-      img.src = authURL(`/api/sessions/${view.session}/file?${query}`);
+      inlinePicture(img, `/api/sessions/${view.session}/file?${query}`);
     }
   }
 }
 
-function fillSay(node, text) {
-  renderMarkdown(node, text);
+function fillSay(node, text, needsRender = true) {
+  if (needsRender) renderMarkdown(node, text);
+  node._streamBlocks = null;
   node.dataset.raw = text;
   node.querySelector(":scope > .copy-all")?.remove();
   const button = el("button", "copy-all act");
@@ -2354,7 +2365,7 @@ function showEvent(ev) {
         }
       }
       if (view.state && !view.state.title && !$("title").isContentEditable) {
-        const title = ev.command ? view.treeUI.split(ev.text).text.replace(/^(\S+)\s+/, "$1 ") : ev.text;
+        const title = ev.command ? ev.text.replace(/^(\S+)\s+/, "$1 ") : ev.text;
         $("title").textContent = clipTitle(title);
       }
       break;
@@ -2448,7 +2459,8 @@ function showEvent(ev) {
         endGroup();
         const node = add(el("div", "say"));
         node.replyTurn = view.replyTurn;
-        view.text = paced(node, (raw) => renderMarkdown(node, raw), () => fillSay(node, node.dataset.raw));
+        view.text = paced(node, raw => renderMarkdown(node, raw, true),
+          needsRender => fillSay(node, node.dataset.raw, needsRender));
         view.callNodes?.add(node);
         if (!view.replaying && !ev.buffered) freshly(node);
       }
@@ -2964,7 +2976,7 @@ function drawHistory(history, busy = false, page = {}, arriving = true) {
 }
 
 // Toolbars and images have state of their own: keep focus, loaded pixels and pending requests as tokens arrive.
-function renderMarkdown(node, text) {
+function renderMarkdown(node, text, streaming = false) {
   const selected = getSelection();
   if (!selected.isCollapsed && node.contains(selected.anchorNode)) {
     clearTimeout(node._renderTimer);
@@ -2972,14 +2984,25 @@ function renderMarkdown(node, text) {
     return;
   }
   clearTimeout(node._renderTimer);
+  // Keep parsing the whole source: a later line can turn an earlier paragraph into a table or math.
+  // Only identical top-level output can stay mounted, including its code controls and decoded images.
+  const blocks = markdownBlocks(text), previousBlocks = node._streamBlocks;
+  if (streaming) node._streamBlocks = blocks;
+  let same = 0;
+  while (same < blocks.length && previousBlocks?.[same] === blocks[same]) same++;
+  if (same && same === blocks.length && same === previousBlocks.length) return;
+  const copyButton = node.querySelector(":scope > .copy-all");
+  const kept = same ? node.children[same - 1 + Number(!!copyButton)] : null;
+  const tail = selector => [...node.querySelectorAll(selector)].filter(n =>
+    !kept || kept.compareDocumentPosition(n) === Node.DOCUMENT_POSITION_FOLLOWING);
   const template = document.createElement("template");
-  template.innerHTML = markdown(text);
+  template.innerHTML = kept ? (same < blocks.length ? "\n" : "") + blocks.slice(same).join("\n") : blocks.join("\n");
   // Moving a live image into a template's inert document restarts its load, even if its src is unchanged.
   const content = document.adoptNode(template.content);
   const focus = node.contains(document.activeElement) ? document.activeElement : null;
   const images = new Map();
   const imageKey = (img) => JSON.stringify([img.dataset.path, img.alt ?? img.dataset.alt]);
-  for (const img of node.querySelectorAll("img.md-img, code.md-img-error")) {
+  for (const img of tail("img.md-img, code.md-img-error")) {
     const key = imageKey(img), matches = images.get(key) || [];
     matches.push(img);
     images.set(key, matches);
@@ -2989,7 +3012,7 @@ function renderMarkdown(node, text) {
     const previous = images.get(imageKey(img))?.shift();
     if (previous) img.replaceWith(previous);
   });
-  const old = [...node.querySelectorAll(".code")];
+  const old = tail(".code");
   const scrolls = old.map((block) => block.querySelector("pre").scrollLeft);
   content.querySelectorAll(".code").forEach((block, i) => {
     const previous = old[i];
@@ -3006,11 +3029,14 @@ function renderMarkdown(node, text) {
     previous.querySelector(".code-bar > span").textContent = block.querySelector(".code-bar > span").textContent;
     block.replaceWith(previous);
   });
-  const foot = node.querySelector(":scope > .foot"), copyButton = node.querySelector(":scope > .copy-all");
+  const foot = node.querySelector(":scope > .foot");
   const changed = node.querySelector(":scope > .note.changed");   // folded in by foldTurn while it still flowed
-  node.replaceChildren(content);
-  old.forEach((block, i) => { block.querySelector("pre").scrollLeft = scrolls[i]; });
-  if (copyButton) node.prepend(copyButton);
+  if (kept) {
+    while (kept.nextSibling) kept.nextSibling.remove();
+    node.append(content);
+  } else node.replaceChildren(content);
+  old.forEach((block, i) => { if (scrolls[i]) block.querySelector("pre").scrollLeft = scrolls[i]; });
+  if (copyButton && !copyButton.parentNode) node.prepend(copyButton);
   if (changed) node.append(changed);
   if (foot) node.append(foot);
   if (focus?.isConnected) focus.focus({ preventScroll: true });
@@ -5619,7 +5645,7 @@ async function olderInputs(browse) {
 }
 // What the page puts in the input, through the editing commands, so Cmd+Z takes it back.
 function setInput(text, caret = text.length) {
-  if (text.includes("<q>")) {
+  if (text.includes("<q>") || text.includes("<conversation_references>")) {
     caret = compactQuotes(text.slice(0, caret)).length;
     text = compactQuotes(text);
   }
@@ -5683,7 +5709,6 @@ function drawThumbs() {
   box.replaceChildren();
   box.hidden = !view.images.length && !view.files.length && !attachmentReads.some((r) => r.key === draftKey());
   view.files.forEach((file, i) => {
-    if (file.conversation) { box.append(view.treeUI.chip(file, i)); return; }
     if (file.path) { box.append(localFileCard(file, i)); return; }
     const chip = el("span", "file");
     chip.dataset.characters = file.text.length;
@@ -6032,8 +6057,8 @@ function waitingNode(entry) {
   if (entry.id) node.dataset.id = entry.id;
   const details = el("details"), summary = el("summary");
   const how = entry.mode === "queue" ? "Queued for after this turn" : "Waiting to be sent";
-  const message = messageParts(entry);
-  const files = [...message.refs, ...message.files, ...(entry.images || [])];
+  const message = splitMessageFiles(entry.text);
+  const files = [...message.files, ...(entry.images || [])];
   const late = lateReply(message.text);
   const said = late && (late.skipped ? "Skipped" : late.pairs.map((pair) => pair.answer.split("\n")[0]).join(" · "));
   const preview = said || queuePreview(message.text, files, entry.command);
@@ -6047,13 +6072,13 @@ function waitingNode(entry) {
   details.append(summary);
   const body = el("div", "queue-body");
   body.append(late ? answerBlock(late.pairs, late.skipped) : messageText("", message.text, entry.command));
-  if (message.chips) body.prepend(message.chips);
   if (message.files.length) body.append(sentFileList(message.files));
   if (entry.images?.length) {
     const pics = el("div", "pics");
     for (const image of entry.images) {
       const img = el("img");
-      img.src = image.url || authURL(`/api/sessions/${sid}/queued-images/${image.picture}`);
+      if (image.url) img.src = image.url;
+      else inlinePicture(img, `/api/sessions/${sid}/queued-images/${image.picture}`);
       img.alt = image.name;
       pics.append(img);
     }
@@ -6062,7 +6087,8 @@ function waitingNode(entry) {
   }
   if (entry.mode === "wait") {
     details.open = true;
-    const count = message.refs.length;
+    const refs = body.querySelectorAll(".conversation-chip[data-conversation]");
+    const count = new Set([...refs].map(ref => ref.dataset.conversation)).size;
     const status = el("div", "wait-status");
     status.append(icon("waiting"), el("span"));
     body.prepend(status);
@@ -6073,8 +6099,9 @@ function waitingNode(entry) {
       status.lastChild.textContent = current.error || `${label} (${count - busy.size}/${count})`;
       status.classList.toggle("error", Boolean(current.error));
       line.textContent = status.textContent;
-      message.chips.querySelectorAll(".reference").forEach((button, i) => {
-        const running = busy.has(message.refs[i].conversation);
+      refs.forEach(ref => {
+        const button = ref.querySelector(".reference");
+        const running = busy.has(ref.dataset.conversation);
         button.firstChild.replaceWith(icon(current.error ? "tree" : running ? "waiting" : "check"));
       });
     };
@@ -6242,14 +6269,15 @@ async function send(mode = "steer") {
   const folder = place(), parent = view.newParent;
   const images = view.images, files = view.files;
   let key = draftKey();
-  const message = withFiles(text, files.filter(f => !f.conversation));
-  const refs = files.filter(f => f.conversation), pics = images.length ? images.map(i => i.url) : null;
+  const message = withFiles(text, files);
+  // Only the draft contains active references. Attached files can include literal reference markup.
+  const payload = referencePayload(message, conversationRefs(text));
+  const pics = images.length ? images.map(i => i.url) : null;
   // The service's echo owns the turn number and rewind action. Keep the draft's labels until then.
   let first, delay;
   if (!view.session) {
-    const kinds = Object.fromEntries(draftCommands(text).map(t => [t.name, t.kind]));
+    const kinds = Object.fromEntries(draftTokens().filter(t => t.name).map(t => [t.name, t.kind]));
     first = userNode({ text: message, pics, command: { kinds } });
-    if (refs.length) first.prepend(view.treeUI.chips(refs));
     first.classList.add("pending-first");
     log.replaceChildren(first);
     toBottom();
@@ -6287,7 +6315,7 @@ async function send(mode = "steer") {
       ? () => openFolder(folder, parent) : () => guard(openSession)(key);
     toast("Message not sent. It is kept as a draft where you wrote it.", ["Go back", back]);
   };
-  if (first && (images.length || files.length)) {
+  if (first && (images.length || files.length || payload.references)) {
     // The draft key moves from the welcome page to the new session as soon as it opens.
     firstSendDraft = { get key() { return key; }, text: typed, images, files };
   }
@@ -6307,8 +6335,7 @@ async function send(mode = "steer") {
     if (!made) { giveBack(); return; }
     log.querySelector(".welcome")?.remove();
     view.sentPics = pics;
-    const body = { mode, text: message, images: images.map(({ name, data }) => ({ name, data })) };
-    if (refs.length) body.references = refs.map(f => f.conversation);
+    const body = { mode, ...payload, images: images.map(({ name, data }) => ({ name, data })) };
     const sentSession = view.session, sentState = view.state;
     const { result } = await api(at("message"), body);
     if (view.session !== sentSession) return;
@@ -6319,7 +6346,7 @@ async function send(mode = "steer") {
       // New services publish the authoritative queue over SSE, including to other tabs. Never add a
       // receipt from a late HTTP acknowledgement: the model may already have consumed that message.
       if (!Array.isArray(view.state?.queued_messages)) {
-        const entry = { text: body.text || IMAGE_ONLY_TEXT, mode, images };
+        const entry = { text: message || IMAGE_ONLY_TEXT, mode, images };
         view.waiting.push(waitingNode(entry));
         syncOutbox();
       }
@@ -7534,11 +7561,7 @@ function confirmRewind(id, n) {
 }
 
 function restoredDraft(text, typed, files) {
-  const refs = view.treeUI.split(text);
-  const message = splitMessageFiles(refs.text);
-  for (const ref of refs.items) {
-    if (!files.some(f => f.conversation === ref.conversation)) files.push(ref);
-  }
+  const message = splitMessageFiles(text);
   for (const file of message.files) {
     if (!files.some(f => f.path === file.path)) files.push(file);
   }
