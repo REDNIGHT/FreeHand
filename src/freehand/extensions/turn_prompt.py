@@ -1,6 +1,6 @@
 """Compose application instructions once per controller turn, in a stable order."""
 from freehand import session
-from freehand.extensions import auto_merge, bot_context, flow_memory, project_memory
+from freehand.extensions import auto_merge, bot_context, flow_handoff, flow_memory, project_memory
 
 
 def _flow_hint(c, info) -> str:
@@ -19,4 +19,5 @@ def suffix(c, *, command: dict) -> str:
     # An ordinary conversation can have a tree parent too.
     flow_id = info.get('tree_parent') if c.waterfall_stage else None
     return (auto_merge.prompt_suffix(c, manual=manual) + project_memory.prompt_suffix(c, info=info)
-            + flow_memory.prompt_suffix(c, flow_id) + bot_context.prompt_suffix(c) + _flow_hint(c, info))
+            + flow_memory.prompt_suffix(c, flow_id) + bot_context.prompt_suffix(c) + _flow_hint(c, info)
+            + flow_handoff.prompt_suffix(c.flow_handoff))

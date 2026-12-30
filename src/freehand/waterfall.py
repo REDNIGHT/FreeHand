@@ -11,7 +11,7 @@ import time
 
 from freehand import checkout_draft, checkout_guard, conversation_branch, conversation_tree, gitflow, hgflow, hgshares
 from freehand import project_access, session, tree_delete, vcs, waterfall_checkout, workbench
-from freehand.extensions import flow_memory
+from freehand.extensions import flow_handoff, flow_memory
 from freehand.runtime import auth
 from freehand.workbench import WorkbenchError, require
 
@@ -302,6 +302,7 @@ class Waterfall:
                     continue
                 flow = dict(id=fid, title=node['title'], **node['flow'], active=fid in self.active,
                             problem=self.problems.get(fid), archived=[])
+                flow.pop('last_execution', None)
                 try:
                     rows = self.rows(tree, fid)
                     if flow['active'] and self.active[fid] is None:
@@ -418,8 +419,8 @@ class Waterfall:
                 session.set_flag(c.dir, 'keep_empty', True)
                 (c.dir / FILE).unlink(missing_ok=True)
 
-    def update_flow(self, path, fid, *, held=None, order=None):
-        flow, children = conversation_tree.update_flow(path, fid, held=held, order=order)
+    def update_flow(self, path, fid, **changes):
+        flow, children = conversation_tree.update_flow(path, fid, **changes)
         self.notify_inputs(fid, children, flow['held'])
         return flow
 
@@ -435,6 +436,7 @@ class Waterfall:
 
     def change(self, tree, fid, rows, row, stage, *, held=None, stop=None, anchor=None, after=False):
         sid = row['id']
+        last_execution = None
         if anchor:
             require(stage == row['stage'] and anchor != sid and any(
                 r['id'] == anchor and STAGES[r['stage']] == STAGES[stage] for r in rows), STALE, 409)
@@ -446,6 +448,8 @@ class Waterfall:
             with c.lock:
                 if stage == 'running':
                     state['started_at'] = c.asked_at if c.busy else time.time()
+                if row['stage'] == 'running' and stage == 'done':
+                    last_execution = flow_handoff.completed(c)
                 if stage == 'queued':
                     require(not (c.stopping or c.elsewhere or c.locked_elsewhere() or c.wait_message
                                  or c.shell_proc is not None),
@@ -462,7 +466,8 @@ class Waterfall:
             pos = sum(STAGES[r['stage']] <= STAGES[stage] for r in rows)
         rows.insert(pos, dict(row, stage=stage))
         node = tree.empty_nodes[fid]
-        node['flow'] = self.update_flow(node['project'], fid, held=held, order=[r['id'] for r in rows])
+        node['flow'] = self.update_flow(node['project'], fid, held=held, order=[r['id'] for r in rows],
+                                        last_execution=last_execution)
 
     def create(self, path, fid, flow, data, *, session_options=None, run=RUN):
         root = Path(path)
@@ -551,7 +556,8 @@ class Waterfall:
             try:
                 self.change(tree, fid, rows, row, 'running', held=False)
                 if not c.busy:
-                    c.send(RESUME if resuming else row['run'], unattended=True)
+                    handoff = flow_handoff.snapshot(visible, sid, flow.get('last_execution'))
+                    c.send(RESUME if resuming else row['run'], unattended=True, flow_handoff=handoff)
             except Exception as exc:
                 # No turn started. Keep the original position, queue timestamp and message for a manual retry.
                 try:

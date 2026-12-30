@@ -1,4 +1,5 @@
 """Waterfall uses real checkout and session storage, and a local scripted model."""
+import json
 from pathlib import Path
 from queue import Queue
 import threading
@@ -78,6 +79,13 @@ def delayed_idle(board, monkeypatch):
     idle, pending = flow.on_idle, Queue()
     monkeypatch.setattr(flow, 'on_idle', lambda *args: pending.put(args))
     return lambda: idle(*pending.get(timeout=5))
+
+
+def execution_context(request):
+    prompt = request['instructions']
+    assert prompt.count('<flow_handoff>') == prompt.count('</flow_handoff>') == 1
+    assert 'flow show' in prompt and '<flow_handoff>' not in str(request['input'])
+    return json.loads(prompt.split('\n</flow_handoff>')[0].splitlines()[-1])
 
 
 def test_create_board_and_flow(board):
@@ -351,6 +359,7 @@ def test_failed_restore_after_switch_keeps_original_in_trash(board, tmp_path, mo
 def test_completed_turn_before_idle_notification_never_resumes(board, action, delayed_idle):
     hub = board.client.hub
     a, b = board.create(), board.create()
+    session.set_title(hub.controller(a).dir, '第一项')
     board.queue(a)
     board.queue(b)
     board.post('edit', id=b, run='execute B')
@@ -377,6 +386,7 @@ def test_completed_turn_before_idle_notification_never_resumes(board, action, de
         delayed_idle()  # A late notice from A must not consume B's result or redispatch it.
     wait_until(lambda: len(board.fake.requests) == 2 and not board.client.hub.controller(b).busy)
     assert board.fake.requests[1]['input'][-1]['content'][-1]['text'].endswith('execute B')
+    assert execution_context(board.fake.requests[1])['previous'] == dict(id=a, title='第一项', reply='done')
 
 
 def test_pause_after_final_reply_does_not_leave_a_stopped_task(board, delayed_idle):
@@ -446,15 +456,19 @@ def test_pause_and_manual_turn(board):
     c = board.client.hub.controller(a)
     wait_until(lambda: not c.busy and board.task(a)['stage'] == 'stopped')
     assert board.task(a)['stop']['reason'] == 'paused'
+    assert execution_context(board.fake.requests[0])['next']['id'] == b
+    session.set_title(board.client.hub.controller(b).dir, '更新后的任务名')
     board.post('edit', id=a, run='下一次排队的执行消息')
     c.send('manual')
     wait_until(lambda: not c.busy)
     assert board.state()['held'] and len(board.fake.requests) == 2
+    assert '<flow_handoff>' not in board.fake.requests[1]['instructions']
     board.post('start')
     wait_until(lambda: not board.state()['active'])
     assert [r['stage'] for r in board.state()['rows']] == ['done', 'done']
     assert len(board.fake.requests) == 4
     assert board.fake.requests[2]['input'][-1]['content'][-1]['text'] == '继续执行未完成的任务'
+    assert execution_context(board.fake.requests[2])['next'] == dict(id=b, title='更新后的任务名')
     assert board.task(a)['run'] == '下一次排队的执行消息'
     assert board.fake.requests[3]['input'][-1]['content'][-1]['text'].endswith(waterfall.RUN)
     board.queue(a)
@@ -640,6 +654,10 @@ def test_changed_queue_head_runs_before_old_head_replies(board, change):
             assert [r['id'] for r in board.state()['rows'] if r.get('waiting')] == [d]
             board.post('move', id=d, stage='prep')
         assert board.task(c)['stage'] == 'running'
+        wait_until(lambda: len(board.fake.requests) == 3)
+        context = execution_context(board.fake.requests[2])
+        assert context['previous']['id'] == a and context['previous']['reply'] == 'A'
+        assert context.get('next', {}).get('id') == (d if change == 'reorder' else None)
         assert controller.busy
         assert not any(r.get('waiting') for r in board.state()['rows'])
         finish_d.set()
@@ -714,6 +732,7 @@ def test_resume_follows_the_current_manual_turn_without_resending(board, interru
         wait_until(lambda: not controller.busy)
         controller.send('按新的方案处理')
         wait_until(lambda: len(board.fake.requests) == 2)
+        assert '<flow_handoff>' not in board.fake.requests[1]['instructions']
         board.post('start')
         assert board.task(a)['stage'] == 'running' and board.task(b)['stage'] == 'queued'
         assert controller.state()['waterfall_locked'] and not controller.waiting

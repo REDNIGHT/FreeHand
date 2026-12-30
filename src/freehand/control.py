@@ -177,6 +177,7 @@ class Controller:
         resumed = bool(self.agent.start())
         session.fill_missing_window(self.agent.cfg)
         self.waterfall_stage = (waterfall.load_task(self.dir) or {}).get("stage")
+        self.flow_handoff: dict | None = None
         session.apply_conversation_settings(self.agent)
         self.fresh = not resumed or not self.agent.items
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
@@ -653,7 +654,8 @@ class Controller:
             raise ControlError("Pause the flow before sending. 请先暂停本流再发送消息。")
 
     def send(self, text: str | Resume, images: list[tuple[str, bytes]] | None = None, mode: str = "steer",
-             *, display: dict[str, Any] | None = None, queue_id: str = "", unattended: bool = False) -> str:
+             *, display: dict[str, Any] | None = None, queue_id: str = "", unattended: bool = False,
+             flow_handoff: dict | None = None) -> str:
         """Start a turn, steer the running one, or defer a separate turn until it finishes.
         Returns "started" or "queued". Raises ControlError when there is nothing to sign a request with."""
         if mode not in ("steer", "queue"):
@@ -710,6 +712,7 @@ class Controller:
                 self.agent.load_prompt()
             self.agent.reset_cancel()
             self.stopping = False
+            self.flow_handoff = flow_handoff
             self.last_turn = None  # A pause may arrive before the new worker starts.
             self.busy = True
             self.asked_at = time.time()
@@ -1076,6 +1079,7 @@ class Controller:
             return False
         finally:
             self.agent.prompt = base_prompt
+            self.flow_handoff = None
             self.agent.tools_gate = None
             self.questions.finish_turn(status in ("replied", "done"))
         if self.agent.meta["tool_calls"] > tools_before:

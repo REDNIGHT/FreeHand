@@ -141,6 +141,7 @@
 | F040 | `web/project-panel.*`、`workbench.py`、`task_panel.py` | 复用项目脚本、资料目录与 F033 快照；不新建会话 |
 | F040 AI 项目规则 | `web/project-rules.js`、`project_rules.py` | 多工具规则预览、编辑、创建、导入及 AI 整理草稿 |
 | F041 | `waterfall.py`、`waterfall_checkout.py`、`web/waterfall.*` | `flow` 存顺序与暂停状态；`waterfall.json` 存阶段、排队时间、消息、停止原因与是否等待回复 |
+| F041 执行交接 | `waterfall.py`、`extensions/flow_handoff.py`、`extensions/turn_prompt.py` | 每条流只记最近一次正常执行结果 |
 | F041 流记忆 | `extensions/flow_memory.py`、`waterfall.py` | `flow-memory/<流 ID>.json` 按流保存，默认关闭 |
 | F041 流命令 | `commands/flow.py`、`commands/flow_config.py`、`workbench.py` | 查询项目流；置顶对话建任务、配置、发消息、排队 |
 | F042 | `connections.py`、`control.py`、`ui.py`、`web/app.js` | 按会话更新路由，跨格式转换历史，不切换全局连接 |
@@ -213,8 +214,10 @@ F041 普通面板各流独立居中执行区，置顶、准备和排队超出中
 F041 左下版本按钮与归档互斥展开；按工作树展示最近 30 条提交、合并连线和提交详情，不与对话绑定。
 F041 每条流可将多个准备对话置顶用于管理。仅有置顶对话时在准备区上方显示，按最近置顶排序；可手动聊天，
 不参与排队。取消置顶回到准备，归档或删除后恢复不自动置顶。
-F041 默认每轮仅为流内对话追加一句身份提示和 `flow --help` 入口，区分普通任务和置顶管理对话。
-不附带流名、阶段或其他对话，不写入聊天历史。
+F041 流内对话每轮都有一句身份提示和 `flow --help` 入口，区分普通任务和置顶管理对话。手动聊天不自动提供前后任务。
+仅在流自动执行或继续并发起新回合时，临时附加本流结束区数量、后续排队数量及相邻任务信息，不写入聊天历史。
+上一项取最近正常执行结束且仍在结束区的对话 ID、标题及最终回复前 300 字符，不代表验收通过；手动移入或排序不算执行。
+下一项只给派发时实际队首的 ID 和标题，不附带执行消息。无对应任务则省略，排除自身、归档和删除的对话。
 F041 `freehand flow list` 按需列出同项目流，并返回当前对话所属流和阶段；`flow show [流 ID]` 默认查本流，
 列出任务标题、阶段、状态和执行顺序（队首为 1）。加 `--archived` 包含归档。正文另用 `conversation show/search` 读取。
 桌面或网页的置顶对话可在当前回合按用户要求管理本流：`flow create 标题` 只创建准备任务；`flow send 对话ID`
@@ -626,6 +629,7 @@ F060 最近 64 轮每轮可存一枚书签，当前轮记录阅读行，其他�
 | F039 | `test_read_only.py`、`test_web_read_only.py`、`test_web_compact_composer.py` |
 | F040 | `test_web_project_panel.py`、`test_web_conversation_tree.py` |
 | F041 | `test_waterfall.py`、`test_web_waterfall.py`、`test_web_layout.py`；[跨平台验收](todo/瀑布流.md#跨平台验收) |
+| F041 执行交接 | `test_flow_handoff.py`、`test_waterfall.py` |
 | F041 流记忆 | `test_flow_memory.py`、`test_web_waterfall.py` |
 | F041 流命令 | `test_flow_command.py`、`test_web_waterfall.py` |
 | F042 | `test_session_connection_move.py`、`test_terminal_model_connections.py`、`test_web_model_picker_groups.py` |
