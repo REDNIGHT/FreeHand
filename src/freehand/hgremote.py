@@ -75,7 +75,8 @@ def edit(root: Path, name: str, url: str, adding: bool) -> None:
         Path(tmp.name).unlink(missing_ok=True)
 
 
-def operate(root: Path, data: dict, *, revision: str | None = None) -> dict:
+def operate(root: Path, data: dict, *, revision: str | None = None,
+            branch: str | None = None, check_branch: str | None = None) -> dict:
     action, name, url = data['action'], data.get('name'), data.get('url')
     require(session.trust(root) is True, 'Use the trusted main repository for remote operations.', 403)
     require(data.get('confirm') is True and isinstance(name, str) and NAME.fullmatch(name),
@@ -93,8 +94,16 @@ def operate(root: Path, data: dict, *, revision: str | None = None) -> dict:
     direction = 'incoming' if action in ('incoming', 'pull') else 'outgoing'
     try:
         scope = ['-r', revision] if revision else []
-        raw = hg(root, direction, *scope, '-q', '-T', '{dict(node,branch,desc)|json}\n', '--', url, allowed=(0, 1))
+        template = '{dict(node,branch,desc)|json}\n'
+        if branch:
+            scope = ['-b', branch]
+            template = '{dict(node,branch,p1node,p2node)|json}\n'
+        elif check_branch:
+            template = '{dict(branch)|json}\n'
+        raw = hg(root, direction, *scope, '-q', '-T', template, '--', url, allowed=(0, 1))
         rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
+        if check_branch:
+            return {'total': sum(r['branch'] == check_branch for r in rows)}
         digest = hashlib.sha256((direction + url + raw).encode()).hexdigest()
         if action == direction:
             return {'changesets': rows[:100], 'total': len(rows), 'preview': digest}
@@ -104,6 +113,10 @@ def operate(root: Path, data: dict, *, revision: str | None = None) -> dict:
                 'Use the Mercurial CLI for a large synchronization.')
         revisions = [arg for r in rows for arg in ('-r', r['node'])]
         hg(root, action, *revisions, '--', url)
+        if branch:
+            parents = {row[p] for row in rows for p in ('p1node', 'p2node')}
+            heads = [r['node'] for r in rows if r['branch'] == branch and r['node'] not in parents]
+            return {'total': len(rows), 'heads': heads}
         return {'total': len(rows)}
     except (HgError, json.JSONDecodeError):
         # Remote diagnostics may contain credentials supplied by a configured auth helper.

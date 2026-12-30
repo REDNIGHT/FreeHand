@@ -749,3 +749,52 @@ def test_push_from_mainline_requires_confirmation(client, chrome_page, tmp_path)
     click(page, '.mainline-push')
     page.wait_for("document.querySelector('.mainline-push:disabled')?.textContent.includes('已同步')")
     assert not page.eval('dialog.open') and not page.exceptions
+
+
+def test_remote_pull_confirms_fast_forward_and_push_divergence_queues_once(client, chrome_page, tmp_path, monkeypatch):
+    root, remote = client.hub.cwd, tmp_path / 'test.git'
+    targets.repo(root, remote)
+    wb.git(tmp_path, 'clone', str(remote), 'peer')
+    peer = tmp_path / 'peer'
+    commit(peer, 'from remote')
+    wb.git(peer, 'push', 'origin', 'main')
+    wb.git(root, 'fetch', 'origin')
+    sid = wb.create(client)
+    c = client.hub.controller(sid)
+    sent = []
+    monkeypatch.setattr(c, 'send', lambda text, *, mode: sent.append((text, mode)) or 'queued')
+    page = chrome_page
+    start(page, client, sid)
+    page.eval("freehandLanguage('zh')")
+    page.wait_for("!!document.querySelector('.merge-target[data-status=merged]')")
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.mainline-pull:enabled[data-count=\"1\"]')")
+    assert page.eval("[...document.querySelectorAll('.merge-actions button')].map(e => e.textContent)") == [
+        'main → origin/main', 'main ← origin/main']
+    review_screenshots(page, 'mainline-pull')
+    click(page, '.mainline-pull')
+    page.wait_for("!!document.querySelector('dialog[open] .ink')")
+    assert page.eval("dialog.textContent.includes('origin/main') && dialog.textContent.includes('1 个提交')")
+    review_screenshots(page, 'pull-confirm')
+    click(page, 'dialog[open] .btn:not(.ink)')
+    assert (root / 'a.txt').read_text() == 'one\n'
+    click(page, '.merge-target')
+    page.wait_for("!!document.querySelector('.mainline-pull:enabled')")
+    click(page, '.mainline-pull')
+    page.wait_for("!!document.querySelector('dialog[open] .ink')")
+    click(page, 'dialog[open] .ink')
+    page.wait_for("!!document.querySelector('.merge-target:enabled')")
+    assert (root / 'a.txt').read_text() == 'from remote' and not sent
+    commit(root, 'local work')
+    commit(peer, 'remote work')
+    wb.git(peer, 'push', 'origin', 'main')
+    wb.git(root, 'fetch', 'origin')
+    page.eval('freehandPanels.refresh()')
+    click(page, '.merge-target')
+    page.wait_for("document.querySelectorAll('.merge-actions [data-count]').length === 2")
+    review_screenshots(page, 'remote-diverged')
+    click(page, '.mainline-push')
+    page.wait_for("!document.querySelector('.targets-menu') && !!document.querySelector('.merge-target:enabled')")
+    assert len(sent) == 1 and sent[0][1] == 'queue' and '不要推送' in sent[0][0]
+    assert wb.git(remote, 'show', 'main:a.txt') == 'remote work'
+    assert not page.eval('dialog.open') and not page.exceptions

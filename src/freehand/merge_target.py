@@ -185,6 +185,10 @@ def handoff(c, state: dict, dest: Path | None, reason: str, *, incoming=False) -
     text = (f'{task}原因：{reason}\n分支和目录信息：{details}\n'
             '请先核对分支和工作树，全程不切换当前分支，完成后留在原分支，不推送。保留双方改动；'
             '如有其他任务占用、未提交修改或无法确定的冲突，请先询问我。')
+    return deliver(c, text)
+
+
+def deliver(c, text: str) -> dict:
     try:
         return {'handoff': c.send(text, mode='queue')}
     except ControlError as exc:
@@ -252,7 +256,7 @@ def _set_ai_merge(c, cwd: Path, data: dict) -> dict:
 
 def operate(bench, c, cwd: Path, data: dict) -> dict:
     require(data.get('expected_cwd') == str(cwd), STALE, 409)
-    if data.get('action') in ('push-info', 'push-preview', 'push'):
+    if data.get('action') in ('push-info', 'push-preview', 'push', 'pull-preview', 'pull'):
         from freehand import mainline_push
         return mainline_push.operate(bench, c, cwd, data)
     if data.get('action') == 'ai-merge':

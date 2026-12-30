@@ -230,7 +230,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     if (toggleMenuClosed(trigger)) return;
     closeMenus();
     const here = placeKey(), footer = el('div', 'merge-footer');
-    let bookmarks = [], push;
+    let bookmarks = [], remoteActions;
     const reload = refRefresh(state?.vcs === 'hg' ? tr('Refresh') : tr('Refresh mainline branches'), () => load(true));
     reload.stamp(state);
     const heading = el('div', 'ref-heading');
@@ -247,19 +247,19 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         footer.append(el('div', 'sub', hint));
       }
       const actions = trigger === anchor && (s.target || s.targetBookmark);
-      const canPush = actions && !s.preview && s.sourceId && s.sourceId === s.targetId && isMainline(s)
+      const canSync = actions && !s.preview && s.sourceId && s.sourceId === s.targetId && isMainline(s)
         && !s.branch_error && s.branch === (s.assigned_branch ?? s.branch);
-      const rows = entriesFor(s, here, heading, actions && !canPush ? footer : null, bookmarks, trigger === anchor);
-      if (canPush) {
+      const rows = entriesFor(s, here, heading, actions && !canSync ? footer : null, bookmarks, trigger === anchor);
+      if (canSync) {
         const key = JSON.stringify([s.branch, s.bookmark, s.sourceId]);
-        if (push?.key !== key) push = { key, row: pushRow(s, here) };
-        footer.append(push.row);
+        if (remoteActions?.key !== key) remoteActions = { key, row: remoteRow(s, here) };
+        footer.append(remoteActions.row);
       }
       footer.hidden = !footer.childElementCount;
       redraw(rows, loading);
     };
     async function load(force = false) {
-      if (force) push = null;
+      if (force) remoteActions = null;
       reload.disabled = true;
       const repaint = () => paint(true);
       showSummary = repaint;
@@ -308,55 +308,91 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     }
     await load();
   }
-  function pushRow(s, here) {
+  function direction(b, current, arrow, main, count) {
+    b.replaceChildren(el('span', 'raw', current), ` ${arrow} `, el('span', 'raw', main));
+    b.title = b.textContent;
+    if (count > 0) {
+      b.dataset.count = count;
+      b.title += tr(count === 1 ? ' ($1 commit)' : ' ($1 commits)', count);
+      b.setAttribute('aria-label', b.title);
+    }
+  }
+  function showHandoff(result) {
+    if (result.handoff) toast(result.handoff === 'queued'
+      ? tr('Merge failed. Queued for AI.') : tr('Merge failed. Sent to AI.'));
+    else if (result.deliveryError) toast(tr('Merge failed. AI handoff failed: ') + result.deliveryError);
+    else return false;
+    return true;
+  }
+  function remoteRow(s, here) {
     const row = el('div', 'merge-actions');
-    const send = button('mainline-push', '', el('span', '', tr('Loading…')));
-    send.disabled = true;
-    row.append(send);
     const request = (action, extra) => post('merge-target', { action, expected_cwd: s.cwd, branch: s.branch,
       destination: s.destination, sourceId: s.sourceId, ...extra });
-    const label = text => {
-      send.title = text;
-      send.firstChild.textContent = text;
-    };
+    const local = s.bookmark || s.branch;
+    const send = button('mainline-push', '', tr('Loading…'));
+    const receive = button('mainline-pull');
+    send.disabled = receive.disabled = true;
+    row.append(send);
     request('push-info').then(plan => {
-      if (!plan.remote) return label(`${tr('Remotes')} · ${tr('Not set')}`);
-      label(`${tr('Push')} → ${plan.remote}`);
-      if (plan.ahead) send.dataset.count = plan.ahead;
-      send.disabled = false;
-      send.onclick = guard(async () => {
+      if (!plan.remote) {
+        send.textContent = `${tr('Remotes')} · ${tr('Not set')}`;
+        return;
+      }
+      row.prepend(el('div', 'sub', tr('On conflict, ask AI in this chat to take over.')));
+      row.append(receive);
+      bind(send, plan, false);
+      bind(receive, plan, true);
+    }).catch(err => {
+      send.textContent = tr('Unavailable');
+      send.title = err.message;
+    });
+    function bind(control, plan, pull) {
+      const action = pull ? 'pull' : 'push', label = pull ? tr('Pull') : tr('Push');
+      const remote = pull ? plan.pullRemote : plan.remote;
+      const url = pull ? plan.pullUrl : plan.url;
+      direction(control, local, pull ? '←' : '→', remote, pull ? plan.behind : plan.ahead);
+      control.title = `${label}: ${control.title}`;
+      control.setAttribute('aria-label', control.title);
+      control.disabled = false;
+      control.onclick = guard(async () => {
         if (here !== placeKey() || anchor.disabled) return;
-        send.disabled = true;
-        label(tr('Checking connection…'));
+        const nodes = [...control.childNodes];
+        control.disabled = true;
+        control.textContent = tr('Checking connection…');
         setActionsBusy(true);
         try {
-          const check = await request('push-preview', { plan, confirm: true });
-          if (!row.isConnected || here !== placeKey()) return;
+          const check = await request(`${action}-preview`, { plan, confirm: true });
+          if (here !== placeKey()) return;
+          if (showHandoff(check)) { closeMenus(); return; }
+          if (!row.isConnected) return;
           if (check.total === 0) {
-            delete send.dataset.count;
-            label(`${tr('Up to date')} · ${plan.remote}`);
+            delete control.dataset.count;
+            control.textContent = pull ? tr('Pull $1 commits from $2', 0, remote) : `${tr('Up to date')} · ${remote}`;
+            control.setAttribute('aria-label', control.textContent);
+            control.title = control.textContent;
             return;
           }
           closeMenus();
-          const source = s.bookmark || s.branch;
-          const detail = tr(check.total === 1 ? '$1 commit on $2 goes to $3.' : '$1 commits on $2 go to $3.',
-            check.total, source, plan.remote);
-          if (!await confirmDialog(tr('Push?'), detail + (plan.url ? `\n${plan.url}` : ''), tr('Push'))
-              || here !== placeKey()) return;
-          await request('push', { plan, confirm: true, preview: check.preview });
-          if (here === placeKey()) toast(tr('Pushed'));
+          const detail = pull
+            ? tr(check.total === 1 ? 'Pull $1 commit from $2' : 'Pull $1 commits from $2', check.total, remote)
+            : tr(check.total === 1 ? '$1 commit on $2 goes to $3.' : '$1 commits on $2 go to $3.',
+              check.total, local, remote);
+          const notice = pull ? `\n${tr('On conflict, ask AI in this chat to take over.')}` : '';
+          const message = detail + (url ? `\n${url}` : '') + notice;
+          if (!await confirmDialog(pull ? tr('Pull?') : tr('Push?'), message, label) || here !== placeKey()) return;
+          const result = await request(action, { plan, confirm: true, preview: check.preview });
+          if (here !== placeKey()) return;
+          if (!showHandoff(result)) toast(pull ? tr('Pulled') : tr('Pushed'));
+          if (pull) refresh({ pr: false });
         } catch (err) {
-          label(`${tr('Push')} → ${plan.remote}`);
-          send.disabled = false;
+          control.replaceChildren(...nodes);
+          control.disabled = false;
           throw err;
         } finally {
           setActionsBusy(false);
         }
       });
-    }).catch(err => {
-      label(tr('Unavailable'));
-      send.title = err.message;
-    });
+    }
     return row;
   }
   function setActionsBusy(busy) {
@@ -390,12 +426,7 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
         }
         if (result.merged) {
           if (action === 'merge-from-main' && state === s) draw({ ...s, incoming: false });
-        } else if (result.handoff) toast(result.handoff === 'queued'
-          ? tr('Merge failed. Queued for AI.')
-          : tr('Merge failed. Sent to AI.'));
-        else if (result.deliveryError) {
-          toast(tr('Merge failed. AI handoff failed: ') + result.deliveryError);
-        } else toast(result.reason);
+        } else if (!showHandoff(result)) toast(result.reason);
         if (result.retained) notice(tr('Worktree retained: ') + result.retained);
       } finally {
         setActionsBusy(false);
@@ -456,22 +487,13 @@ window.freehandMergeTarget = ({ tr, button, bar, chip, picker, refLabel, placeKe
     const intoMain = s.merged === false, fromMain = !!s.incoming, allowAuto = live && !isMainline(s);
     const dest = s.destination;
     const [current, main] = live ? mergeLabels(s) : [s.branch, s.targetBookmark || s.target];
-    function direction(b, arrow, count) {
-      b.replaceChildren(el('span', 'raw', current), ` ${arrow} `, el('span', 'raw', main));
-      b.title = b.textContent;
-      if (count > 0) {
-        b.dataset.count = count;
-        b.title += tr(count === 1 ? ' ($1 commit)' : ' ($1 commits)', count);
-        b.setAttribute('aria-label', b.title);
-      }
-    }
     const incoming = button('merge-from-main');
-    direction(incoming, '←', s.incoming && s.behind);
+    direction(incoming, current, '←', main, s.incoming && s.behind);
     incoming.disabled = !fromMain;
     if (live && !fromMain) incoming.title += tr(' (already included)');
     incoming.addEventListener('click', act('merge-from-main', s.target, s.destination));
     const action = button('merge-now');
-    direction(action, '→', !s.merged && s.ahead);
+    direction(action, current, '→', main, !s.merged && s.ahead);
     action.disabled = !intoMain;
     action.addEventListener('click', act('merge', s.target, s.destination));
     if (dest && dest.path !== s.mainRoot) footer.append(el('div', 'sub raw', dest.path));
