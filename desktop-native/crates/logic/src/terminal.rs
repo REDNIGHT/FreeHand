@@ -954,14 +954,17 @@ mod tests {
         assert_eq!(s.text(false), "hello\nworld");
         s.write("!");
         assert_eq!(s.text(false), "hello\nworld!");
-        s.write("xxxxx");
-        assert_eq!(s.text(false), "hello\nworld!xxxx");
-        s.write("y");
-        assert_eq!(s.text(false), "world!xxxx\ny");
-        assert_eq!(s.text(true), "hello\nworld!xxxx\ny");
-        s.write("\x1b[1;31mR\x1b[0m");
-        let runs = s.runs(false);
-        assert!(runs[0].iter().any(|(text, style, _)| text == "R" && style.contains("color:#cd3131")));
+        let mut w = Screen::new(2, 10);
+        w.write("abcdefghij");
+        assert_eq!(w.text(false), "abcdefghij");
+        w.write("k");
+        assert_eq!(w.text(false), "abcdefghij\nk");
+        w.write("lmnopqrstu");
+        assert_eq!(w.text(false), "klmnopqrst\nu");
+        assert_eq!(w.text(true), "abcdefghij\nklmnopqrst\nu");
+        w.write("\x1b[1;31mR\x1b[0m");
+        let runs = w.runs(false);
+        assert!(runs.iter().flatten().any(|(text, style, _)| text == "R" && style.contains("color:#cd3131")));
     }
 
     #[test]
