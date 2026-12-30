@@ -2104,12 +2104,11 @@ export default {
   "Initial branch": "Başlangıç şubesi",
   "Initial named branch": "İlk isim şubesi",
   "Input is disabled.": "Giriş devre dışı.",
-  "Input locked": "Giriş kilitli",
-  "Input locked. Click the keyboard icon to change modes.":
-    "Giriş kilitlendi. Modları değiştirmek için klavye simgesine tıklayın.",
-  "Input locked. Scheduling is disabled.": "Giriş kapalıdır.Giriş süresi kapalı.",
-  "Input locked. Unlock to re-enable scheduled tasks manually.":
-    "Giriş kilitli. Yapılacakları elle yeniden etkinleştirmek için kilit aç.",
+  "Sending disabled": "Gönderim kapalı",
+  "Sending disabled. You can still edit your draft.": "Gönderim kapalı. Taslağınızı düzenlemeye devam edebilirsiniz.",
+  "Scheduling is unavailable while sending is disabled.": "Gönderim kapalıyken zamanlama kullanılamaz.",
+  "Sending disabled. Allow sending before re-enabling scheduled tasks.":
+    "Gönderim kapalı. Zamanlanmış görevleri yeniden etkinleştirmeden önce gönderime izin verin.",
   "Invalid branch name.": "Geçersiz şube adı.",
   "Invalid branch settings": "Geçersiz şube ayarları",
   "Invalid local time": "Geçersiz yerel saat",

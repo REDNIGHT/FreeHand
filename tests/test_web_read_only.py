@@ -1,7 +1,7 @@
 """Exercise the composer against a temporary project and a scripted model."""
 import json
 
-from browser_ui import click, review_screenshots
+from browser_ui import click, key, review_screenshots
 from freehand.extensions import read_only
 import test_web_e2e as e2e
 from test_web_workbench import start
@@ -66,7 +66,8 @@ def test_welcome_keeps_an_active_mode_accessible_until_reset(client, chrome_page
     client.hub.controller(sid).configure('input_locked', True)
     page = chrome_page
     start(page, client, sid)
-    page.wait_for("!!document.querySelector('#log > .welcome') && !$('model').hidden && input.disabled")
+    page.wait_for("!!document.querySelector('#log > .welcome') && !$('model').hidden && $('send').disabled")
+    assert not page.eval('input.disabled')
     click(page, '#read-only')
     click(page, '.input-modes .read_only')
     page.wait_for("view.state.read_only && !$('read-only').disabled")
@@ -76,7 +77,7 @@ def test_welcome_keeps_an_active_mode_accessible_until_reset(client, chrome_page
     assert not model.requests and not page.exceptions
 
 
-def test_lock_input_preserves_draft_and_pauses_scheduling(client, chrome_page, model):
+def test_send_lock_keeps_draft_and_attachments_editable(client, chrome_page, model):
     page = chrome_page
     sid = existing_session(client)
     start(page, client, sid)
@@ -88,19 +89,27 @@ def test_lock_input_preserves_draft_and_pauses_scheduling(client, chrome_page, m
     assert page.eval("document.querySelectorAll('.input-modes button').length") == 3
     review_screenshots(page, 'mode-menu')
     click(page, '.input-modes .input_locked')
-    page.wait_for("view.state.input_locked && !view.savingMode && $('read-only').title === '禁止输入'")
-    assert page.eval("$('input').disabled && $('attach').disabled && $('send').disabled && !view.state.read_only")
+    page.wait_for("view.state.input_locked && !view.savingMode && $('read-only').title === '禁止发送'")
+    assert page.eval("!input.disabled && !$('attach').disabled && $('send').disabled && !view.state.read_only")
+    click(page, '#input')
+    page.call('Input.insertText', {'text': '，继续编辑'})
+    key(page, 'Enter')
+    key(page, 'Enter', modifiers=4)
+    assert page.eval("input.value === '保留这份草稿，继续编辑' && !view.sending && $('send').disabled")
     assert page.eval("$('read-only').querySelector('path').getAttribute('d') === ICONS.keyboardOff")
     page.eval("const dt = new DataTransfer(); dt.items.add(new File(['a'], 'a.txt', {type:'text/plain'})); "
               "document.dispatchEvent(new DragEvent('drop', {dataTransfer:dt})); send('queue')")
-    assert page.eval("!view.files.length && !view.sending && input.value === '保留这份草稿'")
-    review_screenshots(page, 'input-locked')
+    page.wait_for("view.files.length === 1 && !pendingAttachments().length")
+    assert page.eval("!view.sending && $('send').disabled && !$('thumbs').inert")
+    review_screenshots(page, 'sending-disabled')
+    click(page, '#thumbs button[aria-label]')
+    page.wait_for("!view.files.length")
     start(page, client, sid)
-    page.wait_for("view.state.input_locked && $('input').disabled")
+    page.wait_for("view.state.input_locked && !input.disabled && $('send').disabled")
     click(page, '#read-only')
     click(page, '.input-modes .read_only')
     page.wait_for("view.state.read_only && !view.state.input_locked && !$('input').disabled")
-    assert page.eval("input.value === '保留这份草稿' && !$('attach').disabled && !$('send').disabled")
+    assert page.eval("input.value === '保留这份草稿，继续编辑' && !$('attach').disabled && !$('send').disabled")
     assert not model.requests and not page.exceptions
 
 
@@ -116,17 +125,17 @@ def test_scheduler_panel_and_empty_input_follow_mode(client, chrome_page, model)
     click(page, '.input-modes .input_locked')
     page.wait_for("document.querySelector('.wake-panel')?.textContent.includes('定时任务已禁用')")
     assert not page.eval("document.querySelector('.wake-panel').textContent.includes('立即唤醒')")
-    page.wait_for("input.placeholder.includes('禁止输入')")
+    page.wait_for("input.placeholder.includes('禁止发送')")
     review_screenshots(page, 'locked-scheduler')
     start(page, client, sid)
-    page.wait_for("input.disabled && view.state.input_locked")
+    page.wait_for("!input.disabled && view.state.input_locked && $('send').disabled")
     page.eval('freehandLanguage("en")')
-    page.wait_for("input.placeholder.includes('Input locked')")
+    page.wait_for("input.placeholder.includes('Sending disabled')")
     page.eval('freehandLanguage("zh")')
-    page.wait_for("input.placeholder.includes('禁止输入')")
+    page.wait_for("input.placeholder.includes('禁止发送')")
     click(page, '#read-only')
     click(page, '.input-modes .normal')
-    page.wait_for("!input.disabled && !input.placeholder.includes('禁止输入')")
+    page.wait_for("!input.disabled && !input.placeholder.includes('禁止发送')")
     assert client.hub.scheduler.store.get(sid)['state'] == 'paused'
     assert not model.requests and not page.exceptions
 

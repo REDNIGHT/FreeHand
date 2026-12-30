@@ -7,12 +7,13 @@ import pytest
 from browser_ui import click, key, review_screenshots
 from fakes import say
 from freehand import session
-from test_waterfall import board as fixture
+from test_waterfall import board as fixture, delayed_idle as delay_fixture
 from test_web_e2e import chrome_page as browser
 from test_web_workbench import start
 from test_workbench import create
 
 board = fixture
+delayed_idle = delay_fixture
 chrome_page = browser
 
 
@@ -608,11 +609,10 @@ def test_create_and_execute(board, chrome_page):
     assert len(board.fake.requests) == 1 and '下次执行时补充搜索示例' not in str(board.fake.requests[0])
 
 
-def test_pause_completed_task_before_poll_continues_with_next_task(board, chrome_page):
+def test_pause_before_idle_notification_continues_with_next_task(board, chrome_page, delayed_idle):
     from repl_driver import wait_until
 
     hub = board.client.hub
-    hub.waterfall.close()
     board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
     a, b = board.create(), board.create()
     for sid, title in [(a, '检查搜索排序'), (b, '检查结果高亮')]:
@@ -632,15 +632,49 @@ def test_pause_completed_task_before_poll_continues_with_next_task(board, chrome
     click(page, button)
     page.wait_for("!!document.querySelector('.wf-dot.done') && !!document.querySelector('.wf-task dd.done')")
     assert page.eval("!$('input').disabled && !!document.querySelector('.wf-control.held')")
+    delayed_idle()
     assert board.task(b)['stage'] == 'queued' and len(board.fake.requests) == 1
     review_screenshots(page, 'waterfall-paused-after-reply')
     click(page, button)
     wait_until(lambda: len(board.fake.requests) == 2 and not hub.controller(b).busy)
     assert board.fake.requests[1]['input'][-1]['content'][-1]['text'].endswith('检查结果高亮。')
-    click(page, '#waterfall .side-tools > button[aria-label=刷新流]')
+    delayed_idle()
     page.wait_for("document.querySelectorAll('.wf-dot.done').length === 2 && !$('input').disabled")
     flow = next(f for f in board.flows() if f['id'] == board.flow)
     assert not flow['active'] and not flow['held'] and not page.exceptions
+
+
+def test_busy_flow_task_keeps_draft_instead_of_steering_or_queuing(board, chrome_page):
+    page = chrome_page
+    board.flow = board.post('add', directory='search', branch='feature/search', **board.source)['id']
+    sid = board.create()
+    c = board.client.hub.controller(sid)
+    session.set_title(c.dir, '检查搜索排序')
+    release = threading.Event()
+    board.fake.script[0] = lambda body: release.wait(30) and [say('已核对排序规则。')]
+    show(board, page)
+    click(page, f'.wf-dot[data-id="{sid}"]')
+    page.wait_for(f"view.session === '{sid}' && view.state.waterfall_stage === 'prep'")
+    try:
+        assert '排队' not in page.eval("$('send').title")
+        page.eval("setInput('请核对搜索结果的排序规则。')")
+        click(page, '#send')
+        page.wait_for('view.state.busy && !input.disabled')
+        page.eval('input.focus()')
+        page.call('Input.insertText', {'text': '再检查同分时的排序。'})
+        for modifier in (0, 2, 4):
+            key(page, 'Enter', modifiers=modifier)
+            assert page.eval("input.value === '再检查同分时的排序。' && $('send').classList.contains('stop')")
+        assert page.eval("!$('send').disabled && $('outbox').hidden && !view.state.stopping")
+        review_screenshots(page, 'waterfall-busy-draft')
+    finally:
+        release.set()
+    page.wait_for("!view.state.busy && !$('send').classList.contains('stop')")
+    assert page.eval('input.value') == '再检查同分时的排序。'
+    assert len(board.fake.requests) == 1
+    key(page, 'Enter')
+    page.wait_for("!view.state.busy && !input.value && log.textContent.includes('next')")
+    assert len(board.fake.requests) == 2 and not page.exceptions
 
 
 def test_pause_allows_queue_messages_and_continue_returns_to_the_same_task(board, chrome_page):

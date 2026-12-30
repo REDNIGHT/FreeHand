@@ -40,7 +40,7 @@
   Web、终端与无头执行使用原生 Git/Hg 命令；不提供回合内切换会话的
   专用 CLI 或通信桥。用户通过工作台切换会话目录；仍兼容旧的多目录快照。F018 的单独任务交接不受影响。
 - `extensions/turn_prompt.py`（F028、F037、F041、F065、F068）是 `Controller.turn` 追加系统提示词的唯一组合入口。
-  依次组合自动提交、自动合并、项目记忆、流记忆、Bot 和流身份提示。每轮开始生成一次，工具续请求复用，退出时在 `finally` 恢复原提示词。
+  依次组合自动提交、自动合并、项目记忆、流记忆、Bot、流身份和执行交接。每轮开始生成一次，工具续请求复用，退出时在 `finally` 恢复原提示词。
   Web、桌面及经该控制器唤醒的定时轮次使用同一路径；不改变终端首条消息，不把附加段写入用户消息或历史。
 - F063：`net_skills.py` 在配置目录的 `net-skills/<库 ID>/` 缓存技能包和本库 `config.json`，不注册为个人技能。
   网页和桌面输入 `//` 时只补全激活的库；由 `usercommands.py` 展开手动调用，不自动提供整库索引。
@@ -283,12 +283,18 @@ Hg、SVG、对话树和调度业务分别保留在已有独立模块，不为统
 `conversation-tree.json` 的 `empty_nodes` 和 `children` 管理流定义、顺序及归属。`waterfall.py` 独立读写会话目录的
 `waterfall.json`，存 `stage`、`queued_at`、`run`，停止时另存 `stop` 原因。普通对话不建文件。
 管理对话的 `flow_pinned_at` 存在 `session.json`；内部仍为准备阶段，不参与调度，也不改动流内顺序。
-`Waterfall.tick()` 每 5 秒检查已启动的流。对话空闲后读取 `Controller.last_turn` 判定结果，不依赖结束回调推进。
+`Controller` 在对话锁内保留所属流信息，释放锁后调用 `Waterfall.on_idle()`；外部进程结束沿用 `Controller.watch()`。
+`turn_end` 只记录结果，真正空闲后才读取 `last_turn`、核对当前执行项并接续最新队首。无独立调度轮询和永久监听器。
+流内对话不插话或追加下一回合，`/wait` 仍由独立的等待机制处理。升级时核对锁外通知、延迟通知和外部占用释放。
 即使当前回合未结束，排队和消息编辑也立即原子写入任务文件；只读模式切换等到空闲。
 处理中排队或暂停时给排队项发送消息，写入 `awaiting_reply`，正常回复后清除。重启仍未完成则保留原位并阻止派发。
 解除流绑定时移除文件，使用 `session.json` 的 `keep_empty` 保留尚无消息的任务。
 版本区展开时按工作树读取历史，执行结束后仅在对应工作树 HEAD 变化时更新；任务不记录提交。
 `extensions/turn_prompt.py` 仅在流内提示身份和 `flow --help`，仅准备阶段读取本会话的 `flow_pinned_at` 区分置顶管理对话。
+`extensions/flow_handoff.py` 在执行正常转入结束区时提取最终回复前 300 字符，与任务 ID 一起随队序更新 `flow.last_execution`。
+每流只保留一条，面板快照不返回。自动发送执行或继续消息时，按本次调度的可见行匹配上一项、取后续队首并统计两个区域。
+`Controller.send` 只为该轮传递快照，`turn_prompt.py` 用 JSON 转义后标明仅供参考；不改执行消息、权限或聊天历史。
+手动聊天及继续时接管的已有回合不追加。升级时运行 `test_flow_handoff.py`，核对暂停、重启、手动移区和队列重排。
 `extensions/flow_memory.py` 以流 ID 读写配置目录下的 `flow-memory/<流 ID>.json`，不随队列快照传输。流内回合按
 `tree_parent` 读取本流记忆，删除流时移除文件。`web/waterfall.js` 只在流信息页加载记忆，刷新摘要不替换编辑框。
 `/api/waterfall/flows/memory` 核对流归属后处理开关、正文和补全。复用项目记忆编辑器、2,000 字符限制和引用解析，

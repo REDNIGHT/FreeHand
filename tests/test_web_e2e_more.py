@@ -1004,8 +1004,10 @@ def test_the_effort_buttons_are_those_the_picked_model_takes(tmp_path, page, mon
 def test_quality_commands_keep_separate_scopes_in_one_message(tmp_path, page):
     steps = {'review': '检查导出功能的边界条件', 'simplify': '只简化重复的校验逻辑',
              'refactor': '拆分导出模块的解析与写入职责', 'optimize': '降低大文件导出的峰值内存',
+             'ui-polish': '精修导出弹窗的间距和按钮对齐',
              'verify': '运行导出相关测试', 'qa': '连续导出并中途取消', 'acceptance': '按原始需求逐项验收导出结果'}
-    check_command_message(tmp_path, page, steps, ('refactor', 'optimize', 'qa', 'acceptance'), 'quality-commands')
+    check_command_message(tmp_path, page, steps, ('refactor', 'optimize', 'ui-polish', 'qa', 'acceptance'),
+                          'quality-commands')
 
 
 def test_workflow_commands_keep_separate_scopes_in_one_message(tmp_path, page):

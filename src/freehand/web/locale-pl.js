@@ -2127,12 +2127,11 @@ export default {
   "Initial branch": "Pierwotne oddział",
   "Initial named branch": "Pierwsze nazwy oddziału",
   "Input is disabled.": "Wprowadzenie jest wyłączone.",
-  "Input locked": "Wprowadzanie zablokowane",
-  "Input locked. Click the keyboard icon to change modes.":
-    "Wpis zablokowany. Kliknij ikonę klawiatury, aby zmienić tryby.",
-  "Input locked. Scheduling is disabled.": "Wprowadzanie zablokowane.",
-  "Input locked. Unlock to re-enable scheduled tasks manually.":
-    "/Wchodzenie zablokowane. /Odblokuj, /by ponownie uruchomić planowane zadania ręcznie.",
+  "Sending disabled": "Wysyłanie wyłączone",
+  "Sending disabled. You can still edit your draft.": "Wysyłanie wyłączone. Nadal możesz edytować szkic.",
+  "Scheduling is unavailable while sending is disabled.": "Przy wyłączonym wysyłaniu nie można planować zadań.",
+  "Sending disabled. Allow sending before re-enabling scheduled tasks.":
+    "Wysyłanie wyłączone. Włącz wysyłanie przed ponownym włączeniem zaplanowanych zadań.",
   "Invalid branch name.": "Nieprawidłowa nazwa oddziału.",
   "Invalid branch settings": "Nieprawidłowe ustawienia oddziału",
   "Invalid local time": "Nieważny czas lokalny",

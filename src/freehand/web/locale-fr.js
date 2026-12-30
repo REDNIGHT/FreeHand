@@ -2177,11 +2177,12 @@ export default {
   "Initial branch": "Filiale initiale",
   "Initial named branch": "Nom de la branche initiale",
   "Input is disabled.": "L'entrée est désactivée.",
-  "Input locked": "Saisie verrouillée",
-  "Input locked. Click the keyboard icon to change modes.": "Cliquez sur l'icône du clavier pour changer de mode.",
-  "Input locked. Scheduling is disabled.": "La programmation est désactivée.",
-  "Input locked. Unlock to re-enable scheduled tasks manually.":
-    "Déverrouillez pour réactiver manuellement les tâches.",
+  "Sending disabled": "Envoi désactivé",
+  "Sending disabled. You can still edit your draft.": "Envoi désactivé. Vous pouvez toujours modifier le brouillon.",
+  "Scheduling is unavailable while sending is disabled.":
+    "La planification est indisponible quand l’envoi est désactivé.",
+  "Sending disabled. Allow sending before re-enabling scheduled tasks.":
+    "Envoi désactivé. Autorisez l’envoi avant de réactiver les tâches planifiées.",
   "Invalid branch name.": "Nom de branche non valide.",
   "Invalid branch settings": "Paramètres de branche non valides",
   "Invalid local time": "Heure locale non valide",

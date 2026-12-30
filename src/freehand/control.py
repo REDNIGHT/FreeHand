@@ -176,6 +176,7 @@ class Controller:
         resumed = bool(self.agent.start())
         session.fill_missing_window(self.agent.cfg)
         self.waterfall_stage = (waterfall.load_task(self.dir) or {}).get("stage")
+        self.flow_handoff: dict | None = None
         session.apply_conversation_settings(self.agent)
         self.fresh = not resumed or not self.agent.items
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or cwd))
@@ -542,6 +543,9 @@ class Controller:
                 asks = [e for e in shown if e["type"] == "user" and not e.get("queued")]
                 self.elsewhere_since = ((asks[-1].get("at") if asks else None) or time.time()) if now else None
                 self.emit({"type": "external", "state": self.state(), **page, "done": was and not now})
+                task = self._idle_task() if not now else None
+            if task:
+                self.workbench.hub.waterfall.on_idle(self, task)
 
     def observe(self, kind: str, data: dict[str, Any]) -> None:
         if kind == "model_call":
@@ -655,7 +659,7 @@ class Controller:
         if self.agent.cfg.get("input_locked"):
             if self.waterfall_stage:
                 raise ControlError("已归档，取消归档后可发送消息。")
-            raise ControlError("当前对话已禁止输入，请先切换对话模式。")
+            raise ControlError("当前对话已禁止发送，请先切换对话模式。")
 
     def check_input(self) -> None:
         self._check_input_mode()
@@ -663,7 +667,8 @@ class Controller:
             raise ControlError("Pause the flow before sending. 请先暂停本流再发送消息。")
 
     def send(self, text: str | Resume, images: list[tuple[str, bytes]] | None = None, mode: str = "steer",
-             *, display: dict[str, Any] | None = None, queue_id: str = "", unattended: bool = False) -> str:
+             *, display: dict[str, Any] | None = None, queue_id: str = "", unattended: bool = False,
+             flow_handoff: dict | None = None) -> str:
         """Start a turn, steer the running one, or defer a separate turn until it finishes.
         Returns "started" or "queued". Raises ControlError when there is nothing to sign a request with."""
         if mode not in ("steer", "queue"):
@@ -681,9 +686,11 @@ class Controller:
                 self.check_input()
             elif self.waterfall_stage:
                 self._check_input_mode()
+            # A flow owns the queue: a follow-up must not start under the previous stage's mode.
+            if self.waterfall_stage or isinstance(text, Resume):
+                self.idle()
             conversation_branch.check_send(self)
             if isinstance(text, Resume):
-                self.idle()  # A second click must never be queued as user input.
                 self.agent.sync()
                 if not self.agent.can_resume(text.turn):
                     raise ControlError("This failed request is no longer current.")
@@ -718,6 +725,7 @@ class Controller:
                 self.agent.load_prompt()
             self.agent.reset_cancel()
             self.stopping = False
+            self.flow_handoff = flow_handoff
             self.last_turn = None  # A pause may arrive before the new worker starts.
             self.busy = True
             self.asked_at = time.time()
@@ -795,7 +803,7 @@ class Controller:
         branch_problem = None
         completed = False
         finished = False
-        queued_after = False
+        task = None
         try:
             message: str | Resume | None = text
             while message:
@@ -851,7 +859,7 @@ class Controller:
                         if not self.pending_checkout:
                             # The last queue drain and idle transition must be atomic with an asynchronous answer.
                             finished = True
-                            queued_after = self._finish_work(branch_problem, completed=True)
+                            task = self._finish_work(branch_problem, completed=True)
                             return
                         completed = True
                         break
@@ -861,11 +869,12 @@ class Controller:
                         self.pending_checkout = None
         finally:
             if not finished:
-                queued_after = self._finish_checkout(completed, branch_problem)
-            if queued_after:
-                self.workbench.hub.waterfall.queue_changed(self)
+                task = self._finish_checkout(completed, branch_problem)
+            # Advancing a flow can take other controller locks. Release this one first.
+            if task:
+                self.workbench.hub.waterfall.on_idle(self, task)
 
-    def _finish_checkout(self, completed: bool, branch_problem: str | None) -> bool:
+    def _finish_checkout(self, completed: bool, branch_problem: str | None) -> dict | None:
         with self.lock:
             self.checkout_turn = None
             self.dispatches.clear()
@@ -878,14 +887,13 @@ class Controller:
             locks.enter_context(self.lock)
             return self._finish_work(branch_problem, move, completed)
 
-    def _finish_work(self, branch_problem: str | None, move=None, completed: bool = False) -> bool:
+    def _finish_work(self, branch_problem: str | None, move=None, completed: bool = False) -> dict | None:
         if self.tail:
             self.tail.set()
         if self.stopping:
             self.questions.clear()
         self.mine()
-        queued = self.waterfall_stage == "queued"
-        if queued and completed:
+        if self.waterfall_stage == "queued" and completed:
             try:
                 waterfall.queue_reply(self, pending=False)
             except (OSError, ValueError) as exc:
@@ -906,7 +914,11 @@ class Controller:
         if stopped is not None:
             self.emit({**stopped, "state": state})
         self.emit({"type": "idle", "state": state, **({"problem": problem} if problem else {})})
-        return queued
+        return self._idle_task()
+
+    def _idle_task(self) -> dict | None:
+        # Capture membership before a concurrent delete can move this conversation to trash.
+        return session._header(self.dir) if self.workbench and self.waterfall_stage else None
 
     def return_waiting(self) -> None:
         # Only withdraw browser steers. The inbox can also contain shared `!` output for the next call.
@@ -1080,6 +1092,7 @@ class Controller:
             return False
         finally:
             self.agent.prompt = base_prompt
+            self.flow_handoff = None
             self.agent.tools_gate = None
             self.questions.finish_turn(status in ("replied", "done"))
         if self.agent.meta["tool_calls"] > tools_before:
@@ -1265,6 +1278,8 @@ class Controller:
         with self.lock:
             self._check_open()
             self.check_input()
+            if share and self.waterfall_stage:
+                self.idle()
             if self.shell_proc is not None:
                 raise ControlError("A shell command is already running. Stop it before starting another.")
             self.invalidate_suggestion()
@@ -1288,7 +1303,9 @@ class Controller:
         if share:
             shared = f"I ran this command myself:\n$ {command}\n{output.rstrip()}\n[exit {rc}]"
             with self.lock:
-                if self.busy:
+                if self.busy and self.waterfall_stage:
+                    share = False  # A turn started while the command was running.
+                elif self.busy:
                     self.agent.queue_message(shared)
                 else:
                     try:

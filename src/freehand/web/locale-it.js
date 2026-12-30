@@ -2163,12 +2163,12 @@ export default {
   "Initial branch": "Sucursale iniziale",
   "Initial named branch": "Nome iniziale della succursale",
   "Input is disabled.": "L'input è disattivato.",
-  "Input locked": "Input bloccato",
-  "Input locked. Click the keyboard icon to change modes.":
-    "Input bloccato. Clicca sull'icona della tastiera per cambiare modalità.",
-  "Input locked. Scheduling is disabled.": "Input bloccato, programmazione disattivata.",
-  "Input locked. Unlock to re-enable scheduled tasks manually.":
-    "Input bloccato, sblocco per riabilitare manualmente le attività programmate.",
+  "Sending disabled": "Invio disattivato",
+  "Sending disabled. You can still edit your draft.": "Invio disattivato. Puoi continuare a modificare la bozza.",
+  "Scheduling is unavailable while sending is disabled.":
+    "La pianificazione non è disponibile quando l’invio è disattivato.",
+  "Sending disabled. Allow sending before re-enabling scheduled tasks.":
+    "Invio disattivato. Consenti l’invio prima di riattivare le attività pianificate.",
   "Invalid branch name.": "Nome di branch non valido.",
   "Invalid branch settings": "Impostazioni di rami non valide",
   "Invalid local time": "Ora locale non valida",

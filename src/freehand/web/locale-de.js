@@ -2160,11 +2160,11 @@ export default {
   "Initial branch": "Erste Branchniederlassung",
   "Initial named branch": "Name der Branchstelle",
   "Input is disabled.": "Der Eintritt ist geschwächt.",
-  "Input locked": "Eingabe gesperrt",
-  "Input locked. Click the keyboard icon to change modes.":
-    "Eingabe gesperrt. Klicken Sie auf das Tastatur-Symbol, um die Modi zu ändern.",
-  "Input locked. Scheduling is disabled.": "Eingang gesperrt, Planung deaktiviert.",
-  "Input locked. Unlock to re-enable scheduled tasks manually.": "Einzug gesperrt, schließen Sie manuell wieder ein.",
+  "Sending disabled": "Senden deaktiviert",
+  "Sending disabled. You can still edit your draft.": "Senden deaktiviert. Der Entwurf bleibt bearbeitbar.",
+  "Scheduling is unavailable while sending is disabled.": "Bei deaktiviertem Versand ist keine Planung möglich.",
+  "Sending disabled. Allow sending before re-enabling scheduled tasks.":
+    "Senden deaktiviert. Erlaube das Senden, bevor du geplante Aufgaben wieder aktivierst.",
   "Invalid branch name.": "Nicht gültiger Branchesnname.",
   "Invalid branch settings": "Ungültige Branchesneinstellungen",
   "Invalid local time": "Ungültige Ortszeit",

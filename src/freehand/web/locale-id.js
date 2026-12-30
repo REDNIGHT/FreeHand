@@ -2124,11 +2124,11 @@ export default {
   "Initial branch": "Cabang awal",
   "Initial named branch": "Nama cabang pertama",
   "Input is disabled.": "Masukan tidak aktif.",
-  "Input locked": "Input terkunci",
-  "Input locked. Click the keyboard icon to change modes.": "Input terkunci. Klik ikon keyboard untuk mengubah mode.",
-  "Input locked. Scheduling is disabled.": "Langkah-langkah yang dilakukan adalah dengan mengunci jadwal.",
-  "Input locked. Unlock to re-enable scheduled tasks manually.":
-    "Input terkunci. Buka untuk mengaktifkan kembali tugas terjadwal secara manual.",
+  "Sending disabled": "Pengiriman dinonaktifkan",
+  "Sending disabled. You can still edit your draft.": "Pengiriman dinonaktifkan. Draf tetap dapat diedit.",
+  "Scheduling is unavailable while sending is disabled.": "Penjadwalan tidak tersedia saat pengiriman dinonaktifkan.",
+  "Sending disabled. Allow sending before re-enabling scheduled tasks.":
+    "Aktifkan pengiriman sebelum mengaktifkan kembali tugas terjadwal.",
   "Invalid branch name.": "Nama cabang yang tidak valid.",
   "Invalid branch settings": "Pengaturan cabang tidak valid",
   "Invalid local time": "Waktu lokal yang tidak sah",

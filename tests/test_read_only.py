@@ -116,7 +116,7 @@ def test_input_lock_blocks_manual_messages_and_pauses_an_unstarted_wake(client):
     assert paused['state'] == 'paused' and paused['due'] is None and paused['spec'] == plan['spec']
     assert not scheduler.store.dispatch()
     for action in ('save', 'run'):
-        with pytest.raises(ValueError, match='禁止输入'):
+        with pytest.raises(ValueError, match='禁止发送'):
             scheduler.api(action, {**data, 'revision': paused['revision']})
     assert not c.busy and not c.wait_message and not c.agent.meta['model_calls']
     c.configure('read_only', False)
