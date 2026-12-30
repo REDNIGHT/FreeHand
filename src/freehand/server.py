@@ -1010,7 +1010,8 @@ class Hub:
         return found
 
     def create(self, cwd: Path | None, worktree: Any = None, parent: str | None = None, *,
-               flow_task: bool = False, session_options: dict | None = None, title: str | None = None) -> Controller:
+               picker: Any = None, flow_task: bool = False, session_options: dict | None = None,
+               title: str | None = None) -> Controller:
         """A new session in *cwd*, started as the terminal interface starts one: whether the folder's AGENTS.md and
         skills are loaded follows whether it is trusted, and a folder nobody has decided about is asked about first
         (code "needs_trust")."""
@@ -1020,6 +1021,25 @@ class Hub:
         if cwd is not None and session.trust(cwd) is None:
             raise ApiError(409, "Do you trust the files in this folder?", "needs_trust",
                            project=session.project_key(cwd))
+        if picker is not None:
+            if not isinstance(picker, dict) or not isinstance(picker.get("connection"), str):
+                raise ApiError(400, "Invalid connection selection.")
+            # Another window can change the default between the last overview and Send. Resolve the
+            # displayed profile in memory only, and use the exact config checked here for the session.
+            settings = session.read_settings()
+            cid = picker["connection"]
+            if cid != (settings.get("active_connection") or "current"):
+                settings = connections.materialize(settings)
+                connections.activate(settings, cid)
+            if picker.get("model") is not None:
+                models = connections.clean_models([picker["model"]])
+                if not models:
+                    raise ApiError(400, "Choose a model.")
+                settings["model"] = models[0]
+            config = session.new_config(cwd or self.cwd, interactive=True, settings=settings)
+            if ui.models_scope(config) != picker.get("models_scope"):
+                raise ApiError(409, "The connection changed. Check the model picker and try again.")
+            session_options = {"config": config}
         if parent is not None:
             project = str(cwd) if cwd else None
             if isinstance(parent, str) and parent.startswith('empty-'):
@@ -1037,7 +1057,8 @@ class Hub:
             with self.workbench.lock:
                 d = checkout_draft.bind(self.workbench, cwd, worktree, metadata, **(session_options or {}))
         else:
-            d = session.create(cwd, interactive=True, web=True, metadata=metadata)
+            d = session.create(cwd, interactive=True, web=True, metadata=metadata,
+                               **(session_options or {}))
         if str(cwd) in ((session.load_settings().get("web_projects") or {}).get("hidden") or []):
             self.list_project(cwd, True)              # worked in again: it is a project of the sidebar again
         with self.lock:
@@ -1580,7 +1601,8 @@ class Handler(BaseHTTPRequestHandler):
                 snapshots.warm_async(hub.folder(data["cwd"]))
             return {"ok": True}
         if parts == ["api", "sessions"]:
-            created = hub.create(hub.location(data), data.get("worktree"), data.get("parent"), title=data.get("title"))
+            created = hub.create(hub.location(data), data.get("worktree"), data.get("parent"),
+                                 picker=data.get("picker"), title=data.get("title"))
             return {"id": created.dir.name}
         if parts == ["api", "tree", "node"]:
             return {"created_id": conversation_tree.layout(node=data).created_id}

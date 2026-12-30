@@ -337,6 +337,30 @@ def test_context_settings_default_on_and_save_current_or_new_defaults(client, ch
     assert not chrome_page.exceptions
 
 
+def test_unstage_a_rename_restores_both_paths_and_keeps_other_files_staged(client, chrome_page):
+    sid = create(client)
+    cwd = client.hub.cwd
+    git(cwd, "init", "-b", "main")
+    (cwd / "old.txt").write_text("original content\n")
+    git(cwd, "add", "old.txt")
+    git(cwd, "commit", "-m", "initial")
+    git(cwd, "mv", "old.txt", "new.txt")
+    (cwd / "other.txt").write_text("unrelated\n")
+    git(cwd, "add", "other.txt")
+
+    start(chrome_page, client, sid)
+    chrome_page.eval("freehandWorkbench.open('git')")
+    rename = '.git-files [data-path="new.txt"]'
+    chrome_page.wait_for(f"Boolean(document.querySelector('{rename} .st-R'))")
+    chrome_page.eval(f"document.querySelector('{rename} input').click()")
+    chrome_page.eval("[...document.querySelectorAll('.git-selection button')].find(b => b.textContent === 'Unstage')"
+                     ".click()")
+    chrome_page.wait_for(f"Boolean(document.querySelector('{rename} .st-U'))")
+    assert git(cwd, "diff", "--cached", "--name-status").splitlines() == ["A\tother.txt"]
+    assert (cwd / "new.txt").read_text() == "original content\n"
+    assert not (cwd / "old.txt").exists()
+
+
 def test_a_commit_message_being_written_survives_staging_and_goes_once_committed(client, chrome_page):
     sid = create(client)
     cwd = client.hub.cwd

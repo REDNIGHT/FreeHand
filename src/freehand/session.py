@@ -795,9 +795,10 @@ def model_metadata(model: str, *, cache: dict[str, Any] | None = None) -> dict[s
 
 
 def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None = None,
-               connection: dict[str, Any] | None = None) -> dict[str, Any]:
+               connection: dict[str, Any] | None = None, settings: dict[str, Any] | None = None) -> dict[str, Any]:
     """The config.json a session started in *cwd* now would get: the settings, the gateway's route, the overrides."""
-    settings = load_settings()
+    if settings is None:
+        settings = load_settings()
     if connection is not None:
         # Restore the sender's connection defaults before applying the new model's own limits and options.
         settings = {k: v for k, v in settings.items() if k not in CONNECTION_SETTINGS}
@@ -851,7 +852,7 @@ def new_config(cwd: Path, *, interactive: bool, overrides: dict[str, Any] | None
 def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | None = None,
            project: bool = True, worktree: dict[str, Any] | None = None, web: bool = False,
            metadata: dict[str, Any] | None = None, hg_branch: str | None = None,
-           connection: dict[str, Any] | None = None) -> Path:
+           connection: dict[str, Any] | None = None, config: dict[str, Any] | None = None) -> Path:
     from freehand import checkout_guard
     sid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
     d = sessions_dir() / sid
@@ -862,7 +863,10 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
         cwd.mkdir(parents=True)
     prompt = PROMPT.read_text(encoding="utf-8")
     prompt += DISPLAY_NOTE if web else ""
-    config = new_config(cwd, interactive=interactive, overrides=overrides, connection=connection)
+    if config is None:
+        config = new_config(cwd, interactive=interactive, overrides=overrides, connection=connection)
+    else:
+        config = dict(config, workdir=str(cwd))  # the worktree or scratch folder now exists
     # Decided once, when the session starts: a folder the person has not said they trust keeps its AGENTS.md and
     # project skills out of the context, wherever the session was started from.
     # a worktree of a project (its own branch and folder) is trusted as the project's main folder is

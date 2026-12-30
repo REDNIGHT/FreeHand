@@ -2653,9 +2653,17 @@ function showEvent(ev) {
         const back = !view.replaying && ev.give_back && ev.give_back.length;
         add(el("div", "note", "Not sent: " + ev.not_sent.join(" / ") + (back ? " · back in the input" : "")));
         if (back) {
-          restoreUserMessage(ev.give_back.join("\n\n"));
-          view.images.push(...(ev.returned_images || []));
-          drawThumbs();
+          if (ev.return_id) {
+            restoreFollowups([{
+              return_id: ev.return_id,
+              texts: ev.give_back,
+              images: ev.returned_images || [],
+            }]);
+          } else {
+            restoreUserMessage(ev.give_back.join("\n\n"));
+            view.images.push(...(ev.returned_images || []));
+            drawThumbs();
+          }
         }
       }
       if (!view.replaying) {
@@ -5544,13 +5552,13 @@ function watchServer(id, stream) {
   setTimeout(check, 1000);
 }
 
-async function createSession(useCheckout, title) {
+async function createSession(useCheckout, title, picker) {
   const load = sessionLoad, cwd = view.cwd, location = locationBody();
   const current = () => load === sessionLoad && cwd === view.cwd && !view.session && !pendingSession;
   const extra = await window.freehandNewSession(useCheckout);
   if (!extra || !current()) return null;
   if (view.newParent) extra.parent = view.newParent;
-  const request = { ...location, ...extra, title };
+  const request = { ...location, ...extra, title, picker };
   let created;
   try {
     created = await api("/api/sessions", request);
@@ -5578,16 +5586,16 @@ async function createSession(useCheckout, title) {
   return id;
 }
 
-async function ensureSession(useCheckout = false, { title, onOpen } = {}) {
+async function ensureSession(useCheckout = false, { title, onOpen, selection } = {}) {
   if (view.projectView) return false;
   if (view.session) return true;
   const load = sessionLoad;
   if (view.opening && !(await view.opening.then(() => true, () => false))) return false;
   if (sessionLoad !== load) return false;
-  const id = await createSession(useCheckout, title);
+  const id = await createSession(useCheckout, title, selection?.picker);
   if (!id || load !== sessionLoad) return false;
   if (!(await openSession(id, true, onOpen))) return false;
-  const chosen = view.next || {};                     // picked on the new-session page: now the session's
+  const chosen = selection?.next || view.next || {};
   view.next = null;
   keep("next", null);
   for (const key of ["model", "reasoning_effort"]) {
@@ -6276,6 +6284,11 @@ async function send(mode = "steer") {
       + "Wait for running tasks to finish, then restart the local service; reloading the window is not enough.");
     return;
   }
+  // Keep the displayed default and any explicit pick across image resizing, trust prompts and overview refreshes.
+  const selection = !view.session && view.overview?.connection ? {
+    picker: { connection: pickerConnection(), models_scope: modelsScope(), model: view.overview.model },
+    next: { ...view.next }
+  } : null;
   // A model switch or restored draft may have a tighter budget than the initial attachment.
   const budget = imageBudget(), draft = view.images;
   if (draft.some(image => image.size > budget)) {
@@ -6360,6 +6373,7 @@ async function send(mode = "steer") {
   grow();
   try {
     const made = await ensureSession(true, {
+      selection,
       onOpen(id) {
         key = id;
         first.dataset.session = id;

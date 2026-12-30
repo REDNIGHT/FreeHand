@@ -550,6 +550,12 @@ is off when the working directory is your home directory. A snapshot needs at le
 snapshot store. If space is low the checkpoint reports that undo is unavailable and retries on the next turn.
 There is no 100 MiB turn budget, checkpoint count limit or automatic expiry of recorded undo history.
 
+**Putting overwritten files back.** If you choose **Revert anyway**, Freehand keeps a copy of the files it
+replaces. **Put them back** restores those saved versions, not just the lines you lost. In the terminal, the
+next `/undo` can offer the same recovery. If you edit an affected file after the rewind, restoring that copy
+can overwrite your newer work. To keep both versions, copy your current files elsewhere or commit your edits
+before restoring, then compare the versions. Saving in your editor alone is not a backup.
+
 Use `freehand gc --snapshots` to **preview only**. To remove unused private snapshot references and stale Git
 object temporaries, run `freehand gc --snapshots --yes`. Add `--days N` to either command to set the minimum age
 (default 30 days, minimum one day); `--dry-run` always wins. This mode does not empty the trash, delete session
