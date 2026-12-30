@@ -21,6 +21,8 @@ pub mod state;
 pub mod tasks;
 pub mod waterfall;
 pub mod terminal;
+pub mod scheduler;
+pub mod project;
 pub mod transcript;
 pub mod tree;
 pub mod usage;
